@@ -69,6 +69,28 @@ export async function selectChannelCreationModel(input: {
   if (!input.autoCreate) return { state: 'ready' }
   const defaults = channelTaskDefaults(captured.taskConfig, captured.policy, event)
   if (defaults.runtime && defaults.runtime !== 'codex') {
+    // The existing probes speak Codex Responses and cannot prove health for
+    // an ACP runtime. Do not silently bypass an operator's priority policy.
+    if (!input.continuing && captured.modelPriority.candidates.length) {
+      await store.mutate(state => {
+        const job = state.jobs[jobId]
+        if (job?.state === 'dispatching') {
+          if (
+            state.modelPriority.revision !== captured.modelPriority.revision
+            || state.taskConfigRevision !== captured.taskConfigRevision
+            || state.policyRevision !== captured.policyRevision
+            || !state.policy.enabled || !channelDispatchAllowed(state, event)
+          ) {
+            job.state = 'queued'
+            return
+          }
+          job.state = 'failed'
+          job.code = 'EXTERNAL_MODEL_PRIORITY_UNAVAILABLE'
+          job.failureNotice ??= 'pending'
+        }
+      })
+      return { state: 'stop' }
+    }
     return { state: 'ready', settings: await tasks.defaults(event) }
   }
   const priority = !input.continuing ? captured.modelPriority : undefined

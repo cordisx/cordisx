@@ -25,7 +25,7 @@
   },
   "license": "AGPL-3.0-or-later",
   "dependencies": {
-    "@cordisx/protocol": "github:cordisx/cordisx-protocol#c0e8acd0569f08e5c9a4af0ba400e165dc149b7b",
+    "@cordisx/protocol": "github:cordisx/cordisx-protocol#7f82d6e778f701ed1ceca63422cb265524f1f829",
     "@deepseek-ai/cordis": "4.0.1"
   },
   "devDependencies": {

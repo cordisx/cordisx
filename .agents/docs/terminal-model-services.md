@@ -79,6 +79,11 @@ Install a missing runtime using its official instructions: [Claude Code](https:/
 [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness). For DSH,
 `npm install -g @deepseek-ai/dsh` installs the CLI; this integration requires
 DSH 0.2.2-rc.5 or newer and the Node version required by the installed package.
+DSH 0.2.2-rc.5 requires Node 24.9 or newer. If a Host service uses an older
+Node version, install DSH with a separate compatible Node and use a launcher
+that invokes DSH's `lib/bin.js` with that Node and forwards all arguments.
+Verify `dsh --version` and ACP startup under the service account; do not replace
+the Host's Node runtime solely to run DSH.
 The [official DSH Desktop download](https://www.deepseek.com/en/download/) is
 separate and uses its own provider configuration.
 Verify the selected executable with `--version` and make it available on PATH.

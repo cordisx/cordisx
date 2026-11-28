@@ -4,6 +4,7 @@ import { prepareSharedTerminalService } from '../cli/terminal-shared-service.js'
 import type { HomeConfig } from '../config/home-config.js'
 import { ChannelAcpApprovals } from './channel-acp-approvals.js'
 import { ChannelAcpWorker } from './channel-acp-worker.js'
+import { type ChannelExternalAuthority, channelExternalAuthorityCurrent } from './channel-external-authority.js'
 import type { ChannelConversationStore } from './channel-conversation-store.js'
 import type { ChannelExternalRuntime, ChannelExternalSession } from './channel-external-records.js'
 import type { ChannelNativeTurnResult } from './channel-native-result.js'
@@ -34,6 +35,7 @@ export class ChannelAcpSessions {
       readonly store: ChannelConversationStore
       readonly config: () => Promise<HomeConfig>
       readonly env: NodeJS.ProcessEnv
+      readonly agyAppDataDir?: string
       readonly onDispatch: (operationId: string, sessionId: string, turnId: string) => void
       readonly report?: (code: string) => void
     },
@@ -60,6 +62,7 @@ export class ChannelAcpSessions {
     id: string,
     target: { readonly providerId: string; readonly model: string },
     beforeEffect?: () => Promise<boolean>,
+    beforeCommit?: (state: import('./channel-conversation-store.js').ChannelConversationState) => boolean,
   ) {
     const session = this.record(id)
     if (!session || session.state !== 'ready' || !this.idle(id)) {
@@ -105,6 +108,7 @@ export class ChannelAcpSessions {
         },
       )
       await this.input.store.mutate(state => {
+        if (beforeCommit && !beforeCommit(state)) throw new Error('EXTERNAL_EFFECT_UNCERTAIN')
         const current = state.externalSessions?.[id]
         if (
           !current || current.state !== 'changing' || current.pendingSelection?.providerId !== target.providerId
@@ -144,7 +148,12 @@ export class ChannelAcpSessions {
     session: ChannelExternalSession,
     previousSelection?: { readonly providerId: string; readonly model: string },
     beforeResume?: () => Promise<boolean>,
+    rejectionCode = 'EXTERNAL_SELECTION_REJECTED',
   ): Promise<ActiveSession> {
+    const guard = async (code = rejectionCode) => {
+      if (beforeResume && !await beforeResume()) throw new Error(code)
+    }
+    await guard()
     const config = await this.input.config()
     const service = config.providers.find(provider =>
       provider.kind === 'model-service' && provider.id === session.providerId
@@ -162,6 +171,7 @@ export class ChannelAcpSessions {
     })).digest('hex')
     const existing = this.active.get(id)
     if (existing && existing.fingerprint === fingerprint) {
+      await guard()
       this.active.delete(id)
       this.active.set(id, existing)
       return existing
@@ -177,6 +187,7 @@ export class ChannelAcpSessions {
       this.active.delete(candidate[0])
       await candidate[1].worker.close()
     }
+    await guard()
     const instance = await ChannelAcpWorker.start({
       runtime: session.runtime,
       config,
@@ -185,6 +196,9 @@ export class ChannelAcpSessions {
       ...(previousSelection ? { previousSelection } : {}),
       cwd: session.cwd,
       env: this.input.env,
+      ...(session.runtime === 'agy' && (session.agyAppDataDir ?? this.input.agyAppDataDir)
+        ? { agyAppDataDir: session.agyAppDataDir ?? this.input.agyAppDataDir }
+        : {}),
       handlers: {
         update: event => {
           const live = this.active.get(id)
@@ -217,9 +231,10 @@ export class ChannelAcpSessions {
       },
     })
     try {
-      if (beforeResume && !await beforeResume()) throw new Error('EXTERNAL_SELECTION_REJECTED')
+      await guard()
       if (session.nativeId) await instance.resume(session.cwd, session.nativeId)
       const nativeId = session.nativeId ?? await instance.create(session.cwd)
+      await guard('EXTERNAL_EFFECT_UNCERTAIN')
       const entry: ActiveSession = { worker: instance, nativeId, fingerprint }
       this.active.set(id, entry)
       void instance.transport.closed.then(() => {
@@ -240,9 +255,11 @@ export class ChannelAcpSessions {
     readonly providerId?: string
     readonly model?: string
     readonly cwd: string
+    readonly projectId?: string
     readonly prompt: string
     readonly images?: readonly { readonly type: 'image'; readonly data: string; readonly mimeType: string }[]
     readonly signal?: AbortSignal
+    readonly beforePrompt?: () => Promise<ChannelExternalAuthority | undefined>
   }): Promise<ChannelNativeTurnResult> {
     if (this.closing || input.signal?.aborted) return { state: 'failed', code: 'CANCELLED' }
     const id = input.sessionId ?? `cx-acp-${randomUUID()}`
@@ -263,17 +280,29 @@ export class ChannelAcpSessions {
           providerId: input.providerId,
           model: input.model,
           cwd: input.cwd,
+          creationOperationId: input.operationId,
+          ...(input.runtime === 'agy' && this.input.agyAppDataDir ? { agyAppDataDir: this.input.agyAppDataDir } : {}),
+          ...(input.projectId ? { projectId: input.projectId } : {}),
           state: 'creating',
         }
         await this.input.store.mutate(state => {
           state.externalSessions ??= {}
           state.externalTurns ??= {}
           if (state.externalSessions[id]) throw new Error('EXTERNAL_SESSION_COLLISION')
+          if (Object.values(state.externalSessions).some(item => item.creationOperationId === input.operationId)) {
+            throw new Error('EXTERNAL_OPERATION_ALREADY_RESERVED')
+          }
           state.externalSessions[id] = session!
         })
         creationStarted = true
       }
-      entry = await this.worker(id, session)
+      entry = await this.worker(
+        id,
+        session,
+        undefined,
+        input.beforePrompt ? async () => !!await input.beforePrompt!() : undefined,
+        'EXTERNAL_AUTHORITY_CHANGED',
+      )
       if (input.images?.length && !entry.worker.supportsImageInput()) {
         throw new Error('EXTERNAL_IMAGE_INPUT_UNAVAILABLE')
       }
@@ -286,8 +315,20 @@ export class ChannelAcpSessions {
         })
       }
       if (input.signal?.aborted || this.closing) return { state: 'failed', code: 'CANCELLED' }
+      const authority = await input.beforePrompt?.()
+      if (input.beforePrompt && !authority) throw new Error('EXTERNAL_AUTHORITY_CHANGED')
       const turnId = `cx-turn-${randomUUID()}`
       await this.input.store.mutate(state => {
+        if (input.signal?.aborted || this.closing) throw new Error('CANCELLED')
+        const stored = state.externalSessions?.[id]
+        if (
+          !stored || stored.state !== 'ready' || stored.nativeId !== entry!.nativeId
+          || stored.runtime !== session!.runtime || stored.providerId !== session!.providerId
+          || stored.model !== session!.model || stored.cwd !== session!.cwd || stored.projectId !== session!.projectId
+        ) throw new Error('EXTERNAL_AUTHORITY_CHANGED')
+        if (authority && !channelExternalAuthorityCurrent(state, authority)) {
+          throw new Error('EXTERNAL_AUTHORITY_CHANGED')
+        }
         state.externalTurns ??= {}
         if (Object.values(state.externalTurns).some(turn => turn.operationId === input.operationId)) {
           throw new Error('EXTERNAL_OPERATION_ALREADY_RESERVED')
@@ -324,6 +365,10 @@ export class ChannelAcpSessions {
           'ACP_MCP_EXECUTABLE_UNAVAILABLE',
           'ACP_MCP_ENVIRONMENT_UNAVAILABLE',
           'EXTERNAL_IMAGE_INPUT_UNAVAILABLE',
+          'EXTERNAL_AUTHORITY_CHANGED',
+          'EXTERNAL_EFFECT_UNCERTAIN',
+          'EXTERNAL_OPERATION_ALREADY_RESERVED',
+          'CANCELLED',
           'ACP_PERMISSION_MODE_UNAVAILABLE',
           'ACP_PERMISSION_MODE_MISMATCH',
           'CLAUDE_ACP_ADAPTER_UNAVAILABLE',
@@ -334,7 +379,7 @@ export class ChannelAcpSessions {
         ].includes(error.message)
         ? error.message
         : 'EXTERNAL_RUNTIME_UNAVAILABLE'
-      return { state: 'failed', code: detail }
+      return { state: detail === 'EXTERNAL_EFFECT_UNCERTAIN' ? 'reconciliation-required' : 'failed', code: detail }
     } finally {
       this.claims.delete(id)
     }
@@ -398,9 +443,14 @@ export class ChannelAcpSessions {
   }
 
   reconcile(operationId: string) {
-    const matches = Object.values(this.input.store.snapshot().externalTurns ?? {}).filter(turn =>
-      turn.operationId === operationId
-    )
+    const snapshot = this.input.store.snapshot()
+    const matches = Object.values(snapshot.externalTurns ?? {}).filter(turn => turn.operationId === operationId)
+    if (
+      !matches.length
+      && Object.values(snapshot.externalSessions ?? {}).some(session => session.creationOperationId === operationId)
+    ) {
+      return { state: 'reconciliation-required' as const, code: 'EXTERNAL_EFFECT_UNCERTAIN' }
+    }
     if (matches.length !== 1 || matches[0]!.state === 'unknown') {
       return { state: 'reconciliation-required' as const, code: 'NATIVE_EFFECT_UNCERTAIN' }
     }

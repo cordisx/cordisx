@@ -8,6 +8,7 @@ import { mayFinishChannelJob } from './channel-live-takeover.js'
 import { channelAutoReplyTarget, channelReplyDefaults } from './channel-reply-routing.js'
 import { channelDispatchAllowed } from './channel-group-access.js'
 import { channelPolicyAllows } from './channel-conversation-policy.js'
+import { isIndependentChannelReaction } from './channel-reaction-completion.js'
 import {
   channelTerminalSchema,
   channelTurnSteerFence,
@@ -43,8 +44,19 @@ export async function finishChannelJob(
     && state.policy.autoReply
     && binding?.state === 'active' && binding.autoReply && mode !== 'none'
     && channelDispatchAllowed(state, event) && channelPolicyAllows(state.policy, 'send', event)
-  const completion = await native.completion(job.sessionId, job.turnId, includeFinal)
+  const reaction = includeFinal && isIndependentChannelReaction(state, job, event)
+  const completion = await native.completion(job.sessionId, job.turnId, includeFinal, reaction)
   if (completion.state === 'running') return
+  if (completion.silentReaction) {
+    await store.mutate(state => {
+      if (
+        !mayFinishChannelJob(state, job) || !steerUnchanged(state) || state.jobs[job.id]!.terminalDelivery
+        || !isIndependentChannelReaction(state, job, event)
+      ) return
+      state.jobs[job.id]!.state = 'completed'
+    })
+    return
+  }
   if (completion.state === 'uncertain') {
     await store.mutate(state => {
       if (!mayFinishChannelJob(state, job) || !steerUnchanged(state) || state.jobs[job.id]!.terminalDelivery) return

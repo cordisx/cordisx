@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { ChannelEventRef, ChannelSentDelivery } from '@cordisx/channel-runtime'
 import { ChannelProgressReminders } from '../packages/cli/src/launcher/channel-progress-reminders.js'
 import { channelProgressNative } from '../packages/cli/src/launcher/channel-progress-native.js'
+import { channelNativeContextOperations } from '../packages/cli/src/launcher/channel-native-context-operations.js'
 import { outboundCallerScope } from '../packages/cli/src/launcher/channel-outbound-rpc.js'
 import { parseChannelFeedbackSettings } from '../packages/cli/src/launcher/channel-feedback-settings.js'
 import { ChannelFeedback } from '../packages/cli/src/launcher/channel-feedback.js'
@@ -92,6 +93,25 @@ function fixture(ackTimeoutSeconds = 60) {
   return { state, remind, turn, reminders, add, sent, listeners, access, report }
 }
 describe('active Channel progress reminders', () => {
+  it('does not send a Codex steer request for an external ACP session', async () => {
+    const source = event(), sessionId = 'cx-acp-11111111-1111-4111-8111-111111111111', turnId = 'turn'
+    const request = vi.fn(async () => ({ turnId }))
+    const operations = channelNativeContextOperations({
+      sources: new Map([['operation', { source, token: 'token', threadId: sessionId, turnId }]]),
+      cli: { home: '/test', node: '/node', entry: '/cli', profile: 'default' },
+      request,
+      sourceFor: () => source,
+      observed: () => {},
+    })
+    expect(
+      await operations.progress(
+        { source, sessionId, turnId, token: 'token', finishSeconds: 10, reminder: 1 },
+        () => true,
+      ),
+    )
+      .toBe('rejected')
+    expect(request).not.toHaveBeenCalled()
+  })
   it('debounces six inputs to the last one, then repeats only while no confirmed message is sent', async () => {
     const f = fixture()
     for (let i = 1; i <= 6; i++) {

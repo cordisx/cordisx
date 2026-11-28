@@ -58,7 +58,8 @@ describe('Host Channel model settings forms', () => {
       )
     )
     const choose = async (field: string, label: string) => {
-      const target = dom.window.document.querySelector<HTMLElement>(`[data-config-path="defaults.${field}"] input`)!
+      const path = field === 'externalRuntimePermissions' ? field : `defaults.${field}`
+      const target = dom.window.document.querySelector<HTMLElement>(`[data-config-path="${path}"] input`)!
       expect(target).toBeDefined()
       await act(async () => {
         target.dispatchEvent(new dom.window.MouseEvent('mousedown', { bubbles: true }))
@@ -73,6 +74,8 @@ describe('Host Channel model settings forms', () => {
         await new Promise(resolve => setTimeout(resolve, 0))
       })
     }
+    expect(dom.window.document.body.textContent).toContain('同一系统账号的进程可能访问数据并修改此设置')
+    await choose('externalRuntimePermissions', '使用运行时自身权限')
     await choose('runtime', 'DeepSeek Harness')
     expect(draft.snapshot().value.defaults).toMatchObject({ runtime: 'dsh', providerId: '', model: '' })
     await choose('providerId', 'DSH provider')
@@ -84,6 +87,7 @@ describe('Host Channel model settings forms', () => {
     )
     expect(save).toHaveBeenCalledOnce()
     expect(save.mock.calls[0]![0]).toMatchObject({
+      externalRuntimePermissions: 'runtime-managed',
       defaults: { runtime: 'dsh', providerId: 'dsh-provider', model: 'dsh-model' },
     })
   })

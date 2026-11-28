@@ -9,6 +9,9 @@ export interface ChannelExternalSession {
   providerId: string
   model: string
   readonly cwd: string
+  readonly projectId?: string
+  readonly creationOperationId?: string
+  readonly agyAppDataDir?: string
   nativeId?: string
   state: 'creating' | 'ready' | 'changing' | 'unknown'
   pendingSelection?: { readonly providerId: string; readonly model: string }
@@ -39,7 +42,19 @@ export function parseChannelExternalRecords(sessions: unknown, turns: unknown) {
   const parsedTurns: Record<string, ChannelExternalTurn> = Object.create(null)
   for (const [id, value] of Object.entries(sessionRows)) {
     const row = channelRecord(value)
-    channelExact(row, ['id', 'runtime', 'providerId', 'model', 'cwd', 'nativeId', 'state', 'pendingSelection'])
+    channelExact(row, [
+      'id',
+      'runtime',
+      'providerId',
+      'model',
+      'cwd',
+      'projectId',
+      'creationOperationId',
+      'agyAppDataDir',
+      'nativeId',
+      'state',
+      'pendingSelection',
+    ])
     if (
       !SESSION_ID.test(id) || row.id !== id || !['agy', 'dsh', 'claude-code'].includes(String(row.runtime))
       || !['creating', 'ready', 'changing', 'unknown'].includes(String(row.state))
@@ -47,6 +62,10 @@ export function parseChannelExternalRecords(sessions: unknown, turns: unknown) {
     const cwd = channelText(row.cwd, 4096)
     if (!path.isAbsolute(cwd)) throw new Error('INVALID_EXTERNAL_RUNTIME_STORE')
     const nativeId = row.nativeId === undefined ? undefined : channelText(row.nativeId, 512)
+    if (
+      row.agyAppDataDir !== undefined && (row.runtime !== 'agy' || typeof row.agyAppDataDir !== 'string'
+        || !/^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/u.test(row.agyAppDataDir))
+    ) throw new Error('INVALID_EXTERNAL_RUNTIME_STORE')
     if ((row.state === 'ready' || row.state === 'changing') && nativeId === undefined) {
       throw new Error('INVALID_EXTERNAL_RUNTIME_STORE')
     }
@@ -65,6 +84,11 @@ export function parseChannelExternalRecords(sessions: unknown, turns: unknown) {
       providerId: channelText(row.providerId, 128),
       model: channelText(row.model, 512),
       cwd,
+      ...(row.projectId === undefined ? {} : { projectId: channelText(row.projectId, 512) }),
+      ...(row.creationOperationId === undefined
+        ? {}
+        : { creationOperationId: channelText(row.creationOperationId, 512) }),
+      ...(typeof row.agyAppDataDir === 'string' ? { agyAppDataDir: row.agyAppDataDir } : {}),
       ...(nativeId === undefined ? {} : { nativeId }),
       ...(pendingSelection === undefined ? {} : { pendingSelection }),
       state: row.state as ChannelExternalSession['state'],

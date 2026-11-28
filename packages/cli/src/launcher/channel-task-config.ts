@@ -32,6 +32,7 @@ export interface ChannelTaskPermission extends ChannelTaskScope {
   readonly projectIds?: readonly string[]
 }
 export interface ChannelTaskConfig {
+  readonly externalRuntimePermissions?: 'runtime-managed'
   readonly defaults: ChannelTaskPatch
   readonly scopes: readonly ChannelTaskDefault[]
   readonly permissions: readonly ChannelTaskPermission[]
@@ -77,7 +78,10 @@ function scope(row: Record<string, unknown>): ChannelTaskScope {
 }
 export function parseChannelTaskConfig(value: unknown): ChannelTaskConfig {
   const row = channelRecord(value)
-  channelExact(row, ['defaults', 'scopes', 'permissions'])
+  channelExact(row, ['defaults', 'scopes', 'permissions', 'externalRuntimePermissions'])
+  if (row.externalRuntimePermissions !== undefined && row.externalRuntimePermissions !== 'runtime-managed') {
+    throw new Error('INVALID_TASK_CONFIGURATION')
+  }
   const rows = (value: unknown): Record<string, unknown>[] => {
     if (value === undefined) return []
     if (!Array.isArray(value)) throw new Error('INVALID_TASK_CONFIGURATION')
@@ -149,7 +153,14 @@ export function parseChannelTaskConfig(value: unknown): ChannelTaskConfig {
   for (const entries of [scopes, permissions]) {
     if (new Set(entries.map(entry => entry.id)).size !== entries.length) throw new Error('INVALID_TASK_CONFIGURATION')
   }
-  return { defaults: parseChannelTaskPatch(row.defaults ?? {}), scopes, permissions }
+  return {
+    defaults: parseChannelTaskPatch(row.defaults ?? {}),
+    scopes,
+    permissions,
+    ...(row.externalRuntimePermissions === 'runtime-managed'
+      ? { externalRuntimePermissions: 'runtime-managed' as const }
+      : {}),
+  }
 }
 const accountScope = (scope: ChannelTaskScope, event: ChannelEventRef) =>
   scopeFields.every(field => scope[field] === undefined || scope[field] === event[field])

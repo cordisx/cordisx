@@ -33,7 +33,7 @@ for (const [name, spec] of Object.entries(expectedGitDependencies)) {
   }
 }
 const expectedProtocolSpec = sourceCordisXManifest.dependencies?.['@cordisx/protocol']
-if (expectedProtocolSpec !== 'github:cordisx/cordisx-protocol#c0e8acd0569f08e5c9a4af0ba400e165dc149b7b') {
+if (expectedProtocolSpec !== 'github:cordisx/cordisx-protocol#7f82d6e778f701ed1ceca63422cb265524f1f829') {
   throw new Error('source cordisx must pin the merged Protocol source')
 }
 const protocolTarball = process.env.CORDISX_PROTOCOL_TARBALL === undefined

@@ -49,6 +49,8 @@ it('creates and replies through the selected Channel runtime without using the C
     bridge: () => undefined,
     nativeRequest: codex as never,
     cwd: '/tmp',
+    execution: { defaults: async () => ({ settings: {} }) } as never,
+    configuration: { validateProject: async () => {}, prepareProject: async () => ({ cwd: '/tmp' }) } as never,
     external: { config: async () => config, env: {} },
   })
   const consumerInput = (f.consumer as unknown as { input: { native: () => unknown } }).input
@@ -57,7 +59,10 @@ it('creates and replies through the selected Channel runtime without using the C
   try {
     await f.consumer.policySet({ enabled: true, autoCreate: true, autoReply: true }, 0)
     await f.consumer.taskSettings.call('task-config-set', {
-      config: { defaults: { runtime: 'dsh', providerId: 'service', model: 'model' } },
+      config: {
+        externalRuntimePermissions: 'runtime-managed',
+        defaults: { runtime: 'dsh', providerId: 'service', model: 'model', projectId: 'project' },
+      },
       expectedRevision: 0,
     })
     await f.consumer.receive('incoming-1', message('message-1', 'hello'))
@@ -68,7 +73,7 @@ it('creates and replies through the selected Channel runtime without using the C
       )
     }, { timeout: 5000 })
     expect(workerStart).toHaveBeenCalledWith(
-      expect.objectContaining({ runtime: 'dsh', providerId: 'service', model: 'model' }),
+      expect.objectContaining({ runtime: 'dsh', providerId: 'service', model: 'model', cwd: '/tmp' }),
     )
     expect(prompt).toHaveBeenCalledOnce()
     expect(codex).not.toHaveBeenCalled()
@@ -194,6 +199,8 @@ it.each([
     bridge: () => undefined,
     nativeRequest: vi.fn() as never,
     cwd: '/tmp',
+    execution: { defaults: async () => ({ settings: {} }) } as never,
+    configuration: { validateProject: async () => {}, prepareProject: async () => ({ cwd: '/tmp' }) } as never,
     external: { config: async () => config, env: {} },
   })
   ;(f.consumer as unknown as { input: { native: () => unknown } }).input.native = () => native
@@ -206,7 +213,10 @@ it.each([
       rules: [{ id: 'commands', action: 'command', effect: 'allow', userIds: ['alice'] }],
     }, 0)
     await f.consumer.taskSettings.call('task-config-set', {
-      config: { defaults: { runtime: 'dsh', providerId: 'service', model: 'model' } },
+      config: {
+        externalRuntimePermissions: 'runtime-managed',
+        defaults: { runtime: 'dsh', providerId: 'service', model: 'model', projectId: 'project' },
+      },
       expectedRevision: 0,
     })
     await f.consumer.receive('incoming-permission', message('message-permission', 'hello'))
@@ -233,5 +243,77 @@ it.each([
   } finally {
     await native.close()
     workerStart.mockRestore()
+  }
+})
+
+it.each(['consent', 'project'] as const)('rechecks %s after the ACP process starts', async revoked => {
+  const f = await fixture(undefined, false)
+  const config = {
+    ...createDefaultHomeConfig(),
+    providers: [{
+      id: 'service',
+      kind: 'model-service' as const,
+      displayName: 'Service',
+      baseUrl: 'https://example.test/v1',
+      apiKeyEnv: 'KEY',
+      protocols: ['openai-completions' as const],
+      models: { shared: ['model'] },
+    }],
+    environmentVariables: [{ name: 'KEY', value: 'synthetic-key', enabled: true }],
+  }
+  let release!: (session: string) => void
+  const creating = new Promise<string>(resolve => {
+    release = resolve
+  })
+  const create = vi.fn(() => creating), prompt = vi.fn(), close = vi.fn(async () => {})
+  const worker = vi.spyOn(ChannelAcpWorker, 'start').mockImplementation(async () =>
+    ({
+      create,
+      close,
+      transport: { request: prompt, notify: async () => {}, closed: new Promise<void>(() => {}) },
+    }) as unknown as ChannelAcpWorker
+  )
+  let projectAvailable = true
+  const native = new ChannelNativeSessions({
+    bridge: () => undefined,
+    nativeRequest: vi.fn() as never,
+    cwd: '/tmp',
+    execution: { defaults: async () => ({ settings: { execution: 'workspace-write' } }) } as never,
+    configuration: {
+      validateProject: async () => {},
+      prepareProject: async () => {
+        if (!projectAvailable) throw new Error('PROJECT_UNAVAILABLE')
+        return { cwd: '/tmp' }
+      },
+    } as never,
+    external: { config: async () => config, env: {} },
+  })
+  ;(f.consumer as unknown as { input: { native: () => unknown } }).input.native = () => native
+  f.consumer.setNativeExtras(() => native)
+  const defaults = { runtime: 'dsh', providerId: 'service', model: 'model', projectId: 'project' }
+  try {
+    await f.consumer.policySet({ enabled: true, autoCreate: true }, 0)
+    await f.consumer.taskSettings.call('task-config-set', {
+      config: { externalRuntimePermissions: 'runtime-managed', defaults },
+      expectedRevision: 0,
+    })
+    await f.consumer.receive('revoked-during-start', message('revoked-during-start'))
+    await vi.waitFor(() => expect(create).toHaveBeenCalledOnce())
+    if (revoked === 'consent') {
+      await f.consumer.taskSettings.call('task-config-set', { config: { defaults }, expectedRevision: 1 })
+    } else projectAvailable = false
+    release('native-session')
+    await vi.waitFor(async () => {
+      await settle(f.consumer)
+      expect(f.consumer.status().jobs).toEqual(expect.arrayContaining([
+        expect.objectContaining({ state: 'reconciliation-required', code: 'EXTERNAL_EFFECT_UNCERTAIN' }),
+      ]))
+    })
+    expect(prompt).not.toHaveBeenCalled()
+    expect(close).toHaveBeenCalled()
+  } finally {
+    release?.('native-session')
+    await native.close()
+    worker.mockRestore()
   }
 })

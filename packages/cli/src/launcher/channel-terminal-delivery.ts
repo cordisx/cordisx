@@ -21,6 +21,7 @@ const callerFor = (generation: string): ChannelPluginIdentity => ({
 
 /** V3 fences older Hosts while a terminal delivery or a steered final remains unresolved. */
 export function channelTerminalSchema(state: ChannelConversationState): void {
+  if (state.schemaVersion === 4) return
   state.schemaVersion =
     Object.values(state.jobs).some(job => job.terminalDelivery || job.code === 'CHANNEL_STEER_FINAL_UNRESOLVED')
       ? 3
@@ -69,7 +70,7 @@ export function channelTurnSteerFence(state: ChannelConversationState, owner: Ch
 export function validateChannelTerminalDeliveries(state: ChannelConversationState): void {
   const owners = Object.values(state.jobs).filter(job => job.terminalDelivery)
   const unresolved = Object.values(state.jobs).filter(job => job.code === 'CHANNEL_STEER_FINAL_UNRESOLVED')
-  if ((owners.length > 0 || unresolved.length > 0) !== (state.schemaVersion === 3)) {
+  if (state.schemaVersion !== 4 && (owners.length > 0 || unresolved.length > 0) !== (state.schemaVersion === 3)) {
     throw new Error('INVALID_TERMINAL_DELIVERY_STORE')
   }
   if (unresolved.some(job => job.state !== 'reconciliation-required' || !job.sessionId || !job.turnId)) {

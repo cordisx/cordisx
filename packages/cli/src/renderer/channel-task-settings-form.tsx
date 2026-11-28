@@ -188,6 +188,18 @@ function taskSchema(
   const result = Schema.object(
     readback.config
       ? {
+        externalRuntimePermissions: label(
+          Schema.union([
+            choice('', zh ? '未启用' : 'Not enabled'),
+            choice('runtime-managed', zh ? '使用运行时自身权限' : 'Use runtime permissions'),
+          ]).description(
+            zh
+              ? '仅用于可信本地环境。外部运行时不继承 Codex 沙箱或审批策略，可能无需逐项审批；同一系统账号的进程可能访问数据并修改此设置。'
+              : 'Use only in a trusted local environment. External runtimes do not inherit the Codex sandbox or approval policy and may act without individual approval; processes under the same system account may access data and change this setting.',
+          ),
+          '外部运行时权限',
+          'External runtime permissions',
+        ),
         defaults: label(
           Schema.object(modelFields((value.defaults ?? {}) as Record<string, unknown>, true)),
           '新建默认',
@@ -421,6 +433,7 @@ export function ChannelTaskSettingsForm(props: {
             defaults: 'action.add',
             providerId: 'navigation.routes',
             runtime: 'navigation.routes',
+            externalRuntimePermissions: 'content.key',
             model: 'agent.turn-control',
             effort: 'agent.reasoning',
             fast: 'action.submit',

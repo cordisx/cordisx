@@ -1,5 +1,6 @@
 import { parseChannelTaskRecords } from './channel-task-records.js'
 import { isChannelExternalSession, parseChannelExternalRecords } from './channel-external-records.js'
+import { channelRuntimeStoreVersion } from './channel-runtime-store-version.js'
 import { taskProviderDestination } from './channel-task-provider-reference.js'
 import { validateChannelTerminalDeliveries } from './channel-terminal-delivery.js'
 import { type ChannelModelPriority, parseChannelModelPriority } from './channel-model-priority.js'
@@ -156,7 +157,7 @@ export interface ChannelConversationJob {
 }
 export interface ChannelConversationState {
   readonly contract: 'cordisx.channel-conversation-store/v1'
-  schemaVersion: 1 | 2 | 3
+  schemaVersion: 1 | 2 | 3 | 4
   revision: number
   policyRevision: number
   policy: ChannelConversationPolicy
@@ -247,12 +248,13 @@ export class ChannelConversationStore {
     try {
       const parsed = JSON.parse(await readFile(file, 'utf8')) as ChannelConversationState
       if (
-        parsed.contract !== value.contract || ![1, 2, 3].includes(parsed.schemaVersion)
+        parsed.contract !== value.contract || ![1, 2, 3, 4].includes(parsed.schemaVersion)
         || !Number.isSafeInteger(parsed.revision)
         || !Number.isSafeInteger(parsed.nextSequence) || typeof parsed.inputCursor !== 'string'
         || !parsed.bindings || !parsed.inputs || !parsed.jobs
       ) throw new Error('INVALID_CONVERSATION_STORE')
-      if (parsed.schemaVersion === 2 || parsed.schemaVersion === 3 && parsed.logicalContinuations !== undefined) {
+      channelRuntimeStoreVersion(parsed)
+      if (parsed.schemaVersion === 2 || parsed.schemaVersion >= 3 && parsed.logicalContinuations !== undefined) {
         parsed.logicalContinuations = parseLogicalContinuationState(parsed.logicalContinuations)
       } else if (parsed.schemaVersion === 1 && parsed.logicalContinuations !== undefined) {
         throw new Error('INVALID_CONVERSATION_STORE')
@@ -489,6 +491,8 @@ export class ChannelConversationStore {
       if (this.commitBarrier && !this.barrierReady) throw new Error('CONVERSATION_STORE_UNAVAILABLE')
       const value = structuredClone(this.value)
       result = update(value)
+      if (this.value.schemaVersion === 4) value.schemaVersion = 4
+      channelRuntimeStoreVersion(value)
       if (JSON.stringify(value) === JSON.stringify(this.value)) return
       value.revision += 1
       const temporary = this.file + '.' + randomUUID() + '.tmp'

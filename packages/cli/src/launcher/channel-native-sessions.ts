@@ -1,10 +1,8 @@
-import { channelNativeFailureCode } from './channel-native-failure.js'
 import { channelModelSelectionView } from './channel-model-selection-view.js'
 import { channelNativeExists, channelNativeLabel } from './channel-native-metadata.js'
 import type { ChannelNativeReconciliationResult, ChannelNativeTurnResult } from './channel-native-result.js'
 export type { ChannelNativeReconciliationResult, ChannelNativeTurnResult } from './channel-native-result.js'
 import { channelDispatchFence, channelModelPriorityProbes } from './channel-model-preflight.js'
-import { readChannelCompletion } from './channel-legacy-completion.js'
 import { channelPersonaTask } from './channel-memory-personas.js'
 import { channelUserMemoryAnalyzer } from './channel-user-memory-model.js'
 import type { ChannelEventRef, ChannelUserInput } from '@cordisx/channel-runtime'
@@ -57,7 +55,14 @@ import {
   channelExternalSessionLabel,
 } from './channel-external-dispatch-selection.js'
 import type { ChannelConversationStore } from './channel-conversation-store.js'
-import { sharedTerminalServices } from '../cli/terminal-shared-service.js'
+import { channelExternalServices } from './channel-external-catalog.js'
+import {
+  channelExternalExecutionPermitted,
+  channelExternalProject,
+  validateChannelTaskConfiguration,
+} from './channel-external-project.js'
+import { channelNativeCompletion } from './channel-native-completion.js'
+import { channelExternalPromptFence, selectChannelExternalSession } from './channel-external-authority.js'
 
 const object = (value: unknown): Record<string, unknown> =>
   value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : {}
@@ -273,10 +278,7 @@ export class ChannelNativeSessions {
       if (operation !== 'list' || !this.input.external) {
         return { status: 'unavailable', code: 'EXTERNAL_RUNTIME_UNAVAILABLE' }
       }
-      const providers = sharedTerminalServices(await this.input.external.config(), runtime).map(provider => ({
-        ...provider,
-        ...(provider.models[0] ? { defaultModelId: provider.models[0].id } : {}),
-      }))
+      const providers = channelExternalServices(await this.input.external.config(), runtime)
       return { status: 'ok', providers }
     }
     if (runtime !== undefined && runtime !== 'codex') {
@@ -319,7 +321,12 @@ export class ChannelNativeSessions {
     if (isChannelExternalSession(threadId)) {
       const session = this.external?.selection(threadId)
       if (!session) throw new Error('SESSION_NOT_FOUND')
-      return { runtime: session.runtime, providerId: session.providerId, model: session.model }
+      return {
+        runtime: session.runtime,
+        providerId: session.providerId,
+        model: session.model,
+        ...(session.projectId ? { projectId: session.projectId } : {}),
+      }
     }
     const metadata = await codexThreadMetadata(this.input, threadId)
     if (metadata?.id !== threadId) throw new Error('SESSION_NOT_FOUND')
@@ -374,23 +381,12 @@ export class ChannelNativeSessions {
     return this.input.configuration?.projects(caller) ?? Promise.reject(new Error('PROJECT_AUTHORITY_UNAVAILABLE'))
   }
   async validateTaskConfiguration(settings: import('./channel-task-config.js').ChannelTaskPatch, caller?: string) {
-    if (settings.runtime && settings.runtime !== 'codex') {
-      if (
-        (settings.runtime !== 'agy' && settings.runtime !== 'dsh' && settings.runtime !== 'claude-code')
-        || !this.external
-      ) {
-        throw new Error('EXTERNAL_RUNTIME_UNAVAILABLE')
-      }
-      if (settings.fast === true || settings.effort && settings.effort !== 'inherit' || settings.projectId) {
-        throw new Error('EXTERNAL_SETTINGS_UNAVAILABLE')
-      }
-      return
-    }
-    if (settings.fast !== undefined && !this.input.configuration) throw new Error('CHAT_CONFIGURATION_UNAVAILABLE')
-    if (settings.projectId) {
-      if (!this.input.configuration) throw new Error('PROJECT_AUTHORITY_UNAVAILABLE')
-      await this.input.configuration.validateProject(settings.projectId, caller)
-    }
+    await validateChannelTaskConfiguration({
+      settings,
+      available: !!this.external,
+      configuration: this.input.configuration,
+      caller,
+    })
   }
   async configurationRevision(threadId: string) {
     if (!this.input.configuration) throw new Error('CHAT_CONFIGURATION_UNAVAILABLE')
@@ -412,17 +408,15 @@ export class ChannelNativeSessions {
       return { status: 'rejected', reason: 'runtime-change-requires-new-session' }
     }
     if (externalSession) {
-      if (
-        !settings.providerId || !settings.model || settings.fast === true
-        || settings.effort && settings.effort !== 'inherit' || settings.projectId
-      ) {
-        return { status: 'rejected', reason: 'external-settings-unavailable' }
-      }
-      return await this.external!.select(
-        threadId,
-        { providerId: settings.providerId, model: settings.model },
-        () => beforeEffect?.() ?? Promise.resolve(true),
-      )
+      return await selectChannelExternalSession({
+        sessions: this.external!,
+        store: this.externalStore!,
+        session: externalSession,
+        settings,
+        preferences: this.input.execution,
+        configuration: this.input.configuration,
+        beforeEffect,
+      })
     }
     if (!await this.idle(threadId)) return { status: 'rejected', reason: 'thread-not-idle' }
     const current = await this.taskSelection(threadId)
@@ -703,6 +697,7 @@ export class ChannelNativeSessions {
       ...(sessionId ? { sessionId } : {}),
       ...(sessionId && isChannelExternalSession(sessionId) ? { session: this.external?.record(sessionId) } : {}),
       ...(settings ? { settings } : {}),
+      ...(creationOverrides ? { creationOverrides } : {}),
       hasExternal: !!this.external,
       hasContinuation: !!(continuation || logicalHistory || logicalHandoff),
     })
@@ -771,6 +766,23 @@ export class ChannelNativeSessions {
           this.sources.delete(operationId)
           return { state: 'failed', code: 'SELECTION_REQUIRED' }
         }
+        const project = await channelExternalProject({
+          configuration: this.input.configuration,
+          projectId: settings?.projectId,
+          session: sessionId ? this.external.record(sessionId) : undefined,
+        })
+        if ('code' in project) {
+          this.sources.delete(operationId)
+          return { state: 'failed', code: project.code }
+        }
+        if (this.externalStore?.snapshot().taskConfig.externalRuntimePermissions !== 'runtime-managed') {
+          this.sources.delete(operationId)
+          return { state: 'failed', code: 'EXTERNAL_RUNTIME_CONSENT_REQUIRED' }
+        }
+        if (!await channelExternalExecutionPermitted(this.input.execution, creationOverrides)) {
+          this.sources.delete(operationId)
+          return { state: 'failed', code: 'EXTERNAL_EXECUTION_SETTINGS_UNAVAILABLE' }
+        }
         let ticket: string | undefined
         try {
           ticket = await channelAttachmentTicket(message)
@@ -799,9 +811,17 @@ export class ChannelNativeSessions {
         const result = await this.external.start({
           operationId,
           ...(sessionId ? { sessionId } : { runtime: externalRuntime, providerId: providerId!, model: model! }),
-          cwd: this.input.cwd,
+          ...project,
           prompt: [prompt, attachments.text].filter(Boolean).join('\n'),
           images,
+          beforePrompt: channelExternalPromptFence(this.externalStore!, this.input, this.external, {
+            operationId,
+            event,
+            sessionId,
+            project,
+            creationOverrides,
+            beforeDispatch,
+          }),
           ...(signal ? { signal } : {}),
         })
         if (result.state === 'running' && result.sessionId && capsule && this.personaRegistry) {
@@ -949,9 +969,10 @@ export class ChannelNativeSessions {
     }
   }
   async reconcile(operationId: string): Promise<ChannelNativeReconciliationResult> {
+    const state = this.externalStore?.snapshot()
     if (
-      this.externalStore
-      && Object.values(this.externalStore.snapshot().externalTurns ?? {}).some(turn => turn.operationId === operationId)
+      state && (Object.values(state.externalTurns ?? {}).some(turn => turn.operationId === operationId)
+        || Object.values(state.externalSessions ?? {}).some(session => session.creationOperationId === operationId))
     ) {
       return this.external!.reconcile(operationId)
     }
@@ -973,28 +994,7 @@ export class ChannelNativeSessions {
       return { state: 'reconciliation-required', code: 'NATIVE_EFFECT_UNCERTAIN' }
     }
   }
-  async completion(sessionId: string, turnId: string, includeFinal = false): Promise<{
-    readonly state: 'running' | 'completed' | 'failed' | 'uncertain'
-    readonly text?: string
-    readonly code?: string
-  }> {
-    if (isChannelExternalSession(sessionId)) {
-      const result = this.external?.completion(sessionId, turnId, includeFinal)
-        ?? { state: 'uncertain' as const, code: 'NATIVE_EFFECT_UNCERTAIN' }
-      if (result.state !== 'running') {
-        for (const [id, entry] of this.sources) {
-          if (entry.threadId === sessionId && entry.turnId === turnId) this.sources.delete(id)
-        }
-      }
-      return result
-    }
-    const turn = await codexTurn(this.input, sessionId, turnId)
-    if (!turn || ['inProgress', 'running'].includes(String(turn.status))) return { state: 'running' }
-    for (const [id, entry] of this.sources) {
-      if (entry.threadId === sessionId && entry.turnId === turnId) this.sources.delete(id)
-    }
-    if (turn.status !== 'completed') return { state: 'failed', code: channelNativeFailureCode(turn) }
-    if (!includeFinal) return { state: 'completed' }
-    return readChannelCompletion(this.input.nativeRequest, sessionId, turnId)
+  completion(sessionId: string, turnId: string, includeFinal = false, reaction = false) {
+    return channelNativeCompletion(this.input, this.external, this.sources, sessionId, turnId, includeFinal, reaction)
   }
 }

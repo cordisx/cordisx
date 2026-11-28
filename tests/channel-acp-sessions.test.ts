@@ -9,6 +9,82 @@ import { ChannelConversationStore } from '../packages/cli/src/launcher/channel-c
 
 afterEach(() => vi.restoreAllMocks())
 
+it('retains an AGY session data identity after the CordisX home path changes', async () => {
+  const root = await mkdtemp(path.join(os.tmpdir(), 'cx-agy-move-'))
+  const file = path.join(root, 'state.json')
+  const config = {
+    ...createDefaultHomeConfig(),
+    providers: [{
+      id: 'fixture',
+      kind: 'model-service' as const,
+      displayName: 'Fixture',
+      baseUrl: 'https://example.test',
+      apiKeyEnv: 'KEY',
+      protocols: ['google-generative-ai' as const],
+      models: { shared: ['model'] },
+    }],
+    environmentVariables: [{ name: 'KEY', value: 'synthetic', enabled: true }],
+  }
+  const resume = vi.fn(async () => {})
+  const start = vi.spyOn(ChannelAcpWorker, 'start').mockImplementation(async () =>
+    ({
+      create: async () => 'native-session',
+      resume,
+      close: async () => {},
+      transport: {
+        request: async () => ({ stopReason: 'end_turn' }),
+        notify: async () => {},
+        closed: new Promise<void>(() => {}),
+      },
+    }) as unknown as ChannelAcpWorker
+  )
+  let store = await ChannelConversationStore.open(file)
+  let sessions = new ChannelAcpSessions({
+    store,
+    config: async () => config,
+    env: {},
+    agyAppDataDir: 'original-profile',
+    onDispatch: () => {},
+  })
+  try {
+    const first = await sessions.start({
+      operationId: 'first',
+      runtime: 'agy',
+      providerId: 'fixture',
+      model: 'model',
+      cwd: root,
+      prompt: 'first',
+    })
+    await vi.waitFor(() => expect(sessions.completion(first.sessionId!, first.turnId!, false).state).toBe('completed'))
+    await sessions.close()
+    await store.close()
+    store = await ChannelConversationStore.open(file)
+    sessions = new ChannelAcpSessions({
+      store,
+      config: async () => config,
+      env: {},
+      agyAppDataDir: 'relocated-profile',
+      onDispatch: () => {},
+    })
+    const second = await sessions.start({
+      operationId: 'second',
+      sessionId: first.sessionId,
+      cwd: root,
+      prompt: 'continue',
+    })
+    expect(second.state).toBe('running')
+    expect(start.mock.calls.at(-1)?.[0].agyAppDataDir).toBe('original-profile')
+    expect(resume).toHaveBeenCalledOnce()
+    await vi.waitFor(() =>
+      expect(sessions.completion(second.sessionId!, second.turnId!, false).state).toBe('completed')
+    )
+  } finally {
+    await sessions.close()
+    await store.close()
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
 async function fixture() {
   const root = await mkdtemp(path.join(os.tmpdir(), 'cx-acp-session-'))
   const file = path.join(root, 'state.json')
@@ -155,6 +231,42 @@ it('keeps a lost native result uncertain and does not dispatch another message t
     const next = await f.sessions.start({ operationId: 'next', sessionId, cwd: f.root, prompt: 'continue' })
     expect(next.state).toBe('failed')
     expect(f.request).toHaveBeenCalledTimes(1)
+  } finally {
+    await f.sessions.close()
+    await f.store.close()
+    await rm(f.root, { recursive: true, force: true })
+  }
+})
+
+it('does not send a prompt when the persisted session selection changes before dispatch', async () => {
+  const f = await fixture()
+  try {
+    const started = await f.start()
+    f.resolve({ stopReason: 'end_turn' })
+    await vi.waitFor(() =>
+      expect(f.sessions.completion(started.sessionId!, started.turnId!, false).state).toBe('completed')
+    )
+    await f.store.mutate(state => {
+      state.taskConfig = { ...state.taskConfig, externalRuntimePermissions: 'runtime-managed' }
+    })
+    let fences = 0
+    const result = await f.sessions.start({
+      operationId: 'changed-session',
+      sessionId: started.sessionId,
+      cwd: f.root,
+      prompt: 'continue',
+      beforePrompt: async () => {
+        if (++fences === 3) {
+          await f.store.mutate(state => {
+            state.externalSessions![started.sessionId!]!.model = 'model-2'
+          })
+        }
+        const state = f.store.snapshot()
+        return { revision: state.taskConfigRevision, policyRevision: state.policyRevision }
+      },
+    })
+    expect(result).toMatchObject({ state: 'failed', code: 'EXTERNAL_AUTHORITY_CHANGED' })
+    expect(f.request).toHaveBeenCalledOnce()
   } finally {
     await f.sessions.close()
     await f.store.close()

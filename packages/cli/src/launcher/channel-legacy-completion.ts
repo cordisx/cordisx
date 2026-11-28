@@ -1,13 +1,18 @@
 import type { NativeBridgeMethod } from './native-submission-control-server.js'
 import { JsonLineRpcError } from '../providers/json-line-rpc.js'
+import { isSilentReactionTurn } from './channel-reaction-completion.js'
 
 const object = (value: unknown): Record<string, unknown> =>
   value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : {}
 
-type Completion = { state: 'completed' | 'failed'; text?: string; code?: string }
+type Completion = { state: 'completed' | 'failed'; text?: string; code?: string; silentReaction?: boolean }
 
 /** Keep the legacy unphased fallback distinct from a native final-answer marker. */
-function completionFromItems(items: readonly Record<string, unknown>[], complete: boolean): Completion {
+function completionFromItems(
+  items: readonly Record<string, unknown>[],
+  complete: boolean,
+  reaction: boolean,
+): Completion {
   if (!complete) return { state: 'failed', code: 'NATIVE_FINAL_MESSAGE_UNAVAILABLE' }
   const last = items.at(-1)
   if (last?.type === 'agentMessage' && last.phase === 'final_answer') {
@@ -21,6 +26,9 @@ function completionFromItems(items: readonly Record<string, unknown>[], complete
     return { state: 'completed', text: parts.join('\n') }
   }
   const messages = items.filter(item => item.type === 'agentMessage')
+  if (reaction && messages.length === 0 && isSilentReactionTurn(items)) {
+    return { state: 'completed', silentReaction: true }
+  }
   const candidate = messages[0]
   if (
     messages.length === 1 && candidate !== undefined && candidate === items.at(-1)
@@ -36,6 +44,7 @@ export async function legacyChannelCompletion(
   request: (method: NativeBridgeMethod, params: Readonly<Record<string, unknown>>) => Promise<unknown>,
   sessionId: string,
   turnId: string,
+  reaction = false,
 ): Promise<Completion> {
   let cursor: string | undefined
   const seen = new Set<string>(), deadline = Date.now() + 45_000
@@ -62,7 +71,7 @@ export async function legacyChannelCompletion(
         ) {
           return { state: 'failed', code: 'NATIVE_ITEMS_UNAVAILABLE' }
         }
-        return completionFromItems(matching.items.map(object), true)
+        return completionFromItems(matching.items.map(object), true, reaction)
       }
     } catch (error) {
       if (error instanceof JsonLineRpcError && error.message === 'RPC line exceeds maximum size') {
@@ -85,6 +94,7 @@ export async function readChannelCompletion(
   request: (method: NativeBridgeMethod, params: Readonly<Record<string, unknown>>) => Promise<unknown>,
   sessionId: string,
   turnId: string,
+  reaction = false,
 ): Promise<Completion> {
   // Fetch items only for this exact completed turn; never load another chat's transcript.
   let cursor: string | undefined
@@ -106,7 +116,7 @@ export async function readChannelCompletion(
       // Some versions advertise the item method but reject it as unsupported.
       // Fall back only on first-page method-not-found; other failures retain their outcome.
       if (object(error).rpcCode !== -32601 || cursor !== undefined) throw error
-      return legacyChannelCompletion(request, sessionId, turnId)
+      return legacyChannelCompletion(request, sessionId, turnId, reaction)
     }
     if (!Array.isArray(result.data)) return { state: 'failed', code: 'NATIVE_ITEMS_UNAVAILABLE' }
     for (const raw of result.data) {
@@ -132,5 +142,5 @@ export async function readChannelCompletion(
     if (result.nextCursor === cursor) break
     cursor = result.nextCursor
   }
-  return completionFromItems(items, complete)
+  return completionFromItems(items, complete, reaction)
 }

@@ -4,6 +4,7 @@ import {
   isChannelExternalSession,
 } from './channel-external-records.js'
 import type { ChannelTaskPatch } from './channel-task-config.js'
+import type { ChatExecutionSettings } from '../chat-execution-settings.js'
 
 const object = (value: unknown): Record<string, unknown> =>
   value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : {}
@@ -34,6 +35,7 @@ export function channelExternalDispatchSelection(input: {
   sessionId?: string
   session?: ChannelExternalSession | undefined
   settings?: ChannelTaskPatch
+  creationOverrides?: ChatExecutionSettings | undefined
   hasExternal: boolean
   hasContinuation: boolean
 }) {
@@ -43,6 +45,11 @@ export function channelExternalDispatchSelection(input: {
   if (sessionId && isChannelExternalSession(sessionId) && !session) return { error: 'EXTERNAL_SESSION_UNAVAILABLE' }
   if (settings?.runtime && settings.runtime !== 'codex' && !external) return { error: 'EXTERNAL_RUNTIME_UNAVAILABLE' }
   if (external && (!input.hasExternal || input.hasContinuation)) return { error: 'EXTERNAL_CONTINUATION_UNAVAILABLE' }
+  if (
+    external && Object.values(input.creationOverrides ?? {}).some(value => value !== undefined && value !== 'inherit')
+  ) {
+    return { error: 'EXTERNAL_EXECUTION_SETTINGS_UNAVAILABLE' }
+  }
   if (session && settings?.runtime && settings.runtime !== session.runtime) {
     return { error: 'RUNTIME_CHANGE_REQUIRES_NEW_SESSION' }
   }

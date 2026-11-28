@@ -12,6 +12,7 @@ import { mergeHomeEnvironment } from '../config/home-config-environment.js'
 import type { HomeConfig } from '../config/home-config.js'
 import { AcpTransport, type AcpTransportHandlers } from './acp-transport.js'
 import { channelAcpMcp } from './channel-acp-mcp.js'
+import { channelAcpEnvironment } from './channel-acp-environment.js'
 import { startChannelClaudeRoute } from './channel-claude-route.js'
 import type { ChannelExternalRuntime } from './channel-external-records.js'
 
@@ -69,10 +70,11 @@ export class ChannelAcpWorker {
       'acp',
     )
     if (!selected) throw new Error('MODEL_SERVICE_UNAVAILABLE')
-    const env = { ...selected.environment }
+    const service = input.config.providers.find(item => item.kind === 'model-service' && item.id === input.providerId)
+    if (!service || service.kind !== 'model-service') throw new Error('MODEL_SERVICE_UNAVAILABLE')
+    const env = channelAcpEnvironment(selected.environment, input.runtime, service.apiKeyEnv)
     let claudeRoute: { baseUrl: string; key: string } | undefined
     if (input.runtime === 'claude-code') {
-      const service = input.config.providers.find(item => item.kind === 'model-service' && item.id === input.providerId)
       const key = selected.environment.ANTHROPIC_AUTH_TOKEN
       if (
         !service || service.kind !== 'model-service' || !key || /[\r\n\0]/u.test(key)
@@ -186,7 +188,7 @@ export class ChannelAcpWorker {
       } else if (claudeRoute) {
         relay = await startChannelClaudeRoute(claudeRoute.baseUrl, claudeRoute.key)
       }
-      if (input.agyAppDataDir !== undefined && !/^[A-Za-z0-9._-]{1,100}$/u.test(input.agyAppDataDir)) {
+      if (input.agyAppDataDir !== undefined && !/^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/u.test(input.agyAppDataDir)) {
         throw new Error('ACP_APP_DATA_DIRECTORY_INVALID')
       }
       const { transport, initialization } = await AcpTransport.start({
