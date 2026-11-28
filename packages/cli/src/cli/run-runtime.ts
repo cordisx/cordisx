@@ -24,6 +24,8 @@ export interface CordisXCliRuntime {
   readonly internalAgyGatewayPolicy?: typeof import('./terminal-agy-policy.js').assertAgyGatewayPolicy
   /** Test-only native Antigravity App process seam. */
   readonly internalAgyDesktop?: import('./agy-desktop-command.js').AgyDesktopProcess
+  /** Test-only native DeepSeek Harness Desktop process seam. */
+  readonly internalDshDesktop?: import('./dsh-desktop-command.js').DshDesktopProcess
   /** Test-only app installation destination. */
   readonly internalAppOutput?: import('../app-launcher/runtime-install.js').AppCommandOutputOptions
   /** Test-only exact-path replacement for `/usr/bin/open`. */

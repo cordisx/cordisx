@@ -20,6 +20,7 @@ cordisx start --mode cli claude-code -s aiden -m gpt-6.1-sol
 cordisx start --mode cli agy -s SERVICE -m MODEL
 cordisx start --mode cli dsh -s SERVICE -m MODEL -- headless 'Explain this project'
 cordisx start --mode app agy --service SERVICE
+cordisx start --mode app dsh
 cordisx start --mode cli --list
 ```
 
@@ -68,10 +69,15 @@ restarted. Administrator gateway policy takes precedence; conflicting policy
 prevents an explicitly selected service from starting.
 
 DeepSeek Harness accepts the supported declared provider protocols through its
-`headless` and `acp` profiles. An explicit `--patch` cannot override a selected
-CordisX service. Its shipped CLI has no interactive TUI profile. DSH Web and
-Desktop manage their own profiles and providers; this integration does not
-import or overwrite those provider lists.
+`headless` and `acp` profiles, and an explicit `--patch` cannot override a
+selected CordisX service. The shipped CLI does not include an interactive TUI
+profile. DSH Web and Desktop manage their own profiles and providers, and this
+integration does not import or overwrite those provider lists. Running
+`cordisx start --mode app dsh` opens the installed Desktop App with its existing
+profile, where you can choose a provider and model. For a custom installation,
+you can use `--executable`. DSH also supports
+[providers supplied through a home patch](https://github.com/deepseek-ai/deepseek-harness/blob/master/docs/user/guide/providers.md#providers-supplied-by-a-deployment),
+which affects all DSH profiles and is not automatically changed here.
 
 Install a missing runtime using its official instructions: [Claude Code](https://code.claude.com/docs/en/setup),
 [Antigravity CLI](https://antigravity.google/docs/cli-getting-started),

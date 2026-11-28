@@ -605,6 +605,12 @@ export function parseCordisXCli(argv: readonly string[]): CordisXCliInvocation {
     if (options.provider !== undefined) {
       throw new CordisXCliParseError('conflicting-options', '--provider and --service cannot be combined')
     }
+    if (selectedApp === 'dsh') {
+      throw new CordisXCliParseError(
+        'unsupported-option',
+        'DeepSeek Harness Desktop manages its model services in the App',
+      )
+    }
     if (selectedApp === 'agy' && options.model !== undefined) {
       throw new CordisXCliParseError('unsupported-option', 'Antigravity App selects its model in the App')
     }

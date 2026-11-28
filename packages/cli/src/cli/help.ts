@@ -3,6 +3,7 @@ export const HELP = `Usage:
   cordisx start|status|logs|stop|restart [app] [profile] [options]
   cordisx start --mode cli [codex|claude-code|agy|dsh] [-s SERVICE -m MODEL] [-- client-arguments...]
   cordisx start --mode app agy [--service SERVICE]
+  cordisx start --mode app dsh
   cordisx app [check|update]
   cordisx skills <install|update> [source] [--client codex|claude-code|both]
   cordisx setup

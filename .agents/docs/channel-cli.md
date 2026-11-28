@@ -1038,6 +1038,12 @@ the whole configuration with a revision check: retain existing scopes and
 permissions in the submitted configuration. A missing or unavailable project
 stops the new dispatch before starting a runtime.
 
+If neither a provider nor a model is selected for an external runtime, new
+sessions use the first compatible provider and its first model in the current
+catalog. Catalog order may change, and this selection is not a health-based
+fallback. Explicitly choose the runtime, provider, model and project when the
+target must remain fixed.
+
 `CLAUDE_ACP_ADAPTER_UNAVAILABLE`, `AGY_ACP_UNAVAILABLE`, and `DSH_ACP_UNAVAILABLE`
 mean the relevant executable is missing or incompatible; follow the
 [installation guide](terminal-model-services.md). A Claude managed-policy
