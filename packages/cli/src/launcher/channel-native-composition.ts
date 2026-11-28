@@ -6,6 +6,7 @@ import type { ChatExecutionPreferences } from './chat-execution-preferences.js'
 import { ChannelNativeSessions } from './channel-native-sessions.js'
 import { configuredChannelCliContext } from './channel-cli-context.js'
 import { acquireChannelLogicalNativeLease } from './channel-logical-native-lease.js'
+import { loadHomeConfig } from '../config/home-config.js'
 
 /** Compose the Channel native seam from the same authority as ordinary model tools. */
 export function createChannelNativeSession(input: {
@@ -49,6 +50,14 @@ export function createChannelNativeSession(input: {
     subscribeContinuationEvents: listener => control.subscribeContinuationEvents(listener),
     respondApproval: value => control.respondNativeApproval(value),
     cwd: options.managedCatalog?.homeDir ?? path.dirname(input.codexHome),
+    ...(options.managedCatalog
+      ? {
+        external: {
+          config: () => loadHomeConfig(path.join(options.managedCatalog!.homeDir, 'config.json')),
+          env: { ...process.env, ...options.nativeDiscoveryEnvironment, CORDISX_HOME: options.managedCatalog.homeDir },
+        },
+      }
+      : {}),
     ...(options.managedCatalog
       ? { cli: configuredChannelCliContext(options.managedCatalog.homeDir, options.managedCatalog.profileId) }
       : {}),

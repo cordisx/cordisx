@@ -32,6 +32,13 @@ export class ChannelTaskSettingsWorkflow {
         ? { settings: object(value.pending ?? value.settings) as ChannelTaskPatch }
         : { config: value.config as ChannelTaskConfig }),
       providers: (Array.isArray(models.providers) ? models.providers : []) as ChannelTaskFormReadback['providers'],
+      ...(Array.isArray(models.runtimes)
+        ? {
+          runtimes: models.runtimes.filter(item =>
+            typeof object(item).id === 'string' && Array.isArray(object(item).providers)
+          ) as NonNullable<ChannelTaskFormReadback['runtimes']>,
+        }
+        : {}),
       projects: (Array.isArray(models.projects) ? models.projects : []) as NonNullable<
         ChannelTaskFormReadback['projects']
       >,

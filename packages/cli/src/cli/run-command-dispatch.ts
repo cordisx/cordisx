@@ -178,6 +178,11 @@ export async function prepareCliCommand(
     await runClaudeDesktopCommand(parsedInvocation as Parameters<typeof runClaudeDesktopCommand>[0], runtime)
     return
   }
+  if ('app' in parsedInvocation && parsedInvocation.app === 'agy') {
+    const { runAgyDesktopCommand } = await import('./agy-desktop-command.js')
+    await runAgyDesktopCommand(parsedInvocation as Parameters<typeof runAgyDesktopCommand>[0], runtime)
+    return
+  }
   const internalForeground = [
     runtime.internalRunInjectedHost,
     runtime.internalAgentHistoryHost,

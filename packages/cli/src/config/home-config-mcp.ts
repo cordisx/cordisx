@@ -16,7 +16,9 @@ export type McpServer =
   }>
 export interface HomeMcpConfig {
   readonly servers: Readonly<Record<string, McpServer>>
-  readonly apps?: Readonly<Partial<Record<'codex' | 'claude-code', Readonly<Record<string, McpServer | null>>>>>
+  readonly apps?: Readonly<
+    Partial<Record<'codex' | 'claude-code' | 'agy' | 'dsh', Readonly<Record<string, McpServer | null>>>>
+  >
 }
 
 function object(value: unknown, label: string): Record<string, unknown> {
@@ -92,7 +94,7 @@ export function parseHomeMcpConfig(input: unknown): HomeMcpConfig | undefined {
   const base = servers(config.servers ?? {}, 'config.mcp.servers', false) as Record<string, McpServer>
   if (config.apps === undefined) return { servers: base }
   const apps = object(config.apps, 'config.mcp.apps')
-  if (Object.keys(apps).some(key => !['codex', 'claude-code'].includes(key))) {
+  if (Object.keys(apps).some(key => !['codex', 'claude-code', 'agy', 'dsh'].includes(key))) {
     throw new Error('config.mcp.apps contains an unsupported app')
   }
   return {
@@ -104,7 +106,7 @@ export function parseHomeMcpConfig(input: unknown): HomeMcpConfig | undefined {
 }
 export function mcpServersForApp(
   config: HomeMcpConfig | undefined,
-  app: 'codex' | 'claude-code',
+  app: 'codex' | 'claude-code' | 'agy' | 'dsh',
 ): Readonly<Record<string, McpServer>> {
   const merged = { ...config?.servers, ...config?.apps?.[app] }
   return Object.fromEntries(Object.entries(merged).filter((entry): entry is [string, McpServer] => entry[1] !== null))

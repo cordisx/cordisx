@@ -1,0 +1,202 @@
+import { mkdtemp, readFile, rm } from 'node:fs/promises'
+import os from 'node:os'
+import path from 'node:path'
+import { afterEach, expect, it, vi } from 'vitest'
+import { createDefaultHomeConfig } from '../packages/cli/src/config/home-config.js'
+import { ChannelAcpSessions } from '../packages/cli/src/launcher/channel-acp-sessions.js'
+import { ChannelAcpWorker } from '../packages/cli/src/launcher/channel-acp-worker.js'
+import { ChannelConversationStore } from '../packages/cli/src/launcher/channel-conversation-store.js'
+
+afterEach(() => vi.restoreAllMocks())
+
+async function fixture() {
+  const root = await mkdtemp(path.join(os.tmpdir(), 'cx-acp-session-'))
+  const file = path.join(root, 'state.json')
+  const store = await ChannelConversationStore.open(file)
+  const config = {
+    ...createDefaultHomeConfig(),
+    providers: [{
+      id: 'fixture',
+      kind: 'model-service' as const,
+      displayName: 'Fixture',
+      baseUrl: 'https://fixture.example/v1',
+      apiKeyEnv: 'KEY',
+      protocols: ['openai-completions' as const],
+      models: { shared: ['model', 'model-2'] },
+    }],
+    environmentVariables: [{ name: 'KEY', value: 'PRIVATE_TEST_KEY', enabled: true }],
+  }
+  let resolve!: (value: { stopReason: string }) => void
+  let reject!: (error: Error) => void
+  const prompt = new Promise<{ stopReason: string }>((yes, no) => {
+    resolve = yes
+    reject = no
+  })
+  const request = vi.fn(() => prompt)
+  let handlers: Parameters<typeof ChannelAcpWorker.start>[0]['handlers'] | undefined
+  const close = vi.fn(async () => {})
+  const worker = {
+    create: vi.fn(async () => 'native-session'),
+    resume: vi.fn(async () => {}),
+    close,
+    transport: { request, notify: vi.fn(async () => {}), closed: new Promise<void>(() => {}) },
+  } as unknown as ChannelAcpWorker
+  vi.spyOn(ChannelAcpWorker, 'start').mockImplementation(async input => {
+    handlers = input.handlers
+    return worker
+  })
+  const dispatched = vi.fn()
+  const sessions = new ChannelAcpSessions({ store, config: async () => config, env: {}, onDispatch: dispatched })
+  const start = () =>
+    sessions.start({
+      operationId: 'operation',
+      runtime: 'dsh',
+      providerId: 'fixture',
+      model: 'model',
+      cwd: root,
+      prompt: 'hello',
+    })
+  return {
+    root,
+    file,
+    store,
+    sessions,
+    worker,
+    request,
+    dispatched,
+    start,
+    resolve,
+    reject,
+    get handlers() {
+      return handlers!
+    },
+  }
+}
+
+it('records a turn before dispatch, stores only its final segment, and refuses duplicate operations', async () => {
+  const f = await fixture()
+  try {
+    const started = await f.start()
+    expect(started.state).toBe('running')
+    const sessionId = started.sessionId!, turnId = started.turnId!
+    expect(f.store.snapshot().externalTurns?.[turnId]).toMatchObject({ state: 'dispatching', operationId: 'operation' })
+    expect(f.dispatched).toHaveBeenCalledWith('operation', sessionId, turnId)
+    f.handlers.update({
+      sessionId: 'native-session',
+      update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'intermediate' } },
+    })
+    f.handlers.update({
+      sessionId: 'native-session',
+      update: { sessionUpdate: 'tool_call', toolCallId: 'tool', title: 'Tool' },
+    })
+    f.handlers.update({
+      sessionId: 'native-session',
+      update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'final' } },
+    })
+    f.resolve({ stopReason: 'end_turn' })
+    await vi.waitFor(() =>
+      expect(f.sessions.completion(sessionId, turnId, true)).toEqual({ state: 'completed', text: 'final' })
+    )
+    expect(await readFile(f.file, 'utf8')).not.toContain('PRIVATE_TEST_KEY')
+    const duplicate = await f.sessions.start({ operationId: 'operation', sessionId, cwd: f.root, prompt: 'duplicate' })
+    expect(duplicate.state).not.toBe('running')
+    expect(f.request).toHaveBeenCalledTimes(1)
+  } finally {
+    await f.sessions.close()
+    await f.store.close()
+    await rm(f.root, { recursive: true, force: true })
+  }
+})
+
+it.each([true, false])('checks native image support before dispatch: %s', async supported => {
+  const f = await fixture()
+  ;(f.worker as unknown as { supportsImageInput: () => boolean }).supportsImageInput = () => supported
+  const image = { type: 'image' as const, mimeType: 'image/png', data: 'cHJpdmF0ZS1pbWFnZQ==' }
+  try {
+    const started = await f.sessions.start({
+      operationId: 'image-operation',
+      runtime: 'dsh',
+      providerId: 'fixture',
+      model: 'model',
+      cwd: f.root,
+      prompt: 'describe',
+      images: [image],
+    })
+    if (supported) {
+      expect(started.state).toBe('running')
+      expect(f.request).toHaveBeenCalledWith('session/prompt', {
+        sessionId: 'native-session',
+        prompt: [{ type: 'text', text: 'describe' }, image],
+      })
+      f.resolve({ stopReason: 'end_turn' })
+      await vi.waitFor(() =>
+        expect(f.sessions.completion(started.sessionId!, started.turnId!, false).state).toBe('completed')
+      )
+      expect(await readFile(f.file, 'utf8')).not.toContain(image.data)
+    } else {
+      expect(started).toMatchObject({ state: 'failed', code: 'EXTERNAL_IMAGE_INPUT_UNAVAILABLE' })
+      expect(f.dispatched).not.toHaveBeenCalled()
+      expect(f.request).not.toHaveBeenCalled()
+    }
+  } finally {
+    await f.sessions.close()
+    await f.store.close()
+    await rm(f.root, { recursive: true, force: true })
+  }
+})
+
+it('keeps a lost native result uncertain and does not dispatch another message to that session', async () => {
+  const f = await fixture()
+  try {
+    const started = await f.start()
+    const sessionId = started.sessionId!, turnId = started.turnId!
+    f.reject(new Error('connection lost'))
+    await vi.waitFor(() => expect(f.sessions.completion(sessionId, turnId, false).state).toBe('uncertain'))
+    const next = await f.sessions.start({ operationId: 'next', sessionId, cwd: f.root, prompt: 'continue' })
+    expect(next.state).toBe('failed')
+    expect(f.request).toHaveBeenCalledTimes(1)
+  } finally {
+    await f.sessions.close()
+    await f.store.close()
+    await rm(f.root, { recursive: true, force: true })
+  }
+})
+
+it('reports a setup failure before dispatch without inventing an uncertain turn', async () => {
+  const f = await fixture()
+  try {
+    vi.mocked(ChannelAcpWorker.start).mockRejectedValueOnce(new Error('ACP_MCP_HTTP_UNSUPPORTED'))
+    expect(await f.start()).toEqual({ state: 'failed', code: 'ACP_MCP_HTTP_UNSUPPORTED' })
+    expect(f.dispatched).not.toHaveBeenCalled()
+    expect(Object.values(f.store.snapshot().externalTurns ?? {})).toHaveLength(0)
+    expect(Object.values(f.store.snapshot().externalSessions ?? {})[0]).toMatchObject({ state: 'unknown' })
+  } finally {
+    await f.sessions.close()
+    await f.store.close()
+    await rm(f.root, { recursive: true, force: true })
+  }
+})
+
+it('rechecks Channel authority after starting the replacement worker and before resuming a session', async () => {
+  const f = await fixture()
+  try {
+    const started = await f.start()
+    f.resolve({ stopReason: 'end_turn' })
+    await vi.waitFor(() =>
+      expect(f.sessions.completion(started.sessionId!, started.turnId!, false).state).toBe('completed')
+    )
+    const fence = vi.fn(async () => {
+      expect(f.sessions.selection(started.sessionId!)?.model).toBe('model')
+      return fence.mock.calls.length === 1
+    })
+    const selected = await f.sessions.select(started.sessionId!, { providerId: 'fixture', model: 'model-2' }, fence)
+    expect(selected).toEqual({ status: 'rejected', reason: 'selection-busy' })
+    expect(fence).toHaveBeenCalledTimes(2)
+    expect(f.worker.resume).not.toHaveBeenCalled()
+    expect(f.sessions.record(started.sessionId!)).toMatchObject({ state: 'ready', model: 'model' })
+  } finally {
+    await f.sessions.close()
+    await f.store.close()
+    await rm(f.root, { recursive: true, force: true })
+  }
+})

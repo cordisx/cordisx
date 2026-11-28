@@ -211,3 +211,42 @@ it('names Claude Code correctly when its installation is missing', async () => {
   expect(error.message).toContain('Claude Code CLI was not found')
   expect(error.message).not.toContain('@openai/codex')
 })
+
+it('gives the ACP adapter installation command when it is missing', async () => {
+  const f = await fixture()
+  const error = await checkTerminalClient('claude-agent-acp', {
+    ...f,
+    client: 'claude-code',
+    env: { ...f.env, PATH: f.root },
+  }).catch(error => error as Error)
+  expect(error.message).toContain('npm install -g @agentclientprotocol/claude-agent-acp')
+  expect(error.message).toContain('claude-agent-acp --version')
+})
+
+it('requires a version that supports explicit Antigravity gateway selection', async () => {
+  const f = await fixture()
+  const older = await entry(f.root, 'older-agy', "console.log('1.2.14')")
+  const current = await entry(f.root, 'current-agy', "console.log('1.2.15')")
+  const unknown = await entry(f.root, 'unknown-agy', "console.log('unknown version')")
+  const options = { ...f, client: 'agy' as const, requireAgyGateway: true }
+  await expect(checkTerminalClient(older, options)).rejects.toThrow('requires version 1.2.15 or newer')
+  await expect(checkTerminalClient(unknown, options)).rejects.toThrow('requires version 1.2.15 or newer')
+  await expect(checkTerminalClient(current, options)).resolves.toBe(current)
+  const acp = { ...options, requireAgyAcpGateway: true }
+  const acpCurrent = await entry(f.root, 'acp-agy', "console.log('1.3.0')")
+  await expect(checkTerminalClient(current, acp)).rejects.toThrow('requires version 1.3.0 or newer')
+  await expect(checkTerminalClient(acpCurrent, acp)).resolves.toBe(acpCurrent)
+})
+
+it('requires the DeepSeek Harness version with the verified service projection', async () => {
+  const f = await fixture()
+  const older = await entry(f.root, 'older-dsh', "console.log('0.2.2-rc.4')")
+  const current = await entry(f.root, 'current-dsh', "console.log('0.2.2-rc.5')")
+  const stable = await entry(f.root, 'stable-dsh', "console.log('0.2.2')")
+  const unknown = await entry(f.root, 'unknown-dsh', "console.log('unknown version')")
+  const options = { ...f, client: 'dsh' as const, requireDshProjection: true }
+  await expect(checkTerminalClient(older, options)).rejects.toThrow('0.2.2-rc.5 or newer')
+  await expect(checkTerminalClient(unknown, options)).rejects.toThrow('0.2.2-rc.5 or newer')
+  await expect(checkTerminalClient(current, options)).resolves.toBe(current)
+  await expect(checkTerminalClient(stable, options)).resolves.toBe(stable)
+})

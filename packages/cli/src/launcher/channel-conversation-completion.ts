@@ -45,6 +45,15 @@ export async function finishChannelJob(
     && channelDispatchAllowed(state, event) && channelPolicyAllows(state.policy, 'send', event)
   const completion = await native.completion(job.sessionId, job.turnId, includeFinal)
   if (completion.state === 'running') return
+  if (completion.state === 'uncertain') {
+    await store.mutate(state => {
+      if (!mayFinishChannelJob(state, job) || !steerUnchanged(state) || state.jobs[job.id]!.terminalDelivery) return
+      state.jobs[job.id]!.state = 'reconciliation-required'
+      state.jobs[job.id]!.code = completion.code ?? 'NATIVE_EFFECT_UNCERTAIN'
+      state.jobs[job.id]!.failureNotice ??= 'pending'
+    })
+    return
+  }
   if (
     await reconcileChannelTerminalDelivery(
       store,

@@ -19,6 +19,7 @@ export interface ChannelTaskFormReadback {
   settings?: ChannelTaskPatch
   projects?: readonly { projectId: string; name: string }[]
   projectAvailability?: 'available' | 'unavailable'
+  runtimes?: readonly { id: string; status?: string; providers: ChannelTaskFormReadback['providers'] }[]
   providers: readonly {
     providerId: string
     title: string
@@ -30,6 +31,10 @@ export interface ChannelTaskFormReadback {
     }[]
   }[]
 }
+function runtimeProviders(readback: ChannelTaskFormReadback, runtime: unknown) {
+  const id = typeof runtime === 'string' && runtime ? runtime : 'codex'
+  return readback.runtimes?.find(item => item.id === id)?.providers ?? (id === 'codex' ? readback.providers : [])
+}
 function taskSchema(
   readback: ChannelTaskFormReadback,
   zh: boolean,
@@ -37,7 +42,29 @@ function taskSchema(
 ): SchemaFormSourceV1 {
   const label = (schema: Schema, cn: string, en: string) => schema.extra('extra', { label: zh ? cn : en })
   const choice = (value: string, name: string) => Schema.const(value).extra('extra', { label: name })
-  const providers = readback.providers
+  const availableRuntimes = readback.runtimes?.filter(runtime => runtime.status !== 'unavailable') ?? []
+  const runtimeRows = availableRuntimes.length ? availableRuntimes : [{ id: 'codex', providers: readback.providers }]
+  const runtimeName = (runtime: string) =>
+    ({ codex: 'Codex', agy: 'Antigravity', dsh: 'DeepSeek Harness', 'claude-code': 'Claude Code' })[runtime] ?? runtime
+  const runtimeChoices = runtimeRows.map(runtime => choice(runtime.id, runtimeName(runtime.id)))
+  const providersById = new Map<string, ChannelTaskFormReadback['providers'][number]>()
+  for (const runtime of runtimeRows) {
+    for (const provider of runtime.providers) {
+      const previous = providersById.get(provider.providerId)
+      providersById.set(
+        provider.providerId,
+        previous
+          ? {
+            ...previous,
+            models: [
+              ...new Map([...previous.models, ...provider.models].map(model => [model.id, model] as const)).values(),
+            ],
+          }
+          : provider,
+      )
+    }
+  }
+  const providers = [...providersById.values()]
   const effortValues = [
     'inherit',
     ...new Set(
@@ -59,17 +86,29 @@ function taskSchema(
       } as Record<string, string>)[effort] ?? effort
       : effort
   const modelFields = (selection: Record<string, unknown>, inherited: boolean) => {
-    const provider = providers.find(provider => provider.providerId === selection.providerId)
+    const selectedProviders = runtimeProviders(readback, selection.runtime)
+    const provider = selectedProviders.find(provider => provider.providerId === selection.providerId)
     const models = provider?.models ?? []
     const selected = models.find(model => model.id === selection.model)
     const efforts = selected?.reasoningCapabilities?.efforts ?? (inherited && !selected ? effortValues.slice(1) : [])
     const union = (choices: Schema[]) =>
       Schema.union(choices.length ? choices : [choice('', zh ? '无可用项' : 'Unavailable')])
     return {
+      runtime: label(
+        union([...(inherited ? [choice('', zh ? '继承' : 'Inherit')] : []), ...runtimeChoices])
+          .disabled(!readback.config && !inherited)
+          .description(
+            zh
+              ? '已有对话保留原运行时；新建时选择。'
+              : 'Existing conversations keep their runtime; choose it when creating one.',
+          ),
+        '运行时',
+        'Runtime',
+      ),
       providerId: label(
         union([
           ...(inherited ? [choice('', zh ? '继承' : 'Inherit')] : []),
-          ...providers.map(provider => choice(provider.providerId, provider.title)),
+          ...selectedProviders.map(provider => choice(provider.providerId, provider.title)),
         ]),
         '服务商',
         'Provider',
@@ -161,6 +200,11 @@ function taskSchema(
               ...selector,
               settings: label(
                 Schema.object({
+                  runtime: label(
+                    Schema.union([choice('', zh ? '继承' : 'Inherit'), ...runtimeChoices]),
+                    '运行时',
+                    'Runtime',
+                  ),
                   fast: modelFields({}, true).fast,
                   projectId: modelFields({}, true).projectId,
                   providerId: label(
@@ -214,6 +258,7 @@ function taskSchema(
               fields: label(
                 Schema.array(
                   Schema.union([
+                    choice('runtime', zh ? '运行时' : 'Runtime'),
                     choice('providerId', zh ? '服务商' : 'Provider'),
                     choice('model', zh ? '模型' : 'Model'),
                     choice('effort', zh ? '强度' : 'Effort'),
@@ -224,6 +269,7 @@ function taskSchema(
                 '可改字段',
                 'Fields',
               ),
+              runtimeIds: label(Schema.array(Schema.union(runtimeChoices)), '运行时范围', 'Runtimes'),
               providerIds: label(Schema.array(Schema.string()), '服务商范围', 'Providers'),
               models: label(
                 Schema.array(
@@ -374,6 +420,7 @@ export function ChannelTaskSettingsForm(props: {
           fieldIcons: {
             defaults: 'action.add',
             providerId: 'navigation.routes',
+            runtime: 'navigation.routes',
             model: 'agent.turn-control',
             effort: 'agent.reasoning',
             fast: 'action.submit',
@@ -398,10 +445,23 @@ export function ChannelTaskSettingsForm(props: {
               selection: Record<string, unknown>,
               before: Record<string, unknown>,
               inherited: boolean,
+              inheritedRuntime?: unknown,
             ) => {
+              const runtimeChanged =
+                (selection.runtime || inheritedRuntime || 'codex') !== (before.runtime || inheritedRuntime || 'codex')
+              if (runtimeChanged) {
+                selection.providerId = ''
+                selection.model = ''
+                selection.fast = inherited ? '' : false
+                selection.effort = 'inherit'
+                selection.projectId = ''
+                return
+              }
               const providerChanged = selection.providerId !== before.providerId
               if (!providerChanged && selection.model === before.model) return
-              const provider = readback.providers.find(provider => provider.providerId === selection.providerId)
+              const provider = runtimeProviders(readback, selection.runtime || inheritedRuntime).find(provider =>
+                provider.providerId === selection.providerId
+              )
               if (providerChanged && !provider?.models.some(model => model.id === selection.model)) {
                 selection.model = inherited ? '' : provider?.models[0]?.id ?? ''
               }
@@ -427,6 +487,7 @@ export function ChannelTaskSettingsForm(props: {
                     row.settings,
                     beforeScopes.find(before => before.id === row.id)?.settings ?? {},
                     true,
+                    (candidate.defaults as Record<string, unknown> | undefined)?.runtime,
                   )
                 }
               }

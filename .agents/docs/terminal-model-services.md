@@ -1,7 +1,9 @@
-# Use Codex CLI with CordisX model services
+# Use native runtimes with CordisX model services
 
-Available from Host beta.37. Plugin service selection requires a compatible
-running Host; shared declarations can launch the CLI without a desktop App.
+Codex CLI model-service selection is available from Host beta.37; the additional
+runtime paths require a Host version that includes them. Plugin service selection
+requires a compatible running Host; shared declarations can launch the CLI
+without a desktop App.
 For HTTP clients that need plugin services without a local Agent, use
 [standalone services](standalone-services.md).
 
@@ -15,6 +17,9 @@ and `fork`. It does not modify the Codex binary or rewrite global configuration.
 cordisx start -s aiden -m gpt-6.1-sol
 cordisx start --mode cli -s aiden -m gpt-6.1-sol
 cordisx start --mode cli claude-code -s aiden -m gpt-6.1-sol
+cordisx start --mode cli agy -s SERVICE -m MODEL
+cordisx start --mode cli dsh -s SERVICE -m MODEL -- headless 'Explain this project'
+cordisx start --mode app agy --service SERVICE
 cordisx start --mode cli --list
 ```
 
@@ -23,8 +28,8 @@ cordisx start --mode cli --list
 explicit service/model selection currently targets Codex new drafts. It does
 not move an existing chat to a different service. `start` stays idempotent:
 a running instance with different launch options is never restarted implicitly.
-CLI mode defaults to Codex; `claude-code` selects the original Claude Code
-terminal. The `cordisx cli` alias remains supported. `-s`/`-m` mean
+CLI mode defaults to Codex; `claude-code`, `agy`, and `dsh` select those native
+clients. The `cordisx cli` alias remains supported. `-s`/`-m` mean
 `--service`/`--model`. Both must be supplied together, and arguments after `--`
 belong to the selected client. `--profile` selects an existing CordisX Codex
 service profile, while client profile arguments belong after `--`.
@@ -53,6 +58,34 @@ validation, per-app model lists and configured auth environment without writing
 need no running desktop Host. Codex requires `openai-responses`; Claude Code
 requires `anthropic-messages`. A disabled service, unsupported protocol, missing
 key or unknown model is rejected before the client starts.
+
+Antigravity CLI supports Gemini and OpenAI Chat Completions gateways; its ACP
+mode supports the Gemini protocol only. Gateway launches require CLI 1.2.15 or
+later, or 1.3.0 or later for ACP, an HTTPS endpoint and a compatible policy.
+The App requires version 2.15.0 or later. App mode accepts a service without a
+model: select the model inside Antigravity. An already-running App is not
+restarted. Administrator gateway policy takes precedence; conflicting policy
+prevents an explicitly selected service from starting.
+
+DeepSeek Harness accepts the supported declared provider protocols through its
+`headless` and `acp` profiles. An explicit `--patch` cannot override a selected
+CordisX service. Its shipped CLI has no interactive TUI profile. DSH Web and
+Desktop manage their own profiles and providers; this integration does not
+import or overwrite those provider lists.
+
+Install a missing runtime using its official instructions: [Claude Code](https://code.claude.com/docs/en/setup),
+[Antigravity CLI](https://antigravity.google/docs/cli-getting-started),
+[Antigravity App](https://antigravity.google/download), or
+[DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness). For DSH,
+`npm install -g @deepseek-ai/dsh` installs the CLI; this integration requires
+DSH 0.2.2-rc.5 or newer and the Node version required by the installed package.
+The [official DSH Desktop download](https://www.deepseek.com/en/download/) is
+separate and uses its own provider configuration.
+Verify the selected executable with `--version` and make it available on PATH.
+For Channel with Claude Code, install the ACP project's adapter with
+`npm install -g @agentclientprotocol/claude-agent-acp` and retain its bundled
+Claude SDK and CLI dependencies. CordisX checks adapter 0.113.0 or newer and its
+managed-policy resolution before starting a Claude Channel session.
 
 For Claude Code an invocation-scoped `--settings` overlay pins the endpoint and
 credential helper, so a user settings `env` entry cannot redirect the explicitly

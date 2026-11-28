@@ -23,6 +23,71 @@ const providers = [{
 }]
 
 describe('Host Channel model settings forms', () => {
+  it('switches creation defaults to a runtime-specific provider and model', async () => {
+    const dshProviders = [{
+      providerId: 'dsh-provider',
+      title: 'DSH provider',
+      models: [{ id: 'dsh-model', label: 'DSH model' }],
+    }]
+    const initial = {
+      revision: 0,
+      config: {
+        defaults: { runtime: 'codex' as const, providerId: 'one', model: 'model-one' },
+        scopes: [],
+        permissions: [],
+      },
+      providers,
+      runtimes: [
+        { id: 'codex', status: 'ok', providers },
+        { id: 'dsh', status: 'ok', providers: dshProviders },
+      ],
+    }
+    const draft = new ChannelSettingsDraft()
+    const save = vi.fn(async (config, revision) => ({ ...initial, config, revision: revision + 1 }))
+    await act(async () =>
+      root.render(
+        <ChannelTaskSettingsForm
+          initial={initial}
+          locale="zh-CN"
+          signal={new AbortController().signal}
+          draft={draft}
+          read={async () => initial}
+          save={save}
+          onResult={() => {}}
+        />,
+      )
+    )
+    const choose = async (field: string, label: string) => {
+      const target = dom.window.document.querySelector<HTMLElement>(`[data-config-path="defaults.${field}"] input`)!
+      expect(target).toBeDefined()
+      await act(async () => {
+        target.dispatchEvent(new dom.window.MouseEvent('mousedown', { bubbles: true }))
+        target.click()
+        await new Promise(resolve => setTimeout(resolve, 0))
+      })
+      const option = [...dom.window.document.querySelectorAll<HTMLElement>('.t-select-option')]
+        .find(item => item.textContent?.trim() === label)
+      expect(option, label).toBeDefined()
+      await act(async () => {
+        option!.click()
+        await new Promise(resolve => setTimeout(resolve, 0))
+      })
+    }
+    await choose('runtime', 'DeepSeek Harness')
+    expect(draft.snapshot().value.defaults).toMatchObject({ runtime: 'dsh', providerId: '', model: '' })
+    await choose('providerId', 'DSH provider')
+    await choose('model', 'DSH model')
+    await act(async () =>
+      dom.window.document.querySelector('form')!.dispatchEvent(
+        new dom.window.Event('submit', { bubbles: true, cancelable: true }),
+      )
+    )
+    expect(save).toHaveBeenCalledOnce()
+    expect(save.mock.calls[0]![0]).toMatchObject({
+      defaults: { runtime: 'dsh', providerId: 'dsh-provider', model: 'dsh-model' },
+    })
+  })
+
   it('shows unavailable project authority as a disabled control', async () => {
     const initial = {
       revision: 0,

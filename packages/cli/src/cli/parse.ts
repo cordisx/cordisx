@@ -597,6 +597,7 @@ export function parseCordisXCli(argv: readonly string[]): CordisXCliInvocation {
   // The bare command (including its optional app/profile) is intentionally the
   // idempotent background default. `run` is the foreground escape hatch.
   const action: CordisXCliAction = hasCommandPrefix ? first as CordisXCliAction : 'start'
+  const selectedApp = positionals[hasCommandPrefix ? 1 : 0]
   if (options.service !== undefined || options.model !== undefined) {
     if (!['start', 'run', 'restart'].includes(action)) {
       throw new CordisXCliParseError('unsupported-option', '--service/--model require start or run')
@@ -604,7 +605,10 @@ export function parseCordisXCli(argv: readonly string[]): CordisXCliInvocation {
     if (options.provider !== undefined) {
       throw new CordisXCliParseError('conflicting-options', '--provider and --service cannot be combined')
     }
-    if ((options.service === undefined) !== (options.model === undefined)) {
+    if (selectedApp === 'agy' && options.model !== undefined) {
+      throw new CordisXCliParseError('unsupported-option', 'Antigravity App selects its model in the App')
+    }
+    if (selectedApp !== 'agy' && (options.service === undefined) !== (options.model === undefined)) {
       throw new CordisXCliParseError('conflicting-options', '--service and --model must be selected together')
     }
   }
@@ -712,10 +716,10 @@ export function parseCordisXCli(argv: readonly string[]): CordisXCliInvocation {
   const commandOffset = hasCommandPrefix ? 1 : 0
   const profile = positionals[commandOffset + 1]
   const app = positionals[commandOffset]
-  if (options.service && app !== undefined && app !== 'codex') {
+  if (options.service && app !== undefined && app !== 'codex' && app !== 'agy') {
     throw new CordisXCliParseError(
       'unsupported-option',
-      '--service/--model App launch currently supports codex; use --mode cli claude-code for Claude Code',
+      '--service App launch supports codex and agy',
     )
   }
   if (app !== undefined && !PROFILE_ID.test(app)) {

@@ -1,4 +1,5 @@
 import { parseChannelTaskRecords } from './channel-task-records.js'
+import { isChannelExternalSession, parseChannelExternalRecords } from './channel-external-records.js'
 import { taskProviderDestination } from './channel-task-provider-reference.js'
 import { validateChannelTerminalDeliveries } from './channel-terminal-delivery.js'
 import { type ChannelModelPriority, parseChannelModelPriority } from './channel-model-priority.js'
@@ -177,6 +178,8 @@ export interface ChannelConversationState {
   continuations: Record<string, ChannelContinuationRecord>
   continuationDefaults: ChannelContinuationDefaults
   liveTakeovers: Record<string, import('./channel-live-takeover.js').LiveTakeoverIntent>
+  externalSessions?: Record<string, import('./channel-external-records.js').ChannelExternalSession>
+  externalTurns?: Record<string, import('./channel-external-records.js').ChannelExternalTurn>
   logicalContinuations?: LogicalContinuationState
 }
 
@@ -268,6 +271,9 @@ export class ChannelConversationStore {
       parsed.questions ??= {}
       parsed.continuations ??= {}
       parsed.liveTakeovers ??= {}
+      if (parsed.externalSessions !== undefined || parsed.externalTurns !== undefined) {
+        Object.assign(parsed, parseChannelExternalRecords(parsed.externalSessions, parsed.externalTurns))
+      }
       if (!parsed.liveTakeovers || typeof parsed.liveTakeovers !== 'object' || Array.isArray(parsed.liveTakeovers)) {
         throw new Error('INVALID_LIVE_TAKEOVER_STORE')
       }
@@ -368,6 +374,17 @@ export class ChannelConversationStore {
         }
       }
       for (const job of Object.values(state.jobs)) {
+        const externalTurn = job.turnId && state.externalTurns?.[job.turnId]
+        if (
+          job.state === 'running' && job.sessionId && isChannelExternalSession(job.sessionId)
+          && (!externalTurn || job.sessionId !== externalTurn.sessionId
+            || externalTurn.state === 'dispatching' || externalTurn.state === 'running'
+            || externalTurn.state === 'unknown')
+        ) {
+          job.state = 'reconciliation-required'
+          job.code = 'NATIVE_EFFECT_UNCERTAIN'
+          job.failureNotice ??= 'pending'
+        }
         if (job.state === 'reconciliation-required' && job.code === 'GROUP_PRIORITY_EFFECT_UNCERTAIN') {
           job.failureNotice ??= 'pending'
         }
@@ -376,6 +393,12 @@ export class ChannelConversationStore {
           job.code = 'NATIVE_EFFECT_UNCERTAIN'
           job.failureNotice ??= 'pending'
         }
+      }
+      for (const session of Object.values(state.externalSessions ?? {})) {
+        if (session.state === 'creating' || session.state === 'changing') session.state = 'unknown'
+      }
+      for (const turn of Object.values(state.externalTurns ?? {})) {
+        if (turn.state === 'dispatching' || turn.state === 'running') turn.state = 'unknown'
       }
     })
     return store

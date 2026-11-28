@@ -68,6 +68,9 @@ export async function selectChannelCreationModel(input: {
   const { store, captured, tasks, event, jobId } = input
   if (!input.autoCreate) return { state: 'ready' }
   const defaults = channelTaskDefaults(captured.taskConfig, captured.policy, event)
+  if (defaults.runtime && defaults.runtime !== 'codex') {
+    return { state: 'ready', settings: await tasks.defaults(event) }
+  }
   const priority = !input.continuing ? captured.modelPriority : undefined
   if (!priority?.candidates.length) return { state: 'ready', settings: await tasks.defaults(event) }
   const fence = {

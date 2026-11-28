@@ -954,18 +954,32 @@ The unified Channel settings entry adds a **Task models** tab on Manager v12.
 It configures creation defaults, per-conversation/per-user defaults and model
 permissions. Each binding also exposes its Host-owned current model form.
 Older Hosts omit the unsupported tab. Contract and downgrade semantics are in
-[task settings v1 / Manager v12](https://github.com/cordisx/cordisx-protocol/blob/main/.agents/docs/channel-runtime/task-settings-v1.md).
-This Host also accepts private Fast/project settings through the existing
-Host-owned form and CLI. These fields do not expand frozen public execution
-settings or older Manager contracts; older Hosts do not support them.
+[task settings v2](https://github.com/cordisx/cordisx-protocol/blob/main/.agents/docs/channel-runtime/task-settings-v2.md)
+and its frozen [v1 predecessor](https://github.com/cordisx/cordisx-protocol/blob/main/.agents/docs/channel-runtime/task-settings-v1.md).
 
 Read `model-list` for the admitted catalog and `task-settings` for a chat's
 actual/pending selection. `task-settings-set` accepts
-`{sessionId, settings:{providerId?,model?,effort?,fast?,projectId?}, expectedRevision?}`;
+`{sessionId, settings:{runtime?,providerId?,model?,effort?,fast?,projectId?}, expectedRevision?}`;
 `task-config-set` accepts `{config:{defaults,scopes,permissions},expectedRevision}`.
 Both use the selected runtime; they do not add providers or accept credentials.
 Native tools expose corresponding `channel_*` operations. Source-scoped writes
 use the actual received user's rights, even when requested through an Agent.
+
+The task form selects `codex`, `claude-code`, `agy`, or `dsh`, followed by a
+compatible model service and model. A scoped default that changes the runtime
+does not inherit the previous runtime's provider, model, or execution settings. Existing native
+sessions retain their runtime; create a new binding to change it. Runtime changes
+require an explicit `runtime` field grant, and deny rules still apply. Claude,
+AGY and DSH use Channel-owned ACP sessions; they are not added to Codex's native
+conversation list. Their native permission requests use one-time Channel
+approvals. MCP transports must be advertised by the selected runtime. Image
+input requires both runtime and model support; unsupported AGY models may receive
+an attachment notice instead of image data. External sessions do not support
+Codex-specific steering, Fast, effort, project selection or logical continuation.
+`CLAUDE_ACP_ADAPTER_UNAVAILABLE`, `AGY_ACP_UNAVAILABLE`, and `DSH_ACP_UNAVAILABLE`
+mean the relevant executable is missing or incompatible; follow the
+[installation guide](terminal-model-services.md). A Claude managed-policy
+conflict requires resolving that policy before the selected service can start.
 
 ```text
 /models

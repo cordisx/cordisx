@@ -2,7 +2,7 @@ import { CordisXCliParseError } from './parse-error.js'
 
 export interface TerminalInvocation {
   readonly action: 'terminal'
-  readonly client?: 'codex' | 'claude-code'
+  readonly client?: 'codex' | 'claude-code' | 'agy' | 'dsh'
   readonly help: boolean
   readonly list: boolean
   readonly profile?: string
@@ -13,8 +13,8 @@ export interface TerminalInvocation {
   readonly codexArgs: readonly string[]
 }
 export const TERMINAL_HELP = `Usage:
-  cordisx start --mode cli [codex|claude-code] [-s SERVICE -m MODEL] [-- client-arguments...]
-  cordisx cli --list [--profile ID]
+  cordisx start --mode cli [codex|claude-code|agy|dsh] [-s SERVICE -m MODEL] [-- client-arguments...]
+  cordisx cli [codex|claude-code|agy|dsh] --list [--profile ID]
   cordisx cli --service PROVIDER --model MODEL [options] [-- codex-arguments...]
   cordisx cli [--instructions-file PATH] [-- codex-arguments...]
 
@@ -23,21 +23,22 @@ Options:
   --profile ID             Existing CordisX Codex profile
   -s, --service PROVIDER   Shared model service or live plugin provider ID
   -m, --model MODEL       Exact model ID for the selected service
-  --instructions-file PATH Replace Codex built-in instructions for this invocation
+  --instructions-file PATH Replace supported client instructions for this invocation
   --codex-executable PATH  Codex CLI executable (default: codex on PATH)
-  --executable PATH        Selected CLI executable (Claude Code defaults to claude on PATH)
+  --executable PATH        Selected CLI executable
   --list                   Print the live services/models as JSON; starts no CLI/App
   -h, --help               Show this help
 
-The original Codex or Claude Code terminal UI runs with inherited stdio.
-Arguments after -- belong to Codex, including exec/resume/fork and native
-provider configuration. --profile above selects CordisX; Codex --profile goes
-after --. A selected CordisX service/model cannot be overridden after --.
+The selected native CLI runs with inherited stdio. Arguments after -- belong to
+that CLI. --profile above selects CordisX; a native --profile goes after --.
+For DeepSeek Harness service selection use the headless or acp profile after --.
+Antigravity ACP service selection requires the Gemini protocol.
 Plugin and Manager-managed services reuse the existing Host and login; no App
 is started, stopped or restarted. Shared model-service declarations work without
 a running Host. Protocol and model compatibility are checked before startup.
-Declared MCP servers are synchronized before startup. Instructions apply only to this invocation;
-changing an already-loaded thread remains dependent on the Codex CLI version.`
+Declared MCP servers are synchronized for Codex and Claude Code. Instructions
+apply only to supported invocations; behavior on an existing thread depends on
+the selected client and version.`
 
 export function parseTerminalCli(argv: readonly string[]): TerminalInvocation {
   const boundary = argv.indexOf('--')
@@ -76,10 +77,10 @@ export function parseTerminalCli(argv: readonly string[]): TerminalInvocation {
   const instructionsFile = seen.get('--instructions-file'), executable = seen.get('--codex-executable')
   const help = seen.has('--help') || seen.has('-h'), list = seen.has('--list')
   const client = positionals[0] ?? 'codex'
-  if (!['codex', 'claude-code'].includes(client) || positionals.length > 1) {
+  if (!['codex', 'claude-code', 'agy', 'dsh'].includes(client) || positionals.length > 1) {
     throw new CordisXCliParseError(
       'unexpected-positional',
-      'CLI client must be codex or claude-code; use --profile for CordisX profile',
+      'CLI client must be codex, claude-code, agy, or dsh; use --profile for CordisX profile',
     )
   }
   if (profile !== undefined && !/^[a-z0-9][a-z0-9._-]{0,63}$/u.test(profile)) {
@@ -96,7 +97,7 @@ export function parseTerminalCli(argv: readonly string[]): TerminalInvocation {
     help,
     list,
     codexArgs,
-    ...(client === 'codex' ? {} : { client: 'claude-code' as const }),
+    ...(client === 'codex' ? {} : { client: client as 'claude-code' | 'agy' | 'dsh' }),
     ...(profile === undefined ? {} : { profile }),
     ...(service === undefined ? {} : { service }),
     ...(model === undefined ? {} : { model }),

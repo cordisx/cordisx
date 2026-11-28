@@ -3,9 +3,11 @@ import { Readable } from 'node:stream'
 import { readFile } from 'node:fs/promises'
 import { describe, expect, it, vi } from 'vitest'
 import {
+  channelAcpImages,
   channelAttachmentTicket,
   ChannelInboundResources,
   channelNativeResourceInput,
+  consumeChannelAttachmentTicket,
 } from '../packages/cli/src/launcher/channel-inbound-resources.js'
 import { feishuInboundContent } from '../packages/cli/src/launcher/feishu-inbound-media.js'
 import { createCodexBridgeHandler } from '../packages/cli/src/launcher/agent-bridge.js'
@@ -78,6 +80,15 @@ describe('SDK normalization through Channel native input', () => {
       const native = channelNativeResourceInput('Original text and source', ticket)
       const image = native.find(block => block.type === 'localImage') as { type: string; path: string }
       expect(await readFile(image.path)).toEqual(png)
+      const acpTicket = await channelAttachmentTicket(input(content))
+      const acpImages = consumeChannelAttachmentTicket(acpTicket).images
+      expect(await channelAcpImages(acpImages)).toEqual([{
+        type: 'image',
+        mimeType: 'image/png',
+        data: png.toString('base64'),
+      }])
+      await expect(channelAcpImages(Array(6).fill(image.path))).rejects.toThrow('CHANNEL_IMAGE_LIMIT')
+      await expect(channelAcpImages(['/untrusted/image'])).rejects.toThrow('CHANNEL_IMAGE_UNAVAILABLE')
       const calls: Array<{ method: string; params: Readonly<Record<string, unknown>> }> = []
       const bridge = createCodexBridgeHandler({
         catalog: async () => [],

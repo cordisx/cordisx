@@ -1,4 +1,5 @@
 import type { ChannelEventRef } from '@cordisx/channel-runtime'
+import type { ChannelTaskRuntimeV2, ChannelTaskSettingsV2 } from '@cordisx/protocol/channel-task-settings/v2'
 import {
   type ChannelConversationPolicy,
   channelExact,
@@ -8,13 +9,8 @@ import {
 } from './channel-conversation-policy.js'
 import { parseChatExecutionSettings } from '../chat-execution-settings.js'
 
-export interface ChannelTaskPatch {
-  readonly providerId?: string
-  readonly model?: string
-  readonly effort?: string
-  readonly fast?: boolean
-  readonly projectId?: string
-}
+export type ChannelTaskRuntime = ChannelTaskRuntimeV2
+export type ChannelTaskPatch = ChannelTaskSettingsV2
 export interface ChannelTaskScope extends ChannelPolicyScope {
   readonly kinds?: readonly ('direct' | 'group')[]
   readonly userIds?: readonly string[]
@@ -28,6 +24,7 @@ export interface ChannelTaskPermission extends ChannelTaskScope {
   readonly id: string
   readonly effect: 'allow' | 'deny'
   readonly fields?: readonly (keyof ChannelTaskPatch)[]
+  readonly runtimeIds?: readonly ChannelTaskRuntime[]
   readonly providerIds?: readonly string[]
   readonly models?: readonly { readonly providerId: string; readonly model: string }[]
   readonly efforts?: readonly string[]
@@ -41,7 +38,7 @@ export interface ChannelTaskConfig {
 }
 export const CHANNEL_TASK_CONFIG_INITIAL: ChannelTaskConfig = { defaults: {}, scopes: [], permissions: [] }
 const scopeFields = ['adapterId', 'accountId', 'tenantId', 'conversationId'] as const
-const fields = ['providerId', 'model', 'effort', 'fast', 'projectId'] as const
+const fields = ['runtime', 'providerId', 'model', 'effort', 'fast', 'projectId'] as const
 export function parseChannelTaskPatch(value: unknown): ChannelTaskPatch {
   const patch = channelRecord(value)
   channelExact(patch, fields)
@@ -54,7 +51,10 @@ export function parseChannelTaskPatch(value: unknown): ChannelTaskPatch {
     } else output[field] = channelText(patch[field], field === 'providerId' ? 128 : 512)
   }
   if (output.effort) parseChatExecutionSettings({ effort: output.effort })
-  return output
+  if (output.runtime && !['codex', 'claude-code', 'agy', 'dsh'].includes(String(output.runtime))) {
+    throw new Error('INVALID_TASK_CONFIGURATION')
+  }
+  return output as ChannelTaskPatch
 }
 function strings(value: unknown): readonly string[] | undefined {
   if (value === undefined) return undefined
@@ -96,6 +96,7 @@ export function parseChannelTaskConfig(value: unknown): ChannelTaskConfig {
       'userGroupIds',
       'effect',
       'fields',
+      'runtimeIds',
       'providerIds',
       'models',
       'efforts',
@@ -115,7 +116,8 @@ export function parseChannelTaskConfig(value: unknown): ChannelTaskConfig {
       throw new Error('INVALID_TASK_CONFIGURATION')
     }
     if (models && !models.length) throw new Error('INVALID_TASK_CONFIGURATION')
-    const providerIds = strings(item.providerIds),
+    const runtimeIds = strings(item.runtimeIds),
+      providerIds = strings(item.providerIds),
       efforts = strings(item.efforts),
       projectIds = strings(item.projectIds)
     const fastModes = item.fastModes
@@ -126,6 +128,9 @@ export function parseChannelTaskConfig(value: unknown): ChannelTaskConfig {
       throw new Error('INVALID_TASK_CONFIGURATION')
     }
     for (const providerId of providerIds ?? []) channelText(providerId, 128)
+    if (runtimeIds?.some(runtime => !['codex', 'claude-code', 'agy', 'dsh'].includes(runtime))) {
+      throw new Error('INVALID_TASK_CONFIGURATION')
+    }
     for (const model of models ?? []) channelText(model.model, 512)
     for (const effort of efforts ?? []) parseChatExecutionSettings({ effort })
     return {
@@ -133,6 +138,7 @@ export function parseChannelTaskConfig(value: unknown): ChannelTaskConfig {
       id: channelText(item.id),
       effect: item.effect as 'allow' | 'deny',
       ...(selectedFields ? { fields: selectedFields as readonly (keyof ChannelTaskPatch)[] } : {}),
+      ...(runtimeIds ? { runtimeIds: runtimeIds as readonly ChannelTaskRuntime[] } : {}),
       ...(providerIds ? { providerIds } : {}),
       ...(models ? { models } : {}),
       ...(efforts ? { efforts } : {}),
@@ -175,6 +181,14 @@ export function channelTaskDefaults(
   })).sort((a, b) => a.rank - b.rank)
   const ranks = new Map<string, number>()
   for (const { rule, rank } of ranked) {
+    if (rule.settings.runtime && rule.settings.runtime !== (value.runtime ?? 'codex')) {
+      if (ranks.get('runtime') === rank) throw new Error('AMBIGUOUS_TASK_DEFAULTS')
+      for (const field of ['providerId', 'model', 'effort', 'fast', 'projectId']) {
+        if (ranks.get(field) === rank) throw new Error('AMBIGUOUS_TASK_DEFAULTS')
+        delete value[field]
+        ranks.delete(field)
+      }
+    }
     for (const [field, choice] of Object.entries(rule.settings)) {
       if (ranks.get(field) === rank && value[field] !== choice) throw new Error('AMBIGUOUS_TASK_DEFAULTS')
       value[field] = choice
@@ -195,10 +209,12 @@ export function channelTaskChangeAllowed(
   return Object.keys(patch).every(field => {
     const relevant = config.permissions.filter(rule =>
       (!rule.fields || rule.fields.includes(field as keyof ChannelTaskPatch))
+      && (field !== 'runtime' || rule.effect === 'deny' || rule.fields?.includes('runtime') === true)
       && accountScope(rule, event) && (!rule.kinds || rule.kinds.includes(event.kind as 'direct' | 'group'))
     )
     const valueMatches = (rule: ChannelTaskPermission) =>
-      (!rule.providerIds || !!selection.providerId && rule.providerIds.includes(selection.providerId))
+      (!rule.runtimeIds || rule.runtimeIds.includes(selection.runtime ?? 'codex'))
+      && (!rule.providerIds || !!selection.providerId && rule.providerIds.includes(selection.providerId))
       && (!rule.models
         || rule.models.some(model => model.providerId === selection.providerId && model.model === selection.model))
       && (!rule.efforts || !!selection.effort && rule.efforts.includes(selection.effort))
@@ -233,6 +249,7 @@ export function channelTaskChangeDenied(
     config.permissions.some(rule =>
       rule.effect === 'deny' && (!rule.fields || rule.fields.includes(field as keyof ChannelTaskPatch))
       && channelTaskScopeMatches(rule, policy, event)
+      && (!rule.runtimeIds || rule.runtimeIds.includes(selection.runtime ?? 'codex'))
       && (!rule.providerIds || !!selection.providerId && rule.providerIds.includes(selection.providerId))
       && (!rule.models
         || rule.models.some(model => model.providerId === selection.providerId && model.model === selection.model))
@@ -257,6 +274,7 @@ export function channelTaskConfirmedRecoveryAllowed(
     if (channelTaskChangeDenied(config, policy, event, single, selection)) return false
     const hasAllow = config.permissions.some(rule =>
       rule.effect === 'allow' && (!rule.fields || rule.fields.includes(field as keyof ChannelTaskPatch))
+      && (field !== 'runtime' || rule.fields?.includes('runtime') === true)
       && accountScope(rule, event) && (!rule.kinds || rule.kinds.includes(event.kind as 'direct' | 'group'))
     )
     return !hasAllow || channelTaskChangeAllowed(config, policy, event, single, selection)
@@ -266,7 +284,7 @@ export function channelTaskConfirmedRecoveryAllowed(
 /** Model authority may still use a legacy command deny, but never a coarse allow as a field grant. */
 export function channelTaskFields(patch: ChannelTaskPatch): readonly string[] {
   return Object.keys(patch).map(field =>
-    field === 'providerId' ? 'provider' : field === 'model' ? 'model' : field === 'fast'
+    field === 'runtime' || field === 'providerId' ? 'provider' : field === 'model' ? 'model' : field === 'fast'
       ? 'fast'
       : field === 'projectId'
       ? 'project'

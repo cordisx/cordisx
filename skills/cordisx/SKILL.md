@@ -22,6 +22,11 @@ The bundled revision and owning source for this entry are recorded in
   [export guide's AI operation](https://raw.githubusercontent.com/cordisx/cordisx/main/.agents/docs/model-service-cli-export.md#ai-operation)
   before final export: handle the preparation's `choice-required` A/B response,
   honor the user's explicit include/exclude decision, and report missing values.
+- For Claude Code, Antigravity, or DeepSeek Harness startup and Channel runtime
+  selection, read the [native runtime guide](https://raw.githubusercontent.com/cordisx/cordisx/main/.agents/docs/terminal-model-services.md).
+  Check the installed executable and version; when the user requests setup,
+  install a missing runtime or adapter using its official instructions. Preserve
+  working installations and credentials, and explain any unsupported surface.
 - For practical experience, known pitfalls, contextual tradeoffs, and
   evidence-backed workarounds, read
   [cordisx-qa](../cordisx-qa/SKILL.md).

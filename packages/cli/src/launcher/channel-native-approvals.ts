@@ -140,6 +140,7 @@ export class ChannelNativeApprovals {
       id,
       token,
       state: unknown ? 'unknown' : 'pending',
+      ...(event.sessionApproval === false ? { sessionApproval: false, nativeOnceOnly: true } : {}),
       chat: await this.native?.label(params.threadId).catch(() => undefined) ?? 'Codex 对话',
       summary: channelApprovalSummary(event.method, params.command),
       ...(this.native?.sourceFor?.(params.threadId, params.turnId)?.actor?.userId
@@ -228,6 +229,11 @@ export class ChannelNativeApprovals {
     let result: Record<string, unknown>
     try {
       result = object(await this.native?.answerApproval({ ...pending.native, decision }))
+      if (result.status === 'unsupported') {
+        pending.state = 'pending'
+        await this.update(pending)
+        return '此运行时没有提供对应的授权选项；请选择可用的一次性决定。'
+      }
       if (pending.state === 'submitted' && result.status !== 'submitted') pending.state = 'expired'
     } catch {
       if (pending.state === 'submitted') pending.state = 'unknown'

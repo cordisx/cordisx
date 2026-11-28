@@ -120,6 +120,57 @@ describe('model service store', () => {
     expect(stored.environmentVariables).toEqual([])
   })
 
+  it('preserves newer runtime catalogs and protocols when an older client edits a service', async () => {
+    const configPath = await home()
+    const first = await readModelServices(configPath, {}) as { revision: string }
+    const saved = await saveModelServices(configPath, {
+      expectedRevision: first.revision,
+      services: [{
+        ...input,
+        protocols: ['openai-responses', 'google-generative-ai'],
+        runtimeProtocols: { agy: 'google-generative-ai', dsh: 'openai-responses' },
+        sharedModels: ['shared-model'],
+        agyModels: ['gemini-model'],
+        dshModels: ['dsh-model'],
+      }],
+    }) as { revision: string }
+    expect(
+      await saveModelServices(configPath, {
+        expectedRevision: saved.revision,
+        services: [{ ...input, protocols: ['openai-responses'] }],
+      }),
+    ).toMatchObject({ status: 'applied' })
+    const read = await readModelServices(configPath, {})
+    expect(read.status === 'ok' && read.services[0]).toMatchObject({
+      protocols: ['openai-responses', 'google-generative-ai'],
+      runtimeProtocols: { agy: 'google-generative-ai', dsh: 'openai-responses' },
+      sharedModels: ['shared-model'],
+      agyModels: ['gemini-model'],
+      dshModels: ['dsh-model'],
+    })
+    const revision = (read as { revision: string }).revision
+    expect(
+      await saveModelServices(configPath, {
+        expectedRevision: revision,
+        services: [{
+          ...input,
+          protocols: ['openai-responses'],
+          runtimeProtocols: {},
+          sharedModels: [],
+          agyModels: [],
+          dshModels: [],
+        }],
+      }),
+    ).toMatchObject({ status: 'applied' })
+    const cleared = await readModelServices(configPath, {})
+    expect(cleared.status === 'ok' && cleared.services[0]).toMatchObject({
+      protocols: ['openai-responses'],
+      sharedModels: [],
+      agyModels: [],
+      dshModels: [],
+    })
+  })
+
   it('removes a key it stored when its service is deleted, and keeps keys it does not own', async () => {
     const configPath = await home({
       environmentVariables: [{ name: 'MY_OWN_KEY', value: 'mine', enabled: true }],
@@ -161,6 +212,12 @@ describe('model service store', () => {
       .toBeUndefined()
     expect(parseModelServicesSaveRequest({ expectedRevision: 'r', services: [{ ...input, protocols: ['grpc'] }] }))
       .toBeUndefined()
+    expect(parseModelServicesSaveRequest({ expectedRevision: 'r', services: [{ ...input, agyModels: [1] }] }))
+      .toBeUndefined()
+    expect(parseModelServicesSaveRequest({
+      expectedRevision: 'r',
+      services: [{ ...input, runtimeProtocols: { agy: 'anthropic-messages' } }],
+    })).toBeUndefined()
     expect(parseModelServicesSaveRequest({ services: [] })).toBeUndefined()
   })
 })

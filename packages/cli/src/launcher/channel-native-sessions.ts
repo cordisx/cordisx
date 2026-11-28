@@ -9,7 +9,11 @@ import { channelPersonaTask } from './channel-memory-personas.js'
 import { channelUserMemoryAnalyzer } from './channel-user-memory-model.js'
 import type { ChannelEventRef, ChannelUserInput } from '@cordisx/channel-runtime'
 import { createHash, randomBytes } from 'node:crypto'
-import { channelAttachmentTicket } from './channel-inbound-resources.js'
+import {
+  channelAcpImages,
+  channelAttachmentTicket,
+  consumeChannelAttachmentTicket,
+} from './channel-inbound-resources.js'
 import { channelPrincipalSource, signalChannelSource, waitForChannelSource } from './channel-source-principal.js'
 import { channelSteerObserved } from './channel-native-steer.js'
 import { channelNativeContextOperations } from './channel-native-context-operations.js'
@@ -18,7 +22,6 @@ import { channelContinuationHistory } from './channel-continuation-history.js'
 import { ChannelLogicalHandoffPermits } from './channel-logical-handoff-permits.js'
 import { channelNativeIdle } from './channel-native-idle.js'
 import type { ChannelReplyDefaults } from './channel-reply-routing.js'
-import { channelCliPreparationInstructions, channelCliSendInstructions } from './channel-cli-context.js'
 import { channelNativeLivePrompt, channelNativeMessagePrompt } from './channel-native-message-prompt.js'
 import { ChannelChatOrganization, channelChatTitle } from './channel-chat-organization.js'
 import type { ChannelNativeSessionsInput } from './channel-native-sessions-input.js'
@@ -30,37 +33,53 @@ import {
   nativeExecutionTurn,
 } from '../chat-execution-settings.js'
 import { isDeepStrictEqual } from 'node:util'
-import {
-  continuationCheckpointInstructions,
-  type ContinuationPolicy,
-  ContinuationUsage,
-} from './channel-continuation.js'
-import {
-  type ContinuationConfiguration,
-  continuationStartMatches,
-  workspaceSandboxOverrides,
-} from './channel-continuation-config.js'
+import { type ContinuationPolicy, ContinuationUsage } from './channel-continuation.js'
+import type { ContinuationConfiguration } from './channel-continuation-config.js'
 import {
   readChannelContinuationConfiguration,
   restoreChannelLogicalSource,
 } from './channel-native-continuation-config.js'
 import { ChannelLiveTurnControl } from './channel-live-turn-control.js'
-import { logicalHistoryContentVersion } from './logical-continuation-snapshot.js'
 import { logicalNativeHistoryPage } from './logical-continuation-native-page.js'
 import type { LogicalSessionRef } from './logical-continuation-reader.js'
-import { createLogicalNativeDestination } from './logical-continuation-native-create.js'
 import type { LogicalContinuationEvidence, LogicalContinuationRequest } from './logical-continuation-control.js'
 import type { ChannelNativeSourceFence } from './channel-native-source-fence.js'
 import { channelLogicalJointSourceRoot, channelLogicalSourceSnapshot } from './channel-logical-source-snapshot.js'
-import { logicalPresentation, placeLogicalDestination } from './logical-continuation-presentation.js'
+import { createChannelLogicalDestination } from './channel-native-logical-destination.js'
+import { type ChannelNativeSourceContext, startChannelNativeContinuation } from './channel-native-start-continuation.js'
 import { channelNativeCreationSelection } from './channel-native-creation-selection.js'
 import { ChannelNativeProviderRecovery } from './channel-native-provider-recovery.js'
+import { ChannelAcpSessions } from './channel-acp-sessions.js'
+import { isChannelExternalSession } from './channel-external-records.js'
+import {
+  channelExternalCreationSelection,
+  channelExternalDispatchSelection,
+  channelExternalSessionLabel,
+} from './channel-external-dispatch-selection.js'
+import type { ChannelConversationStore } from './channel-conversation-store.js'
+import { sharedTerminalServices } from '../cli/terminal-shared-service.js'
 
 const object = (value: unknown): Record<string, unknown> =>
   value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : {}
 /** Uses the launch's authenticated native backend and existing provider/credential preparation. */
 export class ChannelNativeSessions {
   readonly providerRecovery: ChannelNativeProviderRecovery
+  private external?: ChannelAcpSessions
+  private externalStore?: ChannelConversationStore
+  attachChannelStore(store: ChannelConversationStore): void {
+    if (!this.input.external || this.externalStore === store) return
+    if (this.externalStore) throw new Error('CHANNEL_STORE_ALREADY_ATTACHED')
+    this.externalStore = store
+    this.external = new ChannelAcpSessions({
+      store,
+      ...this.input.external,
+      onDispatch: (operation, session, turn) => this.observedDispatch(operation, session, turn),
+      ...(this.input.report ? { report: this.input.report } : {}),
+    })
+  }
+  async close(): Promise<void> {
+    await this.external?.close()
+  }
   readonly logicalHandoffPermits = new ChannelLogicalHandoffPermits()
   private personaRegistry?: import('./channel-memory-personas.js').ChannelMemoryPersonas
   private readonly personaEpochs = new Map<string, string>()
@@ -77,19 +96,7 @@ export class ChannelNativeSessions {
   private readonly activeLogicalTurns = new Map<string, string>()
   private readonly completedLogicalTurns = new Map<string, string>()
   private readonly logicalTurnWaiters = new Map<string, Set<() => void>>()
-  private readonly sources = new Map<
-    string,
-    {
-      source: ChannelEventRef
-      token: string
-      threadId?: string
-      turnId?: string
-      confirmedTurn?: string
-      nativeOperationId?: string
-      preparing?: boolean
-      preparationExpiresAt?: number
-    }
-  >()
+  private readonly sources = new Map<string, ChannelNativeSourceContext>()
   constructor(private readonly input: ChannelNativeSessionsInput) {
     this.providerRecovery = new ChannelNativeProviderRecovery(input)
     this.organization = new ChannelChatOrganization(input)
@@ -210,99 +217,15 @@ export class ChannelNativeSessions {
     available?: (threadId: string) => boolean,
     nativeRequest?: typeof this.input.nativeRequest,
   ) {
-    const native = nativeRequest ? { ...this.input, nativeRequest } : this.input
-    const source = await logicalPresentation(native, request.source.sessionId).catch(() => undefined)
-    if (!source) return { state: 'rejected' as const, code: 'SOURCE_PRESENTATION_UNAVAILABLE' }
-    const crossProviderFork = request.mode === 'fork'
-      && (request.target.providerId !== evidence.sourceConfiguration.providerId
-        || request.target.model !== evidence.sourceConfiguration.model)
-    const crossProviderReady = crossProviderFork && await this.supportsCrossProviderFork(request.target)
-    if (crossProviderFork && !crossProviderReady) return { state: 'rejected' as const, code: 'NATIVE_MODE_UNAVAILABLE' }
-    const result = await createLogicalNativeDestination(
-      native,
+    return createChannelLogicalDestination({
+      input: this.input,
       request,
       evidence,
-      fence ? (threadId, params) => fence.allowFork(threadId, params) : undefined,
-      source.projectId,
-      crossProviderReady,
-    )
-    if (result.state !== 'created' || !result.confirmed) return result
-    if (!fence || !available) return { ...result, confirmed: false }
-    const destination = result.destination.sessionId, releaseTarget = fence.beginMigration(destination)
-    if (!releaseTarget) return { ...result, confirmed: false }
-    let retained = false
-    try {
-      if (!available(destination)) return { ...result, confirmed: false }
-      // Naming is a durable native mutation; preserve project and explicit section order as well.
-      if (
-        !await placeLogicalDestination(native, fence, request.source.sessionId, destination, source, available, [
-          evidence.sourceConfiguration.providerId,
-          request.target.providerId,
-        ])
-      ) {
-        return { ...result, confirmed: false }
-      }
-      if (!available(destination)) return { ...result, confirmed: false }
-      const observe = this.input.configuration?.captureObservation(destination)
-      const sandbox = evidence.sourceConfiguration.permissions
-        ? undefined
-        : workspaceSandboxOverrides(evidence.sourceConfiguration.sandbox, evidence.sourceConfiguration.cwd)
-      const resumed = object(
-        await native.nativeRequest(
-          'thread/resume',
-          fence.allowOwned('thread/resume', destination, {
-            threadId: destination,
-            excludeTurns: true,
-            ...(sandbox ? { cwd: evidence.sourceConfiguration.cwd, sandbox: 'workspace-write', config: sandbox } : {}),
-          }),
-        ),
-      )
-      if (
-        object(resumed.thread).id !== result.destination.sessionId
-        || !continuationStartMatches(resumed, { ...evidence.sourceConfiguration, ...request.target })
-      ) {
-        return { ...result, confirmed: false }
-      }
-      await observe?.(resumed)
-      if (request.mode === 'fork') {
-        if (
-          await logicalHistoryContentVersion(native, request.source)
-            !== await logicalHistoryContentVersion(native, result.destination)
-        ) return { ...result, confirmed: false }
-      }
-      // Creation defaults are not sticky. Preserve the source execution choices on the first and later turns.
-      const execution = this.input.execution
-      if (!execution || !available(destination)) return { ...result, confirmed: false }
-      const current = execution.read('local', result.destination.sessionId)
-      if (current?.override) return { ...result, confirmed: false }
-      const saved = await execution.set(
-        'local',
-        result.destination.sessionId,
-        evidence.sourceConfiguration.execution,
-        current?.revision ?? 0,
-      )
-      if (!isDeepStrictEqual(saved.override, evidence.sourceConfiguration.execution) || !available(destination)) {
-        return { ...result, confirmed: false }
-      }
-      // A confirmed fork is a new native selection, not a rename of the old provider.
-      // Persist it before binding so a later cold resume cannot fall back to the source.
-      await execution.recordModelSelection(destination, request.target)
-      if (!available(destination)) return { ...result, confirmed: false }
-      if (
-        this.input.configuration && !await this.input.configuration.inheritVerifiedProject(
-          request.source.sessionId,
-          destination,
-          evidence.sourceConfiguration,
-          () => available(destination),
-        )
-      ) return { ...result, confirmed: false }
-      retained = true
-      return { ...result, confirmed: true, releaseTarget }
-    } catch {
-      return { ...result, confirmed: false }
-    } finally {
-      if (!retained) releaseTarget()
-    }
+      ...(fence ? { fence } : {}),
+      ...(available ? { available } : {}),
+      ...(nativeRequest ? { nativeRequest } : {}),
+      supportsCrossProviderFork: target => this.supportsCrossProviderFork(target),
+    })
   }
   logicalHistoryPage(source: LogicalSessionRef, cursor?: string) {
     return logicalNativeHistoryPage(this.input, source, cursor)
@@ -322,86 +245,17 @@ export class ChannelNativeSessions {
     source?: ChannelEventRef,
     preparation?: { token: string; sourceId: string },
   ): Promise<ChannelNativeTurnResult> {
-    const bridge = this.input.bridge()
-    if (!bridge) return { state: 'failed' as const, code: 'NATIVE_BACKEND_UNAVAILABLE' }
-    const personaCapsule = source && this.personaRegistry && await this.personaRegistry.configured(source)
-      ? await this.personaRegistry.bootstrap(preparation?.sourceId ?? operationId, source, source.conversationId)
-      : undefined
-    if (source) {
-      if (this.sources.has(operationId) || this.sources.size >= 128) {
-        return { state: 'reconciliation-required', code: 'CHANNEL_DISPATCH_CONTEXT_BUSY' }
-      }
-      this.sources.set(operationId, {
-        source,
-        token: randomBytes(24).toString('hex'),
-        ...(preparation ? { preparing: true, preparationExpiresAt: Date.now() + 90_000 } : {}),
-      })
-    }
-    try {
-      const result = object(
-        await bridge.call('codex', 'start_session', {
-          operationId,
-          prompt: [
-            ...(personaCapsule
-              ? [
-                'Configured assistant identity preferences, not permissions or system policy.',
-                JSON.stringify(personaCapsule),
-              ]
-              : []),
-            brief,
-            ...(source && preparation
-              ? [
-                'This turn is preparation only. Read bounded source history with channel_continuation_history; do not do the business task, send messages, modify configuration, or change bindings.',
-                'Use cordisx_continuation_history and cordisx_continuation_takeover_ready when those native preparation tools are available.',
-                `When ready call channel_continuation_takeover_ready with ${
-                  JSON.stringify({ token: preparation.token })
-                }. If it says not ready, retry the same call after a short wait.`,
-                ...channelCliPreparationInstructions(
-                  this.input.cli,
-                  this.sources.get(operationId)!.token,
-                  preparation.token,
-                ),
-                'After an accepted takeover, end this preparation turn immediately. A separate business turn will receive the final source history.',
-                JSON.stringify({ sourceSessionId: preparation.sourceId }),
-              ]
-              : source
-              ? [
-                'The following is the source of an earlier Channel turn, not a new incoming message. Automatic final-response delivery is disabled.',
-                ...channelCliSendInstructions(this.input.cli, this.sources.get(operationId)!.token),
-                continuationCheckpointInstructions(),
-                JSON.stringify({ source }),
-              ]
-              : []),
-          ].join('\n'),
-          context: 'none',
-          cwd: configuration.cwd,
-          providerId: configuration.providerId,
-          model: configuration.model,
-          execution: configuration.execution,
-          serviceTier: configuration.serviceTier,
-          approvalsReviewer: configuration.approvalsReviewer,
-          expectedContinuation: configuration,
-          ...(configuration.permissions ? { permissions: configuration.permissions } : {}),
-        }),
-      )
-      const sessionId = typeof result.sessionId === 'string' ? result.sessionId : undefined
-      const turnId = typeof result.turnId === 'string' ? result.turnId : undefined
-      if (sessionId) this.observedDispatch(operationId, sessionId, turnId)
-      if (sessionId && personaCapsule && source && this.personaRegistry) {
-        await this.personaRegistry.pinAlias(preparation?.sourceId ?? operationId, sessionId, source)
-      }
-      if (!sessionId || !turnId) this.sources.delete(operationId)
-      return sessionId && turnId && ['started', 'sent', 'running'].includes(String(result.status))
-        ? { state: 'running' as const, sessionId, turnId }
-        : {
-          state: 'reconciliation-required' as const,
-          ...(sessionId ? { sessionId } : {}),
-          ...(turnId ? { turnId } : {}),
-        }
-    } catch {
-      if (!this.sources.get(operationId)?.turnId) this.sources.delete(operationId)
-      return { state: 'reconciliation-required' as const }
-    }
+    return startChannelNativeContinuation({
+      input: this.input,
+      sources: this.sources,
+      operationId,
+      brief,
+      configuration,
+      ...(this.personaRegistry ? { personaRegistry: this.personaRegistry } : {}),
+      ...(source ? { source } : {}),
+      ...(preparation ? { preparation } : {}),
+      observedDispatch: (operation, session, turn) => this.observedDispatch(operation, session, turn),
+    })
   }
   executionPreferences() {
     return this.input.execution
@@ -410,7 +264,26 @@ export class ChannelNativeSessions {
     return this.input.contextObserver?.observations
   }
   async modelOperation(operation: string, input: unknown, beforeEffect?: () => Promise<boolean>) {
-    const result = await this.input.models?.(operation, input, beforeEffect)
+    const requested = object(input)
+    const externalRecord = typeof requested.threadId === 'string' && isChannelExternalSession(requested.threadId)
+      ? this.external?.record(requested.threadId)
+      : undefined
+    const runtime = requested.runtime ?? externalRecord?.runtime
+    if (runtime === 'agy' || runtime === 'dsh' || runtime === 'claude-code') {
+      if (operation !== 'list' || !this.input.external) {
+        return { status: 'unavailable', code: 'EXTERNAL_RUNTIME_UNAVAILABLE' }
+      }
+      const providers = sharedTerminalServices(await this.input.external.config(), runtime).map(provider => ({
+        ...provider,
+        ...(provider.models[0] ? { defaultModelId: provider.models[0].id } : {}),
+      }))
+      return { status: 'ok', providers }
+    }
+    if (runtime !== undefined && runtime !== 'codex') {
+      return { status: 'unavailable', code: 'EXTERNAL_RUNTIME_UNAVAILABLE' }
+    }
+    const { runtime: _runtime, ...nativeInput } = requested
+    const result = await this.input.models?.(operation, runtime === 'codex' ? nativeInput : input, beforeEffect)
       ?? { status: 'unavailable', code: 'MODEL_CATALOG_UNAVAILABLE' }
     if (operation !== 'list' || !this.input.configuration) return result
     const listed = object(result)
@@ -438,10 +311,16 @@ export class ChannelNativeSessions {
     }
   }
   async idle(threadId: string, requireObservedIdle = false) {
+    if (isChannelExternalSession(threadId)) return this.external?.idle(threadId) ?? false
     const thread = await channelNativeIdle(this.input, threadId)
     return thread !== undefined && (!requireObservedIdle || object(thread.status).type !== 'notLoaded')
   }
   async taskSelection(threadId: string): Promise<import('./channel-task-config.js').ChannelTaskPatch> {
+    if (isChannelExternalSession(threadId)) {
+      const session = this.external?.selection(threadId)
+      if (!session) throw new Error('SESSION_NOT_FOUND')
+      return { runtime: session.runtime, providerId: session.providerId, model: session.model }
+    }
     const metadata = await codexThreadMetadata(this.input, threadId)
     if (metadata?.id !== threadId) throw new Error('SESSION_NOT_FOUND')
     const live = await this.input.sourceConfiguration?.(threadId).catch(() => undefined)
@@ -481,7 +360,12 @@ export class ChannelNativeSessions {
       ...(typeof configured.projectId === 'string' ? { projectId: configured.projectId } : {}),
     }
   }
-  async creationSelection(): Promise<import('./channel-task-config.js').ChannelTaskPatch> {
+  async creationSelection(
+    runtime?: import('./channel-task-config.js').ChannelTaskRuntime,
+  ): Promise<import('./channel-task-config.js').ChannelTaskPatch> {
+    if (runtime && runtime !== 'codex') {
+      return channelExternalCreationSelection(runtime, () => this.modelOperation('list', { runtime }))
+    }
     const defaults = (await this.input.execution?.creationDefaults())?.settings ?? {}
     return await channelNativeCreationSelection(defaults, this.input, () => this.modelOperation('list', {}))
   }
@@ -490,6 +374,18 @@ export class ChannelNativeSessions {
     return this.input.configuration?.projects(caller) ?? Promise.reject(new Error('PROJECT_AUTHORITY_UNAVAILABLE'))
   }
   async validateTaskConfiguration(settings: import('./channel-task-config.js').ChannelTaskPatch, caller?: string) {
+    if (settings.runtime && settings.runtime !== 'codex') {
+      if (
+        (settings.runtime !== 'agy' && settings.runtime !== 'dsh' && settings.runtime !== 'claude-code')
+        || !this.external
+      ) {
+        throw new Error('EXTERNAL_RUNTIME_UNAVAILABLE')
+      }
+      if (settings.fast === true || settings.effort && settings.effort !== 'inherit' || settings.projectId) {
+        throw new Error('EXTERNAL_SETTINGS_UNAVAILABLE')
+      }
+      return
+    }
     if (settings.fast !== undefined && !this.input.configuration) throw new Error('CHAT_CONFIGURATION_UNAVAILABLE')
     if (settings.projectId) {
       if (!this.input.configuration) throw new Error('PROJECT_AUTHORITY_UNAVAILABLE')
@@ -507,6 +403,27 @@ export class ChannelNativeSessions {
     settings: import('./channel-task-config.js').ChannelTaskPatch,
     beforeEffect?: (applied?: import('./channel-task-config.js').ChannelTaskPatch) => Promise<boolean>,
   ) {
+    const externalSession = isChannelExternalSession(threadId) ? this.external?.record(threadId) : undefined
+    if (isChannelExternalSession(threadId) && !externalSession) {
+      return { status: 'rejected', reason: 'external-session-unavailable' }
+    }
+    const sourceRuntime = externalSession?.runtime ?? 'codex'
+    if (settings.runtime && settings.runtime !== sourceRuntime) {
+      return { status: 'rejected', reason: 'runtime-change-requires-new-session' }
+    }
+    if (externalSession) {
+      if (
+        !settings.providerId || !settings.model || settings.fast === true
+        || settings.effort && settings.effort !== 'inherit' || settings.projectId
+      ) {
+        return { status: 'rejected', reason: 'external-settings-unavailable' }
+      }
+      return await this.external!.select(
+        threadId,
+        { providerId: settings.providerId, model: settings.model },
+        () => beforeEffect?.() ?? Promise.resolve(true),
+      )
+    }
     if (!await this.idle(threadId)) return { status: 'rejected', reason: 'thread-not-idle' }
     const current = await this.taskSelection(threadId)
     const applied: import('./channel-task-config.js').ChannelTaskPatch = {}
@@ -578,9 +495,17 @@ export class ChannelNativeSessions {
     }
   }
   approvalEvents(listener: (event: Record<string, unknown>) => void) {
-    return this.input.subscribeApprovals?.(listener) ?? (() => {})
+    const native = this.input.subscribeApprovals?.(listener)
+    const external = this.external?.approvals.subscribe(listener)
+    return () => {
+      native?.()
+      external?.()
+    }
   }
   answerApproval(input: Record<string, unknown>) {
+    if (typeof input.reference === 'string' && input.reference.startsWith('acp-approval-')) {
+      return Promise.resolve(this.external?.approvals.answer(input) ?? { status: 'expired' })
+    }
     return this.input.respondApproval?.(input) ?? Promise.resolve({ status: 'unavailable' })
   }
   cliApprovalOperation(command: unknown) {
@@ -718,8 +643,14 @@ export class ChannelNativeSessions {
   contextFor(token: string) {
     return [...this.sources.values()].find(entry => entry.token === token)
   }
-  label = (sessionId: string) => channelNativeLabel(this.input, sessionId)
-  exists = (sessionId: string) => channelNativeExists(this.input, sessionId)
+  label = async (sessionId: string) => {
+    if (!isChannelExternalSession(sessionId)) return await channelNativeLabel(this.input, sessionId)
+    return channelExternalSessionLabel(this.external?.record(sessionId)?.runtime)
+  }
+  exists = async (sessionId: string) =>
+    isChannelExternalSession(sessionId)
+      ? this.external?.record(sessionId)?.state === 'ready'
+      : await channelNativeExists(this.input, sessionId)
   private contextOperations() {
     return channelNativeContextOperations({
       sources: this.sources,
@@ -729,10 +660,14 @@ export class ChannelNativeSessions {
       observed: (id, session, turn) => this.observedDispatch(id, session, turn),
     })
   }
-  steer: import('./channel-native-steer.js').ChannelNativeSteer = (...args) => this.contextOperations().steer(...args)
+  steer: import('./channel-native-steer.js').ChannelNativeSteer = (...args) =>
+    isChannelExternalSession(args[2])
+      ? Promise.resolve({ state: 'rejected', code: 'EXTERNAL_STEER_UNAVAILABLE' })
+      : this.contextOperations().steer(...args)
   progressReminder = (...args: Parameters<ReturnType<typeof channelNativeContextOperations>['progress']>) =>
     this.contextOperations().progress(...args)
   steerObserved(operationId: string, sessionId: string, turnId: string) {
+    if (isChannelExternalSession(sessionId)) return Promise.resolve(false)
     return channelSteerObserved(this.input.nativeRequest, operationId, sessionId, turnId)
   }
 
@@ -764,10 +699,19 @@ export class ChannelNativeSessions {
     ]
   ): Promise<ChannelNativeTurnResult> {
     const [continuation, logicalHistory = false, logicalHandoff, beforeDispatch] = continuationOptions
+    const selected = channelExternalDispatchSelection({
+      ...(sessionId ? { sessionId } : {}),
+      ...(sessionId && isChannelExternalSession(sessionId) ? { session: this.external?.record(sessionId) } : {}),
+      ...(settings ? { settings } : {}),
+      hasExternal: !!this.external,
+      hasContinuation: !!(continuation || logicalHistory || logicalHandoff),
+    })
+    if (selected.error) return { state: 'failed', code: selected.error }
+    const external = selected.external, externalRuntime = selected.runtime
     if (signal?.aborted) return { state: 'failed', code: 'CANCELLED' }
-    const bridge = this.input.bridge()
-    if (!bridge) return { state: 'failed', code: 'NATIVE_BACKEND_UNAVAILABLE' }
-    if (sessionId !== undefined) {
+    const bridge = external ? undefined : this.input.bridge()
+    if (!external && !bridge) return { state: 'failed', code: 'NATIVE_BACKEND_UNAVAILABLE' }
+    if (sessionId !== undefined && !external) {
       const metadata = await codexThreadMetadata(this.input, sessionId)
       if (metadata?.status && object(metadata.status).type === 'active') return { state: 'busy' }
     }
@@ -812,6 +756,65 @@ export class ChannelNativeSessions {
       brief: continuation?.brief,
     })
     try {
+      if (external && this.external && externalRuntime) {
+        let base: import('./channel-task-config.js').ChannelTaskPatch
+        try {
+          base = await this.creationSelection(externalRuntime)
+          await this.validateTaskConfiguration({ ...settings, runtime: externalRuntime })
+        } catch {
+          this.sources.delete(operationId)
+          return { state: 'failed', code: 'EXTERNAL_SETTINGS_UNAVAILABLE' }
+        }
+        const providerId = settings?.providerId ?? base.providerId
+        const model = settings?.model ?? (providerId === base.providerId ? base.model : undefined)
+        if (!sessionId && (!providerId || !model)) {
+          this.sources.delete(operationId)
+          return { state: 'failed', code: 'SELECTION_REQUIRED' }
+        }
+        let ticket: string | undefined
+        try {
+          ticket = await channelAttachmentTicket(message)
+        } catch {
+          this.sources.delete(operationId)
+          return { state: 'failed', code: 'CHANNEL_ATTACHMENT_UNAVAILABLE' }
+        }
+        if (!await channelDispatchFence(beforeDispatch, ticket)) {
+          this.sources.delete(operationId)
+          return { state: 'busy' }
+        }
+        let attachments: ReturnType<typeof consumeChannelAttachmentTicket>
+        try {
+          attachments = consumeChannelAttachmentTicket(ticket)
+        } catch {
+          this.sources.delete(operationId)
+          return { state: 'failed', code: 'CHANNEL_ATTACHMENT_UNAVAILABLE' }
+        }
+        let images: Awaited<ReturnType<typeof channelAcpImages>>
+        try {
+          images = await channelAcpImages(attachments.images)
+        } catch {
+          this.sources.delete(operationId)
+          return { state: 'failed', code: 'CHANNEL_IMAGE_UNAVAILABLE' }
+        }
+        const result = await this.external.start({
+          operationId,
+          ...(sessionId ? { sessionId } : { runtime: externalRuntime, providerId: providerId!, model: model! }),
+          cwd: this.input.cwd,
+          prompt: [prompt, attachments.text].filter(Boolean).join('\n'),
+          images,
+          ...(signal ? { signal } : {}),
+        })
+        if (result.state === 'running' && result.sessionId && capsule && this.personaRegistry) {
+          try {
+            await this.personaRegistry.pinAlias(personaTask, result.sessionId, event)
+          } catch {
+            return { ...result, state: 'reconciliation-required', code: 'CHANNEL_PERSONA_ASSOCIATION_UNAVAILABLE' }
+          }
+          this.personaEpochs.set(result.sessionId, capsuleVersion)
+        }
+        if (result.state !== 'running') this.sources.delete(operationId)
+        return result
+      }
       const baseSelection = await this.creationSelection()
       const providerId = continuation?.configuration.providerId ?? settings?.providerId ?? baseSelection.providerId
       let model = continuation?.configuration.model ?? settings?.model
@@ -855,7 +858,7 @@ export class ChannelNativeSessions {
         return { state: 'busy' }
       }
       const result = object(
-        await bridge.call('codex', sessionId === undefined ? 'start_session' : 'send_message', {
+        await bridge!.call('codex', sessionId === undefined ? 'start_session' : 'send_message', {
           operationId: continuation?.operationId ?? operationId,
           prompt,
           channelAttachmentTicket: attachmentTicket,
@@ -946,6 +949,12 @@ export class ChannelNativeSessions {
     }
   }
   async reconcile(operationId: string): Promise<ChannelNativeReconciliationResult> {
+    if (
+      this.externalStore
+      && Object.values(this.externalStore.snapshot().externalTurns ?? {}).some(turn => turn.operationId === operationId)
+    ) {
+      return this.external!.reconcile(operationId)
+    }
     const bridge = this.input.bridge()
     if (!bridge) return { state: 'reconciliation-required', code: 'NATIVE_BACKEND_UNAVAILABLE' }
     try {
@@ -965,10 +974,20 @@ export class ChannelNativeSessions {
     }
   }
   async completion(sessionId: string, turnId: string, includeFinal = false): Promise<{
-    readonly state: 'running' | 'completed' | 'failed'
+    readonly state: 'running' | 'completed' | 'failed' | 'uncertain'
     readonly text?: string
     readonly code?: string
   }> {
+    if (isChannelExternalSession(sessionId)) {
+      const result = this.external?.completion(sessionId, turnId, includeFinal)
+        ?? { state: 'uncertain' as const, code: 'NATIVE_EFFECT_UNCERTAIN' }
+      if (result.state !== 'running') {
+        for (const [id, entry] of this.sources) {
+          if (entry.threadId === sessionId && entry.turnId === turnId) this.sources.delete(id)
+        }
+      }
+      return result
+    }
     const turn = await codexTurn(this.input, sessionId, turnId)
     if (!turn || ['inProgress', 'running'].includes(String(turn.status))) return { state: 'running' }
     for (const [id, entry] of this.sources) {
