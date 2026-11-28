@@ -25,10 +25,7 @@ import { ServiceRendererParticipants } from './service-renderer-participant.js'
 import { ManagerRendererWriteLifetimes } from './manager-renderer-write-lifetimes.js'
 import { ManagerRendererReadLifetimes } from './manager-renderer-read-lifetimes.js'
 import { prepareServiceRendererConfiguredGraphs } from './service-renderer-configured-graphs.js'
-import {
-  prepareServiceRendererInstalledGraphs,
-  unavailableInstalledPlugin,
-} from './service-renderer-installed-graphs.js'
+import { prepareServiceRendererInstalledGraphs, projectInstalledPlugin } from './service-renderer-installed-graphs.js'
 import {
   assertConfiguredSourcesHidden,
   disabledConfiguredPlugin,
@@ -612,6 +609,7 @@ export class ServiceRendererBootstrap {
           allowConnectionControl: this.input.experimentalChannelControl === true,
           allowConnectionReconnect: this.input.experimentalChannelReconnect === true,
           allowPendingTenantResolution: this.input.experimentalChannelCredentials === true,
+          allowModels: this.documents !== undefined && this.input.experimentalConfiguredPluginPermissionPolicy === true,
           current: () => this.current(rendererId, entry),
           unchanged: async () => await this.channelAuthorityCurrent(rendererId, entry),
           retire: () => entry.peer.close(),
@@ -619,6 +617,10 @@ export class ServiceRendererBootstrap {
             ? { projectConfiguration: async plugin => await this.input.projectPluginConfig!.project(snapshot, plugin) }
             : {}),
         })
+        needsIdentityProjection ||= entry.configuredPlugins.some(plugin => plugin.modelCapable)
+        if (needsIdentityProjection && !this.input.protectProfileInputs) {
+          throw new Error('renderer-bootstrap-plugin-unsupported')
+        }
         desktopPackageConfigPlugins.push(
           ...await prepareDesktopConfiguredConfigWrites(
             this.input,
@@ -764,22 +766,9 @@ export class ServiceRendererBootstrap {
               ? []
               : identity.projectManagerPolicies(context, aliases.get(plugin.id)!, plugin.id, entry.policies!)
           )
-          projectedPlugins = projectedPlugins.map(plugin => {
-            const alias = aliases.get(plugin.id)!
-            if (unavailableInstalled.has(plugin.id)) return unavailableInstalledPlugin(plugin, alias)
-            if (!plugin.package) throw new Error('renderer-bootstrap-plugin-unsupported')
-            return {
-              ...plugin,
-              source: alias,
-              package: {
-                ...plugin.package,
-                ...(plugin.package.canonicalSource === undefined ? {} : { canonicalSource: alias }),
-              },
-              readme: '',
-              readmes: {},
-              documents: [],
-            }
-          })
+          projectedPlugins = projectedPlugins.map(plugin =>
+            projectInstalledPlugin(plugin, aliases.get(plugin.id)!, unavailableInstalled.has(plugin.id))
+          )
         }
         const config: CordisXConfig = {
           ...entry.config,

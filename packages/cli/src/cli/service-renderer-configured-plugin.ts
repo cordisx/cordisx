@@ -12,6 +12,7 @@ import type { ManagerRendererGraph } from '../independent-manager/graph-stage-lo
 import type { ManagerRendererChannelContext } from './manager-renderer-sessions.js'
 import { ServiceRendererIdentityProjection } from './service-renderer-identity.js'
 import { loadServiceConfiguredArchive } from './service-renderer-projection.js'
+import { isServiceRendererModelManifest } from './service-renderer-model-manifest.js'
 
 /** Verify the service-free graph without projecting its configuration or granting admission. */
 export async function inspectServiceRendererConfiguredPlugin(homeDir: string, plugin: CordisXConfigPlugin) {
@@ -24,7 +25,8 @@ export async function inspectServiceRendererConfiguredPlugin(homeDir: string, pl
   const startup = 'startup' in manifest ? manifest.startup : undefined
   const artifact = staged.browserArtifact
   if (
-    !artifact || !('services' in manifest) || manifest.services.length !== 0 || manifest.capabilities.length !== 0
+    !artifact || !('services' in manifest) || manifest.services.length !== 0
+    || manifest.capabilities.length !== 0 && !isServiceRendererModelManifest(manifest, plugin.id)
     || staged.serviceModules.length !== 0 || staged.managedServiceResources.length !== 0
     || staged.entityTemplates.length !== 0 || (staged.documents?.length ?? 0) !== 0
     || startup !== undefined && (startup.pages.length !== 0 || startup.capabilities.length !== 0)
@@ -54,6 +56,7 @@ export class ServiceRendererConfiguredPlugin {
     readonly plugin: CordisXConfigPlugin
     readonly server: PluginGenerationArtifactServer
     readonly current: () => boolean
+    readonly allowModels: boolean
     readonly projectConfiguration?: (plugin: CordisXConfigPlugin) => Promise<unknown>
   }): Promise<ServiceRendererConfiguredPlugin | undefined> {
     const value = input.plugin.config
@@ -62,6 +65,9 @@ export class ServiceRendererConfiguredPlugin {
     const inspected = await inspectServiceRendererConfiguredPlugin(input.homeDir, input.plugin)
     if (!inspected) return undefined
     const { staged, artifact } = inspected
+    if (!input.allowModels && isServiceRendererModelManifest(staged.manifest.runtimeManifest, input.plugin.id)) {
+      return undefined
+    }
     let projectedConfig: unknown = {}
     if (Object.keys(value).length !== 0) {
       if (!input.projectConfiguration) return undefined
@@ -98,6 +104,10 @@ export class ServiceRendererConfiguredPlugin {
 
   get pluginId(): string {
     return this.input.plugin.id
+  }
+
+  get modelCapable(): boolean {
+    return isServiceRendererModelManifest(this.input.plugin.manifest, this.input.plugin.id)
   }
 
   /** Owner-only evidence for this session's exact configured archive and alias. */
@@ -227,6 +237,7 @@ export async function prepareConfiguredPlugins(input: {
   readonly configured: ServiceRendererConfiguredPlugin[]
   readonly leases: PluginGenerationGraphLease[]
   readonly current: () => boolean
+  readonly allowModels: boolean
   readonly projectConfiguration?: (plugin: CordisXConfigPlugin) => Promise<unknown>
 }): Promise<CordisXConfigPlugin[]> {
   const unavailable: CordisXConfigPlugin[] = []

@@ -96,7 +96,7 @@ it('admits only the supported service-free visual capability slice', async () =>
         required: true,
         scope: { extensionPoints: ['composer.frame.overlay'], events: ['drag'] },
       },
-      { name: 'models.read', required: false, scope: {} },
+      { name: 'models.read', required: false, scope: { providers: ['codex'], unexpected: true } },
     ]
   ) {
     vi.mocked(loadStagedPluginPackage).mockResolvedValueOnce({
@@ -107,6 +107,31 @@ it('admits only the supported service-free visual capability slice', async () =>
       },
     } as never)
     await expect(loadServiceRendererPackage('/fixture', item)).rejects.toThrow('renderer-projection-plugin-unsupported')
+  }
+})
+
+it('admits service-free model reads with a provider-only scope', async () => {
+  const value = staged()
+  for (const required of [false, true]) {
+    const model = {
+      ...value,
+      manifest: {
+        ...value.manifest,
+        runtimeManifest: {
+          $schema: CORDISX_PLUGIN_MANIFEST_SCHEMA_V11,
+          schemaVersion: 11,
+          id: item.id,
+          name: 'Fixture',
+          services: [],
+          capabilities: [{ name: 'models.read', required, scope: { providers: ['codex'] } }],
+        },
+      },
+      serviceModules: [],
+      managedServiceResources: [],
+    }
+    vi.mocked(loadStagedPluginPackage).mockResolvedValue(model as never)
+    expect(await loadServiceRendererPackage('/fixture', item)).toBe(model)
+    expect(await loadServiceRendererInitialPackage('/fixture', item)).toBe(model)
   }
 })
 

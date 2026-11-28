@@ -5,7 +5,7 @@ export function isServiceRendererModelManifest(value: unknown, pluginId: string)
   try {
     if (
       !value || typeof value !== 'object' || Array.isArray(value)
-      || ![4, 5, 10, 11].includes(Number((value as { schemaVersion?: unknown }).schemaVersion))
+      || ![4, 5, 10, 11, 16].includes(Number((value as { schemaVersion?: unknown }).schemaVersion))
     ) return false
     const manifest = normalizePluginManifest(value, pluginId)
     if (manifest.schemaVersion === 1 || manifest.services.length !== 0) return false

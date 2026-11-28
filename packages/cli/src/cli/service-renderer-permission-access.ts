@@ -74,25 +74,38 @@ export class ServiceRendererPermissionAccess {
     return structuredClone(this.entry(context).policies!)
   }
 
-  /** A bootstrap may read an already-allowed model catalog, but cannot write policy or create a grant. */
+  /** A bootstrap may resolve its owner-verified model policy without writing persistent policy. */
   initialModel(context: ManagerRendererChannelContext, pluginId: string) {
     const entry = this.input.entries.get(context.rendererId)
     if (
-      context.admitted === true || !this.input.installedPolicyEnabled || !this.input.permissionFence
+      context.admitted === true || !this.input.permissionFence
       || !entry?.bootstrapConfirmed || !entry.releasePermissionFence || !entry.policies
       || context.signal.aborted || context.profileId !== this.input.profileId
       || context.ownerGeneration !== this.input.generation || entry.peer.identity.rendererId !== context.rendererId
       || !this.input.current(context.rendererId, entry) || entry.lifecycleTransition || entry.channelTransition
       || entry.pendingIdentity
     ) throw new Error('renderer-permission-handoff-unavailable')
-    const target = installedManagerPermissionTarget({
-      entry,
-      context,
-      pluginId,
-      lifecycle: this.input.lifecycle,
-      current: () => this.input.current(context.rendererId, entry),
-      initialRead: true,
-    })
+    const configured = entry.configuredPlugins?.filter(plugin => plugin.pluginId === pluginId) ?? []
+    const target = entry.identityAliases?.has(pluginId) && this.input.installedPolicyEnabled
+      ? installedManagerPermissionTarget({
+        entry,
+        context,
+        pluginId,
+        lifecycle: this.input.lifecycle,
+        current: () => this.input.current(context.rendererId, entry),
+        initialRead: true,
+      })
+      : this.input.configuredPluginPolicyEnabled && configured.length === 1
+      ? configuredManagerPermissionTarget({
+        entry,
+        context,
+        plugin: configured[0]!,
+        lifecycle: this.input.lifecycle,
+        current: () => this.input.current(context.rendererId, entry),
+        initialRead: true,
+      })
+      : undefined
+    if (!target) throw new Error('renderer-permission-handoff-unavailable')
     const snapshot = structuredClone(entry.policies)
     const isCurrent = () =>
       target.isCurrent() && entry.policies !== undefined

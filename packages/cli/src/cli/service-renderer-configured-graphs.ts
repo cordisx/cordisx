@@ -24,6 +24,7 @@ export async function prepareServiceRendererConfiguredGraphs(input: {
   readonly allowConnectionControl: boolean
   readonly allowConnectionReconnect: boolean
   readonly allowPendingTenantResolution: boolean
+  readonly allowModels: boolean
   readonly current: () => boolean
   readonly unchanged: () => Promise<boolean>
   readonly retire: () => void
@@ -38,6 +39,7 @@ export async function prepareServiceRendererConfiguredGraphs(input: {
       configured: input.configured,
       leases: input.leases,
       current: input.current,
+      allowModels: input.allowModels,
       ...(input.projectConfiguration === undefined ? {} : { projectConfiguration: input.projectConfiguration }),
     })
     input.unavailable.push(...unavailable)

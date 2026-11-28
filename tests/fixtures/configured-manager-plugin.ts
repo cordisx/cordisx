@@ -7,13 +7,19 @@ import { c as createTar } from 'tar'
 export async function configuredManagerPlugin(
   root: string,
   id = 'configured-demo',
-  options: { invalidPage?: boolean; configSchema?: boolean } = {},
+  options: { invalidPage?: boolean; configSchema?: boolean; modelRead?: boolean } = {},
 ) {
   const directory = path.join(root, `${id}-package`)
   await mkdir(directory)
   const runtimeSchema =
     'https://raw.githubusercontent.com/cordisx/cordisx-protocol/main/schemas/plugin-manifest.v16.schema.json'
-  const runtime = JSON.stringify({ $schema: runtimeSchema, schemaVersion: 16, id, capabilities: [], services: [] })
+  const runtime = JSON.stringify({
+    $schema: runtimeSchema,
+    schemaVersion: 16,
+    id,
+    capabilities: options.modelRead ? [{ name: 'models.read', required: false, scope: { providers: ['codex'] } }] : [],
+    services: [],
+  })
   const source = `https://example.test/${id}`
   const descriptor = {
     $schema: runtimeSchema.replace('plugin-manifest', 'plugin-package'),

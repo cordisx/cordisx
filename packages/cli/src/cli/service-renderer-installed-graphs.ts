@@ -121,3 +121,24 @@ export function unavailableInstalledPlugin(plugin: CordisXConfigPlugin, alias: s
     standaloneUnavailable: true,
   }
 }
+
+/** Replace owner identity and documentation with the session-bound projection. */
+export function projectInstalledPlugin(
+  plugin: CordisXConfigPlugin,
+  alias: string,
+  unavailable: boolean,
+): CordisXConfigPlugin {
+  if (unavailable) return unavailableInstalledPlugin(plugin, alias)
+  if (!plugin.package) throw new Error('renderer-bootstrap-plugin-unsupported')
+  return {
+    ...plugin,
+    source: alias,
+    package: {
+      ...plugin.package,
+      ...(plugin.package.canonicalSource === undefined ? {} : { canonicalSource: alias }),
+    },
+    readme: '',
+    readmes: {},
+    documents: [],
+  }
+}

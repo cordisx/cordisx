@@ -13,23 +13,28 @@ export function configuredManagerPermissionTarget(input: {
   readonly plugin: ServiceRendererConfiguredPlugin
   readonly lifecycle: OwnerRendererLifecycle
   readonly current: () => boolean
+  readonly initialRead?: true
 }): ManagerPolicyTarget {
   const invalid = (): never => {
     throw new Error('renderer-configured-permission-unavailable')
   }
   const { entry, context, plugin } = input
+  const initialRead = input.initialRead === true && context.admitted !== true
+  const bindingContext = initialRead ? { ...context, admitted: true } : context
   const snapshot = entry.snapshot
   const selected = entry.config?.plugins.filter(item => item.id === plugin.pluginId) ?? []
   if (
-    !snapshot || selected.length !== 1 || !entry.bootstrapConfirmed || context.admitted !== true
+    !snapshot || selected.length !== 1 || !entry.bootstrapConfirmed || context.admitted !== true && !initialRead
     || context.signal.aborted || entry.peer.identity.rendererId !== context.rendererId || !input.current()
+    || initialRead && (!entry.releasePermissionFence || entry.lifecycleTransition || entry.channelTransition
+        || entry.pendingIdentity)
     || !entry.configuredPlugins?.includes(plugin) || !entry.leases.includes(plugin.lease)
     || snapshot.active.recordKind !== 'active' || snapshot.active.profileId !== context.profileId
     || snapshot.active.runtimeGeneration !== context.ownerGeneration
     || !attachmentEqual(input.lifecycle.snapshot(), snapshot)
   ) return invalid()
   const captured = structuredClone(selected[0]!)
-  const binding = plugin.permissionBinding(context)
+  const binding = plugin.permissionBinding(bindingContext)
   if (
     !captured.enabled || captured.id === 'channel' || captured.source !== binding.original.source
     || captured.configuredArchiveDigest !== binding.digest
@@ -41,8 +46,10 @@ export function configuredManagerPermissionTarget(input: {
   const current = () => {
     try {
       const plugins = entry.config?.plugins.filter(item => item.id === plugin.pluginId) ?? []
-      const next = plugin.permissionBinding(context)
+      const next = plugin.permissionBinding(bindingContext)
       return entry.bootstrapConfirmed && !context.signal.aborted && input.current()
+        && (!initialRead || !!entry.releasePermissionFence && !entry.lifecycleTransition && !entry.channelTransition
+            && !entry.pendingIdentity)
         && entry.snapshot === snapshot && entry.configuredPlugins?.includes(plugin) === true
         && entry.leases.includes(binding.lease) && plugins.length === 1 && attachmentEqual(plugins[0], captured)
         && attachmentEqual(input.lifecycle.snapshot(), snapshot) && next.identity === binding.identity
@@ -63,13 +70,13 @@ export function configuredManagerPermissionTarget(input: {
     isCurrent: current,
     project(records: readonly CordisXPersistedPermissionPolicyRecord[]) {
       if (!current()) return invalid()
-      const policies = binding.identity.projectManagerPolicies(context, binding.alias, plugin.pluginId, records)
+      const policies = binding.identity.projectManagerPolicies(bindingContext, binding.alias, plugin.pluginId, records)
       if (!current()) return invalid()
       return { identity, moduleGeneration: binding.lease.moduleGeneration, policies }
     },
     resolve(records: readonly CordisXPersistedPermissionPolicyRecord[]) {
       if (!current()) return invalid()
-      const resolved = binding.identity.resolveManagerPolicies(context, binding.alias, plugin.pluginId, records)
+      const resolved = binding.identity.resolveManagerPolicies(bindingContext, binding.alias, plugin.pluginId, records)
       if (!current()) return invalid()
       return resolved
     },

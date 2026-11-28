@@ -11,6 +11,7 @@ import type { PluginRuntimeMutation } from '../launcher/plugin-lifecycle-model.j
 import type { ManagerRendererChannel, ManagerRendererChannelContext } from './manager-renderer-sessions.js'
 import type { ServiceRendererBootstrapEntry, ServiceRendererSnapshot } from './service-renderer-bootstrap-state.js'
 import { MANAGER_DOCUMENT_REQUEST_BYTES } from '../independent-manager/owner-document-limits.js'
+import type { ServiceRendererConfiguredPlugin } from './service-renderer-configured-plugin.js'
 
 type Grant = {
   readonly token: string
@@ -19,6 +20,7 @@ type Grant = {
   readonly pluginId: string
   readonly moduleGeneration: string
   readonly entry: ServiceRendererBootstrapEntry
+  readonly configured?: ServiceRendererConfiguredPlugin
 }
 
 /** Owner-only mapping from one renderer's opaque plugin identity to durable documents. */
@@ -54,9 +56,15 @@ export class ServiceRendererDocuments {
     alias: string,
     pluginId: string,
     moduleGeneration: string,
+    configured?: ServiceRendererConfiguredPlugin,
   ): OwnerDocumentPrincipalBinding {
     if (this.entry(context) !== entry || !entry.identity) throw new Error('renderer-documents-unavailable')
-    const source = entry.identity.resolveLifecycle(context, alias, pluginId).source
+    const binding = configured?.permissionBinding({ ...context, admitted: true })
+    if (
+      binding && (binding.alias !== alias || binding.original.pluginId !== pluginId
+        || binding.lease.moduleGeneration !== moduleGeneration)
+    ) throw new Error('renderer-documents-unavailable')
+    const source = binding?.original.source ?? entry.identity.resolveLifecycle(context, alias, pluginId).source
     let grants = this.grants.get(context.signal)
     if (!grants) {
       grants = new Map()
@@ -65,12 +73,20 @@ export class ServiceRendererDocuments {
     }
     const prior = [...grants.values()].find(grant =>
       grant.entry === entry && grant.alias === alias && grant.source === source && grant.pluginId === pluginId
-      && grant.moduleGeneration === moduleGeneration
+      && grant.moduleGeneration === moduleGeneration && grant.configured === configured
     )
     if (prior) return { source: alias, pluginId, moduleGeneration, token: prior.token }
     if (grants.size >= 1024) throw new Error('renderer-documents-unavailable')
     const token = randomBytes(32).toString('hex')
-    grants.set(token, { token, alias, source, pluginId, moduleGeneration, entry })
+    grants.set(token, {
+      token,
+      alias,
+      source,
+      pluginId,
+      moduleGeneration,
+      entry,
+      ...(configured === undefined ? {} : { configured }),
+    })
     return { source: alias, pluginId, moduleGeneration, token }
   }
 
@@ -79,12 +95,17 @@ export class ServiceRendererDocuments {
     entry: ServiceRendererBootstrapEntry,
   ): OwnerDocumentPrincipalBinding[] {
     if (!entry.snapshot || !entry.identity || !entry.identityAliases) throw new Error('renderer-documents-unavailable')
-    return entry.snapshot.active.plugins.flatMap(item => {
+    const installed = entry.snapshot.active.plugins.flatMap(item => {
       const alias = entry.identityAliases!.get(item.id)
       if (!item.enabled || entry.unavailableInstalledPlugins?.has(item.id)) return []
       if (!alias) throw new Error('renderer-documents-unavailable')
       return [this.issue(context, entry, alias, item.id, item.moduleGeneration)]
     })
+    const configured = (entry.configuredPlugins ?? []).filter(plugin => plugin.modelCapable).map(plugin => {
+      const binding = plugin.permissionBinding({ ...context, admitted: true })
+      return this.issue(context, entry, binding.alias, plugin.pluginId, binding.lease.moduleGeneration, plugin)
+    })
+    return [...installed, ...configured]
   }
 
   candidate(
@@ -110,7 +131,7 @@ export class ServiceRendererDocuments {
       const entry = this.entry(context)
       if (
         !entry || entry !== grant.entry || write && !context.admitted || !entry.bootstrapConfirmed || !entry.snapshot
-        || !entry.identity || entry.lifecycleTransition || entry.channelTransition
+        || grant.configured || !entry.identity || entry.lifecycleTransition || entry.channelTransition
         || !attachmentEqual(this.input.snapshot(), entry.snapshot)
       ) return false
       const plugin = entry.snapshot.active.plugins.find(item => item.id === grant.pluginId)
@@ -127,6 +148,35 @@ export class ServiceRendererDocuments {
     const grant = this.grants.get(context.signal)?.get(token)
     if (!grant) throw new Error('renderer-principal-unavailable')
     const entry = this.entry(context)
+    const initialRead = options.initialRead === true && context.admitted !== true
+    if (grant.configured) {
+      const configured = grant.configured
+      const current = () => {
+        try {
+          const next = this.entry(context)
+          if (
+            !entry || next !== entry || grant.entry !== entry || !entry.bootstrapConfirmed || !entry.snapshot
+            || !entry.configuredPlugins?.includes(configured) || !entry.leases.includes(configured.lease)
+            || entry.lifecycleTransition || entry.channelTransition || entry.pendingIdentity
+            || !attachmentEqual(this.input.snapshot(), entry.snapshot)
+            || context.admitted !== true && (!initialRead || !entry.releasePermissionFence)
+          ) return false
+          const binding = configured.permissionBinding({ ...context, admitted: true })
+          return binding.alias === grant.alias && binding.original.source === grant.source
+            && binding.lease.moduleGeneration === grant.moduleGeneration
+        } catch {
+          return false
+        }
+      }
+      if (!current()) throw new Error('renderer-principal-unavailable')
+      return {
+        kind: 'active' as const,
+        identity: { id: grant.pluginId, source: grant.alias },
+        ownerIdentity: { id: grant.pluginId, source: grant.source },
+        moduleGeneration: grant.moduleGeneration,
+        isCurrent: current,
+      }
+    }
     const pending = entry?.pendingIdentity
     const item = pending?.candidate.plugins.find(plugin => plugin.id === grant.pluginId)
     const candidateCurrent = () => {
@@ -157,7 +207,6 @@ export class ServiceRendererDocuments {
         isCurrent: candidateCurrent,
       }
     }
-    const initialRead = options.initialRead === true && context.admitted !== true
     const current = () => {
       const entry = this.entry(context)
       return !!grant && this.allowed(context, grant, !initialRead)
