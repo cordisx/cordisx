@@ -278,7 +278,7 @@ describe('persistent Channel chat consumer', () => {
             ? ['Useful progress', 'Next milestone', 'Final result']
             : ['Useful progress', 'Next milestone', 'Completed result', 'Final result'],
         )
-        expect(f.native.completion).toHaveBeenLastCalledWith(a, 'turn-1', scenario !== 'manual-terminal')
+        expect(f.native.completion).toHaveBeenLastCalledWith(a, 'turn-1', scenario !== 'manual-terminal', false)
         expect(f.consumer.status(a).jobs[0]!.state).toBe('completed')
         if (scenario === 'manual-terminal') {
           f.native.completion.mockResolvedValue({ state: 'running' } as never)
@@ -627,7 +627,7 @@ describe('persistent Channel chat consumer', () => {
     expect(f.native.start).toHaveBeenCalledTimes(1)
     expect(f.consumer.bindings()[0]?.sessionId).toBe(a)
     expect(f.runtime.notifyOnce).not.toHaveBeenCalled()
-    expect(f.native.completion).toHaveBeenCalledWith(a, 'turn-1', false)
+    expect(f.native.completion).toHaveBeenCalledWith(a, 'turn-1', false, false)
   })
   it('queues for a busy chat and unbinding suppresses queued and running replies', async () => {
     const f = await fixture()
@@ -769,11 +769,11 @@ describe('persistent Channel chat consumer', () => {
     await f.consumer.policySet({ enabled: true, autoReply: true }, f.consumer.policy().revision)
     f.native.completion.mockResolvedValue({ state: 'completed', text: 'local answer' })
     await settle(f.consumer)
-    expect(f.native.completion).toHaveBeenLastCalledWith(a, 'turn-1', false)
+    expect(f.native.completion).toHaveBeenLastCalledWith(a, 'turn-1', false, false)
     expect(f.runtime.notifyOnce).not.toHaveBeenCalled()
     await f.consumer.receive('inbox:automatic', message('om_automatic'))
     await settle(f.consumer)
-    expect(f.native.completion).toHaveBeenLastCalledWith(a, 'turn-1', true)
+    expect(f.native.completion).toHaveBeenLastCalledWith(a, 'turn-1', true, false)
     expect(f.runtime.notifyOnce).toHaveBeenCalledOnce()
   })
   it.each(['profile', 'binding'])(
@@ -792,7 +792,7 @@ describe('persistent Channel chat consumer', () => {
       }
       f.native.completion.mockResolvedValue({ state: 'completed', text: 'local answer' })
       await settle(f.consumer)
-      expect(f.native.completion).toHaveBeenLastCalledWith(a, 'turn-1', false)
+      expect(f.native.completion).toHaveBeenLastCalledWith(a, 'turn-1', false, false)
       expect(f.runtime.notifyOnce).not.toHaveBeenCalled()
       expect(f.consumer.status(a).jobs[0]?.state).toBe('completed')
     },
@@ -823,7 +823,7 @@ describe('persistent Channel chat consumer', () => {
     await store.close()
     const next = await fixture(f.file)
     await settle(next.consumer)
-    expect(next.native.completion).toHaveBeenLastCalledWith(a, 'turn-1', false)
+    expect(next.native.completion).toHaveBeenLastCalledWith(a, 'turn-1', false, false)
     expect(next.runtime.notifyOnce).not.toHaveBeenCalled()
     expect(next.consumer.status(a).jobs[0]?.state).toBe('completed')
   })
