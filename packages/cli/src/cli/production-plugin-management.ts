@@ -39,6 +39,7 @@ import type { ManagerManagedServiceUIGate } from './manager-managed-service-ui-g
 import type { ServiceRendererBootstrap } from './service-renderer-bootstrap.js'
 import { createServiceRendererPermissionChannel } from './service-renderer-permission-channel.js'
 import { createServiceRendererLifecycleReview } from './service-renderer-lifecycle-review.js'
+import { createServiceRendererLifecyclePolicy } from './service-renderer-lifecycle-policy.js'
 import type { ManagerPermissionProofAuthority } from './manager-permission-proof-authority.js'
 import type { ServiceRendererPermissionConsumerFence } from './service-renderer-permission-handoff.js'
 import type { CordisXConfigPlugin } from '../launcher/config.js'
@@ -321,6 +322,14 @@ export async function openProductionPluginManagementComposition(input: {
       proof: input.rendererPermissionPolicy.proof,
       bootstrap: input.rendererPermissionPolicy.bootstrap,
       service,
+      commitPolicy: createServiceRendererLifecyclePolicy({
+        profileId: input.profileId,
+        configPath: input.configPath,
+        ...input.rendererPermissionPolicy,
+        participants: input.rendererParticipants!,
+        lifecycle: input.rendererLifecycle!,
+        sessions: () => rendererSessions,
+      }),
     })
   rendererSessions = new ManagerRendererSessions({
     profileId: input.profileId,

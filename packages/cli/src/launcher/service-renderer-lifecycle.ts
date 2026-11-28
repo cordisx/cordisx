@@ -209,6 +209,13 @@ export class ServiceRendererLifecycle implements PluginLifecycleRuntime {
     return () => this.activationListeners.delete(listener)
   }
 
+  /** Verify a borrowed graph reference without giving a renderer ownership of the lease. */
+  isActiveGraphLease(lease: PluginGenerationGraphLease): boolean {
+    const item = this.active?.plugins.find(plugin => plugin.id === lease.pluginId)
+    return !this.closed && !this.terminalFailure && item?.enabled === true
+      && item.moduleGeneration === lease.moduleGeneration && this.activeLeases.get(lease.pluginId) === lease
+  }
+
   private releaseUnusedFederation(): void {
     if (
       this.members.size === 0 && this.joining === 0 && !this.reservation && !this.transaction

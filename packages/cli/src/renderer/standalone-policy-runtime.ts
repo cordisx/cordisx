@@ -78,7 +78,7 @@ export function prepareStandalonePolicyRuntime(metadata: CordisXRuntimeMetadata)
         ) throw new Error('Standalone runtime permission review is unavailable')
       }
       standalonePolicyAdopter?.(async input => {
-        if (signal?.aborted) return false
+        if (signal?.aborted || !input || !Array.isArray(input.updates)) return false
         const transition = {
           ...input,
           ...(signal === undefined ? {} : { signal }),

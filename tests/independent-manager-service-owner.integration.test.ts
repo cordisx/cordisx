@@ -175,6 +175,7 @@ it('connects the independent manager to a real service owner without Channel or 
       channels: [
         'plugin-management',
         'owner-document',
+        'platform-models',
         'managed-service-ui',
         'model-services',
         'native-catalog',

@@ -48,6 +48,8 @@ export class ServiceOwnerPermissionConsumers {
       readonly moduleGeneration?: string
       readonly kind?: 'installed' | 'configured-channel' | 'configured-plugin'
       readonly artifact?: { readonly version: string; readonly integrity: `sha256:${string}` }
+      /** The originating lifecycle choice has no pending policy-write promise. */
+      readonly lifecycleReview?: true
       readonly isCurrent: () => boolean
     },
   ): ServiceRendererPermissionConsumerFence & { prepare(): Promise<void> } {
@@ -190,7 +192,7 @@ export class ServiceOwnerPermissionConsumers {
               rendererId: peer.identity.rendererId,
               handoffId,
               requestId: request.requestId,
-              origin: peer.identity.rendererId === origin.rendererId,
+              origin: peer.identity.rendererId === origin.rendererId && !target?.lifecycleReview,
               identity: selected,
               moduleGeneration: needsProvenance
                 ? generations.get(peer.identity.rendererId)!

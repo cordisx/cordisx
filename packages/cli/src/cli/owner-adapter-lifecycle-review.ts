@@ -7,6 +7,7 @@ import type { OwnerAdapterManagementContext } from './owner-adapter-sessions.js'
 import type { PermissionDecisionJournal } from './permission-decision-journal.js'
 import { beginLifecycleDecisionJournal } from './lifecycle-decision-journal.js'
 import { issueReviewedModelGrant } from './service-renderer-reviewed-model-grant.js'
+import { type ReviewedModelPolicy, reviewedModelPolicy } from './service-renderer-reviewed-model-policy.js'
 import type { ServiceRendererRuntimeGrants } from './service-renderer-runtime-grants.js'
 import type {
   CordisXPermissionAuthorizationPlanV2,
@@ -24,6 +25,11 @@ export function createOwnerAdapterLifecycleReview(input: {
   readonly journal: PermissionDecisionJournal
   readonly dispatch: (request: PluginLifecycleBindingRequest) => Promise<unknown>
   readonly runtimeGrants?: () => ServiceRendererRuntimeGrants | undefined
+  readonly commitPolicy?: (
+    context: OwnerAdapterManagementContext,
+    requestId: string,
+    policy: ReviewedModelPolicy,
+  ) => Promise<void>
   readonly now?: () => number
 }) {
   const reviews = new Map<string, { readonly signal: AbortSignal; readonly entries: Map<string, Review> }>()
@@ -78,6 +84,25 @@ export function createOwnerAdapterLifecycleReview(input: {
     } else {
       throw new Error('adapter-review-unavailable')
     }
+    let activationRequest = request
+    let activationDecision = decision
+    let policy: ReviewedModelPolicy | undefined
+    if (decision.decisions.some(item => item.decision === 'allow-persistent' || item.decision === 'deny-persistent')) {
+      if (
+        !input.commitPolicy || request.kind !== 'permission-review-apply-v7'
+        || review.plan.schemaVersion !== 7 || decision.schemaVersion !== 7
+      ) throw new Error('adapter-review-unavailable')
+      const prepared = await reviewedModelPolicy({
+        homeDir: input.homeDir,
+        coordinator: input.coordinator,
+        plan: review.plan,
+        decision,
+        current: context.live,
+      })
+      policy = prepared.policy
+      activationDecision = prepared.activation
+      activationRequest = { ...request, request: { ...request.request, decision: prepared.activation } }
+    }
     const receipts = await beginLifecycleDecisionJournal({
       ...input,
       plan: review.plan,
@@ -92,14 +117,17 @@ export function createOwnerAdapterLifecycleReview(input: {
       homeDir: input.homeDir,
       coordinator: input.coordinator,
       ...(grants === undefined ? {} : { grants }),
-      decision,
+      decision: activationDecision,
       current: context.live,
     })
     try {
-      const result = await input.dispatch(request)
+      const result = await input.dispatch(activationRequest)
       const applied = !!result && typeof result === 'object' && 'outcome' in result && result.outcome === 'applied'
-      activationGrant?.finish(applied)
-      if (applied) { for (const receipt of receipts) await receipt.commit() }
+      if (applied) {
+        if (policy) await input.commitPolicy!(context, apply.requestId, policy)
+        activationGrant?.finish(policy === undefined)
+        for (const receipt of receipts) await receipt.commit()
+      } else activationGrant?.finish(false)
       return result
     } catch (error) {
       activationGrant?.finish(false)

@@ -103,9 +103,20 @@ export async function reserveServiceRendererPermissionHandoff(
   updates: readonly CordisXPersistedPermissionPolicyRecord[],
   consumers: ServiceRendererPermissionConsumerFence,
   adapterTarget?: ManagerPolicyTarget,
+  lifecycleReview?: true,
 ): Promise<ManagerPermissionPolicyBarrier> {
   try {
-    return await reserve(input, origin, context, requestId, expected, updates, consumers, adapterTarget)
+    return await reserve(
+      input,
+      origin,
+      context,
+      requestId,
+      expected,
+      updates,
+      consumers,
+      adapterTarget,
+      lifecycleReview,
+    )
   } catch (error) {
     try {
       consumers.fence()
@@ -127,6 +138,7 @@ async function reserve(
   updates: readonly CordisXPersistedPermissionPolicyRecord[],
   consumers: ServiceRendererPermissionConsumerFence,
   adapterTarget?: ManagerPolicyTarget,
+  lifecycleReview?: true,
 ): Promise<ManagerPermissionPolicyBarrier> {
   const channel = input.channel
   const permissionFence = input.permissionFence
@@ -363,7 +375,7 @@ async function reserve(
                 const target = item.target
                 return target === undefined ? [] : [{
                   peer: item.peer,
-                  origin: item === writer,
+                  origin: item === writer && !lifecycleReview,
                   project: (records: readonly CordisXPersistedPermissionPolicyRecord[]) => target.project(records),
                 }]
               }),
@@ -376,7 +388,11 @@ async function reserve(
             })
           // The writer must have an explicit in-flight adoption path; ordinary
           // peer adoption waits for its own write and would deadlock here.
-          if (!await confirm(cohort.filter(item => item !== writer)) || writer && !await confirm([writer])) {
+          if (
+            lifecycleReview
+              ? !await confirm(cohort)
+              : !await confirm(cohort.filter(item => item !== writer)) || writer && !await confirm([writer])
+          ) {
             throw new Error('renderer-permission-handoff-unavailable')
           }
           for (const { entry } of cohort) entry.policies = candidate

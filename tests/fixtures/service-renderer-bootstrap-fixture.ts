@@ -5,6 +5,7 @@ import path from 'node:path'
 import { expect, vi } from 'vitest'
 import { SIMULATOR_CHANNEL_SERVICE_CONFIG } from '../../packages/channel-runtime/src/simulator.js'
 import { ServiceRendererBootstrap } from '../../packages/cli/src/cli/service-renderer-bootstrap.js'
+import type { OwnerAdapterSessions } from '../../packages/cli/src/cli/owner-adapter-sessions.js'
 import type { DesktopManagerConfigProjection } from '../../packages/cli/src/cli/desktop-manager-config-projection.js'
 import { createConfiguredChannelOwner } from '../../packages/cli/src/cli/configured-channel-owner.js'
 import { createManagerRendererServiceConfigChannel } from '../../packages/cli/src/cli/manager-renderer-service-config.js'
@@ -97,6 +98,7 @@ export async function fixture(
     coordinateLifecycle?: boolean
     projectPluginConfig?: Pick<DesktopManagerConfigProjection, 'project' | 'clear'>
     selectedConfiguredPlugins?: ConstructorParameters<typeof ServiceRendererBootstrap>[0]['selectedConfiguredPlugins']
+    nativeSessions?: () => OwnerAdapterSessions | undefined
   } = {},
 ) {
   const root = await mkdtemp(path.join(os.tmpdir(), 'cx-service-bootstrap-'))
@@ -302,8 +304,8 @@ export async function fixture(
       homeDir,
       profileId,
       generation,
-      isLive: identity => participants.isLive(identity),
-      canMutate: identity => participants.canMutate(identity),
+      isLive: identity => participants.isLive(identity) || options.nativeSessions?.()?.isLive(identity) === true,
+      canMutate: identity => participants.canMutate(identity) || options.nativeSessions?.()?.isLive(identity) === true,
       canProjectIdentity: identity => bootstrap?.canProjectLifecycle(identity) === true,
       projectIdentity: async (mutation, identity, stage) => {
         if (!bootstrap) throw new Error('renderer-projection-session-unavailable')

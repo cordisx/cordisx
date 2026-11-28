@@ -61,6 +61,7 @@ import { createOwnerAdapterPermissionHistory } from './owner-adapter-permission-
 import { OwnerAdapterPermissionProof } from './owner-adapter-permission-proof.js'
 import { createOwnerAdapterPermissionPolicy } from './owner-adapter-permission-policy.js'
 import { createOwnerAdapterLifecycleReview } from './owner-adapter-lifecycle-review.js'
+import { createOwnerAdapterLifecyclePolicy } from './owner-adapter-lifecycle-policy.js'
 import { ownerAdapterInstalledHistoryIdentity } from './owner-adapter-permission-target.js'
 import { ownerAdapterConfiguredHistoryIdentity } from './owner-adapter-configured-history.js'
 import { type CordisXCliRuntime, waitForAbort } from './run-support.js'
@@ -340,6 +341,19 @@ export async function runServiceOwner(runtime: CordisXCliRuntime): Promise<void>
             coordinator,
             journal: decisionJournal,
             runtimeGrants: () => rendererBootstrap?.permissionAccess.runtimeOnceGrants,
+            commitPolicy: createOwnerAdapterLifecyclePolicy({
+              homeDir,
+              configPath,
+              profileId,
+              generation,
+              lifecycle: rendererLifecycle,
+              loadPolicies,
+              runtime: () => {
+                const fence = management?.fenceAdapterPermissionOrigin
+                if (!rendererBootstrap || !rendererPermissionConsumers || !fence) return undefined
+                return { bootstrap: rendererBootstrap, consumers: rendererPermissionConsumers, fence }
+              },
+            }),
             dispatch: async request => await handlePluginLifecycleBindingRequest(adapterLifecycleHandler, request),
           })
           nativePermissionProof = new OwnerAdapterPermissionProof({ profileId, generation })

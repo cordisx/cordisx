@@ -221,9 +221,18 @@ it('binds a Web install review to its document, exact decision and single-use ow
     expect(authority.authorizeLifecycle({ ...request, decision: { ...choice, planId: 'other' } })).toBe(false)
     expect(authority.authorizeLifecycle(request)).toBe(true)
     expect(authority.authorizeLifecycle(request)).toBe(false)
-    await expect(signer.signLifecycle('install-2', token, install, {
+    const persistent: DeferredPermissionDecision = {
       ...choice,
       decisions: [{ ...choice.decisions[0]!, decision: 'allow-persistent' }],
+    }
+    const persistentProof = await signer.signLifecycle('install-2', token, install, persistent)
+    const persistentRequest = { ...request, requestId: 'install-2', decision: persistent, proof: persistentProof }
+    expect(authority.authorizeLifecycle({ ...persistentRequest, decision: choice })).toBe(false)
+    expect(authority.authorizeLifecycle(persistentRequest)).toBe(true)
+    expect(authority.authorizeLifecycle(persistentRequest)).toBe(false)
+    await expect(signer.signLifecycle('install-3', token, install, {
+      ...choice,
+      decisions: [{ ...choice.decisions[0]!, decision: 'deny-persistent' }],
     })).rejects.toThrow('lifecycle-review-decision-unavailable')
   } finally {
     signer.close()

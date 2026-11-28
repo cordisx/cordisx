@@ -290,6 +290,11 @@ export class ServiceRendererLifecycleHandoff {
       || !attachmentEqual(pending.candidate, mutation.candidate)
       || !attachmentEqual(stage.previous, mutation.previous) || !attachmentEqual(stage.candidate, mutation.candidate)
     ) throw new Error('renderer-lifecycle-handoff-unavailable')
+    const graphLeases = [...new Map([
+      ...(mutation.runtimeArtifactLease === undefined ? [] : [mutation.runtimeArtifactLease]),
+      ...(mutation.runtimeArtifactLeases ?? []),
+    ].map(lease => [lease.leaseId, lease])).values()]
+    entry.pendingIdentity = { ...pending, graphLeases }
     const next = mutation.candidate.plugins.find(plugin => plugin.id === mutation.targetId)
     const alias = next
       ? projection.candidateAlias(context, mutation.transactionId, mutation.targetId)
@@ -374,6 +379,20 @@ export class ServiceRendererLifecycleHandoff {
             const committed = { ...candidate, recordKind: 'active', lastGoodRevision: candidate.revision }
             if (attachmentEqual(snapshot.active, committed)) {
               entry.identity.commitCandidate(context, pending.transactionId, snapshot.active)
+              const borrowed = new Map(entry.borrowedLeases)
+              for (const [pluginId, lease] of borrowed) {
+                const item = snapshot.active.plugins.find(plugin =>
+                  plugin.id === pluginId
+                )
+                if (!item?.enabled || item.moduleGeneration !== lease.moduleGeneration) borrowed.delete(pluginId)
+              }
+              for (const lease of pending.graphLeases ?? []) {
+                if (this.input.lifecycle.isActiveGraphLease?.(lease) !== true) {
+                  throw new Error('renderer-lifecycle-handoff-unavailable')
+                }
+                borrowed.set(lease.pluginId, lease)
+              }
+              entry.borrowedLeases = borrowed
             } else {
               entry.identity.cancelCandidate(context, pending.transactionId)
               if (!attachmentEqual(snapshot.active.plugins, pending.previous.plugins)) {

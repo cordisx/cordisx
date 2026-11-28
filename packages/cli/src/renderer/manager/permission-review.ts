@@ -25,6 +25,20 @@ type ReviewOptions = {
   readonly externalStyles?: boolean
 }
 
+/** Service-attached lifecycle review supports a permanent choice for one declared model capability. */
+export function ownerLifecycleReviewOptions(
+  plan: DeferredPermissionPlan,
+  options?: ReviewOptions,
+  available = false,
+): ReviewOptions | undefined {
+  if (options === undefined) return undefined
+  const required = plan.declarations.filter(item => item.decisionRequired)
+  const model = available && required.length === 1 && required[0]!.capability === 'models.read'
+    && required[0]!.allowedDecisions.includes('allow-persistent')
+    && required[0]!.allowedDecisions.includes('allow-once')
+  return { ...options, sessionOnly: !model }
+}
+
 function permissionAvailability(
   plan: ReviewPlan,
   permissions: readonly ManagerPermissionSnapshot[],

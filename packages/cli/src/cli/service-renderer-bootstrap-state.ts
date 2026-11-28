@@ -24,10 +24,13 @@ export type ServiceRendererPendingIdentity = {
   readonly candidate: CordisXPluginActivationRecordV1
   readonly projectedPrevious: CordisXPluginActivationRecordV1
   readonly projectedCandidate: CordisXPluginActivationRecordV1
+  readonly graphLeases?: readonly PluginGenerationGraphLease[]
 }
 export type ServiceRendererBootstrapEntry = {
   readonly peer: ManagerRendererCommandPeer
   readonly leases: PluginGenerationGraphLease[]
+  /** References to lifecycle-owned graphs; renderer cleanup must not retire these leases. */
+  borrowedLeases?: Map<string, PluginGenerationGraphLease>
   readonly checks: Set<Promise<boolean>>
   readonly unsubscribe: () => void
   readonly startupAbort: AbortController

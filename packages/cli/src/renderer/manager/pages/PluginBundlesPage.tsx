@@ -11,6 +11,7 @@ import { HostIcon } from '../../host-ui/HostIcon.js'
 import { managerCopy, productLocale } from '../../ui-copy.js'
 import type { ManagerRouter } from '../model/routes.js'
 import {
+  ownerLifecycleReviewOptions,
   requestPluginAuthorizationV2,
   requestPluginAuthorizationV4,
   requestPluginAuthorizationV7,
@@ -138,7 +139,7 @@ export function LocalPluginInstallSection({ model, snapshot }: {
           },
           planV7,
           snapshot.permissions.filter(item => item.identity.id === inspection.package!.id),
-          reviewOptions,
+          ownerLifecycleReviewOptions(planV7, reviewOptions, model.ownerModelLifecycleReview === true),
         )
         if (decision !== undefined) result = await model.applyPermissionLifecycleReviewV7(decision)
       } else if (planV4 !== undefined) {

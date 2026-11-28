@@ -47,6 +47,8 @@ export function installedManagerPermissionTarget(input: {
   const leases = entry.leases.filter(lease =>
     lease.pluginId === pluginId && lease.moduleGeneration === active?.moduleGeneration
   )
+  const borrowed = entry.borrowedLeases?.get(pluginId)
+  if (borrowed && input.lifecycle.isActiveGraphLease?.(borrowed)) leases.push(borrowed)
   if (
     !identity || !bound || !alias || !plugin || !packageItem || !snapshot || !active || leases.length !== 1
     || !entry.bootstrapConfirmed || context.admitted !== true && !initialRead || context.signal.aborted
@@ -79,7 +81,9 @@ export function installedManagerPermissionTarget(input: {
         && entry.identity === identity && entry.identityContext === bound
         && entry.identityAliases?.get(pluginId) === alias
         && entry.plugins?.find(item => item.id === pluginId) === plugin && entry.snapshot === snapshot
-        && entry.leases.includes(lease) && attachmentEqual(input.lifecycle.snapshot(), snapshot)
+        && (entry.leases.includes(lease) || entry.borrowedLeases?.get(pluginId) === lease
+            && input.lifecycle.isActiveGraphLease?.(lease) === true)
+        && attachmentEqual(input.lifecycle.snapshot(), snapshot)
         && attachmentEqual(identity.resolve(context, alias, pluginId), original)
     } catch {
       return false

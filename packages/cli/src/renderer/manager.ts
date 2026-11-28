@@ -228,6 +228,8 @@ export interface ManagerModel {
   readonly permissionPolicyWritable?: boolean
   /** A service-attached native client can use Web for eligible UI reviews. */
   readonly permissionReviewInWeb?: boolean
+  /** The attached native Host has the service policy bridge for model review. */
+  readonly ownerModelLifecycleReview?: boolean
   readonly permissionHistory?: (
     pluginId: string,
   ) => Promise<readonly import('../permission-decision-history.js').PermissionDecisionHistoryItem[]>

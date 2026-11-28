@@ -9,6 +9,7 @@ import { notificationCenterForDocument } from '../../notifications/host.js'
 import { reviewStandaloneLifecycle } from '../../standalone-lifecycle-review.js'
 import type { NotificationsV1 } from '@cordisx/protocol/notifications/v1'
 import {
+  ownerLifecycleReviewOptions,
   requestPluginAuthorizationV2,
   requestPluginAuthorizationV4,
   requestPluginAuthorizationV7,
@@ -250,7 +251,7 @@ export function useMarketplaceInstaller(
             snapshot.permissions.filter(item =>
               item.identity.id === plugin.id && item.identity.source === planV7.identity.source
             ),
-            reviewOptions,
+            ownerLifecycleReviewOptions(planV7, reviewOptions, manager.ownerModelLifecycleReview === true),
           )
           if (decision === undefined) return
           result = await manager.applyPermissionLifecycleReviewV7(decision)

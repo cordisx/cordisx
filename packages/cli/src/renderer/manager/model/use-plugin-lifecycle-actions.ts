@@ -9,6 +9,7 @@ import { productLocale } from '../../ui-copy.js'
 import { StandalonePluginLifecycleContext } from './standalone-plugin-lifecycle.js'
 import { reviewStandaloneLifecycle } from '../../standalone-lifecycle-review.js'
 import {
+  ownerLifecycleReviewOptions,
   requestPluginAuthorizationV2,
   requestPluginAuthorizationV4,
   requestPluginAuthorizationV7,
@@ -183,7 +184,7 @@ export function usePluginLifecycleActions(
             snapshot.permissions.filter(item =>
               item.identity.id === planV7.identity.pluginId && item.identity.source === planV7.identity.source
             ),
-            reviewOptions,
+            ownerLifecycleReviewOptions(planV7, reviewOptions, model.ownerModelLifecycleReview === true),
           )
           if (decision === undefined) return
           result = await model.applyPermissionLifecycleReviewV7(decision)

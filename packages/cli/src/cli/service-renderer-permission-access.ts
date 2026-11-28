@@ -283,6 +283,7 @@ export class ServiceRendererPermissionAccess {
     updates: readonly CordisXPersistedPermissionPolicyRecord[],
     consumers: ServiceRendererPermissionConsumerFence,
     adapterTarget?: ManagerPolicyTarget,
+    lifecycleReview?: true,
   ) {
     if (!(this.input.lifecycle instanceof ServiceRendererLifecycle)) {
       try {
@@ -314,6 +315,7 @@ export class ServiceRendererPermissionAccess {
       updates,
       consumers,
       adapterTarget,
+      lifecycleReview,
     )
   }
 }

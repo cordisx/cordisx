@@ -948,6 +948,7 @@ export const createRuntimeManagerModel = (runtimeScope: RuntimeClosureScope): Ma
   permissionPolicyWritable: runtimeScope.metadata()!.hostKind !== 'standalone'
     && runtimeScope.metadata()!.ownerPermissionSnapshot !== true,
   permissionReviewInWeb: runtimeScope.metadata()!.ownerPermissionSnapshot === true,
+  ownerModelLifecycleReview: runtimeScope.metadata()!.nativeOwnerPermissionReview === true,
   ...(runtimeScope.metadata()!.ownerPermissionSnapshot !== true || !runtimeScope.pluginManagementBinding() ? {} : {
     permissionHistory: (pluginId: string) => runtimeScope.pluginManagementBinding()!.permissionHistory(pluginId),
     pluginAuthorizationHistory: (pluginId: string) =>

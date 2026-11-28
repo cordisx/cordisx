@@ -1,7 +1,7 @@
 import type { StandalonePermissionSigner } from '../independent-manager/standalone-permission-signer.js'
 import type { DeferredPermissionPlan } from '../permission-deferral.js'
 import type { ManagerPermissionSnapshot, ManagerPluginSnapshot } from './manager.js'
-import { requestPluginAuthorizationV7 } from './manager/permission-review.js'
+import { ownerLifecycleReviewOptions, requestPluginAuthorizationV7 } from './manager/permission-review.js'
 
 type Review = {
   readonly signer: StandalonePermissionSigner
@@ -43,11 +43,17 @@ export async function reviewStandaloneLifecycle(
     if (!await review.verify() || reviews.get(document) !== review || review.signal?.aborted) {
       throw new Error('standalone-lifecycle-review-unavailable')
     }
-    const decision = await requestPluginAuthorizationV7(document, plugin, plan, permissions, {
-      sessionOnly: true,
-      requireTrustedEvents: true,
-      externalStyles: true,
-    })
+    const decision = await requestPluginAuthorizationV7(
+      document,
+      plugin,
+      plan,
+      permissions,
+      ownerLifecycleReviewOptions(plan, {
+        sessionOnly: true,
+        requireTrustedEvents: true,
+        externalStyles: true,
+      }, true),
+    )
     if (!decision) return undefined
     if (!await review.verify() || reviews.get(document) !== review || review.signal?.aborted) {
       throw new Error('standalone-lifecycle-review-unavailable')

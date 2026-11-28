@@ -12,6 +12,7 @@ import type { ServiceRendererBootstrap } from './service-renderer-bootstrap.js'
 import { beginLifecycleDecisionJournal } from './lifecycle-decision-journal.js'
 import type { ServiceRendererRuntimeGrants } from './service-renderer-runtime-grants.js'
 import { issueReviewedModelGrant } from './service-renderer-reviewed-model-grant.js'
+import { type ReviewedModelPolicy, reviewedModelPolicy } from './service-renderer-reviewed-model-policy.js'
 
 /** Apply a trusted, session-bound Web review on the service lifecycle owner. */
 export function createServiceRendererLifecycleReview(input: {
@@ -23,6 +24,11 @@ export function createServiceRendererLifecycleReview(input: {
   readonly proof: ManagerPermissionProofAuthority
   readonly bootstrap: ServiceRendererBootstrap
   readonly service: PluginManagementService
+  readonly commitPolicy?: (
+    context: ManagerRendererChannelContext,
+    requestId: string,
+    policy: ReviewedModelPolicy,
+  ) => Promise<void>
 }) {
   return async (
     operation: Extract<PluginManagementRpcOperation, { readonly kind: 'plugin-review-apply' }>,
@@ -41,6 +47,8 @@ export function createServiceRendererLifecycleReview(input: {
         && attachmentEqual(next.snapshot, snapshot) && snapshot.active.revision === review.activationRevision
     }
     let decision: DeferredPermissionDecision
+    let activation: DeferredPermissionDecision
+    let policy: ReviewedModelPolicy | undefined
     let receipts: readonly { commit(): Promise<void> }[]
     let activationGrant: ReturnType<ServiceRendererRuntimeGrants['issueActivation']> | undefined
     try {
@@ -49,7 +57,10 @@ export function createServiceRendererLifecycleReview(input: {
       const management = await input.service.query()
       if (
         decision.origin !== 'explicit-user'
-        || decision.decisions.some(item => item.decision !== 'allow-once' && item.decision !== 'deny-once')
+        || decision.decisions.some(item =>
+          item.decision !== 'allow-once' && item.decision !== 'deny-once'
+          && (item.capability !== 'models.read' || item.decision !== 'allow-persistent' || !input.commitPolicy)
+        )
         || management.revision !== review.managementRevision
         || management.activationRevision !== review.activationRevision
         || !await entry.unchanged() || !current()
@@ -69,6 +80,19 @@ export function createServiceRendererLifecycleReview(input: {
       }
       assertDeferredPermissionDecision(review.ownerPlan, ownerDecision)
       decision = ownerDecision
+      activation = decision
+      if (decision.decisions.some(item => item.decision === 'allow-persistent')) {
+        const prepared = await reviewedModelPolicy({
+          homeDir: input.homeDir,
+          coordinator: input.coordinator,
+          plan: review.ownerPlan,
+          decision,
+          current,
+          requireWebGraph: true,
+        })
+        policy = prepared.policy
+        activation = prepared.activation
+      }
       receipts = await beginLifecycleDecisionJournal({
         homeDir: input.homeDir,
         coordinator: input.coordinator,
@@ -84,7 +108,7 @@ export function createServiceRendererLifecycleReview(input: {
         homeDir: input.homeDir,
         coordinator: input.coordinator,
         grants: input.bootstrap.permissionAccess.runtimeOnceGrants,
-        decision,
+        decision: activation,
         current,
       })
     } catch {
@@ -97,10 +121,13 @@ export function createServiceRendererLifecycleReview(input: {
         profileId: input.profileId,
         runtimeGeneration: input.generation,
         expectedRevision: review.activationRevision,
-        decision,
+        decision: activation,
       })
-      activationGrant?.finish(result.outcome === 'applied')
-      if (result.outcome === 'applied') { for (const receipt of receipts) await receipt.commit() }
+      if (result.outcome === 'applied') {
+        if (policy) await input.commitPolicy!(context, requestId, policy)
+        activationGrant?.finish(policy === undefined)
+        for (const receipt of receipts) await receipt.commit()
+      } else activationGrant?.finish(false)
       const projection = await input.bootstrap.managementRequest(
         context,
         { kind: 'query' },
