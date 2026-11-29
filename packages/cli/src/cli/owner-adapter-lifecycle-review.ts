@@ -119,6 +119,8 @@ export function createOwnerAdapterLifecycleReview(input: {
     const activationGrant = await issueReviewedActivationGrants({
       homeDir: input.homeDir,
       coordinator: input.coordinator,
+      issuerRendererId: context.rendererId,
+      target: 'native',
       ...(grants === undefined ? {} : { grants }),
       decision: activationDecision,
       current: context.live,

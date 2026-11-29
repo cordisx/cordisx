@@ -233,6 +233,7 @@ it('consumes a plugin-scoped one-time model grant and filters the owner catalog'
     }
     const activation = bootstrap.permissionAccess.runtimeOnceGrants.issueActivation({
       transactionId: 'candidate-1',
+      issuerRendererId: scope.rendererId,
       record: ownerRecord,
       moduleGeneration: 'graph-1',
       digest,
@@ -256,6 +257,7 @@ it('consumes a plugin-scoped one-time model grant and filters the owner catalog'
       .toMatchObject({ ok: true, value: { ok: false } })
     const cancelled = bootstrap.permissionAccess.runtimeOnceGrants.issueActivation({
       transactionId: 'candidate-2',
+      issuerRendererId: scope.rendererId,
       record: ownerRecord,
       moduleGeneration: 'graph-1',
       digest,

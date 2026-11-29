@@ -21,8 +21,9 @@ it('keeps installation write grants unavailable until commit and revokes them af
     policy: 'ask',
   })
   const base = { record, digest: `sha256:${'b'.repeat(64)}`, moduleGeneration: 'generation' }
-  const first = grants.issueActivation({ ...base, transactionId: 'first' })
-  const use = { ...base, rendererId: 'c'.repeat(64) }
+  const issuerRendererId = 'c'.repeat(64)
+  const first = grants.issueActivation({ ...base, issuerRendererId, transactionId: 'first' })
+  const use = { ...base, rendererId: issuerRendererId }
   expect(grants.consumeActivation({ ...use, transactionId: 'first' })).toBe(false)
   const initial = runtimeGrantPolicyRevision([])
   first.finish(true, initial)
@@ -30,12 +31,19 @@ it('keeps installation write grants unavailable until commit and revokes them af
   expect(grants.consumeActivation({ ...use, policyRevision: changed })).toBe(false)
   expect(grants.consumeActivation({ ...use, policyRevision: initial })).toBe(false)
 
-  const second = grants.issueActivation({ ...base, transactionId: 'second' })
+  const second = grants.issueActivation({ ...base, issuerRendererId, transactionId: 'second' })
   second.finish(true, initial)
+  expect(grants.consumeActivation({ ...use, rendererId: 'd'.repeat(64), policyRevision: changed })).toBe(false)
   expect(grants.consumeActivation({ ...use, policyRevision: initial })).toBe(true)
   expect(grants.consumeActivation({ ...use, policyRevision: initial })).toBe(false)
 
-  const unverified = grants.issueActivation({ ...base, transactionId: 'third' })
+  const unverified = grants.issueActivation({ ...base, issuerRendererId, transactionId: 'third' })
   unverified.finish(true)
+  expect(grants.consumeActivation({ ...use, policyRevision: initial })).toBe(false)
+
+  const superseded = grants.issueActivation({ ...base, issuerRendererId, transactionId: 'fourth' })
+  superseded.finish(true, initial)
+  grants.invalidateForPolicyMutation()
+  // Even returning to the same policy contents cannot revive the old grant.
   expect(grants.consumeActivation({ ...use, policyRevision: initial })).toBe(false)
 })

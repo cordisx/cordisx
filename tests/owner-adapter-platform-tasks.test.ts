@@ -11,7 +11,10 @@ import { createOwnerAdapterPermissionPolicy } from '../packages/cli/src/cli/owne
 import { OwnerAdapterPermissionProof } from '../packages/cli/src/cli/owner-adapter-permission-proof.js'
 import { createOwnerAdapterPlatformTasks } from '../packages/cli/src/cli/owner-adapter-platform-tasks.js'
 import { PermissionDecisionJournal } from '../packages/cli/src/cli/permission-decision-journal.js'
-import { ServiceRendererRuntimeGrants } from '../packages/cli/src/cli/service-renderer-runtime-grants.js'
+import {
+  runtimeGrantPolicyRevision,
+  ServiceRendererRuntimeGrants,
+} from '../packages/cli/src/cli/service-renderer-runtime-grants.js'
 import { createStandalonePermissionSigner } from '../packages/cli/src/independent-manager/standalone-permission-signer.js'
 import { issueOwnerDocumentPrincipalToken } from '../packages/cli/src/launcher/owner-document-rpc.js'
 import { PermissionAuthorizationViewModel } from '../packages/cli/src/permission-authorization-view-model.js'
@@ -139,6 +142,51 @@ it('consumes a signed native task authorization in the service for the approved 
     expect(await tasks(payload, context)).toMatchObject({ ok: true, value: { status: 'created', session: { ref } } })
     expect(await tasks(payload, context)).toMatchObject({ ok: false })
     expect(create).toHaveBeenCalledOnce()
+    const installedTasks = createOwnerAdapterPlatformTasks({
+      homeDir,
+      profileId,
+      generation,
+      lifecycle: lifecycle as never,
+      loadPolicies: async () => [],
+      configured: () => undefined,
+      loadPackage: (async () => ({
+        ...staged,
+        manifest: {
+          ...staged.manifest,
+          runtimeManifest: {
+            ...manifest,
+            capabilities: [{
+              name: 'tasks.create',
+              required: true,
+              scope: { providers: ['codex'], cwdRoots: ['/work'] },
+            }],
+          },
+        },
+      })) as never,
+      runtime: () => ({ platform: platform as never, grants }),
+    })
+    const installGrant = grants.issueActivation({
+      transactionId: 'install-1',
+      issuerRendererId: rendererId,
+      record: signed.record,
+      moduleGeneration,
+      digest,
+    })
+    installGrant.finish(true, runtimeGrantPolicyRevision([]))
+    expect(await installedTasks(payload, { ...context, rendererId: 'e'.repeat(64) })).toMatchObject({ ok: false })
+    expect(await installedTasks(payload, context)).toMatchObject({ ok: true, value: { status: 'created' } })
+    expect(await installedTasks(payload, context)).toMatchObject({ ok: false })
+    expect(create).toHaveBeenCalledTimes(2)
+    const superseded = grants.issueActivation({
+      transactionId: 'install-2',
+      issuerRendererId: rendererId,
+      record: signed.record,
+      moduleGeneration,
+      digest,
+    })
+    superseded.finish(true, runtimeGrantPolicyRevision([]))
+    grants.invalidateForPolicyMutation()
+    expect(await installedTasks(payload, context)).toMatchObject({ ok: false })
     const modelPlan = buildPermissionAuthorizationPlanV2({
       planId: 'models-1',
       operation: 'runtime',

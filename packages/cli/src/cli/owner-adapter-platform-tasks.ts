@@ -108,7 +108,7 @@ export function createOwnerAdapterPlatformTasks(input: {
       if (!runtime) throw new Error()
       if (
         policy?.policy !== 'allow-persistent' && (policy?.policy !== 'ask' && policy !== undefined
-          || !runtime.grants.consume({
+          || !(runtime.grants.consume({
             rendererId: context.rendererId,
             profileId: input.profileId,
             ownerGeneration: input.generation,
@@ -119,7 +119,13 @@ export function createOwnerAdapterPlatformTasks(input: {
             record,
             moduleGeneration: principal.moduleGeneration,
             policyRevision: runtimeGrantPolicyRevision(snapshot),
-          }))
+          }) || runtime.grants.consumeActivation({
+            record,
+            moduleGeneration: principal.moduleGeneration,
+            digest: target.digest,
+            rendererId: context.rendererId,
+            policyRevision: runtimeGrantPolicyRevision(snapshot),
+          })))
       ) throw new Error()
       if (!await verifyCurrent()) throw new Error()
       const execute = async (platform: Parameters<typeof executeServiceTaskRequest>[0]['platform']) =>

@@ -109,6 +109,8 @@ export function createServiceRendererLifecycleReview(input: {
       activationGrant = await issueReviewedActivationGrants({
         homeDir: input.homeDir,
         coordinator: input.coordinator,
+        issuerRendererId: context.rendererId,
+        target: 'web',
         grants: input.bootstrap.permissionAccess.runtimeOnceGrants,
         decision: activation,
         current,

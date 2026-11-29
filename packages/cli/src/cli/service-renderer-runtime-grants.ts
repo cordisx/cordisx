@@ -13,6 +13,7 @@ type Grant = {
   readonly expires: number
   readonly current: () => boolean
   readonly policyRevision?: string
+  readonly policyEpoch: number
 }
 
 type ActivationGrant = {
@@ -20,9 +21,11 @@ type ActivationGrant = {
   readonly transactionId: string
   readonly moduleGeneration: string
   readonly digest: string
+  readonly issuerRendererId: string
   readonly expires: number
   committed: boolean
   policyRevision?: string
+  policyEpoch?: number
   readonly consumedPeers: Set<string>
 }
 
@@ -35,6 +38,12 @@ export function runtimeGrantPolicyRevision(records: readonly CordisXPersistedPer
 export class ServiceRendererRuntimeGrants {
   private readonly sessions = new WeakMap<AbortSignal, Map<string, Grant>>()
   private readonly activations = new Map<string, ActivationGrant>()
+  private policyEpoch = 0
+
+  /** A later policy mutation invalidates every previously issued one-use grant. */
+  invalidateForPolicyMutation(): void {
+    this.policyEpoch++
+  }
 
   issue(context: ManagerRendererChannelContext, input: {
     readonly requestId: string
@@ -61,6 +70,7 @@ export class ServiceRendererRuntimeGrants {
       moduleGeneration: input.moduleGeneration,
       expires: now + 60_000,
       current: input.current,
+      policyEpoch: this.policyEpoch,
       ...(input.policyRevision === undefined ? {} : { policyRevision: input.policyRevision }),
     })
   }
@@ -80,6 +90,7 @@ export class ServiceRendererRuntimeGrants {
       return (context.admitted === true || input.initial === true) && !context.signal.aborted
         && grant.expires >= Date.now()
         && grant.moduleGeneration === input.moduleGeneration
+        && grant.policyEpoch === this.policyEpoch
         && (grant.policyRevision === undefined || grant.policyRevision === input.policyRevision)
         && grant.key === persistedPermissionRecordKey(input.record) && grant.current()
     } catch {
@@ -93,6 +104,7 @@ export class ServiceRendererRuntimeGrants {
     readonly record: CordisXPermissionPolicyRecordV2
     readonly moduleGeneration: string
     readonly digest: string
+    readonly issuerRendererId: string
   }): { finish(applied: boolean, policyRevision?: string): void } {
     const now = Date.now()
     for (const [id, value] of this.activations) if (value.expires < now) this.activations.delete(id)
@@ -100,6 +112,7 @@ export class ServiceRendererRuntimeGrants {
     const grantId = `${input.transactionId}:${createHash('sha256').update(key).digest('hex')}`
     if (
       !/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/u.test(input.transactionId)
+      || !/^[a-f0-9]{64}$/u.test(input.issuerRendererId)
       || input.record.policy !== 'ask' || !serviceRendererReviewedInstallCapabilities.has(input.record.key.capability)
       || !/^sha256:[a-f0-9]{64}$/u.test(input.digest) || this.activations.has(grantId)
       || this.activations.size >= 256
@@ -109,6 +122,7 @@ export class ServiceRendererRuntimeGrants {
       transactionId: input.transactionId,
       moduleGeneration: input.moduleGeneration,
       digest: input.digest,
+      issuerRendererId: input.issuerRendererId,
       expires: now + 300_000,
       committed: false,
       consumedPeers: new Set(),
@@ -125,6 +139,7 @@ export class ServiceRendererRuntimeGrants {
         ) this.activations.delete(grantId)
         else {
           grant.committed = true
+          grant.policyEpoch = this.policyEpoch
           if (policyRevision !== undefined) grant.policyRevision = policyRevision
         }
       },
@@ -145,6 +160,11 @@ export class ServiceRendererRuntimeGrants {
       && (input.transactionId === undefined ? grant.committed : grant.transactionId === input.transactionId)
     )
     const grant = match?.[1]
+    if (grant?.committed && grant.issuerRendererId !== input.rendererId) return false
+    if (grant?.committed && grant.policyEpoch !== this.policyEpoch) {
+      this.activations.delete(match![0])
+      return false
+    }
     if (grant?.policyRevision !== undefined && grant.policyRevision !== input.policyRevision) {
       this.activations.delete(match![0])
       return false

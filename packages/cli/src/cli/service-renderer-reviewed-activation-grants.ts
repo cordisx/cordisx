@@ -18,6 +18,8 @@ export async function issueReviewedActivationGrants(input: {
   readonly homeDir: string
   readonly coordinator: PluginLifecycleCoordinator
   readonly grants?: ServiceRendererRuntimeGrants
+  readonly issuerRendererId: string
+  readonly target: 'web' | 'native'
   readonly decision:
     | CordisXPermissionAuthorizationDecisionV2
     | CordisXPermissionAuthorizationDecisionV4
@@ -41,7 +43,9 @@ export async function issueReviewedActivationGrants(input: {
   if (staged.identitySource !== decision.identity.source || !input.current()) {
     throw new Error('renderer-runtime-grant-unavailable')
   }
-  if (!isServiceRendererModelManifest(staged.manifest.runtimeManifest, item.id)) return undefined
+  if (input.target === 'web' && !isServiceRendererModelManifest(staged.manifest.runtimeManifest, item.id)) {
+    return undefined
+  }
   const records = selected.map(choice =>
     normalizePermissionPolicyRecordV2({
       $schema: CORDISX_PERMISSION_POLICY_SCHEMA_V2,
@@ -73,6 +77,7 @@ export async function issueReviewedActivationGrants(input: {
         key: persistedPermissionRecordKey(record),
         grant: input.grants.issueActivation({
           transactionId: candidateId,
+          issuerRendererId: input.issuerRendererId,
           digest: item.digest,
           moduleGeneration: item.moduleGeneration,
           record,

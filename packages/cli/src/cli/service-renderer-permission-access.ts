@@ -297,7 +297,7 @@ export class ServiceRendererPermissionAccess {
       } catch { /* the reservation remains unavailable */ }
       throw new Error('renderer-permission-handoff-unavailable')
     }
-    return await reserveServiceRendererPermissionHandoff(
+    const handoff = await reserveServiceRendererPermissionHandoff(
       {
         profileId: this.input.profileId,
         generation: this.input.generation,
@@ -320,5 +320,13 @@ export class ServiceRendererPermissionAccess {
       adapterTarget,
       lifecycleReview,
     )
+    return {
+      ...handoff,
+      run: async <T>(action: () => Promise<T>): Promise<T> =>
+        await handoff.run(async () => {
+          this.runtimeOnceGrants.invalidateForPolicyMutation()
+          return await action()
+        }),
+    }
   }
 }

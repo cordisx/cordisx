@@ -11,12 +11,15 @@ import { ManagerPermissionProofAuthority } from '../packages/cli/src/cli/manager
 import { OwnerAdapterSessions } from '../packages/cli/src/cli/owner-adapter-sessions.js'
 import { PermissionDecisionJournal } from '../packages/cli/src/cli/permission-decision-journal.js'
 import { ServiceOwnerPermissionConsumers } from '../packages/cli/src/cli/service-owner-permission-consumers.js'
+import { runtimeGrantPolicyRevision } from '../packages/cli/src/cli/service-renderer-runtime-grants.js'
 import { loadHomeConfig } from '../packages/cli/src/config/home-config.js'
 import { createStandalonePermissionSigner } from '../packages/cli/src/independent-manager/standalone-permission-signer.js'
 import { handlePluginLifecycleBindingRequest } from '../packages/cli/src/launcher/plugin-lifecycle-rpc.js'
 import { attachmentHomeDigest } from '../packages/cli/src/launcher/renderer-lifecycle-peer.js'
 import type { DeferredPermissionDecision, DeferredPermissionPlan } from '../packages/cli/src/permission-deferral.js'
 import { isPermissionPolicyRecordV2 } from '../packages/cli/src/permission-persistence.js'
+import { normalizePermissionPolicyRecordV2 } from '../packages/cli/src/permission-model-v2.js'
+import { CORDISX_PERMISSION_POLICY_SCHEMA_V2 } from '../packages/cli/src/permission-contracts.js'
 import { verifyOwnerPolicyPacket } from '../packages/cli/src/renderer/owner-policy-verification.js'
 import {
   MemoryPermissionPolicyStore,
@@ -35,6 +38,7 @@ it.each([
   { withWeb: false, capabilities: ['models.read', 'tasks.catalog.read', 'tasks.create'], once: undefined },
   { withWeb: false, capabilities: ['models.read', 'tasks.catalog.read'], once: 'tasks.catalog.read' },
   { withWeb: true, capabilities: ['models.read', 'tasks.create'], once: 'tasks.create' },
+  { withWeb: false, capabilities: ['models.read', 'tasks.create', 'ui.host-dom.read'], once: 'tasks.create' },
   { withWeb: false, capabilities: ['models.read', 'ui.host-dom.read'], once: undefined },
   { withWeb: true, capabilities: ['models.read', 'ui.host-dom.read'], once: undefined },
 ])('persists a native $capabilities install review with Web present: $withWeb', async ({
@@ -411,6 +415,35 @@ it.each([
       digest: active.digest,
       rendererId: f.handle.rendererId,
     })).toBe(false)
+    if (once === 'tasks.create') {
+      const selected = decision.decisions.find(item => item.capability === once)!
+      const record = normalizePermissionPolicyRecordV2({
+        $schema: CORDISX_PERMISSION_POLICY_SCHEMA_V2,
+        schemaVersion: 2,
+        key: {
+          profileId: f.profileId,
+          identity: decision.identity,
+          capability: selected.capability,
+          scope: selected.scope,
+          securityFingerprint: selected.securityFingerprint,
+        },
+        policy: 'ask',
+      })
+      const receipt = {
+        record,
+        moduleGeneration: active.moduleGeneration,
+        digest: active.digest,
+        policyRevision: runtimeGrantPolicyRevision(policies),
+      }
+      expect(f.bootstrap.permissionAccess.runtimeOnceGrants.consumeActivation({
+        ...receipt,
+        rendererId: f.handle.rendererId,
+      })).toBe(false)
+      expect(f.bootstrap.permissionAccess.runtimeOnceGrants.consumeActivation({
+        ...receipt,
+        rendererId: opened.rendererId,
+      })).toBe(true)
+    }
     expect(await journal.recentLifecycle({ id: staged.manifest.id, source: staged.identitySource })).toMatchObject([{
       client: 'codex',
       committedAt: expect.any(String),
