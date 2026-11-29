@@ -14,7 +14,7 @@ it('updates Web Session policy targets without granting a route and ignores stal
       name: 'sessions.read' as const,
       required: false,
       scope: { sessionIds: { kind: 'host-route-param' as const, routeId: 'room', param: 'sessionId' as const } },
-    }],
+    }, { name: 'sessions.get' as const, required: true, scope: {} }],
   }
   const prompt = vi.fn(async () => 'allow-once' as const)
   const broker = new PermissionBroker(new MemoryPermissionPolicyStore(), { request: prompt })
@@ -38,6 +38,9 @@ it('updates Web Session policy targets without granting a route and ignores stal
     refresh([{ pluginId: identity.id, moduleGeneration: 'generation-1', sessionIds: ['new-session'] }])
     expect(broker.snapshots()).toContainEqual(
       expect.objectContaining({ capability: 'sessions.read', scope: { sessionIds: ['new-session'] }, policy: 'ask' }),
+    )
+    expect(broker.snapshots()).toContainEqual(
+      expect.objectContaining({ capability: 'sessions.get', scope: { sessionIds: ['new-session'] }, policy: 'ask' }),
     )
     const connection = { connectionId: 'test', generation: 1 }
     broker.replaceAgentRuntimeConnection(connection)

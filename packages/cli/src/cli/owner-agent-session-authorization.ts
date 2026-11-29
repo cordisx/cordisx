@@ -3,7 +3,7 @@ import { isPermissionPolicyRecordV4 } from '../permission-persistence.js'
 import { nativeSessionOwnerHasSession } from '../launcher/native-agent-session-rpc.js'
 import { isAgentRuntimePermission } from '../renderer/platform/platform-permission-types.js'
 
-/** Route-scoped policies must name an existing Session held under this plugin's owner scope. */
+/** Route and unbound policies must name an existing Session held under this plugin's owner scope. */
 export async function ownerAgentSessionAuthorization(input: {
   readonly homeDir: string
   readonly profileId: string

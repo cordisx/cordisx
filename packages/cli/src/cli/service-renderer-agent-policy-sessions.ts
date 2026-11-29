@@ -1,6 +1,6 @@
 import type { CordisXConfigPlugin } from '../launcher/config.js'
 import { nativeSessionOwnerSessionIds } from '../launcher/native-agent-session-rpc.js'
-import { ownerHasRouteAgentPolicy } from './owner-agent-runtime-policy.js'
+import { ownerHasAgentSessionPolicy } from './owner-agent-runtime-policy.js'
 import type { ServiceRendererBootstrapEntry } from './service-renderer-bootstrap-state.js'
 import type { ManagerRendererChannelContext } from './manager-renderer-sessions.js'
 import type { PluginManagementRpcOperation } from '../launcher/management-rpc.js'
@@ -23,7 +23,7 @@ export async function projectAgentSessions(
     const original = entry.plugins?.find(item => item.id === plugin.id)
     if (
       !plugin.enabled || !plugin.package || !original?.source
-      || !ownerHasRouteAgentPolicy(original.manifest, plugin.id)
+      || !ownerHasAgentSessionPolicy(original.manifest, plugin.id)
       || plugin.standaloneUnavailable && !entry.unavailablePolicyPlugins?.has(plugin.id)
     ) return plugin
     const sessions = await nativeSessionOwnerSessionIds({
@@ -61,7 +61,7 @@ export async function appendOwnerAgentPolicySessions(
   if (!current() || context.signal.aborted) throw new Error('renderer-bootstrap-stale')
   const ownerAgentPolicySessions = resolved.flatMap(plugin => {
     if (
-      !plugin.enabled || !plugin.package || !ownerHasRouteAgentPolicy(plugin.manifest, plugin.id)
+      !plugin.enabled || !plugin.package || !ownerHasAgentSessionPolicy(plugin.manifest, plugin.id)
       || plugin.standaloneUnavailable && !entry.unavailablePolicyPlugins?.has(plugin.id)
     ) return []
     const active = entry.snapshot!.active.plugins.find(item => item.id === plugin.id)

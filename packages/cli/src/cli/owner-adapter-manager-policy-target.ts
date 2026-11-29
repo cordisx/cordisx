@@ -63,7 +63,9 @@ export function ownerAdapterManagerPolicyTarget(input: {
     isCurrent: input.isCurrent,
     requiresOwnedAgentSession: (record: CordisXPersistedPermissionPolicyRecord) =>
       input.isCurrent() && isPermissionPolicyRecordV4(record)
-      && ownerAgentRuntimePolicyScope({ manifest: input.manifest, pluginId: identity.id, record }) === 'route',
+      && ['route', 'owned'].includes(
+        ownerAgentRuntimePolicyScope({ manifest: input.manifest, pluginId: identity.id, record }) ?? '',
+      ),
     ...(input.verifyCurrent === undefined ? {} : { verifyCurrent: input.verifyCurrent }),
     project,
     resolve(records: readonly CordisXPersistedPermissionPolicyRecord[]) {

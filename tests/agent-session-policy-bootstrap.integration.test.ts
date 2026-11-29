@@ -53,7 +53,7 @@ it('projects only the plugin-owned Session IDs into a Web settings bootstrap', a
         name: 'approvals.answer',
         required: false,
         scope: { sessionIds: { kind: 'host-route-param', routeId: 'room', param: 'sessionId' } },
-      }],
+      }, { name: 'sessions.read', required: true, scope: {} }],
     })
     const packageFile = path.join(source, 'cordisx-package.json')
     const packageManifest = JSON.parse(await readFile(packageFile, 'utf8'))

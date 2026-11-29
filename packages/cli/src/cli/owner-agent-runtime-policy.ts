@@ -14,7 +14,7 @@ export function ownerAgentRuntimePolicyScope(input: {
   readonly manifest: unknown
   readonly pluginId: string
   readonly record: CordisXPermissionPolicyRecordV4
-}): 'literal' | 'route' | undefined {
+}): 'literal' | 'route' | 'owned' | undefined {
   try {
     const record = normalizePermissionPolicyRecordV4(input.record)
     if (!isAgentRuntimePermission(record.key.capability)) return undefined
@@ -35,6 +35,8 @@ export function ownerAgentRuntimePolicyScope(input: {
           && (ids as Record<string, unknown>).kind === 'host-route-param'
           && (ids as Record<string, unknown>).param === 'sessionId'
       ? 'route'
+      : ids === undefined && record.key.capability !== 'agents.create'
+      ? 'owned'
       : undefined
     if (!kind) return undefined
     const expected = agentRuntimePolicyRecord({
@@ -54,14 +56,16 @@ export function ownerDeclaredAgentRuntimePolicy(input: Parameters<typeof ownerAg
   return ownerAgentRuntimePolicyScope(input) !== undefined
 }
 
-/** A Session list is useful only for a route declaration that the owner can review. */
-export function ownerHasRouteAgentPolicy(manifestValue: unknown, pluginId: string): boolean {
+/** A Session list is useful for owner-checked route and unbound declarations. */
+export function ownerHasAgentSessionPolicy(manifestValue: unknown, pluginId: string): boolean {
   try {
     const manifest = normalizePluginManifest(manifestValue, pluginId)
     return manifest.schemaVersion !== 1 && manifest.capabilities.some(item => {
       if (!isAgentRuntimePermission(item.name)) return false
       const scope = item.scope as Record<string, unknown>
-      return isHostRouteSessionScopeBinding(scope.sessionIds) && scope.task === undefined
+      return (isHostRouteSessionScopeBinding(scope.sessionIds)
+        || scope.sessionIds === undefined && item.name !== 'agents.create')
+        && scope.task === undefined
         && scope.taskRequester === undefined && scope.authorityRequester === undefined
     })
   } catch {

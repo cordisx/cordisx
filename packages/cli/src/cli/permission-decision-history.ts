@@ -22,7 +22,7 @@ import { hostDomPermissionAuthorizationKeyV4, normalizePermissionPolicyRecordV4 
 import { normalizePluginManifest } from '../renderer/platform/platform-manifest.js'
 import { agentRuntimePolicyRecord } from '../agent-runtime-policy.js'
 import { nativeSessionOwnerSessionIds } from '../launcher/native-agent-session-rpc.js'
-import { ownerHasRouteAgentPolicy } from './owner-agent-runtime-policy.js'
+import { ownerHasAgentSessionPolicy } from './owner-agent-runtime-policy.js'
 
 /** Reconstruct exact, owner-declared Session keys without storing Session IDs in the journal. */
 export async function withDeclaredAgentRuntimeAskPolicies(
@@ -35,7 +35,7 @@ export async function withDeclaredAgentRuntimeAskPolicies(
   if (!manifest || typeof manifest !== 'object' || Array.isArray(manifest)) return records
   const normalized = normalizePluginManifest(manifest, identity.id)
   if (normalized.schemaVersion === 1 || normalized.schemaVersion === 4) return records
-  const ownerSessions = homeDir && ownerHasRouteAgentPolicy(manifest, identity.id)
+  const ownerSessions = homeDir && ownerHasAgentSessionPolicy(manifest, identity.id)
     ? await nativeSessionOwnerSessionIds({
       homeDir,
       profileId,
@@ -52,6 +52,7 @@ export async function withDeclaredAgentRuntimeAskPolicies(
     const ids = Array.isArray(scope.sessionIds)
       ? scope.sessionIds
       : isHostRouteSessionScopeBinding(scope.sessionIds)
+          || scope.sessionIds === undefined && declaration.name !== 'agents.create'
       ? ownerSessions
       : []
     for (const sessionId of ids) {

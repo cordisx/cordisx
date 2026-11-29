@@ -78,12 +78,15 @@ export abstract class PlatformAgentRuntimeBroker extends PlatformPermissionBroke
       if (!isAgentRuntimePermission(declaration.name)) continue
       const scope = declaration.scope as Record<string, unknown>
       if (
-        !isHostRouteSessionScopeBinding(scope.sessionIds) || scope.task !== undefined
-        || scope.taskRequester !== undefined || scope.authorityRequester !== undefined
+        scope.task !== undefined || scope.taskRequester !== undefined || scope.authorityRequester !== undefined
       ) continue
-      const key = `${
-        agentRuntimeIdentityKey({ source: identity.source, pluginId: identity.id })
-      }\u0000${scope.sessionIds.routeId}`
+      const route = isHostRouteSessionScopeBinding(scope.sessionIds)
+        ? scope.sessionIds.routeId
+        : scope.sessionIds === undefined && declaration.name !== 'agents.create'
+        ? `unbound:${declaration.name}`
+        : undefined
+      if (!route) continue
+      const key = `${agentRuntimeIdentityKey({ source: identity.source, pluginId: identity.id })}\u0000${route}`
       if (!this.observedAgentRoutes.has(key) && this.observedAgentRoutes.size >= 256) {
         this.observedAgentRoutes.delete(this.observedAgentRoutes.keys().next().value!)
       }
@@ -113,11 +116,14 @@ export abstract class PlatformAgentRuntimeBroker extends PlatformPermissionBroke
       return []
     }
     if (Array.isArray(scope.sessionIds)) return scope.sessionIds.filter(validAgentRuntimeSessionId)
-    if (!isHostRouteSessionScopeBinding(scope.sessionIds)) return []
+    const route = isHostRouteSessionScopeBinding(scope.sessionIds)
+      ? scope.sessionIds.routeId
+      : scope.sessionIds === undefined && capability !== 'agents.create'
+      ? `unbound:${capability}`
+      : undefined
+    if (!route) return []
     const identity = registration.identity
-    const key = `${
-      agentRuntimeIdentityKey({ source: identity.source, pluginId: identity.id })
-    }\u0000${scope.sessionIds.routeId}`
+    const key = `${agentRuntimeIdentityKey({ source: identity.source, pluginId: identity.id })}\u0000${route}`
     const ids = new Set(this.observedAgentRoutes.get(key) ?? [])
     if (ownerSession && validAgentRuntimeSessionId(ownerSession)) ids.add(ownerSession)
     for (const record of this.policyRecords.values()) {
@@ -416,7 +422,9 @@ export abstract class PlatformAgentRuntimeBroker extends PlatformPermissionBroke
       const ownerEligible = scope.task === undefined && scope.taskRequester === undefined
         && scope.authorityRequester === undefined
         && (Array.isArray(declaredSessionIds) && declaredSessionIds.includes(input.sessionId)
-          || isHostRouteSessionScopeBinding(declaredSessionIds))
+          || isHostRouteSessionScopeBinding(declaredSessionIds)
+          || declaredSessionIds === undefined && input.scopeSource.kind === 'host-exact'
+            && input.capability !== 'agents.create')
       const taskScope = input.scopeSource.kind === 'host-agent-task'
           || input.scopeSource.kind === 'host-agent-task-authority'
         ? input.scopeSource

@@ -79,7 +79,8 @@ export function unavailableRendererPolicyManifest(value: unknown, pluginId: stri
     const scope = item.scope as Record<string, unknown>
     const sessions = scope.sessionIds
     return (Array.isArray(sessions) || !!sessions && typeof sessions === 'object' && !Array.isArray(sessions)
-        && (sessions as Record<string, unknown>).kind === 'host-route-param')
+        && (sessions as Record<string, unknown>).kind === 'host-route-param'
+      || sessions === undefined && item.name !== 'agents.create')
       && scope.task === undefined && scope.taskRequester === undefined
       && scope.authorityRequester === undefined
   })

@@ -11,22 +11,24 @@ import { CORDISX_PLUGIN_MANIFEST_SCHEMA_V6 } from '../packages/cli/src/permissio
 import { MemoryPermissionPolicyStore, PermissionBroker } from '../packages/cli/src/renderer/platform.js'
 import { verifyOwnerPolicyPacket } from '../packages/cli/src/renderer/owner-policy-verification.js'
 
-it('synchronizes one owner-approved Session policy to Web and the attached native client', async () => {
+// dprint-ignore
+it.each(['literal', 'owned'] as const)('synchronizes an owner-approved %s Session policy to both clients', async policyKind => {
   const profileId = 'default', generation = 'owner-1'
   const scope = { homeDigest: 'a'.repeat(64), ownerAppId: 'codex', profileId, generation }
   const identity = { id: 'plugin', source: 'file:///fixture' }
   const webIdentity = { id: identity.id, source: `https://renderer.cordisx.invalid/plugin/${'b'.repeat(64)}` }
+  const capability = policyKind === 'literal' ? 'approvals.answer' as const : 'sessions.read' as const
   const manifest = {
     $schema: CORDISX_PLUGIN_MANIFEST_SCHEMA_V6,
     schemaVersion: 6 as const,
     id: identity.id,
     services: [],
-    capabilities: [{ name: 'approvals.answer' as const, required: false, scope: { sessionIds: ['session-a'] } }],
+    capabilities: [{ name: capability, required: policyKind === 'owned', scope: policyKind === 'owned' ? {} : { sessionIds: ['session-a'] } }],
   }
   const update = agentRuntimePolicyRecord({
     profileId,
     identity: { pluginId: identity.id, source: identity.source },
-    capability: 'approvals.answer',
+    capability,
     sessionId: 'session-a',
     policy: 'deny-persistent',
   })
@@ -176,10 +178,10 @@ it('synchronizes one owner-approved Session policy to Web and the attached nativ
     })).toBe(true)
     expect(await toWeb).toBe(true)
     expect(nativeBroker.snapshots()).toContainEqual(
-      expect.objectContaining({ capability: 'approvals.answer', policy: 'deny' }),
+      expect.objectContaining({ capability, policy: 'deny' }),
     )
     expect(webBroker.snapshots()).toContainEqual(
-      expect.objectContaining({ capability: 'approvals.answer', policy: 'deny' }),
+      expect.objectContaining({ capability, policy: 'deny' }),
     )
     expect(origin.release()).toBe(true)
     expect(fence.release()).toBe(true)

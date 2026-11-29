@@ -13,6 +13,7 @@ import { issueOwnerDocumentPrincipalToken } from '../packages/cli/src/launcher/o
 import { beginAgentToolRecovery, getAgentToolSetup } from '../packages/cli/src/renderer/plugin-agent-tools.js'
 import { agentRuntimePolicyRecord } from '../packages/cli/src/agent-runtime-policy.js'
 import { ownerAgentSessionAuthorization } from '../packages/cli/src/cli/owner-agent-session-authorization.js'
+import { NativeAgentSessionPersistence } from '../packages/cli/src/renderer/native-agent-session-recovery.js'
 
 test('native binding and recovery-afterward ledger share authenticated locked persistence', async () => {
   const home = await mkdtemp(path.join(tmpdir(), 'native-session-persistence-'))
@@ -190,6 +191,35 @@ test('native binding and recovery-afterward ledger share authenticated locked pe
     await expect(call('native-session-load')).rejects.toThrow('stale')
   } finally {
     await rm(home, { recursive: true, force: true })
+  }
+})
+
+test('refreshes native settings targets for the owning plugin and stops polling on disposal', async () => {
+  vi.useFakeTimers()
+  let records = [{ sessionId: 'session-a' }]
+  const request = vi.fn(async () => records)
+  const principal = { source: 'file:///plugin.js', pluginId: 'plugin', moduleGeneration: 'module', token: 'fixture' }
+  const persistence = new NativeAgentSessionPersistence({ request } as never, [principal], 'host-token')
+  const onSessions = vi.fn()
+  try {
+    await persistence.load()
+    const unregister = persistence.register({ pluginId: 'file:///plugin.js:plugin', generation: 1 }, {
+      principal,
+      active: () => true,
+      onSessions,
+    })
+    await vi.advanceTimersByTimeAsync(0)
+    expect(onSessions).toHaveBeenLastCalledWith(['session-a'])
+    records = [{ sessionId: 'session-a' }, { sessionId: 'session-b' }]
+    await vi.advanceTimersByTimeAsync(5_000)
+    expect(onSessions).toHaveBeenLastCalledWith(['session-a', 'session-b'])
+    unregister()
+    const count = request.mock.calls.length
+    await vi.advanceTimersByTimeAsync(5_000)
+    expect(request).toHaveBeenCalledTimes(count)
+  } finally {
+    persistence.dispose()
+    vi.useRealTimers()
   }
 })
 

@@ -72,7 +72,9 @@ export function configuredManagerPermissionTarget(input: {
     isCurrent: current,
     requiresOwnedAgentSession: (record: CordisXPersistedPermissionPolicyRecord) =>
       current() && isPermissionPolicyRecordV4(record)
-      && ownerAgentRuntimePolicyScope({ manifest: captured.manifest, pluginId: plugin.pluginId, record }) === 'route',
+      && ['route', 'owned'].includes(
+        ownerAgentRuntimePolicyScope({ manifest: captured.manifest, pluginId: plugin.pluginId, record }) ?? '',
+      ),
     project(records: readonly CordisXPersistedPermissionPolicyRecord[]) {
       if (!current()) return invalid()
       const policies = binding.identity.projectManagerPolicies(bindingContext, binding.alias, plugin.pluginId, records)

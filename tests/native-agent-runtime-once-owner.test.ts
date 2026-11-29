@@ -21,7 +21,7 @@ import {
   NativeAgentSessionBridge,
 } from '../packages/cli/src/launcher/native-agent-session-rpc.js'
 
-it.each(['literal', 'route'] as const)('uses the service for a native %s Session decision', async scope => {
+it.each(['literal', 'route', 'unbound'] as const)('uses the service for a native %s Session decision', async scope => {
   const homeDir = await mkdtemp(path.join(os.tmpdir(), 'cx-native-agent-owner-'))
   const document = new JSDOM('<!doctype html><html><body></body></html>').window.document
   vi.stubGlobal('document', document)
@@ -30,15 +30,16 @@ it.each(['literal', 'route'] as const)('uses the service for a native %s Session
   const rendererId = 'a'.repeat(64), digest = `sha256:${'c'.repeat(64)}` as const
   const identity = { id: 'demo', source: 'https://example.test/plugin' }
   const artifact = { version: '1.0.0', integrity: digest }
+  const capability = scope === 'unbound' ? 'sessions.read' as const : 'approvals.answer' as const
   const manifest = {
     $schema: CORDISX_PLUGIN_MANIFEST_SCHEMA_V6,
     schemaVersion: 6,
     id: identity.id,
     services: [],
     capabilities: [{
-      name: 'approvals.answer',
-      required: false,
-      scope: {
+      name: capability,
+      required: scope === 'unbound',
+      scope: scope === 'unbound' ? {} : {
         sessionIds: scope === 'literal'
           ? ['session-a']
           : { kind: 'host-route-param', routeId: 'room', param: 'sessionId' },
@@ -149,13 +150,13 @@ it.each(['literal', 'route'] as const)('uses the service for a native %s Session
   if (scope === 'route') broker.replaceAgentRuntimeRouteScope(route)
   const request = {
     identity,
-    capability: 'approvals.answer' as const,
+    capability,
     sessionId: 'session-a',
-    scopeSource: scope === 'literal' ? { kind: 'host-exact' as const, exactSessionId: 'session-a' } : route,
+    scopeSource: scope === 'route' ? route : { kind: 'host-exact' as const, exactSessionId: 'session-a' },
     connection,
   }
   try {
-    if (scope === 'route') {
+    if (scope === 'route' || scope === 'unbound') {
       expect((await broker.authorizeAgentRuntime(request)).authorized).toBe(false)
       const principal = {
         profileId,
@@ -185,7 +186,7 @@ it.each(['literal', 'route'] as const)('uses the service for a native %s Session
     const result = await broker.authorizeAgentRuntime(request)
     expect(result.authorized).toBe(true)
     expect(await journal.recent([lastRequest.record])).toMatchObject([{
-      entry: { client: 'codex', changes: [{ capability: 'approvals.answer', policy: 'allow-once' }] },
+      entry: { client: 'codex', changes: [{ capability, policy: 'allow-once' }] },
       committedAt: expect.any(String),
     }])
     const history = createOwnerAdapterPermissionHistory({
@@ -196,7 +197,7 @@ it.each(['literal', 'route'] as const)('uses the service for a native %s Session
       reviewIdentity: async () => ({ identity, manifest, isCurrent: () => true }),
     })
     expect(await history({ kind: 'permission-history', pluginId: identity.id }, context)).toMatchObject([{
-      record: { key: { capability: 'approvals.answer', scope: { sessionIds: ['session-a'] } } },
+      record: { key: { capability, scope: { sessionIds: ['session-a'] } } },
       client: 'codex',
       decision: 'allow-once',
       committedAt: expect.any(String),
@@ -204,7 +205,7 @@ it.each(['literal', 'route'] as const)('uses the service for a native %s Session
     expect(await history({ kind: 'plugin-authorization-history', pluginId: identity.id }, context)).toMatchObject([{
       client: 'codex',
       operation: 'runtime',
-      decisions: [{ capability: 'approvals.answer', decision: 'allow-once' }],
+      decisions: [{ capability, decision: 'allow-once' }],
     }])
     await expect(handler(lastRequest, context)).rejects.toThrow()
     const signed = await prepared.standalonePermissionSigner!.signAgentRuntimeOnce(
@@ -223,7 +224,7 @@ it.each(['literal', 'route'] as const)('uses the service for a native %s Session
     policies = [agentRuntimePolicyRecord({
       profileId,
       identity: { pluginId: identity.id, source: identity.source },
-      capability: 'approvals.answer',
+      capability,
       sessionId: 'session-a',
       policy: 'deny-persistent',
     })]

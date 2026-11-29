@@ -43,6 +43,18 @@ it('matches an Agent approval policy only to the exact Session declared by the o
   }
   expect(accepted(dynamic)).toBe(true)
   expect(ownerAgentRuntimePolicyScope({ manifest: dynamic, pluginId: 'plugin', record })).toBe('route')
+  const unbound = {
+    ...manifest,
+    capabilities: [{ name: 'sessions.read', required: true, scope: {} }],
+  }
+  const unboundRecord = agentRuntimePolicyRecord({
+    profileId: 'default',
+    identity: { source: 'file:///fixture', pluginId: 'plugin' },
+    capability: 'sessions.read',
+    sessionId: 'session-a',
+    policy: 'ask',
+  })
+  expect(ownerAgentRuntimePolicyScope({ manifest: unbound, pluginId: 'plugin', record: unboundRecord })).toBe('owned')
 })
 
 it('projects Session declarations without executable plugin code for a Web policy-only plugin', () => {
@@ -58,6 +70,7 @@ it('projects Session declarations without executable plugin code for a Web polic
         required: false,
         scope: { sessionIds: { kind: 'host-route-param', routeId: 'room', param: 'sessionId' } },
       },
+      { name: 'sessions.get', required: true, scope: {} },
     ],
   }
   const projected = unavailableRendererPolicyManifest(manifest, 'plugin')
@@ -65,6 +78,7 @@ it('projects Session declarations without executable plugin code for a Web polic
   expect(projected.capabilities).toMatchObject([
     { name: 'sessions.read', scope: { sessionIds: ['session-a'] } },
     { name: 'approvals.answer', scope: { sessionIds: { kind: 'host-route-param', routeId: 'room' } } },
+    { name: 'sessions.get', scope: {} },
   ])
 })
 
