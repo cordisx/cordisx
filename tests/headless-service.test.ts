@@ -20,7 +20,15 @@ import path from 'node:path'
 vi.mock('../packages/cli/src/launcher/chat-execution-preferences.js', () => ({
   ChatExecutionPreferences: class {
     static async open() {
-      return { close: async () => {} }
+      return {
+        read: (_host: string, id: string) => f.executionRecords.get(id),
+        set: async (_host: string, id: string, settings: unknown, revision: number) => {
+          const result = { revision: revision + 1, application: 'saved', override: settings }
+          f.executionRecords.set(id, result)
+          return result
+        },
+        close: async () => {},
+      }
     }
   },
 }))
@@ -71,6 +79,8 @@ const f = vi.hoisted(() => ({
   nativeClosed: false,
   disconnect: undefined as undefined | (() => void),
   failBackendClose: false,
+  existingThread: undefined as string | undefined,
+  executionRecords: new Map<string, { revision: number; application: string; override: unknown }>(),
 }))
 vi.mock('../packages/cli/src/launcher/model-service-projection.js', async importOriginal => ({
   ...await importOriginal<typeof import('../packages/cli/src/launcher/model-service-projection.js')>(),
@@ -185,9 +195,14 @@ vi.mock('../packages/cli/src/launcher/headless-codex-backend.js', () => ({
       disconnected,
       call: async () => ({}),
       models: async () => ({ providers: [{ providerId: 'openai', models: [] }] }),
-      nativeRequest: async (method: string) =>
+      nativeRequest: async (method: string, params: Record<string, unknown>) =>
         method === 'thread/read'
-          ? { thread: { modelProvider: f.persistedProvider } }
+          ? {
+            thread: {
+              id: params.threadId === f.existingThread ? f.existingThread : undefined,
+              modelProvider: f.persistedProvider,
+            },
+          }
           : method === 'thread/list'
           ? { data: [], nextCursor: null }
           : {},
@@ -322,6 +337,8 @@ describe('headless service lifecycle', () => {
     f.nativeClosed = false
     f.disconnect = undefined
     f.failBackendClose = false
+    f.existingThread = undefined
+    f.executionRecords.clear()
   })
   it('wires profile-owned external runtimes and closes them with the headless service', async () => {
     const service = await startHeadlessService({ ...input, environment: { PATH: '/fixture/bin' } })
@@ -658,7 +675,7 @@ describe('headless service lifecycle', () => {
     const service = await startHeadlessService(input)
     expect(service.channel).toBeUndefined()
     expect(await service.codex('capabilities', {})).toMatchObject({
-      capabilities: { modelServices: true, providerCatalog: false, executionSettings: true },
+      capabilities: { modelServices: true, providerCatalog: true, executionSettings: true },
     })
     expect(f.events).toEqual([])
     await service.close()
@@ -681,6 +698,31 @@ describe('headless service lifecycle', () => {
       await service.close()
     }
     expect(f.events.filter(event => event === 'backend-close')).toHaveLength(1)
+  })
+  it('reads and writes existing chat settings and the model catalog without Channel', async () => {
+    f.enabled = false
+    f.existingThread = 'existing-thread'
+    const service = await startHeadlessService(input)
+    try {
+      expect(await service.codex('execution:execution-settings', { sessionId: 'missing-thread' }))
+        .toMatchObject({ status: 'rejected', code: 'SESSION_NOT_FOUND' })
+      expect(
+        await service.codex('execution:execution-settings-set', {
+          sessionId: 'existing-thread',
+          settings: { effort: 'high' },
+          expectedRevision: 0,
+        }),
+      ).toMatchObject({ status: 'ok', settings: { revision: 1, override: { effort: 'high' } } })
+      expect(await service.codex('execution:execution-settings', { sessionId: 'existing-thread' }))
+        .toMatchObject({ status: 'ok', settings: { revision: 1, override: { effort: 'high' } } })
+      expect(await service.codex('list', {})).toMatchObject({
+        status: 'ok',
+        providers: [{ providerId: 'openai' }],
+      })
+      expect(f.events.filter(event => event === 'backend-start')).toHaveLength(1)
+    } finally {
+      await service.close()
+    }
   })
   it('wires all saved shared services into the backend while keeping unrelated and Channel secrets out', async () => {
     f.providers = ['one', 'two', 'three'].map(id => ({

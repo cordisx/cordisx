@@ -45,6 +45,7 @@ import { nativeOpenAiRecoveryEnabled, startResponsesRecovery } from '../launcher
 import { prepareResponsesRecoveryRequest } from '../../assets/launcher/native-responses-recovery.mjs'
 import { createServiceCodexPlatform } from './service-codex-platform.js'
 import { ChannelExternalInputJournal } from '../launcher/channel-external-input-journal.js'
+import { codexThreadMetadata } from '../launcher/agent-bridge-codex-history.js'
 import type { NativeBridgeMethod } from '../launcher/native-submission-control-server.js'
 
 const execFileAsync = promisify(execFile)
@@ -226,12 +227,18 @@ export async function startHeadlessService(input: {
         }
         return backendStart
       }
+      // Keep one selection fence across calls, including calls made through the
+      // settings API and through the Platform router.
+      const models = headlessModelSelection(
+        async (operation: string, value: unknown, beforeEffect?: () => Promise<boolean>) => {
+          const current = await ensureBackend()
+          return await current.backend.models(operation, value, beforeEffect)
+        },
+        () => execution,
+      )
       const platform = createServiceCodexPlatform({
         backend: {
-          models: async (operation, value) => {
-            const current = await ensureBackend()
-            return await headlessModelSelection(current.backend.models, () => execution)(operation, value)
-          },
+          models,
           nativeRequest: async (method, params) => await (await ensureBackend()).backend.nativeRequest(method, params),
           instance: () => activeBackend?.instance,
         },
@@ -259,7 +266,15 @@ export async function startHeadlessService(input: {
           configuration: (operation, args, metadata) => configuration.call(operation, args, metadata),
           configPath: input.configPath,
           environment: input.environment,
-          native: { executionPreferences: () => execution, exists: async () => false },
+          models,
+          native: {
+            executionPreferences: () => execution,
+            exists: async sessionId =>
+              (await codexThreadMetadata({
+                nativeRequest: async (method, params) =>
+                  await (await ensureBackend()).backend.nativeRequest(method, params),
+              }, sessionId))?.id === sessionId,
+          },
           closed: () => closing !== undefined,
         }),
         snapshot: () => undefined,

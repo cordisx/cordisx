@@ -63,6 +63,21 @@ readline.createInterface({input: process.stdin}).on('line', line => {
     expect(await platform.submitTurn({ session: created.value.ref, message: 'synthetic test' }))
       .toMatchObject({ ok: true, value: { turnId: 'turn-1' } })
     expect(await platform.readTask({ session: created.value.ref })).toMatchObject({ ok: true })
+    expect(await service.codex('list', {})).toMatchObject({
+      status: 'ok',
+      providers: [{ providerId: 'openai' }],
+    })
+    expect(
+      await service.codex('execution:execution-settings-set', {
+        sessionId: 'session-1',
+        settings: { effort: 'high' },
+        expectedRevision: 0,
+      }),
+    ).toMatchObject({ status: 'ok', settings: { revision: 1, override: { effort: 'high' } } })
+    expect(await service.codex('execution:execution-settings', { sessionId: 'session-1' }))
+      .toMatchObject({ status: 'ok', settings: { revision: 1, override: { effort: 'high' } } })
+    expect(await service.codex('execution:execution-settings', { sessionId: 'missing' }))
+      .toMatchObject({ status: 'rejected', code: 'SESSION_NOT_FOUND' })
     expect(await readFile(count, 'utf8')).toBe('start\n')
   } finally {
     await service.close()
