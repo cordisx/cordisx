@@ -228,6 +228,11 @@ export interface ManagerModel {
     handle: object,
     event?: Event,
   ) => Promise<import('../launcher/channel-manager-api.js').ChannelManagerActionResult>
+  channelTaskDefaults?: (
+    operation: import('../channel-task-defaults-proof.js').ChannelTaskDefaultsAction,
+    handle: object,
+    event?: Event,
+  ) => Promise<import('../launcher/channel-manager-api.js').ChannelManagerActionResult>
   readonly modelProviders?: import('./model-providers.js').ModelProviderRegistry
   /** False when the active owner only supplies a permission snapshot. */
   readonly permissionPolicyWritable?: boolean

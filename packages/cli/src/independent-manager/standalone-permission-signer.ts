@@ -43,6 +43,7 @@ import {
 import { lifecycleReviewProofBytes } from '../lifecycle-review-proof.js'
 import { serviceRendererReviewedInstallCapabilities } from '../service-renderer-capabilities.js'
 import { executionDefaultsProofBytes, normalizeExecutionDefaultsProof } from '../execution-defaults-proof.js'
+import { channelTaskDefaultsProofBytes, normalizeChannelTaskDefaultsProof } from '../channel-task-defaults-proof.js'
 import { normalizeRuntimeApprovalProof, runtimeApprovalProofBytes } from '../runtime-approval-proof.js'
 
 type Review = {
@@ -322,6 +323,28 @@ export async function createStandalonePermissionSigner(
         executionDefaultsProofBytes(payload, target),
       )
       if (closed) throw new Error('execution-review-unavailable')
+      return { payload, signature: base64url(new Uint8Array(signature)) }
+    },
+    async signChannelTaskDefaults(requestId: string, action: unknown): Promise<unknown> {
+      if (closed) throw new Error('channel-task-review-unavailable')
+      const random = provider.getRandomValues(new Uint8Array(32))
+      const payload = normalizeChannelTaskDefaultsProof({
+        version: 1,
+        target,
+        rendererId: scope.rendererId,
+        profileId: scope.profileId,
+        ownerGeneration: scope.generation,
+        requestId,
+        decisionId: [...random].map(byte => byte.toString(16).padStart(2, '0')).join(''),
+        issuedAt: now(),
+        action,
+      }, target)
+      const signature = await provider.subtle.sign(
+        { name: 'ECDSA', hash: 'SHA-256' },
+        pair.privateKey,
+        channelTaskDefaultsProofBytes(payload, target),
+      )
+      if (closed) throw new Error('channel-task-review-unavailable')
       return { payload, signature: base64url(new Uint8Array(signature)) }
     },
     /** Called only after the Host lifecycle dialog accepts a trusted user event. */

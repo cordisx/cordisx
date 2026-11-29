@@ -426,7 +426,7 @@ export class ChannelTaskSettings {
   pump(): Promise<void> {
     return this.application.pump()
   }
-  async call(operation: string, value: unknown, metadata?: unknown): Promise<unknown> {
+  async call(operation: string, value: unknown, metadata?: unknown, beforeEffect?: () => boolean): Promise<unknown> {
     const args = channelRecord(value), caller = this.caller(metadata)
     const metadataRecord = object(metadata)
     const metadataThread = callerThreadId(metadata)
@@ -498,6 +498,7 @@ export class ChannelTaskSettings {
         throw new Error('GLOBAL_RUNTIME_CHANGED')
       }
       return this.input.store.mutate(state => {
+        if (beforeEffect && !beforeEffect()) throw new Error('CHANNEL_TASK_AUTHORIZATION_CHANGED')
         if (state.taskConfigRevision !== args.expectedRevision) throw new Error('REVISION_CONFLICT')
         const groups = new Set(state.policy.groups.map(group => group.id))
         if ([...config.scopes, ...config.permissions].some(rule => rule.userGroupIds?.some(id => !groups.has(id)))) {

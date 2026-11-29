@@ -272,6 +272,7 @@ export async function startHeadlessService(input: {
       })
       return {
         channel: undefined,
+        channelTasks: undefined,
         approvals,
         platform,
         managerChannelOwner: undefined,
@@ -776,6 +777,14 @@ export async function startHeadlessService(input: {
     })
     return {
       channel,
+      channelTasks: channel.consumer === undefined ? undefined : async (
+        operation: string,
+        args: unknown,
+        beforeEffect?: () => boolean,
+      ) => {
+        if (closing || !channel.consumer) throw new Error('CHANNEL_TASK_SETTINGS_UNAVAILABLE')
+        return await channel.consumer.taskSettings.call(operation, args, undefined, beforeEffect)
+      },
       approvals,
       codex,
       platform,

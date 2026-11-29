@@ -2,17 +2,22 @@ import type { ChannelManagerActionResult } from '../launcher/channel-manager-api
 import { consumeExecutionDefaultsClick } from './execution-defaults-review.js'
 import { consumeRuntimeApprovalClick, runtimeApprovalPanelCurrent } from './runtime-approval-review.js'
 import type { RuntimeApprovalAction } from '../runtime-approval-proof.js'
+import type { ChannelTaskDefaultsAction } from '../channel-task-defaults-proof.js'
+import { channelTaskDefaultsPanelCurrent, consumeChannelTaskDefaultsSubmit } from './channel-task-defaults-review.js'
 
 type SignExecutionDefaults = (requestId: string, settings: unknown, expectedRevision: number) => Promise<unknown>
 const executionSigners = new WeakMap<BrowserChannelActionsBridge, SignExecutionDefaults>()
 type SignRuntimeApproval = (requestId: string, action: RuntimeApprovalAction) => Promise<unknown>
 const approvalSigners = new WeakMap<BrowserChannelActionsBridge, SignRuntimeApproval>()
+type SignChannelTasks = (requestId: string, action: ChannelTaskDefaultsAction) => Promise<unknown>
+const channelTaskSigners = new WeakMap<BrowserChannelActionsBridge, SignChannelTasks>()
 
 export function createRuntimeChannelActions(
   metadata: Pick<import('./runtime-shared.js').CordisXRuntimeMetadata, 'channelActionsBridgeToken' | 'hostKind'>,
   signers: {
     readonly signExecutionDefaults: SignExecutionDefaults | undefined
     readonly signRuntimeApproval: SignRuntimeApproval | undefined
+    readonly signChannelTaskDefaults: SignChannelTasks | undefined
   },
 ): BrowserChannelActionsBridge | undefined {
   return metadata.channelActionsBridgeToken === undefined
@@ -22,6 +27,7 @@ export function createRuntimeChannelActions(
       metadata.hostKind === 'standalone',
       signers.signExecutionDefaults,
       signers.signRuntimeApproval,
+      signers.signChannelTaskDefaults,
     )
 }
 
@@ -66,10 +72,12 @@ export class BrowserChannelActionsBridge {
     standalone = false,
     signer?: SignExecutionDefaults,
     approvalSigner?: SignRuntimeApproval,
+    channelTaskSigner?: SignChannelTasks,
   ): BrowserChannelActionsBridge {
     const bridge = new BrowserChannelActionsBridge(token, standalone)
     if (signer) executionSigners.set(bridge, signer)
     if (approvalSigner) approvalSigners.set(bridge, approvalSigner)
+    if (channelTaskSigner) channelTaskSigners.set(bridge, channelTaskSigner)
     return bridge
   }
 
@@ -96,6 +104,27 @@ export class BrowserChannelActionsBridge {
 
   get approvalReviewAvailable(): boolean {
     return approvalSigners.has(this)
+  }
+
+  get channelTaskReviewAvailable(): boolean {
+    return channelTaskSigners.has(this)
+  }
+
+  async runReviewedChannelTaskDefaults(
+    operation: ChannelTaskDefaultsAction,
+    handle: object,
+    event?: Event,
+  ): Promise<ChannelManagerActionResult> {
+    const sign = channelTaskSigners.get(this)
+    if (
+      !sign || !channelTaskDefaultsPanelCurrent(handle)
+      || operation.kind === 'save' && !consumeChannelTaskDefaultsSubmit(handle, event, operation)
+    ) throw new Error('CHANNEL_TASK_SETTINGS_UNAVAILABLE')
+    return await this.request('channel-task-defaults', { operation }, async id => {
+      const proof = await sign(id, operation)
+      if (!channelTaskDefaultsPanelCurrent(handle)) throw new Error('CHANNEL_TASK_SETTINGS_UNAVAILABLE')
+      return proof
+    })
   }
 
   async runReviewedRuntimeApproval(
@@ -127,10 +156,17 @@ export class BrowserChannelActionsBridge {
       : `${Date.now()}-${Math.random().toString(36).slice(2)}`
     const proof = sign ? await sign(requestId) : undefined
     return await new Promise<ChannelManagerActionResult>((resolve, reject) => {
-      const timer = setTimeout(() => {
-        this.pending.delete(requestId)
-        reject(new Error('channel-action-timeout'))
-      }, this.standalone && (action === 'enable' || action === 'disable' || action === 'reconnect') ? 75_000 : 5_000)
+      const timer = setTimeout(
+        () => {
+          this.pending.delete(requestId)
+          reject(new Error('channel-action-timeout'))
+        },
+        this.standalone && (action === 'enable' || action === 'disable' || action === 'reconnect')
+          ? 75_000
+          : action === 'channel-task-defaults'
+          ? 45_000
+          : 5_000,
+      )
       this.pending.set(requestId, { resolve, reject, timer })
       try {
         binding(

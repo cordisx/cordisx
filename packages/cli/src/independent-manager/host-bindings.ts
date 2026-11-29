@@ -215,6 +215,9 @@ export function installIndependentHostBindings(input: {
               || action === 'runtime-approvals' && envelope.operation !== null
                 && typeof envelope.operation === 'object' && !Array.isArray(envelope.operation)
                 && (envelope.operation as { kind?: unknown }).kind === 'list'
+              || action === 'channel-task-defaults' && envelope.operation !== null
+                && typeof envelope.operation === 'object' && !Array.isArray(envelope.operation)
+                && ['config', 'catalog'].includes(String((envelope.operation as { kind?: unknown }).kind))
           }
           if (channel === 'managed-service-ui') {
             // Startup subscriptions are renderer-owned observations; the owner

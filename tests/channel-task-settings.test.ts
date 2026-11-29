@@ -398,4 +398,23 @@ describe('exact Channel task changes', () => {
     })
     expect(await f.tasks.defaults(source)).toEqual({ providerId: 'one', model: 'new', effort: 'low' })
   })
+
+  it('rechecks the client authorization after validation and before saving task defaults', async () => {
+    const f = await fixture()
+    const before = f.store.snapshot()
+    const current = vi.fn(() => false)
+    await expect(f.tasks.call(
+      'task-config-set',
+      {
+        config: { defaults: { model: 'new' } },
+        expectedRevision: before.taskConfigRevision,
+      },
+      undefined,
+      current,
+    )).rejects.toThrow('CHANNEL_TASK_AUTHORIZATION_CHANGED')
+    expect(f.native.validateTaskConfiguration).toHaveBeenCalled()
+    expect(current).toHaveBeenCalledOnce()
+    expect(f.store.snapshot().taskConfigRevision).toBe(before.taskConfigRevision)
+    expect(f.store.snapshot().taskConfig).toEqual(before.taskConfig)
+  })
 })

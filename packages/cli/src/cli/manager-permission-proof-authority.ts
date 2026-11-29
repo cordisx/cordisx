@@ -21,6 +21,7 @@ import { lifecycleReviewProofBytes, normalizeLifecycleReviewProofPayload } from 
 import type { DeferredPermissionDecision } from '../permission-deferral.js'
 import { hostDomRuntimeOnceProofBytes, normalizeHostDomRuntimeOnceProof } from '../host-dom-runtime-once-proof.js'
 import { executionDefaultsProofBytes, normalizeExecutionDefaultsProof } from '../execution-defaults-proof.js'
+import { channelTaskDefaultsProofBytes, normalizeChannelTaskDefaultsProof } from '../channel-task-defaults-proof.js'
 import { normalizeRuntimeApprovalProof, runtimeApprovalProofBytes } from '../runtime-approval-proof.js'
 
 type Entry = {
@@ -178,6 +179,60 @@ export class ManagerPermissionProofAuthority {
       ) return false
       if (!this.current(context) || this.entries.get(context.rendererId) !== entry) return false
       entry.used.add(payload.decisionId)
+      return true
+    } catch {
+      return false
+    }
+  }
+
+  /** Channel defaults are a separate signed decision and cannot reuse an execution proof. */
+  authorizeChannelTaskDefaults(input: {
+    readonly context: ManagerRendererChannelContext
+    readonly requestId: string
+    readonly action: unknown
+    readonly proof: unknown
+  }): boolean {
+    try {
+      const { context } = input
+      const entry = this.entries.get(context.rendererId)
+      if (
+        !entry || entry.signal !== context.signal || context.admitted !== true || !this.current(context)
+        || !input.proof || typeof input.proof !== 'object' || Array.isArray(input.proof)
+      ) return false
+      const proof = input.proof as Record<string, unknown>
+      if (
+        Object.keys(proof).length !== 2 || Object.keys(proof).some(key => !['payload', 'signature'].includes(key))
+        || typeof proof.signature !== 'string' || !/^[A-Za-z0-9_-]{86}$/u.test(proof.signature)
+      ) return false
+      const signature = Buffer.from(proof.signature, 'base64url')
+      if (signature.length !== 64 || signature.toString('base64url') !== proof.signature) return false
+      const target = this.input.target ?? 'standalone'
+      const payload = normalizeChannelTaskDefaultsProof(proof.payload, target)
+      const requested = normalizeChannelTaskDefaultsProof({
+        ...payload,
+        action: input.action,
+      }, target)
+      const now = (this.input.now ?? Date.now)()
+      if (
+        payload.rendererId !== context.rendererId || payload.profileId !== context.profileId
+        || payload.ownerGeneration !== context.ownerGeneration || payload.requestId !== input.requestId
+        || JSON.stringify(payload.action) !== JSON.stringify(requested.action)
+        || !Number.isSafeInteger(now)
+        || payload.issuedAt > now + 5_000 || now - payload.issuedAt > 60_000
+      ) return false
+      for (const [id, expiry] of entry.approvalReads) if (expiry < now) entry.approvalReads.delete(id)
+      if (
+        entry.used.has(payload.decisionId) || entry.approvalReads.has(payload.decisionId)
+        || payload.action.kind !== 'save' && entry.approvalReads.size >= 512
+        || payload.action.kind === 'save' && entry.used.size >= 4096
+        || !verify('sha256', channelTaskDefaultsProofBytes(payload, target), {
+          key: entry.key,
+          dsaEncoding: 'ieee-p1363',
+        }, signature)
+      ) return false
+      if (!this.current(context) || this.entries.get(context.rendererId) !== entry) return false
+      if (payload.action.kind === 'save') entry.used.add(payload.decisionId)
+      else entry.approvalReads.set(payload.decisionId, payload.issuedAt + 65_000)
       return true
     } catch {
       return false

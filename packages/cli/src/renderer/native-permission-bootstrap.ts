@@ -70,6 +70,10 @@ export async function prepareNativePermissionBootstrap(
           keyId,
           proof: await signer.signExecutionDefaults(id, settings, revision),
         }),
+        signChannelTaskDefaults: async (id, action) => ({
+          keyId,
+          proof: await signer.signChannelTaskDefaults(id, action),
+        }),
         signRuntimeApproval: async (id, action) => ({
           keyId,
           proof: await signer.signRuntimeApproval(id, action),
