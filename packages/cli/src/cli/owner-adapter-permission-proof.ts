@@ -126,6 +126,36 @@ export class OwnerAdapterPermissionProof {
     })
   }
 
+  authorizeHostDomOnce(input: Parameters<OwnerAdapterPermissionProof['authorizeOnce']>[0]): boolean {
+    if (
+      this.closed || !input.context.live() || !input.proof || typeof input.proof !== 'object'
+      || Array.isArray(input.proof)
+    ) return false
+    const wrapper = input.proof as Record<string, unknown>
+    if (
+      Object.keys(wrapper).length !== 2 || typeof wrapper.keyId !== 'string'
+      || !/^[a-f0-9]{64}$/u.test(wrapper.keyId) || !Object.hasOwn(wrapper, 'proof')
+    ) return false
+    const entry = this.entries.get(`${input.context.rendererId}:${wrapper.keyId}`)
+    if (!entry || entry.context.signal !== input.context.signal) return false
+    return entry.authority.authorizeHostDomOnce({
+      context: {
+        profileId: this.scope.profileId,
+        ownerGeneration: this.scope.generation,
+        rendererId: input.context.rendererId,
+        signal: input.context.signal,
+        admitted: true,
+      },
+      requestId: input.requestId,
+      record: input.record,
+      decision: input.decision,
+      expected: input.expected,
+      moduleGeneration: input.moduleGeneration,
+      artifact: input.artifact,
+      proof: wrapper.proof,
+    })
+  }
+
   authorizeRuntimeOnce(input: {
     readonly context: OwnerAdapterManagementContext
     readonly requestId: string

@@ -317,8 +317,14 @@ export interface PermissionAuthorizationPromptV2 {
   requestV4?(
     plan: CordisXPermissionAuthorizationPlanV4,
     identity: CordisXPluginIdentity,
+    context?: {
+      readonly ownerReviewEligible: boolean
+      readonly ownerPolicyEligible?: boolean
+      readonly ownerReviewArtifact?: { readonly version: string; readonly integrity: `sha256:${string}` }
+    },
   ): Promise<CordisXPermissionAuthorizationDecisionV4 | undefined>
   cancelV4?(planId: string, binding: CordisXPermissionAuthorizationBindingV2): void
+  releaseHostDomDecision?(decision: CordisXPermissionAuthorizationDecisionV4): void
   dispose?(): void
 }
 
@@ -501,10 +507,12 @@ export class BrowserPermissionAuthorizationPromptV2 implements PermissionAuthori
   async requestV4(
     plan: CordisXPermissionAuthorizationPlanV4,
     identity: CordisXPluginIdentity,
+    context?: { readonly ownerReviewEligible: boolean; readonly ownerPolicyEligible?: boolean },
   ): Promise<CordisXPermissionAuthorizationDecisionV4 | undefined> {
     const result = await this.dialog.show(
       new PermissionAuthorizationViewModel(plan, {
-        sessionOnly: this.sessionOnly || this.sessionOnlyForUnverified,
+        sessionOnly: this.sessionOnly || this.sessionOnlyForUnverified
+            && (context?.ownerReviewEligible !== true || context.ownerPolicyEligible === false),
         allowPersistentOnly: this.allowPersistentOnly,
       }),
       {

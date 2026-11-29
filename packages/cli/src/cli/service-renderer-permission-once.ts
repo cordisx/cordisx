@@ -7,6 +7,7 @@ import type { PermissionDecisionJournal } from './permission-decision-journal.js
 import type { ServiceRendererBootstrap } from './service-renderer-bootstrap.js'
 import {
   isPermissionPolicyRecordV2,
+  isPermissionPolicyRecordV4,
   normalizePersistedPermissionPolicyRecord,
   persistedPermissionRecordKey,
 } from '../permission-persistence.js'
@@ -122,6 +123,8 @@ export function createServiceRendererPermissionOnce(input: {
           if (
             !await verifyCurrent() || !(isPermissionPolicyRecordV2(rendererRecord)
               ? input.proof.authorizeWebRuntimeOnce({ ...proofInput, ...(initial ? { initial: true as const } : {}) })
+              : isPermissionPolicyRecordV4(rendererRecord)
+              ? !initial && input.proof.authorizeHostDomOnce(proofInput)
               : !initial && input.proof.authorizeOnce(proofInput))
           ) throw new Error('permission-once-unavailable')
           const trace = await input.journal.begin({

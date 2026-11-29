@@ -2,25 +2,37 @@ import {
   CORDISX_PERMISSION_AUTHORIZATION_DECISION_SCHEMA_V3,
   CORDISX_PERMISSION_AUTHORIZATION_PLAN_SCHEMA_V2,
   CORDISX_PERMISSION_AUTHORIZATION_PLAN_SCHEMA_V3,
+  CORDISX_PERMISSION_AUTHORIZATION_PLAN_SCHEMA_V4,
   CORDISX_PERMISSION_POLICY_SCHEMA_V2,
   CORDISX_PERMISSION_POLICY_SCHEMA_V3,
+  CORDISX_PERMISSION_POLICY_SCHEMA_V4,
   type CordisXPermissionAuthorizationDecisionV2,
   type CordisXPermissionAuthorizationDecisionV3,
+  type CordisXPermissionAuthorizationDecisionV4,
   type CordisXPermissionAuthorizationPlanV2,
   type CordisXPermissionAuthorizationPlanV3,
+  type CordisXPermissionAuthorizationPlanV4,
   type CordisXPermissionPolicyRecordV2,
   type CordisXPermissionPolicyRecordV3,
   type CordisXPermissionPolicyRecordV4,
   type CordisXPermissionPolicyV2,
 } from '../permission-contracts.js'
-import { CORDISX_CAPABILITY_CATALOG_VERSION } from '../capability-risk-catalog.js'
+import {
+  CORDISX_CAPABILITY_CATALOG_VERSION,
+  CORDISX_CAPABILITY_CATALOG_VERSION_V4,
+} from '../capability-risk-catalog.js'
 import { domPermissionAuthorizationKeyV3, normalizePermissionPolicyRecordV3 } from '../permission-model-v3.js'
 import { isNativeManagerDomTarget, isStandaloneManagerDomTarget } from '../standalone-permission-contract.js'
 import { standaloneOncePermissionProofBytes, standalonePermissionProofBytes } from '../standalone-permission-proof.js'
 import { assertPermissionAuthorizationDecisionV2, normalizePermissionPolicyRecordV2 } from '../permission-model-v2.js'
 import { nativeRuntimeOnceProofBytes } from '../native-runtime-once-proof.js'
 import { isPermissionPolicyRecordV2, isPermissionPolicyRecordV4 } from '../permission-persistence.js'
-import { isHostDomPermissionCapability, normalizePermissionPolicyRecordV4 } from '../permission-model-v4.js'
+import {
+  assertPermissionAuthorizationDecisionV4,
+  isHostDomPermissionCapability,
+  normalizePermissionPolicyRecordV4,
+} from '../permission-model-v4.js'
+import { hostDomRuntimeOnceProofBytes } from '../host-dom-runtime-once-proof.js'
 import { runtimePolicyProofBytes } from '../runtime-policy-proof.js'
 import { webRuntimeOnceProofBytes } from '../web-runtime-once-proof.js'
 import {
@@ -190,6 +202,38 @@ export async function createStandalonePermissionSigner(
       moduleGeneration: plan.binding.moduleGeneration!,
     }
   }
+  const hostDomDecision = (
+    plan: CordisXPermissionAuthorizationPlanV4,
+    decision: CordisXPermissionAuthorizationDecisionV4,
+  ) => {
+    if (
+      closed || plan.$schema !== CORDISX_PERMISSION_AUTHORIZATION_PLAN_SCHEMA_V4 || plan.schemaVersion !== 4
+      || plan.operation !== 'runtime' || plan.profileId !== scope.profileId
+      || plan.binding.runtimeGeneration !== scope.generation || !plan.binding.moduleGeneration
+      || plan.catalogVersion !== CORDISX_CAPABILITY_CATALOG_VERSION_V4 || plan.declarations.length !== 1
+    ) {
+      throw new Error('host-dom-runtime-decision-unavailable')
+    }
+    assertPermissionAuthorizationDecisionV4(plan, decision)
+    const declaration = plan.declarations[0]!, selected = decision.decisions[0]
+    if (!selected || !isHostDomPermissionCapability(declaration.capability) || declaration.policy !== 'ask') {
+      throw new Error('host-dom-runtime-decision-unavailable')
+    }
+    const record = (policy: CordisXPermissionPolicyV2) =>
+      normalizePermissionPolicyRecordV4({
+        $schema: CORDISX_PERMISSION_POLICY_SCHEMA_V4,
+        schemaVersion: 4,
+        key: {
+          profileId: plan.profileId,
+          identity: plan.identity,
+          capability: declaration.capability,
+          scope: declaration.scope,
+          securityFingerprint: declaration.securityFingerprint,
+        },
+        policy,
+      })
+    return { declaration, selected: selected.decision, record, moduleGeneration: plan.binding.moduleGeneration }
+  }
   const rememberRuntime = (
     review: RuntimeReview,
     raw: CordisXPermissionPolicyRecordV2 | CordisXPermissionPolicyRecordV4,
@@ -307,6 +351,46 @@ export async function createStandalonePermissionSigner(
       return {
         record,
         decision: selected,
+        proof: { payload, signature: base64url(new Uint8Array(signature)) },
+      }
+    },
+    /** The trusted client dialog binds one Host DOM decision to its current artifact. */
+    async signHostDomOnce(
+      requestId: string,
+      artifact: { readonly version: string; readonly integrity: `sha256:${string}` },
+      plan: CordisXPermissionAuthorizationPlanV4,
+      decision: CordisXPermissionAuthorizationDecisionV4,
+    ) {
+      const approved = hostDomDecision(plan, decision)
+      if (approved.selected !== 'allow-once' && approved.selected !== 'deny-once') {
+        throw new Error('host-dom-runtime-decision-unavailable')
+      }
+      const random = provider.getRandomValues(new Uint8Array(32))
+      const payload = {
+        version: 1 as const,
+        kind: 'host-dom-runtime-v4' as const,
+        target,
+        rendererId: scope.rendererId,
+        profileId: scope.profileId,
+        ownerGeneration: scope.generation,
+        moduleGeneration: approved.moduleGeneration,
+        requestId,
+        decisionId: [...random].map(byte => byte.toString(16).padStart(2, '0')).join(''),
+        planId: plan.planId,
+        issuedAt: now(),
+        artifact,
+        record: approved.record('ask'),
+        decision: approved.selected,
+      }
+      const signature = await provider.subtle.sign(
+        { name: 'ECDSA', hash: 'SHA-256' },
+        pair.privateKey,
+        hostDomRuntimeOnceProofBytes(payload),
+      )
+      if (closed) throw new Error('host-dom-runtime-decision-unavailable')
+      return {
+        record: payload.record,
+        decision: payload.decision,
         proof: { payload, signature: base64url(new Uint8Array(signature)) },
       }
     },
@@ -480,6 +564,29 @@ export async function createStandalonePermissionSigner(
           },
           record,
           declaration.policy,
+        )
+      } catch {
+        return undefined
+      }
+    },
+    noteHostDomRuntimeDecision(
+      plan: CordisXPermissionAuthorizationPlanV4,
+      decision: CordisXPermissionAuthorizationDecisionV4,
+      artifact: { readonly version: string; readonly integrity: `sha256:${string}` },
+    ): (() => void) | undefined {
+      try {
+        const approved = hostDomDecision(plan, decision)
+        if (approved.selected !== 'allow-persistent' && approved.selected !== 'deny-persistent') return undefined
+        return rememberRuntime(
+          {
+            identity: { id: plan.identity.pluginId, source: plan.identity.source },
+            profileId: plan.profileId,
+            runtimeGeneration: plan.binding.runtimeGeneration,
+            moduleGeneration: approved.moduleGeneration,
+            artifact,
+          },
+          approved.record(approved.selected),
+          approved.declaration.policy,
         )
       } catch {
         return undefined

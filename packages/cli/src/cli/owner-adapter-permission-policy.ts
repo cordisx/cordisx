@@ -3,6 +3,7 @@ import { attachmentEqual, attachmentRecord } from '../launcher/renderer-lifecycl
 import {
   type CordisXPersistedPermissionPolicyRecord,
   isPermissionPolicyRecordV2,
+  isPermissionPolicyRecordV4,
   normalizePersistedPermissionPolicyRecord,
 } from '../permission-persistence.js'
 import { ownerRuntimeDeclaration } from './owner-adapter-runtime-declaration.js'
@@ -103,6 +104,7 @@ export function createOwnerAdapterPermissionPolicy(input: {
       identities: [target.identity],
     })
     const genericOnce = once && isPermissionPolicyRecordV2(first)
+    const hostDomOnce = once && isPermissionPolicyRecordV4(first)
     let exactRuntime = false
     let updates: readonly CordisXPersistedPermissionPolicyRecord[]
     if (genericOnce) {
@@ -139,6 +141,12 @@ export function createOwnerAdapterPermissionPolicy(input: {
         record: updates[0]!,
         decision: operation.decision as 'allow-once' | 'deny-once',
       })
+      : hostDomOnce
+      ? input.proof.authorizeHostDomOnce({
+        ...common,
+        record: updates[0]!,
+        decision: operation.decision as 'allow-once' | 'deny-once',
+      })
       : once
       ? input.proof.authorizeOnce({
         ...common,
@@ -159,7 +167,9 @@ export function createOwnerAdapterPermissionPolicy(input: {
     if (once) {
       // A configured native graph has a renderer-local generation. Verify that
       // the requesting peer actually loaded the same owner-selected archive.
-      const origin = genericOnce && target.kind !== 'installed' ? await runtime.fence(context.rendererId) : undefined
+      const origin = (genericOnce || hostDomOnce) && target.kind !== 'installed'
+        ? await runtime.fence(context.rendererId)
+        : undefined
       let released = false
       try {
         if (origin) {

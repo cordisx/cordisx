@@ -345,7 +345,16 @@ export abstract class PlatformHostDomPermissionBroker extends PlatformDomPermiss
       this.hostDomPromptPlans.set(plan.planId, { plan, cancel: cancelPrompt })
       try {
         decision = await Promise.race([
-          this.promptV2?.requestV4?.(plan, identity) ?? Promise.resolve(undefined),
+          this.promptV2?.requestV4?.(plan, identity, {
+            ownerReviewEligible: registration.artifact !== undefined,
+            ownerPolicyEligible: this.visibility?.visible(registration.generation) !== false,
+            ...(registration.artifact === undefined ? {} : {
+              ownerReviewArtifact: {
+                version: registration.artifact.version,
+                integrity: registration.artifact.integrity,
+              },
+            }),
+          }) ?? Promise.resolve(undefined),
           cancelled,
           new Promise<undefined>(resolve => {
             timer = setTimeout(() => resolve(undefined), this.promptTimeoutMs)
@@ -359,6 +368,7 @@ export abstract class PlatformHostDomPermissionBroker extends PlatformDomPermiss
         this.promptV2?.cancelV4?.(plan.planId, plan.binding)
       }
       if (!this.isRegistered(registration)) {
+        if (decision) this.promptV2?.releaseHostDomDecision?.(decision)
         return Object.freeze({
           authorized: false,
           state: 'denied',
@@ -368,6 +378,7 @@ export abstract class PlatformHostDomPermissionBroker extends PlatformDomPermiss
       }
       const currentPolicy = this.hostDomPolicy(identity, capability, view)
       if (currentPolicy === 'deny') {
+        if (decision) this.promptV2?.releaseHostDomDecision?.(decision)
         this.recordHostDomAudit(registration, capability, false, 'explicit-user', 'Persistent user denial')
         return Object.freeze({
           authorized: false,
@@ -377,6 +388,7 @@ export abstract class PlatformHostDomPermissionBroker extends PlatformDomPermiss
         })
       }
       if (this.hostDomPolicyRevision(registration, capability) !== policyRevision) {
+        if (decision) this.promptV2?.releaseHostDomDecision?.(decision)
         return Object.freeze({
           authorized: false,
           state: 'denied',
@@ -399,7 +411,12 @@ export abstract class PlatformHostDomPermissionBroker extends PlatformDomPermiss
           policy: 'inherit',
         })
       }
-      const committed = await this.commitHostDomDecision(registration, plan, decision)
+      let committed: Awaited<ReturnType<typeof this.commitHostDomDecision>>
+      try {
+        committed = await this.commitHostDomDecision(registration, plan, decision)
+      } finally {
+        this.promptV2?.releaseHostDomDecision?.(decision)
+      }
       const selected = committed.decision
       if (!this.isRegistered(registration)) {
         return Object.freeze({
