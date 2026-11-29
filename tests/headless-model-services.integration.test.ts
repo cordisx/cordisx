@@ -215,3 +215,137 @@ readline.createInterface({ input: process.stdin }).on('line', line => {
     await rm(root, { recursive: true, force: true })
   }
 }, 20_000)
+
+it('dispatches an external Channel task when the Codex executable is absent', async () => {
+  const root = await mkdtemp(path.join(os.tmpdir(), 'cx-headless-external-only-'))
+  const homeDir = path.join(root, 'cordisx'), codexHome = path.join(root, 'codex')
+  const workspace = path.join(root, 'workspace'), project = path.join(workspace, 'repo'), bin = path.join(root, 'bin')
+  const configPath = path.join(homeDir, 'config.json')
+  let service: Awaited<ReturnType<typeof startHeadlessService>> | undefined
+  try {
+    await Promise.all([
+      mkdir(homeDir),
+      mkdir(codexHome),
+      mkdir(bin),
+      mkdir(path.join(project, '.git'), { recursive: true }),
+    ])
+    const config = createDefaultHomeConfig()
+    await writeFile(
+      configPath,
+      JSON.stringify({
+        ...config,
+        providers: [{
+          id: 'fixture',
+          kind: 'model-service',
+          displayName: 'Fixture',
+          baseUrl: 'https://example.test/v1',
+          apiKeyEnv: 'FIXTURE_KEY',
+          protocols: ['openai-responses'],
+          models: { codex: ['work'] },
+        }],
+        environmentVariables: [{ name: 'FIXTURE_KEY', value: 'synthetic', enabled: true }],
+        plugins: [{
+          id: 'channel',
+          entry: bundledPluginEntry('channel'),
+          services: {
+            runtime: {
+              profiles: {
+                default: {
+                  revision: 1,
+                  lastGoodRevision: 1,
+                  config: { contract: 'cordisx.channel-service-config/v1', schemaVersion: 1, connections: [] },
+                },
+              },
+            },
+          },
+        }],
+      }),
+      { mode: 0o600 },
+    )
+    await writeFile(
+      path.join(bin, 'dsh'),
+      `#!${process.execPath}
+const fs = require('node:fs'), readline = require('node:readline')
+if (process.argv.includes('--version')) { console.log('0.2.2-rc.5'); process.exit(0) }
+const patch = JSON.parse(fs.readFileSync(process.argv[process.argv.indexOf('--patch') + 1], 'utf8'))
+const route = Object.keys(patch.find(item => item.id === 'llm-pi-ai').config.providers)[0]
+const send = item => process.stdout.write(JSON.stringify(item) + '\\n')
+readline.createInterface({ input: process.stdin }).on('line', line => {
+  const item = JSON.parse(line)
+  if (item.method === 'initialize') send({ jsonrpc: '2.0', id: item.id, result: { protocolVersion: 1, agentCapabilities: {} } })
+  if (item.method === 'session/new') send({ jsonrpc: '2.0', id: item.id, result: {
+    sessionId: 'native-session', configOptions: [{ id: 'model', type: 'select', currentValue: route + ':work',
+      options: [{ group: route, options: [{ name: 'work', value: route + ':work' }] }] }],
+  } })
+  if (item.method === 'session/prompt') {
+    send({ jsonrpc: '2.0', method: 'session/update', params: { sessionId: 'native-session', update: {
+      sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'fixture reply' },
+    } } })
+    send({ jsonrpc: '2.0', id: item.id, result: { stopReason: 'end_turn' } })
+  }
+})
+`,
+      { mode: 0o700 },
+    )
+    service = await startHeadlessService({
+      configPath,
+      homeDir,
+      appId: 'codex',
+      profileId: 'default',
+      userHome: root,
+      codexHome,
+      codexExecutable: path.join(root, 'missing-codex'),
+      cwd: root,
+      environment: { PATH: `${bin}:${process.env.PATH}`, CORDISX_CHANNEL_WORKSPACE: workspace },
+      generation: 'test',
+      report: () => {},
+    })
+    const consumer = service.channel!.consumer!
+    const catalog = await consumer.taskSettings.catalog() as { runtimes: { id: string; status: string }[] }
+    expect(catalog.runtimes).toEqual(expect.arrayContaining([
+      expect.objectContaining({ id: 'codex', status: 'unavailable' }),
+      expect.objectContaining({ id: 'dsh', status: 'ok' }),
+    ]))
+    const native = (consumer as unknown as { extraNative: () => ChannelNativeSessions }).extraNative()
+    const [{ projectId }] = await native.projects()
+    await consumer.taskSettings.call('task-config-set', {
+      config: {
+        externalRuntimePermissions: 'runtime-managed',
+        defaults: { runtime: 'dsh', providerId: 'fixture', model: 'work', projectId },
+        scopes: [],
+        permissions: [],
+      },
+      expectedRevision: 0,
+    })
+    await consumer.policySet({ enabled: true, autoCreate: true, autoReply: false }, 0)
+    await consumer.receive('external-only', {
+      contract: 'cordisx.channel-user-input/v1',
+      schemaVersion: 1,
+      role: 'user',
+      content: [{ type: 'text', text: 'synthetic request' }],
+      receivedAt: '2026-01-01T00:00:00Z',
+      source: {
+        kind: 'channel',
+        event: {
+          adapterId: 'fixture',
+          accountId: 'account',
+          tenantId: 'tenant',
+          conversationId: 'conversation',
+          threadId: 'conversation',
+          semantics: 'conversation',
+          kind: 'direct',
+          eventId: 'event',
+          actor: { adapterId: 'fixture', accountId: 'account', tenantId: 'tenant', userId: 'person' },
+        },
+      },
+    })
+    await vi.waitFor(async () => {
+      await consumer.pump()
+      expect(consumer.status().jobs).toEqual(expect.arrayContaining([expect.objectContaining({ state: 'completed' })]))
+    }, { timeout: 10_000 })
+    await expect(readFile(path.join(codexHome, 'config.toml'), 'utf8')).rejects.toMatchObject({ code: 'ENOENT' })
+  } finally {
+    await service?.close()
+    await rm(root, { recursive: true, force: true })
+  }
+}, 20_000)

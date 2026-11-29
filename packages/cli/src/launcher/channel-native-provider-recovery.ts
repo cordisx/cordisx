@@ -12,7 +12,9 @@ export class ChannelNativeProviderRecovery {
         method: NativeBridgeMethod,
         params: Readonly<Record<string, unknown>>,
       ) => Promise<unknown>
-      readonly confirmedResumeTarget?: (threadId: string) => Promise<{ providerId: string; model: string } | undefined>
+      readonly confirmedResumeTarget?:
+        | ((threadId: string) => Promise<{ providerId: string; model: string } | undefined>)
+        | undefined
       readonly configuration?: Pick<
         import('./codex-chat-configuration.js').CodexChatConfiguration,
         'captureObservation'

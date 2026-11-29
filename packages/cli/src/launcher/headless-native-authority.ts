@@ -213,6 +213,7 @@ export async function createHeadlessNativeAuthority(input: {
   }
   return {
     authority,
+    setKnownNewThreadDefault: (known: boolean) => workMode.setKnownNewThreadDefault(known),
     setReader: (reader: NativeReader) => {
       read = reader
     },

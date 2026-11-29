@@ -44,6 +44,7 @@ import { nativeOpenAiRecoveryEnabled, startResponsesRecovery } from '../launcher
 import { prepareResponsesRecoveryRequest } from '../../assets/launcher/native-responses-recovery.mjs'
 import { createServiceCodexPlatform } from './service-codex-platform.js'
 import { ChannelExternalInputJournal } from '../launcher/channel-external-input-journal.js'
+import type { NativeBridgeMethod } from '../launcher/native-submission-control-server.js'
 
 const execFileAsync = promisify(execFile)
 
@@ -264,24 +265,13 @@ export async function startHeadlessService(input: {
     const availableServices = availableHeadlessModelServices(modelServices, credentialEnvironment, input.report)
     const backendEnvironment = { ...modelServiceRuntimeEnvironment(availableServices, credentialEnvironment) }
     delete backendEnvironment.CORDISX_EXPERIMENTAL_NATIVE_OPENAI_RECOVERY
-    if (availableServices.length > 0) {
-      const projection = await projectModelServicesToCodex(availableServices, input.codexHome)
-      if (projection.providerIds.length !== availableServices.length) {
-        throw new Error('HEADLESS_MODEL_SERVICE_PROJECTION_FAILED')
-      }
-    }
     const nativeOpenAiRecovery = nativeOpenAiRecoveryEnabled(input.environment)
     let backend: Awaited<ReturnType<typeof startHeadlessCodexBackend>> | undefined
     const readRecoveryAccount = async () => {
       if (!backend) throw new Error('HEADLESS_BACKEND_UNAVAILABLE')
       return await backend.readRecoveryAccount()
     }
-    const responsesRecovery = await startResponsesRecovery(
-      input.codexHome,
-      availableServices,
-      nativeOpenAiRecovery ? readRecoveryAccount : undefined,
-    )
-    cleanup.push(() => responsesRecovery.close())
+    let responsesRecovery: Awaited<ReturnType<typeof startResponsesRecovery>> | undefined
     const service = createLocalChannelService({
       artifactDirectory: path.dirname(plugin.entry),
       ...(plugin.configuredServiceEntry === undefined && plugin.package === undefined
@@ -296,10 +286,14 @@ export async function startHeadlessService(input: {
     const disposeService = () => service.dispose()
     cleanup.push(disposeService)
     // Only the validated app-server version has documented fresh-session default-mode evidence.
-    const version = await execFileAsync(input.codexExecutable, ['--version'], {
+    let executableMissing = false
+    let version = await execFileAsync(input.codexExecutable, ['--version'], {
       env: backendEnvironment,
       timeout: 5_000,
-    }).then(value => value.stdout.trim()).catch(() => '')
+    }).then(value => value.stdout.trim()).catch(error => {
+      executableMissing = (error as NodeJS.ErrnoException).code === 'ENOENT'
+      return ''
+    })
     const nativeAuthority = await createHeadlessNativeAuthority({
       homeDir: input.homeDir,
       configPath: input.configPath,
@@ -318,35 +312,88 @@ export async function startHeadlessService(input: {
       unsubscribeContext?.()
       contextObserver.dispose()
     })
-    const catalog = await prepareHeadlessStaticCatalog({
-      enabled: await headlessLiveBudgetEnabled(
-        path.join(input.homeDir, 'apps', input.appId, 'profiles', input.profileId, 'channel-conversations.json'),
-      ),
-      nativeVersion: version.replace(/^codex-cli\s+/u, ''),
-      executable: input.codexExecutable,
-      codexHome: input.codexHome,
-      userHome: input.userHome,
-      cwd: input.cwd,
-      environment: backendEnvironment,
-    })
-    if (catalog) cleanup.push(catalog.close)
     const profileConfig = homeConfig.apps.codex?.profiles[input.profileId]
-    if (catalog && profileConfig?.approvalReview?.settings) throw new Error('REVIEW_CATALOG_BUDGET_CONFLICT')
-    const reviewCatalog = await prepareApprovalReviewCatalog({
-      settings: profileConfig?.approvalReview?.settings ?? undefined,
-      configPath: input.configPath,
-      nativeVersion: version.replace(/^codex-cli\s+/u, ''),
+    let catalog: Awaited<ReturnType<typeof prepareHeadlessStaticCatalog>>
+    let reviewCatalog: Awaited<ReturnType<typeof prepareApprovalReviewCatalog>>
+    let configuredRecoveryAvailable = false, forceNativeOpenAiForRecovery = false, resourcesPrepared = false
+    let backendStart: Promise<NonNullable<typeof backend>> | undefined
+    cleanup.push(async () => {
+      const current = await backendStart?.catch(() => undefined)
+      try {
+        await current?.close()
+      } finally {
+        try {
+          await reviewCatalog?.close()
+        } finally {
+          try {
+            await catalog?.close()
+          } finally {
+            await responsesRecovery?.close()
+          }
+        }
+      }
     })
-    if (reviewCatalog) {
-      cleanup.push(reviewCatalog.close)
-      authority.execution?.bindReviewProvider(reviewCatalog.providerId, reviewCatalog.modelIds)
+    const prepareBackendResources = async () => {
+      if (resourcesPrepared) return
+      if (executableMissing) {
+        version = (await execFileAsync(input.codexExecutable, ['--version'], {
+          env: backendEnvironment,
+          timeout: 5_000,
+        })).stdout.trim()
+        executableMissing = false
+      }
+      if (availableServices.length > 0) {
+        const projection = await projectModelServicesToCodex(availableServices, input.codexHome)
+        if (projection.providerIds.length !== availableServices.length) {
+          throw new Error('HEADLESS_MODEL_SERVICE_PROJECTION_FAILED')
+        }
+      }
+      let preparedCatalog: typeof catalog
+      let preparedReview: typeof reviewCatalog
+      let preparedRecovery: typeof responsesRecovery
+      try {
+        preparedRecovery = await startResponsesRecovery(
+          input.codexHome,
+          availableServices,
+          nativeOpenAiRecovery ? readRecoveryAccount : undefined,
+        )
+        preparedCatalog = await prepareHeadlessStaticCatalog({
+          enabled: await headlessLiveBudgetEnabled(
+            path.join(input.homeDir, 'apps', input.appId, 'profiles', input.profileId, 'channel-conversations.json'),
+          ),
+          nativeVersion: version.replace(/^codex-cli\s+/u, ''),
+          executable: input.codexExecutable,
+          codexHome: input.codexHome,
+          userHome: input.userHome,
+          cwd: input.cwd,
+          environment: backendEnvironment,
+        })
+        if (preparedCatalog && profileConfig?.approvalReview?.settings) {
+          throw new Error('REVIEW_CATALOG_BUDGET_CONFLICT')
+        }
+        preparedReview = await prepareApprovalReviewCatalog({
+          settings: profileConfig?.approvalReview?.settings ?? undefined,
+          configPath: input.configPath,
+          nativeVersion: version.replace(/^codex-cli\s+/u, ''),
+        })
+        if (closing) throw new Error('HEADLESS_SERVICE_CLOSED')
+        catalog = preparedCatalog
+        reviewCatalog = preparedReview
+        responsesRecovery = preparedRecovery
+        if (reviewCatalog) authority.execution?.bindReviewProvider(reviewCatalog.providerId, reviewCatalog.modelIds)
+        configuredRecoveryAvailable = version === 'codex-cli 0.172.0' && !catalog && !reviewCatalog
+        forceNativeOpenAiForRecovery = nativeOpenAiRecovery && configuredRecoveryAvailable
+        nativeAuthority.setKnownNewThreadDefault(headlessKnownNewThreadDefault(version))
+        resourcesPrepared = true
+      } catch (error) {
+        await preparedReview?.close().catch(() => undefined)
+        await preparedCatalog?.close().catch(() => undefined)
+        await preparedRecovery?.close().catch(() => undefined)
+        throw error
+      }
     }
-    // Configured Responses routes can recover independently of a native OpenAI account.
-    // When native recovery is opted in, preserve the Channel default while resolving that account.
-    const configuredRecoveryAvailable = version === 'codex-cli 0.172.0' && !catalog && !reviewCatalog
-    const forceNativeOpenAiForRecovery = nativeOpenAiRecovery && configuredRecoveryAvailable
     const nativeRecoveryReady = async () => {
-      if (!forceNativeOpenAiForRecovery || !backend) return false
+      if (!forceNativeOpenAiForRecovery || !backend || !responsesRecovery) return false
       try {
         const overrides = await responsesRecovery.prepareConfigured('openai', await readRecoveryAccount())
         return typeof overrides.openai_base_url === 'string'
@@ -356,7 +403,7 @@ export async function startHeadlessService(input: {
     }
     const crossProviderRecoveryReady = async (target: { providerId: string; model: string }) => {
       if (target.providerId === 'openai') return nativeRecoveryReady()
-      if (!configuredRecoveryAvailable) return false
+      if (!configuredRecoveryAvailable || !responsesRecovery) return false
       try {
         const overrides = await responsesRecovery.prepareConfigured(target.providerId)
         const route = overrides[`model_providers.${target.providerId}`]
@@ -373,75 +420,105 @@ export async function startHeadlessService(input: {
     let logicalHistory: ((params: unknown) => Promise<unknown>) | undefined
     let guardNativeSource: ((method: string, params: Readonly<Record<string, unknown>>) => () => void) | undefined
     let guardNativeHandoff: ((method: string, params: Readonly<Record<string, unknown>>) => void) | undefined
-    backend = await startHeadlessCodexBackend({
-      codexExecutable: input.codexExecutable,
-      codexHome: input.codexHome,
-      home: input.userHome,
-      environment: backendEnvironment,
-      declaredProviders: availableServices.map(service => declarationCatalogEntry(service, 'codex')),
-      ...(catalog ? { modelCatalogPath: catalog.path } : {}),
-      ...(reviewCatalog ? { modelCatalogPath: reviewCatalog.path, modelCatalogPreserveProvider: true } : {}),
-      ...(forceNativeOpenAiForRecovery ? { forceNativeOpenAiForRecovery, nativeRecoveryReady } : {}),
-      ...(catalog ? { staticCatalog: { ...catalog, nativeVersion: version.replace(/^codex-cli\s+/u, '') } } : {}),
-      contextObserver,
-      onRequest: (method, params, id) =>
-        method === 'item/tool/call'
-          ? native?.isPreparing(String((params as { threadId?: unknown })?.threadId ?? ''))
-            ? handlePreparationToolCall(params, native, channelTools)
-            : logicalHistory?.(params)
-              ?? { success: false, contentItems: [{ type: 'inputText', text: '{"status":"unavailable"}' }] }
-          : authority.request(method, params, id),
-      onDispatch: (operationId, threadId, turnId) => native?.observedDispatch(operationId, threadId, turnId),
-      preparationTools: operationId =>
-        version === 'codex-cli 0.167.0-alpha.3.2' && native?.isPreparationOperation(operationId)
-          ? CHANNEL_PREPARATION_TOOLS
-          : undefined,
-      nativeRequest: async (method, params, next) => {
-        const release = guardNativeSource?.(method, params)
-        let effectPossible = false, settled = false
-        try {
-          const guarded = async (prepared: Readonly<Record<string, unknown>>) => {
-            let recovered = prepared
-            try {
-              recovered = await prepareResponsesRecoveryRequest(method, prepared, {
-                readThread: threadId => {
-                  if (!backend) throw new Error('HEADLESS_BACKEND_UNAVAILABLE')
-                  return backend.nativeRequest('thread/read', { threadId, includeTurns: false }) as Promise<
-                    { thread?: { modelProvider?: unknown } }
-                  >
-                },
-                ...(nativeOpenAiRecovery ? { readAccount: readRecoveryAccount } : {}),
-                prepare: responsesRecovery.prepareConfigured,
-              })
-            } catch {}
-            guardNativeHandoff?.(method, recovered)
-            effectPossible = true
-            return next(recovered)
+    const ensureBackend = (): Promise<NonNullable<typeof backend>> => {
+      if (closing) return Promise.reject(new Error('HEADLESS_SERVICE_CLOSED'))
+      if (!backendStart) {
+        const attempt = (async () => {
+          await prepareBackendResources()
+          const started = await startHeadlessCodexBackend({
+            codexExecutable: input.codexExecutable,
+            codexHome: input.codexHome,
+            home: input.userHome,
+            environment: backendEnvironment,
+            declaredProviders: availableServices.map(service => declarationCatalogEntry(service, 'codex')),
+            ...(catalog ? { modelCatalogPath: catalog.path } : {}),
+            ...(reviewCatalog ? { modelCatalogPath: reviewCatalog.path, modelCatalogPreserveProvider: true } : {}),
+            ...(forceNativeOpenAiForRecovery ? { forceNativeOpenAiForRecovery, nativeRecoveryReady } : {}),
+            ...(catalog ? { staticCatalog: { ...catalog, nativeVersion: version.replace(/^codex-cli\s+/u, '') } } : {}),
+            contextObserver,
+            onRequest: (method, params, id) =>
+              method === 'item/tool/call'
+                ? native?.isPreparing(String((params as { threadId?: unknown })?.threadId ?? ''))
+                  ? handlePreparationToolCall(params, native, channelTools)
+                  : logicalHistory?.(params)
+                    ?? { success: false, contentItems: [{ type: 'inputText', text: '{"status":"unavailable"}' }] }
+                : authority.request(method, params, id),
+            onDispatch: (operationId, threadId, turnId) => native?.observedDispatch(operationId, threadId, turnId),
+            preparationTools: operationId =>
+              version === 'codex-cli 0.167.0-alpha.3.2' && native?.isPreparationOperation(operationId)
+                ? CHANNEL_PREPARATION_TOOLS
+                : undefined,
+            nativeRequest: async (method, params, next) => {
+              const release = guardNativeSource?.(method, params)
+              let effectPossible = false, settled = false
+              try {
+                const guarded = async (prepared: Readonly<Record<string, unknown>>) => {
+                  let recovered = prepared
+                  try {
+                    recovered = await prepareResponsesRecoveryRequest(method, prepared, {
+                      readThread: threadId => {
+                        if (!backend) throw new Error('HEADLESS_BACKEND_UNAVAILABLE')
+                        return backend.nativeRequest('thread/read', { threadId, includeTurns: false }) as Promise<
+                          { thread?: { modelProvider?: unknown } }
+                        >
+                      },
+                      ...(nativeOpenAiRecovery ? { readAccount: readRecoveryAccount } : {}),
+                      prepare: responsesRecovery!.prepareConfigured,
+                    })
+                  } catch {}
+                  guardNativeHandoff?.(method, recovered)
+                  effectPossible = true
+                  return next(recovered)
+                }
+                const result =
+                  await (authority.nativeRequest ? authority.nativeRequest(method, params, guarded) : guarded(params))
+                settled = true
+                return result
+              } catch (error) {
+                // An RPC error can follow an effect. Keep this writer fence until
+                // the owner closes unless the failure happened before dispatch.
+                if (
+                  !effectPossible || method === 'turn/steer' && typeof params.expectedTurnId === 'string'
+                    && channelSteerNotActive(error, params.expectedTurnId)
+                ) settled = true
+                throw error
+              } finally {
+                if (settled) release?.()
+              }
+            },
+            ...(authority.notification ? { onNotification: authority.notification } : {}),
+          })
+          if (closing) {
+            await started.close()
+            throw new Error('HEADLESS_SERVICE_CLOSED')
           }
-          const result =
-            await (authority.nativeRequest ? authority.nativeRequest(method, params, guarded) : guarded(params))
-          settled = true
-          return result
-        } catch (error) {
-          // An RPC error can follow an effect. Keep this writer fence until
-          // the owner closes unless the failure happened before dispatch.
-          if (
-            !effectPossible || method === 'turn/steer' && typeof params.expectedTurnId === 'string'
-              && channelSteerNotActive(error, params.expectedTurnId)
-          ) settled = true
-          throw error
-        } finally {
-          if (settled) release?.()
-        }
-      },
-      ...(authority.notification ? { onNotification: authority.notification } : {}),
-    })
-    cleanup.push(() => backend.close())
-    nativeAuthority.setReader(backend.nativeRequest)
-    const models = headlessModelSelection(backend.models, () => authority.execution)
+          backend = started
+          return started
+        })()
+        backendStart = attempt
+        void attempt.catch(() => {
+          if (backendStart === attempt) backendStart = undefined
+        })
+      }
+      return backendStart
+    }
+    if (!executableMissing) await ensureBackend()
+    else input.report('CODEX_BACKEND_UNAVAILABLE')
+    const nativeRequest = async (method: NativeBridgeMethod, params: Readonly<Record<string, unknown>>) =>
+      await (await ensureBackend()).nativeRequest(method, params)
+    nativeAuthority.setReader(nativeRequest)
+    const models = headlessModelSelection(
+      async (operation: string, value: unknown, beforeEffect?: () => Promise<boolean>) =>
+        await (await ensureBackend()).models(operation, value, beforeEffect),
+      () => authority.execution,
+    )
+    const bridge = {
+      call: async (...args: Parameters<AgentBridge['call']>) =>
+        await (await ensureBackend()).call(args[0], args[1], args[2]),
+    } as unknown as AgentBridge
     let externalTasks: import('./service-external-tasks.js').ServiceExternalTasks | undefined
     const platform = createServiceCodexPlatform({
-      backend: { models, nativeRequest: backend.nativeRequest },
+      backend: { models, nativeRequest },
       stateDirectory: path.join(input.homeDir, 'apps', input.appId, 'profiles', input.profileId, 'platform-runtime'),
       generation: input.generation,
       externalTasks: () => externalTasks,
@@ -461,7 +538,7 @@ export async function startHeadlessService(input: {
         : {}),
       file: path.join(input.homeDir, 'apps', input.appId, 'profiles', input.profileId, 'codex-chat-configuration.json'),
       catalog: async () => (await models('list', {})).providers ?? [],
-      request: (method, params) => backend.nativeRequest(method, params),
+      request: nativeRequest,
       guard: async (operation, args, metadata) => {
         if (
           !channelTools && metadata && typeof metadata === 'object'
@@ -474,9 +551,9 @@ export async function startHeadlessService(input: {
     const externalHome = channelExternalRuntimeHome(input.homeDir, input.profileId)
     native = new ChannelNativeSessions({
       memoryConnect: channelMemoryServiceConnection(homeConfig, backendEnvironment),
-      bridge: () => backend as unknown as AgentBridge,
-      nativeRequest: backend.nativeRequest,
-      logicalOwnerIdentity: () => backend.nativeOwnerIdentity(),
+      bridge: () => bridge,
+      nativeRequest,
+      logicalOwnerIdentity: async () => await (await ensureBackend()).nativeOwnerIdentity(),
       logicalHandoffWriteGuardReady: () => guardNativeHandoff !== undefined,
       models,
       configuration: chatConfiguration,
@@ -491,25 +568,34 @@ export async function startHeadlessService(input: {
         },
         agyAppDataDir: externalHome.agyAppDataDir,
       },
-      nativeVersion: version,
-      ...(forceNativeOpenAiForRecovery && input.environment.CORDISX_HEADLESS_PROVIDER_ID
-          && input.environment.CORDISX_HEADLESS_MODEL_ID
-        ? {
-          fallbackProviderId: input.environment.CORDISX_HEADLESS_PROVIDER_ID,
-          fallbackModel: input.environment.CORDISX_HEADLESS_MODEL_ID,
-        }
-        : {}),
-      ...(configuredRecoveryAvailable
-        ? {
-          crossProviderForkReady: crossProviderRecoveryReady,
-          confirmedResumeTarget: (threadId: string) =>
+      get nativeVersion() {
+        return version
+      },
+      get fallbackProviderId() {
+        return forceNativeOpenAiForRecovery && input.environment.CORDISX_HEADLESS_PROVIDER_ID
+            && input.environment.CORDISX_HEADLESS_MODEL_ID
+          ? input.environment.CORDISX_HEADLESS_PROVIDER_ID
+          : undefined
+      },
+      get fallbackModel() {
+        return forceNativeOpenAiForRecovery && input.environment.CORDISX_HEADLESS_PROVIDER_ID
+            && input.environment.CORDISX_HEADLESS_MODEL_ID
+          ? input.environment.CORDISX_HEADLESS_MODEL_ID
+          : undefined
+      },
+      get crossProviderForkReady() {
+        return configuredRecoveryAvailable ? crossProviderRecoveryReady : undefined
+      },
+      get confirmedResumeTarget() {
+        return configuredRecoveryAvailable
+          ? (threadId: string) =>
             headlessResumeSelection({
               profileDirectory: path.join(input.homeDir, 'apps', input.appId, 'profiles', input.profileId),
               threadId,
               execution: authority.execution?.read('local', threadId),
-            }),
-        }
-        : {}),
+            })
+          : undefined
+      },
       cli: configuredChannelCliContext(input.homeDir, input.profileId),
       sectionName: () => undefined,
       name: event => service.conversationAccess()?.name?.(event) ?? Promise.resolve(undefined),

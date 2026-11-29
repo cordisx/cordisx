@@ -21,10 +21,12 @@ export interface ChannelNativeSessionsInput {
   readonly logicalOwnerIdentity?: () => Promise<string | undefined>
   readonly providerId?: string
   readonly model?: string
-  readonly fallbackProviderId?: string
-  readonly fallbackModel?: string
-  readonly crossProviderForkReady?: (target: { providerId: string; model: string }) => Promise<boolean>
-  readonly confirmedResumeTarget?: (threadId: string) => Promise<{ providerId: string; model: string } | undefined>
+  readonly fallbackProviderId?: string | undefined
+  readonly fallbackModel?: string | undefined
+  readonly crossProviderForkReady?: ((target: { providerId: string; model: string }) => Promise<boolean>) | undefined
+  readonly confirmedResumeTarget?:
+    | ((threadId: string) => Promise<{ providerId: string; model: string } | undefined>)
+    | undefined
   readonly memoryConnect?: ChannelMemoryModelConnection | undefined
   readonly cli?: ChannelNativeCliContext
   readonly execution?: ChatExecutionPreferences

@@ -65,6 +65,9 @@ const f = vi.hoisted(() => ({
     | undefined
     | ((target: { providerId: string; model: string }) => Promise<boolean>),
   external: undefined as undefined | { env: NodeJS.ProcessEnv; agyAppDataDir: string; config: () => Promise<unknown> },
+  nativeModels: undefined as undefined | ((operation: string, input: unknown) => Promise<unknown>),
+  nativeInput: undefined as undefined | { readonly nativeVersion?: string },
+  knownNewThreadDefault: false,
   nativeClosed: false,
 }))
 vi.mock('../packages/cli/src/launcher/model-service-projection.js', async importOriginal => ({
@@ -196,9 +199,16 @@ vi.mock('../packages/cli/src/launcher/headless-codex-backend.js', () => ({
 }))
 vi.mock('../packages/cli/src/launcher/channel-native-sessions.js', () => ({
   ChannelNativeSessions: class {
-    constructor(input: { crossProviderForkReady?: typeof f.crossProviderForkReady; external?: typeof f.external }) {
+    constructor(input: {
+      crossProviderForkReady?: typeof f.crossProviderForkReady
+      external?: typeof f.external
+      models?: typeof f.nativeModels
+      nativeVersion?: string
+    }) {
       f.crossProviderForkReady = input.crossProviderForkReady
       f.external = input.external
+      f.nativeModels = input.models
+      f.nativeInput = input
     }
     isPreparing() {
       return false
@@ -217,6 +227,9 @@ vi.mock(
       f.events.push('consumer-attached')
       return {
         consumer: {
+          externalTasks: {
+            withJournal: () => ({ externalTaskSummaries: () => [], externalTaskRead: () => undefined }),
+          },
           logicalHistoryCall: async () => ({ success: true, contentItems: [] }),
           enterNativeSourceOperation: (method: string, params: Record<string, unknown>) => {
             f.events.push('source-enter')
@@ -251,6 +264,7 @@ vi.mock('../packages/cli/src/launcher/headless-native-authority.js', () => ({
         },
       },
     },
+    setKnownNewThreadDefault: (known: boolean) => f.knownNewThreadDefault = known,
     setReader: () => {},
     close: async () => {
       f.events.push('authority-close')
@@ -267,7 +281,7 @@ const input = {
   profileId: 'test',
   userHome: '/user',
   codexHome: '/user/.codex',
-  codexExecutable: '/codex',
+  codexExecutable: process.execPath,
   cwd: '/work',
   environment: {},
   generation: 'test-generation',
@@ -295,6 +309,9 @@ describe('headless service lifecycle', () => {
     f.recoveryAccount = undefined
     f.crossProviderForkReady = undefined
     f.external = undefined
+    f.nativeModels = undefined
+    f.nativeInput = undefined
+    f.knownNewThreadDefault = false
     f.nativeClosed = false
   })
   it('wires profile-owned external runtimes and closes them with the headless service', async () => {
@@ -306,6 +323,37 @@ describe('headless service lifecycle', () => {
     expect(await f.external?.config()).toMatchObject({ providers: [] })
     await service.close()
     expect(f.nativeClosed).toBe(true)
+  })
+  it('starts Channel without Codex and starts one shared backend when it becomes available', async () => {
+    const root = await mkdtemp(path.join(os.tmpdir(), 'headless-without-codex-'))
+    const executable = path.join(root, 'codex-fixture')
+    let service: Awaited<ReturnType<typeof startHeadlessService>> | undefined
+    try {
+      service = await startHeadlessService({
+        ...input,
+        homeDir: root,
+        userHome: root,
+        codexHome: path.join(root, 'codex-home'),
+        codexExecutable: executable,
+        report: code => f.reports.push(code),
+      })
+      expect(f.events).toContain('service-start')
+      expect(f.events).not.toContain('backend-start')
+      expect(f.reports).toContain('CODEX_BACKEND_UNAVAILABLE')
+      expect(f.nativeInput?.nativeVersion).toBe('')
+      await expect(f.nativeModels!('list', {})).rejects.toMatchObject({ code: 'ENOENT' })
+      await writeFile(executable, '#!/bin/sh\nprintf "codex-cli 0.172.0\\n"\n', { mode: 0o755 })
+      const results = await Promise.all([f.nativeModels!('list', {}), f.nativeModels!('list', {})])
+      expect(results).toEqual([{ providers: [{ providerId: 'openai', models: [] }] }, {
+        providers: [{ providerId: 'openai', models: [] }],
+      }])
+      expect(f.events.filter(event => event === 'backend-start')).toHaveLength(1)
+      expect(f.nativeInput?.nativeVersion).toBe('codex-cli 0.172.0')
+      expect(f.knownNewThreadDefault).toBe(true)
+    } finally {
+      await service?.close()
+      await rm(root, { recursive: true, force: true })
+    }
   })
   it('passes profile review routing to the native backend before ingress and closes its snapshot', async () => {
     f.reviewSettings = { providerId: 'gateway' }

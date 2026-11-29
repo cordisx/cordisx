@@ -89,6 +89,14 @@ describe('headless native authority', () => {
     second(true, 'default', false)
     expect(evidence.get('thread')).toBeUndefined()
   })
+  it('applies a later version probe only to newly created sessions', () => {
+    const evidence = new HeadlessWorkMode(false)
+    evidence.started('before')
+    evidence.setKnownNewThreadDefault(true)
+    evidence.started('after')
+    expect(evidence.get('before')).toBeUndefined()
+    expect(evidence.get('after')).toBe('default')
+  })
   it('requires the actual native request id and delegates exact approval to shared chat control', async () => {
     const native = await createHeadlessNativeAuthority(input)
     const events: Record<string, unknown>[] = []
