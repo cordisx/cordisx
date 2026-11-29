@@ -74,12 +74,12 @@ export function createStandaloneRuntimePolicyModel(
     if (!selected) return undefined
     try {
       const name = capability as CordisXPermissionCapabilityV2
-      const initial = broker.reviewPolicyV2(identity, name, 'ask')
+      const initial = broker.reviewPolicyV2(identity, name, 'ask', fingerprint)
       if (initial.record.key.securityFingerprint !== fingerprint) return undefined
       const options: CordisXPermissionPolicyV2[] = []
       for (const policy of ['ask', 'allow-persistent', 'deny-persistent'] as const) {
         try {
-          broker.reviewPolicyV2(identity, name, policy)
+          broker.reviewPolicyV2(identity, name, policy, fingerprint)
           options.push(policy)
         } catch { /* the capability catalog does not permit this decision */ }
       }
@@ -102,7 +102,7 @@ export function createStandaloneRuntimePolicyModel(
         !prepared || !prepared.options.includes(policy) || prepared.policy === policy
         || !consumeStandaloneRuntimePolicyClick(event, target, prepared.name, fingerprint, policy)
       ) return false
-      const original = broker.reviewPolicyV2(target, prepared.name, policy)
+      const original = broker.reviewPolicyV2(target, prepared.name, policy, fingerprint)
       try {
         if (!await verifySession() || runtime.disposed) return false
         if (native) {
@@ -111,7 +111,7 @@ export function createStandaloneRuntimePolicyModel(
           await management.query()
         }
         const current = prepare(target, capability, fingerprint)
-        const next = broker.reviewPolicyV2(target, prepared.name, policy)
+        const next = broker.reviewPolicyV2(target, prepared.name, policy, fingerprint)
         if (
           !current || current.selected.controller !== prepared.selected.controller
           || current.selected.moduleGeneration !== prepared.selected.moduleGeneration
@@ -132,8 +132,8 @@ export function createStandaloneRuntimePolicyModel(
         )
         if (!cancel) return false
         try {
-          await broker.setPolicyV2(target, prepared.name, policy)
-          return !runtime.disposed && broker.policyV2(target, prepared.name) === policy
+          await broker.setPolicyV2(target, prepared.name, policy, fingerprint)
+          return !runtime.disposed && broker.policyV2(target, prepared.name, undefined, fingerprint) === policy
         } finally {
           cancel()
         }

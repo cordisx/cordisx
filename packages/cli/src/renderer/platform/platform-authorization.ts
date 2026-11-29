@@ -680,6 +680,7 @@ export abstract class PlatformAuthorizationBroker extends PlatformAuthorizationV
         if (timer !== undefined) clearTimeout(timer)
       }
       if (decision === undefined) {
+        this.promptV2?.cancelV2?.(plan.planId, plan.binding)
         this.onceV2.clearOperation(binding.operationId)
         this.consoleObserver?.permission(
           identity,
@@ -705,6 +706,8 @@ export abstract class PlatformAuthorizationBroker extends PlatformAuthorizationV
         this.consoleObserver?.permission(identity, capability, 'deny', `${capability} decision was invalid`)
         this.denied(identityKey, capability, requested)
         return failure('permission-denied', `${capability} authorization was invalid`)
+      } finally {
+        this.promptV2?.releaseRuntimeDecision?.(decision)
       }
       const selected = decision.decisions[0]!.decision
       if (selected === 'deny-once' || selected === 'deny-persistent') {

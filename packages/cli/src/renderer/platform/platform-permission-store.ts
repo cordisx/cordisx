@@ -304,6 +304,8 @@ export interface PermissionAuthorizationPromptV2 {
       readonly ownerReviewArtifact?: { readonly version: string; readonly integrity: `sha256:${string}` }
     },
   ): Promise<CordisXPermissionAuthorizationDecisionV2 | undefined>
+  cancelV2?(planId: string, binding: CordisXPermissionAuthorizationBindingV2): void
+  releaseRuntimeDecision?(decision: CordisXPermissionAuthorizationDecisionV2): void
   requestV3?(
     plan: CordisXPermissionAuthorizationPlanV3,
     identity: CordisXPluginIdentity,
@@ -431,6 +433,7 @@ export type PermissionAuthorizationProjectionFactoryV2 = (
 export class BrowserPermissionAuthorizationPromptV2 implements PermissionAuthorizationPromptV2 {
   private readonly dialog: BrowserPermissionAuthorizationDialog
   private readonly sessionOnly: boolean
+  private readonly sessionOnlyForUnverified: boolean
   private readonly allowPersistentOnly: boolean
 
   constructor(
@@ -444,21 +447,24 @@ export class BrowserPermissionAuthorizationPromptV2 implements PermissionAuthori
     }),
     options: PermissionAuthorizationDialogOptions & {
       readonly sessionOnly?: boolean
+      readonly sessionOnlyForUnverified?: boolean
       readonly allowPersistentOnly?: boolean
     } = {},
   ) {
     this.dialog = new BrowserPermissionAuthorizationDialog(document, undefined, options)
     this.sessionOnly = options.sessionOnly === true
+    this.sessionOnlyForUnverified = options.sessionOnlyForUnverified === true
     this.allowPersistentOnly = options.allowPersistentOnly === true
   }
 
   async request(
     plan: CordisXPermissionAuthorizationPlanV2,
     identity: CordisXPluginIdentity,
+    context?: { readonly ownerReviewEligible: boolean },
   ): Promise<CordisXPermissionAuthorizationDecisionV2 | undefined> {
     const result = await this.dialog.show(
       new PermissionAuthorizationViewModel(plan, {
-        sessionOnly: this.sessionOnly,
+        sessionOnly: this.sessionOnly || this.sessionOnlyForUnverified && context?.ownerReviewEligible !== true,
         allowPersistentOnly: this.allowPersistentOnly,
       }),
       {
@@ -482,6 +488,10 @@ export class BrowserPermissionAuthorizationPromptV2 implements PermissionAuthori
       },
     )
     return result.status === 'confirmed' && result.decision.schemaVersion === 3 ? result.decision : undefined
+  }
+
+  cancelV2(planId: string, binding: CordisXPermissionAuthorizationBindingV2): void {
+    this.dialog.cancel(planId, binding)
   }
 
   async requestV4(

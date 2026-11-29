@@ -8,12 +8,14 @@ import {
   permissionSecurityFingerprint,
 } from '../permission-model-v2.js'
 import { type CordisXPersistedPermissionPolicyRecord, isPermissionPolicyRecordV2 } from '../permission-persistence.js'
+import { exactPolicyDeclaration } from '../runtime-exact-policy.js'
 
 /** Verify a generic policy handoff against the current plugin's declared capabilities. */
 export function prepareStandaloneRuntimePolicyAdoption(input: {
   readonly profileId: string
   readonly identity: CordisXPluginIdentity
   readonly declarations: ReadonlyMap<string, CordisXCapabilityDeclarationV2>
+  readonly exactCapabilities?: ReadonlySet<string>
   readonly catalog: CapabilityRiskCatalog
   readonly current: readonly CordisXPersistedPermissionPolicyRecord[]
   readonly expected: readonly unknown[]
@@ -26,6 +28,7 @@ export function prepareStandaloneRuntimePolicyAdoption(input: {
   try {
     const valid = (record: CordisXPermissionPolicyRecordV2): boolean => {
       const declaration = input.declarations.get(record.key.capability)
+        ?? exactPolicyDeclaration(record.key.capability, record.key.scope, input.exactCapabilities ?? new Set())
       if (
         !declaration || record.key.profileId !== input.profileId
         || record.key.identity.pluginId !== input.identity.id || record.key.identity.source !== input.identity.source

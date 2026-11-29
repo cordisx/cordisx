@@ -29,6 +29,9 @@ import { STANDALONE_PERMISSION_BINDING_MARKER } from '../standalone-permission-c
 import { createStandaloneMarketplaceTrustFilter } from './standalone-marketplace-trust.js'
 import type { StandaloneRuntimeBundleCache } from './standalone-runtime-bundle.js'
 import { normalizePluginManifest } from '../renderer/platform/platform-manifest.js'
+import { CORDISX_PLUGIN_MANIFEST_SCHEMA_V4 } from '../permission-contracts.js'
+import { isChannelExactRequestDeclaration } from '../channel-exact-request-permissions.js'
+import { isRuntimeExactRequestDeclaration } from '../runtime-exact-request-permissions.js'
 
 /** Owner-private, per-session admission; never populated from a browser request. */
 export interface StandaloneOwnerAttachment {
@@ -192,8 +195,21 @@ async function assertStandaloneOwner(
         || options.permission.bridgeToken !== STANDALONE_PERMISSION_BINDING_MARKER
       ) throw new Error('Standalone Manager unavailable permission projection is invalid')
       const manifest = normalizePluginManifest(plugin.standalonePermissionManifest, plugin.id)
-      if (manifest.schemaVersion !== 4 || manifest.services.length !== 0) {
+      if (manifest.schemaVersion !== 4 && manifest.schemaVersion !== 16 || manifest.services.length !== 0) {
         throw new Error('Standalone Manager unavailable permission projection is invalid')
+      }
+      if (manifest.schemaVersion === 16) {
+        // A settings-only placeholder contains ordinary v4 declarations and
+        // exact-request markers, never a wider executable plugin manifest.
+        normalizePluginManifest({
+          $schema: CORDISX_PLUGIN_MANIFEST_SCHEMA_V4,
+          schemaVersion: 4,
+          id: plugin.id,
+          services: [],
+          capabilities: manifest.capabilities.filter(item =>
+            !isRuntimeExactRequestDeclaration(item) && !isChannelExactRequestDeclaration(item)
+          ),
+        }, plugin.id)
       }
     }
     if (

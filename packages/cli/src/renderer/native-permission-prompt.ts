@@ -8,7 +8,8 @@ import type {
 type RuntimeDecision = (
   plan: CordisXPermissionAuthorizationPlanV2,
   decision: CordisXPermissionAuthorizationDecisionV2,
-) => Promise<boolean>
+  artifact: { readonly version: string; readonly integrity: `sha256:${string}` } | undefined,
+) => Promise<boolean | (() => void)>
 type NativePrompt = PermissionAuthorizationPromptV2 & { bindRuntimeDecision(decision: RuntimeDecision): boolean }
 const prompts = new WeakMap<object, NativePrompt>()
 
@@ -27,6 +28,11 @@ export function nativePermissionPrompt(
   review: StandaloneDomReview,
 ): NativePrompt {
   let runtimeDecision: RuntimeDecision | undefined
+  const pending = new WeakMap<CordisXPermissionAuthorizationDecisionV2, () => void>()
+  const active = new Map<string, symbol>()
+  let closed = false
+  const requestKey = (planId: string, binding: CordisXPermissionAuthorizationPlanV2['binding']) =>
+    JSON.stringify([planId, binding])
   return {
     bindRuntimeDecision: decision => {
       if (runtimeDecision) return false
@@ -34,14 +40,35 @@ export function nativePermissionPrompt(
       return true
     },
     request: async (plan, identity, context) => {
-      if (plan.identity.pluginId !== identity.id || plan.identity.source !== identity.source) return undefined
-      const decision = await ordinary.request(plan, identity)
-      if (!decision || plan.operation !== 'runtime') return decision
-      // Unverified local graphs keep their existing session behavior until
-      // the service can verify their distinct authorities.
-      if (context?.ownerReviewEligible === false) return decision
-      if (!runtimeDecision || !await runtimeDecision(plan, decision)) return undefined
-      return decision
+      if (closed || plan.identity.pluginId !== identity.id || plan.identity.source !== identity.source) return undefined
+      const key = requestKey(plan.planId, plan.binding)
+      if (active.has(key)) return undefined
+      const request = Symbol()
+      active.set(key, request)
+      try {
+        const decision = await ordinary.request(plan, identity, context)
+        if (closed || active.get(key) !== request || !decision) return undefined
+        if (plan.operation !== 'runtime' || context?.ownerReviewEligible === false) return decision
+        if (!runtimeDecision) return undefined
+        const accepted = await runtimeDecision(plan, decision, context?.ownerReviewArtifact)
+        if (closed || active.get(key) !== request) {
+          if (typeof accepted === 'function') accepted()
+          return undefined
+        }
+        if (!accepted) return undefined
+        if (typeof accepted === 'function') pending.set(decision, accepted)
+        return decision
+      } finally {
+        if (active.get(key) === request) active.delete(key)
+      }
+    },
+    cancelV2: (planId, binding) => {
+      active.delete(requestKey(planId, binding))
+      ordinary.cancelV2?.(planId, binding)
+    },
+    releaseRuntimeDecision: decision => {
+      pending.get(decision)?.()
+      pending.delete(decision)
     },
     requestV3: (plan, identity) =>
       review.isReviewing()
@@ -59,6 +86,8 @@ export function nativePermissionPrompt(
     cancelUsageV6: (planId, binding) => ordinary.cancelUsageV6?.(planId, binding),
     isDomLeaseVisible: (identity, pointId, generation) => review.isDomLeaseVisible(identity, pointId, generation),
     dispose: () => {
+      closed = true
+      active.clear()
       runtimeDecision = undefined
       review.dispose()
       ordinary.dispose?.()

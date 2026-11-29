@@ -59,6 +59,7 @@ import {
 import { permissionPlanDeclarations, Registration } from './platform-permission-types.js'
 import { prepareStandaloneRuntimePolicyAdoption } from '../standalone-runtime-policy-adoption.js'
 import type { StandaloneDomPolicyAdoption } from '../../standalone-permission-contract.js'
+import { exactPolicyDeclaration } from '../../runtime-exact-policy.js'
 
 export abstract class PlatformAuthorizationV2Broker extends PlatformHostDomPermissionBroker {
   private readonly localV2Reviews = new Map<string, {
@@ -185,10 +186,12 @@ export abstract class PlatformAuthorizationV2Broker extends PlatformHostDomPermi
     identity: CordisXPluginIdentity,
     capability: CordisXPermissionCapabilityV2,
     view?: PluginGenerationView,
+    fingerprint?: string,
   ): CordisXPermissionPolicyV2 {
     const registration = this.registration(identity, view)
     const declaration = registration?.declarationsV2.get(capability)
-    if (registration === undefined || declaration === undefined) return 'ask'
+    if (registration === undefined) return 'ask'
+    if (declaration === undefined) return this.exactPolicy(registration, capability, fingerprint)?.policy ?? 'ask'
     const operationId = `policy:${identity.id}:${capability}`
     return this.planV2(registration, 'runtime', {
       operationId,
@@ -204,11 +207,23 @@ export abstract class PlatformAuthorizationV2Broker extends PlatformHostDomPermi
     identity: CordisXPluginIdentity,
     capability: CordisXPermissionCapabilityV2,
     policy: CordisXPermissionPolicyV2,
+    fingerprint?: string,
   ): { readonly record: CordisXPermissionPolicyRecordV2; readonly observed: CordisXPermissionPolicyV2 } {
     const registration = this.registration(identity)
     const declaration = registration?.declarationsV2.get(capability)
-    if (registration === undefined || declaration === undefined) {
+    if (registration === undefined) {
       throw new Error(`plugin ${identity.id} does not declare ${capability}`)
+    }
+    if (declaration === undefined) {
+      const current = this.exactPolicy(registration, capability, fingerprint)
+      if (!current) throw new Error(`plugin ${identity.id} does not declare this exact ${capability} target`)
+      const risk = this.catalog.get(capability)
+      if (
+        policy === 'allow-persistent' && !risk.persistentAllow || policy === 'deny-persistent' && !risk.persistentDeny
+      ) {
+        throw new Error(`${capability} does not permit this persistent policy`)
+      }
+      return { record: normalizePermissionPolicyRecordV2({ ...current, policy }), observed: current.policy }
     }
     const plan = this.planV2(registration, 'runtime', {
       operationId: `policy:${identity.id}:${capability}`,
@@ -218,6 +233,9 @@ export abstract class PlatformAuthorizationV2Broker extends PlatformHostDomPermi
       }),
     }, [declaration])
     const item = plan.declarations[0]!
+    if (fingerprint !== undefined && fingerprint !== item.securityFingerprint) {
+      throw new Error('permission scope changed')
+    }
     if (policy === 'allow-persistent' && !item.persistentAllow) {
       throw new Error(`${capability} does not permit persistent allow`)
     }
@@ -243,10 +261,11 @@ export abstract class PlatformAuthorizationV2Broker extends PlatformHostDomPermi
     identity: CordisXPluginIdentity,
     capability: CordisXPermissionCapabilityV2,
     policy: CordisXPermissionPolicyV2,
+    fingerprint?: string,
   ): Promise<void> {
     const registration = this.registration(identity)
     if (!registration) throw new Error(`plugin ${identity.id} is not registered`)
-    const { record } = this.reviewPolicyV2(identity, capability, policy)
+    const { record } = this.reviewPolicyV2(identity, capability, policy, fingerprint)
     const key = permissionRecordKeyV2(record)
     const previous = this.policyRecords.get(key)
     await this.commitRuntimePolicyRecords([record], () => {
@@ -257,6 +276,26 @@ export abstract class PlatformAuthorizationV2Broker extends PlatformHostDomPermi
         throw new Error('permission policy was invalidated')
       }
     })
+  }
+
+  private exactPolicy(
+    registration: Registration,
+    capability: CordisXPermissionCapabilityV2,
+    fingerprint: string | undefined,
+  ): CordisXPermissionPolicyRecordV2 | undefined {
+    if (!fingerprint) return undefined
+    const declared = new Set([...registration.runtimeExactCapabilities, ...registration.channelExactCapabilities])
+    const matches = [...this.policyRecords.values()].filter((record): record is CordisXPermissionPolicyRecordV2 => {
+      if (
+        !isPermissionPolicyRecordV2(record) || record.key.profileId !== this.profileId
+        || record.key.identity.pluginId !== registration.identity.id
+        || record.key.identity.source !== registration.identity.source || record.key.capability !== capability
+        || record.key.securityFingerprint !== fingerprint
+      ) return false
+      const declaration = exactPolicyDeclaration(capability, record.key.scope, declared)
+      return !!declaration && permissionSecurityFingerprint(this.catalog.version, declaration) === fingerprint
+    })
+    return matches.length === 1 ? matches[0] : undefined
   }
 
   /** Apply an owner-confirmed V2 policy only for the exact current registration. */
@@ -292,6 +331,10 @@ export abstract class PlatformAuthorizationV2Broker extends PlatformHostDomPermi
         profileId: this.profileId,
         identity: captured.identity,
         declarations: registration.declarationsV2,
+        exactCapabilities: new Set([
+          ...registration.runtimeExactCapabilities,
+          ...registration.channelExactCapabilities,
+        ]),
         catalog: this.catalog,
         current: [...this.policyRecords.values()],
         expected: captured.expected,
@@ -676,19 +719,36 @@ export abstract class PlatformAuthorizationV2Broker extends PlatformHostDomPermi
     }
     this.localV2Reviews.clear()
     this.localV4Reviews.clear()
-    for (const record of persistent) this.policyRecords.set(permissionRecordKeyV2(record), record)
-    try {
-      if (persistent.length > 0) await this.persistV2(persistent)
-    } catch (error) {
-      persistent.forEach((record, index) => {
-        const key = permissionRecordKeyV2(record)
-        if (this.policyRecords.get(key) !== record) return
-        const prior = previous[index]
-        if (prior === undefined) this.policyRecords.delete(key)
-        else this.policyRecords.set(key, prior)
+    if (persistent.length > 0 && this.store.canAdoptStandaloneV2 !== undefined) {
+      await this.commitRuntimePolicyRecords(persistent, () => {
+        for (const record of persistent) this.policyRecords.set(permissionRecordKeyV2(record), record)
+      }, () => {
+        if (isCurrent && (revision === undefined || !isCurrent(revision))) {
+          throw new Error('permission review was invalidated')
+        }
+        if (
+          persistent.some((record, index) => this.policyRecords.get(permissionRecordKeyV2(record)) !== previous[index])
+        ) {
+          throw new Error('permission policy changed during review')
+        }
       })
-      this.changed()
-      throw error
+    } else if (persistent.length > 0) {
+      // Non-owner stores keep the legacy concurrent-write invalidation
+      // behavior; only an owner handoff needs the pending adoption fence.
+      for (const record of persistent) this.policyRecords.set(permissionRecordKeyV2(record), record)
+      try {
+        await this.persistV2(persistent)
+      } catch (error) {
+        persistent.forEach((record, index) => {
+          const key = permissionRecordKeyV2(record)
+          if (this.policyRecords.get(key) !== record) return
+          const prior = previous[index]
+          if (prior === undefined) this.policyRecords.delete(key)
+          else this.policyRecords.set(key, prior)
+        })
+        this.changed()
+        throw error
+      }
     }
     if (isCurrent && (revision === undefined || !isCurrent(revision + BigInt(persistent.length)))) {
       // Persistence may already have succeeded. Notify observers but never issue

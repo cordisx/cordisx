@@ -14,6 +14,7 @@ import type { CordisXPluginActivationItemV1, CordisXPluginActivationRecordV1 } f
 import type { CordisXPersistedPermissionPolicyRecord } from '../permission-persistence.js'
 import { inspectServiceRendererInitialPackage } from './service-renderer-projection.js'
 import type { CordisXPluginManifestV4 } from '../permission-contracts.js'
+import type { CordisXPluginManifestV16 } from '../channel-exact-request-permissions.js'
 import type { ServiceRendererIdentityProjection } from './service-renderer-identity.js'
 import type { ManagerRendererChannelContext } from './manager-renderer-sessions.js'
 
@@ -109,7 +110,7 @@ export async function prepareServiceRendererInstalledGraphs(input: {
 export function unavailableInstalledPlugin(
   plugin: CordisXConfigPlugin,
   alias: string,
-  permissionManifest?: CordisXPluginManifestV4,
+  permissionManifest?: CordisXPluginManifestV4 | CordisXPluginManifestV16,
 ): CordisXConfigPlugin {
   if (!plugin.package) throw new Error('renderer-bootstrap-plugin-unsupported')
   return {
@@ -136,7 +137,7 @@ export function projectInstalledPlugin(
   plugin: CordisXConfigPlugin,
   alias: string,
   unavailable: boolean,
-  permissionManifest?: CordisXPluginManifestV4,
+  permissionManifest?: CordisXPluginManifestV4 | CordisXPluginManifestV16,
 ): CordisXConfigPlugin {
   if (unavailable) return unavailableInstalledPlugin(plugin, alias, permissionManifest)
   if (!plugin.package) throw new Error('renderer-bootstrap-plugin-unsupported')

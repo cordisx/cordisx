@@ -1,4 +1,6 @@
-import { webcrypto } from 'node:crypto'
+import { createHash, webcrypto } from 'node:crypto'
+import { readFile, writeFile } from 'node:fs/promises'
+import path from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { expect, it, vi } from 'vitest'
 import { ManagerPermissionProofAuthority } from '../packages/cli/src/cli/manager-permission-proof-authority.js'
@@ -16,8 +18,10 @@ import { loadHomeConfig } from '../packages/cli/src/config/home-config.js'
 import { createStandalonePermissionSigner } from '../packages/cli/src/independent-manager/standalone-permission-signer.js'
 import { attachmentHomeDigest } from '../packages/cli/src/launcher/renderer-lifecycle-peer.js'
 import { PluginActivationStore } from '../packages/cli/src/launcher/plugin-activation.js'
+import { PLUGIN_PACKAGE_SCHEMA_V13 } from '../packages/cli/src/launcher/packages/manifest.js'
 import { loadPluginComposition } from '../packages/cli/src/launcher/plugin-composition.js'
 import { CORDISX_PLUGIN_MANIFEST_SCHEMA_V4 } from '../packages/cli/src/permission-contracts.js'
+import { isPermissionPolicyRecordV2 } from '../packages/cli/src/permission-persistence.js'
 import { BindingPermissionPolicyStore } from '../packages/cli/src/renderer/permission-binding.js'
 import { verifyOwnerPolicyPacket } from '../packages/cli/src/renderer/owner-policy-verification.js'
 import {
@@ -26,10 +30,13 @@ import {
   PermissionBroker,
 } from '../packages/cli/src/renderer/platform.js'
 import { STANDALONE_PERMISSION_BINDING_MARKER } from '../packages/cli/src/standalone-permission-contract.js'
+import { CORDISX_PLUGIN_MANIFEST_SCHEMA_V13 } from '../packages/cli/src/runtime-exact-request-permissions.js'
+import { PermissionAuthorizationViewModel } from '../packages/cli/src/permission-authorization-view-model.js'
+import { nativePermissionPrompt } from '../packages/cli/src/renderer/native-permission-prompt.js'
 import { fixture } from './fixtures/service-renderer-bootstrap-fixture.js'
 import { localPackageV5 } from './suites/plugin-lifecycle.fixtures.js'
 
-it('synchronizes Web and native placeholder policies in both directions without loading its code', async () => {
+it.each([false, true])('synchronizes Web and native placeholder policies; exact target: %s', async exact => {
   let f!: Awaited<ReturnType<typeof fixture>>
   let channel!: ReturnType<typeof createServiceRendererPermissionChannel>
   const proof = new ManagerPermissionProofAuthority({
@@ -66,9 +73,33 @@ it('synchronizes Web and native placeholder policies in both directions without 
   let nativeSigner: Awaited<ReturnType<typeof createStandalonePermissionSigner>> | undefined
   let nativeProof: OwnerAdapterPermissionProof | undefined
   try {
+    const source = await localPackageV5(f.root)
+    if (exact) {
+      const runtimeFile = path.join(source, 'runtime.json')
+      const runtime = JSON.parse(await readFile(runtimeFile, 'utf8'))
+      const runtimeText = JSON.stringify({
+        ...runtime,
+        $schema: CORDISX_PLUGIN_MANIFEST_SCHEMA_V13,
+        schemaVersion: 13,
+        capabilities: [...runtime.capabilities, {
+          name: 'tasks.create',
+          required: false,
+          scope: { runtime: 'exact-request' },
+        }],
+      })
+      const packageFile = path.join(source, 'cordisx-package.json')
+      const packageManifest = JSON.parse(await readFile(packageFile, 'utf8'))
+      packageManifest.$schema = PLUGIN_PACKAGE_SCHEMA_V13
+      packageManifest.schemaVersion = 13
+      packageManifest.compatibility.protocolSchemas = [CORDISX_PLUGIN_MANIFEST_SCHEMA_V13]
+      packageManifest.runtimeManifest.schema = CORDISX_PLUGIN_MANIFEST_SCHEMA_V13
+      packageManifest.runtimeManifest.digest = `sha256:${createHash('sha256').update(runtimeText).digest('hex')}`
+      await writeFile(runtimeFile, runtimeText)
+      await writeFile(packageFile, JSON.stringify(packageManifest))
+    }
     const staged = await f.coordinator.stagePackageSource({
       kind: 'local-directory',
-      location: pathToFileURL(await localPackageV5(f.root)).href,
+      location: pathToFileURL(source).href,
     })
     const inspected = await f.coordinator.inspectStagedPackage(staged, 'inspect-placeholder')
     const plan = (await f.coordinator.permissionReviewPlanV7({
@@ -125,7 +156,9 @@ it('synchronizes Web and native placeholder policies in both directions without 
     try {
       const projectedAlias = await projection.issueInstalled(binding, plugin, item, { unavailable: true })
       const projectedManifest = projection.unavailablePolicyManifest(binding, projectedAlias, item)
-      expect(projectedManifest.capabilities.map(value => value.name)).toEqual(['models.read'])
+      expect(projectedManifest.capabilities.map(value => value.name)).toEqual(
+        exact ? ['models.read', 'tasks.create'] : ['models.read'],
+      )
       expect(projectedManifest.services).toEqual([])
       const records = withDeclaredRuntimeAskPolicies([], f.profileId, {
         id: item.id,
@@ -281,11 +314,14 @@ it('synchronizes Web and native placeholder policies in both directions without 
     })
     const ownerManifest = normalizePluginManifest(staged.manifest.runtimeManifest, item.id)
     const webManifest = normalizePluginManifest({
-      $schema: CORDISX_PLUGIN_MANIFEST_SCHEMA_V4,
-      schemaVersion: 4,
+      $schema: exact ? CORDISX_PLUGIN_MANIFEST_SCHEMA_V13 : CORDISX_PLUGIN_MANIFEST_SCHEMA_V4,
+      schemaVersion: exact ? 13 : 4,
       id: item.id,
       services: [],
-      capabilities: [{ name: 'models.read', required: true, scope: { providers: ['codex'] } }],
+      capabilities: [
+        { name: 'models.read', required: true, scope: { providers: ['codex'] } },
+        ...(exact ? [{ name: 'tasks.create', required: false, scope: { runtime: 'exact-request' } }] : []),
+      ],
     }, item.id)
     webBroker = new PermissionBroker(
       store,
@@ -489,6 +525,208 @@ it('synchronizes Web and native placeholder policies in both directions without 
     expect(webBroker.policyV2(webIdentity, 'models.read')).toBe('deny-persistent')
     expect((await journal.recent(await loadPolicies())).map(item => item.entry.client)).toContain('codex')
     expect(unknown).not.toHaveBeenCalled()
+    if (exact) {
+      // A trusted native runtime decision creates a target-specific policy;
+      // the settings-only Web peer receives the same policy without plugin code.
+      nativeBroker.dispose()
+      const prompt = nativePermissionPrompt({
+        request: async plan => {
+          const view = new PermissionAuthorizationViewModel(plan)
+          view.select('tasks.create', 'allow-persistent')
+          const choice = view.confirm()
+          return choice.status === 'confirmed' && choice.decision.schemaVersion === 2 ? choice.decision : undefined
+        },
+      }, { dispose() {} } as never)
+      prompt.bindRuntimeDecision(async (plan, choice, reviewedArtifact) =>
+        reviewedArtifact ? nativeSigner!.noteRuntimeDecision(plan, choice, reviewedArtifact) ?? false : false
+      )
+      nativeBroker = new PermissionBroker(
+        store,
+        { request: async () => 'deny' },
+        () => new Date(),
+        30_000,
+        f.profileId,
+        f.generation,
+        undefined,
+        undefined,
+        prompt,
+      )
+      nativeBroker.register(
+        ownerIdentity,
+        ownerManifest,
+        { pluginId: item.id, moduleGeneration: item.moduleGeneration },
+        undefined,
+        artifact,
+      )
+      const authorizing = nativeBroker.authorize(ownerIdentity, 'tasks.create', {
+        providerId: 'codex',
+        model: { providerId: 'codex', modelId: 'fixture' },
+        cwd: '/workspace',
+      })
+      const ownerUpdate = (await native.poll(opened.sessionId, opened.grant, 5_000))!.command!
+      const ownerTransition = await verifyOwnerPolicyPacket(ownerUpdate.payload, {
+        profileId: f.profileId,
+        generation: f.generation,
+        rendererId: opened.rendererId,
+        key: opened.policyPublicKey,
+      })
+      expect(await nativeBroker.adoptOwnerRuntimePolicies({ ...ownerTransition!, onUnknown: unknown })).toBe(true)
+      const pendingExactWeb = f.sessions.poll(f.invocation, 5_000)
+      expect(
+        await native.acknowledge(opened.sessionId, opened.grant, {
+          id: ownerUpdate.id,
+          sequence: ownerUpdate.sequence,
+          ok: true,
+          value: {
+            rendererId: opened.rendererId,
+            ownerGeneration: f.generation,
+            handoffId: ownerTransition!.handoffId,
+            requestId: ownerTransition!.requestId,
+            moduleGeneration: item.moduleGeneration,
+            adopted: true,
+          },
+        }),
+      ).toBe(true)
+      const exactWebUpdate = (await pendingExactWeb as any).value.command
+      expect(await webBroker.adoptOwnerRuntimePolicies(exactWebUpdate.payload)).toBe(true)
+      expect(
+        await f.sessions.acknowledge(f.invocation, {
+          id: exactWebUpdate.id,
+          sequence: exactWebUpdate.sequence,
+          ok: true,
+          value: {
+            rendererId: f.handle.rendererId,
+            ownerGeneration: f.generation,
+            handoffId: exactWebUpdate.payload.handoffId,
+            requestId: exactWebUpdate.payload.requestId,
+            moduleGeneration: item.moduleGeneration,
+            adopted: true,
+          },
+        }),
+      ).toEqual({ status: 'ok', value: { accepted: true } })
+      expect(await authorizing).toMatchObject({ ok: true })
+      const exactPolicy = (await loadPolicies()).find(value => value.key.capability === 'tasks.create')!
+      expect(exactPolicy).toMatchObject({
+        policy: 'allow-persistent',
+        key: { scope: { providers: ['codex'], cwdRoots: ['/workspace'] } },
+      })
+      expect(webBroker.snapshots()).toContainEqual(
+        expect.objectContaining({
+          identity: webIdentity,
+          capability: 'tasks.create',
+          fingerprint: exactPolicy.key.securityFingerprint,
+          policy: 'allow',
+        }),
+      )
+      expect(webBroker.reviewPolicyV2(webIdentity, 'tasks.create', 'ask', exactPolicy.key.securityFingerprint).observed)
+        .toBe('allow-persistent')
+      expect((await journal.recent(await loadPolicies())).map(value => value.entry.client)).toContain('codex')
+
+      const projected = [
+        webBroker.reviewPolicyV2(webIdentity, 'models.read', 'deny-persistent').record,
+        webBroker.reviewPolicyV2(webIdentity, 'tasks.create', 'allow-persistent', exactPolicy.key.securityFingerprint)
+          .record,
+      ]
+      const ownerPolicies = await loadPolicies()
+      nativeBroker.dispose()
+      webBroker.dispose()
+      store.dispose()
+      globalThis.__cordisxPermissionPolicyRequestV1 = payload => {
+        const requestId = (JSON.parse(payload) as { requestId: string }).requestId
+        void f.sessions.call(f.invocation, 'fixture-write', payload).then(result => {
+          globalThis.__cordisxPermissionPolicyReceiveV1?.(JSON.stringify(
+            result.status === 'ok' ? result.value : { requestId, ok: false },
+          ))
+        })
+      }
+      store = BindingPermissionPolicyStore.connect(STANDALONE_PERMISSION_BINDING_MARKER, projected, {
+        onUnknown: unknown,
+        sign: signer.sign,
+      })
+      nativeBroker = new PermissionBroker(
+        new MemoryPermissionPolicyStore([], ownerPolicies.filter(isPermissionPolicyRecordV2)),
+        { request: async () => 'deny' },
+        () => new Date(),
+        30_000,
+        f.profileId,
+        f.generation,
+      )
+      nativeBroker.register(ownerIdentity, ownerManifest, {
+        pluginId: item.id,
+        moduleGeneration: item.moduleGeneration,
+      })
+      webBroker = new PermissionBroker(
+        store,
+        { request: async () => 'deny' },
+        () => new Date(),
+        30_000,
+        f.profileId,
+        f.generation,
+      )
+      webBroker.register(webIdentity, webManifest, { pluginId: item.id, moduleGeneration: item.moduleGeneration })
+      const webReset = webBroker.reviewPolicyV2(webIdentity, 'tasks.create', 'ask', exactPolicy.key.securityFingerprint)
+      expect(signer.noteRuntimePolicy(
+        {
+          identity: webIdentity,
+          profileId: f.profileId,
+          runtimeGeneration: f.generation,
+          moduleGeneration: item.moduleGeneration,
+          artifact,
+        },
+        webReset.record,
+        webReset.observed,
+      )).toBeTypeOf('function')
+      const resetting = webBroker.setPolicyV2(webIdentity, 'tasks.create', 'ask', exactPolicy.key.securityFingerprint)
+      const targetCommand = (await native.poll(opened.sessionId, opened.grant, 5_000))!.command!
+      const targetTransition = await verifyOwnerPolicyPacket(targetCommand.payload, {
+        profileId: f.profileId,
+        generation: f.generation,
+        rendererId: opened.rendererId,
+        key: opened.policyPublicKey,
+      })
+      expect(await nativeBroker.adoptOwnerRuntimePolicies(targetTransition!)).toBe(true)
+      const pendingWebReset = f.sessions.poll(f.invocation, 5_000)
+      expect(
+        await native.acknowledge(opened.sessionId, opened.grant, {
+          id: targetCommand.id,
+          sequence: targetCommand.sequence,
+          ok: true,
+          value: {
+            rendererId: opened.rendererId,
+            ownerGeneration: f.generation,
+            handoffId: targetTransition!.handoffId,
+            requestId: targetTransition!.requestId,
+            moduleGeneration: item.moduleGeneration,
+            adopted: true,
+          },
+        }),
+      ).toBe(true)
+      const webResetCommand = (await pendingWebReset as any).value.command
+      expect(await webBroker.adoptOwnerRuntimePolicies({ ...webResetCommand.payload, onUnknown: unknown })).toBe(true)
+      expect(
+        await f.sessions.acknowledge(f.invocation, {
+          id: webResetCommand.id,
+          sequence: webResetCommand.sequence,
+          ok: true,
+          value: {
+            rendererId: f.handle.rendererId,
+            ownerGeneration: f.generation,
+            handoffId: webResetCommand.payload.handoffId,
+            requestId: webResetCommand.payload.requestId,
+            moduleGeneration: item.moduleGeneration,
+            adopted: true,
+          },
+        }),
+      ).toEqual({ status: 'ok', value: { accepted: true } })
+      await resetting
+      expect(nativeBroker.policyV2(ownerIdentity, 'tasks.create', undefined, exactPolicy.key.securityFingerprint)).toBe(
+        'ask',
+      )
+      expect(webBroker.policyV2(webIdentity, 'tasks.create', undefined, exactPolicy.key.securityFingerprint)).toBe(
+        'ask',
+      )
+      expect((await journal.recent(await loadPolicies())).map(value => value.entry.client)).toContain('web')
+    }
   } finally {
     delete globalThis.__cordisxPermissionPolicyRequestV1
     store?.dispose()

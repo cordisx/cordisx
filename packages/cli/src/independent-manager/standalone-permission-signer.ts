@@ -188,6 +188,42 @@ export async function createStandalonePermissionSigner(
       moduleGeneration: plan.binding.moduleGeneration!,
     }
   }
+  const rememberRuntime = (
+    review: RuntimeReview,
+    raw: CordisXPermissionPolicyRecordV2,
+    observed: CordisXPermissionPolicyV2,
+  ): (() => void) | undefined => {
+    try {
+      const record = normalizePermissionPolicyRecordV2(raw)
+      const current = now()
+      if (
+        closed || !validTarget(review.identity, 'manager.content') || review.profileId !== scope.profileId
+        || review.runtimeGeneration !== scope.generation || record.key.profileId !== scope.profileId
+        || record.key.identity.pluginId !== review.identity.id || record.key.identity.source !== review.identity.source
+        || record.policy === observed || !['ask', 'allow-persistent', 'deny-persistent'].includes(observed)
+        || !Number.isSafeInteger(current) || approvals.size + runtimeApprovals.size >= 4
+      ) return undefined
+      const key = JSON.stringify(record)
+      const approval: RuntimeApproval = {
+        review: {
+          identity: { ...review.identity },
+          profileId: review.profileId,
+          runtimeGeneration: review.runtimeGeneration,
+          moduleGeneration: review.moduleGeneration,
+          artifact: { ...review.artifact },
+        },
+        record,
+        observed,
+        expires: current + 60_000,
+      }
+      runtimeApprovals.set(key, approval)
+      return () => {
+        if (runtimeApprovals.get(key) === approval) runtimeApprovals.delete(key)
+      }
+    } catch {
+      return undefined
+    }
+  }
   return {
     publicKey,
     /** Called only after the Host lifecycle dialog accepts a trusted user event. */
@@ -398,34 +434,48 @@ export async function createStandalonePermissionSigner(
       raw: CordisXPermissionPolicyRecordV2,
       observed: CordisXPermissionPolicyV2,
     ): (() => void) | undefined {
+      return rememberRuntime(review, raw, observed)
+    },
+    /** The trusted runtime dialog may save the exact reviewed target as an owner policy. */
+    noteRuntimeDecision(
+      plan: CordisXPermissionAuthorizationPlanV2,
+      decision: CordisXPermissionAuthorizationDecisionV2,
+      artifact: { readonly version: string; readonly integrity: `sha256:${string}` },
+    ): (() => void) | undefined {
       try {
-        const record = normalizePermissionPolicyRecordV2(raw)
-        const current = now()
         if (
-          closed || !validTarget(review.identity, 'manager.content') || review.profileId !== scope.profileId
-          || review.runtimeGeneration !== scope.generation || record.key.profileId !== scope.profileId
-          || record.key.identity.pluginId !== review.identity.id
-          || record.key.identity.source !== review.identity.source
-          || record.policy === observed || !['ask', 'allow-persistent', 'deny-persistent'].includes(observed)
-          || !Number.isSafeInteger(current) || approvals.size + runtimeApprovals.size >= 4
+          closed || plan.$schema !== CORDISX_PERMISSION_AUTHORIZATION_PLAN_SCHEMA_V2 || plan.schemaVersion !== 2
+          || plan.operation !== 'runtime' || plan.profileId !== scope.profileId
+          || plan.binding.runtimeGeneration !== scope.generation || !plan.binding.moduleGeneration
+          || plan.catalogVersion !== CORDISX_CAPABILITY_CATALOG_VERSION || plan.declarations.length !== 1
         ) return undefined
-        const key = JSON.stringify(record)
-        const approval: RuntimeApproval = {
-          review: {
-            identity: { ...review.identity },
-            profileId: review.profileId,
-            runtimeGeneration: review.runtimeGeneration,
-            moduleGeneration: review.moduleGeneration,
-            artifact: { ...review.artifact },
+        assertPermissionAuthorizationDecisionV2(plan, decision)
+        const declaration = plan.declarations[0]!
+        const choice = decision.decisions[0]!
+        if (choice.decision !== 'allow-persistent' && choice.decision !== 'deny-persistent') return undefined
+        const record = normalizePermissionPolicyRecordV2({
+          $schema: CORDISX_PERMISSION_POLICY_SCHEMA_V2,
+          schemaVersion: 2,
+          key: {
+            profileId: plan.profileId,
+            identity: plan.identity,
+            capability: declaration.capability,
+            scope: declaration.scope,
+            securityFingerprint: declaration.securityFingerprint,
+          },
+          policy: choice.decision,
+        })
+        return rememberRuntime(
+          {
+            identity: { id: plan.identity.pluginId, source: plan.identity.source },
+            profileId: plan.profileId,
+            runtimeGeneration: plan.binding.runtimeGeneration,
+            moduleGeneration: plan.binding.moduleGeneration,
+            artifact,
           },
           record,
-          observed,
-          expires: current + 60_000,
-        }
-        runtimeApprovals.set(key, approval)
-        return () => {
-          if (runtimeApprovals.get(key) === approval) runtimeApprovals.delete(key)
-        }
+          declaration.policy,
+        )
       } catch {
         return undefined
       }

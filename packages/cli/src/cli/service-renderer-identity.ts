@@ -12,6 +12,12 @@ import { ownerDeclaredRuntimePolicy } from './owner-adapter-runtime-declaration.
 import { CORDISX_PLUGIN_MANIFEST_SCHEMA_V4, type CordisXPluginManifestV4 } from '../permission-contracts.js'
 import { normalizePluginManifest } from '../renderer/platform/platform-manifest.js'
 import { manifestDeclarationsV2 } from '../renderer/platform/platform-permission-types.js'
+import {
+  CORDISX_PLUGIN_MANIFEST_SCHEMA_V16,
+  type CordisXPluginManifestV16,
+  isChannelExactRequestDeclaration,
+} from '../channel-exact-request-permissions.js'
+import { isRuntimeExactRequestDeclaration } from '../runtime-exact-request-permissions.js'
 import type { CordisXConfigPlugin } from '../launcher/config.js'
 import { stagedPluginModulePath } from '../launcher/plugin-package.js'
 import { pluginAffectedClosure } from '../launcher/plugin-activation.js'
@@ -376,7 +382,7 @@ export class ServiceRendererIdentityProjection {
     context: ManagerRendererChannelContext,
     alias: string,
     item: CordisXPluginActivationItemV1,
-  ): CordisXPluginManifestV4 {
+  ): CordisXPluginManifestV4 | CordisXPluginManifestV16 {
     const value = this.current(context) ? this.aliases.get(alias) : undefined
     if (!value?.unavailable || !value.activation || !attachmentEqual(value.activation, item) || !item.enabled) {
       throw new Error('renderer-identity-unavailable')
@@ -396,13 +402,18 @@ export class ServiceRendererIdentityProjection {
         return false
       }
     })
+    const exact = manifest.schemaVersion === 1
+      ? []
+      : manifest.capabilities.filter(item =>
+        isRuntimeExactRequestDeclaration(item) || isChannelExactRequestDeclaration(item)
+      )
     return normalizePluginManifest({
-      $schema: CORDISX_PLUGIN_MANIFEST_SCHEMA_V4,
-      schemaVersion: 4,
+      $schema: exact.length ? CORDISX_PLUGIN_MANIFEST_SCHEMA_V16 : CORDISX_PLUGIN_MANIFEST_SCHEMA_V4,
+      schemaVersion: exact.length ? 16 : 4,
       id: item.id,
       services: [],
-      capabilities,
-    }, item.id) as CordisXPluginManifestV4
+      capabilities: [...capabilities, ...exact],
+    }, item.id) as CordisXPluginManifestV4 | CordisXPluginManifestV16
   }
 
   /** Project only owner-approved Manager UI and exact declared runtime policies. */

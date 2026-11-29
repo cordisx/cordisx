@@ -18,7 +18,9 @@ export const createRuntimeBroker = (runtimeScope: RuntimeClosureScope) => {
       standalone
         ? { sessionOnly: true, requireTrustedEvents: true, externalStyles: true, hideManage: true }
         : runtimeScope.metadata()!.ownerPermissionSnapshot === true
-        ? { sessionOnly: true, requireTrustedEvents: true }
+        ? native && review
+          ? { sessionOnlyForUnverified: true, requireTrustedEvents: true }
+          : { sessionOnly: true, requireTrustedEvents: true }
         : {},
     )
     : undefined
