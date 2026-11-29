@@ -133,6 +133,8 @@ it('creates and replies through the selected Channel runtime without using the C
     environmentVariables: [{ name: 'KEY', value: 'PRIVATE_TEST_KEY', enabled: true }],
   }
   const prompt = vi.fn()
+  let finishInterrupted: ((result: { stopReason: string }) => void) | undefined
+  const cancel = vi.fn(async () => finishInterrupted?.({ stopReason: 'cancelled' }))
   const workerStart = vi.spyOn(ChannelAcpWorker, 'start').mockImplementation(async input =>
     ({
       create: async () => 'native-session',
@@ -140,9 +142,13 @@ it('creates and replies through the selected Channel runtime without using the C
       close: async () => {},
       transport: {
         closed: new Promise<void>(() => {}),
-        notify: async () => {},
+        notify: cancel,
         request: async (method: string, value: unknown) => {
           prompt(method, value)
+          const request = value as { prompt?: readonly { text?: string }[] }
+          if (request.prompt?.[0]?.text === 'interrupt me') {
+            return await new Promise<{ stopReason: string }>(resolve => finishInterrupted = resolve)
+          }
           input.handlers.update({
             sessionId: 'native-session',
             update: {
@@ -264,17 +270,55 @@ it('creates and replies through the selected Channel runtime without using the C
     expect(nativeSubmitted).toMatchObject({ ok: true, value: { session: ref } })
     await vi.waitFor(async () => {
       const read = await platform.readTask({ session: ref })
-      expect(JSON.stringify(read)).toContain('continue from codex')
+      expect(read).toMatchObject({
+        ok: true,
+        value: {
+          turns: expect.arrayContaining([expect.objectContaining({
+            state: 'completed',
+            items: expect.arrayContaining([
+              expect.objectContaining({ kind: 'user-message', text: 'continue from codex' }),
+            ]),
+          })]),
+        },
+      })
     })
+    const pendingRequest = parseServiceTaskRequest('submit', { session: ref, message: 'interrupt me' })
+    const pending = await platform.withExactProviderGeneration!('service', adapter =>
+      executeServiceTaskRequest({
+        request: pendingRequest,
+        scope: { sessions: [ref] },
+        platform: { ...adapter, listTasks: input => platform.listTasks(input) },
+        current: () => true,
+        source: 'web',
+        markEffect: vi.fn(),
+      })) as { ok: boolean; value?: { turnId: string } }
+    expect(pending).toMatchObject({ ok: true, value: { session: ref } })
+    const interruption = parseServiceTaskRequest('control-turn', {
+      action: 'interrupt',
+      session: ref,
+      turnId: pending.value!.turnId,
+    })
+    expect(
+      await platform.withExactProviderGeneration!('service', adapter =>
+        executeServiceTaskRequest({
+          request: interruption,
+          scope: { sessions: [ref] },
+          platform: { ...adapter, listTasks: input => platform.listTasks(input) },
+          current: () => true,
+          source: 'codex',
+          markEffect: vi.fn(),
+        })),
+    ).toMatchObject({ ok: true, value: { action: 'interrupt', turnId: pending.value!.turnId } })
+    expect(cancel).toHaveBeenCalledWith('session/cancel', { sessionId: 'native-session' })
     const journalFiles = await readdir(journalDirectory)
     const sources = await Promise.all(
       journalFiles.map(async file => JSON.parse(await readFile(path.join(journalDirectory, file), 'utf8')).source),
     )
-    expect(sources.sort()).toEqual(['codex', 'web'])
+    expect(sources.sort()).toEqual(['codex', 'web', 'web'])
     const recovered = await f.consumer.externalTasks.withJournal(new ChannelExternalInputJournal(journalDirectory))
       .externalTaskRead(ref)
     expect(recovered?.turns.map(turn => turn.items.find(item => item.kind === 'user-message')?.text))
-      .toEqual(['hello', 'continue from web', 'continue from codex'])
+      .toEqual(['hello', 'continue from web', 'continue from codex', 'interrupt me'])
     const rejected = await platform.withExactProviderGeneration!('service', adapter =>
       executeServiceTaskRequest({
         request,
@@ -285,10 +329,11 @@ it('creates and replies through the selected Channel runtime without using the C
         markEffect: vi.fn(),
       }))
     expect(rejected).toMatchObject({ ok: false })
-    expect(prompt).toHaveBeenCalledTimes(3)
+    expect(prompt).toHaveBeenCalledTimes(4)
     expect(f.runtime.notifyOnce.mock.calls.length).toBe(notificationCount)
     expect(JSON.stringify(f.runtime.notifyOnce.mock.calls)).toContain('runtime reply')
   } finally {
+    finishInterrupted?.({ stopReason: 'cancelled' })
     await platform.close()
     await native.close()
     workerStart.mockRestore()
