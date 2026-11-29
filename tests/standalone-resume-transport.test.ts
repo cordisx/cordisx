@@ -56,6 +56,25 @@ it('does not schedule a legacy resume exchange again without a stable attempt', 
   }
 })
 
+it('does not schedule another legacy exchange after a recovery timeout', async () => {
+  vi.useFakeTimers()
+  const test = fixture({
+    resume: true,
+    resumePendingResponses: 100,
+    resumePendingDelay: 19_000,
+    resumeAttemptUnavailable: true,
+  })
+  try {
+    await vi.advanceTimersByTimeAsync(45_100)
+    expect(await test.manager.ready).toBe(false)
+    expect(test.unavailable).toHaveBeenCalledExactlyOnceWith(undefined)
+    expect(test.win.sessionStorage.getItem('cordisx-manager-resume-id')).toBe('e'.repeat(64))
+  } finally {
+    await test.manager.close()
+    test.dom.window.close()
+  }
+})
+
 it('recovers an idle poll only after the owner confirms the gateway lost no command', async () => {
   const test = fixture({ issueResume: true, controlledPoll: true, pollRecovery: true })
   try {

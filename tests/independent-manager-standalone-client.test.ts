@@ -157,7 +157,7 @@ it('bounds recovery even if pending replies are slow', async () => {
     await vi.advanceTimersByTimeAsync(45_100)
     expect(await test.manager.ready).toBe(false)
     expect(test.win.sessionStorage.getItem('cordisx-manager-resume-id')).toBe('e'.repeat(64))
-    expect(test.unavailable).toHaveBeenCalledOnce()
+    expect(test.unavailable).toHaveBeenCalledExactlyOnceWith('resume-interrupted')
   } finally {
     await test.manager.close()
     test.dom.window.close()

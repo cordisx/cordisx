@@ -62,7 +62,12 @@ function record(value: unknown, keys: readonly string[]): Record<string, unknown
   return result
 }
 
-async function bounded<T>(work: Promise<T>, signal: AbortSignal, milliseconds: number): Promise<T> {
+async function bounded<T>(
+  work: Promise<T>,
+  signal: AbortSignal,
+  milliseconds: number,
+  timeoutError?: Error,
+): Promise<T> {
   if (signal.aborted) throw new Error('manager-session-revoked')
   return await new Promise<T>((resolve, reject) => {
     const cleanup = () => {
@@ -75,7 +80,7 @@ async function bounded<T>(work: Promise<T>, signal: AbortSignal, milliseconds: n
     }
     const timer = setTimeout(() => {
       cleanup()
-      reject(new Error('manager-session-timeout'))
+      reject(timeoutError ?? new Error('manager-session-timeout'))
     }, milliseconds)
     signal.addEventListener('abort', abort, { once: true })
     work.then(value => {
@@ -521,7 +526,12 @@ export function startStandaloneManager(input: {
         ? await exchangeEntry(entryToken, attempt)
         : entryToken !== '' || previousResume === undefined
         ? undefined
-        : await bounded(resumeSession(previousResume, recoveryAttempt), lifetime.signal, resumeMilliseconds)
+        : await bounded(
+          resumeSession(previousResume, recoveryAttempt),
+          lifetime.signal,
+          resumeMilliseconds,
+          new ManagerResumeTransportError('manager-resume-timeout'),
+        )
       if (!exchanged || typeof exchanged.token !== 'string' || !tokenPattern.test(exchanged.token)) {
         throw new Error('manager-session-invalid')
       }
