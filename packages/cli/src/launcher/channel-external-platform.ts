@@ -11,7 +11,7 @@ import { randomUUID } from 'node:crypto'
 import type { CordisXPlatformMutationFence } from '../renderer/platform/platform-service.js'
 import { failure } from '../providers/fleet-results.js'
 import type { ChannelConversationState, ChannelConversationStore } from './channel-conversation-store.js'
-import type { ChannelExternalSession, ChannelExternalTurn } from './channel-external-records.js'
+import type { ChannelExternalSession } from './channel-external-records.js'
 import type { ChannelAcpSessions } from './channel-acp-sessions.js'
 import type { ChannelNativeSessionsInput } from './channel-native-sessions-input.js'
 import type { ChannelExternalInputJournal } from './channel-external-input-journal.js'
@@ -55,16 +55,11 @@ export function channelExternalTaskRead(
 ): CordisXSessionProjection | undefined {
   const session = state.externalSessions?.[ref.remoteSessionId]
   if (!session || session.providerId !== ref.providerId) return undefined
+  // The store appends turns when they are reserved for dispatch. Its JSON
+  // representation preserves insertion order, including turns submitted by
+  // different clients between Channel messages. Sorting by Channel input
+  // sequence or random turn ID would put those later turns out of order.
   const turns = Object.values(state.externalTurns ?? {}).filter(turn => turn.sessionId === session.id)
-    .sort((left, right) => {
-      const sequence = (turn: ChannelExternalTurn) => {
-        const job = state.jobs[turn.operationId]
-        return job?.turnId === turn.id && job.sessionId === session.id
-          ? state.inputs[job.recordId]?.sequence ?? Number.MAX_SAFE_INTEGER
-          : Number.MAX_SAFE_INTEGER
-      }
-      return sequence(left) - sequence(right) || left.id.localeCompare(right.id)
-    })
     .map((turn): CordisXTurnProjection => {
       const job = state.jobs[turn.operationId]
       const input = job?.turnId === turn.id && job.sessionId === session.id ? state.inputs[job.recordId] : undefined

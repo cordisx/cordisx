@@ -1,6 +1,7 @@
 import { expect, it, vi } from 'vitest'
 import { ServiceExternalTaskPages } from '../packages/cli/src/cli/service-external-tasks.js'
 import { createServiceCodexPlatform } from '../packages/cli/src/cli/service-codex-platform.js'
+import { channelExternalTaskRead } from '../packages/cli/src/launcher/channel-external-platform.js'
 import {
   executeServiceTaskRequest,
   parseServiceTaskRequest,
@@ -16,6 +17,39 @@ const task = (providerId: string, remoteSessionId: string, cwd = '/allowed'): Co
   model: { providerId, modelId: 'model' },
   cwd,
   state: 'active',
+})
+
+it('keeps Channel and client turns in dispatch order after a store round trip', () => {
+  const ids = ['cx-turn-ffffffff', 'cx-turn-00000000', 'cx-turn-eeeeeeee']
+  const state = {
+    externalSessions: {
+      [ref.remoteSessionId]: {
+        id: ref.remoteSessionId,
+        runtime: 'dsh',
+        providerId: 'shared',
+        model: 'model',
+        cwd: '/allowed',
+        state: 'ready',
+      },
+    },
+    externalTurns: Object.fromEntries(ids.map((id, index) => [id, {
+      id,
+      sessionId: ref.remoteSessionId,
+      operationId: ['channel-first', 'cx-platform:second', 'channel-third'][index],
+      state: 'completed',
+      text: `reply-${index}`,
+    }])),
+    jobs: {
+      'channel-first': { turnId: ids[0], sessionId: ref.remoteSessionId, recordId: 'first' },
+      'channel-third': { turnId: ids[2], sessionId: ref.remoteSessionId, recordId: 'third' },
+    },
+    inputs: {
+      first: { accepted: true, sequence: 1, input: { content: [{ type: 'text', text: 'first' }] } },
+      third: { accepted: true, sequence: 2, input: { content: [{ type: 'text', text: 'third' }] } },
+    },
+  }
+  const restored = JSON.parse(JSON.stringify(state)) as Parameters<typeof channelExternalTaskRead>[0]
+  expect(channelExternalTaskRead(restored, ref)?.turns.map(turn => turn.id)).toEqual(ids)
 })
 
 it('merges Channel tasks with the service task cursor and rejects cursor replay or owner replacement', async () => {

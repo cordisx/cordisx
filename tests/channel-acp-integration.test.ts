@@ -273,8 +273,8 @@ it('creates and replies through the selected Channel runtime without using the C
     expect(sources.sort()).toEqual(['codex', 'web'])
     const recovered = await f.consumer.externalTasks.withJournal(new ChannelExternalInputJournal(journalDirectory))
       .externalTaskRead(ref)
-    expect(JSON.stringify(recovered)).toContain('continue from web')
-    expect(JSON.stringify(recovered)).toContain('continue from codex')
+    expect(recovered?.turns.map(turn => turn.items.find(item => item.kind === 'user-message')?.text))
+      .toEqual(['hello', 'continue from web', 'continue from codex'])
     const rejected = await platform.withExactProviderGeneration!('service', adapter =>
       executeServiceTaskRequest({
         request,
