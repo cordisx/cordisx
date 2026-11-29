@@ -22,6 +22,7 @@ import type { CordisXConfig } from '../launcher/config.js'
 import { runtimeGrantPolicyRevision } from './service-renderer-runtime-grants.js'
 import { ownerAgentSessionAuthorization } from './owner-agent-session-authorization.js'
 import { isAgentRuntimePermission } from '../renderer/platform/platform-permission-types.js'
+import { ownerAgentTaskOnce } from './owner-agent-task-once.js'
 
 /** Owner-only native permission writes use the same profile and renderer barrier as Web. */
 export function createOwnerAdapterPermissionPolicy(input: {
@@ -108,7 +109,13 @@ export function createOwnerAdapterPermissionPolicy(input: {
     const genericOnce = once && isPermissionPolicyRecordV2(first)
     const hostDomOnce = once && isPermissionPolicyRecordV4(first)
     const agentOnce = hostDomOnce && isAgentRuntimePermission(first.key.capability)
+    const payload = agentOnce
+      ? attachmentRecord(attachmentRecord(attachmentRecord(operation.proof).proof).payload)
+      : undefined
+    const taskScope = payload?.kind === 'agent-runtime-v4' ? payload.taskScope : undefined
+    const taskOnce = agentOnce && taskScope !== undefined
     let exactRuntime = false
+    let taskManifest: unknown
     let updates: readonly CordisXPersistedPermissionPolicyRecord[]
     if (genericOnce) {
       const staged = await (input.loadPackage ?? loadStagedPluginPackage)(input.homeDir, target.digest)
@@ -121,6 +128,13 @@ export function createOwnerAdapterPermissionPolicy(input: {
         record: first,
       }).exact
       updates = request.records
+    } else if (taskOnce) {
+      const staged = await (input.loadPackage ?? loadStagedPluginPackage)(input.homeDir, target.digest)
+      if (!await targetCurrent() || staged.identitySource !== target.identity.source) {
+        throw new Error('adapter-permission-unavailable')
+      }
+      taskManifest = staged.manifest.runtimeManifest
+      updates = request.records
     } else {
       updates = target.resolve(request.records)
       if (!attachmentEqual(target.project(updates).policies, request.records)) {
@@ -128,16 +142,26 @@ export function createOwnerAdapterPermissionPolicy(input: {
       }
     }
     const agentSessionCurrent = async () =>
-      await ownerAgentSessionAuthorization({
-        homeDir: input.homeDir,
-        profileId: input.profileId,
-        identity: target!.ownerIdentity,
-        records: updates,
-        ...(target!.requiresOwnedAgentSession === undefined
-          ? {}
-          : { requiresOwned: target!.requiresOwnedAgentSession }),
-        current: () => context.live() && target!.isCurrent(),
-      })
+      taskOnce && isPermissionPolicyRecordV4(first)
+        ? await ownerAgentTaskOnce({
+          homeDir: input.homeDir,
+          profileId: input.profileId,
+          identity: target!.ownerIdentity,
+          manifest: taskManifest,
+          record: first,
+          taskScope,
+          current: () => context.live() && target!.isCurrent(),
+        })
+        : await ownerAgentSessionAuthorization({
+          homeDir: input.homeDir,
+          profileId: input.profileId,
+          identity: target!.ownerIdentity,
+          records: updates,
+          ...(target!.requiresOwnedAgentSession === undefined
+            ? {}
+            : { requiresOwned: target!.requiresOwnedAgentSession }),
+          current: () => context.live() && target!.isCurrent(),
+        })
     if (!await agentSessionCurrent()) throw new Error('adapter-permission-unavailable')
     const expected = await input.loadPolicies()
     const runtime = input.runtime()
@@ -176,7 +200,7 @@ export function createOwnerAdapterPermissionPolicy(input: {
         requestId: request.requestId,
         records: updates,
         ...(once ? { onceDecision: operation.decision as 'allow-once' | 'deny-once' } : {}),
-        ...(exactRuntime ? { runtimeIndex: true } : {}),
+        ...(exactRuntime || taskOnce ? { runtimeIndex: true } : {}),
       })
     if (!context.live() || !await targetCurrent()) throw new Error('adapter-permission-unavailable')
     if (once) {

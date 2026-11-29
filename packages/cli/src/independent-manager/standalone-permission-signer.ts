@@ -477,6 +477,7 @@ export async function createStandalonePermissionSigner(
       artifact: { readonly version: string; readonly integrity: `sha256:${string}` },
       record: CordisXPermissionPolicyRecordV4,
       decision: 'allow-once' | 'deny-once',
+      taskScope?: unknown,
     ): Promise<
       { readonly record: CordisXPermissionPolicyRecordV4; readonly decision: typeof decision; readonly proof: unknown }
     > {
@@ -496,6 +497,7 @@ export async function createStandalonePermissionSigner(
         artifact,
         record,
         decision,
+        ...(taskScope === undefined ? {} : { taskScope }),
       }
       const signature = await provider.subtle.sign(
         { name: 'ECDSA', hash: 'SHA-256' },

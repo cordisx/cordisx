@@ -42,6 +42,7 @@ export abstract class PlatformAgentRuntimeBroker extends PlatformPermissionBroke
     readonly moduleGeneration: string
     readonly artifact: { readonly version: string; readonly integrity: `sha256:${string}` }
     readonly record: CordisXPermissionPolicyRecordV4
+    readonly taskScope?: AgentTaskScopeSource
   }) => Promise<boolean>
 
   /** Installed by the native Host before plugin code executes. */
@@ -416,17 +417,22 @@ export abstract class PlatformAgentRuntimeBroker extends PlatformPermissionBroke
         && scope.authorityRequester === undefined
         && (Array.isArray(declaredSessionIds) && declaredSessionIds.includes(input.sessionId)
           || isHostRouteSessionScopeBinding(declaredSessionIds))
-      if (decision === 'allow-once' && this.ownerAgentOnce && ownerEligible) {
+      const taskScope = input.scopeSource.kind === 'host-agent-task'
+          || input.scopeSource.kind === 'host-agent-task-authority'
+        ? input.scopeSource
+        : undefined
+      if (decision === 'allow-once' && this.ownerAgentOnce && (ownerEligible || taskScope !== undefined)) {
         const moduleGeneration = registration.generation.moduleGeneration
         const artifact = registration.artifact
         if (!moduleGeneration || !artifact) return Object.freeze({ authorized: false })
-        const record = this.agentRuntimePolicyRecord(registration, input.capability, input.sessionId, 'ask')
+        const record = this.agentRuntimePolicyRecord(registration, input.capability, input.sessionId, 'ask', taskScope)
         let accepted = false
         try {
           accepted = await this.ownerAgentOnce({
             moduleGeneration,
             artifact: { version: artifact.version, integrity: artifact.integrity },
             record,
+            ...(taskScope === undefined ? {} : { taskScope }),
           })
         } catch { /* Owner review failure never grants a lease. */ }
         if (

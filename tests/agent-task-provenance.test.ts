@@ -5,6 +5,7 @@ import { expect, test, vi } from 'vitest'
 import {
   issueNativeSessionHostToken,
   NativeAgentSessionBridge,
+  nativeSessionOwnerTaskProvenance,
   nativeSessionStoreScope,
 } from '../packages/cli/src/launcher/native-agent-session-rpc.js'
 import { OwnerDocumentStore } from '../packages/cli/src/launcher/owner-document-store.js'
@@ -259,6 +260,21 @@ test('the owner resolves a required task source without disclosing its message o
     })
     const result = await call('native-session-task-provenance', { operationId: task.operationId, stage: 'install' })
     expect(result).toEqual({ operationId: task.operationId, sessionId: task.sessionId, commandId: 'send', definition })
+    const ownerRead = {
+      homeDir: home,
+      profileId: principal.profileId,
+      identity,
+      operationId: task.operationId,
+      current: () => true,
+    }
+    expect(await nativeSessionOwnerTaskProvenance(ownerRead)).toEqual(result)
+    expect(await nativeSessionOwnerTaskProvenance({ ...ownerRead, current: () => false })).toBeNull()
+    expect(
+      await nativeSessionOwnerTaskProvenance({
+        ...ownerRead,
+        identity: { source: 'file:///task/other.js', pluginId: 'other' },
+      }),
+    ).toBeNull()
     const validationClient = {
       store: { load: async (operationId: string) => await call('native-session-task-load', { operationId }) },
       taskProvenance: async (operationId: string, stage: 'install' | 'use') =>
@@ -301,6 +317,7 @@ test('the owner resolves a required task source without disclosing its message o
     const competing = { ...task, operationId: 'other-operation' }
     await call('native-session-task-claim', { operationId: competing.operationId, record: competing })
     expect(await call('native-session-task-provenance', { operationId: task.operationId, stage: 'use' })).toBeNull()
+    expect(await nativeSessionOwnerTaskProvenance(ownerRead)).toBeNull()
     expect(await validateOwnerTaskApproval(validationClient as never, request as never, task as never, 'use')).toBe(
       false,
     )

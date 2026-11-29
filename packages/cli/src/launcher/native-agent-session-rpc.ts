@@ -1,4 +1,4 @@
-import { type AgentTaskRecord, canonicalTaskJson } from '../agent-task-record.js'
+import { type AgentTaskRecord, canonicalTaskJson, type NativeAgentTaskProvenance } from '../agent-task-record.js'
 import { agentTaskStoreKey, handleAgentTaskStore } from './agent-task-store.js'
 import type { AgentTaskResolvedContext } from '@cordisx/protocol/agent-task/v1'
 import { createHash, createHmac, timingSafeEqual } from 'node:crypto'
@@ -73,6 +73,69 @@ function parsed(value: unknown, sessionId: string): NativeAgentSessionRecord {
   return valueRecord as unknown as NativeAgentSessionRecord
 }
 
+async function taskBindingMatches(input: {
+  readonly store: OwnerDocumentStore
+  readonly scope: OwnerDocumentStoreScope
+  readonly task: AgentTaskRecord
+  readonly definition: unknown
+  readonly current: () => boolean
+}): Promise<boolean> {
+  const saved = await input.store.load(input.scope, key(id(input.task.sessionId)))
+  if (saved.status !== 'loaded') return false
+  const binding = parsed(saved.snapshot.value, input.task.sessionId)
+  if (
+    binding.setup?.definition === undefined
+    || canonicalTaskJson(binding.setup.definition) !== canonicalTaskJson(input.definition)
+    || binding.requiredTaskOperationId !== undefined && binding.requiredTaskOperationId !== input.task.operationId
+  ) return false
+  const documents = await input.store.readDocuments(input.scope, 'native-task.')
+  const matches = Object.entries(documents).filter(([, snapshot]) => {
+    const value = record(snapshot.value)
+    return value.bindingPolicy === 'required' && value.sessionId === input.task.sessionId
+  })
+  return matches.length === 1 && matches[0]![0] === agentTaskStoreKey(input.task.operationId) && input.current()
+}
+
+/** Owner-private verification; this is task provenance, never a live resolver lease. */
+export async function nativeSessionOwnerTaskProvenance(input: {
+  readonly homeDir: string
+  readonly profileId: string
+  readonly identity: OwnerDocumentIdentity
+  readonly operationId: string
+  readonly current: () => boolean
+}): Promise<NativeAgentTaskProvenance | null> {
+  try {
+    if (!input.current()) return null
+    const store = new OwnerDocumentStore(input.homeDir)
+    const scope = nativeSessionStoreScope(input.profileId, input.identity)
+    const result = await handleAgentTaskStore({
+      operation: 'native-session-task-provenance',
+      operationId: input.operationId,
+      stage: 'use',
+    }, {
+      load: async documentId => {
+        const loaded = await store.load(scope, documentId)
+        return loaded.status === 'loaded' ? loaded.snapshot : undefined
+      },
+      write: async () => {
+        throw new Error('read-only task provenance')
+      },
+      context: async () => undefined,
+      bindingMatches: async (task, definition) =>
+        await taskBindingMatches({
+          store,
+          scope,
+          task,
+          definition,
+          current: input.current,
+        }),
+    })
+    return input.current() ? result as NativeAgentTaskProvenance | null : null
+  } catch {
+    return null
+  }
+}
+
 /** The service can verify a Session belongs to this plugin without exposing its ledger. */
 export async function nativeSessionOwnerHasSession(input: {
   readonly homeDir: string
@@ -92,6 +155,27 @@ export async function nativeSessionOwnerHasSession(input: {
     if (saved.status !== 'loaded') return false
     parsed(saved.snapshot.value, sessionId)
     return true
+  } catch {
+    return false
+  }
+}
+
+/** Confirm an authority Session's saved Agent definition without returning its binding. */
+export async function nativeSessionOwnerMatchesDefinition(input: {
+  readonly homeDir: string
+  readonly profileId: string
+  readonly identity: OwnerDocumentIdentity
+  readonly sessionId: string
+  readonly definition: unknown
+}): Promise<boolean> {
+  try {
+    if (!await nativeSessionOwnerHasSession(input)) return false
+    const store = new OwnerDocumentStore(input.homeDir)
+    const saved = await store.load(nativeSessionStoreScope(input.profileId, input.identity), key(id(input.sessionId)))
+    if (saved.status !== 'loaded') return false
+    const binding = parsed(saved.snapshot.value, input.sessionId)
+    return binding.setup?.definition !== undefined
+      && canonicalTaskJson(binding.setup.definition) === canonicalTaskJson(input.definition)
   } catch {
     return false
   }
@@ -204,26 +288,14 @@ export class NativeAgentSessionBridge {
           const saved = await load(key(id(sessionId)))
           return saved === undefined ? undefined : parsed(saved.value, sessionId).context
         },
-        bindingMatches: async (task, definition) => {
-          const saved = await load(key(id(task.sessionId)))
-          if (!saved) return false
-          const binding = parsed(saved.value, task.sessionId)
-          if (
-            binding.setup?.definition === undefined
-            || canonicalTaskJson(binding.setup.definition) !== canonicalTaskJson(definition)
-          ) return false
-          if (binding.requiredTaskOperationId !== undefined && binding.requiredTaskOperationId !== task.operationId) {
-            return false
-          }
-          // A unique required intent is needed even for older bindings without a marker.
-          const documents = await this.input.store.readDocuments(scope, 'native-task.')
-          const matches = Object.entries(documents).filter(([, snapshot]) => {
-            const value = record(snapshot.value)
-            return value.bindingPolicy === 'required' && value.sessionId === task.sessionId
-          })
-          return matches.length === 1 && matches[0]![0] === agentTaskStoreKey(task.operationId)
-            && this.input.principalAllowed(principal)
-        },
+        bindingMatches: async (task, definition) =>
+          await taskBindingMatches({
+            store: this.input.store,
+            scope,
+            task,
+            definition,
+            current: () => this.input.principalAllowed(principal),
+          }),
       })
     }
     // Older interrupted creates may have committed the binding before its required

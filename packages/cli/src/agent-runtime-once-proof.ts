@@ -1,6 +1,7 @@
 import type { CordisXPermissionPolicyRecordV4 } from './permission-contracts.js'
 import { normalizePermissionPolicyRecordV4 } from './permission-model-v4.js'
 import { isNativeManagerDomTarget } from './standalone-permission-contract.js'
+import { canonicalTaskJson } from './agent-task-record.js'
 
 /** A signed client decision for one owner-verifiable Agent/Session scope. */
 export interface AgentRuntimeOnceProof {
@@ -17,6 +18,7 @@ export interface AgentRuntimeOnceProof {
   readonly artifact: { readonly version: string; readonly integrity: `sha256:${string}` }
   readonly record: CordisXPermissionPolicyRecordV4
   readonly decision: 'allow-once' | 'deny-once'
+  readonly taskScope?: unknown
 }
 
 export function normalizeAgentRuntimeOnceProof(value: unknown): AgentRuntimeOnceProof {
@@ -39,6 +41,7 @@ export function normalizeAgentRuntimeOnceProof(value: unknown): AgentRuntimeOnce
     'artifact',
     'record',
     'decision',
+    ...(Object.hasOwn(item, 'taskScope') ? ['taskScope'] : []),
   ]
   if (
     Object.keys(item).length !== keys.length || Object.keys(item).some(key => !keys.includes(key))
@@ -70,6 +73,15 @@ export function normalizeAgentRuntimeOnceProof(value: unknown): AgentRuntimeOnce
     )
     || !Array.isArray(record.key.scope.sessionIds) || record.key.scope.sessionIds.length !== 1
   ) return invalid()
+  let taskScope: unknown
+  if (Object.hasOwn(item, 'taskScope')) {
+    try {
+      if (!item.taskScope || canonicalTaskJson(item.taskScope).length > 16_384) return invalid()
+      taskScope = JSON.parse(JSON.stringify(item.taskScope))
+    } catch {
+      return invalid()
+    }
+  }
   return {
     version: 1,
     kind: 'agent-runtime-v4',
@@ -84,6 +96,7 @@ export function normalizeAgentRuntimeOnceProof(value: unknown): AgentRuntimeOnce
     artifact: { version: artifact.version, integrity: artifact.integrity as `sha256:${string}` },
     record,
     decision: item.decision,
+    ...(taskScope === undefined ? {} : { taskScope }),
   }
 }
 

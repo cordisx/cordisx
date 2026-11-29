@@ -5,9 +5,11 @@ import path from 'node:path'
 import {
   type CordisXPersistedPermissionPolicyRecord,
   isPermissionPolicyRecordV2,
+  isPermissionPolicyRecordV4,
   normalizePersistedPermissionPolicyRecord,
   persistedPermissionRecordKey,
 } from '../permission-persistence.js'
+import { isAgentRuntimePermission } from '../renderer/platform/platform-permission-types.js'
 
 /** These labels are selected by the service transport, never by a renderer. */
 export type PermissionDecisionClient = 'web' | 'codex'
@@ -189,6 +191,7 @@ export class PermissionDecisionJournal {
       || new Set(records.map(permissionDecisionKey)).size !== records.length
       || input.onceDecision !== undefined && (records.length !== 1 || records[0]?.policy !== 'ask')
       || input.runtimeIndex === true && !isPermissionPolicyRecordV2(first)
+        && !(isPermissionPolicyRecordV4(first) && isAgentRuntimePermission(first.key.capability))
       || input.lifecycle !== undefined && (
           !['install', 'update', 'enable'].includes(input.lifecycle.operation)
           || !Array.isArray(decisions) || decisions.length !== records.length
