@@ -5,6 +5,8 @@ import type {
   CordisXSessionPage,
   CordisXSessionProjection,
   CordisXSessionSummary,
+  CordisXTaskControlInput,
+  CordisXTaskControlOutcome,
   CordisXTasksListInput,
   CordisXTurnControlInput,
   CordisXTurnControlOutcome,
@@ -31,6 +33,10 @@ export interface ServiceExternalTasks {
     input: CordisXTurnControlInput,
     fence: CordisXPlatformMutationFence,
   ): Promise<CordisXPlatformResult<CordisXTurnControlOutcome>>
+  externalTaskContinue?(
+    input: CordisXTaskControlInput,
+    fence: CordisXPlatformMutationFence,
+  ): Promise<CordisXPlatformResult<CordisXTaskControlOutcome>>
 }
 
 interface Cursor {

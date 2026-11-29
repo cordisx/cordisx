@@ -61,6 +61,28 @@ export class ChannelAcpSessions {
       )
   }
 
+  /** Reattach an idle task to its existing runtime session, without submitting a turn. */
+  async resume(id: string, beforeResume: () => Promise<boolean>) {
+    const session = this.record(id)
+    if (this.closing || !session || session.state !== 'ready' || !this.idle(id) || this.claims.has(id)) {
+      return { status: 'unavailable' as const }
+    }
+    this.claims.add(id)
+    try {
+      await this.worker(id, session, undefined, beforeResume, 'EXTERNAL_AUTHORITY_CHANGED')
+      if (!await beforeResume()) return { status: 'unknown' as const }
+      return { status: 'ready' as const }
+    } catch (error) {
+      return {
+        status: error instanceof Error && error.message === 'EXTERNAL_EFFECT_UNCERTAIN'
+          ? 'unknown' as const
+          : 'unavailable' as const,
+      }
+    } finally {
+      this.claims.delete(id)
+    }
+  }
+
   async select(
     id: string,
     target: { readonly providerId: string; readonly model: string },

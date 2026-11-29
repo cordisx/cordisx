@@ -66,6 +66,10 @@ it('retains an AGY session data identity after the CordisX home path changes', a
       agyAppDataDir: 'relocated-profile',
       onDispatch: () => {},
     })
+    expect(await sessions.resume(first.sessionId!, async () => false)).toEqual({ status: 'unavailable' })
+    expect(resume).not.toHaveBeenCalled()
+    expect(await sessions.resume(first.sessionId!, async () => true)).toEqual({ status: 'ready' })
+    expect(resume).toHaveBeenCalledOnce()
     const second = await sessions.start({
       operationId: 'second',
       sessionId: first.sessionId,

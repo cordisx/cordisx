@@ -326,7 +326,10 @@ export async function executeServiceTaskRequest(input: {
   if (request.kind === 'read') return target
   input.markEffect()
   if (request.kind === 'control-task') {
-    const result = await platform.controlTask(request.input)
+    const result = await platform.controlTask(
+      request.input,
+      input.source === undefined ? undefined : { isCurrent: current, source: input.source },
+    )
     if (!result.ok || result.value.action !== request.input.action) return uncertain
     if (result.value.action === 'delete') {
       return result.value.deleted === true && result.value.session.providerId === request.input.session.providerId

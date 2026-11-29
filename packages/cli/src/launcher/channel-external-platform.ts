@@ -3,6 +3,8 @@ import type {
   CordisXPlatformSessionRef,
   CordisXSessionProjection,
   CordisXSessionSummary,
+  CordisXTaskControlInput,
+  CordisXTaskControlOutcome,
   CordisXTurnControlInput,
   CordisXTurnControlOutcome,
   CordisXTurnProjection,
@@ -118,6 +120,50 @@ export function channelExternalTaskView(
             )
           }
           return { ...projection, turns }
+        },
+        externalTaskContinue: async (
+          request: CordisXTaskControlInput,
+          fence: CordisXPlatformMutationFence,
+        ): Promise<CordisXPlatformResult<CordisXTaskControlOutcome>> => {
+          const owner = authority()
+          const current = () => {
+            try {
+              return !!owner && authority() === owner && fence.isCurrent() === true
+                && (fence.source === 'web' || fence.source === 'codex')
+            } catch {
+              return false
+            }
+          }
+          if (!owner || !current() || request.action !== 'continue') {
+            return failure('adapter-unavailable', 'The task control is unavailable')
+          }
+          const session = owner.sessions.record(request.session.remoteSessionId)
+          if (!session || session.providerId !== request.session.providerId) {
+            return failure('task-not-found', 'The Channel task is unavailable')
+          }
+          const state = owner.store.snapshot()
+          const captured = { revision: state.taskConfigRevision, policyRevision: state.policyRevision }
+          const allowed = async () => {
+            if (
+              !current() || !channelExternalAuthorityCurrent(owner.store.snapshot(), captured)
+              || !await channelExternalExecutionPermitted(owner.input.execution, undefined)
+            ) return false
+            const latest = owner.sessions.record(session.id)
+            if (
+              !latest || latest.state !== 'ready' || latest.providerId !== session.providerId
+              || latest.model !== session.model || latest.runtime !== session.runtime || latest.cwd !== session.cwd
+              || latest.projectId !== session.projectId
+            ) return false
+            const project = await channelExternalProject({ configuration: owner.input.configuration, session: latest })
+            return !('code' in project) && project.cwd === session.cwd && current()
+              && channelExternalAuthorityCurrent(owner.store.snapshot(), captured)
+          }
+          if (!await allowed()) return failure('adapter-unavailable', 'The task authorization changed')
+          const result = await owner.sessions.resume(session.id, allowed)
+          const latest = owner.sessions.record(session.id)
+          return result.status === 'ready' && latest && await allowed()
+            ? { ok: true, value: { action: 'continue', session: summary(latest) } }
+            : failure('adapter-unavailable', 'The task runtime could not confirm continuation')
         },
         externalTaskControl: async (
           request: CordisXTurnControlInput,

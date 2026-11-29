@@ -49,7 +49,10 @@ export interface CordisXPlatformAdapter {
   createTask(
     input: Omit<CordisXTaskCreateInput, 'initialMessage'>,
   ): Promise<CordisXPlatformResult<CordisXSessionSummary>>
-  controlTask(input: CordisXTaskControlInput): Promise<CordisXPlatformResult<CordisXTaskControlOutcome>>
+  controlTask(
+    input: CordisXTaskControlInput,
+    fence?: CordisXPlatformMutationFence,
+  ): Promise<CordisXPlatformResult<CordisXTaskControlOutcome>>
   submitTurn(
     input: CordisXTurnSubmitInput,
     fence?: CordisXPlatformMutationFence,

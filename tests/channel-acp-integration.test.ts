@@ -229,6 +229,19 @@ it('creates and replies through the selected Channel runtime without using the C
     expect(JSON.stringify(projected)).not.toContain('PRIVATE_TEST_KEY')
     const ref = { providerId: 'service', remoteSessionId: sessionId! }
     const notificationCount = f.runtime.notifyOnce.mock.calls.length
+    const continuation = parseServiceTaskRequest('control-task', { action: 'continue', session: ref })
+    expect(
+      await platform.withExactProviderGeneration!('service', adapter =>
+        executeServiceTaskRequest({
+          request: continuation,
+          scope: { sessions: [ref] },
+          platform: { ...adapter, listTasks: input => platform.listTasks(input) },
+          current: () => true,
+          source: 'web',
+          markEffect: vi.fn(),
+        })),
+    ).toMatchObject({ ok: true, value: { action: 'continue', session: { ref } } })
+    expect(workerStart).toHaveBeenCalledOnce()
     const request = parseServiceTaskRequest('submit', { session: ref, message: 'continue from web' })
     const submitted = await platform.withExactProviderGeneration!('service', adapter =>
       executeServiceTaskRequest({
