@@ -1,6 +1,10 @@
 import { expect, it, vi } from 'vitest'
 import { createServiceRendererTasks } from '../packages/cli/src/cli/service-renderer-tasks.js'
-import { ownerTaskPolicy, parseServiceTaskRequest } from '../packages/cli/src/cli/service-renderer-task-operations.js'
+import {
+  executeServiceTaskRequest,
+  ownerTaskPolicy,
+  parseServiceTaskRequest,
+} from '../packages/cli/src/cli/service-renderer-task-operations.js'
 import { ServiceRendererRuntimeGrants } from '../packages/cli/src/cli/service-renderer-runtime-grants.js'
 import { CORDISX_PLUGIN_MANIFEST_SCHEMA_V13 } from '../packages/cli/src/runtime-exact-request-permissions.js'
 
@@ -171,4 +175,47 @@ it('binds task reads and dispatches to the exact approved target and does not re
   } finally {
     controller.abort()
   }
+})
+
+it.each(['continue', 'fork', 'archive', 'restore', 'delete'] as const)(
+  'checks the service result for an authorized %s action',
+  async action => {
+    const ref = { providerId: 'codex', remoteSessionId: 'session-1' }
+    const summary = { ref, cwd: '/workspace', model: { providerId: 'codex', modelId: 'model-1' }, turns: [] }
+    const outcome = action === 'delete'
+      ? { action, session: ref, deleted: true }
+      : { action, session: { ...summary, ref: action === 'fork' ? { ...ref, remoteSessionId: 'fork-1' } : ref } }
+    const controlTask = vi.fn(async () => ({ ok: true, value: outcome }))
+    const markEffect = vi.fn()
+    const request = parseServiceTaskRequest('control-task', { action, session: ref })
+    const result = await executeServiceTaskRequest({
+      request,
+      scope: { sessions: [ref] },
+      platform: { readTask: async () => ({ ok: true, value: summary }), controlTask } as never,
+      current: () => true,
+      markEffect,
+    })
+    expect(result).toMatchObject({ ok: true, value: { action } })
+    expect(markEffect).toHaveBeenCalledOnce()
+    expect(controlTask).toHaveBeenCalledOnce()
+  },
+)
+
+it('reports an unconfirmed task control result when its provider drifts after dispatch', async () => {
+  const ref = { providerId: 'codex', remoteSessionId: 'session-1' }
+  const summary = { ref, cwd: '/workspace', model: { providerId: 'codex', modelId: 'model-1' }, turns: [] }
+  const result = await executeServiceTaskRequest({
+    request: parseServiceTaskRequest('control-task', { action: 'fork', session: ref }),
+    scope: { sessions: [ref] },
+    platform: {
+      readTask: async () => ({ ok: true, value: summary }),
+      controlTask: async () => ({
+        ok: true,
+        value: { action: 'fork', session: { ...summary, model: { providerId: 'other', modelId: 'model-1' } } },
+      }),
+    } as never,
+    current: () => true,
+    markEffect: () => {},
+  })
+  expect(result).toMatchObject({ ok: false, error: { code: 'adapter-failure', retryable: false } })
 })

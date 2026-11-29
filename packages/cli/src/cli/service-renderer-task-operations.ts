@@ -327,6 +327,7 @@ export async function executeServiceTaskRequest(input: {
     const updated = result.value.session
     if (
       updated.ref.providerId !== request.input.session.providerId
+      || updated.model.providerId !== request.input.session.providerId
       || request.input.action !== 'fork' && updated.ref.remoteSessionId !== request.input.session.remoteSessionId
       || !scopeAllows(scope, { ...request.requested, cwd: updated.cwd })
     ) return uncertain
