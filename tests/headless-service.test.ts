@@ -175,9 +175,12 @@ vi.mock('../packages/cli/src/launcher/headless-codex-backend.js', () => ({
     f.events.push('backend-start')
     return {
       call: async () => ({}),
+      models: async () => ({ providers: [{ providerId: 'openai', models: [] }] }),
       nativeRequest: async (method: string) =>
         method === 'thread/read'
           ? { thread: { modelProvider: f.persistedProvider } }
+          : method === 'thread/list'
+          ? { data: [], nextCursor: null }
           : {},
       readRecoveryAccount: async () => {
         f.accountReads += 1
@@ -556,6 +559,24 @@ describe('headless service lifecycle', () => {
     expect(f.events).toEqual([])
     await service.close()
     expect(await service.codex('capabilities', {})).toMatchObject({ code: 'CODEX_RUNTIME_UNAVAILABLE' })
+  })
+  it('starts one shared core backend on demand without enabling Channel', async () => {
+    f.enabled = false
+    const service = await startHeadlessService(input)
+    try {
+      expect(service.channel).toBeUndefined()
+      expect(f.events).toEqual([])
+      const results = await Promise.all([
+        service.platform!.listTasks({ providerIds: ['openai'] }),
+        service.platform!.listTasks({ providerIds: ['openai'] }),
+      ])
+      expect(results).toMatchObject([{ ok: true }, { ok: true }])
+      expect(f.events.filter(event => event === 'backend-start')).toHaveLength(1)
+      expect(f.events).not.toContain('service-start')
+    } finally {
+      await service.close()
+    }
+    expect(f.events.filter(event => event === 'backend-close')).toHaveLength(1)
   })
   it('wires all saved shared services into the backend while keeping unrelated and Channel secrets out', async () => {
     f.providers = ['one', 'two', 'three'].map(id => ({

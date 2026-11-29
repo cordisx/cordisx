@@ -1,6 +1,7 @@
 import type { CordisXModelPage, CordisXModelsListInput, CordisXPlatformResult } from '../contracts.js'
 import type { CordisXPlatformAdapterStatus } from '../contracts.js'
 import { UnavailableCodexHostAdapter } from '../adapters/codex-agent.js'
+import { BrowserPlatformTasksBridge } from './platform-tasks-binding.js'
 
 declare global {
   var __cordisxPlatformModelsRequestV1: ((payload: string) => void) | undefined
@@ -84,12 +85,15 @@ export class BrowserPlatformModelsBridge {
 }
 
 class StandaloneModelStatusAdapter extends UnavailableCodexHostAdapter {
+  constructor(private readonly tasksAvailable: boolean) {
+    super()
+  }
   override status(): CordisXPlatformAdapterStatus {
     return {
       hostId: 'cordisx-service',
       hostName: 'CordisX Service',
       mode: 'read-only',
-      supportedCapabilities: ['models.read'],
+      supportedCapabilities: this.tasksAvailable ? ['models.read', 'tasks.catalog.read'] : ['models.read'],
       diagnostics: [],
       secondConnectionCreated: false,
       rawBridgeExposed: false,
@@ -101,9 +105,17 @@ export function createStandaloneModelBridge(hostKind: string | undefined, hasBin
   return hostKind === 'standalone' && hasBindings ? BrowserPlatformModelsBridge.connect() : undefined
 }
 
+export function createStandalonePlatformBridges(hostKind: string | undefined, hasBindings: boolean) {
+  return {
+    models: createStandaloneModelBridge(hostKind, hasBindings),
+    tasks: hostKind === 'standalone' && hasBindings ? BrowserPlatformTasksBridge.connect() : undefined,
+  }
+}
+
 export function standaloneModelFallback(
   bridge: BrowserPlatformModelsBridge | undefined,
   fallback: UnavailableCodexHostAdapter,
+  tasksAvailable = false,
 ) {
-  return bridge ? new StandaloneModelStatusAdapter() : fallback
+  return bridge ? new StandaloneModelStatusAdapter(tasksAvailable) : fallback
 }

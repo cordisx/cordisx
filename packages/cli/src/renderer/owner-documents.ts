@@ -405,14 +405,17 @@ export class CordisXOwnerDocumentBroker {
   #bridge: BrowserOwnerDocumentBridge | undefined
   #bindings = new Map<string, string>()
   #models: import('./platform-models-binding.js').BrowserPlatformModelsBridge | undefined
+  #tasks: import('./platform-tasks-binding.js').BrowserPlatformTasksBridge | undefined
 
   constructor(
     bridge?: BrowserOwnerDocumentBridge,
     bindings: readonly OwnerDocumentPrincipalBinding[] = [],
     models?: import('./platform-models-binding.js').BrowserPlatformModelsBridge,
+    tasks?: import('./platform-tasks-binding.js').BrowserPlatformTasksBridge,
   ) {
     this.#bridge = bridge
     this.#models = models
+    this.#tasks = tasks
     this.registerBindings(bindings)
   }
 
@@ -437,6 +440,23 @@ export class CordisXOwnerDocumentBroker {
     return this.#models !== undefined
   }
 
+  tasksAvailable(): boolean {
+    return this.#tasks !== undefined
+  }
+
+  async listTasks(
+    identity: { readonly id: string; readonly source: string },
+    moduleGeneration: string,
+    requestId: string,
+    input: import('../contracts.js').CordisXTasksListInput,
+  ): Promise<import('../contracts.js').CordisXPlatformResult<import('../contracts.js').CordisXSessionPage>> {
+    const token = this.#bindings.get(identityKey(identity, moduleGeneration))
+    if (!token || !this.#tasks) {
+      return { ok: false, error: { code: 'adapter-unavailable', message: 'Service task catalog unavailable' } }
+    }
+    return await this.#tasks.list(token, requestId, input)
+  }
+
   bind(input: BoundOwnerDocumentInput): CordisXOwnerDocumentsV1 & { dispose(): void } {
     let client!: BoundOwnerDocuments
     client = new BoundOwnerDocuments(
@@ -454,6 +474,8 @@ export class CordisXOwnerDocumentBroker {
     this.#clients.clear()
     this.#bridge?.dispose()
     this.#models?.dispose()
+    this.#tasks?.dispose()
+    this.#tasks = undefined
     this.#models = undefined
     this.#bridge = undefined
   }

@@ -52,7 +52,7 @@ import {
 } from './extension-points.js'
 import { projectPublicRuntimeSnapshot } from './public-runtime-snapshot.js'
 import { BindingPlatformAdapter } from './provider-binding.js'
-import { createStandaloneModelBridge, standaloneModelFallback } from './platform-models-binding.js'
+import { createStandalonePlatformBridges, standaloneModelFallback } from './platform-models-binding.js'
 import { CordisXAgentLoopBroker } from './agent-loop.js'
 import { PlaygroundMockAgentLoopHost, PlaygroundMockAgentLoopV4Transport } from './playground-mock-agent-loop.js'
 import {
@@ -135,12 +135,13 @@ export async function start(
   let sharedReactRuntime: ReturnType<typeof installSharedReactRuntime> | undefined
   const blockedPlugins = metadata.hostKind === 'standalone' ? new Set<string>() : readBlockedPlugins()
   const agentAdapter = new UnavailableCodexHostAdapter()
-  const standaloneModels = createStandaloneModelBridge(metadata.hostKind, metadata.ownerDocumentBindings !== undefined)
+  const standalone = createStandalonePlatformBridges(metadata.hostKind, metadata.ownerDocumentBindings !== undefined)
   let bindingPlatformAdapter: BindingPlatformAdapter | undefined
   if (metadata.providers.length > 0 && metadata.providerBridgeToken !== undefined) {
     bindingPlatformAdapter = await BindingPlatformAdapter.connect(metadata.providerBridgeToken).catch(() => undefined)
   }
-  const platformAdapter = bindingPlatformAdapter ?? standaloneModelFallback(standaloneModels, agentAdapter)
+  const platformAdapter = bindingPlatformAdapter
+    ?? standaloneModelFallback(standalone.models, agentAdapter, !!standalone.tasks)
   const generation = metadata.generation ?? (typeof globalThis.crypto?.randomUUID === 'function'
     ? globalThis.crypto.randomUUID()
     : `generation-${Date.now()}-${Math.random().toString(36).slice(2)}`)
@@ -173,7 +174,8 @@ export async function start(
   const ownerDocumentBroker = new CordisXOwnerDocumentBroker(
     ownerDocumentBridge,
     metadata.ownerDocumentBindings,
-    standaloneModels,
+    standalone.models,
+    standalone.tasks,
   )
   const { bindings: entityPrincipalBindings, register: registerEntityBindings } = createEntityPrincipalBindings(
     metadata.ownerDocumentBindings,
@@ -752,13 +754,10 @@ export async function start(
       runtimeClosures1.createRuntimeDrainSuppressedNotifications(closureScope)
     const drainBatchSubscriberMicrotasks = async (): Promise<void> =>
       runtimeClosures1.createRuntimeDrainBatchSubscriberMicrotasks(closureScope)
-
     const settleRegistryProjection = (): Promise<void> =>
       runtimeClosures1.createRuntimeSettleRegistryProjection(closureScope)
-
     const rememberRegistrations = (pluginId: string): void =>
       runtimeClosures1.createRuntimeRememberRegistrations(closureScope, pluginId)
-
     const disposeControllerFiber = async (
       controller: PluginController,
       reason: 'owner-disposed' | 'generation-replaced',
@@ -980,7 +979,8 @@ export async function start(
     await runtimeClosures6.runRuntimeStage4077(closureScope, options.signal)
     return await completeRuntimeStart(handle, controllers, options.signal)
   } catch (error) {
-    standaloneModels?.dispose()
+    standalone.models?.dispose()
+    standalone.tasks?.dispose()
     policyRuntime.dispose()
     standaloneDesktopPackageConfigBridge?.dispose()
     agentContextBridge?.dispose()

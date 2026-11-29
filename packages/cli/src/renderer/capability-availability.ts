@@ -145,9 +145,9 @@ export function serviceModelCapabilityProvider(status: CordisXPlatformAdapterSta
     routes: PLATFORM_CAPABILITIES.map(capability =>
       route(
         capability,
-        available && capability === 'models.read' ? 'supported' : 'unavailable',
-        capability === 'models.read'
-          ? reason
+        available && status.supportedCapabilities.includes(capability) ? 'supported' : 'unavailable',
+        available && status.supportedCapabilities.includes(capability)
+          ? message('route.service-platform.supported', 'The CordisX service provides this capability.')
           : message('route.service-models.unavailable', 'This service capability is unavailable.'),
       )
     ),

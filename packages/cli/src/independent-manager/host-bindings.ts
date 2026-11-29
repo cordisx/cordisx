@@ -19,6 +19,7 @@ export const INDEPENDENT_HOST_CHANNELS = {
   marketplace: ['__cordisxMarketplaceRequestV1', '__cordisxMarketplaceReceiveV1'],
   'owner-document': ['__cordisxOwnerDocumentRequestV1', '__cordisxOwnerDocumentReceiveV1'],
   'platform-models': ['__cordisxPlatformModelsRequestV1', '__cordisxPlatformModelsReceiveV1'],
+  'platform-tasks': ['__cordisxPlatformTasksRequestV1', '__cordisxPlatformTasksReceiveV1'],
   provider: ['__cordisxProviderRequestV1', '__cordisxProviderReceiveV1'],
 } as const
 
@@ -238,6 +239,7 @@ export function installIndependentHostBindings(input: {
       pending.set(key, request)
       void Promise.resolve().then(async () => {
         const requiresAdmission = channel === 'channel-actions' || channel === 'service-config'
+          || channel === 'platform-tasks'
           || channel === 'channel-credentials' || channel === 'desktop-package-config'
           || channel === 'native-catalog'
           || channel === 'permission-policy'

@@ -136,7 +136,6 @@ export function createServiceRendererPermissionOnce(input: {
           if (!await verifyCurrent()) throw new Error('permission-once-unavailable')
           if (
             choice === 'allow-once' && isPermissionPolicyRecordV2(ownerRecords[0]!)
-            && ownerRecords[0]!.key.capability === 'models.read'
           ) {
             input.bootstrap.permissionAccess.runtimeOnceGrants.issue(context, {
               requestId: request.requestId,

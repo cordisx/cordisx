@@ -41,6 +41,7 @@ import { declarationCatalogEntry, projectModelServicesToCodex } from '../launche
 import { modelServiceRuntimeEnvironment } from '../launcher/model-service-runtime.js'
 import { nativeOpenAiRecoveryEnabled, startResponsesRecovery } from '../launcher/responses-recovery-composition.js'
 import { prepareResponsesRecoveryRequest } from '../../assets/launcher/native-responses-recovery.mjs'
+import { createServiceCodexPlatform } from './service-codex-platform.js'
 
 const execFileAsync = promisify(execFile)
 
@@ -131,8 +132,90 @@ export async function startHeadlessService(input: {
             : undefined,
       })
       cleanup.push(() => configuration.close())
+      // The core runtime is started on first use, even when Channel is disabled.
+      // It shares this service's execution preferences and never attaches to the user's desktop process.
+      let backendStart:
+        | Promise<{
+          backend: Awaited<ReturnType<typeof startHeadlessCodexBackend>>
+          authority: Awaited<ReturnType<typeof createHeadlessNativeAuthority>>
+        }>
+        | undefined
+      const ensureBackend = () => {
+        if (closing) throw new Error('HEADLESS_SERVICE_CLOSED')
+        if (!backendStart) {
+          const attempt = (async () => {
+            const homeConfig = await loadHomeConfig(input.configPath)
+            const prepared = prepareHeadlessModelServices(homeConfig, input.environment)
+            const available = availableHeadlessModelServices(prepared, prepared.environment, input.report)
+            const environment = { ...modelServiceRuntimeEnvironment(available, prepared.environment) }
+            delete environment.CORDISX_EXPERIMENTAL_NATIVE_OPENAI_RECOVERY
+            const version = await execFileAsync(input.codexExecutable, ['--version'], {
+              env: environment,
+              timeout: 5_000,
+            }).then(value => value.stdout.trim()).catch(() => '')
+            const authority = await createHeadlessNativeAuthority({
+              homeDir: input.homeDir,
+              configPath: input.configPath,
+              appId: input.appId,
+              profileId: input.profileId,
+              report: input.report,
+              execution,
+              knownNewThreadDefault: headlessKnownNewThreadDefault(version),
+            })
+            try {
+              const backend = await startHeadlessCodexBackend({
+                codexExecutable: input.codexExecutable,
+                codexHome: input.codexHome,
+                home: input.userHome,
+                environment,
+                declaredProviders: available.map(service => declarationCatalogEntry(service, 'codex')),
+                onRequest: (method, params, id) => authority.authority.request(method, params, id),
+                ...(authority.authority.notification ? { onNotification: authority.authority.notification } : {}),
+                nativeRequest: async (method, params, next) =>
+                  authority.authority.nativeRequest
+                    ? await authority.authority.nativeRequest(method, params, next)
+                    : await next(params),
+              })
+              authority.setReader(backend.nativeRequest)
+              return { backend, authority }
+            } catch (error) {
+              await authority.close()
+              throw error
+            }
+          })()
+          backendStart = attempt
+          void attempt.catch(() => {
+            if (backendStart === attempt) backendStart = undefined
+          })
+        }
+        return backendStart
+      }
+      const platform = createServiceCodexPlatform({
+        backend: {
+          models: async (operation, value) => {
+            const current = await ensureBackend()
+            return await headlessModelSelection(current.backend.models, () => execution)(operation, value)
+          },
+          nativeRequest: async (method, params) => await (await ensureBackend()).backend.nativeRequest(method, params),
+        },
+        stateDirectory: path.join(input.homeDir, 'apps', input.appId, 'profiles', input.profileId, 'platform-runtime'),
+        generation: input.generation,
+      })
+      cleanup.push(async () => {
+        try {
+          await platform.close()
+        } finally {
+          const current = await backendStart?.catch(() => undefined)
+          try {
+            await current?.backend.close()
+          } finally {
+            await current?.authority.close()
+          }
+        }
+      })
       return {
         channel: undefined,
+        platform,
         managerChannelOwner: undefined,
         codex: createHeadlessCodexOperations({
           configuration: (operation, args, metadata) => configuration.call(operation, args, metadata),
@@ -354,6 +437,12 @@ export async function startHeadlessService(input: {
     cleanup.push(() => backend.close())
     nativeAuthority.setReader(backend.nativeRequest)
     const models = headlessModelSelection(backend.models, () => authority.execution)
+    const platform = createServiceCodexPlatform({
+      backend: { models, nativeRequest: backend.nativeRequest },
+      stateDirectory: path.join(input.homeDir, 'apps', input.appId, 'profiles', input.profileId, 'platform-runtime'),
+      generation: input.generation,
+    })
+    cleanup.push(() => platform.close())
     const workspace = input.environment.CORDISX_CHANNEL_WORKSPACE
     const headlessProjects = workspace ? await HeadlessProjectCatalog.open(workspace) : undefined
     const chatConfiguration = await CodexChatConfiguration.open({
@@ -456,7 +545,14 @@ export async function startHeadlessService(input: {
       preparing: metadata => channel.consumer?.agentAccess.preparation(metadata) === true,
       closed: () => closing !== undefined,
     })
-    return { channel, codex, managerChannelOwner: { plugin, service }, snapshot: () => service.snapshot(), close }
+    return {
+      channel,
+      codex,
+      platform,
+      managerChannelOwner: { plugin, service },
+      snapshot: () => service.snapshot(),
+      close,
+    }
   } catch (error) {
     try {
       await close()

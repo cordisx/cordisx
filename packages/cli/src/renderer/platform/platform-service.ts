@@ -223,6 +223,12 @@ export interface CordisXPlatformServiceOptions {
     requestId: string,
     input: CordisXModelsListInput,
   ) => Promise<CordisXPlatformResult<CordisXModelPage>>
+  readonly listOwnerTasks?: (
+    identity: CordisXPluginIdentity,
+    moduleGeneration: string,
+    requestId: string,
+    input: CordisXTasksListInput,
+  ) => Promise<CordisXPlatformResult<CordisXSessionPage>>
 }
 
 const platformServiceOptions = new WeakMap<object, CordisXPlatformServiceOptions>()
@@ -470,7 +476,13 @@ export class CordisXPlatformService extends Service implements CordisXPlatform {
     }, token)
     if (!grant.ok) return grant
     invocation?.dispatch()
-    const result = await this.guarded(async () => await optionsFor(this).adapter.listTasks(input))
+    const options = optionsFor(this)
+    const identity = token === undefined ? pluginIdentity(this.ctx) : options.console?.owner(token)
+    const result = await this.guarded(async () =>
+      options.listOwnerTasks && identity && grant.value.moduleGeneration && grant.value.ownerRequestId
+        ? await options.listOwnerTasks(identity, grant.value.moduleGeneration, grant.value.ownerRequestId, input)
+        : await options.adapter.listTasks(input)
+    )
     if (!result.ok) return result
     return {
       ok: true,

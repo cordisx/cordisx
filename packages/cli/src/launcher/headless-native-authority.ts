@@ -23,9 +23,11 @@ export async function createHeadlessNativeAuthority(input: {
   profileId: string
   report(code: string): void
   knownNewThreadDefault?: boolean
+  /** Reuse the service's existing preferences rather than opening a second writer. */
+  execution?: ChatExecutionPreferences
 }) {
   const workMode = new HeadlessWorkMode(input.knownNewThreadDefault === true)
-  const execution = await ChatExecutionPreferences.open({
+  const execution = input.execution ?? await ChatExecutionPreferences.open({
     file: path.join(input.homeDir, 'apps', input.appId, 'profiles', input.profileId, 'chat-execution.json'),
     configPath: input.configPath,
     appId: input.appId,
@@ -223,7 +225,7 @@ export async function createHeadlessNativeAuthority(input: {
       listeners.clear()
       continuationListeners.clear()
       workMode.clear()
-      await execution.close()
+      if (!input.execution) await execution.close()
     },
   }
 }

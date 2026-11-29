@@ -89,6 +89,7 @@ const rendererChannelAllowlist = new Set([
   'permission-history',
   'owner-document',
   'platform-models',
+  'platform-tasks',
 ])
 
 /** A browser-only adapter over the existing local owner; it has no profile authority of its own. */
@@ -646,7 +647,7 @@ export async function startManagerWeb(owner: ManagerOwner, options: {
         if (handle === undefined) return json(response, 503, { error: 'RENDERER_UNAVAILABLE' })
         let rendererWrite = input.channel === 'channel-credentials' || input.channel === 'desktop-package-config'
           || input.channel === 'permission-policy' || input.channel === 'permission-once'
-          || input.channel === 'platform-models'
+          || input.channel === 'platform-models' || input.channel === 'platform-tasks'
         if (input.channel === 'plugin-management') {
           const write = rendererManagementWrite(input.payload)
           if (write === undefined) return json(response, 400, { error: 'RENDERER_BINDING_UNAVAILABLE' })

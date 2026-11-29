@@ -30,6 +30,7 @@ import { createManagerRendererNativeCatalogChannel } from './manager-renderer-na
 import { createManagerManagedServiceUIBridge } from './manager-managed-service-ui.js'
 import { startServiceModelApi } from '../launcher/service-model-api.js'
 import { createServiceRendererModels } from './service-renderer-models.js'
+import { createServiceRendererTasks } from './service-renderer-tasks.js'
 import { createServiceTerminalProvider } from '../launcher/service-terminal-provider.js'
 import { reserveManagedServiceClients } from '../launcher/managed-service-client-reservation.js'
 import { createHeadlessCodexOperations } from '../launcher/headless-codex-operations.js'
@@ -620,6 +621,15 @@ export async function runServiceOwner(runtime: CordisXCliRuntime): Promise<void>
             catalog: api.catalog,
           })
           : undefined
+        const rendererTasks = documentAuthority && rendererPermissionProof && channel?.platform
+          ? createServiceRendererTasks({
+            homeDir,
+            profileId,
+            documents: documentAuthority,
+            bootstrap: rendererBootstrap,
+            platform: channel.platform,
+          })
+          : undefined
         management = await openProductionPluginManagementComposition({
           homeDir,
           profileId,
@@ -638,6 +648,7 @@ export async function runServiceOwner(runtime: CordisXCliRuntime): Promise<void>
             ? {}
             : { rendererDocuments: rendererBootstrap.documentChannel()! }),
           ...(rendererModels === undefined ? {} : { rendererModels }),
+          ...(rendererTasks === undefined ? {} : { rendererTasks }),
           rendererManagementAuthority: rendererBootstrap,
           rendererRetirement: rendererId => rendererBootstrap!.waitForRetirement(rendererId),
           rendererWriteLifetimes: rendererBootstrap.writeLifetimes,
