@@ -68,6 +68,9 @@ describe('local App Server request identity', () => {
         await new Promise(resolve => setImmediate(resolve))
         expect(requests).toEqual([id])
         expect(replies.at(-1)).toMatchObject({ id: 'retired', error: { code: -32603 } })
+        stdout.end()
+        await expect(server.disconnected).resolves.toBeUndefined()
+        await expect(server.request('thread/list', {})).rejects.toThrow('closed')
       } finally {
         unsubscribeNotifications()
         await server.close()

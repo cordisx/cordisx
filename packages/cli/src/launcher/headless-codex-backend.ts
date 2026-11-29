@@ -245,6 +245,7 @@ export async function startHeadlessCodexBackend(input: {
     let closed: Promise<void> | undefined
     return {
       ...(catalogReceipt ? { catalogReceipt } : {}),
+      ...(server.disconnected ? { disconnected: server.disconnected } : {}),
       nativeRequest: authority.nativeRequest,
       readRecoveryAccount: () => server.request('account/read', { refreshToken: false }),
       async nativeOwnerIdentity() {

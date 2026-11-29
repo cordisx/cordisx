@@ -74,3 +74,70 @@ it('routes task operations through the Channel-owned backend without starting an
     await rm(directory, { recursive: true, force: true })
   }
 })
+
+it('fences an old task lease when its shared backend is replaced', async () => {
+  const directory = await mkdtemp(path.join(os.tmpdir(), 'cx-service-generation-'))
+  let instance: string | undefined = 'first'
+  const nativeRequest = vi.fn(async () => ({ turn: { id: 'turn' } }))
+  const platform = createServiceCodexPlatform({
+    backend: {
+      models: async () => ({ providers: [{ providerId: 'provider', models: [{ id: 'model', label: 'Model' }] }] }),
+      nativeRequest: nativeRequest as never,
+      instance: () => instance,
+    },
+    stateDirectory: directory,
+    generation: 'owner',
+  })
+  const session = { providerId: 'provider', remoteSessionId: 'task' }
+  try {
+    const stale = await platform.withExactProviderGeneration!('provider', async adapter => {
+      instance = 'replacement'
+      return await adapter.submitTurn({ session, message: 'must not be replayed' })
+    })
+    expect(stale).toMatchObject({ ok: false })
+    expect(nativeRequest).not.toHaveBeenCalled()
+    expect(
+      await platform.withExactProviderGeneration!(
+        'provider',
+        adapter => adapter.submitTurn({ session, message: 'new request' }),
+      ),
+    ).toMatchObject({ ok: true, value: { turnId: 'turn' } })
+    expect(nativeRequest).toHaveBeenCalledTimes(1)
+  } finally {
+    await platform.close()
+    await rm(directory, { recursive: true, force: true })
+  }
+})
+
+it('does not retry a task write whose backend disconnected after dispatch', async () => {
+  const directory = await mkdtemp(path.join(os.tmpdir(), 'cx-service-uncertain-'))
+  let instance: string | undefined = 'first'
+  let finish!: (result: unknown) => void
+  const dispatched = vi.fn(() => new Promise(resolve => finish = resolve))
+  const platform = createServiceCodexPlatform({
+    backend: {
+      models: async () => ({ providers: [{ providerId: 'provider', models: [{ id: 'model', label: 'Model' }] }] }),
+      nativeRequest: dispatched as never,
+      instance: () => instance,
+    },
+    stateDirectory: directory,
+    generation: 'owner',
+  })
+  try {
+    const pending = platform.withExactProviderGeneration!('provider', adapter =>
+      adapter.submitTurn({
+        session: { providerId: 'provider', remoteSessionId: 'task' },
+        message: 'one message',
+      }))
+    await vi.waitFor(() => expect(dispatched).toHaveBeenCalledOnce())
+    instance = undefined
+    finish({ turn: { id: 'turn' } })
+    expect(await pending).toMatchObject({ ok: false, error: { code: 'adapter-failure' } })
+    const result = await pending
+    expect(!result.ok && result.error.retryable).not.toBe(true)
+    expect(dispatched).toHaveBeenCalledOnce()
+  } finally {
+    await platform.close()
+    await rm(directory, { recursive: true, force: true })
+  }
+})

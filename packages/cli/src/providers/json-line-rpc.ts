@@ -33,6 +33,7 @@ export interface JsonLineRpcClientOptions {
   readonly timeoutMs: number
   readonly maxLineBytes?: number
   readonly onProtocolError?: (error: Error) => void
+  readonly onClose?: () => void
   readonly onNotification?: (method: string, params: unknown) => void
   readonly onRequest?: (method: string, params: unknown, requestId: string | number) => unknown | Promise<unknown>
 }
@@ -124,6 +125,7 @@ export class JsonLineRpcClient {
     this.options.input.off('end', this.onInputEnd)
     this.options.output.off('error', this.onOutputError)
     this.failPending(new JsonLineRpcError(reason))
+    this.options.onClose?.()
   }
 
   private readonly onData = (chunk: Buffer | string): void => {

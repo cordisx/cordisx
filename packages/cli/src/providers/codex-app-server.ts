@@ -21,6 +21,8 @@ export interface CodexAppServerOptions {
 
 export interface CodexAppServerRpc {
   readonly generation: string
+  /** Resolves when this connection is no longer usable, including an unexpected transport failure. */
+  readonly disconnected?: Promise<void>
   request<Result>(method: string, params: unknown, signal?: AbortSignal): Promise<Result>
   requestWithReceipt?<Result>(
     method: string,
@@ -85,6 +87,8 @@ export function localCodexAppServerArguments(
 
 class SpawnedCodexAppServer implements CodexAppServerRpc {
   readonly generation = randomUUID()
+  private resolveDisconnected!: () => void
+  readonly disconnected = new Promise<void>(resolve => this.resolveDisconnected = resolve)
   private closed = false
   private readonly rpc: JsonLineRpcClient
   private readonly notifications = new Set<(method: string, params: unknown) => void>()
@@ -98,6 +102,7 @@ class SpawnedCodexAppServer implements CodexAppServerRpc {
       input: child.stdout,
       output: child.stdin,
       timeoutMs,
+      onClose: () => this.resolveDisconnected(),
       onNotification: (method, params) => {
         for (const listener of this.notifications) listener(method, params)
       },

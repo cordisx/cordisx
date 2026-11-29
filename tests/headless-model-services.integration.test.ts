@@ -71,8 +71,12 @@ it('starts the actual headless composition with all declared routes and only the
     const fixture = `#!${process.execPath}
 if(process.argv.includes('--version')) { console.log('codex-cli 0.149.1'); process.exit(0) }
 const {createInterface}=await import('node:readline');
+const fs=await import('node:fs'), path=await import('node:path');
+const pidFile=path.join(process.env.CODEX_HOME,'fixture.pid'), stopFile=path.join(process.env.CODEX_HOME,'fixture-stop');
+fs.writeFileSync(pidFile,String(process.pid));
 createInterface({input:process.stdin}).on('line',line=>{
   const m=JSON.parse(line);if(m.method==='initialized')return;
+  if(m.method==='model/list' && fs.existsSync(stopFile)) { fs.unlinkSync(stopFile); process.exit(77) }
   const ready=process.env.FIRST_KEY==='saved-first'&&process.env.SECOND_KEY==='saved-second'
     &&process.env.THIRD_KEY==='saved-third'&&process.env.UNRELATED_KEY===undefined;
   const result=m.method==='model/list'?{data:[{id:'native',model:'native',hidden:false,displayName:ready?'Credentials ready':'Credentials missing'}]}:{};
@@ -207,6 +211,13 @@ readline.createInterface({ input: process.stdin }).on('line', line => {
     }, { timeout: 10_000 })
     expect(consumer.bindings()[0]!.sessionId).toBe(sessionId)
     expect(JSON.parse(await readFile(path.join(project, 'acp-observed.json'), 'utf8')).pid).toBe(observed.pid)
+    const oldPid = Number(await readFile(path.join(codexHome, 'fixture.pid'), 'utf8'))
+    await writeFile(path.join(codexHome, 'fixture-stop'), 'stop')
+    await expect(service.platform.listModels({})).rejects.toThrow()
+    await vi.waitFor(async () => {
+      expect(await service!.platform.listModels({})).toMatchObject({ ok: true })
+      expect(Number(await readFile(path.join(codexHome, 'fixture.pid'), 'utf8'))).not.toBe(oldPid)
+    }, { timeout: 10_000 })
     await service.close()
     service = undefined
     await vi.waitFor(() => expect(() => process.kill(observed.pid, 0)).toThrow())

@@ -85,6 +85,9 @@ function iso(seconds: unknown): string | undefined {
 }
 
 function diagnostic(error: unknown): CordisXPlatformResult<never> {
+  if (error instanceof Error && error.message === 'SERVICE_RUNTIME_RESULT_UNKNOWN') {
+    return failure('adapter-failure', 'The service could not confirm whether the task operation completed.')
+  }
   if (error instanceof JsonLineRpcError && error.message.includes('timed out')) {
     return failure('timeout', 'Local Codex provider request timed out', true)
   }

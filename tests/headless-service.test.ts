@@ -69,6 +69,8 @@ const f = vi.hoisted(() => ({
   nativeInput: undefined as undefined | { readonly nativeVersion?: string },
   knownNewThreadDefault: false,
   nativeClosed: false,
+  disconnect: undefined as undefined | (() => void),
+  failBackendClose: false,
 }))
 vi.mock('../packages/cli/src/launcher/model-service-projection.js', async importOriginal => ({
   ...await importOriginal<typeof import('../packages/cli/src/launcher/model-service-projection.js')>(),
@@ -178,7 +180,9 @@ vi.mock('../packages/cli/src/launcher/headless-codex-backend.js', () => ({
     f.backendOptions = input as unknown as NonNullable<typeof f.backendOptions>
     f.backendReview = input
     f.events.push('backend-start')
+    const disconnected = new Promise<void>(resolve => f.disconnect = resolve)
     return {
+      disconnected,
       call: async () => ({}),
       models: async () => ({ providers: [{ providerId: 'openai', models: [] }] }),
       nativeRequest: async (method: string) =>
@@ -193,6 +197,8 @@ vi.mock('../packages/cli/src/launcher/headless-codex-backend.js', () => ({
       },
       close: async () => {
         f.events.push('backend-close')
+        if (f.failBackendClose) throw new Error('backend cleanup failed')
+        f.disconnect?.()
       },
     }
   },
@@ -258,6 +264,7 @@ vi.mock('../packages/cli/src/launcher/headless-native-authority.js', () => ({
   createHeadlessNativeAuthority: async () => ({
     authority: {
       request: () => ({}),
+      notification: (method: string) => f.events.push(method),
       execution: {
         bindReviewProvider: (provider: string) => {
           f.events.push(`review-bound:${provider}`)
@@ -313,6 +320,8 @@ describe('headless service lifecycle', () => {
     f.nativeInput = undefined
     f.knownNewThreadDefault = false
     f.nativeClosed = false
+    f.disconnect = undefined
+    f.failBackendClose = false
   })
   it('wires profile-owned external runtimes and closes them with the headless service', async () => {
     const service = await startHeadlessService({ ...input, environment: { PATH: '/fixture/bin' } })
@@ -353,6 +362,35 @@ describe('headless service lifecycle', () => {
     } finally {
       await service?.close()
       await rm(root, { recursive: true, force: true })
+    }
+  })
+  it.each([true, false])('reuses a new backend after disconnection with Channel enabled: %s', async enabled => {
+    f.enabled = enabled
+    const service = await startHeadlessService(input)
+    try {
+      expect(await service.platform.listModels({})).toMatchObject({ ok: true })
+      expect(f.events.filter(event => event === 'backend-start')).toHaveLength(1)
+      f.disconnect!()
+      await vi.waitFor(() => expect(f.events).toContain('backend-close'))
+      expect(f.events).toContain('cordisx/connection/closed')
+      const results = await Promise.all([service.platform.listModels({}), service.platform.listModels({})])
+      expect(results).toEqual([expect.objectContaining({ ok: true }), expect.objectContaining({ ok: true })])
+      expect(f.events.filter(event => event === 'backend-start')).toHaveLength(2)
+    } finally {
+      await service.close()
+    }
+  })
+  it('does not start a replacement when the previous owned backend could not be closed', async () => {
+    const service = await startHeadlessService(input)
+    try {
+      expect(await service.platform.listModels({})).toMatchObject({ ok: true })
+      f.failBackendClose = true
+      f.disconnect!()
+      await vi.waitFor(() => expect(f.events).toContain('backend-close'))
+      await expect(service.platform.listModels({})).rejects.toThrow('backend cleanup failed')
+      expect(f.events.filter(event => event === 'backend-start')).toHaveLength(1)
+    } finally {
+      await expect(service.close()).rejects.toThrow('Headless service cleanup failed')
     }
   })
   it('passes profile review routing to the native backend before ingress and closes its snapshot', async () => {

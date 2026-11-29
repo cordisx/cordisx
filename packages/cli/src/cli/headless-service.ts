@@ -6,6 +6,7 @@ import { CodexChatConfiguration } from '../launcher/codex-chat-configuration.js'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { execFile } from 'node:child_process'
+import { randomUUID } from 'node:crypto'
 import { promisify } from 'node:util'
 import { readServiceConfigState } from '../config/service-config.js'
 import { PackagePluginServiceConfigStore } from '../launcher/package-plugin-service-config.js'
@@ -141,12 +142,17 @@ export async function startHeadlessService(input: {
         | Promise<{
           backend: Awaited<ReturnType<typeof startHeadlessCodexBackend>>
           authority: Awaited<ReturnType<typeof createHeadlessNativeAuthority>>
+          instance: string
         }>
         | undefined
+      let activeBackend: Awaited<NonNullable<typeof backendStart>> | undefined
+      let retiredBackend = Promise.resolve()
       const ensureBackend = () => {
         if (closing) throw new Error('HEADLESS_SERVICE_CLOSED')
         if (!backendStart) {
           const attempt = (async () => {
+            await retiredBackend
+            if (closing) throw new Error('HEADLESS_SERVICE_CLOSED')
             const homeConfig = await loadHomeConfig(input.configPath)
             const prepared = prepareHeadlessModelServices(homeConfig, input.environment)
             const available = availableHeadlessModelServices(prepared, prepared.environment, input.report)
@@ -179,8 +185,35 @@ export async function startHeadlessService(input: {
                     ? await authority.authority.nativeRequest(method, params, next)
                     : await next(params),
               })
+              if (closing) {
+                await backend.close()
+                throw new Error('HEADLESS_SERVICE_CLOSED')
+              }
               authority.setReader(backend.nativeRequest)
-              return { backend, authority }
+              const started = { backend, authority, instance: randomUUID() }
+              activeBackend = started
+              void backend.disconnected?.then(() => {
+                if (closing || activeBackend !== started) return
+                activeBackend = undefined
+                backendStart = undefined
+                try {
+                  authority.authority.notification?.('cordisx/connection/closed', {})
+                } catch {
+                  input.report('CODEX_BACKEND_DISCONNECT_NOTIFY_FAILED')
+                }
+                retiredBackend = (async () => {
+                  try {
+                    await backend.close()
+                  } finally {
+                    await authority.close()
+                  }
+                })().catch(error => {
+                  input.report('CODEX_BACKEND_CLEANUP_FAILED')
+                  throw error
+                })
+                void retiredBackend.catch(() => undefined)
+              })
+              return started
             } catch (error) {
               await authority.close()
               throw error
@@ -200,6 +233,7 @@ export async function startHeadlessService(input: {
             return await headlessModelSelection(current.backend.models, () => execution)(operation, value)
           },
           nativeRequest: async (method, params) => await (await ensureBackend()).backend.nativeRequest(method, params),
+          instance: () => activeBackend?.instance,
         },
         stateDirectory: path.join(input.homeDir, 'apps', input.appId, 'profiles', input.profileId, 'platform-runtime'),
         generation: input.generation,
@@ -213,6 +247,7 @@ export async function startHeadlessService(input: {
             await current?.backend.close()
           } finally {
             await current?.authority.close()
+            await retiredBackend
           }
         }
       })
@@ -317,10 +352,13 @@ export async function startHeadlessService(input: {
     let reviewCatalog: Awaited<ReturnType<typeof prepareApprovalReviewCatalog>>
     let configuredRecoveryAvailable = false, forceNativeOpenAiForRecovery = false, resourcesPrepared = false
     let backendStart: Promise<NonNullable<typeof backend>> | undefined
+    let backendInstance: string | undefined
+    let retiredBackend = Promise.resolve()
     cleanup.push(async () => {
       const current = await backendStart?.catch(() => undefined)
       try {
         await current?.close()
+        await retiredBackend
       } finally {
         try {
           await reviewCatalog?.close()
@@ -424,6 +462,15 @@ export async function startHeadlessService(input: {
       if (closing) return Promise.reject(new Error('HEADLESS_SERVICE_CLOSED'))
       if (!backendStart) {
         const attempt = (async () => {
+          await retiredBackend
+          if (closing) throw new Error('HEADLESS_SERVICE_CLOSED')
+          if (resourcesPrepared) {
+            const currentVersion = await execFileAsync(input.codexExecutable, ['--version'], {
+              env: backendEnvironment,
+              timeout: 5_000,
+            }).then(value => value.stdout.trim()).catch(() => '')
+            if (currentVersion !== version) throw new Error('CODEX_BACKEND_VERSION_CHANGED')
+          }
           await prepareBackendResources()
           const started = await startHeadlessCodexBackend({
             codexExecutable: input.codexExecutable,
@@ -493,6 +540,23 @@ export async function startHeadlessService(input: {
             throw new Error('HEADLESS_SERVICE_CLOSED')
           }
           backend = started
+          backendInstance = randomUUID()
+          void started.disconnected?.then(() => {
+            if (closing || backend !== started) return
+            backend = undefined
+            backendInstance = undefined
+            backendStart = undefined
+            try {
+              authority.notification?.('cordisx/connection/closed', {})
+            } catch {
+              input.report('CODEX_BACKEND_DISCONNECT_NOTIFY_FAILED')
+            }
+            retiredBackend = started.close().catch(error => {
+              input.report('CODEX_BACKEND_CLEANUP_FAILED')
+              throw error
+            })
+            void retiredBackend.catch(() => undefined)
+          })
           return started
         })()
         backendStart = attempt
@@ -518,7 +582,7 @@ export async function startHeadlessService(input: {
     } as unknown as AgentBridge
     let externalTasks: import('./service-external-tasks.js').ServiceExternalTasks | undefined
     const platform = createServiceCodexPlatform({
-      backend: { models, nativeRequest },
+      backend: { models, nativeRequest, instance: () => backendInstance },
       stateDirectory: path.join(input.homeDir, 'apps', input.appId, 'profiles', input.profileId, 'platform-runtime'),
       generation: input.generation,
       externalTasks: () => externalTasks,

@@ -27,6 +27,8 @@ type Provider = {
 type Backend = {
   readonly models: (operation: string, value: unknown) => Promise<unknown>
   readonly nativeRequest: (method: NativeBridgeMethod, params: Readonly<Record<string, unknown>>) => Promise<unknown>
+  /** A backend replacement invalidates every adapter lease from the previous connection. */
+  readonly instance?: () => string | undefined
 }
 const methods = new Set([
   'thread/list',
@@ -51,6 +53,7 @@ export function createServiceCodexPlatform(input: {
 }): CordisXPlatformAdapter & { close(): Promise<void> } {
   let fleet: ProviderFleet | undefined
   let providerIds = ''
+  let fleetInstance: string | undefined
   let transition = Promise.resolve()
   let closed = false
 
@@ -71,40 +74,58 @@ export function createServiceCodexPlatform(input: {
     ) throw new Error('SERVICE_RUNTIME_UNAVAILABLE')
     return providers
   }
-  const connection = async (config: CodexProviderConfig): Promise<CodexAppServerRpc> => ({
-    generation: `${input.generation}:${createHash('sha256').update(config.id).digest('hex').slice(0, 16)}`,
-    async request<Result>(method: string, params: unknown): Promise<Result> {
-      if (closed || !params || typeof params !== 'object' || Array.isArray(params)) {
-        throw new Error('SERVICE_RUNTIME_UNAVAILABLE')
-      }
-      if (method === 'model/list') {
-        const provider = (await catalog()).find(item => item.providerId === config.id)
-        if (!provider) throw new Error('SERVICE_RUNTIME_UNAVAILABLE')
-        return {
-          data: provider.models.map(model => ({
-            id: model.id,
-            model: model.id,
-            displayName: model.label,
-            hidden: false,
-            isDefault: model.id === provider.defaultModelId,
-          })),
-          nextCursor: null,
-        } as Result
-      }
-      if (!methods.has(method)) throw new Error('SERVICE_RUNTIME_METHOD_UNAVAILABLE')
-      return await input.backend.nativeRequest(
-        method as NativeBridgeMethod,
-        params as Record<string, unknown>,
-      ) as Result
-    },
-    async close() {/* The service owns the shared backend. */},
-  })
+  const connection = async (config: CodexProviderConfig): Promise<CodexAppServerRpc> => {
+    const instance = input.backend.instance?.()
+    const current = () => !input.backend.instance || instance !== undefined && input.backend.instance() === instance
+    if (!current()) throw new Error('SERVICE_RUNTIME_UNAVAILABLE')
+    return {
+      generation: `${input.generation}:${
+        createHash('sha256').update(JSON.stringify([config.id, instance])).digest('hex').slice(0, 16)
+      }`,
+      async request<Result>(method: string, params: unknown): Promise<Result> {
+        if (closed || !current() || !params || typeof params !== 'object' || Array.isArray(params)) {
+          throw new Error('SERVICE_RUNTIME_UNAVAILABLE')
+        }
+        if (method === 'model/list') {
+          const provider = (await catalog()).find(item => item.providerId === config.id)
+          if (!provider || !current()) throw new Error('SERVICE_RUNTIME_UNAVAILABLE')
+          return {
+            data: provider.models.map(model => ({
+              id: model.id,
+              model: model.id,
+              displayName: model.label,
+              hidden: false,
+              isDefault: model.id === provider.defaultModelId,
+            })),
+            nextCursor: null,
+          } as Result
+        }
+        if (!methods.has(method)) throw new Error('SERVICE_RUNTIME_METHOD_UNAVAILABLE')
+        const effect = method !== 'thread/read' && method !== 'thread/list'
+        try {
+          const result = await input.backend.nativeRequest(
+            method as NativeBridgeMethod,
+            params as Record<string, unknown>,
+          ) as Result
+          if (!current()) throw new Error('SERVICE_RUNTIME_UNAVAILABLE')
+          return result
+        } catch (error) {
+          if (effect) throw new Error('SERVICE_RUNTIME_RESULT_UNKNOWN')
+          throw error
+        }
+      },
+      async close() {/* The service owns the shared backend. */},
+    }
+  }
   const ensure = async (): Promise<ProviderFleet> => {
     let result!: ProviderFleet
     const task = transition.then(async () => {
       if (closed) throw new Error('SERVICE_RUNTIME_UNAVAILABLE')
       const providers = await catalog()
-      const key = JSON.stringify(providers.map(provider => provider.providerId).sort())
+      const instance = input.backend.instance?.()
+      if (input.backend.instance && !instance) throw new Error('SERVICE_RUNTIME_UNAVAILABLE')
+      const current = () => !input.backend.instance || input.backend.instance() === instance
+      const key = JSON.stringify([providers.map(provider => provider.providerId).sort(), instance])
       if (!fleet || key !== providerIds) {
         const configs: LocalCodexProviderConfig[] = providers.map(provider => ({
           id: provider.providerId,
@@ -116,14 +137,25 @@ export function createServiceCodexPlatform(input: {
           enabled: true,
           timeoutMs: 30_000,
         }))
-        if (!fleet) fleet = await ProviderFleet.create(configs, { startServer: connection })
-        else {
+        if (!fleet) {
+          const candidate = await ProviderFleet.create(configs, { startServer: connection })
+          if (!current() || closed) {
+            await candidate.close()
+            throw new Error('SERVICE_RUNTIME_UNAVAILABLE')
+          }
+          fleet = candidate
+        } else {
           const replacement = await fleet.reconfigure(configs)
+          if (!current() || closed) {
+            await replacement.rollback()
+            throw new Error('SERVICE_RUNTIME_UNAVAILABLE')
+          }
           await replacement.finalize()
         }
         providerIds = key
+        fleetInstance = instance
       }
-      if (closed) throw new Error('SERVICE_RUNTIME_UNAVAILABLE')
+      if (closed || !current()) throw new Error('SERVICE_RUNTIME_UNAVAILABLE')
       result = fleet
     })
     transition = task.catch(() => undefined)
@@ -210,7 +242,11 @@ export function createServiceCodexPlatform(input: {
   })
   return {
     status: () => {
-      const status = closed ? undefined : fleet?.status()
+      const status = closed || input.backend.instance && (
+            !input.backend.instance() || input.backend.instance() !== fleetInstance
+          )
+        ? undefined
+        : fleet?.status()
       const owner = input.externalTasks?.()
       const externalCapabilities: CordisXPlatformCapability[] = []
       if (!closed && owner && owner.externalTaskSummaries().length > 0 && owner === input.externalTasks?.()) {

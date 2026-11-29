@@ -10,6 +10,7 @@ type NativeReader = (method: NativeBridgeMethod, params: Readonly<Record<string,
 interface ChatControl {
   received(message: Record<string, unknown>): void
   respond(message: Record<string, unknown>): Promise<unknown>
+  disconnect(): void
   dispose(): void
 }
 const record = (value: unknown): Record<string, unknown> =>
@@ -90,6 +91,14 @@ export async function createHeadlessNativeAuthority(input: {
       })
     },
     notification: (method, params) => {
+      if (method === 'cordisx/connection/closed') {
+        control.disconnect()
+        for (const request of pending.values()) request.reject(new Error('HEADLESS_BACKEND_DISCONNECTED'))
+        pending.clear()
+        workMode.clear()
+        for (const listener of continuationListeners) listener(method, {})
+        return
+      }
       control.received({ method, params })
       const value = record(params)
       if (method === 'thread/closed' && typeof value.threadId === 'string') workMode.forget(value.threadId)
