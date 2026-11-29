@@ -1,5 +1,6 @@
 import type { CordisXPluginActivationRecordV1 } from '../plugin-lifecycle-contracts.js'
 import type { ManagedServiceUICapabilityMutation } from '../launcher/plugin-lifecycle-model.js'
+import { MAX_MANAGED_SERVICE_UI_REQUEST_BYTES } from '../launcher/managed-service-ui-rpc.js'
 
 /** Reject any service UI capability that is not bound to this owner's active package. */
 export function parseNativeManagedServiceCapabilities(
@@ -28,4 +29,35 @@ export function parseNativeManagedServiceCapabilities(
       ...(item.startup === true ? { startup: true as const } : {}),
     }
   })
+}
+
+/** Return a bounded failure to the requesting document when the owner rejects a read. */
+export function createNativeManagedServiceUIBinding(owner: {
+  managedServiceUI(
+    operation: { readonly kind: 'managed-ui-read'; readonly payload: string },
+    signal?: AbortSignal,
+  ): Promise<unknown>
+}) {
+  return {
+    async handleBindingValue(payload: string, signal?: AbortSignal): Promise<Record<string, unknown>> {
+      let requestId = 'invalid'
+      try {
+        if (Buffer.byteLength(payload) > MAX_MANAGED_SERVICE_UI_REQUEST_BYTES) throw new Error('unavailable')
+        const value: unknown = JSON.parse(payload)
+        if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('unavailable')
+        const candidate = (value as Record<string, unknown>).requestId
+        if (typeof candidate !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9._:-]{0,255}$/u.test(candidate)) {
+          throw new Error('unavailable')
+        }
+        requestId = candidate
+        const response = await owner.managedServiceUI({ kind: 'managed-ui-read', payload }, signal)
+        if (!response || typeof response !== 'object' || Array.isArray(response)) throw new Error('unavailable')
+        const result = response as Record<string, unknown>
+        if (result.requestId !== requestId || typeof result.ok !== 'boolean') throw new Error('unavailable')
+        return result
+      } catch {
+        return { requestId, ok: false, code: 'owner-unavailable' }
+      }
+    },
+  }
 }

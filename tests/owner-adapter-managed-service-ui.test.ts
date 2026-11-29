@@ -1,7 +1,10 @@
 import { expect, it, vi } from 'vitest'
 import { createManagerManagedServiceUIBridge } from '../packages/cli/src/cli/manager-managed-service-ui.js'
 import { createOwnerAdapterManagedServiceUI } from '../packages/cli/src/cli/owner-adapter-managed-service-ui.js'
-import { parseNativeManagedServiceCapabilities } from '../packages/cli/src/cli/owner-adapter-native-managed-ui.js'
+import {
+  createNativeManagedServiceUIBinding,
+  parseNativeManagedServiceCapabilities,
+} from '../packages/cli/src/cli/owner-adapter-native-managed-ui.js'
 
 it('issues per-adapter aliases for active packages and reads through the owner', async () => {
   const token = 'owner-private-' + 'a'.repeat(64)
@@ -102,4 +105,18 @@ it('never dispatches a service action through the native read bridge', async () 
     live: () => true,
   })).rejects.toThrow('adapter-managed-ui-unavailable')
   expect(dispatch).not.toHaveBeenCalled()
+})
+
+it('returns a matching unavailable receipt when a managed UI read or action fails', async () => {
+  const binding = createNativeManagedServiceUIBinding({
+    managedServiceUI: async () => {
+      throw new Error('private')
+    },
+  })
+  expect(await binding.handleBindingValue(JSON.stringify({ requestId: 'request-1' }))).toEqual({
+    requestId: 'request-1',
+    ok: false,
+    code: 'owner-unavailable',
+  })
+  expect(await binding.handleBindingValue('{')).toEqual({ requestId: 'invalid', ok: false, code: 'owner-unavailable' })
 })

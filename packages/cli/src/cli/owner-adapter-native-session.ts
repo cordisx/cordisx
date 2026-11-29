@@ -27,7 +27,10 @@ import { type CordisXCliRuntime, pluginIdentities } from './run-support.js'
 import type { PreparedRunCommand } from './run-command-dispatch.js'
 import { rendererAgentContext } from './renderer-agent-context.js'
 import { buildRendererComposition, loadActiveBrowserGraphs } from './renderer-composition.js'
-import { parseNativeManagedServiceCapabilities } from './owner-adapter-native-managed-ui.js'
+import {
+  createNativeManagedServiceUIBinding,
+  parseNativeManagedServiceCapabilities,
+} from './owner-adapter-native-managed-ui.js'
 
 export async function readNativeOwnerConfig(configPath: string) {
   return await loadValidatedConfigDocument(configPath, 'home config', value => ({
@@ -243,15 +246,7 @@ export async function createOwnerAdapterNativeSession(input: {
       hasLoopbackGraph: renderer.hasLoopbackGraph,
       pluginArtifactOrigin: artifacts.origin,
       ...(managedServiceCapabilities.length === 0 ? {} : {
-        managedServiceUI: {
-          handleBindingValue: async (value: string, signal?: AbortSignal) => {
-            const response = await owner.managedServiceUI({ kind: 'managed-ui-read', payload: value }, signal)
-            if (!response || typeof response !== 'object' || Array.isArray(response)) {
-              throw new Error('adapter-managed-ui-unavailable')
-            }
-            return response as Record<string, unknown>
-          },
-        },
+        managedServiceUI: createNativeManagedServiceUIBinding(owner),
       }),
       productionGraphBootstrap: graphBootstrap,
       agentHistoryBridgeToken: renderer.agentHistoryBridgeToken,
