@@ -43,6 +43,7 @@ interface AppServerThread {
   readonly id?: unknown
   readonly preview?: unknown
   readonly modelProvider?: unknown
+  readonly model?: unknown
   readonly createdAt?: unknown
   readonly updatedAt?: unknown
   readonly status?: unknown
@@ -715,7 +716,10 @@ export class LocalCodexProviderAdapter implements ProviderConnection {
     const id = string(thread?.id)
     const cwd = string(thread?.cwd)
     if (id === undefined || cwd === undefined || thread.modelProvider !== this.sourceProviderId()) return undefined
-    const modelId = await this.modelIndex.get(id) ?? 'unknown'
+    const nativeModel = string(thread.model)
+    const modelId = nativeModel === undefined
+      ? await this.modelIndex.get(id) ?? 'unknown'
+      : this.publicModelId(nativeModel)
     const title = string(thread.name) ?? string(thread.preview)
     const createdAt = iso(thread.createdAt)
     const updatedAt = iso(thread.updatedAt)
