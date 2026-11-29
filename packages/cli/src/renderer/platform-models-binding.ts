@@ -92,8 +92,10 @@ class StandaloneModelStatusAdapter extends UnavailableCodexHostAdapter {
     return {
       hostId: 'cordisx-service',
       hostName: 'CordisX Service',
-      mode: 'read-only',
-      supportedCapabilities: this.tasksAvailable ? ['models.read', 'tasks.catalog.read'] : ['models.read'],
+      mode: this.tasksAvailable ? 'read-write' : 'read-only',
+      supportedCapabilities: this.tasksAvailable
+        ? ['models.read', 'tasks.catalog.read', 'tasks.content.read', 'tasks.create', 'turns.submit']
+        : ['models.read'],
       diagnostics: [],
       secondConnectionCreated: false,
       rawBridgeExposed: false,

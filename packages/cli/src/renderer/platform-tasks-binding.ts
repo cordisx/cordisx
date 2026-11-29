@@ -26,6 +26,15 @@ export class BrowserPlatformTasksBridge {
     authorizationRequestId: string,
     input: CordisXTasksListInput,
   ): Promise<CordisXPlatformResult<CordisXSessionPage>> {
+    return await this.run('list', token, authorizationRequestId, input)
+  }
+
+  async run<Value>(
+    operation: 'list' | 'read' | 'create' | 'submit',
+    token: string,
+    authorizationRequestId: string,
+    input: unknown,
+  ): Promise<CordisXPlatformResult<Value>> {
     const unavailable = {
       ok: false as const,
       error: { code: 'adapter-unavailable' as const, message: 'Service task catalog unavailable' },
@@ -40,7 +49,7 @@ export class BrowserPlatformTasksBridge {
       }, 15_000)
       this.pending.set(requestId, { resolve, timer })
       try {
-        this.binding(JSON.stringify({ version: 1, requestId, token, authorizationRequestId, input }))
+        this.binding(JSON.stringify({ version: 1, requestId, token, authorizationRequestId, operation, input }))
       } catch {
         clearTimeout(timer)
         this.pending.delete(requestId)
@@ -48,7 +57,7 @@ export class BrowserPlatformTasksBridge {
       }
     })
     if (!result || typeof result !== 'object' || !('ok' in result)) return unavailable
-    return result as CordisXPlatformResult<CordisXSessionPage>
+    return result as CordisXPlatformResult<Value>
   }
 
   private readonly receive = (payload: string): void => {

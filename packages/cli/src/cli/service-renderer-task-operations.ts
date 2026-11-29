@@ -1,0 +1,271 @@
+import type {
+  CordisXPlatformCapability,
+  CordisXPlatformSessionRef,
+  CordisXTaskCreateInput,
+  CordisXTaskReadInput,
+  CordisXTasksListInput,
+  CordisXTurnSubmitInput,
+} from '../contracts.js'
+import {
+  CORDISX_PERMISSION_POLICY_SCHEMA_V2,
+  type CordisXPermissionPolicyRecordV2,
+  type CordisXPermissionScopeV2,
+} from '../permission-contracts.js'
+import { CORDISX_CAPABILITY_CATALOG_VERSION } from '../capability-risk-catalog.js'
+import { normalizePermissionPolicyRecordV2, permissionSecurityFingerprint } from '../permission-model-v2.js'
+import { isPermissionPolicyRecordV2 } from '../permission-persistence.js'
+import { exactPolicyDeclaration } from '../runtime-exact-policy.js'
+import { isRuntimeExactRequestDeclaration } from '../runtime-exact-request-permissions.js'
+import type { CordisXPlatformAdapter } from '../renderer/platform/platform-service.js'
+import type { RequestedScope } from '../renderer/platform/platform-permission-store.js'
+import {
+  materializeRuntimeExactScope,
+  normalizeAbsoluteCwd,
+} from '../renderer/platform/platform-runtime-exact-scope.js'
+import { normalizePluginManifest } from '../renderer/platform/platform-manifest.js'
+import { scopeAllows } from '../renderer/platform/platform-permission-types.js'
+import { withDeclaredRuntimeAskPolicies } from './permission-decision-history.js'
+
+export type ServiceTaskRequest =
+  | {
+    readonly kind: 'list'
+    readonly capability: 'tasks.catalog.read'
+    readonly input: CordisXTasksListInput
+    readonly requested: RequestedScope
+  }
+  | {
+    readonly kind: 'read'
+    readonly capability: 'tasks.content.read'
+    readonly input: CordisXTaskReadInput
+    readonly requested: RequestedScope
+  }
+  | {
+    readonly kind: 'create'
+    readonly capability: 'tasks.create'
+    readonly input: CordisXTaskCreateInput
+    readonly requested: RequestedScope
+  }
+  | {
+    readonly kind: 'submit'
+    readonly capability: 'turns.submit'
+    readonly input: CordisXTurnSubmitInput
+    readonly requested: RequestedScope
+  }
+
+const invalid = (): never => {
+  throw new Error('renderer-tasks-unavailable')
+}
+const object = (value: unknown): Record<string, unknown> => {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return invalid()
+  return value as Record<string, unknown>
+}
+const only = (value: Record<string, unknown>, keys: readonly string[]) => {
+  if (Object.keys(value).some(key => !keys.includes(key))) invalid()
+}
+const text = (value: unknown, max = 4096): value is string =>
+  typeof value === 'string' && value.trim() !== '' && value.length <= max
+  && !/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/u.test(value)
+const provider = (value: unknown): value is string =>
+  typeof value === 'string' && /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/u.test(value)
+const session = (value: unknown): CordisXPlatformSessionRef => {
+  const ref = object(value)
+  only(ref, ['providerId', 'remoteSessionId'])
+  if (!provider(ref.providerId) || !text(ref.remoteSessionId, 256)) return invalid()
+  return { providerId: ref.providerId, remoteSessionId: ref.remoteSessionId }
+}
+
+/** Validate request shape before touching the owner or native runtime. */
+export function parseServiceTaskRequest(kind: unknown, value: unknown): ServiceTaskRequest {
+  const input = object(value)
+  if (kind === undefined || kind === 'list') {
+    only(input, ['providerIds', 'cwd', 'searchTerm', 'cursor', 'limit'])
+    if (
+      input.providerIds !== undefined && (!Array.isArray(input.providerIds) || input.providerIds.length > 32
+        || input.providerIds.some(id => !provider(id)) || new Set(input.providerIds).size !== input.providerIds.length)
+    ) invalid()
+    if (
+      input.cwd !== undefined && (typeof input.cwd !== 'string' || input.cwd.length > 4096
+        || normalizeAbsoluteCwd(input.cwd, process.platform === 'win32' ? 'win32' : 'posix') === undefined)
+    ) invalid()
+    if (
+      input.searchTerm !== undefined && !text(input.searchTerm) || input.cursor !== undefined && !text(input.cursor)
+    ) invalid()
+    if (
+      input.limit !== undefined
+      && (!Number.isInteger(input.limit) || Number(input.limit) < 1 || Number(input.limit) > 500)
+    ) invalid()
+    const list = input as CordisXTasksListInput
+    return {
+      kind: 'list',
+      capability: 'tasks.catalog.read',
+      input: list,
+      requested: {
+        ...(list.providerIds === undefined ? {} : { providerIds: list.providerIds }),
+        ...(list.cwd === undefined ? {} : { cwd: list.cwd }),
+      },
+    }
+  }
+  if (kind === 'create') {
+    only(input, ['model', 'cwd', 'initialMessage'])
+    const model = object(input.model)
+    only(model, ['providerId', 'modelId'])
+    const cwd = normalizeAbsoluteCwd(input.cwd, process.platform === 'win32' ? 'win32' : 'posix')
+    if (
+      !provider(model.providerId) || !text(model.modelId, 256) || cwd === undefined || cwd.length > 4096
+      || input.initialMessage !== undefined && !text(input.initialMessage, 192 * 1024)
+    ) return invalid()
+    const modelRef = { providerId: model.providerId, modelId: model.modelId }
+    return {
+      kind,
+      capability: 'tasks.create',
+      input: {
+        model: modelRef,
+        cwd,
+        ...(input.initialMessage === undefined ? {} : { initialMessage: input.initialMessage as string }),
+      },
+      requested: { providerId: modelRef.providerId, model: modelRef, cwd },
+    }
+  }
+  if (kind === 'read' || kind === 'submit') {
+    only(input, kind === 'read' ? ['session'] : ['session', 'message'])
+    const ref = session(input.session)
+    const requested = { providerId: ref.providerId, session: ref }
+    if (kind === 'read') return { kind, capability: 'tasks.content.read', input: { session: ref }, requested }
+    if (!text(input.message, 192 * 1024)) return invalid()
+    return { kind, capability: 'turns.submit', input: { session: ref, message: input.message }, requested }
+  }
+  return invalid()
+}
+
+const unavailable = {
+  ok: false as const,
+  error: { code: 'adapter-unavailable' as const, message: 'Service task unavailable' },
+}
+const uncertain = {
+  ok: false as const,
+  error: {
+    code: 'adapter-failure' as const,
+    message: 'The service could not confirm whether the task operation completed.',
+    retryable: false,
+  },
+}
+
+/** The owner rechecks target, policy scope and generation before returning data or dispatching effects. */
+export async function executeServiceTaskRequest(input: {
+  readonly request: ServiceTaskRequest
+  readonly scope: CordisXPermissionScopeV2
+  readonly platform: Pick<CordisXPlatformAdapter, 'listTasks' | 'listModels' | 'readTask' | 'createTask' | 'submitTurn'>
+  readonly current: () => boolean
+  readonly markEffect: () => void
+}): Promise<unknown> {
+  const { request, scope, platform, current } = input
+  const supportedScope = request.kind === 'create' ? ['providers', 'cwdRoots'] : ['providers', 'cwdRoots', 'sessions']
+  if (Object.keys(scope).some(key => !supportedScope.includes(key))) return unavailable
+  if (!scopeAllows(scope, request.requested) || !current()) return unavailable
+  if (request.kind === 'list') {
+    const result = await platform.listTasks(request.input)
+    if (!current()) return unavailable
+    return result.ok
+      ? {
+        ...result,
+        value: {
+          ...result.value,
+          sessions: result.value.sessions.filter(item =>
+            typeof item.ref?.providerId === 'string' && typeof item.ref.remoteSessionId === 'string'
+            && typeof item.cwd === 'string'
+            && scopeAllows(scope, { providerId: item.ref.providerId, cwd: item.cwd, session: item.ref })
+          ),
+        },
+      }
+      : result
+  }
+  if (request.kind === 'create') {
+    const models = await platform.listModels({ providerIds: [request.input.model.providerId] })
+    if (
+      !models.ok || !current()
+      || !models.value.models.some(item =>
+        item.ref.providerId === request.input.model.providerId
+        && item.ref.modelId === request.input.model.modelId
+      )
+    ) return unavailable
+    input.markEffect()
+    const created = await platform.createTask({ model: request.input.model, cwd: request.input.cwd })
+    if (!created.ok) return uncertain
+    if (
+      created.value.ref.providerId !== request.input.model.providerId
+      || created.value.model.providerId !== request.input.model.providerId
+      || !scopeAllows(scope, { ...request.requested, cwd: created.value.cwd })
+    ) return uncertain
+    if (!request.input.initialMessage) return { ok: true, value: { status: 'created', session: created.value } }
+    if (!current()) {
+      return {
+        ok: true,
+        value: {
+          status: 'created-initial-turn-failed',
+          session: created.value,
+          error: { code: 'initial-turn-failed', message: 'The service authorization changed before the initial turn.' },
+        },
+      }
+    }
+    const turn = await platform.submitTurn({ session: created.value.ref, message: request.input.initialMessage })
+    return turn.ok
+      ? { ok: true, value: { status: 'created', session: created.value, initialTurn: turn.value } }
+      : {
+        ok: true,
+        value: {
+          status: 'created-initial-turn-failed',
+          session: created.value,
+          error: { code: 'initial-turn-failed', message: 'The initial turn could not be confirmed.' },
+        },
+      }
+  }
+  const target = await platform.readTask({ session: request.input.session })
+  if (
+    !target.ok || !current() || target.value.ref.providerId !== request.input.session.providerId
+    || target.value.ref.remoteSessionId !== request.input.session.remoteSessionId
+    || target.value.model.providerId !== request.input.session.providerId
+    || !scopeAllows(scope, { ...request.requested, cwd: target.value.cwd })
+  ) return unavailable
+  if (request.kind === 'read') return target
+  input.markEffect()
+  const result = await platform.submitTurn(request.input)
+  return result.ok ? result : uncertain
+}
+
+export function ownerTaskPolicy(input: {
+  readonly request: ServiceTaskRequest
+  readonly manifest: unknown
+  readonly identity: { readonly id: string; readonly source: string }
+  readonly profileId: string
+}): CordisXPermissionPolicyRecordV2 {
+  const capability: CordisXPlatformCapability = input.request.capability
+  const staticRecords = withDeclaredRuntimeAskPolicies([], input.profileId, input.identity, input.manifest)
+    .filter(record => isPermissionPolicyRecordV2(record) && record.key.capability === capability)
+  if (staticRecords.length === 1 && isPermissionPolicyRecordV2(staticRecords[0]!)) return staticRecords[0]!
+  if (staticRecords.length !== 0) return invalid()
+  const manifest = normalizePluginManifest(input.manifest, input.identity.id)
+  if (
+    manifest.schemaVersion === 1
+    || !manifest.capabilities.some(item => item.name === capability && isRuntimeExactRequestDeclaration(item))
+  ) return invalid()
+  const scope = materializeRuntimeExactScope(
+    capability,
+    input.request.requested,
+    process.platform === 'win32' ? 'win32' : 'posix',
+  )
+  if (!scope) return invalid()
+  const declaration = exactPolicyDeclaration(capability, scope, new Set([capability]))
+  if (!declaration) return invalid()
+  return normalizePermissionPolicyRecordV2({
+    $schema: CORDISX_PERMISSION_POLICY_SCHEMA_V2,
+    schemaVersion: 2,
+    key: {
+      profileId: input.profileId,
+      identity: { pluginId: input.identity.id, source: input.identity.source },
+      capability,
+      scope: declaration.scope,
+      securityFingerprint: permissionSecurityFingerprint(CORDISX_CAPABILITY_CATALOG_VERSION, declaration),
+    },
+    policy: 'ask',
+  })
+}

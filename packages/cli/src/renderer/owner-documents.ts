@@ -457,6 +457,20 @@ export class CordisXOwnerDocumentBroker {
     return await this.#tasks.list(token, requestId, input)
   }
 
+  async runTask<Value>(
+    identity: { readonly id: string; readonly source: string },
+    moduleGeneration: string,
+    requestId: string,
+    operation: 'read' | 'create' | 'submit',
+    input: unknown,
+  ): Promise<import('../contracts.js').CordisXPlatformResult<Value>> {
+    const token = this.#bindings.get(identityKey(identity, moduleGeneration))
+    if (!token || !this.#tasks) {
+      return { ok: false, error: { code: 'adapter-unavailable', message: 'Service task unavailable' } }
+    }
+    return await this.#tasks.run(operation, token, requestId, input)
+  }
+
   bind(input: BoundOwnerDocumentInput): CordisXOwnerDocumentsV1 & { dispose(): void } {
     let client!: BoundOwnerDocuments
     client = new BoundOwnerDocuments(
