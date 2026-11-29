@@ -184,6 +184,45 @@ it('records a turn before dispatch, stores only its final segment, and refuses d
   }
 })
 
+it('interrupts only the authorized active turn and waits for the runtime confirmation', async () => {
+  const f = await fixture()
+  try {
+    const started = await f.start()
+    const sessionId = started.sessionId!, turnId = started.turnId!
+    expect(await f.sessions.interrupt(sessionId, 'another-turn', () => true)).toEqual({ status: 'unavailable' })
+    expect(await f.sessions.interrupt(sessionId, turnId, () => false)).toEqual({ status: 'unavailable' })
+    expect(f.worker.transport.notify).not.toHaveBeenCalled()
+    const stopping = f.sessions.interrupt(sessionId, turnId, () => true)
+    expect(f.worker.transport.notify).toHaveBeenCalledWith('session/cancel', { sessionId: 'native-session' })
+    expect(await f.sessions.interrupt(sessionId, turnId, () => true)).toEqual({ status: 'unavailable' })
+    f.resolve({ stopReason: 'cancelled' })
+    expect(await stopping).toEqual({ status: 'interrupted', turnId })
+    expect(f.sessions.completion(sessionId, turnId, false)).toEqual({ state: 'failed', code: 'CANCELLED' })
+  } finally {
+    f.resolve({ stopReason: 'cancelled' })
+    await f.sessions.close()
+    await f.store.close()
+    await rm(f.root, { recursive: true, force: true })
+  }
+})
+
+it('does not claim an interruption when the runtime finishes normally', async () => {
+  const f = await fixture()
+  try {
+    const started = await f.start()
+    const stopping = f.sessions.interrupt(started.sessionId!, started.turnId!, () => true)
+    f.resolve({ stopReason: 'end_turn' })
+    expect(await stopping).toEqual({ status: 'unknown' })
+    expect(f.sessions.completion(started.sessionId!, started.turnId!, false)).toEqual({ state: 'completed' })
+    expect(f.worker.transport.notify).toHaveBeenCalledOnce()
+  } finally {
+    f.resolve({ stopReason: 'end_turn' })
+    await f.sessions.close()
+    await f.store.close()
+    await rm(f.root, { recursive: true, force: true })
+  }
+})
+
 it.each([true, false])('checks native image support before dispatch: %s', async supported => {
   const f = await fixture()
   ;(f.worker as unknown as { supportsImageInput: () => boolean }).supportsImageInput = () => supported

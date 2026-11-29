@@ -5,7 +5,7 @@ import type {
   CordisXPlatformAdapter,
   CordisXPlatformMutationFence,
 } from '../renderer/platform/platform-service.js'
-import type { CordisXTurnSubmitInput } from '../contracts.js'
+import type { CordisXTurnControlInput, CordisXTurnSubmitInput } from '../contracts.js'
 import type { CodexAppServerRpc } from '../providers/codex-app-server.js'
 import type { CodexProviderConfig, LocalCodexProviderConfig } from '../providers/contracts.js'
 import { ProviderFleet } from '../providers/fleet.js'
@@ -143,6 +143,17 @@ export function createServiceCodexPlatform(input: {
       isCurrent: () => owner === input.externalTasks?.() && fence.isCurrent(),
     })
   }
+  const controlExternal = async (
+    owner: ServiceExternalTasks | undefined,
+    value: CordisXTurnControlInput,
+    fence: CordisXPlatformMutationFence | undefined,
+  ) => {
+    if (!owner?.externalTaskControl || !fence || owner !== input.externalTasks?.()) return externalWriteUnavailable()
+    return await owner.externalTaskControl(value, {
+      source: fence.source,
+      isCurrent: () => owner === input.externalTasks?.() && fence.isCurrent(),
+    })
+  }
   const unavailable = async () => failure('adapter-unavailable', 'The task provider is unavailable')
   const externalOnly: CordisXExactProviderAdapter = {
     listModels: unavailable,
@@ -170,9 +181,12 @@ export function createServiceCodexPlatform(input: {
       isChannelExternalSession(value.session.remoteSessionId)
         ? await submitExternal(owner, value, fence)
         : await base.submitTurn(value),
-    controlTurn: async (value: Parameters<CordisXExactProviderAdapter['controlTurn']>[0]) =>
+    controlTurn: async (
+      value: Parameters<CordisXExactProviderAdapter['controlTurn']>[0],
+      fence?: CordisXPlatformMutationFence,
+    ) =>
       isChannelExternalSession(value.session.remoteSessionId)
-        ? externalWriteUnavailable()
+        ? await controlExternal(owner, value, fence)
         : await base.controlTurn(value),
   })
   return {
@@ -209,9 +223,9 @@ export function createServiceCodexPlatform(input: {
       isChannelExternalSession(value.session.remoteSessionId)
         ? await submitExternal(input.externalTasks?.(), value, fence)
         : await (await ensure()).submitTurn(value),
-    controlTurn: async value =>
+    controlTurn: async (value, fence) =>
       isChannelExternalSession(value.session.remoteSessionId)
-        ? externalWriteUnavailable()
+        ? await controlExternal(input.externalTasks?.(), value, fence)
         : await (await ensure()).controlTurn(value),
     withExactProviderGeneration: async (providerId, operation) => {
       const owner = input.externalTasks?.()

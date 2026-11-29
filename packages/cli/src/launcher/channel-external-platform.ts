@@ -3,6 +3,8 @@ import type {
   CordisXPlatformSessionRef,
   CordisXSessionProjection,
   CordisXSessionSummary,
+  CordisXTurnControlInput,
+  CordisXTurnControlOutcome,
   CordisXTurnProjection,
   CordisXTurnStart,
   CordisXTurnSubmitInput,
@@ -116,6 +118,36 @@ export function channelExternalTaskView(
             )
           }
           return { ...projection, turns }
+        },
+        externalTaskControl: async (
+          request: CordisXTurnControlInput,
+          fence: CordisXPlatformMutationFence,
+        ): Promise<CordisXPlatformResult<CordisXTurnControlOutcome>> => {
+          const owner = authority()
+          const current = () => {
+            try {
+              return !!owner && authority() === owner && fence.isCurrent() === true
+                && (fence.source === 'web' || fence.source === 'codex')
+            } catch {
+              return false
+            }
+          }
+          if (!owner || !current() || request.action !== 'interrupt') {
+            return failure('adapter-unavailable', 'The task control is unavailable')
+          }
+          const session = owner.sessions.record(request.session.remoteSessionId)
+          if (!session || session.providerId !== request.session.providerId) {
+            return failure('task-not-found', 'The Channel task is unavailable')
+          }
+          const result = await owner.sessions.interrupt(session.id, request.turnId, current)
+          return result.status === 'interrupted' && current()
+            ? { ok: true, value: { action: 'interrupt', session: request.session, turnId: result.turnId } }
+            : failure(
+              'adapter-unavailable',
+              result.status === 'unknown'
+                ? 'The runtime did not confirm the interruption'
+                : 'The task control is unavailable',
+            )
         },
         externalTaskSubmit: async (
           request: CordisXTurnSubmitInput,

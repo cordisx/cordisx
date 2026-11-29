@@ -1,5 +1,5 @@
 import { expect, it, vi } from 'vitest'
-import { ServiceExternalTaskPages } from '../packages/cli/src/cli/service-external-tasks.js'
+import { ServiceExternalTaskPages, type ServiceExternalTasks } from '../packages/cli/src/cli/service-external-tasks.js'
 import { createServiceCodexPlatform } from '../packages/cli/src/cli/service-codex-platform.js'
 import { channelExternalTaskRead } from '../packages/cli/src/launcher/channel-external-platform.js'
 import {
@@ -140,6 +140,52 @@ it('uses the Channel owner even when Codex has a provider with the same name', a
     })
     expect(retired).toMatchObject({ ok: false, error: { code: 'adapter-unavailable' } })
     expect(nativeRequest).not.toHaveBeenCalled()
+  } finally {
+    await platform.close()
+  }
+})
+
+it('routes an authorized client interruption to the exact Channel owner', async () => {
+  const external = task(ref.providerId, ref.remoteSessionId)
+  const control = vi.fn<NonNullable<ServiceExternalTasks['externalTaskControl']>>(async (_input, fence) => {
+    expect(fence.source).toBe('web')
+    expect(fence.isCurrent()).toBe(true)
+    return { ok: true as const, value: { action: 'interrupt' as const, session: ref, turnId: 'turn' } }
+  })
+  let owner = {
+    externalTaskSummaries: () => [external],
+    externalTaskRead: () => ({ ...external, turns: [] }),
+    externalTaskControl: control,
+  }
+  const platform = createServiceCodexPlatform({
+    backend: { models: async () => ({ providers: [] }), nativeRequest: vi.fn() as never },
+    stateDirectory: '/tmp/unused-external-platform',
+    generation: 'owner',
+    externalTasks: () => owner,
+  })
+  try {
+    const request = parseServiceTaskRequest('control-turn', { action: 'interrupt', session: ref, turnId: 'turn' })
+    const run = (current: () => boolean, scope: { sessions: (typeof ref)[] }) =>
+      platform.withExactProviderGeneration!('shared', adapter =>
+        executeServiceTaskRequest({
+          request,
+          scope,
+          platform: { ...adapter, listTasks: value => platform.listTasks(value) },
+          current,
+          source: 'web',
+          markEffect: vi.fn(),
+        }))
+    expect(await run(() => false, { sessions: [ref] })).toMatchObject({ ok: false })
+    expect(await run(() => true, { sessions: [{ ...ref, remoteSessionId: 'different' }] })).toMatchObject({ ok: false })
+    expect(control).not.toHaveBeenCalled()
+    expect(await run(() => true, { sessions: [ref] })).toMatchObject({ ok: true, value: { action: 'interrupt' } })
+    expect(control).toHaveBeenCalledOnce()
+    const stale = await platform.withExactProviderGeneration!('shared', adapter => {
+      owner = { ...owner }
+      return adapter.controlTurn({ action: 'interrupt', session: ref }, { source: 'web', isCurrent: () => true })
+    })
+    expect(stale).toMatchObject({ ok: false })
+    expect(control).toHaveBeenCalledOnce()
   } finally {
     await platform.close()
   }

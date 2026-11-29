@@ -6,6 +6,8 @@ import type {
   CordisXSessionProjection,
   CordisXSessionSummary,
   CordisXTasksListInput,
+  CordisXTurnControlInput,
+  CordisXTurnControlOutcome,
   CordisXTurnStart,
   CordisXTurnSubmitInput,
 } from '../contracts.js'
@@ -25,6 +27,10 @@ export interface ServiceExternalTasks {
     input: CordisXTurnSubmitInput,
     fence: CordisXPlatformMutationFence,
   ): Promise<CordisXPlatformResult<CordisXTurnStart>>
+  externalTaskControl?(
+    input: CordisXTurnControlInput,
+    fence: CordisXPlatformMutationFence,
+  ): Promise<CordisXPlatformResult<CordisXTurnControlOutcome>>
 }
 
 interface Cursor {

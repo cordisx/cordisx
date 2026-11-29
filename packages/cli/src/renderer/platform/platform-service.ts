@@ -54,7 +54,10 @@ export interface CordisXPlatformAdapter {
     input: CordisXTurnSubmitInput,
     fence?: CordisXPlatformMutationFence,
   ): Promise<CordisXPlatformResult<CordisXTurnStart>>
-  controlTurn(input: CordisXTurnControlInput): Promise<CordisXPlatformResult<CordisXTurnControlOutcome>>
+  controlTurn(
+    input: CordisXTurnControlInput,
+    fence?: CordisXPlatformMutationFence,
+  ): Promise<CordisXPlatformResult<CordisXTurnControlOutcome>>
   /** Host-only generation lease; the callback receives no transport or authority object. */
   withExactProviderGeneration?<Value>(
     providerId: string,

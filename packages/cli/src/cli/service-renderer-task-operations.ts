@@ -348,7 +348,10 @@ export async function executeServiceTaskRequest(input: {
       request.input,
       input.source === undefined ? undefined : { isCurrent: current, source: input.source },
     )
-    : await platform.controlTurn(request.input)
+    : await platform.controlTurn(
+      request.input,
+      input.source === undefined ? undefined : { isCurrent: current, source: input.source },
+    )
   return result.ok ? result : uncertain
 }
 
