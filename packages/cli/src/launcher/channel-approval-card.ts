@@ -7,6 +7,7 @@ export interface ChannelApprovalDisplay {
   readonly summary?: string
   readonly requester?: string
   readonly sessionApproval?: boolean
+  readonly nativeOnceOnly?: boolean
   readonly state: 'pending' | 'submitted' | 'resolved' | 'cancelled' | 'expired' | 'unknown'
   readonly token: string
 }
@@ -26,7 +27,9 @@ export function channelApprovalCard(display: ChannelApprovalDisplay): object {
       template: display.state === 'pending' ? 'orange' : 'grey',
       title: {
         tag: 'plain_text',
-        content: `Codex 操作授权 · ${channelApprovalPreview(display.chat, 'Codex 对话').slice(0, 80)}`,
+        content: `${display.nativeOnceOnly ? '操作授权' : 'Codex 操作授权'} · ${
+          channelApprovalPreview(display.chat, display.nativeOnceOnly ? '对话' : 'Codex 对话').slice(0, 80)
+        }`,
       },
     },
     elements: [
@@ -86,7 +89,7 @@ export function channelApprovalCard(display: ChannelApprovalDisplay): object {
           tag: 'plain_text',
           content: display.state !== 'pending'
             ? `审批 ${display.id}`
-            : display.sessionApproval === false
+            : display.sessionApproval === false && !display.nativeOnceOnly
             ? `审批 ${display.id} · /task-approve ${display.id} 或 /task-deny ${display.id}`
             : `审批 ${display.id} · /approve ${display.id} once 或 /deny ${display.id}`,
         }],
@@ -120,6 +123,7 @@ export function channelApprovalPreview(value: unknown, fallback: string): string
 /** Expose purpose, never the full shell/JSON payload, in the always-visible summary. */
 export function channelApprovalSummary(method: unknown, command: unknown): string {
   if (method === 'item/fileChange/requestApproval') return '修改文件'
+  if (method === 'acp/permission') return '执行原生工具'
   const text = Array.isArray(command)
     ? command.filter(value => typeof value === 'string').join(' ')
     : typeof command === 'string'

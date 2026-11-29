@@ -153,7 +153,6 @@ import {
 export async function runCordisXCli(argv: readonly string[], runtime: CordisXCliRuntime = {}): Promise<void> {
   await runWithLaunchDiagnostics(argv, runtime, runPreparedCordisXCli)
 }
-
 async function runPreparedCordisXCli(prepared: PreparedRunCommand, runtime: CordisXCliRuntime): Promise<void> {
   const { invocation, stdout, environment, configPath, selection, adapter, appId } = prepared
   const startupLifetime = createStartupLifetime(runtime.internalSignal)
@@ -364,6 +363,7 @@ async function runPreparedCordisXCli(prepared: PreparedRunCommand, runtime: Cord
         logicalRecovery: logicalFenceRecovery,
         ...(nativeSubmissionBootstrap ? { nativeBootstrap: nativeSubmissionBootstrap } : {}),
         homeDir: rootFromConfigPath(configPath),
+        configPath,
         appId,
         profileId: selection.profileId,
         native: () => nativeSubmission?.channelSession,

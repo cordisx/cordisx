@@ -12,6 +12,7 @@ import { PackagePluginServiceConfigStore } from '../launcher/package-plugin-serv
 import { loadConfig } from '../launcher/config.js'
 import { CHANNEL_SERVICE_CONFIG_INITIAL, createLocalChannelService } from '../launcher/channel-service.js'
 import { ChannelNativeSessions } from '../launcher/channel-native-sessions.js'
+import { channelExternalRuntimeHome } from '../launcher/channel-external-runtime-home.js'
 import { channelSteerNotActive } from '../launcher/channel-native-steer-error.js'
 import { configuredChannelCliContext } from '../launcher/channel-cli-context.js'
 import { configuredPluginDocuments } from '../launcher/plugin-documents.js'
@@ -467,6 +468,7 @@ export async function startHeadlessService(input: {
       },
     })
     cleanup.push(() => chatConfiguration.close())
+    const externalHome = channelExternalRuntimeHome(input.homeDir, input.profileId)
     native = new ChannelNativeSessions({
       memoryConnect: channelMemoryServiceConnection(homeConfig, backendEnvironment),
       bridge: () => backend as unknown as AgentBridge,
@@ -476,6 +478,16 @@ export async function startHeadlessService(input: {
       models,
       configuration: chatConfiguration,
       cwd: workspace || input.cwd,
+      external: {
+        config: () => loadHomeConfig(input.configPath),
+        env: {
+          ...input.environment,
+          CORDISX_HOME: input.homeDir,
+          DSH_HOME: externalHome.dshHome,
+          CLAUDE_CONFIG_DIR: externalHome.claudeHome,
+        },
+        agyAppDataDir: externalHome.agyAppDataDir,
+      },
       nativeVersion: version,
       ...(forceNativeOpenAiForRecovery && input.environment.CORDISX_HEADLESS_PROVIDER_ID
           && input.environment.CORDISX_HEADLESS_MODEL_ID
@@ -510,9 +522,11 @@ export async function startHeadlessService(input: {
       ...(authority.respondApproval ? { respondApproval: authority.respondApproval } : {}),
       report: input.report,
     })
+    cleanup.push(() => native!.close())
     const channel = await createConfiguredChannelConsumer({
       service,
       homeDir: input.homeDir,
+      configPath: input.configPath,
       appId: input.appId,
       logicalRuntime: true,
       profileId: input.profileId,

@@ -4,6 +4,7 @@ import { type ChannelNativeSteer, channelNativeSteer } from './channel-native-st
 import { channelProgressNative, type ChannelProgressNotice } from './channel-progress-native.js'
 import type { ChannelNativeCliContext } from './channel-cli-context.js'
 import type { NativeBridgeMethod } from './native-submission-control-server.js'
+import { isChannelExternalSession } from './channel-external-records.js'
 
 type SourceEntry = { source: ChannelEventRef; token: string; threadId?: string; turnId?: string }
 export function channelNativeContextOperations(input: {
@@ -30,6 +31,7 @@ export function channelNativeContextOperations(input: {
       observe: input.observed,
     }, ...args)
   const progress = (notice: ChannelProgressNotice, current: () => boolean) => {
+    if (isChannelExternalSession(notice.sessionId)) return Promise.resolve('rejected' as const)
     const entry = [...input.sources.values()].find(entry =>
       entry.threadId === notice.sessionId
       && entry.turnId === notice.turnId && entry.source.messageId === notice.source.messageId

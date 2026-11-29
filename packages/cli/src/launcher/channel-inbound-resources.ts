@@ -379,6 +379,25 @@ export function consumeChannelAttachmentTicket(value: unknown): { images: string
   return { images: entry.images, text: entry.text }
 }
 
+/** Read only previously authorized inbound images, with a shared ACP frame budget. */
+export async function channelAcpImages(files: readonly string[]) {
+  if (files.length > 5) throw new Error('CHANNEL_IMAGE_LIMIT')
+  let remaining = 8 * 1024 * 1024
+  const result: { type: 'image'; data: string; mimeType: string }[] = []
+  for (const file of files) {
+    const entry = [...entries.values()].find(item => item.file === file)
+    if (
+      !entry || entry.expires <= Date.now() || !['image/png', 'image/jpeg'].includes(entry.mediaType)
+      || entry.size > remaining
+    ) throw new Error('CHANNEL_IMAGE_UNAVAILABLE')
+    const bytes = await boundedResourceBytes(file, remaining)
+    if (bytes.length !== entry.size) throw new Error('CHANNEL_IMAGE_UNAVAILABLE')
+    remaining -= bytes.length
+    result.push({ type: 'image', data: bytes.toString('base64'), mimeType: entry.mediaType })
+  }
+  return result
+}
+
 export function channelNativeResourceInput(prompt: string, ticket?: unknown) {
   const attachments = consumeChannelAttachmentTicket(ticket)
   return [

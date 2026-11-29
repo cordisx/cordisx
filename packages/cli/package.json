@@ -1,6 +1,6 @@
 {
   "name": "cordisx",
-  "version": "0.1.0-beta.83",
+  "version": "0.1.0-beta.85",
   "description": "An experimental Cordis-powered UI plugin host for Codex Desktop",
   "type": "module",
   "files": [
@@ -91,7 +91,8 @@
     "provenance": true
   },
   "dependencies": {
-    "@cordisx/protocol": "github:cordisx/cordisx-protocol#d5703e7ab7152f134b8d1384e1ec6b5abac8cca6",
+    "@agentclientprotocol/sdk": "1.4.0",
+    "@cordisx/protocol": "github:cordisx/cordisx-protocol#81554042a96d5164c477ccaeecd3836822b91fc2",
     "@cordisx/schemastery-ui": "0.1.0-beta.7",
     "@deepseek-ai/cordis": "4.0.1",
     "@deepseek-ai/schemastery": "^3.18.1",
@@ -133,7 +134,8 @@
     "tdesign-react": "1.18.2",
     "vite": "8.2.2",
     "ws": "^8.18.3",
-    "yaml": "2.8.1"
+    "yaml": "2.8.1",
+    "zod": "4.6.7"
   },
   "optionalDependencies": {
     "fsevents": "~2.3.3"

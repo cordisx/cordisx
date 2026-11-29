@@ -9,6 +9,7 @@ export interface ChannelConversationConsumerInput {
   /** Wait for the shared Desktop native fence recovery before consuming jobs. */
   readonly logicalRecoveryRequired?: boolean
   readonly profileId: string
+  readonly defaultRuntime?: () => Promise<NonNullable<import('./channel-task-config.js').ChannelTaskPatch['runtime']>>
   readonly access: () => ChannelConversationAccess | undefined
   readonly native: () =>
     | (

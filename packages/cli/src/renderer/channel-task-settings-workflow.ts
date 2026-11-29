@@ -30,8 +30,21 @@ export class ChannelTaskSettingsWorkflow {
       revision: Number(value.revision ?? 0),
       ...(sessionId
         ? { settings: object(value.pending ?? value.settings) as ChannelTaskPatch }
-        : { config: value.config as ChannelTaskConfig }),
+        : {
+          config: value.config as ChannelTaskConfig,
+          ...(['codex', 'claude-code', 'agy', 'dsh'].includes(String(value.globalRuntime))
+            ? { globalRuntime: String(value.globalRuntime) }
+            : {}),
+          ...(value.globalRuntimeStatus === 'invalid' ? { globalRuntimeUnavailable: true } : {}),
+        }),
       providers: (Array.isArray(models.providers) ? models.providers : []) as ChannelTaskFormReadback['providers'],
+      ...(Array.isArray(models.runtimes)
+        ? {
+          runtimes: models.runtimes.filter(item =>
+            typeof object(item).id === 'string' && Array.isArray(object(item).providers)
+          ) as NonNullable<ChannelTaskFormReadback['runtimes']>,
+        }
+        : {}),
       projects: (Array.isArray(models.projects) ? models.projects : []) as NonNullable<
         ChannelTaskFormReadback['projects']
       >,

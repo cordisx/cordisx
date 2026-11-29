@@ -328,6 +328,7 @@ try {
       'dist/assets/brand/cordisx-mark-dark.svg',
       'dist/assets/brand/cordisx-mark-animated-light.svg',
       'dist/assets/brand/cordisx-mark-animated-dark.svg',
+      'dist/assets/launcher/agy-desktop-shell.sh',
       'dist/assets/launcher/native-provider-credential-helper.mjs',
       'dist/assets/launcher/native-app-server-intermediary.mjs',
       'dist/assets/launcher/native-app-server-protocol.mjs',

@@ -64,6 +64,8 @@ const f = vi.hoisted(() => ({
   crossProviderForkReady: undefined as
     | undefined
     | ((target: { providerId: string; model: string }) => Promise<boolean>),
+  external: undefined as undefined | { env: NodeJS.ProcessEnv; agyAppDataDir: string; config: () => Promise<unknown> },
+  nativeClosed: false,
 }))
 vi.mock('../packages/cli/src/launcher/model-service-projection.js', async importOriginal => ({
   ...await importOriginal<typeof import('../packages/cli/src/launcher/model-service-projection.js')>(),
@@ -194,11 +196,15 @@ vi.mock('../packages/cli/src/launcher/headless-codex-backend.js', () => ({
 }))
 vi.mock('../packages/cli/src/launcher/channel-native-sessions.js', () => ({
   ChannelNativeSessions: class {
-    constructor(input: { crossProviderForkReady?: typeof f.crossProviderForkReady }) {
+    constructor(input: { crossProviderForkReady?: typeof f.crossProviderForkReady; external?: typeof f.external }) {
       f.crossProviderForkReady = input.crossProviderForkReady
+      f.external = input.external
     }
     isPreparing() {
       return false
+    }
+    async close() {
+      f.nativeClosed = true
     }
   },
 }))
@@ -288,6 +294,18 @@ describe('headless service lifecycle', () => {
     f.accountReads = 0
     f.recoveryAccount = undefined
     f.crossProviderForkReady = undefined
+    f.external = undefined
+    f.nativeClosed = false
+  })
+  it('wires profile-owned external runtimes and closes them with the headless service', async () => {
+    const service = await startHeadlessService({ ...input, environment: { PATH: '/fixture/bin' } })
+    expect(f.external?.env).toMatchObject({ PATH: '/fixture/bin', CORDISX_HOME: '/state' })
+    expect(f.external?.env.DSH_HOME).toBe('/state/apps/codex/profiles/test/channel-external/dsh')
+    expect(f.external?.env.CLAUDE_CONFIG_DIR).toBe('/state/apps/codex/profiles/test/channel-external/claude')
+    expect(f.external?.agyAppDataDir).toMatch(/^cordisx-channel-[a-f0-9]{32}$/u)
+    expect(await f.external?.config()).toMatchObject({ providers: [] })
+    await service.close()
+    expect(f.nativeClosed).toBe(true)
   })
   it('passes profile review routing to the native backend before ingress and closes its snapshot', async () => {
     f.reviewSettings = { providerId: 'gateway' }

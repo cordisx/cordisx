@@ -1,7 +1,9 @@
 export const HELP = `Usage:
   cordisx [app] [profile] [--data shared|host-isolated] [options] [-- host-arguments...]
   cordisx start|status|logs|stop|restart [app] [profile] [options]
-  cordisx start --mode cli [codex|claude-code] [-s SERVICE -m MODEL] [-- client-arguments...]
+  cordisx start --mode cli [codex|claude-code|agy|dsh] [-s SERVICE -m MODEL] [-- client-arguments...]
+  cordisx start --mode app agy [--service SERVICE]
+  cordisx start --mode app dsh
   cordisx app [check|update]
   cordisx skills <install|update> [source] [--client codex|claude-code|both]
   cordisx setup
@@ -14,7 +16,7 @@ export const HELP = `Usage:
   cordisx model export [options]
   cordisx codex <command> [options]
   cordisx models services <list|save> [options]
-  cordisx cli [options] [-- codex-arguments...]
+  cordisx cli [runtime] [options] [-- client-arguments...]
   cordisx plugin <command> [options]
   cordisx source <command> [options]
   cordisx adapter [status|install|use|pin|unpin|revoke|prune]
@@ -22,7 +24,7 @@ export const HELP = `Usage:
 Options:
   -M, --mode app|cli|service  start: desktop App, original terminal client, or standalone services
                              service also supports status, logs, stop, and restart
-  -s, --service <id>       Select model service (use together with --model)
+  -s, --service <id>       Select model service (AGY App does not require --model)
   -m, --model <id>         Select exact service model for this launch
   --attach                 Attach to an existing loopback CDP endpoint
   --system                 Use the host's system Chromium profile (escape hatch)
@@ -36,7 +38,7 @@ Options:
   --work-scope-guard <scope/epoch>  Require the original dev work ledger identity on admission
   dev without a path       Discover .cordisx/config.json (or cordisx.config.json) upwards
   model export --help      Show portable model service export commands
-  cli --help               Run the original Codex terminal with a selected model service
+  cli --help               Run a native CLI or configure its default runtime
   codex --help             Show supplemental chat/provider/defaults commands
   models --help            Show shared model-service commands
   plugin --help            Show plugin management commands

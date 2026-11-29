@@ -28,6 +28,38 @@ const catalog = [
 ]
 
 describe('Channel task configuration authority', () => {
+  it('inherits the global runtime while preserving Channel and scoped overrides', () => {
+    const inherited = parseChannelTaskConfig({ defaults: { projectId: 'repo' } })
+    expect(channelTaskDefaults(inherited, policy, event, 'dsh')).toEqual({ runtime: 'dsh', projectId: 'repo' })
+    const override = parseChannelTaskConfig({
+      defaults: { runtime: 'codex', providerId: 'one', model: 'shared' },
+      scopes: [{ id: 'alice', userIds: ['alice'], settings: { runtime: 'agy' } }],
+    })
+    expect(channelTaskDefaults(override, policy, event, 'dsh')).toEqual({ runtime: 'agy' })
+    const codex = parseChannelTaskConfig({
+      scopes: [{ id: 'alice', userIds: ['alice'], settings: { runtime: 'codex' } }],
+    })
+    expect(channelTaskDefaults(codex, policy, event, 'dsh')).toEqual({ runtime: 'codex' })
+  })
+  it('requires an explicit runtime grant and enforces its runtime scope', () => {
+    const broad = { id: 'legacy', effect: 'allow', userIds: ['alice'] }
+    const denied = parseChannelTaskConfig({ permissions: [broad] })
+    expect(channelTaskChangeAllowed(denied, policy, event, { runtime: 'dsh' }, { runtime: 'dsh' })).toBe(false)
+    const scoped = parseChannelTaskConfig({
+      defaults: { runtime: 'agy' },
+      permissions: [broad, {
+        id: 'runtime',
+        effect: 'allow',
+        userIds: ['alice'],
+        fields: ['runtime'],
+        runtimeIds: ['dsh'],
+      }],
+    })
+    expect(channelTaskDefaults(scoped, policy, event)).toEqual({ runtime: 'agy' })
+    expect(channelTaskChangeAllowed(scoped, policy, event, { runtime: 'dsh' }, { runtime: 'dsh' })).toBe(true)
+    expect(channelTaskChangeAllowed(scoped, policy, event, { runtime: 'agy' }, { runtime: 'agy' })).toBe(false)
+    expect(() => parseChannelTaskConfig({ defaults: { runtime: 'unknown' } })).toThrow('INVALID_TASK_CONFIGURATION')
+  })
   it('preserves false Fast defaults and intersects field grants with exact Fast and project values', () => {
     const config = parseChannelTaskConfig({
       defaults: { fast: true, projectId: 'repo-a' },
@@ -89,6 +121,24 @@ describe('Channel task configuration authority', () => {
     expect(channelTaskDefaults(config, policy, { ...event, actor: { ...event.actor!, userId: 'bob' } }).effort).toBe(
       'low',
     )
+  })
+
+  it('drops inherited runtime-specific defaults when a more specific scope selects another runtime', () => {
+    const config = parseChannelTaskConfig({
+      defaults: { runtime: 'codex', providerId: 'codex-provider', model: 'codex-model', fast: true, projectId: 'repo' },
+      scopes: [
+        { id: 'group', conversationId: 'oc_group', settings: { effort: 'low' } },
+        { id: 'alice', userIds: ['alice'], settings: { runtime: 'dsh' } },
+      ],
+    })
+    expect(channelTaskDefaults(config, policy, event)).toEqual({ runtime: 'dsh' })
+    const ambiguous = parseChannelTaskConfig({
+      scopes: [
+        { id: 'provider', userIds: ['alice'], settings: { providerId: 'one' } },
+        { id: 'runtime', userIds: ['alice'], settings: { runtime: 'dsh' } },
+      ],
+    })
+    expect(() => channelTaskDefaults(ambiguous, policy, event)).toThrow('AMBIGUOUS_TASK_DEFAULTS')
   })
 
   it('intersects global and narrower grants, actor/group and qualified model constraints; denies win', () => {

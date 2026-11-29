@@ -1,7 +1,7 @@
 import { catchupChannelInputs, storeChannelInput } from './channel-conversation-input.js'
 import { isDeepStrictEqual } from 'node:util'
 import { recordChannelDispatchFailure } from './channel-dispatch-diagnostic.js'
-import { channelCommandReply, channelConsumerReply } from './channel-command-reply.js'
+import { channelConsumerReplies } from './channel-command-reply.js'
 import { channelUserMemoryComposition } from './channel-user-memory-context.js'
 import { channelUserMemoryDispatch } from './channel-user-memory-dispatch.js'
 import { channelDispatchAllowed } from './channel-group-access.js'
@@ -9,7 +9,11 @@ import { channelTaskPolicyChange } from './channel-task-policy-change.js'
 import { channelFailureNotice } from './channel-failure-notice.js'
 import { channelFailureNoticeConfigOperation } from './channel-failure-notice-config.js'
 import { channelModelPriorityOperation } from './channel-model-priority.js'
-import { channelPriorityFenceCurrent, selectChannelCreationModel } from './channel-model-priority-dispatch.js'
+import {
+  channelCreationSelectionFailure,
+  channelPriorityFenceCurrent,
+  selectChannelCreationModel,
+} from './channel-model-priority-dispatch.js'
 import { channelPermissionOperation } from './channel-permission-cli.js'
 import { channelBindingLabels } from './channel-binding-labels.js'
 import { ChannelQuestions } from './channel-questions.js'
@@ -17,7 +21,7 @@ import { createChannelMemory } from './channel-memory-composition.js'
 import { createChannelFeedback } from './channel-feedback-composition.js'
 import { channelCardAction } from './channel-card-actions.js'
 import { bindingIdentity, eventThread, identity, sameConversation, thread } from './channel-conversation-refs.js'
-import type { ChannelEventRef, ChannelThreadRef, ChannelUserInput } from '@cordisx/channel-runtime'
+import type { ChannelEventRef, ChannelUserInput } from '@cordisx/channel-runtime'
 import { type ChannelConversationConsumerInput, isThread } from './channel-conversation-consumer-contract.js'
 export type { ChannelConversationConsumerInput } from './channel-conversation-consumer-contract.js'
 import type { ChannelNativeSessions } from './channel-native-sessions.js'
@@ -136,6 +140,7 @@ export class ChannelConversationConsumer {
       native: () => this.extraNative?.(),
       access: this.input.access,
       agent: this.agentAccess,
+      ...(input.defaultRuntime ? { defaultRuntime: input.defaultRuntime } : {}),
       notify: (event, text, id) => this.commandReply(id, event, text),
       ...(this.input.report === undefined ? {} : { report: this.input.report }),
       ...(input.appId && input.logicalRuntime
@@ -224,6 +229,7 @@ export class ChannelConversationConsumer {
   }
   setNativeExtras(native: () => ChannelNativeSessions | undefined) {
     if (this.personas) native()?.setPersonaRegistry?.(this.personas)
+    native()?.attachChannelStore?.(this.store)
     this.extraNative = native
     this.continuation.attachContext()
     this.approvals.attach(native())
@@ -453,6 +459,7 @@ export class ChannelConversationConsumer {
     if (this.lifetime.signal.aborted || this.pumping) return this.pumping
     if (this.input.logicalRecoveryRequired && !this.store.hasCommitBarrier()) return
     this.pumping = (async () => {
+      this.extraNative?.()?.attachChannelStore?.(this.store)
       this.approvals.attach(this.extraNative?.())
       this.feedback.sync()
       await this.approvals.expire()
@@ -854,7 +861,7 @@ export class ChannelConversationConsumer {
             content: [{
               type: 'text' as const,
               text:
-                'The user requested creating and binding this Codex chat through /bind new. The Host has processed the command. Wait for subsequent channel messages; do not execute /bind again or send an unsolicited greeting.',
+                'The user requested creating and binding this chat through /bind new. The Host has processed the command. Wait for subsequent channel messages; do not execute /bind again or send an unsolicited greeting.',
             }],
           }
           : record.input
@@ -880,7 +887,7 @@ export class ChannelConversationConsumer {
           signal: this.lifetime.signal,
           ...(native.priorityPreflight ? { preflight: native.priorityPreflight.bind(native) } : {}),
           ...(native.priorityEvidence ? { evidence: native.priorityEvidence.bind(native) } : {}),
-        })
+        }).catch(error => channelCreationSelectionFailure(this.store, captured, event, job.id, error))
         if (selected.state === 'stop') return
         const result = await native.start(
           job.id,
@@ -895,8 +902,11 @@ export class ChannelConversationConsumer {
           selected.settings,
           job.autoCreate ? this.creationDefaults.read().settings : undefined,
           ...channelContinuationArguments(continuation, this.continuation, logicalHistory, handoff),
-          ...(selected.fence
-            ? [async () => channelPriorityFenceCurrent(this.store, selected.fence!, event, job.id)] as const
+          ...(selected.fence || selected.globalDefault !== undefined
+            ? [async () =>
+              (!selected.fence || channelPriorityFenceCurrent(this.store, selected.fence, event, job.id))
+              && (selected.globalDefault === undefined
+                || await this.taskSettings.defaultRuntime() === selected.globalDefault)] as const
             : []),
         )
         const sourceCurrent = !continuation
@@ -957,28 +967,14 @@ export class ChannelConversationConsumer {
       event,
     )
   }
-  private async reply(
-    operation: string,
-    event: ChannelEventRef,
-    text: string,
-    reservedTarget?: ChannelThreadRef,
-  ): Promise<string> {
-    return channelConsumerReply(
-      { access: this.input.access(), signal: this.lifetime.signal, policy: this.store.snapshot().policy },
-      operation,
-      event,
-      text,
-      reservedTarget,
-    )
-  }
-  private async commandReply(operation: string, event: ChannelEventRef, text: string): Promise<string> {
-    return channelCommandReply(
-      { access: this.input.access(), reply: this.reply.bind(this), report: this.input.report },
-      operation,
-      event,
-      text,
-    )
-  }
+  private readonly replies = channelConsumerReplies({
+    access: () => this.input.access(),
+    signal: this.lifetime.signal,
+    policy: () => this.store.snapshot().policy,
+    report: code => this.input.report?.(code),
+  })
+  private readonly reply = this.replies.reply
+  private readonly commandReply = this.replies.command
   async dispose(): Promise<void> {
     this.lifetime.abort()
     this.feedback.dispose()

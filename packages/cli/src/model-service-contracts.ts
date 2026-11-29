@@ -23,7 +23,13 @@ export interface ModelServiceRuntimeOptionsView {
   readonly codex?: Omit<ModelServiceCodexOptions, 'http_headers'>
 }
 
-export type ModelServiceProtocol = 'anthropic-messages' | 'openai-responses'
+export type ModelServiceProtocol =
+  | 'anthropic-messages'
+  | 'openai-responses'
+  | 'openai-completions'
+  | 'google-generative-ai'
+
+export type ModelServiceRuntimeProtocols = Readonly<Partial<Record<'agy' | 'dsh', ModelServiceProtocol>>>
 
 export interface ModelServiceView {
   readonly id: string
@@ -31,8 +37,13 @@ export interface ModelServiceView {
   readonly baseUrl: string
   readonly apiKeyEnv: string
   readonly protocols: readonly ModelServiceProtocol[]
+  readonly runtimeProtocols?: ModelServiceRuntimeProtocols
   readonly codexModels: readonly string[]
   readonly claudeModels: readonly string[]
+  /** Optional shared catalog and runtime-specific overrides. */
+  readonly sharedModels?: readonly string[]
+  readonly agyModels?: readonly string[]
+  readonly dshModels?: readonly string[]
   readonly enabled: boolean
   readonly runtimeOptions?: ModelServiceRuntimeOptionsView
   readonly httpHeaderNames?: readonly string[]
@@ -45,8 +56,14 @@ export interface ModelServiceInput {
   readonly displayName: string
   readonly baseUrl: string
   readonly protocols: readonly ModelServiceProtocol[]
+  /** Omitted preserves the existing choices; an empty object clears them. */
+  readonly runtimeProtocols?: ModelServiceRuntimeProtocols
   readonly codexModels: readonly string[]
   readonly claudeModels: readonly string[]
+  /** Omitted preserves the existing catalog; an empty array clears it. */
+  readonly sharedModels?: readonly string[]
+  readonly agyModels?: readonly string[]
+  readonly dshModels?: readonly string[]
   readonly enabled: boolean
   /** Omitted preserves all options; null clears them; an object replaces non-header options. */
   readonly runtimeOptions?: ModelServiceRuntimeOptionsView | null

@@ -32,8 +32,15 @@ interface Draft extends Record<string, unknown> {
   baseUrl: string
   forCodex: boolean
   forClaude: boolean
+  forOpenAIChat: boolean
+  forGemini: boolean
+  agyProtocol: string
+  dshProtocol: string
+  sharedModels: string
   codexModels: string
   claudeModels: string
+  agyModels: string
+  dshModels: string
   apiKey: string
   enabled: boolean
 }
@@ -46,10 +53,17 @@ function draftOf(service: ModelServiceView | undefined): Draft {
     id: service?.id ?? '',
     displayName: service?.displayName ?? '',
     baseUrl: service?.baseUrl ?? '',
-    forCodex: service?.protocols.includes('openai-responses') ?? true,
-    forClaude: service?.protocols.includes('anthropic-messages') ?? true,
+    forCodex: service?.protocols.includes('openai-responses') ?? false,
+    forClaude: service?.protocols.includes('anthropic-messages') ?? false,
+    forOpenAIChat: service?.protocols.includes('openai-completions') ?? false,
+    forGemini: service?.protocols.includes('google-generative-ai') ?? false,
+    agyProtocol: service?.runtimeProtocols?.agy ?? 'auto',
+    dshProtocol: service?.runtimeProtocols?.dsh ?? 'auto',
+    sharedModels: service?.sharedModels?.join(', ') ?? '',
     codexModels: service?.codexModels.join(', ') ?? '',
     claudeModels: service?.claudeModels.join(', ') ?? '',
+    agyModels: service?.agyModels?.join(', ') ?? '',
+    dshModels: service?.dshModels?.join(', ') ?? '',
     apiKey: '',
     enabled: service?.enabled ?? true,
   }
@@ -63,8 +77,12 @@ function inputOf(service: ModelServiceView): ModelServiceInput {
     displayName: service.displayName,
     baseUrl: service.baseUrl,
     protocols: [...service.protocols],
+    ...(service.runtimeProtocols === undefined ? {} : { runtimeProtocols: { ...service.runtimeProtocols } }),
     codexModels: [...service.codexModels],
     claudeModels: [...service.claudeModels],
+    ...(service.sharedModels === undefined ? {} : { sharedModels: [...service.sharedModels] }),
+    ...(service.agyModels === undefined ? {} : { agyModels: [...service.agyModels] }),
+    ...(service.dshModels === undefined ? {} : { dshModels: [...service.dshModels] }),
     enabled: service.enabled,
   }
 }
@@ -73,13 +91,27 @@ function inputFromDraft(draft: Draft): ModelServiceInput {
   const protocols: ModelServiceProtocol[] = []
   if (draft.forCodex) protocols.push('openai-responses')
   if (draft.forClaude) protocols.push('anthropic-messages')
+  if (draft.forOpenAIChat) protocols.push('openai-completions')
+  if (draft.forGemini) protocols.push('google-generative-ai')
+  const runtimeProtocols: NonNullable<ModelServiceInput['runtimeProtocols']> = {
+    ...(protocols.includes(draft.agyProtocol as ModelServiceProtocol)
+      ? { agy: draft.agyProtocol as ModelServiceProtocol }
+      : {}),
+    ...(protocols.includes(draft.dshProtocol as ModelServiceProtocol)
+      ? { dsh: draft.dshProtocol as ModelServiceProtocol }
+      : {}),
+  }
   return {
     id: draft.id.trim(),
     displayName: draft.displayName.trim(),
     baseUrl: draft.baseUrl.trim(),
     protocols,
+    runtimeProtocols,
     codexModels: draft.forCodex ? ids(draft.codexModels) : [],
     claudeModels: draft.forClaude ? ids(draft.claudeModels) : [],
+    sharedModels: ids(draft.sharedModels),
+    agyModels: draft.forGemini || draft.forOpenAIChat ? ids(draft.agyModels) : [],
+    dshModels: ids(draft.dshModels),
     enabled: draft.enabled,
     ...(draft.apiKey.trim() === '' ? {} : { apiKey: draft.apiKey.trim() }),
   }
@@ -92,7 +124,7 @@ function validDraft(draft: Draft): boolean {
     https = url.protocol === 'https:' && !url.username && !url.password && !url.search && !url.hash
   } catch { /* An incomplete URL is ordinary form state. */ }
   return SERVICE_ID.test(draft.id.trim()) && VISIBLE_TEXT.test(draft.displayName) && https
-    && (draft.forCodex || draft.forClaude)
+    && (draft.forCodex || draft.forClaude || draft.forOpenAIChat || draft.forGemini)
 }
 
 function serviceSchema(locale: string, draft: Draft, creating: boolean) {
@@ -102,6 +134,18 @@ function serviceSchema(locale: string, draft: Draft, creating: boolean) {
     ...(description === undefined ? {} : { description }),
     cordisxForm: { icon },
   })
+  const protocolChoice = (value: string, label: string) => Schema.const(value).extra('extra', { label })
+  const available = [
+    ...(draft.forCodex ? ['openai-responses'] : []),
+    ...(draft.forClaude ? ['anthropic-messages'] : []),
+    ...(draft.forOpenAIChat ? ['openai-completions'] : []),
+    ...(draft.forGemini ? ['google-generative-ai'] : []),
+  ]
+  const protocolSchema = (values: readonly string[]) =>
+    Schema.union([
+      protocolChoice('auto', t('catalog.sharedServiceProtocolAuto')),
+      ...values.map(value => protocolChoice(value, value)),
+    ])
   return Schema.object({
     ...(creating
       ? {
@@ -113,6 +157,11 @@ function serviceSchema(locale: string, draft: Draft, creating: boolean) {
       .extra('extra', field(t('catalog.title'), 'host:tags')),
     baseUrl: Schema.string().required().min(1).max(2048).role('url')
       .extra('extra', field(t('catalog.endpoint'), 'host:info')),
+    sharedModels: Schema.string().max(16_384).default('')
+      .extra(
+        'extra',
+        field(t('catalog.sharedServiceSharedModels'), 'host:files', t('catalog.sharedServiceSharedModelsHint')),
+      ),
     forCodex: Schema.boolean().role('switch').extra(
       'extra',
       field(t('catalog.sharedServiceForCodex'), 'host:settings'),
@@ -135,6 +184,34 @@ function serviceSchema(locale: string, draft: Draft, creating: boolean) {
             'extra',
             field(t('catalog.sharedServiceClaudeModels'), 'host:files', t('catalog.sharedServiceModelsHint')),
           ),
+      }
+      : {}),
+    forOpenAIChat: Schema.boolean().role('switch')
+      .extra('extra', field(t('catalog.sharedServiceOpenAIChat'), 'host:settings')),
+    forGemini: Schema.boolean().role('switch')
+      .extra('extra', field(t('catalog.sharedServiceGemini'), 'host:settings')),
+    ...(draft.forGemini || draft.forOpenAIChat
+      ? {
+        agyProtocol: protocolSchema(
+          available.filter(value => value === 'google-generative-ai' || value === 'openai-completions'),
+        ).extra('extra', field(t('catalog.sharedServiceAgyProtocol'), 'host:settings')),
+      }
+      : {}),
+    ...(draft.forGemini || draft.forOpenAIChat
+      ? {
+        agyModels: Schema.string().max(16_384).default('')
+          .extra(
+            'extra',
+            field(t('catalog.sharedServiceAgyModels'), 'host:files', t('catalog.sharedServiceOverrideHint')),
+          ),
+      }
+      : {}),
+    dshModels: Schema.string().max(16_384).default('')
+      .extra('extra', field(t('catalog.sharedServiceDshModels'), 'host:files', t('catalog.sharedServiceOverrideHint'))),
+    ...(available.length
+      ? {
+        dshProtocol: protocolSchema(available)
+          .extra('extra', field(t('catalog.sharedServiceDshProtocol'), 'host:settings')),
       }
       : {}),
     apiKey: Schema.string().max(16_384).default('').role('password')
@@ -177,6 +254,8 @@ function ServiceEditor({ service, locale, save, close, canSave }: {
     creating,
     draft.forCodex,
     draft.forClaude,
+    draft.forOpenAIChat,
+    draft.forGemini,
   ])
   const valid = schemaFormSnapshot(schema, draft, locale).valid && validDraft(draft)
     && validSharedServiceAdvanced(advanced)

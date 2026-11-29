@@ -22,10 +22,14 @@ import {
 } from '../launcher/existing-terminal-provider-rpc.js'
 import type { TerminalProviderRequest, TerminalProviderResult } from '../launcher/terminal-provider.js'
 import { TERMINAL_HELP, type TerminalInvocation } from './terminal-parse.js'
+import { readDefaultRuntime, writeDefaultRuntime } from '../config/default-runtime.js'
 import type { CordisXCliRuntime } from './run-runtime.js'
 import { prepareTerminalCodexProviderLayer } from './terminal-codex-provider-layer.js'
 import { prepareSharedTerminalService, sharedTerminalServices } from './terminal-shared-service.js'
 import { checkTerminalClient, terminalClientName, terminalClientStartupError } from './terminal-client-check.js'
+import { assertAgyGatewayPolicy } from './terminal-agy-policy.js'
+import { prepareAgyAcpGatewayAuth } from './terminal-agy-acp-auth.js'
+import { prepareDshTerminalService } from './terminal-dsh-service.js'
 
 const RETIRED_TERMINAL_GRACE_MS = 5_000
 
@@ -115,11 +119,80 @@ function claudeManagedCredentialHelper(provider: Readonly<Record<string, unknown
   return 'cd ' + quote(auth.cwd) + ' && exec ' + [auth.command, ...auth.args].map(quote).join(' ')
 }
 
+export function terminalAgyArguments(invocation: TerminalInvocation, instructionsFile?: string): readonly string[] {
+  if (instructionsFile) throw new Error('Antigravity CLI does not support CordisX --instructions-file')
+  const acp = invocation.codexArgs[0] === 'acp'
+  if (
+    invocation.service
+    && invocation.codexArgs.some(arg =>
+      ['--model', '-m', '--settings'].includes(arg) || /^(--model|--settings)=/u.test(arg) || /^-m.+/u.test(arg)
+      || acp && (
+          [
+            '--login',
+            '--worker',
+            '--gemini-dir',
+            '--gemini_dir',
+            '--cli_dir_name',
+            '--cloud_code_endpoint',
+            '--use_stubby_auth',
+          ].includes(arg)
+          || /^(--gemini-dir|--gemini_dir|--cli_dir_name|--cloud_code_endpoint|--use_stubby_auth)=/u.test(arg)
+        )
+    )
+  ) throw new Error('Antigravity arguments cannot override the selected CordisX service/model')
+  return [
+    ...(invocation.model && !acp ? ['--model', invocation.model] : []),
+    ...invocation.codexArgs,
+  ]
+}
+
+function terminalDshProfile(
+  args: readonly string[],
+): { profile: 'headless' | 'acp'; rest: readonly string[] } | undefined {
+  const named = args[0] === '--profile' ? args[1] : args[0]?.startsWith('--profile=') ? args[0].slice(10) : args[0]
+  if (named !== 'headless' && named !== 'acp') return undefined
+  return { profile: named, rest: args.slice(args[0] === '--profile' ? 2 : 1) }
+}
+
+export function terminalDshArguments(
+  invocation: TerminalInvocation,
+  patchFile?: string,
+  instructionsFile?: string,
+): readonly string[] {
+  if (instructionsFile) throw new Error('DeepSeek Harness CLI does not support CordisX --instructions-file')
+  if (!invocation.service) return invocation.codexArgs
+  if (!patchFile) throw new Error('DeepSeek Harness service patch is unavailable')
+  const selected = terminalDshProfile(invocation.codexArgs)
+  if (!selected) throw new Error('A selected DeepSeek Harness service currently requires the headless or ACP profile')
+  const { profile, rest } = selected
+  const boundary = rest.indexOf('--')
+  const options = boundary < 0 ? rest : rest.slice(0, boundary)
+  if (
+    options.some(arg =>
+      ['--patch', '--profile', '--from-default-profile', '--dump-config', '--dump-default-config']
+        .includes(arg)
+      || /^(--patch|--profile|--from-default-profile|--dump-config|--dump-default-config)=/u.test(arg)
+    )
+  ) throw new Error('DeepSeek Harness arguments cannot override the selected service')
+  return ['--profile', profile, '--patch', patchFile, ...rest]
+}
+
 export async function runTerminalCommand(invocation: TerminalInvocation, runtime: CordisXCliRuntime): Promise<void> {
   const stdout = runtime.stdout ?? console.log
   if (invocation.help) return stdout(TERMINAL_HELP)
   const environment = { ...runtime.env ?? process.env }
-  const client = invocation.client ?? 'codex'
+  const configOptions = {
+    env: environment,
+    ...(runtime.homedir === undefined ? {} : { homedir: runtime.homedir }),
+  }
+  if (invocation.setDefaultRuntime) {
+    await writeDefaultRuntime(invocation.setDefaultRuntime, configOptions)
+    return stdout(`[cordisx] default runtime: ${invocation.setDefaultRuntime}`)
+  }
+  if (invocation.showDefaultRuntime) {
+    return stdout(`[cordisx] default runtime: ${await readDefaultRuntime(configOptions)}`)
+  }
+  const client = invocation.client ?? await readDefaultRuntime(configOptions)
   if (client === 'claude-code') {
     delete environment.CLAUDECODE
     delete environment.CLAUDE_CODE_SESSION_ID
@@ -142,6 +215,7 @@ export async function runTerminalCommand(invocation: TerminalInvocation, runtime
     ) delete environment[key]
   }
   const cwd = runtime.cwd ?? process.cwd()
+  const agyAcp = client === 'agy' && invocation.codexArgs[0] === 'acp'
   let instructionsFile: string | undefined
   if (invocation.instructionsFile) {
     instructionsFile = await realpath(path.resolve(cwd, invocation.instructionsFile))
@@ -155,10 +229,7 @@ export async function runTerminalCommand(invocation: TerminalInvocation, runtime
   let shared: ReturnType<typeof prepareSharedTerminalService>
   let declared: ReturnType<typeof sharedTerminalServices> = []
   let homeConfig: HomeConfig | undefined
-  const configPath = resolveHomeConfigPath({
-    env: environment,
-    ...(runtime.homedir === undefined ? {} : { homedir: runtime.homedir }),
-  })
+  const configPath = resolveHomeConfigPath(configOptions)
   try {
     await lstat(configPath)
     homeConfig = await loadHomeConfig(configPath)
@@ -172,12 +243,40 @@ export async function runTerminalCommand(invocation: TerminalInvocation, runtime
     const config = homeConfig ?? await loadHomeConfig(configPath)
     declared = sharedTerminalServices(config, client)
     if (invocation.service && invocation.model) {
-      shared = prepareSharedTerminalService(config, client, invocation.service, invocation.model, environment)
+      shared = prepareSharedTerminalService(
+        config,
+        client,
+        invocation.service,
+        invocation.model,
+        environment,
+        agyAcp ? 'acp' : 'cli',
+      )
+    }
+    if (client === 'agy' && invocation.service && !shared) {
+      throw new Error('Antigravity CLI requires a compatible Gemini or OpenAI Chat shared model service')
+    }
+    if (client === 'dsh' && invocation.service && !shared) {
+      throw new Error('DeepSeek Harness CLI requires a compatible shared model service')
+    }
+    if (shared) {
+      if (client === 'agy') {
+        await (runtime.internalAgyGatewayPolicy ?? assertAgyGatewayPolicy)({
+          platform: process.platform,
+          homeDir: runtime.homedir ?? environment.HOME ?? os.homedir(),
+          env: environment,
+          surface: agyAcp ? 'acp' : 'cli',
+        })
+        for (const name of Object.keys(environment)) {
+          if (name.startsWith('AGY_LLM_GATEWAY_') || name === 'GOOGLE_GEMINI_BASE_URL' || name === 'GEMINI_API_KEY') {
+            delete environment[name]
+          }
+        }
+      }
+      Object.assign(environment, shared.environment)
     }
     if (shared && invocation.ownerApp) {
       throw new Error('--owner-app does not apply to a shared model-service declaration')
     }
-    if (shared) Object.assign(environment, shared.environment)
     const app = invocation.ownerApp === undefined
       ? config.apps.codex ?? config.apps[config.defaultApp]
       : config.apps[invocation.ownerApp]
@@ -202,7 +301,7 @@ export async function runTerminalCommand(invocation: TerminalInvocation, runtime
     if (codexProfile?.dataMode === 'host-isolated' && client === 'codex') {
       environment.CODEX_HOME = path.join(path.dirname(configPath), 'apps', 'codex', 'profiles', profileId, 'codex-home')
     }
-    if (!shared && (invocation.service || invocation.list)) {
+    if (!shared && client !== 'agy' && client !== 'dsh' && (invocation.service || invocation.list)) {
       host = {
         homeDir: path.dirname(configPath),
         profileId,
@@ -214,8 +313,16 @@ export async function runTerminalCommand(invocation: TerminalInvocation, runtime
     }
   }
   const executable = invocation.list ? undefined : await (runtime.internalCheckTerminalClient ?? checkTerminalClient)(
-    invocation.executable ?? (client === 'codex' ? 'codex' : 'claude'),
-    { cwd, env: environment, client, ...(runtime.internalSignal ? { signal: runtime.internalSignal } : {}) },
+    invocation.executable ?? (client === 'codex' ? 'codex' : client === 'claude-code' ? 'claude' : client),
+    {
+      cwd,
+      env: environment,
+      client,
+      ...(client === 'agy' && invocation.service ? { requireAgyGateway: true } : {}),
+      ...(agyAcp && invocation.service ? { requireAgyAcpGateway: true } : {}),
+      ...(client === 'dsh' && invocation.service ? { requireDshProjection: true } : {}),
+      ...(runtime.internalSignal ? { signal: runtime.internalSignal } : {}),
+    },
   )
   if (host) {
     try {
@@ -250,7 +357,7 @@ export async function runTerminalCommand(invocation: TerminalInvocation, runtime
   }
   const nativeInspection = invocation.codexArgs.some(arg => ['--help', '-h', '--version', '-V'].includes(arg))
     || ['mcp', 'help', 'list'].includes(invocation.codexArgs[0] ?? '')
-  if (homeConfig?.skills?.length && !nativeInspection) {
+  if (homeConfig?.skills?.length && !nativeInspection && client !== 'agy' && client !== 'dsh') {
     const home = runtime.homedir ?? environment.HOME ?? os.homedir()
     const clientRoot = client === 'claude-code'
       ? (environment.CLAUDE_CONFIG_DIR || path.join(home, '.claude'))
@@ -267,6 +374,8 @@ export async function runTerminalCommand(invocation: TerminalInvocation, runtime
   let child: ChildProcess | undefined
   let reviewCatalog: Awaited<ReturnType<typeof prepareApprovalReviewCatalog>>
   let nativeLayer: Awaited<ReturnType<typeof prepareTerminalCodexProviderLayer>>
+  let dshLayer: Awaited<ReturnType<typeof prepareDshTerminalService>> | undefined
+  let agyAcpAuth: Awaited<ReturnType<typeof prepareAgyAcpGatewayAuth>> | undefined
   let claudeMcp: Awaited<ReturnType<typeof prepareClaudeMcp>> | undefined
   let timer: ReturnType<typeof setInterval> | undefined
   let forcedStop: ReturnType<typeof setTimeout> | undefined
@@ -345,7 +454,7 @@ export async function runTerminalCommand(invocation: TerminalInvocation, runtime
     const effectiveShared = nativeLayer && sharedCodex
       ? { ...sharedCodex, provider: nativeLayer.provider }
       : sharedCodex
-    if (!nativeInspection) {
+    if (!nativeInspection && client !== 'agy' && client !== 'dsh') {
       const managed = Object.keys(mcpServersForApp(homeConfig?.mcp, client)).length > 0
       if (
         managed && client === 'claude-code'
@@ -393,8 +502,23 @@ export async function runTerminalCommand(invocation: TerminalInvocation, runtime
         }
       }
     }
+    if (client === 'dsh' && shared?.dsh) {
+      const selected = terminalDshProfile(invocation.codexArgs)
+      if (!selected) {
+        throw new Error('A selected DeepSeek Harness service currently requires the headless or ACP profile')
+      }
+      dshLayer = await prepareDshTerminalService(shared.dsh, selected.profile)
+    }
+    if (agyAcp && invocation.service) {
+      agyAcpAuth = await prepareAgyAcpGatewayAuth(runtime.homedir ?? environment.HOME ?? os.homedir(), environment)
+      environment.GEMINI_HOME = agyAcpAuth.directory
+    }
     const args = client === 'codex'
       ? terminalCodexArguments(invocation, prepared ?? effectiveShared, instructionsFile, nativeLayer?.name)
+      : client === 'agy'
+      ? terminalAgyArguments(invocation, instructionsFile)
+      : client === 'dsh'
+      ? terminalDshArguments(invocation, dshLayer?.file, instructionsFile)
       : [
         ...terminalClaudeArguments(invocation, instructionsFile),
         ...(claudeSettings ? ['--settings', claudeSettings] : []),
@@ -487,5 +611,7 @@ export async function runTerminalCommand(invocation: TerminalInvocation, runtime
     await reviewCatalog?.close()
     await nativeLayer?.close()
     await claudeMcp?.close()
+    await dshLayer?.close()
+    await agyAcpAuth?.close()
   }
 }

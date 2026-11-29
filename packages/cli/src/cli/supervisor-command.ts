@@ -663,6 +663,14 @@ async function runSelectedSupervisorCommand(
       const identity = await processIdentityStatus(state.pid, state.processStartedAt)
       if (identity === 'unknown') throw new Error('unable to verify the CordisX supervisor process identity')
       if (identity === 'dead') {
+        if (
+          state.phase === 'ready' && state.mode === 'service' && invocation.action === 'start'
+          && invocation.mode === 'service'
+        ) {
+          throw new Error(
+            'The prior CordisX service owner exited. Confirm its child processes have stopped, then run `cordisx stop --mode service` before starting again',
+          )
+        }
         await markSupervisorFailed(paths, state, 'CordisX background supervisor exited', true)
         state = await readMutableSupervisorState(paths)
       }

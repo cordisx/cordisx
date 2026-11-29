@@ -59,8 +59,12 @@ function view(
     baseUrl: provider.baseUrl,
     apiKeyEnv: provider.apiKeyEnv,
     protocols: [...provider.protocols],
+    ...(provider.runtimeProtocols === undefined ? {} : { runtimeProtocols: { ...provider.runtimeProtocols } }),
     codexModels: [...provider.models?.codex ?? []],
     claudeModels: [...provider.models?.claude ?? []],
+    sharedModels: [...provider.models?.shared ?? []],
+    agyModels: [...provider.models?.agy ?? []],
+    dshModels: [...provider.models?.dsh ?? []],
     enabled: provider.enabled !== false,
     ...modelServiceRuntimeOptionsView(provider.runtimeOptions),
     keyConfigured: keyConfigured(config, provider.apiKeyEnv, environment),
@@ -91,10 +95,31 @@ function declaration(
   previous: HomeConfigModelServiceProvider | undefined,
 ): Record<string, unknown> {
   const models: Record<string, readonly string[]> = { ...previous?.models }
-  delete models.codex
-  delete models.claude
-  if (input.codexModels.length > 0) models.codex = [...input.codexModels]
-  if (input.claudeModels.length > 0) models.claude = [...input.claudeModels]
+  const setModels = (name: string, value: readonly string[] | undefined) => {
+    if (value === undefined) return
+    if (value.length === 0) delete models[name]
+    else models[name] = [...value]
+  }
+  setModels('codex', input.codexModels)
+  setModels('claude', input.claudeModels)
+  setModels('shared', input.sharedModels)
+  setModels('agy', input.agyModels)
+  setModels('dsh', input.dshModels)
+  // Older clients cannot express the added catalogs or protocols. Preserve them
+  // when such a client edits an existing service instead of silently deleting it.
+  const legacyInput = input.sharedModels === undefined && input.agyModels === undefined && input.dshModels === undefined
+  const protocols = legacyInput
+    ? [
+      ...new Set([
+        ...input.protocols,
+        ...previous?.protocols.filter(protocol =>
+          protocol === 'openai-completions' || protocol === 'google-generative-ai'
+        )
+          ?? [],
+      ]),
+    ]
+    : [...input.protocols]
+  const runtimeProtocols = input.runtimeProtocols ?? previous?.runtimeProtocols
   let runtimeOptions: ModelServiceRuntimeOptions | null | undefined = input.runtimeOptions === undefined
     ? previous?.runtimeOptions
     : input.runtimeOptions
@@ -124,7 +149,8 @@ function declaration(
     baseUrl: input.baseUrl,
     // A declaration keeps the variable it already names; a new one gets a CordisX-owned name.
     apiKeyEnv: previous?.apiKeyEnv ?? modelServiceKeyEnv(input.id),
-    protocols: [...input.protocols],
+    protocols,
+    ...(runtimeProtocols === undefined || Object.keys(runtimeProtocols).length === 0 ? {} : { runtimeProtocols }),
     ...(runtimeOptions === undefined ? {} : { runtimeOptions }),
     ...(Object.keys(models).length === 0 ? {} : { models }),
     ...(previous?.responseModelAliases && previous.baseUrl === input.baseUrl && input.apiKey === undefined
@@ -140,7 +166,7 @@ function declaration(
   }
 }
 
-const PROTOCOLS = new Set(['anthropic-messages', 'openai-responses'])
+const PROTOCOLS = new Set(['anthropic-messages', 'openai-responses', 'openai-completions', 'google-generative-ai'])
 const object = (value: unknown): Record<string, unknown> | undefined =>
   value !== null && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : undefined
 const bounded = (value: unknown, max: number): value is string =>
@@ -164,8 +190,12 @@ export function parseModelServicesSaveRequest(value: unknown): ModelServicesSave
           'displayName',
           'baseUrl',
           'protocols',
+          'runtimeProtocols',
           'codexModels',
           'claudeModels',
+          'sharedModels',
+          'agyModels',
+          'dshModels',
           'enabled',
           'apiKey',
           'runtimeOptions',
@@ -181,6 +211,24 @@ export function parseModelServicesSaveRequest(value: unknown): ModelServicesSave
     const codexModels = modelIds(service.codexModels)
     const claudeModels = modelIds(service.claudeModels)
     if (codexModels === undefined || claudeModels === undefined) return undefined
+    const runtimeProtocols = service.runtimeProtocols === undefined ? undefined : object(service.runtimeProtocols)
+    if (service.runtimeProtocols !== undefined && !runtimeProtocols) return undefined
+    if (
+      runtimeProtocols
+      && Object.entries(runtimeProtocols).some(([runtime, protocol]) =>
+        !['agy', 'dsh'].includes(runtime) || typeof protocol !== 'string'
+        || !(service.protocols as string[]).includes(protocol)
+        || runtime === 'agy' && !['google-generative-ai', 'openai-completions'].includes(protocol)
+      )
+    ) return undefined
+    const sharedModels = service.sharedModels === undefined ? undefined : modelIds(service.sharedModels)
+    const agyModels = service.agyModels === undefined ? undefined : modelIds(service.agyModels)
+    const dshModels = service.dshModels === undefined ? undefined : modelIds(service.dshModels)
+    if (
+      service.sharedModels !== undefined && sharedModels === undefined
+      || service.agyModels !== undefined && agyModels === undefined
+      || service.dshModels !== undefined && dshModels === undefined
+    ) return undefined
     let runtimeOptions: ModelServiceInput['runtimeOptions']
     let httpHeadersPatch: ModelServiceInput['httpHeadersPatch']
     try {
@@ -201,8 +249,14 @@ export function parseModelServicesSaveRequest(value: unknown): ModelServicesSave
       displayName: service.displayName,
       baseUrl: service.baseUrl,
       protocols: [...new Set(service.protocols as ModelServiceInput['protocols'][number][])],
+      ...(runtimeProtocols === undefined
+        ? {}
+        : { runtimeProtocols: runtimeProtocols as NonNullable<ModelServiceInput['runtimeProtocols']> }),
       codexModels,
       claudeModels,
+      ...(sharedModels === undefined ? {} : { sharedModels }),
+      ...(agyModels === undefined ? {} : { agyModels }),
+      ...(dshModels === undefined ? {} : { dshModels }),
       enabled: service.enabled,
       ...(runtimeOptions === undefined ? {} : { runtimeOptions }),
       ...(httpHeadersPatch === undefined ? {} : { httpHeadersPatch }),

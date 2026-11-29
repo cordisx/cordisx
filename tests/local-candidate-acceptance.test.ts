@@ -6,6 +6,7 @@ import { promisify } from 'node:util'
 import { afterEach, describe, expect, it } from 'vitest'
 import { verifyInstalledPackage } from '../scripts/local-candidate-acceptance-lib.mjs'
 import {
+  acceptanceCodexHome,
   acceptanceEnvironment,
   assertNoAuthenticationMaterial,
   cleanupAcceptanceProfile,
@@ -124,7 +125,7 @@ describe('local candidate privacy', () => {
     expect(() => assertNoAuthenticationMaterial(['state/grants/device.json'])).toThrow('authentication material')
   })
 
-  it('inherits login roots without copying them and redacts private report values', () => {
+  it('uses the verified private login root and redacts private report values', () => {
     const environment = acceptanceEnvironment(
       {
         HOME: '/Users/alice',
@@ -134,10 +135,11 @@ describe('local candidate privacy', () => {
         AWS_ACCESS_KEY_ID: 'access-key',
       },
       '/tmp/acceptance/cordisx-home',
+      '/tmp/acceptance/codex-home',
     )
     expect(environment).toMatchObject({
       HOME: '/Users/alice',
-      CODEX_HOME: '/Users/alice/.codex',
+      CODEX_HOME: '/tmp/acceptance/codex-home',
       CORDISX_HOME: '/tmp/acceptance/cordisx-home',
       CORDISX_SKIP_BUILTIN_SKILL_DEPLOYMENT: '1',
     })
@@ -159,5 +161,24 @@ describe('local candidate privacy', () => {
       endpoint: '[private-url]',
       error: 'token=[redacted] credential=[redacted]',
     })
+  })
+
+  it('rejects shared or linked Codex homes before a Host starts', async () => {
+    const root = await mkdtemp(path.join(os.tmpdir(), 'cordisx-candidate-codex-test-'))
+    roots.push(root)
+    const home = path.join(root, 'home'), original = path.join(home, '.codex'), isolated = path.join(root, 'isolated')
+    await mkdir(original, { recursive: true, mode: 0o700 })
+    await mkdir(isolated, { mode: 0o700 })
+    await writeFile(path.join(isolated, 'config.toml'), '# synthetic configuration\n', { mode: 0o600 })
+    await expect(acceptanceCodexHome({ HOME: home })).rejects.toThrow('dedicated')
+    await expect(acceptanceCodexHome({ HOME: home, CORDISX_ACCEPTANCE_CODEX_HOME: original }))
+      .rejects.toThrow('overlaps')
+    await expect(acceptanceCodexHome({ HOME: home, CORDISX_ACCEPTANCE_CODEX_HOME: isolated }))
+      .resolves.toBe(await import('node:fs/promises').then(fs => fs.realpath(isolated)))
+    await expect(acceptanceCodexHome({ HOME: home, CORDISX_ACCEPTANCE_CODEX_HOME: isolated }, [root]))
+      .rejects.toThrow('disposable')
+    await import('node:fs/promises').then(fs => fs.symlink(original, path.join(isolated, 'state'), 'dir'))
+    await expect(acceptanceCodexHome({ HOME: home, CORDISX_ACCEPTANCE_CODEX_HOME: isolated }))
+      .rejects.toThrow('symbolic links')
   })
 })

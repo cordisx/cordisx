@@ -171,6 +171,7 @@ describe.skipIf(!executable)('isolated Desktop intermediary with native Codex', 
           read: (_host: string, threadId: string) =>
             threadId === source ? { application: 'applied', effective: started } : recorded.get(threadId),
           observationConfirmed: () => true,
+          recordModelSelection: vi.fn(async (_threadId: string, _selection: unknown) => {}),
           set: async (_host: string, threadId: string, settings: unknown) => {
             recorded.set(threadId, {
               application: 'applied',
@@ -611,6 +612,7 @@ describe.skipIf(!executable)('isolated Desktop intermediary with native Codex', 
         expect(result, JSON.stringify(result)).toMatchObject({ state: 'applied', navigationReady: true })
         if (result?.state !== 'applied') throw new Error('MIGRATION_UNAVAILABLE')
         const destination = result.destination.sessionId
+        if (!persistedExecution) expect(fixtureExecution.recordModelSelection).toHaveBeenCalledWith(destination, target)
         if (explicitEffort && mode === 'linked') {
           expect(sourceConfig?.execution.effort).toBe('low')
           expect(store.snapshot().logicalContinuations?.intents.operation?.evidence).toMatchObject({

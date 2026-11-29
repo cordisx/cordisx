@@ -8,11 +8,11 @@ prefix, and checked through the installed package bins.
 
 ## First run
 
-The shortest command uses a completely temporary acceptance profile and starts
-an independently profiled Host when a Codex or ChatGPT executable can be found:
+The package-only check uses a temporary acceptance profile and does not start
+a Host:
 
 ```bash
-npm run acceptance:local-candidate
+npm run acceptance:local-candidate -- --package-only
 ```
 
 Use `--executable <absolute-path>` when automatic Host discovery is not
@@ -44,13 +44,21 @@ acceptance state. The runner preserves that directory on success and failure.
 It never points `CORDISX_HOME` at the user's normal CordisX state and never uses
 the system Chromium profile.
 
-The Host launch retains the user's existing `HOME` and `CODEX_HOME` (or the
-original `$HOME/.codex` when it was implicit), so the separate Host process can
-use the existing Codex login and configuration. The runner disables bundled
-Skill deployment for this launch and never copies, packages, or seeds tokens,
-credentials, grants, cookies, or sibling state. Reports replace those roots,
-private loopback URLs, and credential-shaped text with stable redaction
-markers.
+The Host launch keeps the user's `HOME` but requires a separately prepared,
+private `CORDISX_ACCEPTANCE_CODEX_HOME`. Populate it with the configuration and
+login needed for this check, without links to shared writable state. The runner
+rejects the active Codex home and top-level symbolic links, and never creates or
+copies authentication material itself. Manage the dedicated Codex home
+separately from the disposable acceptance profile, and retain or clean it
+according to its owner's data policy. Set the variable for a Host run:
+
+```bash
+CORDISX_ACCEPTANCE_CODEX_HOME=/absolute/path/to/prepared-codex-home \
+  npm run acceptance:local-candidate -- --profile-root /absolute/path/to/acceptance-profile
+```
+
+The runner disables bundled Skill deployment. Reports replace private roots,
+loopback URLs, and credential-shaped text with stable redaction markers.
 
 Remove a persistent acceptance profile explicitly:
 

@@ -1,6 +1,6 @@
 import { type ChildProcess, spawn } from 'node:child_process'
 import { readFileSync } from 'node:fs'
-import { mkdtemp, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { parse as parseToml } from 'smol-toml'
@@ -33,36 +33,6 @@ async function fixture() {
   for (const key of Object.keys(env)) if (key.startsWith('CORDISX_') && key !== 'CORDISX_HOME') delete env[key]
   return { root, configPath, env, stdout: [] as string[] }
 }
-
-it('runs ordinary native Codex commands without a Host or CordisX config', async () => {
-  const f = await fixture()
-  const missing = path.join(f.root, 'missing-home')
-  const received: string[][] = []
-  await runCordisXCli(['cli', '--', '--version'], {
-    internalCheckTerminalClient: checkClient,
-    env: {
-      ...f.env,
-      CORDISX_HOME: missing,
-      CORDISX_NATIVE_CONTROL_NONCE: 'old-app',
-      CORDISX_SUPERVISOR_HOME: '/old-app',
-      CODEX_THREAD_ID: 'old-thread',
-      CODEX_CLI_PATH: '/old-intermediary',
-    },
-    internalSpawnTerminal: ((executable: string, args: string[], options: object) => {
-      received.push(args)
-      expect(executable).toBe('codex')
-      expect(options).toMatchObject({ stdio: 'inherit', shell: false })
-      for (
-        const key of ['CORDISX_NATIVE_CONTROL_NONCE', 'CORDISX_SUPERVISOR_HOME', 'CODEX_THREAD_ID', 'CODEX_CLI_PATH']
-      ) {
-        expect((options as any).env).not.toHaveProperty(key)
-      }
-      return spawn(process.execPath, ['-e', 'process.exit(0)'])
-    }) as typeof spawn,
-  })
-  expect(received).toEqual([['--version']])
-  await expect(readFile(path.join(missing, 'config.json'))).rejects.toThrow()
-})
 
 it.each(['codex', 'claude-code'] as const)(
   'starts %s from a shared declaration without an App or global config write',
@@ -147,6 +117,303 @@ it('rejects unsupported Claude protocol before child spawn', async () => {
     internalSpawnTerminal: spawnTerminal as unknown as typeof spawn,
   })).rejects.toThrow('anthropic-messages')
   expect(spawnTerminal).not.toHaveBeenCalled()
+})
+
+it('starts Antigravity with a selected Gemini service without rewriting CordisX configuration', async () => {
+  const f = await fixture()
+  await writeFile(
+    f.configPath,
+    JSON.stringify({
+      ...createDefaultHomeConfig(),
+      providers: [{
+        id: 'gemini',
+        kind: 'model-service',
+        displayName: 'Gemini',
+        baseUrl: 'https://gemini.example/v1beta',
+        apiKeyEnv: 'GEMINI_SERVICE_KEY',
+        protocols: ['google-generative-ai'],
+        models: { shared: ['gemini-model'] },
+      }],
+      environmentVariables: [{ name: 'GEMINI_SERVICE_KEY', value: 'TEST_PRIVATE_KEY', enabled: true }],
+    }),
+  )
+  const before = await readFile(f.configPath, 'utf8')
+  let called = false
+  await runCordisXCli(['start', '--mode', 'cli', 'agy', '-s', 'gemini', '-m', 'gemini-model', '--', '--version'], {
+    internalCheckTerminalClient: checkClient,
+    internalAgyGatewayPolicy: async () => {},
+    env: {
+      ...f.env,
+      GOOGLE_GEMINI_BASE_URL: 'https://stale.example',
+      AGY_LLM_GATEWAY_URL: 'https://stale.example',
+      AGY_LLM_GATEWAY_HEADERS: 'X-Old: stale',
+    },
+    internalSpawnTerminal: ((executable: string, args: string[], options: any) => {
+      called = true
+      expect(executable).toBe('agy')
+      expect(options.env.AGY_LLM_GATEWAY_API_KEY).toBe('TEST_PRIVATE_KEY')
+      expect(options.env.AGY_LLM_GATEWAY_URL).toBe('https://gemini.example')
+      expect(options.env.AGY_LLM_GATEWAY_WIRE_PROTOCOL).toBe('genai')
+      expect(options.env.AGY_LLM_GATEWAY_MODELS).toBe('gemini-model')
+      expect(options.env.AGY_LLM_GATEWAY_HEADERS).toBeUndefined()
+      expect(options.env.GOOGLE_GEMINI_BASE_URL).toBeUndefined()
+      expect(args).toEqual(['--model', 'gemini-model', '--version'])
+      expect(args.join(' ')).not.toContain('TEST_PRIVATE_KEY')
+      return spawn(process.execPath, ['-e', 'process.exit(0)'])
+    }) as typeof spawn,
+  })
+  expect(called).toBe(true)
+  expect(await readFile(f.configPath, 'utf8')).toBe(before)
+  await expect(runCordisXCli([
+    'start',
+    '--mode',
+    'cli',
+    'agy',
+    '-s',
+    'gemini',
+    '-m',
+    'gemini-model',
+    '--',
+    '--settings',
+    '{}',
+  ], { internalCheckTerminalClient: checkClient, internalAgyGatewayPolicy: async () => {}, env: f.env }))
+    .rejects.toThrow('cannot override')
+})
+
+it("uses Antigravity's OpenAI Chat gateway for a compatible shared service", async () => {
+  const f = await fixture()
+  await writeFile(
+    f.configPath,
+    JSON.stringify({
+      ...createDefaultHomeConfig(),
+      providers: [{
+        id: 'chat',
+        kind: 'model-service',
+        displayName: 'Chat',
+        baseUrl: 'https://chat.example/gateway/v1',
+        apiKeyEnv: 'CHAT_KEY',
+        protocols: ['openai-completions'],
+        models: { shared: ['chat-model'] },
+      }],
+      environmentVariables: [{ name: 'CHAT_KEY', value: 'TEST_PRIVATE_KEY', enabled: true }],
+    }),
+  )
+  let called = false
+  await runCordisXCli(['start', '--mode', 'cli', 'agy', '-s', 'chat', '-m', 'chat-model', '--', '--version'], {
+    internalCheckTerminalClient: checkClient,
+    internalAgyGatewayPolicy: async () => {},
+    env: f.env,
+    internalSpawnTerminal: ((_executable: string, args: string[], options: any) => {
+      called = true
+      expect(options.env.AGY_LLM_GATEWAY_URL).toBe('https://chat.example/gateway')
+      expect(options.env.AGY_LLM_GATEWAY_API_KEY).toBe('TEST_PRIVATE_KEY')
+      expect(options.env.AGY_LLM_GATEWAY_WIRE_PROTOCOL).toBe('openai')
+      expect(args).toEqual(['--model', 'chat-model', '--version'])
+      return spawn(process.execPath, ['-e', 'process.exit(0)'])
+    }) as typeof spawn,
+  })
+  expect(called).toBe(true)
+})
+
+it('launches Antigravity ACP with isolated gateway authentication and the selected Gemini route', async () => {
+  const f = await fixture()
+  await writeFile(
+    f.configPath,
+    JSON.stringify({
+      ...createDefaultHomeConfig(),
+      providers: [{
+        id: 'gemini',
+        kind: 'model-service',
+        displayName: 'Gemini',
+        baseUrl: 'https://gemini.example/v1beta',
+        apiKeyEnv: 'KEY',
+        protocols: ['google-generative-ai'],
+        models: { shared: ['model'] },
+      }],
+      environmentVariables: [{ name: 'KEY', value: 'TEST_PRIVATE_KEY', enabled: true }],
+    }),
+  )
+  const sourceRoot = path.join(f.root, 'gemini')
+  const source = path.join(sourceRoot, 'antigravity-acp', 'settings.json')
+  await mkdir(path.dirname(source), { recursive: true })
+  const original = JSON.stringify({ auth: { type: 'oauth', old: 'private' }, preference: 'kept' })
+  await writeFile(source, original)
+  let isolatedRoot = ''
+  await runCordisXCli(['start', '--mode', 'cli', 'agy', '-s', 'gemini', '-m', 'model', '--', 'acp', '--stdio'], {
+    internalCheckTerminalClient: checkClient,
+    internalAgyGatewayPolicy: async () => {},
+    env: { ...f.env, GEMINI_HOME: sourceRoot },
+    internalSpawnTerminal: ((executable: string, args: string[], options: any) => {
+      expect(executable).toBe('agy')
+      expect(args).toEqual(['acp', '--stdio'])
+      expect(options.env.AGY_LLM_GATEWAY_URL).toBe('https://gemini.example')
+      expect(options.env.AGY_LLM_GATEWAY_MODELS).toBe('model')
+      expect(options.env.AGY_LLM_GATEWAY_API_KEY).toBe('TEST_PRIVATE_KEY')
+      expect(options.env.AGY_LLM_GATEWAY_WIRE_PROTOCOL).toBe('genai')
+      isolatedRoot = options.env.GEMINI_HOME
+      expect(isolatedRoot).not.toBe(sourceRoot)
+      expect(JSON.parse(readFileSync(path.join(isolatedRoot, 'antigravity-acp', 'settings.json'), 'utf8')))
+        .toEqual({ auth: { type: 'gateway' }, preference: 'kept' })
+      return spawn(process.execPath, ['-e', 'process.exit(0)'])
+    }) as typeof spawn,
+  })
+  expect(isolatedRoot).not.toBe('')
+  await expect(readFile(path.join(isolatedRoot, 'antigravity-acp', 'settings.json'))).rejects.toMatchObject({
+    code: 'ENOENT',
+  })
+  expect(await readFile(source, 'utf8')).toBe(original)
+  await expect(runCordisXCli([
+    'start',
+    '--mode',
+    'cli',
+    'agy',
+    '-s',
+    'gemini',
+    '-m',
+    'model',
+    '--',
+    'acp',
+    '--gemini-dir',
+    'other',
+  ], {
+    internalCheckTerminalClient: checkClient,
+    internalAgyGatewayPolicy: async () => {},
+    env: { ...f.env, GEMINI_HOME: sourceRoot },
+  }))
+    .rejects.toThrow('cannot override')
+})
+
+it('starts DeepSeek Harness with a private, launch-scoped service patch', async () => {
+  const f = await fixture()
+  await writeFile(
+    f.configPath,
+    JSON.stringify({
+      ...createDefaultHomeConfig(),
+      providers: [{
+        id: 'chat',
+        kind: 'model-service',
+        displayName: 'Chat',
+        baseUrl: 'https://chat.example/v1',
+        apiKeyEnv: 'CHAT_KEY',
+        protocols: ['openai-completions'],
+        models: { shared: ['chat-model'] },
+      }],
+      environmentVariables: [{ name: 'CHAT_KEY', value: 'TEST_PRIVATE_KEY', enabled: true }],
+    }),
+  )
+  const before = await readFile(f.configPath, 'utf8')
+  let patchFile = ''
+  await runCordisXCli([
+    'start',
+    '--mode',
+    'cli',
+    'dsh',
+    '-s',
+    'chat',
+    '-m',
+    'chat-model',
+    '--',
+    'headless',
+    '--json',
+    'hello',
+  ], {
+    internalCheckTerminalClient: checkClient,
+    env: f.env,
+    internalSpawnTerminal: ((executable: string, args: string[], options: any) => {
+      expect(executable).toBe('dsh')
+      expect(args.slice(0, 3)).toEqual(['--profile', 'headless', '--patch'])
+      patchFile = args[3]!
+      expect(args.slice(4)).toEqual(['--json', 'hello'])
+      expect(args.join(' ')).not.toContain('TEST_PRIVATE_KEY')
+      expect(options.env.CORDISX_DSH_SERVICE_KEY).toBe('TEST_PRIVATE_KEY')
+      const raw = readFileSync(patchFile, 'utf8')
+      expect(raw).not.toContain('TEST_PRIVATE_KEY')
+      const [provider, model] = JSON.parse(raw)
+      const route = Object.keys(provider.config.providers)[0]!
+      expect(provider.config.providers[route]).toMatchObject({
+        apiKeyEnv: 'CORDISX_DSH_SERVICE_KEY',
+        api: 'openai-completions',
+        baseURL: 'https://chat.example/v1',
+        models: [{ id: 'chat-model' }],
+      })
+      expect(model.config).toEqual({ provider: route, model: 'chat-model' })
+      return spawn(process.execPath, ['-e', 'process.exit(0)'])
+    }) as typeof spawn,
+  })
+  expect(patchFile).not.toBe('')
+  await expect(readFile(patchFile)).rejects.toMatchObject({ code: 'ENOENT' })
+  expect(await readFile(f.configPath, 'utf8')).toBe(before)
+
+  let resumed = false
+  await runCordisXCli([
+    'start',
+    '--mode',
+    'cli',
+    'dsh',
+    '-s',
+    'chat',
+    '-m',
+    'chat-model',
+    '--',
+    'headless',
+    '--session-id',
+    'existing-session',
+    'continue',
+  ], {
+    internalCheckTerminalClient: checkClient,
+    env: f.env,
+    internalSpawnTerminal: ((_executable: string, args: string[]) => {
+      resumed = true
+      expect(args.slice(4)).toEqual(['--session-id', 'existing-session', 'continue'])
+      return spawn(process.execPath, ['-e', 'process.exit(0)'])
+    }) as typeof spawn,
+  })
+  expect(resumed).toBe(true)
+
+  let acpPatch = ''
+  await runCordisXCli([
+    'start',
+    '--mode',
+    'cli',
+    'dsh',
+    '-s',
+    'chat',
+    '-m',
+    'chat-model',
+    '--',
+    '--profile',
+    'acp',
+  ], {
+    internalCheckTerminalClient: checkClient,
+    env: f.env,
+    internalSpawnTerminal: ((_executable: string, args: string[]) => {
+      expect(args.slice(0, 3)).toEqual(['--profile', 'acp', '--patch'])
+      acpPatch = args[3]!
+      const [provider, acp, ...credentialControls] = JSON.parse(readFileSync(acpPatch, 'utf8'))
+      expect(acp).toEqual({
+        id: 'acp',
+        config: { provider: Object.keys(provider.config.providers)[0], model: 'chat-model' },
+      })
+      expect(credentialControls).toEqual([
+        { id: 'credentials', disabled: true },
+        { id: 'authorization', disabled: true },
+        { id: 'deepseek-account', disabled: true },
+      ])
+      return spawn(process.execPath, ['-e', 'process.exit(0)'])
+    }) as typeof spawn,
+  })
+  expect(acpPatch).not.toBe('')
+  await expect(readFile(acpPatch)).rejects.toMatchObject({ code: 'ENOENT' })
+
+  for (const extra of [['headless', '--patch', 'other.yml'], ['web']]) {
+    const spawnTerminal = vi.fn()
+    await expect(runCordisXCli(['start', '--mode', 'cli', 'dsh', '-s', 'chat', '-m', 'chat-model', '--', ...extra], {
+      internalCheckTerminalClient: checkClient,
+      env: f.env,
+      internalSpawnTerminal: spawnTerminal as unknown as typeof spawn,
+    })).rejects.toThrow(/cannot override|requires the headless or ACP profile/u)
+    expect(spawnTerminal).not.toHaveBeenCalled()
+  }
 })
 
 it('leaves foreground Ctrl-C semantics to the original Codex CLI', async () => {

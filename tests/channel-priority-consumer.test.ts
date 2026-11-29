@@ -6,6 +6,103 @@ import { type AgentBridge, createCodexBridgeHandler } from '../packages/cli/src/
 import { a, channel, fixture, message, settle } from './helpers/channel-conversation-fixture.js'
 
 describe('Channel priority and failure notices', () => {
+  it('uses an explicit matching scope without reading a broken global default and allows configuration repair', async () => {
+    const global = vi.fn(async () => {
+      throw new Error('GLOBAL_RUNTIME_CONFIGURATION_INVALID: CORDISX_DEFAULT_RUNTIME')
+    })
+    const f = await fixture(undefined, true, false, global)
+    f.consumer.setNativeExtras(() =>
+      ({
+        ...f.native,
+        modelOperation: async () => ({ providers: [{ providerId: 'first', models: [{ id: 'one' }] }] }),
+        creationSelection: async () => ({ providerId: 'first', model: 'one' }),
+        validateTaskConfiguration: async () => {},
+      }) as never
+    )
+    expect(await f.consumer.taskSettings.call('task-config', {})).toMatchObject({ globalRuntimeStatus: 'invalid' })
+    global.mockClear()
+    await f.consumer.taskSettings.call('task-config-set', {
+      config: { scopes: [{ id: 'alice', userIds: ['alice'], settings: { runtime: 'codex' } }] },
+      expectedRevision: 0,
+    })
+    expect(global).not.toHaveBeenCalled()
+    await f.consumer.policySet({ enabled: true }, 0)
+    await f.consumer.receive('explicit-scope', message('explicit-scope'))
+    await settle(f.consumer)
+    expect(f.native.start).toHaveBeenCalledOnce()
+    expect(global).not.toHaveBeenCalled()
+  })
+
+  it('fails safely if a broken global default is needed to interpret inherited fields', async () => {
+    const global = vi.fn(async () => {
+      throw new Error('GLOBAL_RUNTIME_CONFIGURATION_INVALID: CORDISX_DEFAULT_RUNTIME')
+    })
+    const f = await fixture(undefined, true, false, global)
+    await f.consumer.policySet({ enabled: true }, 0)
+    const store = (f.consumer as unknown as { store: ChannelConversationStore }).store
+    await store.mutate(state => {
+      state.taskConfig = parseChannelTaskConfig({
+        defaults: { providerId: 'old-provider', model: 'old-model' },
+        scopes: [{ id: 'alice', userIds: ['alice'], settings: { runtime: 'codex' } }],
+      })
+    })
+    await f.consumer.receive('ambiguous-inherited', message('ambiguous-inherited'))
+    await settle(f.consumer)
+    expect(f.native.start).not.toHaveBeenCalled()
+    expect(f.consumer.status().jobs[0]).toMatchObject({ state: 'failed', code: 'GLOBAL_RUNTIME_CONFIGURATION_INVALID' })
+  })
+
+  it('reports incompatible saved defaults before starting an inherited runtime', async () => {
+    const f = await fixture(undefined, true, false, async () => 'dsh')
+    await f.consumer.policySet({ enabled: true }, 0)
+    f.consumer.setNativeExtras(() =>
+      ({
+        ...f.native,
+        modelOperation: async () => ({ providers: [] }),
+        creationSelection: async () => ({ runtime: 'dsh' }),
+        validateTaskConfiguration: async () => {},
+      }) as never
+    )
+    const store = (f.consumer as unknown as { store: ChannelConversationStore }).store
+    await store.mutate(state => {
+      state.taskConfig = parseChannelTaskConfig({
+        defaults: { providerId: 'old-provider', model: 'old-model', projectId: 'repo' },
+        externalRuntimePermissions: 'runtime-managed',
+      })
+    })
+    await f.consumer.receive('incompatible-inherited', message('incompatible-inherited'))
+    await settle(f.consumer)
+    expect(f.native.start).not.toHaveBeenCalled()
+    expect(f.consumer.status().jobs[0]).toMatchObject({ state: 'failed', code: 'SELECTION_OUTSIDE_CATALOG' })
+  })
+  it('does not bypass an existing priority policy when the external runtime is inherited globally', async () => {
+    const f = await fixture(undefined, true, false, async () => 'dsh')
+    await f.consumer.policySet({ enabled: true, autoReply: true }, 0)
+    await f.consumer.modelPriorityOperation('model-priority-set', {
+      expectedRevision: 0,
+      candidates: [{ providerId: 'first', model: 'one' }],
+    })
+    await f.consumer.receive('inherited-external-priority', message('inherited-external-priority'))
+    await settle(f.consumer)
+    expect(f.native.start).not.toHaveBeenCalled()
+    expect(f.consumer.status().jobs[0]).toMatchObject({ state: 'failed', code: 'EXTERNAL_MODEL_PRIORITY_UNAVAILABLE' })
+  })
+  it('does not silently bypass a configured priority policy for a new external runtime', async () => {
+    const f = await fixture()
+    await f.consumer.policySet({ enabled: true, autoReply: true }, 0)
+    const store = (f.consumer as unknown as { store: ChannelConversationStore }).store
+    await store.mutate(state => {
+      state.taskConfig = parseChannelTaskConfig({ defaults: { runtime: 'dsh' } })
+    })
+    await f.consumer.modelPriorityOperation('model-priority-set', {
+      expectedRevision: 0,
+      candidates: [{ providerId: 'first', model: 'one' }],
+    })
+    await f.consumer.receive('external-priority', message('external-priority'))
+    await settle(f.consumer)
+    expect(f.native.start).not.toHaveBeenCalled()
+    expect(f.consumer.status().jobs[0]).toMatchObject({ state: 'failed', code: 'EXTERNAL_MODEL_PRIORITY_UNAVAILABLE' })
+  })
   it('validates model capabilities before spending a probe request', async () => {
     const f = await fixture()
     await f.consumer.policySet({ enabled: true }, 0)

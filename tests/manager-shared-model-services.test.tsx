@@ -327,6 +327,50 @@ describe('Manager shared model services', () => {
     }
   })
 
+  it.each(['google-generative-ai', 'openai-completions'] as const)(
+    'edits a %s service without losing shared or runtime-specific models',
+    async protocol => {
+      const fixture = reactManagerFixture()
+      const { value, modelServicesSave } = client()
+      const service = read.services[0]!
+      value.modelServicesRead = vi.fn(async () => ({
+        status: 'ok' as const,
+        revision: 'rev-1',
+        services: [{
+          ...service,
+          protocols: [protocol],
+          codexModels: [],
+          claudeModels: [],
+          sharedModels: ['shared-model'],
+          agyModels: ['agy-model'],
+          dshModels: ['dsh-model'],
+        }],
+      }))
+      try {
+        const { SharedModelServices } = await import(
+          '../packages/cli/src/renderer/manager/pages/model-catalog/SharedModelServices.js'
+        )
+        await fixture.render(<SharedModelServices client={value} locale="en" />)
+        await fixture.click('button[aria-label="Edit shared service sub2tok"]')
+        expect((fixture.element('[data-config-path="sharedModels"] input') as HTMLInputElement).value)
+          .toBe('shared-model')
+        expect((fixture.element('[data-config-path="agyModels"] input') as HTMLInputElement).value).toBe('agy-model')
+        expect((fixture.element('[data-config-path="dshModels"] input') as HTMLInputElement).value).toBe('dsh-model')
+        await fixture.click('.cxmc-editor .cxf-form-page-root .cxf-form-page-footer button:last-child')
+        expect(modelServicesSave).toHaveBeenCalledWith(expect.objectContaining({
+          services: [expect.objectContaining({
+            protocols: [protocol],
+            sharedModels: ['shared-model'],
+            agyModels: ['agy-model'],
+            dshModels: ['dsh-model'],
+          })],
+        }))
+      } finally {
+        await fixture.dispose()
+      }
+    },
+  )
+
   it('opens the editor for a new service and renders nothing without a Host channel', async () => {
     const fixture = reactManagerFixture()
     try {

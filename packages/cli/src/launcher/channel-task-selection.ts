@@ -65,7 +65,7 @@ export function resolveChannelTaskSelection(
   }
   validateChannelTaskSelection(providers, selection)
   const authorizedPatch: Record<string, string | boolean> = { ...patch }
-  for (const field of ['providerId', 'model', 'effort', 'fast', 'projectId'] as const) {
+  for (const field of ['runtime', 'providerId', 'model', 'effort', 'fast', 'projectId'] as const) {
     if (selection[field] !== current[field] && selection[field] !== undefined) {
       authorizedPatch[field] = selection[field]!
     }
@@ -73,12 +73,15 @@ export function resolveChannelTaskSelection(
   return { selection, patch: authorizedPatch as ChannelTaskPatch }
 }
 export function channelTaskSelectionMatches(left: ChannelTaskPatch, right: ChannelTaskPatch): boolean {
-  return ['providerId', 'model', 'effort', 'fast', 'projectId'].every(field =>
-    left[field as keyof ChannelTaskPatch] === right[field as keyof ChannelTaskPatch]
-  )
+  return (left.runtime ?? 'codex') === (right.runtime ?? 'codex')
+    && ['providerId', 'model', 'effort', 'fast', 'projectId'].every(field =>
+      left[field as keyof ChannelTaskPatch] === right[field as keyof ChannelTaskPatch]
+    )
 }
 export function channelTaskIntentObserved(patch: ChannelTaskPatch, actual: ChannelTaskPatch): boolean {
   return Object.entries(patch).every(([field, value]) =>
-    field === 'effort' && value === 'inherit' || actual[field as keyof ChannelTaskPatch] === value
+    field === 'effort' && value === 'inherit'
+    || field === 'runtime' && value === 'codex' && actual.runtime === undefined
+    || actual[field as keyof ChannelTaskPatch] === value
   )
 }

@@ -60,3 +60,25 @@ export async function channelConsumerReply(
   await access.drain(event)
   return access.runtime.deliverySnapshot(deliveryId, CALLER)?.state ?? 'unavailable'
 }
+
+/** Bind the consumer's live policy and lifetime to its existing reply operations. */
+export function channelConsumerReplies(input: {
+  access: () => ChannelConversationAccess | undefined
+  signal: AbortSignal
+  policy: () => ChannelConversationPolicy
+  report?: ((code: string) => void) | undefined
+}) {
+  const reply = (operation: string, event: ChannelEventRef, text: string, target?: ChannelThreadRef) =>
+    channelConsumerReply(
+      { access: input.access(), signal: input.signal, policy: input.policy() },
+      operation,
+      event,
+      text,
+      target,
+    )
+  return {
+    reply,
+    command: (operation: string, event: ChannelEventRef, text: string) =>
+      channelCommandReply({ access: input.access(), reply, report: input.report }, operation, event, text),
+  }
+}
