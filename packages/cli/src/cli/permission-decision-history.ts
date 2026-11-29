@@ -1,11 +1,22 @@
 import type { PermissionDecisionHistoryItem, PluginAuthorizationHistoryItem } from '../permission-decision-history.js'
 import type { CordisXPersistedPermissionPolicyRecord } from '../permission-persistence.js'
 import { type PermissionDecisionJournal, permissionDecisionKey } from './permission-decision-journal.js'
-import { CORDISX_CAPABILITY_CATALOG_VERSION } from '../capability-risk-catalog.js'
-import { CORDISX_PERMISSION_POLICY_SCHEMA_V2, CORDISX_PERMISSION_POLICY_SCHEMA_V3 } from '../permission-contracts.js'
+import {
+  CORDISX_CAPABILITY_CATALOG_VERSION,
+  CORDISX_CAPABILITY_CATALOG_VERSION_V4,
+} from '../capability-risk-catalog.js'
+import {
+  CORDISX_PERMISSION_POLICY_SCHEMA_V2,
+  CORDISX_PERMISSION_POLICY_SCHEMA_V3,
+  CORDISX_PERMISSION_POLICY_SCHEMA_V4,
+} from '../permission-contracts.js'
 import { domPermissionAuthorizationKeyV3, normalizePermissionPolicyRecordV3 } from '../permission-model-v3.js'
 import { normalizePermissionPolicyRecordV2, permissionSecurityFingerprint } from '../permission-model-v2.js'
-import { manifestDeclarationsV2 } from '../renderer/platform/platform-permission-types.js'
+import {
+  manifestDeclarationsV2,
+  manifestHostDomDeclarationsV4,
+} from '../renderer/platform/platform-permission-types.js'
+import { hostDomPermissionAuthorizationKeyV4, normalizePermissionPolicyRecordV4 } from '../permission-model-v4.js'
 import { normalizePluginManifest } from '../renderer/platform/platform-manifest.js'
 
 /** Reconstruct ask keys from the owner-verified package without storing private scopes in the journal. */
@@ -30,6 +41,35 @@ export function withDeclaredRuntimeAskPolicies(
         scope: declaration.scope,
         securityFingerprint: permissionSecurityFingerprint(CORDISX_CAPABILITY_CATALOG_VERSION, declaration),
       },
+      policy: 'ask',
+    })
+    const key = permissionDecisionKey(candidate)
+    if (!selected.has(key)) selected.set(key, candidate)
+  }
+  return [...selected.values()]
+}
+
+/** Reconstruct Host UI keys for provenance even when their policy is still ask. */
+export function withDeclaredHostDomAskPolicies(
+  records: readonly CordisXPersistedPermissionPolicyRecord[],
+  profileId: string,
+  identity: { readonly id: string; readonly source: string },
+  manifest: unknown,
+): readonly CordisXPersistedPermissionPolicyRecord[] {
+  if (!manifest || typeof manifest !== 'object' || Array.isArray(manifest)) return records
+  const normalized = normalizePluginManifest(manifest, identity.id)
+  if (normalized.schemaVersion === 1) return records
+  const selected = new Map(records.map(record => [permissionDecisionKey(record), record]))
+  for (const declaration of manifestHostDomDeclarationsV4(normalized)) {
+    const candidate = normalizePermissionPolicyRecordV4({
+      $schema: CORDISX_PERMISSION_POLICY_SCHEMA_V4,
+      schemaVersion: 4,
+      key: hostDomPermissionAuthorizationKeyV4({
+        profileId,
+        identity: { pluginId: identity.id, source: identity.source },
+        declaration,
+        catalogVersion: CORDISX_CAPABILITY_CATALOG_VERSION_V4,
+      }),
       policy: 'ask',
     })
     const key = permissionDecisionKey(candidate)

@@ -1,7 +1,8 @@
 import type { CordisXPluginIdentity } from '../contracts.js'
 import type {
-  CordisXPermissionCapabilityV2,
+  CordisXPermissionCapabilityV4,
   CordisXPermissionPolicyRecordV2,
+  CordisXPermissionPolicyRecordV4,
   CordisXPermissionPolicyV2,
 } from '../permission-contracts.js'
 import type { StandalonePermissionSigner } from '../independent-manager/standalone-permission-signer.js'
@@ -10,14 +11,14 @@ import { isNativeManagerDomTarget, isStandaloneManagerDomTarget } from '../stand
 type Review = Parameters<StandalonePermissionSigner['noteRuntimePolicy']>[0]
 type Authorize = (
   review: Review,
-  record: CordisXPermissionPolicyRecordV2,
+  record: CordisXPermissionPolicyRecordV2 | CordisXPermissionPolicyRecordV4,
   observed: CordisXPermissionPolicyV2,
 ) => (() => void) | undefined
 const reviewers = new WeakMap<object, Authorize>()
 const buttons = new WeakMap<EventTarget, {
   readonly button: HTMLElement
   readonly identity: CordisXPluginIdentity
-  readonly capability: CordisXPermissionCapabilityV2
+  readonly capability: CordisXPermissionCapabilityV4
   readonly fingerprint: string
   readonly policy: CordisXPermissionPolicyV2
 }>()
@@ -37,7 +38,7 @@ export function standaloneRuntimePolicyReviewer(broker: object): Authorize | und
 export function registerStandaloneRuntimePolicyButton(
   button: HTMLElement,
   identity: CordisXPluginIdentity,
-  capability: CordisXPermissionCapabilityV2,
+  capability: CordisXPermissionCapabilityV4,
   fingerprint: string,
   policy: CordisXPermissionPolicyV2,
   native = false,
@@ -57,7 +58,7 @@ export function registerStandaloneRuntimePolicyButton(
 export function consumeStandaloneRuntimePolicyClick(
   event: Event,
   identity: CordisXPluginIdentity,
-  capability: CordisXPermissionCapabilityV2,
+  capability: CordisXPermissionCapabilityV4,
   fingerprint: string,
   policy: CordisXPermissionPolicyV2,
 ): boolean {

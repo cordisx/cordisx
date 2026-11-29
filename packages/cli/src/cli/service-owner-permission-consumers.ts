@@ -5,10 +5,12 @@ import {
   type CordisXPersistedPermissionPolicyRecord,
   isPermissionPolicyRecordV2,
   isPermissionPolicyRecordV3,
+  isPermissionPolicyRecordV4,
   mergePersistedPermissionPolicies,
   normalizePersistedPermissionPolicyRecord,
   persistedPermissionRecordKey,
 } from '../permission-persistence.js'
+import { isHostDomPermissionCapability } from '../permission-model-v4.js'
 import {
   consumeReleasedManagerOriginFence,
   isCurrentManagerOriginFence,
@@ -154,7 +156,7 @@ export class ServiceOwnerPermissionConsumers {
           || !update || updates.length > 24
           || (isPermissionPolicyRecordV2(update)
             ? !updates.every(isPermissionPolicyRecordV2)
-            : !isPermissionPolicyRecordV3(update) || updates.length !== 1)
+            : !(isPermissionPolicyRecordV3(update) || isPermissionPolicyRecordV4(update)) || updates.length !== 1)
           || updates.some(record =>
             record.key.profileId !== this.input.profileId || record.key.identity.pluginId !== selected.id
             || record.key.identity.source !== selected.source
@@ -166,6 +168,7 @@ export class ServiceOwnerPermissionConsumers {
                 update.key.scope.extensionPoints[0]!,
               )
             )
+          || isPermissionPolicyRecordV4(update) && !isHostDomPermissionCapability(update.key.capability)
           || !attachmentEqual(candidate, mergePersistedPermissionPolicies(expected, updates))
         ) throw new Error('service-permission-consumers-unavailable')
         const readback = await this.input.loadPolicies()
@@ -178,6 +181,8 @@ export class ServiceOwnerPermissionConsumers {
             records.filter(record =>
               isPermissionPolicyRecordV2(update)
                 ? isPermissionPolicyRecordV2(record) && updateKeys.has(persistedPermissionRecordKey(record))
+                : isPermissionPolicyRecordV4(update)
+                ? isPermissionPolicyRecordV4(record) && updateKeys.has(persistedPermissionRecordKey(record))
                 : (
                   isPermissionPolicyRecordV3(record) && record.key.profileId === this.input.profileId
                   && record.key.identity.pluginId === selected.id && record.key.identity.source === selected.source

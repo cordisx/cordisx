@@ -167,6 +167,26 @@ export class BindingPermissionPolicyStore implements PermissionPolicyStore {
     await this.writeRecords(records)
   }
 
+  canAdoptStandaloneV4(requestId: string, records: readonly CordisXPermissionPolicyRecordV4[]): boolean {
+    const pending = this.pending.get(requestId)
+    if (
+      !this.standalone || this.closed || !pending || !pending.sent || pending.adopted
+      || !pending.records.every(isPermissionPolicyRecordV4)
+    ) return false
+    try {
+      return JSON.stringify(pending.records)
+        === JSON.stringify(records.map(record => normalizePersistedPermissionPolicyRecord(record)))
+    } catch {
+      return false
+    }
+  }
+
+  markAdoptedStandaloneV4(requestId: string, records: readonly CordisXPermissionPolicyRecordV4[]): boolean {
+    if (!this.canAdoptStandaloneV4(requestId, records)) return false
+    this.pending.get(requestId)!.adopted = true
+    return true
+  }
+
   async writeAll(records: readonly CordisXPersistedPermissionPolicyRecord[]): Promise<void> {
     await this.writeRecords(records)
   }

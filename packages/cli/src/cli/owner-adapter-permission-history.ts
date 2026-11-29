@@ -5,6 +5,7 @@ import type { PermissionDecisionJournal } from './permission-decision-journal.js
 import {
   projectPermissionDecisionHistory,
   projectRuntimeDecisionHistory,
+  withDeclaredHostDomAskPolicies,
   withDeclaredRuntimeAskPolicies,
   withManagerDomAskPolicies,
 } from './permission-decision-history.js'
@@ -49,7 +50,12 @@ export function createOwnerAdapterPermissionHistory(input: {
       const exactRuntime = await input.journal.recentRuntime(target.identity)
       const runtime = await projectRuntimeDecisionHistory(
         input.journal,
-        withDeclaredRuntimeAskPolicies([], input.profileId, target.identity, target.manifest),
+        withDeclaredHostDomAskPolicies(
+          withDeclaredRuntimeAskPolicies([], input.profileId, target.identity, target.manifest),
+          input.profileId,
+          target.identity,
+          target.manifest,
+        ),
       )
       const result = [...lifecycle, ...runtime, ...exactRuntime].sort((a, b) =>
         b.requestedAt.localeCompare(a.requestedAt)
@@ -63,6 +69,7 @@ export function createOwnerAdapterPermissionHistory(input: {
       records = records.filter(record => record.key.identity.source === target.identity.source)
       records = [...withManagerDomAskPolicies(records, input.profileId, target.identity)]
       records = [...withDeclaredRuntimeAskPolicies(records, input.profileId, target.identity, target.manifest)]
+      records = [...withDeclaredHostDomAskPolicies(records, input.profileId, target.identity, target.manifest)]
     }
     const result = await projectPermissionDecisionHistory({
       journal: input.journal,

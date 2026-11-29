@@ -4,10 +4,11 @@ import {
   type CordisXPersistedPermissionPolicyRecord,
   isPermissionPolicyRecordV2,
   isPermissionPolicyRecordV3,
+  isPermissionPolicyRecordV4,
   normalizePersistedPermissionPolicyRecord,
   persistedPermissionRecordKey,
 } from '../permission-persistence.js'
-import { ownerDeclaredRuntimePolicy } from './owner-adapter-runtime-declaration.js'
+import { ownerDeclaredHostDomPolicy, ownerDeclaredRuntimePolicy } from './owner-adapter-runtime-declaration.js'
 import type { ManagerPolicyTarget } from './service-renderer-installed-permission.js'
 
 /** Map only the owner's exact Manager UI points to a native policy target. */
@@ -34,6 +35,9 @@ export function ownerAdapterManagerPolicyTarget(input: {
     ) return false
     if (isPermissionPolicyRecordV2(record) && input.manifest !== undefined) {
       return ownerDeclaredRuntimePolicy({ manifest: input.manifest, pluginId: identity.id, record })
+    }
+    if (isPermissionPolicyRecordV4(record) && input.manifest !== undefined) {
+      return ownerDeclaredHostDomPolicy({ manifest: input.manifest, pluginId: identity.id, record })
     }
     return isPermissionPolicyRecordV3(record) && record.key.capability === 'ui.extension-points.render'
       && record.key.scope.extensionPoints?.length === 1
@@ -63,7 +67,7 @@ export function ownerAdapterManagerPolicyTarget(input: {
       if (values.length > 2 && !values.every(isPermissionPolicyRecordV2)) return invalid()
       for (const record of values) {
         if (!selected(record)) return invalid()
-        if (isPermissionPolicyRecordV2(record)) continue
+        if (isPermissionPolicyRecordV2(record) || isPermissionPolicyRecordV4(record)) continue
         if (!isPermissionPolicyRecordV3(record)) return invalid()
         const pointId = record.key.scope.extensionPoints![0]!
         const expected = domPermissionAuthorizationKeyV3({

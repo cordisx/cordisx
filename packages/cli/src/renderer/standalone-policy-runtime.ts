@@ -4,7 +4,7 @@ import { standaloneDomReview } from './standalone-dom-review.js'
 import { BrowserPermissionOnceBinding } from './permission-once-binding.js'
 import { nativeRuntimePrompt } from './native-permission-prompt.js'
 import { standaloneRuntimePrompt } from './standalone-runtime-prompt.js'
-import { isPermissionPolicyRecordV2 } from '../permission-persistence.js'
+import { isPermissionPolicyRecordV2, isPermissionPolicyRecordV4 } from '../permission-persistence.js'
 import { bindStandaloneRuntimePolicyReviewer } from './standalone-runtime-policy-review.js'
 import { bindStandaloneLifecycleReview } from './standalone-lifecycle-review.js'
 
@@ -13,6 +13,9 @@ type PolicyBroker = {
     input: StandaloneDomPolicyAdoption & { readonly signal?: AbortSignal; readonly onUnknown?: () => void },
   ): Promise<boolean>
   adoptOwnerRuntimePolicies(
+    input: StandaloneDomPolicyAdoption & { readonly signal?: AbortSignal; readonly onUnknown?: () => void },
+  ): Promise<boolean>
+  adoptOwnerHostDomPolicy(
     input: StandaloneDomPolicyAdoption & { readonly signal?: AbortSignal; readonly onUnknown?: () => void },
   ): Promise<boolean>
 }
@@ -98,6 +101,8 @@ export function prepareStandalonePolicyRuntime(metadata: CordisXRuntimeMetadata)
         }
         const adopted = input.updates.length > 0 && input.updates.every(isPermissionPolicyRecordV2)
           ? await broker.adoptOwnerRuntimePolicies(transition)
+          : input.updates.length > 0 && input.updates.every(isPermissionPolicyRecordV4)
+          ? await broker.adoptOwnerHostDomPolicy(transition)
           : await broker.adoptStandaloneDomPolicies(transition)
         return adopted && !signal?.aborted
       })

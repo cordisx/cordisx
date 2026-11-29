@@ -6,6 +6,7 @@ import { type PermissionDecisionJournal, permissionDecisionKey } from './permiss
 import {
   projectPermissionDecisionHistory,
   projectRuntimeDecisionHistory,
+  withDeclaredHostDomAskPolicies,
   withDeclaredRuntimeAskPolicies,
   withManagerDomAskPolicies,
 } from './permission-decision-history.js'
@@ -56,8 +57,13 @@ export function createServiceRendererPermissionHistory(input: {
             ) throw new Error('permission-history-unavailable')
             const runtime = await projectRuntimeDecisionHistory(
               input.journal,
-              withDeclaredRuntimeAskPolicies(
-                [],
+              withDeclaredHostDomAskPolicies(
+                withDeclaredRuntimeAskPolicies(
+                  [],
+                  input.profileId,
+                  identity.ownerIdentity,
+                  staged.manifest.runtimeManifest,
+                ),
                 input.profileId,
                 identity.ownerIdentity,
                 staged.manifest.runtimeManifest,
@@ -109,8 +115,13 @@ export function createServiceRendererPermissionHistory(input: {
           const declaredKeys = new Set(declared.map(permissionDecisionKey))
           const result = await projectPermissionDecisionHistory({
             journal: input.journal,
-            records: withDeclaredRuntimeAskPolicies(
-              withManagerDomAskPolicies(records, input.profileId, evidence.ownerIdentity),
+            records: withDeclaredHostDomAskPolicies(
+              withDeclaredRuntimeAskPolicies(
+                withManagerDomAskPolicies(records, input.profileId, evidence.ownerIdentity),
+                input.profileId,
+                evidence.ownerIdentity,
+                staged.manifest.runtimeManifest,
+              ),
               input.profileId,
               evidence.ownerIdentity,
               staged.manifest.runtimeManifest,

@@ -1,10 +1,15 @@
-import type { CordisXPermissionPolicyRecordV2, CordisXPermissionPolicyV2 } from './permission-contracts.js'
+import type {
+  CordisXPermissionPolicyRecordV2,
+  CordisXPermissionPolicyRecordV4,
+  CordisXPermissionPolicyV2,
+} from './permission-contracts.js'
 import { normalizePermissionPolicyRecordV2 } from './permission-model-v2.js'
+import { isHostDomPermissionCapability, normalizePermissionPolicyRecordV4 } from './permission-model-v4.js'
 import { isNativeManagerDomTarget, isStandaloneManagerDomTarget } from './standalone-permission-contract.js'
 
 export interface RuntimePolicyProof {
   readonly version: 1
-  readonly kind: 'runtime-policy-v2'
+  readonly kind: 'runtime-policy-v2' | 'runtime-policy-v4'
   readonly target: 'standalone' | 'native'
   readonly rendererId: string
   readonly profileId: string
@@ -15,7 +20,7 @@ export interface RuntimePolicyProof {
   readonly decisionId: string
   readonly issuedAt: number
   readonly observed: CordisXPermissionPolicyV2
-  readonly record: CordisXPermissionPolicyRecordV2
+  readonly record: CordisXPermissionPolicyRecordV2 | CordisXPermissionPolicyRecordV4
 }
 
 /** A distinct signature domain for a single Host-reviewed persistent policy change. */
@@ -42,7 +47,8 @@ export function normalizeRuntimePolicyProof(value: unknown, target: 'standalone'
   ]
   if (
     Object.keys(item).length !== keys.length || Object.keys(item).some(key => !keys.includes(key))
-    || item.version !== 1 || item.kind !== 'runtime-policy-v2' || item.target !== target
+    || item.version !== 1 || item.kind !== 'runtime-policy-v2' && item.kind !== 'runtime-policy-v4'
+    || item.target !== target
     || typeof item.rendererId !== 'string' || !/^[a-f0-9]{64}$/u.test(item.rendererId)
     || typeof item.profileId !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/u.test(item.profileId)
     || typeof item.ownerGeneration !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/u.test(item.ownerGeneration)
@@ -59,15 +65,18 @@ export function normalizeRuntimePolicyProof(value: unknown, target: 'standalone'
     || artifact.version.length > 128 || /[\u0000-\u001f\u007f]/u.test(artifact.version)
     || typeof artifact.integrity !== 'string' || !/^sha256:[a-f0-9]{64}$/u.test(artifact.integrity)
   ) return invalid()
-  const record = normalizePermissionPolicyRecordV2(item.record)
+  const record = item.kind === 'runtime-policy-v2'
+    ? normalizePermissionPolicyRecordV2(item.record)
+    : normalizePermissionPolicyRecordV4(item.record)
   const identity = { id: record.key.identity.pluginId, source: record.key.identity.source }
   if (
     record.key.profileId !== item.profileId || record.policy === item.observed
+    || item.kind === 'runtime-policy-v4' && !isHostDomPermissionCapability(record.key.capability)
     || !(target === 'native' ? isNativeManagerDomTarget : isStandaloneManagerDomTarget)(identity, 'manager.content')
   ) return invalid()
   return {
     version: 1,
-    kind: 'runtime-policy-v2',
+    kind: item.kind,
     target,
     rendererId: item.rendererId,
     profileId: item.profileId,

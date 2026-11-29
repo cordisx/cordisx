@@ -5,6 +5,7 @@ import {
   type CordisXPersistedPermissionPolicyRecord,
   isPermissionPolicyRecordV2,
   isPermissionPolicyRecordV3,
+  isPermissionPolicyRecordV4,
   persistedPermissionRecordKey,
 } from '../permission-persistence.js'
 import type { ManagerRendererCommandPeer, ManagerRendererPeerScope } from './manager-renderer-peer.js'
@@ -74,6 +75,11 @@ export async function synchronizeServiceRendererPolicies(input: {
           records.filter(record =>
             isPermissionPolicyRecordV2(record)
             && updateKeys.has(persistedPermissionRecordKey(record))
+          )
+        : isPermissionPolicyRecordV4(changed)
+        ? (records: readonly CordisXPersistedPermissionPolicyRecord[]) =>
+          records.filter(record =>
+            isPermissionPolicyRecordV4(record) && updateKeys.has(persistedPermissionRecordKey(record))
           )
         : (records: readonly CordisXPersistedPermissionPolicyRecord[]) => records.filter(isPermissionPolicyRecordV3)
       const payload = parseStandalonePolicyHandoff({

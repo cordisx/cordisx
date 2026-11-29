@@ -7,6 +7,7 @@ import { ManagerPermissionProofAuthority } from '../packages/cli/src/cli/manager
 import { decodeManagerRendererBundle } from '../packages/cli/src/cli/manager-renderer-bundle-codec.js'
 import { fenceAdapterOrigin } from '../packages/cli/src/cli/manager-origin-fence.js'
 import { createOwnerAdapterPermissionPolicy } from '../packages/cli/src/cli/owner-adapter-permission-policy.js'
+import { ownerDeclaredHostDomPolicy } from '../packages/cli/src/cli/owner-adapter-runtime-declaration.js'
 import { OwnerAdapterPermissionProof } from '../packages/cli/src/cli/owner-adapter-permission-proof.js'
 import { OwnerAdapterSessions } from '../packages/cli/src/cli/owner-adapter-sessions.js'
 import { PermissionDecisionJournal } from '../packages/cli/src/cli/permission-decision-journal.js'
@@ -20,7 +21,6 @@ import { attachmentHomeDigest } from '../packages/cli/src/launcher/renderer-life
 import { PluginActivationStore } from '../packages/cli/src/launcher/plugin-activation.js'
 import { PLUGIN_PACKAGE_SCHEMA_V13 } from '../packages/cli/src/launcher/packages/manifest.js'
 import { loadPluginComposition } from '../packages/cli/src/launcher/plugin-composition.js'
-import { CORDISX_PLUGIN_MANIFEST_SCHEMA_V4 } from '../packages/cli/src/permission-contracts.js'
 import { isPermissionPolicyRecordV2 } from '../packages/cli/src/permission-persistence.js'
 import { BindingPermissionPolicyStore } from '../packages/cli/src/renderer/permission-binding.js'
 import { verifyOwnerPolicyPacket } from '../packages/cli/src/renderer/owner-policy-verification.js'
@@ -148,6 +148,7 @@ it.each([false, true])('synchronizes Web and native placeholder policies; exact 
       signal: new AbortController().signal,
       admitted: true,
     }
+    let webPolicyManifest: unknown
     const projection = new ServiceRendererIdentityProjection({
       homeDir: f.homeDir,
       context: binding,
@@ -156,8 +157,9 @@ it.each([false, true])('synchronizes Web and native placeholder policies; exact 
     try {
       const projectedAlias = await projection.issueInstalled(binding, plugin, item, { unavailable: true })
       const projectedManifest = projection.unavailablePolicyManifest(binding, projectedAlias, item)
+      webPolicyManifest = projectedManifest
       expect(projectedManifest.capabilities.map(value => value.name)).toEqual(
-        exact ? ['models.read', 'tasks.create'] : ['models.read'],
+        exact ? ['models.read', 'ui.host-dom.read', 'tasks.create'] : ['models.read', 'ui.host-dom.read'],
       )
       expect(projectedManifest.services).toEqual([])
       const records = withDeclaredRuntimeAskPolicies([], f.profileId, {
@@ -313,16 +315,7 @@ it.each([false, true])('synchronizes Web and native placeholder policies; exact 
       sign: signer.sign,
     })
     const ownerManifest = normalizePluginManifest(staged.manifest.runtimeManifest, item.id)
-    const webManifest = normalizePluginManifest({
-      $schema: exact ? CORDISX_PLUGIN_MANIFEST_SCHEMA_V13 : CORDISX_PLUGIN_MANIFEST_SCHEMA_V4,
-      schemaVersion: exact ? 13 : 4,
-      id: item.id,
-      services: [],
-      capabilities: [
-        { name: 'models.read', required: true, scope: { providers: ['codex'] } },
-        ...(exact ? [{ name: 'tasks.create', required: false, scope: { runtime: 'exact-request' } }] : []),
-      ],
-    }, item.id)
+    const webManifest = normalizePluginManifest(webPolicyManifest, item.id)
     webBroker = new PermissionBroker(
       store,
       { request: async () => 'deny' },
@@ -400,16 +393,85 @@ it.each([false, true])('synchronizes Web and native placeholder policies; exact 
     await saving
     expect(webBroker.policyV2(webIdentity, 'models.read')).toBe('allow-persistent')
     expect(nativeBroker.policyV2(ownerIdentity, 'models.read')).toBe('allow-persistent')
-    const persisted = await loadPolicies()
+    let persisted = await loadPolicies()
     expect(await journal.recent(persisted)).toMatchObject([{
       entry: { client: 'web', changes: [{ policy: 'allow-persistent' }] },
       committedAt: expect.any(String),
     }])
     expect(unknown).not.toHaveBeenCalled()
 
+    const hostDom = webBroker.reviewHostDomPolicy(webIdentity, 'ui.host-dom.read', 'allow-persistent')
+    expect(ownerDeclaredHostDomPolicy({
+      manifest: staged.manifest.runtimeManifest,
+      pluginId: item.id,
+      record: {
+        ...hostDom.record,
+        key: { ...hostDom.record.key, scope: { ...hostDom.record.key.scope, rootIds: ['other'] } },
+      },
+    })).toBe(false)
+    expect(signer.noteRuntimePolicy(
+      {
+        identity: webIdentity,
+        profileId: f.profileId,
+        runtimeGeneration: f.generation,
+        moduleGeneration: item.moduleGeneration,
+        artifact,
+      },
+      hostDom.record,
+      hostDom.observed,
+    )).toBeTypeOf('function')
+    const savingHostDom = webBroker.setHostDomPolicy(webIdentity, 'ui.host-dom.read', 'allow-persistent')
+    const nativeHostDom = (await native.poll(opened.sessionId, opened.grant, 5_000))!.command!
+    const nativeHostDomTransition = await verifyOwnerPolicyPacket(nativeHostDom.payload, {
+      profileId: f.profileId,
+      generation: f.generation,
+      rendererId: opened.rendererId,
+      key: opened.policyPublicKey,
+    })
+    expect(await nativeBroker.adoptOwnerHostDomPolicy(nativeHostDomTransition!)).toBe(true)
+    const pendingHostDomWeb = f.sessions.poll(f.invocation, 5_000)
+    expect(
+      await native.acknowledge(opened.sessionId, opened.grant, {
+        id: nativeHostDom.id,
+        sequence: nativeHostDom.sequence,
+        ok: true,
+        value: {
+          rendererId: opened.rendererId,
+          ownerGeneration: f.generation,
+          handoffId: nativeHostDomTransition!.handoffId,
+          requestId: nativeHostDomTransition!.requestId,
+          moduleGeneration: item.moduleGeneration,
+          adopted: true,
+        },
+      }),
+    ).toBe(true)
+    const webHostDom = (await pendingHostDomWeb as any).value.command
+    expect(await webBroker.adoptOwnerHostDomPolicy({ ...webHostDom.payload, onUnknown: unknown })).toBe(true)
+    expect(
+      await f.sessions.acknowledge(f.invocation, {
+        id: webHostDom.id,
+        sequence: webHostDom.sequence,
+        ok: true,
+        value: {
+          rendererId: f.handle.rendererId,
+          ownerGeneration: f.generation,
+          handoffId: webHostDom.payload.handoffId,
+          requestId: webHostDom.payload.requestId,
+          moduleGeneration: item.moduleGeneration,
+          adopted: true,
+        },
+      }),
+    ).toEqual({ status: 'ok', value: { accepted: true } })
+    await savingHostDom
+    expect(webBroker.hostDomPolicy(webIdentity, 'ui.host-dom.read')).toBe('allow')
+    expect(nativeBroker.hostDomPolicy(ownerIdentity, 'ui.host-dom.read')).toBe('allow')
+    persisted = await loadPolicies()
+    expect(persisted).toContainEqual(expect.objectContaining({ schemaVersion: 4, policy: 'allow-persistent' }))
+
     // The next mutation originates from the native peer. Keep the same
     // owner-issued Web projection, but use a native binding as the writer.
     const webPolicies = store.readV2()
+    const webHostDomPolicies = store.readV4()
     webBroker.dispose()
     nativeBroker.dispose()
     store.dispose()
@@ -455,7 +517,7 @@ it.each([false, true])('synchronizes Web and native placeholder policies; exact 
     )
     nativeBroker.register(ownerIdentity, ownerManifest, { pluginId: item.id, moduleGeneration: item.moduleGeneration })
     webBroker = new PermissionBroker(
-      new MemoryPermissionPolicyStore([], webPolicies),
+      new MemoryPermissionPolicyStore([], webPolicies, [], webHostDomPolicies),
       { request: async () => 'deny' },
       () => new Date(),
       30_000,
@@ -525,6 +587,82 @@ it.each([false, true])('synchronizes Web and native placeholder policies; exact 
     expect(webBroker.policyV2(webIdentity, 'models.read')).toBe('deny-persistent')
     expect((await journal.recent(await loadPolicies())).map(item => item.entry.client)).toContain('codex')
     expect(unknown).not.toHaveBeenCalled()
+
+    const nativeHostDomDecision = nativeBroker.reviewHostDomPolicy(ownerIdentity, 'ui.host-dom.read', 'deny-persistent')
+    expect(nativeSigner.noteRuntimePolicy(
+      {
+        identity: ownerIdentity,
+        profileId: f.profileId,
+        runtimeGeneration: f.generation,
+        moduleGeneration: item.moduleGeneration,
+        artifact,
+      },
+      nativeHostDomDecision.record,
+      nativeHostDomDecision.observed,
+    )).toBeTypeOf('function')
+    const denyingHostDom = nativeBroker.setHostDomPolicy(ownerIdentity, 'ui.host-dom.read', 'deny-persistent')
+    const nativeHostDomUpdate = (await native.poll(opened.sessionId, opened.grant, 5_000))!.command!
+    const nativeHostDomPacket = await verifyOwnerPolicyPacket(nativeHostDomUpdate.payload, {
+      profileId: f.profileId,
+      generation: f.generation,
+      rendererId: opened.rendererId,
+      key: opened.policyPublicKey,
+    })
+    expect(await nativeBroker.adoptOwnerHostDomPolicy({ ...nativeHostDomPacket!, onUnknown: unknown })).toBe(true)
+    const waitingWebHostDom = f.sessions.poll(f.invocation, 5_000)
+    expect(
+      await native.acknowledge(opened.sessionId, opened.grant, {
+        id: nativeHostDomUpdate.id,
+        sequence: nativeHostDomUpdate.sequence,
+        ok: true,
+        value: {
+          rendererId: opened.rendererId,
+          ownerGeneration: f.generation,
+          handoffId: nativeHostDomPacket!.handoffId,
+          requestId: nativeHostDomPacket!.requestId,
+          moduleGeneration: item.moduleGeneration,
+          adopted: true,
+        },
+      }),
+    ).toBe(true)
+    const webHostDomUpdate = (await waitingWebHostDom as any).value.command
+    expect(await webBroker.adoptOwnerHostDomPolicy(webHostDomUpdate.payload)).toBe(true)
+    expect(
+      await f.sessions.acknowledge(f.invocation, {
+        id: webHostDomUpdate.id,
+        sequence: webHostDomUpdate.sequence,
+        ok: true,
+        value: {
+          rendererId: f.handle.rendererId,
+          ownerGeneration: f.generation,
+          handoffId: webHostDomUpdate.payload.handoffId,
+          requestId: webHostDomUpdate.payload.requestId,
+          moduleGeneration: item.moduleGeneration,
+          adopted: true,
+        },
+      }),
+    ).toEqual({ status: 'ok', value: { accepted: true } })
+    await denyingHostDom
+    expect(nativeBroker.hostDomPolicy(ownerIdentity, 'ui.host-dom.read')).toBe('deny')
+    expect(webBroker.hostDomPolicy(webIdentity, 'ui.host-dom.read')).toBe('deny')
+    expect(await journal.recent(await loadPolicies())).toEqual(expect.arrayContaining([
+      expect.objectContaining({
+        entry: expect.objectContaining({
+          client: 'web',
+          changes: expect.arrayContaining([
+            expect.objectContaining({ capability: 'ui.host-dom.read', policy: 'allow-persistent' }),
+          ]),
+        }),
+      }),
+      expect.objectContaining({
+        entry: expect.objectContaining({
+          client: 'codex',
+          changes: expect.arrayContaining([
+            expect.objectContaining({ capability: 'ui.host-dom.read', policy: 'deny-persistent' }),
+          ]),
+        }),
+      }),
+    ]))
     if (exact) {
       // A trusted native runtime decision creates a target-specific policy;
       // the settings-only Web peer receives the same policy without plugin code.

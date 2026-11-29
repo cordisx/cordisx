@@ -10,6 +10,7 @@ import {
   type CordisXPermissionAuthorizationPlanV3,
   type CordisXPermissionPolicyRecordV2,
   type CordisXPermissionPolicyRecordV3,
+  type CordisXPermissionPolicyRecordV4,
   type CordisXPermissionPolicyV2,
 } from '../permission-contracts.js'
 import { CORDISX_CAPABILITY_CATALOG_VERSION } from '../capability-risk-catalog.js'
@@ -18,7 +19,8 @@ import { isNativeManagerDomTarget, isStandaloneManagerDomTarget } from '../stand
 import { standaloneOncePermissionProofBytes, standalonePermissionProofBytes } from '../standalone-permission-proof.js'
 import { assertPermissionAuthorizationDecisionV2, normalizePermissionPolicyRecordV2 } from '../permission-model-v2.js'
 import { nativeRuntimeOnceProofBytes } from '../native-runtime-once-proof.js'
-import { isPermissionPolicyRecordV2 } from '../permission-persistence.js'
+import { isPermissionPolicyRecordV2, isPermissionPolicyRecordV4 } from '../permission-persistence.js'
+import { isHostDomPermissionCapability, normalizePermissionPolicyRecordV4 } from '../permission-model-v4.js'
 import { runtimePolicyProofBytes } from '../runtime-policy-proof.js'
 import { webRuntimeOnceProofBytes } from '../web-runtime-once-proof.js'
 import {
@@ -46,7 +48,7 @@ type Approval = {
 type RuntimeReview = Omit<Review, 'pointId'>
 type RuntimeApproval = {
   readonly review: RuntimeReview
-  readonly record: CordisXPermissionPolicyRecordV2
+  readonly record: CordisXPermissionPolicyRecordV2 | CordisXPermissionPolicyRecordV4
   readonly observed: CordisXPermissionPolicyV2
   readonly expires: number
 }
@@ -190,16 +192,19 @@ export async function createStandalonePermissionSigner(
   }
   const rememberRuntime = (
     review: RuntimeReview,
-    raw: CordisXPermissionPolicyRecordV2,
+    raw: CordisXPermissionPolicyRecordV2 | CordisXPermissionPolicyRecordV4,
     observed: CordisXPermissionPolicyV2,
   ): (() => void) | undefined => {
     try {
-      const record = normalizePermissionPolicyRecordV2(raw)
+      const record = isPermissionPolicyRecordV2(raw)
+        ? normalizePermissionPolicyRecordV2(raw)
+        : normalizePermissionPolicyRecordV4(raw)
       const current = now()
       if (
         closed || !validTarget(review.identity, 'manager.content') || review.profileId !== scope.profileId
         || review.runtimeGeneration !== scope.generation || record.key.profileId !== scope.profileId
         || record.key.identity.pluginId !== review.identity.id || record.key.identity.source !== review.identity.source
+        || isPermissionPolicyRecordV4(record) && !isHostDomPermissionCapability(record.key.capability)
         || record.policy === observed || !['ask', 'allow-persistent', 'deny-persistent'].includes(observed)
         || !Number.isSafeInteger(current) || approvals.size + runtimeApprovals.size >= 4
       ) return undefined
@@ -431,7 +436,7 @@ export async function createStandalonePermissionSigner(
     /** Host-owned settings controls call this only after consuming a trusted click. */
     noteRuntimePolicy(
       review: RuntimeReview,
-      raw: CordisXPermissionPolicyRecordV2,
+      raw: CordisXPermissionPolicyRecordV2 | CordisXPermissionPolicyRecordV4,
       observed: CordisXPermissionPolicyV2,
     ): (() => void) | undefined {
       return rememberRuntime(review, raw, observed)
@@ -482,8 +487,10 @@ export async function createStandalonePermissionSigner(
     },
     async sign(requestId: string, records: readonly unknown[]): Promise<unknown> {
       if (closed || records.length !== 1) throw new Error('standalone-permission-decision-unavailable')
-      if (isPermissionPolicyRecordV2(records[0])) {
-        const record = normalizePermissionPolicyRecordV2(records[0])
+      if (isPermissionPolicyRecordV2(records[0]) || isPermissionPolicyRecordV4(records[0])) {
+        const record = isPermissionPolicyRecordV2(records[0])
+          ? normalizePermissionPolicyRecordV2(records[0])
+          : normalizePermissionPolicyRecordV4(records[0])
         const key = JSON.stringify(record)
         const approval = runtimeApprovals.get(key)
         runtimeApprovals.delete(key)
@@ -494,7 +501,7 @@ export async function createStandalonePermissionSigner(
         const random = provider.getRandomValues(new Uint8Array(32))
         const payload = {
           version: 1 as const,
-          kind: 'runtime-policy-v2' as const,
+          kind: isPermissionPolicyRecordV2(record) ? 'runtime-policy-v2' as const : 'runtime-policy-v4' as const,
           target,
           rendererId: scope.rendererId,
           profileId: scope.profileId,

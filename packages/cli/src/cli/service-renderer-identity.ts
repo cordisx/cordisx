@@ -5,13 +5,17 @@ import {
   type CordisXPersistedPermissionPolicyRecord,
   isPermissionPolicyRecordV2,
   isPermissionPolicyRecordV3,
+  isPermissionPolicyRecordV4,
   normalizePersistedPermissionPolicyRecord,
   persistedPermissionRecordKey,
 } from '../permission-persistence.js'
-import { ownerDeclaredRuntimePolicy } from './owner-adapter-runtime-declaration.js'
+import { ownerDeclaredHostDomPolicy, ownerDeclaredRuntimePolicy } from './owner-adapter-runtime-declaration.js'
 import { CORDISX_PLUGIN_MANIFEST_SCHEMA_V4, type CordisXPluginManifestV4 } from '../permission-contracts.js'
 import { normalizePluginManifest } from '../renderer/platform/platform-manifest.js'
-import { manifestDeclarationsV2 } from '../renderer/platform/platform-permission-types.js'
+import {
+  manifestDeclarationsV2,
+  manifestHostDomDeclarationsV4,
+} from '../renderer/platform/platform-permission-types.js'
 import {
   CORDISX_PLUGIN_MANIFEST_SCHEMA_V16,
   type CordisXPluginManifestV16,
@@ -402,17 +406,18 @@ export class ServiceRendererIdentityProjection {
         return false
       }
     })
+    const hostDom = manifest.schemaVersion === 1 ? [] : manifestHostDomDeclarationsV4(manifest)
     const exact = manifest.schemaVersion === 1
       ? []
       : manifest.capabilities.filter(item =>
         isRuntimeExactRequestDeclaration(item) || isChannelExactRequestDeclaration(item)
       )
     return normalizePluginManifest({
-      $schema: exact.length ? CORDISX_PLUGIN_MANIFEST_SCHEMA_V16 : CORDISX_PLUGIN_MANIFEST_SCHEMA_V4,
-      schemaVersion: exact.length ? 16 : 4,
+      $schema: exact.length || hostDom.length ? CORDISX_PLUGIN_MANIFEST_SCHEMA_V16 : CORDISX_PLUGIN_MANIFEST_SCHEMA_V4,
+      schemaVersion: exact.length || hostDom.length ? 16 : 4,
       id: item.id,
       services: [],
-      capabilities: [...capabilities, ...exact],
+      capabilities: [...capabilities, ...hostDom, ...exact],
     }, item.id) as CordisXPluginManifestV4 | CordisXPluginManifestV16
   }
 
@@ -443,6 +448,10 @@ export class ServiceRendererIdentityProjection {
           ? ownerDeclaredRuntimePolicy({ manifest, pluginId, record })
             && (permissionManifest === undefined
               || ownerDeclaredRuntimePolicy({ manifest: permissionManifest, pluginId, record }))
+          : isPermissionPolicyRecordV4(record)
+          ? ownerDeclaredHostDomPolicy({ manifest, pluginId, record })
+            && (permissionManifest === undefined
+              || ownerDeclaredHostDomPolicy({ manifest: permissionManifest, pluginId, record }))
           : permissionManifest === undefined && isPermissionPolicyRecordV3(record)
             && record.key.capability === 'ui.extension-points.render'
             && record.key.scope.extensionPoints?.length === 1
@@ -498,6 +507,12 @@ export class ServiceRendererIdentityProjection {
         ) {
           throw new Error('renderer-identity-unavailable')
         }
+      } else if (isPermissionPolicyRecordV4(record)) {
+        if (
+          !ownerDeclaredHostDomPolicy({ manifest, pluginId, record })
+          || permissionManifest !== undefined
+            && !ownerDeclaredHostDomPolicy({ manifest: permissionManifest, pluginId, record })
+        ) throw new Error('renderer-identity-unavailable')
       } else {
         if (
           permissionManifest !== undefined || !isPermissionPolicyRecordV3(record)

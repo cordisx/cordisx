@@ -1,5 +1,10 @@
 import type { CordisXPluginIdentity } from '../contracts.js'
-import type { CordisXPermissionCapabilityV2, CordisXPermissionPolicyV2 } from '../permission-contracts.js'
+import type {
+  CordisXPermissionCapabilityV2,
+  CordisXPermissionCapabilityV4,
+  CordisXPermissionPolicyV2,
+} from '../permission-contracts.js'
+import { isHostDomPermissionCapability } from '../permission-model-v4.js'
 import { isNativeManagerDomTarget, isStandaloneManagerDomTarget } from '../standalone-permission-contract.js'
 import type { ManagerModel } from './manager.js'
 import type { RuntimeClosureScope } from './runtime-closure-scope.js'
@@ -73,17 +78,21 @@ export function createStandaloneRuntimePolicyModel(
     const selected = select(identity)
     if (!selected) return undefined
     try {
-      const name = capability as CordisXPermissionCapabilityV2
-      const initial = broker.reviewPolicyV2(identity, name, 'ask', fingerprint)
+      const name = capability as CordisXPermissionCapabilityV4
+      const reviewPolicy = (policy: CordisXPermissionPolicyV2) =>
+        isHostDomPermissionCapability(capability)
+          ? broker.reviewHostDomPolicy(identity, capability, policy)
+          : broker.reviewPolicyV2(identity, name as CordisXPermissionCapabilityV2, policy, fingerprint)
+      const initial = reviewPolicy('ask')
       if (initial.record.key.securityFingerprint !== fingerprint) return undefined
       const options: CordisXPermissionPolicyV2[] = []
       for (const policy of ['ask', 'allow-persistent', 'deny-persistent'] as const) {
         try {
-          broker.reviewPolicyV2(identity, name, policy, fingerprint)
+          reviewPolicy(policy)
           options.push(policy)
         } catch { /* the capability catalog does not permit this decision */ }
       }
-      return { selected, name, policy: initial.observed, options }
+      return { selected, name, policy: initial.observed, options, reviewPolicy }
     } catch {
       return undefined
     }
@@ -102,7 +111,7 @@ export function createStandaloneRuntimePolicyModel(
         !prepared || !prepared.options.includes(policy) || prepared.policy === policy
         || !consumeStandaloneRuntimePolicyClick(event, target, prepared.name, fingerprint, policy)
       ) return false
-      const original = broker.reviewPolicyV2(target, prepared.name, policy, fingerprint)
+      const original = prepared.reviewPolicy(policy)
       try {
         if (!await verifySession() || runtime.disposed) return false
         if (native) {
@@ -111,7 +120,7 @@ export function createStandaloneRuntimePolicyModel(
           await management.query()
         }
         const current = prepare(target, capability, fingerprint)
-        const next = broker.reviewPolicyV2(target, prepared.name, policy, fingerprint)
+        const next = current?.reviewPolicy(policy)
         if (
           !current || current.selected.controller !== prepared.selected.controller
           || current.selected.moduleGeneration !== prepared.selected.moduleGeneration
@@ -132,8 +141,14 @@ export function createStandaloneRuntimePolicyModel(
         )
         if (!cancel) return false
         try {
-          await broker.setPolicyV2(target, prepared.name, policy, fingerprint)
-          return !runtime.disposed && broker.policyV2(target, prepared.name, undefined, fingerprint) === policy
+          if (isHostDomPermissionCapability(prepared.name)) {
+            await broker.setHostDomPolicy(target, prepared.name, policy)
+            return !runtime.disposed && broker.reviewHostDomPolicy(target, prepared.name, 'ask').observed === policy
+          }
+          await broker.setPolicyV2(target, prepared.name as CordisXPermissionCapabilityV2, policy, fingerprint)
+          return !runtime.disposed
+            && broker.policyV2(target, prepared.name as CordisXPermissionCapabilityV2, undefined, fingerprint)
+              === policy
         } finally {
           cancel()
         }

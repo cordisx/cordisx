@@ -1,6 +1,7 @@
 import {
   isPermissionPolicyRecordV2,
   isPermissionPolicyRecordV3,
+  isPermissionPolicyRecordV4,
   normalizePersistedPermissionPolicyRecord,
 } from '../permission-persistence.js'
 import { verifyOwnerPolicyPacket } from './owner-policy-verification.js'
@@ -36,6 +37,9 @@ export async function adoptOwnerPolicy(
   } else if (updates.every(isPermissionPolicyRecordV2)) {
     origin = transition.origin && store.canAdoptStandaloneV2?.(transition.requestId, updates) === true
     adopted = await broker.adoptOwnerRuntimePolicies({ ...transition, origin, onUnknown })
+  } else if (updates.every(isPermissionPolicyRecordV4)) {
+    origin = transition.origin && store.canAdoptStandaloneV4?.(transition.requestId, updates) === true
+    adopted = await broker.adoptOwnerHostDomPolicy({ ...transition, origin, onUnknown })
   }
   return adopted && !runtime.disposed ? origin ? 'origin' : true : false
 }

@@ -38,7 +38,10 @@ import { CapabilityRiskCatalog } from '../../capability-risk-catalog.js'
 import type { RuntimeServiceCapabilityOwner } from '../../service-capability-ownership.js'
 import { ServiceCapabilityOwnership } from './service-capability-ownership.js'
 import { normalizePermissionPolicyRecordV2, PermissionOnceGrantLedger } from '../../permission-model-v2.js'
-import { normalizeCertifiedPermissionProjectionV1 } from '../../permission-model-v4.js'
+import {
+  normalizeCertifiedPermissionProjectionV1,
+  normalizePermissionPolicyRecordV4,
+} from '../../permission-model-v4.js'
 import { normalizePermissionPolicyRecordV3 } from '../../permission-model-v3.js'
 import {
   isPermissionPolicyRecordV2,
@@ -199,6 +202,18 @@ export abstract class PlatformPermissionBrokerBase {
   protected domPolicyCommitTail: Promise<void> = Promise.resolve()
 
   protected runtimePolicyCommitTail: Promise<void> = Promise.resolve()
+
+  protected hostDomPolicyCommitTail: Promise<void> = Promise.resolve()
+
+  private pendingHostDomPolicyCommit: {
+    readonly records: readonly CordisXPermissionPolicyRecordV4[]
+    readonly publish: () => void
+    readonly assertPublish: () => void
+    adopted: boolean
+    adopting: boolean
+    failed: boolean
+    onUnknown?: () => void
+  } | undefined
 
   private pendingRuntimePolicyCommit: {
     readonly records: readonly CordisXPermissionPolicyRecordV2[]
@@ -538,6 +553,80 @@ export abstract class PlatformPermissionBrokerBase {
       afterPublish()
       if (this.store.markAdoptedStandaloneV2?.(requestId, records) !== true) {
         throw new Error('Runtime permission adoption is uncertain')
+      }
+      pending.adopted = true
+      this.changed()
+      return true
+    } catch {
+      pending.failed = true
+      try {
+        onUnknown()
+      } catch { /* the write remains uncertain */ }
+      return false
+    } finally {
+      pending.adopting = false
+    }
+  }
+
+  protected commitHostDomPolicyRecords(
+    records: readonly CordisXPermissionPolicyRecordV4[],
+    publish: () => void,
+    assertCurrent: () => void,
+  ): Promise<void> {
+    const task = this.hostDomPolicyCommitTail.then(async () => {
+      assertCurrent()
+      const pending = {
+        records: records.map(record => normalizePermissionPolicyRecordV4(record)),
+        publish,
+        assertPublish: assertCurrent,
+        adopted: false,
+        adopting: false,
+        failed: false,
+      }
+      this.pendingHostDomPolicyCommit = pending
+      try {
+        await this.persistV4(pending.records)
+        if (pending.failed) throw new Error('Host UI permission adoption is uncertain')
+        if (!pending.adopted) {
+          assertCurrent()
+          publish()
+          this.changed()
+        }
+      } catch (error) {
+        if (pending.adopted || pending.failed) {
+          try {
+            this.pendingHostDomPolicyCommit?.onUnknown?.()
+          } catch { /* the write remains uncertain */ }
+        }
+        throw error
+      } finally {
+        if (this.pendingHostDomPolicyCommit === pending) this.pendingHostDomPolicyCommit = undefined
+      }
+    })
+    this.hostDomPolicyCommitTail = task.catch(() => undefined)
+    return task
+  }
+
+  protected adoptPendingStandaloneHostDomPolicy(
+    requestId: string,
+    records: readonly CordisXPermissionPolicyRecordV4[],
+    afterPublish: () => void,
+    onUnknown: () => void,
+  ): boolean {
+    const pending = this.pendingHostDomPolicyCommit
+    if (
+      !pending || pending.adopted || pending.adopting || pending.failed
+      || JSON.stringify(pending.records) !== JSON.stringify(records)
+      || this.store.canAdoptStandaloneV4?.(requestId, records) !== true
+    ) return false
+    pending.adopting = true
+    pending.onUnknown = onUnknown
+    try {
+      pending.assertPublish()
+      pending.publish()
+      afterPublish()
+      if (this.store.markAdoptedStandaloneV4?.(requestId, records) !== true) {
+        throw new Error('Host UI permission adoption is uncertain')
       }
       pending.adopted = true
       this.changed()

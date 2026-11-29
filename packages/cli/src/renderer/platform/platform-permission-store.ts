@@ -70,6 +70,8 @@ export interface PermissionPolicyStore {
   markAdoptedStandaloneV3?(requestId: string, records: readonly CordisXPermissionPolicyRecordV3[]): boolean
   readV4?(): readonly CordisXPermissionPolicyRecordV4[]
   writeV4?(records: readonly CordisXPermissionPolicyRecordV4[]): void | Promise<void>
+  canAdoptStandaloneV4?(requestId: string, records: readonly CordisXPermissionPolicyRecordV4[]): boolean
+  markAdoptedStandaloneV4?(requestId: string, records: readonly CordisXPermissionPolicyRecordV4[]): boolean
   /** One atomic write for mixed-version records in the single profile ledger. */
   writeAll?(records: readonly CordisXPersistedPermissionPolicyRecord[]): void | Promise<void>
   legacy?(): readonly LegacyStoredPolicy[]
@@ -482,7 +484,7 @@ export class BrowserPermissionAuthorizationPromptV2 implements PermissionAuthori
   ): Promise<CordisXPermissionAuthorizationDecisionV3 | undefined> {
     const result = await this.dialog.show(
       new PermissionAuthorizationViewModel(plan, {
-        sessionOnly: this.sessionOnly,
+        sessionOnly: this.sessionOnly || this.sessionOnlyForUnverified,
         allowPersistentOnly: this.allowPersistentOnly,
       }),
       {
@@ -502,7 +504,7 @@ export class BrowserPermissionAuthorizationPromptV2 implements PermissionAuthori
   ): Promise<CordisXPermissionAuthorizationDecisionV4 | undefined> {
     const result = await this.dialog.show(
       new PermissionAuthorizationViewModel(plan, {
-        sessionOnly: this.sessionOnly,
+        sessionOnly: this.sessionOnly || this.sessionOnlyForUnverified,
         allowPersistentOnly: this.allowPersistentOnly,
       }),
       {
@@ -518,7 +520,7 @@ export class BrowserPermissionAuthorizationPromptV2 implements PermissionAuthori
   ): Promise<UsagePermissionAuthorizationDecisionV6 | undefined> {
     const result = await this.dialog.show(
       new PermissionAuthorizationViewModel(plan, {
-        sessionOnly: this.sessionOnly,
+        sessionOnly: this.sessionOnly || this.sessionOnlyForUnverified,
         allowPersistentOnly: this.allowPersistentOnly,
       }),
       {
@@ -537,7 +539,7 @@ export class BrowserPermissionAuthorizationPromptV2 implements PermissionAuthori
   ): Promise<VisualPermissionAuthorizationDecisionV5 | undefined> {
     const result = await this.dialog.show(
       new PermissionAuthorizationViewModel(plan, {
-        sessionOnly: this.sessionOnly,
+        sessionOnly: this.sessionOnly || this.sessionOnlyForUnverified,
         allowPersistentOnly: this.allowPersistentOnly,
       }),
       {

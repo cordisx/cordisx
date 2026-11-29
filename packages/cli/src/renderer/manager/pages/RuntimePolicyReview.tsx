@@ -1,6 +1,6 @@
 import { useRef, useState } from 'react'
 import { Button } from 'tdesign-react'
-import type { CordisXPermissionCapabilityV2, CordisXPermissionPolicyV2 } from '../../../permission-contracts.js'
+import type { CordisXPermissionCapabilityV4, CordisXPermissionPolicyV2 } from '../../../permission-contracts.js'
 import type { ManagerModel, ManagerPermissionSnapshot } from '../../manager.js'
 import { registerStandaloneRuntimePolicyButton } from '../../standalone-runtime-policy-review.js'
 import { productLocale } from '../../ui-copy.js'
@@ -39,7 +39,7 @@ export function RuntimePolicyReview({ model, permission, locale, onUpdated }: {
               unbind.current[policy] = registerStandaloneRuntimePolicyButton(
                 element,
                 permission.identity,
-                permission.capability as CordisXPermissionCapabilityV2,
+                permission.capability as CordisXPermissionCapabilityV4,
                 permission.fingerprint,
                 policy,
                 review.native,

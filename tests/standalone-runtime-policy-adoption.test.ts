@@ -21,6 +21,7 @@ import { STANDALONE_PERMISSION_BINDING_MARKER } from '../packages/cli/src/standa
 import { createStandaloneRuntimePolicyModel } from '../packages/cli/src/renderer/standalone-runtime-policy-model.js'
 import { bindStandaloneRuntimePolicyReviewer } from '../packages/cli/src/renderer/standalone-runtime-policy-review.js'
 import { prepareStandaloneRuntimePolicyAdoption } from '../packages/cli/src/renderer/standalone-runtime-policy-adoption.js'
+import { CORDISX_PLUGIN_MANIFEST_SCHEMA_V16 } from '../packages/cli/src/channel-exact-request-permissions.js'
 
 const identity = { id: 'demo', source: 'https://example.test/demo' }
 const declaration = { name: 'models.read' as const, required: false, scope: { providers: ['codex'] } }
@@ -252,11 +253,22 @@ it('offers settings only for an owner-verified active graph and rejects syntheti
 it('offers declared settings for an owner-projected placeholder without activating plugin code', () => {
   const alias = { id: identity.id, source: `https://renderer.cordisx.invalid/plugin/${'a'.repeat(64)}` }
   const manifest = normalizePluginManifest({
-    $schema: CORDISX_PLUGIN_MANIFEST_SCHEMA_V4,
-    schemaVersion: 4,
+    $schema: CORDISX_PLUGIN_MANIFEST_SCHEMA_V16,
+    schemaVersion: 16,
     id: alias.id,
     services: [],
-    capabilities: [declaration],
+    capabilities: [declaration, {
+      name: 'ui.host-dom.read',
+      required: false,
+      rationale: {
+        title: { key: 'title', fallback: 'Read UI' },
+        description: { key: 'description', fallback: 'Reads UI state' },
+        feature: { key: 'feature', fallback: 'UI status' },
+        deniedBehavior: { key: 'denied', fallback: 'UI status unavailable' },
+      },
+      security: { dataUse: 'ephemeral', retention: 'runtime', externalTransfer: false },
+      scope: { rootIds: ['app.shell'], operations: ['read-text'] },
+    }],
   }, alias.id)
   const broker = new PermissionBroker(
     new MemoryPermissionPolicyStore(),
@@ -311,6 +323,11 @@ it('offers declared settings for an owner-projected placeholder without activati
   const fingerprint = record('ask').key.securityFingerprint
   try {
     expect(model.describe(alias, declaration.name, fingerprint)).toMatchObject({ policy: 'ask' })
+    const hostDom = broker.reviewHostDomPolicy(alias, 'ui.host-dom.read', 'ask')
+    expect(model.describe(alias, 'ui.host-dom.read', hostDom.record.key.securityFingerprint)).toMatchObject({
+      policy: 'ask',
+      options: ['ask', 'allow-persistent', 'deny-persistent'],
+    })
     expect(controller.status).toBe('failed')
     expect(controller.item).not.toHaveProperty('module')
     active.enabled = false
