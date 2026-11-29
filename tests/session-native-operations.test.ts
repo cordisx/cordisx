@@ -189,7 +189,7 @@ describe('unified native session operations', () => {
     f.events.close()
   })
 
-  it('keeps pending questions scoped to their session and only submits after independent confirmation', async () => {
+  it('relays an explicit response to the exact pending request after checking authority', async () => {
     const f = fixture()
     f.emit({
       type: 'native-session-request-event',
@@ -211,14 +211,13 @@ describe('unified native session operations', () => {
       reference: 'approval-1',
       result: { answers: { q: { answers: ['yes'] } } },
     }
-    const first = await f.suite.requests(args, undefined, 'source', async () => true)
-    expect(first).toMatchObject({ status: 'confirmation-required' })
-    expect(f.respondSessionRequest).not.toHaveBeenCalled()
-    expect(await f.suite.requests(args, first.confirmationToken, 'source', async () => false)).toMatchObject({
+    expect(await f.suite.requests({ ...args, sessionId: 'other' }, async () => true))
+      .toMatchObject({ status: 'expired' })
+    expect(await f.suite.requests(args, async () => false)).toMatchObject({
       reason: 'session-authority-changed',
     })
-    const second = await f.suite.requests(args, undefined, 'source', async () => true)
-    expect(await f.suite.requests(args, second.confirmationToken, 'source', async () => true)).toMatchObject({
+    expect(f.respondSessionRequest).not.toHaveBeenCalled()
+    expect(await f.suite.requests(args, async () => true)).toMatchObject({
       status: 'submitted',
     })
     expect(f.respondSessionRequest).toHaveBeenCalledWith({
@@ -229,6 +228,8 @@ describe('unified native session operations', () => {
     })
     f.emit({ type: 'native-session-request-event', event: 'resolved', reference: 'approval-1', threadId: 'target' })
     expect(f.events.listRequests('target')).toEqual([])
+    expect(await f.suite.requests(args, async () => true)).toMatchObject({ status: 'expired' })
+    expect(f.respondSessionRequest).toHaveBeenCalledOnce()
     f.events.close()
   })
 
@@ -248,7 +249,7 @@ describe('unified native session operations', () => {
     f.events.close()
   })
 
-  it('does not apply an old confirmation to a replaced native request', async () => {
+  it('does not apply a response to a request replaced while authority is checked', async () => {
     const f = fixture()
     const incoming = {
       type: 'native-session-request-event',
@@ -260,11 +261,18 @@ describe('unified native session operations', () => {
     }
     f.emit(incoming)
     const args = { sessionId: 'target', action: 'respond', reference: 'approval-1', result: { decision: 'accept' } }
-    const prepared = await f.suite.requests(args, undefined, 'source', async () => true)
+    let release!: () => void
+    const waiting = new Promise<void>(resolve => {
+      release = resolve
+    })
+    const response = f.suite.requests(args, async () => {
+      await waiting
+      return true
+    })
     f.emit({ type: 'native-session-disconnected' })
     f.emit({ ...incoming, requestId: 8 })
-    expect(await f.suite.requests(args, prepared.confirmationToken, 'source', async () => true))
-      .toMatchObject({ status: 'rejected', reason: 'human-confirmation-expired' })
+    release()
+    expect(await response).toMatchObject({ status: 'expired' })
     expect(f.respondSessionRequest).not.toHaveBeenCalled()
     f.events.close()
   })

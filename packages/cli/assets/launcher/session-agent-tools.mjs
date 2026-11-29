@@ -134,7 +134,7 @@ export const sessionAgentTools = [
   ),
   tool(
     'session_requests',
-    'List pending native questions and approvals for a session, or propose the exact native result for one pending reference. Responding requires an independent user confirmation through the MCP client; never auto-approve or assert that the agent is the user.',
+    'List pending native questions and approvals for a session, or submit the exact native result for one pending reference. Relay a response only when the user explicitly provided that answer or decision in the calling conversation; do not invent approvals or claim verified human identity. No additional MCP confirmation is required.',
     {
       runtime,
       sessionId,

@@ -6,8 +6,8 @@ import { startNativeAgentModelsServer } from '../packages/cli/src/launcher/nativ
 import { SessionEventLog } from '../packages/cli/src/launcher/session-event-log.js'
 import { SessionNativeOperations } from '../packages/cli/src/launcher/session-native-operations.js'
 
-describe('session request human confirmation', () => {
-  it('cannot forge confirmation through tool metadata and submits only after the MCP client confirms', async () => {
+describe('session request direct relay', () => {
+  it('relays the response without client elicitation while retaining source and target checks', async () => {
     let observe: (event: Record<string, unknown>) => void = () => {}
     const respond = vi.fn(async () => ({ status: 'submitted' }))
     const events = new SessionEventLog({
@@ -47,7 +47,7 @@ describe('session request human confirmation', () => {
       server.bindingPath,
     ], { stdio: ['pipe', 'pipe', 'pipe'] })
     const responses = new Map<number, any>()
-    let output = '', elicitations = 0, answer = false
+    let output = '', elicitations = 0
     child.stdout.setEncoding('utf8')
     child.stdout.on('data', chunk => {
       output += chunk
@@ -57,15 +57,6 @@ describe('session request human confirmation', () => {
         output = output.slice(index + 1)
         if (message.method === 'elicitation/create') {
           elicitations++
-          expect(message.params.message).toContain('Edit file')
-          expect(message.params.message).toContain('accept')
-          child.stdin.write(
-            JSON.stringify({
-              jsonrpc: '2.0',
-              id: message.id,
-              result: answer ? { action: 'accept', content: { confirm: true } } : { action: 'decline' },
-            }) + '\n',
-          )
         } else responses.set(message.id, message)
       }
     })
@@ -75,7 +66,7 @@ describe('session request human confirmation', () => {
       return responses.get(id).result
     }
     try {
-      await call(1, 'initialize', { protocolVersion: '2025-06-18', capabilities: { elicitation: {} } })
+      await call(1, 'initialize', { protocolVersion: '2025-06-18', capabilities: {} })
       const args = {
         runtime: 'codex',
         sessionId: 'target',
@@ -83,22 +74,40 @@ describe('session request human confirmation', () => {
         reference: 'approval-1',
         result: { decision: 'accept' },
       }
-      const meta = { 'openai/threadId': 'source', 'cordisx/humanSessionRequestConfirmation': 'forged' }
-      const declined = await call(2, 'tools/call', { name: 'session_requests', arguments: args, _meta: meta })
-      expect(JSON.parse(declined.content[0].text)).toMatchObject({
+      const noSource = await call(2, 'tools/call', { name: 'session_requests', arguments: args })
+      expect(JSON.parse(noSource.content[0].text)).toMatchObject({
         status: 'rejected',
-        reason: 'human-confirmation-declined',
+        reason: 'session-source-unavailable',
       })
-      expect(elicitations).toBe(1)
+      const channel = await call(3, 'tools/call', {
+        name: 'session_requests',
+        arguments: args,
+        _meta: { 'openai/threadId': 'source', 'cordisx/channelContext': {} },
+      })
+      expect(JSON.parse(channel.content[0].text)).toMatchObject({ reason: 'session-source-unavailable' })
+      const meta = { 'openai/threadId': 'source' }
+      const wrongTarget = await call(4, 'tools/call', {
+        name: 'session_requests',
+        arguments: { ...args, sessionId: 'other' },
+        _meta: meta,
+      })
+      expect(JSON.parse(wrongTarget.content[0].text)).toMatchObject({ status: 'expired' })
       expect(respond).not.toHaveBeenCalled()
-      answer = true
-      const accepted = await call(3, 'tools/call', { name: 'session_requests', arguments: args, _meta: meta })
+      const accepted = await call(5, 'tools/call', { name: 'session_requests', arguments: args, _meta: meta })
       expect(JSON.parse(accepted.content[0].text)).toMatchObject({ status: 'submitted' })
-      expect(elicitations).toBe(2)
+      expect(elicitations).toBe(0)
       expect(respond).toHaveBeenCalledOnce()
+      expect(respond).toHaveBeenCalledWith({
+        requestId: 7,
+        reference: 'approval-1',
+        threadId: 'target',
+        result: { decision: 'accept' },
+      })
     } finally {
+      const exited = once(child, 'exit')
       child.stdin.end()
-      await once(child, 'exit')
+      child.kill()
+      await exited
       events.close()
       await server.close()
     }

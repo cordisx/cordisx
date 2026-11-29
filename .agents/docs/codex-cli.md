@@ -220,14 +220,19 @@ uncertain result or a Host restart before deciding whether to retry.
 `session_watch` returns bounded events and a cursor for the current native
 connection rather than a durable replay log. Its `gap` flag reports missed
 buffered events or a connection change. Events project documented status and
-progress fields; use `session_read` for full native items. `session_requests` lists pending native
-questions, command/file approvals, permission requests and MCP elicitations.
-To submit a response, the MCP client must independently confirm the exact
-pending request and proposed response; unsupported client elicitation leaves
-the request pending. A confirmation is bound to one source, request and result
-and expires on disconnect or replacement. Secret user-input questions remain
-with the native client. Channel source restrictions and the local same-user
-trust boundary described above still apply.
+progress fields; use `session_read` for full native items. `session_requests`
+lists pending native questions, command/file approvals, permission requests and
+MCP elicitations. When the user explicitly provides an answer or decision in
+the calling conversation, use `session_requests` (`respond`) to relay that
+exact response to the target session and pending request. Do not invent an
+approval or request a second MCP confirmation. The target, pending reference
+and native result are checked, and a replaced or expired request cannot be
+answered. `submitted` means the response was sent to the native connection;
+check its subsequent state when confirmation of resolution is needed. Do not
+automatically retry a `reconciliation-required` result. Channel source
+restrictions and the local same-user trust boundary described above still
+apply; caller metadata does not prove that a human authorized a particular
+answer.
 
 ## Validation boundaries
 

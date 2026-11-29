@@ -9,6 +9,23 @@ documentation or public contract says so.
 For installation and launch failures, use the existing
 [startup Q&A](startup-qa.md) instead of duplicating it here.
 
+## How can I answer a question waiting in another conversation?
+
+**Answer:** Provide the answer or approval decision explicitly in the calling
+conversation. The agent can list pending requests for the target session and
+relay that response with `session_requests`, without another confirmation
+dialog. A `submitted` result means the response was sent, not that the request
+has necessarily resolved; check its subsequent state when needed. Do not blindly
+retry an uncertain response.
+
+**Applies when:** The installed Host includes direct response relay and the
+target is available through its local Codex Desktop connection. Earlier builds
+may still require client confirmation. Check the capability and source
+restrictions before use.
+
+**Basis:** The [unified session guide](codex-cli.md#unified-session-tools)
+defines request matching, response handling and the local trust boundary.
+
 ## How do I choose the right source when several sources contain plugins?
 
 **Answer:** Keep source management and plugin commands on the same selected
