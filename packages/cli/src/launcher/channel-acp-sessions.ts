@@ -483,7 +483,9 @@ export class ChannelAcpSessions {
         const turn = store.externalTurns?.[turnId]
         if (!turn || turn.sessionId !== sessionId || turn.state !== 'dispatching') throw new Error('TURN_STALE')
         turn.state = state
-        if (state === 'completed') turn.text = finalText
+        // Keep output already observed before an interruption or transport
+        // failure. Its state still reports whether the result was confirmed.
+        if (finalText) turn.text = finalText
         if (code) turn.code = code
       }).then(() => persisted = true).catch(() => this.input.report?.('CHANNEL_ACP_RESULT_PERSISTENCE_FAILED'))
     }

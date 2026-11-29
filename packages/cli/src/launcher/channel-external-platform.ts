@@ -73,7 +73,7 @@ export function channelExternalTaskRead(
       return {
         id: turn.id,
         state: turn.state === 'completed' ? 'completed' : turn.state === 'failed'
-          ? 'failed'
+          ? turn.code === 'CANCELLED' ? 'interrupted' : 'failed'
           : turn.state === 'dispatching' || turn.state === 'running'
           ? 'in-progress'
           : 'unknown',

@@ -6,6 +6,7 @@ import { createDefaultHomeConfig } from '../packages/cli/src/config/home-config.
 import { ChannelAcpSessions } from '../packages/cli/src/launcher/channel-acp-sessions.js'
 import { ChannelAcpWorker } from '../packages/cli/src/launcher/channel-acp-worker.js'
 import { ChannelConversationStore } from '../packages/cli/src/launcher/channel-conversation-store.js'
+import { channelExternalTaskRead } from '../packages/cli/src/launcher/channel-external-platform.js'
 
 afterEach(() => vi.restoreAllMocks())
 
@@ -196,12 +197,23 @@ it('interrupts only the authorized active turn and waits for the runtime confirm
     expect(await f.sessions.interrupt(sessionId, 'another-turn', () => true)).toEqual({ status: 'unavailable' })
     expect(await f.sessions.interrupt(sessionId, turnId, () => false)).toEqual({ status: 'unavailable' })
     expect(f.worker.transport.notify).not.toHaveBeenCalled()
+    f.handlers.update({
+      sessionId: 'native-session',
+      update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'partial answer' } },
+    })
     const stopping = f.sessions.interrupt(sessionId, turnId, () => true)
     expect(f.worker.transport.notify).toHaveBeenCalledWith('session/cancel', { sessionId: 'native-session' })
     expect(await f.sessions.interrupt(sessionId, turnId, () => true)).toEqual({ status: 'unavailable' })
     f.resolve({ stopReason: 'cancelled' })
     expect(await stopping).toEqual({ status: 'interrupted', turnId })
     expect(f.sessions.completion(sessionId, turnId, false)).toEqual({ state: 'failed', code: 'CANCELLED' })
+    const restored = JSON.parse(await readFile(f.file, 'utf8')) as ReturnType<typeof f.store.snapshot>
+    expect(channelExternalTaskRead(restored, { providerId: 'fixture', remoteSessionId: sessionId })?.turns)
+      .toMatchObject([{
+        id: turnId,
+        state: 'interrupted',
+        items: [{ kind: 'assistant-message', text: 'partial answer' }],
+      }])
   } finally {
     f.resolve({ stopReason: 'cancelled' })
     await f.sessions.close()
@@ -269,8 +281,18 @@ it('keeps a lost native result uncertain and does not dispatch another message t
   try {
     const started = await f.start()
     const sessionId = started.sessionId!, turnId = started.turnId!
+    f.handlers.update({
+      sessionId: 'native-session',
+      update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'partial before disconnect' } },
+    })
     f.reject(new Error('connection lost'))
     await vi.waitFor(() => expect(f.sessions.completion(sessionId, turnId, false).state).toBe('uncertain'))
+    expect(channelExternalTaskRead(f.store.snapshot(), { providerId: 'fixture', remoteSessionId: sessionId })?.turns)
+      .toMatchObject([{
+        id: turnId,
+        state: 'unknown',
+        items: [{ kind: 'assistant-message', text: 'partial before disconnect' }],
+      }])
     const next = await f.sessions.start({ operationId: 'next', sessionId, cwd: f.root, prompt: 'continue' })
     expect(next.state).toBe('failed')
     expect(f.request).toHaveBeenCalledTimes(1)
