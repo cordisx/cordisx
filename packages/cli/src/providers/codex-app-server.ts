@@ -23,7 +23,7 @@ export interface CodexAppServerRpc {
   readonly generation: string
   /** Resolves when this connection is no longer usable, including an unexpected transport failure. */
   readonly disconnected?: Promise<void>
-  request<Result>(method: string, params: unknown, signal?: AbortSignal): Promise<Result>
+  request<Result>(method: string, params: unknown, signal?: AbortSignal, beforeEffect?: () => boolean): Promise<Result>
   requestWithReceipt?<Result>(
     method: string,
     params: unknown,
@@ -120,7 +120,13 @@ class SpawnedCodexAppServer implements CodexAppServerRpc {
     })
   }
 
-  request<Result>(method: string, params: unknown, signal?: AbortSignal): Promise<Result> {
+  request<Result>(
+    method: string,
+    params: unknown,
+    signal?: AbortSignal,
+    beforeEffect?: () => boolean,
+  ): Promise<Result> {
+    if (beforeEffect && !beforeEffect()) return Promise.reject(new Error('PROVIDER_AUTHORIZATION_CHANGED'))
     return this.rpc.request<Result>(method, params, signal)
   }
 

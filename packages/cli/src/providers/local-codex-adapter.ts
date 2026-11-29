@@ -344,7 +344,7 @@ export class LocalCodexProviderAdapter implements ProviderConnection {
     }
   }
 
-  async createSession(input: Parameters<ProviderConnection['createSession']>[0]) {
+  async createSession(input: Parameters<ProviderConnection['createSession']>[0], beforeEffect?: () => boolean) {
     if (input.model.providerId !== this.providerId) {
       return failure('invalid-provider', 'Model provider does not match the routed adapter')
     }
@@ -357,15 +357,20 @@ export class LocalCodexProviderAdapter implements ProviderConnection {
       ).join('\n\n')
       : input.developerInstructions
     try {
-      const response = await this.rpc.request<{ thread?: unknown; model?: unknown }>('thread/start', {
-        model: sourceModelId,
-        modelProvider: this.sourceProviderId(),
-        cwd: input.cwd,
-        approvalPolicy: input.approvalPolicy ?? 'never',
-        sandbox: 'read-only',
-        ...(developerInstructions === undefined ? {} : { developerInstructions }),
-        ...(input.effort === undefined ? {} : { effort: input.effort }),
-      })
+      const response = await this.rpc.request<{ thread?: unknown; model?: unknown }>(
+        'thread/start',
+        {
+          model: sourceModelId,
+          modelProvider: this.sourceProviderId(),
+          cwd: input.cwd,
+          approvalPolicy: input.approvalPolicy ?? 'never',
+          sandbox: 'read-only',
+          ...(developerInstructions === undefined ? {} : { developerInstructions }),
+          ...(input.effort === undefined ? {} : { effort: input.effort }),
+        },
+        undefined,
+        beforeEffect,
+      )
       const thread = response.thread as AppServerThread
       const id = string(thread?.id)
       if (id === undefined) throw new Error('invalid thread start response')
@@ -425,17 +430,23 @@ export class LocalCodexProviderAdapter implements ProviderConnection {
 
   async submitTurn(
     input: Parameters<ProviderConnection['submitTurn']>[0],
+    beforeEffect?: () => boolean,
   ): Promise<CordisXPlatformResult<CordisXTurnStart>> {
     const invalid = this.checkRef(input.session)
     if (invalid !== undefined) return invalid
     try {
-      const response = await this.rpc.request<{ turn?: unknown }>('turn/start', {
-        threadId: input.session.remoteSessionId,
-        input: [{ type: 'text', text: input.message, text_elements: [] }],
-        ...(input.operationId === undefined ? {} : {
-          clientUserMessageId: input.operationId,
-        }),
-      })
+      const response = await this.rpc.request<{ turn?: unknown }>(
+        'turn/start',
+        {
+          threadId: input.session.remoteSessionId,
+          input: [{ type: 'text', text: input.message, text_elements: [] }],
+          ...(input.operationId === undefined ? {} : {
+            clientUserMessageId: input.operationId,
+          }),
+        },
+        undefined,
+        beforeEffect,
+      )
       const turn = object(response.turn)
       const turnId = string(turn?.id)
       if (turnId === undefined) throw new Error('invalid turn start response')

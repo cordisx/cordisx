@@ -6,6 +6,36 @@ import { JsonLineRpcError } from '../packages/cli/src/providers/json-line-rpc.js
 import { nativeResumeProviderMismatch } from '../packages/cli/src/launcher/native-resume-provider-mismatch.js'
 
 describe('headless Codex backend', () => {
+  it('rechecks authorization immediately before the native task write', async () => {
+    let release!: () => void
+    let entered!: () => void
+    const preparing = new Promise<void>(resolve => entered = resolve)
+    const resumed = new Promise<void>(resolve => release = resolve)
+    const request = vi.fn(async () => ({}))
+    const backend = await startHeadlessCodexBackend({
+      codexExecutable: '/codex',
+      codexHome: '/login',
+      home: '/user',
+      onRequest: () => ({}),
+      nativeRequest: async (_method, params, next) => {
+        entered()
+        await resumed
+        return await next(params)
+      },
+      startServer: async () => ({ request, subscribeRequests: () => () => {}, close: async () => {} }) as never,
+    })
+    try {
+      let current = true
+      const pending = backend.nativeRequest('thread/start', { model: 'model' }, () => current)
+      await preparing
+      current = false
+      release()
+      await expect(pending).rejects.toThrow('PROVIDER_AUTHORIZATION_CHANGED')
+      expect(request).not.toHaveBeenCalled()
+    } finally {
+      await backend.close()
+    }
+  })
   it('extracts the source only from an exact native resume refusal', () => {
     const refusal = new JsonLineRpcError(
       "thread/resume failed: cannot change this thread's model provider from old to new on resume",

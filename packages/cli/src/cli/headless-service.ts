@@ -249,11 +249,13 @@ export async function startHeadlessService(input: {
       const platform = createServiceCodexPlatform({
         backend: {
           models,
-          nativeRequest: async (method, params) => await (await ensureBackend()).backend.nativeRequest(method, params),
+          nativeRequest: async (method, params, beforeEffect) =>
+            await (await ensureBackend()).backend.nativeRequest(method, params, beforeEffect),
           instance: () => activeBackend?.instance,
         },
         stateDirectory: path.join(input.homeDir, 'apps', input.appId, 'profiles', input.profileId, 'platform-runtime'),
         generation: input.generation,
+        taskApproval: async () => (await execution.defaults()).settings.approval,
       })
       cleanup.push(async () => {
         try {
@@ -594,8 +596,11 @@ export async function startHeadlessService(input: {
     }
     if (!executableMissing) await ensureBackend()
     else input.report('CODEX_BACKEND_UNAVAILABLE')
-    const nativeRequest = async (method: NativeBridgeMethod, params: Readonly<Record<string, unknown>>) =>
-      await (await ensureBackend()).nativeRequest(method, params)
+    const nativeRequest = async (
+      method: NativeBridgeMethod,
+      params: Readonly<Record<string, unknown>>,
+      beforeEffect?: () => boolean,
+    ) => await (await ensureBackend()).nativeRequest(method, params, beforeEffect)
     nativeAuthority.setReader(nativeRequest)
     const models = headlessModelSelection(
       async (operation: string, value: unknown, beforeEffect?: () => Promise<boolean>) =>
@@ -611,6 +616,7 @@ export async function startHeadlessService(input: {
       backend: { models, nativeRequest, instance: () => backendInstance },
       stateDirectory: path.join(input.homeDir, 'apps', input.appId, 'profiles', input.profileId, 'platform-runtime'),
       generation: input.generation,
+      taskApproval: async () => (await authority.execution!.defaults()).settings.approval,
       externalTasks: () => externalTasks,
     })
     cleanup.push(() => platform.close())

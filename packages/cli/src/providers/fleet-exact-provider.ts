@@ -22,9 +22,9 @@ export function exactProviderAdapter(
         : result
     },
     readTask: async input => await connection.readSession(input.session),
-    createTask: async input => await connection.createSession(input),
+    createTask: async (input, fence) => await connection.createSession(input, fence?.isCurrent),
     controlTask: async input => await connection.controlSession(input),
-    submitTurn: async input => await connection.submitTurn(input),
+    submitTurn: async (input, fence) => await connection.submitTurn(input, fence?.isCurrent),
     controlTurn: async input => await connection.controlTurn(input),
   }
 }

@@ -1,7 +1,7 @@
 import { chmod, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
-import { expect, it } from 'vitest'
+import { expect, it, vi } from 'vitest'
 import { createDefaultHomeConfig } from '../packages/cli/src/config/home-config.js'
 import { startHeadlessService } from '../packages/cli/src/cli/headless-service.js'
 
@@ -9,6 +9,8 @@ it('uses one lazily started service runtime for list, create and submit without 
   const root = await mkdtemp(path.join(os.tmpdir(), 'cx-core-runtime-'))
   const executable = path.join(root, 'fixture-codex')
   const count = path.join(root, 'launches')
+  const settings = path.join(root, 'thread-settings')
+  const output = path.join(root, 'approved-write')
   const configPath = path.join(root, 'config.json')
   await writeFile(configPath, JSON.stringify(createDefaultHomeConfig()))
   await writeFile(
@@ -21,16 +23,26 @@ fs.appendFileSync(process.env.FIXTURE_COUNT, 'start\\n');
 const threads = new Map();
 readline.createInterface({input: process.stdin}).on('line', line => {
   const req = JSON.parse(line); if (req.id === undefined) return;
+  if (req.id === 900 && req.method === undefined) {
+    if (req.result?.decision === 'accept') fs.writeFileSync(process.env.FIXTURE_OUTPUT, 'approved');
+    process.stdout.write(JSON.stringify({method: 'serverRequest/resolved', params: {threadId: 'session-1', requestId: 900}}) + '\\n');
+    return;
+  }
   let result = {};
   if (req.method === 'model/list') result = {data: [{id: 'model-1', model: 'model-1', displayName: 'Model 1', hidden: false, isDefault: true}], nextCursor: null};
   if (req.method === 'thread/list') result = {data: [...threads.values()], nextCursor: null};
   if (req.method === 'thread/start') {
+    fs.writeFileSync(process.env.FIXTURE_SETTINGS, JSON.stringify(req.params));
     const thread = {id: 'session-1', cwd: req.params.cwd, modelProvider: req.params.modelProvider, turns: []};
     threads.set(thread.id, thread); result = {thread, model: req.params.model};
   }
   if (req.method === 'thread/read') result = {thread: threads.get(req.params.threadId)};
   if (req.method === 'turn/start') result = {turn: {id: 'turn-1'}};
   process.stdout.write(JSON.stringify({id: req.id, result}) + '\\n');
+  if (req.method === 'turn/start') process.stdout.write(JSON.stringify({
+    id: 900, method: 'item/fileChange/requestApproval',
+    params: {threadId: 'session-1', turnId: 'turn-1', itemId: 'item-1', grantRoot: process.env.HOME}
+  }) + '\\n');
 });
 `,
   )
@@ -44,7 +56,13 @@ readline.createInterface({input: process.stdin}).on('line', line => {
     codexHome: path.join(root, 'codex'),
     codexExecutable: executable,
     cwd: root,
-    environment: { PATH: process.env.PATH, HOME: root, FIXTURE_COUNT: count },
+    environment: {
+      PATH: process.env.PATH,
+      HOME: root,
+      FIXTURE_COUNT: count,
+      FIXTURE_SETTINGS: settings,
+      FIXTURE_OUTPUT: output,
+    },
     generation: 'fixture-owner',
     report: () => {},
   })
@@ -60,8 +78,32 @@ readline.createInterface({input: process.stdin}).on('line', line => {
     const created = await platform.createTask({ model: { providerId: 'openai', modelId: 'model-1' }, cwd: root })
     expect(created).toMatchObject({ ok: true, value: { ref: { remoteSessionId: 'session-1' } } })
     if (!created.ok) throw new Error('fixture session not created')
+    expect(JSON.parse(await readFile(settings, 'utf8'))).toMatchObject({
+      sandbox: 'read-only',
+      approvalPolicy: 'on-request',
+    })
     expect(await platform.submitTurn({ session: created.value.ref, message: 'synthetic test' }))
       .toMatchObject({ ok: true, value: { turnId: 'turn-1' } })
+    await vi.waitFor(() => expect(service.approvals.list('session-1')).toHaveLength(1))
+    const approval = service.approvals.list('session-1')[0]!
+    expect(approval).toMatchObject({ state: 'pending', summary: expect.stringContaining(root) })
+    await expect(readFile(output, 'utf8')).rejects.toMatchObject({ code: 'ENOENT' })
+    expect(
+      await service.approvals.answer({
+        id: approval.id,
+        threadId: 'session-1',
+        source: 'web',
+        decision: 'accept',
+        current: () => true,
+      }),
+    ).toMatchObject({ status: expect.stringMatching(/^(unknown|resolved)$/u) })
+    await vi.waitFor(() =>
+      expect(service.approvals.list('session-1')[0]).toMatchObject({
+        state: 'resolved',
+        source: 'web',
+      })
+    )
+    expect(await readFile(output, 'utf8')).toBe('approved')
     expect(await platform.readTask({ session: created.value.ref })).toMatchObject({ ok: true })
     expect(await service.codex('list', {})).toMatchObject({
       status: 'ok',

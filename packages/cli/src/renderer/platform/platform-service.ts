@@ -48,6 +48,7 @@ export interface CordisXPlatformAdapter {
   readTask(input: CordisXTaskReadInput): Promise<CordisXPlatformResult<CordisXSessionProjection>>
   createTask(
     input: Omit<CordisXTaskCreateInput, 'initialMessage'>,
+    fence?: CordisXPlatformMutationFence,
   ): Promise<CordisXPlatformResult<CordisXSessionSummary>>
   controlTask(
     input: CordisXTaskControlInput,

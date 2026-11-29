@@ -98,7 +98,11 @@ export { agentBridgeBindingPath, codexLaunchRecordPath } from './agent-bridge-pa
  */
 
 export interface AgentBridgeCodexAuthority {
-  nativeRequest(method: NativeBridgeMethod, params: Readonly<Record<string, unknown>>): Promise<unknown>
+  nativeRequest(
+    method: NativeBridgeMethod,
+    params: Readonly<Record<string, unknown>>,
+    beforeEffect?: () => boolean,
+  ): Promise<unknown>
   catalog(): Promise<readonly NativeModelProviderCatalogEntry[]>
   observedDispatch?(operationId: string, threadId: string, turnId?: string): void
   preparationTools?(operationId: string): readonly unknown[] | undefined

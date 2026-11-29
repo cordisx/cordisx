@@ -286,7 +286,8 @@ export async function executeServiceTaskRequest(input: {
       )
     ) return unavailable
     input.markEffect()
-    const created = await platform.createTask({ model: request.input.model, cwd: request.input.cwd })
+    const fence = input.source === undefined ? undefined : { isCurrent: current, source: input.source }
+    const created = await platform.createTask({ model: request.input.model, cwd: request.input.cwd }, fence)
     if (!created.ok) return uncertain
     if (
       created.value.ref.providerId !== request.input.model.providerId
@@ -304,7 +305,7 @@ export async function executeServiceTaskRequest(input: {
         },
       }
     }
-    const turn = await platform.submitTurn({ session: created.value.ref, message: request.input.initialMessage })
+    const turn = await platform.submitTurn({ session: created.value.ref, message: request.input.initialMessage }, fence)
     return turn.ok
       ? { ok: true, value: { status: 'created', session: created.value, initialTurn: turn.value } }
       : {

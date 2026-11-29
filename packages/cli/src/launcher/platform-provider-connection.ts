@@ -151,7 +151,7 @@ export function providerConnection(input: {
         return boundaryFailure(error)
       }
     },
-    createSession: async request => {
+    createSession: async (request, beforeEffect) => {
       if (!supports('sessions.create')) return unsupported('sessions.create')
       if (
         request.developerInstructions !== undefined || request.effort !== undefined
@@ -163,6 +163,9 @@ export function providerConnection(input: {
         }
       }
       try {
+        if (beforeEffect && !beforeEffect()) {
+          return { ok: false, error: { code: 'adapter-unavailable', message: 'Task authorization changed' } }
+        }
         const result = await adapter.sessions.create({
           model: projection.inputModel(request.model),
           workspace: workspaces.issue(request.cwd),
@@ -199,10 +202,13 @@ export function providerConnection(input: {
         return boundaryFailure(error)
       }
     },
-    submitTurn: async request => {
+    submitTurn: async (request, beforeEffect) => {
       if (!supports('turns.submit')) return unsupported('turns.submit')
       try {
         const session = projection.inputSession(request.session)
+        if (beforeEffect && !beforeEffect()) {
+          return { ok: false, error: { code: 'adapter-unavailable', message: 'Task authorization changed' } }
+        }
         const result = await adapter.turns.submit({ session, message: request.message })
         assertProviderResult(result, assertProviderTurnResult)
         if (result.ok) assertProviderTurnId(result.value.turnId)

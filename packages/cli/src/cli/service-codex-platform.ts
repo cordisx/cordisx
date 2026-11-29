@@ -26,7 +26,11 @@ type Provider = {
 }
 type Backend = {
   readonly models: (operation: string, value: unknown) => Promise<unknown>
-  readonly nativeRequest: (method: NativeBridgeMethod, params: Readonly<Record<string, unknown>>) => Promise<unknown>
+  readonly nativeRequest: (
+    method: NativeBridgeMethod,
+    params: Readonly<Record<string, unknown>>,
+    beforeEffect?: () => boolean,
+  ) => Promise<unknown>
   /** A backend replacement invalidates every adapter lease from the previous connection. */
   readonly instance?: () => string | undefined
 }
@@ -50,6 +54,8 @@ export function createServiceCodexPlatform(input: {
   readonly stateDirectory: string
   readonly generation: string
   readonly externalTasks?: () => ServiceExternalTasks | undefined
+  /** Profile setting for new service tasks; absent means ask for an escalation. */
+  readonly taskApproval?: () => Promise<'inherit' | 'untrusted' | 'on-request' | 'never' | undefined>
 }): CordisXPlatformAdapter & { close(): Promise<void> } {
   let fleet: ProviderFleet | undefined
   let providerIds = ''
@@ -82,7 +88,12 @@ export function createServiceCodexPlatform(input: {
       generation: `${input.generation}:${
         createHash('sha256').update(JSON.stringify([config.id, instance])).digest('hex').slice(0, 16)
       }`,
-      async request<Result>(method: string, params: unknown): Promise<Result> {
+      async request<Result>(
+        method: string,
+        params: unknown,
+        _signal?: AbortSignal,
+        beforeEffect?: () => boolean,
+      ): Promise<Result> {
         if (closed || !current() || !params || typeof params !== 'object' || Array.isArray(params)) {
           throw new Error('SERVICE_RUNTIME_UNAVAILABLE')
         }
@@ -103,10 +114,23 @@ export function createServiceCodexPlatform(input: {
         if (!methods.has(method)) throw new Error('SERVICE_RUNTIME_METHOD_UNAVAILABLE')
         const effect = method !== 'thread/read' && method !== 'thread/list'
         try {
-          const result = await input.backend.nativeRequest(
-            method as NativeBridgeMethod,
-            params as Record<string, unknown>,
-          ) as Result
+          let request = params as Record<string, unknown>
+          if (method === 'thread/start' && request.sandbox === 'read-only' && request.approvalPolicy === 'never') {
+            const selected = await input.taskApproval?.()
+            if (!current()) throw new Error('SERVICE_RUNTIME_UNAVAILABLE')
+            // Existing tasks.create grants did not authorize filesystem writes.
+            // Keep the sandbox read-only and require a separate native approval
+            // for escalation unless the user explicitly chose another policy.
+            request = { ...request, approvalPolicy: !selected || selected === 'inherit' ? 'on-request' : selected }
+          }
+          if (beforeEffect && !beforeEffect()) throw new Error('PROVIDER_AUTHORIZATION_CHANGED')
+          const result = (beforeEffect === undefined
+            ? await input.backend.nativeRequest(method as NativeBridgeMethod, request)
+            : await input.backend.nativeRequest(
+              method as NativeBridgeMethod,
+              request,
+              () => current() && beforeEffect(),
+            )) as Result
           if (!current()) throw new Error('SERVICE_RUNTIME_UNAVAILABLE')
           return result
         } catch (error) {
@@ -231,7 +255,7 @@ export function createServiceCodexPlatform(input: {
     ) =>
       isChannelExternalSession(value.session.remoteSessionId)
         ? await submitExternal(owner, value, fence)
-        : await base.submitTurn(value),
+        : await base.submitTurn(value, fence),
     controlTurn: async (
       value: Parameters<CordisXExactProviderAdapter['controlTurn']>[0],
       fence?: CordisXPlatformMutationFence,
@@ -291,15 +315,25 @@ export function createServiceCodexPlatform(input: {
     listModels: async value => await (await ensure()).listModels(value),
     listTasks: async value => external ? await external.list(value) : await (await ensure()).listTasks(value),
     readTask: async value => await external?.read(value.session) ?? await (await ensure()).readTask(value),
-    createTask: async value => await (await ensure()).createTask(value),
+    createTask: async (value, fence) => {
+      const fleet = await ensure()
+      return fence
+        ? await fleet.withExactProviderGeneration(value.model.providerId, adapter => adapter.createTask(value, fence))
+        : await fleet.createTask(value)
+    },
     controlTask: async (value, fence) =>
       isChannelExternalSession(value.session.remoteSessionId)
         ? await continueExternal(input.externalTasks?.(), value, fence)
         : await (await ensure()).controlTask(value),
-    submitTurn: async (value, fence) =>
-      isChannelExternalSession(value.session.remoteSessionId)
-        ? await submitExternal(input.externalTasks?.(), value, fence)
-        : await (await ensure()).submitTurn(value),
+    submitTurn: async (value, fence) => {
+      if (isChannelExternalSession(value.session.remoteSessionId)) {
+        return await submitExternal(input.externalTasks?.(), value, fence)
+      }
+      const fleet = await ensure()
+      return fence
+        ? await fleet.withExactProviderGeneration(value.session.providerId, adapter => adapter.submitTurn(value, fence))
+        : await fleet.submitTurn(value)
+    },
     controlTurn: async (value, fence) =>
       isChannelExternalSession(value.session.remoteSessionId)
         ? await controlExternal(input.externalTasks?.(), value, fence)

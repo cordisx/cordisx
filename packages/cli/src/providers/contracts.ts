@@ -87,14 +87,14 @@ export interface ProviderConnection {
     readonly effort?: 'low' | 'medium' | 'high' | 'xhigh'
     /** Host-private AgentLoop policy; public Platform callers cannot set it. */
     readonly approvalPolicy?: 'never' | 'on-request'
-  }): Promise<CordisXPlatformResult<CordisXSessionSummary>>
+  }, beforeEffect?: () => boolean): Promise<CordisXPlatformResult<CordisXSessionSummary>>
   controlSession(input: CordisXTaskControlInput): Promise<CordisXPlatformResult<CordisXTaskControlOutcome>>
   submitTurn(input: {
     readonly session: CordisXPlatformSessionRef
     readonly message: string
     readonly operationId?: string
     readonly operationDigest?: string
-  }): Promise<CordisXPlatformResult<CordisXTurnStart>>
+  }, beforeEffect?: () => boolean): Promise<CordisXPlatformResult<CordisXTurnStart>>
   decideApproval(input: {
     readonly session: CordisXPlatformSessionRef
     readonly turnId: string
