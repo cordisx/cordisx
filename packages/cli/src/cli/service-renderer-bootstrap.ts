@@ -54,6 +54,7 @@ import { serviceRendererBootstrapStatus } from './service-renderer-bootstrap-sta
 import { closeBootstrapFences } from './service-renderer-bootstrap-cleanup.js'
 import { createServiceRendererBootstrapChannel } from './service-renderer-bootstrap-channel.js'
 import { projectAgentSessions, projectManagementWithSessions } from './service-renderer-agent-policy-sessions.js'
+import { projectInitialManagedServiceUI } from './service-renderer-managed-initial.js'
 import { ServiceRendererDocuments } from './service-renderer-documents.js'
 import {
   type ConfiguredChannelHandoffResult,
@@ -794,12 +795,11 @@ export class ServiceRendererBootstrap {
             ...(configured === undefined ? [] : [configured.plugin]),
           ],
         )
-        const managedServiceUICapabilities = entry.managedOwners.size === 0
-          ? undefined
-          : this.managedServiceUI?.projectInitial(context, entry.managedOwners)
-        if (entry.managedOwners.size > 0 && managedServiceUICapabilities === undefined) {
-          throw new Error('renderer-bootstrap-plugin-unsupported')
-        }
+        const managedServiceUICapabilities = projectInitialManagedServiceUI(
+          this.managedServiceUI,
+          context,
+          entry.managedOwners,
+        )
         if (managedServiceUICapabilities !== undefined) entry.managedContext = context
         if (
           managedServiceUICapabilities?.some(capability =>

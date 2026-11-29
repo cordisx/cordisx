@@ -158,7 +158,7 @@ export async function createOwnerAdapterNativeSession(input: {
     const lifecycleToken = randomBytes(32).toString('hex')
     const managementToken = randomBytes(32).toString('hex')
     const executionToken = randomBytes(32).toString('hex')
-    let managedServiceCapabilities: ReturnType<typeof parseNativeManagedServiceCapabilities> = []
+    let managedServiceCapabilities: ReturnType<typeof parseNativeManagedServiceCapabilities> | undefined
     try {
       managedServiceCapabilities = parseNativeManagedServiceCapabilities(
         await owner.managedServiceUI({ kind: 'managed-ui-bootstrap' }),
@@ -190,7 +190,7 @@ export async function createOwnerAdapterNativeSession(input: {
       },
       pluginManagement: { token: managementToken, profileId: selection.profileId },
       channelActionsBridgeToken: executionToken,
-      ...(managedServiceCapabilities.length === 0 ? {} : { managedServiceUICapabilities: managedServiceCapabilities }),
+      ...(managedServiceCapabilities === undefined ? {} : { managedServiceUICapabilities: managedServiceCapabilities }),
       agentContextBridgeToken: context.token,
       productionGraph: true,
       ...(runtime.internalBuildRendererBundle === undefined
@@ -245,7 +245,7 @@ export async function createOwnerAdapterNativeSession(input: {
       ...(renderer.newDocumentSource === undefined ? {} : { newDocumentSource: renderer.newDocumentSource }),
       hasLoopbackGraph: renderer.hasLoopbackGraph,
       pluginArtifactOrigin: artifacts.origin,
-      ...(managedServiceCapabilities.length === 0 ? {} : {
+      ...(managedServiceCapabilities === undefined ? {} : {
         managedServiceUI: createNativeManagedServiceUIBinding(owner),
       }),
       productionGraphBootstrap: graphBootstrap,

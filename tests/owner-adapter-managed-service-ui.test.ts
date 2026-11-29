@@ -1,6 +1,7 @@
 import { expect, it, vi } from 'vitest'
 import { createManagerManagedServiceUIBridge } from '../packages/cli/src/cli/manager-managed-service-ui.js'
 import { createOwnerAdapterManagedServiceUI } from '../packages/cli/src/cli/owner-adapter-managed-service-ui.js'
+import { projectInitialManagedServiceUI } from '../packages/cli/src/cli/service-renderer-managed-initial.js'
 import {
   createNativeManagedServiceUIBinding,
   parseNativeManagedServiceCapabilities,
@@ -105,6 +106,53 @@ it('never dispatches a service action through the native read bridge', async () 
     live: () => true,
   })).rejects.toThrow('adapter-managed-ui-unavailable')
   expect(dispatch).not.toHaveBeenCalled()
+})
+
+it('keeps an empty adapter-scoped bridge ready before any service plugin is enabled', async () => {
+  const controller = new AbortController()
+  const bridge = createManagerManagedServiceUIBridge({
+    profileId: 'work',
+    runtimeGeneration: 'launch',
+    ownerGeneration: 'launch',
+    ownerCurrent: () => true,
+    readLifecycleFence: () => 1,
+    runtime: { capabilities: () => [], managedServiceUI: { handleBindingValue: async () => ({}) } },
+  })
+  const handler = createOwnerAdapterManagedServiceUI({
+    profileId: 'work',
+    generation: 'launch',
+    snapshot: () => ({ active: { profileId: 'work', runtimeGeneration: 'launch', plugins: [] } as never }),
+    capabilities: () => [],
+    bridge,
+  })
+  const context = {
+    rendererId: '1'.repeat(64),
+    signal: controller.signal,
+    secret: 'unused',
+    current: () => true,
+    live: () => true,
+  }
+  try {
+    expect(await handler({ kind: 'managed-ui-bootstrap' }, context)).toEqual([])
+    expect(bridge.hasSessions()).toBe(true)
+    controller.abort()
+    expect(bridge.hasSessions()).toBe(false)
+  } finally {
+    bridge.dispose()
+  }
+})
+
+it('keeps unrelated Web content available when an unused service bridge is unavailable', () => {
+  const bridge = {
+    projectInitial: () => {
+      throw new Error('not ready')
+    },
+  } as never
+  expect(projectInitialManagedServiceUI(bridge, {} as never, new Map())).toBeUndefined()
+  expect(() => projectInitialManagedServiceUI(bridge, {} as never, new Map([['plugin', 'generation']]))).toThrow(
+    'not ready',
+  )
+  expect(() => projectInitialManagedServiceUI(undefined, {} as never, new Map([['plugin', 'generation']]))).toThrow()
 })
 
 it('returns a matching unavailable receipt when a managed UI read or action fails', async () => {

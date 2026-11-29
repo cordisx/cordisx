@@ -32,7 +32,6 @@ export function createOwnerAdapterManagedServiceUI(input: {
       const selected = input.capabilities().filter(capability =>
         owners.get(capability.pluginId) === capability.pluginGeneration
       )
-      if (selected.length === 0) return []
       const result = input.bridge.projectInitial(
         session,
         new Map(selected.map(capability => [capability.pluginId, capability.pluginGeneration])),

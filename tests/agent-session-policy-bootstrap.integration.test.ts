@@ -171,6 +171,7 @@ it('projects only the plugin-owned Session IDs into a Web settings bootstrap', a
       permissionPublicKey: signer.publicKey,
     }) as any
     expect(complete.status).toBe('ok')
+    expect(f.managedUI.hasSessions()).toBe(true)
     const bytes = await decodeManagerRendererBundle(complete.value.bundle)
     try {
       const bundle = bytes.toString('utf8')
