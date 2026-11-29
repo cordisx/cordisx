@@ -87,6 +87,37 @@ export class OwnerAdapterPermissionProof {
     })
   }
 
+  authorizeRuntimeApproval(input: {
+    readonly context: OwnerAdapterManagementContext
+    readonly requestId: string
+    readonly action: unknown
+    readonly proof: unknown
+  }): boolean {
+    if (
+      this.closed || !input.context.live() || !input.proof || typeof input.proof !== 'object'
+      || Array.isArray(input.proof)
+    ) return false
+    const wrapper = input.proof as Record<string, unknown>
+    if (
+      Object.keys(wrapper).length !== 2 || typeof wrapper.keyId !== 'string'
+      || !/^[a-f0-9]{64}$/u.test(wrapper.keyId) || !Object.hasOwn(wrapper, 'proof')
+    ) return false
+    const entry = this.entries.get(`${input.context.rendererId}:${wrapper.keyId}`)
+    if (!entry || entry.context.signal !== input.context.signal) return false
+    return entry.authority.authorizeRuntimeApproval({
+      context: {
+        profileId: this.scope.profileId,
+        ownerGeneration: this.scope.generation,
+        rendererId: input.context.rendererId,
+        signal: input.context.signal,
+        admitted: true,
+      },
+      requestId: input.requestId,
+      action: input.action,
+      proof: wrapper.proof,
+    })
+  }
+
   authorizeExecutionDefaults(input: {
     readonly context: OwnerAdapterManagementContext
     readonly requestId: string

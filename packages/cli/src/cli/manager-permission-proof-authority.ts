@@ -21,11 +21,13 @@ import { lifecycleReviewProofBytes, normalizeLifecycleReviewProofPayload } from 
 import type { DeferredPermissionDecision } from '../permission-deferral.js'
 import { hostDomRuntimeOnceProofBytes, normalizeHostDomRuntimeOnceProof } from '../host-dom-runtime-once-proof.js'
 import { executionDefaultsProofBytes, normalizeExecutionDefaultsProof } from '../execution-defaults-proof.js'
+import { normalizeRuntimeApprovalProof, runtimeApprovalProofBytes } from '../runtime-approval-proof.js'
 
 type Entry = {
   readonly signal: AbortSignal
   readonly key: KeyObject
   readonly used: Set<string>
+  readonly approvalReads: Map<string, number>
   readonly onAbort: () => void
 }
 
@@ -73,12 +75,62 @@ export class ManagerPermissionProofAuthority {
     }
     const parsed = publicKey(key)
     const onAbort = () => this.retire(context.rendererId, entry)
-    const entry: Entry = { signal: context.signal, key: parsed, used: new Set(), onAbort }
+    const entry: Entry = { signal: context.signal, key: parsed, used: new Set(), approvalReads: new Map(), onAbort }
     this.entries.set(context.rendererId, entry)
     context.signal.addEventListener('abort', onAbort, { once: true })
     if (!this.current(context)) {
       this.retire(context.rendererId, entry)
       throw new Error('permission-proof-unavailable')
+    }
+  }
+
+  /** Verify a Host approval view or an exact, reviewed runtime decision. */
+  authorizeRuntimeApproval(input: {
+    readonly context: ManagerRendererChannelContext
+    readonly requestId: string
+    readonly action: unknown
+    readonly proof: unknown
+  }): boolean {
+    try {
+      const { context } = input
+      const entry = this.entries.get(context.rendererId)
+      if (
+        !entry || entry.signal !== context.signal || context.admitted !== true || !this.current(context)
+        || !input.proof || typeof input.proof !== 'object' || Array.isArray(input.proof)
+      ) return false
+      const proof = input.proof as Record<string, unknown>
+      if (
+        Object.keys(proof).length !== 2 || Object.keys(proof).some(key => !['payload', 'signature'].includes(key))
+        || typeof proof.signature !== 'string' || !/^[A-Za-z0-9_-]{86}$/u.test(proof.signature)
+      ) return false
+      const signature = Buffer.from(proof.signature, 'base64url')
+      if (signature.length !== 64 || signature.toString('base64url') !== proof.signature) return false
+      const target = this.input.target ?? 'standalone'
+      const payload = normalizeRuntimeApprovalProof(proof.payload, target)
+      const requested = normalizeRuntimeApprovalProof({ ...payload, action: input.action }, target)
+      const now = (this.input.now ?? Date.now)()
+      if (
+        payload.rendererId !== context.rendererId || payload.profileId !== context.profileId
+        || payload.ownerGeneration !== context.ownerGeneration || payload.requestId !== input.requestId
+        || JSON.stringify(payload.action) !== JSON.stringify(requested.action) || !Number.isSafeInteger(now)
+        || payload.issuedAt > now + 5_000 || now - payload.issuedAt > 60_000
+      ) return false
+      for (const [id, expiry] of entry.approvalReads) if (expiry < now) entry.approvalReads.delete(id)
+      if (
+        entry.used.has(payload.decisionId) || entry.approvalReads.has(payload.decisionId)
+        || payload.action.kind === 'list' && entry.approvalReads.size >= 512
+        || payload.action.kind === 'answer' && entry.used.size >= 4096
+        || !verify('sha256', runtimeApprovalProofBytes(payload, target), {
+          key: entry.key,
+          dsaEncoding: 'ieee-p1363',
+        }, signature)
+      ) return false
+      if (!this.current(context) || this.entries.get(context.rendererId) !== entry) return false
+      if (payload.action.kind === 'list') entry.approvalReads.set(payload.decisionId, payload.issuedAt + 65_000)
+      else entry.used.add(payload.decisionId)
+      return true
+    } catch {
+      return false
     }
   }
 

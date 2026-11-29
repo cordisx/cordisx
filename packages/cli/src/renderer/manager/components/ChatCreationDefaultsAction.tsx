@@ -6,7 +6,7 @@ export function ChatCreationDefaultsAction({ router, locale }: { router: Manager
   return (
     <IconButton
       icon="turns-control"
-      label={locale.startsWith('zh') ? '新建对话默认配置' : 'New chat defaults'}
+      label={locale.startsWith('zh') ? '执行配置与审批' : 'Execution settings and approvals'}
       data-chat-creation-defaults-action="true"
       onClick={() => router.openDetail({ kind: 'primary', page: 'model-services' }, { kind: 'chat-execution' })}
     />

@@ -1,9 +1,45 @@
 import { expect, it, vi } from 'vitest'
 import { ChannelAcpApprovals } from '../packages/cli/src/launcher/channel-acp-approvals.js'
-import { ServiceApprovalRegistry } from '../packages/cli/src/launcher/service-approval-registry.js'
+import {
+  createServiceApprovalObserver,
+  ServiceApprovalRegistry,
+} from '../packages/cli/src/launcher/service-approval-registry.js'
 import { dispatchChannelApproval } from '../packages/cli/src/launcher/channel-native-approval-dispatch.js'
 import { ChannelNativeSessions } from '../packages/cli/src/launcher/channel-native-sessions.js'
 import { channelExternalTaskAuthority } from '../packages/cli/src/launcher/channel-external-platform.js'
+
+it('keeps repeated native references separate across backend generations', async () => {
+  const registry = new ServiceApprovalRegistry()
+  const first = vi.fn(async () => ({ status: 'submitted' }))
+  const second = vi.fn(async () => ({ status: 'submitted' }))
+  const observeFirst = createServiceApprovalObserver(registry, first)
+  const observeSecond = createServiceApprovalObserver(registry, second)
+  const request = {
+    event: 'requested',
+    reference: 'approval-1',
+    requestId: 1,
+    method: 'item/fileChange/requestApproval',
+    params: { threadId: 'task', turnId: 'turn', itemId: 'item', grantRoot: '/project' },
+  }
+  observeFirst(request)
+  observeFirst({ event: 'cancelled', reference: 'approval-1' })
+  observeSecond(request)
+  const items = registry.list('task')
+  expect(items).toHaveLength(2)
+  expect(items[1]).toMatchObject({ state: 'pending', summary: expect.stringContaining('/project') })
+  expect(
+    await registry.answer({
+      id: items[1]!.id,
+      threadId: 'task',
+      source: 'web',
+      decision: 'accept',
+      current: () => true,
+    }),
+  ).toEqual({ status: 'submitted' })
+  expect(first).not.toHaveBeenCalled()
+  expect(second).toHaveBeenCalledWith(expect.objectContaining({ reference: 'approval-1' }))
+  registry.close()
+})
 
 it('delivers approvals to a service observer registered before the ACP runtime attaches', async () => {
   const registry = new ServiceApprovalRegistry(), controller = new AbortController()

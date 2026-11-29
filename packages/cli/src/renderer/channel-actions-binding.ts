@@ -1,19 +1,27 @@
 import type { ChannelManagerActionResult } from '../launcher/channel-manager-api.js'
 import { consumeExecutionDefaultsClick } from './execution-defaults-review.js'
+import { consumeRuntimeApprovalClick, runtimeApprovalPanelCurrent } from './runtime-approval-review.js'
+import type { RuntimeApprovalAction } from '../runtime-approval-proof.js'
 
 type SignExecutionDefaults = (requestId: string, settings: unknown, expectedRevision: number) => Promise<unknown>
 const executionSigners = new WeakMap<BrowserChannelActionsBridge, SignExecutionDefaults>()
+type SignRuntimeApproval = (requestId: string, action: RuntimeApprovalAction) => Promise<unknown>
+const approvalSigners = new WeakMap<BrowserChannelActionsBridge, SignRuntimeApproval>()
 
 export function createRuntimeChannelActions(
   metadata: Pick<import('./runtime-shared.js').CordisXRuntimeMetadata, 'channelActionsBridgeToken' | 'hostKind'>,
-  signer?: SignExecutionDefaults,
+  signers: {
+    readonly signExecutionDefaults: SignExecutionDefaults | undefined
+    readonly signRuntimeApproval: SignRuntimeApproval | undefined
+  },
 ): BrowserChannelActionsBridge | undefined {
   return metadata.channelActionsBridgeToken === undefined
     ? undefined
     : BrowserChannelActionsBridge.connect(
       metadata.channelActionsBridgeToken,
       metadata.hostKind === 'standalone',
-      signer,
+      signers.signExecutionDefaults,
+      signers.signRuntimeApproval,
     )
 }
 
@@ -53,9 +61,15 @@ export class BrowserChannelActionsBridge {
     }
   }
 
-  static connect(token: string, standalone = false, signer?: SignExecutionDefaults): BrowserChannelActionsBridge {
+  static connect(
+    token: string,
+    standalone = false,
+    signer?: SignExecutionDefaults,
+    approvalSigner?: SignRuntimeApproval,
+  ): BrowserChannelActionsBridge {
     const bridge = new BrowserChannelActionsBridge(token, standalone)
     if (signer) executionSigners.set(bridge, signer)
+    if (approvalSigner) approvalSigners.set(bridge, approvalSigner)
     return bridge
   }
 
@@ -73,20 +87,45 @@ export class BrowserChannelActionsBridge {
   ): Promise<ChannelManagerActionResult> {
     const sign = executionSigners.get(this)
     if (!sign || !consumeExecutionDefaultsClick(event, input)) throw new Error('EXECUTION_SETTINGS_UNAVAILABLE')
-    return await this.request('execution-defaults-set', input, sign)
+    return await this.request(
+      'execution-defaults-set',
+      input,
+      id => sign(id, input.settings, Number(input.expectedRevision)),
+    )
+  }
+
+  get approvalReviewAvailable(): boolean {
+    return approvalSigners.has(this)
+  }
+
+  async runReviewedRuntimeApproval(
+    operation: RuntimeApprovalAction,
+    handle: object,
+    event?: Event,
+  ): Promise<ChannelManagerActionResult> {
+    const sign = approvalSigners.get(this)
+    if (
+      !sign || !runtimeApprovalPanelCurrent(handle)
+      || operation.kind === 'answer' && !consumeRuntimeApprovalClick(handle, event, operation)
+    ) throw new Error('RUNTIME_APPROVAL_UNAVAILABLE')
+    return await this.request('runtime-approvals', { operation }, async id => {
+      const proof = await sign(id, operation)
+      if (!runtimeApprovalPanelCurrent(handle)) throw new Error('RUNTIME_APPROVAL_UNAVAILABLE')
+      return proof
+    })
   }
 
   private async request(
     action: string,
     input: Record<string, unknown>,
-    sign?: SignExecutionDefaults,
+    sign?: (requestId: string) => Promise<unknown>,
   ): Promise<ChannelManagerActionResult> {
     const binding = globalThis[BINDING]
     if (typeof binding !== 'function') throw new Error('channel-action-unavailable')
     const requestId = typeof crypto.randomUUID === 'function'
       ? crypto.randomUUID()
       : `${Date.now()}-${Math.random().toString(36).slice(2)}`
-    const proof = sign ? await sign(requestId, input.settings, Number(input.expectedRevision)) : undefined
+    const proof = sign ? await sign(requestId) : undefined
     return await new Promise<ChannelManagerActionResult>((resolve, reject) => {
       const timer = setTimeout(() => {
         this.pending.delete(requestId)

@@ -62,6 +62,7 @@ import { PermissionDecisionJournal } from './permission-decision-journal.js'
 import { createOwnerAdapterPermissionHistory } from './owner-adapter-permission-history.js'
 import { OwnerAdapterPermissionProof } from './owner-adapter-permission-proof.js'
 import { createOwnerAdapterExecutionDefaults } from './owner-adapter-execution-defaults.js'
+import { createOwnerAdapterRuntimeApprovals } from './owner-adapter-runtime-approvals.js'
 import { createOwnerAdapterPermissionPolicy } from './owner-adapter-permission-policy.js'
 import { createOwnerAdapterLifecycleReview } from './owner-adapter-lifecycle-review.js'
 import { createOwnerAdapterLifecyclePolicy } from './owner-adapter-lifecycle-policy.js'
@@ -388,6 +389,10 @@ export async function runServiceOwner(runtime: CordisXCliRuntime): Promise<void>
               return await channel.codex(operation, args)
             },
           })
+          const nativeRuntimeApprovals = createOwnerAdapterRuntimeApprovals({
+            proof: nativePermissionProof,
+            registry: () => channel?.approvals,
+          })
           const nativePermissionPolicy = createOwnerAdapterPermissionPolicy({
             homeDir,
             configPath,
@@ -460,6 +465,7 @@ export async function runServiceOwner(runtime: CordisXCliRuntime): Promise<void>
             management: async (value, context) => {
               const operation = attachmentRecord(value)
               if (operation.kind === 'execution-defaults') return await nativeExecutionDefaults(operation, context)
+              if (operation.kind === 'runtime-approvals') return await nativeRuntimeApprovals(operation, context)
               if (operation.kind === 'permission-history' || operation.kind === 'plugin-authorization-history') {
                 return await permissionHistory(operation, context)
               }
@@ -687,6 +693,7 @@ export async function runServiceOwner(runtime: CordisXCliRuntime): Promise<void>
                 ownerOpen && !lifetime.signal.aborted
                 && rendererParticipants?.peer(context.rendererId)?.closed === false,
               call: codex,
+              approvals: () => channel?.approvals,
             },
           }),
           ...(rendererNativeCatalog === undefined ? {} : { rendererNativeCatalog }),

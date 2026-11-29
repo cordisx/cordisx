@@ -46,7 +46,7 @@ import { prepareResponsesRecoveryRequest } from '../../assets/launcher/native-re
 import { createServiceCodexPlatform } from './service-codex-platform.js'
 import { ChannelExternalInputJournal } from '../launcher/channel-external-input-journal.js'
 import { codexThreadMetadata } from '../launcher/agent-bridge-codex-history.js'
-import { ServiceApprovalRegistry } from '../launcher/service-approval-registry.js'
+import { createServiceApprovalObserver, ServiceApprovalRegistry } from '../launcher/service-approval-registry.js'
 import type { NativeBridgeMethod } from '../launcher/native-submission-control-server.js'
 
 const execFileAsync = promisify(execFile)
@@ -175,12 +175,10 @@ export async function startHeadlessService(input: {
               execution,
               knownNewThreadDefault: headlessKnownNewThreadDefault(version),
             })
-            authority.authority.subscribeApprovals?.(event =>
-              approvals.observe(
-                event,
-                async value => await authority.authority.respondApproval?.(value) ?? { status: 'unavailable' },
-              )
-            )
+            authority.authority.subscribeApprovals?.(createServiceApprovalObserver(
+              approvals,
+              async value => await authority.authority.respondApproval?.(value) ?? { status: 'unavailable' },
+            ))
             try {
               const backend = await startHeadlessCodexBackend({
                 codexExecutable: input.codexExecutable,

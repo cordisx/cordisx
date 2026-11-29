@@ -70,6 +70,10 @@ export async function prepareNativePermissionBootstrap(
           keyId,
           proof: await signer.signExecutionDefaults(id, settings, revision),
         }),
+        signRuntimeApproval: async (id, action) => ({
+          keyId,
+          proof: await signer.signRuntimeApproval(id, action),
+        }),
         signOnce: async (id, review, plan, decision) => {
           const result = await signer.signOnce(id, review, plan, decision)
           return { ...result, proof: { keyId, proof: result.proof } }

@@ -65,6 +65,11 @@ export interface ChannelManagerLogsExport {
 }
 
 export interface ChannelManagerActionResult {
+  readonly runtimeApprovals?: ReturnType<import('./service-approval-registry.js').ServiceApprovalRegistry['listAll']>
+  readonly runtimeApprovalResult?:
+    | import('./service-approval-registry.js').ServiceApprovalState
+    | 'expired'
+    | 'unsupported'
   /** Private coordinated owner readback; never exposed by the public Channel facade. */
   readonly channelProjection?: unknown
   readonly continuationDefaults?: import('./channel-continuation-defaults.js').ChannelContinuationDefaults

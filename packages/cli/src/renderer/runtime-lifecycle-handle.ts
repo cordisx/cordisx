@@ -184,6 +184,7 @@ import { ManagerContentConfigAuthority } from './manager-content-config.js'
 import { BrowserServiceConfigBridge } from './service-config-binding.js'
 import { BrowserChannelCredentialBridge } from './channel-credential-binding.js'
 import { BrowserChannelActionsBridge } from './channel-actions-binding.js'
+import { runtimeApprovalManagerModel } from './runtime-approval-manager-model.js'
 import type {
   HostServiceConfigDescriptor,
   HostServiceConfigMutation,
@@ -978,6 +979,7 @@ export const createRuntimeManagerModel = (runtimeScope: RuntimeClosureScope): Ma
         : {}),
     }),
   }),
+  ...runtimeApprovalManagerModel(() => runtimeScope.channelActionsBridge()),
   iconThemePreferenceWritable: runtimeScope.iconThemePreferenceBridge()! !== undefined,
   ...(marketplaceArtifactBridgeAvailable()
     ? {

@@ -187,7 +187,7 @@ export async function start(
   const channelCredentialBridge = metadata.channelCredentialBridgeToken === undefined
     ? undefined
     : BrowserChannelCredentialBridge.connect(metadata.channelCredentialBridgeToken)
-  const channelActionsBridge = createRuntimeChannelActions(metadata, policyRuntime.signExecutionDefaults)
+  const channelActionsBridge = createRuntimeChannelActions(metadata, policyRuntime)
   const { lifecycleBridge, pluginManagementBinding } = createRuntimeManagementBindings(metadata, generation)
   const localDevelopment = new Map(plugins.flatMap(plugin =>
     plugin.development === undefined

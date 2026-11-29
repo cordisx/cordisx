@@ -210,7 +210,11 @@ export function installIndependentHostBindings(input: {
           if (channel === 'marketplace') return true
           if (channel === 'owner-document') return envelope.operation === 'load'
           if (channel === 'channel-actions') {
-            return ['snapshot', 'execution-defaults'].includes(String((envelope as { action?: unknown }).action))
+            const action = (envelope as { action?: unknown }).action
+            return ['snapshot', 'execution-defaults'].includes(String(action))
+              || action === 'runtime-approvals' && envelope.operation !== null
+                && typeof envelope.operation === 'object' && !Array.isArray(envelope.operation)
+                && (envelope.operation as { kind?: unknown }).kind === 'list'
           }
           if (channel === 'managed-service-ui') {
             // Startup subscriptions are renderer-owned observations; the owner

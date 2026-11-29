@@ -55,6 +55,7 @@ import { PermissionDecisionJournal } from './permission-decision-journal.js'
 import { createServiceRendererPermissionHistory } from './service-renderer-permission-history.js'
 import { createServiceRendererPermissionOnce } from './service-renderer-permission-once.js'
 import { createManagerRendererExecutionDefaults } from './manager-renderer-execution-defaults.js'
+import { createManagerRendererRuntimeApprovals } from './manager-renderer-runtime-approvals.js'
 
 export interface ProductionPluginManagementComposition {
   readonly handler: PluginManagementBridgeHandler
@@ -122,6 +123,7 @@ export async function openProductionPluginManagementComposition(input: {
     readonly proof: ManagerPermissionProofAuthority
     readonly isCurrent: (context: import('./manager-renderer-sessions.js').ManagerRendererChannelContext) => boolean
     readonly call: (operation: string, args: unknown) => Promise<unknown>
+    readonly approvals?: () => import('../launcher/service-approval-registry.js').ServiceApprovalRegistry | undefined
   }
   /** Optional owner-created read-only Channel bridge; never enabled implicitly. */
   readonly rendererReadonlyChannel?: ManagerRendererChannel
@@ -276,13 +278,23 @@ export async function openProductionPluginManagementComposition(input: {
       sessions: () => rendererSessions,
     })
     : input.rendererReadonlyChannel
-  const rendererChannelActions = input.rendererExecutionDefaults === undefined
+  const rendererExecutionActions = input.rendererExecutionDefaults === undefined
     ? channelActions
     : createManagerRendererExecutionDefaults({
       profileId: input.profileId,
       generation: input.runtimeGeneration,
       ...input.rendererExecutionDefaults,
       ...(channelActions === undefined ? {} : { other: channelActions }),
+    })
+  const rendererChannelActions = input.rendererExecutionDefaults?.approvals === undefined
+    ? rendererExecutionActions
+    : createManagerRendererRuntimeApprovals({
+      profileId: input.profileId,
+      generation: input.runtimeGeneration,
+      proof: input.rendererExecutionDefaults.proof,
+      isCurrent: input.rendererExecutionDefaults.isCurrent,
+      registry: input.rendererExecutionDefaults.approvals,
+      ...(rendererExecutionActions === undefined ? {} : { other: rendererExecutionActions }),
     })
   const credentialHandler = input.managerChannelCredentials
   const rendererCredentials = input.rendererConfiguredChannelService && credentialHandler

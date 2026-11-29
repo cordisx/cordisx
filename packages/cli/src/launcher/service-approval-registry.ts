@@ -55,6 +55,15 @@ export class ServiceApprovalRegistry {
         || typeof event.requestId === 'number' && !Number.isSafeInteger(event.requestId)
         || !bounded(event.method)
       ) return
+      const summary = channelApprovalPreview(
+        params.command,
+        event.method === 'item/fileChange/requestApproval' ? 'File changes requested' : 'Runtime operation',
+      )
+      const location = typeof params.cwd === 'string'
+        ? `Working directory: ${channelApprovalPreview(params.cwd, '')}`
+        : typeof params.grantRoot === 'string'
+        ? `File scope: ${channelApprovalPreview(params.grantRoot, '')}`
+        : ''
       const item: Pending = {
         id: randomUUID(),
         reference: event.reference,
@@ -65,7 +74,8 @@ export class ServiceApprovalRegistry {
           itemId: params.itemId,
         },
         method: event.method,
-        summary: channelApprovalPreview(params.command, 'Runtime operation'),
+        summary: [summary, location, params.networkApprovalContext ? 'Includes network access' : ''].filter(Boolean)
+          .join('\n'),
         reason: channelApprovalPreview(params.reason, 'The runtime requests approval.'),
         sessionApproval: event.sessionApproval !== false,
         respond,
@@ -98,6 +108,13 @@ export class ServiceApprovalRegistry {
       ...(item.source === undefined ? {} : { source: item.source }),
       ...(item.decision === undefined ? {} : { decision: item.decision }),
     }))
+  }
+
+  /** Host-owned view across service tasks; never expose this directly to plugins. */
+  listAll() {
+    if (this.closed) return []
+    const threads = new Set([...this.byId.values()].map(item => item.request.threadId))
+    return [...threads].flatMap(threadId => this.list(threadId))
   }
 
   /** Record a locally verified transport after it accepted an exact decision. */
@@ -164,5 +181,18 @@ export class ServiceApprovalRegistry {
     this.closed = true
     this.byReference.clear()
     this.byId.clear()
+  }
+}
+
+/** Native approval references can be reused after a backend restarts. */
+export function createServiceApprovalObserver(registry: ServiceApprovalRegistry, respond: Native) {
+  const generation = randomUUID()
+  return (event: Record<string, unknown>) => {
+    if (!bounded(event.reference)) return
+    const reference = event.reference
+    registry.observe(
+      { ...event, reference: `${generation}:${reference}` },
+      async input => await respond({ ...input, reference }),
+    )
   }
 }

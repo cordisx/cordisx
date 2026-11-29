@@ -223,6 +223,11 @@ export interface ManagerSettingsNavigationItemSnapshot {
 export interface ManagerModel {
   /** Host-private shared execution preferences, independent of installed Channel transports. */
   chatExecution?: import('./channel-execution-workflow.js').ChannelExecutionWorkflow
+  runtimeApprovals?: (
+    operation: import('../runtime-approval-proof.js').RuntimeApprovalAction,
+    handle: object,
+    event?: Event,
+  ) => Promise<import('../launcher/channel-manager-api.js').ChannelManagerActionResult>
   readonly modelProviders?: import('./model-providers.js').ModelProviderRegistry
   /** False when the active owner only supplies a permission snapshot. */
   readonly permissionPolicyWritable?: boolean

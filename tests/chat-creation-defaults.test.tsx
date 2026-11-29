@@ -83,7 +83,7 @@ describe('Host new-chat defaults independent of Channel settings', () => {
       )
       expect(dom.window.document.querySelector('[data-tab="chat-execution"]')).toBeNull()
       const defaults = dom.window.document.querySelector<HTMLButtonElement>('[data-chat-creation-defaults-action]')
-      expect(defaults?.getAttribute('aria-label')).toBe('New chat defaults')
+      expect(defaults?.getAttribute('aria-label')).toBe('Execution settings and approvals')
       expect(defaults?.querySelector('svg')).not.toBeNull()
       await act(async () => defaults!.click())
       expect(router.openDetail).toHaveBeenLastCalledWith({ kind: 'primary', page: 'model-services' }, {
@@ -162,6 +162,59 @@ describe('Host new-chat defaults independent of Channel settings', () => {
       expect(dom.window.document.body.textContent).toContain('Execution settings unavailable')
       expect(dom.window.document.body.textContent).not.toContain('Open Channel settings')
     } finally {
+      channel.dispose()
+    }
+  })
+
+  it('shows shared runtime approvals and refuses a synthetic decision click', async () => {
+    const channel = channelSettings()
+    const previous = globalThis.__cordisxChannelActionsRequestV1
+    const sign = vi.fn(async () => ({}))
+    const send = vi.fn((payload: string) => {
+      const request = JSON.parse(payload) as { requestId: string; operation: { kind: string } }
+      globalThis.__cordisxChannelActionsReceiveV1?.(JSON.stringify({
+        requestId: request.requestId,
+        ok: true,
+        value: {
+          status: 'applied',
+          runtimeApprovals: [{
+            id: '12345678-1234-1234-1234-123456789012',
+            threadId: 'task',
+            turnId: 'turn',
+            method: 'acp/permission',
+            summary: 'Write project file',
+            reason: 'Permission requested',
+            sessionApproval: false,
+            state: 'pending',
+          }],
+        },
+      }))
+    })
+    globalThis.__cordisxChannelActionsRequestV1 = send
+    const bridge = BrowserChannelActionsBridge.connect('fixture', true, undefined, sign)
+    try {
+      await act(async () =>
+        root.render(
+          <ChatExecutionPage
+            model={managerModel(channel.snapshot, {
+              runtimeApprovals: (operation, handle, event) =>
+                bridge.runReviewedRuntimeApproval(operation, handle, event),
+            })}
+            locale="en"
+          />,
+        )
+      )
+      expect(dom.window.document.body.textContent).toContain('Write project file')
+      expect(sign).toHaveBeenCalledTimes(1)
+      const allow = [...dom.window.document.querySelectorAll<HTMLButtonElement>('button')]
+        .find(button => button.textContent?.trim() === 'Allow once')
+      expect(allow).toBeDefined()
+      await act(async () => allow!.click())
+      expect(sign).toHaveBeenCalledTimes(1)
+      expect(send).toHaveBeenCalledTimes(1)
+      await expect(bridge.runReviewedRuntimeApproval({ kind: 'list' }, {})).rejects.toThrow()
+    } finally {
+      globalThis.__cordisxChannelActionsRequestV1 = previous
       channel.dispose()
     }
   })

@@ -4,6 +4,7 @@ import type { ManagerModel } from '../../manager.js'
 import type { NotificationCenter } from '../../notifications/model.js'
 import { ChatExecutionForm } from '../../chat-execution-form.js'
 import { EmptyState } from '../../host-ui/EmptyState.js'
+import { RuntimeApprovalsPanel } from './RuntimeApprovalsPanel.js'
 
 /** Profile defaults stay Host-owned; plugin settings destinations cannot replace this page. */
 export function ChatExecutionPage(
@@ -77,6 +78,7 @@ export function ChatExecutionPage(
           />
         )
         : <span role="status">{zh ? '正在读取…' : 'Loading…'}</span>}
+      {model.runtimeApprovals && <RuntimeApprovalsPanel run={model.runtimeApprovals} locale={locale} />}
     </section>
   )
 }

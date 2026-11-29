@@ -46,8 +46,8 @@ function title(route: ManagerRoute, snapshot: ManagerSnapshot, unresolvedTitle?:
   }
   if (route.kind === 'chat-execution') {
     return productLocale(locale) === 'zh-CN'
-      ? '新建对话默认配置'
-      : 'New chat defaults'
+      ? '执行配置与审批'
+      : 'Execution settings and approvals'
   }
   if (route.kind === 'manager-content') {
     return snapshot.settingsNavigationItems?.find(item => item.id === route.id)?.pageTitle ?? unresolvedTitle
