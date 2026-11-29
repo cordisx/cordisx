@@ -8,6 +8,18 @@ import { a, account, b, channel, fixture, message, settle } from './helpers/chan
 const commandGrant = { id: 'commands', action: 'command' as const, effect: 'allow' as const }
 
 describe('persistent Channel chat consumer', () => {
+  it('continues a legacy binding without consulting a changed global runtime', async () => {
+    const globalRuntime = vi.fn(async () => 'dsh' as const)
+    const f = await fixture(undefined, false, false, globalRuntime)
+    await f.consumer.policySet({ enabled: true }, 0)
+    await f.consumer.bind({ channel: channel(), mode: 'deliver' }, a)
+    await f.consumer.receive('legacy-binding', message('legacy-binding'))
+    await settle(f.consumer)
+    expect(f.native.start).toHaveBeenCalledOnce()
+    expect(f.native.start.mock.calls[0]?.[2]).toBe(a)
+    expect(f.consumer.bindings()).toMatchObject([{ sessionId: a }])
+    expect(globalRuntime).not.toHaveBeenCalled()
+  })
   it('does not dispatch queued work until Desktop fence recovery is ready', async () => {
     const f = await fixture(undefined, false, true)
     await f.consumer.policySet({
@@ -765,6 +777,7 @@ describe('persistent Channel chat consumer', () => {
       undefined,
       undefined,
       undefined,
+      expect.any(Function),
     )
     await f.consumer.policySet({ enabled: true, autoReply: true }, f.consumer.policy().revision)
     f.native.completion.mockResolvedValue({ state: 'completed', text: 'local answer' })

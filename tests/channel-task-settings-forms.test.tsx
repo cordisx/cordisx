@@ -23,6 +23,47 @@ const providers = [{
 }]
 
 describe('Host Channel model settings forms', () => {
+  it('uses the global runtime catalog while the creation default inherits it', async () => {
+    const dshProviders = [{
+      providerId: 'dsh-provider',
+      title: 'DSH provider',
+      models: [{ id: 'dsh-model', label: 'DSH model' }],
+    }]
+    const initial = {
+      revision: 0,
+      globalRuntime: 'dsh',
+      config: { defaults: {}, scopes: [], permissions: [] },
+      providers,
+      runtimes: [{ id: 'codex', providers }, { id: 'dsh', providers: dshProviders }],
+    }
+    const draft = new ChannelSettingsDraft()
+    await act(async () =>
+      root.render(
+        <ChannelTaskSettingsForm
+          initial={initial}
+          locale="zh-CN"
+          signal={new AbortController().signal}
+          draft={draft}
+          read={async () => initial}
+          save={async () => initial}
+          onResult={() => {}}
+        />,
+      )
+    )
+    const target = dom.window.document.querySelector<HTMLElement>('[data-config-path="defaults.providerId"] input')!
+    await act(async () => {
+      target.dispatchEvent(new dom.window.MouseEvent('mousedown', { bubbles: true }))
+      target.click()
+      await new Promise(resolve => setTimeout(resolve, 0))
+    })
+    const options = [...dom.window.document.querySelectorAll<HTMLElement>('.t-select-option')]
+    expect(options.map(option => option.textContent?.trim())).toContain('DSH provider')
+    expect(options.map(option => option.textContent?.trim())).not.toContain('Provider one')
+    await act(async () => options.find(option => option.textContent?.trim() === 'DSH provider')!.click())
+    expect(draft.snapshot().value.defaults).toMatchObject({ providerId: 'dsh-provider' })
+    expect((draft.snapshot().value.defaults as Record<string, unknown>).runtime || undefined).toBeUndefined()
+  })
+
   it('switches creation defaults to a runtime-specific provider and model', async () => {
     const dshProviders = [{
       providerId: 'dsh-provider',

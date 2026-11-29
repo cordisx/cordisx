@@ -1,5 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto'
 import { mergeHomeEnvironment } from '../config/home-config-environment.js'
+import { DEFAULT_RUNTIME_VARIABLE } from '../config/default-runtime.js'
 import { prepareSharedTerminalService } from '../cli/terminal-shared-service.js'
 import type { HomeConfig } from '../config/home-config.js'
 import { ChannelAcpApprovals } from './channel-acp-approvals.js'
@@ -162,12 +163,17 @@ export class ChannelAcpSessions {
       throw new Error('MODEL_SERVICE_UNAVAILABLE')
     }
     const environment = mergeHomeEnvironment(this.input.env, config.environmentVariables)
+    // A change to the default affects new bindings, not an existing worker.
+    // Keep it in the fingerprint if the selected service or MCP explicitly uses it.
+    const runtimeVariableUsed = JSON.stringify([service, config.mcp]).includes(JSON.stringify(DEFAULT_RUNTIME_VARIABLE))
     const fingerprint = createHash('sha256').update(JSON.stringify({
       service,
       model: session.model,
       key: environment[service.apiKeyEnv],
       mcp: config.mcp,
-      environmentVariables: config.environmentVariables,
+      environmentVariables: config.environmentVariables.filter(entry =>
+        entry.name !== DEFAULT_RUNTIME_VARIABLE || runtimeVariableUsed
+      ),
     })).digest('hex')
     const existing = this.active.get(id)
     if (existing && existing.fingerprint === fingerprint) {

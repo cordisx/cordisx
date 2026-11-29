@@ -6,6 +6,41 @@ import { type AgentBridge, createCodexBridgeHandler } from '../packages/cli/src/
 import { a, channel, fixture, message, settle } from './helpers/channel-conversation-fixture.js'
 
 describe('Channel priority and failure notices', () => {
+  it('reports incompatible saved defaults before starting an inherited runtime', async () => {
+    const f = await fixture(undefined, true, false, async () => 'dsh')
+    await f.consumer.policySet({ enabled: true }, 0)
+    f.consumer.setNativeExtras(() =>
+      ({
+        ...f.native,
+        modelOperation: async () => ({ providers: [] }),
+        creationSelection: async () => ({ runtime: 'dsh' }),
+        validateTaskConfiguration: async () => {},
+      }) as never
+    )
+    const store = (f.consumer as unknown as { store: ChannelConversationStore }).store
+    await store.mutate(state => {
+      state.taskConfig = parseChannelTaskConfig({
+        defaults: { providerId: 'old-provider', model: 'old-model', projectId: 'repo' },
+        externalRuntimePermissions: 'runtime-managed',
+      })
+    })
+    await f.consumer.receive('incompatible-inherited', message('incompatible-inherited'))
+    await settle(f.consumer)
+    expect(f.native.start).not.toHaveBeenCalled()
+    expect(f.consumer.status().jobs[0]).toMatchObject({ state: 'failed', code: 'SELECTION_OUTSIDE_CATALOG' })
+  })
+  it('does not bypass an existing priority policy when the external runtime is inherited globally', async () => {
+    const f = await fixture(undefined, true, false, async () => 'dsh')
+    await f.consumer.policySet({ enabled: true, autoReply: true }, 0)
+    await f.consumer.modelPriorityOperation('model-priority-set', {
+      expectedRevision: 0,
+      candidates: [{ providerId: 'first', model: 'one' }],
+    })
+    await f.consumer.receive('inherited-external-priority', message('inherited-external-priority'))
+    await settle(f.consumer)
+    expect(f.native.start).not.toHaveBeenCalled()
+    expect(f.consumer.status().jobs[0]).toMatchObject({ state: 'failed', code: 'EXTERNAL_MODEL_PRIORITY_UNAVAILABLE' })
+  })
   it('does not silently bypass a configured priority policy for a new external runtime', async () => {
     const f = await fixture()
     await f.consumer.policySet({ enabled: true, autoReply: true }, 0)

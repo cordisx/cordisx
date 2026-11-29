@@ -417,6 +417,7 @@ export async function startHeadlessService(input: {
     const channel = await createConfiguredChannelConsumer({
       service,
       homeDir: input.homeDir,
+      configPath: input.configPath,
       appId: input.appId,
       logicalRuntime: true,
       profileId: input.profileId,

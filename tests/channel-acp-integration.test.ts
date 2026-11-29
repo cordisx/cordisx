@@ -4,6 +4,111 @@ import { ChannelAcpWorker } from '../packages/cli/src/launcher/channel-acp-worke
 import { ChannelNativeSessions } from '../packages/cli/src/launcher/channel-native-sessions.js'
 import { account, channel, fixture, message, settle } from './helpers/channel-conversation-fixture.js'
 
+it.each([
+  { consent: false, projectId: 'project', code: 'EXTERNAL_RUNTIME_CONSENT_REQUIRED' },
+  { consent: true, projectId: undefined, code: 'EXTERNAL_PROJECT_REQUIRED' },
+])('does not start an inherited runtime without its permissions and project: $code', async test => {
+  const f = await fixture(undefined, false, false, async () => 'dsh')
+  const config = {
+    ...createDefaultHomeConfig(),
+    providers: [{
+      id: 'service',
+      kind: 'model-service' as const,
+      displayName: 'Service',
+      baseUrl: 'https://example.test/v1',
+      apiKeyEnv: 'KEY',
+      protocols: ['openai-completions' as const],
+      models: { shared: ['model'] },
+    }],
+  }
+  const workerStart = vi.spyOn(ChannelAcpWorker, 'start').mockRejectedValue(new Error('unexpected worker'))
+  const native = new ChannelNativeSessions({
+    bridge: () => undefined,
+    nativeRequest: vi.fn() as never,
+    cwd: '/tmp',
+    execution: { defaults: async () => ({ settings: {} }) } as never,
+    configuration: { validateProject: async () => {}, prepareProject: async () => ({ cwd: '/tmp' }) } as never,
+    external: { config: async () => config, env: {} },
+  })
+  ;(f.consumer as unknown as { input: { native: () => unknown } }).input.native = () => native
+  f.consumer.setNativeExtras(() => native)
+  try {
+    await f.consumer.policySet({ enabled: true, autoCreate: true, autoReply: false }, 0)
+    await f.consumer.taskSettings.call('task-config-set', {
+      config: {
+        ...(test.consent ? { externalRuntimePermissions: 'runtime-managed' } : {}),
+        defaults: { providerId: 'service', model: 'model', ...(test.projectId ? { projectId: test.projectId } : {}) },
+      },
+      expectedRevision: 0,
+    })
+    expect(await f.consumer.taskSettings.call('task-config', {})).toMatchObject({ globalRuntime: 'dsh' })
+    await f.consumer.receive('inherited-guard', message('inherited-guard'))
+    await vi.waitFor(async () => {
+      await settle(f.consumer)
+      expect(f.consumer.status().jobs[0]).toMatchObject({ state: 'failed', code: test.code })
+    }, { timeout: 5000 })
+    expect(workerStart).not.toHaveBeenCalled()
+  } finally {
+    await native.close()
+    workerStart.mockRestore()
+  }
+})
+
+it('rechecks an inherited global runtime after a worker starts and before session creation', async () => {
+  let selected: 'codex' | 'dsh' = 'dsh'
+  const f = await fixture(undefined, false, false, async () => selected)
+  const create = vi.fn(async () => 'native-session')
+  const request = vi.fn()
+  const close = vi.fn(async () => {})
+  const workerStart = vi.spyOn(ChannelAcpWorker, 'start').mockImplementation(async () => {
+    selected = 'codex'
+    return { create, close, transport: { request } } as unknown as ChannelAcpWorker
+  })
+  const config = {
+    ...createDefaultHomeConfig(),
+    providers: [{
+      id: 'service',
+      kind: 'model-service' as const,
+      displayName: 'Service',
+      baseUrl: 'https://example.test/v1',
+      apiKeyEnv: 'KEY',
+      protocols: ['openai-completions' as const],
+      models: { shared: ['model'] },
+    }],
+  }
+  const native = new ChannelNativeSessions({
+    bridge: () => undefined,
+    nativeRequest: vi.fn() as never,
+    cwd: '/tmp',
+    execution: { defaults: async () => ({ settings: {} }) } as never,
+    configuration: { validateProject: async () => {}, prepareProject: async () => ({ cwd: '/tmp' }) } as never,
+    external: { config: async () => config, env: {} },
+  })
+  ;(f.consumer as unknown as { input: { native: () => unknown } }).input.native = () => native
+  f.consumer.setNativeExtras(() => native)
+  try {
+    await f.consumer.policySet({ enabled: true, autoCreate: true, autoReply: false }, 0)
+    await f.consumer.taskSettings.call('task-config-set', {
+      config: {
+        externalRuntimePermissions: 'runtime-managed',
+        defaults: { providerId: 'service', model: 'model', projectId: 'project' },
+      },
+      expectedRevision: 0,
+    })
+    await f.consumer.receive('inherited-fence', message('inherited-fence'))
+    await vi.waitFor(async () => {
+      await settle(f.consumer)
+      expect(close).toHaveBeenCalledOnce()
+    }, { timeout: 5000 })
+    expect(workerStart).toHaveBeenCalledOnce()
+    expect(create).not.toHaveBeenCalled()
+    expect(request).not.toHaveBeenCalled()
+  } finally {
+    await native.close()
+    workerStart.mockRestore()
+  }
+})
+
 it('creates and replies through the selected Channel runtime without using the Codex bridge', async () => {
   const f = await fixture(undefined, false)
   const config = {

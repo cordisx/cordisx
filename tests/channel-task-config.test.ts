@@ -28,6 +28,19 @@ const catalog = [
 ]
 
 describe('Channel task configuration authority', () => {
+  it('inherits the global runtime while preserving Channel and scoped overrides', () => {
+    const inherited = parseChannelTaskConfig({ defaults: { projectId: 'repo' } })
+    expect(channelTaskDefaults(inherited, policy, event, 'dsh')).toEqual({ runtime: 'dsh', projectId: 'repo' })
+    const override = parseChannelTaskConfig({
+      defaults: { runtime: 'codex', providerId: 'one', model: 'shared' },
+      scopes: [{ id: 'alice', userIds: ['alice'], settings: { runtime: 'agy' } }],
+    })
+    expect(channelTaskDefaults(override, policy, event, 'dsh')).toEqual({ runtime: 'agy' })
+    const codex = parseChannelTaskConfig({
+      scopes: [{ id: 'alice', userIds: ['alice'], settings: { runtime: 'codex' } }],
+    })
+    expect(channelTaskDefaults(codex, policy, event, 'dsh')).toEqual({ runtime: 'codex' })
+  })
   it('requires an explicit runtime grant and enforces its runtime scope', () => {
     const broad = { id: 'legacy', effect: 'allow', userIds: ['alice'] }
     const denied = parseChannelTaskConfig({ permissions: [broad] })

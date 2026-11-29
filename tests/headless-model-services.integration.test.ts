@@ -5,6 +5,7 @@ import { parse } from 'smol-toml'
 import { expect, it, vi } from 'vitest'
 import { startHeadlessService } from '../packages/cli/src/cli/headless-service.js'
 import { createDefaultHomeConfig } from '../packages/cli/src/config/home-config.js'
+import { writeDefaultRuntime } from '../packages/cli/src/config/default-runtime.js'
 import { bundledPluginEntry } from '../packages/cli/src/launcher/bundled-plugin.js'
 import type { ChannelNativeSessions } from '../packages/cli/src/launcher/channel-native-sessions.js'
 import type { ChannelConversationStore } from '../packages/cli/src/launcher/channel-conversation-store.js'
@@ -14,10 +15,11 @@ it('starts the actual headless composition with all declared routes and only the
   const root = await mkdtemp(path.join(os.tmpdir(), 'cx-headless-models-'))
   const homeDir = path.join(root, 'cordisx'), codexHome = path.join(root, 'codex')
   const workspace = path.join(root, 'workspace'), project = path.join(workspace, 'repo')
-  const configPath = path.join(homeDir, 'config.json'), executable = path.join(root, 'codex-fixture')
+  const configPath = path.join(homeDir, 'custom-config.json'), executable = path.join(root, 'codex-fixture')
   let service: Awaited<ReturnType<typeof startHeadlessService>> | undefined
   try {
     await Promise.all([mkdir(homeDir), mkdir(codexHome)])
+    await chmod(homeDir, 0o700)
     await mkdir(path.join(project, '.git'), { recursive: true })
     const config = createDefaultHomeConfig()
     const providers = ['first', 'second', 'third'].map(id => ({
@@ -35,6 +37,10 @@ it('starts the actual headless composition with all declared routes and only the
         ...config,
         providers,
         environmentVariables: [...providers.map(p => ({ name: p.apiKeyEnv, value: 'saved-' + p.id, enabled: true })), {
+          name: 'CORDISX_DEFAULT_RUNTIME',
+          value: 'dsh',
+          enabled: true,
+        }, {
           name: 'UNRELATED_KEY',
           value: 'do-not-forward',
           enabled: true,
@@ -141,7 +147,7 @@ readline.createInterface({ input: process.stdin }).on('line', line => {
     await consumer.taskSettings.call('task-config-set', {
       config: {
         externalRuntimePermissions: 'runtime-managed',
-        defaults: { runtime: 'dsh', providerId: 'first', model: 'work', projectId },
+        defaults: { providerId: 'first', model: 'work', projectId },
         scopes: [],
         permissions: [],
       },
@@ -186,6 +192,21 @@ readline.createInterface({ input: process.stdin }).on('line', line => {
     expect(Object.values(store.snapshot().externalTurns ?? {})).toEqual(expect.arrayContaining([
       expect.objectContaining({ state: 'completed', text: 'fixture reply' }),
     ]))
+    const sessionId = consumer.bindings()[0]!.sessionId
+    await writeDefaultRuntime('codex', { configPath })
+    await consumer.receive('headless-existing', {
+      ...message,
+      source: { ...message.source, event: { ...message.source.event, eventId: 'event-two' } },
+    })
+    await vi.waitFor(async () => {
+      await consumer.pump()
+      expect(consumer.status().jobs.map(job => ({ state: job.state, code: job.code }))).toEqual([
+        { state: 'completed', code: undefined },
+        { state: 'completed', code: undefined },
+      ])
+    }, { timeout: 10_000 })
+    expect(consumer.bindings()[0]!.sessionId).toBe(sessionId)
+    expect(JSON.parse(await readFile(path.join(project, 'acp-observed.json'), 'utf8')).pid).toBe(observed.pid)
     await service.close()
     service = undefined
     await vi.waitFor(() => expect(() => process.kill(observed.pid, 0)).toThrow())

@@ -9,7 +9,11 @@ import { channelTaskPolicyChange } from './channel-task-policy-change.js'
 import { channelFailureNotice } from './channel-failure-notice.js'
 import { channelFailureNoticeConfigOperation } from './channel-failure-notice-config.js'
 import { channelModelPriorityOperation } from './channel-model-priority.js'
-import { channelPriorityFenceCurrent, selectChannelCreationModel } from './channel-model-priority-dispatch.js'
+import {
+  channelCreationSelectionFailure,
+  channelPriorityFenceCurrent,
+  selectChannelCreationModel,
+} from './channel-model-priority-dispatch.js'
 import { channelPermissionOperation } from './channel-permission-cli.js'
 import { channelBindingLabels } from './channel-binding-labels.js'
 import { ChannelQuestions } from './channel-questions.js'
@@ -136,6 +140,7 @@ export class ChannelConversationConsumer {
       native: () => this.extraNative?.(),
       access: this.input.access,
       agent: this.agentAccess,
+      ...(input.defaultRuntime ? { defaultRuntime: input.defaultRuntime } : {}),
       notify: (event, text, id) => this.commandReply(id, event, text),
       ...(this.input.report === undefined ? {} : { report: this.input.report }),
       ...(input.appId && input.logicalRuntime
@@ -856,7 +861,7 @@ export class ChannelConversationConsumer {
             content: [{
               type: 'text' as const,
               text:
-                'The user requested creating and binding this Codex chat through /bind new. The Host has processed the command. Wait for subsequent channel messages; do not execute /bind again or send an unsolicited greeting.',
+                'The user requested creating and binding this chat through /bind new. The Host has processed the command. Wait for subsequent channel messages; do not execute /bind again or send an unsolicited greeting.',
             }],
           }
           : record.input
@@ -882,7 +887,7 @@ export class ChannelConversationConsumer {
           signal: this.lifetime.signal,
           ...(native.priorityPreflight ? { preflight: native.priorityPreflight.bind(native) } : {}),
           ...(native.priorityEvidence ? { evidence: native.priorityEvidence.bind(native) } : {}),
-        })
+        }).catch(error => channelCreationSelectionFailure(this.store, captured, event, job.id, error))
         if (selected.state === 'stop') return
         const result = await native.start(
           job.id,
@@ -897,8 +902,11 @@ export class ChannelConversationConsumer {
           selected.settings,
           job.autoCreate ? this.creationDefaults.read().settings : undefined,
           ...channelContinuationArguments(continuation, this.continuation, logicalHistory, handoff),
-          ...(selected.fence
-            ? [async () => channelPriorityFenceCurrent(this.store, selected.fence!, event, job.id)] as const
+          ...(selected.fence || selected.globalDefault !== undefined
+            ? [async () =>
+              (!selected.fence || channelPriorityFenceCurrent(this.store, selected.fence, event, job.id))
+              && (selected.globalDefault === undefined
+                || await this.taskSettings.defaultRuntime() === selected.globalDefault)] as const
             : []),
         )
         const sourceCurrent = !continuation

@@ -11,6 +11,50 @@ import type { ChannelConversationState, ChannelConversationStore } from './chann
 import type { ChannelTaskSettings } from './channel-task-settings.js'
 import type { ChannelModelCandidate } from './channel-model-priority.js'
 
+/** Selection fails before native dispatch; do not turn a catalog error into an uncertain effect. */
+export async function channelCreationSelectionFailure(
+  store: ChannelConversationStore,
+  captured: ChannelConversationState,
+  event: ChannelEventRef,
+  jobId: string,
+  error: unknown,
+) {
+  const message = error instanceof Error ? error.message : ''
+  const code = message.startsWith('GLOBAL_RUNTIME_CONFIGURATION_INVALID:')
+    ? 'GLOBAL_RUNTIME_CONFIGURATION_INVALID'
+    : message
+  if (
+    ![
+      'GLOBAL_RUNTIME_CONFIGURATION_INVALID',
+      'MODEL_CATALOG_UNAVAILABLE',
+      'SELECTION_OUTSIDE_CATALOG',
+      'AMBIGUOUS_MODEL_PROVIDER',
+      'FAST_NOT_SUPPORTED',
+      'MODEL_EFFORT_UNAVAILABLE',
+      'MODEL_EFFORT_UNSUPPORTED',
+      'EXTERNAL_SETTINGS_UNAVAILABLE',
+      'EXTERNAL_RUNTIME_UNAVAILABLE',
+      'PROJECT_AUTHORITY_UNAVAILABLE',
+    ].includes(code)
+  ) throw error
+  await store.mutate(state => {
+    const job = state.jobs[jobId]
+    if (job?.state !== 'dispatching') return
+    if (
+      state.taskConfigRevision !== captured.taskConfigRevision || state.policyRevision !== captured.policyRevision
+      || state.modelPriority.revision !== captured.modelPriority.revision || !state.policy.enabled
+      || !channelDispatchAllowed(state, event)
+    ) {
+      job.state = 'queued'
+      return
+    }
+    job.state = 'failed'
+    job.code = code
+    job.failureNotice ??= 'pending'
+  })
+  return { state: 'stop' as const }
+}
+
 /** A stalled catalog read cannot hold an incoming Channel job indefinitely. */
 export async function boundedChannelSelectionValidation(
   validate: () => Promise<unknown>,
@@ -62,21 +106,47 @@ export async function selectChannelCreationModel(input: {
   readonly autoCreate: boolean
   readonly continuing: boolean
 }): Promise<
-  | { state: 'ready'; settings?: ChannelTaskPatch; fence?: { priority: number; taskConfig: number; policy: number } }
+  | {
+    state: 'ready'
+    settings?: ChannelTaskPatch
+    fence?: { priority: number; taskConfig: number; policy: number }
+    globalDefault?: NonNullable<ChannelTaskPatch['runtime']>
+  }
   | { state: 'stop' }
 > {
   const { store, captured, tasks, event, jobId } = input
   if (!input.autoCreate) return { state: 'ready' }
-  const defaults = channelTaskDefaults(captured.taskConfig, captured.policy, event)
+  const globalDefault = captured.taskConfig.defaults.runtime ? undefined : await tasks.defaultRuntime()
+  const capturedFence = {
+    priority: captured.modelPriority.revision,
+    taskConfig: captured.taskConfigRevision,
+    policy: captured.policyRevision,
+  }
+  const current = async () => {
+    try {
+      return channelPriorityFenceCurrent(store, capturedFence, event, jobId)
+        && (globalDefault === undefined || await tasks.defaultRuntime() === globalDefault)
+    } catch {
+      return false
+    }
+  }
+  const ready = (settings?: ChannelTaskPatch, fence?: typeof capturedFence) => ({
+    state: 'ready' as const,
+    ...(settings ? { settings } : {}),
+    ...(fence || globalDefault !== undefined ? { fence: fence ?? capturedFence } : {}),
+    ...(globalDefault !== undefined ? { globalDefault } : {}),
+  })
+  const defaults = channelTaskDefaults(captured.taskConfig, captured.policy, event, globalDefault)
   if (defaults.runtime && defaults.runtime !== 'codex') {
     // The existing probes speak Codex Responses and cannot prove health for
     // an ACP runtime. Do not silently bypass an operator's priority policy.
     if (!input.continuing && captured.modelPriority.candidates.length) {
+      const selectionCurrent = await current()
       await store.mutate(state => {
         const job = state.jobs[jobId]
         if (job?.state === 'dispatching') {
           if (
-            state.modelPriority.revision !== captured.modelPriority.revision
+            !selectionCurrent || state.modelPriority.revision !== captured.modelPriority.revision
             || state.taskConfigRevision !== captured.taskConfigRevision
             || state.policyRevision !== captured.policyRevision
             || !state.policy.enabled || !channelDispatchAllowed(state, event)
@@ -91,10 +161,10 @@ export async function selectChannelCreationModel(input: {
       })
       return { state: 'stop' }
     }
-    return { state: 'ready', settings: await tasks.defaults(event) }
+    return ready(await tasks.defaults(event, globalDefault))
   }
   const priority = !input.continuing ? captured.modelPriority : undefined
-  if (!priority?.candidates.length) return { state: 'ready', settings: await tasks.defaults(event) }
+  if (!priority?.candidates.length) return ready(await tasks.defaults(event, globalDefault))
   const fence = {
     priority: priority.revision,
     taskConfig: captured.taskConfigRevision,
@@ -103,26 +173,26 @@ export async function selectChannelCreationModel(input: {
   let candidates = priority.candidates
   let requireHealthyFallback = false
   if (defaults.providerId || defaults.model) {
-    const initial = await tasks.defaults(event)
+    const initial = await tasks.defaults(event, globalDefault)
     const position = candidates.findIndex(candidate =>
       candidate.providerId === initial.providerId && candidate.model === initial.model
     )
     if (!input.evidence || !initial.providerId || !initial.model) {
-      return { state: 'ready', settings: initial }
+      return ready(initial)
     }
-    const current = { providerId: initial.providerId, model: initial.model }
+    const candidate = { providerId: initial.providerId, model: initial.model }
     const evidence = await input.evidence(
-      current,
+      candidate,
       input.signal,
-      async () => channelPriorityFenceCurrent(store, fence, event, jobId),
+      current,
     ).catch(() => 'inconclusive' as const)
-    if (!channelPriorityFenceCurrent(store, fence, event, jobId)) {
+    if (!await current()) {
       await store.mutate(state => {
         if (state.jobs[jobId]?.state === 'dispatching') state.jobs[jobId]!.state = 'queued'
       })
       return { state: 'stop' }
     }
-    if (evidence !== 'unavailable') return { state: 'ready', settings: initial, fence }
+    if (evidence !== 'unavailable') return ready(initial, fence)
     // If a default is absent from the list, it still stays first while healthy;
     // only an explicit failure permits considering the configured candidates.
     candidates = position < 0 ? candidates : candidates.slice(position + 1)
@@ -146,19 +216,19 @@ export async function selectChannelCreationModel(input: {
         ) continue
         throw error
       }
-      if (!channelPriorityFenceCurrent(store, fence, event, jobId)) break
+      if (!await current()) break
       if (
         !input.preflight || !await input.preflight(
           candidate,
           input.signal,
-          async () => channelPriorityFenceCurrent(store, fence, event, jobId),
+          current,
         )
       ) continue
       if (
         requireHealthyFallback && (!input.evidence || await input.evidence(
               candidate,
               input.signal,
-              async () => channelPriorityFenceCurrent(store, fence, event, jobId),
+              current,
             ) !== 'healthy')
       ) continue
       settings = selection
@@ -167,11 +237,11 @@ export async function selectChannelCreationModel(input: {
   } catch {
     // Preflight cannot create a native effect; unavailable authority stops selection.
   }
-  const current = store.snapshot()
+  const state = store.snapshot()
   if (
-    current.modelPriority.revision !== priority.revision || current.taskConfigRevision !== captured.taskConfigRevision
-    || current.policyRevision !== captured.policyRevision || !current.policy.enabled
-    || !channelDispatchAllowed(current, event) || current.jobs[jobId]?.state !== 'dispatching'
+    state.modelPriority.revision !== priority.revision || state.taskConfigRevision !== captured.taskConfigRevision
+    || state.policyRevision !== captured.policyRevision || !state.policy.enabled
+    || !channelDispatchAllowed(state, event) || state.jobs[jobId]?.state !== 'dispatching' || !await current()
   ) {
     await store.mutate(state => {
       if (state.jobs[jobId]?.state === 'dispatching') state.jobs[jobId]!.state = 'queued'
@@ -179,11 +249,7 @@ export async function selectChannelCreationModel(input: {
     return { state: 'stop' }
   }
   if (settings) {
-    return {
-      state: 'ready',
-      settings,
-      fence,
-    }
+    return ready(settings, fence)
   }
   await store.mutate(state => {
     const job = state.jobs[jobId]

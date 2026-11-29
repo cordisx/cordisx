@@ -1,10 +1,11 @@
 import { CordisXCliParseError } from './parse-error.js'
+import { CORDISX_RUNTIMES, type CordisXRuntime, isCordisXRuntime } from '../config/default-runtime.js'
 
-export const TERMINAL_CLIENTS = ['codex', 'claude-code', 'agy', 'dsh'] as const
-export type TerminalClient = typeof TERMINAL_CLIENTS[number]
+export const TERMINAL_CLIENTS = CORDISX_RUNTIMES
+export type TerminalClient = CordisXRuntime
 
 export function isTerminalClient(value: unknown): value is TerminalClient {
-  return typeof value === 'string' && (TERMINAL_CLIENTS as readonly string[]).includes(value)
+  return isCordisXRuntime(value)
 }
 
 export interface TerminalInvocation {
@@ -31,8 +32,8 @@ export const TERMINAL_HELP = `Usage:
 
 Options:
   -M, --mode cli           start: run the original terminal client
-  --set-default-runtime ID Set the default CLI runtime for this CordisX home
-  --show-default-runtime   Show the default CLI runtime
+  --set-default-runtime ID Set the default runtime for this CordisX home
+  --show-default-runtime   Show the default runtime
   --profile ID             Existing CordisX Codex profile
   -s, --service PROVIDER   Shared model service or live plugin provider ID
   -m, --model MODEL       Exact model ID for the selected service
@@ -43,8 +44,9 @@ Options:
   -h, --help               Show this help
 
 The selected native CLI runs with inherited stdio. An explicit runtime overrides
-the saved CLI default for this launch; without a saved default it is Codex.
-Channel runtime defaults are configured separately. Arguments after -- belong
+the saved default for this launch; without a saved default it is Codex. New
+Channel bindings inherit it unless the Channel selects a runtime. Existing
+bindings retain their runtime. Arguments after -- belong
 to the selected CLI. --profile above selects CordisX; a native --profile goes after --.
 For DeepSeek Harness service selection use the headless or acp profile after --.
 Antigravity ACP service selection requires the Gemini protocol.

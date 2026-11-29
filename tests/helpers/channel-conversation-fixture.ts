@@ -28,7 +28,12 @@ afterEach(async () => {
   for (const consumer of consumers.splice(0)) await consumer.dispose()
   for (const root of roots.splice(0)) await rm(root, { recursive: true, force: true })
 })
-export async function fixture(existingFile?: string, logicalRuntime = true, logicalRecoveryRequired = false) {
+export async function fixture(
+  existingFile?: string,
+  logicalRuntime = true,
+  logicalRecoveryRequired = false,
+  defaultRuntime?: () => Promise<'codex' | 'claude-code' | 'agy' | 'dsh'>,
+) {
   const root = existingFile ? path.dirname(existingFile) : await mkdtemp(path.join(os.tmpdir(), 'channel-consumer-'))
   if (!existingFile) roots.push(root)
   const file = existingFile ?? path.join(root, 'consumer.json')
@@ -75,6 +80,7 @@ export async function fixture(existingFile?: string, logicalRuntime = true, logi
     logicalRuntime,
     logicalRecoveryRequired,
     profileId: 'fixture',
+    ...(defaultRuntime ? { defaultRuntime } : {}),
     file,
     access: () => access,
     native: () => native,

@@ -183,8 +183,12 @@ export function channelTaskDefaults(
   config: ChannelTaskConfig,
   policy: ChannelConversationPolicy,
   event: ChannelEventRef,
+  globalRuntime?: ChannelTaskPatch['runtime'],
 ): ChannelTaskPatch {
-  const value: Record<string, string | boolean> = { ...config.defaults }
+  const value: Record<string, string | boolean> = {
+    ...(globalRuntime && globalRuntime !== 'codex' ? { runtime: globalRuntime } : {}),
+    ...config.defaults,
+  }
   const ranked = config.scopes.filter(rule => channelTaskScopeMatches(rule, policy, event)).map(rule => ({
     rule,
     rank: scopeFields.filter(field => rule[field] !== undefined).length * 4 + (rule.kinds ? 1 : 0)

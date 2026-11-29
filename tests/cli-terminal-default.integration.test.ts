@@ -33,18 +33,20 @@ async function fixture() {
   return { root, config, channel, stdout, launches, runtime }
 }
 
-it('persists a CLI default, honors explicit overrides, and leaves Host and Channel state untouched', async () => {
+it('persists the shared default in the home config, honors explicit overrides, and preserves Channel state', async () => {
   const f = await fixture()
-  const config = await readFile(f.config, 'utf8'), channel = await readFile(f.channel, 'utf8')
+  const config = JSON.parse(await readFile(f.config, 'utf8')), channel = await readFile(f.channel, 'utf8')
   await runCordisXCli(['cli', '--show-default-runtime'], f.runtime)
-  expect(f.stdout.pop()).toBe('[cordisx] CLI default runtime: codex')
+  expect(f.stdout.pop()).toBe('[cordisx] default runtime: codex')
   await runCordisXCli(['cli', '--set-default-runtime', 'agy'], f.runtime)
-  expect(f.stdout.pop()).toBe('[cordisx] CLI default runtime: agy')
+  expect(f.stdout.pop()).toBe('[cordisx] default runtime: agy')
   expect(f.launches).toEqual([])
-  expect(JSON.parse(await readFile(path.join(f.root, 'cli-runtime.json'), 'utf8')))
-    .toEqual({ version: 1, runtime: 'agy' })
-  if (process.platform !== 'win32') expect((await stat(path.join(f.root, 'cli-runtime.json'))).mode & 0o077).toBe(0)
-  expect(await readFile(f.config, 'utf8')).toBe(config)
+  expect(JSON.parse(await readFile(f.config, 'utf8'))).toEqual({
+    ...config,
+    environmentVariables: [{ name: 'CORDISX_DEFAULT_RUNTIME', value: 'agy', enabled: true }],
+  })
+  await expect(stat(path.join(f.root, 'cli-runtime.json'))).rejects.toMatchObject({ code: 'ENOENT' })
+  if (process.platform !== 'win32') expect((await stat(f.config)).mode & 0o077).toBe(0)
   expect(await readFile(f.channel, 'utf8')).toBe(channel)
 
   await runCordisXCli(['start', '--mode', 'cli', '--', '--version'], f.runtime)
@@ -53,8 +55,10 @@ it('persists a CLI default, honors explicit overrides, and leaves Host and Chann
   await runCordisXCli(['cli', '--', '--version'], f.runtime)
   expect(f.launches).toEqual(['agy', 'codex', 'claude', 'agy'])
   await runCordisXCli(['cli', '--show-default-runtime'], f.runtime)
-  expect(f.stdout.pop()).toBe('[cordisx] CLI default runtime: agy')
-  expect(await readFile(f.config, 'utf8')).toBe(config)
+  expect(f.stdout.pop()).toBe('[cordisx] default runtime: agy')
+  expect(JSON.parse(await readFile(f.config, 'utf8'))).toMatchObject({
+    environmentVariables: [{ name: 'CORDISX_DEFAULT_RUNTIME', value: 'agy', enabled: true }],
+  })
   expect(await readFile(f.channel, 'utf8')).toBe(channel)
 })
 
@@ -70,6 +74,43 @@ it.each(
   await runCordisXCli(['start', '--mode', 'cli', '--set-default-runtime', selection], f.runtime)
   await runCordisXCli(['cli', '--', '--version'], f.runtime)
   expect(f.launches).toEqual([executable])
+})
+
+it('preserves existing configuration and refuses to replace a generated entry', async () => {
+  const f = await fixture()
+  const config = {
+    ...createDefaultHomeConfig(),
+    environmentVariables: [
+      { name: 'SYNTHETIC_TOKEN', value: 'keep-me', enabled: true, description: 'Saved value' },
+      { name: 'DISABLED_VALUE', value: 'unchanged', enabled: false, generator: { kind: 'shell', script: 'true' } },
+    ],
+    plugins: [{ id: 'fixture', entry: '/synthetic/plugin.js', enabled: false, config: { nested: ['kept'] } }],
+  }
+  const channel = await readFile(f.channel, 'utf8')
+  await writeFile(f.config, JSON.stringify(config))
+  await runCordisXCli(['cli', '--set-default-runtime', 'agy'], f.runtime)
+  expect(JSON.parse(await readFile(f.config, 'utf8'))).toEqual({
+    ...config,
+    environmentVariables: [...config.environmentVariables, {
+      name: 'CORDISX_DEFAULT_RUNTIME',
+      value: 'agy',
+      enabled: true,
+    }],
+  })
+  expect(await readFile(f.channel, 'utf8')).toBe(channel)
+  const generated = {
+    ...config,
+    environmentVariables: [{
+      name: 'CORDISX_DEFAULT_RUNTIME',
+      value: 'agy',
+      enabled: true,
+      generator: { kind: 'shell', script: 'true' },
+    }],
+  }
+  await writeFile(f.config, JSON.stringify(generated))
+  const before = await readFile(f.config, 'utf8')
+  await expect(runCordisXCli(['cli', '--set-default-runtime', 'dsh'], f.runtime)).rejects.toThrow('Cannot replace')
+  expect(await readFile(f.config, 'utf8')).toBe(before)
 })
 
 it('uses the selected default to list compatible services and permits an explicit Codex override', async () => {
@@ -127,7 +168,7 @@ it('applies a selected model service to the configured default runtime', async (
       environmentVariables: [{ name: 'AGY_KEY', value: 'synthetic-key', enabled: true }],
     }),
   )
-  const config = await readFile(f.config, 'utf8')
+  const config = JSON.parse(await readFile(f.config, 'utf8'))
   let observed = false
   const runtime = {
     ...f.runtime,
@@ -145,7 +186,13 @@ it('applies a selected model service to the configured default runtime', async (
   await runCordisXCli(['cli', '--set-default-runtime', 'agy'], runtime)
   await runCordisXCli(['cli', '-s', 'agy-service', '-m', 'model-a', '--', '--version'], runtime)
   expect(observed).toBe(true)
-  expect(await readFile(f.config, 'utf8')).toBe(config)
+  expect(JSON.parse(await readFile(f.config, 'utf8'))).toEqual({
+    ...config,
+    environmentVariables: [
+      ...config.environmentVariables,
+      { name: 'CORDISX_DEFAULT_RUNTIME', value: 'agy', enabled: true },
+    ],
+  })
 })
 
 it.skipIf(process.platform === 'win32')('starts a real selected executable with the configured default', async () => {
@@ -176,30 +223,37 @@ it.skipIf(process.platform === 'win32')('starts a real selected executable with 
   expect(calls).toEqual([['--version'], ['synthetic-command', '--literal']])
 })
 
-it('rejects invalid settings without launching or replacing a damaged preference', async () => {
+it('rejects an invalid saved runtime without launching and permits an explicit runtime', async () => {
   const f = await fixture()
-  const file = path.join(f.root, 'cli-runtime.json')
   const spawnTerminal = vi.fn(f.runtime.internalSpawnTerminal)
   const runtime = { ...f.runtime, internalSpawnTerminal: spawnTerminal }
   await expect(runCordisXCli(['cli', '--set-default-runtime', 'unknown'], runtime)).rejects.toThrow('runtime')
   await expect(runCordisXCli(['cli', '--set-default-runtime', 'agy', '--', '--version'], runtime))
     .rejects.toThrow('no other arguments')
-  await writeFile(file, '{invalid', { mode: 0o600 })
-  await expect(runCordisXCli(['cli', '--', '--version'], runtime)).rejects.toThrow('CLI runtime preference')
-  await expect(runCordisXCli(['cli', '--set-default-runtime', 'agy'], runtime)).rejects.toThrow(
-    'CLI runtime preference',
+  await writeFile(
+    f.config,
+    JSON.stringify({
+      ...createDefaultHomeConfig(),
+      environmentVariables: [{ name: 'CORDISX_DEFAULT_RUNTIME', value: 'invalid', enabled: true }],
+    }),
+    { mode: 0o600 },
   )
-  expect(await readFile(file, 'utf8')).toBe('{invalid')
+  await expect(runCordisXCli(['cli', '--', '--version'], runtime)).rejects.toThrow('CORDISX_DEFAULT_RUNTIME')
+  const original = await readFile(f.config, 'utf8')
+  await expect(runCordisXCli(['cli', '--set-default-runtime', 'agy'], runtime)).rejects.toThrow('Cannot replace')
+  expect(await readFile(f.config, 'utf8')).toBe(original)
   expect(spawnTerminal).not.toHaveBeenCalled()
   await runCordisXCli(['cli', 'codex', '--', '--version'], runtime)
   expect(f.launches).toEqual(['codex'])
 })
 
-it.skipIf(process.platform === 'win32')('does not follow a preference symlink when saving', async () => {
+it.skipIf(process.platform === 'win32')('does not follow a home config symlink when saving', async () => {
   const f = await fixture()
   const target = path.join(f.root, 'unrelated.json')
-  await writeFile(target, '{"version":1,"runtime":"codex"}\n')
-  await symlink(target, path.join(f.root, 'cli-runtime.json'))
+  const content = JSON.stringify(createDefaultHomeConfig())
+  await writeFile(target, content)
+  await rm(f.config)
+  await symlink(target, f.config)
   await expect(runCordisXCli(['cli', '--set-default-runtime', 'agy'], f.runtime)).rejects.toThrow('symbolic link')
-  expect(await readFile(target, 'utf8')).toBe('{"version":1,"runtime":"codex"}\n')
+  expect(await readFile(target, 'utf8')).toBe(content)
 })

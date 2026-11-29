@@ -18,7 +18,7 @@ import { MODEL_SERVICE_HEADER_ENV_PREFIX } from '../config/model-service-runtime
 import { connectExistingTerminalProvider } from '../launcher/existing-terminal-provider-rpc.js'
 import type { TerminalProviderRequest, TerminalProviderResult } from '../launcher/terminal-provider.js'
 import { TERMINAL_HELP, type TerminalInvocation } from './terminal-parse.js'
-import { readTerminalDefault, writeTerminalDefault } from './terminal-preferences.js'
+import { readDefaultRuntime, writeDefaultRuntime } from '../config/default-runtime.js'
 import type { CordisXCliRuntime } from './run-runtime.js'
 import { prepareTerminalCodexProviderLayer } from './terminal-codex-provider-layer.js'
 import { prepareSharedTerminalService, sharedTerminalServices } from './terminal-shared-service.js'
@@ -163,13 +163,13 @@ export async function runTerminalCommand(invocation: TerminalInvocation, runtime
     ...(runtime.homedir === undefined ? {} : { homedir: runtime.homedir }),
   }
   if (invocation.setDefaultRuntime) {
-    await writeTerminalDefault(invocation.setDefaultRuntime, configOptions)
-    return stdout(`[cordisx] CLI default runtime: ${invocation.setDefaultRuntime}`)
+    await writeDefaultRuntime(invocation.setDefaultRuntime, configOptions)
+    return stdout(`[cordisx] default runtime: ${invocation.setDefaultRuntime}`)
   }
   if (invocation.showDefaultRuntime) {
-    return stdout(`[cordisx] CLI default runtime: ${await readTerminalDefault(configOptions)}`)
+    return stdout(`[cordisx] default runtime: ${await readDefaultRuntime(configOptions)}`)
   }
-  const client = invocation.client ?? await readTerminalDefault(configOptions)
+  const client = invocation.client ?? await readDefaultRuntime(configOptions)
   if (client === 'claude-code') {
     delete environment.CLAUDECODE
     delete environment.CLAUDE_CODE_SESSION_ID

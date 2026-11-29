@@ -30,7 +30,12 @@ export class ChannelTaskSettingsWorkflow {
       revision: Number(value.revision ?? 0),
       ...(sessionId
         ? { settings: object(value.pending ?? value.settings) as ChannelTaskPatch }
-        : { config: value.config as ChannelTaskConfig }),
+        : {
+          config: value.config as ChannelTaskConfig,
+          ...(['codex', 'claude-code', 'agy', 'dsh'].includes(String(value.globalRuntime))
+            ? { globalRuntime: String(value.globalRuntime) }
+            : {}),
+        }),
       providers: (Array.isArray(models.providers) ? models.providers : []) as ChannelTaskFormReadback['providers'],
       ...(Array.isArray(models.runtimes)
         ? {

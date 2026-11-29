@@ -17,6 +17,7 @@ export interface ChannelTaskFormReadback {
   revision: number
   config?: ChannelTaskConfig
   settings?: ChannelTaskPatch
+  globalRuntime?: string
   projects?: readonly { projectId: string; name: string }[]
   projectAvailability?: 'available' | 'unavailable'
   runtimes?: readonly { id: string; status?: string; providers: ChannelTaskFormReadback['providers'] }[]
@@ -32,7 +33,11 @@ export interface ChannelTaskFormReadback {
   }[]
 }
 function runtimeProviders(readback: ChannelTaskFormReadback, runtime: unknown) {
-  const id = typeof runtime === 'string' && runtime ? runtime : 'codex'
+  const id = typeof runtime === 'string' && runtime
+    ? runtime
+    : readback.config
+    ? readback.globalRuntime ?? 'codex'
+    : 'codex'
   return readback.runtimes?.find(item => item.id === id)?.providers ?? (id === 'codex' ? readback.providers : [])
 }
 function taskSchema(
@@ -492,6 +497,7 @@ export function ChannelTaskSettingsForm(props: {
                 (candidate.defaults ?? {}) as Record<string, unknown>,
                 (previous.defaults ?? {}) as Record<string, unknown>,
                 true,
+                readback.globalRuntime,
               )
               const beforeScopes = (previous.scopes ?? []) as { id?: string; settings?: Record<string, unknown> }[]
               for (const row of (candidate.scopes ?? []) as { id?: string; settings?: Record<string, unknown> }[]) {
@@ -500,7 +506,7 @@ export function ChannelTaskSettingsForm(props: {
                     row.settings,
                     beforeScopes.find(before => before.id === row.id)?.settings ?? {},
                     true,
-                    (candidate.defaults as Record<string, unknown> | undefined)?.runtime,
+                    (candidate.defaults as Record<string, unknown> | undefined)?.runtime || readback.globalRuntime,
                   )
                 }
               }

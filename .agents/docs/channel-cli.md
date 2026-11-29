@@ -966,7 +966,10 @@ Native tools expose corresponding `channel_*` operations. Source-scoped writes
 use the actual received user's rights, even when requested through an Agent.
 
 The task form selects `codex`, `claude-code`, `agy`, or `dsh`, followed by a
-compatible model service and model. A scoped default that changes the runtime
+compatible model service and model. New bindings without a Channel runtime
+default inherit the CordisX home default set by `cordisx cli --set-default-runtime`;
+when neither is configured, they use Codex. An explicit Channel default takes
+precedence. A scoped default that changes the runtime
 does not inherit the previous runtime's provider, model, or execution settings. Existing native
 sessions retain their runtime; create a new binding to change it. Runtime changes
 require an explicit `runtime` field grant, and deny rules still apply. Claude,

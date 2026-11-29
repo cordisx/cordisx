@@ -35,13 +35,20 @@ cordisx start --mode cli --list
 for Codex, explicit service/model selection targets new drafts and does not move
 an existing chat to a different service. `start` stays idempotent: a running
 instance with different launch options is never restarted implicitly.
-Set a default CLI runtime once with `cordisx cli --set-default-runtime agy` and
-inspect it with `cordisx cli --show-default-runtime`. Supported values are
-`codex`, `claude-code`, `agy`, and `dsh`; setting `codex` restores the initial
-default. The setting belongs to the selected CordisX home and applies to future
-`cordisx cli` and `cordisx start --mode cli` invocations. An explicitly named
-runtime overrides it for that launch. Channel defaults and App launches are
-configured separately. Older CordisX versions ignore this separate preference.
+Set the CordisX home default runtime with `cordisx cli --set-default-runtime agy`
+and inspect it with `cordisx cli --show-default-runtime`. Supported values are
+`codex`, `claude-code`, `agy`, and `dsh`. Stored as `CORDISX_DEFAULT_RUNTIME`
+under `environmentVariables` in the existing `config.json`, this setting defaults
+to Codex when unconfigured and applies to future CLI launches and new Channel
+bindings unless a runtime is explicitly selected. Existing bindings retain
+their runtime, and App launches retain their own configuration. Older Hosts
+accept and preserve this entry without applying the new default. External
+Channel runtimes still require compatible services and models, project
+authorization, and the separate runtime-permission choice.
+
+Older Hosts preserve the setting during routine configuration updates, but
+their environment-variable editor can remove it if it is omitted from the
+saved list.
 
 The default selects only the runtime. `-s`/`-m` mean `--service`/`--model` and
 must be supplied together when selecting a CordisX model service for a launch.
