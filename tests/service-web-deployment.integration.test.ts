@@ -61,6 +61,9 @@ it('starts and retires the configured Web ingress with the service owner', async
   const owners: Awaited<ReturnType<typeof captureOwnedService>>[] = []
   try {
     await writeFile(path.join(home, 'config.json'), JSON.stringify(createDefaultHomeConfig()), { mode: 0o600 })
+    await expect(run('web', '--print-url')).rejects.toMatchObject({
+      stderr: expect.stringContaining('MANAGER_SERVICE_WEB_UNAVAILABLE'),
+    })
     await writeFile(
       deployment,
       JSON.stringify({
@@ -88,7 +91,7 @@ it('starts and retires the configured Web ingress with the service owner', async
     // service-owned listener; it does not start another gateway process.
     expect(JSON.parse((await run('manager', 'start', '--deployment', deployment)).stdout))
       .toMatchObject({ status: 'running' })
-    const link = (await run('manager', 'open', '--print-url')).stdout.trim().split(' ').at(-1)!
+    const link = (await run('web', '--print-url')).stdout.trim().split(' ').at(-1)!
     expect(new URL(link).origin).toBe(origin)
     const token = new URL(link).hash.slice(1)
     const exchange = () =>
@@ -119,6 +122,9 @@ it('starts and retires the configured Web ingress with the service owner', async
     expect(JSON.parse((await run('manager', 'status')).stdout)).toMatchObject({ status: 'stopped' })
     await expect(run('manager', 'open', '--print-url')).rejects.toMatchObject({
       stderr: expect.stringContaining('MANAGER_SERVICE_WEB_DISABLED'),
+    })
+    await expect(run('web', '--print-url')).rejects.toMatchObject({
+      stderr: expect.stringContaining('MANAGER_SERVICE_WEB_UNAVAILABLE'),
     })
     await run('stop', '--mode', 'service', '--json')
   } finally {

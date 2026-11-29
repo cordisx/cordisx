@@ -6,14 +6,19 @@ const argv = process.argv.slice(2)
 const codexTool = argv[0] === 'codex'
   && ['help', '--help', '-h', 'capabilities', 'providers', 'chats', 'defaults'].includes(argv[1] ?? '')
 
-if (argv[0] === 'manager') {
-  void import('./cli/manager-command.js').then(({ runManagerCommand }) => runManagerCommand(argv.slice(1))).catch(
+if (argv[0] === 'manager' || argv[0] === 'web') {
+  const command = argv[0] === 'web'
+    ? import('./cli/web-command.js').then(({ runWebCommand }) => runWebCommand(argv.slice(1)))
+    : import('./cli/manager-command.js').then(({ runManagerCommand }) => runManagerCommand(argv.slice(1)))
+  void command.catch(
     error => {
       const code = error instanceof Error && /^[A-Z][A-Z_]+$/u.test(error.message) ? error.message : 'MANAGER_FAILED'
       const hint = code === 'MANAGER_OWNER_NOT_RUNNING'
         ? ' Start the selected CordisX profile first; this command does not replace an existing owner.'
         : code === 'BROWSER_OPEN_UNAVAILABLE'
-        ? ' To open locally without a graphical launcher, run manager open --print-url in a trusted terminal.'
+        ? argv[0] === 'web'
+          ? ' To open without a graphical launcher, use cordisx web --print-url in a trusted terminal.'
+          : ' To open without a graphical launcher, use cordisx manager open --print-url in a trusted terminal.'
         : code === 'MANAGER_OWNER_CHANGED'
         ? ' The profile owner changed. Wait for the old manager to stop, then reopen it.'
         : code === 'MANAGER_STOP_UNCONFIRMED'
@@ -23,7 +28,7 @@ if (argv[0] === 'manager') {
         : code === 'MANAGER_SERVICE_WEB_DISABLED'
         ? ' Web is disabled for this service; enable it when restarting the service.'
         : code === 'MANAGER_SERVICE_WEB_UNAVAILABLE'
-        ? ' Web is unavailable for this service; check its status before restarting it.'
+        ? ' Start the CordisX service with Web enabled, then try again.'
         : code === 'MANAGER_OWNER_STARTING'
         ? ' The service is still starting; try again after it is ready.'
         : code === 'MANAGER_PRIVATE_ENTRY_UNSUPPORTED'

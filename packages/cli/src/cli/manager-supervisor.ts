@@ -514,6 +514,32 @@ export async function managerEntry(profile?: string, deploymentFile?: string): P
   return entry
 }
 
+/** Open only the Web gateway already owned by a running service. */
+async function runningServiceWeb(profile?: string): Promise<{ paths: SupervisorPaths; state: SupervisorState }> {
+  const { paths } = await managerPaths(profile)
+  const state = await activeState(paths)
+  if (!state || state.phase !== 'ready' || state.managerOwnedByService !== true) {
+    throw new Error('MANAGER_SERVICE_WEB_UNAVAILABLE')
+  }
+  return { paths, state }
+}
+
+export async function serviceWebLink(profile?: string): Promise<string> {
+  const { paths, state } = await runningServiceWeb(profile)
+  const link = await requestManagerLink(paths.socket, state.instanceToken, state.managerPublicOrigin)
+  if (!link) throw new Error('MANAGER_LINK_UNAVAILABLE')
+  return link
+}
+
+export async function serviceWebEntry(profile?: string): Promise<string> {
+  const { paths, state } = await runningServiceWeb(profile)
+  const entry = await requestManagerEntry(paths.socket, state.instanceToken)
+  if (!entry || !await validateManagerEntry(entry, path.join(paths.directory, 'entries'))) {
+    throw new Error('MANAGER_ENTRY_UNAVAILABLE')
+  }
+  return entry
+}
+
 /** Stop only the authenticated manager control endpoint, never the profile owner process. */
 export async function stopManager(profile?: string): Promise<boolean> {
   const { paths } = await managerPaths(profile)

@@ -24,10 +24,14 @@ the service to restore it.
 
 ```bash
 cordisx start --mode service
+cordisx web                             # open the running service's Web client
+cordisx web --print-url                 # one-time link for another device
 cordisx status --mode service
 cordisx stop --mode service
 ```
 
+`cordisx web` opens the existing service-owned gateway; it does not start a
+service or a separate gateway. The one-time link must be handled as a credential.
 The existing `manager` commands remain available. When targeting a service owner,
 `manager` opens its existing gateway, and `manager stop` cannot stop it separately.
 It also cannot start a separate gateway when the service has disabled Web.
@@ -41,20 +45,19 @@ cordisx manager status --profile default
 cordisx manager stop --profile default   # Desktop gateway only
 ```
 
-`manager` is a reserved top-level command. An adapter with that name must use the
-explicit `cordisx start manager` form rather than bare `cordisx manager`.
+`web` and `manager` are reserved top-level commands. An adapter with either name
+must use the explicit `cordisx start <adapter>` form.
 
-The profile owner must already be running before `manager` opens it. Current App
-and service modes still acquire exclusive profile ownership; this page does not
-claim concurrent App attachment or infer that an adapter is connected. When an
-owner disappears or is replaced, its gateway shuts down and browser sessions are
-not reused. A replacement waits briefly for the previous gateway to exit and
-fails if retirement is unconfirmed.
+The profile owner must already be running before `manager` opens it. A
+service-attached Codex client reuses the service owner. When an owner disappears
+or is replaced, its old browser sessions are retired; recovery after losing the
+owner's in-memory resume grant may require a new entry. A replacement waits
+briefly for the previous gateway to exit and fails if retirement is unconfirmed.
 
 An owner-private adapter admission primitive can reserve its attached cohort,
-reject new grants and fence remaining peers after a disconnect. The reservation
-does not drain adapter work or synchronize policies by itself, and it is not
-connected to real Codex or Claude adapter startup.
+reject new grants and fence remaining peers after a disconnect. Service-attached
+Codex clients use the associated lifecycle and policy handoffs; this does not
+establish support for every adapter or permission family.
 
 The manager entry loads the existing Host Manager and its registered plugin
 pages. While the owner connection is starting, primary browse pages show a
@@ -333,9 +336,10 @@ token URL; the gateway maintains a mode-0700 directory and mode-0600 file until
 exchange, expiration or shutdown. This protects against other OS users, not
 malicious processes running as the same user. A successful opener command does
 not prove the file was opened in a browser or redeemed. On a trusted local
-terminal without a graphical launcher, an operator may run
-`cordisx manager open --print-url`; that URL is a temporary credential and should
-be transferred only to the device being authorized. Closing the tab clears its
+terminal without a graphical launcher, an operator may run `cordisx web --print-url`
+for a service or `cordisx manager open --print-url` for a separate Desktop
+gateway. That URL is a temporary credential and should be transferred only to
+the device being authorized. Closing the tab clears its
 browser storage but does not stop Web. Stop the service to retire its gateway, or
 use `manager stop` for a separate Desktop gateway.
 

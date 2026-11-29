@@ -23,12 +23,13 @@ it.each(['reverse-proxy', 'direct-tls'] as const)(
     let service: Awaited<ReturnType<typeof openPluginManagementService>> | undefined
     let rpc: Awaited<ReturnType<typeof startPluginManagementRpcServer>> | undefined
     const entry = path.resolve('packages/cli/src/cli.ts')
-    const run = async (...args: string[]) =>
-      await exec(process.execPath, ['--import', 'tsx', entry, 'manager', ...args], {
+    const runRoot = async (...args: string[]) =>
+      await exec(process.execPath, ['--import', 'tsx', entry, ...args], {
         cwd: process.cwd(),
         env: { ...process.env, CORDISX_HOME: home },
         timeout: 20_000,
       })
+    const run = async (...args: string[]) => await runRoot('manager', ...args)
     try {
       const configPath = path.join(home, 'config.json')
       await writeFile(configPath, JSON.stringify(createDefaultHomeConfig()), { mode: 0o600 })
@@ -81,6 +82,12 @@ it.each(['reverse-proxy', 'direct-tls'] as const)(
         }),
         { mode: 0o600 },
       )
+      if (mode === 'reverse-proxy') {
+        await expect(runRoot('web', '--print-url')).rejects.toMatchObject({
+          stderr: expect.stringContaining('MANAGER_SERVICE_WEB_UNAVAILABLE'),
+        })
+        expect(JSON.parse((await run('status')).stdout).status).toBe('stopped')
+      }
       expect(JSON.parse((await run('start', '--deployment', deployment)).stdout).status).toBe('running')
       const link = (await run('open', '--print-url')).stdout.trim().split(' ').at(-1)!
       expect(new URL(link).origin).toBe(publicOrigin)
