@@ -31,6 +31,8 @@ it('routes task operations through the Channel-owned backend without starting an
       ok: true,
       value: { models: [{ ref: { providerId: 'provider-b', modelId: 'model-b' } }] },
     })
+    expect(platform.status().supportedCapabilities).toContain('tasks.create')
+    expect(platform.status().supportedCapabilities).not.toContain('tasks.control')
     const created = await platform.createTask({
       model: { providerId: 'provider-b', modelId: 'model-b' },
       cwd: directory,

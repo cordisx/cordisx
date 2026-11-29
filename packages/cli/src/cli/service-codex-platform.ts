@@ -122,7 +122,7 @@ export function createServiceCodexPlatform(input: {
           hostId: 'cordisx-service',
           hostName: 'CordisX Service',
           supportedCapabilities: status.supportedCapabilities.filter(value =>
-            value !== 'turns.introduce' && value !== 'approvals.decide'
+            value !== 'tasks.control' && value !== 'turns.introduce' && value !== 'approvals.decide'
           ),
         }
         : {
