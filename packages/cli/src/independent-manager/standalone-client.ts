@@ -143,7 +143,9 @@ export function startStandaloneManager(input: {
       | 'insecure-context'
       | 'open-refused'
       | 'open-interrupted'
-      | 'bootstrap-interrupted',
+      | 'bootstrap-interrupted'
+      | 'resume-interrupted'
+      | 'owner-quiesced',
   ) => void
   /** Test seams. The application uses the fixed service worker and native ESM import. */
   readonly createResourceAuth?: ResourceFactory
@@ -415,7 +417,7 @@ export function startStandaloneManager(input: {
     reason?: 'result-unknown' | 'insecure-context',
     interruptedTransport = false,
     openUnavailable = false,
-    startupTransport?: 'open' | 'bootstrap',
+    startupTransport?: 'open' | 'bootstrap' | 'resume',
   ) => {
     if (closed) return
     const uncertain = reason === 'result-unknown' || removeBindings?.canQuiesce() === false
@@ -427,6 +429,8 @@ export function startStandaloneManager(input: {
     const retryableOpen = initialIdle && openUnavailable
     const retryableOpenTransport = initialIdle && startupTransport === 'open'
     const retryableBootstrap = initialIdle && startupTransport === 'bootstrap'
+    const retryableResumeTransport = !uncertain && resumeId !== undefined && sessionToken === undefined
+      && startupTransport === 'resume'
     const refresh = !uncertain && resumeId !== undefined && (
       interruptedTransport && admissionConfirmed
         && lifecycle?.canResume() === true && removeBindings?.canRecoverAfterTransport() === true
@@ -446,6 +450,8 @@ export function startStandaloneManager(input: {
             ? 'open-interrupted'
             : retryableBootstrap
             ? 'bootstrap-interrupted'
+            : retryableResumeTransport
+            ? 'resume-interrupted'
             : refresh
             ? 'refresh'
             : undefined,
@@ -744,7 +750,20 @@ export function startStandaloneManager(input: {
           if (navigating && canPreserveResume()) void close(true)
           else fail(undefined, reason === 'poll-transport')
         },
-        onQuiesced: fail,
+        onQuiesced: () => {
+          if (closed) return
+          // The owner accepted the quiescence receipt only after the runtime,
+          // bindings and resources were retired. They are intentionally closed,
+          // so querying canQuiesce() here would incorrectly report an unknown write.
+          const canResume = resumeId !== undefined
+          if (!notified) {
+            notified = true
+            try {
+              input.onUnavailable?.(canResume ? 'owner-quiesced' : undefined)
+            } catch { /* presentation cannot keep a retired session alive */ }
+          }
+          void close(canResume)
+        },
       })
       const admitted = await pump.admitted
       settleRendererAdmission(admitted && !closed)
@@ -766,6 +785,8 @@ export function startStandaloneManager(input: {
             ? 'open'
             : error instanceof ManagerBootstrapTransportError
             ? 'bootstrap'
+            : error instanceof ManagerResumeTransportError
+            ? 'resume'
             : undefined,
         )
       }

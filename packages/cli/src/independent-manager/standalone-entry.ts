@@ -5,7 +5,8 @@ import type { StandaloneStartupFailure } from '../renderer/manager/standalone-st
 // Show Host chrome immediately; the owner still controls every business operation.
 let startup = createStandaloneStartup(document)
 let stopped = false
-let retriedInitial = false
+let retryCount = 0
+let recovering = false
 window.addEventListener('pagehide', () => stopped = true, { once: true })
 const showUnavailable = (reason?: StandaloneStartupFailure) => {
   delete document.documentElement.dataset.cordisxManagerReady
@@ -17,26 +18,42 @@ function start(): void {
   let failed = false
   let manager!: ReturnType<typeof startStandaloneManager>
   const unavailable = (
-    reason?: StandaloneStartupFailure | 'open-refused' | 'open-interrupted' | 'bootstrap-interrupted',
+    reason?:
+      | StandaloneStartupFailure
+      | 'open-refused'
+      | 'open-interrupted'
+      | 'bootstrap-interrupted'
+      | 'resume-interrupted'
+      | 'owner-quiesced',
   ) => {
     failed = true
+    const resume = reason === 'owner-quiesced' || reason === 'refresh'
+    if (resume) {
+      recovering = true
+      retryCount = 0
+      delete document.documentElement.dataset.cordisxManagerReady
+    }
+    const retryable = reason === 'open-refused' || reason === 'open-interrupted'
+      || reason === 'bootstrap-interrupted' || reason === 'resume-interrupted'
     if (
-      (reason === 'open-refused' || reason === 'open-interrupted' || reason === 'bootstrap-interrupted')
-      && !retriedInitial && !stopped
-      && !startup.disposed
+      !stopped && (resume || retryable && retryCount < (recovering ? 40 : 1) && !startup.disposed)
     ) {
-      retriedInitial = true
+      if (!resume) retryCount++
       // The client starts its confirmed-retirement close after this callback.
       queueMicrotask(() => {
         if (stopped) return
         void manager.close().then(() => {
-          if (!stopped) start()
+          if (stopped) return
+          if (startup.disposed) startup = createStandaloneStartup(document)
+          setTimeout(() => {
+            if (!stopped) start()
+          }, recovering ? 500 : 0)
         })
       })
       return
     }
     showUnavailable(
-      reason === 'open-refused' || reason === 'open-interrupted' || reason === 'bootstrap-interrupted'
+      retryable || resume
         ? 'refresh'
         : reason,
     )
@@ -46,6 +63,8 @@ function start(): void {
     if (!ready || failed || stopped) return
     try {
       if (startup.connected()) {
+        recovering = false
+        retryCount = 0
         document.documentElement.dataset.cordisxManagerReady = 'true'
         return
       }

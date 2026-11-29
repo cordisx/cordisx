@@ -555,8 +555,8 @@ it('does not acknowledge quiescence while a permission write awaits its result',
   }
 })
 
-it('revokes bindings and resources before acknowledging an owner quiescence command', async () => {
-  const test = fixture({ controlledPoll: true })
+it('preserves a safe resume after the owner confirms quiescence', async () => {
+  const test = fixture({ controlledPoll: true, issueResume: true })
   try {
     expect(await test.manager.ready).toBe(true)
     await vi.waitFor(() => expect(test.pollStarted()).toBe(true))
@@ -574,7 +574,10 @@ it('revokes bindings and resources before acknowledging an owner quiescence comm
     expect(test.runtime.dispose).toHaveBeenCalledOnce()
     expect(test.registry.dispose).toHaveBeenCalledOnce()
     expect((test.win as unknown as Record<string, unknown>).__cordisxConfigRequestV1).toBeUndefined()
-    expect(test.fetch.mock.calls.some(call => call[0] === '/api/renderer/close')).toBe(true)
+    expect(test.unavailable).toHaveBeenCalledExactlyOnceWith('owner-quiesced')
+    expect(test.win.sessionStorage.getItem('cordisx-manager-resume-id')).toBe('f'.repeat(64))
+    const close = test.fetch.mock.calls.find(call => call[0] === '/api/renderer/close')!
+    expect(JSON.parse(String(close[1].body))).toEqual({ preserveResume: true })
   } finally {
     await test.manager.close()
     test.dom.window.close()
