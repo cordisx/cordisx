@@ -1,4 +1,5 @@
-import { randomBytes, timingSafeEqual } from 'node:crypto'
+import { createHash, randomBytes, timingSafeEqual } from 'node:crypto'
+import type { ManagerRecoveryStore } from './manager-recovery-store.js'
 
 const idPattern = /^[a-f0-9]{64}$/u
 const cookieName = 'cordisx_manager_resume'
@@ -8,8 +9,9 @@ const limit = 64
 
 type Grant = {
   readonly id: string
-  readonly secret: string
+  readonly verifier: string
   readonly session: string
+  expiresAt: number
   parkedUntil?: number
   retirement?: Promise<boolean>
   consuming?: boolean
@@ -25,7 +27,29 @@ export class ManagerSessionResumeGrants {
   private readonly grants = new Map<string, Grant>()
   private readonly sessions = new Map<string, string>()
 
-  constructor(private readonly secure = false) {}
+  constructor(private readonly secure = false, private readonly storage?: ManagerRecoveryStore) {
+    if (!storage) return
+    const now = Date.now()
+    for (const saved of storage.grants()) {
+      if (saved.expiresAt <= now) continue
+      const grant: Grant = {
+        ...saved,
+        session: randomBytes(32).toString('hex'),
+        parkedUntil: saved.expiresAt,
+        retirement: Promise.resolve(true),
+      }
+      this.grants.set(grant.id, grant)
+      this.sessions.set(grant.session, grant.id)
+    }
+  }
+
+  private get grace(): number {
+    return this.storage ? 8 * 60 * 60_000 : graceMs
+  }
+
+  private persist(): void {
+    this.storage?.replace([...this.grants.values()].map(({ id, verifier, expiresAt }) => ({ id, verifier, expiresAt })))
+  }
 
   private cookie(value: string): string {
     return this.secure ? value + '; Secure' : value
@@ -34,6 +58,7 @@ export class ManagerSessionResumeGrants {
   private forget(grant: Grant): void {
     if (this.grants.get(grant.id) === grant) this.grants.delete(grant.id)
     if (this.sessions.get(grant.session) === grant.id) this.sessions.delete(grant.session)
+    this.persist()
   }
 
   private prune(): void {
@@ -43,15 +68,21 @@ export class ManagerSessionResumeGrants {
     }
   }
 
-  private authenticate(id: string, header: string | undefined): Grant | undefined {
+  private authenticate(
+    id: string,
+    header: string | undefined,
+  ): { readonly grant: Grant; readonly secret: string } | undefined {
     if (!idPattern.test(id)) return undefined
     const grant = this.grants.get(id)
     const values = (header ?? '').split(';').map(item => item.trim())
       .filter(item => item.startsWith(`${cookieName}=`)).map(item => item.slice(cookieName.length + 1))
     const value = values.length === 1 ? values[0]! : ''
     return grant && idPattern.test(value)
-        && timingSafeEqual(Buffer.from(value, 'hex'), Buffer.from(grant.secret, 'hex'))
-      ? grant
+        && timingSafeEqual(
+          createHash('sha256').update(Buffer.from(value, 'hex')).digest(),
+          Buffer.from(grant.verifier, 'hex'),
+        )
+      ? { grant, secret: value }
       : undefined
   }
 
@@ -68,13 +99,26 @@ export class ManagerSessionResumeGrants {
       if (!parked) throw new Error('manager-resume-limit')
       this.forget(parked)
     }
-    const grant = { id: randomBytes(32).toString('hex'), secret: randomBytes(32).toString('hex'), session }
+    const secret = randomBytes(32).toString('hex')
+    const grant = {
+      id: randomBytes(32).toString('hex'),
+      verifier: createHash('sha256').update(Buffer.from(secret, 'hex')).digest('hex'),
+      session,
+      expiresAt: Date.now() + this.grace,
+    }
     this.grants.set(grant.id, grant)
     this.sessions.set(session, grant.id)
+    try {
+      this.persist()
+    } catch (error) {
+      this.grants.delete(grant.id)
+      this.sessions.delete(session)
+      throw error
+    }
     return {
       id: grant.id,
       cookie: this.cookie(
-        `${cookieName}=${grant.secret}; Path=/api/session/resume/${grant.id}; HttpOnly; SameSite=Strict`,
+        `${cookieName}=${secret}; Path=/api/session/resume/${grant.id}; HttpOnly; SameSite=Strict`,
       ),
     }
   }
@@ -83,8 +127,18 @@ export class ManagerSessionResumeGrants {
     const id = this.sessions.get(session)
     const grant = id === undefined ? undefined : this.grants.get(id)
     if (!grant || grant.parkedUntil !== undefined) return
-    grant.parkedUntil = Date.now() + graceMs
+    grant.parkedUntil = Math.min(grant.expiresAt, Date.now() + this.grace)
     grant.retirement = retirement
+  }
+
+  /** Extend an active browser's recovery window without a write on every poll. */
+  touch(session: string): void {
+    if (!this.storage) return
+    const id = this.sessions.get(session)
+    const grant = id === undefined ? undefined : this.grants.get(id)
+    if (!grant || grant.parkedUntil !== undefined || grant.expiresAt - Date.now() > 7 * 60 * 60_000) return
+    grant.expiresAt = Date.now() + this.grace
+    this.persist()
   }
 
   revoke(session: string): void {
@@ -99,7 +153,7 @@ export class ManagerSessionResumeGrants {
     retire?: (session: string) => Promise<boolean>,
   ): Promise<'pending' | 'denied' | 'accepted'> {
     this.prune()
-    const grant = this.authenticate(id, header)
+    const grant = this.authenticate(id, header)?.grant
     if (!grant || grant.consuming || grant.attempt !== undefined) return 'denied'
     if ((grant.parkedUntil === undefined || grant.retirement === undefined) && retire === undefined) return 'pending'
     grant.consuming = true
@@ -123,7 +177,8 @@ export class ManagerSessionResumeGrants {
     issue: () => Promise<ResumedSession | undefined>,
   ): Promise<'pending' | 'denied' | ResumeExchange> {
     this.prune()
-    const grant = this.authenticate(id, header)
+    const authenticated = this.authenticate(id, header)
+    const grant = authenticated?.grant
     if (!grant || !idPattern.test(attempt) || grant.attempt !== undefined && grant.attempt !== attempt) return 'denied'
     grant.attempt = attempt
     if (grant.consuming) return 'pending'
@@ -152,8 +207,8 @@ export class ManagerSessionResumeGrants {
       return {
         ...issued,
         retryCookie: this.cookie(
-          `${cookieName}=${grant.secret}; Path=/api/session/resume/${grant.id}; HttpOnly; SameSite=Strict; Max-Age=${
-            graceMs / 1_000
+          `${cookieName}=${authenticated.secret}; Path=/api/session/resume/${grant.id}; HttpOnly; SameSite=Strict; Max-Age=${
+            this.grace / 1_000
           }`,
         ),
         ...(previous === undefined ? {} : { previousResumeId: previous.resumeId }),
@@ -182,9 +237,10 @@ export class ManagerSessionResumeGrants {
     return this.cookie(`${cookieName}=; Path=/api/session/resume/${id}; HttpOnly; SameSite=Strict; Max-Age=0`)
   }
 
-  close(): void {
+  close(preserve = false): void {
     this.grants.clear()
     this.sessions.clear()
+    if (!preserve) this.persist()
   }
 }
 

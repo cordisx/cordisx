@@ -6,6 +6,7 @@ import { managerRendererGatewayPaths } from './manager-renderer-gateway.js'
 import { createManagerEntry, recoverManagerEntries, validateManagerEntry } from './manager-entry.js'
 import { openManagerOwner, resolveManagerProfile } from './manager-owner.js'
 import { startManagerWeb } from './manager-web.js'
+import { ManagerRecoveryStore } from './manager-recovery-store.js'
 import { loadManagerDeploymentConfig, type ManagerDeploymentConfig } from './manager-deployment-config.js'
 import { startManagerPublicIngress } from './manager-public-ingress.js'
 import {
@@ -290,9 +291,11 @@ export async function startServiceManager(input: {
         const startedAt = await processStartIdentity(process.pid)
         if (!startedAt) throw new Error('MANAGER_PROCESS_UNVERIFIABLE')
         const instanceToken = randomBytes(32).toString('hex')
+        const recovery = new ManagerRecoveryStore(paths.directory, input.appId, deployment?.publicOrigin)
         const web = await startManagerWeb(owner, {
           rendererGateway: { pid: process.pid, processStartedAt: startedAt, instanceToken },
           onUnavailable: input.onUnavailable,
+          recovery,
           ...(deployment === undefined ? {} : { publicOrigin: deployment.publicOrigin }),
           ...(deployment?.publicConsoleOriginTemplates?.length
             ? { publicConsoleOriginTemplates: deployment.publicConsoleOriginTemplates }
@@ -357,7 +360,7 @@ export async function startServiceManager(input: {
               for (
                 const close of [
                   async () => await ingress?.close(),
-                  async () => await web.close(),
+                  async () => await web.close({ preserveResume: true }),
                   async () => await control.close({ preserveSocket: !same }),
                   async () => {
                     if (same) await removeSupervisorStateIfCurrent(paths, state)

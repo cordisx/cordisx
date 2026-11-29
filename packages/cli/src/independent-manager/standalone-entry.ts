@@ -33,12 +33,14 @@ function start(): void {
       retryCount = 0
       delete document.documentElement.dataset.cordisxManagerReady
     }
+    // A restored tab can begin while the service is still restarting.
+    if (reason === 'resume-interrupted') recovering = true
     const retryable = reason === 'open-refused' || reason === 'open-interrupted'
       || reason === 'bootstrap-interrupted' || reason === 'resume-interrupted'
     if (
-      !stopped && (resume || retryable && retryCount < (recovering ? 60 : 1) && !startup.disposed)
+      !stopped && (resume || retryable && (recovering || retryCount < 1) && !startup.disposed)
     ) {
-      if (!resume) retryCount++
+      if (!resume) retryCount = Math.min(retryCount + 1, 6)
       // The client starts its confirmed-retirement close after this callback.
       queueMicrotask(() => {
         if (stopped) return

@@ -17,7 +17,7 @@ afterEach(() => {
   mocks.startup.mockReset()
 })
 
-function setup(staysRecovering = false) {
+function setup(staysRecovering = false, initiallyPending = false) {
   vi.useFakeTimers()
   const dom = new JSDOM('<!doctype html><html><body></body></html>', { url: 'http://localhost/?host=1' })
   vi.stubGlobal('window', dom.window)
@@ -45,7 +45,9 @@ function setup(staysRecovering = false) {
     const close = vi.fn(async () => {})
     clients.push({ unavailable: onUnavailable, close })
     return {
-      ready: index === 1 || staysRecovering && index > 0 ? new Promise<boolean>(() => {}) : Promise.resolve(true),
+      ready: index === 1 || staysRecovering && index > 0 || initiallyPending && index === 0
+        ? new Promise<boolean>(() => {})
+        : Promise.resolve(true),
       close,
     }
   })
@@ -74,18 +76,34 @@ it.each([
   }
 })
 
-it('continues a safe reconnect past forty attempts with a slower retry interval', async () => {
+it('continues a safe reconnect while the service is unavailable', async () => {
   const { dom, clients } = setup(true)
   try {
     await import('../packages/cli/src/independent-manager/standalone-entry.js')
     await vi.advanceTimersByTimeAsync(0)
     clients[0]!.unavailable('refresh')
     await vi.advanceTimersByTimeAsync(500)
-    for (let index = 1; index <= 45; index++) {
+    for (let index = 1; index <= 80; index++) {
       clients[index]!.unavailable('resume-interrupted')
       await vi.advanceTimersByTimeAsync(index <= 5 ? 500 : 5_000)
     }
-    expect(clients).toHaveLength(47)
+    expect(clients).toHaveLength(82)
+  } finally {
+    dom.window.close()
+  }
+})
+
+it('keeps retrying a restored tab when the service is still restarting', async () => {
+  const { dom, clients } = setup(true, true)
+  try {
+    await import('../packages/cli/src/independent-manager/standalone-entry.js')
+    clients[0]!.unavailable('resume-interrupted')
+    await vi.advanceTimersByTimeAsync(500)
+    for (let index = 1; index <= 65; index++) {
+      clients[index]!.unavailable('resume-interrupted')
+      await vi.advanceTimersByTimeAsync(index < 5 ? 500 : 5_000)
+    }
+    expect(clients).toHaveLength(67)
   } finally {
     dom.window.close()
   }

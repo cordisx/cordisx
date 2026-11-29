@@ -105,14 +105,38 @@ it('starts and retires the configured Web ingress with the service owner', async
     const session = JSON.parse(admitted.body) as { token: string; resumeId: string }
     expect(session.token).toMatch(/^[a-f0-9]{64}$/u)
     expect(admitted.headers['set-cookie']?.[0]).toContain('Secure')
+    const resumeCookie = admitted.headers['set-cookie']![0]!.split(';')[0]!
     expect((await exchange()).status).toBe(401)
     expect(
       (await send('/api/state', {
         headers: { authorization: `Bearer ${session.token}` },
       })).status,
     ).toBe(200)
+    const openRenderer = async (bearer: string) =>
+      await send('/api/renderer/open', {
+        method: 'POST',
+        headers: { origin, authorization: `Bearer ${bearer}`, 'content-type': 'application/json' },
+        body: '{}',
+      })
+    expect((await openRenderer(session.token)).status).toBe(200)
     await run('stop', '--mode', 'service', '--json')
     await expect(send('/')).rejects.toThrow()
+
+    const restarted = JSON.parse((await run('start', '--mode', 'service', '--json')).stdout)
+    owners.push(await captureOwnedService(home))
+    expect(restarted).toMatchObject({ status: 'ready', mode: 'service', webOrigin: origin })
+    expect(restarted.pid).not.toBe(started.pid)
+    const recovered = await send(`/api/session/resume/${session.resumeId}`, {
+      method: 'POST',
+      headers: { origin, cookie: resumeCookie, 'content-type': 'application/json' },
+      body: JSON.stringify({ attempt: 'c'.repeat(64) }),
+    })
+    expect(recovered.status).toBe(200)
+    const next = JSON.parse(recovered.body) as { token: string; resumeId: string }
+    expect(next.token).not.toBe(session.token)
+    expect((await send('/api/state', { headers: { authorization: `Bearer ${next.token}` } })).status).toBe(200)
+    expect((await openRenderer(next.token)).status).toBe(200)
+    await run('stop', '--mode', 'service', '--json')
 
     env.CORDISX_WEB_ENABLED = '0'
     const headless = JSON.parse((await run('start', '--mode', 'service', '--json')).stdout)

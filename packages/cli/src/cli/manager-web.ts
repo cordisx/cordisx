@@ -13,6 +13,8 @@ import { MANAGER_RENDERER_BINDING_WIRE_BYTES } from '../independent-manager/owne
 import { MODEL_SERVICE_SAFE_WRITE_CONTRACT } from '../model-service-contracts.js'
 import { rendererManagementWrite } from '../management/renderer-operation-mode.js'
 import { exchangeManagerSessionResume, ManagerSessionResumeGrants } from './manager-session-resume.js'
+import type { ManagerRecoveryStore } from './manager-recovery-store.js'
+import { listenManagerWeb } from './manager-web-listener.js'
 import { ManagerBootstrapEntries } from './manager-bootstrap-entries.js'
 import { createManagerBrowserSessionIdIssuer } from './manager-browser-session-id.js'
 import { ManagerObservationPolls, observationRequestId } from './manager-observation-polls.js'
@@ -95,6 +97,8 @@ export async function startManagerWeb(owner: ManagerOwner, options: {
   readonly rendererGateway?: ManagerRendererGatewayProof
   /** Browser-facing origin when a separately configured ingress is used. */
   readonly publicOrigin?: string
+  /** Service-owned recovery survives a new owner generation. */
+  readonly recovery?: ManagerRecoveryStore
   /** Browser-facing hostname templates corresponding to the owner's local console listeners. */
   readonly publicConsoleOriginTemplates?: readonly string[]
   /** A service-owned gateway reports a failed listener to its owner. */
@@ -125,7 +129,7 @@ export async function startManagerWeb(owner: ManagerOwner, options: {
     : canonicalManagerBrowserOrigin(options.publicOrigin)
   const sessions = new Map<string, BrowserSession>()
   const browserSessionId = createManagerBrowserSessionIdIssuer(options.rendererGateway)
-  const resumes = new ManagerSessionResumeGrants(publicOrigin?.startsWith('https://') === true)
+  const resumes = new ManagerSessionResumeGrants(publicOrigin?.startsWith('https://') === true, options.recovery)
   const closedSessions = new Map<string, { deadline: number; retired: Promise<boolean> }>()
   let authority = ''
   let managerOrigin = ''
@@ -215,6 +219,7 @@ export async function startManagerWeb(owner: ManagerOwner, options: {
   const revokeUrl = async (url: string) => await bootstraps.revoke(new URL(url).hash.slice(1))
   const touchSession = (token: string, id: string, managedServicesUsed: boolean): BrowserSession => {
     const previous = sessions.get(token)
+    if (previous) resumes.touch(token)
     if (previous) clearTimeout(previous.timer)
     const timer = setTimeout(() => {
       void retireSession(token)
@@ -967,16 +972,7 @@ export async function startManagerWeb(owner: ManagerOwner, options: {
     }
   })
   if (options.onUnavailable) server.on('error', options.onUnavailable)
-  await new Promise<void>((resolve, reject) => {
-    server.once('error', reject)
-    server.listen(0, '127.0.0.1', () => {
-      server.off('error', reject)
-      resolve()
-    })
-  })
-  const address = server.address()
-  if (!address || typeof address === 'string') throw new Error('MANAGER_LISTEN_FAILED')
-  const localOrigin = `http://127.0.0.1:${address.port}`
+  const localOrigin = await listenManagerWeb(server, publicOrigin === undefined ? options.recovery : undefined)
   managerOrigin = publicOrigin ?? localOrigin
   authority = new URL(managerOrigin).host
   return {
@@ -986,11 +982,12 @@ export async function startManagerWeb(owner: ManagerOwner, options: {
     consoleMapping: publicConsoles,
     issueUrl,
     revokeUrl,
-    async close() {
+    async close(input: { readonly preserveResume?: boolean } = {}) {
       publicConsoles?.close()
       await bootstraps.close()
-      await Promise.allSettled([...sessions.keys()].map(token => retireSession(token)))
-      resumes.close()
+      const preserve = input.preserveResume === true && options.recovery !== undefined
+      await Promise.allSettled([...sessions.keys()].map(token => retireSession(token, preserve)))
+      resumes.close(preserve)
       server.closeAllConnections()
       await new Promise<void>((resolve, reject) => server.close(error => error ? reject(error) : resolve()))
     },
