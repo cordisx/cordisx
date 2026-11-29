@@ -9,7 +9,7 @@ import { ownerDeclaredRuntimePolicy } from './owner-adapter-runtime-declaration.
 import { isServiceRendererModelManifest } from './service-renderer-model-manifest.js'
 
 export type ReviewedRuntimePolicy = {
-  readonly record: CordisXPermissionPolicyRecordV2
+  readonly records: readonly CordisXPermissionPolicyRecordV2[]
   readonly digest: `sha256:${string}`
   readonly artifact: { readonly version: string; readonly integrity: `sha256:${string}` }
   readonly moduleGeneration: string
@@ -26,11 +26,12 @@ export async function reviewedRuntimePolicy(input: {
 }): Promise<{ readonly policy: ReviewedRuntimePolicy; readonly activation: DeferredPermissionDecision }> {
   const { decision } = input
   assertDeferredPermissionDecision(input.plan, decision)
-  const [selected] = decision.decisions
+  const selected = decision.decisions.filter(choice => choice.decision === 'allow-persistent')
   const candidateId = decision.binding.requestId
   if (
-    decision.origin !== 'explicit-user' || decision.decisions.length !== 1 || !selected
-    || selected.decision !== 'allow-persistent' || !candidateId
+    decision.origin !== 'explicit-user' || selected.length === 0 || selected.length > 24
+    || decision.decisions.some(choice => choice.decision === 'deny-persistent') || !candidateId
+    || input.requireWebGraph && (selected.length !== 1 || selected[0]?.capability !== 'models.read')
     || !['install', 'update', 'enable'].includes(decision.operation)
   ) throw new Error('renderer-reviewed-model-policy-unavailable')
   const candidate = await input.coordinator.store.loadCandidate(candidateId)
@@ -45,29 +46,41 @@ export async function reviewedRuntimePolicy(input: {
       && !isServiceRendererModelManifest(staged.manifest.runtimeManifest, item.id)
     || !input.current()
   ) throw new Error('renderer-reviewed-model-policy-unavailable')
-  const record = normalizePermissionPolicyRecordV2({
-    $schema: CORDISX_PERMISSION_POLICY_SCHEMA_V2,
-    schemaVersion: 2,
-    key: {
-      profileId: decision.profileId,
-      identity: decision.identity,
-      capability: selected.capability,
-      scope: selected.scope,
-      securityFingerprint: selected.securityFingerprint,
-    },
-    policy: 'allow-persistent',
-  })
-  if (!ownerDeclaredRuntimePolicy({ manifest: staged.manifest.runtimeManifest, pluginId: item.id, record })) {
+  const records = selected.map(choice =>
+    normalizePermissionPolicyRecordV2({
+      $schema: CORDISX_PERMISSION_POLICY_SCHEMA_V2,
+      schemaVersion: 2,
+      key: {
+        profileId: decision.profileId,
+        identity: decision.identity,
+        capability: choice.capability,
+        scope: choice.scope,
+        securityFingerprint: choice.securityFingerprint,
+      },
+      policy: 'allow-persistent',
+    })
+  )
+  if (
+    records.some(record =>
+      !ownerDeclaredRuntimePolicy({
+        manifest: staged.manifest.runtimeManifest,
+        pluginId: item.id,
+        record,
+      })
+    )
+  ) {
     throw new Error('renderer-reviewed-model-policy-unavailable')
   }
   const activation: DeferredPermissionDecision = {
     ...decision,
-    decisions: [{ ...selected, decision: 'allow-once' }],
+    decisions: decision.decisions.map(choice =>
+      choice.decision === 'allow-persistent' ? { ...choice, decision: 'allow-once' as const } : choice
+    ),
   }
   assertDeferredPermissionDecision(input.plan, activation)
   return {
     policy: {
-      record,
+      records,
       digest: item.digest,
       artifact: { version: item.version, integrity: staged.artifactIntegrity ?? staged.digest },
       moduleGeneration: item.moduleGeneration,

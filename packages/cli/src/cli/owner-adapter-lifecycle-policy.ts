@@ -24,13 +24,14 @@ export function createOwnerAdapterLifecyclePolicy(input: {
   } | undefined
 }) {
   return async (context: OwnerAdapterManagementContext, requestId: string, policy: ReviewedRuntimePolicy) => {
+    const first = policy.records[0]
     const runtime = input.runtime()
-    if (!runtime || !context.live()) throw new Error('adapter-reviewed-model-policy-unavailable')
+    if (!runtime || !first || !context.live()) throw new Error('adapter-reviewed-model-policy-unavailable')
     const target = await ownerAdapterInstalledPermissionTarget({
       homeDir: input.homeDir,
       profileId: input.profileId,
       generation: input.generation,
-      pluginId: policy.record.key.identity.pluginId,
+      pluginId: first.key.identity.pluginId,
       context,
       lifecycle: input.lifecycle,
     })
@@ -38,10 +39,10 @@ export function createOwnerAdapterLifecyclePolicy(input: {
       target.isCurrent() && target.digest === policy.digest
       && target.moduleGeneration === policy.moduleGeneration && attachmentEqual(target.artifact, policy.artifact)
       && attachmentEqual(target.ownerIdentity, {
-        id: policy.record.key.identity.pluginId,
-        source: policy.record.key.identity.source,
+        id: first.key.identity.pluginId,
+        source: first.key.identity.source,
       })
-    if (!matches() || !attachmentEqual(target.resolve([policy.record]), [policy.record])) {
+    if (!matches() || !attachmentEqual(target.resolve(policy.records), policy.records)) {
       throw new Error('adapter-reviewed-model-policy-unavailable')
     }
     const expected = await input.loadPolicies()
@@ -69,7 +70,7 @@ export function createOwnerAdapterLifecyclePolicy(input: {
         renderer,
         requestId,
         expected,
-        [policy.record],
+        policy.records,
         consumers,
         target,
         true,
@@ -84,9 +85,9 @@ export function createOwnerAdapterLifecyclePolicy(input: {
             assertCurrent: async () => {
               if (!matches() || !await barrier.isCurrent()) throw new Error('adapter-reviewed-model-policy-unavailable')
             },
-          }, [policy.record])
+          }, policy.records)
         )
-        if (!attachmentEqual(result.records, [policy.record]) || !await barrier.complete(result.policies)) {
+        if (!attachmentEqual(result.records, policy.records) || !await barrier.complete(result.policies)) {
           throw new Error('adapter-reviewed-model-policy-unavailable')
         }
       } catch (error) {

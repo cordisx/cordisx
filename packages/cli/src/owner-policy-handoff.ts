@@ -45,7 +45,7 @@ export function parseOwnerPolicyTransition(
     || typeof item.moduleGeneration !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9._:-]{0,255}$/u.test(item.moduleGeneration)
     || !item.identity || typeof item.identity !== 'object' || Array.isArray(item.identity)
     || !Array.isArray(item.expected) || item.expected.length > 64
-    || !Array.isArray(item.updates) || item.updates.length !== 1
+    || !Array.isArray(item.updates) || item.updates.length === 0 || item.updates.length > 24
     || !Array.isArray(item.candidate) || item.candidate.length > 64
   ) return invalid()
   const identity = item.identity as Record<string, unknown>

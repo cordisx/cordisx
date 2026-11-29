@@ -40,12 +40,12 @@ export function ownerLifecycleReviewOptions(
 ): ReviewOptions | undefined {
   if (options === undefined) return undefined
   const required = plan.declarations.filter(item => item.decisionRequired)
-  const persistent = available && required.length === 1
+  const persistent = available && required.length > 0
     && (target === 'web'
-      ? required[0]!.capability === 'models.read'
-      : ownerRuntimeCapabilities.has(required[0]!.capability))
-    && required[0]!.allowedDecisions.includes('allow-persistent')
-    && required[0]!.allowedDecisions.includes('allow-once')
+      ? required.length === 1 && required[0]!.capability === 'models.read'
+      : required.every(item => ownerRuntimeCapabilities.has(item.capability)))
+    && required.every(item => item.allowedDecisions.includes('allow-once'))
+    && required.some(item => item.allowedDecisions.includes('allow-persistent'))
   return { ...options, sessionOnly: !persistent, ...(persistent ? { allowPersistentOnly: true } : {}) }
 }
 

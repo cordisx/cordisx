@@ -32,4 +32,11 @@ it('offers only supported persistent installation choices for Web and native cli
   expect(ownerLifecycleReviewOptions(other, options, true)).toEqual(options)
   const multiple = { ...plan, declarations: [...plan.declarations, other.declarations[0]!] }
   expect(ownerLifecycleReviewOptions(multiple, options, true)).toEqual(options)
+  const runtime = { ...plan, declarations: [...plan.declarations, task.declarations[0]!] }
+  expect(ownerLifecycleReviewOptions(runtime, options, true)).toEqual(options)
+  expect(ownerLifecycleReviewOptions(runtime, options, true, 'native')).toEqual({
+    sessionOnly: false,
+    requireTrustedEvents: true,
+    allowPersistentOnly: true,
+  })
 })

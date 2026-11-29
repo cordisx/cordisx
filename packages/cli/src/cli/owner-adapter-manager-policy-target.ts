@@ -58,8 +58,9 @@ export function ownerAdapterManagerPolicyTarget(input: {
     ...(input.verifyCurrent === undefined ? {} : { verifyCurrent: input.verifyCurrent }),
     project,
     resolve(records: readonly CordisXPersistedPermissionPolicyRecord[]) {
-      if (!input.isCurrent() || records.length < 1 || records.length > 2) return invalid()
+      if (!input.isCurrent() || records.length < 1 || records.length > 24) return invalid()
       const values = records.map(record => normalizePersistedPermissionPolicyRecord(record))
+      if (values.length > 2 && !values.every(isPermissionPolicyRecordV2)) return invalid()
       for (const record of values) {
         if (!selected(record)) return invalid()
         if (isPermissionPolicyRecordV2(record)) continue

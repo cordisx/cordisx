@@ -414,7 +414,7 @@ export class ServiceRendererIdentityProjection {
     pluginId: string,
     records: readonly unknown[],
   ): readonly CordisXPersistedPermissionPolicyRecord[] {
-    if (context.admitted !== true || !Array.isArray(records) || records.length < 1 || records.length > 2) {
+    if (context.admitted !== true || !Array.isArray(records) || records.length < 1 || records.length > 24) {
       throw new Error('renderer-identity-unavailable')
     }
     const original = this.resolve(context, alias, pluginId)
@@ -424,7 +424,7 @@ export class ServiceRendererIdentityProjection {
     for (const raw of records) {
       const record = normalizePersistedPermissionPolicyRecord(raw)
       if (
-        record.key.profileId !== context.profileId
+        records.length > 2 && !isPermissionPolicyRecordV2(record) || record.key.profileId !== context.profileId
         || record.key.identity.pluginId !== pluginId || record.key.identity.source !== alias
       ) throw new Error('renderer-identity-unavailable')
       if (isPermissionPolicyRecordV2(record)) {

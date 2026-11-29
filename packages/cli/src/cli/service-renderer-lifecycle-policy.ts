@@ -30,7 +30,9 @@ export function createServiceRendererLifecyclePolicy(input: {
   return async (context: ManagerRendererChannelContext, requestId: string, policy: ReviewedRuntimePolicy) => {
     const access = input.bootstrap.permissionAccess
     const expected = access.snapshot(context)
-    const pluginId = policy.record.key.identity.pluginId
+    const first = policy.records[0]
+    if (!first) throw new Error('renderer-reviewed-model-policy-unavailable')
+    const pluginId = first.key.identity.pluginId
     const origin = await fenceManagerOrigin({
       sessions: input.sessions(),
       participants: input.participants,
@@ -45,10 +47,10 @@ export function createServiceRendererLifecyclePolicy(input: {
         access.isCurrentEvidence(evidence) && evidence.kind === 'installed'
         && evidence.digest === policy.digest && evidence.moduleGeneration === policy.moduleGeneration
         && attachmentEqual(evidence.artifact, policy.artifact)
-        && attachmentEqual(evidence.ownerIdentity, { id: pluginId, source: policy.record.key.identity.source })
+        && attachmentEqual(evidence.ownerIdentity, { id: pluginId, source: first.key.identity.source })
       if (!matches()) throw new Error('renderer-reviewed-model-policy-unavailable')
-      const projected = access.project([policy.record], context, pluginId)
-      if (!attachmentEqual(access.resolve(projected, context), [policy.record])) {
+      const projected = access.project(policy.records, context, pluginId)
+      if (!attachmentEqual(access.resolve(projected, context), policy.records)) {
         throw new Error('renderer-reviewed-model-policy-unavailable')
       }
       consumers = await input.reserveOtherConsumers(origin, evidence)
@@ -57,7 +59,7 @@ export function createServiceRendererLifecyclePolicy(input: {
         context,
         requestId,
         expected,
-        [policy.record],
+        policy.records,
         consumers,
         undefined,
         true,
@@ -74,9 +76,9 @@ export function createServiceRendererLifecyclePolicy(input: {
                 throw new Error('renderer-reviewed-model-policy-unavailable')
               }
             },
-          }, [policy.record])
+          }, policy.records)
         )
-        if (!attachmentEqual(result.records, [policy.record]) || !await barrier.complete(result.policies)) {
+        if (!attachmentEqual(result.records, policy.records) || !await barrier.complete(result.policies)) {
           throw new Error('renderer-reviewed-model-policy-unavailable')
         }
       } catch (error) {

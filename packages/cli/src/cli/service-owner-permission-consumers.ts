@@ -151,10 +151,15 @@ export class ServiceOwnerPermissionConsumers {
         if (
           request.profileId !== this.input.profileId || request.ownerGeneration !== this.input.generation
           || !/^[A-Za-z0-9._:-]{1,160}$/u.test(request.requestId) || expected.length > 4096
-          || updates.length !== 1 || !update
-          || !isPermissionPolicyRecordV3(update) && !isPermissionPolicyRecordV2(update)
-          || update.key.profileId !== this.input.profileId || update.key.identity.pluginId !== selected.id
-          || update.key.identity.source !== selected.source
+          || !update || updates.length > 24
+          || (isPermissionPolicyRecordV2(update)
+            ? !updates.every(isPermissionPolicyRecordV2)
+            : !isPermissionPolicyRecordV3(update) || updates.length !== 1)
+          || updates.some(record =>
+            record.key.profileId !== this.input.profileId || record.key.identity.pluginId !== selected.id
+            || record.key.identity.source !== selected.source
+          )
+          || new Set(updates.map(persistedPermissionRecordKey)).size !== updates.length
           || isPermissionPolicyRecordV3(update) && (
               update.key.capability !== 'ui.extension-points.render' || update.key.scope.extensionPoints?.length !== 1
               || !['manager.settings.navigation-items', 'manager.content'].includes(
@@ -168,11 +173,11 @@ export class ServiceOwnerPermissionConsumers {
           throw new Error('service-permission-consumers-unavailable')
         }
         if (nativePeers.length > 0) {
-          const updateKey = persistedPermissionRecordKey(update)
+          const updateKeys = new Set(updates.map(persistedPermissionRecordKey))
           const relevant = (records: readonly CordisXPersistedPermissionPolicyRecord[]) =>
             records.filter(record =>
               isPermissionPolicyRecordV2(update)
-                ? isPermissionPolicyRecordV2(record) && persistedPermissionRecordKey(record) === updateKey
+                ? isPermissionPolicyRecordV2(record) && updateKeys.has(persistedPermissionRecordKey(record))
                 : (
                   isPermissionPolicyRecordV3(record) && record.key.profileId === this.input.profileId
                   && record.key.identity.pluginId === selected.id && record.key.identity.source === selected.source

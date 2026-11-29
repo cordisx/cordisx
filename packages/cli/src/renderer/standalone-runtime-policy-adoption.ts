@@ -58,7 +58,7 @@ export function prepareStandaloneRuntimePolicyAdoption(input: {
     const sorted = (items: Map<string, CordisXPermissionPolicyRecordV2>) =>
       [...items.entries()].sort(([left], [right]) => left.localeCompare(right)).map(([, record]) => record)
     if (
-      updates.size !== 1 || [...expected.keys()].some(key => !updates.has(key))
+      updates.size === 0 || updates.size > 24 || [...expected.keys()].some(key => !updates.has(key))
       || JSON.stringify(sorted(current)) !== JSON.stringify(sorted(expected))
     ) return invalid()
     const merged = new Map(expected)

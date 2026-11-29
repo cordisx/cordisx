@@ -68,11 +68,12 @@ export async function synchronizeServiceRendererPolicies(input: {
       ) throw new Error('renderer-permission-fleet-unavailable')
       const changed = update.policies[0]
       if (!changed) throw new Error('renderer-permission-fleet-unavailable')
+      const updateKeys = new Set(update.policies.map(persistedPermissionRecordKey))
       const relevant = isPermissionPolicyRecordV2(changed)
         ? (records: readonly CordisXPersistedPermissionPolicyRecord[]) =>
           records.filter(record =>
             isPermissionPolicyRecordV2(record)
-            && persistedPermissionRecordKey(record) === persistedPermissionRecordKey(changed)
+            && updateKeys.has(persistedPermissionRecordKey(record))
           )
         : (records: readonly CordisXPersistedPermissionPolicyRecord[]) => records.filter(isPermissionPolicyRecordV3)
       const payload = parseStandalonePolicyHandoff({

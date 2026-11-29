@@ -26,10 +26,17 @@ import { fixture } from './fixtures/service-renderer-bootstrap-fixture.js'
 import { localPackageV5 } from './suites/plugin-lifecycle.fixtures.js'
 
 it.each([
-  { withWeb: false, capability: 'models.read' },
-  { withWeb: true, capability: 'models.read' },
-  { withWeb: false, capability: 'tasks.catalog.read' },
-])('persists a native $capability install review with Web present: $withWeb', async ({ withWeb, capability }) => {
+  { withWeb: false, capabilities: ['models.read'], once: undefined },
+  { withWeb: true, capabilities: ['models.read'], once: undefined },
+  { withWeb: false, capabilities: ['tasks.catalog.read'], once: undefined },
+  { withWeb: false, capabilities: ['models.read', 'tasks.catalog.read'], once: undefined },
+  { withWeb: false, capabilities: ['models.read', 'tasks.catalog.read', 'tasks.create'], once: undefined },
+  { withWeb: false, capabilities: ['models.read', 'tasks.catalog.read'], once: 'tasks.catalog.read' },
+])('persists a native $capabilities install review with Web present: $withWeb', async ({
+  withWeb,
+  capabilities,
+  once,
+}) => {
   let native: OwnerAdapterSessions | undefined
   let f!: Awaited<ReturnType<typeof fixture>>
   const proof = new ManagerPermissionProofAuthority({
@@ -143,11 +150,15 @@ it.each([
     ).toBe(true)
     expect(await admission).toBe(true)
     const source = await localPackageV5(f.root, false, false)
-    if (capability !== 'models.read') {
+    if (capabilities.length !== 1 || capabilities[0] !== 'models.read') {
       const runtimePath = path.join(source, 'runtime.json')
       const packagePath = path.join(source, 'cordisx-package.json')
       const runtime = JSON.parse(await readFile(runtimePath, 'utf8'))
-      runtime.capabilities[0].name = capability
+      runtime.capabilities = capabilities.map(name => ({
+        ...runtime.capabilities[0],
+        name,
+        ...(name === 'tasks.create' ? { scope: { providers: ['codex'], cwdRoots: ['/tmp/fixture'] } } : {}),
+      }))
       const runtimeText = `${JSON.stringify(runtime, null, 2)}\n`
       const pkg = JSON.parse(await readFile(packagePath, 'utf8'))
       pkg.runtimeManifest.digest = `sha256:${createHash('sha256').update(runtimeText).digest('hex')}`
@@ -171,7 +182,8 @@ it.each([
     })
     expect(planned.available).toBe(true)
     const plan = (planned as { value: DeferredPermissionPlan }).value
-    const item = plan.declarations.find(value => value.decisionRequired)!
+    const items = plan.declarations.filter(value => value.decisionRequired)
+    expect(items).toHaveLength(capabilities.length)
     const decision: DeferredPermissionDecision = {
       $schema:
         'https://raw.githubusercontent.com/cordisx/cordisx-protocol/main/schemas/permission-authorization-decision.v7.schema.json',
@@ -182,12 +194,12 @@ it.each([
       profileId: plan.profileId,
       identity: plan.identity,
       binding: plan.binding,
-      decisions: [{
+      decisions: items.map(item => ({
         capability: item.capability,
         scope: item.scope,
         securityFingerprint: item.securityFingerprint,
-        decision: 'allow-persistent',
-      }],
+        decision: item.capability === once ? 'allow-once' : 'allow-persistent',
+      })),
     }
     let done = false
     const applying = native.requestLifecycle(opened.sessionId, opened.grant, {
@@ -353,7 +365,15 @@ it.each([
     await webWorker
     expect(adopted).toBe(true)
     const policies = await loadPolicies()
-    expect(policies).toMatchObject([{ key: { capability }, policy: 'allow-persistent' }])
+    const persisted = capabilities.filter(capability => capability !== once)
+    expect(policies).toHaveLength(persisted.length)
+    expect(policies).toEqual(
+      expect.arrayContaining(
+        persisted.map(capability =>
+          expect.objectContaining({ key: expect.objectContaining({ capability }), policy: 'allow-persistent' })
+        ),
+      ),
+    )
     const saved = policies.find(isPermissionPolicyRecordV2)!
     const active = f.lifecycle.snapshot().active.plugins.find(plugin => plugin.id === staged.manifest.id)!
     expect(f.bootstrap.permissionAccess.runtimeOnceGrants.consumeActivation({
@@ -365,7 +385,10 @@ it.each([
     expect(await journal.recentLifecycle({ id: staged.manifest.id, source: staged.identitySource })).toMatchObject([{
       client: 'codex',
       committedAt: expect.any(String),
-      decisions: [{ capability, decision: 'allow-persistent' }],
+      decisions: expect.arrayContaining(capabilities.map(capability => ({
+        capability,
+        decision: capability === once ? 'allow-once' : 'allow-persistent',
+      }))),
     }])
   } finally {
     broker?.dispose()

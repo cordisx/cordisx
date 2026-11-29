@@ -92,8 +92,7 @@ export function parseStandalonePolicyHandoff(
       persistedPermissionRecordKey(left).localeCompare(persistedPermissionRecordKey(right))
     )
   if (
-    updates.length === 0 || updates.length > 2
-    || isPermissionPolicyRecordV2(updates[0]) && updates.length !== 1
+    updates.length === 0 || updates.length > (isPermissionPolicyRecordV2(updates[0]) ? 24 : 2)
     || [...expected, ...updates, ...candidate].some(record => record.schemaVersion !== updates[0]!.schemaVersion)
     || JSON.stringify(sorted(mergePersistedPermissionPolicies(expected, updates) as Policy[]))
       !== JSON.stringify(sorted(candidate))

@@ -1,5 +1,8 @@
 import { expect, it, vi } from 'vitest'
-import { CORDISX_CAPABILITY_CATALOG_VERSION } from '../packages/cli/src/capability-risk-catalog.js'
+import {
+  CapabilityRiskCatalog,
+  CORDISX_CAPABILITY_CATALOG_VERSION,
+} from '../packages/cli/src/capability-risk-catalog.js'
 import {
   CORDISX_PERMISSION_POLICY_SCHEMA_V2,
   CORDISX_PLUGIN_MANIFEST_SCHEMA_V4,
@@ -17,6 +20,7 @@ import {
 import { STANDALONE_PERMISSION_BINDING_MARKER } from '../packages/cli/src/standalone-permission-contract.js'
 import { createStandaloneRuntimePolicyModel } from '../packages/cli/src/renderer/standalone-runtime-policy-model.js'
 import { bindStandaloneRuntimePolicyReviewer } from '../packages/cli/src/renderer/standalone-runtime-policy-review.js'
+import { prepareStandaloneRuntimePolicyAdoption } from '../packages/cli/src/renderer/standalone-runtime-policy-adoption.js'
 
 const identity = { id: 'demo', source: 'https://example.test/demo' }
 const declaration = { name: 'models.read' as const, required: false, scope: { providers: ['codex'] } }
@@ -33,6 +37,45 @@ const record = (policy: 'ask' | 'allow-persistent' | 'deny-persistent') =>
     },
     policy,
   })
+
+it('adopts a complete policy batch only when every declaration and scope matches', () => {
+  const task = { name: 'tasks.catalog.read' as const, required: false, scope: { providers: ['codex'] } }
+  const taskRecord = normalizePermissionPolicyRecordV2({
+    $schema: CORDISX_PERMISSION_POLICY_SCHEMA_V2,
+    schemaVersion: 2,
+    key: {
+      profileId: 'default',
+      identity: { pluginId: identity.id, source: identity.source },
+      capability: task.name,
+      scope: task.scope,
+      securityFingerprint: permissionSecurityFingerprint(CORDISX_CAPABILITY_CATALOG_VERSION, task),
+    },
+    policy: 'allow-persistent',
+  })
+  const updates = [record('allow-persistent'), taskRecord]
+  const input = {
+    profileId: 'default',
+    identity,
+    declarations: new Map([[declaration.name, declaration], [task.name, task]]),
+    catalog: new CapabilityRiskCatalog(),
+    current: [],
+    expected: [],
+    updates,
+    candidate: updates,
+  }
+  expect(prepareStandaloneRuntimePolicyAdoption(input)).toEqual(updates)
+  const broadened = { ...taskRecord, key: { ...taskRecord.key, scope: {} } }
+  expect(prepareStandaloneRuntimePolicyAdoption({
+    ...input,
+    updates: [updates[0]!, broadened],
+    candidate: [updates[0]!, broadened],
+  })).toBeUndefined()
+  expect(prepareStandaloneRuntimePolicyAdoption({
+    ...input,
+    updates: [updates[0]!, updates[0]!],
+    candidate: [updates[0]!],
+  })).toBeUndefined()
+})
 
 function brokerFor(store: ConstructorParameters<typeof PermissionBroker>[0]) {
   const broker = new PermissionBroker(

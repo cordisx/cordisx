@@ -2,17 +2,23 @@ import { expect, it, vi } from 'vitest'
 import { ManagerRendererCommandPeer } from '../packages/cli/src/cli/manager-renderer-peer.js'
 import { synchronizeServiceRendererPolicies } from '../packages/cli/src/cli/service-renderer-permission-fleet.js'
 import type { CordisXPersistedPermissionPolicyRecord } from '../packages/cli/src/permission-persistence.js'
+import { CORDISX_PERMISSION_POLICY_SCHEMA_V2 } from '../packages/cli/src/permission-contracts.js'
+import { CORDISX_CAPABILITY_CATALOG_VERSION } from '../packages/cli/src/capability-risk-catalog.js'
+import {
+  normalizePermissionPolicyRecordV2,
+  permissionSecurityFingerprint,
+} from '../packages/cli/src/permission-model-v2.js'
 import { exactDomPermissionPolicies } from './helpers/dom-permission.js'
 
 const scope = { homeDigest: 'a'.repeat(64), ownerAppId: 'codex', profileId: 'work', generation: 'owner-1' }
 const originalSource = 'file:///fixture-private/channel'
-function fixture(pluginId = 'channel') {
+function fixture(pluginId = 'channel', overrides?: readonly CordisXPersistedPermissionPolicyRecord[]) {
   const [policy] = exactDomPermissionPolicies(scope.profileId, [{
     id: pluginId,
     entry: '/fixture.js',
     pointIds: ['manager.content'],
   }])
-  const candidate = [{
+  const candidate = overrides ?? [{
     ...policy!,
     key: { ...policy!.key, identity: { ...policy!.key.identity, source: originalSource } },
   }]
@@ -65,6 +71,41 @@ function fixture(pluginId = 'channel') {
     })
   return { peers, targets, fence, run, invalidate: () => current = false }
 }
+
+it('sends every policy in a runtime batch to each scoped Manager', async () => {
+  const declarations = [
+    { name: 'models.read' as const, required: true, scope: { providers: ['codex'] } },
+    { name: 'tasks.catalog.read' as const, required: true, scope: { providers: ['codex'] } },
+  ]
+  const records = declarations.map(declaration =>
+    normalizePermissionPolicyRecordV2({
+      $schema: CORDISX_PERMISSION_POLICY_SCHEMA_V2,
+      schemaVersion: 2,
+      key: {
+        profileId: scope.profileId,
+        identity: { pluginId: 'fixture-service', source: originalSource },
+        capability: declaration.name,
+        scope: declaration.scope,
+        securityFingerprint: permissionSecurityFingerprint(CORDISX_CAPABILITY_CATALOG_VERSION, declaration),
+      },
+      policy: 'allow-persistent',
+    })
+  )
+  const f = fixture('fixture-service', records)
+  try {
+    const pending = f.run()
+    const commands = await Promise.all(f.peers.map(async peer => await peer.next()))
+    for (const [index, command] of commands.entries()) {
+      const payload = command!.payload as { updates: typeof records }
+      expect(payload.updates.map(record => record.key.capability)).toEqual(['models.read', 'tasks.catalog.read'])
+      expect(JSON.stringify(payload)).not.toContain(originalSource)
+      expect(acknowledge(f.peers[index]!, command!)).toBe(true)
+    }
+    expect(await pending).toBe(true)
+  } finally {
+    for (const peer of f.peers) peer.close()
+  }
+})
 
 function acknowledge(peer: ManagerRendererCommandPeer, command: NonNullable<Awaited<ReturnType<typeof peer.next>>>) {
   const payload = command.payload as { handoffId: string; moduleGeneration: string }
