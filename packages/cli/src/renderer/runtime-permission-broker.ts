@@ -16,7 +16,7 @@ export const createRuntimeBroker = (runtimeScope: RuntimeClosureScope) => {
       document,
       undefined,
       standalone
-        ? { sessionOnly: true, requireTrustedEvents: true, externalStyles: true, hideManage: true }
+        ? { sessionOnlyForUnverified: true, requireTrustedEvents: true, externalStyles: true, hideManage: true }
         : runtimeScope.metadata()!.ownerPermissionSnapshot === true
         ? native && review
           ? { sessionOnlyForUnverified: true, requireTrustedEvents: true }
@@ -25,7 +25,13 @@ export const createRuntimeBroker = (runtimeScope: RuntimeClosureScope) => {
     )
     : undefined
   const nativePrompt = !standalone && review && ordinary ? nativePermissionPrompt(ordinary, review) : undefined
-  const webPrompt = standalone && review && ordinary ? standalonePermissionPrompt(ordinary, review) : undefined
+  const webPrompt = standalone && review && ordinary
+    ? standalonePermissionPrompt(
+      ordinary,
+      review,
+      () => runtimeScope.metadata()!.standaloneReviewSession?.isAdmitted?.() === true,
+    )
+    : undefined
   const broker = new PermissionBroker(
     runtimeScope.permissionStore()!,
     standalone ? { request: async () => 'deny' as const } : new BrowserPermissionPrompt(

@@ -314,7 +314,7 @@ export interface CordisXRuntimeMetadata {
   /** Owner-selected configured graphs that support coordinated persistent UI review. */
   readonly standaloneConfiguredPluginPolicyReview?: readonly string[]
   /** Host-private owner and resource check supplied by the standalone session. */
-  readonly standaloneReviewSession?: () => Promise<boolean>
+  readonly standaloneReviewSession?: (() => Promise<boolean>) & { readonly isAdmitted?: () => boolean }
   readonly standaloneWriteUncertain?: (source?: 'permission-policy') => void
   /** One-shot Host registration; removed before metadata reaches runtime or plugins. */
   readonly standalonePolicyAdopter?: (adopt: StandaloneDomPolicyAdopter) => void

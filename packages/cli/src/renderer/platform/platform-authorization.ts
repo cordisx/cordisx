@@ -663,6 +663,7 @@ export abstract class PlatformAuthorizationBroker extends PlatformAuthorizationV
         decision = await Promise.race([
           this.promptV2?.request(plan, identity, {
             ownerReviewEligible: registration.artifact !== undefined,
+            ownerPolicyEligible: this.visibility?.visible(registration.generation) !== false,
             ...(registration.artifact === undefined ? {} : {
               ownerReviewArtifact: {
                 version: registration.artifact.version,

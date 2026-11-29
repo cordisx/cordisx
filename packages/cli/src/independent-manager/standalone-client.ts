@@ -599,7 +599,7 @@ export function startStandaloneManager(input: {
         return 'unavailable'
       }
       const isSessionCurrent = async (): Promise<boolean> => await checkSession() === 'current'
-      const verifyReviewSession = async (): Promise<boolean> => {
+      const verifyReviewSession = Object.assign(async (): Promise<boolean> => {
         if (!await rendererAdmission || closed || !resourceAuth || lifecycle?.canResume() !== true) return false
         if (await resourceAuth.isBound() !== true) {
           fail()
@@ -608,7 +608,7 @@ export function startStandaloneManager(input: {
         const current = await isSessionCurrent()
         if (!current) fail()
         return current && !closed && lifecycle?.canResume() === true
-      }
+      }, { isAdmitted: () => admissionConfirmed && !closed })
       resourceAuth = (input.createResourceAuth ?? createManagerResourceAuthClient)({
         window: browser,
         sessionToken: token,

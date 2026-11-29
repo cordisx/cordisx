@@ -21,6 +21,7 @@ import {
 } from '../packages/cli/src/renderer/platform.js'
 import { prepareStandaloneRuntimePolicyAdoption } from '../packages/cli/src/renderer/standalone-runtime-policy-adoption.js'
 import { nativePermissionPrompt } from '../packages/cli/src/renderer/native-permission-prompt.js'
+import { standalonePermissionPrompt } from '../packages/cli/src/renderer/standalone-runtime-prompt.js'
 
 const profileId = 'default', generation = 'owner-1', moduleGeneration = 'module-1'
 const identity = { id: 'demo', source: 'file:///fixture.js' }
@@ -48,6 +49,46 @@ const record = normalizePermissionPolicyRecordV2({
     securityFingerprint: permissionSecurityFingerprint(catalog.version, declaration),
   },
   policy: 'allow-persistent',
+})
+
+it('offers a saved Web runtime decision only after the service admits the page', async () => {
+  const plan = buildPermissionAuthorizationPlanV2({
+    planId: 'runtime-web',
+    operation: 'runtime',
+    profileId,
+    identity: { pluginId: identity.id, source: identity.source },
+    binding: { operationId: 'runtime-web', runtimeGeneration: generation, moduleGeneration },
+    declarations: [declaration],
+    policies: [],
+    contextFor: () => ({
+      operation: 'runtime',
+      providerKind: 'current-connection',
+      providerTrust: 'configured',
+      availability: 'supported',
+    }),
+  }, catalog)
+  const view = new PermissionAuthorizationViewModel(plan)
+  view.select('tasks.create', 'allow-persistent')
+  const choice = view.confirm()
+  if (choice.status !== 'confirmed' || choice.decision.schemaVersion !== 2) throw new Error('fixture failed')
+  let admitted = false
+  const ordinary = { request: vi.fn(async () => choice.decision) }
+  const prompt = standalonePermissionPrompt(ordinary, { dispose() {} } as never, () => admitted)
+  const cleanup = vi.fn()
+  const authorize = vi.fn(async () => cleanup)
+  prompt.bindRuntimeDecision(authorize)
+  const artifact = { version: '1.0.0', integrity: `sha256:${'c'.repeat(64)}` as const }
+  const context = { ownerReviewEligible: true, ownerReviewArtifact: artifact }
+  expect(await prompt.request(plan, identity, context)).toBeUndefined()
+  expect(ordinary.request).toHaveBeenLastCalledWith(plan, identity, { ownerReviewEligible: false })
+  expect(authorize).not.toHaveBeenCalled()
+  admitted = true
+  const result = await prompt.request(plan, identity, context)
+  expect(result).toEqual(choice.decision)
+  expect(ordinary.request).toHaveBeenLastCalledWith(plan, identity, { ownerReviewEligible: true })
+  prompt.releaseRuntimeDecision?.(choice.decision)
+  expect(cleanup).toHaveBeenCalledOnce()
+  prompt.dispose?.()
 })
 
 it('synchronizes only a declared exact target and makes it available for settings', async () => {

@@ -49,6 +49,12 @@ export function nativePermissionPrompt(
         const decision = await ordinary.request(plan, identity, context)
         if (closed || active.get(key) !== request || !decision) return undefined
         if (plan.operation !== 'runtime' || context?.ownerReviewEligible === false) return decision
+        if (
+          context?.ownerPolicyEligible === false
+          && decision.decisions.some(item => item.decision.endsWith('-persistent'))
+        ) {
+          return undefined
+        }
         if (!runtimeDecision) return undefined
         const accepted = await runtimeDecision(plan, decision, context?.ownerReviewArtifact)
         if (closed || active.get(key) !== request) {

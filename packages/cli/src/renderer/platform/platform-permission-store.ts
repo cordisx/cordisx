@@ -301,6 +301,7 @@ export interface PermissionAuthorizationPromptV2 {
     identity: CordisXPluginIdentity,
     context?: {
       readonly ownerReviewEligible: boolean
+      readonly ownerPolicyEligible?: boolean
       readonly ownerReviewArtifact?: { readonly version: string; readonly integrity: `sha256:${string}` }
     },
   ): Promise<CordisXPermissionAuthorizationDecisionV2 | undefined>
@@ -460,11 +461,12 @@ export class BrowserPermissionAuthorizationPromptV2 implements PermissionAuthori
   async request(
     plan: CordisXPermissionAuthorizationPlanV2,
     identity: CordisXPluginIdentity,
-    context?: { readonly ownerReviewEligible: boolean },
+    context?: { readonly ownerReviewEligible: boolean; readonly ownerPolicyEligible?: boolean },
   ): Promise<CordisXPermissionAuthorizationDecisionV2 | undefined> {
     const result = await this.dialog.show(
       new PermissionAuthorizationViewModel(plan, {
-        sessionOnly: this.sessionOnly || this.sessionOnlyForUnverified && context?.ownerReviewEligible !== true,
+        sessionOnly: this.sessionOnly || this.sessionOnlyForUnverified
+            && (context?.ownerReviewEligible !== true || context.ownerPolicyEligible === false),
         allowPersistentOnly: this.allowPersistentOnly,
       }),
       {

@@ -78,9 +78,15 @@ export function prepareStandalonePolicyRuntime(metadata: CordisXRuntimeMetadata)
         ) throw new Error('Native runtime permission review is unavailable')
         if (
           metadata.hostKind === 'standalone'
-          && !standaloneRuntimePrompt(broker)?.bindRuntimeDecision(async (plan, decision, artifact) =>
-            once ? await once.authorizeWebRuntime(standalonePermissionSigner, artifact, plan, decision) : false
-          )
+          && !standaloneRuntimePrompt(broker)?.bindRuntimeDecision(async (plan, decision, artifact) => {
+            const choice = decision.decisions[0]?.decision
+            if (choice === 'allow-persistent' || choice === 'deny-persistent') {
+              return await metadata.standaloneReviewSession?.() === true
+                ? standalonePermissionSigner.noteRuntimeDecision(plan, decision, artifact) ?? false
+                : false
+            }
+            return once ? await once.authorizeWebRuntime(standalonePermissionSigner, artifact, plan, decision) : false
+          })
         ) throw new Error('Standalone runtime permission review is unavailable')
       }
       standalonePolicyAdopter?.(async input => {
