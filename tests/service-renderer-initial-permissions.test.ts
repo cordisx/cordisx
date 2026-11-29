@@ -186,6 +186,12 @@ it('admits modern UI or model graphs with optional Sessions while rejecting requ
     scope: { sessionIds: { kind: 'host-route-param', routeId: 'session.timeline', param: 'sessionId' } },
   }
   const model = { name: 'models.read', required: true, scope: { providers: ['codex'] } }
+  const optionalUsage = { name: 'usage.read', required: false, scope: { profile: 'current' } }
+  const optionalInteraction = {
+    name: 'ui.extension-points.interact',
+    required: false,
+    scope: { extensionPoints: ['composer.frame.overlay'], events: ['drag'] },
+  }
   const ui = {
     name: 'ui.extension-points.render',
     required: true,
@@ -204,12 +210,26 @@ it('admits modern UI or model graphs with optional Sessions while rejecting requ
     serviceModules: [],
     managedServiceResources: [],
   }
-  for (const capabilities of [[session, ui], [session, model, ui]]) {
+  for (
+    const capabilities of [
+      [session, ui],
+      [session, model, ui],
+      [session, ui, optionalUsage],
+      [session, model, ui, optionalInteraction],
+    ]
+  ) {
     const candidate = { ...prepared, manifest: { ...prepared.manifest, runtimeManifest: { ...runtime, capabilities } } }
     vi.mocked(loadStagedPluginPackage).mockResolvedValueOnce(candidate as never)
     expect(await loadServiceRendererPackage('/fixture', item)).toBe(candidate)
   }
-  for (const capabilities of [[{ ...session, required: true }, ui], [{ ...session, required: true }, model]]) {
+  for (
+    const capabilities of [
+      [{ ...session, required: true }, ui],
+      [{ ...session, required: true }, model],
+      [session, model, { ...optionalUsage, required: true }],
+      [session, model, { ...optionalInteraction, required: true }],
+    ]
+  ) {
     vi.mocked(loadStagedPluginPackage).mockResolvedValueOnce({
       ...prepared,
       manifest: { ...prepared.manifest, runtimeManifest: { ...runtime, capabilities } },

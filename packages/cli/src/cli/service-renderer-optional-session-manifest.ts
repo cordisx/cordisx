@@ -16,6 +16,12 @@ export const unavailableOptionalAgentCapabilities: ReadonlySet<string> = new Set
   'approvals.answer',
 ])
 
+/** These native-only services can be declared as optional in a Web graph. */
+export const unavailableOptionalVisualCapabilities: ReadonlySet<string> = new Set([
+  'ui.extension-points.interact',
+  'usage.read',
+])
+
 export function isServiceRendererOptionalSessionManifest(value: unknown, pluginId: string): boolean {
   try {
     if (
@@ -27,7 +33,8 @@ export function isServiceRendererOptionalSessionManifest(value: unknown, pluginI
     return manifest.capabilities.some(capability => unavailableOptionalAgentCapabilities.has(capability.name))
       && manifest.capabilities.every(capability =>
         capability.name === 'ui.extension-points.render'
-        || capability.required === false && unavailableOptionalAgentCapabilities.has(capability.name)
+        || capability.required === false && (unavailableOptionalAgentCapabilities.has(capability.name)
+            || unavailableOptionalVisualCapabilities.has(capability.name))
       )
   } catch {
     return false

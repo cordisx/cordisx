@@ -1,7 +1,10 @@
 import { normalizePluginManifest } from '../renderer/platform/platform-manifest.js'
 import { serviceRendererReviewedInstallCapabilities } from '../service-renderer-capabilities.js'
 import { isRuntimeExactRequestDeclaration } from '../runtime-exact-request-permissions.js'
-import { unavailableOptionalAgentCapabilities } from './service-renderer-optional-session-manifest.js'
+import {
+  unavailableOptionalAgentCapabilities,
+  unavailableOptionalVisualCapabilities,
+} from './service-renderer-optional-session-manifest.js'
 
 /** Require only operations with an owner-backed Web path; writes remain unavailable during staging. */
 export function isServiceRendererModelManifest(value: unknown, pluginId: string): boolean {
@@ -25,7 +28,8 @@ export function isServiceRendererModelManifest(value: unknown, pluginId: string)
           : serviceRendererReviewedInstallCapabilities.has(capability.name)
           ? Object.keys(capability.scope).every(key => ['providers', 'cwdRoots', 'sessions'].includes(key))
           : capability.name === 'ui.extension-points.render'
-            || capability.required === false && unavailableOptionalAgentCapabilities.has(capability.name)
+            || capability.required === false && (unavailableOptionalAgentCapabilities.has(capability.name)
+                || unavailableOptionalVisualCapabilities.has(capability.name))
       )
   } catch {
     return false

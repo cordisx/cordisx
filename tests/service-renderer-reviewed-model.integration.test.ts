@@ -56,6 +56,12 @@ async function localModelPackageV13(root: string): Promise<string> {
         required: false,
         scope: { sessionIds: { kind: 'host-route-param', routeId: 'session.timeline', param: 'sessionId' } },
       },
+      {
+        name: 'ui.extension-points.interact',
+        required: false,
+        scope: { extensionPoints: ['composer.frame.overlay'], events: ['drag'] },
+      },
+      { name: 'usage.read', required: false, scope: { profile: 'current' } },
     ],
   })
   const packageFile = path.join(source, 'cordisx-package.json')
@@ -446,6 +452,7 @@ it.each(
             )
             await broker.authorizeActivationV7(identity, payload.authorizationDecision, 'install')
             if (version === 13) {
+              expect(await broker.authorizeUsage(identity)).toBe(false)
               const connection = { connectionId: 'fixture', generation: 1 }
               const route = {
                 kind: 'host-route' as const,
