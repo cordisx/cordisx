@@ -1,12 +1,7 @@
 import { normalizePluginManifest } from '../renderer/platform/platform-manifest.js'
 import { serviceRendererReviewedInstallCapabilities } from '../service-renderer-capabilities.js'
 import { isRuntimeExactRequestDeclaration } from '../runtime-exact-request-permissions.js'
-
-const unavailableOptional = new Set([
-  'sessions.get',
-  'sessions.read',
-  'sessions.subscribe',
-])
+import { unavailableOptionalAgentCapabilities } from './service-renderer-optional-session-manifest.js'
 
 /** Require only operations with an owner-backed Web path; writes remain unavailable during staging. */
 export function isServiceRendererModelManifest(value: unknown, pluginId: string): boolean {
@@ -20,7 +15,7 @@ export function isServiceRendererModelManifest(value: unknown, pluginId: string)
     return manifest.capabilities.some(capability => serviceRendererReviewedInstallCapabilities.has(capability.name))
       && manifest.capabilities.every(capability =>
         isRuntimeExactRequestDeclaration(capability)
-          ? serviceRendererReviewedInstallCapabilities.has(capability.name) || unavailableOptional.has(capability.name)
+          ? serviceRendererReviewedInstallCapabilities.has(capability.name)
           : capability.name === 'models.read'
           ? Object.keys(capability.scope).every(key => key === 'providers')
           : capability.name === 'tasks.catalog.read'
@@ -30,7 +25,7 @@ export function isServiceRendererModelManifest(value: unknown, pluginId: string)
           : serviceRendererReviewedInstallCapabilities.has(capability.name)
           ? Object.keys(capability.scope).every(key => ['providers', 'cwdRoots', 'sessions'].includes(key))
           : capability.name === 'ui.extension-points.render'
-            || capability.required === false && unavailableOptional.has(capability.name)
+            || capability.required === false && unavailableOptionalAgentCapabilities.has(capability.name)
       )
   } catch {
     return false

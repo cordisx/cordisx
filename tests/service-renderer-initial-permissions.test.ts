@@ -136,7 +136,7 @@ it('admits service-free model reads with a provider-only scope', async () => {
   }
 })
 
-it('admits optional read-only Session declarations without admitting required or mutating capabilities', async () => {
+it('admits optional Agent and Session declarations without granting unavailable runtime operations', async () => {
   const value = staged()
   const scope = { sessionIds: { kind: 'host-route-param', routeId: 'session.timeline', param: 'sessionId' } }
   const runtime = {
@@ -145,11 +145,13 @@ it('admits optional read-only Session declarations without admitting required or
     id: item.id,
     name: 'Session fixture',
     services: [],
-    capabilities: ['sessions.get', 'sessions.read', 'sessions.subscribe'].map(name => ({
-      name,
-      required: false,
-      scope,
-    })),
+    capabilities: ['sessions.get', 'sessions.read', 'sessions.subscribe', 'agents.create', 'approvals.answer'].map(
+      name => ({
+        name,
+        required: false,
+        scope,
+      }),
+    ),
   }
   const optional = {
     ...value,
@@ -163,7 +165,7 @@ it('admits optional read-only Session declarations without admitting required or
   for (
     const capabilities of [
       [{ name: 'sessions.get', required: true, scope }],
-      [{ name: 'agents.create', required: false, scope: {} }],
+      [{ name: 'agents.create', required: true, scope }],
       [{ name: 'sessions.subscribe', required: false, scope: { sessionIds: '*' } }],
       [],
     ]

@@ -46,6 +46,16 @@ async function localModelPackageV13(root: string): Promise<string> {
         required: false,
         scope: { sessionIds: { kind: 'host-route-param', routeId: 'session.timeline', param: 'sessionId' } },
       },
+      {
+        name: 'agents.create',
+        required: false,
+        scope: { sessionIds: { kind: 'host-route-param', routeId: 'session.timeline', param: 'sessionId' } },
+      },
+      {
+        name: 'approvals.answer',
+        required: false,
+        scope: { sessionIds: { kind: 'host-route-param', routeId: 'session.timeline', param: 'sessionId' } },
+      },
     ],
   })
   const packageFile = path.join(source, 'cordisx-package.json')
@@ -335,6 +345,10 @@ it.each(
         listTasks: async () => ({
           ok: true,
           value: {
+            contract: 'cordisx.platform-session-page/v1',
+            schemaVersion: 1,
+            query: { providerIds: ['codex'] },
+            snapshotId: 'fixture-page',
             sessions: [
               { ref: { providerId: 'codex', remoteSessionId: 'allowed' }, cwd: '/work' },
               { ref: { providerId: 'other', remoteSessionId: 'hidden' }, cwd: '/work' },
@@ -431,6 +445,37 @@ it.each(
               { version: staged.manifest.version, integrity: staged.artifactIntegrity ?? staged.digest },
             )
             await broker.authorizeActivationV7(identity, payload.authorizationDecision, 'install')
+            if (version === 13) {
+              const connection = { connectionId: 'fixture', generation: 1 }
+              const route = {
+                kind: 'host-route' as const,
+                active: true as const,
+                owner: { source: identity.source, pluginId: identity.id },
+                routeId: 'session.timeline',
+                routeInstanceId: 'fixture-route',
+                path: '/session/:sessionId',
+                params: { sessionId: 'fixture-session' },
+              }
+              broker.replaceAgentRuntimeConnection(connection)
+              broker.replaceAgentRuntimeRouteScope(route)
+              for (const capability of ['agents.create', 'approvals.answer'] as const) {
+                expect(
+                  await broker.authorizeAgentRuntime({
+                    identity,
+                    capability,
+                    sessionId: route.params.sessionId,
+                    scopeSource: {
+                      kind: 'host-route',
+                      routeInstanceId: route.routeInstanceId,
+                      routeId: route.routeId,
+                      path: route.path,
+                      params: route.params,
+                    },
+                    connection,
+                  }),
+                ).toEqual({ authorized: false })
+              }
+            }
             await fiber
             const ctx = root.extend({ [CORDISX_PLUGIN_ID]: identity.id, [CORDISX_PLUGIN_SOURCE]: identity.source })
             if (optionalTask) expect(ctx.platform.status().supportedCapabilities).not.toContain('tasks.control')

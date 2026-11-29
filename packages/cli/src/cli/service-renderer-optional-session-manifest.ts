@@ -1,6 +1,21 @@
 import { normalizePluginManifest } from '../renderer/platform/platform-manifest.js'
 
-/** Optional Session declarations do not create a standalone Session transport. */
+/** Optional runtime declarations do not create a standalone Agent/Session transport. */
+export const unavailableOptionalAgentCapabilities: ReadonlySet<string> = new Set([
+  'agents.create',
+  'agents.resume',
+  'agents.get',
+  'agents.message.submit',
+  'agents.message.cancel',
+  'agents.cancel',
+  'agents.live.subscribe',
+  'sessions.get',
+  'sessions.read',
+  'sessions.subscribe',
+  'approvals.request',
+  'approvals.answer',
+])
+
 export function isServiceRendererOptionalSessionManifest(value: unknown, pluginId: string): boolean {
   try {
     if (
@@ -9,11 +24,10 @@ export function isServiceRendererOptionalSessionManifest(value: unknown, pluginI
     ) return false
     const manifest = normalizePluginManifest(value, pluginId)
     if (manifest.schemaVersion === 1 || manifest.services.length !== 0) return false
-    const sessionNames = ['sessions.get', 'sessions.read', 'sessions.subscribe']
-    return manifest.capabilities.some(capability => sessionNames.includes(capability.name))
+    return manifest.capabilities.some(capability => unavailableOptionalAgentCapabilities.has(capability.name))
       && manifest.capabilities.every(capability =>
         capability.name === 'ui.extension-points.render'
-        || capability.required === false && sessionNames.includes(capability.name)
+        || capability.required === false && unavailableOptionalAgentCapabilities.has(capability.name)
       )
   } catch {
     return false
