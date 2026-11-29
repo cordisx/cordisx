@@ -7,6 +7,9 @@ const unavailableOptional = new Set([
   'tasks.control',
   'turns.submit',
   'turns.control',
+  'sessions.get',
+  'sessions.read',
+  'sessions.subscribe',
 ])
 
 /** Optional unbridged operations remain unavailable while model reads use the service. */

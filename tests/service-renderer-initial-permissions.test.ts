@@ -2,6 +2,7 @@ import { beforeEach, expect, it, vi } from 'vitest'
 import { CORDISX_PLUGIN_MANIFEST_SCHEMA_V14 } from '../packages/cli/src/launcher/latest-runtime-manifest.js'
 import { CORDISX_PLUGIN_MANIFEST_SCHEMA_V11 } from '../packages/cli/src/usage-permissions.js'
 import { CORDISX_PLUGIN_MANIFEST_SCHEMA_V5 } from '../packages/cli/src/permission-contracts.js'
+import { CORDISX_PLUGIN_MANIFEST_SCHEMA_V13 } from '../packages/cli/src/runtime-exact-request-permissions.js'
 import { loadStagedPluginPackage } from '../packages/cli/src/launcher/plugin-package.js'
 import {
   inspectServiceRendererInitialPackage,
@@ -170,6 +171,46 @@ it('admits optional read-only Session declarations without admitting required or
     vi.mocked(loadStagedPluginPackage).mockResolvedValueOnce({
       ...optional,
       manifest: { ...optional.manifest, runtimeManifest: { ...runtime, capabilities } },
+    } as never)
+    await expect(loadServiceRendererPackage('/fixture', item)).rejects.toThrow('renderer-projection-plugin-unsupported')
+  }
+})
+
+it('admits modern UI or model graphs with optional Sessions while rejecting required Sessions', async () => {
+  const value = staged()
+  const session = {
+    name: 'sessions.get',
+    required: false,
+    scope: { sessionIds: { kind: 'host-route-param', routeId: 'session.timeline', param: 'sessionId' } },
+  }
+  const model = { name: 'models.read', required: true, scope: { providers: ['codex'] } }
+  const ui = {
+    name: 'ui.extension-points.render',
+    required: true,
+    scope: { extensionPoints: ['composer.frame.overlay'] },
+  }
+  const runtime = {
+    $schema: CORDISX_PLUGIN_MANIFEST_SCHEMA_V13,
+    schemaVersion: 13,
+    id: item.id,
+    services: [],
+    capabilities: [session, ui],
+  }
+  const prepared = {
+    ...value,
+    manifest: { ...value.manifest, runtimeManifest: runtime },
+    serviceModules: [],
+    managedServiceResources: [],
+  }
+  for (const capabilities of [[session, ui], [session, model, ui]]) {
+    const candidate = { ...prepared, manifest: { ...prepared.manifest, runtimeManifest: { ...runtime, capabilities } } }
+    vi.mocked(loadStagedPluginPackage).mockResolvedValueOnce(candidate as never)
+    expect(await loadServiceRendererPackage('/fixture', item)).toBe(candidate)
+  }
+  for (const capabilities of [[{ ...session, required: true }, ui], [{ ...session, required: true }, model]]) {
+    vi.mocked(loadStagedPluginPackage).mockResolvedValueOnce({
+      ...prepared,
+      manifest: { ...prepared.manifest, runtimeManifest: { ...runtime, capabilities } },
     } as never)
     await expect(loadServiceRendererPackage('/fixture', item)).rejects.toThrow('renderer-projection-plugin-unsupported')
   }

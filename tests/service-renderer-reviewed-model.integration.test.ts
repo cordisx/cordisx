@@ -33,7 +33,19 @@ async function localModelPackageV13(root: string): Promise<string> {
   const source = await localPackageV4(root)
   const runtimeFile = path.join(source, 'runtime.json')
   const runtime = JSON.parse(await readFile(runtimeFile, 'utf8'))
-  const text = JSON.stringify({ ...runtime, $schema: CORDISX_PLUGIN_MANIFEST_SCHEMA_V13, schemaVersion: 13 })
+  const text = JSON.stringify({
+    ...runtime,
+    $schema: CORDISX_PLUGIN_MANIFEST_SCHEMA_V13,
+    schemaVersion: 13,
+    capabilities: [
+      ...runtime.capabilities,
+      {
+        name: 'sessions.get',
+        required: false,
+        scope: { sessionIds: { kind: 'host-route-param', routeId: 'session.timeline', param: 'sessionId' } },
+      },
+    ],
+  })
   const packageFile = path.join(source, 'cordisx-package.json')
   const manifest = JSON.parse(await readFile(packageFile, 'utf8'))
   manifest.$schema = PLUGIN_PACKAGE_SCHEMA_V13
