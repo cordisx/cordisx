@@ -358,7 +358,9 @@ export async function install(
             try {
               const value = await (async () => {
                 if (remoteOwnerDocuments) {
-                  return await remoteOwnerDocuments.request(support.parseOwnerDocumentBindingRequest(parsed))
+                  return await remoteOwnerDocuments.request(
+                    isNativeAgentSessionRequest(parsed) ? parsed : support.parseOwnerDocumentBindingRequest(parsed),
+                  )
                 }
                 const local = ownerDocuments
                 if (!local) throw new Error('owner document authority is unavailable')

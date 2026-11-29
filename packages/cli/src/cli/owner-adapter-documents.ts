@@ -10,6 +10,11 @@ import { OwnerDocumentStore } from '../launcher/owner-document-store.js'
 import { loadStagedPluginPackage } from '../launcher/plugin-package.js'
 import type { CordisXPluginActivationRecordV1 } from '../plugin-lifecycle-contracts.js'
 import type { OwnerAdapterDocumentContext } from './owner-adapter-sessions.js'
+import {
+  isNativeAgentSessionRequest,
+  isNativeSessionBootstrapRead,
+  NativeAgentSessionBridge,
+} from '../launcher/native-agent-session-rpc.js'
 
 /** The service owns durable documents; native sessions supply only an owner-issued principal. */
 export function createOwnerAdapterDocuments(input: {
@@ -27,19 +32,28 @@ export function createOwnerAdapterDocuments(input: {
       plugin.source ?? pathToFileURL(plugin.entry).href,
     ]),
   )
+  let nativeQueue: Promise<unknown> = Promise.resolve()
   return async (value: unknown, context: OwnerAdapterDocumentContext): Promise<unknown> => {
-    const request = parseOwnerDocumentBindingRequest(value)
-    const write = request.operation === 'replace'
-    const principal = verifyOwnerDocumentPrincipalToken(context.secret, request.token)
+    const native = isNativeAgentSessionRequest(value)
+    const request = native ? value as Record<string, unknown> : parseOwnerDocumentBindingRequest(value)
+    const write = native ? !isNativeSessionBootstrapRead(request) : request.operation === 'replace'
+    const unavailable = () => {
+      if (native) throw new Error('native Session owner unavailable')
+      return ownerDocumentBridgeError()
+    }
+    const principal = verifyOwnerDocumentPrincipalToken(
+      context.secret,
+      typeof request.token === 'string' ? request.token : '',
+    )
     if (
       !context.current(write) || !principal || principal.profileId !== input.profileId
       || principal.generation !== input.generation
-    ) return ownerDocumentBridgeError()
+    ) return unavailable()
     let snapshot: ReturnType<typeof input.snapshot>
     try {
       snapshot = structuredClone(input.snapshot())
     } catch {
-      return ownerDocumentBridgeError()
+      return unavailable()
     }
     const current = () => {
       try {
@@ -51,26 +65,42 @@ export function createOwnerAdapterDocuments(input: {
     const identity = principal.identity
     if (configured.get(identity.pluginId) !== identity.source) {
       const plugin = snapshot.active.plugins.find(item => item.id === identity.pluginId && item.enabled)
-      if (!plugin || plugin.moduleGeneration !== principal.moduleGeneration) return ownerDocumentBridgeError()
+      if (!plugin || plugin.moduleGeneration !== principal.moduleGeneration) return unavailable()
       const staged = await loadStagedPluginPackage(input.homeDir, plugin.digest).catch(() => undefined)
       if (
         !staged || staged.identitySource !== identity.source || staged.manifest.id !== plugin.id
         || staged.manifest.version !== plugin.version
         || !attachmentEqual(staged.manifest.dependencies, plugin.dependencies)
-      ) return ownerDocumentBridgeError()
+      ) return unavailable()
     }
-    if (!current()) return ownerDocumentBridgeError()
+    if (!current()) return unavailable()
+    if (native) {
+      const work = nativeQueue.then(async () => {
+        if (!current()) throw new Error('native Session owner unavailable')
+        const bridge = new NativeAgentSessionBridge({
+          secret: context.secret,
+          profileId: input.profileId,
+          generation: input.generation,
+          store,
+          principalAllowed: candidate => current() && attachmentEqual(candidate, principal),
+        })
+        return await bridge.handle(request)
+      })
+      nativeQueue = work.catch(() => undefined)
+      return await work
+    }
+    const document = parseOwnerDocumentBindingRequest(request)
     const scope = { profileId: input.profileId, identity }
-    if (request.operation === 'load') {
-      const result = await store.load(scope, request.documentId)
+    if (document.operation === 'load') {
+      const result = await store.load(scope, document.documentId)
       return current() ? result : ownerDocumentBridgeError()
     }
     return await store.replace({
       scope,
-      documentId: request.documentId,
-      expectedRevision: request.expectedRevision!,
-      schemaVersion: request.schemaVersion!,
-      value: request.value,
+      documentId: document.documentId,
+      expectedRevision: document.expectedRevision!,
+      schemaVersion: document.schemaVersion!,
+      value: document.value,
       commitAllowed: current,
     })
   }

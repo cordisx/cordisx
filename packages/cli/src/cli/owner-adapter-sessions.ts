@@ -12,6 +12,7 @@ import { processIdentityStatus } from './supervisor-state.js'
 import { parseMarketplaceArtifactBindingRequest } from '../launcher/marketplace-artifact.js'
 import { createOwnerPolicySigner } from './owner-policy-signature.js'
 import { type OwnerPolicyTransition, parseOwnerPolicyTransition } from '../owner-policy-handoff.js'
+import { isNativeSessionBootstrapRead } from '../launcher/native-agent-session-rpc.js'
 
 type Snapshot = Readonly<{ active: CordisXPluginActivationRecordV1; registryEpoch: number }>
 type Session = {
@@ -328,7 +329,7 @@ export class OwnerAdapterSessions {
     const operation = payload && typeof payload === 'object' && !Array.isArray(payload)
       ? (payload as Record<string, unknown>).operation
       : undefined
-    const read = operation === 'load'
+    const read = operation === 'load' || isNativeSessionBootstrapRead(payload)
     return await this.invoke(sessionId, grant, payload, this.input.document, read, true)
   }
 

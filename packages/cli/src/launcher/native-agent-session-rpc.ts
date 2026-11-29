@@ -77,6 +77,12 @@ export function isNativeAgentSessionRequest(value: unknown): boolean {
     && String(value.operation).startsWith('native-session-')
 }
 
+/** Bootstrap may restore its own Session index before renderer admission. */
+export function isNativeSessionBootstrapRead(value: unknown): boolean {
+  return !!value && typeof value === 'object' && !Array.isArray(value)
+    && (value as Record<string, unknown>).operation === 'native-session-list'
+}
+
 /** One owner-scoped native Session record, backed by the existing locked CAS document store. */
 export class NativeAgentSessionBridge {
   private queue: Promise<unknown> = Promise.resolve()

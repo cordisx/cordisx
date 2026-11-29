@@ -4,6 +4,13 @@ import { expect, it, vi } from 'vitest'
 import { OwnerAdapterClient } from '../packages/cli/src/cli/owner-adapter-client.js'
 import { dispatchOwnerAdapterRpcOperation } from '../packages/cli/src/cli/owner-adapter-rpc.js'
 import { OwnerAdapterSessions } from '../packages/cli/src/cli/owner-adapter-sessions.js'
+import { createOwnerAdapterDocuments } from '../packages/cli/src/cli/owner-adapter-documents.js'
+import { issueOwnerDocumentPrincipalToken } from '../packages/cli/src/launcher/owner-document-rpc.js'
+import {
+  isNativeAgentSessionRequest,
+  issueNativeSessionHostToken,
+} from '../packages/cli/src/launcher/native-agent-session-rpc.js'
+import type { CordisXConfigPlugin } from '../packages/cli/src/launcher/config.js'
 import { requestSupervisorPing, startSupervisorControlServer } from '../packages/cli/src/cli/supervisor-control.js'
 import {
   effectiveConfigFingerprint,
@@ -40,6 +47,19 @@ it('connects two native sessions to one authenticated service and reports owner 
   const artifactStarted = vi.fn()
   const artifactCancelled = vi.fn()
   const documentWrites = vi.fn()
+  const identity = { source: 'https://example.test/plugin', pluginId: 'fixture' }
+  const documents = createOwnerAdapterDocuments({
+    homeDir,
+    profileId,
+    generation,
+    configured: [{
+      id: identity.pluginId,
+      source: identity.source,
+      entry: '/fixture.js',
+      enabled: true,
+    }] as CordisXConfigPlugin[],
+    snapshot: () => snapshot,
+  })
   const sessions = new OwnerAdapterSessions({
     scope: { homeDigest: 'b'.repeat(64), ownerAppId: appId, profileId, generation },
     adapter: { appId, adapterId: 'codex-desktop' },
@@ -48,7 +68,8 @@ it('connects two native sessions to one authenticated service and reports owner 
     attach: async peer => {
       expect(await peer.request('synchronize', snapshot)).toEqual(snapshot)
     },
-    document: async value => {
+    document: async (value, context) => {
+      if (isNativeAgentSessionRequest(value)) return await documents(value, context)
       if ((value as { operation?: unknown }).operation === 'replace') {
         documentWrites()
         throw new Error('receipt lost after commit')
@@ -103,10 +124,36 @@ it('connects two native sessions to one authenticated service and reports owner 
     expect(first.snapshot).toEqual(snapshot)
     expect(second.snapshot).toEqual(snapshot)
     expect(first.rendererId).not.toBe(second.rendererId)
+    const nativeRequest = (client: OwnerAdapterClient, operation: string, input: Record<string, unknown> = {}) => ({
+      version: 1,
+      requestId: 'fixture',
+      token: issueOwnerDocumentPrincipalToken(client.documentSecret, {
+        profileId,
+        generation,
+        moduleGeneration: 'module-1',
+        identity,
+      }),
+      nativeToken: issueNativeSessionHostToken({ secret: client.documentSecret, profileId, generation }),
+      operation,
+      ...input,
+    })
+    expect(await first.documentBinding(nativeRequest(first, 'native-session-list'))).toEqual([])
+    await expect(first.documentBinding(nativeRequest(first, 'native-session-save-binding', {
+      sessionId: 'agent',
+      threadId: 'thread',
+      completedTurns: 0,
+    }))).rejects.toThrow()
     const handle = async (command: { payload: unknown }) => ({ ok: true as const, value: command.payload })
     expect(await first.modelServicesRead()).toEqual({ status: 'rejected', code: 'unavailable' })
     expect(await first.admit(handle)).toBe(true)
     expect(await second.admit(handle)).toBe(true)
+    await first.documentBinding(nativeRequest(first, 'native-session-save-binding', {
+      sessionId: 'agent',
+      threadId: 'thread',
+      completedTurns: 0,
+    }))
+    expect(await second.documentBinding(nativeRequest(second, 'native-session-list')))
+      .toMatchObject([{ sessionId: 'agent', threadId: 'thread' }])
     expect(await first.modelServicesRead()).toEqual({ status: 'ok', revision: 'owner-revision', services: [] })
     await expect(first.documentBinding({ operation: 'replace' })).resolves.toEqual({
       status: 'unavailable',

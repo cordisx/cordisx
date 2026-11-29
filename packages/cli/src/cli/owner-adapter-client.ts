@@ -21,6 +21,7 @@ import type { OwnerAdapterRpcOperation } from './owner-adapter-rpc.js'
 import { parseMarketplaceArtifactBindingRequest } from '../launcher/marketplace-artifact.js'
 import { ownerDocumentBridgeError } from '../launcher/owner-document-rpc.js'
 import { ownerDocumentWriteResultUnknown } from '../durable-document-contracts.js'
+import { isNativeAgentSessionRequest, isNativeSessionBootstrapRead } from '../launcher/native-agent-session-rpc.js'
 import type { ModelServicesReadResult } from '../model-service-contracts.js'
 
 type Snapshot = Readonly<{
@@ -265,8 +266,9 @@ export class OwnerAdapterClient {
   }
 
   async document(payload: unknown): Promise<unknown> {
-    const read = payload && typeof payload === 'object' && !Array.isArray(payload)
-      && (payload as Record<string, unknown>).operation === 'load'
+    const read = isNativeSessionBootstrapRead(payload)
+      || payload && typeof payload === 'object' && !Array.isArray(payload)
+        && (payload as Record<string, unknown>).operation === 'load'
     if (this.closed || !this.admitted && !read) throw new Error('adapter-owner-unavailable')
     const result = valueOf(await this.request({ ...this.operation('document'), payload }, this.controller.signal))
     if (this.closed || !this.admitted && !read) throw new Error('adapter-owner-result-unknown')
@@ -275,6 +277,7 @@ export class OwnerAdapterClient {
 
   /** Preserve the possibility of a commit when the renderer loses the owner's receipt. */
   async documentBinding(payload: unknown): Promise<unknown> {
+    if (isNativeAgentSessionRequest(payload)) return await this.document(payload)
     try {
       return await this.document(payload)
     } catch {
