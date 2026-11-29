@@ -12,7 +12,6 @@ import type { PluginGenerationGraphLease } from '../launcher/plugin-generation-a
 import { attachmentEqual, type RendererAttachmentIdentity } from '../launcher/renderer-lifecycle-peer.js'
 import type { PluginRuntimeMutation } from '../launcher/plugin-lifecycle-model.js'
 import type { PluginManagementRpcOperation } from '../launcher/management-rpc.js'
-import { createStandaloneRuntimeGraph } from '../launcher/standalone-runtime-graph.js'
 import type { OwnerRendererLifecycle } from './owner-renderer-lifecycle.js'
 import type { CordisXPersistedPermissionPolicyRecord } from '../permission-persistence.js'
 import { STANDALONE_PERMISSION_BINDING_MARKER } from '../standalone-permission-contract.js'
@@ -25,6 +24,7 @@ import { ManagerRendererWriteLifetimes } from './manager-renderer-write-lifetime
 import { ManagerRendererReadLifetimes } from './manager-renderer-read-lifetimes.js'
 import { prepareServiceRendererConfiguredGraphs } from './service-renderer-configured-graphs.js'
 import {
+  composeServiceRendererPlugins,
   prepareServiceRendererInstalledGraphs,
   projectInstalledPermissionSettings,
 } from './service-renderer-installed-graphs.js'
@@ -53,6 +53,7 @@ import { createServiceRendererManagementPlans } from './service-renderer-managem
 import { serviceRendererBootstrapStatus } from './service-renderer-bootstrap-status.js'
 import { closeBootstrapFences } from './service-renderer-bootstrap-cleanup.js'
 import { createServiceRendererBootstrapChannel } from './service-renderer-bootstrap-channel.js'
+import { projectOwnerAgentPolicySessions } from './service-renderer-agent-policy-sessions.js'
 import { ServiceRendererDocuments } from './service-renderer-documents.js'
 import {
   type ConfiguredChannelHandoffResult,
@@ -779,21 +780,20 @@ export class ServiceRendererBootstrap {
           projectedPolicies = settings.policies
           projectedPlugins = settings.plugins
         }
-        const config: CordisXConfig = {
-          ...entry.config,
-          plugins: [
-            ...projectedPlugins.map(plugin => {
-              if (!plugin.enabled || plugin.standaloneUnavailable) return plugin
-              const graph = byPlugin.get(plugin.id)
-              if (!graph) throw new Error('renderer-bootstrap-graphs-invalid')
-              return { ...plugin, runtimeGraph: createStandaloneRuntimeGraph(graph, managerOrigin) }
-            }),
+        projectedPlugins = await projectOwnerAgentPolicySessions(this.input, entry, context, projectedPlugins)
+        if (!this.current(rendererId, entry)) throw new Error('renderer-bootstrap-stale')
+        const config: CordisXConfig = composeServiceRendererPlugins(
+          entry.config,
+          projectedPlugins,
+          byPlugin,
+          managerOrigin,
+          [
             ...disabledConfigured.map(disabledConfiguredPlugin),
             ...unavailableConfigured.map(unavailableConfiguredPlugin),
             ...configuredPlugins.map(item => item.plugin),
             ...(configured === undefined ? [] : [configured.plugin]),
           ],
-        }
+        )
         const managedServiceUICapabilities = entry.managedOwners.size === 0
           ? undefined
           : this.managedServiceUI?.projectInitial(context, entry.managedOwners)

@@ -98,6 +98,8 @@ export interface CordisXConfigPlugin {
   readonly standalonePermissionManifest?:
     | CordisXPluginManifestV4
     | import('../channel-exact-request-permissions.js').CordisXPluginManifestV16
+  /** Owner-issued exact Session IDs for the standalone policy settings view. */
+  readonly standalonePolicySessions?: readonly string[]
   /** Host-private launch-scoped browser graph; never accepted from configuration files. */
   readonly runtimeGraph?: {
     readonly moduleGeneration: string

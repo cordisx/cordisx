@@ -32,6 +32,7 @@ import { normalizePluginManifest } from '../renderer/platform/platform-manifest.
 import { CORDISX_PLUGIN_MANIFEST_SCHEMA_V5 } from '../permission-contracts.js'
 import { isChannelExactRequestDeclaration } from '../channel-exact-request-permissions.js'
 import { isRuntimeExactRequestDeclaration } from '../runtime-exact-request-permissions.js'
+import { validAgentRuntimeSessionId } from '../renderer/platform/platform-permission-types.js'
 
 /** Owner-private, per-session admission; never populated from a browser request. */
 export interface StandaloneOwnerAttachment {
@@ -188,6 +189,14 @@ async function assertStandaloneOwner(
   ) throw new Error('Standalone Manager owner scope is invalid')
   const configuredPackages = config.plugins.filter(plugin => plugin.package !== undefined)
   for (const plugin of config.plugins) {
+    if (
+      plugin.standalonePolicySessions !== undefined && (
+        !plugin.enabled || plugin.package === undefined || owner.installedPermissionPolicy !== true
+        || !Array.isArray(plugin.standalonePolicySessions) || plugin.standalonePolicySessions.length > 48
+        || !plugin.standalonePolicySessions.every(validAgentRuntimeSessionId)
+        || new Set(plugin.standalonePolicySessions).size !== plugin.standalonePolicySessions.length
+      )
+    ) throw new Error('Standalone Manager Session policy projection is invalid')
     if (plugin.standalonePermissionManifest !== undefined) {
       if (
         plugin.standaloneUnavailable !== true || !plugin.enabled || plugin.package === undefined
@@ -521,6 +530,9 @@ export async function buildRendererCompositionSource(
       const unavailablePermissionField = attachedStandalone && plugin.standalonePermissionManifest !== undefined
         ? `, standalonePermissionManifest: ${JSON.stringify(plugin.standalonePermissionManifest)}`
         : ''
+      const policySessionsField = attachedStandalone && plugin.standalonePolicySessions !== undefined
+        ? `, standalonePolicySessions: ${JSON.stringify(plugin.standalonePolicySessions)}`
+        : ''
       const installedGraphField = attachedStandalone && plugin.package !== undefined && graphModule !== undefined
         ? ', standaloneInstalledGraph: true'
         : ''
@@ -548,7 +560,7 @@ export async function buildRendererCompositionSource(
         JSON.stringify(plugin.source ?? pathToFileURL(plugin.entry).href)
       }, enabled: ${plugin.enabled}, config: ${JSON.stringify(plugin.config)}, revision: ${
         plugin.revision ?? 0
-      }${readmeField}${readmesField}${documentsField}${manifestField}${packageField}${distributionField}${developmentField}${artifactGenerationField}${configuredGraphField}${unavailableField}${unavailablePermissionField}${installedGraphField}${moduleField}${isolatedArtifactField} }`
+      }${readmeField}${readmesField}${documentsField}${manifestField}${packageField}${distributionField}${developmentField}${artifactGenerationField}${configuredGraphField}${unavailableField}${unavailablePermissionField}${policySessionsField}${installedGraphField}${moduleField}${isolatedArtifactField} }`
     }).join(',')
   }]`
   const providers = [

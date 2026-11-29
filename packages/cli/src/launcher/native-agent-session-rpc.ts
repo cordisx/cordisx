@@ -96,6 +96,36 @@ export async function nativeSessionOwnerHasSession(input: {
     return false
   }
 }
+
+/** List only the owner's valid persisted Sessions, without exposing native thread bindings. */
+export async function nativeSessionOwnerSessionIds(input: {
+  readonly homeDir: string
+  readonly profileId: string
+  readonly identity: OwnerDocumentIdentity
+}): Promise<readonly string[]> {
+  try {
+    const store = new OwnerDocumentStore(input.homeDir)
+    const scope = nativeSessionStoreScope(input.profileId, input.identity)
+    const index = await store.load(scope, INDEX)
+    if (index.status !== 'loaded') return []
+    const entries = record(index.snapshot.value).sessionIds
+    if (!Array.isArray(entries) || entries.length > 48) return []
+    const ids = entries.map(value => id(value))
+    if (new Set(ids).size !== ids.length) return []
+    const valid: string[] = []
+    for (const sessionId of ids) {
+      const saved = await store.load(scope, key(sessionId))
+      if (saved.status !== 'loaded') continue
+      try {
+        parsed(saved.snapshot.value, sessionId)
+        valid.push(sessionId)
+      } catch { /* An incomplete or corrupt Session is not a policy target. */ }
+    }
+    return valid
+  } catch {
+    return []
+  }
+}
 export function isNativeAgentSessionRequest(value: unknown): boolean {
   return !!value && typeof value === 'object' && 'operation' in value
     && String(value.operation).startsWith('native-session-')

@@ -142,6 +142,7 @@ it('shows an observed route Session and applies a received policy without revivi
   }
   const broker = new PermissionBroker(new MemoryPermissionPolicyStore(), { request: async () => 'deny' })
   broker.register(identity, manifest, { pluginId: identity.id, moduleGeneration: 'module-1' })
+  broker.observeOwnerAgentSessions(identity, ['session-a'])
   const route = {
     kind: 'host-route' as const,
     active: true as const,
@@ -151,7 +152,6 @@ it('shows an observed route Session and applies a received policy without revivi
     path: '/room/session-a',
     params: { sessionId: 'session-a' },
   }
-  broker.replaceAgentRuntimeRouteScope(route)
   const update = agentRuntimePolicyRecord({
     profileId: 'default',
     identity: { pluginId: identity.id, source: identity.source },
@@ -164,6 +164,18 @@ it('shows an observed route Session and applies a received policy without revivi
     scope: { sessionIds: ['session-a'] },
     policy: 'ask',
   }))
+  const connection = { connectionId: 'fixture', generation: 1 }
+  broker.replaceAgentRuntimeConnection(connection)
+  expect(
+    await broker.authorizeAgentRuntime({
+      identity,
+      capability: 'approvals.answer',
+      sessionId: 'session-a',
+      connection,
+      scopeSource: route,
+    }),
+  ).toEqual({ authorized: false })
+  broker.replaceAgentRuntimeRouteScope(route)
   broker.revokeAgentRuntimeRoute(route.routeInstanceId)
   expect(
     broker.reviewScopedAgentRuntimePolicy(identity, 'approvals.answer', update.key.securityFingerprint, 'ask').observed,
@@ -180,8 +192,6 @@ it('shows an observed route Session and applies a received policy without revivi
       candidate: [update],
     }),
   ).toBe(true)
-  const connection = { connectionId: 'fixture', generation: 1 }
-  broker.replaceAgentRuntimeConnection(connection)
   expect(
     await broker.authorizeAgentRuntime({
       identity,

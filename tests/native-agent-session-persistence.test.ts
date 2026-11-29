@@ -6,6 +6,7 @@ import {
   issueNativeSessionHostToken,
   NativeAgentSessionBridge,
   nativeSessionOwnerHasSession,
+  nativeSessionOwnerSessionIds,
 } from '../packages/cli/src/launcher/native-agent-session-rpc.js'
 import { OwnerDocumentStore } from '../packages/cli/src/launcher/owner-document-store.js'
 import { issueOwnerDocumentPrincipalToken } from '../packages/cli/src/launcher/owner-document-rpc.js'
@@ -52,6 +53,7 @@ test('native binding and recovery-afterward ledger share authenticated locked pe
       }),
     ).rejects.toThrow('Host native Session authority')
     expect(await call('native-session-load')).toBeNull()
+    expect(await nativeSessionOwnerSessionIds({ homeDir: home, profileId: principal.profileId, identity })).toEqual([])
     expect(
       await nativeSessionOwnerHasSession({
         homeDir: home,
@@ -71,6 +73,15 @@ test('native binding and recovery-afterward ledger share authenticated locked pe
       }),
     )
       .toBe(true)
+    expect(await nativeSessionOwnerSessionIds({ homeDir: home, profileId: principal.profileId, identity }))
+      .toEqual(['original-session'])
+    expect(
+      await nativeSessionOwnerSessionIds({
+        homeDir: home,
+        profileId: principal.profileId,
+        identity: { source: 'file:///owned/other.js', pluginId: 'other' },
+      }),
+    ).toEqual([])
     expect(
       await nativeSessionOwnerHasSession({
         homeDir: home,

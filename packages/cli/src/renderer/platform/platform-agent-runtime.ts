@@ -52,6 +52,40 @@ export abstract class PlatformAgentRuntimeBroker extends PlatformPermissionBroke
     source: AgentTaskScopeSource,
   ) => Promise<boolean>
 
+  /** Settings-only owner readback; this never activates a route or grants a lease. */
+  observeOwnerAgentSessions(identity: CordisXPluginIdentity, sessionIds: readonly string[]): void {
+    const registration = this.registration(identity)
+    if (
+      !registration || registration.manifest.schemaVersion === 1 || !Array.isArray(sessionIds)
+      || sessionIds.length > 48 || !sessionIds.every(validAgentRuntimeSessionId)
+      || new Set(sessionIds).size !== sessionIds.length
+    ) throw new Error('Agent Session policy projection is invalid')
+    let changed = false
+    for (const declaration of registration.manifest.capabilities) {
+      if (!isAgentRuntimePermission(declaration.name)) continue
+      const scope = declaration.scope as Record<string, unknown>
+      if (
+        !isHostRouteSessionScopeBinding(scope.sessionIds) || scope.task !== undefined
+        || scope.taskRequester !== undefined || scope.authorityRequester !== undefined
+      ) continue
+      const key = `${
+        agentRuntimeIdentityKey({ source: identity.source, pluginId: identity.id })
+      }\u0000${scope.sessionIds.routeId}`
+      if (!this.observedAgentRoutes.has(key) && this.observedAgentRoutes.size >= 256) {
+        this.observedAgentRoutes.delete(this.observedAgentRoutes.keys().next().value!)
+      }
+      const sessions = this.observedAgentRoutes.get(key) ?? new Set<string>()
+      for (const id of sessionIds) {
+        if (sessions.has(id)) continue
+        if (sessions.size >= 128) sessions.delete(sessions.values().next().value!)
+        sessions.add(id)
+        changed = true
+      }
+      this.observedAgentRoutes.set(key, sessions)
+    }
+    if (changed) this.changed()
+  }
+
   protected agentRuntimePolicySessionIds(
     registration: Registration,
     capability: AgentRuntimeCapability,

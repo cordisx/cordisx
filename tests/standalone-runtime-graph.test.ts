@@ -150,6 +150,21 @@ it('accepts only owner-issued graph values matching the active package and manag
   }, permissionOptions)
   expect(permissionComposition.source).toContain('standalonePermissionManifest')
   expect(permissionComposition.source).not.toContain(descriptor.entryUrl)
+  const projectedSessions = { ...permissionOnly, standalonePolicySessions: ['session-a'] }
+  await expect(buildRendererCompositionSource({ ...config, plugins: [projectedSessions] }, options))
+    .rejects.toThrow('Session policy projection is invalid')
+  const sessionComposition = await buildRendererCompositionSource(
+    { ...config, plugins: [projectedSessions] },
+    permissionOptions,
+  )
+  expect(sessionComposition.source).toContain('standalonePolicySessions: ["session-a"]')
+  await expect(
+    buildRendererCompositionSource({
+      ...config,
+      plugins: [{ ...projectedSessions, standalonePolicySessions: ['session-a', 'session-a'] }],
+    }, permissionOptions),
+  )
+    .rejects.toThrow('Session policy projection is invalid')
   await expect(buildRendererCompositionSource({
     ...config,
     plugins: [{ ...permissionOnly, standaloneUnavailable: undefined }],

@@ -352,6 +352,8 @@ export interface RuntimeBrowserPlugin extends Omit<CordisXBrowserPlugin, 'packag
   readonly standaloneUnavailable?: true
   /** Owner-issued declarations used only to review a placeholder's policies. */
   readonly standalonePermissionManifest?: CordisXPluginManifestV4 | CordisXPluginManifestV16
+  /** Owner-issued Session IDs for policy review; never a route or execution lease. */
+  readonly standalonePolicySessions?: readonly string[]
   /** Owner-issued initial graph for an installed package in an independent Host. */
   readonly standaloneInstalledGraph?: true
   /** Source data for one manifest-v5/v6/v7 plugin isolated from the Host renderer. */

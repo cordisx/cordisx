@@ -1,5 +1,7 @@
 import path from 'node:path'
-import type { CordisXConfigPlugin } from '../launcher/config.js'
+import type { CordisXConfig, CordisXConfigPlugin } from '../launcher/config.js'
+import { createStandaloneRuntimeGraph } from '../launcher/standalone-runtime-graph.js'
+import type { ManagerRendererGraph } from '../independent-manager/graph-stage-loader.js'
 import { CORDISX_PLUGIN_MANIFEST_SCHEMA_V16 } from '../channel-exact-request-permissions.js'
 import {
   CORDISX_PLUGIN_MANIFEST_SCHEMA_V14,
@@ -17,6 +19,28 @@ import type { CordisXPluginManifestV4 } from '../permission-contracts.js'
 import type { CordisXPluginManifestV16 } from '../channel-exact-request-permissions.js'
 import type { ServiceRendererIdentityProjection } from './service-renderer-identity.js'
 import type { ManagerRendererChannelContext } from './manager-renderer-sessions.js'
+
+/** Assemble one renderer's authenticated graphs and its settings-only placeholders. */
+export function composeServiceRendererPlugins(
+  config: CordisXConfig,
+  projected: readonly CordisXConfigPlugin[],
+  graphs: ReadonlyMap<string, ManagerRendererGraph>,
+  origin: string,
+  additional: readonly CordisXConfigPlugin[],
+): CordisXConfig {
+  return {
+    ...config,
+    plugins: [
+      ...projected.map(plugin => {
+        if (!plugin.enabled || plugin.standaloneUnavailable) return plugin
+        const graph = graphs.get(plugin.id)
+        if (!graph) throw new Error('renderer-bootstrap-graphs-invalid')
+        return { ...plugin, runtimeGraph: createStandaloneRuntimeGraph(graph, origin) }
+      }),
+      ...additional,
+    ],
+  }
+}
 
 /** Classify and lease only owner-verified installed graphs for one Manager session. */
 export async function prepareServiceRendererInstalledGraphs(input: {

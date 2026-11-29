@@ -22,6 +22,7 @@ import { createStandaloneRuntimePolicyModel } from '../packages/cli/src/renderer
 import { bindStandaloneRuntimePolicyReviewer } from '../packages/cli/src/renderer/standalone-runtime-policy-review.js'
 import { prepareStandaloneRuntimePolicyAdoption } from '../packages/cli/src/renderer/standalone-runtime-policy-adoption.js'
 import { CORDISX_PLUGIN_MANIFEST_SCHEMA_V16 } from '../packages/cli/src/channel-exact-request-permissions.js'
+import { agentRuntimePolicyRecord } from '../packages/cli/src/agent-runtime-policy.js'
 
 const identity = { id: 'demo', source: 'https://example.test/demo' }
 const declaration = { name: 'models.read' as const, required: false, scope: { providers: ['codex'] } }
@@ -258,6 +259,10 @@ it('offers declared settings for an owner-projected placeholder without activati
     id: alias.id,
     services: [],
     capabilities: [declaration, {
+      name: 'sessions.read',
+      required: false,
+      scope: { sessionIds: { kind: 'host-route-param', routeId: 'room', param: 'sessionId' } },
+    }, {
       name: 'ui.host-dom.read',
       required: false,
       rationale: {
@@ -285,6 +290,7 @@ it('offers declared settings for an owner-projected placeholder without activati
     canonicalSource: alias.source,
   }
   broker.register(alias, manifest, { pluginId: alias.id, moduleGeneration: pkg.moduleGeneration })
+  broker.observeOwnerAgentSessions(alias, ['owned-session'])
   bindStandaloneRuntimePolicyReviewer(broker, () => () => {})
   const controller = {
     identity: alias,
@@ -323,6 +329,17 @@ it('offers declared settings for an owner-projected placeholder without activati
   const fingerprint = record('ask').key.securityFingerprint
   try {
     expect(model.describe(alias, declaration.name, fingerprint)).toMatchObject({ policy: 'ask' })
+    const sessionPolicy = agentRuntimePolicyRecord({
+      profileId: 'default',
+      identity: { pluginId: alias.id, source: alias.source },
+      capability: 'sessions.read',
+      sessionId: 'owned-session',
+      policy: 'ask',
+    })
+    expect(model.describe(alias, 'sessions.read', sessionPolicy.key.securityFingerprint)).toMatchObject({
+      policy: 'ask',
+      options: ['ask', 'allow-persistent', 'deny-persistent'],
+    })
     const hostDom = broker.reviewHostDomPolicy(alias, 'ui.host-dom.read', 'ask')
     expect(model.describe(alias, 'ui.host-dom.read', hostDom.record.key.securityFingerprint)).toMatchObject({
       policy: 'ask',

@@ -805,6 +805,9 @@ export const createRuntimeRegisterController = (
       artifact,
       isExplicitLocalDevelopmentArtifact(controller.item),
     )
+    if (controller.item.standalonePolicySessions !== undefined) {
+      runtimeScope.broker()!.observeOwnerAgentSessions(controller.identity, controller.item.standalonePolicySessions)
+    }
     controller.unregisterExtensionPoints = runtimeScope.extensionPointBroker()!.register(controller.identity, {
       pluginId: controller.item.id,
       moduleGeneration: runtimeScope.moduleGenerationOf()!(controller),

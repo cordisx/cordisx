@@ -3,7 +3,10 @@ import { agentRuntimePolicyRecord } from '../agent-runtime-policy.js'
 import type { CordisXPermissionPolicyRecordV4 } from '../permission-contracts.js'
 import { normalizePermissionPolicyRecordV4 } from '../permission-model-v4.js'
 import { normalizePluginManifest } from '../renderer/platform/platform-manifest.js'
-import { isAgentRuntimePermission } from '../renderer/platform/platform-permission-types.js'
+import {
+  isAgentRuntimePermission,
+  isHostRouteSessionScopeBinding,
+} from '../renderer/platform/platform-permission-types.js'
 import { attachmentEqual } from '../launcher/renderer-lifecycle-peer.js'
 
 /** Resolve an exact-Session policy against the owner's verified plugin manifest. */
@@ -49,4 +52,19 @@ export function ownerAgentRuntimePolicyScope(input: {
 
 export function ownerDeclaredAgentRuntimePolicy(input: Parameters<typeof ownerAgentRuntimePolicyScope>[0]): boolean {
   return ownerAgentRuntimePolicyScope(input) !== undefined
+}
+
+/** A Session list is useful only for a route declaration that the owner can review. */
+export function ownerHasRouteAgentPolicy(manifestValue: unknown, pluginId: string): boolean {
+  try {
+    const manifest = normalizePluginManifest(manifestValue, pluginId)
+    return manifest.schemaVersion !== 1 && manifest.capabilities.some(item => {
+      if (!isAgentRuntimePermission(item.name)) return false
+      const scope = item.scope as Record<string, unknown>
+      return isHostRouteSessionScopeBinding(scope.sessionIds) && scope.task === undefined
+        && scope.taskRequester === undefined && scope.authorityRequester === undefined
+    })
+  } catch {
+    return false
+  }
 }
