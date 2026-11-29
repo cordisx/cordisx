@@ -124,6 +124,23 @@ async function fixture() {
 }
 
 describe('exact Channel task changes', () => {
+  it('keeps other runtime settings available when one model catalog is offline', async () => {
+    const f = await fixture()
+    f.native.modelOperation.mockImplementation(async (...args: unknown[]) => {
+      const runtime = (args[1] as { runtime?: string } | undefined)?.runtime
+      if (runtime === undefined || runtime === 'agy') throw new Error('offline')
+      return { providers: [{ providerId: `${runtime}-provider`, models: [] }] } as never
+    })
+    expect(await f.tasks.catalog()).toMatchObject({
+      status: 'ok',
+      runtimes: [
+        { id: 'codex', status: 'unavailable', providers: [] },
+        { id: 'claude-code', status: 'ok', providers: [{ providerId: 'claude-code-provider' }] },
+        { id: 'agy', status: 'unavailable', providers: [] },
+        { id: 'dsh', status: 'ok', providers: [{ providerId: 'dsh-provider' }] },
+      ],
+    })
+  })
   it('does not accept a task selection while logical migration is reserved', async () => {
     const f = await fixture()
     await f.store.mutate(state => {

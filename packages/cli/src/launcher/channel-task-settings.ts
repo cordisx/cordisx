@@ -169,15 +169,23 @@ export class ChannelTaskSettings {
     } catch {
       projectAvailability = 'unavailable'
     }
-    const codex = object(await native.modelOperation('list', {}))
+    const codex = object(await native.modelOperation('list', {}).catch(() => ({ status: 'unavailable' })))
     const runtimes = await Promise.all(['claude-code', 'agy', 'dsh'].map(async runtime => {
-      const result = object(await native.modelOperation('list', { runtime }))
-      return { id: runtime, providers: Array.isArray(result.providers) ? result.providers : [], status: result.status }
+      const result = object(await native.modelOperation('list', { runtime }).catch(() => ({ status: 'unavailable' })))
+      return {
+        id: runtime,
+        providers: Array.isArray(result.providers) ? result.providers : [],
+        status: result.status ?? (Array.isArray(result.providers) ? 'ok' : 'unavailable'),
+      }
     }))
     return {
-      status: 'ok',
       ...codex,
-      runtimes: [{ id: 'codex', providers: codex.providers ?? [], status: codex.status }, ...runtimes],
+      status: 'ok',
+      runtimes: [{
+        id: 'codex',
+        providers: Array.isArray(codex.providers) ? codex.providers : [],
+        status: codex.status ?? (Array.isArray(codex.providers) ? 'ok' : 'unavailable'),
+      }, ...runtimes],
       projects,
       projectAvailability,
     }
