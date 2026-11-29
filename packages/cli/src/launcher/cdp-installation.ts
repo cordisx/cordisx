@@ -7,6 +7,7 @@ import { isPluginHttpRequest } from './plugin-http-authority.js'
 import { isWalletSpendRequest } from './wallet-spend-authority.js'
 import { isNativeAgentSessionRequest } from './native-agent-session-rpc.js'
 import { isAgentToolRequest } from './plugin-agent-tools.js'
+import { cdpAgentToolDispatch } from './cdp-agent-tool-dispatch.js'
 import { randomUUID } from 'node:crypto'
 import { createDocumentInstallationState, installDocumentBootstrap } from './cdp-installation-bootstrap.js'
 import { failInstallation } from './cdp-installation-cleanup.js'
@@ -70,6 +71,7 @@ export async function install(
   remoteOwnerDocuments?: {
     readonly request: (payload: unknown) => Promise<unknown>
     readonly platformTasks?: (payload: string) => Promise<unknown>
+    readonly agentTools?: import('./plugin-agent-tools.js').PluginAgentToolAuthority
   },
   remoteMarketplaceArtifact?: RemoteMarketplaceArtifactBinding,
 ): Promise<support.InstalledScript> {
@@ -357,6 +359,17 @@ export async function install(
             activeOwnerDocumentRequests += 1
             try {
               const value = await (async () => {
+                const tools = remoteOwnerDocuments?.agentTools ?? ownerDocuments?.agentTools
+                if (isAgentToolRequest(parsed) && tools) {
+                  return await tools.handle(
+                    parsed,
+                    cdpAgentToolDispatch(
+                      session,
+                      params.executionContextId,
+                      () => ownerDocumentController?.signal.aborted === true,
+                    ),
+                  )
+                }
                 if (remoteOwnerDocuments) {
                   return await remoteOwnerDocuments.request(
                     isNativeAgentSessionRequest(parsed) ? parsed : support.parseOwnerDocumentBindingRequest(parsed),
@@ -388,22 +401,6 @@ export async function install(
                   )
                   : isNativeAgentSessionRequest(parsed) && local.nativeSessions !== undefined
                   ? await local.nativeSessions.handle(parsed)
-                  : isAgentToolRequest(parsed) && local.agentTools !== undefined
-                  ? await local.agentTools.handle(parsed, async request => {
-                    if (ownerDocumentController?.signal.aborted || !Number.isInteger(params.executionContextId)) {
-                      throw new Error('agent tool renderer closed or context missing')
-                    }
-                    const evaluated = await session.send('Runtime.evaluate', {
-                      expression: `globalThis.__cordisxDispatchAgentToolV1(${JSON.stringify(request)})`,
-                      contextId: params.executionContextId,
-                      awaitPromise: true,
-                      returnByValue: true,
-                    }, 25_000)
-                    if (ownerDocumentController?.signal.aborted || evaluated.exceptionDetails !== undefined) {
-                      throw new Error('agent tool renderer unavailable')
-                    }
-                    return (evaluated.result as { value?: unknown } | undefined)?.value
-                  })
                   : entityRequest && local.entities !== undefined
                   ? await local.entities.handle(parsed)
                   : await (async () => {

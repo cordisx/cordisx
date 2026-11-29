@@ -158,6 +158,7 @@ export interface WatchInjectionOptions {
   readonly remoteOwnerDocuments?: {
     readonly request: (payload: unknown) => Promise<unknown>
     readonly platformTasks?: (payload: string) => Promise<unknown>
+    readonly agentTools?: import('./plugin-agent-tools.js').PluginAgentToolAuthority
   }
   readonly remoteMarketplaceArtifact?: import('./marketplace-artifact-cdp.js').RemoteMarketplaceArtifactBinding
   readonly serviceConfigBridge?: support.ServiceConfigBridgeHandler

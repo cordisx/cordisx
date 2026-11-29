@@ -16,6 +16,7 @@ import { OwnerAdapterCdpClient } from './owner-adapter-cdp-client.js'
 import type { OwnerAdapterClient } from './owner-adapter-client.js'
 import { createOwnerAdapterGraphBootstrap } from './owner-adapter-graph-bootstrap.js'
 import { OwnerAdapterLaunchIntent } from './owner-adapter-launch-intent.js'
+import { PluginAgentToolAuthority } from '../launcher/plugin-agent-tools.js'
 import { createOwnerAdapterManagement } from './owner-adapter-management.js'
 import { createOwnerAdapterExecutionBridge } from './owner-adapter-execution-bridge.js'
 import { loadOwnerAdapterMutation } from './owner-adapter-mutation.js'
@@ -68,13 +69,14 @@ export async function createOwnerAdapterNativeSession(input: {
   let renderer: Awaited<ReturnType<typeof buildRendererComposition>> | undefined
   let management: ReturnType<typeof createOwnerAdapterManagement> | undefined
   let participant: OwnerAdapterCdpClient | undefined
+  let agentTools: PluginAgentToolAuthority | undefined
   let closed = false
   const close = async () => {
     if (closed) return
     closed = true
     participant?.close()
     management?.close()
-    await Promise.allSettled([owner.close(), renderer?.close(), artifacts?.close()])
+    await Promise.allSettled([owner.close(), renderer?.close(), artifacts?.close(), agentTools?.close()])
   }
   try {
     const [configured, config] = await Promise.all([
@@ -120,6 +122,13 @@ export async function createOwnerAdapterNativeSession(input: {
           }]
           : []
       ),
+    })
+    agentTools = new PluginAgentToolAuthority({
+      secret: owner.documentSecret,
+      profileId: selection.profileId,
+      generation,
+      plugins: composition.plugins,
+      principalAllowed: principal => !input.ownerSignal.aborted && documentLeases.allowed(principal),
     })
     cdp.setOwnerDocumentAuthority({
       leases: documentLeases,
@@ -204,6 +213,7 @@ export async function createOwnerAdapterNativeSession(input: {
       remoteOwnerDocuments: {
         request: async payload => await owner.documentBinding(payload),
         platformTasks: async payload => await owner.platformTasks(payload),
+        agentTools,
       },
       remoteMarketplaceArtifact: { request: async (payload, signal) => await owner.artifact(payload, signal) },
       permissionPersistence: {
