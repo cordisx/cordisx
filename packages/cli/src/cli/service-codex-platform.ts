@@ -5,7 +5,7 @@ import type {
   CordisXPlatformAdapter,
   CordisXPlatformMutationFence,
 } from '../renderer/platform/platform-service.js'
-import type { CordisXTurnControlInput, CordisXTurnSubmitInput } from '../contracts.js'
+import type { CordisXPlatformCapability, CordisXTurnControlInput, CordisXTurnSubmitInput } from '../contracts.js'
 import type { CodexAppServerRpc } from '../providers/codex-app-server.js'
 import type { CodexProviderConfig, LocalCodexProviderConfig } from '../providers/contracts.js'
 import { ProviderFleet } from '../providers/fleet.js'
@@ -191,21 +191,42 @@ export function createServiceCodexPlatform(input: {
   })
   return {
     status: () => {
-      const status = fleet?.status()
+      const status = closed ? undefined : fleet?.status()
+      const owner = input.externalTasks?.()
+      const externalCapabilities: CordisXPlatformCapability[] = []
+      if (!closed && owner && owner.externalTaskSummaries().length > 0 && owner === input.externalTasks?.()) {
+        externalCapabilities.push('tasks.content.read')
+        if (owner.externalTaskSubmit) externalCapabilities.push('turns.submit')
+        if (owner.externalTaskControl) externalCapabilities.push('turns.control')
+      }
+      const capabilities = [
+        ...new Set([
+          ...(status?.supportedCapabilities ?? []).filter(value =>
+            value !== 'turns.introduce' && value !== 'approvals.decide'
+          ),
+          ...externalCapabilities,
+        ]),
+      ]
+      const mode = externalCapabilities.length > 1
+        ? 'read-write' as const
+        : status?.mode !== undefined && status.mode !== 'unavailable'
+        ? status.mode
+        : externalCapabilities.length
+        ? 'read-only' as const
+        : 'unavailable' as const
       return status
         ? {
           ...status,
           hostId: 'cordisx-service',
           hostName: 'CordisX Service',
-          supportedCapabilities: status.supportedCapabilities.filter(value =>
-            value !== 'turns.introduce' && value !== 'approvals.decide'
-          ),
+          mode,
+          supportedCapabilities: capabilities,
         }
         : {
           hostId: 'cordisx-service',
           hostName: 'CordisX Service',
-          mode: 'unavailable',
-          supportedCapabilities: [],
+          mode,
+          supportedCapabilities: capabilities,
           diagnostics: [],
           secondConnectionCreated: false,
           rawBridgeExposed: false,
@@ -229,13 +250,23 @@ export function createServiceCodexPlatform(input: {
         : await (await ensure()).controlTurn(value),
     withExactProviderGeneration: async (providerId, operation) => {
       const owner = input.externalTasks?.()
-      if ((await catalog()).some(provider => provider.providerId === providerId)) {
+      const hasExternal = owner?.externalTaskSummaries().some(task => task.ref.providerId === providerId) === true
+      let providers: readonly Provider[]
+      try {
+        providers = await catalog()
+      } catch (error) {
+        // Existing external tasks retain their own owner and do not need the
+        // Codex catalog to be available. Non-external operations still fail.
+        if (!hasExternal || owner !== input.externalTasks?.()) throw error
+        return await operation(withExternal(externalOnly, owner))
+      }
+      if (providers.some(provider => provider.providerId === providerId)) {
         return await (await ensure()).withExactProviderGeneration(
           providerId,
           adapter => operation(withExternal(adapter, owner)),
         )
       }
-      if (!owner?.externalTaskSummaries().some(task => task.ref.providerId === providerId)) {
+      if (!hasExternal || owner !== input.externalTasks?.()) {
         return await (await ensure()).withExactProviderGeneration(providerId, operation)
       }
       return await operation(withExternal(externalOnly, owner))

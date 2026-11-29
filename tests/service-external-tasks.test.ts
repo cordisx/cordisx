@@ -190,3 +190,61 @@ it('routes an authorized client interruption to the exact Channel owner', async 
     await platform.close()
   }
 })
+
+it('keeps existing external tasks accessible when the Codex catalog is unavailable', async () => {
+  const external = task(ref.providerId, ref.remoteSessionId)
+  const submit = vi.fn<NonNullable<ServiceExternalTasks['externalTaskSubmit']>>(async (request, fence) => {
+    expect(fence.source).toBe('web')
+    expect(fence.isCurrent()).toBe(true)
+    return { ok: true, value: { session: request.session, turnId: 'turn' } }
+  })
+  const owner = {
+    externalTaskSummaries: () => [external],
+    externalTaskRead: () => ({ ...external, turns: [] }),
+    externalTaskSubmit: submit,
+  }
+  const nativeRequest = vi.fn()
+  const platform = createServiceCodexPlatform({
+    backend: {
+      models: async () => {
+        throw new Error('offline')
+      },
+      nativeRequest: nativeRequest as never,
+    },
+    stateDirectory: '/tmp/unused-external-platform',
+    generation: 'owner',
+    externalTasks: () => owner,
+  })
+  try {
+    expect(platform.status()).toMatchObject({
+      mode: 'read-write',
+      supportedCapabilities: ['tasks.content.read', 'turns.submit'],
+    })
+    expect(await platform.withExactProviderGeneration!('shared', adapter => adapter.readTask({ session: ref })))
+      .toMatchObject({ ok: true, value: { ref } })
+    expect(
+      await platform.withExactProviderGeneration!(
+        'shared',
+        adapter =>
+          adapter.submitTurn({ session: ref, message: 'continue' }, {
+            source: 'web',
+            isCurrent: () => true,
+          }),
+      ),
+    )
+      .toMatchObject({ ok: true, value: { session: ref } })
+    expect(submit).toHaveBeenCalledOnce()
+    expect(
+      await platform.withExactProviderGeneration!(
+        'shared',
+        adapter => adapter.readTask({ session: { ...ref, remoteSessionId: 'codex-thread' } }),
+      ),
+    )
+      .toMatchObject({ ok: false })
+    await expect(platform.withExactProviderGeneration!('other', adapter => adapter.readTask({ session: ref })))
+      .rejects.toThrow('offline')
+    expect(nativeRequest).not.toHaveBeenCalled()
+  } finally {
+    await platform.close()
+  }
+})
