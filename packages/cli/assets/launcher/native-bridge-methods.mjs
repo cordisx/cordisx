@@ -3,6 +3,7 @@ export const BRIDGE_NATIVE_METHODS = new Set([
   'model/list',
   'thread/settings/update',
   'thread/list',
+  'thread/loaded/list',
   'thread/read',
   'thread/turns/list',
   'thread/items/list',
@@ -10,13 +11,35 @@ export const BRIDGE_NATIVE_METHODS = new Set([
   'thread/fork',
   'thread/resume',
   'thread/name/set',
+  'thread/archive',
+  'thread/unarchive',
+  'thread/delete',
+  'thread/compact/start',
+  'thread/revert',
+  'thread/goal/get',
+  'thread/goal/set',
+  'thread/goal/clear',
   'thread/metadata/update',
   'turn/start',
   'turn/steer',
   'turn/interrupt',
+  'turn/settings/update',
   'threadSection/list',
   'threadSection/create',
   'thread/section/move',
+])
+
+const OPTIONAL_SESSION_METHODS = new Set([
+  'thread/loaded/list',
+  'thread/archive',
+  'thread/unarchive',
+  'thread/delete',
+  'thread/compact/start',
+  'thread/revert',
+  'thread/goal/get',
+  'thread/goal/set',
+  'thread/goal/clear',
+  'turn/settings/update',
 ])
 
 export function dispatchNativeIdle(message, { nativeCall, write, control, stop }) {
@@ -35,7 +58,18 @@ export function dispatchNativeIdle(message, { nativeCall, write, control, stop }
 /** Only authenticated Host requests enter this bridge; validate their native scope again. */
 export function dispatchNativeBridgeRequest(message, ports) {
   if (!['native-request', 'native-create-fenced'].includes(message.type) || typeof message.id !== 'string') return false
-  const { object, logicalWriteFence, uncertainSwitches, configuredOverrides, nativeCall, write, control, stop } = ports
+  const {
+    object,
+    logicalWriteFence,
+    uncertainSwitches,
+    switching,
+    recoveringTurns,
+    configuredOverrides,
+    nativeCall,
+    write,
+    control,
+    stop,
+  } = ports
   const params = object(message.params)
   if (
     !BRIDGE_NATIVE_METHODS.has(message.method) || params === undefined
@@ -47,8 +81,12 @@ export function dispatchNativeBridgeRequest(message, ports) {
     void write(control, { id: message.id, ok: false }).catch(stop)
     return true
   }
-  if (uncertainSwitches.has(params.threadId) && message.method === 'turn/start') {
+  if (uncertainSwitches.has(params.threadId) && ['turn/start', 'turn/steer'].includes(message.method)) {
     void write(control, { id: message.id, ok: false, reason: 'provider-switch-reconciliation-required' }).catch(stop)
+    return true
+  }
+  if (message.method === 'turn/steer' && (switching?.has(params.threadId) || recoveringTurns?.has(params.threadId))) {
+    void write(control, { id: message.id, ok: false, reason: 'thread-recovery-in-progress' }).catch(stop)
     return true
   }
   if (uncertainSwitches.has(params.threadId) && ['thread/resume', 'turn/interrupt'].includes(message.method)) {
@@ -78,6 +116,8 @@ export function dispatchNativeBridgeRequest(message, ports) {
         control,
         rejected
           ? { id: message.id, ok: true, value: { cordisxSteerRejected: true } }
+          : native?.code === -32601 && OPTIONAL_SESSION_METHODS.has(message.method)
+          ? { id: message.id, ok: true, value: { cordisxMethodUnavailable: true } }
           : { id: message.id, ok: false },
       ).catch(stop)
     })

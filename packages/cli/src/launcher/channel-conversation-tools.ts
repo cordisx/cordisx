@@ -63,6 +63,19 @@ export class ChannelConversationTools {
       return { status: 'rejected', code: 'CONTINUATION_PENDING' }
     }
     const meta = metadata && typeof metadata === 'object' ? metadata as Record<string, unknown> : {}
+    if (operation === 'session-turn-control') {
+      if (!this.consumer) return { status: 'unavailable', reason: 'channel-guard-unavailable' }
+      if (target && this.consumer?.isNativeSourceMigrating(target)) {
+        return { status: 'rejected', code: 'CONTINUATION_PENDING' }
+      }
+      if (
+        meta['cordisx/channelContext'] !== undefined
+        || caller && this.consumer?.taskSettings.isBound(caller)
+        || target && this.consumer?.taskSettings.isBound(target)
+        || this.consumer?.agentAccess.preparation(metadata)
+      ) return { status: 'rejected', code: 'CHANNEL_SESSION_TURN_CONTROL_UNAVAILABLE' }
+      return undefined
+    }
     if (
       meta['cordisx/channelContext'] !== undefined
       || caller && this.consumer?.taskSettings.isBound(caller)
