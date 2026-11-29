@@ -5,6 +5,10 @@ import {
 } from '../packages/cli/src/runtime-exact-request-permissions.js'
 import type { PermissionPromptRequest } from '../packages/cli/src/renderer/platform/platform-permission-store.js'
 import { readFileSync } from 'node:fs'
+import {
+  CORDISX_PLUGIN_MANIFEST_SCHEMA_V16,
+  normalizeChannelExactManifestV16,
+} from '../packages/cli/src/channel-exact-request-permissions.js'
 import { describe, expect, it, vi } from 'vitest'
 import type { AgentSetup } from '@cordisx/protocol/agents/v1'
 import type { ApprovalAgentBinding, ApprovalQuestion } from '@cordisx/protocol/approval/v2'
@@ -48,6 +52,12 @@ const consumerManifest = JSON.parse(
 const manifest = (version = 12) =>
   version === 12
     ? normalizeTaskManifest(consumerManifest, identity.id)
+    : version === 16
+    ? normalizeChannelExactManifestV16({
+      ...consumerManifest,
+      schemaVersion: 16,
+      $schema: CORDISX_PLUGIN_MANIFEST_SCHEMA_V16,
+    }, identity.id)
     : normalizePluginManifestV13({
       ...consumerManifest,
       schemaVersion: 13,
@@ -293,7 +303,7 @@ async function fixture(version = 12) {
   }
 }
 
-describe.each([12, 13])('production task manifest v%s through actual broker and runtime resolver', version => {
+describe.each([12, 13, 16])('production task manifest v%s through actual broker and runtime resolver', version => {
   it('routes root human and child to Leader without a current page route; real permission denial prevents answering', async () => {
     const f = await fixture(version)
     try {

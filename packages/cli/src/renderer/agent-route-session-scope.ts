@@ -49,7 +49,7 @@ export function agentRuntimePermissionManifestVersion(version: number): 5 | 6 | 
   if (version === 5) return 5
   if (version === 6 || version === 7) return 6
   if (version === 8 || version === 9 || version === 10 || version === 11) return 8
-  if (version === 12 || version === 13) return 12
+  if ([12, 13, 14, 15, 16].includes(version)) return 12
   return undefined
 }
 
