@@ -46,6 +46,7 @@ import { prepareResponsesRecoveryRequest } from '../../assets/launcher/native-re
 import { createServiceCodexPlatform } from './service-codex-platform.js'
 import { ChannelExternalInputJournal } from '../launcher/channel-external-input-journal.js'
 import { codexThreadMetadata } from '../launcher/agent-bridge-codex-history.js'
+import { ServiceApprovalRegistry } from '../launcher/service-approval-registry.js'
 import type { NativeBridgeMethod } from '../launcher/native-submission-control-server.js'
 
 const execFileAsync = promisify(execFile)
@@ -84,6 +85,8 @@ export async function startHeadlessService(input: {
   readonly report: (code: string) => void
 }) {
   const cleanup: (() => Promise<void>)[] = []
+  const approvals = new ServiceApprovalRegistry()
+  cleanup.push(async () => approvals.close())
   let closing: Promise<void> | undefined
   const close = () =>
     closing ??= (async () => {
@@ -172,6 +175,12 @@ export async function startHeadlessService(input: {
               execution,
               knownNewThreadDefault: headlessKnownNewThreadDefault(version),
             })
+            authority.authority.subscribeApprovals?.(event =>
+              approvals.observe(
+                event,
+                async value => await authority.authority.respondApproval?.(value) ?? { status: 'unavailable' },
+              )
+            )
             try {
               const backend = await startHeadlessCodexBackend({
                 codexExecutable: input.codexExecutable,
@@ -260,6 +269,7 @@ export async function startHeadlessService(input: {
       })
       return {
         channel: undefined,
+        approvals,
         platform,
         managerChannelOwner: undefined,
         codex: createHeadlessCodexOperations({
@@ -688,8 +698,17 @@ export async function startHeadlessService(input: {
         ? { subscribeContinuationEvents: authority.subscribeContinuationEvents }
         : {}),
       ...(authority.respondApproval ? { respondApproval: authority.respondApproval } : {}),
+      onApprovalSource: (reference, source, decision) => approvals.recordSource(reference, source, decision),
       report: input.report,
     })
+    const approvalNative = native
+    const unsubscribeApprovals = approvalNative.approvalEvents?.(event =>
+      approvals.observe(
+        event,
+        async value => await approvalNative.answerApproval(value),
+      )
+    )
+    cleanup.push(async () => unsubscribeApprovals?.())
     cleanup.push(() => native!.close())
     const channel = await createConfiguredChannelConsumer({
       service,
@@ -745,6 +764,7 @@ export async function startHeadlessService(input: {
     })
     return {
       channel,
+      approvals,
       codex,
       platform,
       managerChannelOwner: { plugin, service },

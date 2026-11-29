@@ -228,7 +228,7 @@ export class ChannelNativeApprovals {
     pending.state = 'submitted'
     let result: Record<string, unknown>
     try {
-      result = object(await this.native?.answerApproval({ ...pending.native, decision }))
+      result = object(await this.native?.answerApproval({ ...pending.native, decision }, 'channel'))
       if (result.status === 'unsupported') {
         pending.state = 'pending'
         await this.update(pending)

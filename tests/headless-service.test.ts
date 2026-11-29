@@ -81,6 +81,8 @@ const f = vi.hoisted(() => ({
   failBackendClose: false,
   existingThread: undefined as string | undefined,
   executionRecords: new Map<string, { revision: number; application: string; override: unknown }>(),
+  approvalListener: undefined as undefined | ((event: Record<string, unknown>) => void),
+  channelApprovalListener: undefined as undefined | ((event: Record<string, unknown>) => void),
 }))
 vi.mock('../packages/cli/src/launcher/model-service-projection.js', async importOriginal => ({
   ...await importOriginal<typeof import('../packages/cli/src/launcher/model-service-projection.js')>(),
@@ -234,6 +236,15 @@ vi.mock('../packages/cli/src/launcher/channel-native-sessions.js', () => ({
     isPreparing() {
       return false
     }
+    approvalEvents(listener: (event: Record<string, unknown>) => void) {
+      f.channelApprovalListener = listener
+      return () => {
+        f.channelApprovalListener = undefined
+      }
+    }
+    async answerApproval() {
+      return { status: 'submitted' }
+    }
     async close() {
       f.nativeClosed = true
     }
@@ -280,6 +291,13 @@ vi.mock('../packages/cli/src/launcher/headless-native-authority.js', () => ({
     authority: {
       request: () => ({}),
       notification: (method: string) => f.events.push(method),
+      subscribeApprovals: (listener: (event: Record<string, unknown>) => void) => {
+        f.approvalListener = listener
+        return () => {
+          f.approvalListener = undefined
+        }
+      },
+      respondApproval: async () => ({ status: 'submitted' }),
       execution: {
         bindReviewProvider: (provider: string) => {
           f.events.push(`review-bound:${provider}`)
@@ -339,6 +357,8 @@ describe('headless service lifecycle', () => {
     f.failBackendClose = false
     f.existingThread = undefined
     f.executionRecords.clear()
+    f.approvalListener = undefined
+    f.channelApprovalListener = undefined
   })
   it('wires profile-owned external runtimes and closes them with the headless service', async () => {
     const service = await startHeadlessService({ ...input, environment: { PATH: '/fixture/bin' } })
@@ -393,6 +413,38 @@ describe('headless service lifecycle', () => {
       const results = await Promise.all([service.platform.listModels({}), service.platform.listModels({})])
       expect(results).toEqual([expect.objectContaining({ ok: true }), expect.objectContaining({ ok: true })])
       expect(f.events.filter(event => event === 'backend-start')).toHaveLength(2)
+    } finally {
+      await service.close()
+    }
+  })
+  it.each([true, false])('keeps approvals in the same service with Channel enabled: %s', async enabled => {
+    f.enabled = enabled
+    const service = await startHeadlessService(input)
+    try {
+      if (!enabled) expect(await service.platform.listModels({})).toMatchObject({ ok: true })
+      const notify = enabled ? f.channelApprovalListener : f.approvalListener
+      if (!notify) throw new Error('approval observer was not installed')
+      notify({
+        event: 'requested',
+        reference: 'native-approval',
+        requestId: 1,
+        method: 'item/fileChange/requestApproval',
+        params: { threadId: 'thread', turnId: 'turn', itemId: 'item' },
+      })
+      const [pending] = service.approvals.list('thread')
+      expect(pending).toMatchObject({ state: 'pending' })
+      expect(
+        await service.approvals.answer({
+          id: pending!.id,
+          threadId: 'thread',
+          decision: 'accept',
+          source: 'web',
+          current: () => true,
+        }),
+      ).toEqual({ status: 'submitted' })
+      expect(service.approvals.list('thread')[0]).toMatchObject({ state: 'submitted', source: 'web' })
+      notify({ event: 'resolved', reference: 'native-approval' })
+      expect(service.approvals.list('thread')[0]).toMatchObject({ state: 'resolved', source: 'web' })
     } finally {
       await service.close()
     }

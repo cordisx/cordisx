@@ -47,6 +47,7 @@ import { createChannelLogicalDestination } from './channel-native-logical-destin
 import { type ChannelNativeSourceContext, startChannelNativeContinuation } from './channel-native-start-continuation.js'
 import { channelNativeCreationSelection } from './channel-native-creation-selection.js'
 import { ChannelNativeProviderRecovery } from './channel-native-provider-recovery.js'
+import { dispatchChannelApproval } from './channel-native-approval-dispatch.js'
 import { ChannelAcpSessions } from './channel-acp-sessions.js'
 import { registerChannelExternalTaskAuthority } from './channel-external-platform.js'
 import { isChannelExternalSession } from './channel-external-records.js'
@@ -496,11 +497,9 @@ export class ChannelNativeSessions {
       external?.()
     }
   }
-  answerApproval(input: Record<string, unknown>) {
-    if (typeof input.reference === 'string' && input.reference.startsWith('acp-approval-')) {
-      return Promise.resolve(this.external?.approvals.answer(input) ?? { status: 'expired' })
-    }
-    return this.input.respondApproval?.(input) ?? Promise.resolve({ status: 'unavailable' })
+  answerApproval(input: Record<string, unknown>, source?: 'channel') {
+    const { respondApproval, onApprovalSource } = this.input
+    return dispatchChannelApproval(input, source, this.external?.approvals, respondApproval, onApprovalSource)
   }
   cliApprovalOperation(command: unknown) {
     return configuredChannelApprovalOperation(command, this.input.cli)

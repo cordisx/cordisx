@@ -43,4 +43,9 @@ export interface ChannelNativeSessionsInput {
   readonly subscribeApprovals?: (listener: (event: Record<string, unknown>) => void) => () => void
   readonly subscribeContinuationEvents?: (listener: (method: string, params: unknown) => void) => () => void
   readonly respondApproval?: (input: Record<string, unknown>) => Promise<unknown>
+  readonly onApprovalSource?: (
+    reference: string,
+    source: 'channel',
+    decision: 'accept' | 'acceptForSession' | 'decline',
+  ) => void
 }
