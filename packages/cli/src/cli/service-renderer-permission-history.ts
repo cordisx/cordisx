@@ -6,6 +6,7 @@ import { type PermissionDecisionJournal, permissionDecisionKey } from './permiss
 import {
   projectPermissionDecisionHistory,
   projectRuntimeDecisionHistory,
+  withDeclaredAgentRuntimeAskPolicies,
   withDeclaredHostDomAskPolicies,
   withDeclaredRuntimeAskPolicies,
   withManagerDomAskPolicies,
@@ -57,9 +58,14 @@ export function createServiceRendererPermissionHistory(input: {
             ) throw new Error('permission-history-unavailable')
             const runtime = await projectRuntimeDecisionHistory(
               input.journal,
-              withDeclaredHostDomAskPolicies(
-                withDeclaredRuntimeAskPolicies(
-                  [],
+              await withDeclaredAgentRuntimeAskPolicies(
+                withDeclaredHostDomAskPolicies(
+                  withDeclaredRuntimeAskPolicies(
+                    [],
+                    input.profileId,
+                    identity.ownerIdentity,
+                    staged.manifest.runtimeManifest,
+                  ),
                   input.profileId,
                   identity.ownerIdentity,
                   staged.manifest.runtimeManifest,
@@ -67,6 +73,7 @@ export function createServiceRendererPermissionHistory(input: {
                 input.profileId,
                 identity.ownerIdentity,
                 staged.manifest.runtimeManifest,
+                input.homeDir,
               ),
             )
             if (
@@ -115,9 +122,14 @@ export function createServiceRendererPermissionHistory(input: {
           const declaredKeys = new Set(declared.map(permissionDecisionKey))
           const result = await projectPermissionDecisionHistory({
             journal: input.journal,
-            records: withDeclaredHostDomAskPolicies(
-              withDeclaredRuntimeAskPolicies(
-                withManagerDomAskPolicies(records, input.profileId, evidence.ownerIdentity),
+            records: await withDeclaredAgentRuntimeAskPolicies(
+              withDeclaredHostDomAskPolicies(
+                withDeclaredRuntimeAskPolicies(
+                  withManagerDomAskPolicies(records, input.profileId, evidence.ownerIdentity),
+                  input.profileId,
+                  evidence.ownerIdentity,
+                  staged.manifest.runtimeManifest,
+                ),
                 input.profileId,
                 evidence.ownerIdentity,
                 staged.manifest.runtimeManifest,
@@ -125,6 +137,7 @@ export function createServiceRendererPermissionHistory(input: {
               input.profileId,
               evidence.ownerIdentity,
               staged.manifest.runtimeManifest,
+              input.homeDir,
             ),
             project: record => {
               if (!isPermissionPolicyRecordV2(record)) {

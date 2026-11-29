@@ -16,9 +16,14 @@ import { OwnerDocumentStore } from '../packages/cli/src/launcher/owner-document-
 import { CORDISX_PLUGIN_MANIFEST_SCHEMA_V6 } from '../packages/cli/src/permission-contracts.js'
 import { fixture } from './fixtures/service-renderer-bootstrap-fixture.js'
 import { localPackageV5 } from './suites/plugin-lifecycle.fixtures.js'
+import { createServiceRendererPermissionHistory } from '../packages/cli/src/cli/service-renderer-permission-history.js'
+import { PermissionDecisionJournal } from '../packages/cli/src/cli/permission-decision-journal.js'
+import { agentRuntimePolicyRecord } from '../packages/cli/src/agent-runtime-policy.js'
+import type { ManagerRendererChannel } from '../packages/cli/src/cli/manager-renderer-sessions.js'
 
 it('projects only the plugin-owned Session IDs into a Web settings bootstrap', async () => {
   let f!: Awaited<ReturnType<typeof fixture>>
+  let history!: ManagerRendererChannel
   const proof = new ManagerPermissionProofAuthority({
     profileId: 'default',
     generation: 'fixture-owner',
@@ -29,6 +34,7 @@ it('projects only the plugin-owned Session IDs into a Web settings bootstrap', a
     installedPermissionPolicy: true,
     browserManagement: true,
     permissionProof: proof,
+    extraChannels: () => [['fixture-history', { prepare: (payload, context) => history.prepare(payload, context) }]],
   })
   const signer = await createStandalonePermissionSigner({
     rendererId: f.handle.rendererId,
@@ -122,6 +128,27 @@ it('projects only the plugin-owned Session IDs into a Web settings bootstrap', a
       threadId: 'private-native-thread',
       completedTurns: 0,
     })
+    const journal = new PermissionDecisionJournal({ homeDir: f.homeDir, profileId: f.profileId })
+    const agentDecision = agentRuntimePolicyRecord({
+      profileId: f.profileId,
+      identity: owner.identity,
+      capability: 'approvals.answer',
+      sessionId: 'owned-session',
+      policy: 'ask',
+    })
+    await (await journal.begin({
+      client: 'codex',
+      requestId: 'agent-once',
+      records: [agentDecision],
+      onceDecision: 'allow-once',
+    })).commit()
+    history = createServiceRendererPermissionHistory({
+      homeDir: f.homeDir,
+      profileId: f.profileId,
+      generation: f.generation,
+      bootstrap: f.bootstrap,
+      journal,
+    })
     await bridge.handle({
       version: 1,
       requestId: 'save-foreign-session',
@@ -182,6 +209,28 @@ it('projects only the plugin-owned Session IDs into a Web settings bootstrap', a
       value: { active: sync.payload.active, registryEpoch: sync.payload.registryEpoch },
     })
     expect(await admitting).toMatchObject({ status: 'ok', value: { admitted: true } })
+    const decisionHistory = await f.sessions.call(
+      f.invocation,
+      'fixture-history',
+      JSON.stringify({
+        requestId: 'read-agent-history',
+        pluginId: plugin.id,
+      }),
+    ) as any
+    expect(decisionHistory).toMatchObject({
+      status: 'ok',
+      value: {
+        ok: true,
+        value: [{
+          record: { key: { capability: 'approvals.answer', scope: { sessionIds: ['owned-session'] } } },
+          client: 'codex',
+          decision: 'allow-once',
+          committedAt: expect.any(String),
+        }],
+      },
+    })
+    expect(JSON.stringify(decisionHistory)).not.toContain(staged.identitySource)
+    expect(JSON.stringify(decisionHistory)).not.toContain('private-native-thread')
     const before = await query()
     expect(before.value.value.ownerAgentPolicySessions).toEqual([{
       pluginId: plugin.id,

@@ -5,6 +5,7 @@ import type { PermissionDecisionJournal } from './permission-decision-journal.js
 import {
   projectPermissionDecisionHistory,
   projectRuntimeDecisionHistory,
+  withDeclaredAgentRuntimeAskPolicies,
   withDeclaredHostDomAskPolicies,
   withDeclaredRuntimeAskPolicies,
   withManagerDomAskPolicies,
@@ -12,6 +13,7 @@ import {
 
 /** The native adapter can read only the current service profile while its session remains admitted. */
 export function createOwnerAdapterPermissionHistory(input: {
+  readonly homeDir?: string
   readonly profileId: string
   readonly journal: PermissionDecisionJournal
   readonly loadPolicies: () => Promise<readonly CordisXPersistedPermissionPolicyRecord[]>
@@ -50,11 +52,17 @@ export function createOwnerAdapterPermissionHistory(input: {
       const exactRuntime = await input.journal.recentRuntime(target.identity)
       const runtime = await projectRuntimeDecisionHistory(
         input.journal,
-        withDeclaredHostDomAskPolicies(
-          withDeclaredRuntimeAskPolicies([], input.profileId, target.identity, target.manifest),
+        await withDeclaredAgentRuntimeAskPolicies(
+          withDeclaredHostDomAskPolicies(
+            withDeclaredRuntimeAskPolicies([], input.profileId, target.identity, target.manifest),
+            input.profileId,
+            target.identity,
+            target.manifest,
+          ),
           input.profileId,
           target.identity,
           target.manifest,
+          input.homeDir,
         ),
       )
       const result = [...lifecycle, ...runtime, ...exactRuntime].sort((a, b) =>
@@ -70,6 +78,15 @@ export function createOwnerAdapterPermissionHistory(input: {
       records = [...withManagerDomAskPolicies(records, input.profileId, target.identity)]
       records = [...withDeclaredRuntimeAskPolicies(records, input.profileId, target.identity, target.manifest)]
       records = [...withDeclaredHostDomAskPolicies(records, input.profileId, target.identity, target.manifest)]
+      records = [
+        ...await withDeclaredAgentRuntimeAskPolicies(
+          records,
+          input.profileId,
+          target.identity,
+          target.manifest,
+          input.homeDir,
+        ),
+      ]
     }
     const result = await projectPermissionDecisionHistory({
       journal: input.journal,

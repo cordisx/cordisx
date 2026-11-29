@@ -161,6 +161,7 @@ export async function runServiceOwner(runtime: CordisXCliRuntime): Promise<void>
           )
         const decisionJournal = new PermissionDecisionJournal({ homeDir, profileId })
         const permissionHistory = createOwnerAdapterPermissionHistory({
+          homeDir,
           profileId,
           journal: decisionJournal,
           loadPolicies,

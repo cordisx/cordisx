@@ -33,6 +33,7 @@ import {
   normalizePermissionPolicyRecordV4,
 } from '../permission-model-v4.js'
 import { hostDomRuntimeOnceProofBytes } from '../host-dom-runtime-once-proof.js'
+import { agentRuntimeOnceProofBytes } from '../agent-runtime-once-proof.js'
 import { runtimePolicyProofBytes } from '../runtime-policy-proof.js'
 import { webRuntimeOnceProofBytes } from '../web-runtime-once-proof.js'
 import {
@@ -468,6 +469,41 @@ export async function createStandalonePermissionSigner(
         decision: payload.decision,
         proof: { payload, signature: base64url(new Uint8Array(signature)) },
       }
+    },
+    /** Called after the native Host accepted an exact Agent/Session decision. */
+    async signAgentRuntimeOnce(
+      requestId: string,
+      moduleGeneration: string,
+      artifact: { readonly version: string; readonly integrity: `sha256:${string}` },
+      record: CordisXPermissionPolicyRecordV4,
+      decision: 'allow-once' | 'deny-once',
+    ): Promise<
+      { readonly record: CordisXPermissionPolicyRecordV4; readonly decision: typeof decision; readonly proof: unknown }
+    > {
+      if (closed || target !== 'native') throw new Error('agent-runtime-once-decision-unavailable')
+      const random = provider.getRandomValues(new Uint8Array(32))
+      const payload = {
+        version: 1 as const,
+        kind: 'agent-runtime-v4' as const,
+        target: 'native' as const,
+        rendererId: scope.rendererId,
+        profileId: scope.profileId,
+        ownerGeneration: scope.generation,
+        moduleGeneration,
+        requestId,
+        decisionId: [...random].map(byte => byte.toString(16).padStart(2, '0')).join(''),
+        issuedAt: now(),
+        artifact,
+        record,
+        decision,
+      }
+      const signature = await provider.subtle.sign(
+        { name: 'ECDSA', hash: 'SHA-256' },
+        pair.privateKey,
+        agentRuntimeOnceProofBytes(payload),
+      )
+      if (closed) throw new Error('agent-runtime-once-decision-unavailable')
+      return { record, decision, proof: { payload, signature: base64url(new Uint8Array(signature)) } }
     },
     /** Called only after a trusted Web runtime prompt for this verified artifact. */
     async signWebRuntimeOnce(

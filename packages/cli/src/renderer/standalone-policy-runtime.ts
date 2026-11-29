@@ -8,8 +8,16 @@ import { isPermissionPolicyRecordV2, isPermissionPolicyRecordV4 } from '../permi
 import { bindStandaloneRuntimePolicyReviewer } from './standalone-runtime-policy-review.js'
 import { bindStandaloneLifecycleReview } from './standalone-lifecycle-review.js'
 import { isAgentRuntimePermission } from './platform/platform-permission-types.js'
+import type { CordisXPermissionPolicyRecordV4 } from '../permission-contracts.js'
 
 type PolicyBroker = {
+  bindOwnerAgentRuntimeOnce(
+    review: (input: {
+      readonly moduleGeneration: string
+      readonly artifact: { readonly version: string; readonly integrity: `sha256:${string}` }
+      readonly record: CordisXPermissionPolicyRecordV4
+    }) => Promise<boolean>,
+  ): boolean
   adoptStandaloneDomPolicies(
     input: StandaloneDomPolicyAdoption & { readonly signal?: AbortSignal; readonly onUnknown?: () => void },
   ): Promise<boolean>
@@ -96,6 +104,14 @@ export function prepareStandalonePolicyRuntime(metadata: CordisXRuntimeMetadata)
             return once ? await once.authorizeHostDom(standalonePermissionSigner, artifact, plan, decision) : false
           })
         ) throw new Error('Native Host DOM permission review is unavailable')
+        if (
+          metadata.nativeOwnerPermissionReview === true
+          && !broker.bindOwnerAgentRuntimeOnce(async ({ moduleGeneration, artifact, record }) =>
+            once
+              ? await once.authorizeAgentRuntime(standalonePermissionSigner, moduleGeneration, artifact, record)
+              : false
+          )
+        ) throw new Error('Native Agent permission review is unavailable')
         if (
           metadata.hostKind === 'standalone'
           && !standaloneRuntimePrompt(broker)?.bindRuntimeDecision(async (plan, decision, artifact) => {

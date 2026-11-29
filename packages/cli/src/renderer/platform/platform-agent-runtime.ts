@@ -38,6 +38,18 @@ import {
 
 export abstract class PlatformAgentRuntimeBroker extends PlatformPermissionBrokerBase {
   private readonly observedAgentRoutes = new Map<string, Set<string>>()
+  private ownerAgentOnce?: (input: {
+    readonly moduleGeneration: string
+    readonly artifact: { readonly version: string; readonly integrity: `sha256:${string}` }
+    readonly record: CordisXPermissionPolicyRecordV4
+  }) => Promise<boolean>
+
+  /** Installed by the native Host before plugin code executes. */
+  bindOwnerAgentRuntimeOnce(review: NonNullable<PlatformAgentRuntimeBroker['ownerAgentOnce']>): boolean {
+    if (this.ownerAgentOnce) return false
+    this.ownerAgentOnce = review
+    return true
+  }
   private taskScopeValidator?: (
     identity: CordisXPluginIdentity,
     capability: AgentRuntimeCapability,
@@ -398,6 +410,32 @@ export abstract class PlatformAgentRuntimeBroker extends PlatformPermissionBroke
         || !sameAgentRuntimeConnection(this.agentRuntimeConnection, input.connection)
       ) {
         return Object.freeze({ authorized: false })
+      }
+      const scope = declaration.scope as Record<string, unknown>
+      const ownerEligible = scope.task === undefined && scope.taskRequester === undefined
+        && scope.authorityRequester === undefined
+        && (Array.isArray(declaredSessionIds) && declaredSessionIds.includes(input.sessionId)
+          || isHostRouteSessionScopeBinding(declaredSessionIds))
+      if (decision === 'allow-once' && this.ownerAgentOnce && ownerEligible) {
+        const moduleGeneration = registration.generation.moduleGeneration
+        const artifact = registration.artifact
+        if (!moduleGeneration || !artifact) return Object.freeze({ authorized: false })
+        const record = this.agentRuntimePolicyRecord(registration, input.capability, input.sessionId, 'ask')
+        let accepted = false
+        try {
+          accepted = await this.ownerAgentOnce({
+            moduleGeneration,
+            artifact: { version: artifact.version, integrity: artifact.integrity },
+            record,
+          })
+        } catch { /* Owner review failure never grants a lease. */ }
+        if (
+          !accepted || !this.isAuthorizationCurrent(registration, revision)
+          || !sameAgentRuntimeConnection(this.agentRuntimeConnection, input.connection)
+          || !await this.agentRuntimeScopeCurrent(registration, input, declaredSessionIds, authorityRequester)
+          || !this.isAuthorizationCurrent(registration, revision)
+          || !sameAgentRuntimeConnection(this.agentRuntimeConnection, input.connection)
+        ) return Object.freeze({ authorized: false })
       }
       if (decision === 'allow') {
         const record = this.agentRuntimePolicyRecord(

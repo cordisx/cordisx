@@ -21,6 +21,7 @@ import { loadStagedPluginPackage } from '../launcher/plugin-package.js'
 import type { CordisXConfig } from '../launcher/config.js'
 import { runtimeGrantPolicyRevision } from './service-renderer-runtime-grants.js'
 import { ownerAgentSessionAuthorization } from './owner-agent-session-authorization.js'
+import { isAgentRuntimePermission } from '../renderer/platform/platform-permission-types.js'
 
 /** Owner-only native permission writes use the same profile and renderer barrier as Web. */
 export function createOwnerAdapterPermissionPolicy(input: {
@@ -106,6 +107,7 @@ export function createOwnerAdapterPermissionPolicy(input: {
     })
     const genericOnce = once && isPermissionPolicyRecordV2(first)
     const hostDomOnce = once && isPermissionPolicyRecordV4(first)
+    const agentOnce = hostDomOnce && isAgentRuntimePermission(first.key.capability)
     let exactRuntime = false
     let updates: readonly CordisXPersistedPermissionPolicyRecord[]
     if (genericOnce) {
@@ -202,7 +204,10 @@ export function createOwnerAdapterPermissionPolicy(input: {
             || value.moduleGeneration !== target.moduleGeneration
           ) throw new Error('adapter-permission-unavailable')
         }
-        if (!attachmentEqual(expected, await input.loadPolicies()) || !context.current(false)) {
+        if (
+          !attachmentEqual(expected, await input.loadPolicies()) || !context.current(false)
+          || agentOnce && !await agentSessionCurrent()
+        ) {
           throw new Error('adapter-permission-unavailable')
         }
         const trace = await beginTrace()
@@ -212,6 +217,7 @@ export function createOwnerAdapterPermissionPolicy(input: {
         await trace.commit()
         if (
           !context.current(false) || !await targetCurrent() || !attachmentEqual(expected, await input.loadPolicies())
+          || agentOnce && !await agentSessionCurrent()
           || origin && !origin.isCurrent()
         ) throw new Error('adapter-permission-unavailable')
         if (genericOnce && operation.decision === 'allow-once' && isPermissionPolicyRecordV2(updates[0]!)) {

@@ -73,6 +73,18 @@ export class BrowserPermissionOnceBinding {
     return await this.submit(requestId, signed)
   }
 
+  async authorizeAgentRuntime(
+    signer: StandalonePermissionSigner,
+    moduleGeneration: Parameters<StandalonePermissionSigner['signAgentRuntimeOnce']>[1],
+    artifact: Parameters<StandalonePermissionSigner['signAgentRuntimeOnce']>[2],
+    record: Parameters<StandalonePermissionSigner['signAgentRuntimeOnce']>[3],
+  ): Promise<boolean> {
+    if (this.closed) return false
+    const requestId = globalThis.crypto.randomUUID()
+    const signed = await signer.signAgentRuntimeOnce(requestId, moduleGeneration, artifact, record, 'allow-once')
+    return await this.submit(requestId, signed)
+  }
+
   private async submit(requestId: string, signed: {
     readonly record: unknown
     readonly decision: 'allow-once' | 'deny-once'

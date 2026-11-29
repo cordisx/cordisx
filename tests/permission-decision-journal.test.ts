@@ -8,7 +8,11 @@ import {
 } from '../packages/cli/src/cli/permission-decision-journal.js'
 import { createOwnerAdapterPermissionHistory } from '../packages/cli/src/cli/owner-adapter-permission-history.js'
 import { createPermissionPolicyRecord } from '../packages/cli/src/permissions.js'
-import { withManagerDomAskPolicies } from '../packages/cli/src/cli/permission-decision-history.js'
+import {
+  projectPermissionDecisionHistory,
+  withManagerDomAskPolicies,
+} from '../packages/cli/src/cli/permission-decision-history.js'
+import { agentRuntimePolicyRecord } from '../packages/cli/src/agent-runtime-policy.js'
 
 const temporary = new Set<string>()
 const record = createPermissionPolicyRecord({
@@ -83,6 +87,23 @@ it('projects only the requested policy history, including unconfirmed attempts',
     .toBe(true)
   expect(entries.find(item => item.entry.requestId === 'first')?.committedAt).toEqual(expect.any(String))
   expect(entries.find(item => item.entry.requestId === 'second')?.committedAt).toBeUndefined()
+})
+
+it('keeps one decision intact when Session history spans multiple bounded lookups', async () => {
+  const { journal } = await fixture()
+  const records = Array.from({ length: 257 }, (_, index) =>
+    agentRuntimePolicyRecord({
+      profileId: 'work',
+      identity: { pluginId: 'demo', source: 'file:///demo.js' },
+      capability: 'sessions.read',
+      sessionId: `session-${index}`,
+      policy: 'ask',
+    }))
+  await (await journal.begin({ client: 'codex', requestId: 'both', records: [records[0]!, records[256]!] })).commit()
+  const history = await projectPermissionDecisionHistory({ journal, records, project: value => value })
+  expect(history).toHaveLength(2)
+  expect(history.map(item => item.record.key.scope.sessionIds)).toEqual([['session-0'], ['session-256']])
+  expect(history.every(item => item.client === 'codex' && item.committedAt)).toBe(true)
 })
 
 it('lets an admitted native client read owner history and rejects a disconnected or foreign profile', async () => {

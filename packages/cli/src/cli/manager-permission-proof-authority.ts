@@ -20,6 +20,8 @@ import { normalizeWebRuntimeOnceProof, webRuntimeOnceProofBytes } from '../web-r
 import { lifecycleReviewProofBytes, normalizeLifecycleReviewProofPayload } from '../lifecycle-review-proof.js'
 import type { DeferredPermissionDecision } from '../permission-deferral.js'
 import { hostDomRuntimeOnceProofBytes, normalizeHostDomRuntimeOnceProof } from '../host-dom-runtime-once-proof.js'
+import { agentRuntimeOnceProofBytes, normalizeAgentRuntimeOnceProof } from '../agent-runtime-once-proof.js'
+import { isAgentRuntimePermission } from '../renderer/platform/platform-permission-types.js'
 import { executionDefaultsProofBytes, normalizeExecutionDefaultsProof } from '../execution-defaults-proof.js'
 import { channelTaskDefaultsProofBytes, normalizeChannelTaskDefaultsProof } from '../channel-task-defaults-proof.js'
 import { normalizeRuntimeApprovalProof, runtimeApprovalProofBytes } from '../runtime-approval-proof.js'
@@ -406,8 +408,11 @@ export class ManagerPermissionProofAuthority {
       ) return false
       const signature = Buffer.from(proof.signature, 'base64url')
       if (signature.length !== 64 || signature.toString('base64url') !== proof.signature) return false
-      const payload = normalizeHostDomRuntimeOnceProof(proof.payload)
       const record = normalizePersistedPermissionPolicyRecord(input.record)
+      const agent = isPermissionPolicyRecordV4(record) && isAgentRuntimePermission(record.key.capability)
+      const payload = agent
+        ? normalizeAgentRuntimeOnceProof(proof.payload)
+        : normalizeHostDomRuntimeOnceProof(proof.payload)
       const now = (this.input.now ?? Date.now)()
       if (
         payload.target !== (this.input.target ?? 'standalone') || payload.rendererId !== context.rendererId
@@ -427,7 +432,7 @@ export class ManagerPermissionProofAuthority {
       if (
         !verify(
           'sha256',
-          hostDomRuntimeOnceProofBytes(payload),
+          agent ? agentRuntimeOnceProofBytes(payload) : hostDomRuntimeOnceProofBytes(payload),
           { key: entry.key, dsaEncoding: 'ieee-p1363' },
           signature,
         )
