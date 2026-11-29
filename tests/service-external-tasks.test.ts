@@ -1,0 +1,112 @@
+import { expect, it, vi } from 'vitest'
+import { ServiceExternalTaskPages } from '../packages/cli/src/cli/service-external-tasks.js'
+import { createServiceCodexPlatform } from '../packages/cli/src/cli/service-codex-platform.js'
+import {
+  executeServiceTaskRequest,
+  parseServiceTaskRequest,
+} from '../packages/cli/src/cli/service-renderer-task-operations.js'
+import type { CordisXSessionSummary, CordisXTasksListInput } from '../packages/cli/src/contracts.js'
+
+const ref = { providerId: 'shared', remoteSessionId: 'cx-acp-00000000-0000-0000-0000-000000000001' }
+const task = (providerId: string, remoteSessionId: string, cwd = '/allowed'): CordisXSessionSummary => ({
+  contract: 'cordisx.platform-session/v1',
+  schemaVersion: 1,
+  ref: { providerId, remoteSessionId },
+  hostId: 'test',
+  model: { providerId, modelId: 'model' },
+  cwd,
+  state: 'active',
+})
+
+it('merges Channel tasks with the service task cursor and rejects cursor replay or owner replacement', async () => {
+  const external = task(ref.providerId, ref.remoteSessionId)
+  let owner = { externalTaskSummaries: () => [external], externalTaskRead: () => ({ ...external, turns: [] }) }
+  const listBase = vi.fn(async (input: CordisXTasksListInput) => ({
+    ok: true as const,
+    value: {
+      contract: 'cordisx.platform-session-page/v1' as const,
+      schemaVersion: 1 as const,
+      query: { providerIds: ['codex'], limit: input.limit },
+      snapshotId: 'base',
+      ...(!input.cursor ? { nextCursor: 'second' } : {}),
+      sessions: [input.cursor ? task('codex', 'b') : task('codex', 'a')],
+    },
+  }))
+  const pages = new ServiceExternalTaskPages({ owner: () => owner, baseProviders: async () => ['codex'], listBase })
+  const first = await pages.list({ limit: 1 })
+  expect(first.ok && first.value.sessions[0]?.ref).toEqual({ providerId: 'codex', remoteSessionId: 'a' })
+  const cursor1 = first.ok ? first.value.nextCursor! : ''
+  const second = await pages.list({ limit: 1, cursor: cursor1 })
+  expect(second.ok && second.value.sessions[0]?.ref).toEqual({ providerId: 'codex', remoteSessionId: 'b' })
+  const cursor2 = second.ok ? second.value.nextCursor! : ''
+  const third = await pages.list({ limit: 1, cursor: cursor2 })
+  expect(third.ok && third.value.sessions[0]?.ref).toEqual(ref)
+  expect(third.ok && third.value.nextCursor).toBeUndefined()
+  expect(await pages.list({ limit: 1, cursor: cursor1 })).toMatchObject({
+    ok: false,
+    error: { code: 'invalid-request' },
+  })
+  const pending = await pages.list({ limit: 1 })
+  owner = { ...owner }
+  expect(await pages.list({ limit: 1, cursor: pending.ok ? pending.value.nextCursor : '' })).toMatchObject({
+    ok: false,
+    error: { code: 'invalid-request' },
+  })
+  expect(listBase).toHaveBeenCalled()
+})
+
+it('keeps Channel tasks inside the requesting plugin scope', async () => {
+  const allowed = task(ref.providerId, ref.remoteSessionId)
+  const other = task('other', 'cx-acp-00000000-0000-0000-0000-000000000002', '/private')
+  const owner = { externalTaskSummaries: () => [allowed, other], externalTaskRead: () => undefined }
+  const pages = new ServiceExternalTaskPages({
+    owner: () => owner,
+    baseProviders: async () => [],
+    listBase: vi.fn(),
+  })
+  const result = await executeServiceTaskRequest({
+    request: parseServiceTaskRequest('list', {}),
+    scope: { providers: ['shared'], cwdRoots: ['/allowed'] },
+    platform: { listTasks: input => pages.list(input) } as never,
+    current: () => true,
+    markEffect: vi.fn(),
+  })
+  expect(result).toMatchObject({ ok: true, value: { sessions: [{ ref }] } })
+  expect(JSON.stringify(result)).not.toContain('/private')
+  expect(JSON.stringify(result)).not.toContain('other')
+})
+
+it('uses the Channel owner even when Codex has a provider with the same name', async () => {
+  const external = task(ref.providerId, ref.remoteSessionId)
+  let owner = {
+    externalTaskSummaries: () => [external],
+    externalTaskRead: (requested: typeof ref) =>
+      requested.providerId === ref.providerId && requested.remoteSessionId === ref.remoteSessionId
+        ? { ...external, turns: [] }
+        : undefined,
+  }
+  const nativeRequest = vi.fn(async () => {
+    throw new Error('must not reach Codex')
+  })
+  const platform = createServiceCodexPlatform({
+    backend: {
+      models: async () => ({ providers: [{ providerId: 'shared', models: [{ id: 'model', label: 'Model' }] }] }),
+      nativeRequest,
+    },
+    stateDirectory: '/tmp/unused-external-platform',
+    generation: 'owner',
+    externalTasks: () => owner,
+  })
+  try {
+    const read = await platform.withExactProviderGeneration!('shared', adapter => adapter.readTask({ session: ref }))
+    expect(read).toMatchObject({ ok: true, value: { ref } })
+    const retired = await platform.withExactProviderGeneration!('shared', adapter => {
+      owner = { ...owner }
+      return adapter.readTask({ session: ref })
+    })
+    expect(retired).toMatchObject({ ok: false, error: { code: 'adapter-unavailable' } })
+    expect(nativeRequest).not.toHaveBeenCalled()
+  } finally {
+    await platform.close()
+  }
+})

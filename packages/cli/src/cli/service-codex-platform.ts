@@ -1,10 +1,13 @@
 import { createHash } from 'node:crypto'
 import path from 'node:path'
-import type { CordisXPlatformAdapter } from '../renderer/platform/platform-service.js'
+import type { CordisXExactProviderAdapter, CordisXPlatformAdapter } from '../renderer/platform/platform-service.js'
 import type { CodexAppServerRpc } from '../providers/codex-app-server.js'
 import type { CodexProviderConfig, LocalCodexProviderConfig } from '../providers/contracts.js'
 import { ProviderFleet } from '../providers/fleet.js'
+import { failure } from '../providers/fleet-results.js'
 import type { NativeBridgeMethod } from '../launcher/native-submission-control-server.js'
+import { isChannelExternalSession } from '../launcher/channel-external-records.js'
+import { ServiceExternalTaskPages, type ServiceExternalTasks } from './service-external-tasks.js'
 
 type Provider = {
   readonly providerId: string
@@ -34,6 +37,7 @@ export function createServiceCodexPlatform(input: {
   readonly backend: Backend
   readonly stateDirectory: string
   readonly generation: string
+  readonly externalTasks?: () => ServiceExternalTasks | undefined
 }): CordisXPlatformAdapter & { close(): Promise<void> } {
   let fleet: ProviderFleet | undefined
   let providerIds = ''
@@ -116,6 +120,42 @@ export function createServiceCodexPlatform(input: {
     await task
     return result
   }
+  const external = input.externalTasks && new ServiceExternalTaskPages({
+    owner: input.externalTasks,
+    baseProviders: async () => (await catalog()).map(provider => provider.providerId),
+    listBase: async value => await (await ensure()).listTasks(value),
+  })
+  const externalWriteUnavailable = () =>
+    failure('adapter-read-only', 'This Channel runtime task cannot be changed here')
+  const unavailable = async () => failure('adapter-unavailable', 'The task provider is unavailable')
+  const externalOnly: CordisXExactProviderAdapter = {
+    listModels: unavailable,
+    readTask: unavailable,
+    createTask: unavailable,
+    controlTask: unavailable,
+    submitTurn: unavailable,
+    controlTurn: unavailable,
+  }
+  const withExternal = (base: CordisXExactProviderAdapter, owner: ServiceExternalTasks | undefined) => ({
+    ...base,
+    readTask: async (value: Parameters<CordisXExactProviderAdapter['readTask']>[0]) => {
+      if (!isChannelExternalSession(value.session.remoteSessionId)) return await base.readTask(value)
+      if (!owner || owner !== input.externalTasks?.()) return unavailable()
+      return external?.read(value.session) ?? unavailable()
+    },
+    controlTask: async (value: Parameters<CordisXExactProviderAdapter['controlTask']>[0]) =>
+      isChannelExternalSession(value.session.remoteSessionId)
+        ? externalWriteUnavailable()
+        : await base.controlTask(value),
+    submitTurn: async (value: Parameters<CordisXExactProviderAdapter['submitTurn']>[0]) =>
+      isChannelExternalSession(value.session.remoteSessionId)
+        ? externalWriteUnavailable()
+        : await base.submitTurn(value),
+    controlTurn: async (value: Parameters<CordisXExactProviderAdapter['controlTurn']>[0]) =>
+      isChannelExternalSession(value.session.remoteSessionId)
+        ? externalWriteUnavailable()
+        : await base.controlTurn(value),
+  })
   return {
     status: () => {
       const status = fleet?.status()
@@ -139,16 +179,37 @@ export function createServiceCodexPlatform(input: {
         }
     },
     listModels: async value => await (await ensure()).listModels(value),
-    listTasks: async value => await (await ensure()).listTasks(value),
-    readTask: async value => await (await ensure()).readTask(value),
+    listTasks: async value => external ? await external.list(value) : await (await ensure()).listTasks(value),
+    readTask: async value => external?.read(value.session) ?? await (await ensure()).readTask(value),
     createTask: async value => await (await ensure()).createTask(value),
-    controlTask: async value => await (await ensure()).controlTask(value),
-    submitTurn: async value => await (await ensure()).submitTurn(value),
-    controlTurn: async value => await (await ensure()).controlTurn(value),
-    withExactProviderGeneration: async (providerId, operation) =>
-      await (await ensure()).withExactProviderGeneration(providerId, operation),
+    controlTask: async value =>
+      isChannelExternalSession(value.session.remoteSessionId)
+        ? externalWriteUnavailable()
+        : await (await ensure()).controlTask(value),
+    submitTurn: async value =>
+      isChannelExternalSession(value.session.remoteSessionId)
+        ? externalWriteUnavailable()
+        : await (await ensure()).submitTurn(value),
+    controlTurn: async value =>
+      isChannelExternalSession(value.session.remoteSessionId)
+        ? externalWriteUnavailable()
+        : await (await ensure()).controlTurn(value),
+    withExactProviderGeneration: async (providerId, operation) => {
+      const owner = input.externalTasks?.()
+      if ((await catalog()).some(provider => provider.providerId === providerId)) {
+        return await (await ensure()).withExactProviderGeneration(
+          providerId,
+          adapter => operation(withExternal(adapter, owner)),
+        )
+      }
+      if (!owner?.externalTaskSummaries().some(task => task.ref.providerId === providerId)) {
+        return await (await ensure()).withExactProviderGeneration(providerId, operation)
+      }
+      return await operation(withExternal(externalOnly, owner))
+    },
     close: async () => {
       closed = true
+      external?.close()
       await transition
       await fleet?.close()
     },

@@ -257,6 +257,15 @@ export async function executeServiceTaskRequest(input: {
         ...result,
         value: {
           ...result.value,
+          query: {
+            ...result.value.query,
+            ...(result.value.query.providerIds === undefined ? {} : {
+              providerIds: result.value.query.providerIds.filter(providerId =>
+                scopeAllows(scope, { providerId })
+                && (scope.sessions === undefined || scope.sessions.some(session => session.providerId === providerId))
+              ),
+            }),
+          },
           sessions: result.value.sessions.filter(item =>
             typeof item.ref?.providerId === 'string' && typeof item.ref.remoteSessionId === 'string'
             && typeof item.cwd === 'string'

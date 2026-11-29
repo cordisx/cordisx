@@ -2,6 +2,7 @@ import { catchupChannelInputs, storeChannelInput } from './channel-conversation-
 import { isDeepStrictEqual } from 'node:util'
 import { recordChannelDispatchFailure } from './channel-dispatch-diagnostic.js'
 import { channelConsumerReplies } from './channel-command-reply.js'
+import { channelExternalTaskView } from './channel-external-platform.js'
 import { channelUserMemoryComposition } from './channel-user-memory-context.js'
 import { channelUserMemoryDispatch } from './channel-user-memory-dispatch.js'
 import { channelDispatchAllowed } from './channel-group-access.js'
@@ -103,6 +104,7 @@ export class ChannelConversationConsumer {
   private readonly sessionCommands: ChannelSessionCommands
   private readonly approvals: ChannelNativeApprovals
   readonly agentAccess = new ChannelAgentAccess(() => this.store.snapshot(), () => this.extraNative?.())
+  readonly externalTasks = channelExternalTaskView(() => this.store.snapshot())
   readonly taskSettings: ChannelTaskSettings
   private readonly creationDefaults: ChannelCreationDefaults
   readonly questions: ChannelQuestions

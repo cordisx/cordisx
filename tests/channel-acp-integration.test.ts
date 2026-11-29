@@ -2,6 +2,7 @@ import { expect, it, vi } from 'vitest'
 import { createDefaultHomeConfig } from '../packages/cli/src/config/home-config.js'
 import { ChannelAcpWorker } from '../packages/cli/src/launcher/channel-acp-worker.js'
 import { ChannelNativeSessions } from '../packages/cli/src/launcher/channel-native-sessions.js'
+import { createServiceCodexPlatform } from '../packages/cli/src/cli/service-codex-platform.js'
 import { account, channel, fixture, message, settle } from './helpers/channel-conversation-fixture.js'
 
 it.each([
@@ -161,6 +162,12 @@ it('creates and replies through the selected Channel runtime without using the C
   const consumerInput = (f.consumer as unknown as { input: { native: () => unknown } }).input
   consumerInput.native = () => native
   f.consumer.setNativeExtras(() => native)
+  const platform = createServiceCodexPlatform({
+    backend: { models: async () => ({ providers: [] }), nativeRequest: codex as never },
+    stateDirectory: '/tmp/unused-external-platform',
+    generation: 'owner',
+    externalTasks: () => f.consumer.externalTasks,
+  })
   try {
     await f.consumer.policySet({ enabled: true, autoCreate: true, autoReply: true }, 0)
     await f.consumer.taskSettings.call('task-config-set', {
@@ -182,9 +189,32 @@ it('creates and replies through the selected Channel runtime without using the C
     )
     expect(prompt).toHaveBeenCalledOnce()
     expect(codex).not.toHaveBeenCalled()
-    expect(f.consumer.bindings()[0]?.sessionId).toMatch(/^cx-acp-/u)
+    const sessionId = f.consumer.bindings()[0]?.sessionId
+    expect(sessionId).toMatch(/^cx-acp-/u)
+    expect(f.consumer.externalTasks.externalTaskRead({ providerId: 'service', remoteSessionId: sessionId! }))
+      .toMatchObject({
+        ref: { providerId: 'service', remoteSessionId: sessionId },
+        model: { providerId: 'service', modelId: 'model' },
+        turns: [{
+          items: [{ kind: 'user-message', text: 'hello' }, { kind: 'assistant-message', text: 'runtime reply' }],
+        }],
+      })
+    expect(f.consumer.externalTasks.externalTaskRead({ providerId: 'other', remoteSessionId: sessionId! }))
+      .toBeUndefined()
+    expect(await platform.listTasks({})).toMatchObject({
+      ok: true,
+      value: { sessions: [{ ref: { providerId: 'service', remoteSessionId: sessionId } }] },
+    })
+    const projected = await platform.withExactProviderGeneration!(
+      'service',
+      adapter => adapter.readTask({ session: { providerId: 'service', remoteSessionId: sessionId! } }),
+    )
+    expect(projected).toMatchObject({ ok: true, value: { ref: { providerId: 'service', remoteSessionId: sessionId } } })
+    expect(JSON.stringify(projected)).not.toContain('native-session')
+    expect(JSON.stringify(projected)).not.toContain('PRIVATE_TEST_KEY')
     expect(JSON.stringify(f.runtime.notifyOnce.mock.calls)).toContain('runtime reply')
   } finally {
+    await platform.close()
     await native.close()
     workerStart.mockRestore()
   }

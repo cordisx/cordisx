@@ -438,10 +438,12 @@ export async function startHeadlessService(input: {
     cleanup.push(() => backend.close())
     nativeAuthority.setReader(backend.nativeRequest)
     const models = headlessModelSelection(backend.models, () => authority.execution)
+    let externalTasks: import('./service-external-tasks.js').ServiceExternalTasks | undefined
     const platform = createServiceCodexPlatform({
       backend: { models, nativeRequest: backend.nativeRequest },
       stateDirectory: path.join(input.homeDir, 'apps', input.appId, 'profiles', input.profileId, 'platform-runtime'),
       generation: input.generation,
+      externalTasks: () => externalTasks,
     })
     cleanup.push(() => platform.close())
     const workspace = input.environment.CORDISX_CHANNEL_WORKSPACE
@@ -534,6 +536,7 @@ export async function startHeadlessService(input: {
       report: input.report,
       documents: value => configuredPluginDocuments(plugins, value),
     })
+    externalTasks = channel.consumer?.externalTasks
     channelTools = channel.tools
     logicalHistory = channel.consumer ? params => channel.consumer!.logicalHistoryCall(params) : undefined
     guardNativeSource = channel.consumer
@@ -544,7 +547,10 @@ export async function startHeadlessService(input: {
       : undefined
     // Consumer disposal owns service disposal from here on.
     cleanup.splice(cleanup.indexOf(disposeService), 1)
-    cleanup.push(() => channel.dispose())
+    cleanup.push(async () => {
+      externalTasks = undefined
+      await channel.dispose()
+    })
     await service.start(state.config)
     const codex = createHeadlessCodexOperations({
       configuration: (operation, value, metadata) => chatConfiguration.call(operation, value, metadata),
