@@ -147,6 +147,10 @@ it('creates and replies through the selected Channel runtime without using the C
           prompt(method, value)
           const request = value as { prompt?: readonly { text?: string }[] }
           if (request.prompt?.[0]?.text === 'interrupt me') {
+            input.handlers.update({
+              sessionId: 'native-session',
+              update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'live partial' } },
+            })
             return await new Promise<{ stopReason: string }>(resolve => finishInterrupted = resolve)
           }
           input.handlers.update({
@@ -306,6 +310,19 @@ it('creates and replies through the selected Channel runtime without using the C
         markEffect: vi.fn(),
       })) as { ok: boolean; value?: { turnId: string } }
     expect(pending).toMatchObject({ ok: true, value: { session: ref } })
+    expect(await platform.readTask({ session: ref })).toMatchObject({
+      ok: true,
+      value: {
+        turns: expect.arrayContaining([expect.objectContaining({
+          id: pending.value!.turnId,
+          state: 'in-progress',
+          items: expect.arrayContaining([
+            expect.objectContaining({ kind: 'user-message', text: 'interrupt me' }),
+            expect.objectContaining({ kind: 'assistant-message', text: 'live partial' }),
+          ]),
+        })]),
+      },
+    })
     const interruption = parseServiceTaskRequest('control-turn', {
       action: 'interrupt',
       session: ref,
@@ -322,6 +339,16 @@ it('creates and replies through the selected Channel runtime without using the C
           markEffect: vi.fn(),
         })),
     ).toMatchObject({ ok: true, value: { action: 'interrupt', turnId: pending.value!.turnId } })
+    expect(await platform.readTask({ session: ref })).toMatchObject({
+      ok: true,
+      value: {
+        turns: expect.arrayContaining([expect.objectContaining({
+          id: pending.value!.turnId,
+          state: 'interrupted',
+          items: expect.arrayContaining([expect.objectContaining({ kind: 'assistant-message', text: 'live partial' })]),
+        })]),
+      },
+    })
     expect(cancel).toHaveBeenCalledWith('session/cancel', { sessionId: 'native-session' })
     const journalFiles = await readdir(journalDirectory)
     const sources = await Promise.all(

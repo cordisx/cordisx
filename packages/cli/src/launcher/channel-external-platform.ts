@@ -102,6 +102,7 @@ export function channelExternalTaskView(
           const state = snapshot()
           const projection = channelExternalTaskRead(state, ref)
           if (!projection) return undefined
+          const owner = authority()
           const turns = [...projection.turns]
           for (let offset = 0; offset < turns.length; offset += 16) {
             await Promise.all(
@@ -118,6 +119,22 @@ export function channelExternalTaskView(
                 }
               }),
             )
+          }
+          // Stream only the exact owner's current turn. Persisted output and
+          // the operation journal remain the source of completed history.
+          if (
+            owner && authority() === owner && owner.sessions.record(ref.remoteSessionId)?.providerId === ref.providerId
+          ) {
+            for (const [index, turn] of turns.entries()) {
+              if (turn.state !== 'in-progress') continue
+              const text = owner.sessions.liveOutput(ref.remoteSessionId, turn.id)
+              if (text) {
+                turns[index] = {
+                  ...turn,
+                  items: [...turn.items, { id: `${turn.id}:output`, kind: 'assistant-message', text }],
+                }
+              }
+            }
           }
           return { ...projection, turns }
         },

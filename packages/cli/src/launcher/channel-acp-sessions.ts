@@ -48,6 +48,12 @@ export class ChannelAcpSessions {
     return this.input.store.snapshot().externalSessions?.[id]
   }
 
+  /** The owner can project only the currently observed text for the exact turn. */
+  liveOutput(sessionId: string, turnId: string): string | undefined {
+    const turn = this.active.get(sessionId)?.current
+    return !this.closing && turn?.id === turnId && turn.text ? turn.text : undefined
+  }
+
   selection(id: string): ChannelExternalSession | undefined {
     const session = this.record(id)
     return session?.state === 'ready' || session?.state === 'changing' && this.preEffect.has(id) ? session : undefined
