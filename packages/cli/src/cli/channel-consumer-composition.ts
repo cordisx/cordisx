@@ -1,4 +1,5 @@
 import path from 'node:path'
+import { readDefaultRuntime } from '../config/default-runtime.js'
 import { ChannelConversationConsumer } from '../launcher/channel-conversation-consumer.js'
 import { ChannelConversationTools } from '../launcher/channel-conversation-tools.js'
 import type { ChannelNativeSessions } from '../launcher/channel-native-sessions.js'
@@ -48,6 +49,7 @@ export function configuredLaunchCleanup(input: {
 export async function createConfiguredChannelConsumer(input: {
   readonly service: LocalChannelService | undefined
   readonly homeDir: string
+  readonly configPath?: string
   readonly appId: string
   readonly logicalRuntime?: boolean
   readonly logicalOwnerOnly?: boolean
@@ -104,6 +106,8 @@ export async function createConfiguredChannelConsumer(input: {
     ...(input.logicalRuntime ? { logicalRuntime: true } : {}),
     ...(input.logicalOwnerOnly ? { logicalRecoveryRequired: true } : {}),
     profileId: input.profileId,
+    defaultRuntime: () =>
+      readDefaultRuntime({ configPath: input.configPath ?? path.join(input.homeDir, 'config.json') }),
     file: path.join(input.homeDir, 'apps', input.appId, 'profiles', input.profileId, 'channel-conversations.json'),
     access: () => service.conversationAccess(),
     native: input.native,

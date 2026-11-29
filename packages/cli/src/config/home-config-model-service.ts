@@ -3,7 +3,11 @@ import { MODEL_SERVICE_HEADER_ENV_PREFIX, parseModelServiceRuntimeOptions } from
 
 /** Validation for `model-service` provider declarations in the CordisX home config. */
 
-export type HomeConfigProviderProtocol = 'anthropic-messages' | 'openai-responses'
+export type HomeConfigProviderProtocol =
+  | 'anthropic-messages'
+  | 'openai-responses'
+  | 'openai-completions'
+  | 'google-generative-ai'
 
 export interface HomeConfigModelServiceProvider {
   readonly id: string
@@ -13,6 +17,8 @@ export interface HomeConfigModelServiceProvider {
   readonly apiKeyEnv: string
   /** Protocols this endpoint serves. A projection requires the protocol its app speaks. */
   readonly protocols: readonly HomeConfigProviderProtocol[]
+  /** Explicit protocol when a runtime can use more than one declared protocol. */
+  readonly runtimeProtocols?: Readonly<Partial<Record<'agy' | 'dsh', HomeConfigProviderProtocol>>>
   /** Model ids per app id. */
   readonly models?: Readonly<Record<string, readonly string[]>>
   /** Exact provider-declared response IDs for a selected Codex model, never inferred by suffix. */
@@ -24,7 +30,12 @@ export interface HomeConfigModelServiceProvider {
   readonly timeoutMs?: number
 }
 
-const PROVIDER_PROTOCOLS = ['anthropic-messages', 'openai-responses'] as const
+const PROVIDER_PROTOCOLS = [
+  'anthropic-messages',
+  'openai-responses',
+  'openai-completions',
+  'google-generative-ai',
+] as const
 const PROVIDER_ID = /^[a-z0-9][a-z0-9._-]{0,95}$/
 const PORTABLE_ID = /^[a-z0-9][a-z0-9._-]{0,63}$/
 const ENVIRONMENT_KEY = /^[A-Z_][A-Z0-9_]{0,127}$/
@@ -130,6 +141,7 @@ export function parseModelServiceProvider(
     'baseUrl',
     'apiKeyEnv',
     'protocols',
+    'runtimeProtocols',
     'models',
     'responseModelAliases',
     'appliesTo',
@@ -147,6 +159,18 @@ export function parseModelServiceProvider(
     throw new Error(`${label}.apiKeyEnv must be an environment name`)
   }
   const protocols = parseProtocols(provider.protocols, `${label}.protocols`)
+  let runtimeProtocols: HomeConfigModelServiceProvider['runtimeProtocols']
+  if (provider.runtimeProtocols !== undefined) {
+    const choices = context.record(provider.runtimeProtocols, `${label}.runtimeProtocols`)
+    context.rejectUnknownKeys(choices, ['agy', 'dsh'], `${label}.runtimeProtocols`)
+    for (const [runtime, protocol] of Object.entries(choices)) {
+      if (
+        typeof protocol !== 'string' || !(protocols as readonly string[]).includes(protocol)
+        || runtime === 'agy' && !['google-generative-ai', 'openai-completions'].includes(protocol)
+      ) throw new Error(`${label}.runtimeProtocols.${runtime} is not a supported declared protocol`)
+    }
+    runtimeProtocols = Object.freeze({ ...choices }) as HomeConfigModelServiceProvider['runtimeProtocols']
+  }
   const models = parseModels(provider.models, `${label}.models`, context)
   const responseModelAliases = parseResponseModelAliases(
     provider.responseModelAliases,
@@ -182,6 +206,7 @@ export function parseModelServiceProvider(
     baseUrl,
     apiKeyEnv,
     protocols: Object.freeze(protocols),
+    ...(runtimeProtocols === undefined ? {} : { runtimeProtocols }),
     ...(runtimeOptions === undefined ? {} : { runtimeOptions }),
     ...(models === undefined ? {} : { models }),
     ...(responseModelAliases === undefined ? {} : { responseModelAliases }),

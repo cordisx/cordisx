@@ -12,7 +12,12 @@ import { applyCodexProviderTargetPlans, readCodexProviderTarget } from './provid
  * provider entry the app reads when it starts.
  */
 
-export const MODEL_SERVICE_PROTOCOLS = ['anthropic-messages', 'openai-responses'] as const
+export const MODEL_SERVICE_PROTOCOLS = [
+  'anthropic-messages',
+  'openai-responses',
+  'openai-completions',
+  'google-generative-ai',
+] as const
 
 /**
  * Codex only loads `wire_api = "responses"`: `chat` was retired and any other
@@ -89,7 +94,17 @@ export function servicesForApp(
   providers: readonly HomeConfigProvider[],
   appId: string,
 ): readonly HomeConfigModelServiceProvider[] {
-  const speaks = appId === 'claude' ? claudeSpeaks : appId === 'codex' ? codexSpeaks : undefined
+  const speaks = appId === 'claude'
+    ? claudeSpeaks
+    : appId === 'codex'
+    ? codexSpeaks
+    : appId === 'agy'
+    ? (provider: HomeConfigModelServiceProvider) =>
+      provider.protocols.includes('google-generative-ai') || provider.protocols.includes('openai-completions')
+    : appId === 'dsh'
+    ? (provider: HomeConfigModelServiceProvider) =>
+      provider.protocols.some(protocol => (MODEL_SERVICE_PROTOCOLS as readonly string[]).includes(protocol))
+    : undefined
   if (speaks === undefined) return Object.freeze([])
   return Object.freeze(
     modelServicesOf(providers)
@@ -101,7 +116,17 @@ export function modelsForApp(
   provider: HomeConfigModelServiceProvider,
   appId: string,
 ): readonly string[] {
-  return provider.models?.[appId] ?? []
+  const explicit = provider.models?.[appId] ?? provider.models?.shared
+  if (explicit !== undefined) return explicit
+  if (appId !== 'dsh') return []
+  // Existing declarations already name the models available through their
+  // Codex and Claude protocols. DSH can reuse those without a second catalog.
+  return [
+    ...new Set([
+      ...(provider.protocols.includes('openai-responses') ? provider.models?.codex ?? [] : []),
+      ...(provider.protocols.includes('anthropic-messages') ? provider.models?.claude ?? [] : []),
+    ]),
+  ]
 }
 
 export interface ModelServiceProjectionDiagnostic {

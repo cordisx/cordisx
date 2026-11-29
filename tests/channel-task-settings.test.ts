@@ -362,6 +362,12 @@ describe('exact Channel task changes', () => {
     ).rejects.toThrow('PROFILE_SETTINGS_REQUIRE_LOCAL_USER')
     await expect(
       f.tasks.call('task-config-set', {
+        config: { externalRuntimePermissions: 'runtime-managed' },
+        expectedRevision: 0,
+      }, { 'openai/threadId': 'ordinary-chat' }),
+    ).rejects.toThrow('PROFILE_SETTINGS_REQUIRE_LOCAL_USER')
+    await expect(
+      f.tasks.call('task-config-set', {
         config: { scopes: [{ id: 'group', settings: { providerId: 'two', model: 'old' } }] },
         expectedRevision: 0,
       }),

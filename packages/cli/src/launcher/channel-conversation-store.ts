@@ -1,4 +1,6 @@
 import { parseChannelTaskRecords } from './channel-task-records.js'
+import { isChannelExternalSession, parseChannelExternalRecords } from './channel-external-records.js'
+import { channelRuntimeStoreVersion } from './channel-runtime-store-version.js'
 import { taskProviderDestination } from './channel-task-provider-reference.js'
 import { validateChannelTerminalDeliveries } from './channel-terminal-delivery.js'
 import { type ChannelModelPriority, parseChannelModelPriority } from './channel-model-priority.js'
@@ -155,7 +157,7 @@ export interface ChannelConversationJob {
 }
 export interface ChannelConversationState {
   readonly contract: 'cordisx.channel-conversation-store/v1'
-  schemaVersion: 1 | 2 | 3
+  schemaVersion: 1 | 2 | 3 | 4
   revision: number
   policyRevision: number
   policy: ChannelConversationPolicy
@@ -177,6 +179,8 @@ export interface ChannelConversationState {
   continuations: Record<string, ChannelContinuationRecord>
   continuationDefaults: ChannelContinuationDefaults
   liveTakeovers: Record<string, import('./channel-live-takeover.js').LiveTakeoverIntent>
+  externalSessions?: Record<string, import('./channel-external-records.js').ChannelExternalSession>
+  externalTurns?: Record<string, import('./channel-external-records.js').ChannelExternalTurn>
   logicalContinuations?: LogicalContinuationState
 }
 
@@ -244,12 +248,13 @@ export class ChannelConversationStore {
     try {
       const parsed = JSON.parse(await readFile(file, 'utf8')) as ChannelConversationState
       if (
-        parsed.contract !== value.contract || ![1, 2, 3].includes(parsed.schemaVersion)
+        parsed.contract !== value.contract || ![1, 2, 3, 4].includes(parsed.schemaVersion)
         || !Number.isSafeInteger(parsed.revision)
         || !Number.isSafeInteger(parsed.nextSequence) || typeof parsed.inputCursor !== 'string'
         || !parsed.bindings || !parsed.inputs || !parsed.jobs
       ) throw new Error('INVALID_CONVERSATION_STORE')
-      if (parsed.schemaVersion === 2 || parsed.schemaVersion === 3 && parsed.logicalContinuations !== undefined) {
+      channelRuntimeStoreVersion(parsed)
+      if (parsed.schemaVersion === 2 || parsed.schemaVersion >= 3 && parsed.logicalContinuations !== undefined) {
         parsed.logicalContinuations = parseLogicalContinuationState(parsed.logicalContinuations)
       } else if (parsed.schemaVersion === 1 && parsed.logicalContinuations !== undefined) {
         throw new Error('INVALID_CONVERSATION_STORE')
@@ -268,6 +273,9 @@ export class ChannelConversationStore {
       parsed.questions ??= {}
       parsed.continuations ??= {}
       parsed.liveTakeovers ??= {}
+      if (parsed.externalSessions !== undefined || parsed.externalTurns !== undefined) {
+        Object.assign(parsed, parseChannelExternalRecords(parsed.externalSessions, parsed.externalTurns))
+      }
       if (!parsed.liveTakeovers || typeof parsed.liveTakeovers !== 'object' || Array.isArray(parsed.liveTakeovers)) {
         throw new Error('INVALID_LIVE_TAKEOVER_STORE')
       }
@@ -368,6 +376,17 @@ export class ChannelConversationStore {
         }
       }
       for (const job of Object.values(state.jobs)) {
+        const externalTurn = job.turnId && state.externalTurns?.[job.turnId]
+        if (
+          job.state === 'running' && job.sessionId && isChannelExternalSession(job.sessionId)
+          && (!externalTurn || job.sessionId !== externalTurn.sessionId
+            || externalTurn.state === 'dispatching' || externalTurn.state === 'running'
+            || externalTurn.state === 'unknown')
+        ) {
+          job.state = 'reconciliation-required'
+          job.code = 'NATIVE_EFFECT_UNCERTAIN'
+          job.failureNotice ??= 'pending'
+        }
         if (job.state === 'reconciliation-required' && job.code === 'GROUP_PRIORITY_EFFECT_UNCERTAIN') {
           job.failureNotice ??= 'pending'
         }
@@ -376,6 +395,12 @@ export class ChannelConversationStore {
           job.code = 'NATIVE_EFFECT_UNCERTAIN'
           job.failureNotice ??= 'pending'
         }
+      }
+      for (const session of Object.values(state.externalSessions ?? {})) {
+        if (session.state === 'creating' || session.state === 'changing') session.state = 'unknown'
+      }
+      for (const turn of Object.values(state.externalTurns ?? {})) {
+        if (turn.state === 'dispatching' || turn.state === 'running') turn.state = 'unknown'
       }
     })
     return store
@@ -466,6 +491,8 @@ export class ChannelConversationStore {
       if (this.commitBarrier && !this.barrierReady) throw new Error('CONVERSATION_STORE_UNAVAILABLE')
       const value = structuredClone(this.value)
       result = update(value)
+      if (this.value.schemaVersion === 4) value.schemaVersion = 4
+      channelRuntimeStoreVersion(value)
       if (JSON.stringify(value) === JSON.stringify(this.value)) return
       value.revision += 1
       const temporary = this.file + '.' + randomUUID() + '.tmp'

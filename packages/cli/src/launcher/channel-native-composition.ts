@@ -6,6 +6,8 @@ import type { ChatExecutionPreferences } from './chat-execution-preferences.js'
 import { ChannelNativeSessions } from './channel-native-sessions.js'
 import { configuredChannelCliContext } from './channel-cli-context.js'
 import { acquireChannelLogicalNativeLease } from './channel-logical-native-lease.js'
+import { loadHomeConfig } from '../config/home-config.js'
+import { channelExternalRuntimeHome } from './channel-external-runtime-home.js'
 
 /** Compose the Channel native seam from the same authority as ordinary model tools. */
 export function createChannelNativeSession(input: {
@@ -28,6 +30,9 @@ export function createChannelNativeSession(input: {
   memoryConnect?: import('./channel-user-memory-model.js').ChannelMemoryModelConnection | undefined
 }) {
   const { options, bridge, control, execution, models } = input
+  const runtimeHome = options.managedCatalog
+    ? channelExternalRuntimeHome(options.managedCatalog.homeDir, options.managedCatalog.profileId)
+    : undefined
   return new ChannelNativeSessions({
     bridge,
     memoryConnect: input.memoryConnect,
@@ -49,6 +54,21 @@ export function createChannelNativeSession(input: {
     subscribeContinuationEvents: listener => control.subscribeContinuationEvents(listener),
     respondApproval: value => control.respondNativeApproval(value),
     cwd: options.managedCatalog?.homeDir ?? path.dirname(input.codexHome),
+    ...(options.managedCatalog
+      ? {
+        external: {
+          config: () => loadHomeConfig(path.join(options.managedCatalog!.homeDir, 'config.json')),
+          env: {
+            ...process.env,
+            ...options.nativeDiscoveryEnvironment,
+            CORDISX_HOME: options.managedCatalog.homeDir,
+            DSH_HOME: runtimeHome!.dshHome,
+            CLAUDE_CONFIG_DIR: runtimeHome!.claudeHome,
+          },
+          agyAppDataDir: runtimeHome!.agyAppDataDir,
+        },
+      }
+      : {}),
     ...(options.managedCatalog
       ? { cli: configuredChannelCliContext(options.managedCatalog.homeDir, options.managedCatalog.profileId) }
       : {}),

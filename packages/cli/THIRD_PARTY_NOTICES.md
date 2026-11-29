@@ -5,6 +5,7 @@ licenses remain with their respective copyright holders:
 
 | Package                    | Version used by this beta | Registry license |
 | -------------------------- | ------------------------- | ---------------- |
+| `@agentclientprotocol/sdk` | `1.4.0`                   | Apache-2.0       |
 | `@deepseek-ai/cordis`      | `4.0.1`                   | MIT              |
 | `@deepseek-ai/schemastery` | `3.18.1`                  | MIT              |
 | `@oneworks/avatar`         | `1.0.0-rc.8`              | MIT              |
@@ -23,6 +24,7 @@ licenses remain with their respective copyright holders:
 | `tdesign-react`            | `1.18.2`                  | MIT              |
 | `tar`                      | `7.5.22`                  | BlueOak-1.0.0    |
 | `ws`                       | `^8.18.3`                 | MIT              |
+| `zod`                      | `4.6.7`                   | MIT              |
 
 `sharp` uses its platform-specific libvips optional dependency under
 LGPL-3.0-or-later; that separately installed package retains its upstream

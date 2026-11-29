@@ -270,7 +270,7 @@ Feishu/Lark tasks accepted by the existing wake, binding and dispatch rules
 receive best-effort feedback. Default behavior attempts `Get` on receipt,
 switches to `OnIt` after the native turn starts, and switches to `DONE` when
 that exact turn is confirmed stopped. DONE describes the end of this round,
-not successful completion of the user's whole goal. Default progress reminders
+not successful completion of the user's whole goal. For Codex, default progress reminders
 are injected into the existing Agent turn after 5 seconds without new input;
 they ask the Agent to assess whether work can finish within 10 seconds and, if
 not, send a factual progress update through Channel CLI. Group chatter that does not wake the bot and
@@ -954,18 +954,103 @@ The unified Channel settings entry adds a **Task models** tab on Manager v12.
 It configures creation defaults, per-conversation/per-user defaults and model
 permissions. Each binding also exposes its Host-owned current model form.
 Older Hosts omit the unsupported tab. Contract and downgrade semantics are in
-[task settings v1 / Manager v12](https://github.com/cordisx/cordisx-protocol/blob/main/.agents/docs/channel-runtime/task-settings-v1.md).
-This Host also accepts private Fast/project settings through the existing
-Host-owned form and CLI. These fields do not expand frozen public execution
-settings or older Manager contracts; older Hosts do not support them.
+[task settings v2](https://github.com/cordisx/cordisx-protocol/blob/main/.agents/docs/channel-runtime/task-settings-v2.md)
+and its frozen [v1 predecessor](https://github.com/cordisx/cordisx-protocol/blob/main/.agents/docs/channel-runtime/task-settings-v1.md).
 
 Read `model-list` for the admitted catalog and `task-settings` for a chat's
 actual/pending selection. `task-settings-set` accepts
-`{sessionId, settings:{providerId?,model?,effort?,fast?,projectId?}, expectedRevision?}`;
+`{sessionId, settings:{runtime?,providerId?,model?,effort?,fast?,projectId?}, expectedRevision?}`;
 `task-config-set` accepts `{config:{defaults,scopes,permissions},expectedRevision}`.
 Both use the selected runtime; they do not add providers or accept credentials.
 Native tools expose corresponding `channel_*` operations. Source-scoped writes
 use the actual received user's rights, even when requested through an Agent.
+
+The task form selects `codex`, `claude-code`, `agy`, or `dsh`, followed by a
+compatible model service and model. New bindings without a Channel runtime
+default inherit the CordisX home default set by `cordisx cli --set-default-runtime`;
+when neither is configured, they use Codex. An explicit Channel default takes
+precedence. A scoped default that changes the runtime
+does not inherit the previous runtime's provider, model, or execution settings. Existing native
+sessions retain their runtime; create a new binding to change it. Runtime changes
+require an explicit `runtime` field grant, and deny rules still apply. Claude,
+AGY and DSH use Channel-owned ACP sessions; they are not added to Codex's native
+conversation list. Select an authorized project for each new external session;
+the Host resolves its working directory through the project catalog and
+re-verifies it before subsequent turns. Changing projects requires a new
+session. This selects the working directory only; it does not apply Codex's
+filesystem sandbox to ACP processes. Review the selected runtime's own
+permissions before enabling it.
+External sessions require **Use runtime permissions** to be selected in the
+local Task models configuration. The choice is stored as
+`externalRuntimePermissions: "runtime-managed"` in the Channel task config;
+without it, dispatch fails with `EXTERNAL_RUNTIME_CONSENT_REQUIRED`. This is an
+explicit choice to use the external runtime's own permission behavior instead of
+the Codex profile's execution, sandbox and approval defaults. Existing Codex
+settings remain in place for Codex. The choice is rechecked for every external
+turn and revoking it stops future dispatches. Explicit Channel creation defaults
+for Codex execution or approval still fail with
+`EXTERNAL_EXECUTION_SETTINGS_UNAVAILABLE` because ACP cannot apply them.
+The local management socket and profile files are accessible to processes with
+the same system-account authority, including an external runtime. This option
+is not proof that a human made the change and does not isolate such processes;
+use a separate system security boundary when that distinction is required.
+The Host checks authorization before starting or resuming a worker and again
+before sending a prompt. A process startup or request already in flight cannot
+be atomically undone when authorization is revoked; uncertain selection effects
+require reconciliation rather than automatic replay.
+
+Native permission requests use one-time Channel approvals. ACP does not inherit
+Codex's automatic reviewer or command-specific approval exemptions. The selected
+runtime may execute actions its own policy permits without asking for approval;
+CordisX cannot promise a prompt for every action. The runtime must advertise its
+supported MCP transports. Only the selected service
+credential and required system settings enter the worker's environment;
+switching an existing DSH session also requires its previous service credential.
+Configured MCP values are sent separately. Image
+input requires both runtime and model support; unsupported AGY models may receive
+an attachment notice instead of image data. External sessions do not support
+Codex-specific steering, Agent-mode progress reminders, Fast, effort or logical
+continuation. Existing model-priority health probes use the Codex protocol and
+cannot choose a fallback for these runtimes. If priority candidates are configured,
+new external sessions fail with `EXTERNAL_MODEL_PRIORITY_UNAVAILABLE` instead of
+silently ignoring the policy. AGY's Channel catalog includes only services whose
+selected protocol works with AGY ACP; its CLI can also use OpenAI Chat Completions.
+Each CordisX profile gives Channel DSH a separate persistent `DSH_HOME`, Claude
+Code a separate `CLAUDE_CONFIG_DIR`, and AGY a stable app-data name for session
+recovery. The runtimes may still use other account-wide files. These directories
+do not provide an operating-system permission boundary between processes sharing
+one account.
+AGY session records retain their original app-data name if the CordisX home
+path changes. Preserve the corresponding AGY app-data directory under the
+runtime account's home when migrating accounts or machines; copying only the
+Channel store does not move native conversation files.
+Once runtime settings or external-session records are saved, the Channel store
+uses version 4. Older Hosts reject that store rather than processing external
+sessions as Codex. Downgrading requires a separately reviewed migration that
+preserves messages and unresolved effects; restoring an old snapshot over newer
+state would lose data and is not a supported rollback procedure.
+
+To create an external binding, open **Task models** in Manager, select the
+runtime and its provider/model, and select an authorized project in the same
+default or scope before saving. Changing a scope's runtime clears its inherited
+project, so select the project again even if the former Codex session had one.
+For CLI management, `cordisx channel model-list --input '{}'` lists available
+projects and runtimes, and `cordisx channel task-config --input '{}'` reads the
+current defaults, scopes, permissions and revision. `task-config-set` replaces
+the whole configuration with a revision check: retain existing scopes and
+permissions in the submitted configuration. A missing or unavailable project
+stops the new dispatch before starting a runtime.
+
+If neither a provider nor a model is selected for an external runtime, new
+sessions use the first compatible provider and its first model in the current
+catalog. Catalog order may change, and this selection is not a health-based
+fallback. Explicitly choose the runtime, provider, model and project when the
+target must remain fixed.
+
+`CLAUDE_ACP_ADAPTER_UNAVAILABLE`, `AGY_ACP_UNAVAILABLE`, and `DSH_ACP_UNAVAILABLE`
+mean the relevant executable is missing or incompatible; follow the
+[installation guide](terminal-model-services.md). A Claude managed-policy
+conflict requires resolving that policy before the selected service can start.
 
 ```text
 /models

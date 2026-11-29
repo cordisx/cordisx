@@ -48,6 +48,16 @@ entries start nothing; they describe a vendor:
   app's configuration.
 - `baseUrl` must be HTTPS, or HTTP on loopback.
 
+The same declaration can also use `openai-completions` or
+`google-generative-ai` for Antigravity and DeepSeek Harness. Use `models.shared`
+for a common catalog, or `models.agy` / `models.dsh` for a runtime-specific
+catalog. A runtime-specific list takes precedence over `shared`; DSH can also
+reuse legacy Codex and Claude lists when neither is present. If multiple
+declared protocol is compatible with a runtime, set `runtimeProtocols.agy` or
+`runtimeProtocols.dsh` to the intended declared protocol. A selected protocol
+must also be supported by the requested surface; for example, AGY ACP accepts
+only `google-generative-ai`. See [native runtime launches](terminal-model-services.md).
+
 For Channel health probes, a declaration may additionally set
 `responseModelAliases` in the home config. Map an exact configured Codex model
 ID to the exact `response.model` IDs verified for that endpoint and credential,

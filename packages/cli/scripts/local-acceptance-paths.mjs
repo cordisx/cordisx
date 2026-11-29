@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process'
-import { access, chmod, lstat, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises'
+import { access, chmod, lstat, mkdir, mkdtemp, readdir, readFile, realpath, rm, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 
@@ -147,9 +147,54 @@ export function sanitizeAcceptanceReport(value, replacements = []) {
   )
 }
 
-export function acceptanceEnvironment(environment, cordisxHome) {
+/** Require a separately managed Codex profile before starting a writable Host. */
+export async function acceptanceCodexHome(environment, disposableRoots = []) {
+  const requested = environment.CORDISX_ACCEPTANCE_CODEX_HOME
+  if (typeof requested !== 'string' || !path.isAbsolute(requested)) {
+    throw new Error('set CORDISX_ACCEPTANCE_CODEX_HOME to a dedicated, prepared Codex home')
+  }
+  const metadata = await lstat(requested)
+  if (!metadata.isDirectory() || metadata.isSymbolicLink() || (metadata.mode & 0o077) !== 0) {
+    throw new Error('acceptance Codex home must be a private, non-symlink directory')
+  }
+  if (typeof process.getuid === 'function' && metadata.uid !== process.getuid()) {
+    throw new Error('acceptance Codex home must be owned by the current user')
+  }
+  const resolved = await realpath(requested)
+  for (const root of disposableRoots) {
+    const disposable = await realpath(root)
+    if (resolved === disposable || pathInside(disposable, resolved) || pathInside(resolved, disposable)) {
+      throw new Error('acceptance Codex home overlaps disposable acceptance data')
+    }
+  }
   const originalHome = environment.HOME ?? os.homedir()
-  const codexHome = environment.CODEX_HOME ?? path.join(originalHome, '.codex')
+  for (const original of [environment.CODEX_HOME, path.join(originalHome, '.codex')]) {
+    if (!original) continue
+    const protectedRoot = await realpath(original).catch(error => {
+      if (error?.code === 'ENOENT') return path.resolve(original)
+      throw error
+    })
+    if (resolved === protectedRoot || pathInside(protectedRoot, resolved) || pathInside(resolved, protectedRoot)) {
+      throw new Error('acceptance Codex home overlaps the active user configuration')
+    }
+  }
+  for (const entry of await readdir(resolved)) {
+    if ((await lstat(path.join(resolved, entry))).isSymbolicLink()) {
+      throw new Error('acceptance Codex home cannot contain top-level symbolic links')
+    }
+  }
+  const config = await lstat(path.join(resolved, 'config.toml'))
+  if (!config.isFile() || config.isSymbolicLink()) {
+    throw new Error('acceptance Codex home requires a copied config.toml')
+  }
+  return resolved
+}
+
+export function acceptanceEnvironment(environment, cordisxHome, codexHome) {
+  const originalHome = environment.HOME ?? os.homedir()
+  if (typeof codexHome !== 'string' || !path.isAbsolute(codexHome)) {
+    throw new Error('a verified acceptance Codex home is required')
+  }
   const filtered = Object.fromEntries(
     Object.entries({ ...environment, CORDISX_HOME: cordisxHome }).filter(([name]) =>
       name === 'CODEX_HOME'

@@ -7,10 +7,20 @@ const VERSION_TIMEOUT_MS = 5_000
 const VERSION_OUTPUT_LIMIT = 16 * 1024
 
 export function terminalClientName(client: TerminalInvocation['client']): string {
-  return client === 'claude-code' ? 'Claude Code' : 'Codex'
+  return client === 'claude-code'
+    ? 'Claude Code'
+    : client === 'agy'
+    ? 'Antigravity'
+    : client === 'dsh'
+    ? 'DeepSeek Harness'
+    : 'Codex'
 }
 
-async function resolveClient(executable: string, cwd: string, env: NodeJS.ProcessEnv): Promise<string | undefined> {
+export async function resolveClient(
+  executable: string,
+  cwd: string,
+  env: NodeJS.ProcessEnv,
+): Promise<string | undefined> {
   const explicitPath = path.isAbsolute(executable) || executable.includes('/') || executable.includes('\\')
   const pathKey = Object.keys(env).find(key =>
     process.platform === 'win32' ? key.toUpperCase() === 'PATH' : key === 'PATH'
@@ -33,7 +43,12 @@ async function resolveClient(executable: string, cwd: string, env: NodeJS.Proces
 }
 
 function installAdvice(client: TerminalInvocation['client'], executable: string, target: string): string {
+  if (client === 'claude-code' && /(?:^|[\\/])claude-agent-acp(?:\.cmd|\.exe)?$/iu.test(executable)) {
+    return 'Install the ACP adapter: npm install -g @agentclientprotocol/claude-agent-acp'
+  }
   if (client === 'claude-code') return 'Install or repair Claude Code: https://code.claude.com/docs/en/setup'
+  if (client === 'agy') return 'Install or repair Antigravity CLI: https://antigravity.google/docs/install?tab=cli'
+  if (client === 'dsh') return 'Install or repair DeepSeek Harness: npm install -g @deepseek-ai/dsh'
   const normalized = `${executable}\n${target}`.replaceAll('\\', '/')
   if (/(?:^|\/)pnpm(?:\/|$)/u.test(normalized)) {
     return 'Repair the pnpm installation: pnpm add -g @openai/codex@latest --force'
@@ -51,14 +66,24 @@ function diagnostic(
   reason: string,
 ): Error {
   const name = terminalClientName(client)
-  const command = client === 'claude-code' ? 'claude' : 'codex'
+  const command = client === 'claude-code' && /(?:^|[\\/])claude-agent-acp(?:\.cmd|\.exe)?$/iu.test(executable)
+    ? 'claude-agent-acp'
+    : client === 'claude-code'
+    ? 'claude'
+    : client === 'agy'
+    ? 'agy'
+    : client === 'dsh'
+    ? 'dsh'
+    : 'codex'
   return new Error([
     `${name} CLI ${reason}`,
     `Selected executable: ${JSON.stringify(executable)}`,
     installAdvice(client, executable, target),
     `Then run ${command} --version in this terminal. If PATH still selects an old entry, fix PATH or open a new terminal.`,
     'To use another installation, add --executable /absolute/path/to/the-cli to the CordisX command.',
-    ...(client === 'claude-code' ? [] : ['Codex installation guide: https://learn.chatgpt.com/docs/codex/cli']),
+    ...(client === undefined || client === 'codex'
+      ? ['Codex installation guide: https://learn.chatgpt.com/docs/codex/cli']
+      : []),
   ].join('\n'))
 }
 
@@ -82,7 +107,15 @@ export function terminalClientStartupError(
 /** Probe the exact selected entry before acquiring a provider lease; never print client output. */
 export async function checkTerminalClient(
   executable: string,
-  options: { cwd: string; env: NodeJS.ProcessEnv; client: TerminalInvocation['client']; signal?: AbortSignal },
+  options: {
+    cwd: string
+    env: NodeJS.ProcessEnv
+    client: TerminalInvocation['client']
+    signal?: AbortSignal
+    requireAgyGateway?: boolean
+    requireAgyAcpGateway?: boolean
+    requireDshProjection?: boolean
+  },
 ): Promise<string> {
   options.signal?.throwIfAborted()
   const selected = await resolveClient(executable, options.cwd, options.env)
@@ -108,7 +141,53 @@ export async function checkTerminalClient(
         windowsHide: true,
         signal: controller.signal,
       }, (error, stdout, stderr) => {
-        if (!error) return resolve()
+        if (!error) {
+          if (options.requireAgyGateway || options.requireAgyAcpGateway) {
+            const match = /^\s*(?:agy\s+)?v?(\d+)\.(\d+)\.(\d+)/iu.exec(stdout)
+            const version = match?.slice(1).map(Number)
+            const minimumMinor = options.requireAgyAcpGateway ? 3 : 2
+            const minimumPatch = options.requireAgyAcpGateway ? 0 : 15
+            if (
+              !version || version[0]! < 1
+              || version[0] === 1
+                && (version[1]! < minimumMinor || version[1] === minimumMinor && version[2]! < minimumPatch)
+            ) {
+              return reject(
+                diagnostic(
+                  options.client,
+                  selected,
+                  target,
+                  `requires version ${
+                    options.requireAgyAcpGateway ? '1.3.0' : '1.2.15'
+                  } or newer for gateway selection.`,
+                ),
+              )
+            }
+          }
+          if (options.requireDshProjection) {
+            const match = /^\s*v?(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?/u.exec(stdout)
+            const version = match?.slice(1, 4).map(Number)
+            const prerelease = match?.[4]
+            const supported = version !== undefined && (
+              version[0]! > 0 || version[1]! > 2 || version[1] === 2 && (
+                  version[2]! > 2 || version[2] === 2 && (
+                      prerelease === undefined || /^rc\.(?:[5-9]|[1-9]\d+)$/u.test(prerelease)
+                    )
+                )
+            )
+            if (!supported) {
+              return reject(
+                diagnostic(
+                  options.client,
+                  selected,
+                  target,
+                  'requires version 0.2.2-rc.5 or newer for service selection.',
+                ),
+              )
+            }
+          }
+          return resolve()
+        }
         if (controller.signal.aborted) {
           return reject(new Error(`${terminalClientName(options.client)} CLI startup check cancelled`))
         }

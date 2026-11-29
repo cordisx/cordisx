@@ -9,6 +9,7 @@ import { fileURLToPath } from 'node:url'
 import { npmPackItem } from './npm-pack-report.mjs'
 import { sha256File, verifyInstalledPackage } from './local-candidate-acceptance-lib.mjs'
 import {
+  acceptanceCodexHome,
   acceptanceEnvironment,
   assertNoAuthenticationMaterial,
   cleanupAcceptanceProfile,
@@ -243,6 +244,9 @@ const report = {
 
 let failure
 try {
+  const isolatedCodexHome = options.packageOnly
+    ? undefined
+    : await acceptanceCodexHome(process.env, [profile.root, workingRoot, artifacts])
   report.stages.push({ name: 'pack', result: 'started' })
   const cordisx = await packWorkspace('cordisx', 'cordisx', packDir, path.join(artifacts, 'pack-cordisx.log'))
   const creator = await packWorkspace(
@@ -295,7 +299,7 @@ try {
       String(options.timeoutMs),
     ], {
       cwd: repositoryRoot,
-      env: acceptanceEnvironment(process.env, profile.cordisxHome),
+      env: acceptanceEnvironment(process.env, profile.cordisxHome, isolatedCodexHome),
       log: checkpointLog,
     })
     const checkpointReportPath = path.join(checkpointRoot, 'artifacts', 'checkpoint-report.json')
@@ -329,7 +333,7 @@ try {
         cliBin,
       ], {
         cwd: repositoryRoot,
-        env: acceptanceEnvironment(process.env, profile.cordisxHome),
+        env: acceptanceEnvironment(process.env, profile.cordisxHome, isolatedCodexHome),
         log: path.join(artifacts, 'real-message-command.log'),
       })
       report.host.realMessageReport = messageReport
@@ -377,6 +381,7 @@ try {
     [repositoryRoot, '$REPOSITORY'],
     [canonicalPaths.repository, '$REPOSITORY'],
     [process.env.CODEX_HOME, '$CODEX_HOME'],
+    [process.env.CORDISX_ACCEPTANCE_CODEX_HOME, '$ACCEPTANCE_CODEX_HOME'],
     [process.env.HOME, '$HOME'],
   ].filter(([target]) => typeof target === 'string').sort((left, right) => right[0].length - left[0].length)
   await sanitizeTextArtifacts(artifacts, replacements)

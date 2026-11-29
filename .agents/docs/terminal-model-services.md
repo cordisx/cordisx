@@ -1,37 +1,65 @@
-# Use Codex CLI with CordisX model services
+# Use native runtimes with CordisX model services
 
-Available from Host beta.37. Plugin service selection requires a compatible
-running Host; shared declarations can launch the CLI without a desktop App.
+Codex CLI model-service selection is available from Host beta.37; the additional
+runtime paths require a Host version that includes them. Plugin service selection
+requires a compatible running Host; shared declarations can launch the CLI
+without a desktop App.
 For HTTP clients that need plugin services without a local Agent, use
 [standalone services](standalone-services.md).
 
-`cordisx cli` starts the original Codex CLI with inherited terminal input and
-output. It preserves its terminal UI, tools, approval controls, `exec`, `resume`,
-and `fork`. It does not modify the Codex binary or rewrite global configuration.
+`cordisx cli` launches the selected native CLI with inherited terminal input and
+output. Its initial default is Codex. CordisX does not modify the native
+executable or rewrite the client's global configuration. When Codex is selected,
+its terminal UI, tools, approval controls, `exec`, `resume`, and `fork` remain
+available.
 
 ## Unified start command
 
 ```sh
+cordisx cli --set-default-runtime agy
+cordisx cli --show-default-runtime
+cordisx start --mode cli
+cordisx cli codex -- --version
 cordisx start -s aiden -m gpt-6.1-sol
 cordisx start --mode cli -s aiden -m gpt-6.1-sol
 cordisx start --mode cli claude-code -s aiden -m gpt-6.1-sol
+cordisx start --mode cli agy -s SERVICE -m MODEL
+cordisx start --mode cli dsh -s SERVICE -m MODEL -- headless 'Explain this project'
+cordisx start --mode app agy --service SERVICE
+cordisx start --mode app dsh
 cordisx start --mode cli --list
 ```
 
 `-M` is the short form of `--mode`, for example `cordisx start -M cli -s aiden -m gpt-6.1-sol`.
 `--mode app` is the default. App mode keeps the configured default app/profile;
-explicit service/model selection currently targets Codex new drafts. It does
-not move an existing chat to a different service. `start` stays idempotent:
-a running instance with different launch options is never restarted implicitly.
-CLI mode defaults to Codex; `claude-code` selects the original Claude Code
-terminal. The `cordisx cli` alias remains supported. `-s`/`-m` mean
-`--service`/`--model`. Both must be supplied together, and arguments after `--`
-belong to the selected client. `--profile` selects an existing CordisX Codex
-service profile, while client profile arguments belong after `--`.
+for Codex, explicit service/model selection targets new drafts and does not move
+an existing chat to a different service. `start` stays idempotent: a running
+instance with different launch options is never restarted implicitly.
+Set the CordisX home default runtime with `cordisx cli --set-default-runtime agy`
+and inspect it with `cordisx cli --show-default-runtime`. Supported values are
+`codex`, `claude-code`, `agy`, and `dsh`. Stored as `CORDISX_DEFAULT_RUNTIME`
+under `environmentVariables` in the existing `config.json`, this setting defaults
+to Codex when unconfigured and applies to future CLI launches and new Channel
+bindings unless a runtime is explicitly selected. Existing bindings retain
+their runtime, and App launches retain their own configuration. Older Hosts
+accept and preserve this entry without applying the new default. External
+Channel runtimes still require compatible services and models, project
+authorization, and the separate runtime-permission choice.
 
-CLI processes have separate terminal sessions and reuse the same selected
+Older Hosts preserve the setting during routine configuration updates, but
+their environment-variable editor can remove it if it is omitted from the
+saved list.
+
+The default selects only the runtime. `-s`/`-m` mean `--service`/`--model` and
+must be supplied together when selecting a CordisX model service for a launch.
+When omitted, the native client's own configuration and authentication apply.
+CordisX checks that the selected executable is available at launch time.
+Arguments after `--` belong to the selected client. `--profile` selects an
+existing CordisX Codex service profile, while client profile arguments belong
+after `--`.
+
+CLI processes have separate terminal sessions and can reuse the same selected
 CordisX gateway. Starting two terminals never restarts two Host services.
-Without service selection the client's own configuration/authentication applies.
 
 ## Progressive plugin readiness
 
@@ -53,6 +81,54 @@ validation, per-app model lists and configured auth environment without writing
 need no running desktop Host. Codex requires `openai-responses`; Claude Code
 requires `anthropic-messages`. A disabled service, unsupported protocol, missing
 key or unknown model is rejected before the client starts.
+
+Antigravity CLI supports Gemini and OpenAI Chat Completions gateways; its ACP
+mode supports the Gemini protocol only. Gateway launches require CLI 1.2.15 or
+later, or 1.3.0 or later for ACP, an HTTPS endpoint and a compatible policy.
+The App requires version 2.15.0 or later. App mode accepts a service without a
+model: select the model inside Antigravity. An already-running App is not
+restarted. Administrator gateway policy takes precedence; conflicting policy
+prevents an explicitly selected service from starting.
+
+For a selected App service, CordisX preserves the login-shell environment and
+pins the gateway after reading it so that older shell exports cannot override the
+selected service. `PATH` and proxy settings remain available to the App, and
+changes to the shell environment take effect on the next launch. CordisX also
+keeps a non-secret shell helper in its runtime directory while the App may need
+it. If the App's shell-environment contract cannot be verified, service
+selection fails before launch rather than silently using another gateway.
+This revision audits the shell integration shipped with Antigravity App 2.36.0;
+to use a selected service, other builds must contain the same audited integration.
+
+DeepSeek Harness accepts the supported declared provider protocols through its
+`headless` and `acp` profiles, and an explicit `--patch` cannot override a
+selected CordisX service. The shipped CLI does not include an interactive TUI
+profile. DSH Web and Desktop manage their own profiles and providers, and this
+integration does not import or overwrite those provider lists. Running
+`cordisx start --mode app dsh` opens the installed Desktop App with its existing
+profile, where you can choose a provider and model. For a custom installation,
+you can use `--executable`. DSH also supports
+[providers supplied through a home patch](https://github.com/deepseek-ai/deepseek-harness/blob/master/docs/user/guide/providers.md#providers-supplied-by-a-deployment),
+which affects all DSH profiles and is not automatically changed here.
+
+Install a missing runtime using its official instructions: [Claude Code](https://code.claude.com/docs/en/setup),
+[Antigravity CLI](https://antigravity.google/docs/cli-getting-started),
+[Antigravity App](https://antigravity.google/download), or
+[DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness). For DSH,
+`npm install -g @deepseek-ai/dsh` installs the CLI; this integration requires
+DSH 0.2.2-rc.5 or newer and the Node version required by the installed package.
+DSH 0.2.2-rc.5 requires Node 24.9 or newer. If a Host service uses an older
+Node version, install DSH with a separate compatible Node and use a launcher
+that invokes DSH's `lib/bin.js` with that Node and forwards all arguments.
+Verify `dsh --version` and ACP startup under the service account; do not replace
+the Host's Node runtime solely to run DSH.
+The [official DSH Desktop download](https://www.deepseek.com/en/download/) is
+separate and uses its own provider configuration.
+Verify the selected executable with `--version` and make it available on PATH.
+For Channel with Claude Code, install the ACP project's adapter with
+`npm install -g @agentclientprotocol/claude-agent-acp` and retain its bundled
+Claude SDK and CLI dependencies. CordisX checks adapter 0.113.0 or newer and its
+managed-policy resolution before starting a Claude Channel session.
 
 For Claude Code an invocation-scoped `--settings` overlay pins the endpoint and
 credential helper, so a user settings `env` entry cannot redirect the explicitly

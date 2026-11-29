@@ -68,10 +68,13 @@ const replacePlugin = (pluginId, timestamp) => {
   const index = descriptors.findIndex(plugin => plugin.id === pluginId);
   const pluginUrl = pluginUrls[index];
   if (!pluginUrl) return Promise.reject(new Error('Unknown Vite development plugin: ' + pluginId));
+  const revision = client.beginPluginReplacement(pluginId);
   return import(/* @vite-ignore */ pluginUrl + '?t=' + timestamp)
     .then(module => module.load())
     .then(withDescriptor)
-    .then(artifact => client.update(artifact));
+    .then(artifact => client.update(artifact))
+    .then(() => client.finishPluginReplacement(pluginId, revision))
+    .catch(error => { client.finishPluginReplacement(pluginId, revision, error); throw error; });
 };
 let client;
 const reloadWaiters = new Map();
@@ -127,7 +130,7 @@ if (import.meta.hot) {
       ? ''
       : `import.meta.hot.accept(${
         JSON.stringify(input.pluginImports)
-      }, modules => { for (const module of modules) if (module) void module.load().then(withDescriptor).then(artifact => client.update(artifact)).catch(() => {}); });`
+      }, modules => { modules.forEach((module, index) => { if (!module) return; const pluginId = descriptors[index]?.id; if (!pluginId) return; const revision = client.beginPluginReplacement(pluginId); void module.load().then(withDescriptor).then(artifact => client.update(artifact)).then(() => client.finishPluginReplacement(pluginId, revision)).catch(error => client.finishPluginReplacement(pluginId, revision, error)); }); });`
   }
   import.meta.hot.on('cordisx:reload-plugin-result', data => {
     const waiter = reloadWaiters.get(data.requestId);

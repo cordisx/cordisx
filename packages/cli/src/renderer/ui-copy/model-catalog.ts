@@ -203,13 +203,32 @@ export const MODEL_CATALOG_COPY = {
   'catalog.sharedServiceDelete': { en: 'Delete', 'zh-CN': '删除' },
   'catalog.sharedServiceEditShort': { en: 'Edit', 'zh-CN': '编辑' },
   'catalog.sharedServiceId': { en: 'Service ID', 'zh-CN': '服务 ID' },
-  'catalog.sharedServiceForCodex': { en: 'Use in Codex (OpenAI Responses)', 'zh-CN': '用于 Codex（OpenAI Responses）' },
+  'catalog.sharedServiceForCodex': { en: 'OpenAI Responses', 'zh-CN': 'OpenAI Responses' },
   'catalog.sharedServiceForClaude': {
-    en: 'Use in Claude (Anthropic Messages)',
-    'zh-CN': '用于 Claude（Anthropic Messages）',
+    en: 'Anthropic Messages',
+    'zh-CN': 'Anthropic Messages',
   },
   'catalog.sharedServiceCodexModels': { en: 'Codex model IDs', 'zh-CN': 'Codex 模型 ID' },
   'catalog.sharedServiceClaudeModels': { en: 'Claude model IDs', 'zh-CN': 'Claude 模型 ID' },
+  'catalog.sharedServiceSharedModels': { en: 'Shared model IDs', 'zh-CN': '共用模型 ID' },
+  'catalog.sharedServiceSharedModelsHint': {
+    en: 'Compatible runtimes use this list unless they have their own. Separate IDs with commas.',
+    'zh-CN': '兼容的运行时默认使用此列表；可分别指定其他列表。用逗号分隔模型 ID。',
+  },
+  'catalog.sharedServiceOpenAIChat': {
+    en: 'OpenAI Chat Completions',
+    'zh-CN': 'OpenAI Chat Completions',
+  },
+  'catalog.sharedServiceGemini': { en: 'Gemini API', 'zh-CN': 'Gemini API' },
+  'catalog.sharedServiceAgyModels': { en: 'Antigravity model IDs', 'zh-CN': 'Antigravity 模型 ID' },
+  'catalog.sharedServiceDshModels': { en: 'DeepSeek Harness model IDs', 'zh-CN': 'DeepSeek Harness 模型 ID' },
+  'catalog.sharedServiceAgyProtocol': { en: 'Antigravity protocol', 'zh-CN': 'Antigravity 协议' },
+  'catalog.sharedServiceDshProtocol': { en: 'DeepSeek Harness protocol', 'zh-CN': 'DeepSeek Harness 协议' },
+  'catalog.sharedServiceProtocolAuto': { en: 'Automatic when unambiguous', 'zh-CN': '无歧义时自动选择' },
+  'catalog.sharedServiceOverrideHint': {
+    en: 'Optional. Leave empty to use the shared list; separate IDs with commas.',
+    'zh-CN': '可选。留空使用共用列表；多个模型 ID 用逗号分隔。',
+  },
   'catalog.sharedServiceModelsHint': { en: 'Separate with commas', 'zh-CN': '用逗号分隔' },
   'catalog.sharedServiceKey': { en: 'API key', 'zh-CN': 'API 密钥' },
   'catalog.sharedServiceKeyKeep': {
@@ -225,8 +244,8 @@ export const MODEL_CATALOG_COPY = {
     'zh-CN': '已保存。通过 CordisX 重启 Codex 或 Claude 后生效。',
   },
   'catalog.sharedServiceInvalid': {
-    en: 'Enter an ID, a name, an HTTPS endpoint, and at least one app.',
-    'zh-CN': '请填写服务 ID、名称、HTTPS 服务地址，并至少选择一个应用。',
+    en: 'Enter an ID, a name, an HTTPS endpoint, and at least one supported protocol.',
+    'zh-CN': '请填写服务 ID、名称、HTTPS 服务地址，并至少选择一种支持的协议。',
   },
   'catalog.sharedServiceAdvanced': { en: 'Advanced Codex settings', 'zh-CN': 'Codex 高级设置' },
   'catalog.sharedServiceDefaults': {

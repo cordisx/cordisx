@@ -53,6 +53,7 @@ export class ChannelTaskSettings {
       native(): ChannelNativeSessions | undefined
       access(): ChannelConversationAccess | undefined
       agent: ChannelAgentAccess
+      defaultRuntime?: () => Promise<NonNullable<ChannelTaskPatch['runtime']>>
       notify?(event: ChannelEventRef, text: string, operationId: string): Promise<unknown>
       report?(code: string): void
       logical?: { appId: string; profileId: string; fence: ChannelNativeSourceFence; claims: Set<string> }
@@ -67,14 +68,18 @@ export class ChannelTaskSettings {
       card: request => this.card(request),
     })
   }
-  async defaults(event: ChannelEventRef): Promise<ChannelTaskPatch> {
+  async defaultRuntime(): Promise<NonNullable<ChannelTaskPatch['runtime']>> {
+    return await this.input.defaultRuntime?.() ?? 'codex'
+  }
+  async defaults(event: ChannelEventRef, globalRuntime?: ChannelTaskPatch['runtime']): Promise<ChannelTaskPatch> {
     const state = this.input.store.snapshot()
-    const patch = channelTaskDefaults(state.taskConfig, state.policy, event)
+    const patch = channelTaskDefaults(state.taskConfig, state.policy, event, globalRuntime)
     if (!Object.keys(patch).length) return {}
     const native = this.input.native()
     if (!native) throw new Error('NATIVE_BACKEND_UNAVAILABLE')
-    const catalog = channelTaskCatalog(await native.modelOperation('list', {}))
-    const selection = resolveChannelTaskSelection(catalog, await native.creationSelection(), patch).selection
+    const runtime = patch.runtime ?? 'codex'
+    const catalog = channelTaskCatalog(await native.modelOperation('list', { runtime }))
+    const selection = resolveChannelTaskSelection(catalog, await native.creationSelection(runtime), patch).selection
     await native.validateTaskConfiguration?.(selection)
     return selection
   }
@@ -164,7 +169,18 @@ export class ChannelTaskSettings {
     } catch {
       projectAvailability = 'unavailable'
     }
-    return { status: 'ok', ...object(await native.modelOperation('list', {})), projects, projectAvailability }
+    const codex = object(await native.modelOperation('list', {}))
+    const runtimes = await Promise.all(['claude-code', 'agy', 'dsh'].map(async runtime => {
+      const result = object(await native.modelOperation('list', { runtime }))
+      return { id: runtime, providers: Array.isArray(result.providers) ? result.providers : [], status: result.status }
+    }))
+    return {
+      status: 'ok',
+      ...codex,
+      runtimes: [{ id: 'codex', providers: codex.providers ?? [], status: codex.status }, ...runtimes],
+      projects,
+      projectAvailability,
+    }
   }
   async configurationRequest(
     operation: string,
@@ -179,7 +195,7 @@ export class ChannelTaskSettings {
   }
   async validate(selection: ChannelTaskPatch, threadId?: string): Promise<ChannelTaskPatch> {
     const validated = validateChannelTaskSelection(
-      channelTaskCatalog(await this.input.native()?.modelOperation('list', {})),
+      channelTaskCatalog(await this.input.native()?.modelOperation('list', { runtime: selection.runtime ?? 'codex' })),
       selection,
     )
     await this.input.native()?.validateTaskConfiguration?.(validated, threadId)
@@ -196,6 +212,9 @@ export class ChannelTaskSettings {
     const requested = parseChannelTaskPatch(value)
     if (!Object.keys(requested).length) throw new Error('EMPTY_TASK_PATCH')
     const current = await this.read(threadId)
+    if (requested.runtime && requested.runtime !== (current.settings.runtime ?? 'codex')) {
+      throw new Error('RUNTIME_CHANGE_REQUIRES_NEW_SESSION')
+    }
     if (
       expectedRevision !== undefined
       && (!Number.isSafeInteger(expectedRevision) || expectedRevision !== current.revision)
@@ -204,7 +223,11 @@ export class ChannelTaskSettings {
       throw new Error('TASK_CHANGE_PENDING')
     }
     const { patch, selection } = resolveChannelTaskSelection(
-      channelTaskCatalog(await this.input.native()?.modelOperation('list', {})),
+      channelTaskCatalog(
+        await this.input.native()?.modelOperation('list', {
+          runtime: requested.runtime ?? current.settings.runtime ?? 'codex',
+        }),
+      ),
       current.settings,
       requested,
     )
@@ -413,26 +436,58 @@ export class ChannelTaskSettings {
     if (operation === 'task-config') {
       channelExact(args, [])
       const state = this.input.store.snapshot()
-      return { status: 'ok', revision: state.taskConfigRevision, config: state.taskConfig }
+      let globalRuntime: ChannelTaskPatch['runtime']
+      try {
+        globalRuntime = await this.defaultRuntime()
+      } catch (error) {
+        if (!(error instanceof Error) || !error.message.startsWith('GLOBAL_RUNTIME_CONFIGURATION_INVALID:')) throw error
+      }
+      return {
+        status: 'ok',
+        revision: state.taskConfigRevision,
+        config: state.taskConfig,
+        ...(globalRuntime ? { globalRuntime } : { globalRuntimeStatus: 'invalid' as const }),
+      }
     }
     if (operation === 'task-config-set') {
       if (caller || metadataThread) throw new Error('PROFILE_SETTINGS_REQUIRE_LOCAL_USER')
       channelExact(args, ['config', 'expectedRevision'])
       const config = parseChannelTaskConfig(args.config)
+      let inheritedRuntime: ChannelTaskPatch['runtime']
       if ([config.defaults, ...config.scopes.map(rule => rule.settings)].some(patch => Object.keys(patch).length)) {
         const native = this.input.native()
         if (!native) throw new Error('NATIVE_BACKEND_UNAVAILABLE')
-        const catalog = channelTaskCatalog(await native.modelOperation('list', {}))
-        const base = Object.keys(config.defaults).length
-          ? resolveChannelTaskSelection(catalog, await native.creationSelection(), config.defaults).selection
-          : await native.creationSelection()
-        await native.validateTaskConfiguration?.(base)
+        const defaultHasSettings = Object.keys(config.defaults).length > 0
+        const scopeNeedsDefault = config.scopes.some(rule =>
+          !rule.settings.runtime && Object.keys(rule.settings).length > 0
+        )
+        inheritedRuntime = !config.defaults.runtime && (defaultHasSettings || scopeNeedsDefault)
+          ? await this.defaultRuntime()
+          : undefined
+        const runtime = config.defaults.runtime ?? inheritedRuntime
+        let catalog: ReturnType<typeof channelTaskCatalog> | undefined
+        let base: ChannelTaskPatch | undefined
+        if (runtime) {
+          catalog = channelTaskCatalog(await native.modelOperation('list', { runtime }))
+          base = defaultHasSettings
+            ? resolveChannelTaskSelection(catalog, await native.creationSelection(runtime), config.defaults).selection
+            : await native.creationSelection(runtime)
+          await native.validateTaskConfiguration?.(base)
+        }
         for (const rule of config.scopes) {
           if (Object.keys(rule.settings).length) {
-            const selected = resolveChannelTaskSelection(catalog, base, rule.settings).selection
+            const targetRuntime = rule.settings.runtime ?? base?.runtime ?? runtime ?? 'codex'
+            const targetCatalog = targetRuntime === runtime && catalog
+              ? catalog
+              : channelTaskCatalog(await native.modelOperation('list', { runtime: targetRuntime }))
+            const targetBase = targetRuntime === runtime && base ? base : await native.creationSelection(targetRuntime)
+            const selected = resolveChannelTaskSelection(targetCatalog, targetBase, rule.settings).selection
             await native.validateTaskConfiguration?.(selected)
           }
         }
+      }
+      if (inheritedRuntime !== undefined && await this.defaultRuntime() !== inheritedRuntime) {
+        throw new Error('GLOBAL_RUNTIME_CHANGED')
       }
       return this.input.store.mutate(state => {
         if (state.taskConfigRevision !== args.expectedRevision) throw new Error('REVISION_CONFLICT')

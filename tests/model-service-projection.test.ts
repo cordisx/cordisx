@@ -7,6 +7,7 @@ import { parseHomeConfig } from '../packages/cli/src/config/home-config.js'
 import {
   mergeDeclaredIntoCodexProjection,
   modelServicesOf,
+  modelsForApp,
   projectModelServicesBeforeLaunch,
   projectModelServicesToCodex,
   servicesForApp,
@@ -67,6 +68,26 @@ describe('model-service provider declarations', () => {
     ])
     expect(servicesForApp(config.providers, 'codex').map(provider => provider.id)).toEqual(['sub2tok'])
     expect(servicesForApp(config.providers, 'claude').map(provider => provider.id)).toEqual(['sub2tok', 'claude-only'])
+    expect(modelsForApp(servicesForApp(config.providers, 'dsh')[0]!, 'dsh'))
+      .toEqual(['gpt-6.1-sol', 'claude-opus-5-5'])
+  })
+
+  it('uses a shared catalog for compatible runtimes while preserving runtime-specific overrides', () => {
+    const config = configWith([
+      {
+        ...dualProtocol,
+        id: 'gemini',
+        protocols: ['google-generative-ai'],
+        models: { shared: ['common-model'], agy: ['agy-model'] },
+      },
+      { ...dualProtocol, id: 'chat', protocols: ['openai-completions'], models: { shared: ['chat-model'] } },
+    ])
+    expect(servicesForApp(config.providers, 'agy').map(provider => provider.id)).toEqual(['gemini', 'chat'])
+    expect(servicesForApp(config.providers, 'dsh').map(provider => provider.id)).toEqual(['gemini', 'chat'])
+    expect(servicesForApp(config.providers, 'codex')).toEqual([])
+    const gemini = servicesForApp(config.providers, 'agy')[0]!
+    expect(modelsForApp(gemini, 'agy')).toEqual(['agy-model'])
+    expect(modelsForApp(gemini, 'dsh')).toEqual(['common-model'])
   })
 
   it('writes a Codex provider table that keeps an existing table intact', async () => {

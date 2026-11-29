@@ -23,6 +23,151 @@ const providers = [{
 }]
 
 describe('Host Channel model settings forms', () => {
+  it('allows selecting an explicit Channel runtime when the global default is invalid', async () => {
+    const initial = {
+      revision: 0,
+      globalRuntimeUnavailable: true,
+      config: { defaults: {}, scopes: [], permissions: [] },
+      providers,
+      runtimes: [{ id: 'codex', providers }],
+    }
+    const draft = new ChannelSettingsDraft()
+    await act(async () =>
+      root.render(
+        <ChannelTaskSettingsForm
+          initial={initial}
+          locale="zh-CN"
+          signal={new AbortController().signal}
+          draft={draft}
+          read={async () => initial}
+          save={async () => initial}
+          onResult={() => {}}
+        />,
+      )
+    )
+    expect(dom.window.document.body.textContent).toContain('全局默认运行时无效')
+    const runtime = dom.window.document.querySelector<HTMLElement>('[data-config-path="defaults.runtime"] input')!
+    await act(async () => {
+      runtime.dispatchEvent(new dom.window.MouseEvent('mousedown', { bubbles: true }))
+      runtime.click()
+      await new Promise(resolve => setTimeout(resolve, 0))
+    })
+    const option = [...dom.window.document.querySelectorAll<HTMLElement>('.t-select-option')]
+      .find(item => item.textContent?.trim() === 'Codex')!
+    await act(async () => option.click())
+    expect(draft.snapshot().value.defaults).toMatchObject({ runtime: 'codex' })
+  })
+
+  it('uses the global runtime catalog while the creation default inherits it', async () => {
+    const dshProviders = [{
+      providerId: 'dsh-provider',
+      title: 'DSH provider',
+      models: [{ id: 'dsh-model', label: 'DSH model' }],
+    }]
+    const initial = {
+      revision: 0,
+      globalRuntime: 'dsh',
+      config: { defaults: {}, scopes: [], permissions: [] },
+      providers,
+      runtimes: [{ id: 'codex', providers }, { id: 'dsh', providers: dshProviders }],
+    }
+    const draft = new ChannelSettingsDraft()
+    await act(async () =>
+      root.render(
+        <ChannelTaskSettingsForm
+          initial={initial}
+          locale="zh-CN"
+          signal={new AbortController().signal}
+          draft={draft}
+          read={async () => initial}
+          save={async () => initial}
+          onResult={() => {}}
+        />,
+      )
+    )
+    const target = dom.window.document.querySelector<HTMLElement>('[data-config-path="defaults.providerId"] input')!
+    await act(async () => {
+      target.dispatchEvent(new dom.window.MouseEvent('mousedown', { bubbles: true }))
+      target.click()
+      await new Promise(resolve => setTimeout(resolve, 0))
+    })
+    const options = [...dom.window.document.querySelectorAll<HTMLElement>('.t-select-option')]
+    expect(options.map(option => option.textContent?.trim())).toContain('DSH provider')
+    expect(options.map(option => option.textContent?.trim())).not.toContain('Provider one')
+    await act(async () => options.find(option => option.textContent?.trim() === 'DSH provider')!.click())
+    expect(draft.snapshot().value.defaults).toMatchObject({ providerId: 'dsh-provider' })
+    expect((draft.snapshot().value.defaults as Record<string, unknown>).runtime || undefined).toBeUndefined()
+  })
+
+  it('switches creation defaults to a runtime-specific provider and model', async () => {
+    const dshProviders = [{
+      providerId: 'dsh-provider',
+      title: 'DSH provider',
+      models: [{ id: 'dsh-model', label: 'DSH model' }],
+    }]
+    const initial = {
+      revision: 0,
+      config: {
+        defaults: { runtime: 'codex' as const, providerId: 'one', model: 'model-one' },
+        scopes: [],
+        permissions: [],
+      },
+      providers,
+      runtimes: [
+        { id: 'codex', status: 'ok', providers },
+        { id: 'dsh', status: 'ok', providers: dshProviders },
+      ],
+    }
+    const draft = new ChannelSettingsDraft()
+    const save = vi.fn(async (config, revision) => ({ ...initial, config, revision: revision + 1 }))
+    await act(async () =>
+      root.render(
+        <ChannelTaskSettingsForm
+          initial={initial}
+          locale="zh-CN"
+          signal={new AbortController().signal}
+          draft={draft}
+          read={async () => initial}
+          save={save}
+          onResult={() => {}}
+        />,
+      )
+    )
+    const choose = async (field: string, label: string) => {
+      const path = field === 'externalRuntimePermissions' ? field : `defaults.${field}`
+      const target = dom.window.document.querySelector<HTMLElement>(`[data-config-path="${path}"] input`)!
+      expect(target).toBeDefined()
+      await act(async () => {
+        target.dispatchEvent(new dom.window.MouseEvent('mousedown', { bubbles: true }))
+        target.click()
+        await new Promise(resolve => setTimeout(resolve, 0))
+      })
+      const option = [...dom.window.document.querySelectorAll<HTMLElement>('.t-select-option')]
+        .find(item => item.textContent?.trim() === label)
+      expect(option, label).toBeDefined()
+      await act(async () => {
+        option!.click()
+        await new Promise(resolve => setTimeout(resolve, 0))
+      })
+    }
+    expect(dom.window.document.body.textContent).toContain('同一系统账号的进程可能访问数据并修改此设置')
+    await choose('externalRuntimePermissions', '使用运行时自身权限')
+    await choose('runtime', 'DeepSeek Harness')
+    expect(draft.snapshot().value.defaults).toMatchObject({ runtime: 'dsh', providerId: '', model: '' })
+    await choose('providerId', 'DSH provider')
+    await choose('model', 'DSH model')
+    await act(async () =>
+      dom.window.document.querySelector('form')!.dispatchEvent(
+        new dom.window.Event('submit', { bubbles: true, cancelable: true }),
+      )
+    )
+    expect(save).toHaveBeenCalledOnce()
+    expect(save.mock.calls[0]![0]).toMatchObject({
+      externalRuntimePermissions: 'runtime-managed',
+      defaults: { runtime: 'dsh', providerId: 'dsh-provider', model: 'dsh-model' },
+    })
+  })
+
   it('shows unavailable project authority as a disabled control', async () => {
     const initial = {
       revision: 0,
