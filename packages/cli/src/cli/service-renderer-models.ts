@@ -7,6 +7,7 @@ import type { ManagerRendererChannel } from './manager-renderer-sessions.js'
 import type { ServiceRendererBootstrap } from './service-renderer-bootstrap.js'
 import type { ServiceRendererDocuments } from './service-renderer-documents.js'
 import type { startServiceModelApi } from '../launcher/service-model-api.js'
+import { runtimeGrantPolicyRevision } from './service-renderer-runtime-grants.js'
 
 /** A plugin may read only the core catalog covered by its current owner policy or one-use receipt. */
 export function createServiceRendererModels(input: {
@@ -132,6 +133,7 @@ export function createServiceRendererModels(input: {
                   moduleGeneration: principal.moduleGeneration,
                   digest,
                   rendererId: context.rendererId,
+                  policyRevision: runtimeGrantPolicyRevision(snapshot),
                 })
               if (!activationGrant) throw new Error('renderer-models-unavailable')
             }

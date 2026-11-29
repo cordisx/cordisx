@@ -227,7 +227,13 @@ export abstract class PlatformHostDomPermissionBroker extends PlatformDomPermiss
         this.clearExactHostDomLease(registration, capability)
         this.bumpHostDomPolicyRevision(registration, capability)
         this.cancelHostDomPrompts(registration, capability)
-        this.onceV2.clearGeneration(this.generation, registration.generation.moduleGeneration)
+        this.onceV2.clearCapabilities({
+          runtimeGeneration: this.generation,
+          moduleGeneration: registration.generation.moduleGeneration,
+          profileId: this.profileId,
+          identity: { source: registration.identity.source, pluginId: registration.identity.id },
+          capabilities: new Set([capability]),
+        })
       }
       if (input.origin) {
         return !!input.onUnknown

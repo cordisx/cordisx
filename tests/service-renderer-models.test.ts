@@ -22,7 +22,7 @@ import {
 } from '../packages/cli/src/runtime-exact-request-permissions.js'
 import { STANDALONE_PERMISSION_BINDING_MARKER } from '../packages/cli/src/standalone-permission-contract.js'
 
-it('admits model access with optional unbridged task capabilities but rejects required ones', () => {
+it('admits bridged task capabilities and rejects required task controls', () => {
   const declaration = { name: 'models.read', required: false, scope: { providers: ['codex'] } }
   const manifest = {
     $schema: CORDISX_PLUGIN_MANIFEST_SCHEMA_V4,
@@ -45,6 +45,12 @@ it('admits model access with optional unbridged task capabilities but rejects re
     isServiceRendererModelManifest({
       ...manifest,
       capabilities: [declaration, { name: 'tasks.create', required: true, scope: { providers: ['codex'] } }],
+    }, 'demo'),
+  ).toBe(true)
+  expect(
+    isServiceRendererModelManifest({
+      ...manifest,
+      capabilities: [declaration, { name: 'tasks.control', required: true, scope: { sessions: [] } }],
     }, 'demo'),
   ).toBe(false)
   for (

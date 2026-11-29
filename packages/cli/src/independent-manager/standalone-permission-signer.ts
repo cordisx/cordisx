@@ -41,7 +41,7 @@ import {
   type DeferredPermissionPlan,
 } from '../permission-deferral.js'
 import { lifecycleReviewProofBytes } from '../lifecycle-review-proof.js'
-import { serviceRendererReviewedReadCapabilities } from '../service-renderer-read-capabilities.js'
+import { serviceRendererReviewedInstallCapabilities } from '../service-renderer-capabilities.js'
 
 type Review = {
   readonly identity: { readonly id: string; readonly source: string }
@@ -290,7 +290,7 @@ export async function createStandalonePermissionSigner(
         || !['install', 'update', 'enable'].includes(plan.operation) || decision.origin !== 'explicit-user'
         || decision.decisions.some(item =>
           item.decision !== 'allow-once' && item.decision !== 'deny-once'
-          && (item.decision !== 'allow-persistent' || !serviceRendererReviewedReadCapabilities.has(item.capability))
+          && (item.decision !== 'allow-persistent' || !serviceRendererReviewedInstallCapabilities.has(item.capability))
         )
       ) throw new Error('lifecycle-review-decision-unavailable')
       assertDeferredPermissionDecision(plan, decision)

@@ -362,6 +362,28 @@ describe('permission lifetime', () => {
     expect(ledger.size).toBe(0)
   })
 
+  it('invalidates only matching plugin capabilities when adopting owner policies', () => {
+    const ledger = new PermissionOnceGrantLedger()
+    const otherCapability = { ...key, capability: 'models.read' as const }
+    const otherPlugin = { ...key, identity: { ...key.identity, pluginId: 'other' } }
+    const otherGeneration = { ...binding, moduleGeneration: 'different' }
+    ledger.issue(key, binding)
+    ledger.issue(otherCapability, binding)
+    ledger.issue(otherPlugin, binding)
+    ledger.issue(key, otherGeneration)
+    ledger.clearCapabilities({
+      runtimeGeneration: binding.runtimeGeneration,
+      moduleGeneration: binding.moduleGeneration,
+      profileId: key.profileId,
+      identity: key.identity,
+      capabilities: new Set([key.capability]),
+    })
+    expect(ledger.consume(key, binding)).toBe(false)
+    expect(ledger.consume(otherCapability, binding)).toBe(true)
+    expect(ledger.consume(otherPlugin, binding)).toBe(true)
+    expect(ledger.consume(key, otherGeneration)).toBe(true)
+  })
+
   it('migrates v1 only to catalog-permitted persistent states', () => {
     expect(
       migratePermissionPolicyV1('allow', {

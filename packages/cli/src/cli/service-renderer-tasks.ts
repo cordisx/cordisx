@@ -11,6 +11,7 @@ import {
 import type { ManagerRendererChannel } from './manager-renderer-sessions.js'
 import type { ServiceRendererBootstrap } from './service-renderer-bootstrap.js'
 import type { ServiceRendererDocuments } from './service-renderer-documents.js'
+import { runtimeGrantPolicyRevision } from './service-renderer-runtime-grants.js'
 
 /** Route task operations under the current service-owned plugin policy or one-use grant. */
 export function createServiceRendererTasks(input: {
@@ -112,13 +113,14 @@ export function createServiceRendererTasks(input: {
                   ...(initial ? { initial: true as const } : {}),
                 })
               const activationGrant = runtimeGrant
-                || request.kind === 'list' && input.bootstrap.permissionAccess.runtimeOnceGrants.consumeActivation({
-                    ...(principal.kind === 'candidate' ? { transactionId: principal.transactionId } : {}),
-                    record,
-                    moduleGeneration: principal.moduleGeneration,
-                    digest,
-                    rendererId: context.rendererId,
-                  })
+                || input.bootstrap.permissionAccess.runtimeOnceGrants.consumeActivation({
+                  ...(principal.kind === 'candidate' ? { transactionId: principal.transactionId } : {}),
+                  record,
+                  moduleGeneration: principal.moduleGeneration,
+                  digest,
+                  rendererId: context.rendererId,
+                  policyRevision: runtimeGrantPolicyRevision(snapshot),
+                })
               if (!activationGrant) throw new Error('renderer-tasks-unavailable')
             }
             const execute = async (platform: Parameters<typeof executeServiceTaskRequest>[0]['platform']) =>

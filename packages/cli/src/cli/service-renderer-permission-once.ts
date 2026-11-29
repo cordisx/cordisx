@@ -1,7 +1,7 @@
 import { parsePermissionBindingRequest } from '../launcher/permission-rpc.js'
 import { attachmentEqual } from '../launcher/renderer-lifecycle-peer.js'
 import { STANDALONE_PERMISSION_BINDING_MARKER } from '../standalone-permission-contract.js'
-import { serviceRendererReviewedReadCapabilities } from '../service-renderer-read-capabilities.js'
+import { serviceRendererReviewedReadCapabilities } from '../service-renderer-capabilities.js'
 import type { ManagerPermissionProofAuthority } from './manager-permission-proof-authority.js'
 import type { ManagerRendererChannel } from './manager-renderer-sessions.js'
 import type { PermissionDecisionJournal } from './permission-decision-journal.js'

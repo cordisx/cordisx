@@ -10,7 +10,7 @@ import { CORDISX_PERMISSION_POLICY_SCHEMA_V2 } from '../permission-contracts.js'
 import { normalizePermissionPolicyRecordV2 } from '../permission-model-v2.js'
 import { ownerDeclaredRuntimePolicy } from './owner-adapter-runtime-declaration.js'
 import { normalizePluginManifest } from '../renderer/platform/platform-manifest.js'
-import { serviceRendererReviewedReadCapabilities } from '../service-renderer-read-capabilities.js'
+import { serviceRendererReviewedInstallCapabilities } from '../service-renderer-capabilities.js'
 
 type Snapshot = Readonly<{ active: CordisXPluginActivationRecordV1; registryEpoch: number }>
 type Candidate = {
@@ -49,8 +49,8 @@ function record(value: unknown): Record<string, unknown> {
   return value as Record<string, unknown>
 }
 
-/** Forward only one-time choices for required, owner-validated read declarations. */
-function safeReadActivationDecision(
+/** Forward only one-time choices for required, owner-validated Platform declarations. */
+function safePlatformActivationDecision(
   decision: Record<string, unknown>,
   value: unknown,
   profileId: string,
@@ -60,7 +60,8 @@ function safeReadActivationDecision(
     const runtime = record(record(record(value).manifest).runtimeManifest)
     if (
       !isServiceRendererModelManifest(runtime, pluginId) || decision.origin !== 'explicit-user'
-      || !Array.isArray(decision.decisions) || decision.decisions.length === 0 || decision.decisions.length > 2
+      || !Array.isArray(decision.decisions) || decision.decisions.length === 0
+      || decision.decisions.length > serviceRendererReviewedInstallCapabilities.size
     ) return false
     const manifest = normalizePluginManifest(runtime, pluginId)
     if (manifest.schemaVersion === 1) return false
@@ -70,7 +71,7 @@ function safeReadActivationDecision(
       if (
         Object.keys(choice).length !== 4
         || Object.keys(choice).some(key => !['capability', 'scope', 'securityFingerprint', 'decision'].includes(key))
-        || typeof choice.capability !== 'string' || !serviceRendererReviewedReadCapabilities.has(choice.capability)
+        || typeof choice.capability !== 'string' || !serviceRendererReviewedInstallCapabilities.has(choice.capability)
         || seen.has(choice.capability) || !['allow-once', 'deny-once'].includes(String(choice.decision))
         || !manifest.capabilities.some(item => item.name === choice.capability && item.required)
       ) return false
@@ -349,7 +350,7 @@ export class ServiceRendererLifecycleProjection {
           )
           || Object.keys(identity).some(key => !['source', 'pluginId'].includes(key))
           || !(decision.origin === 'host-no-decision' && decision.decisions.length === 0
-            || safeReadActivationDecision(decision, payload.package, candidate.owner.profileId, candidate.targetId))
+            || safePlatformActivationDecision(decision, payload.package, candidate.owner.profileId, candidate.targetId))
           || decision.operation !== payload.operation
           || !['install', 'update', 'enable'].includes(String(decision.operation))
           || decision.profileId !== candidate.owner.profileId

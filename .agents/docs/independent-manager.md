@@ -197,11 +197,12 @@ and catalog paths remain private. Listing a model does not establish a live
 provider connection or enable selection through a native adapter.
 
 A verified service-free browser graph can use the service model and task
-catalogs under its declared permissions. Required model and task catalog reads
-may be approved during Web installation. After admission, supported optional
-task content reads, task creation, turn submission, and turn control also use
-the service. Other required runtime capabilities and unsupported plugin graphs
-are not admitted by this path.
+catalogs, task content reads and creation, and turn submission and control
+under its declared permissions. These supported capabilities may be approved
+during Web installation. Only model and task catalog reads can run while the
+candidate is being staged; other operations are available only after admission.
+Other required runtime capabilities and unsupported plugin graphs are not
+admitted by this path.
 
 While a standalone Manager page is attached, installed-package plugin and
 service configuration writers use the same profile fence as Manager admission.

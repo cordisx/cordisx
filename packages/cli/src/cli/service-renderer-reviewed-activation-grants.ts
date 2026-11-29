@@ -11,10 +11,10 @@ import { ownerDeclaredRuntimePolicy } from './owner-adapter-runtime-declaration.
 import { isServiceRendererModelManifest } from './service-renderer-model-manifest.js'
 import type { ServiceRendererRuntimeGrants } from './service-renderer-runtime-grants.js'
 import { type CordisXPersistedPermissionPolicyRecord, persistedPermissionRecordKey } from '../permission-persistence.js'
-import { serviceRendererReviewedReadCapabilities } from '../service-renderer-read-capabilities.js'
+import { serviceRendererReviewedInstallCapabilities } from '../service-renderer-capabilities.js'
 
 /** Bind an already-validated lifecycle review to its exact candidate and owner artifact. */
-export async function issueReviewedReadGrants(input: {
+export async function issueReviewedActivationGrants(input: {
   readonly homeDir: string
   readonly coordinator: PluginLifecycleCoordinator
   readonly grants?: ServiceRendererRuntimeGrants
@@ -27,7 +27,7 @@ export async function issueReviewedReadGrants(input: {
   const { decision } = input
   if (!input.grants || decision.schemaVersion === 7 && decision.origin !== 'explicit-user') return undefined
   const selected = decision.decisions.filter(item =>
-    serviceRendererReviewedReadCapabilities.has(item.capability) && item.decision === 'allow-once'
+    serviceRendererReviewedInstallCapabilities.has(item.capability) && item.decision === 'allow-once'
   )
   if (!selected.length) return undefined
   const candidateId = decision.binding.requestId
@@ -63,7 +63,10 @@ export async function issueReviewedReadGrants(input: {
   ) {
     throw new Error('renderer-runtime-grant-unavailable')
   }
-  const issued: { readonly key: string; readonly grant: { finish(applied: boolean): void } }[] = []
+  const issued: {
+    readonly key: string
+    readonly grant: { finish(applied: boolean, policyRevision?: string): void }
+  }[] = []
   try {
     for (const record of records) {
       issued.push({
@@ -81,9 +84,13 @@ export async function issueReviewedReadGrants(input: {
     throw error
   }
   return {
-    finish(applied: boolean, persisted: readonly CordisXPersistedPermissionPolicyRecord[] = []) {
+    finish(
+      applied: boolean,
+      persisted: readonly CordisXPersistedPermissionPolicyRecord[] = [],
+      policyRevision?: string,
+    ) {
       const persistentKeys = new Set(persisted.map(persistedPermissionRecordKey))
-      for (const { key, grant } of issued) grant.finish(applied && !persistentKeys.has(key))
+      for (const { key, grant } of issued) grant.finish(applied && !persistentKeys.has(key), policyRevision)
     },
   }
 }

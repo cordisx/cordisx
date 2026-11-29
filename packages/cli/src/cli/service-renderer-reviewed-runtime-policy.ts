@@ -9,7 +9,7 @@ import { ownerDeclaredHostDomPolicy, ownerDeclaredRuntimePolicy } from './owner-
 import { isHostDomPermissionCapability, normalizePermissionPolicyRecordV4 } from '../permission-model-v4.js'
 import { isPermissionPolicyRecordV4 } from '../permission-persistence.js'
 import { isServiceRendererModelManifest } from './service-renderer-model-manifest.js'
-import { serviceRendererReviewedReadCapabilities } from '../service-renderer-read-capabilities.js'
+import { serviceRendererReviewedInstallCapabilities } from '../service-renderer-capabilities.js'
 
 export type ReviewedRuntimePolicy = {
   readonly records: readonly (CordisXPermissionPolicyRecordV2 | CordisXPermissionPolicyRecordV4)[]
@@ -34,7 +34,8 @@ export async function reviewedRuntimePolicy(input: {
   if (
     decision.origin !== 'explicit-user' || selected.length === 0 || selected.length > 24
     || decision.decisions.some(choice => choice.decision === 'deny-persistent') || !candidateId
-    || input.requireWebGraph && selected.some(choice => !serviceRendererReviewedReadCapabilities.has(choice.capability))
+    || input.requireWebGraph
+      && selected.some(choice => !serviceRendererReviewedInstallCapabilities.has(choice.capability))
     || !['install', 'update', 'enable'].includes(decision.operation)
   ) throw new Error('renderer-reviewed-model-policy-unavailable')
   const candidate = await input.coordinator.store.loadCandidate(candidateId)

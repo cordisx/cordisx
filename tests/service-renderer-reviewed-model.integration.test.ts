@@ -16,6 +16,7 @@ import { PLUGIN_PACKAGE_SCHEMA_V13 } from '../packages/cli/src/launcher/packages
 import type { ManagerRendererChannel } from '../packages/cli/src/cli/manager-renderer-sessions.js'
 import { createStandalonePermissionSigner } from '../packages/cli/src/independent-manager/standalone-permission-signer.js'
 import { BrowserPlatformModelsBridge } from '../packages/cli/src/renderer/platform-models-binding.js'
+import { BrowserPlatformTasksBridge } from '../packages/cli/src/renderer/platform-tasks-binding.js'
 import { CordisXOwnerDocumentBroker } from '../packages/cli/src/renderer/owner-documents.js'
 import {
   CordisXPlatformService,
@@ -59,11 +60,18 @@ async function localModelPackageV13(root: string): Promise<string> {
   return source
 }
 
-async function localModelAndTaskPackage(root: string): Promise<string> {
+async function localModelAndTaskPackage(
+  root: string,
+  capability: 'tasks.catalog.read' | 'tasks.create',
+): Promise<string> {
   const source = await localPackageV5(root, false, false)
   const runtimeFile = path.join(source, 'runtime.json')
   const runtime = JSON.parse(await readFile(runtimeFile, 'utf8'))
-  runtime.capabilities.push({ name: 'tasks.catalog.read', required: true, scope: { providers: ['codex'] } })
+  runtime.capabilities.push({
+    name: capability,
+    required: true,
+    scope: capability === 'tasks.create' ? { providers: ['codex'], cwdRoots: [root] } : { providers: ['codex'] },
+  })
   const text = JSON.stringify(runtime)
   const packageFile = path.join(source, 'cordisx-package.json')
   const manifest = JSON.parse(await readFile(packageFile, 'utf8'))
@@ -86,12 +94,27 @@ it.each(
     { choice: 'allow-persistent', taskChoice: 'allow-persistent', failAdoption: false, version: 5 },
     { choice: 'allow-persistent', taskChoice: 'allow-once', failAdoption: false, version: 5 },
     { choice: 'allow-persistent', taskChoice: 'allow-once', taskDuringStage: false, failAdoption: false, version: 5 },
+    {
+      choice: 'allow-persistent',
+      taskChoice: 'allow-once',
+      taskCapability: 'tasks.create',
+      failAdoption: false,
+      version: 5,
+    },
+    {
+      choice: 'allow-persistent',
+      taskChoice: 'allow-persistent',
+      taskCapability: 'tasks.create',
+      failAdoption: false,
+      version: 5,
+    },
   ] as const,
 )(
-  'reviews model $choice and task $taskChoice grants, adoption failure $failAdoption and manifest v$version',
+  'reviews model $choice and task $taskChoice $taskCapability grants, adoption failure $failAdoption and manifest v$version',
   async scenario => {
     const { choice, failAdoption, version } = scenario
     const taskChoice = 'taskChoice' in scenario ? scenario.taskChoice : undefined
+    const taskCapability = 'taskCapability' in scenario ? scenario.taskCapability : 'tasks.catalog.read'
     const taskDuringStage = !('taskDuringStage' in scenario) || scenario.taskDuringStage
     const optionalTask = version !== 5
     let f!: Awaited<ReturnType<typeof fixture>>
@@ -99,6 +122,8 @@ it.each(
     let taskChannel!: ManagerRendererChannel
     let action!: (context: any, payload: any) => Promise<unknown>
     let activeBroker: PermissionBroker | undefined
+    let disposeRendering: (() => Promise<void>) | undefined
+    let runPlatformCreate: (() => Promise<unknown>) | undefined
     const proof = new ManagerPermissionProofAuthority({
       profileId: 'default',
       generation: 'fixture-owner',
@@ -158,7 +183,7 @@ it.each(
         kind: 'local-directory',
         location: pathToFileURL(
           await (taskChoice
-            ? localModelAndTaskPackage(f.root)
+            ? localModelAndTaskPackage(f.root, taskCapability)
             : version === 13
             ? localModelPackageV13(f.root)
             : optionalTask
@@ -246,7 +271,7 @@ it.each(
           capability: item.capability,
           scope: item.scope,
           securityFingerprint: item.securityFingerprint,
-          decision: item.capability === 'tasks.catalog.read' ? taskChoice : choice,
+          decision: item.capability === taskCapability ? taskChoice : choice,
         })),
       }
       const signed = await signer.signLifecycle('apply-model', issued.token, issued.plan, decision)
@@ -261,22 +286,45 @@ it.each(
           models: [{ id: 'model-a', label: 'A', aliases: [] }],
         }],
       })
+      let creations = 0
+      const taskPlatform = {
+        listModels: async () => ({
+          ok: true,
+          value: {
+            models: [
+              { ref: { providerId: 'codex', modelId: 'model-a' } },
+            ],
+          },
+        }),
+        createTask: async (input: any) => {
+          creations++
+          return {
+            ok: true,
+            value: {
+              ref: { providerId: 'codex', remoteSessionId: `created-${creations}` },
+              model: input.model,
+              cwd: input.cwd,
+            },
+          }
+        },
+        withExactProviderGeneration: async (_provider: string, execute: (adapter: any) => Promise<unknown>) =>
+          await execute(taskPlatform),
+        listTasks: async () => ({
+          ok: true,
+          value: {
+            sessions: [
+              { ref: { providerId: 'codex', remoteSessionId: 'allowed' }, cwd: '/work' },
+              { ref: { providerId: 'other', remoteSessionId: 'hidden' }, cwd: '/work' },
+            ],
+          },
+        }),
+      }
       taskChannel = createServiceRendererTasks({
         homeDir: f.homeDir,
         profileId: f.profileId,
         bootstrap: f.bootstrap,
         documents: f.bootstrap.documentAuthority()!,
-        platform: {
-          listTasks: async () => ({
-            ok: true,
-            value: {
-              sessions: [
-                { ref: { providerId: 'codex', remoteSessionId: 'allowed' }, cwd: '/work' },
-                { ref: { providerId: 'other', remoteSessionId: 'hidden' }, cwd: '/work' },
-              ],
-            },
-          }),
-        } as never,
+        platform: taskPlatform as never,
       })
       let done = false
       const applying = f.sessions.call(f.invocation, 'fixture-write', {
@@ -308,8 +356,17 @@ it.each(
               ))
             )
           }
+          globalThis.__cordisxPlatformTasksRequestV1 = request => {
+            const requestId = (JSON.parse(request) as { requestId: string }).requestId
+            void f.sessions.call(f.invocation, 'fixture-tasks', request).then(reply =>
+              globalThis.__cordisxPlatformTasksReceiveV1?.(JSON.stringify(
+                reply.status === 'ok' ? reply.value : { requestId, ok: false },
+              ))
+            )
+          }
           const bridge = BrowserPlatformModelsBridge.connect()!
-          const documents = new CordisXOwnerDocumentBroker(undefined, [binding], bridge)
+          const taskBridge = BrowserPlatformTasksBridge.connect()!
+          const documents = new CordisXOwnerDocumentBroker(undefined, [binding], bridge, taskBridge)
           const broker = new PermissionBroker(
             new MemoryPermissionPolicyStore(),
             { request: async () => 'deny' },
@@ -328,7 +385,18 @@ it.each(
               authorizationRequestId = requestId
               return await documents.listModels(owner, generation, requestId, input)
             },
+            createOwnerTask: async (owner, generation, requestId, input) =>
+              await documents.runTask(owner, generation, requestId, 'create', input),
           })
+          disposeRendering = async () => {
+            await fiber.dispose()
+            documents.dispose()
+            delete globalThis.__cordisxPlatformModelsRequestV1
+            delete globalThis.__cordisxPlatformModelsReceiveV1
+            delete globalThis.__cordisxPlatformTasksRequestV1
+            delete globalThis.__cordisxPlatformTasksReceiveV1
+          }
+          let keepRendering = false
           try {
             broker.register(
               identity,
@@ -347,7 +415,21 @@ it.each(
             })
             expect(await documents.listModels(identity, binding.moduleGeneration, authorizationRequestId, {}))
               .toMatchObject({ ok: false })
-            if (taskChoice && taskDuringStage) {
+            if (taskChoice && taskCapability === 'tasks.create') {
+              const request = JSON.stringify({
+                version: 1,
+                requestId: 'candidate-create',
+                token: binding.token,
+                authorizationRequestId: 'activation-task',
+                operation: 'create',
+                input: { cwd: f.root, model: { providerId: 'codex', modelId: 'model-a' } },
+              })
+              expect(await f.sessions.call(f.invocation, 'fixture-tasks', request)).toEqual({ status: 'unavailable' })
+              expect(creations).toBe(0)
+              runPlatformCreate = async () =>
+                await ctx.platform.tasks.create({ cwd: f.root, model: { providerId: 'codex', modelId: 'model-a' } })
+              keepRendering = true
+            } else if (taskChoice && taskDuringStage) {
               const request = (requestId: string) =>
                 JSON.stringify({
                   version: 1,
@@ -370,10 +452,10 @@ it.each(
               })
             }
           } finally {
-            await fiber.dispose()
-            documents.dispose()
-            delete globalThis.__cordisxPlatformModelsRequestV1
-            delete globalThis.__cordisxPlatformModelsReceiveV1
+            if (!keepRendering) {
+              await disposeRendering()
+              disposeRendering = undefined
+            }
           }
           observedModel = true
           value = {
@@ -438,9 +520,7 @@ it.each(
         .toBe(choice === 'allow-persistent')
       if (taskChoice) {
         expect(
-          policies.some(record =>
-            record.key.capability === 'tasks.catalog.read' && record.policy === 'allow-persistent'
-          ),
+          policies.some(record => record.key.capability === taskCapability && record.policy === 'allow-persistent'),
         ).toBe(taskChoice === 'allow-persistent')
         const activeTask = (requestId: string) =>
           f.sessions.call(
@@ -451,18 +531,30 @@ it.each(
               requestId,
               token: stagedToken,
               authorizationRequestId: 'active-task',
-              operation: 'list',
-              input: {},
+              operation: taskCapability === 'tasks.create' ? 'create' : 'list',
+              input: taskCapability === 'tasks.create'
+                ? { cwd: f.root, model: { providerId: 'codex', modelId: 'model-a' } }
+                : {},
             }),
           )
-        expect(await activeTask('active-task-1')).toMatchObject({
-          status: 'ok',
-          value: { ok: true, value: { ok: taskChoice === 'allow-persistent' || !taskDuringStage } },
-        })
-        expect(await activeTask('active-task-2')).toMatchObject({
-          status: 'ok',
-          value: { ok: true, value: { ok: taskChoice === 'allow-persistent' } },
-        })
+        if (taskCapability === 'tasks.create') {
+          const created = await runPlatformCreate!()
+          expect(created, JSON.stringify(created)).toMatchObject({ ok: true, value: { status: 'created' } })
+          expect(await runPlatformCreate!()).toMatchObject({ ok: taskChoice === 'allow-persistent' })
+          expect(creations).toBe(taskChoice === 'allow-persistent' ? 2 : 1)
+        } else {
+          expect(await activeTask('active-task-1')).toMatchObject({
+            status: 'ok',
+            value: {
+              ok: true,
+              value: { ok: taskChoice === 'allow-persistent' || !taskDuringStage },
+            },
+          })
+          expect(await activeTask('active-task-2')).toMatchObject({
+            status: 'ok',
+            value: { ok: true, value: { ok: taskChoice === 'allow-persistent' } },
+          })
+        }
       }
       const activeRead = await f.sessions.call(
         f.invocation,
@@ -483,11 +575,12 @@ it.each(
         operation: 'install',
         decisions: [
           { capability: 'models.read', decision: choice },
-          ...(taskChoice ? [{ capability: 'tasks.catalog.read', decision: taskChoice }] : []),
+          ...(taskChoice ? [{ capability: taskCapability, decision: taskChoice }] : []),
         ],
         committedAt: expect.any(String),
       }])
     } finally {
+      await disposeRendering?.()
       activeBroker?.dispose()
       consumers.close()
       signer.close()

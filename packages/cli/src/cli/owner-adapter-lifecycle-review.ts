@@ -6,9 +6,11 @@ import type { PluginLifecycleCoordinator } from '../launcher/plugin-lifecycle.js
 import type { OwnerAdapterManagementContext } from './owner-adapter-sessions.js'
 import type { PermissionDecisionJournal } from './permission-decision-journal.js'
 import { beginLifecycleDecisionJournal } from './lifecycle-decision-journal.js'
-import { issueReviewedReadGrants } from './service-renderer-reviewed-model-grant.js'
+import { issueReviewedActivationGrants } from './service-renderer-reviewed-activation-grants.js'
 import { type ReviewedRuntimePolicy, reviewedRuntimePolicy } from './service-renderer-reviewed-runtime-policy.js'
 import type { ServiceRendererRuntimeGrants } from './service-renderer-runtime-grants.js'
+import { runtimeGrantPolicyRevision } from './service-renderer-runtime-grants.js'
+import type { CordisXPersistedPermissionPolicyRecord } from '../permission-persistence.js'
 import type {
   CordisXPermissionAuthorizationPlanV2,
   CordisXPermissionAuthorizationPlanV4,
@@ -25,6 +27,7 @@ export function createOwnerAdapterLifecycleReview(input: {
   readonly journal: PermissionDecisionJournal
   readonly dispatch: (request: PluginLifecycleBindingRequest) => Promise<unknown>
   readonly runtimeGrants?: () => ServiceRendererRuntimeGrants | undefined
+  readonly loadPolicies?: () => Promise<readonly CordisXPersistedPermissionPolicyRecord[]>
   readonly commitPolicy?: (
     context: OwnerAdapterManagementContext,
     requestId: string,
@@ -113,7 +116,7 @@ export function createOwnerAdapterLifecycleReview(input: {
     })
     if (!context.live()) throw new Error('adapter-review-unavailable')
     const grants = input.runtimeGrants?.()
-    const activationGrant = await issueReviewedReadGrants({
+    const activationGrant = await issueReviewedActivationGrants({
       homeDir: input.homeDir,
       coordinator: input.coordinator,
       ...(grants === undefined ? {} : { grants }),
@@ -125,7 +128,8 @@ export function createOwnerAdapterLifecycleReview(input: {
       const applied = !!result && typeof result === 'object' && 'outcome' in result && result.outcome === 'applied'
       if (applied) {
         if (policy) await input.commitPolicy!(context, apply.requestId, policy)
-        activationGrant?.finish(true, policy?.records)
+        const policies = activationGrant && await input.loadPolicies?.()
+        activationGrant?.finish(true, policy?.records, policies && runtimeGrantPolicyRevision(policies))
         for (const receipt of receipts) await receipt.commit()
       } else activationGrant?.finish(false)
       return result

@@ -52,4 +52,10 @@ it('offers only supported persistent installation choices for Web and native cli
     requireTrustedEvents: true,
     allowPersistentOnly: true,
   })
+  const create = { ...plan, declarations: [{ ...plan.declarations[0]!, capability: 'tasks.create' as const }] }
+  expect(ownerLifecycleReviewOptions(create, options, true)).toEqual({
+    sessionOnly: false,
+    requireTrustedEvents: true,
+    allowPersistentOnly: true,
+  })
 })

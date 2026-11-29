@@ -11,7 +11,7 @@ import {
 } from '../../permission-deferral.js'
 import { PermissionAuthorizationViewModel } from '../../permission-authorization-view-model.js'
 import { isHostDomPermissionCapability } from '../../permission-model-v4.js'
-import { serviceRendererReviewedReadCapabilities } from '../../service-renderer-read-capabilities.js'
+import { serviceRendererReviewedInstallCapabilities } from '../../service-renderer-capabilities.js'
 import type {
   CordisXPermissionAuthorizationDecisionV2,
   CordisXPermissionAuthorizationDecisionV4,
@@ -44,7 +44,7 @@ export function ownerLifecycleReviewOptions(
   const required = plan.declarations.filter(item => item.decisionRequired)
   const persistent = available && required.length > 0
     && (target === 'web'
-      ? required.every(item => serviceRendererReviewedReadCapabilities.has(item.capability))
+      ? required.every(item => serviceRendererReviewedInstallCapabilities.has(item.capability))
       : required.every(item =>
         ownerRuntimeCapabilities.has(item.capability) || isHostDomPermissionCapability(item.capability)
       ))

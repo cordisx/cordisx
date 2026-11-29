@@ -363,6 +363,7 @@ export async function runServiceOwner(runtime: CordisXCliRuntime): Promise<void>
             coordinator,
             journal: decisionJournal,
             runtimeGrants: () => rendererBootstrap?.permissionAccess.runtimeOnceGrants,
+            loadPolicies,
             commitPolicy: createOwnerAdapterLifecyclePolicy({
               homeDir,
               configPath,

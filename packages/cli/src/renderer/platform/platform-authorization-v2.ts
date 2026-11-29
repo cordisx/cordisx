@@ -342,7 +342,14 @@ export abstract class PlatformAuthorizationV2Broker extends PlatformHostDomPermi
         candidate: captured.candidate,
       })
       if (!updates) return false
-      const clearGrants = () => this.onceV2.clearGeneration(this.generation, registration.generation.moduleGeneration)
+      const clearGrants = () =>
+        this.onceV2.clearCapabilities({
+          runtimeGeneration: this.generation,
+          moduleGeneration: registration.generation.moduleGeneration,
+          profileId: this.profileId,
+          identity: { source: registration.identity.source, pluginId: registration.identity.id },
+          capabilities: new Set(updates.map(record => record.key.capability)),
+        })
       if (captured.origin) {
         if (!input.onUnknown) return false
         return this.adoptPendingStandaloneRuntimePolicy(captured.requestId, updates, clearGrants, input.onUnknown)

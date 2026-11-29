@@ -34,6 +34,7 @@ it.each([
   { withWeb: false, capabilities: ['models.read', 'tasks.catalog.read'], once: undefined },
   { withWeb: false, capabilities: ['models.read', 'tasks.catalog.read', 'tasks.create'], once: undefined },
   { withWeb: false, capabilities: ['models.read', 'tasks.catalog.read'], once: 'tasks.catalog.read' },
+  { withWeb: true, capabilities: ['models.read', 'tasks.create'], once: 'tasks.create' },
   { withWeb: false, capabilities: ['models.read', 'ui.host-dom.read'], once: undefined },
   { withWeb: true, capabilities: ['models.read', 'ui.host-dom.read'], once: undefined },
 ])('persists a native $capabilities install review with Web present: $withWeb', async ({
@@ -117,6 +118,7 @@ it.each([
     coordinator: f.coordinator,
     journal,
     runtimeGrants: () => f.bootstrap.permissionAccess.runtimeOnceGrants,
+    loadPolicies,
     dispatch: async request => await handlePluginLifecycleBindingRequest(handler, request),
     commitPolicy: createOwnerAdapterLifecyclePolicy({
       homeDir: f.homeDir,
