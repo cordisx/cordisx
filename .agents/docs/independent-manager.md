@@ -193,6 +193,11 @@ are read-only and refreshed from the owner; connection details, credentials,
 and catalog paths remain private. Listing a model does not establish a live
 provider connection or enable selection through a native adapter.
 
+A verified service-free browser graph can use the service model catalog under
+its declared `models.read` policy. Optional task and turn declarations can
+coexist with that model capability, but those operations remain unavailable in
+Web; packages that require them are not admitted through this model bridge.
+
 While a standalone Manager page is attached, installed-package plugin and
 service configuration writers use the same profile fence as Manager admission.
 Pending configuration candidates prevent admission; a confirmed change outside

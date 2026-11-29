@@ -1,4 +1,6 @@
-import { webcrypto } from 'node:crypto'
+import { createHash, webcrypto } from 'node:crypto'
+import { readFile, writeFile } from 'node:fs/promises'
+import path from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { expect, it } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
@@ -9,6 +11,7 @@ import { createServiceRendererLifecycleReview } from '../packages/cli/src/cli/se
 import { createServiceRendererLifecyclePolicy } from '../packages/cli/src/cli/service-renderer-lifecycle-policy.js'
 import { createServiceRendererModels } from '../packages/cli/src/cli/service-renderer-models.js'
 import { loadHomeConfig } from '../packages/cli/src/config/home-config.js'
+import { PLUGIN_PACKAGE_SCHEMA_V13 } from '../packages/cli/src/launcher/packages/manifest.js'
 import type { ManagerRendererChannel } from '../packages/cli/src/cli/manager-renderer-sessions.js'
 import { createStandalonePermissionSigner } from '../packages/cli/src/independent-manager/standalone-permission-signer.js'
 import { BrowserPlatformModelsBridge } from '../packages/cli/src/renderer/platform-models-binding.js'
@@ -23,17 +26,38 @@ import {
 import { CORDISX_PLUGIN_ID, CORDISX_PLUGIN_SOURCE } from '../packages/cli/src/renderer/service.js'
 import type { DeferredPermissionDecision } from '../packages/cli/src/permission-deferral.js'
 import { fixture } from './fixtures/service-renderer-bootstrap-fixture.js'
-import { localPackageV5 } from './suites/plugin-lifecycle.fixtures.js'
+import { localPackageV4, localPackageV5 } from './suites/plugin-lifecycle.fixtures.js'
+import { CORDISX_PLUGIN_MANIFEST_SCHEMA_V13 } from '../packages/cli/src/runtime-exact-request-permissions.js'
+
+async function localModelPackageV13(root: string): Promise<string> {
+  const source = await localPackageV4(root)
+  const runtimeFile = path.join(source, 'runtime.json')
+  const runtime = JSON.parse(await readFile(runtimeFile, 'utf8'))
+  const text = JSON.stringify({ ...runtime, $schema: CORDISX_PLUGIN_MANIFEST_SCHEMA_V13, schemaVersion: 13 })
+  const packageFile = path.join(source, 'cordisx-package.json')
+  const manifest = JSON.parse(await readFile(packageFile, 'utf8'))
+  manifest.$schema = PLUGIN_PACKAGE_SCHEMA_V13
+  manifest.schemaVersion = 13
+  manifest.compatibility.protocolSchemas = [CORDISX_PLUGIN_MANIFEST_SCHEMA_V13]
+  manifest.runtimeManifest.schema = CORDISX_PLUGIN_MANIFEST_SCHEMA_V13
+  manifest.runtimeManifest.digest = `sha256:${createHash('sha256').update(text).digest('hex')}`
+  await writeFile(runtimeFile, text)
+  await writeFile(packageFile, JSON.stringify(manifest))
+  return source
+}
 
 it.each(
   [
-    { choice: 'allow-once', failAdoption: false },
-    { choice: 'allow-persistent', failAdoption: false },
-    { choice: 'allow-persistent', failAdoption: true },
+    { choice: 'allow-once', failAdoption: false, version: 5 },
+    { choice: 'allow-persistent', failAdoption: false, version: 5 },
+    { choice: 'allow-persistent', failAdoption: true, version: 5 },
+    { choice: 'allow-once', failAdoption: false, version: 4 },
+    { choice: 'allow-once', failAdoption: false, version: 13 },
   ] as const,
 )(
-  'reviews a model grant with $choice and adoption failure $failAdoption',
-  async ({ choice, failAdoption }) => {
+  'reviews a model grant with $choice, adoption failure $failAdoption and manifest v$version',
+  async ({ choice, failAdoption, version }) => {
+    const optionalTask = version !== 5
     let f!: Awaited<ReturnType<typeof fixture>>
     let modelChannel!: ManagerRendererChannel
     let action!: (context: any, payload: any) => Promise<unknown>
@@ -94,7 +118,13 @@ it.each(
 
       const staged = await f.coordinator.stagePackageSource({
         kind: 'local-directory',
-        location: pathToFileURL(await localPackageV5(f.root, false, false)).href,
+        location: pathToFileURL(
+          await (version === 13
+            ? localModelPackageV13(f.root)
+            : optionalTask
+            ? localPackageV4(f.root)
+            : localPackageV5(f.root, false, false)),
+        ).href,
       })
       const candidate = await f.coordinator.inspectStagedPackage(staged, 'inspect-model')
       const ownerPlan = (await f.coordinator.permissionReviewPlanV7({
@@ -104,6 +134,10 @@ it.each(
         expectedRevision: 0,
         target: { kind: 'candidate', candidateId: candidate.candidateId! },
       }))!
+      if (optionalTask) {
+        expect(ownerPlan.declarations.filter(item => item.decisionRequired).map(item => item.capability))
+          .toEqual(['models.read'])
+      }
       const intent = {
         kind: 'plugin-plan-marketplace' as const,
         pluginId: staged.manifest.id,
@@ -250,6 +284,7 @@ it.each(
             await broker.authorizeActivationV7(identity, payload.authorizationDecision, 'install')
             await fiber
             const ctx = root.extend({ [CORDISX_PLUGIN_ID]: identity.id, [CORDISX_PLUGIN_SOURCE]: identity.source })
+            if (optionalTask) expect(ctx.platform.status().supportedCapabilities).not.toContain('tasks.control')
             expect(await ctx.platform.models.list({ providerIds: ['codex'] })).toMatchObject({
               ok: true,
               value: { models: [{ ref: { providerId: 'codex', modelId: 'model-a' } }] },

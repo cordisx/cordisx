@@ -2,7 +2,10 @@ import { describe, expect, it } from 'vitest'
 import { ServiceRendererLifecycleProjection } from '../packages/cli/src/cli/service-renderer-lifecycle-projection.js'
 import { CORDISX_PLUGIN_MANIFEST_SCHEMA_V1 } from '../packages/cli/src/platform-contracts.js'
 import { CORDISX_PLUGIN_MANIFEST_SCHEMA_V11 } from '../packages/cli/src/usage-permissions.js'
-import { CORDISX_PLUGIN_MANIFEST_SCHEMA_V5 } from '../packages/cli/src/permission-contracts.js'
+import {
+  CORDISX_PLUGIN_MANIFEST_SCHEMA_V4,
+  CORDISX_PLUGIN_MANIFEST_SCHEMA_V5,
+} from '../packages/cli/src/permission-contracts.js'
 import { permissionSecurityFingerprint } from '../packages/cli/src/permission-model-v2.js'
 import { CORDISX_CAPABILITY_CATALOG_VERSION } from '../packages/cli/src/capability-risk-catalog.js'
 import {
@@ -716,5 +719,31 @@ describe('owner-scoped lifecycle identity observations', () => {
     valid.prepare()
     const result = valid.stage({ package: pkg, authorizationDecision: decision })
     expect(result.receipt!(valid.stagedReceipt)).toMatchObject({ observation: candidate })
+
+    // Manifest v4 derives both the plan ID and operation ID from the same
+    // reviewed plan; later manifests retain the generation/plugin plan ID.
+    const legacyPackage = {
+      ...pkg,
+      manifest: {
+        ...pkg.manifest,
+        runtimeManifest: { ...runtime, $schema: CORDISX_PLUGIN_MANIFEST_SCHEMA_V4, schemaVersion: 4 },
+      },
+    }
+    const legacyDecision = { ...decision, planId: decision.binding.operationId }
+    const wrongModernPlan = setup()
+    wrongModernPlan.offer()
+    wrongModernPlan.prepare()
+    expect(() => wrongModernPlan.stage({ package: pkg, authorizationDecision: legacyDecision })).toThrow()
+    for (const invalid of [decision, { ...legacyDecision, planId: `review:${'d'.repeat(64)}` }]) {
+      const rejected = setup()
+      rejected.offer()
+      rejected.prepare()
+      expect(() => rejected.stage({ package: legacyPackage, authorizationDecision: invalid })).toThrow()
+    }
+    const legacy = setup()
+    legacy.offer()
+    legacy.prepare()
+    const legacyResult = legacy.stage({ package: legacyPackage, authorizationDecision: legacyDecision })
+    expect(legacyResult.receipt!(legacy.stagedReceipt)).toMatchObject({ observation: candidate })
   })
 })

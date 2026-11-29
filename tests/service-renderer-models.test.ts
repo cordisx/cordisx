@@ -16,9 +16,13 @@ import { ServiceRendererRuntimeGrants } from '../packages/cli/src/cli/service-re
 import { createStandalonePermissionSigner } from '../packages/cli/src/independent-manager/standalone-permission-signer.js'
 import { PermissionAuthorizationViewModel } from '../packages/cli/src/permission-authorization-view-model.js'
 import { CORDISX_PLUGIN_MANIFEST_SCHEMA_V4 } from '../packages/cli/src/permission-contracts.js'
+import {
+  CORDISX_PLUGIN_MANIFEST_SCHEMA_V12,
+  CORDISX_PLUGIN_MANIFEST_SCHEMA_V13,
+} from '../packages/cli/src/runtime-exact-request-permissions.js'
 import { STANDALONE_PERMISSION_BINDING_MARKER } from '../packages/cli/src/standalone-permission-contract.js'
 
-it('admits declared model access but not other service-free capabilities', () => {
+it('admits model access with optional unbridged task capabilities but rejects required ones', () => {
   const declaration = { name: 'models.read', required: false, scope: { providers: ['codex'] } }
   const manifest = {
     $schema: CORDISX_PLUGIN_MANIFEST_SCHEMA_V4,
@@ -34,9 +38,23 @@ it('admits declared model access but not other service-free capabilities', () =>
   expect(
     isServiceRendererModelManifest({
       ...manifest,
-      capabilities: [declaration, { name: 'tasks.create', required: false, scope: {} }],
+      capabilities: [declaration, { name: 'tasks.create', required: false, scope: { providers: ['codex'] } }],
+    }, 'demo'),
+  ).toBe(true)
+  expect(
+    isServiceRendererModelManifest({
+      ...manifest,
+      capabilities: [declaration, { name: 'tasks.create', required: true, scope: { providers: ['codex'] } }],
     }, 'demo'),
   ).toBe(false)
+  for (
+    const [schemaVersion, $schema] of [[12, CORDISX_PLUGIN_MANIFEST_SCHEMA_V12], [
+      13,
+      CORDISX_PLUGIN_MANIFEST_SCHEMA_V13,
+    ]] as const
+  ) {
+    expect(isServiceRendererModelManifest({ ...manifest, schemaVersion, $schema }, 'demo')).toBe(true)
+  }
 })
 
 it('consumes a plugin-scoped one-time model grant and filters the owner catalog', async () => {

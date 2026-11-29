@@ -316,6 +316,9 @@ export class ServiceRendererLifecycleProjection {
       const identity = record(decision.identity)
       const v7 = decision.schemaVersion === 7
       const binding = v7 ? record(decision.binding) : undefined
+      const runtime = v7 && payload.package !== undefined
+        ? record(record(record(payload.package).manifest).runtimeManifest)
+        : undefined
       if (
         (decision.schemaVersion !== 1 && !v7)
         || !Array.isArray(decision.decisions)
@@ -345,7 +348,9 @@ export class ServiceRendererLifecycleProjection {
           || decision.operation !== payload.operation
           || !['install', 'update', 'enable'].includes(String(decision.operation))
           || decision.profileId !== candidate.owner.profileId
-          || decision.planId !== `${candidate.owner.runtimeGeneration}:${candidate.targetId}`
+          || decision.planId !== (runtime?.schemaVersion === 4
+              ? binding!.operationId
+              : `${candidate.owner.runtimeGeneration}:${candidate.targetId}`)
           || Object.keys(binding!).some(key =>
             !['operationId', 'runtimeGeneration', 'moduleGeneration', 'requestId'].includes(key)
           )
