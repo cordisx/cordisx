@@ -2,6 +2,7 @@ import type { ChannelChatBinding, ChannelConversationState } from './channel-con
 import type { ChannelNativeSessions } from './channel-native-sessions.js'
 import { parseChannelConversationPolicy } from './channel-conversation-policy.js'
 import type { ChannelConversationStore } from './channel-conversation-store.js'
+import { isChannelExternalSession } from './channel-external-records.js'
 
 export async function channelPolicySet(store: ChannelConversationStore, value: unknown, expectedRevision: number) {
   const policy = parseChannelConversationPolicy(value)
@@ -72,6 +73,9 @@ export async function channelBindingNavigation(
   id: string,
 ) {
   const binding = bindings().find(item => item.id === id)
+  // The Desktop navigator opens Codex threads only; an external task ID is
+  // not a Codex thread and must be opened by a task-capable client instead.
+  if (binding && isChannelExternalSession(binding.sessionId)) return undefined
   if (!binding || !native || signal.aborted || !await native.exists(binding.sessionId)) return undefined
   if (signal.aborted || bindings().find(item => item.id === id)?.sessionId !== binding.sessionId) return undefined
   return binding.sessionId

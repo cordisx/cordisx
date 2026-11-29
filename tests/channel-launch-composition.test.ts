@@ -8,6 +8,65 @@ import {
   createDesktopChannelConsumer,
 } from '../packages/cli/src/cli/channel-consumer-composition.js'
 import { configuredLaunchCleanup } from '../packages/cli/src/cli/channel-consumer-composition.js'
+import type { LocalChannelService } from '../packages/cli/src/launcher/channel-service.js'
+import { channelBindingNavigation } from '../packages/cli/src/launcher/channel-management-readback.js'
+
+it('projects the actual Channel task provider and does not open an external task as a Codex thread', async () => {
+  const homeDir = await mkdtemp(path.join(os.tmpdir(), 'channel-binding-provider-'))
+  let manager: Parameters<LocalChannelService['setConversationManager']>[0] | undefined
+  const service = {
+    conversationAccess: () => undefined,
+    setPairingHandler: vi.fn(),
+    setConversationManager: (value: NonNullable<typeof manager>) => manager = value,
+    observeInputs: () => () => {},
+    observeCardActions: () => () => {},
+    dispose: async () => {},
+  } as unknown as LocalChannelService
+  const externalId = 'cx-acp-00000000-0000-0000-0000-000000000001'
+  const binding = {
+    id: 'binding',
+    sessionId: externalId,
+    channel: { adapterId: 'fixture', accountId: 'account', tenantId: 'tenant', conversationId: 'chat', threadId: '1' },
+    hostId: 'local' as const,
+    profileId: 'work',
+    createdAt: '2026-01-01T00:00:00.000Z',
+    fromSequence: 1,
+    mode: 'listen' as const,
+    autoReply: false,
+    state: 'active' as const,
+  }
+  const configured = await createConfiguredChannelConsumer({
+    service,
+    homeDir,
+    appId: 'codex',
+    profileId: 'work',
+    native: () => undefined,
+    report: vi.fn(),
+  })
+  try {
+    vi.spyOn(configured.consumer!, 'bindings').mockReturnValue([binding])
+    const summaries = vi.spyOn(configured.consumer!.externalTasks, 'externalTaskSummaries')
+      .mockReturnValue([{ ref: { providerId: 'external-provider', remoteSessionId: externalId } }] as never)
+    expect(manager!.bindings()).toMatchObject([{
+      session: { providerId: 'external-provider', remoteSessionId: externalId },
+      state: 'active',
+    }])
+    summaries.mockReturnValue([])
+    expect(manager!.bindings()).toMatchObject([{
+      session: { providerId: 'channel-unavailable' },
+      state: 'unavailable',
+    }])
+    const exists = vi.fn(async () => true)
+    expect(
+      await channelBindingNavigation(() => [binding], { exists } as never, new AbortController().signal, 'binding'),
+    )
+      .toBeUndefined()
+    expect(exists).not.toHaveBeenCalled()
+  } finally {
+    await configured.dispose()
+    await rm(homeDir, { recursive: true, force: true })
+  }
+})
 
 describe('configured Channel launch cleanup', () => {
   it('attempts all owned cleanups once even when credential cleanup fails', async () => {

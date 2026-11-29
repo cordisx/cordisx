@@ -14,6 +14,7 @@ import { channelGroupGuidanceReply } from '../launcher/channel-group-guidance-re
 import { ChannelConversationStore } from '../launcher/channel-conversation-store.js'
 import { profileLogicalConversationOwner } from '../launcher/profile-logical-conversation-owner.js'
 import { logicalContinuationManagement } from '../launcher/logical-continuation-management.js'
+import { isChannelExternalSession } from '../launcher/channel-external-records.js'
 
 /** Finish every owned boundary even when an earlier cleanup reports a failure. */
 export function configuredLaunchCleanup(input: {
@@ -131,8 +132,14 @@ export async function createConfiguredChannelConsumer(input: {
   )
   consumer.setNativeExtras(() => input.native())
   service.setConversationManager({
-    bindings: () =>
-      consumer.bindings().map(binding => ({
+    bindings: () => {
+      const providers = new Map(
+        consumer.externalTasks.externalTaskSummaries().map(task => [
+          task.ref.remoteSessionId,
+          task.ref.providerId,
+        ]),
+      )
+      return consumer.bindings().map(binding => ({
         bindingId: binding.id,
         channel: {
           adapterId: binding.channel.adapterId,
@@ -141,10 +148,18 @@ export async function createConfiguredChannelConsumer(input: {
           conversationId: binding.channel.conversationId,
           threadId: binding.channel.threadId,
         },
-        session: { providerId: 'codex', remoteSessionId: binding.sessionId },
+        session: {
+          providerId: isChannelExternalSession(binding.sessionId)
+            ? providers.get(binding.sessionId) ?? 'channel-unavailable'
+            : 'codex',
+          remoteSessionId: binding.sessionId,
+        },
         routeId: 'host-channel-consumer',
-        state: binding.state,
-      })),
+        state: isChannelExternalSession(binding.sessionId) && !providers.has(binding.sessionId)
+          ? 'unavailable' as const
+          : binding.state,
+      }))
+    },
     binding: (action, id) => consumer.bindingAction(action, id),
   })
   const disposeInputs = service.observeInputs(async (recordId, message, mentionedBot, persisted, addressing) => {
