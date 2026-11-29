@@ -230,6 +230,7 @@ export async function executeServiceTaskRequest(input: {
   >
   readonly current: () => boolean
   readonly markEffect: () => void
+  readonly source?: 'web' | 'codex'
 }): Promise<unknown> {
   const { request, scope, platform, current } = input
   const supportedScope = request.kind === 'models'
@@ -343,7 +344,10 @@ export async function executeServiceTaskRequest(input: {
     return result
   }
   const result = request.kind === 'submit'
-    ? await platform.submitTurn(request.input)
+    ? await platform.submitTurn(
+      request.input,
+      input.source === undefined ? undefined : { isCurrent: current, source: input.source },
+    )
     : await platform.controlTurn(request.input)
   return result.ok ? result : uncertain
 }

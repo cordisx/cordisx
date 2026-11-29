@@ -48,6 +48,7 @@ import { type ChannelNativeSourceContext, startChannelNativeContinuation } from 
 import { channelNativeCreationSelection } from './channel-native-creation-selection.js'
 import { ChannelNativeProviderRecovery } from './channel-native-provider-recovery.js'
 import { ChannelAcpSessions } from './channel-acp-sessions.js'
+import { registerChannelExternalTaskAuthority } from './channel-external-platform.js'
 import { isChannelExternalSession } from './channel-external-records.js'
 import {
   channelExternalCreationSelection,
@@ -57,6 +58,7 @@ import {
 import type { ChannelConversationStore } from './channel-conversation-store.js'
 import { channelExternalServices } from './channel-external-catalog.js'
 import {
+  channelConfigurationRevision,
   channelExternalExecutionPermitted,
   channelExternalProject,
   validateChannelTaskConfiguration,
@@ -81,6 +83,7 @@ export class ChannelNativeSessions {
       onDispatch: (operation, session, turn) => this.observedDispatch(operation, session, turn),
       ...(this.input.report ? { report: this.input.report } : {}),
     })
+    registerChannelExternalTaskAuthority(this, { sessions: this.external, store, input: this.input })
   }
   async close(): Promise<void> {
     await this.external?.close()
@@ -389,10 +392,7 @@ export class ChannelNativeSessions {
     })
   }
   async configurationRevision(threadId: string) {
-    if (!this.input.configuration) throw new Error('CHAT_CONFIGURATION_UNAVAILABLE')
-    const current = object(await this.input.configuration.call('fast', { sessionId: threadId }))
-    if (current.status !== 'ok') throw new Error(String(current.code ?? 'CHAT_CONFIGURATION_UNAVAILABLE'))
-    return Number(current.revision)
+    return await channelConfigurationRevision(this.input.configuration, threadId)
   }
   async applyTaskSelection(
     threadId: string,

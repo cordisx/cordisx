@@ -1,6 +1,11 @@
 import { createHash } from 'node:crypto'
 import path from 'node:path'
-import type { CordisXExactProviderAdapter, CordisXPlatformAdapter } from '../renderer/platform/platform-service.js'
+import type {
+  CordisXExactProviderAdapter,
+  CordisXPlatformAdapter,
+  CordisXPlatformMutationFence,
+} from '../renderer/platform/platform-service.js'
+import type { CordisXTurnSubmitInput } from '../contracts.js'
 import type { CodexAppServerRpc } from '../providers/codex-app-server.js'
 import type { CodexProviderConfig, LocalCodexProviderConfig } from '../providers/contracts.js'
 import { ProviderFleet } from '../providers/fleet.js'
@@ -127,6 +132,17 @@ export function createServiceCodexPlatform(input: {
   })
   const externalWriteUnavailable = () =>
     failure('adapter-read-only', 'This Channel runtime task cannot be changed here')
+  const submitExternal = async (
+    owner: ServiceExternalTasks | undefined,
+    value: CordisXTurnSubmitInput,
+    fence: CordisXPlatformMutationFence | undefined,
+  ) => {
+    if (!owner?.externalTaskSubmit || !fence || owner !== input.externalTasks?.()) return externalWriteUnavailable()
+    return await owner.externalTaskSubmit(value, {
+      source: fence.source,
+      isCurrent: () => owner === input.externalTasks?.() && fence.isCurrent(),
+    })
+  }
   const unavailable = async () => failure('adapter-unavailable', 'The task provider is unavailable')
   const externalOnly: CordisXExactProviderAdapter = {
     listModels: unavailable,
@@ -141,15 +157,18 @@ export function createServiceCodexPlatform(input: {
     readTask: async (value: Parameters<CordisXExactProviderAdapter['readTask']>[0]) => {
       if (!isChannelExternalSession(value.session.remoteSessionId)) return await base.readTask(value)
       if (!owner || owner !== input.externalTasks?.()) return unavailable()
-      return external?.read(value.session) ?? unavailable()
+      return await external?.read(value.session) ?? await unavailable()
     },
     controlTask: async (value: Parameters<CordisXExactProviderAdapter['controlTask']>[0]) =>
       isChannelExternalSession(value.session.remoteSessionId)
         ? externalWriteUnavailable()
         : await base.controlTask(value),
-    submitTurn: async (value: Parameters<CordisXExactProviderAdapter['submitTurn']>[0]) =>
+    submitTurn: async (
+      value: Parameters<CordisXExactProviderAdapter['submitTurn']>[0],
+      fence?: CordisXPlatformMutationFence,
+    ) =>
       isChannelExternalSession(value.session.remoteSessionId)
-        ? externalWriteUnavailable()
+        ? await submitExternal(owner, value, fence)
         : await base.submitTurn(value),
     controlTurn: async (value: Parameters<CordisXExactProviderAdapter['controlTurn']>[0]) =>
       isChannelExternalSession(value.session.remoteSessionId)
@@ -180,15 +199,15 @@ export function createServiceCodexPlatform(input: {
     },
     listModels: async value => await (await ensure()).listModels(value),
     listTasks: async value => external ? await external.list(value) : await (await ensure()).listTasks(value),
-    readTask: async value => external?.read(value.session) ?? await (await ensure()).readTask(value),
+    readTask: async value => await external?.read(value.session) ?? await (await ensure()).readTask(value),
     createTask: async value => await (await ensure()).createTask(value),
     controlTask: async value =>
       isChannelExternalSession(value.session.remoteSessionId)
         ? externalWriteUnavailable()
         : await (await ensure()).controlTask(value),
-    submitTurn: async value =>
+    submitTurn: async (value, fence) =>
       isChannelExternalSession(value.session.remoteSessionId)
-        ? externalWriteUnavailable()
+        ? await submitExternal(input.externalTasks?.(), value, fence)
         : await (await ensure()).submitTurn(value),
     controlTurn: async value =>
       isChannelExternalSession(value.session.remoteSessionId)

@@ -1,8 +1,15 @@
 import { expect, it, vi } from 'vitest'
+import { readdir, readFile } from 'node:fs/promises'
+import path from 'node:path'
 import { createDefaultHomeConfig } from '../packages/cli/src/config/home-config.js'
 import { ChannelAcpWorker } from '../packages/cli/src/launcher/channel-acp-worker.js'
 import { ChannelNativeSessions } from '../packages/cli/src/launcher/channel-native-sessions.js'
 import { createServiceCodexPlatform } from '../packages/cli/src/cli/service-codex-platform.js'
+import {
+  executeServiceTaskRequest,
+  parseServiceTaskRequest,
+} from '../packages/cli/src/cli/service-renderer-task-operations.js'
+import { ChannelExternalInputJournal } from '../packages/cli/src/launcher/channel-external-input-journal.js'
 import { account, channel, fixture, message, settle } from './helpers/channel-conversation-fixture.js'
 
 it.each([
@@ -162,11 +169,13 @@ it('creates and replies through the selected Channel runtime without using the C
   const consumerInput = (f.consumer as unknown as { input: { native: () => unknown } }).input
   consumerInput.native = () => native
   f.consumer.setNativeExtras(() => native)
+  const journalDirectory = path.join(path.dirname(f.file), 'platform-inputs')
+  const externalTasks = f.consumer.externalTasks.withJournal(new ChannelExternalInputJournal(journalDirectory))
   const platform = createServiceCodexPlatform({
     backend: { models: async () => ({ providers: [] }), nativeRequest: codex as never },
     stateDirectory: '/tmp/unused-external-platform',
     generation: 'owner',
-    externalTasks: () => f.consumer.externalTasks,
+    externalTasks: () => externalTasks,
   })
   try {
     await f.consumer.policySet({ enabled: true, autoCreate: true, autoReply: true }, 0)
@@ -212,6 +221,72 @@ it('creates and replies through the selected Channel runtime without using the C
     expect(projected).toMatchObject({ ok: true, value: { ref: { providerId: 'service', remoteSessionId: sessionId } } })
     expect(JSON.stringify(projected)).not.toContain('native-session')
     expect(JSON.stringify(projected)).not.toContain('PRIVATE_TEST_KEY')
+    const ref = { providerId: 'service', remoteSessionId: sessionId! }
+    const notificationCount = f.runtime.notifyOnce.mock.calls.length
+    const request = parseServiceTaskRequest('submit', { session: ref, message: 'continue from web' })
+    const submitted = await platform.withExactProviderGeneration!('service', adapter =>
+      executeServiceTaskRequest({
+        request,
+        scope: { sessions: [ref] },
+        platform: { ...adapter, listTasks: input => platform.listTasks(input) },
+        current: () => true,
+        source: 'web',
+        markEffect: vi.fn(),
+      }))
+    expect(submitted).toMatchObject({ ok: true, value: { session: ref } })
+    await vi.waitFor(async () => {
+      const read = await platform.readTask({ session: ref })
+      expect(read).toMatchObject({
+        ok: true,
+        value: {
+          turns: expect.arrayContaining([expect.objectContaining({
+            items: expect.arrayContaining([
+              expect.objectContaining({ kind: 'user-message', text: 'continue from web' }),
+              expect.objectContaining({ kind: 'assistant-message', text: 'runtime reply' }),
+            ]),
+          })]),
+        },
+      })
+    })
+    const nativeRequest = parseServiceTaskRequest('submit', { session: ref, message: 'continue from codex' })
+    const nativeSubmitted = await platform.withExactProviderGeneration!(
+      'service',
+      adapter =>
+        executeServiceTaskRequest({
+          request: nativeRequest,
+          scope: { sessions: [ref] },
+          platform: { ...adapter, listTasks: input => platform.listTasks(input) },
+          current: () => true,
+          source: 'codex',
+          markEffect: vi.fn(),
+        }),
+    )
+    expect(nativeSubmitted).toMatchObject({ ok: true, value: { session: ref } })
+    await vi.waitFor(async () => {
+      const read = await platform.readTask({ session: ref })
+      expect(JSON.stringify(read)).toContain('continue from codex')
+    })
+    const journalFiles = await readdir(journalDirectory)
+    const sources = await Promise.all(
+      journalFiles.map(async file => JSON.parse(await readFile(path.join(journalDirectory, file), 'utf8')).source),
+    )
+    expect(sources.sort()).toEqual(['codex', 'web'])
+    const recovered = await f.consumer.externalTasks.withJournal(new ChannelExternalInputJournal(journalDirectory))
+      .externalTaskRead(ref)
+    expect(JSON.stringify(recovered)).toContain('continue from web')
+    expect(JSON.stringify(recovered)).toContain('continue from codex')
+    const rejected = await platform.withExactProviderGeneration!('service', adapter =>
+      executeServiceTaskRequest({
+        request,
+        scope: { sessions: [ref] },
+        platform: { ...adapter, listTasks: input => platform.listTasks(input) },
+        current: () => false,
+        source: 'web',
+        markEffect: vi.fn(),
+      }))
+    expect(rejected).toMatchObject({ ok: false })
+    expect(prompt).toHaveBeenCalledTimes(3)
+    expect(f.runtime.notifyOnce.mock.calls.length).toBe(notificationCount)
     expect(JSON.stringify(f.runtime.notifyOnce.mock.calls)).toContain('runtime reply')
   } finally {
     await platform.close()

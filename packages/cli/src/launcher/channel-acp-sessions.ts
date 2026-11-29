@@ -266,6 +266,8 @@ export class ChannelAcpSessions {
     readonly images?: readonly { readonly type: 'image'; readonly data: string; readonly mimeType: string }[]
     readonly signal?: AbortSignal
     readonly beforePrompt?: () => Promise<ChannelExternalAuthority | undefined>
+    /** Check the caller's live authorization immediately before invoking the native runtime. */
+    readonly beforeEffect?: () => boolean
   }): Promise<ChannelNativeTurnResult> {
     if (this.closing || input.signal?.aborted) return { state: 'failed', code: 'CANCELLED' }
     const id = input.sessionId ?? `cx-acp-${randomUUID()}`
@@ -346,6 +348,22 @@ export class ChannelAcpSessions {
           state: 'dispatching',
         }
       })
+      let effectAllowed = true
+      try {
+        if (input.beforeEffect) effectAllowed = input.beforeEffect() === true
+      } catch {
+        effectAllowed = false
+      }
+      if (!effectAllowed) {
+        await this.input.store.mutate(state => {
+          const turn = state.externalTurns?.[turnId]
+          if (turn?.state === 'dispatching') {
+            turn.state = 'failed'
+            turn.code = 'EXTERNAL_AUTHORITY_CHANGED'
+          }
+        })
+        return { state: 'failed', code: 'EXTERNAL_AUTHORITY_CHANGED' }
+      }
       entry.current = { id: turnId, tools: new Map(), text: '', overflow: false }
       this.input.onDispatch(input.operationId, id, turnId)
       const owner = entry

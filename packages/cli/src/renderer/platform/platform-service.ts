@@ -35,6 +35,12 @@ import { RequestedScope } from './platform-permission-store.js'
 import { AuthorizationGrant, normalizedPath, scopeAllows } from './platform-permission-types.js'
 import { normalizeAbsoluteCwd, type PlatformExecutionPlatform } from './platform-runtime-exact-scope.js'
 
+/** Host-private evidence for a write that may await runtime readiness before dispatch. */
+export interface CordisXPlatformMutationFence {
+  readonly isCurrent: () => boolean
+  readonly source: 'web' | 'codex'
+}
+
 export interface CordisXPlatformAdapter {
   status(): CordisXPlatformAdapterStatus
   listModels(input: CordisXModelsListInput): Promise<CordisXPlatformResult<CordisXModelPage>>
@@ -44,7 +50,10 @@ export interface CordisXPlatformAdapter {
     input: Omit<CordisXTaskCreateInput, 'initialMessage'>,
   ): Promise<CordisXPlatformResult<CordisXSessionSummary>>
   controlTask(input: CordisXTaskControlInput): Promise<CordisXPlatformResult<CordisXTaskControlOutcome>>
-  submitTurn(input: CordisXTurnSubmitInput): Promise<CordisXPlatformResult<CordisXTurnStart>>
+  submitTurn(
+    input: CordisXTurnSubmitInput,
+    fence?: CordisXPlatformMutationFence,
+  ): Promise<CordisXPlatformResult<CordisXTurnStart>>
   controlTurn(input: CordisXTurnControlInput): Promise<CordisXPlatformResult<CordisXTurnControlOutcome>>
   /** Host-only generation lease; the callback receives no transport or authority object. */
   withExactProviderGeneration?<Value>(

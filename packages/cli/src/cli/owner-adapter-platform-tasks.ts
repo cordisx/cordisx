@@ -134,6 +134,7 @@ export function createOwnerAdapterPlatformTasks(input: {
           scope: record.key.scope,
           platform,
           current,
+          source: 'codex',
           markEffect: () => {
             effectDispatched = true
           },

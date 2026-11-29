@@ -4,6 +4,17 @@ import type { ChannelTaskPatch } from './channel-task-config.js'
 import { type ChatExecutionSettings, mergeChatExecutionSettings } from '../chat-execution-settings.js'
 import type { ChatExecutionPreferences } from './chat-execution-preferences.js'
 
+export async function channelConfigurationRevision(
+  configuration: CodexChatConfiguration | undefined,
+  threadId: string,
+) {
+  if (!configuration) throw new Error('CHAT_CONFIGURATION_UNAVAILABLE')
+  const value: unknown = await configuration.call('fast', { sessionId: threadId })
+  const current = value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : {}
+  if (current.status !== 'ok') throw new Error(String(current.code ?? 'CHAT_CONFIGURATION_UNAVAILABLE'))
+  return Number(current.revision)
+}
+
 /** Verify the profile remains available; Channel execution overrides cannot be applied to ACP. */
 export async function channelExternalExecutionPermitted(
   preferences: ChatExecutionPreferences | undefined,

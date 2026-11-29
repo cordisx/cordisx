@@ -274,6 +274,32 @@ it('does not send a prompt when the persisted session selection changes before d
   }
 })
 
+it('does not invoke the runtime when the client authorization is revoked at dispatch', async () => {
+  const f = await fixture()
+  try {
+    const first = await f.start()
+    f.resolve({ stopReason: 'end_turn' })
+    await vi.waitFor(() =>
+      expect(f.sessions.completion(first.sessionId!, first.turnId!, false).state).toBe('completed')
+    )
+    const result = await f.sessions.start({
+      operationId: 'revoked',
+      sessionId: first.sessionId,
+      cwd: f.root,
+      prompt: 'must not run',
+      beforeEffect: () => false,
+    })
+    expect(result).toMatchObject({ state: 'failed', code: 'EXTERNAL_AUTHORITY_CHANGED' })
+    expect(f.request).toHaveBeenCalledOnce()
+    expect(Object.values(f.store.snapshot().externalTurns ?? {}).find(turn => turn.operationId === 'revoked'))
+      .toMatchObject({ state: 'failed', code: 'EXTERNAL_AUTHORITY_CHANGED' })
+  } finally {
+    await f.sessions.close()
+    await f.store.close()
+    await rm(f.root, { recursive: true, force: true })
+  }
+})
+
 it('reports a setup failure before dispatch without inventing an uncertain turn', async () => {
   const f = await fixture()
   try {

@@ -6,13 +6,25 @@ import type {
   CordisXSessionProjection,
   CordisXSessionSummary,
   CordisXTasksListInput,
+  CordisXTurnStart,
+  CordisXTurnSubmitInput,
 } from '../contracts.js'
+import type { CordisXPlatformMutationFence } from '../renderer/platform/platform-service.js'
 import { isChannelExternalSession } from '../launcher/channel-external-records.js'
 import { failure } from '../providers/fleet-results.js'
 
 export interface ServiceExternalTasks {
   externalTaskSummaries(): readonly CordisXSessionSummary[]
-  externalTaskRead(ref: CordisXPlatformSessionRef): CordisXSessionProjection | undefined
+  externalTaskRead(ref: CordisXPlatformSessionRef):
+    | CordisXSessionProjection
+    | undefined
+    | Promise<
+      CordisXSessionProjection | undefined
+    >
+  externalTaskSubmit?(
+    input: CordisXTurnSubmitInput,
+    fence: CordisXPlatformMutationFence,
+  ): Promise<CordisXPlatformResult<CordisXTurnStart>>
 }
 
 interface Cursor {
@@ -152,9 +164,11 @@ export class ServiceExternalTaskPages {
     }
   }
 
-  read(ref: CordisXPlatformSessionRef): CordisXPlatformResult<CordisXSessionProjection> | undefined {
+  async read(ref: CordisXPlatformSessionRef): Promise<CordisXPlatformResult<CordisXSessionProjection> | undefined> {
     if (!isChannelExternalSession(ref.remoteSessionId)) return undefined
-    const task = this.input.owner()?.externalTaskRead(ref)
+    const owner = this.input.owner()
+    const task = await owner?.externalTaskRead(ref)
+    if (owner !== this.input.owner()) return failure('adapter-unavailable', 'Task owner changed')
     return task ? { ok: true, value: task } : failure('task-not-found', 'The Channel task is unavailable')
   }
 

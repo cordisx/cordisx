@@ -129,6 +129,7 @@ export function createServiceRendererTasks(input: {
                 scope: record.key.scope,
                 platform,
                 current,
+                source: 'web',
                 markEffect: () => {
                   effectDispatched = true
                 },

@@ -43,6 +43,7 @@ import { modelServiceRuntimeEnvironment } from '../launcher/model-service-runtim
 import { nativeOpenAiRecoveryEnabled, startResponsesRecovery } from '../launcher/responses-recovery-composition.js'
 import { prepareResponsesRecoveryRequest } from '../../assets/launcher/native-responses-recovery.mjs'
 import { createServiceCodexPlatform } from './service-codex-platform.js'
+import { ChannelExternalInputJournal } from '../launcher/channel-external-input-journal.js'
 
 const execFileAsync = promisify(execFile)
 
@@ -536,7 +537,19 @@ export async function startHeadlessService(input: {
       report: input.report,
       documents: value => configuredPluginDocuments(plugins, value),
     })
-    externalTasks = channel.consumer?.externalTasks
+    externalTasks = channel.consumer?.externalTasks.withJournal(
+      new ChannelExternalInputJournal(
+        path.join(
+          input.homeDir,
+          'apps',
+          input.appId,
+          'profiles',
+          input.profileId,
+          'platform-runtime',
+          'channel-inputs',
+        ),
+      ),
+    )
     channelTools = channel.tools
     logicalHistory = channel.consumer ? params => channel.consumer!.logicalHistoryCall(params) : undefined
     guardNativeSource = channel.consumer

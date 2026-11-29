@@ -1,11 +1,35 @@
 import type {
+  CordisXPlatformResult,
   CordisXPlatformSessionRef,
   CordisXSessionProjection,
   CordisXSessionSummary,
   CordisXTurnProjection,
+  CordisXTurnStart,
+  CordisXTurnSubmitInput,
 } from '../contracts.js'
-import type { ChannelConversationState } from './channel-conversation-store.js'
+import { randomUUID } from 'node:crypto'
+import type { CordisXPlatformMutationFence } from '../renderer/platform/platform-service.js'
+import { failure } from '../providers/fleet-results.js'
+import type { ChannelConversationState, ChannelConversationStore } from './channel-conversation-store.js'
 import type { ChannelExternalSession, ChannelExternalTurn } from './channel-external-records.js'
+import type { ChannelAcpSessions } from './channel-acp-sessions.js'
+import type { ChannelNativeSessionsInput } from './channel-native-sessions-input.js'
+import type { ChannelExternalInputJournal } from './channel-external-input-journal.js'
+import { channelExternalExecutionPermitted, channelExternalProject } from './channel-external-project.js'
+import { type ChannelExternalAuthority, channelExternalAuthorityCurrent } from './channel-external-authority.js'
+
+interface ExternalTaskAuthority {
+  readonly sessions: ChannelAcpSessions
+  readonly store: ChannelConversationStore
+  readonly input: ChannelNativeSessionsInput
+}
+const authorities = new WeakMap<object, ExternalTaskAuthority>()
+export function registerChannelExternalTaskAuthority(owner: object, authority: ExternalTaskAuthority): void {
+  authorities.set(owner, authority)
+}
+export function channelExternalTaskAuthority(owner: object | undefined): ExternalTaskAuthority | undefined {
+  return owner ? authorities.get(owner) : undefined
+}
 
 function summary(session: ChannelExternalSession): CordisXSessionSummary {
   return {
@@ -63,9 +87,98 @@ export function channelExternalTaskRead(
   return { ...summary(session), turns }
 }
 
-export function channelExternalTaskView(snapshot: () => ChannelConversationState) {
+export function channelExternalTaskView(
+  snapshot: () => ChannelConversationState,
+  authority: () => ExternalTaskAuthority | undefined,
+) {
+  const summaries = () => channelExternalTaskSummaries(snapshot())
+  const read = (ref: CordisXPlatformSessionRef) => channelExternalTaskRead(snapshot(), ref)
   return {
-    externalTaskSummaries: () => channelExternalTaskSummaries(snapshot()),
-    externalTaskRead: (ref: CordisXPlatformSessionRef) => channelExternalTaskRead(snapshot(), ref),
+    externalTaskSummaries: summaries,
+    externalTaskRead: read,
+    withJournal(journal: ChannelExternalInputJournal) {
+      return {
+        externalTaskSummaries: summaries,
+        externalTaskRead: async (ref: CordisXPlatformSessionRef) => {
+          const state = snapshot()
+          const projection = channelExternalTaskRead(state, ref)
+          if (!projection) return undefined
+          const turns = [...projection.turns]
+          for (let offset = 0; offset < turns.length; offset += 16) {
+            await Promise.all(
+              turns.slice(offset, offset + 16).map(async (turn, index) => {
+                const operationId = state.externalTurns?.[turn.id]?.operationId
+                if (
+                  !operationId?.startsWith('cx-platform:') || turn.items.some(item => item.kind === 'user-message')
+                ) return
+                const text = await journal.read(operationId, ref.remoteSessionId)
+                if (text === undefined) throw new Error('CHANNEL_PLATFORM_INPUT_UNAVAILABLE')
+                turns[offset + index] = {
+                  ...turn,
+                  items: [{ id: `${turn.id}:input`, kind: 'user-message', text }, ...turn.items],
+                }
+              }),
+            )
+          }
+          return { ...projection, turns }
+        },
+        externalTaskSubmit: async (
+          request: CordisXTurnSubmitInput,
+          fence: CordisXPlatformMutationFence,
+        ): Promise<CordisXPlatformResult<CordisXTurnStart>> => {
+          const owner = authority()
+          const current = () => {
+            try {
+              return !!owner && authority() === owner && fence.isCurrent() === true
+            } catch {
+              return false
+            }
+          }
+          if (!owner || !current() || fence.source !== 'web' && fence.source !== 'codex') {
+            return failure('adapter-unavailable', 'The task owner changed')
+          }
+          const session = owner.sessions.record(request.session.remoteSessionId)
+          if (!session || session.providerId !== request.session.providerId) {
+            return failure('task-not-found', 'The Channel task is unavailable')
+          }
+          const project = await channelExternalProject({ configuration: owner.input.configuration, session })
+          if ('code' in project || !await channelExternalExecutionPermitted(owner.input.execution, undefined)) {
+            return failure('adapter-unavailable', 'The Channel task project or execution settings are unavailable')
+          }
+          const operationId = `cx-platform:${randomUUID()}`
+          if (!current()) return failure('adapter-unavailable', 'The task authorization changed')
+          await journal.record({ operationId, sessionId: session.id, message: request.message, source: fence.source })
+          let captured: ChannelExternalAuthority | undefined
+          const beforePrompt = async () => {
+            if (!current() || !await channelExternalExecutionPermitted(owner.input.execution, undefined)) {
+              return undefined
+            }
+            const latest = owner.sessions.record(session.id)
+            if (!latest || latest.providerId !== request.session.providerId) return undefined
+            const checked = await channelExternalProject({ configuration: owner.input.configuration, session: latest })
+            const state = owner.store.snapshot()
+            if (
+              !current() || 'code' in checked || checked.cwd !== project.cwd || checked.projectId !== project.projectId
+              || state.taskConfig.externalRuntimePermissions !== 'runtime-managed'
+            ) return undefined
+            captured = { revision: state.taskConfigRevision, policyRevision: state.policyRevision }
+            return captured
+          }
+          const result = await owner.sessions.start({
+            operationId,
+            sessionId: session.id,
+            ...project,
+            prompt: request.message,
+            beforePrompt,
+            beforeEffect: () =>
+              current() && captured !== undefined
+              && channelExternalAuthorityCurrent(owner.store.snapshot(), captured),
+          })
+          return result.state === 'running' && result.sessionId === session.id && result.turnId
+            ? { ok: true, value: { session: request.session, turnId: result.turnId } }
+            : failure('adapter-unavailable', 'The Channel runtime did not accept the task turn')
+        },
+      }
+    },
   }
 }
