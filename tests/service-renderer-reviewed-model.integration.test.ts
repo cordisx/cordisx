@@ -52,7 +52,9 @@ it.each(
     { choice: 'allow-persistent', failAdoption: false, version: 5 },
     { choice: 'allow-persistent', failAdoption: true, version: 5 },
     { choice: 'allow-once', failAdoption: false, version: 4 },
+    { choice: 'allow-persistent', failAdoption: false, version: 4 },
     { choice: 'allow-once', failAdoption: false, version: 13 },
+    { choice: 'allow-persistent', failAdoption: false, version: 13 },
   ] as const,
 )(
   'reviews a model grant with $choice, adoption failure $failAdoption and manifest v$version',
