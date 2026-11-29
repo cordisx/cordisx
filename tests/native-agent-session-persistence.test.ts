@@ -199,12 +199,13 @@ test('refreshes native settings targets for the owning plugin and stops polling 
   let records = [{ sessionId: 'session-a' }]
   const request = vi.fn(async () => records)
   const principal = { source: 'file:///plugin.js', pluginId: 'plugin', moduleGeneration: 'module', token: 'fixture' }
+  const candidate = { ...principal, moduleGeneration: 'candidate-module', token: 'candidate-token' }
   const persistence = new NativeAgentSessionPersistence({ request } as never, [principal], 'host-token')
   const onSessions = vi.fn()
   try {
     await persistence.load()
-    const unregister = persistence.register({ pluginId: 'file:///plugin.js:plugin', generation: 1 }, {
-      principal,
+    const unregister = persistence.register({ pluginId: 'file:///plugin.js:plugin', generation: 2 }, {
+      principal: candidate,
       active: () => true,
       onSessions,
     })
@@ -213,6 +214,8 @@ test('refreshes native settings targets for the owning plugin and stops polling 
     records = [{ sessionId: 'session-a' }, { sessionId: 'session-b' }]
     await vi.advanceTimersByTimeAsync(5_000)
     expect(onSessions).toHaveBeenLastCalledWith(['session-a', 'session-b'])
+    await persistence.create({ id: 'session-a' } as never)
+    expect(request).toHaveBeenLastCalledWith('fixture', expect.objectContaining({ operation: 'native-session-create' }))
     unregister()
     const count = request.mock.calls.length
     await vi.advanceTimersByTimeAsync(5_000)

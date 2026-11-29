@@ -74,10 +74,8 @@ export class NativeAgentSessionPersistence implements CordisXSessionEventPersist
             previous && (previous.source !== client.principal.source || previous.pluginId !== client.principal.pluginId)
           ) return
         }
-        for (const item of records) {
-          this.sessions.set(item.sessionId, client.principal)
-          if (item.requiredTaskOperationId !== undefined) this.requiredTasks.add(item.sessionId)
-        }
+        // Settings readback must not replace the execution principal while a
+        // candidate plugin generation is staging.
         client.onSessions(records.map(item => item.sessionId))
       } catch {
         /* Retain the last known settings targets during a temporary outage. */
