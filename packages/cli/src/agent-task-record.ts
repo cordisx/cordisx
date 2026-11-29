@@ -24,6 +24,14 @@ export interface AgentTaskRecord {
   readonly result?: AgentTaskCreateResult
 }
 
+/** Owner-verified durable task facts; these are not an approval or a live resolver lease. */
+export interface NativeAgentTaskProvenance {
+  readonly operationId: string
+  readonly sessionId: string
+  readonly commandId: string
+  readonly definition: AgentTaskCreateRequest['definition']
+}
+
 export function canonicalTaskJson(value: unknown): string {
   const seen = new Set<object>()
   const normalize = (item: unknown): unknown => {

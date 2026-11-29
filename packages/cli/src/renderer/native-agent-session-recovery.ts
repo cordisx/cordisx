@@ -188,6 +188,13 @@ export function nativeAgentTaskClient(owner: PluginOwnerIdentity) {
     return await current.taskCall(owner, operation, input)
   }
   return {
+    taskProvenance: async (
+      operationId: string,
+      stage: 'install' | 'use',
+    ): Promise<import('../agent-task-record.js').NativeAgentTaskProvenance | null> =>
+      await call('provenance', { operationId, stage }) as
+        | import('../agent-task-record.js').NativeAgentTaskProvenance
+        | null,
     store: {
       recover: async (operationId: string): Promise<{ claimed: boolean; record: AgentTaskRecord }> =>
         await call('recover', { operationId }) as { claimed: boolean; record: AgentTaskRecord },

@@ -204,6 +204,26 @@ export class NativeAgentSessionBridge {
           const saved = await load(key(id(sessionId)))
           return saved === undefined ? undefined : parsed(saved.value, sessionId).context
         },
+        bindingMatches: async (task, definition) => {
+          const saved = await load(key(id(task.sessionId)))
+          if (!saved) return false
+          const binding = parsed(saved.value, task.sessionId)
+          if (
+            binding.setup?.definition === undefined
+            || canonicalTaskJson(binding.setup.definition) !== canonicalTaskJson(definition)
+          ) return false
+          if (binding.requiredTaskOperationId !== undefined && binding.requiredTaskOperationId !== task.operationId) {
+            return false
+          }
+          // A unique required intent is needed even for older bindings without a marker.
+          const documents = await this.input.store.readDocuments(scope, 'native-task.')
+          const matches = Object.entries(documents).filter(([, snapshot]) => {
+            const value = record(snapshot.value)
+            return value.bindingPolicy === 'required' && value.sessionId === task.sessionId
+          })
+          return matches.length === 1 && matches[0]![0] === agentTaskStoreKey(task.operationId)
+            && this.input.principalAllowed(principal)
+        },
       })
     }
     // Older interrupted creates may have committed the binding before its required
