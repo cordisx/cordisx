@@ -53,10 +53,12 @@ cordisx manager stop --profile default   # Desktop gateway only
 must use the explicit `cordisx start <adapter>` form.
 
 The profile owner must already be running before `manager` opens it. A
-service-attached Codex client reuses the service owner. When an owner disappears
-or is replaced, its old browser sessions are retired; recovery after losing the
-owner's in-memory resume grant may require a new entry. A replacement waits
-briefly for the previous gateway to exit and fails if retirement is unconfirmed.
+service-attached Codex client reuses the service owner. After a service restart,
+an open page can reconnect using its tab handle and HttpOnly cookie while its
+stored recovery grant is valid. The eight-hour recovery window renews while the
+page is active. A Desktop owner still uses a shorter in-memory grant. A
+replacement waits briefly for the previous gateway to exit and fails if
+retirement is unconfirmed.
 
 An owner-private adapter admission primitive can reserve its attached cohort,
 reject new grants and fence remaining peers after a disconnect. Service-attached
@@ -104,8 +106,9 @@ controls can enable or disable owner-verified packages with empty configuration,
 or a Desktop-proved non-sensitive live configuration. Uninstall remains limited
 to empty configuration. After a Desktop generation change, the owner reproves
 the redacted configuration before admitting a new page or accepting another
-write. Installation, upgrades and managed-package changes are not
-available through these controls. The owner waits for the participating pages'
+write. In service mode, the Marketplace can also install or update eligible
+service-free browser graphs after permission review. Other plugin graphs and
+managed-package changes remain restricted. The owner waits for the participating pages'
 receipts and holds outstanding subscription results until service continuity is
 confirmed. If a participant
 disconnects or continuity cannot be confirmed, affected pages are retired and
@@ -169,11 +172,11 @@ isolate a package whose configuration proof is unavailable while the same
 owner and Desktop seat remain current; loss of that authority prevents admission.
 Their activation records remain intact, while their browser graphs and configuration
 are not projected. When the service owner enables coordinated installed-policy
-review, an authenticated Web page can view and change supported, complete V2
-runtime declarations and their persistent policies. The service persists each
-decision and synchronizes connected policy consumers. The placeholder does not
-load plugin code or receive one-time runtime authority. Host DOM, exact-request,
-legacy, and disabled-plugin policy settings remain outside this projection.
+review, an authenticated Web page can view and change supported V2 runtime,
+exact-request, and Host DOM policies for verified enabled packages. The service
+persists each decision and synchronizes connected policy consumers. The
+placeholder does not load plugin code or receive one-time runtime authority.
+Other permission families and disabled-plugin settings remain outside this projection.
 A supported managed backend continues under its owner. Other
 unsupported packages with services, durable documents, or entity templates still
 prevent admission.
@@ -193,10 +196,12 @@ are read-only and refreshed from the owner; connection details, credentials,
 and catalog paths remain private. Listing a model does not establish a live
 provider connection or enable selection through a native adapter.
 
-A verified service-free browser graph can use the service model catalog under
-its declared `models.read` policy. Optional task and turn declarations can
-coexist with that model capability, but those operations remain unavailable in
-Web; packages that require them are not admitted through this model bridge.
+A verified service-free browser graph can use the service model and task
+catalogs under its declared permissions. Required model and task catalog reads
+may be approved during Web installation. After admission, supported optional
+task content reads, task creation, turn submission, and turn control also use
+the service. Other required runtime capabilities and unsupported plugin graphs
+are not admitted by this path.
 
 While a standalone Manager page is attached, installed-package plugin and
 service configuration writers use the same profile fence as Manager admission.
@@ -320,9 +325,10 @@ its short-lived recovery grant; the owner must confirm that the old renderer
 and its resources have retired before admitting a replacement. Writes and
 lifecycle commands are not replayed. Explicit denial, an in-flight write, or an
 unconfirmed result still prevents this recovery.
-Once retirement begins, the grant remains eligible for up to five minutes and
-the tab retries a safe transport interruption with bounded backoff. A service
-restart that loses the owner's in-memory grant still requires a new entry.
+The tab retries a safe transport interruption with bounded backoff. A
+service-owned Web grant is valid for up to eight hours and renews while the page
+is active; a Desktop-owned grant remains in memory for up to five minutes after
+retirement. A missing or expired grant or cookie requires a new entry.
 If the response to the one-time Marketplace startup migration is lost while a
 tab is leaving, that tab may request recovery without replaying the migration.
 The owner must still confirm that the previous renderer and any write have
