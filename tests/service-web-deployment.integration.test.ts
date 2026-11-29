@@ -1,5 +1,6 @@
 import { execFile } from 'node:child_process'
 import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { request } from 'node:http'
 import { createServer } from 'node:net'
 import path from 'node:path'
 import { promisify } from 'node:util'
@@ -14,12 +15,15 @@ it('starts and retires the configured Web ingress with the service owner', async
   const home = await mkdtemp('/tmp/cx-service-web-deployment-')
   const env = managerChildEnvironment(process.env, 'unused')
   delete env.CORDISX_MANAGER_CHILD_KEY
-  const cli = path.resolve('packages/cli/dist/src/cli.js')
+  // Source mode permits a lightweight local check without overwriting a shared build.
+  const source = process.env.CORDISX_TEST_SERVICE_SOURCE === '1'
+  const cli = path.resolve(source ? 'packages/cli/src/cli.ts' : 'packages/cli/dist/src/cli.js')
   const reservation = createServer()
   await new Promise<void>(resolve => reservation.listen(0, '127.0.0.1', resolve))
   const address = reservation.address()
   if (!address || typeof address === 'string') throw new Error('fixture listener unavailable')
-  const origin = `http://127.0.0.1:${address.port}`
+  const origin = `https://manager.example.test:${address.port}`
+  const host = new URL(origin).host
   await new Promise<void>(resolve => reservation.close(() => resolve()))
   const deployment = path.join(home, 'web-deployment.json')
   Object.assign(env, {
@@ -29,7 +33,30 @@ it('starts and retires the configured Web ingress with the service owner', async
     CORDISX_MODEL_API_PORT: '0',
     CORDISX_WEB_DEPLOYMENT: deployment,
   })
-  const run = async (...args: string[]) => await exec(process.execPath, [cli, ...args], { env, timeout: 30_000 })
+  const run = async (...args: string[]) =>
+    await exec(process.execPath, [...(source ? ['--import', 'tsx'] : []), cli, ...args], { env, timeout: 30_000 })
+  const send = async (
+    target: string,
+    options: { method?: string; headers?: Record<string, string>; body?: string } = {},
+  ) =>
+    await new Promise<{ status: number | undefined; headers: import('node:http').IncomingHttpHeaders; body: string }>(
+      (resolve, reject) => {
+        const outgoing = request({
+          hostname: '127.0.0.1',
+          port: address.port,
+          path: target,
+          method: options.method ?? 'GET',
+          headers: { host, ...options.headers },
+        }, response => {
+          let body = ''
+          response.setEncoding('utf8')
+          response.on('data', chunk => body += chunk)
+          response.on('end', () => resolve({ status: response.statusCode, headers: response.headers, body }))
+          response.on('error', reject)
+        })
+        outgoing.on('error', reject).end(options.body)
+      },
+    )
   let startupRequested = false
   const owners: Awaited<ReturnType<typeof captureOwnedService>>[] = []
   try {
@@ -46,9 +73,16 @@ it('starts and retires the configured Web ingress with the service owner', async
     const started = JSON.parse((await run('start', '--mode', 'service', '--json')).stdout)
     owners.push(await captureOwnedService(home))
     expect(started).toMatchObject({ status: 'ready', mode: 'service', webStatus: 'ready', webOrigin: origin })
-    expect((await fetch(origin)).status).toBe(200)
-    expect((await fetch(`${origin}/api/state`)).status).toBe(401)
-    expect((await fetch(`${origin}/api/state`, { headers: { origin: 'http://example.test' } })).status).toBe(403)
+    // The loopback HTTP request represents the backend of an HTTPS proxy.
+    expect((await send('/')).status).toBe(200)
+    expect((await send('/api/state')).status).toBe(401)
+    expect((await send('/api/state', { headers: { origin: 'http://example.test' } })).status)
+      .toBe(403)
+    expect(JSON.parse((await run('start', '--mode', 'service', '--json')).stdout)).toMatchObject({
+      status: 'ready',
+      pid: started.pid,
+      webOrigin: origin,
+    })
 
     // An explicit request for the already-selected deployment reuses the
     // service-owned listener; it does not start another gateway process.
@@ -56,8 +90,26 @@ it('starts and retires the configured Web ingress with the service owner', async
       .toMatchObject({ status: 'running' })
     const link = (await run('manager', 'open', '--print-url')).stdout.trim().split(' ').at(-1)!
     expect(new URL(link).origin).toBe(origin)
+    const token = new URL(link).hash.slice(1)
+    const exchange = () =>
+      send('/api/session', {
+        method: 'POST',
+        headers: { origin, 'content-type': 'application/json' },
+        body: JSON.stringify({ token, resume: true }),
+      })
+    const admitted = await exchange()
+    expect(admitted.status).toBe(200)
+    const session = JSON.parse(admitted.body) as { token: string; resumeId: string }
+    expect(session.token).toMatch(/^[a-f0-9]{64}$/u)
+    expect(admitted.headers['set-cookie']?.[0]).toContain('Secure')
+    expect((await exchange()).status).toBe(401)
+    expect(
+      (await send('/api/state', {
+        headers: { authorization: `Bearer ${session.token}` },
+      })).status,
+    ).toBe(200)
     await run('stop', '--mode', 'service', '--json')
-    await expect(fetch(origin)).rejects.toThrow()
+    await expect(send('/')).rejects.toThrow()
 
     env.CORDISX_WEB_ENABLED = '0'
     const headless = JSON.parse((await run('start', '--mode', 'service', '--json')).stdout)

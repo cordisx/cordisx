@@ -160,8 +160,14 @@ shown as unavailable. This includes service-free packages and supported managed
 packages with unprojectable configuration or dependencies. A Desktop owner can
 isolate a package whose configuration proof is unavailable while the same
 owner and Desktop seat remain current; loss of that authority prevents admission.
-Their activation records remain intact, while their browser graphs, configuration,
-and permissions are not projected. A supported managed backend continues under its owner. Other
+Their activation records remain intact, while their browser graphs and configuration
+are not projected. When the service owner enables coordinated installed-policy
+review, an authenticated Web page can view and change supported, complete V2
+runtime declarations and their persistent policies. The service persists each
+decision and synchronizes connected policy consumers. The placeholder does not
+load plugin code or receive one-time runtime authority. Host DOM, exact-request,
+legacy, and disabled-plugin policy settings remain outside this projection.
+A supported managed backend continues under its owner. Other
 unsupported packages with services, durable documents, or entity templates still
 prevent admission.
 
@@ -197,6 +203,8 @@ By default, Web and managed console gateways listen only on loopback.
 Web communicates with the owner through its private management socket.
 An optional deployment file adds explicitly configured browser-facing listeners.
 This network mode remains a candidate; it has not been verified on a remote device.
+Non-loopback browser origins require HTTPS. Without direct TLS, listeners must
+bind to loopback behind a TLS reverse proxy; local loopback access may use HTTP.
 
 ## Optional network deployment
 

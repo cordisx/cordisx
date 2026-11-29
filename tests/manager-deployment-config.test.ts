@@ -85,3 +85,29 @@ it('rejects fixed console origins, invalid port ranges and unexpected configurat
     await rm(directory, { recursive: true, force: true })
   }
 })
+
+it('requires an encrypted browser origin and keeps a plain proxy listener on loopback', async () => {
+  const directory = await mkdtemp(path.join(os.tmpdir(), 'cx-manager-deployment-'))
+  try {
+    const file = path.join(directory, 'manager.json')
+    const listeners = [{ host: '127.0.0.1', port: 9000 }]
+    for (
+      const value of [
+        { publicOrigin: 'http://manager.example.test', listeners },
+        { publicOrigin: 'https://manager.example.test', listeners: [{ host: '0.0.0.0', port: 9000 }] },
+        {
+          publicOrigin: 'https://manager.example.test',
+          consoleOrigins: ['http://{view}.console.example.test'],
+          listeners,
+        },
+      ]
+    ) {
+      await writeFile(file, JSON.stringify(value))
+      await expect(loadManagerDeploymentConfig(file, 1)).rejects.toThrow('MANAGER_DEPLOYMENT_INVALID')
+    }
+    await writeFile(file, JSON.stringify({ publicOrigin: 'http://127.0.0.1:9000', listeners }))
+    expect((await loadManagerDeploymentConfig(file, 0)).publicOrigin).toBe('http://127.0.0.1:9000')
+  } finally {
+    await rm(directory, { recursive: true, force: true })
+  }
+})

@@ -50,7 +50,8 @@ it.each(['reverse-proxy', 'direct-tls'] as const)(
       if (!address || typeof address === 'string') throw new Error('fixture listener unavailable')
       const port = address.port
       await new Promise<void>(resolve => reservation.close(() => resolve()))
-      const scheme = mode === 'direct-tls' ? 'https' : 'http'
+      // A reverse proxy terminates TLS before forwarding to its loopback listener.
+      const scheme = 'https'
       const publicOrigin = scheme + '://manager.example.test:' + port
       const deployment = path.join(home, 'deployment.json')
       if (mode === 'direct-tls') {
@@ -108,7 +109,7 @@ it.each(['reverse-proxy', 'direct-tls'] as const)(
       await writeFile(
         other,
         JSON.stringify({
-          publicOrigin: 'http://other.example.test:' + port,
+          publicOrigin: 'https://other.example.test:' + port,
           listeners: [{ host: '127.0.0.1', port }],
         }),
         { mode: 0o600 },

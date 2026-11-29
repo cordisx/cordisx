@@ -25,6 +25,17 @@ function port(value: unknown, zero = false): value is number {
   return Number.isInteger(value) && Number(value) >= (zero ? 0 : 1) && Number(value) <= 65_535
 }
 
+function loopback(host: string): boolean {
+  const name = host.toLowerCase()
+  return name === 'localhost' || name.endsWith('.localhost') || name === '::1' || name === '[::1]'
+    || /^127\.(?:[0-9]{1,3}\.){2}[0-9]{1,3}$/u.test(name)
+}
+
+function secureBrowserOrigin(value: string): boolean {
+  const url = new URL(value.replace('{view}', 'cordisx-view'))
+  return url.protocol === 'https:' || loopback(url.hostname)
+}
+
 function consoleOrigins(value: unknown, count: number): readonly string[] | undefined {
   if (value === undefined) return undefined
   let raw: unknown[]
@@ -66,6 +77,11 @@ export async function loadManagerDeploymentConfig(
     const input = record(JSON.parse(bytes.toString('utf8')), ['publicOrigin', 'consoleOrigins', 'listeners', 'tls'])
     const publicOrigin = canonicalManagerBrowserOrigin(input.publicOrigin)
     const publicConsoleOriginTemplates = consoleOrigins(input.consoleOrigins, consoleCount)
+    if (
+      !secureBrowserOrigin(publicOrigin) || publicConsoleOriginTemplates?.some(origin => !secureBrowserOrigin(origin))
+    ) {
+      throw new Error('MANAGER_DEPLOYMENT_INVALID')
+    }
     if (!Array.isArray(input.listeners) || input.listeners.length === 0 || input.listeners.length > 64) {
       throw new Error('MANAGER_DEPLOYMENT_INVALID')
     }
@@ -111,6 +127,13 @@ export async function loadManagerDeploymentConfig(
         }
       }
       if (listeners.length > 64) throw new Error('MANAGER_DEPLOYMENT_INVALID')
+    }
+    // Plain HTTP is only for a local browser or the local side of a TLS proxy.
+    if (tls === undefined && listeners.some(listener => !loopback(listener.host))) {
+      throw new Error('MANAGER_DEPLOYMENT_INVALID')
+    }
+    if (tls !== undefined && new URL(publicOrigin).protocol !== 'https:') {
+      throw new Error('MANAGER_DEPLOYMENT_INVALID')
     }
     const identities = listeners.filter(item => item.port !== 0).map(item => item.host + ':' + item.port)
     if (new Set(identities).size !== identities.length) throw new Error('MANAGER_DEPLOYMENT_INVALID')
