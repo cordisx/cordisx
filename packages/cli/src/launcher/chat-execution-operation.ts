@@ -1,4 +1,5 @@
 import type { ChatExecutionPreferences } from './chat-execution-preferences.js'
+import { isChannelExternalSession } from './channel-external-records.js'
 
 export interface ChatExecutionAuthority {
   executionPreferences(): ChatExecutionPreferences | undefined
@@ -30,6 +31,9 @@ export async function chatExecutionOperation(
   }
   const sessionId = args.sessionId
   if (typeof sessionId !== 'string' || !/^[A-Za-z0-9._:-]{1,128}$/u.test(sessionId)) throw new Error('INVALID_THREAD')
+  // ACP runtimes manage their own execution controls. Saving a Codex-only
+  // override under their service ID would report success without applying it.
+  if (isChannelExternalSession(sessionId)) throw new Error('EXECUTION_SETTINGS_UNSUPPORTED_RUNTIME')
   if (!await native?.exists(sessionId)) throw new Error('SESSION_NOT_FOUND')
   if (operation === 'execution-settings') {
     return { status: 'ok', settings: preferences.read('local', sessionId) ?? null }
