@@ -75,7 +75,7 @@ export class ServiceRendererPermissionAccess {
     return structuredClone(this.entry(context).policies!)
   }
 
-  /** A bootstrap may resolve its owner-verified model policy without writing persistent policy. */
+  /** A bootstrap may resolve an owner-verified read policy without writing persistent policy. */
   initialModel(context: ManagerRendererChannelContext, pluginId: string) {
     const entry = this.input.entries.get(context.rendererId)
     if (

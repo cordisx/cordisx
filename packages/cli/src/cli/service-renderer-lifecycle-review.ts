@@ -10,9 +10,9 @@ import { type ManagerRendererChannelContext, rejectedUndispatchedRendererWrite }
 import type { PermissionDecisionJournal } from './permission-decision-journal.js'
 import type { ServiceRendererBootstrap } from './service-renderer-bootstrap.js'
 import { beginLifecycleDecisionJournal } from './lifecycle-decision-journal.js'
-import type { ServiceRendererRuntimeGrants } from './service-renderer-runtime-grants.js'
-import { issueReviewedModelGrant } from './service-renderer-reviewed-model-grant.js'
+import { issueReviewedReadGrants } from './service-renderer-reviewed-model-grant.js'
 import { type ReviewedRuntimePolicy, reviewedRuntimePolicy } from './service-renderer-reviewed-runtime-policy.js'
+import { serviceRendererReviewedReadCapabilities } from '../service-renderer-read-capabilities.js'
 
 /** Apply a trusted, session-bound Web review on the service lifecycle owner. */
 export function createServiceRendererLifecycleReview(input: {
@@ -50,7 +50,7 @@ export function createServiceRendererLifecycleReview(input: {
     let activation: DeferredPermissionDecision
     let policy: ReviewedRuntimePolicy | undefined
     let receipts: readonly { commit(): Promise<void> }[]
-    let activationGrant: ReturnType<ServiceRendererRuntimeGrants['issueActivation']> | undefined
+    let activationGrant: Awaited<ReturnType<typeof issueReviewedReadGrants>>
     try {
       decision = operation.decision as DeferredPermissionDecision
       assertDeferredPermissionDecision(review.rendererPlan, decision)
@@ -59,7 +59,8 @@ export function createServiceRendererLifecycleReview(input: {
         decision.origin !== 'explicit-user'
         || decision.decisions.some(item =>
           item.decision !== 'allow-once' && item.decision !== 'deny-once'
-          && (item.capability !== 'models.read' || item.decision !== 'allow-persistent' || !input.commitPolicy)
+          && (!serviceRendererReviewedReadCapabilities.has(item.capability)
+            || item.decision !== 'allow-persistent' || !input.commitPolicy)
         )
         || management.revision !== review.managementRevision
         || management.activationRevision !== review.activationRevision
@@ -104,7 +105,7 @@ export function createServiceRendererLifecycleReview(input: {
         current,
       })
       if (!current() || !await entry.unchanged()) return reject()
-      activationGrant = await issueReviewedModelGrant({
+      activationGrant = await issueReviewedReadGrants({
         homeDir: input.homeDir,
         coordinator: input.coordinator,
         grants: input.bootstrap.permissionAccess.runtimeOnceGrants,
@@ -125,7 +126,7 @@ export function createServiceRendererLifecycleReview(input: {
       })
       if (result.outcome === 'applied') {
         if (policy) await input.commitPolicy!(context, requestId, policy)
-        activationGrant?.finish(policy === undefined)
+        activationGrant?.finish(true, policy?.records)
         for (const receipt of receipts) await receipt.commit()
       } else activationGrant?.finish(false)
       const projection = await input.bootstrap.managementRequest(

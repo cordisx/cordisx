@@ -6,7 +6,7 @@ import type { PluginLifecycleCoordinator } from '../launcher/plugin-lifecycle.js
 import type { OwnerAdapterManagementContext } from './owner-adapter-sessions.js'
 import type { PermissionDecisionJournal } from './permission-decision-journal.js'
 import { beginLifecycleDecisionJournal } from './lifecycle-decision-journal.js'
-import { issueReviewedModelGrant } from './service-renderer-reviewed-model-grant.js'
+import { issueReviewedReadGrants } from './service-renderer-reviewed-model-grant.js'
 import { type ReviewedRuntimePolicy, reviewedRuntimePolicy } from './service-renderer-reviewed-runtime-policy.js'
 import type { ServiceRendererRuntimeGrants } from './service-renderer-runtime-grants.js'
 import type {
@@ -113,7 +113,7 @@ export function createOwnerAdapterLifecycleReview(input: {
     })
     if (!context.live()) throw new Error('adapter-review-unavailable')
     const grants = input.runtimeGrants?.()
-    const activationGrant = await issueReviewedModelGrant({
+    const activationGrant = await issueReviewedReadGrants({
       homeDir: input.homeDir,
       coordinator: input.coordinator,
       ...(grants === undefined ? {} : { grants }),
@@ -125,7 +125,7 @@ export function createOwnerAdapterLifecycleReview(input: {
       const applied = !!result && typeof result === 'object' && 'outcome' in result && result.outcome === 'applied'
       if (applied) {
         if (policy) await input.commitPolicy!(context, apply.requestId, policy)
-        activationGrant?.finish(policy === undefined)
+        activationGrant?.finish(true, policy?.records)
         for (const receipt of receipts) await receipt.commit()
       } else activationGrant?.finish(false)
       return result

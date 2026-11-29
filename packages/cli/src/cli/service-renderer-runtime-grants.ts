@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto'
 import type { CordisXPermissionPolicyRecordV2 } from '../permission-contracts.js'
 import { type CordisXPersistedPermissionPolicyRecord, persistedPermissionRecordKey } from '../permission-persistence.js'
 import type { ManagerRendererChannelContext } from './manager-renderer-sessions.js'
+import { serviceRendererReviewedReadCapabilities } from '../service-renderer-read-capabilities.js'
 
 type Grant = {
   readonly key: string
@@ -82,7 +83,7 @@ export class ServiceRendererRuntimeGrants {
     }
   }
 
-  /** A reviewed install grants one model read to its exact candidate, even while staging. */
+  /** A reviewed install grants one scoped read to its exact candidate, even while staging. */
   issueActivation(input: {
     readonly transactionId: string
     readonly record: CordisXPermissionPolicyRecordV2
@@ -91,14 +92,16 @@ export class ServiceRendererRuntimeGrants {
   }): { finish(applied: boolean): void } {
     const now = Date.now()
     for (const [id, value] of this.activations) if (value.expires < now) this.activations.delete(id)
+    const key = persistedPermissionRecordKey(input.record)
+    const grantId = `${input.transactionId}:${createHash('sha256').update(key).digest('hex')}`
     if (
       !/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/u.test(input.transactionId)
-      || input.record.policy !== 'ask' || input.record.key.capability !== 'models.read'
-      || !/^sha256:[a-f0-9]{64}$/u.test(input.digest) || this.activations.has(input.transactionId)
+      || input.record.policy !== 'ask' || !serviceRendererReviewedReadCapabilities.has(input.record.key.capability)
+      || !/^sha256:[a-f0-9]{64}$/u.test(input.digest) || this.activations.has(grantId)
       || this.activations.size >= 256
     ) throw new Error('renderer-runtime-grant-unavailable')
     const grant: ActivationGrant = {
-      key: persistedPermissionRecordKey(input.record),
+      key,
       transactionId: input.transactionId,
       moduleGeneration: input.moduleGeneration,
       digest: input.digest,
@@ -106,13 +109,13 @@ export class ServiceRendererRuntimeGrants {
       committed: false,
       consumedPeers: new Set(),
     }
-    this.activations.set(input.transactionId, grant)
+    this.activations.set(grantId, grant)
     let finished = false
     return {
       finish: applied => {
         if (finished) return
         finished = true
-        if (!applied || grant.consumedPeers.size > 0) this.activations.delete(input.transactionId)
+        if (!applied || grant.consumedPeers.size > 0) this.activations.delete(grantId)
         else grant.committed = true
       },
     }
@@ -126,16 +129,17 @@ export class ServiceRendererRuntimeGrants {
     readonly rendererId: string
   }): boolean {
     const key = persistedPermissionRecordKey(input.record)
-    const match = [...this.activations.values()].find(grant =>
+    const match = [...this.activations.entries()].find(([, grant]) =>
       grant.key === key && grant.moduleGeneration === input.moduleGeneration && grant.digest === input.digest
       && (input.transactionId === undefined ? grant.committed : grant.transactionId === input.transactionId)
     )
+    const grant = match?.[1]
     if (
-      !match || match.expires < Date.now() || !/^[a-f0-9]{64}$/u.test(input.rendererId)
-      || match.consumedPeers.has(input.rendererId) || match.consumedPeers.size >= 16
+      !grant || grant.expires < Date.now() || !/^[a-f0-9]{64}$/u.test(input.rendererId)
+      || grant.consumedPeers.has(input.rendererId) || grant.consumedPeers.size >= 16
     ) return false
-    match.consumedPeers.add(input.rendererId)
-    if (match.committed) this.activations.delete(match.transactionId)
+    grant.consumedPeers.add(input.rendererId)
+    if (grant.committed) this.activations.delete(match![0])
     return true
   }
 }

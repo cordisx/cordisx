@@ -10,6 +10,7 @@ import { CORDISX_PERMISSION_POLICY_SCHEMA_V2 } from '../permission-contracts.js'
 import { normalizePermissionPolicyRecordV2 } from '../permission-model-v2.js'
 import { ownerDeclaredRuntimePolicy } from './owner-adapter-runtime-declaration.js'
 import { normalizePluginManifest } from '../renderer/platform/platform-manifest.js'
+import { serviceRendererReviewedReadCapabilities } from '../service-renderer-read-capabilities.js'
 
 type Snapshot = Readonly<{ active: CordisXPluginActivationRecordV1; registryEpoch: number }>
 type Candidate = {
@@ -48,8 +49,8 @@ function record(value: unknown): Record<string, unknown> {
   return value as Record<string, unknown>
 }
 
-/** Forward only a one-time choice for the exact required model declaration in the owner package. */
-function safeModelActivationDecision(
+/** Forward only one-time choices for required, owner-validated read declarations. */
+function safeReadActivationDecision(
   decision: Record<string, unknown>,
   value: unknown,
   profileId: string,
@@ -59,31 +60,35 @@ function safeModelActivationDecision(
     const runtime = record(record(record(value).manifest).runtimeManifest)
     if (
       !isServiceRendererModelManifest(runtime, pluginId) || decision.origin !== 'explicit-user'
-      || !Array.isArray(decision.decisions) || decision.decisions.length !== 1
+      || !Array.isArray(decision.decisions) || decision.decisions.length === 0 || decision.decisions.length > 2
     ) return false
     const manifest = normalizePluginManifest(runtime, pluginId)
-    if (
-      manifest.schemaVersion === 1 || !manifest.capabilities.some(item => item.name === 'models.read' && item.required)
-    ) return false
-    const choice = record(decision.decisions[0])
-    if (
-      Object.keys(choice).length !== 4
-      || Object.keys(choice).some(key => !['capability', 'scope', 'securityFingerprint', 'decision'].includes(key))
-      || choice.capability !== 'models.read' || !['allow-once', 'deny-once'].includes(String(choice.decision))
-    ) return false
-    const policy = normalizePermissionPolicyRecordV2({
-      $schema: CORDISX_PERMISSION_POLICY_SCHEMA_V2,
-      schemaVersion: 2,
-      key: {
-        profileId,
-        identity: decision.identity,
-        capability: choice.capability,
-        scope: choice.scope,
-        securityFingerprint: choice.securityFingerprint,
-      },
-      policy: 'ask',
+    if (manifest.schemaVersion === 1) return false
+    const seen = new Set<string>()
+    return decision.decisions.every(value => {
+      const choice = record(value)
+      if (
+        Object.keys(choice).length !== 4
+        || Object.keys(choice).some(key => !['capability', 'scope', 'securityFingerprint', 'decision'].includes(key))
+        || typeof choice.capability !== 'string' || !serviceRendererReviewedReadCapabilities.has(choice.capability)
+        || seen.has(choice.capability) || !['allow-once', 'deny-once'].includes(String(choice.decision))
+        || !manifest.capabilities.some(item => item.name === choice.capability && item.required)
+      ) return false
+      seen.add(choice.capability)
+      const policy = normalizePermissionPolicyRecordV2({
+        $schema: CORDISX_PERMISSION_POLICY_SCHEMA_V2,
+        schemaVersion: 2,
+        key: {
+          profileId,
+          identity: decision.identity,
+          capability: choice.capability,
+          scope: choice.scope,
+          securityFingerprint: choice.securityFingerprint,
+        },
+        policy: 'ask',
+      })
+      return ownerDeclaredRuntimePolicy({ manifest: runtime, pluginId, record: policy })
     })
-    return ownerDeclaredRuntimePolicy({ manifest: runtime, pluginId, record: policy })
   } catch {
     return false
   }
@@ -344,7 +349,7 @@ export class ServiceRendererLifecycleProjection {
           )
           || Object.keys(identity).some(key => !['source', 'pluginId'].includes(key))
           || !(decision.origin === 'host-no-decision' && decision.decisions.length === 0
-            || safeModelActivationDecision(decision, payload.package, candidate.owner.profileId, candidate.targetId))
+            || safeReadActivationDecision(decision, payload.package, candidate.owner.profileId, candidate.targetId))
           || decision.operation !== payload.operation
           || !['install', 'update', 'enable'].includes(String(decision.operation))
           || decision.profileId !== candidate.owner.profileId

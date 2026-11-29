@@ -10,6 +10,7 @@ import { PermissionDecisionJournal } from '../packages/cli/src/cli/permission-de
 import { createServiceRendererLifecycleReview } from '../packages/cli/src/cli/service-renderer-lifecycle-review.js'
 import { createServiceRendererLifecyclePolicy } from '../packages/cli/src/cli/service-renderer-lifecycle-policy.js'
 import { createServiceRendererModels } from '../packages/cli/src/cli/service-renderer-models.js'
+import { createServiceRendererTasks } from '../packages/cli/src/cli/service-renderer-tasks.js'
 import { loadHomeConfig } from '../packages/cli/src/config/home-config.js'
 import { PLUGIN_PACKAGE_SCHEMA_V13 } from '../packages/cli/src/launcher/packages/manifest.js'
 import type { ManagerRendererChannel } from '../packages/cli/src/cli/manager-renderer-sessions.js'
@@ -58,6 +59,20 @@ async function localModelPackageV13(root: string): Promise<string> {
   return source
 }
 
+async function localModelAndTaskPackage(root: string): Promise<string> {
+  const source = await localPackageV5(root, false, false)
+  const runtimeFile = path.join(source, 'runtime.json')
+  const runtime = JSON.parse(await readFile(runtimeFile, 'utf8'))
+  runtime.capabilities.push({ name: 'tasks.catalog.read', required: true, scope: { providers: ['codex'] } })
+  const text = JSON.stringify(runtime)
+  const packageFile = path.join(source, 'cordisx-package.json')
+  const manifest = JSON.parse(await readFile(packageFile, 'utf8'))
+  manifest.runtimeManifest.digest = `sha256:${createHash('sha256').update(text).digest('hex')}`
+  await writeFile(runtimeFile, text)
+  await writeFile(packageFile, JSON.stringify(manifest))
+  return source
+}
+
 it.each(
   [
     { choice: 'allow-once', failAdoption: false, version: 5 },
@@ -67,13 +82,21 @@ it.each(
     { choice: 'allow-persistent', failAdoption: false, version: 4 },
     { choice: 'allow-once', failAdoption: false, version: 13 },
     { choice: 'allow-persistent', failAdoption: false, version: 13 },
+    { choice: 'allow-once', taskChoice: 'allow-once', failAdoption: false, version: 5 },
+    { choice: 'allow-persistent', taskChoice: 'allow-persistent', failAdoption: false, version: 5 },
+    { choice: 'allow-persistent', taskChoice: 'allow-once', failAdoption: false, version: 5 },
+    { choice: 'allow-persistent', taskChoice: 'allow-once', taskDuringStage: false, failAdoption: false, version: 5 },
   ] as const,
 )(
-  'reviews a model grant with $choice, adoption failure $failAdoption and manifest v$version',
-  async ({ choice, failAdoption, version }) => {
+  'reviews model $choice and task $taskChoice grants, adoption failure $failAdoption and manifest v$version',
+  async scenario => {
+    const { choice, failAdoption, version } = scenario
+    const taskChoice = 'taskChoice' in scenario ? scenario.taskChoice : undefined
+    const taskDuringStage = !('taskDuringStage' in scenario) || scenario.taskDuringStage
     const optionalTask = version !== 5
     let f!: Awaited<ReturnType<typeof fixture>>
     let modelChannel!: ManagerRendererChannel
+    let taskChannel!: ManagerRendererChannel
     let action!: (context: any, payload: any) => Promise<unknown>
     let activeBroker: PermissionBroker | undefined
     const proof = new ManagerPermissionProofAuthority({
@@ -88,9 +111,10 @@ it.each(
       browserManagement: true,
       coordinateLifecycle: true,
       writeDispatch: async (context, payload) => await action(context, payload),
-      extraChannels: () => [['fixture-models', {
-        prepare: (payload, context) => modelChannel.prepare(payload, context),
-      }]],
+      extraChannels: () => [
+        ['fixture-models', { prepare: (payload, context) => modelChannel.prepare(payload, context) }],
+        ['fixture-tasks', { prepare: (payload, context) => taskChannel.prepare(payload, context) }],
+      ],
     })
     const signer = await createStandalonePermissionSigner({
       rendererId: f.handle.rendererId,
@@ -133,7 +157,9 @@ it.each(
       const staged = await f.coordinator.stagePackageSource({
         kind: 'local-directory',
         location: pathToFileURL(
-          await (version === 13
+          await (taskChoice
+            ? localModelAndTaskPackage(f.root)
+            : version === 13
             ? localModelPackageV13(f.root)
             : optionalTask
             ? localPackageV4(f.root)
@@ -206,7 +232,6 @@ it.each(
       expect(issuedResponse.status).toBe('ok')
       const issued = issuedResponse.value
       expect(issued?.plan).toBeDefined()
-      const item = issued.plan.declarations.find((value: any) => value.decisionRequired)
       const decision: DeferredPermissionDecision = {
         $schema:
           'https://raw.githubusercontent.com/cordisx/cordisx-protocol/main/schemas/permission-authorization-decision.v7.schema.json',
@@ -217,12 +242,12 @@ it.each(
         profileId: issued.plan.profileId,
         identity: issued.plan.identity,
         binding: issued.plan.binding,
-        decisions: [{
+        decisions: issued.plan.declarations.filter((value: any) => value.decisionRequired).map((item: any) => ({
           capability: item.capability,
           scope: item.scope,
           securityFingerprint: item.securityFingerprint,
-          decision: choice,
-        }],
+          decision: item.capability === 'tasks.catalog.read' ? taskChoice : choice,
+        })),
       }
       const signed = await signer.signLifecycle('apply-model', issued.token, issued.plan, decision)
       modelChannel = createServiceRendererModels({
@@ -236,6 +261,23 @@ it.each(
           models: [{ id: 'model-a', label: 'A', aliases: [] }],
         }],
       })
+      taskChannel = createServiceRendererTasks({
+        homeDir: f.homeDir,
+        profileId: f.profileId,
+        bootstrap: f.bootstrap,
+        documents: f.bootstrap.documentAuthority()!,
+        platform: {
+          listTasks: async () => ({
+            ok: true,
+            value: {
+              sessions: [
+                { ref: { providerId: 'codex', remoteSessionId: 'allowed' }, cwd: '/work' },
+                { ref: { providerId: 'other', remoteSessionId: 'hidden' }, cwd: '/work' },
+              ],
+            },
+          }),
+        } as never,
+      })
       let done = false
       const applying = f.sessions.call(f.invocation, 'fixture-write', {
         kind: 'apply',
@@ -246,7 +288,7 @@ it.each(
       let stagedCommand: any
       let stagedToken = ''
       let observedModel = false
-      for (let count = 0; count < 12 && !done; count++) {
+      for (let count = 0; count < 20 && !done; count++) {
         const response = await f.sessions.poll(f.invocation, 1000) as any
         const command = response.value?.command
         if (!command) continue
@@ -305,6 +347,28 @@ it.each(
             })
             expect(await documents.listModels(identity, binding.moduleGeneration, authorizationRequestId, {}))
               .toMatchObject({ ok: false })
+            if (taskChoice && taskDuringStage) {
+              const request = (requestId: string) =>
+                JSON.stringify({
+                  version: 1,
+                  requestId,
+                  token: binding.token,
+                  authorizationRequestId: 'activation-task',
+                  operation: 'list',
+                  input: {},
+                })
+              expect(await f.sessions.call(f.invocation, 'fixture-tasks', request('task-list'))).toMatchObject({
+                status: 'ok',
+                value: {
+                  ok: true,
+                  value: { ok: true, value: { sessions: [{ ref: { remoteSessionId: 'allowed' } }] } },
+                },
+              })
+              expect(await f.sessions.call(f.invocation, 'fixture-tasks', request('task-replay'))).toMatchObject({
+                status: 'ok',
+                value: { ok: true, value: { ok: false } },
+              })
+            }
           } finally {
             await fiber.dispose()
             documents.dispose()
@@ -372,6 +436,34 @@ it.each(
       const policies = (await loadHomeConfig(f.configPath)).permissions
       expect(policies.some(record => record.key.capability === 'models.read' && record.policy === 'allow-persistent'))
         .toBe(choice === 'allow-persistent')
+      if (taskChoice) {
+        expect(
+          policies.some(record =>
+            record.key.capability === 'tasks.catalog.read' && record.policy === 'allow-persistent'
+          ),
+        ).toBe(taskChoice === 'allow-persistent')
+        const activeTask = (requestId: string) =>
+          f.sessions.call(
+            f.invocation,
+            'fixture-tasks',
+            JSON.stringify({
+              version: 1,
+              requestId,
+              token: stagedToken,
+              authorizationRequestId: 'active-task',
+              operation: 'list',
+              input: {},
+            }),
+          )
+        expect(await activeTask('active-task-1')).toMatchObject({
+          status: 'ok',
+          value: { ok: true, value: { ok: taskChoice === 'allow-persistent' || !taskDuringStage } },
+        })
+        expect(await activeTask('active-task-2')).toMatchObject({
+          status: 'ok',
+          value: { ok: true, value: { ok: taskChoice === 'allow-persistent' } },
+        })
+      }
       const activeRead = await f.sessions.call(
         f.invocation,
         'fixture-models',
@@ -389,7 +481,10 @@ it.each(
       expect(await journal.recentLifecycle({ id: staged.manifest.id, source: staged.identitySource })).toMatchObject([{
         client: 'web',
         operation: 'install',
-        decisions: [{ capability: 'models.read', decision: choice }],
+        decisions: [
+          { capability: 'models.read', decision: choice },
+          ...(taskChoice ? [{ capability: 'tasks.catalog.read', decision: taskChoice }] : []),
+        ],
         committedAt: expect.any(String),
       }])
     } finally {

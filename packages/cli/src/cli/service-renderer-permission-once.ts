@@ -1,6 +1,7 @@
 import { parsePermissionBindingRequest } from '../launcher/permission-rpc.js'
 import { attachmentEqual } from '../launcher/renderer-lifecycle-peer.js'
 import { STANDALONE_PERMISSION_BINDING_MARKER } from '../standalone-permission-contract.js'
+import { serviceRendererReviewedReadCapabilities } from '../service-renderer-read-capabilities.js'
 import type { ManagerPermissionProofAuthority } from './manager-permission-proof-authority.js'
 import type { ManagerRendererChannel } from './manager-renderer-sessions.js'
 import type { PermissionDecisionJournal } from './permission-decision-journal.js'
@@ -57,7 +58,8 @@ export function createServiceRendererPermissionOnce(input: {
       const pluginId = rendererRecord.key.identity.pluginId
       if (
         rendererRecord.policy !== 'ask'
-        || initial && (!isPermissionPolicyRecordV2(rendererRecord) || rendererRecord.key.capability !== 'models.read')
+        || initial && (!isPermissionPolicyRecordV2(rendererRecord)
+            || !serviceRendererReviewedReadCapabilities.has(rendererRecord.key.capability))
       ) throw new Error('permission-once-unavailable')
       const choice = item.decision as 'allow-once' | 'deny-once'
       return {

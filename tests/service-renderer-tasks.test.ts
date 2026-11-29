@@ -59,6 +59,12 @@ it('checks the service permission before listing scoped tasks and consumes a one
       evidence: () => evidence,
       isCurrentEvidence: () => !controller.signal.aborted,
       snapshot: () => structuredClone(snapshot),
+      initialModel: () => ({
+        evidence,
+        snapshot: structuredClone(snapshot),
+        isCurrent: () => !controller.signal.aborted,
+        verifyCurrent: async () => !controller.signal.aborted,
+      }),
       project: (records: any[]) =>
         records.map(record => ({ ...record, key: { ...record.key, identity: { pluginId: 'demo', source: alias } } })),
       resolve: (records: any[]) =>
@@ -184,6 +190,60 @@ it('checks the service permission before listing scoped tasks and consumes a one
       ok: true,
       value: { ok: false },
     })
+
+    const initial = { ...context, admitted: false }
+    const initialPlan = {
+      ...plan,
+      planId: 'initial-auth',
+      binding: { ...plan.binding, operationId: 'initial-auth', requestId: 'initial-auth' },
+    }
+    const initialView = new PermissionAuthorizationViewModel(initialPlan)
+    initialView.select('tasks.catalog.read', 'allow-once')
+    const initialDecision = initialView.confirm()
+    if (initialDecision.status !== 'confirmed' || initialDecision.decision.schemaVersion !== 2) {
+      throw new Error('fixture failed')
+    }
+    snapshot = []
+    const initialSigned = await signer.signWebRuntimeOnce(
+      'initial-auth',
+      artifact,
+      initialPlan,
+      initialDecision.decision,
+    )
+    await once.prepare(
+      JSON.stringify({ requestId: 'initial-auth', token: STANDALONE_PERMISSION_BINDING_MARKER, ...initialSigned }),
+      initial,
+    ).dispatch()
+    expect(await tasks.prepare(request('initial-list', 'initial-auth'), initial).dispatch()).toMatchObject({
+      ok: true,
+      value: { ok: true, value: { sessions: [{ ref: { remoteSessionId: 'allowed' } }] } },
+    })
+    expect(await tasks.prepare(request('initial-replay', 'initial-auth'), initial).dispatch()).toMatchObject({
+      ok: true,
+      value: { ok: false },
+    })
+    snapshot = [{
+      ...initialSigned.record,
+      key: { ...initialSigned.record.key, identity: { pluginId: 'demo', source: ownerIdentity.source } },
+      policy: 'allow-persistent',
+    }]
+    expect(await tasks.prepare(request('initial-persistent', 'unused'), initial).dispatch()).toMatchObject({
+      ok: true,
+      value: { ok: true },
+    })
+    expect(() =>
+      tasks.prepare(
+        JSON.stringify({
+          version: 1,
+          requestId: 'initial-create',
+          token,
+          authorizationRequestId: 'unused',
+          operation: 'create',
+          input: { cwd: '/allowed', model: { providerId: 'codex', modelId: 'model' } },
+        }),
+        initial,
+      )
+    ).toThrow('renderer-tasks-unavailable')
   } finally {
     controller.abort()
     proof.close()

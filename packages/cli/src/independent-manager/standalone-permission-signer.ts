@@ -41,6 +41,7 @@ import {
   type DeferredPermissionPlan,
 } from '../permission-deferral.js'
 import { lifecycleReviewProofBytes } from '../lifecycle-review-proof.js'
+import { serviceRendererReviewedReadCapabilities } from '../service-renderer-read-capabilities.js'
 
 type Review = {
   readonly identity: { readonly id: string; readonly source: string }
@@ -282,15 +283,15 @@ export async function createStandalonePermissionSigner(
       plan: DeferredPermissionPlan,
       decision: DeferredPermissionDecision,
     ): Promise<unknown> {
-      const persistentModel = decision.decisions.length === 1 && decision.decisions[0]?.capability === 'models.read'
-        && decision.decisions[0].decision === 'allow-persistent'
       if (
         closed || target !== 'standalone' || !/^[A-Za-z0-9-]{1,96}$/u.test(requestId)
         || !/^renderer-review-[a-f0-9-]{36}$/u.test(reviewToken) || plan.binding.requestId !== reviewToken
         || plan.profileId !== scope.profileId || plan.binding.runtimeGeneration !== scope.generation
         || !['install', 'update', 'enable'].includes(plan.operation) || decision.origin !== 'explicit-user'
-        || !persistentModel
-          && decision.decisions.some(item => item.decision !== 'allow-once' && item.decision !== 'deny-once')
+        || decision.decisions.some(item =>
+          item.decision !== 'allow-once' && item.decision !== 'deny-once'
+          && (item.decision !== 'allow-persistent' || !serviceRendererReviewedReadCapabilities.has(item.capability))
+        )
       ) throw new Error('lifecycle-review-decision-unavailable')
       assertDeferredPermissionDecision(plan, decision)
       const random = provider.getRandomValues(new Uint8Array(32))

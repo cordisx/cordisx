@@ -23,7 +23,7 @@ export function createServiceRendererTasks(input: {
 }): ManagerRendererChannel {
   return {
     prepare(payload, context) {
-      if (typeof payload !== 'string' || Buffer.byteLength(payload) > 256 * 1024 || context.admitted !== true) {
+      if (typeof payload !== 'string' || Buffer.byteLength(payload) > 256 * 1024) {
         throw new Error('renderer-tasks-unavailable')
       }
       const raw: unknown = JSON.parse(payload)
@@ -41,32 +41,45 @@ export function createServiceRendererTasks(input: {
         || !value.input || typeof value.input !== 'object' || Array.isArray(value.input)
       ) throw new Error('renderer-tasks-unavailable')
       const request = parseServiceTaskRequest(value.operation, value.input)
+      const initial = context.admitted !== true
+      if (initial && request.kind !== 'list') throw new Error('renderer-tasks-unavailable')
       const requestId = value.requestId
       const authorizationRequestId = value.authorizationRequestId
-      const principal = input.documents.principal(context, value.token)
-      if (principal.kind === 'candidate') throw new Error('renderer-tasks-unavailable')
-      const evidence = input.bootstrap.permissionAccess.evidence(context, principal.identity.id)
-      const snapshot = input.bootstrap.permissionAccess.snapshot(context)
+      const principal = input.documents.principal(context, value.token, initial ? { initialRead: true } : {})
+      if (principal.kind === 'candidate' && request.kind !== 'list') throw new Error('renderer-tasks-unavailable')
+      const initialRead = initial
+        ? input.bootstrap.permissionAccess.initialModel(context, principal.identity.id)
+        : undefined
+      const evidence = principal.kind === 'candidate'
+        ? undefined
+        : initialRead?.evidence ?? input.bootstrap.permissionAccess.evidence(context, principal.identity.id)
+      const snapshot = initialRead?.snapshot ?? input.bootstrap.permissionAccess.snapshot(context)
       const current = () =>
-        principal.isCurrent() && input.bootstrap.permissionAccess.isCurrentEvidence(evidence)
-        && attachmentEqual(snapshot, input.bootstrap.permissionAccess.snapshot(context))
+        principal.isCurrent() && (initialRead
+          ? initialRead.isCurrent()
+          : (evidence === undefined || input.bootstrap.permissionAccess.isCurrentEvidence(evidence))
+            && attachmentEqual(snapshot, input.bootstrap.permissionAccess.snapshot(context)))
       if (
-        context.profileId !== input.profileId || evidence.policyOnly === true || !current()
-        || !attachmentEqual(principal.identity, evidence.identity)
-        || !attachmentEqual(principal.ownerIdentity, evidence.ownerIdentity)
-        || principal.moduleGeneration !== evidence.moduleGeneration
+        context.profileId !== input.profileId || evidence?.policyOnly === true || !current()
+        || evidence && (!attachmentEqual(principal.identity, evidence.identity)
+            || !attachmentEqual(principal.ownerIdentity, evidence.ownerIdentity)
+            || principal.moduleGeneration !== evidence.moduleGeneration)
       ) throw new Error('renderer-tasks-unavailable')
+      const digest = principal.kind === 'candidate' ? principal.digest : evidence!.digest
+      const version = principal.kind === 'candidate' ? principal.version : evidence!.artifact.version
       return {
-        mode: 'write',
+        // Candidate catalog reads are fenced by the lifecycle transaction and cannot dispatch effects.
+        mode: principal.kind === 'candidate' ? 'read' : 'write',
         channelConfigurationIndependent: true,
         dispatch: async () => {
           let effectDispatched = false
           try {
-            const staged = await (input.loadPackage ?? loadStagedPluginPackage)(input.homeDir, evidence.digest)
+            if (initialRead && !await initialRead.verifyCurrent()) throw new Error('renderer-tasks-unavailable')
+            const staged = await (input.loadPackage ?? loadStagedPluginPackage)(input.homeDir, digest)
             if (
-              !current() || staged.digest !== evidence.digest || staged.identitySource !== evidence.ownerIdentity.source
-              || staged.manifest.id !== principal.identity.id || staged.manifest.version !== evidence.artifact.version
-              || (staged.artifactIntegrity ?? staged.digest) !== evidence.artifact.integrity
+              !current() || staged.digest !== digest || staged.identitySource !== principal.ownerIdentity.source
+              || staged.manifest.id !== principal.identity.id || staged.manifest.version !== version
+              || evidence && (staged.artifactIntegrity ?? staged.digest) !== evidence.artifact.integrity
             ) throw new Error('renderer-tasks-unavailable')
             const record = ownerTaskPolicy({
               request,
@@ -89,14 +102,25 @@ export function createServiceRendererTasks(input: {
             ) {
               throw new Error('renderer-tasks-unavailable')
             }
-            if (
-              policy?.policy !== 'allow-persistent' && (policy?.policy !== 'ask' && policy !== undefined
-                || !input.bootstrap.permissionAccess.runtimeOnceGrants.consume(context, {
+            if (policy?.policy !== 'allow-persistent') {
+              if (policy !== undefined && policy.policy !== 'ask') throw new Error('renderer-tasks-unavailable')
+              const runtimeGrant = principal.kind !== 'candidate'
+                && input.bootstrap.permissionAccess.runtimeOnceGrants.consume(context, {
                   requestId: authorizationRequestId,
                   record,
                   moduleGeneration: principal.moduleGeneration,
-                }))
-            ) throw new Error('renderer-tasks-unavailable')
+                  ...(initial ? { initial: true as const } : {}),
+                })
+              const activationGrant = runtimeGrant
+                || request.kind === 'list' && input.bootstrap.permissionAccess.runtimeOnceGrants.consumeActivation({
+                    ...(principal.kind === 'candidate' ? { transactionId: principal.transactionId } : {}),
+                    record,
+                    moduleGeneration: principal.moduleGeneration,
+                    digest,
+                    rendererId: context.rendererId,
+                  })
+              if (!activationGrant) throw new Error('renderer-tasks-unavailable')
+            }
             const execute = async (platform: Parameters<typeof executeServiceTaskRequest>[0]['platform']) =>
               await executeServiceTaskRequest({
                 request,
@@ -120,6 +144,7 @@ export function createServiceRendererTasks(input: {
                 async adapter => await execute({ ...adapter, listTasks: value => input.platform.listTasks(value) }),
               )
             }
+            if (initialRead && !await initialRead.verifyCurrent()) throw new Error('renderer-tasks-unavailable')
             if (Buffer.byteLength(JSON.stringify(result)) > 512 * 1024) throw new Error('renderer-tasks-unavailable')
             return { requestId, ok: true, value: result }
           } catch {

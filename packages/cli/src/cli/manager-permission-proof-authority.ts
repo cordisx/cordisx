@@ -347,7 +347,7 @@ export class ManagerPermissionProofAuthority {
     readonly moduleGeneration: string
     readonly artifact: { readonly version: string; readonly integrity: `sha256:${string}` }
     readonly proof: unknown
-    /** Only the owner-verified initial model path may verify a pre-admission decision. */
+    /** Only an owner-verified initial read path may verify a pre-admission decision. */
     readonly initial?: true
   }): boolean {
     try {

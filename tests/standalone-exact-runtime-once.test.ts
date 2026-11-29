@@ -10,6 +10,7 @@ import {
 import { ManagerPermissionProofAuthority } from '../packages/cli/src/cli/manager-permission-proof-authority.js'
 import { PermissionDecisionJournal } from '../packages/cli/src/cli/permission-decision-journal.js'
 import { createServiceRendererPermissionOnce } from '../packages/cli/src/cli/service-renderer-permission-once.js'
+import { ServiceRendererRuntimeGrants } from '../packages/cli/src/cli/service-renderer-runtime-grants.js'
 import { createStandalonePermissionSigner } from '../packages/cli/src/independent-manager/standalone-permission-signer.js'
 import { PermissionAuthorizationViewModel } from '../packages/cli/src/permission-authorization-view-model.js'
 import { CORDISX_PLUGIN_MANIFEST_SCHEMA_V13 } from '../packages/cli/src/runtime-exact-request-permissions.js'
@@ -56,6 +57,7 @@ it('confirms only one exact Web runtime target against the owner manifest and cu
     }),
     isCurrentEvidence: () => !controller.signal.aborted,
     snapshot: () => structuredClone(policies),
+    runtimeOnceGrants: new ServiceRendererRuntimeGrants(),
     resolve: vi.fn(() => {
       throw new Error('dynamic targets cannot use persistent resolution')
     }),
@@ -117,7 +119,7 @@ it('confirms only one exact Web runtime target against the owner manifest and cu
     const broad = await signed('broad', ['codex', 'other'])
     await expect(channel.prepare(payload('broad', broad), admitted).dispatch()).rejects.toThrow()
     const valid = await signed('valid', ['codex'])
-    // Startup exceptions cover only the installed model catalog, not other capabilities.
+    // Startup exceptions do not authorize task mutations.
     expect(() => channel.prepare(payload('valid', valid), context)).toThrow('permission-once-unavailable')
     policies = [{
       ...valid.record,
@@ -131,6 +133,13 @@ it('confirms only one exact Web runtime target against the owner manifest and cu
       ok: true,
       value: true,
     })
+    const ownerRecord = {
+      ...valid.record,
+      key: { ...valid.record.key, identity: { pluginId: 'demo', source: evidence.ownerIdentity.source } },
+    }
+    const grant = { requestId: 'valid', record: ownerRecord, moduleGeneration: 'graph-1' }
+    expect(access.runtimeOnceGrants.consume(admitted, grant)).toBe(true)
+    expect(access.runtimeOnceGrants.consume(admitted, grant)).toBe(false)
     await expect(channel.prepare(payload('valid', valid), admitted).dispatch()).rejects.toThrow()
     expect(await journal.recentRuntime(evidence.ownerIdentity)).toMatchObject([{
       client: 'web',

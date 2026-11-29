@@ -1,7 +1,7 @@
 import { normalizePluginManifest } from '../renderer/platform/platform-manifest.js'
+import { serviceRendererReviewedReadCapabilities } from '../service-renderer-read-capabilities.js'
 
 const unavailableOptional = new Set([
-  'tasks.catalog.read',
   'tasks.content.read',
   'tasks.create',
   'tasks.control',
@@ -12,7 +12,7 @@ const unavailableOptional = new Set([
   'sessions.subscribe',
 ])
 
-/** Optional unbridged operations remain unavailable while model reads use the service. */
+/** Only read operations with an owner-backed staging path may be required by a Web graph. */
 export function isServiceRendererModelManifest(value: unknown, pluginId: string): boolean {
   try {
     if (
@@ -21,10 +21,12 @@ export function isServiceRendererModelManifest(value: unknown, pluginId: string)
     ) return false
     const manifest = normalizePluginManifest(value, pluginId)
     if (manifest.schemaVersion === 1 || manifest.services.length !== 0) return false
-    return manifest.capabilities.some(capability => capability.name === 'models.read')
+    return manifest.capabilities.some(capability => serviceRendererReviewedReadCapabilities.has(capability.name))
       && manifest.capabilities.every(capability =>
         capability.name === 'models.read'
           ? Object.keys(capability.scope).every(key => key === 'providers')
+          : capability.name === 'tasks.catalog.read'
+          ? Object.keys(capability.scope).every(key => ['providers', 'cwdRoots', 'sessions'].includes(key))
           : capability.name === 'ui.extension-points.render'
             || capability.required === false && unavailableOptional.has(capability.name)
       )

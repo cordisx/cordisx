@@ -22,7 +22,11 @@ it('offers only supported persistent installation choices for Web and native cli
   expect(ownerLifecycleReviewOptions(plan, options)).toEqual(options)
   expect(ownerLifecycleReviewOptions(plan, undefined)).toBeUndefined()
   const task = { ...plan, declarations: [{ ...plan.declarations[0]!, capability: 'tasks.catalog.read' as const }] }
-  expect(ownerLifecycleReviewOptions(task, options, true)).toEqual(options)
+  expect(ownerLifecycleReviewOptions(task, options, true)).toEqual({
+    sessionOnly: false,
+    requireTrustedEvents: true,
+    allowPersistentOnly: true,
+  })
   expect(ownerLifecycleReviewOptions(task, options, true, 'native')).toEqual({
     sessionOnly: false,
     requireTrustedEvents: true,
@@ -38,7 +42,11 @@ it('offers only supported persistent installation choices for Web and native cli
     allowPersistentOnly: true,
   })
   const runtime = { ...plan, declarations: [...plan.declarations, task.declarations[0]!] }
-  expect(ownerLifecycleReviewOptions(runtime, options, true)).toEqual(options)
+  expect(ownerLifecycleReviewOptions(runtime, options, true)).toEqual({
+    sessionOnly: false,
+    requireTrustedEvents: true,
+    allowPersistentOnly: true,
+  })
   expect(ownerLifecycleReviewOptions(runtime, options, true, 'native')).toEqual({
     sessionOnly: false,
     requireTrustedEvents: true,

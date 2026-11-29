@@ -720,6 +720,38 @@ describe('owner-scoped lifecycle identity observations', () => {
     const result = valid.stage({ package: pkg, authorizationDecision: decision })
     expect(result.receipt!(valid.stagedReceipt)).toMatchObject({ observation: candidate })
 
+    const taskDeclaration = { name: 'tasks.catalog.read' as const, required: true, scope: { providers: ['codex'] } }
+    const taskChoice = {
+      capability: taskDeclaration.name,
+      scope: taskDeclaration.scope,
+      securityFingerprint: permissionSecurityFingerprint(CORDISX_CAPABILITY_CATALOG_VERSION, taskDeclaration),
+      decision: 'allow-once',
+    }
+    const mixedPackage = {
+      ...pkg,
+      manifest: { ...pkg.manifest, runtimeManifest: { ...runtime, capabilities: [declaration, taskDeclaration] } },
+    }
+    for (
+      const bad of [[choice, choice], [choice, { ...taskChoice, scope: {} }], [choice, {
+        ...taskChoice,
+        capability: 'tasks.create',
+      }]]
+    ) {
+      const rejected = setup()
+      rejected.offer()
+      rejected.prepare()
+      expect(() => rejected.stage({ package: mixedPackage, authorizationDecision: { ...decision, decisions: bad } }))
+        .toThrow('renderer-identity-lifecycle-unavailable')
+    }
+    const mixed = setup()
+    mixed.offer()
+    mixed.prepare()
+    const mixedResult = mixed.stage({
+      package: mixedPackage,
+      authorizationDecision: { ...decision, decisions: [choice, taskChoice] },
+    })
+    expect(mixedResult.receipt!(mixed.stagedReceipt)).toMatchObject({ observation: candidate })
+
     // Manifest v4 derives both the plan ID and operation ID from the same
     // reviewed plan; later manifests retain the generation/plugin plan ID.
     const legacyPackage = {
