@@ -431,7 +431,11 @@ export async function createStandalonePermissionSigner(
       artifact: { readonly version: string; readonly integrity: `sha256:${string}` },
       plan: CordisXPermissionAuthorizationPlanV4,
       decision: CordisXPermissionAuthorizationDecisionV4,
-    ) {
+    ): Promise<{
+      readonly record: CordisXPermissionPolicyRecordV4
+      readonly decision: 'allow-once' | 'deny-once'
+      readonly proof: unknown
+    }> {
       const approved = hostDomDecision(plan, decision)
       if (approved.selected !== 'allow-once' && approved.selected !== 'deny-once') {
         throw new Error('host-dom-runtime-decision-unavailable')

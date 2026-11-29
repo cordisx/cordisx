@@ -2,11 +2,11 @@ import { webcrypto } from 'node:crypto'
 import { mkdtemp, rm } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
-import { expect, it } from 'vitest'
+import { expect, it, vi } from 'vitest'
 import { createOwnerAdapterPermissionPolicy } from '../packages/cli/src/cli/owner-adapter-permission-policy.js'
 import { OwnerAdapterPermissionProof } from '../packages/cli/src/cli/owner-adapter-permission-proof.js'
 import { PermissionDecisionJournal } from '../packages/cli/src/cli/permission-decision-journal.js'
-import { createStandalonePermissionSigner } from '../packages/cli/src/independent-manager/standalone-permission-signer.js'
+import { prepareNativePermissionBootstrap } from '../packages/cli/src/renderer/native-permission-bootstrap.js'
 import { PermissionAuthorizationViewModel } from '../packages/cli/src/permission-authorization-view-model.js'
 import { CORDISX_PLUGIN_MANIFEST_SCHEMA_V5 } from '../packages/cli/src/permission-contracts.js'
 import { nativePermissionPrompt } from '../packages/cli/src/renderer/native-permission-prompt.js'
@@ -19,7 +19,7 @@ import {
 it('requires the service to confirm and record a native Host DOM one-time grant', async () => {
   const homeDir = await mkdtemp(path.join(os.tmpdir(), 'cx-native-host-dom-owner-'))
   const profileId = 'default', generation = 'owner-1', moduleGeneration = 'module-1'
-  const rendererId = 'a'.repeat(64), keyId = 'b'.repeat(64), digest = `sha256:${'c'.repeat(64)}` as const
+  const rendererId = 'a'.repeat(64), digest = `sha256:${'c'.repeat(64)}` as const
   const identity = { id: 'demo', source: 'https://example.test/plugin' }
   const declaration = {
     name: 'ui.host-dom.read',
@@ -48,10 +48,6 @@ it('requires the service to confirm and record a native Host DOM one-time grant'
   }
   const controller = new AbortController()
   const context = { rendererId, signal: controller.signal, current: () => true, live: () => true } as never
-  const signer = await createStandalonePermissionSigner({ rendererId, profileId, generation }, {
-    crypto: webcrypto as unknown as Crypto,
-    target: 'native',
-  })
   const proof = new OwnerAdapterPermissionProof({ profileId, generation })
   const journal = new PermissionDecisionJournal({ homeDir, profileId })
   const handler = createOwnerAdapterPermissionPolicy({
@@ -72,6 +68,27 @@ it('requires the service to confirm and record a native Host DOM one-time grant'
     })) as never,
     runtime: () => ({ bootstrap: {} as never, consumers: {} as never, fence: async () => ({} as never) }),
   })
+  vi.stubGlobal('crypto', webcrypto)
+  globalThis.__cordisxPermissionPolicyRequestV1 = payload => {
+    const request = JSON.parse(payload) as { kind: string; requestId: string; keyId: string; key: unknown }
+    void handler({ kind: 'permission-key-register', keyId: request.keyId, key: request.key }, context).then(
+      () =>
+        globalThis.__cordisxPermissionPolicyReceiveV1?.(
+          JSON.stringify({ requestId: request.requestId, ok: true, value: true }),
+        ),
+      () =>
+        globalThis.__cordisxPermissionPolicyReceiveV1?.(JSON.stringify({ requestId: request.requestId, ok: false })),
+    )
+  }
+  const prepared = await prepareNativePermissionBootstrap({
+    profileId,
+    generation,
+    ownerPermissionSnapshot: true,
+    nativeOwnerPermissionReview: true,
+    permissionBridgeToken: 'd'.repeat(64),
+    ownerPolicyVerification: { rendererId, publicKey: 'test' },
+  } as never)
+  const signer = prepared.standalonePermissionSigner!
   const ordinary = {
     request: async () => undefined,
     requestV4: async (plan: any) => {
@@ -93,7 +110,7 @@ it('requires the service to confirm and record a native Host DOM one-time grant'
       requestId: 'request-1',
       record: issued.record,
       decision: issued.decision,
-      proof: { keyId, proof: issued.proof },
+      proof: issued.proof,
     }, context) === true
   })
   const broker = new PermissionBroker(
@@ -115,7 +132,6 @@ it('requires the service to confirm and record a native Host DOM one-time grant'
     { version: '1.0.0', integrity: digest },
   )
   try {
-    await handler({ kind: 'permission-key-register', keyId, key: signer.publicKey }, context)
     expect(await broker.authorizeHostDom(identity, 'ui.host-dom.read', 'app.shell', ['read-text']))
       .toMatchObject({ authorized: true })
     expect(await journal.recent([issued.record])).toMatchObject([{
@@ -128,7 +144,7 @@ it('requires the service to confirm and record a native Host DOM one-time grant'
         requestId: 'request-1',
         record: issued.record,
         decision: issued.decision,
-        proof: { keyId, proof: issued.proof },
+        proof: issued.proof,
       }, context),
     ).rejects.toThrow()
   } finally {
@@ -137,6 +153,9 @@ it('requires the service to confirm and record a native Host DOM one-time grant'
     signer.close()
     proof.close()
     controller.abort()
+    globalThis.__cordisxPermissionPolicyRequestV1 = undefined
+    globalThis.__cordisxPermissionPolicyReceiveV1 = undefined
+    vi.unstubAllGlobals()
     await rm(homeDir, { recursive: true, force: true })
   }
 })
