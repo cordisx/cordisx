@@ -209,7 +209,9 @@ export function installIndependentHostBindings(input: {
           if (channel === 'service-config') return envelope.operation === 'list'
           if (channel === 'marketplace') return true
           if (channel === 'owner-document') return envelope.operation === 'load'
-          if (channel === 'channel-actions') return (envelope as { action?: unknown }).action === 'snapshot'
+          if (channel === 'channel-actions') {
+            return ['snapshot', 'execution-defaults'].includes(String((envelope as { action?: unknown }).action))
+          }
           if (channel === 'managed-service-ui') {
             // Startup subscriptions are renderer-owned observations; the owner
             // confirms their cleanup before allowing the renderer to resume.

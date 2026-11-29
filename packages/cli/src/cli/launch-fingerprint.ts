@@ -9,6 +9,7 @@ function configurationIntent(source: string, excludePermissions = false): string
     for (
       const app of Object.values(config.apps ?? {}) as {
         profiles?: Record<string, {
+          chatExecution?: unknown
           management?: {
             revision?: number
             migrations?: unknown
@@ -19,6 +20,9 @@ function configurationIntent(source: string, excludePermissions = false): string
       }[]
     ) {
       for (const profile of Object.values(app.profiles ?? {})) {
+        // Live profile execution defaults are read from the service's settings
+        // authority; changing them does not require a new client or service.
+        delete profile.chatExecution
         if (profile.management) {
           // Runtime migration bookkeeping does not change the launched configuration.
           delete profile.management.revision

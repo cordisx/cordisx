@@ -970,6 +970,12 @@ export const createRuntimeManagerModel = (runtimeScope: RuntimeClosureScope): Ma
       lifetime: new AbortController().signal,
       live: () => !runtimeScope.disposed,
       run: (action, args) => runtimeScope.channelActionsBridge()!.run(action, args),
+      ...(runtimeScope.channelActionsBridge()!.executionReviewAvailable
+        ? {
+          runReviewedDefaults: (args: Record<string, unknown>, event: Event | undefined) =>
+            runtimeScope.channelActionsBridge()!.runReviewedExecutionDefaults(args, event),
+        }
+        : {}),
     }),
   }),
   iconThemePreferenceWritable: runtimeScope.iconThemePreferenceBridge()! !== undefined,

@@ -54,6 +54,7 @@ import { dispatchOwnerAdapterRpcOperation } from './owner-adapter-rpc.js'
 import { PermissionDecisionJournal } from './permission-decision-journal.js'
 import { createServiceRendererPermissionHistory } from './service-renderer-permission-history.js'
 import { createServiceRendererPermissionOnce } from './service-renderer-permission-once.js'
+import { createManagerRendererExecutionDefaults } from './manager-renderer-execution-defaults.js'
 
 export interface ProductionPluginManagementComposition {
   readonly handler: PluginManagementBridgeHandler
@@ -116,6 +117,12 @@ export async function openProductionPluginManagementComposition(input: {
   readonly rendererManagedServiceUI?: ManagerRendererChannel
   readonly rendererModelServices?: ManagerRendererChannel
   readonly rendererNativeCatalog?: ManagerRendererChannel
+  /** Host-owned profile execution settings, independent of the Channel graph. */
+  readonly rendererExecutionDefaults?: {
+    readonly proof: ManagerPermissionProofAuthority
+    readonly isCurrent: (context: import('./manager-renderer-sessions.js').ManagerRendererChannelContext) => boolean
+    readonly call: (operation: string, args: unknown) => Promise<unknown>
+  }
   /** Optional owner-created read-only Channel bridge; never enabled implicitly. */
   readonly rendererReadonlyChannel?: ManagerRendererChannel
   /** The Desktop owner supplies the same private participant and lifecycle registry. */
@@ -256,7 +263,7 @@ export async function openProductionPluginManagementComposition(input: {
       sessions: () => rendererSessions,
     })
     : undefined
-  const rendererChannelActions = input.rendererConfiguredChannelService && input.rendererReadonlyChannel
+  const channelActions = input.rendererConfiguredChannelService && input.rendererReadonlyChannel
     ? createManagerRendererChannelControl({
       profileId: input.profileId,
       generation: input.runtimeGeneration,
@@ -269,6 +276,14 @@ export async function openProductionPluginManagementComposition(input: {
       sessions: () => rendererSessions,
     })
     : input.rendererReadonlyChannel
+  const rendererChannelActions = input.rendererExecutionDefaults === undefined
+    ? channelActions
+    : createManagerRendererExecutionDefaults({
+      profileId: input.profileId,
+      generation: input.runtimeGeneration,
+      ...input.rendererExecutionDefaults,
+      ...(channelActions === undefined ? {} : { other: channelActions }),
+    })
   const credentialHandler = input.managerChannelCredentials
   const rendererCredentials = input.rendererConfiguredChannelService && credentialHandler
     ? createManagerRendererChannelCredentials({

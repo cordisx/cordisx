@@ -39,8 +39,14 @@ export class ChannelExecutionWorkflow {
       live?: () => boolean
       defaultsScope?: 'channel'
       run: ChannelManagerActionsApi['run']
+      runReviewedDefaults?: (input: Record<string, unknown>, event: Event | undefined) => Promise<
+        Awaited<ReturnType<ChannelManagerActionsApi['run']>>
+      >
     },
   ) {}
+  get serviceOwnedDefaults(): boolean {
+    return this.input.runReviewedDefaults !== undefined
+  }
   async read(sessionId: string | undefined, signal: AbortSignal): Promise<ChatExecutionReadbackV1> {
     signal.throwIfAborted()
     this.input.lifetime.throwIfAborted()
@@ -89,10 +95,16 @@ export class ChannelExecutionWorkflow {
       ...(typeof record.code === 'string' && /^[A-Z_]+$/u.test(record.code) ? { code: record.code } : {}),
     }
   }
-  async saveDefaults(settings: ChatExecutionSettingsV1, expectedRevision: number): Promise<ChatExecutionReadbackV1> {
+  async saveDefaults(
+    settings: ChatExecutionSettingsV1,
+    expectedRevision: number,
+    event?: Event,
+  ): Promise<ChatExecutionReadbackV1> {
     this.input.lifetime.throwIfAborted()
     if (this.input.live?.() === false) throw new Error('STALE_GENERATION')
-    const result = await this.input.run(this.defaultsSaveAction(), { settings, expectedRevision })
+    const result = this.input.runReviewedDefaults
+      ? await this.input.runReviewedDefaults({ settings, expectedRevision }, event)
+      : await this.input.run(this.defaultsSaveAction(), { settings, expectedRevision })
     this.input.lifetime.throwIfAborted()
     if (this.input.live?.() === false) throw new Error('STALE_GENERATION')
     if (result.status !== 'applied' || !result.execution) {

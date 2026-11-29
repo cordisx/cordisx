@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState, useSyncExternalStore } from 'react'
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import Schema from '@deepseek-ai/schemastery'
 import { Button } from 'tdesign-react'
 import type { ChatExecutionReadbackV1, ChatExecutionSettingsV1 } from '@cordisx/protocol/chat-execution-settings/v1'
@@ -8,6 +8,7 @@ import { parseChatExecutionSettings } from '../chat-execution-settings.js'
 import { HostSchemaFormPage } from './host-ui/SchemaForm.js'
 import { HostIcon } from './host-ui/HostIcon.js'
 import { ChannelSettingsDraft } from './channel-settings-draft.js'
+import { registerExecutionDefaultsButton } from './execution-defaults-review.js'
 
 const fieldIcons = {
   execution: 'content.key',
@@ -116,10 +117,15 @@ export function ChatExecutionForm(props: {
   readonly initial: ChatExecutionReadbackV1
   readonly draft?: ChannelSettingsDraft
   readonly defaultsScope?: 'channel'
+  readonly serviceOwnedDefaults?: boolean
   readonly locale: string
   readonly signal: AbortSignal
   readonly read: () => Promise<ChatExecutionReadbackV1>
-  readonly save: (settings: ChatExecutionSettingsV1, revision: number) => Promise<ChatExecutionReadbackV1>
+  readonly save: (
+    settings: ChatExecutionSettingsV1,
+    revision: number,
+    event?: Event,
+  ) => Promise<ChatExecutionReadbackV1>
   readonly onResult: (result: ChannelManagerFormOutcomeV1) => void
 }) {
   const zh = props.locale.startsWith('zh')
@@ -131,14 +137,43 @@ export function ChatExecutionForm(props: {
   const [valid, setValid] = useState(true)
   const [busy, setBusy] = useState(false)
   const lock = useRef(false)
+  const polling = useRef(false)
+  const readCurrent = useRef(props.read)
+  readCurrent.current = props.read
+  const unbindSaveButton = useRef<(() => void) | undefined>(undefined)
   const source = useMemo(() => schema(zh), [zh])
   const dirty = JSON.stringify(value) !== JSON.stringify(baseline)
-  const apply = async () => {
+  useEffect(() => {
+    if (!props.serviceOwnedDefaults) return
+    let live = true
+    const timer = setInterval(() => {
+      if (lock.current || polling.current || props.signal.aborted) return
+      polling.current = true
+      void readCurrent.current().then(latest => {
+        if (!live || props.signal.aborted || lock.current) return
+        const previous = draft.snapshot()
+        if (latest.revision <= previous.revision) return
+        if (JSON.stringify(previous.value) !== JSON.stringify(previous.baseline)) {
+          if (!previous.conflict) draft.markConflict()
+          return
+        }
+        setReadback(latest)
+        draft.commit(formValue(latest.settings), latest.revision)
+      }).catch(() => {/* A disconnected service will be checked again on the next interval. */}).finally(() => {
+        polling.current = false
+      })
+    }, 5_000)
+    return () => {
+      live = false
+      clearInterval(timer)
+    }
+  }, [draft, props.serviceOwnedDefaults, props.signal])
+  const apply = async (event?: Event) => {
     if (lock.current || props.signal.aborted || !valid || !dirty || conflict) return
     lock.current = true
     setBusy(true)
     try {
-      const latest = await props.save(toSettings(value), revision)
+      const latest = await props.save(toSettings(value), revision, event)
       if (props.signal.aborted) return
       const next = formValue(latest.settings)
       setReadback(latest)
@@ -210,6 +245,8 @@ export function ChatExecutionForm(props: {
                   ? zh
                     ? '继承通用默认配置；显式设置仅覆盖新频道对话。'
                     : 'Inherits general defaults; explicit fields override newly created Channel chats.'
+                  : props.serviceOwnedDefaults
+                  ? zh ? '用于核心服务新建的对话。' : 'Applies to new service-created chats.'
                   : zh
                   ? '只对新创建的对话生效。'
                   : 'Applies to newly created chats.'
@@ -241,11 +278,23 @@ export function ChatExecutionForm(props: {
                 {zh ? '撤销修改' : 'Undo changes'}
               </Button>
               <Button
-                type="submit"
+                ref={element => {
+                  unbindSaveButton.current?.()
+                  unbindSaveButton.current = element && props.serviceOwnedDefaults
+                    ? registerExecutionDefaultsButton(element, () => {
+                      const current = draft.snapshot()
+                      if (current.conflict || JSON.stringify(current.value) === JSON.stringify(current.baseline)) return
+                      return { settings: toSettings(current.value), expectedRevision: current.revision }
+                    })
+                    : undefined
+                }}
+                tag="button"
+                type="button"
                 theme="primary"
                 icon={<HostIcon token="action.save" />}
                 loading={busy}
                 disabled={busy || !valid || !dirty || conflict}
+                onClick={event => void apply(event.nativeEvent)}
               >
                 {zh ? '保存' : 'Save'}
               </Button>

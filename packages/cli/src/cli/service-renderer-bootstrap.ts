@@ -9,8 +9,7 @@ import { loadServiceRendererConfig } from './service-renderer-config.js'
 import { PluginActivationStore } from '../launcher/plugin-activation.js'
 import { loadPluginComposition } from '../launcher/plugin-composition.js'
 import type { PluginGenerationGraphLease } from '../launcher/plugin-generation-artifact-server.js'
-import { attachmentEqual } from '../launcher/renderer-lifecycle-peer.js'
-import type { RendererAttachmentIdentity } from '../launcher/renderer-lifecycle-peer.js'
+import { attachmentEqual, type RendererAttachmentIdentity } from '../launcher/renderer-lifecycle-peer.js'
 import type { PluginRuntimeMutation } from '../launcher/plugin-lifecycle-model.js'
 import type { PluginManagementRpcOperation } from '../launcher/management-rpc.js'
 import { createStandaloneRuntimeGraph } from '../launcher/standalone-runtime-graph.js'
@@ -842,6 +841,9 @@ export class ServiceRendererBootstrap {
             standaloneOwnerDocumentBindings: entry.identity ? this.documents.initial(context, entry) : [],
           }),
           pluginManagement: { profileId: this.input.profileId, token: 'renderer-binding-placeholder' },
+          ...(this.input.experimentalInstalledPermissionPolicy || configured !== undefined
+            ? { channelActionsBridgeToken: 'renderer-binding-placeholder' }
+            : {}),
           ...desktopPackageConfigBundleOptions(
             entry.desktopPackageConfigPlugins,
             this.input.desktopPackageConfigEnabled?.(),
@@ -849,7 +851,6 @@ export class ServiceRendererBootstrap {
           ...(configured === undefined ? {} : {
             channelManager: configured.projection,
             serviceCapabilityOwners: [configured.serviceOwner],
-            channelActionsBridgeToken: 'renderer-binding-placeholder',
             ...(this.input.experimentalChannelServiceConfig && configured.projection.service.writable
               ? { serviceConfigBridgeToken: 'renderer-binding-placeholder' }
               : {}),

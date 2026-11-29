@@ -17,6 +17,7 @@ import type { OwnerAdapterClient } from './owner-adapter-client.js'
 import { createOwnerAdapterGraphBootstrap } from './owner-adapter-graph-bootstrap.js'
 import { OwnerAdapterLaunchIntent } from './owner-adapter-launch-intent.js'
 import { createOwnerAdapterManagement } from './owner-adapter-management.js'
+import { createOwnerAdapterExecutionBridge } from './owner-adapter-execution-bridge.js'
 import { loadOwnerAdapterMutation } from './owner-adapter-mutation.js'
 import type { OwnerReconnectionSession } from './run-injected-host.js'
 import { type CordisXCliRuntime, pluginIdentities } from './run-support.js'
@@ -137,6 +138,7 @@ export async function createOwnerAdapterNativeSession(input: {
     })
     const lifecycleToken = randomBytes(32).toString('hex')
     const managementToken = randomBytes(32).toString('hex')
+    const executionToken = randomBytes(32).toString('hex')
     management = createOwnerAdapterManagement(owner)
     renderer = await buildRendererComposition(composition, stdout, {
       appId,
@@ -158,6 +160,7 @@ export async function createOwnerAdapterNativeSession(input: {
         registryEpoch: owner.snapshot.registryEpoch,
       },
       pluginManagement: { token: managementToken, profileId: selection.profileId },
+      channelActionsBridgeToken: executionToken,
       agentContextBridgeToken: context.token,
       productionGraph: true,
       ...(runtime.internalBuildRendererBundle === undefined
@@ -219,6 +222,7 @@ export async function createOwnerAdapterNativeSession(input: {
         },
       },
       agentContext: context.binding,
+      channelActionsBridge: createOwnerAdapterExecutionBridge(executionToken, owner),
       remotePluginLifecycle: {
         scope: { token: lifecycleToken, profileId: selection.profileId, generation },
         request: async envelope => await owner.lifecycle(envelope),

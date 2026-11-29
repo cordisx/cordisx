@@ -52,16 +52,21 @@ export function ChatExecutionPage(
         ? (
           <ChatExecutionForm
             initial={state.readback}
+            serviceOwnedDefaults={workflow.serviceOwnedDefaults}
             locale={locale}
             signal={state.signal}
             read={() => workflow.read(undefined, state.signal)}
-            save={(settings, revision) => workflow.saveDefaults(settings, revision)}
+            save={(settings, revision, event) => workflow.saveDefaults(settings, revision, event)}
             onResult={result => {
               notification?.api.show({
                 kind: 'chat.execution.settings',
                 type: result.status === 'applied' ? 'success' : 'error',
                 message: result.status === 'applied'
-                  ? zh ? '已保存，新建对话时使用。' : 'Saved for newly created chats.'
+                  ? workflow.serviceOwnedDefaults
+                    ? zh ? '已保存，新建服务对话时使用。' : 'Saved for new service-created chats.'
+                    : zh
+                    ? '已保存，新建对话时使用。'
+                    : 'Saved for newly created chats.'
                   : result.code === 'REVISION_CONFLICT'
                   ? zh ? '配置已变化，请重新读取后保存。' : 'Settings changed. Refresh before saving.'
                   : zh

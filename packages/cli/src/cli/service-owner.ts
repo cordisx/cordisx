@@ -61,6 +61,7 @@ import { ServiceOwnerPermissionConsumers } from './service-owner-permission-cons
 import { PermissionDecisionJournal } from './permission-decision-journal.js'
 import { createOwnerAdapterPermissionHistory } from './owner-adapter-permission-history.js'
 import { OwnerAdapterPermissionProof } from './owner-adapter-permission-proof.js'
+import { createOwnerAdapterExecutionDefaults } from './owner-adapter-execution-defaults.js'
 import { createOwnerAdapterPermissionPolicy } from './owner-adapter-permission-policy.js'
 import { createOwnerAdapterLifecycleReview } from './owner-adapter-lifecycle-review.js'
 import { createOwnerAdapterLifecyclePolicy } from './owner-adapter-lifecycle-policy.js'
@@ -380,6 +381,13 @@ export async function runServiceOwner(runtime: CordisXCliRuntime): Promise<void>
             dispatch: async request => await handlePluginLifecycleBindingRequest(adapterLifecycleHandler, request),
           })
           nativePermissionProof = new OwnerAdapterPermissionProof({ profileId, generation })
+          const nativeExecutionDefaults = createOwnerAdapterExecutionDefaults({
+            proof: nativePermissionProof,
+            call: async (operation, args) => {
+              if (!channel?.codex) throw new Error('EXECUTION_SETTINGS_UNAVAILABLE')
+              return await channel.codex(operation, args)
+            },
+          })
           const nativePermissionPolicy = createOwnerAdapterPermissionPolicy({
             homeDir,
             configPath,
@@ -451,6 +459,7 @@ export async function runServiceOwner(runtime: CordisXCliRuntime): Promise<void>
             },
             management: async (value, context) => {
               const operation = attachmentRecord(value)
+              if (operation.kind === 'execution-defaults') return await nativeExecutionDefaults(operation, context)
               if (operation.kind === 'permission-history' || operation.kind === 'plugin-authorization-history') {
                 return await permissionHistory(operation, context)
               }
@@ -671,6 +680,15 @@ export async function runServiceOwner(runtime: CordisXCliRuntime): Promise<void>
           rendererReadLifetimes: rendererBootstrap.readLifetimes,
           rendererManagedServiceUI: rendererManagedServiceUI.channel,
           rendererModelServices,
+          ...(rendererPermissionProof === undefined ? {} : {
+            rendererExecutionDefaults: {
+              proof: rendererPermissionProof,
+              isCurrent: (context: import('./manager-renderer-sessions.js').ManagerRendererChannelContext) =>
+                ownerOpen && !lifetime.signal.aborted
+                && rendererParticipants?.peer(context.rendererId)?.closed === false,
+              call: codex,
+            },
+          }),
           ...(rendererNativeCatalog === undefined ? {} : { rendererNativeCatalog }),
           ...(rendererReadonlyChannel === undefined
             ? {}

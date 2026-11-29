@@ -1,4 +1,4 @@
-import { randomBytes } from 'node:crypto'
+import { randomBytes, webcrypto } from 'node:crypto'
 import { writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { JSDOM } from 'jsdom'
@@ -16,6 +16,9 @@ import * as configLoader from '../packages/cli/src/launcher/config.js'
 import { PackagePluginConfigStore } from '../packages/cli/src/launcher/package-plugin-config.js'
 import { createPermissionPolicyRecord } from '../packages/cli/src/permissions.js'
 import { createManagerRendererLifecycleClient } from '../packages/cli/src/independent-manager/lifecycle-client.js'
+import { ManagerPermissionProofAuthority } from '../packages/cli/src/cli/manager-permission-proof-authority.js'
+import { createStandalonePermissionSigner } from '../packages/cli/src/independent-manager/standalone-permission-signer.js'
+import { ChatExecutionPreferences } from '../packages/cli/src/launcher/chat-execution-preferences.js'
 import { persistPermissionPolicies } from '../packages/cli/src/launcher/permission-rpc.js'
 import { RendererAttachmentRejected } from '../packages/cli/src/launcher/renderer-lifecycle-peer.js'
 import { backend as fixtureBackendSource } from './fixtures/service-mode-plugin.js'
@@ -83,6 +86,49 @@ function project(graph: ServiceRendererPrivateGraph) {
     initialStyleUrls: graph.initialStyleUrls.map(url => baseUrl + url.slice(graph.baseUrl.length)),
   }
 }
+
+it('keeps an empty Web seat current when service execution defaults change', async () => {
+  const proof = new ManagerPermissionProofAuthority({
+    profileId: 'default',
+    generation: 'fixture-owner',
+    isCurrent: () => true,
+  })
+  const f = await fixture({ protectProfileInputs: true, installedPermissionPolicy: true, permissionProof: proof })
+  const signer = await createStandalonePermissionSigner({
+    rendererId: f.handle.rendererId,
+    profileId: f.profileId,
+    generation: f.generation,
+  }, { crypto: webcrypto as unknown as Crypto })
+  const preferences = await ChatExecutionPreferences.open({
+    file: path.join(f.root, 'execution.json'),
+    configPath: f.configPath,
+    appId: 'codex',
+    profileId: f.profileId,
+  })
+  try {
+    expect(await f.call({ action: 'prepare' })).toMatchObject({ status: 'ok' })
+    const completed = await f.call({
+      action: 'complete',
+      managerOrigin: origin,
+      graphs: [],
+      permissionPublicKey: signer.publicKey,
+    }) as any
+    expect(completed.status).toBe('ok')
+    const bytes = await decodeManagerRendererBundle(completed.value.bundle)
+    try {
+      expect(bytes.toString('utf8')).toMatch(/channelActionsBridgeToken\s*:\s*["']renderer-binding-placeholder["']/u)
+    } finally {
+      bytes.fill(0)
+    }
+    await preferences.setDefaults({ execution: 'workspace-write' }, 0)
+    expect(await f.call({ action: 'status' })).toEqual({ status: 'ok', value: { status: 'ok', current: true } })
+  } finally {
+    await preferences.close()
+    signer.close()
+    await f.close()
+    proof.close()
+  }
+}, 30_000)
 
 it('projects an already-running managed backend into two isolated read-only renderer sessions', async () => {
   const f = await fixture({ managedBackend: true })

@@ -67,7 +67,7 @@ import { BrowserServiceConfigBridge } from './service-config-binding.js'
 import { createRuntimeModelProviders } from './runtime-model-providers.js'
 import { BrowserChannelCredentialBridge } from './channel-credential-binding.js'
 import { createStandaloneDesktopPackageConfigBridge } from './standalone-desktop-package-config-binding.js'
-import { BrowserChannelActionsBridge } from './channel-actions-binding.js'
+import { createRuntimeChannelActions } from './channel-actions-binding.js'
 import { prepareAgentContextBootstrap } from './agent-context-binding.js'
 import { prepareStandalonePolicyRuntime } from './standalone-policy-runtime.js'
 import { createRuntimePermissionStore } from './runtime-permission-store.js'
@@ -187,9 +187,7 @@ export async function start(
   const channelCredentialBridge = metadata.channelCredentialBridgeToken === undefined
     ? undefined
     : BrowserChannelCredentialBridge.connect(metadata.channelCredentialBridgeToken)
-  const channelActionsBridge = metadata.channelActionsBridgeToken === undefined
-    ? undefined
-    : BrowserChannelActionsBridge.connect(metadata.channelActionsBridgeToken, metadata.hostKind === 'standalone')
+  const channelActionsBridge = createRuntimeChannelActions(metadata, policyRuntime.signExecutionDefaults)
   const { lifecycleBridge, pluginManagementBinding } = createRuntimeManagementBindings(metadata, generation)
   const localDevelopment = new Map(plugins.flatMap(plugin =>
     plugin.development === undefined

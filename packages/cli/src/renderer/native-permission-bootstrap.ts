@@ -66,6 +66,10 @@ export async function prepareNativePermissionBootstrap(
       standalonePermissionSigner: {
         ...signer,
         sign: async (id, records) => ({ keyId, proof: await signer.sign(id, records) }),
+        signExecutionDefaults: async (id, settings, revision) => ({
+          keyId,
+          proof: await signer.signExecutionDefaults(id, settings, revision),
+        }),
         signOnce: async (id, review, plan, decision) => {
           const result = await signer.signOnce(id, review, plan, decision)
           return { ...result, proof: { keyId, proof: result.proof } }

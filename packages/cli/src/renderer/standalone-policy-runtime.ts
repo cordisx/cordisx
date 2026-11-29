@@ -36,6 +36,7 @@ export function prepareStandalonePolicyRuntime(metadata: CordisXRuntimeMetadata)
   return {
     metadata: safeMetadata,
     sign: standalonePermissionSigner?.sign,
+    signExecutionDefaults: standalonePermissionSigner?.signExecutionDefaults,
     dispose: () => {
       unbindLifecycle?.()
       once?.dispose()

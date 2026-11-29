@@ -20,6 +20,7 @@ import { normalizeWebRuntimeOnceProof, webRuntimeOnceProofBytes } from '../web-r
 import { lifecycleReviewProofBytes, normalizeLifecycleReviewProofPayload } from '../lifecycle-review-proof.js'
 import type { DeferredPermissionDecision } from '../permission-deferral.js'
 import { hostDomRuntimeOnceProofBytes, normalizeHostDomRuntimeOnceProof } from '../host-dom-runtime-once-proof.js'
+import { executionDefaultsProofBytes, normalizeExecutionDefaultsProof } from '../execution-defaults-proof.js'
 
 type Entry = {
   readonly signal: AbortSignal
@@ -78,6 +79,56 @@ export class ManagerPermissionProofAuthority {
     if (!this.current(context)) {
       this.retire(context.rendererId, entry)
       throw new Error('permission-proof-unavailable')
+    }
+  }
+
+  /** Accept only a fresh, exact user-reviewed change from this admitted document. */
+  authorizeExecutionDefaults(input: {
+    readonly context: ManagerRendererChannelContext
+    readonly requestId: string
+    readonly settings: unknown
+    readonly expectedRevision: number
+    readonly proof: unknown
+  }): boolean {
+    try {
+      const { context } = input
+      const entry = this.entries.get(context.rendererId)
+      if (
+        !entry || entry.signal !== context.signal || context.admitted !== true || !this.current(context)
+        || entry.used.size >= 4096 || !input.proof || typeof input.proof !== 'object' || Array.isArray(input.proof)
+      ) return false
+      const proof = input.proof as Record<string, unknown>
+      if (
+        Object.keys(proof).length !== 2 || Object.keys(proof).some(key => !['payload', 'signature'].includes(key))
+        || typeof proof.signature !== 'string' || !/^[A-Za-z0-9_-]{86}$/u.test(proof.signature)
+      ) return false
+      const signature = Buffer.from(proof.signature, 'base64url')
+      if (signature.length !== 64 || signature.toString('base64url') !== proof.signature) return false
+      const target = this.input.target ?? 'standalone'
+      const payload = normalizeExecutionDefaultsProof(proof.payload, target)
+      const requested = normalizeExecutionDefaultsProof({
+        ...payload,
+        settings: input.settings,
+        expectedRevision: input.expectedRevision,
+      }, target)
+      const now = (this.input.now ?? Date.now)()
+      if (
+        payload.rendererId !== context.rendererId || payload.profileId !== context.profileId
+        || payload.ownerGeneration !== context.ownerGeneration || payload.requestId !== input.requestId
+        || payload.expectedRevision !== requested.expectedRevision
+        || JSON.stringify(payload.settings) !== JSON.stringify(requested.settings)
+        || entry.used.has(payload.decisionId) || !Number.isSafeInteger(now)
+        || payload.issuedAt > now + 5_000 || now - payload.issuedAt > 60_000
+        || !verify('sha256', executionDefaultsProofBytes(payload, target), {
+          key: entry.key,
+          dsaEncoding: 'ieee-p1363',
+        }, signature)
+      ) return false
+      if (!this.current(context) || this.entries.get(context.rendererId) !== entry) return false
+      entry.used.add(payload.decisionId)
+      return true
+    } catch {
+      return false
     }
   }
 

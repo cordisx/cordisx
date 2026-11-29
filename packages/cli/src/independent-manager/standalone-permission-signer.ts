@@ -42,6 +42,7 @@ import {
 } from '../permission-deferral.js'
 import { lifecycleReviewProofBytes } from '../lifecycle-review-proof.js'
 import { serviceRendererReviewedInstallCapabilities } from '../service-renderer-capabilities.js'
+import { executionDefaultsProofBytes, normalizeExecutionDefaultsProof } from '../execution-defaults-proof.js'
 
 type Review = {
   readonly identity: { readonly id: string; readonly source: string }
@@ -276,6 +277,30 @@ export async function createStandalonePermissionSigner(
   }
   return {
     publicKey,
+    /** Host settings invoke this only after accepting the exact trusted save click. */
+    async signExecutionDefaults(requestId: string, settings: unknown, expectedRevision: number): Promise<unknown> {
+      if (closed) throw new Error('execution-review-unavailable')
+      const random = provider.getRandomValues(new Uint8Array(32))
+      const payload = normalizeExecutionDefaultsProof({
+        version: 1,
+        target,
+        rendererId: scope.rendererId,
+        profileId: scope.profileId,
+        ownerGeneration: scope.generation,
+        requestId,
+        decisionId: [...random].map(byte => byte.toString(16).padStart(2, '0')).join(''),
+        issuedAt: now(),
+        expectedRevision,
+        settings,
+      }, target)
+      const signature = await provider.subtle.sign(
+        { name: 'ECDSA', hash: 'SHA-256' },
+        pair.privateKey,
+        executionDefaultsProofBytes(payload, target),
+      )
+      if (closed) throw new Error('execution-review-unavailable')
+      return { payload, signature: base64url(new Uint8Array(signature)) }
+    },
     /** Called only after the Host lifecycle dialog accepts a trusted user event. */
     async signLifecycle(
       requestId: string,
