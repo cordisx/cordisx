@@ -292,6 +292,90 @@ describe('Codex Desktop Agent/Session transport', () => {
     transport.dispose()
   })
 
+  it('handles the current Desktop flattened events and leaves expanded permission requests to the App', async () => {
+    const view = new TestWindow()
+    const sent: Record<string, unknown>[] = []
+    const pin = CODEX_DESKTOP_AGENT_SESSION_TRANSPORT_PINS.find(item => item.buildNumber === '30866')!
+    install('window', view)
+    install('location', view.location)
+    install('codexWindowType', 'electron')
+    install('electronBridge', {
+      getSentryInitOptions: async () => ({ ...pin }),
+      sendMessageFromView: async (value: unknown) => {
+        const envelope = structuredClone(value) as Record<string, unknown>
+        sent.push(envelope)
+        const request = envelope.request as Record<string, unknown> | undefined
+        if (!request) return
+        const result = request.method === 'thread/start'
+          ? { thread: { id: 'current-thread' } }
+          : request.method === 'turn/start'
+          ? { turn: { id: 'current-turn' } }
+          : {}
+        queueMicrotask(() =>
+          view.message({ type: 'mcp-response', hostId: 'local', message: { id: request.id, result } })
+        )
+      },
+    })
+    const transport = await CodexDesktopAgentSessionTransport.connect(emptyRecovery())
+    if (!transport) throw new Error('transport unavailable')
+    const events: string[] = []
+    transport.onSessionEvent(event => events.push(event.type))
+    expect(await transport.create({ owner: nativeOwner, sessionId: 'current-session', options: { model: 'model' } }))
+      .toMatchObject({ status: 'accepted' })
+    expect(
+      await transport.submit({
+        sessionId: 'current-session',
+        message: user('current-message', 'hello'),
+        target: 'next-turn',
+        wakeup: true,
+      }),
+    ).toBe('accepted')
+    view.message({
+      type: 'mcp-notification',
+      hostId: 'local',
+      method: 'turn/started',
+      params: { threadId: 'current-thread', turn: { id: 'current-turn', status: 'inProgress' } },
+    })
+    view.message({
+      type: 'mcp-notification',
+      hostId: 'local',
+      method: 'item/agentMessage/delta',
+      params: { threadId: 'current-thread', turnId: 'current-turn', itemId: 'answer', delta: 'OK' },
+    })
+    view.message({
+      type: 'mcp-notification',
+      hostId: 'local',
+      method: 'item/completed',
+      params: {
+        threadId: 'current-thread',
+        turnId: 'current-turn',
+        item: { type: 'agentMessage', id: 'answer', text: 'OK' },
+      },
+    })
+    const permission = view.message({
+      type: 'mcp-request',
+      hostId: 'local',
+      request: { id: 7, method: 'item/permissions/requestApproval', params: { threadId: 'current-thread' } },
+    })
+    expect(permission.defaultPrevented).toBe(false)
+    const legacy = view.message({
+      type: 'mcp-request',
+      hostId: 'local',
+      request: { id: 8, method: 'execCommandApproval', params: { threadId: 'current-thread' } },
+    })
+    expect(legacy.defaultPrevented).toBe(false)
+    expect(sent.some(envelope => envelope.type === 'mcp-response')).toBe(false)
+    view.message({
+      type: 'mcp-notification',
+      hostId: 'local',
+      method: 'turn/completed',
+      params: { threadId: 'current-thread', turn: { id: 'current-turn', status: 'completed' } },
+    })
+    await settle()
+    expect(events).toEqual(['turn/start', 'step/start', 'assistant/chunk', 'assistant/message', 'step/end', 'turn/end'])
+    transport.dispose()
+  })
+
   it('fails closed outside the exact audited Desktop build', async () => {
     const view = new TestWindow()
     install('window', view)
@@ -834,7 +918,9 @@ it('passes explicit native project identity or null and verifies returned task m
   let wrongProject = false
   let sequence = 0
   const bridge = {
-    getSentryInitOptions: async () => ({ ...CODEX_DESKTOP_AGENT_SESSION_TRANSPORT_PINS.at(-1)! }),
+    getSentryInitOptions: async () => ({
+      ...CODEX_DESKTOP_AGENT_SESSION_TRANSPORT_PINS.find(pin => pin.buildNumber === '8109')!,
+    }),
     sendMessageFromView: async (value: any) => {
       const request = value.request
       if (value.type !== 'mcp-request') return

@@ -47,6 +47,12 @@ export const CODEX_DESKTOP_AGENT_SESSION_TRANSPORT_PINS = Object.freeze(
       buildFlavor: 'prod',
       hostId: 'local',
     }),
+    Object.freeze({
+      appVersion: '26.1120.50957',
+      buildNumber: '30866',
+      buildFlavor: 'prod',
+      hostId: 'local',
+    }),
   ] as const,
 )
 /** Historical first audited pin, retained for existing callers and fixtures. */
@@ -622,7 +628,10 @@ export class CodexDesktopAgentSessionTransport implements CordisXPrivateAgentDri
       return
     }
     if (type === 'mcp-notification') {
-      this.receiveNotification(object(envelope?.message) ?? object(envelope?.notification))
+      this.receiveNotification(
+        object(envelope?.message) ?? object(envelope?.notification)
+          ?? (this.pin.buildNumber === '30866' ? envelope : undefined),
+      )
       return
     }
     if (type === 'mcp-request') this.receiveServerRequest(event, object(envelope?.request) ?? object(envelope?.message))
@@ -929,6 +938,12 @@ export class CodexDesktopAgentSessionTransport implements CordisXPrivateAgentDri
   }
 
   private isApprovalMethod(method: string): boolean {
+    // Expanded permissions and legacy approvals use different response schemas.
+    // Leave these requests to the native App instead of sending a v2 decision.
+    if (
+      this.pin.buildNumber === '30866'
+      && ['item/permissions/requestApproval', 'execCommandApproval', 'applyPatchApproval'].includes(method)
+    ) return false
     return method === 'item/commandExecution/requestApproval'
       || method === 'item/fileChange/requestApproval'
       || method === 'item/permissions/requestApproval'

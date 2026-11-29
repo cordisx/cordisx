@@ -125,3 +125,24 @@ Schema SHA-256 values from that installed binary:
 This audit supports an exact transport pin, not a version range. Mocked native
 transport tests and schema inspection are not real-App acceptance. The combined
 Leader CLI delegation still requires isolated production runtime verification.
+
+## Desktop 30866 audit
+
+Desktop `26.1120.50957`, build `30866`, uses the same preload request and
+response envelopes, but publishes app-server notifications with `method` and
+`params` directly on the notification envelope. This exact build pin handles
+both that form and the earlier nested form. The bundled `codex-cli
+0.171.0-alpha.13.2` experimental schemas retain the model, provider, cwd,
+thread and turn fields used by this transport. The generated SHA-256 values are
+`1d41b8b95bcd810592eb66a1f2a12479543b3f50b9e5fc4a46c860c44333205c`
+for `ThreadStartParams`,
+`2ed0761016b875a232c114e9618b21b7250fb49f41e5c005f2edc3c5ecdbd0ba`
+for `ThreadStartResponse`, and
+`b64078d4310cb1fa591c7f63344bed6b8c08d216f9f81d86c00045136187a2b6`
+for `TurnStartParams`.
+
+This pin does not enable project-bound Agent Sessions. Expanded-permission and
+legacy approval requests use different response schemas and remain with the
+native App; CordisX does not intercept them with a v2 approval decision. The
+source and schema audit and controlled bridge tests do not, by themselves, prove
+real-App session creation, turn completion, or approval handling.

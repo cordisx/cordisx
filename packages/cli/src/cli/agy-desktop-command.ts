@@ -1,4 +1,5 @@
 import { execFile, spawn } from 'node:child_process'
+import { createHash } from 'node:crypto'
 import { access, constants, realpath } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
@@ -13,6 +14,7 @@ import type { CordisXCliRuntime } from './run-runtime.js'
 import { agyGatewayRoot } from './terminal-shared-service.js'
 import { assertAgyGatewayPolicy } from './terminal-agy-policy.js'
 import { resolveClient } from './terminal-client-check.js'
+import { prepareAgyDesktopShell } from './agy-desktop-shell.js'
 
 export interface AgyDesktopProcess {
   resolve(explicit: string | undefined, cwd: string, env: NodeJS.ProcessEnv): Promise<string>
@@ -27,6 +29,16 @@ export function supportsAgyAppGatewayVersion(value: unknown): boolean {
   if (!match) return false
   const major = Number(match[1]), minor = Number(match[2])
   return major > 2 || major === 2 && minor >= 15
+}
+
+/** Fail closed if an App update changes how its local login shell is imported. */
+export function supportsAgyAppShellCaptureContract(digests: readonly string[]): boolean {
+  const audited = [
+    'a6cd83287d7d1eaeab7af450e5af3eff960a2869e7eabd5ce1d8ce8459e87dcd',
+    'bd08603ee9c210dd0eebb5e5eb2124522660f198b2e12f53a4fbd2c9763a6e44',
+    '8d5c6ec4ff5c5f879a01b4275fc91c91fb5797ffa2f92af9c94ebda30c2da3f8',
+  ]
+  return digests.length === audited.length && audited.every((value, index) => digests[index] === value)
 }
 
 const desktopProcess: AgyDesktopProcess = {
@@ -52,16 +64,33 @@ const desktopProcess: AgyDesktopProcess = {
     const dir = path.dirname(executable)
     const archives = [path.resolve(dir, '../Resources/app.asar'), path.join(dir, 'resources/app.asar')]
     let info: { name?: unknown; version?: unknown } | undefined
+    let selectedArchive: string | undefined
     for (const archive of archives) {
       try {
         info = JSON.parse(extractFile(archive, 'package.json').toString('utf8'))
-        if (info?.name === 'antigravity') break
+        if (info?.name === 'antigravity') {
+          selectedArchive = archive
+          break
+        }
         info = undefined
       } catch { /* Try the next official installation layout. */ }
     }
     if (!info) throw new Error('Cannot verify the Antigravity App version needed for a gateway service')
     if (!supportsAgyAppGatewayVersion(info.version)) {
       throw new Error('Antigravity App 2.15.0 or newer is required for a gateway service')
+    }
+    try {
+      if (
+        !selectedArchive || !supportsAgyAppShellCaptureContract([
+          'dist/languageServer.js',
+          'dist/loginShellEnv.js',
+          'dist/loginShellPolicy.js',
+        ].map(file => createHash('sha256').update(extractFile(selectedArchive!, file)).digest('hex')))
+      ) throw new Error('Unsupported shell environment contract')
+    } catch {
+      throw new Error(
+        'Cannot verify how this Antigravity App imports its shell environment; selected service was not started',
+      )
     }
   },
   async running(executable) {
@@ -124,8 +153,10 @@ export async function runAgyDesktopCommand(
   ) throw new Error('Unsupported Antigravity App launch option')
   const cwd = runtime.cwd ?? process.cwd(), base = runtime.env ?? process.env
   let env: NodeJS.ProcessEnv = { ...base }
+  let configHome: string | undefined
   if (options.service) {
     const configPath = resolveHomeConfigPath({ env, ...(runtime.homedir ? { homedir: runtime.homedir } : {}) })
+    configHome = path.dirname(configPath)
     const config = await loadHomeConfig(configPath)
     const service = servicesForApp(config.providers, 'agy').find(item => item.id === options.service)
     if (!service) throw new Error('Antigravity App requires an enabled compatible shared model service')
@@ -164,6 +195,7 @@ export async function runAgyDesktopCommand(
   if (await desktop.running(executable)) {
     throw new Error('Antigravity App is already running; quit it before launching with a selected service')
   }
+  if (configHome !== undefined) env = await prepareAgyDesktopShell(env, cwd, configHome)
   const pid = await desktop.launch(executable, cwd, env, invocation.action === 'run')
   ;(runtime.stdout ?? console.log)(`[cordisx] launched Antigravity App (pid ${pid}); choose a model in the App`)
 }

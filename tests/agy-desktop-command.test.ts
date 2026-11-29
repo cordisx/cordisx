@@ -4,7 +4,10 @@ import path from 'node:path'
 import { afterEach, expect, it, vi } from 'vitest'
 import { runCordisXCli } from '../packages/cli/src/cli/run.js'
 import { createDefaultHomeConfig } from '../packages/cli/src/config/home-config.js'
-import { supportsAgyAppGatewayVersion } from '../packages/cli/src/cli/agy-desktop-command.js'
+import {
+  supportsAgyAppGatewayVersion,
+  supportsAgyAppShellCaptureContract,
+} from '../packages/cli/src/cli/agy-desktop-command.js'
 
 const roots: string[] = []
 afterEach(async () => {
@@ -30,7 +33,9 @@ async function fixture(models: string[] = ['model-one', 'model-two']) {
   })
   await writeFile(file, raw, { mode: 0o600 })
   const env = {
-    ...process.env,
+    PATH: process.env.PATH,
+    HOME: root,
+    ...(process.platform === 'win32' ? {} : { SHELL: '/bin/sh' }),
     CORDISX_HOME: root,
     AGY_LLM_GATEWAY_HEADERS: 'stale',
     GOOGLE_GEMINI_BASE_URL: 'https://stale.example',
@@ -76,6 +81,17 @@ it('requires a known App version with enterprise gateway support', () => {
   expect(supportsAgyAppGatewayVersion('2.15.0')).toBe(true)
   expect(supportsAgyAppGatewayVersion('3.0.0')).toBe(true)
   expect(supportsAgyAppGatewayVersion('unknown')).toBe(false)
+})
+
+it('rejects an unrecognized App shell environment contract', () => {
+  const audited = [
+    'a6cd83287d7d1eaeab7af450e5af3eff960a2869e7eabd5ce1d8ce8459e87dcd',
+    'bd08603ee9c210dd0eebb5e5eb2124522660f198b2e12f53a4fbd2c9763a6e44',
+    '8d5c6ec4ff5c5f879a01b4275fc91c91fb5797ffa2f92af9c94ebda30c2da3f8',
+  ]
+  expect(supportsAgyAppShellCaptureContract(audited)).toBe(true)
+  expect(supportsAgyAppShellCaptureContract([audited[0]!, 'changed', audited[2]!])).toBe(false)
+  expect(supportsAgyAppShellCaptureContract(audited.slice(0, 2))).toBe(false)
 })
 
 it('allows an App gateway without a model catalog and refuses to alter a running App', async () => {

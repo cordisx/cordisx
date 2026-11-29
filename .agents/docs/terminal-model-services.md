@@ -68,6 +68,16 @@ model: select the model inside Antigravity. An already-running App is not
 restarted. Administrator gateway policy takes precedence; conflicting policy
 prevents an explicitly selected service from starting.
 
+For a selected App service, CordisX preserves the login-shell environment and
+pins the gateway after reading it so that older shell exports cannot override the
+selected service. `PATH` and proxy settings remain available to the App, and
+changes to the shell environment take effect on the next launch. CordisX also
+keeps a non-secret shell helper in its runtime directory while the App may need
+it. If the App's shell-environment contract cannot be verified, service
+selection fails before launch rather than silently using another gateway.
+This revision audits the shell integration shipped with Antigravity App 2.36.0;
+to use a selected service, other builds must contain the same audited integration.
+
 DeepSeek Harness accepts the supported declared provider protocols through its
 `headless` and `acp` profiles, and an explicit `--patch` cannot override a
 selected CordisX service. The shipped CLI does not include an interactive TUI

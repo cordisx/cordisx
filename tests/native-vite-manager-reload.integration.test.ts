@@ -77,9 +77,11 @@ it(
       window.crypto.randomUUID = randomUUID
       window.fetch = async () => ({ ok: false, status: 503, text: async () => '' })
       window.fixtureHot = hot
+      let rejectReplacement = false
       // Substitute browser ESM imports only; retain the generated reload callback,
       // real Vite WebSocket protocol, runtime, Manager and fiber transactions.
       window.fixtureImport = async (url: string) => {
+        if (rejectReplacement) throw new Error('synthetic replacement failure')
         const wrapper = await request(url)
         const descriptor = JSON.parse(wrapper.match(/const plugin = (\{[^\n]+\});/)![1])
         return {
@@ -139,6 +141,16 @@ it(
       expect(applies).toBe(1)
       const runtime = window.__cordisxRuntime
       const previous = runtime.activePluginGeneration().plugins[0].moduleGeneration
+      const status = vi.spyOn(runtime, 'updateLocalDevelopmentStatus')
+      const consoleError = vi.spyOn(window.console, 'error').mockImplementation(() => {})
+      rejectReplacement = true
+      listeners.get('cordisx:replace-plugin')!({ pluginId: 'manager-demo', timestamp: Date.now() })
+      await vi.waitFor(() => expect(status).toHaveBeenCalledWith(expect.objectContaining({ state: 'failed' })))
+      expect(runtime.activePluginGeneration().plugins[0].moduleGeneration).toBe(previous)
+      rejectReplacement = false
+      listeners.get('cordisx:replace-plugin')!({ pluginId: 'manager-demo', timestamp: Date.now() + 1 })
+      await vi.waitFor(() => expect(status).toHaveBeenLastCalledWith(expect.objectContaining({ state: 'ready' })))
+      consoleError.mockRestore()
       window.document.querySelector('[data-cordisx-manager-trigger]').click()
       await vi.waitFor(() => expect(window.document.querySelector('[data-unified-plugins-page]')).not.toBeNull())
       const reload = window.document.querySelector('[data-unified-plugins-page] button[aria-label="Reload plugin"]')

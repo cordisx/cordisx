@@ -26,6 +26,7 @@ export class NativeViteDevelopmentClient {
   private queue: Promise<unknown> = Promise.resolve()
   private stopped = false
   private plugins: ViteDevelopmentPlugin[]
+  private readonly replacementRevisions = new Map<string, number>()
 
   constructor(
     private readonly metadata: Metadata,
@@ -101,6 +102,25 @@ export class NativeViteDevelopmentClient {
     const channel = this.certifiedPermissionChannel ?? this.runtime?.releaseCertifiedPermissionChannel()
     this.certifiedPermissionChannel = undefined
     return channel
+  }
+
+  beginPluginReplacement(pluginId: string): number {
+    const revision = (this.replacementRevisions.get(pluginId) ?? 0) + 1
+    this.replacementRevisions.set(pluginId, revision)
+    return revision
+  }
+
+  finishPluginReplacement(pluginId: string, revision: number, error?: unknown): void {
+    if (this.stopped || this.replacementRevisions.get(pluginId) !== revision) return
+    const development = this.plugins.find(item => item.plugin.id === pluginId)?.plugin.development
+    if (this.runtime === undefined || development === undefined) return
+    const { error: _previousError, ...lastGood } = development
+    const message = error instanceof Error ? error.message : 'Local development update failed'
+    this.runtime.updateLocalDevelopmentStatus({
+      ...lastGood,
+      state: error === undefined ? 'ready' : 'failed',
+      ...(error === undefined ? {} : { error: message.slice(0, 2000) }),
+    })
   }
 
   update(artifact: ViteDevelopmentPlugin): Promise<void> {
