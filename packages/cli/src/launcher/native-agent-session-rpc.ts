@@ -12,6 +12,10 @@ import { type OwnerDocumentIdentity, OwnerDocumentStore, type OwnerDocumentStore
 
 const CONTRACT = 'cordisx.native-agent-session/v1'
 const INDEX = 'native-session-index'
+const policySessionCache = new Map<
+  string,
+  { readonly revision: number; readonly checkedAt: number; readonly ids: readonly string[] }
+>()
 export function issueNativeSessionHostToken(input: { secret: string; profileId: string; generation: string }): string {
   return createHmac('sha256', input.secret).update(
     JSON.stringify(['cordisx.native-session-host/v1', input.profileId, input.generation]),
@@ -181,7 +185,7 @@ export async function nativeSessionOwnerMatchesDefinition(input: {
   }
 }
 
-/** List only the owner's valid persisted Sessions, without exposing native thread bindings. */
+/** Settings-only owner Session IDs, cached briefly; permission writes revalidate each binding. */
 export async function nativeSessionOwnerSessionIds(input: {
   readonly homeDir: string
   readonly profileId: string
@@ -196,14 +200,37 @@ export async function nativeSessionOwnerSessionIds(input: {
     if (!Array.isArray(entries) || entries.length > 48) return []
     const ids = entries.map(value => id(value))
     if (new Set(ids).size !== ids.length) return []
+    const cacheKey = createHash('sha256').update(JSON.stringify([
+      input.homeDir,
+      input.profileId,
+      input.identity.source,
+      input.identity.pluginId,
+    ])).digest('hex')
+    const cached = policySessionCache.get(cacheKey)
+    const age = cached ? Date.now() - cached.checkedAt : -1
+    if (cached && cached.revision === index.snapshot.revision && age >= 0 && age < 30_000) {
+      return [...cached.ids]
+    }
     const valid: string[] = []
+    let complete = true
     for (const sessionId of ids) {
       const saved = await store.load(scope, key(sessionId))
-      if (saved.status !== 'loaded') continue
+      if (saved.status !== 'loaded') {
+        complete = false
+        continue
+      }
       try {
         parsed(saved.snapshot.value, sessionId)
         valid.push(sessionId)
-      } catch { /* An incomplete or corrupt Session is not a policy target. */ }
+      } catch {
+        complete = false /* An incomplete or corrupt Session is not a policy target. */
+      }
+    }
+    if (complete) {
+      if (!policySessionCache.has(cacheKey) && policySessionCache.size >= 256) {
+        policySessionCache.delete(policySessionCache.keys().next().value!)
+      }
+      policySessionCache.set(cacheKey, { revision: index.snapshot.revision, checkedAt: Date.now(), ids: [...valid] })
     }
     return valid
   } catch {
@@ -297,6 +324,19 @@ export class NativeAgentSessionBridge {
             current: () => this.input.principalAllowed(principal),
           }),
       })
+    }
+    if (request.operation === 'native-session-list' && request.projection !== undefined) {
+      if (request.projection !== 'policy-targets') throw new Error('native Session projection invalid')
+      const index = await load(INDEX)
+      const entries = index === undefined ? [] : record(index.value).sessionIds
+      if (!Array.isArray(entries) || entries.length > 48) throw new Error('native Session index invalid')
+      const ids = entries.map(value => id(value))
+      if (new Set(ids).size !== ids.length || !this.input.principalAllowed(principal)) {
+        throw new Error('native Session index invalid')
+      }
+      // Settings targets are only hints. The owner checks the actual binding
+      // again before accepting any permission decision.
+      return ids.map(sessionId => ({ sessionId }))
     }
     // Older interrupted creates may have committed the binding before its required
     // marker. Read the existing Host-owned intents to restore only that restriction.

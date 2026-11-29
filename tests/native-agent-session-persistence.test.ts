@@ -65,6 +65,8 @@ test('native binding and recovery-afterward ledger share authenticated locked pe
     )
       .toBe(false)
     await call('native-session-save-binding', { threadId: 'original-native-thread', completedTurns: 1 })
+    expect(await call('native-session-list', { projection: 'policy-targets' }))
+      .toEqual([{ sessionId: 'original-session' }])
     expect(
       await nativeSessionOwnerHasSession({
         homeDir: home,
@@ -76,6 +78,14 @@ test('native binding and recovery-afterward ledger share authenticated locked pe
       .toBe(true)
     expect(await nativeSessionOwnerSessionIds({ homeDir: home, profileId: principal.profileId, identity }))
       .toEqual(['original-session'])
+    const cachedReads = vi.spyOn(OwnerDocumentStore.prototype, 'load')
+    try {
+      expect(await nativeSessionOwnerSessionIds({ homeDir: home, profileId: principal.profileId, identity }))
+        .toEqual(['original-session'])
+      expect(cachedReads).toHaveBeenCalledTimes(1)
+    } finally {
+      cachedReads.mockRestore()
+    }
     expect(
       await nativeSessionOwnerSessionIds({
         homeDir: home,
@@ -211,6 +221,13 @@ test('refreshes native settings targets for the owning plugin and stops polling 
     })
     await vi.advanceTimersByTimeAsync(0)
     expect(onSessions).toHaveBeenLastCalledWith(['session-a'])
+    expect(request).toHaveBeenLastCalledWith(
+      'candidate-token',
+      expect.objectContaining({
+        operation: 'native-session-list',
+        projection: 'policy-targets',
+      }),
+    )
     records = [{ sessionId: 'session-a' }, { sessionId: 'session-b' }]
     await vi.advanceTimersByTimeAsync(5_000)
     expect(onSessions).toHaveBeenLastCalledWith(['session-a', 'session-b'])

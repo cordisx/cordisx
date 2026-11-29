@@ -59,9 +59,10 @@ export class NativeAgentSessionPersistence implements CordisXSessionEventPersist
       if (pending || this.closed || this.owners.get(key) !== client || !client.active() || !client.onSessions) return
       pending = true
       try {
-        const records = await this.call(client.principal, 'native-session-list', {}) as readonly {
+        const records = await this.call(client.principal, 'native-session-list', {
+          projection: 'policy-targets',
+        }) as readonly {
           sessionId: string
-          requiredTaskOperationId?: string
         }[]
         if (
           this.closed || this.owners.get(key) !== client || !client.active() || !Array.isArray(records)
