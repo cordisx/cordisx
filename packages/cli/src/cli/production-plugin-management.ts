@@ -59,6 +59,8 @@ export interface ProductionPluginManagementComposition {
   readonly handler: PluginManagementBridgeHandler
   /** Owner-only Manager portion of a wider profile mutation barrier. */
   readonly fenceManagers?: () => Promise<{ isCurrent(): boolean; release(): boolean; fence(): void }>
+  /** Lifecycle already fences native clients; retire only Web participants. */
+  readonly quiesceManagersForLifecycle?: () => Promise<{ isCurrent(): boolean; release(): boolean; fence(): void }>
   readonly fenceAdapterPermissionOrigin?: (rendererId: string) => Promise<ManagerOriginFence>
   readonly lifecycleParticipants?: {
     hasLive(): boolean
@@ -485,6 +487,10 @@ export async function openProductionPluginManagementComposition(input: {
       },
     }),
     ...(input.rendererParticipants === undefined ? {} : {
+      quiesceManagersForLifecycle: async () => {
+        if (closed || input.mode !== 'service') throw new Error('manager-consumer-fence-unavailable')
+        return await fenceManagerConsumers({ sessions: rendererSessions, participants: input.rendererParticipants! })
+      },
       fenceManagers: async () => {
         if (closed) throw new Error('manager-consumer-fence-unavailable')
         return await fenceManagerConsumers({

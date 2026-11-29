@@ -24,7 +24,15 @@ import {
 } from '../../packages/cli/src/cli/manager-renderer-sessions.js'
 import { createProductionManagedServiceLifecycle } from '../../packages/cli/src/cli/production-managed-services.js'
 import { createManagerManagedServiceUIBridge } from '../../packages/cli/src/cli/manager-managed-service-ui.js'
-import { reserveServiceOwnerLifecycle } from '../../packages/cli/src/cli/service-owner-lifecycle-fence.js'
+import {
+  includeClientLifecycleFence,
+  reserveServiceOwnerLifecycle,
+} from '../../packages/cli/src/cli/service-owner-lifecycle-fence.js'
+import {
+  requiresManagerLifecycleQuiescence,
+  reserveQuiescedManagerLifecycle,
+} from '../../packages/cli/src/cli/service-owner-lifecycle-quiescence.js'
+import { fenceManagerConsumers } from '../../packages/cli/src/cli/manager-consumer-fence.js'
 import { ServiceOwnerLifecycleRuntime } from '../../packages/cli/src/cli/service-owner-lifecycle-runtime.js'
 import {
   createDefaultHomeConfig,
@@ -96,6 +104,7 @@ export async function fixture(
     installedPermissionPolicy?: boolean
     browserManagement?: boolean
     coordinateLifecycle?: boolean
+    quiesceUnsupportedForNative?: boolean
     projectPluginConfig?: Pick<DesktopManagerConfigProjection, 'project' | 'clear'>
     selectedConfiguredPlugins?: ConstructorParameters<typeof ServiceRendererBootstrap>[0]['selectedConfiguredPlugins']
     nativeSessions?: () => OwnerAdapterSessions | undefined
@@ -355,6 +364,37 @@ export async function fixture(
     ? new ServiceOwnerLifecycleRuntime({
       runtime: managed,
       reserve: mutation => {
+        if (options.quiesceUnsupportedForNative && options.nativeSessions?.()) {
+          return (async () => {
+            const native = await options.nativeSessions!()!.reserveForLifecycle()
+            try {
+              if (!sessions?.hasLiveRenderers()) return includeClientLifecycleFence(native)
+              if ('originRendererId' in native && await requiresManagerLifecycleQuiescence(homeDir, mutation)) {
+                const web = await reserveQuiescedManagerLifecycle({
+                  quiesce: async () => await fenceManagerConsumers({ sessions, participants }),
+                  managedUI,
+                })
+                return includeClientLifecycleFence(native, web)
+              }
+              const web = await reserveServiceOwnerLifecycle({
+                mutation,
+                management: {
+                  hasLive: () => sessions.hasLiveRenderers(),
+                  admitted: peer => sessions.hasAdmittedPeer(peer),
+                  reserveWrites: async () => await sessions.suspendMutationsForLifecycle(),
+                },
+                bootstrap,
+                managedUI,
+                lifecycle,
+                participants,
+              })
+              return includeClientLifecycleFence(native, web)
+            } catch (error) {
+              if (!native.release()) native.fence()
+              throw error
+            }
+          })()
+        }
         if (!sessions?.hasLiveRenderers()) return undefined
         return reserveServiceOwnerLifecycle({
           mutation,

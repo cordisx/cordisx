@@ -1,10 +1,11 @@
 import { pathToFileURL } from 'node:url'
-import { createHash, webcrypto } from 'node:crypto'
+import { createHash, randomBytes, webcrypto } from 'node:crypto'
 import { readFile, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { expect, it } from 'vitest'
 import { createOwnerAdapterLifecyclePolicy } from '../packages/cli/src/cli/owner-adapter-lifecycle-policy.js'
 import { createOwnerAdapterLifecycleReview } from '../packages/cli/src/cli/owner-adapter-lifecycle-review.js'
+import { decodeManagerRendererBundle } from '../packages/cli/src/cli/manager-renderer-bundle-codec.js'
 import { fenceAdapterOrigin } from '../packages/cli/src/cli/manager-origin-fence.js'
 import { ManagerPermissionProofAuthority } from '../packages/cli/src/cli/manager-permission-proof-authority.js'
 import { OwnerAdapterSessions } from '../packages/cli/src/cli/owner-adapter-sessions.js'
@@ -29,6 +30,7 @@ it.each([
   { withWeb: false, capabilities: ['models.read'], once: undefined },
   { withWeb: true, capabilities: ['models.read'], once: undefined },
   { withWeb: false, capabilities: ['tasks.catalog.read'], once: undefined },
+  { withWeb: true, capabilities: ['tasks.catalog.read'], once: undefined },
   { withWeb: false, capabilities: ['models.read', 'tasks.catalog.read'], once: undefined },
   { withWeb: false, capabilities: ['models.read', 'tasks.catalog.read', 'tasks.create'], once: undefined },
   { withWeb: false, capabilities: ['models.read', 'tasks.catalog.read'], once: 'tasks.catalog.read' },
@@ -49,6 +51,7 @@ it.each([
     nativeSessions: () => native,
     browserManagement: withWeb,
     coordinateLifecycle: withWeb,
+    quiesceUnsupportedForNative: withWeb && capabilities.some(capability => capability !== 'models.read'),
     installedPermissionPolicy: true,
     permissionProof: proof,
   })
@@ -207,6 +210,7 @@ it.each([
       requestId: 'native-model-apply',
       request: { ...scope, requestId: 'native-model-apply', decision },
     }).finally(() => done = true)
+    let webQuiesced = false
     const webWorker = (async () => {
       if (!withWeb) return
       let webStage: any
@@ -216,7 +220,15 @@ it.each([
         if (!command) continue
         const payload = command.payload
         let value: unknown
-        if (command.method === 'prepare') value = payload
+        if (command.method === 'quiesce') {
+          value = {
+            fenceId: payload.fenceId,
+            rendererId: f.handle.rendererId,
+            ownerGeneration: f.generation,
+            quiesced: true,
+          }
+          webQuiesced = true
+        } else if (command.method === 'prepare') value = payload
         else if (command.method === 'stage') {
           webStage = payload
           const binding = payload.ownerDocumentBindings.find((entry: any) => entry.pluginId === staged.manifest.id)
@@ -280,6 +292,10 @@ it.each([
             value,
           }),
         ).toMatchObject({ status: 'ok' })
+        if (webQuiesced) {
+          expect(await f.sessions.close(f.invocation)).toBe(true)
+          return
+        }
       }
     })()
     let stage: any
@@ -390,6 +406,47 @@ it.each([
         decision: capability === once ? 'allow-once' : 'allow-persistent',
       }))),
     }])
+    if (webQuiesced) {
+      const browserSessionId = randomBytes(32).toString('hex')
+      const handle = (await f.sessions.open(f.gateway, browserSessionId))!
+      const invocation = { gateway: f.gateway, browserSessionId, handle }
+      const prepared = await f.sessions.call(invocation, 'manager-bootstrap', { action: 'prepare' }) as any
+      expect(prepared.status).toBe('ok')
+      expect(prepared.value.privateGraphs).toEqual([])
+      const nextSigner = await createStandalonePermissionSigner({
+        rendererId: handle.rendererId,
+        profileId: f.profileId,
+        generation: f.generation,
+      }, { crypto: webcrypto as unknown as Crypto })
+      try {
+        const completed = await f.sessions.call(invocation, 'manager-bootstrap', {
+          action: 'complete',
+          managerOrigin: 'http://127.0.0.1:43123',
+          graphs: [],
+          permissionPublicKey: nextSigner.publicKey,
+        }) as any
+        expect(completed.status).toBe('ok')
+        const bundle = await decodeManagerRendererBundle(completed.value.bundle)
+        try {
+          expect(bundle.toString('utf8')).toContain(staged.manifest.id)
+          expect(bundle.toString('utf8')).toMatch(/standaloneUnavailable\s*:\s*(?:true|!0)/u)
+        } finally {
+          bundle.fill(0)
+        }
+        const polling = f.sessions.poll(invocation, 3000)
+        const admitting = f.sessions.admit(invocation)
+        const command = (await polling as any).value.command
+        await f.sessions.acknowledge(invocation, {
+          id: command.id,
+          sequence: command.sequence,
+          ok: true,
+          value: { active: command.payload.active, registryEpoch: command.payload.registryEpoch },
+        })
+        expect(await admitting).toMatchObject({ status: 'ok', value: { admitted: true } })
+      } finally {
+        nextSigner.close()
+      }
+    }
   } finally {
     broker?.dispose()
     webBroker?.dispose()

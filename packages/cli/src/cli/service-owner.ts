@@ -62,6 +62,10 @@ import { OwnerAdapterPermissionProof } from './owner-adapter-permission-proof.js
 import { createOwnerAdapterPermissionPolicy } from './owner-adapter-permission-policy.js'
 import { createOwnerAdapterLifecycleReview } from './owner-adapter-lifecycle-review.js'
 import { createOwnerAdapterLifecyclePolicy } from './owner-adapter-lifecycle-policy.js'
+import {
+  requiresManagerLifecycleQuiescence,
+  reserveQuiescedManagerLifecycle,
+} from './service-owner-lifecycle-quiescence.js'
 import { ownerAdapterInstalledHistoryIdentity } from './owner-adapter-permission-target.js'
 import { ownerAdapterConfiguredHistoryIdentity } from './owner-adapter-configured-history.js'
 import { type CordisXCliRuntime, waitForAbort } from './run-support.js'
@@ -251,7 +255,7 @@ export async function runServiceOwner(runtime: CordisXCliRuntime): Promise<void>
               release(terminal)
               throw error
             }
-            const withAdapters = (adapters?: ReturnType<OwnerAdapterSessions['reserve']>) => {
+            const withAdapters = (adapters?: ReturnType<OwnerAdapterSessions['reserve']>, nativeOrigin = false) => {
               const releaseClients = () => {
                 release(adapters)
                 release(modelApi)
@@ -272,14 +276,26 @@ export async function runServiceOwner(runtime: CordisXCliRuntime): Promise<void>
                 releaseClients()
                 throw new Error('manager-lifecycle-fence-unavailable')
               }
-              return reserveServiceOwnerLifecycle({
-                mutation,
-                management: managers,
-                bootstrap: rendererBootstrap,
-                managedUI: rendererManagedServiceUI,
-                lifecycle: rendererLifecycle,
-                participants: rendererParticipants,
-              }).then(
+              const reserveManagers = async () => {
+                if (
+                  nativeOrigin && management?.quiesceManagersForLifecycle
+                  && await requiresManagerLifecycleQuiescence(homeDir, mutation)
+                ) {
+                  return await reserveQuiescedManagerLifecycle({
+                    quiesce: management.quiesceManagersForLifecycle,
+                    managedUI: rendererManagedServiceUI!,
+                  })
+                }
+                return await reserveServiceOwnerLifecycle({
+                  mutation,
+                  management: managers,
+                  bootstrap: rendererBootstrap!,
+                  managedUI: rendererManagedServiceUI!,
+                  lifecycle: rendererLifecycle!,
+                  participants: rendererParticipants!,
+                })
+              }
+              return reserveManagers().then(
                 manager => withClients(manager),
                 error => {
                   releaseClients()
@@ -288,11 +304,14 @@ export async function runServiceOwner(runtime: CordisXCliRuntime): Promise<void>
               )
             }
             if (management !== undefined && nativeAdapters) {
-              return nativeAdapters.reserveForLifecycle().then(withAdapters, error => {
-                release(modelApi)
-                release(terminal)
-                throw error
-              })
+              return nativeAdapters.reserveForLifecycle().then(
+                adapters => withAdapters(adapters, 'originRendererId' in adapters),
+                error => {
+                  release(modelApi)
+                  release(terminal)
+                  throw error
+                },
+              )
             }
             return withAdapters()
           },
