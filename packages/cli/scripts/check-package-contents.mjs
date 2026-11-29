@@ -319,6 +319,7 @@ try {
       'dist/assets/launcher/native-owner-account.mjs',
       'dist/assets/launcher/native-chat-control.mjs',
       'dist/assets/launcher/native-session-request-result.mjs',
+      'dist/assets/launcher/native-session-event-projection.mjs',
       'dist/assets/launcher/native-session-responses.mjs',
       'dist/assets/launcher/native-session-fork.mjs',
       'dist/assets/launcher/native-configured-overrides.mjs',

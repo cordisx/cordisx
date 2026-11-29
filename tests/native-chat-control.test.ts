@@ -138,9 +138,14 @@ describe('exact native approval and execution bridge', () => {
     f.control.received({
       id: 9,
       method: 'item/tool/requestUserInput',
-      params: { ...params, questions: [{ id: 'question', header: 'H', question: 'Choose' }] },
+      params: {
+        ...params,
+        unexpectedSecret: 'not-forwarded',
+        questions: [{ id: 'question', header: 'H', question: 'Choose', unexpectedSecret: 'not-forwarded' }],
+      },
     })
     const event = f.events.find(value => value.type === 'native-session-request-event')!
+    expect(JSON.stringify(event)).not.toContain('not-forwarded')
     const base = { requestId: 9, reference: event.reference, threadId: 'chat' }
     expect(await f.control.respondSessionRequest({ ...base, result: { answers: { other: { answers: ['yes'] } } } }))
       .toMatchObject({ status: 'rejected' })

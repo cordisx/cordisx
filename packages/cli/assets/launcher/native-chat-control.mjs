@@ -1,4 +1,5 @@
 import { validSessionRequestResult } from './native-session-request-result.mjs'
+import { projectNativeSessionEvent, projectNativeSessionRequest } from './native-session-event-projection.mjs'
 
 const object = value => value && typeof value === 'object' && !Array.isArray(value) ? value : {}
 const METHODS = new Set(['thread/start', 'thread/resume', 'turn/start'])
@@ -177,12 +178,12 @@ export function createNativeChatControl({ controlCall, readNative, writeNative, 
       const params = object(message.params)
       const sessionThreadId = params.threadId ?? object(params.thread).id
       if (SESSION_EVENTS.has(message.method) && typeof sessionThreadId === 'string') {
-        const size = Buffer.byteLength(JSON.stringify(params))
+        const projected = projectNativeSessionEvent(message.method, params, sessionThreadId)
+        const size = Buffer.byteLength(JSON.stringify(projected.params))
         emitEvent({
-          type: 'native-session-event',
-          method: message.method,
+          ...projected,
           params: size <= 128 * 1024
-            ? { ...params, threadId: sessionThreadId }
+            ? projected.params
             : { threadId: sessionThreadId, truncated: true },
         })
       }
@@ -272,14 +273,15 @@ export function createNativeChatControl({ controlCall, readNative, writeNative, 
             params: preview,
           })
         }
-        if (Buffer.byteLength(JSON.stringify(params)) <= 128 * 1024) {
+        const requestParams = projectNativeSessionRequest(message.method, params)
+        if (Buffer.byteLength(JSON.stringify(requestParams)) <= 128 * 1024) {
           emitEvent({
             type: 'native-session-request-event',
             event: 'requested',
             reference,
             requestId: message.id,
             method: message.method,
-            params,
+            params: requestParams,
           })
         }
       }

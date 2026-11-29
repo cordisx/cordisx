@@ -219,7 +219,8 @@ uncertain result or a Host restart before deciding whether to retry.
 
 `session_watch` returns bounded events and a cursor for the current native
 connection rather than a durable replay log. Its `gap` flag reports missed
-buffered events or a connection change. `session_requests` lists pending native
+buffered events or a connection change. Events project documented status and
+progress fields; use `session_read` for full native items. `session_requests` lists pending native
 questions, command/file approvals, permission requests and MCP elicitations.
 To submit a response, the MCP client must independently confirm the exact
 pending request and proposed response; unsupported client elicitation leaves
