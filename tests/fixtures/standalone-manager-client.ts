@@ -41,6 +41,7 @@ export function fixture(input: {
   readonly noServiceWorker?: boolean
   readonly invalidSessionAt?: number
   readonly sessionTransportFailuresAt?: readonly number[]
+  readonly sessionGatewayFailuresAt?: Readonly<Record<number, number>>
   readonly unauthorizedSessionAt?: number
   readonly bundlePath?: string
   readonly graphs?: readonly unknown[]
@@ -61,6 +62,7 @@ export function fixture(input: {
   readonly resumeGate?: Promise<void>
   readonly loseResumeResponse?: boolean
   readonly resumeTransportFailures?: number
+  readonly resumeGatewayFailures?: readonly number[]
   readonly resumePendingResponses?: number
   readonly resumePendingDelay?: number
   readonly resumeUnauthorized?: boolean
@@ -127,6 +129,7 @@ export function fixture(input: {
   let resumes = 0
   let entryTransportFailures = input.entryTransportFailures ?? 0
   let resumeTransportFailures = input.resumeTransportFailures ?? 0
+  const resumeGatewayFailures = [...input.resumeGatewayFailures ?? []]
   let rejectPoll: ((error: Error) => void) | undefined
   let resolvePoll: ((response: Response) => void) | undefined
   let rejectBinding: ((error: Error) => void) | undefined
@@ -145,6 +148,8 @@ export function fixture(input: {
         : Promise.resolve(result)
     }
     if (path === `/api/session/resume/${'e'.repeat(64)}`) {
+      const gatewayStatus = resumeGatewayFailures.shift()
+      if (gatewayStatus !== undefined) return Promise.resolve(new Response('', { status: gatewayStatus }))
       if (input.loseResumeResponse) return Promise.reject(new Error('lost recovery response'))
       if (resumeTransportFailures > 0) {
         resumeTransportFailures--
@@ -201,6 +206,8 @@ export function fixture(input: {
       if (input.sessionTransportFailuresAt?.includes(checks)) {
         return Promise.reject(new TypeError('temporary network failure'))
       }
+      const gatewayStatus = input.sessionGatewayFailuresAt?.[checks]
+      if (gatewayStatus !== undefined) return Promise.resolve(new Response('', { status: gatewayStatus }))
       if (checks === input.unauthorizedSessionAt) {
         return Promise.resolve(new Response('{}', { status: 401 }))
       }
@@ -318,6 +325,7 @@ export function fixture(input: {
     beforeUnload: () => beforeUnload?.({ isTrusted: true } as BeforeUnloadEvent),
     pageHide: () => pageHide?.({ isTrusted: true } as PageTransitionEvent),
     failPoll: () => rejectPoll?.(new Error('navigation interrupted the poll')),
+    gatewayFailPoll: (status: number) => resolvePoll?.(new Response('', { status })),
     denyPoll: () => resolvePoll?.(new Response('{}', { status: 401 })),
     failBinding: () => rejectBinding?.(new Error('navigation interrupted the binding')),
     reportResultUnknown: () => reportResultUnknown?.(),

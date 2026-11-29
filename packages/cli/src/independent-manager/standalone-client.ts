@@ -175,6 +175,7 @@ export function startStandaloneManager(input: {
   let notified = false
   let admissionConfirmed = false
   let resumeId: string | undefined
+  let resumeRetrySafe = false
   let navigating = false
   let navigationTimer: ReturnType<typeof setTimeout> | undefined
 
@@ -225,6 +226,13 @@ export function startStandaloneManager(input: {
         referrerPolicy: 'no-referrer',
         signal: AbortSignal.any([lifetime.signal, timeout.signal]),
       }).catch(transportFailure)
+      // A proxy can report an unavailable upstream without dropping the
+      // connection. Only read-only checks and the bounded resume exchange
+      // may treat those gateway responses as interrupted transport.
+      if (
+        [502, 503, 504].includes(response.status)
+        && (path === '/api/renderer/session' || path.startsWith('/api/session/resume/'))
+      ) transportFailure(new Error('manager-upstream-unavailable'))
       const openUnavailable = path === '/api/renderer/open' && response.status === 503
       if (
         (!response.ok && !(allowPending && response.status === 409) && !openUnavailable)
@@ -429,7 +437,8 @@ export function startStandaloneManager(input: {
     const retryableOpen = initialIdle && openUnavailable
     const retryableOpenTransport = initialIdle && startupTransport === 'open'
     const retryableBootstrap = initialIdle && startupTransport === 'bootstrap'
-    const retryableResumeTransport = !uncertain && resumeId !== undefined && sessionToken === undefined
+    const retryableResumeTransport = !uncertain && resumeRetrySafe && resumeId !== undefined
+      && sessionToken === undefined
       && startupTransport === 'resume'
     const refresh = !uncertain && resumeId !== undefined && (
       interruptedTransport && admissionConfirmed
@@ -507,6 +516,7 @@ export function startStandaloneManager(input: {
       if (isEntry) forgetResumeId()
       const attempt = isEntry ? entryAttempt() : undefined
       const recoveryAttempt = !isEntry && previousResume ? resumeAttempt(previousResume) : undefined
+      resumeRetrySafe = recoveryAttempt !== undefined
       const exchanged = isEntry
         ? await exchangeEntry(entryToken, attempt)
         : entryToken !== '' || previousResume === undefined

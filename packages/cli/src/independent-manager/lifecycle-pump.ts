@@ -75,6 +75,11 @@ export function startManagerRendererLifecyclePump(input: {
         referrerPolicy: 'no-referrer',
         signal: AbortSignal.any([controller.signal, timeout.signal]),
       }).catch(transportFailure)
+      // A proxy's gateway failure is equivalent to a lost poll response.
+      // Recovery still requires the owner's sequence confirmation below.
+      if (path === '/api/renderer/poll' && [502, 503, 504].includes(response.status)) {
+        transportFailure(new Error('renderer-upstream-unavailable'))
+      }
       if (!response.ok || closed) throw new Error('renderer-pump-unavailable')
       if (timeout.signal.aborted) transportFailure(new Error('renderer-pump-timeout'))
       const content = await response.text().catch(transportFailure)
