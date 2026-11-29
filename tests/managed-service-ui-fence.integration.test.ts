@@ -283,6 +283,20 @@ describe('managed-service owner UI lifecycle fence', () => {
     await runtime.dispose()
   })
 
+  it('can certify a settled replacement limited to its reserved service owner', async () => {
+    const { runtime } = fixture()
+    const first = await initialize(runtime)
+    const reservation = runtime.reserveManagedServiceUIContinuity(['fixture-provider'])
+    const next = activation(2, 'next')
+    runtime.prepare(next.transactionId!)
+    await runtime.stage(mutation(first, next))
+    await runtime.publish(next.transactionId!)
+    await runtime.complete(next.transactionId!)
+    await runtime.finalize(next.transactionId!)
+    expect(reservation.finish()).toBe(runtime.readManagedServiceUIFence())
+    await runtime.dispose()
+  })
+
   it('does not certify a managed route replacement followed by rollback to the same token', async () => {
     const { runtime, listeners } = fixture()
     const first = await initialize(runtime)

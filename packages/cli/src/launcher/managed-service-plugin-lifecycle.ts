@@ -123,7 +123,13 @@ export class ManagedServicePluginLifecycleRuntime implements PluginLifecycleRunt
       const sources = captureManagedServiceUISources(fleet.activation?.sources ?? [])
       const capabilities = this.capabilities()
       if (this.active !== fleet || this.readManagedServiceUIFence() !== fence) return undefined
-      return { fence, sources, capabilities, activations: fleet.leases.map(lease => lease.activation) }
+      return {
+        fence,
+        sources,
+        capabilities,
+        activations: fleet.leases.map(lease => lease.activation),
+        groups: fleet.leases.map(lease => ({ pluginIds: lease.activation.pluginIds, activation: lease.activation })),
+      }
     },
     cleanupFailed: () => this.uiFenceFailed = true,
   })
@@ -321,8 +327,8 @@ export class ManagedServicePluginLifecycleRuntime implements PluginLifecycleRunt
   }
 
   /** Owner-only evidence; callers must separately fence and drain all Manager activity. */
-  reserveManagedServiceUIContinuity() {
-    return this.uiContinuity.reserve()
+  reserveManagedServiceUIContinuity(affectedPluginIds?: readonly string[]) {
+    return this.uiContinuity.reserve(affectedPluginIds)
   }
 
   /** Host bootstrap passes this only to B's dedicated Host transport, never plugin metadata. */

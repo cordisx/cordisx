@@ -125,3 +125,65 @@ describe('managed service source continuity evidence', () => {
     expect(() => second.continuity.reserve()).toThrow('managed-service-continuity-unavailable')
   })
 })
+
+it('allows only the reserved service owner to change while retaining other source and route evidence', () => {
+  let fence = 1
+  const listeners = new Map<string, Set<() => void>>()
+  const group = (id: string) => {
+    const callbacks = new Set<() => void>()
+    listeners.set(id, callbacks)
+    const activation = {
+      subscribeSources: (callback: () => void) => {
+        callbacks.add(callback)
+        return () => callbacks.delete(callback)
+      },
+    } as unknown as ManagedServiceNodeActivation
+    const source = { snapshot: () => {}, readCatalog: () => {} }
+    return {
+      pluginIds: [id],
+      activation,
+      source: {
+        source,
+        webEntry: undefined,
+        snapshot: source.snapshot,
+        readCatalog: source.readCatalog,
+        identity: JSON.stringify([id, 'generation', 'service']),
+      },
+      capability: { pluginId: id, pluginGeneration: 'generation', token: `${id}-token` },
+    }
+  }
+  let changing = group('changing')
+  const stable = group('stable')
+  const continuity = new ManagedServiceUIContinuity({
+    capture: () => ({
+      fence,
+      sources: [changing.source, stable.source],
+      capabilities: [changing.capability, stable.capability],
+      activations: [changing.activation, stable.activation],
+      groups: [changing, stable],
+    }),
+    cleanupFailed: () => {},
+  })
+  const oldChanging = {}, oldStable = {}, newChanging = {}
+  const before = new Map([['changing\u0000generation', oldChanging], ['stable\u0000generation', oldStable]])
+  const after = new Map([['changing\u0000generation', newChanging], ['stable\u0000generation', oldStable]])
+  continuity.observeRoutes(undefined, before)
+  const reservation = continuity.reserve(['changing'])
+  expect(listeners.get('changing')?.size).toBe(0)
+  expect(listeners.get('stable')?.size).toBe(1)
+  changing = group('changing')
+  continuity.observeRoutes(before, after)
+  fence++
+  expect(reservation.finish()).toBe(2)
+  const stale = continuity.reserve(['changing'])
+  const replacement = new Map([['changing\u0000generation', newChanging], ['stable\u0000generation', {}]])
+  continuity.observeRoutes(after, replacement)
+  continuity.observeRoutes(replacement, after)
+  fence++
+  expect(stale.finish()).toBeUndefined()
+  const unrelatedChange = continuity.reserve(['changing'])
+  for (const notify of listeners.get('stable') ?? []) notify()
+  fence++
+  expect(unrelatedChange.finish()).toBeUndefined()
+  continuity.dispose()
+})
