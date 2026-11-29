@@ -7,6 +7,7 @@ import {
 import { verifyOwnerPolicyPacket } from './owner-policy-verification.js'
 import type { RuntimeClosureScope } from './runtime-closure-scope.js'
 import type { PermissionPolicyStore } from './platform.js'
+import { isAgentRuntimePermission } from './platform/platform-permission-types.js'
 
 /** Every native document adopts the owner packet; only its actual writer acknowledges origin. */
 export async function adoptOwnerPolicy(
@@ -39,7 +40,9 @@ export async function adoptOwnerPolicy(
     adopted = await broker.adoptOwnerRuntimePolicies({ ...transition, origin, onUnknown })
   } else if (updates.every(isPermissionPolicyRecordV4)) {
     origin = transition.origin && store.canAdoptStandaloneV4?.(transition.requestId, updates) === true
-    adopted = await broker.adoptOwnerHostDomPolicy({ ...transition, origin, onUnknown })
+    adopted = updates.length === 1 && isAgentRuntimePermission(updates[0]!.key.capability)
+      ? await broker.adoptOwnerStaticAgentRuntimePolicy({ ...transition, origin, onUnknown })
+      : await broker.adoptOwnerHostDomPolicy({ ...transition, origin, onUnknown })
   }
   return adopted && !runtime.disposed ? origin ? 'origin' : true : false
 }

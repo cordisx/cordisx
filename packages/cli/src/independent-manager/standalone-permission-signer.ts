@@ -252,7 +252,6 @@ export async function createStandalonePermissionSigner(
         closed || !validTarget(review.identity, 'manager.content') || review.profileId !== scope.profileId
         || review.runtimeGeneration !== scope.generation || record.key.profileId !== scope.profileId
         || record.key.identity.pluginId !== review.identity.id || record.key.identity.source !== review.identity.source
-        || isPermissionPolicyRecordV4(record) && !isHostDomPermissionCapability(record.key.capability)
         || record.policy === observed || !['ask', 'allow-persistent', 'deny-persistent'].includes(observed)
         || !Number.isSafeInteger(current) || approvals.size + runtimeApprovals.size >= 4
       ) return undefined

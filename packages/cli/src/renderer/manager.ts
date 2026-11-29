@@ -34,6 +34,7 @@ import type {
   CordisXPermissionAuthorizationPlanV2,
   CordisXPermissionAuthorizationPlanV4,
   CordisXPermissionCapabilityV4,
+  CordisXPermissionCapabilityV5,
   CordisXPermissionScopeV4,
 } from '../permission-contracts.js'
 import type { BrandIconV1 } from '@cordisx/protocol/brand-icon/v1'
@@ -111,7 +112,7 @@ export interface ManagerPluginSnapshot {
 
 export interface ManagerPermissionSnapshot {
   readonly identity: CordisXPluginIdentity
-  readonly capability: CordisXPermissionCapabilityV4 | 'ui.extension-points.interact' | 'usage.read'
+  readonly capability: CordisXPermissionCapabilityV5 | 'ui.extension-points.interact' | 'usage.read'
   readonly required: boolean
   readonly reason: CordisXLocalizedText
   readonly reasonText: string

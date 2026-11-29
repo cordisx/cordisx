@@ -7,6 +7,7 @@ import { standaloneRuntimePrompt } from './standalone-runtime-prompt.js'
 import { isPermissionPolicyRecordV2, isPermissionPolicyRecordV4 } from '../permission-persistence.js'
 import { bindStandaloneRuntimePolicyReviewer } from './standalone-runtime-policy-review.js'
 import { bindStandaloneLifecycleReview } from './standalone-lifecycle-review.js'
+import { isAgentRuntimePermission } from './platform/platform-permission-types.js'
 
 type PolicyBroker = {
   adoptStandaloneDomPolicies(
@@ -16,6 +17,9 @@ type PolicyBroker = {
     input: StandaloneDomPolicyAdoption & { readonly signal?: AbortSignal; readonly onUnknown?: () => void },
   ): Promise<boolean>
   adoptOwnerHostDomPolicy(
+    input: StandaloneDomPolicyAdoption & { readonly signal?: AbortSignal; readonly onUnknown?: () => void },
+  ): Promise<boolean>
+  adoptOwnerStaticAgentRuntimePolicy(
     input: StandaloneDomPolicyAdoption & { readonly signal?: AbortSignal; readonly onUnknown?: () => void },
   ): Promise<boolean>
 }
@@ -127,7 +131,9 @@ export function prepareStandalonePolicyRuntime(metadata: CordisXRuntimeMetadata)
         const adopted = input.updates.length > 0 && input.updates.every(isPermissionPolicyRecordV2)
           ? await broker.adoptOwnerRuntimePolicies(transition)
           : input.updates.length > 0 && input.updates.every(isPermissionPolicyRecordV4)
-          ? await broker.adoptOwnerHostDomPolicy(transition)
+          ? input.updates.length === 1 && isAgentRuntimePermission(input.updates[0]!.key.capability)
+            ? await broker.adoptOwnerStaticAgentRuntimePolicy(transition)
+            : await broker.adoptOwnerHostDomPolicy(transition)
           : await broker.adoptStandaloneDomPolicies(transition)
         return adopted && !signal?.aborted
       })

@@ -1,5 +1,5 @@
 import type { CordisXRouteReference } from '../../../contracts.js'
-import type { CordisXPermissionCapabilityV4 } from '../../../permission-contracts.js'
+import type { CordisXPermissionCapabilityV5 } from '../../../permission-contracts.js'
 
 export type ManagerPrimaryPage =
   | 'plugins'
@@ -19,7 +19,7 @@ export type ManagerRoute =
   | {
     readonly kind: 'permission'
     readonly pluginId: string
-    readonly capability: CordisXPermissionCapabilityV4 | 'ui.extension-points.interact' | 'usage.read'
+    readonly capability: CordisXPermissionCapabilityV5 | 'ui.extension-points.interact' | 'usage.read'
     readonly fingerprint: string
   }
   | { readonly kind: 'extension-point'; readonly pointId: string }

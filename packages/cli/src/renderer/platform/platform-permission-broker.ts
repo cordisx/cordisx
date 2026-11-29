@@ -13,6 +13,7 @@ import {
   permissionSecurityFingerprint,
 } from '../../permission-model-v2.js'
 import { domPermissionAuthorizationKeyV3 } from '../../permission-model-v3.js'
+import { permissionRecordKeyV4 } from '../../permission-model-v4.js'
 import {
   isPermissionPolicyRecordV2,
   isPermissionPolicyRecordV3,
@@ -21,7 +22,7 @@ import {
 import { exactPolicyDeclaration } from '../../runtime-exact-policy.js'
 
 import { declarationFingerprint, object, platformIdentityKey } from './platform-manifest.js'
-import { PlatformPermissionSnapshot, Registration } from './platform-permission-types.js'
+import { isAgentRuntimePermission, PlatformPermissionSnapshot, Registration } from './platform-permission-types.js'
 
 export class PermissionBroker extends PlatformUsagePermissionBroker {
   runtimeExactExplanations(): readonly {
@@ -210,11 +211,50 @@ export class PermissionBroker extends PlatformUsagePermissionBroker {
         }]
       })
     })
+    const agentRuntime = [...this.registrations.values()].flatMap(registration => {
+      if (this.visibility?.visible(registration.generation) === false || registration.manifest.schemaVersion === 1) {
+        return []
+      }
+      return registration.manifest.capabilities.flatMap((declaration): PlatformPermissionSnapshot[] => {
+        const capability = declaration.name
+        if (!isAgentRuntimePermission(capability)) return []
+        const scope = declaration.scope as Record<string, unknown>
+        if (
+          !Array.isArray(scope.sessionIds) || scope.task !== undefined || scope.taskRequester !== undefined
+          || scope.authorityRequester !== undefined
+        ) return []
+        return scope.sessionIds.map(sessionId => {
+          const record = this.agentRuntimePolicyRecord(registration, capability, sessionId, 'ask')
+          const current = this.policyRecords.get(permissionRecordKeyV4(record))
+          return {
+            identity: registration.identity,
+            capability,
+            required: declaration.required,
+            reason: ('rationale' in declaration ? declaration.rationale?.description : undefined) ?? {
+              namespace: 'permission',
+              key: `agent-runtime.${capability}`,
+              fallback: capability === 'approvals.answer'
+                ? 'The plugin can approve or reject actions requested in this Session.'
+                : `${capability} for Session ${sessionId}`,
+            },
+            scope: { sessionIds: [sessionId] },
+            fingerprint: record.key.securityFingerprint,
+            policy: isPermissionPolicyRecordV4(current) && current.policy === 'allow-persistent'
+              ? 'allow'
+              : isPermissionPolicyRecordV4(current) && current.policy === 'deny-persistent'
+              ? 'deny'
+              : 'ask',
+            denialCount: 0,
+          }
+        })
+      })
+    })
     const snapshots: PlatformPermissionSnapshot[] = [
       ...platform,
       ...exact,
       ...dom,
       ...hostDom,
+      ...agentRuntime,
       ...this.visualPermissionSnapshots(),
       ...this.usagePermissionSnapshots(),
       ...[...this.registrations.values()]

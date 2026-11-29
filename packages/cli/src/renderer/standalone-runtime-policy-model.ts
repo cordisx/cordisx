@@ -1,10 +1,11 @@
 import type { CordisXPluginIdentity } from '../contracts.js'
 import type {
   CordisXPermissionCapabilityV2,
-  CordisXPermissionCapabilityV4,
+  CordisXPermissionCapabilityV5,
   CordisXPermissionPolicyV2,
 } from '../permission-contracts.js'
 import { isHostDomPermissionCapability } from '../permission-model-v4.js'
+import { isAgentRuntimePermission } from './platform/platform-permission-types.js'
 import { isNativeManagerDomTarget, isStandaloneManagerDomTarget } from '../standalone-permission-contract.js'
 import type { ManagerModel } from './manager.js'
 import type { RuntimeClosureScope } from './runtime-closure-scope.js'
@@ -78,10 +79,12 @@ export function createStandaloneRuntimePolicyModel(
     const selected = select(identity)
     if (!selected) return undefined
     try {
-      const name = capability as CordisXPermissionCapabilityV4
+      const name = capability as CordisXPermissionCapabilityV5
       const reviewPolicy = (policy: CordisXPermissionPolicyV2) =>
         isHostDomPermissionCapability(capability)
           ? broker.reviewHostDomPolicy(identity, capability, policy)
+          : isAgentRuntimePermission(capability)
+          ? broker.reviewStaticAgentRuntimePolicy(identity, capability, fingerprint, policy)
           : broker.reviewPolicyV2(identity, name as CordisXPermissionCapabilityV2, policy, fingerprint)
       const initial = reviewPolicy('ask')
       if (initial.record.key.securityFingerprint !== fingerprint) return undefined
@@ -144,6 +147,11 @@ export function createStandaloneRuntimePolicyModel(
           if (isHostDomPermissionCapability(prepared.name)) {
             await broker.setHostDomPolicy(target, prepared.name, policy)
             return !runtime.disposed && broker.reviewHostDomPolicy(target, prepared.name, 'ask').observed === policy
+          }
+          if (isAgentRuntimePermission(prepared.name)) {
+            await broker.setStaticAgentRuntimePolicy(target, prepared.name, fingerprint, policy)
+            return !runtime.disposed
+              && broker.reviewStaticAgentRuntimePolicy(target, prepared.name, fingerprint, 'ask').observed === policy
           }
           await broker.setPolicyV2(target, prepared.name as CordisXPermissionCapabilityV2, policy, fingerprint)
           return !runtime.disposed

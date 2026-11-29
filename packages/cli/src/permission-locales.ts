@@ -1,10 +1,26 @@
 import type { CordisXLocaleCatalog } from './contracts.js'
 import { HOST_CAPABILITY_RISK_ENTRIES } from './capability-risk-catalog.js'
-import type { CordisXPermissionCapabilityV4 } from './permission-contracts.js'
+import type { CordisXPermissionCapabilityV5 } from './permission-contracts.js'
 
 export const CORDISX_PERMISSION_NAMESPACE = 'permission'
 
+const ZH_AGENT_RUNTIME_NAMES: Partial<Record<CordisXPermissionCapabilityV5, string>> = Object.freeze({
+  'agents.create': '创建 Agent',
+  'agents.resume': '恢复 Agent',
+  'agents.get': '查看 Agent',
+  'agents.message.submit': '向 Agent 发送消息',
+  'agents.message.cancel': '撤回 Agent 消息',
+  'agents.cancel': '停止 Agent',
+  'agents.live.subscribe': '订阅 Agent 实时状态',
+  'sessions.get': '查看会话',
+  'sessions.read': '读取会话内容',
+  'sessions.subscribe': '订阅会话',
+  'approvals.request': '发起审批',
+  'approvals.answer': '处理审批',
+})
+
 const EN_UI_MESSAGES = Object.freeze({
+  'agent-runtime.approvals.answer': 'The plugin can approve or reject actions requested in this Session.',
   'permission.usage.available': 'Validated local Token usage is available with a generation-scoped grant.',
   'permission.usage.unavailable': 'The local usage bridge is unavailable.',
   'permission.usage.read.name': 'Read local usage totals',
@@ -67,6 +83,7 @@ const EN_UI_MESSAGES = Object.freeze({
 })
 
 const ZH_UI_MESSAGES = Object.freeze({
+  'agent-runtime.approvals.answer': '插件可以批准或拒绝该会话请求执行的操作。',
   'permission.usage.available': '本地 Token 用量可用；允许后仅对当前插件实例授予读取权限。',
   'permission.usage.unavailable': '本地用量服务暂不可用。',
   'permission.usage.read.name': '读取本地用量汇总',
@@ -266,9 +283,12 @@ export const CORDISX_PERMISSION_LOCALE_CATALOGS: readonly CordisXLocaleCatalog[]
 
 /** Resolve the Host-owned capability name from the same catalogs used by permission review. */
 export function projectPermissionCapabilityName(
-  capability: CordisXPermissionCapabilityV4 | 'ui.extension-points.interact' | 'usage.read',
+  capability: CordisXPermissionCapabilityV5 | 'ui.extension-points.interact' | 'usage.read',
   locale: string,
 ): string {
+  if (new Intl.Locale(locale).language === 'zh' && capability in ZH_AGENT_RUNTIME_NAMES) {
+    return ZH_AGENT_RUNTIME_NAMES[capability as CordisXPermissionCapabilityV5]!
+  }
   if (capability === 'usage.read') {
     return new Intl.Locale(locale).language === 'zh'
       ? ZH_UI_MESSAGES['permission.usage.read.name']

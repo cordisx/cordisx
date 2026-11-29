@@ -51,7 +51,11 @@ export interface AuditRecord {
 
 export interface PlatformPermissionSnapshot {
   readonly identity: CordisXPluginIdentity
-  readonly capability: CordisXPermissionCapabilityV4 | 'ui.extension-points.interact' | 'usage.read'
+  readonly capability:
+    | CordisXPermissionCapabilityV4
+    | AgentRuntimeCapability
+    | 'ui.extension-points.interact'
+    | 'usage.read'
   readonly required: boolean
   readonly reason: CordisXLocalizedText
   readonly scope: CordisXPermissionScopeV4

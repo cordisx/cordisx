@@ -1,4 +1,5 @@
 import { usagePermissionAvailability } from './usage-availability.js'
+import { isAgentRuntimePermission } from './platform/platform-permission-types.js'
 import { managerCopy } from './ui-copy.js'
 import { Context, type Fiber, type Plugin } from '@deepseek-ai/cordis'
 import { CORDISX_PLATFORM_CAPABILITIES, CORDISX_PLUGIN_ACTIVATION_SCHEMA_V1 } from '../contracts.js'
@@ -500,7 +501,21 @@ export const createRuntimeManagerSnapshot = (runtimeScope: RuntimeClosureScope):
           : undefined
       const isolatedHostDomReady = hostDomController?.item.isolatedArtifactSource !== undefined
         && hostDomController.hostDomWorker?.status().status === 'ready'
-      const availability = permission.capability === 'usage.read'
+      const agentRuntimeReady = runtimeScope.metadata()!.hostKind === 'playground'
+        || runtimeScope.desktopAgentSessionTransport() !== undefined
+      const availability = isAgentRuntimePermission(permission.capability)
+        ? {
+          status: agentRuntimeReady ? 'supported' as const : 'unavailable' as const,
+          reason: {
+            namespace: 'cordisx.permission.host',
+            key: 'availability.agent-session',
+            fallback: agentRuntimeReady
+              ? 'Agent/Session execution is available in this client.'
+              : 'Agent/Session execution is unavailable in this client.',
+          },
+          providers: [],
+        }
+        : permission.capability === 'usage.read'
         ? usagePermissionAvailability(runtimeScope.metadata()!.agentHistoryBridgeToken !== undefined, permission.scope)
         : permission.capability === 'ui.host-dom.read' || permission.capability === 'ui.host-dom.modify'
         ? isolatedHostDomReady

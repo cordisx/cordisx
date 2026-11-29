@@ -9,6 +9,7 @@ import {
   persistedPermissionRecordKey,
 } from '../permission-persistence.js'
 import { ownerDeclaredHostDomPolicy, ownerDeclaredRuntimePolicy } from './owner-adapter-runtime-declaration.js'
+import { ownerDeclaredAgentRuntimePolicy } from './owner-agent-runtime-policy.js'
 import type { ManagerPolicyTarget } from './service-renderer-installed-permission.js'
 
 /** Map only the owner's exact Manager UI points to a native policy target. */
@@ -38,6 +39,7 @@ export function ownerAdapterManagerPolicyTarget(input: {
     }
     if (isPermissionPolicyRecordV4(record) && input.manifest !== undefined) {
       return ownerDeclaredHostDomPolicy({ manifest: input.manifest, pluginId: identity.id, record })
+        || ownerDeclaredAgentRuntimePolicy({ manifest: input.manifest, pluginId: identity.id, record })
     }
     return isPermissionPolicyRecordV3(record) && record.key.capability === 'ui.extension-points.render'
       && record.key.scope.extensionPoints?.length === 1

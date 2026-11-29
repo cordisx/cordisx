@@ -735,6 +735,9 @@ export async function runServiceOwner(runtime: CordisXCliRuntime): Promise<void>
                   kind: evidence.kind,
                   artifact: evidence.artifact,
                   isCurrent: () => rendererBootstrap!.permissionAccess.isCurrentEvidence(evidence),
+                  ...(evidence.validateAgentRuntime === undefined
+                    ? {}
+                    : { validateAgentRuntime: evidence.validateAgentRuntime }),
                 })
                 try {
                   await consumers.prepare()

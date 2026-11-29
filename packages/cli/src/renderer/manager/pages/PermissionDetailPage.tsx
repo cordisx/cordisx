@@ -8,6 +8,7 @@ import type { ManagerRouter } from '../model/routes.js'
 import { registerStandaloneDomResetButton } from '../../standalone-dom-reset-button.js'
 import { PermissionDecisionHistory } from './PermissionDecisionHistory.js'
 import { RuntimePolicyReview } from './RuntimePolicyReview.js'
+import { isAgentRuntimePermission } from '../../platform/platform-permission-types.js'
 
 const policyOptions = [{ label: '每次询问', value: 'ask' }, { label: '始终允许', value: 'allow' }, {
   label: '始终拒绝',
@@ -214,7 +215,7 @@ export function PermissionDetailPage(
             <>
               <Select
                 value={permission.policy}
-                disabled={model.permissionPolicyWritable === false}
+                disabled={model.permissionPolicyWritable === false || isAgentRuntimePermission(permission.capability)}
                 options={permission.authorizationOrigin === 'local-development' || certifiedAutomatic
                   ? policyOptions.map(option =>
                     option.value === (certifiedAutomatic ? 'ask' : 'allow')
@@ -230,13 +231,16 @@ export function PermissionDetailPage(
                       : option
                   )
                   : policyOptions}
-                onChange={value =>
-                  void model.setPermissionPolicy(
-                    route.pluginId,
-                    route.capability,
-                    value as CordisXPermissionPolicy,
-                    permission.scope,
-                  )}
+                onChange={value => {
+                  if (!isAgentRuntimePermission(route.capability)) {
+                    void model.setPermissionPolicy(
+                      route.pluginId,
+                      route.capability,
+                      value as CordisXPermissionPolicy,
+                      permission.scope,
+                    )
+                  }
+                }}
               />
               {model.permissionPolicyWritable === false
                 ? (

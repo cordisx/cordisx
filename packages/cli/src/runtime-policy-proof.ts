@@ -4,7 +4,7 @@ import type {
   CordisXPermissionPolicyV2,
 } from './permission-contracts.js'
 import { normalizePermissionPolicyRecordV2 } from './permission-model-v2.js'
-import { isHostDomPermissionCapability, normalizePermissionPolicyRecordV4 } from './permission-model-v4.js'
+import { normalizePermissionPolicyRecordV4 } from './permission-model-v4.js'
 import { isNativeManagerDomTarget, isStandaloneManagerDomTarget } from './standalone-permission-contract.js'
 
 export interface RuntimePolicyProof {
@@ -71,7 +71,6 @@ export function normalizeRuntimePolicyProof(value: unknown, target: 'standalone'
   const identity = { id: record.key.identity.pluginId, source: record.key.identity.source }
   if (
     record.key.profileId !== item.profileId || record.policy === item.observed
-    || item.kind === 'runtime-policy-v4' && !isHostDomPermissionCapability(record.key.capability)
     || !(target === 'native' ? isNativeManagerDomTarget : isStandaloneManagerDomTarget)(identity, 'manager.content')
   ) return invalid()
   return {

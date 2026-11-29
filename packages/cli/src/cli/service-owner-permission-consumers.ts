@@ -53,6 +53,8 @@ export class ServiceOwnerPermissionConsumers {
       /** The originating lifecycle choice has no pending policy-write promise. */
       readonly lifecycleReview?: true
       readonly isCurrent: () => boolean
+      /** Validate an Agent record against the exact current owner package. */
+      readonly validateAgentRuntime?: (record: CordisXPersistedPermissionPolicyRecord) => boolean
     },
   ): ServiceRendererPermissionConsumerFence & { prepare(): Promise<void> } {
     const identity = target?.identity ?? { id: 'channel', source: this.input.channelSource ?? '' }
@@ -169,6 +171,7 @@ export class ServiceOwnerPermissionConsumers {
             )
           || updates.some(record =>
             isPermissionPolicyRecordV4(record) && !isHostDomPermissionCapability(record.key.capability)
+            && target?.validateAgentRuntime?.(record) !== true
           )
           || !attachmentEqual(candidate, mergePersistedPermissionPolicies(expected, updates))
         ) throw new Error('service-permission-consumers-unavailable')

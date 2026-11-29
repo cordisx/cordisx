@@ -1,6 +1,6 @@
 import type { CordisXPluginIdentity } from '../contracts.js'
 import type {
-  CordisXPermissionCapabilityV4,
+  CordisXPermissionCapabilityV5,
   CordisXPermissionPolicyRecordV2,
   CordisXPermissionPolicyRecordV4,
   CordisXPermissionPolicyV2,
@@ -18,7 +18,7 @@ const reviewers = new WeakMap<object, Authorize>()
 const buttons = new WeakMap<EventTarget, {
   readonly button: HTMLElement
   readonly identity: CordisXPluginIdentity
-  readonly capability: CordisXPermissionCapabilityV4
+  readonly capability: CordisXPermissionCapabilityV5
   readonly fingerprint: string
   readonly policy: CordisXPermissionPolicyV2
 }>()
@@ -38,7 +38,7 @@ export function standaloneRuntimePolicyReviewer(broker: object): Authorize | und
 export function registerStandaloneRuntimePolicyButton(
   button: HTMLElement,
   identity: CordisXPluginIdentity,
-  capability: CordisXPermissionCapabilityV4,
+  capability: CordisXPermissionCapabilityV5,
   fingerprint: string,
   policy: CordisXPermissionPolicyV2,
   native = false,
@@ -58,7 +58,7 @@ export function registerStandaloneRuntimePolicyButton(
 export function consumeStandaloneRuntimePolicyClick(
   event: Event,
   identity: CordisXPluginIdentity,
-  capability: CordisXPermissionCapabilityV4,
+  capability: CordisXPermissionCapabilityV5,
   fingerprint: string,
   policy: CordisXPermissionPolicyV2,
 ): boolean {

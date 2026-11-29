@@ -8,11 +8,11 @@ import type {
   CordisXPluginIdentity,
 } from '../../contracts.js'
 import type { PluginGenerationView } from '../generation-visibility.js'
-import { CORDISX_PERMISSION_POLICY_SCHEMA_V4 } from '../../permission-contracts.js'
 import type { CordisXPermissionPolicyRecordV4, CordisXPermissionPolicyV2 } from '../../permission-contracts.js'
-import { sha256Hex } from '../../permission-model-v2.js'
-import { normalizePermissionPolicyRecordV4, permissionRecordKeyV4 } from '../../permission-model-v4.js'
+import { permissionRecordKeyV4 } from '../../permission-model-v4.js'
 import { isPermissionPolicyRecordV4 } from '../../permission-persistence.js'
+import { agentRuntimePolicyRecord } from '../../agent-runtime-policy.js'
+import type { StandaloneDomPolicyAdoption } from '../../standalone-permission-contract.js'
 
 import { object } from './platform-manifest.js'
 import {
@@ -50,6 +50,108 @@ export abstract class PlatformAgentRuntimeBroker extends PlatformPermissionBroke
     sessionId: string,
     source: AgentTaskScopeSource,
   ) => Promise<boolean>
+
+  /** Review a manifest's literal Session scope without granting a route or task lease. */
+  reviewStaticAgentRuntimePolicy(
+    identity: CordisXPluginIdentity,
+    capability: AgentRuntimeCapability,
+    fingerprint: string,
+    policy: CordisXPermissionPolicyV2,
+  ) {
+    const registration = this.registration(identity)
+    if (!registration || registration.manifest.schemaVersion === 1 || !isAgentRuntimePermission(capability)) {
+      throw new Error('Agent Session permission is unavailable')
+    }
+    const declaration = registration.manifest.capabilities.find(item => item.name === capability)
+    const scope = declaration?.scope as Record<string, unknown> | undefined
+    if (
+      !declaration || !scope || !Array.isArray(scope.sessionIds) || scope.task !== undefined
+      || scope.taskRequester !== undefined || scope.authorityRequester !== undefined
+      || !['ask', 'allow-persistent', 'deny-persistent'].includes(policy)
+    ) throw new Error('Agent Session permission is unavailable')
+    const candidates = scope.sessionIds.map(sessionId =>
+      this.agentRuntimePolicyRecord(registration, capability, sessionId, policy)
+    ).filter(record => record.key.securityFingerprint === fingerprint)
+    if (candidates.length !== 1) throw new Error('Agent Session permission is unavailable')
+    const record = candidates[0]!
+    const previous = this.policyRecords.get(permissionRecordKeyV4(record))
+    return { record, observed: isPermissionPolicyRecordV4(previous) ? previous.policy : 'ask' as const }
+  }
+
+  async setStaticAgentRuntimePolicy(
+    identity: CordisXPluginIdentity,
+    capability: AgentRuntimeCapability,
+    fingerprint: string,
+    policy: CordisXPermissionPolicyV2,
+  ): Promise<void> {
+    const registration = this.registration(identity)
+    if (!registration) throw new Error('Agent Session permission is unavailable')
+    const { record } = this.reviewStaticAgentRuntimePolicy(identity, capability, fingerprint, policy)
+    const key = permissionRecordKeyV4(record), previous = this.policyRecords.get(key)
+    const publish = () => {
+      this.policyRecords.set(key, record)
+      this.fenceAgentRuntime(identity, 'permission-revoked', registration.token)
+    }
+    if (this.store.canAdoptStandaloneV4 !== undefined) {
+      await this.commitHostDomPolicyRecords([record], publish, () => {
+        if (!this.isRegistered(registration) || this.policyRecords.get(key) !== previous) {
+          throw new Error('Agent Session permission was invalidated')
+        }
+      })
+      return
+    }
+    publish()
+    this.changed()
+    try {
+      await this.persistV4([record])
+    } catch (error) {
+      if (previous === undefined) this.policyRecords.delete(key)
+      else this.policyRecords.set(key, previous)
+      this.fenceAgentRuntime(identity, 'permission-revoked', registration.token)
+      this.changed()
+      throw error
+    }
+  }
+
+  /** Adopt a service-confirmed exact Session policy and retire old Agent leases. */
+  async adoptOwnerStaticAgentRuntimePolicy(
+    input: StandaloneDomPolicyAdoption & { readonly signal?: AbortSignal; readonly onUnknown?: () => void },
+  ): Promise<boolean> {
+    try {
+      if (
+        input.signal?.aborted || typeof input.origin !== 'boolean' || !/^[A-Za-z0-9._:-]{1,160}$/u.test(input.requestId)
+        || input.updates.length !== 1 || input.expected.length > 1 || input.candidate.length !== 1
+      ) return false
+      const registration = this.registration(input.identity)
+      if (!registration || registration.generation.moduleGeneration !== input.moduleGeneration) return false
+      if (!input.origin) await this.hostDomPolicyCommitTail
+      if (input.signal?.aborted || !this.isRegistered(registration)) return false
+      const update = input.updates[0]
+      if (!isPermissionPolicyRecordV4(update) || !isAgentRuntimePermission(update.key.capability)) return false
+      const selected = this.reviewStaticAgentRuntimePolicy(
+        input.identity,
+        update.key.capability,
+        update.key.securityFingerprint,
+        update.policy,
+      )
+      if (
+        JSON.stringify(selected.record) !== JSON.stringify(update)
+        || JSON.stringify(input.candidate[0]) !== JSON.stringify(update)
+      ) return false
+      const current = this.policyRecords.get(permissionRecordKeyV4(update))
+      if (JSON.stringify(input.expected) !== JSON.stringify(current === undefined ? [] : [current])) return false
+      if (input.origin) {
+        return !!input.onUnknown
+          && this.adoptPendingStandaloneHostDomPolicy(input.requestId, [update], () => {}, input.onUnknown)
+      }
+      this.policyRecords.set(permissionRecordKeyV4(update), update)
+      this.fenceAgentRuntime(input.identity, 'permission-revoked', registration.token)
+      this.changed()
+      return true
+    } catch {
+      return false
+    }
+  }
 
   /** Connected by the Host runtime only; plugins never receive the broker. */
   setAgentTaskScopeValidator(
@@ -547,19 +649,13 @@ export abstract class PlatformAgentRuntimeBroker extends PlatformPermissionBroke
       : scopeSource?.kind === 'host-agent-task-authority'
       ? scopeSource.lease.taskSource
       : undefined
-    return normalizePermissionPolicyRecordV4({
-      $schema: CORDISX_PERMISSION_POLICY_SCHEMA_V4,
-      schemaVersion: 4,
-      key: {
-        profileId: this.profileId,
-        identity: { source: identity.source, pluginId: identity.id },
-        capability,
-        scope: { sessionIds: [sessionId] },
-        securityFingerprint: `sha256:${
-          sha256Hex(JSON.stringify({ capability, sessionId, ...(task === undefined ? {} : { task, manifestScope }) }))
-        }`,
-      },
+    return agentRuntimePolicyRecord({
+      profileId: this.profileId,
+      identity: { source: identity.source, pluginId: identity.id },
+      capability,
+      sessionId,
       policy,
+      ...(task === undefined ? {} : { task, manifestScope }),
     })
   }
 

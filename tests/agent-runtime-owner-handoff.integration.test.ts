@@ -1,0 +1,193 @@
+import { expect, it } from 'vitest'
+import { agentRuntimePolicyRecord } from '../packages/cli/src/agent-runtime-policy.js'
+import { ownerDeclaredAgentRuntimePolicy } from '../packages/cli/src/cli/owner-agent-runtime-policy.js'
+import { fenceManagerOrigin } from '../packages/cli/src/cli/manager-origin-fence.js'
+import { ManagerRendererCommandPeer } from '../packages/cli/src/cli/manager-renderer-peer.js'
+import { OwnerAdapterSessions } from '../packages/cli/src/cli/owner-adapter-sessions.js'
+import { ServiceOwnerPermissionConsumers } from '../packages/cli/src/cli/service-owner-permission-consumers.js'
+import { synchronizeServiceRendererPolicies } from '../packages/cli/src/cli/service-renderer-permission-fleet.js'
+import { CORDISX_PLUGIN_ACTIVATION_SCHEMA_V1 } from '../packages/cli/src/plugin-lifecycle-contracts.js'
+import { CORDISX_PLUGIN_MANIFEST_SCHEMA_V6 } from '../packages/cli/src/permission-contracts.js'
+import { MemoryPermissionPolicyStore, PermissionBroker } from '../packages/cli/src/renderer/platform.js'
+import { verifyOwnerPolicyPacket } from '../packages/cli/src/renderer/owner-policy-verification.js'
+
+it('synchronizes one owner-approved Session policy to Web and the attached native client', async () => {
+  const profileId = 'default', generation = 'owner-1'
+  const scope = { homeDigest: 'a'.repeat(64), ownerAppId: 'codex', profileId, generation }
+  const identity = { id: 'plugin', source: 'file:///fixture' }
+  const webIdentity = { id: identity.id, source: `https://renderer.cordisx.invalid/plugin/${'b'.repeat(64)}` }
+  const manifest = {
+    $schema: CORDISX_PLUGIN_MANIFEST_SCHEMA_V6,
+    schemaVersion: 6 as const,
+    id: identity.id,
+    services: [],
+    capabilities: [{ name: 'approvals.answer' as const, required: false, scope: { sessionIds: ['session-a'] } }],
+  }
+  const update = agentRuntimePolicyRecord({
+    profileId,
+    identity: { pluginId: identity.id, source: identity.source },
+    capability: 'approvals.answer',
+    sessionId: 'session-a',
+    policy: 'deny-persistent',
+  })
+  const active = {
+    $schema: CORDISX_PLUGIN_ACTIVATION_SCHEMA_V1,
+    schemaVersion: 1,
+    recordKind: 'active' as const,
+    profileId,
+    runtimeGeneration: generation,
+    revision: 0,
+    lastGoodRevision: 0,
+    plugins: [],
+  }
+  const native = new OwnerAdapterSessions({
+    scope,
+    adapter: { appId: 'codex', adapterId: 'codex-desktop' },
+    snapshot: () => ({ active, registryEpoch: 0 }),
+    attach: async () => {},
+    ownerCurrent: () => true,
+    identify: async () => 'alive',
+  })
+  const manager = new ManagerRendererCommandPeer({
+    scope,
+    identity: {
+      appId: 'manager',
+      adapterId: 'independent-manager',
+      rendererId: 'd'.repeat(64),
+      pid: 42,
+      processStartedAt: 'fixture',
+    },
+    sessionId: 'e'.repeat(64),
+  })
+  const lifecycle = {
+    snapshot: () => ({ active, registryEpoch: 0 }),
+    reserveExternalMutation: () => ({ isCurrent: () => true, release: () => true, fence: () => {} }),
+    terminal: () => {},
+  }
+  const participants = { isBoundTo: () => true, ownerPeers: () => [manager], peer: () => manager, isLive: () => true }
+  const writes = {
+    rendererId: manager.identity.rendererId,
+    isCurrent: () => true,
+    release: () => true,
+    fence: () => {},
+  }
+  const sessions = { suspendMutationsForCurrentWrite: async () => writes, hasAdmittedPeer: () => true }
+  const nativeBroker = new PermissionBroker(new MemoryPermissionPolicyStore(), { request: async () => 'deny' })
+  const webBroker = new PermissionBroker(new MemoryPermissionPolicyStore(), { request: async () => 'deny' })
+  nativeBroker.register(identity, manifest, { pluginId: identity.id, moduleGeneration: 'module-1' })
+  webBroker.register(webIdentity, manifest, { pluginId: identity.id, moduleGeneration: 'module-1' })
+  try {
+    const opened = (await native.open({ pid: 123, processStartedAt: 'fixture' }))!
+    expect(await native.admit(opened.sessionId, opened.grant)).toBe(true)
+    const origin = await fenceManagerOrigin({
+      sessions: sessions as never,
+      participants: participants as never,
+      lifecycle: lifecycle as never,
+      reserveAdditionalPeers: async () => await native.reserveForLifecycle(),
+    })
+    const consumers = new ServiceOwnerPermissionConsumers({
+      profileId,
+      generation,
+      participants: participants as never,
+      lifecycle: lifecycle as never,
+      nativeAdapters: native,
+      ownerCurrent: () => true,
+      loadPolicies: async () => [update],
+    })
+    const fence = consumers.reserve(origin, {
+      identity,
+      moduleGeneration: 'module-1',
+      kind: 'installed',
+      isCurrent: () => true,
+      validateAgentRuntime: record =>
+        ownerDeclaredAgentRuntimePolicy({ manifest, pluginId: identity.id, record: record as typeof update }),
+    })
+    const pending = fence.adopt({
+      profileId,
+      ownerGeneration: generation,
+      requestId: 'policy-1',
+      expected: [],
+      updates: [update],
+      candidate: [update],
+    }, new AbortController().signal)
+    const command = (await native.poll(opened.sessionId, opened.grant, 1_000))!.command!
+    const transition = (await verifyOwnerPolicyPacket(command.payload, {
+      profileId,
+      generation,
+      rendererId: opened.rendererId,
+      key: opened.policyPublicKey,
+    }))!
+    expect(await nativeBroker.adoptOwnerStaticAgentRuntimePolicy(transition)).toBe(true)
+    expect(
+      await native.acknowledge(opened.sessionId, opened.grant, {
+        id: command.id,
+        sequence: command.sequence,
+        ok: true,
+        value: {
+          rendererId: opened.rendererId,
+          ownerGeneration: generation,
+          handoffId: transition.handoffId,
+          requestId: 'policy-1',
+          moduleGeneration: 'module-1',
+          adopted: true,
+        },
+      }),
+    ).toBe(true)
+    expect(await pending).toMatchObject({ adopted: true })
+    const toWeb = synchronizeServiceRendererPolicies({
+      scope,
+      peers: [{
+        peer: manager,
+        origin: false,
+        project: records => ({
+          identity: webIdentity,
+          moduleGeneration: 'module-1',
+          policies: records.map(record => ({
+            ...record,
+            key: { ...record.key, identity: { ...record.key.identity, source: webIdentity.source } },
+          })),
+        }),
+      }],
+      requestId: 'policy-1',
+      expected: [],
+      updates: [update],
+      candidate: [update],
+      isCurrent: () => true,
+      fence: () => {},
+    })
+    const webCommand = (await manager.next())!
+    expect(JSON.stringify(webCommand)).not.toContain(identity.source)
+    const webTransition = webCommand.payload as Parameters<typeof webBroker.adoptOwnerStaticAgentRuntimePolicy>[0] & {
+      handoffId: string
+    }
+    expect(await webBroker.adoptOwnerStaticAgentRuntimePolicy(webTransition)).toBe(true)
+    expect(manager.acknowledge({
+      id: webCommand.id,
+      sequence: webCommand.sequence,
+      ok: true,
+      value: {
+        rendererId: manager.identity.rendererId,
+        ownerGeneration: generation,
+        handoffId: webTransition.handoffId,
+        requestId: 'policy-1',
+        moduleGeneration: 'module-1',
+        adopted: true,
+      },
+    })).toBe(true)
+    expect(await toWeb).toBe(true)
+    expect(nativeBroker.snapshots()).toContainEqual(
+      expect.objectContaining({ capability: 'approvals.answer', policy: 'deny' }),
+    )
+    expect(webBroker.snapshots()).toContainEqual(
+      expect.objectContaining({ capability: 'approvals.answer', policy: 'deny' }),
+    )
+    expect(origin.release()).toBe(true)
+    expect(fence.release()).toBe(true)
+    consumers.close()
+  } finally {
+    nativeBroker.dispose()
+    webBroker.dispose()
+    native.close()
+    manager.close()
+  }
+})

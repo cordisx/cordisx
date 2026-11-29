@@ -26,7 +26,11 @@ interface PermissionReviewSurface {
 
 interface PermissionReviewRecord {
   readonly identity: Readonly<{ readonly id: string }>
-  readonly capability: CordisXPermissionCapabilityV4 | 'ui.extension-points.interact' | 'usage.read'
+  readonly capability:
+    | CordisXPermissionCapabilityV4
+    | import('@cordisx/protocol/agents/v1').AgentRuntimeCapability
+    | 'ui.extension-points.interact'
+    | 'usage.read'
   readonly fingerprint: string
   readonly scope: CordisXPermissionScopeV4
   readonly policy: 'ask' | 'allow' | 'deny'
@@ -54,7 +58,7 @@ export function resolveManagerSettingsNavigationPermissionReview(
   )
   return permission === undefined
     ? undefined
-    : Object.freeze({ capability: permission.capability, fingerprint: permission.fingerprint })
+    : Object.freeze({ capability: 'ui.extension-points.render' as const, fingerprint: permission.fingerprint })
 }
 
 export const CORDISX_MANAGER_SETTINGS_NAVIGATION_GROUPS_SCHEMA_V2 =

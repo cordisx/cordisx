@@ -29,6 +29,7 @@ export interface ServiceRendererPermissionEvidence {
   readonly policyOnly?: true
   readonly policies: readonly CordisXPersistedPermissionPolicyRecord[]
   isCurrent(): boolean
+  validateAgentRuntime?(record: CordisXPersistedPermissionPolicyRecord): boolean
 }
 
 /** Owner-private access to exact renderer-projected policy targets. */
@@ -153,6 +154,14 @@ export class ServiceRendererPermissionAccess {
       ownerIdentity: target.ownerIdentity,
       digest: target.digest,
       isCurrent: target.isCurrent,
+      validateAgentRuntime: record => {
+        try {
+          const projected = target.project([record]).policies
+          return projected.length === 1 && attachmentEqual(target.resolve(projected), [record]) && target.isCurrent()
+        } catch {
+          return false
+        }
+      },
     }
     Object.freeze(evidence.ownerIdentity)
     Object.freeze(evidence.identity)

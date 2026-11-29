@@ -241,6 +241,7 @@ export function createOwnerAdapterPermissionPolicy(input: {
         kind: target.kind,
         artifact: target.artifact,
         isCurrent: target.isCurrent,
+        validateAgentRuntime: record => attachmentEqual(target!.resolve([record]), [record]),
       })
       if (target.kind !== 'installed') await consumers.prepare()
       if (!await targetCurrent()) throw new Error('adapter-permission-unavailable')
