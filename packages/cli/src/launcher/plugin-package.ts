@@ -79,6 +79,7 @@ import {
   repairManagedServiceResourceModes,
 } from './plugin-package-resource-modes.js'
 import { readStoredServiceModules } from './stored-plugin-services.js'
+import { buildAgentToolPackage } from './plugin-agent-tool-package.js'
 const PLUGIN_ID = /^[a-z0-9][a-z0-9._-]{0,95}$/
 const SEMANTIC_VERSION =
   /^(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$/
@@ -428,6 +429,7 @@ async function publishPackage(
   entityTemplatesText?: string,
   browserArtifact?: BuiltPluginGenerationArtifact,
   documentsText?: string,
+  agentToolsText?: string,
 ): Promise<void> {
   const parent = path.join(homeDir, 'packages', 'sha256')
   await mkdir(parent, { recursive: true, mode: 0o700 })
@@ -447,6 +449,7 @@ async function publishPackage(
       storedEntityTemplates,
       storedBrowserArtifact,
       storedDocumentsText,
+      storedAgentToolsText,
     ] = await Promise.all([
       readFile(path.join(destination, 'manifest.json'), 'utf8'),
       readFile(path.join(destination, 'module.js'), 'utf8'),
@@ -455,6 +458,7 @@ async function publishPackage(
       readOptionalFile(path.join(destination, 'entity-templates.json')),
       readStoredBrowserArtifact(path.join(destination, 'browser')),
       readStoredPluginDocumentText(destination),
+      readOptionalFile(path.join(destination, 'agent-tools.json')),
     ])
     if (
       artifactDigest(
@@ -466,6 +470,7 @@ async function publishPackage(
         storedEntityTemplates,
         storedBrowserArtifact,
         storedDocumentsText,
+        storedAgentToolsText,
       ) !== digest
     ) {
       throw new Error('existing plugin package failed integrity readback')
@@ -516,6 +521,9 @@ async function publishPackage(
       ...(documentsText === undefined
         ? []
         : [writeFileSynced(path.join(temporary, 'plugin-documents.json'), documentsText)]),
+      ...(agentToolsText === undefined
+        ? []
+        : [writeFileSynced(path.join(temporary, 'agent-tools.json'), agentToolsText)]),
       ...(runtimeManifestText === undefined
         ? []
         : [writeFileSynced(path.join(temporary, 'runtime-manifest.json'), runtimeManifestText)]),
@@ -553,6 +561,7 @@ async function publishPackage(
         chmod(path.join(destination, 'module.js'), 0o444),
         chmod(path.join(destination, 'artifact.js'), 0o444),
         ...(documentsText === undefined ? [] : [chmod(path.join(destination, 'plugin-documents.json'), 0o444)]),
+        ...(agentToolsText === undefined ? [] : [chmod(path.join(destination, 'agent-tools.json'), 0o444)]),
         ...(browserArtifact === undefined ? [] : [
           chmod(path.join(destination, 'browser', 'artifact.json'), 0o444),
           ...[...browserArtifact.files.keys()]
@@ -650,6 +659,7 @@ export async function stageResolvedPluginPackage(
   const documentsText = pluginDocumentPayload(
     (await readPluginDocuments(entry, resolved.packageManifest.pluginId, root)).documents,
   )
+  const agentToolsText = await buildAgentToolPackage(entry)
   const runtimeManifestText = `${JSON.stringify(runtimeManifest, null, 2)}\n`
   const storedRuntimeDigest = `sha256:${createHash('sha256').update(runtimeManifestText).digest('hex')}` as const
   const stored: StoredSeparatedPackageV3 | StoredSeparatedPackageV4 = options.artifactIntegrity === undefined
@@ -680,6 +690,7 @@ export async function stageResolvedPluginPackage(
     entityTemplatesText,
     browserArtifact,
     documentsText,
+    agentToolsText,
   )
   await publishPackage(
     homeDir,
@@ -694,6 +705,7 @@ export async function stageResolvedPluginPackage(
     entityTemplatesText,
     browserArtifact,
     documentsText,
+    agentToolsText,
   )
   return await loadStagedPluginPackage(homeDir, digest)
 }
@@ -723,6 +735,7 @@ export async function stageLocalPluginPackage(homeDir: string, sourceDirectory: 
     readmePath === undefined ? Promise.resolve(undefined) : readFile(readmePath, 'utf8'),
   ])
   const documentsText = pluginDocumentPayload((await readPluginDocuments(entry, manifest.id, root)).documents)
+  const agentToolsText = await buildAgentToolPackage(entry)
   const manifestText = `${JSON.stringify(manifest, null, 2)}\n`
   const digest = artifactDigest(
     manifestText,
@@ -733,6 +746,7 @@ export async function stageLocalPluginPackage(homeDir: string, sourceDirectory: 
     undefined,
     built.browserArtifact,
     documentsText,
+    agentToolsText,
   )
   await publishPackage(
     homeDir,
@@ -747,6 +761,7 @@ export async function stageLocalPluginPackage(homeDir: string, sourceDirectory: 
     undefined,
     built.browserArtifact,
     documentsText,
+    agentToolsText,
   )
   return await loadStagedPluginPackage(homeDir, digest)
 }
@@ -767,6 +782,7 @@ export async function loadStagedPluginPackage(
     entityTemplatesText,
     browserArtifact,
     documentsText,
+    agentToolsText,
   ] = await Promise.all([
     readFile(path.join(directory, 'manifest.json'), 'utf8'),
     readFile(path.join(directory, 'module.js'), 'utf8'),
@@ -779,6 +795,7 @@ export async function loadStagedPluginPackage(
     readOptionalFile(path.join(directory, 'entity-templates.json')),
     readStoredBrowserArtifact(path.join(directory, 'browser')),
     readStoredPluginDocumentText(directory),
+    readOptionalFile(path.join(directory, 'agent-tools.json')),
   ])
   if (
     artifactDigest(
@@ -790,6 +807,7 @@ export async function loadStagedPluginPackage(
       entityTemplatesText,
       browserArtifact,
       documentsText,
+      agentToolsText,
     )
       !== digest
   ) {
@@ -867,6 +885,7 @@ export async function loadStagedPluginPackage(
     ...(artifactIntegrity === undefined ? {} : { artifactIntegrity }),
     moduleSource,
     artifactSource,
+    ...(agentToolsText === undefined ? {} : { agentToolsText }),
     ...(browserArtifact === undefined ? {} : { browserArtifact }),
     serviceModules,
     managedServiceResources,

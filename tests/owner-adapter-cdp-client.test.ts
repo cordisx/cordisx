@@ -108,9 +108,13 @@ it('coordinates one owner transaction through the native CDP fleet', async () =>
     release: vi.fn(),
   } as unknown as CdpSharedAdmission
   const terminal = vi.fn()
+  const stageTools = vi.fn(async () => {})
+  const finishTools = vi.fn()
   const client = new OwnerAdapterCdpClient({
     cdp: { beginSharedAdmission: () => admission, terminal, refreshBrowserGraphBootstrap: async () => {} },
     loadMutation: async () => mutation,
+    stageTools,
+    finishTools,
   })
   expect(await client.handle(frame('synchronize', snapshot))).toEqual({ ok: true, value: snapshot })
   expect(
@@ -138,7 +142,34 @@ it('coordinates one owner transaction through the native CDP fleet', async () =>
     value: { transactionId: 'tx' },
   })
   expect(admission.release).toHaveBeenCalledTimes(2)
+  expect(stageTools).toHaveBeenCalledExactlyOnceWith(mutation)
+  expect(stageTools.mock.invocationCallOrder[0]).toBeLessThan(vi.mocked(admission.stage).mock.invocationCallOrder[0]!)
+  expect(finishTools).toHaveBeenCalledExactlyOnceWith(true)
   expect(terminal).not.toHaveBeenCalled()
+})
+
+it('restores the previous tool catalog on lifecycle rollback', async () => {
+  const admission = {
+    readSnapshot: vi.fn(async () => snapshot),
+    prepareBrowserGraph: vi.fn(async () => {}),
+    stage: vi.fn(async () => ({ affectedPluginIds: ['one', 'dependent'] })),
+    rollback: vi.fn(async () => ({ restored: true })),
+    release: vi.fn(),
+  } as unknown as CdpSharedAdmission
+  const finishTools = vi.fn()
+  const client = new OwnerAdapterCdpClient({
+    cdp: { beginSharedAdmission: () => admission, terminal: () => {}, refreshBrowserGraphBootstrap: async () => {} },
+    loadMutation: async () => mutation,
+    stageTools: async () => {},
+    finishTools,
+  })
+  await client.handle(frame('prepare', { transactionId: 'tx', transactionEpoch: 'tx:epoch', expectedRegistryEpoch: 3 }))
+  expect((await client.handle(frame('stage', { transactionId: 'tx' }))).ok).toBe(true)
+  expect(await client.handle(frame('rollback', { transactionId: 'tx' }))).toEqual({
+    ok: true,
+    value: { restored: true },
+  })
+  expect(finishTools).toHaveBeenCalledExactlyOnceWith(false)
 })
 
 it('fences the native runtime if the owner disconnects during a transaction', async () => {

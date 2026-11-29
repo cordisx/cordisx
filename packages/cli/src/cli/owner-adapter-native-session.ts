@@ -4,6 +4,8 @@ import { loadValidatedConfigDocument, parseHomeConfig } from '../config/home-con
 import { CdpPluginLifecycleRuntime } from '../launcher/cdp.js'
 import { loadConfig } from '../launcher/config.js'
 import { PluginActivationStore } from '../launcher/plugin-activation.js'
+import { loadPluginComposition } from '../launcher/plugin-composition.js'
+import type { CordisXConfigPlugin } from '../launcher/config.js'
 import {
   entityInstallationId,
   entityPluginGeneration,
@@ -123,11 +125,15 @@ export async function createOwnerAdapterNativeSession(input: {
           : []
       ),
     })
+    let currentToolPlugins: readonly CordisXConfigPlugin[] = composition.plugins
+    let pendingToolPlugins: readonly CordisXConfigPlugin[] | undefined
+    let previousToolPlugins: readonly CordisXConfigPlugin[] | undefined
     agentTools = new PluginAgentToolAuthority({
       secret: owner.documentSecret,
       profileId: selection.profileId,
       generation,
-      plugins: composition.plugins,
+      homeDir,
+      plugins: () => currentToolPlugins,
       principalAllowed: principal => !input.ownerSignal.aborted && documentLeases.allowed(principal),
     })
     cdp.setOwnerDocumentAuthority({
@@ -198,6 +204,22 @@ export async function createOwnerAdapterNativeSession(input: {
           generation,
           rendererId: owner.rendererId,
         }),
+      stageTools: async mutation => {
+        if (pendingToolPlugins !== undefined) throw new Error('agent tool package transaction already active')
+        const candidate = await loadPluginComposition(store, mutation.candidate)
+        input.ownerSignal.throwIfAborted()
+        previousToolPlugins = currentToolPlugins
+        pendingToolPlugins = [...configured.plugins, ...candidate]
+        // Both generations may be consulted during the handoff, but the CDP
+        // document lease still authorizes only the generation currently staged.
+        currentToolPlugins = [...previousToolPlugins, ...pendingToolPlugins]
+      },
+      finishTools: commit => {
+        if (pendingToolPlugins === undefined || previousToolPlugins === undefined) return
+        currentToolPlugins = commit ? pendingToolPlugins : previousToolPlugins
+        pendingToolPlugins = undefined
+        previousToolPlugins = undefined
+      },
     })
     input.onParticipant(participant)
     input.ownerSignal.throwIfAborted()

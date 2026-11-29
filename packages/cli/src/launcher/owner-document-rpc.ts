@@ -263,7 +263,11 @@ export function createOwnerDocumentBridgeHandler(input: {
 }): OwnerDocumentBridgeHandler {
   const agentTools = input.plugins === undefined
     ? undefined
-    : new PluginAgentToolAuthority({ ...input, plugins: input.plugins })
+    : new PluginAgentToolAuthority({
+      ...input,
+      ...(input.localWalletHomeDir === undefined ? {} : { homeDir: input.localWalletHomeDir }),
+      plugins: input.plugins,
+    })
   let activeRequests = 0
   const bounded = async <Value>(operation: () => Promise<Value>): Promise<Value> => {
     if (activeRequests >= MAX_OWNER_DOCUMENT_REQUESTS) throw new Error('owner document authority request limit reached')

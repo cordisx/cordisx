@@ -34,6 +34,9 @@ export class OwnerAdapterCdpClient {
       ) => Promise<void>
       /** Resolve only owner-issued package and graph data in the private client process. */
       readonly loadMutation: (value: unknown) => Promise<PluginRuntimeMutation>
+      /** Local tool routes follow the same owner-issued package transaction. */
+      readonly stageTools?: (mutation: PluginRuntimeMutation) => Promise<void>
+      readonly finishTools?: (commit: boolean) => void
     },
   ) {}
 
@@ -170,9 +173,17 @@ export class OwnerAdapterCdpClient {
         mutation.transactionId !== transaction.id || mutation.transactionEpoch !== transaction.fence.transactionEpoch
         || mutation.expectedRegistryEpoch !== transaction.fence.expectedRegistryEpoch
       ) throw new Error('adapter-lifecycle-stale')
-      const observation = await transaction.admission.stage(mutation)
+      let observation: Awaited<ReturnType<CdpSharedAdmission['stage']>>
+      try {
+        await this.input.stageTools?.(mutation)
+        observation = await transaction.admission.stage(mutation)
+      } catch (error) {
+        this.input.finishTools?.(false)
+        throw error
+      }
       const affected = (observation as typeof observation & { affectedPluginIds?: unknown })?.affectedPluginIds
       if (!observation || !sameUniquePluginIds(affected, mutation.affectedPluginIds)) {
+        this.input.finishTools?.(false)
         throw new Error('adapter-lifecycle-stale')
       }
       transaction.phase = 'staged'
@@ -190,12 +201,14 @@ export class OwnerAdapterCdpClient {
     }
     if (command.method === 'finalize' && transaction.phase === 'completed') {
       await transaction.admission.finalize(transaction.id)
+      this.input.finishTools?.(true)
       transaction.admission.release()
       this.transaction = undefined
       return { transactionId: transaction.id }
     }
     if (command.method === 'rollback' && transaction.phase !== 'rolled-back') {
       const result = await transaction.admission.rollback(transaction.id)
+      this.input.finishTools?.(false)
       transaction.phase = 'rolled-back'
       return result
     }
@@ -205,6 +218,7 @@ export class OwnerAdapterCdpClient {
   close(error: unknown = new Error('adapter-owner-disconnected')): void {
     if (this.closed) return
     this.closed = true
+    this.input.finishTools?.(false)
     if (this.transaction) this.input.cdp.terminal(error)
   }
 }
