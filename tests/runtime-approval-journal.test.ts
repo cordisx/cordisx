@@ -4,19 +4,27 @@ import path from 'node:path'
 import { expect, it, vi } from 'vitest'
 import { RuntimeApprovalJournal } from '../packages/cli/src/cli/runtime-approval-journal.js'
 import { ServiceApprovalRegistry } from '../packages/cli/src/launcher/service-approval-registry.js'
-import { ChannelAcpApprovals } from '../packages/cli/src/launcher/channel-acp-approvals.js'
+import { ChannelNativeSessions } from '../packages/cli/src/launcher/channel-native-sessions.js'
+import { channelExternalTaskAuthority } from '../packages/cli/src/launcher/channel-external-platform.js'
 
 it('retains the confirmed Channel decision without storing command or message content', async () => {
   const homeDir = await mkdtemp(path.join(os.tmpdir(), 'cx-approval-journal-'))
   const journal = new RuntimeApprovalJournal({ homeDir, profileId: 'default' })
-  const registry = new ServiceApprovalRegistry(journal),
-    acp = new ChannelAcpApprovals(),
-    controller = new AbortController()
-  let reference = ''
-  acp.subscribe(event => {
-    if (event.event === 'requested') reference = String(event.reference)
-    registry.observe(event, async value => acp.answer(value))
+  const registry = new ServiceApprovalRegistry(journal), controller = new AbortController()
+  const sessions = new ChannelNativeSessions({
+    bridge: () => undefined,
+    cwd: '/tmp',
+    nativeRequest: async () => ({}),
+    external: { config: async () => ({}) as never, env: {} },
+    answerChannelApproval: async input => await registry.answerChannel(input, () => true),
   })
+  let reference = ''
+  sessions.approvalEvents(event => {
+    if (event.event === 'requested') reference = String(event.reference)
+    registry.observe(event, async value => await sessions.answerApproval(value))
+  })
+  sessions.attachChannelStore({} as never)
+  const acp = channelExternalTaskAuthority(sessions)!.sessions.approvals
   try {
     const outcome = acp.request('task', 'turn', {
       sessionId: 'private-native-session',
@@ -24,12 +32,12 @@ it('retains the confirmed Channel decision without storing command or message co
       options: [{ optionId: 'once', name: 'Once', kind: 'allow_once' }],
     }, controller.signal)
     const request = { reference, requestId: reference, threadId: 'task', turnId: 'turn', itemId: 'tool' }
-    expect(await registry.answerChannel({ ...request, itemId: 'wrong', decision: 'accept' }, () => true))
+    expect(await sessions.answerApproval({ ...request, itemId: 'wrong', decision: 'accept' }, 'channel'))
       .toEqual({ status: 'expired' })
     // Unsupported decisions never consume the pending request, even after a durable intent.
-    expect(await registry.answerChannel({ ...request, decision: 'decline' }, () => true))
+    expect(await sessions.answerApproval({ ...request, decision: 'decline' }, 'channel'))
       .toEqual({ status: 'unsupported' })
-    expect(await registry.answerChannel({ ...request, decision: 'accept' }, () => true))
+    expect(await sessions.answerApproval({ ...request, decision: 'accept' }, 'channel'))
       .toEqual({ status: 'submitted' })
     expect(await outcome).toEqual({ outcome: { outcome: 'selected', optionId: 'once' } })
     acp.observed('task', 'turn', 'tool')
@@ -50,7 +58,7 @@ it('retains the confirmed Channel decision without storing command or message co
     expect(content).not.toContain('private-native-session')
   } finally {
     controller.abort()
-    acp.dispose()
+    await sessions.close()
     await registry.close()
     await rm(homeDir, { recursive: true, force: true })
   }
