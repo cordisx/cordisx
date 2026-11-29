@@ -49,7 +49,7 @@ it('routes an authorized exact task create, read and submit to the owner', async
       schemaVersion: 13,
       id: identity.id,
       services: [],
-      capabilities: ['tasks.create', 'tasks.content.read', 'turns.submit']
+      capabilities: ['tasks.create', 'tasks.content.read', 'turns.submit', 'turns.control']
         .map(name => ({ name, required: false, scope: { runtime: 'exact-request' } })),
     }, identity.id),
     { pluginId: identity.id, moduleGeneration: 'graph-1' },
@@ -85,6 +85,10 @@ it('routes an authorized exact task create, read and submit to the owner', async
       calls.push({ operation: 'submit', requestId })
       return { ok: true, value: { session: ref, turnId: 'turn-1' } }
     },
+    controlOwnerTurn: async (_owner, _generation, requestId) => {
+      calls.push({ operation: 'control-turn', requestId })
+      return { ok: true, value: { session: ref, action: 'interrupt', turnId: 'turn-1' } }
+    },
   })
   await fiber
   const plugin = root.extend({ [CORDISX_PLUGIN_ID]: identity.id, [CORDISX_PLUGIN_SOURCE]: identity.source })
@@ -92,8 +96,9 @@ it('routes an authorized exact task create, read and submit to the owner', async
     expect(await plugin.platform.tasks.create({ model, cwd: '/workspace/sub/..' })).toMatchObject({ ok: true })
     expect(await plugin.platform.tasks.read({ session: ref })).toMatchObject({ ok: true })
     expect(await plugin.platform.turns.submit({ session: ref, message: 'hello' })).toMatchObject({ ok: true })
-    expect(calls.map(call => call.operation)).toEqual(['create', 'read', 'submit'])
-    expect(new Set(calls.map(call => call.requestId)).size).toBe(3)
+    expect(await plugin.platform.turns.control({ session: ref, action: 'interrupt' })).toMatchObject({ ok: true })
+    expect(calls.map(call => call.operation)).toEqual(['create', 'read', 'submit', 'control-turn'])
+    expect(new Set(calls.map(call => call.requestId)).size).toBe(4)
   } finally {
     await fiber.dispose()
     broker.dispose()

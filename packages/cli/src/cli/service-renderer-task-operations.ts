@@ -5,6 +5,7 @@ import type {
   CordisXTaskCreateInput,
   CordisXTaskReadInput,
   CordisXTasksListInput,
+  CordisXTurnControlInput,
   CordisXTurnSubmitInput,
 } from '../contracts.js'
 import {
@@ -56,6 +57,12 @@ export type ServiceTaskRequest =
     readonly kind: 'submit'
     readonly capability: 'turns.submit'
     readonly input: CordisXTurnSubmitInput
+    readonly requested: RequestedScope
+  }
+  | {
+    readonly kind: 'control-turn'
+    readonly capability: 'turns.control'
+    readonly input: CordisXTurnControlInput
     readonly requested: RequestedScope
   }
 
@@ -147,11 +154,35 @@ export function parseServiceTaskRequest(kind: unknown, value: unknown): ServiceT
       requested: { providerId: modelRef.providerId, model: modelRef, cwd },
     }
   }
-  if (kind === 'read' || kind === 'submit') {
-    only(input, kind === 'read' ? ['session'] : ['session', 'message'])
+  if (kind === 'read' || kind === 'submit' || kind === 'control-turn') {
+    only(
+      input,
+      kind === 'read'
+        ? ['session']
+        : kind === 'submit'
+        ? ['session', 'message']
+        : ['session', 'action', 'turnId', 'message'],
+    )
     const ref = session(input.session)
     const requested = { providerId: ref.providerId, session: ref }
     if (kind === 'read') return { kind, capability: 'tasks.content.read', input: { session: ref }, requested }
+    if (kind === 'control-turn') {
+      if (
+        !['steer', 'interrupt'].includes(String(input.action))
+        || input.turnId !== undefined && !text(input.turnId, 256)
+        || input.action === 'steer' && !text(input.message, 192 * 1024)
+        || input.action === 'interrupt' && input.message !== undefined
+      ) return invalid()
+      const turn = { session: ref, ...(input.turnId === undefined ? {} : { turnId: input.turnId as string }) }
+      return {
+        kind,
+        capability: 'turns.control',
+        requested,
+        input: input.action === 'steer'
+          ? { ...turn, action: 'steer', message: input.message as string }
+          : { ...turn, action: 'interrupt' },
+      }
+    }
     if (!text(input.message, 192 * 1024)) return invalid()
     return { kind, capability: 'turns.submit', input: { session: ref, message: input.message }, requested }
   }
@@ -175,7 +206,10 @@ const uncertain = {
 export async function executeServiceTaskRequest(input: {
   readonly request: ServiceTaskRequest
   readonly scope: CordisXPermissionScopeV2
-  readonly platform: Pick<CordisXPlatformAdapter, 'listTasks' | 'listModels' | 'readTask' | 'createTask' | 'submitTurn'>
+  readonly platform: Pick<
+    CordisXPlatformAdapter,
+    'listTasks' | 'listModels' | 'readTask' | 'createTask' | 'submitTurn' | 'controlTurn'
+  >
   readonly current: () => boolean
   readonly markEffect: () => void
 }): Promise<unknown> {
@@ -263,7 +297,9 @@ export async function executeServiceTaskRequest(input: {
   ) return unavailable
   if (request.kind === 'read') return target
   input.markEffect()
-  const result = await platform.submitTurn(request.input)
+  const result = request.kind === 'submit'
+    ? await platform.submitTurn(request.input)
+    : await platform.controlTurn(request.input)
   return result.ok ? result : uncertain
 }
 

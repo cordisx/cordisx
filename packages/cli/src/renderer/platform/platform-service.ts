@@ -247,6 +247,12 @@ export interface CordisXPlatformServiceOptions {
     requestId: string,
     input: CordisXTurnSubmitInput,
   ) => Promise<CordisXPlatformResult<CordisXTurnStart>>
+  readonly controlOwnerTurn?: (
+    identity: CordisXPluginIdentity,
+    moduleGeneration: string,
+    requestId: string,
+    input: CordisXTurnControlInput,
+  ) => Promise<CordisXPlatformResult<CordisXTurnControlOutcome>>
 }
 
 const platformServiceOptions = new WeakMap<object, CordisXPlatformServiceOptions>()
@@ -771,15 +777,16 @@ export class CordisXPlatformService extends Service implements CordisXPlatform {
     if (input.action === 'steer' && !validText(input.message)) {
       return failure('invalid-request', 'steer message must be a non-empty string')
     }
+    const owner = optionsFor(this).controlOwnerTurn
     const exact = this.runtimeExact('turns.control', token)
-    if (exact && !exactBound) {
+    if (exact && !exactBound && !owner) {
       const bound = this.exactGeneration(
         input.session.providerId,
         async current => await this.controlTurn(input, token, invocation, current, true),
       )
       return bound === undefined ? safeAdapterFailure() : await this.guarded(async () => await bound)
     }
-    if (exact) {
+    if (exact && !owner) {
       const target = await this.guarded(async () => await adapter.readTask({ session: input.session }))
       if (!target.ok) return target
       if (!sameSession(target.value.ref, input.session)) return safeAdapterFailure()
@@ -790,6 +797,13 @@ export class CordisXPlatformService extends Service implements CordisXPlatform {
     }, token)
     if (!grant.ok) return grant
     invocation?.dispatch()
+    const options = optionsFor(this)
+    const ownerIdentity = token === undefined ? pluginIdentity(this.ctx) : options.console?.owner(token)
+    if (owner && ownerIdentity && grant.value.moduleGeneration && grant.value.ownerRequestId) {
+      return await this.guarded(async () =>
+        await owner(ownerIdentity, grant.value.moduleGeneration!, grant.value.ownerRequestId!, input)
+      )
+    }
     const scope = await this.ensureSessionScope(grant.value, input.session)
     if (!scope.ok) return scope
     return await this.guarded(async () => await adapter.controlTurn(input))

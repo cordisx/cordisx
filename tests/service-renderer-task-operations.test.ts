@@ -15,7 +15,7 @@ it('binds task reads and dispatches to the exact approved target and does not re
     schemaVersion: 13,
     id: 'demo',
     services: [],
-    capabilities: ['tasks.content.read', 'tasks.create', 'turns.submit'].map(name => ({
+    capabilities: ['tasks.content.read', 'tasks.create', 'turns.submit', 'turns.control'].map(name => ({
       name,
       required: false,
       scope: { runtime: 'exact-request' },
@@ -49,11 +49,16 @@ it('binds task reads and dispatches to the exact approved target and does not re
   const summary = { ref, cwd: '/allowed/project', model: { providerId: 'codex', modelId: 'model-1' } }
   const createTask = vi.fn(async () => ({ ok: true as const, value: summary }))
   const submitTurn = vi.fn(async () => ({ ok: true as const, value: { session: ref, turnId: 'turn-1' } }))
+  const controlTurn = vi.fn(async () => ({
+    ok: true as const,
+    value: { action: 'interrupt', session: ref, turnId: 'turn-1' },
+  }))
   const adapter = {
     listModels: async () => ({ ok: true, value: { models: [{ ref: summary.model }] } }),
     readTask: async () => ({ ok: true, value: { ...summary, turns: [{ id: 'turn-previous' }] } }),
     createTask,
     submitTurn,
+    controlTurn,
   }
   const platform = {
     withExactProviderGeneration: async (_id: string, operation: (adapter: unknown) => unknown) =>
@@ -125,6 +130,13 @@ it('binds task reads and dispatches to the exact approved target and does not re
     expect(await run('submit-1', 'submit', turn)).toMatchObject({ value: { ok: true, value: { turnId: 'turn-1' } } })
     expect(submitTurn).toHaveBeenCalledTimes(2)
     expect(await run('submit-1', 'submit', turn)).toMatchObject({ value: { ok: false } })
+    const stop = { session: ref, action: 'interrupt', turnId: 'turn-1' }
+    approve('stop-1', 'control-turn', stop)
+    expect(await run('stop-1', 'control-turn', stop)).toMatchObject({
+      value: { ok: true, value: { action: 'interrupt' } },
+    })
+    expect(controlTurn).toHaveBeenCalledOnce()
+    expect(await run('stop-1', 'control-turn', stop)).toMatchObject({ value: { ok: false } })
     createTask.mockImplementationOnce(async () => {
       throw new Error('connection lost after dispatch')
     })
