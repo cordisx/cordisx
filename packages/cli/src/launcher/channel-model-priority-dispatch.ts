@@ -10,6 +10,24 @@ import {
 import type { ChannelConversationState, ChannelConversationStore } from './channel-conversation-store.js'
 import type { ChannelTaskSettings } from './channel-task-settings.js'
 import type { ChannelModelCandidate } from './channel-model-priority.js'
+import { CORDISX_RUNTIMES } from '../config/default-runtime.js'
+
+/** Some scoped selections produce the same settings for every global runtime. */
+function channelDefaultsIndependentOfGlobal(
+  captured: ChannelConversationState,
+  event: ChannelEventRef,
+): boolean {
+  try {
+    const choices = CORDISX_RUNTIMES.map(runtime => {
+      const patch = channelTaskDefaults(captured.taskConfig, captured.policy, event, runtime)
+      return JSON.stringify(Object.entries(patch).sort(([left], [right]) => left.localeCompare(right)))
+    })
+    return choices.every(value => value === choices[0])
+  } catch {
+    // Equal-rank conflicts may themselves depend on the less-specific runtime.
+    return false
+  }
+}
 
 /** Selection fails before native dispatch; do not turn a catalog error into an uncertain effect. */
 export async function channelCreationSelectionFailure(
@@ -116,7 +134,7 @@ export async function selectChannelCreationModel(input: {
 > {
   const { store, captured, tasks, event, jobId } = input
   if (!input.autoCreate) return { state: 'ready' }
-  const globalDefault = captured.taskConfig.defaults.runtime ? undefined : await tasks.defaultRuntime()
+  const globalDefault = channelDefaultsIndependentOfGlobal(captured, event) ? undefined : await tasks.defaultRuntime()
   const capturedFence = {
     priority: captured.modelPriority.revision,
     taskConfig: captured.taskConfigRevision,

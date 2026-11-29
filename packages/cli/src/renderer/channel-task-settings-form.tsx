@@ -18,6 +18,7 @@ export interface ChannelTaskFormReadback {
   config?: ChannelTaskConfig
   settings?: ChannelTaskPatch
   globalRuntime?: string
+  globalRuntimeUnavailable?: boolean
   projects?: readonly { projectId: string; name: string }[]
   projectAvailability?: 'available' | 'unavailable'
   runtimes?: readonly { id: string; status?: string; providers: ChannelTaskFormReadback['providers'] }[]
@@ -36,7 +37,7 @@ function runtimeProviders(readback: ChannelTaskFormReadback, runtime: unknown) {
   const id = typeof runtime === 'string' && runtime
     ? runtime
     : readback.config
-    ? readback.globalRuntime ?? 'codex'
+    ? readback.globalRuntimeUnavailable ? '' : readback.globalRuntime ?? 'codex'
     : 'codex'
   return readback.runtimes?.find(item => item.id === id)?.providers ?? (id === 'codex' ? readback.providers : [])
 }
@@ -103,7 +104,11 @@ function taskSchema(
         union([...(inherited ? [choice('', zh ? '继承' : 'Inherit')] : []), ...runtimeChoices])
           .disabled(!readback.config && !inherited)
           .description(
-            zh
+            readback.globalRuntimeUnavailable && inherited
+              ? zh
+                ? '全局默认运行时无效。请选择频道运行时，或修复全局配置。'
+                : 'Global default runtime is invalid. Select a Channel runtime, or fix the global configuration.'
+              : zh
               ? '已有对话保留原运行时；新建时选择。'
               : 'Existing conversations keep their runtime; choose it when creating one.',
           ),

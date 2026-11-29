@@ -35,6 +35,7 @@ export class ChannelTaskSettingsWorkflow {
           ...(['codex', 'claude-code', 'agy', 'dsh'].includes(String(value.globalRuntime))
             ? { globalRuntime: String(value.globalRuntime) }
             : {}),
+          ...(value.globalRuntimeStatus === 'invalid' ? { globalRuntimeUnavailable: true } : {}),
         }),
       providers: (Array.isArray(models.providers) ? models.providers : []) as ChannelTaskFormReadback['providers'],
       ...(Array.isArray(models.runtimes)

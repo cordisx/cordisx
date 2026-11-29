@@ -436,11 +436,17 @@ export class ChannelTaskSettings {
     if (operation === 'task-config') {
       channelExact(args, [])
       const state = this.input.store.snapshot()
+      let globalRuntime: ChannelTaskPatch['runtime']
+      try {
+        globalRuntime = await this.defaultRuntime()
+      } catch (error) {
+        if (!(error instanceof Error) || !error.message.startsWith('GLOBAL_RUNTIME_CONFIGURATION_INVALID:')) throw error
+      }
       return {
         status: 'ok',
         revision: state.taskConfigRevision,
         config: state.taskConfig,
-        globalRuntime: await this.defaultRuntime(),
+        ...(globalRuntime ? { globalRuntime } : { globalRuntimeStatus: 'invalid' as const }),
       }
     }
     if (operation === 'task-config-set') {
@@ -451,20 +457,30 @@ export class ChannelTaskSettings {
       if ([config.defaults, ...config.scopes.map(rule => rule.settings)].some(patch => Object.keys(patch).length)) {
         const native = this.input.native()
         if (!native) throw new Error('NATIVE_BACKEND_UNAVAILABLE')
-        inheritedRuntime = config.defaults.runtime ? undefined : await this.defaultRuntime()
-        const runtime = config.defaults.runtime ?? inheritedRuntime ?? 'codex'
-        const catalog = channelTaskCatalog(await native.modelOperation('list', { runtime }))
-        const base = Object.keys(config.defaults).length
-          ? resolveChannelTaskSelection(catalog, await native.creationSelection(runtime), config.defaults).selection
-          : await native.creationSelection(runtime)
-        await native.validateTaskConfiguration?.(base)
+        const defaultHasSettings = Object.keys(config.defaults).length > 0
+        const scopeNeedsDefault = config.scopes.some(rule =>
+          !rule.settings.runtime && Object.keys(rule.settings).length > 0
+        )
+        inheritedRuntime = !config.defaults.runtime && (defaultHasSettings || scopeNeedsDefault)
+          ? await this.defaultRuntime()
+          : undefined
+        const runtime = config.defaults.runtime ?? inheritedRuntime
+        let catalog: ReturnType<typeof channelTaskCatalog> | undefined
+        let base: ChannelTaskPatch | undefined
+        if (runtime) {
+          catalog = channelTaskCatalog(await native.modelOperation('list', { runtime }))
+          base = defaultHasSettings
+            ? resolveChannelTaskSelection(catalog, await native.creationSelection(runtime), config.defaults).selection
+            : await native.creationSelection(runtime)
+          await native.validateTaskConfiguration?.(base)
+        }
         for (const rule of config.scopes) {
           if (Object.keys(rule.settings).length) {
-            const targetRuntime = rule.settings.runtime ?? base.runtime ?? 'codex'
-            const targetCatalog = targetRuntime === runtime
+            const targetRuntime = rule.settings.runtime ?? base?.runtime ?? runtime ?? 'codex'
+            const targetCatalog = targetRuntime === runtime && catalog
               ? catalog
               : channelTaskCatalog(await native.modelOperation('list', { runtime: targetRuntime }))
-            const targetBase = targetRuntime === runtime ? base : await native.creationSelection(targetRuntime)
+            const targetBase = targetRuntime === runtime && base ? base : await native.creationSelection(targetRuntime)
             const selected = resolveChannelTaskSelection(targetCatalog, targetBase, rule.settings).selection
             await native.validateTaskConfiguration?.(selected)
           }

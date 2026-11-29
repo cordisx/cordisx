@@ -23,6 +23,41 @@ const providers = [{
 }]
 
 describe('Host Channel model settings forms', () => {
+  it('allows selecting an explicit Channel runtime when the global default is invalid', async () => {
+    const initial = {
+      revision: 0,
+      globalRuntimeUnavailable: true,
+      config: { defaults: {}, scopes: [], permissions: [] },
+      providers,
+      runtimes: [{ id: 'codex', providers }],
+    }
+    const draft = new ChannelSettingsDraft()
+    await act(async () =>
+      root.render(
+        <ChannelTaskSettingsForm
+          initial={initial}
+          locale="zh-CN"
+          signal={new AbortController().signal}
+          draft={draft}
+          read={async () => initial}
+          save={async () => initial}
+          onResult={() => {}}
+        />,
+      )
+    )
+    expect(dom.window.document.body.textContent).toContain('全局默认运行时无效')
+    const runtime = dom.window.document.querySelector<HTMLElement>('[data-config-path="defaults.runtime"] input')!
+    await act(async () => {
+      runtime.dispatchEvent(new dom.window.MouseEvent('mousedown', { bubbles: true }))
+      runtime.click()
+      await new Promise(resolve => setTimeout(resolve, 0))
+    })
+    const option = [...dom.window.document.querySelectorAll<HTMLElement>('.t-select-option')]
+      .find(item => item.textContent?.trim() === 'Codex')!
+    await act(async () => option.click())
+    expect(draft.snapshot().value.defaults).toMatchObject({ runtime: 'codex' })
+  })
+
   it('uses the global runtime catalog while the creation default inherits it', async () => {
     const dshProviders = [{
       providerId: 'dsh-provider',
