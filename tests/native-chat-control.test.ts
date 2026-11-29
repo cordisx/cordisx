@@ -151,8 +151,30 @@ describe('exact native approval and execution bridge', () => {
       .toMatchObject({ status: 'rejected' })
     expect(await f.control.respondSessionRequest({ ...base, result: { answers: { question: { answers: ['yes'] } } } }))
       .toMatchObject({ status: 'submitted' })
+    expect(await f.control.respondSessionRequest({ ...base, result: { answers: { question: { answers: ['yes'] } } } }))
+      .toMatchObject({ status: 'expired' })
     expect(f.writes).toEqual([{ id: 9, result: { answers: { question: { answers: ['yes'] } } } }])
     expect(f.control.desktopResponse({ id: 9, result: {} })).toBe(true)
+    f.control.dispose()
+  })
+
+  it('does not reuse a request reference when a native request ID is reused', async () => {
+    const f = fixture()
+    const incoming = { id: 9, method: 'item/fileChange/requestApproval', params }
+    f.control.received(incoming)
+    const first = f.events.find(value => value.type === 'native-session-request-event')!
+    f.control.received(incoming)
+    const second = f.events.filter(value => value.type === 'native-session-request-event').at(-1)!
+    expect(second.reference).not.toEqual(first.reference)
+    expect(
+      await f.control.respondSessionRequest({
+        requestId: 9,
+        reference: first.reference,
+        threadId: 'chat',
+        result: { decision: 'accept' },
+      }),
+    ).toEqual({ status: 'expired' })
+    expect(f.writes).toEqual([])
     f.control.dispose()
   })
 

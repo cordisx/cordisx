@@ -56,8 +56,7 @@ export async function dispatchUnifiedSession(
       return await guard() ?? result
     }
     if (operation === 'requests') {
-      const confirmation = object(metadata)?.['cordisx/humanSessionRequestConfirmation']
-      return await suite.requests(normalized, confirmation, source, check)
+      return await suite.requests(normalized, check)
     }
     if (operation === 'read') {
       const view = String(args.view)

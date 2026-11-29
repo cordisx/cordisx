@@ -1,4 +1,4 @@
-import { createHash, randomUUID } from 'node:crypto'
+import { randomUUID } from 'node:crypto'
 import type { NativeSubmissionControlServer } from './native-submission-control-server.js'
 
 type RecordValue = Record<string, unknown>
@@ -15,10 +15,6 @@ export class SessionEventLog {
   private readonly events: Event[] = []
   private readonly pending = new Map<string, Pending>()
   private readonly incompleteRequests = new Set<string>()
-  private readonly confirmations = new Map<
-    string,
-    { request: Pending; source: string; digest: string; expires: number }
-  >()
   private readonly waiters = new Set<() => void>()
   private readonly unsubscribe: () => void
   private closed = false
@@ -41,7 +37,6 @@ export class SessionEventLog {
       this.bytes = 0
       this.pending.clear()
       this.incompleteRequests.clear()
-      this.confirmations.clear()
       this.wake()
       return
     }
@@ -138,29 +133,6 @@ export class SessionEventLog {
     return request?.threadId === threadId ? request : undefined
   }
 
-  prepareResponse(request: Pending, result: RecordValue, source: string) {
-    if (this.getRequest(request.threadId, request.reference) !== request) return undefined
-    for (const [token, value] of this.confirmations) if (value.expires <= Date.now()) this.confirmations.delete(token)
-    if (this.confirmations.size >= 128) return undefined
-    const token = randomUUID()
-    this.confirmations.set(token, {
-      request,
-      source,
-      digest: createHash('sha256').update(JSON.stringify(result)).digest('hex'),
-      expires: Date.now() + 90_000,
-    })
-    return token
-  }
-
-  consumeConfirmation(token: unknown, request: Pending, result: RecordValue, source: string) {
-    if (typeof token !== 'string') return false
-    const confirmation = this.confirmations.get(token)
-    this.confirmations.delete(token)
-    return confirmation !== undefined && confirmation.expires > Date.now() && confirmation.request === request
-      && confirmation.source === source && this.getRequest(request.threadId, request.reference) === request
-      && confirmation.digest === createHash('sha256').update(JSON.stringify(result)).digest('hex')
-  }
-
   async respond(request: Pending, result: RecordValue) {
     if (this.getRequest(request.threadId, request.reference) !== request) return { status: 'expired' }
     return await this.native.respondSessionRequest({
@@ -176,7 +148,6 @@ export class SessionEventLog {
     this.closed = true
     this.pending.clear()
     this.incompleteRequests.clear()
-    this.confirmations.clear()
     this.wake()
     this.waiters.clear()
     this.events.length = 0

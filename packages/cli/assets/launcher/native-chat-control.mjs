@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto'
 import { validSessionRequestResult } from './native-session-request-result.mjs'
 import { projectNativeSessionEvent, projectNativeSessionRequest } from './native-session-event-projection.mjs'
 
@@ -58,7 +59,6 @@ export function createNativeChatControl({ controlCall, readNative, writeNative, 
     answered.set(key(request.id), request)
     if (answered.size > 256) answered.delete(answered.keys().next().value)
   }
-  let sequence = 0
   const emitEvent = event => void emit(event).catch(() => undefined)
   return {
     async prepare(method, value) {
@@ -234,7 +234,7 @@ export function createNativeChatControl({ controlCall, readNative, writeNative, 
           return
         }
         answered.delete(key(message.id))
-        const reference = `approval-${++sequence}`
+        const reference = `approval-${randomUUID()}`
         const request = {
           reference,
           id: message.id,

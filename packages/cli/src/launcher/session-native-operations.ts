@@ -177,7 +177,7 @@ export class SessionNativeOperations {
     )
   }
 
-  async requests(args: Data, confirmation: unknown, source: string, beforeEffect: Check) {
+  async requests(args: Data, beforeEffect: Check) {
     if (!id(args.sessionId)) return { status: 'rejected', reason: 'invalid-session-request' }
     if (args.action === 'list') {
       return {
@@ -191,15 +191,6 @@ export class SessionNativeOperations {
     }
     const request = this.events.getRequest(args.sessionId, args.reference)
     if (!request) return { status: 'expired' }
-    if (confirmation === undefined) {
-      const confirmationToken = this.events.prepareResponse(request, object(args.result)!, source)
-      return confirmationToken === undefined
-        ? { status: 'unavailable', reason: 'human-confirmation-unavailable' }
-        : { status: 'confirmation-required', request, confirmationToken }
-    }
-    if (!this.events.consumeConfirmation(confirmation, request, object(args.result)!, source)) {
-      return { status: 'rejected', reason: 'human-confirmation-expired' }
-    }
     if (!await beforeEffect()) return { status: 'rejected', reason: 'session-authority-changed' }
     try {
       return await this.events.respond(request, object(args.result)!)
