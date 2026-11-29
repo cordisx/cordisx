@@ -122,6 +122,12 @@ export interface PluginManagementSnapshot {
   readonly plugins: readonly PluginManagementPlugin[]
   /** Owner-issued only on a Manager session with restricted, scoped lifecycle plans. */
   readonly rendererLifecycleAccess?: 'session-scoped-v1'
+  /** Authenticated owner projection used by Host policy settings, never an execution grant. */
+  readonly ownerAgentPolicySessions?: readonly {
+    readonly pluginId: string
+    readonly moduleGeneration: string
+    readonly sessionIds: readonly string[]
+  }[]
 }
 
 export type PluginManagementConfigRequest =

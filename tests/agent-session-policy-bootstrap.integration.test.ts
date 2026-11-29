@@ -154,6 +154,58 @@ it('projects only the plugin-owned Session IDs into a Web settings bootstrap', a
     } finally {
       bytes.fill(0)
     }
+    const query = () =>
+      f.sessions.call(
+        f.invocation,
+        'plugin-management',
+        JSON.stringify({
+          version: 1,
+          requestId: 'query-session',
+          token: 'renderer-binding-placeholder',
+          profileId: f.profileId,
+          operation: { kind: 'query' },
+        }),
+      ) as Promise<any>
+    const preAdmission = await query()
+    expect(preAdmission.value.value.ownerAgentPolicySessions).toEqual([{
+      pluginId: plugin.id,
+      moduleGeneration: plugin.moduleGeneration,
+      sessionIds: ['owned-session'],
+    }])
+    const polling = f.sessions.poll(f.invocation, 3_000)
+    const admitting = f.sessions.admit(f.invocation)
+    const sync = (await polling as any).value.command
+    await f.sessions.acknowledge(f.invocation, {
+      id: sync.id,
+      sequence: sync.sequence,
+      ok: true,
+      value: { active: sync.payload.active, registryEpoch: sync.payload.registryEpoch },
+    })
+    expect(await admitting).toMatchObject({ status: 'ok', value: { admitted: true } })
+    const before = await query()
+    expect(before.value.value.ownerAgentPolicySessions).toEqual([{
+      pluginId: plugin.id,
+      moduleGeneration: plugin.moduleGeneration,
+      sessionIds: ['owned-session'],
+    }])
+    await bridge.handle({
+      version: 1,
+      requestId: 'save-later-session',
+      token: issueOwnerDocumentPrincipalToken('fixture-secret', owner),
+      nativeToken: issueNativeSessionHostToken(options),
+      operation: 'native-session-save-binding',
+      sessionId: 'later-session',
+      threadId: 'later-native-thread',
+      completedTurns: 0,
+    })
+    const after = await query()
+    expect(after.value.value.ownerAgentPolicySessions).toEqual([{
+      pluginId: plugin.id,
+      moduleGeneration: plugin.moduleGeneration,
+      sessionIds: ['owned-session', 'later-session'],
+    }])
+    expect(JSON.stringify(after)).not.toContain('foreign-session')
+    expect(JSON.stringify(after)).not.toContain('later-native-thread')
   } finally {
     signer.close()
     proof.close()

@@ -19,6 +19,7 @@ import { useManagerRouter } from './hooks/useManagerRouter.js'
 import { useManagerSnapshot } from './model/store.js'
 import { MarketplaceInstallerProvider, useMarketplaceInstaller } from './model/use-marketplace-installer.js'
 import { type ManagerPluginManagementBinding, usePluginManagementSnapshot } from './model/plugin-management.js'
+import { useOwnerAgentPolicyRefresh } from './model/owner-agent-policy-refresh.js'
 import { StandalonePluginLifecycleContext } from './model/standalone-plugin-lifecycle.js'
 import type { ManagerRoute } from './model/routes.js'
 import type { HostManagerNavigationController } from './navigation-controller.js'
@@ -289,6 +290,8 @@ export function ManagerApp(
     pluginManagement,
     standaloneMode ? snapshot.pluginLifecycle?.revision : undefined,
   )
+  const hasAgentPolicySessions = (management.snapshot?.ownerAgentPolicySessions?.length ?? 0) > 0
+  useOwnerAgentPolicyRefresh(model, pluginManagement, standaloneMode && hasAgentPolicySessions)
   const notificationCenter = notificationCenterForDocument(triggerSeat.ownerDocument)
   const unavailableFeedback = useMemo(() =>
     notificationCenter?.bind({

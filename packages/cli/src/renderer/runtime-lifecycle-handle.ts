@@ -1,4 +1,5 @@
 import { Context, type Fiber, type Plugin } from '@deepseek-ai/cordis'
+import { runtimeOwnerAgentSessions } from './runtime-owner-agent-sessions.js'
 import { createStandaloneDomReviewModel } from './standalone-dom-review-model.js'
 import { createStandaloneRuntimePolicyModel } from './standalone-runtime-policy-model.js'
 import { configuredStartupGraphGenerations } from './runtime-startup-plugins.js'
@@ -944,6 +945,7 @@ export const createRuntimeHandle = (runtimeScope: RuntimeClosureScope): CordisXR
 
 export const createRuntimeManagerModel = (runtimeScope: RuntimeClosureScope): ManagerModel => ({
   ...runtimeScope.handle()!,
+  ...runtimeOwnerAgentSessions(runtimeScope),
   snapshot: runtimeScope.managerSnapshot()!,
   modelProviders: runtimeScope.modelProviders()!,
   permissionPolicyWritable: runtimeScope.metadata()!.hostKind !== 'standalone'

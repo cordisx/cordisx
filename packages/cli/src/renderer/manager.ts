@@ -222,6 +222,10 @@ export interface ManagerSettingsNavigationItemSnapshot {
 }
 
 export interface ManagerModel {
+  /** Settings-only refresh from the authenticated service snapshot. */
+  observeOwnerAgentPolicySessions?(
+    entries: NonNullable<import('../management/contracts.js').PluginManagementSnapshot['ownerAgentPolicySessions']>,
+  ): void
   /** Host-private shared execution preferences, independent of installed Channel transports. */
   chatExecution?: import('./channel-execution-workflow.js').ChannelExecutionWorkflow
   runtimeApprovals?: (

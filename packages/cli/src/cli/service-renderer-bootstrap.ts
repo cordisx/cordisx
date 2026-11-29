@@ -35,7 +35,7 @@ import {
   unavailableConfiguredPlugin,
 } from './service-renderer-configured-plugin.js'
 import { ServiceRendererIdentityProjection } from './service-renderer-identity.js'
-import { allowsManagementWrite, projectManagementRequest } from './service-renderer-management-projection.js'
+import { allowsManagementWrite } from './service-renderer-management-projection.js'
 import { serviceRendererManagementEntry } from './service-renderer-management-entry.js'
 import type { ManagerOriginFence } from './manager-origin-fence.js'
 import {
@@ -53,7 +53,7 @@ import { createServiceRendererManagementPlans } from './service-renderer-managem
 import { serviceRendererBootstrapStatus } from './service-renderer-bootstrap-status.js'
 import { closeBootstrapFences } from './service-renderer-bootstrap-cleanup.js'
 import { createServiceRendererBootstrapChannel } from './service-renderer-bootstrap-channel.js'
-import { projectOwnerAgentPolicySessions } from './service-renderer-agent-policy-sessions.js'
+import { projectAgentSessions, projectManagementWithSessions } from './service-renderer-agent-policy-sessions.js'
 import { ServiceRendererDocuments } from './service-renderer-documents.js'
 import {
   type ConfiguredChannelHandoffResult,
@@ -780,7 +780,7 @@ export class ServiceRendererBootstrap {
           projectedPolicies = settings.policies
           projectedPlugins = settings.plugins
         }
-        projectedPlugins = await projectOwnerAgentPolicySessions(this.input, entry, context, projectedPlugins)
+        projectedPlugins = await projectAgentSessions(this.input, entry, context, projectedPlugins)
         if (!this.current(rendererId, entry)) throw new Error('renderer-bootstrap-stale')
         const config: CordisXConfig = composeServiceRendererPlugins(
           entry.config,
@@ -924,12 +924,14 @@ export class ServiceRendererBootstrap {
     operation: PluginManagementRpcOperation,
     dispatch: (operation?: PluginManagementRpcOperation) => Promise<unknown>,
   ): Promise<unknown> {
-    return await projectManagementRequest({
+    return await projectManagementWithSessions({
       context,
       operation,
       dispatch,
       entry: () => this.managementEntry(context),
       ownerSnapshot: () => this.input.lifecycle.snapshot(),
+      owner: this.input,
+      bootstrapEntry: this.entries.get(context.rendererId),
     })
   }
 
@@ -961,18 +963,15 @@ export class ServiceRendererBootstrap {
       permissionProof: this.input.permissionProof !== undefined,
       prepare: async rendererId => await this.prepare(rendererId),
       complete: async (context, origin, graphs, key) => await this.complete(context, origin, graphs, key),
-      status: async context => {
-        if (!this.input.participants.peer(context.rendererId)) throw new Error('renderer-bootstrap-unavailable')
-        return await serviceRendererBootstrapStatus({
+      status: async context =>
+        await serviceRendererBootstrapStatus({
           entry: this.entries.get(context.rendererId),
+          context,
+          hasPeer: !!this.input.participants.peer(context.rendererId),
+          managedServiceUI: this.managedServiceUI,
           current: entry => this.current(context.rendererId, entry),
           configurationCurrent: async entry => await this.configurationCurrent(context.rendererId, entry),
-          checkManagedServiceUI: () => {
-            if (!this.managedServiceUI) throw new Error('renderer-bootstrap-unavailable')
-            this.managedServiceUI.assertStatusCurrent(context)
-          },
-        })
-      },
+        }),
     })
   }
 
