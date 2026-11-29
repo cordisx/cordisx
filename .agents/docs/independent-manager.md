@@ -25,13 +25,17 @@ the service to restore it.
 ```bash
 cordisx start --mode service
 cordisx web                             # open the running service's Web client
-cordisx web --print-url                 # one-time link for another device
+cordisx web --print-url                 # private one-time link
+cordisx start --mode app                # start the configured App client
 cordisx status --mode service
 cordisx stop --mode service
 ```
 
 `cordisx web` opens the existing service-owned gateway; it does not start a
 service or a separate gateway. The one-time link must be handled as a credential.
+Opening it on another device requires the network deployment described below.
+When the configured default App is Codex, its App client starts or reuses the
+matching profile service.
 The existing `manager` commands remain available. When targeting a service owner,
 `manager` opens its existing gateway, and `manager stop` cannot stop it separately.
 It also cannot start a separate gateway when the service has disabled Web.
