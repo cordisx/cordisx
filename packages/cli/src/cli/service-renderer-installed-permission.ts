@@ -12,6 +12,8 @@ export interface ManagerPolicyTarget {
   readonly moduleGeneration: string
   readonly digest: `sha256:${string}`
   readonly artifact: { readonly version: string; readonly integrity: `sha256:${string}` }
+  /** The renderer may manage policy, but has no executable graph or one-time authority. */
+  readonly policyOnly?: true
   isCurrent(): boolean
   verifyCurrent?(): Promise<boolean>
   project(records: readonly CordisXPersistedPermissionPolicyRecord[]): {
@@ -44,13 +46,20 @@ export function installedManagerPermissionTarget(input: {
   const packageItem = plugin?.package
   const snapshot = entry.snapshot
   const active = snapshot?.active.plugins.find(item => item.id === pluginId)
+  const unavailable = entry.unavailableInstalledPlugins
+  const unavailablePolicies = entry.unavailablePolicyPlugins
+  const policyOnly = unavailable?.has(pluginId) === true
   const leases = entry.leases.filter(lease =>
     lease.pluginId === pluginId && lease.moduleGeneration === active?.moduleGeneration
   )
   const borrowed = entry.borrowedLeases?.get(pluginId)
   if (borrowed && input.lifecycle.isActiveGraphLease?.(borrowed)) leases.push(borrowed)
   if (
-    !identity || !bound || !alias || !plugin || !packageItem || !snapshot || !active || leases.length !== 1
+    !identity || !bound || !alias || !plugin || !packageItem || !snapshot || !active
+    || (policyOnly
+      ? !unavailablePolicies?.has(pluginId) || leases.length !== 0
+        || entry.leases.some(lease => lease.pluginId === pluginId)
+      : leases.length !== 1)
     || !entry.bootstrapConfirmed || context.admitted !== true && !initialRead || context.signal.aborted
     || initialRead && (!entry.releasePermissionFence || entry.lifecycleTransition || entry.channelTransition
         || entry.pendingIdentity)
@@ -64,7 +73,10 @@ export function installedManagerPermissionTarget(input: {
     || active.moduleGeneration !== packageItem.moduleGeneration
     || active.canonicalSource !== packageItem.canonicalSource
   ) return invalid()
-  const original = identity.resolve(context, alias, pluginId)
+  const original = policyOnly
+    ? identity.resolveLifecycle(context, alias, pluginId, active)
+    : identity.resolve(context, alias, pluginId)
+  if (policyOnly) identity.unavailablePolicyManifest(context, alias, active)
   if (original.source !== plugin.source || original.digest !== packageItem.digest) return invalid()
   const artifact = Object.freeze({
     version: packageItem.version,
@@ -72,7 +84,7 @@ export function installedManagerPermissionTarget(input: {
   })
   const rendererIdentity = Object.freeze({ id: pluginId, source: alias })
   const ownerIdentity = Object.freeze({ id: pluginId, source: original.source })
-  const lease = leases[0]!
+  const lease = leases[0]
   const current = () => {
     try {
       return entry.bootstrapConfirmed && !context.signal.aborted && input.current()
@@ -81,10 +93,20 @@ export function installedManagerPermissionTarget(input: {
         && entry.identity === identity && entry.identityContext === bound
         && entry.identityAliases?.get(pluginId) === alias
         && entry.plugins?.find(item => item.id === pluginId) === plugin && entry.snapshot === snapshot
-        && (entry.leases.includes(lease) || entry.borrowedLeases?.get(pluginId) === lease
-            && input.lifecycle.isActiveGraphLease?.(lease) === true)
+        && (policyOnly
+          ? entry.unavailableInstalledPlugins === unavailable && unavailable?.has(pluginId) === true
+            && entry.unavailablePolicyPlugins === unavailablePolicies && unavailablePolicies?.has(pluginId) === true
+            && !entry.leases.some(item => item.pluginId === pluginId)
+            && entry.borrowedLeases?.get(pluginId) === undefined
+          : lease !== undefined && (entry.leases.includes(lease) || entry.borrowedLeases?.get(pluginId) === lease
+              && input.lifecycle.isActiveGraphLease?.(lease) === true))
         && attachmentEqual(input.lifecycle.snapshot(), snapshot)
-        && attachmentEqual(identity.resolve(context, alias, pluginId), original)
+        && attachmentEqual(
+          policyOnly
+            ? identity.resolveLifecycle(context, alias, pluginId, active)
+            : identity.resolve(context, alias, pluginId),
+          original,
+        )
     } catch {
       return false
     }
@@ -97,16 +119,29 @@ export function installedManagerPermissionTarget(input: {
     moduleGeneration: packageItem.moduleGeneration,
     digest: packageItem.digest,
     artifact,
+    ...(policyOnly ? { policyOnly: true as const } : {}),
     isCurrent: current,
     project(records: readonly CordisXPersistedPermissionPolicyRecord[]) {
       if (!current()) return invalid()
-      const policies = identity.projectManagerPolicies(context, alias, pluginId, records)
+      const policies = identity.projectManagerPolicies(
+        context,
+        alias,
+        pluginId,
+        records,
+        policyOnly ? active : undefined,
+      )
       if (!current()) return invalid()
       return { identity: rendererIdentity, moduleGeneration: packageItem.moduleGeneration, policies }
     },
     resolve(records: readonly CordisXPersistedPermissionPolicyRecord[]) {
       if (!current()) return invalid()
-      const resolved = identity.resolveManagerPolicies(context, alias, pluginId, records)
+      const resolved = identity.resolveManagerPolicies(
+        context,
+        alias,
+        pluginId,
+        records,
+        policyOnly ? active : undefined,
+      )
       if (!current()) return invalid()
       return resolved
     },

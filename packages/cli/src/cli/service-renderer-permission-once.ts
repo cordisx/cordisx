@@ -48,7 +48,8 @@ export function createServiceRendererPermissionOnce(input: {
           const evidence = initial
             ? input.bootstrap.permissionAccess.initialModel(context, identity.id).evidence
             : input.bootstrap.permissionAccess.evidence(context, identity.id)
-          return evidence.identity.id === identity.id && evidence.identity.source === identity.source
+          return evidence.policyOnly !== true && evidence.identity.id === identity.id
+            && evidence.identity.source === identity.source
         },
       })
       const rendererRecord = request.records[0]!

@@ -7,6 +7,7 @@ import {
 } from '../packages/cli/src/launcher/standalone-runtime-graph.js'
 import { CORDISX_PLUGIN_ACTIVATION_SCHEMA_V1 } from '../packages/cli/src/plugin-lifecycle-contracts.js'
 import { STANDALONE_PERMISSION_BINDING_MARKER } from '../packages/cli/src/standalone-permission-contract.js'
+import { CORDISX_PLUGIN_MANIFEST_SCHEMA_V4 } from '../packages/cli/src/permission-contracts.js'
 
 const origin = 'http://127.0.0.1:43123'
 const baseUrl = `${origin}/api/renderer/graphs/${'b'.repeat(64)}/`
@@ -128,6 +129,31 @@ it('accepts only owner-issued graph values matching the active package and manag
   const degraded = await buildRendererCompositionSource({ ...config, plugins: [unavailable] }, options)
   expect(degraded.source).toContain('standaloneUnavailable: true')
   expect(degraded.source).not.toContain(descriptor.entryUrl)
+  const permissionManifest = {
+    $schema: CORDISX_PLUGIN_MANIFEST_SCHEMA_V4,
+    schemaVersion: 4 as const,
+    id: item.id,
+    services: [],
+    capabilities: [{ name: 'models.read' as const, required: false, scope: { providers: ['codex'] } }],
+  }
+  const permissionOnly = { ...unavailable, standalonePermissionManifest: permissionManifest }
+  await expect(buildRendererCompositionSource({ ...config, plugins: [permissionOnly] }, options))
+    .rejects.toThrow('unavailable permission projection is invalid')
+  const permissionOptions = {
+    ...options,
+    standaloneOwner: { ...owner, installedPermissionPolicy: true },
+    permission: { ...options.permission, bridgeToken: STANDALONE_PERMISSION_BINDING_MARKER },
+  }
+  const permissionComposition = await buildRendererCompositionSource({
+    ...config,
+    plugins: [permissionOnly],
+  }, permissionOptions)
+  expect(permissionComposition.source).toContain('standalonePermissionManifest')
+  expect(permissionComposition.source).not.toContain(descriptor.entryUrl)
+  await expect(buildRendererCompositionSource({
+    ...config,
+    plugins: [{ ...permissionOnly, standaloneUnavailable: undefined }],
+  }, permissionOptions)).rejects.toThrow('unavailable permission projection is invalid')
   await expect(buildRendererCompositionSource({
     ...config,
     plugins: [{ ...unavailable, config: { private: 'value' } }],

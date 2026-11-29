@@ -26,6 +26,7 @@ export interface ServiceRendererPermissionEvidence {
   readonly moduleGeneration: string
   readonly digest: `sha256:${string}`
   readonly artifact: { readonly version: string; readonly integrity: `sha256:${string}` }
+  readonly policyOnly?: true
   readonly policies: readonly CordisXPersistedPermissionPolicyRecord[]
   isCurrent(): boolean
 }
@@ -105,20 +106,21 @@ export class ServiceRendererPermissionAccess {
         initialRead: true,
       })
       : undefined
-    if (!target) throw new Error('renderer-permission-handoff-unavailable')
+    if (!target || target.policyOnly) throw new Error('renderer-permission-handoff-unavailable')
     const snapshot = structuredClone(entry.policies)
     const isCurrent = () =>
       target.isCurrent() && entry.policies !== undefined
       && attachmentEqual(entry.policies, snapshot)
+    const evidence: ServiceRendererPermissionEvidence = {
+      ...target.project([]),
+      kind: target.kind,
+      artifact: target.artifact,
+      ownerIdentity: target.ownerIdentity,
+      digest: target.digest,
+      isCurrent,
+    }
     return {
-      evidence: {
-        ...target.project([]),
-        kind: target.kind,
-        artifact: target.artifact,
-        ownerIdentity: target.ownerIdentity,
-        digest: target.digest,
-        isCurrent,
-      } satisfies ServiceRendererPermissionEvidence,
+      evidence,
       snapshot,
       isCurrent,
       verifyCurrent: async () => isCurrent() && attachmentEqual(await this.input.policies(), snapshot) && isCurrent(),
@@ -147,6 +149,7 @@ export class ServiceRendererPermissionAccess {
       ...target.project([]),
       kind: target.kind,
       artifact: target.artifact,
+      ...(target.policyOnly ? { policyOnly: true as const } : {}),
       ownerIdentity: target.ownerIdentity,
       digest: target.digest,
       isCurrent: target.isCurrent,

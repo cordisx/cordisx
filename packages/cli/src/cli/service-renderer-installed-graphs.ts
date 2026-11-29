@@ -10,8 +10,12 @@ import type {
   PluginGenerationGraphLease,
 } from '../launcher/plugin-generation-artifact-server.js'
 import { stagedPluginBrowserArtifactDirectory } from '../launcher/plugin-package.js'
-import type { CordisXPluginActivationItemV1 } from '../plugin-lifecycle-contracts.js'
+import type { CordisXPluginActivationItemV1, CordisXPluginActivationRecordV1 } from '../plugin-lifecycle-contracts.js'
+import type { CordisXPersistedPermissionPolicyRecord } from '../permission-persistence.js'
 import { inspectServiceRendererInitialPackage } from './service-renderer-projection.js'
+import type { CordisXPluginManifestV4 } from '../permission-contracts.js'
+import type { ServiceRendererIdentityProjection } from './service-renderer-identity.js'
+import type { ManagerRendererChannelContext } from './manager-renderer-sessions.js'
 
 /** Classify and lease only owner-verified installed graphs for one Manager session. */
 export async function prepareServiceRendererInstalledGraphs(input: {
@@ -101,8 +105,12 @@ export async function prepareServiceRendererInstalledGraphs(input: {
   return { unavailable, managedOwners, needsIdentityProjection }
 }
 
-/** Keep the verified activation metadata without exposing code, config or capabilities. */
-export function unavailableInstalledPlugin(plugin: CordisXConfigPlugin, alias: string): CordisXConfigPlugin {
+/** Keep verified metadata without exposing code, config or service declarations. */
+export function unavailableInstalledPlugin(
+  plugin: CordisXConfigPlugin,
+  alias: string,
+  permissionManifest?: CordisXPluginManifestV4,
+): CordisXConfigPlugin {
   if (!plugin.package) throw new Error('renderer-bootstrap-plugin-unsupported')
   return {
     id: plugin.id,
@@ -119,6 +127,7 @@ export function unavailableInstalledPlugin(plugin: CordisXConfigPlugin, alias: s
     readmes: {},
     documents: [],
     standaloneUnavailable: true,
+    ...(permissionManifest === undefined ? {} : { standalonePermissionManifest: permissionManifest }),
   }
 }
 
@@ -127,8 +136,9 @@ export function projectInstalledPlugin(
   plugin: CordisXConfigPlugin,
   alias: string,
   unavailable: boolean,
+  permissionManifest?: CordisXPluginManifestV4,
 ): CordisXConfigPlugin {
-  if (unavailable) return unavailableInstalledPlugin(plugin, alias)
+  if (unavailable) return unavailableInstalledPlugin(plugin, alias, permissionManifest)
   if (!plugin.package) throw new Error('renderer-bootstrap-plugin-unsupported')
   return {
     ...plugin,
@@ -141,4 +151,45 @@ export function projectInstalledPlugin(
     readmes: {},
     documents: [],
   }
+}
+
+/** Project settings separately from unavailable executable graphs. */
+export function projectInstalledPermissionSettings(input: {
+  readonly identity: ServiceRendererIdentityProjection
+  readonly context: ManagerRendererChannelContext
+  readonly active: CordisXPluginActivationRecordV1
+  readonly plugins: readonly CordisXConfigPlugin[]
+  readonly displayPlugins: readonly CordisXConfigPlugin[]
+  readonly policies: readonly CordisXPersistedPermissionPolicyRecord[]
+  readonly aliases: ReadonlyMap<string, string>
+  readonly unavailable: ReadonlySet<string>
+  readonly canReviewUnavailable: boolean
+}) {
+  const unavailablePolicyPlugins = new Set(
+    input.canReviewUnavailable
+      ? input.active.plugins.filter(item => item.enabled && input.unavailable.has(item.id)).map(item => item.id)
+      : [],
+  )
+  const policies = input.plugins.flatMap(plugin => {
+    const unavailable = input.unavailable.has(plugin.id)
+    const item = input.active.plugins.find(value => value.id === plugin.id)
+    if (unavailable && !unavailablePolicyPlugins.has(plugin.id)) return []
+    return input.identity.projectManagerPolicies(
+      input.context,
+      input.aliases.get(plugin.id)!,
+      plugin.id,
+      input.policies,
+      unavailable ? item : undefined,
+    )
+  })
+  const plugins = input.displayPlugins.map(plugin => {
+    const unavailable = input.unavailable.has(plugin.id)
+    const item = input.active.plugins.find(value => value.id === plugin.id)
+    const alias = input.aliases.get(plugin.id)!
+    const permissionManifest = unavailable && unavailablePolicyPlugins.has(plugin.id) && item
+      ? input.identity.unavailablePolicyManifest(input.context, alias, item)
+      : undefined
+    return projectInstalledPlugin(plugin, alias, unavailable, permissionManifest)
+  })
+  return { policies, plugins, unavailablePolicyPlugins }
 }

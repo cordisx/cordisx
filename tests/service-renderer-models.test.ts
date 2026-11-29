@@ -71,10 +71,11 @@ it('consumes a plugin-scoped one-time model grant and filters the owner catalog'
   }
   const admitted = { ...context, admitted: true }
   const evidence = { identity, ownerIdentity, moduleGeneration: 'graph-1', digest, artifact }
+  let policyOnly = false
   let snapshot: any[] = []
   let candidate: string | undefined
   const access = {
-    evidence: () => evidence,
+    evidence: () => ({ ...evidence, ...(policyOnly ? { policyOnly: true as const } : {}) }),
     isCurrentEvidence: () => !controller.signal.aborted,
     snapshot: () => structuredClone(snapshot),
     project: (records: any[]) =>
@@ -160,6 +161,15 @@ it('consumes a plugin-scoped one-time model grant and filters the owner catalog'
     const selected = view.confirm()
     if (selected.status !== 'confirmed' || selected.decision.schemaVersion !== 2) throw new Error('fixture failed')
     const signed = await signer.signWebRuntimeOnce('auth-1', artifact, plan, selected.decision)
+    policyOnly = true
+    expect(() =>
+      once.prepare(
+        JSON.stringify({ requestId: 'auth-1', token: STANDALONE_PERMISSION_BINDING_MARKER, ...signed }),
+        admitted,
+      )
+    ).toThrow()
+    expect(() => models.prepare(request('placeholder', 'auth-1'), admitted)).toThrow('renderer-models-unavailable')
+    policyOnly = false
     expect(
       await once.prepare(
         JSON.stringify({ requestId: 'auth-1', token: STANDALONE_PERMISSION_BINDING_MARKER, ...signed }),

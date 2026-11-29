@@ -46,6 +46,8 @@ export type ServiceRendererBootstrapEntry = {
   policies?: readonly CordisXPersistedPermissionPolicyRecord[]
   managedOwners?: ReadonlyMap<string, string>
   unavailableInstalledPlugins?: ReadonlySet<string>
+  /** Unavailable placeholders with a verified, settings-only permission projection. */
+  unavailablePolicyPlugins?: ReadonlySet<string>
   managedContext?: ManagerRendererChannelContext
   identity?: ServiceRendererIdentityProjection
   identityContext?: ManagerRendererChannelContext

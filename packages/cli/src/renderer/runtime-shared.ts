@@ -350,6 +350,8 @@ export interface RuntimeBrowserPlugin extends Omit<CordisXBrowserPlugin, 'packag
   readonly standaloneConfiguredGraph?: true
   /** Owner-issued placeholder without a loaded plugin graph. */
   readonly standaloneUnavailable?: true
+  /** Owner-issued declarations used only to review a placeholder's policies. */
+  readonly standalonePermissionManifest?: CordisXPluginManifestV4
   /** Owner-issued initial graph for an installed package in an independent Host. */
   readonly standaloneInstalledGraph?: true
   /** Source data for one manifest-v5/v6/v7 plugin isolated from the Host renderer. */
@@ -827,7 +829,10 @@ export function createController(item: RuntimeBrowserPlugin, pluginConsole: Plug
     const isolated = item.isolatedArtifactSource !== undefined
     const module = isolated ? undefined : item.moduleFactory?.(pluginConsole.consoleFacade(principal)) ?? item.module
     const boundItem: RuntimeBrowserPlugin = module === undefined || module === item.module ? item : { ...item, module }
-    const manifest = normalizePluginManifest(item.manifest ?? module?.manifest, item.id)
+    const manifest = normalizePluginManifest(
+      item.standaloneUnavailable ? item.standalonePermissionManifest : item.manifest ?? module?.manifest,
+      item.id,
+    )
     if (
       isolated
       && (item.manifest === undefined || (!manifestUsesHostDom(manifest) && !manifestUsesTransientCanvas(manifest)))

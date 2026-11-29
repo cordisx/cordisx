@@ -248,3 +248,74 @@ it('offers settings only for an owner-verified active graph and rejects syntheti
     broker.dispose()
   }
 })
+
+it('offers declared settings for an owner-projected placeholder without activating plugin code', () => {
+  const alias = { id: identity.id, source: `https://renderer.cordisx.invalid/plugin/${'a'.repeat(64)}` }
+  const manifest = normalizePluginManifest({
+    $schema: CORDISX_PLUGIN_MANIFEST_SCHEMA_V4,
+    schemaVersion: 4,
+    id: alias.id,
+    services: [],
+    capabilities: [declaration],
+  }, alias.id)
+  const broker = new PermissionBroker(
+    new MemoryPermissionPolicyStore(),
+    { request: async () => 'deny' },
+    () => new Date(),
+    30_000,
+    'default',
+    'owner-1',
+  )
+  const pkg = {
+    version: '1.0.0',
+    digest: `sha256:${'b'.repeat(64)}` as const,
+    moduleGeneration: 'graph-1',
+    canonicalSource: alias.source,
+  }
+  broker.register(alias, manifest, { pluginId: alias.id, moduleGeneration: pkg.moduleGeneration })
+  bindStandaloneRuntimePolicyReviewer(broker, () => () => {})
+  const controller = {
+    identity: alias,
+    manifest,
+    status: 'failed',
+    principalLive: true,
+    item: {
+      id: alias.id,
+      standaloneUnavailable: true,
+      standalonePermissionManifest: manifest,
+      package: pkg,
+    },
+  }
+  const active = { id: alias.id, enabled: true, ...pkg }
+  const scope = {
+    disposed: false,
+    metadata: () => ({
+      hostKind: 'standalone',
+      profileId: 'default',
+      standaloneReviewSession: async () => true,
+      standaloneInstalledPolicyReview: true,
+    }),
+    broker: () => broker,
+    generation: () => 'owner-1',
+    activeController: () => () => controller,
+    activeControllers: () => () => [controller],
+    moduleGenerationOf: () => () => pkg.moduleGeneration,
+    currentActivation: {
+      recordKind: 'active',
+      profileId: 'default',
+      runtimeGeneration: 'owner-1',
+      plugins: [active],
+    },
+  }
+  const model = createStandaloneRuntimePolicyModel(scope as never)!
+  const fingerprint = record('ask').key.securityFingerprint
+  try {
+    expect(model.describe(alias, declaration.name, fingerprint)).toMatchObject({ policy: 'ask' })
+    expect(controller.status).toBe('failed')
+    expect(controller.item).not.toHaveProperty('module')
+    active.enabled = false
+    expect(model.describe(alias, declaration.name, fingerprint)).toBeUndefined()
+  } finally {
+    broker.dispose()
+  }
+})

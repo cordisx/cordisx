@@ -59,7 +59,7 @@ export function createServiceRendererModels(input: {
           : (evidence === undefined || input.bootstrap.permissionAccess.isCurrentEvidence(evidence))
             && attachmentEqual(snapshot, input.bootstrap.permissionAccess.snapshot(context)))
       if (
-        !current() || context.profileId !== input.profileId
+        !current() || context.profileId !== input.profileId || evidence?.policyOnly === true
         || evidence && (!attachmentEqual(principal.identity, evidence.identity)
             || !attachmentEqual(principal.ownerIdentity, evidence.ownerIdentity)
             || principal.moduleGeneration !== evidence.moduleGeneration)

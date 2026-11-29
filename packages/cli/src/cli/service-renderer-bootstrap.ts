@@ -25,7 +25,10 @@ import { ServiceRendererParticipants } from './service-renderer-participant.js'
 import { ManagerRendererWriteLifetimes } from './manager-renderer-write-lifetimes.js'
 import { ManagerRendererReadLifetimes } from './manager-renderer-read-lifetimes.js'
 import { prepareServiceRendererConfiguredGraphs } from './service-renderer-configured-graphs.js'
-import { prepareServiceRendererInstalledGraphs, projectInstalledPlugin } from './service-renderer-installed-graphs.js'
+import {
+  prepareServiceRendererInstalledGraphs,
+  projectInstalledPermissionSettings,
+} from './service-renderer-installed-graphs.js'
 import {
   assertConfiguredSourcesHidden,
   disabledConfiguredPlugin,
@@ -761,14 +764,21 @@ export class ServiceRendererBootstrap {
             active: identity.projectActivation(context, snapshot.active),
             registryEpoch: snapshot.registryEpoch,
           }
-          projectedPolicies = entry.plugins.flatMap(plugin =>
-            unavailableInstalled.has(plugin.id)
-              ? []
-              : identity.projectManagerPolicies(context, aliases.get(plugin.id)!, plugin.id, entry.policies!)
-          )
-          projectedPlugins = projectedPlugins.map(plugin =>
-            projectInstalledPlugin(plugin, aliases.get(plugin.id)!, unavailableInstalled.has(plugin.id))
-          )
+          const settings = projectInstalledPermissionSettings({
+            identity,
+            context,
+            active: snapshot.active,
+            plugins: entry.plugins,
+            displayPlugins: projectedPlugins,
+            policies: entry.policies,
+            aliases,
+            unavailable: unavailableInstalled,
+            canReviewUnavailable: this.input.experimentalInstalledPermissionPolicy === true
+              && this.input.permissionProof !== undefined,
+          })
+          entry.unavailablePolicyPlugins = settings.unavailablePolicyPlugins
+          projectedPolicies = settings.policies
+          projectedPlugins = settings.plugins
         }
         const config: CordisXConfig = {
           ...entry.config,

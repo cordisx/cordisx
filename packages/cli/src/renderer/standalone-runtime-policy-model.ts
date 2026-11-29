@@ -27,8 +27,10 @@ export function createStandaloneRuntimePolicyModel(
       return undefined
     }
     const controller = runtime.activeController()!(identity.id, identity.source)
+    const placeholder = !native && controller?.item.standaloneUnavailable === true
+      && controller.item.standalonePermissionManifest !== undefined && controller.status === 'failed'
     if (
-      !controller || controller.status !== 'active' || !controller.principalLive
+      !controller || controller.status !== 'active' && !placeholder || !controller.principalLive
       || controller.manifest.schemaVersion === 1
       || !runtime.activeControllers()!().includes(controller) || controller.identity.id !== identity.id
       || controller.identity.source !== identity.source
@@ -40,7 +42,9 @@ export function createStandaloneRuntimePolicyModel(
       || native && item.distributionArtifact !== undefined && item.artifactGeneration === moduleGeneration
     )
     let artifact = configured ? item.distributionArtifact : undefined
-    if (!configured && (native || item.standaloneInstalledGraph === true) && item.package !== undefined) {
+    if (
+      !configured && (native || item.standaloneInstalledGraph === true || placeholder) && item.package !== undefined
+    ) {
       const activation = runtime.currentActivation
       const matches = activation.plugins.filter(plugin => plugin.id === identity.id)
       const active = matches[0]
@@ -59,7 +63,7 @@ export function createStandaloneRuntimePolicyModel(
           native || identity.id === 'channel' && metadata.standaloneConfiguredPolicyReview === true
           || metadata.standaloneConfiguredPluginPolicyReview?.includes(identity.id) === true
         )
-      || (native || item.standaloneInstalledGraph === true)
+      || (native || item.standaloneInstalledGraph === true || placeholder)
         && (native || metadata.standaloneInstalledPolicyReview === true)
     if (!artifact || !moduleGeneration || !eligible) return undefined
     return { controller, moduleGeneration, artifact, digest: item.package?.digest }

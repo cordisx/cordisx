@@ -94,6 +94,8 @@ export interface CordisXConfigPlugin {
   readonly development?: CordisXLocalDevelopmentSnapshot
   /** Owner-only placeholder for a plugin unavailable in standalone Manager. */
   readonly standaloneUnavailable?: true
+  /** Owner-projected declarations for settings only; never executable plugin authority. */
+  readonly standalonePermissionManifest?: CordisXPluginManifestV4
   /** Host-private launch-scoped browser graph; never accepted from configuration files. */
   readonly runtimeGraph?: {
     readonly moduleGeneration: string

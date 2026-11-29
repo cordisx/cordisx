@@ -28,6 +28,7 @@ import { isManagerBrowserOrigin } from '../independent-manager/manager-browser-o
 import { STANDALONE_PERMISSION_BINDING_MARKER } from '../standalone-permission-contract.js'
 import { createStandaloneMarketplaceTrustFilter } from './standalone-marketplace-trust.js'
 import type { StandaloneRuntimeBundleCache } from './standalone-runtime-bundle.js'
+import { normalizePluginManifest } from '../renderer/platform/platform-manifest.js'
 
 /** Owner-private, per-session admission; never populated from a browser request. */
 export interface StandaloneOwnerAttachment {
@@ -184,6 +185,17 @@ async function assertStandaloneOwner(
   ) throw new Error('Standalone Manager owner scope is invalid')
   const configuredPackages = config.plugins.filter(plugin => plugin.package !== undefined)
   for (const plugin of config.plugins) {
+    if (plugin.standalonePermissionManifest !== undefined) {
+      if (
+        plugin.standaloneUnavailable !== true || !plugin.enabled || plugin.package === undefined
+        || owner.installedPermissionPolicy !== true
+        || options.permission.bridgeToken !== STANDALONE_PERMISSION_BINDING_MARKER
+      ) throw new Error('Standalone Manager unavailable permission projection is invalid')
+      const manifest = normalizePluginManifest(plugin.standalonePermissionManifest, plugin.id)
+      if (manifest.schemaVersion !== 4 || manifest.services.length !== 0) {
+        throw new Error('Standalone Manager unavailable permission projection is invalid')
+      }
+    }
     if (
       plugin.standaloneUnavailable === true
       && (plugin.runtimeGraph !== undefined || plugin.enabled && plugin.package === undefined
@@ -490,6 +502,9 @@ export async function buildRendererCompositionSource(
       const unavailableField = attachedStandalone && plugin.standaloneUnavailable === true
         ? ', standaloneUnavailable: true'
         : ''
+      const unavailablePermissionField = attachedStandalone && plugin.standalonePermissionManifest !== undefined
+        ? `, standalonePermissionManifest: ${JSON.stringify(plugin.standalonePermissionManifest)}`
+        : ''
       const installedGraphField = attachedStandalone && plugin.package !== undefined && graphModule !== undefined
         ? ', standaloneInstalledGraph: true'
         : ''
@@ -517,7 +532,7 @@ export async function buildRendererCompositionSource(
         JSON.stringify(plugin.source ?? pathToFileURL(plugin.entry).href)
       }, enabled: ${plugin.enabled}, config: ${JSON.stringify(plugin.config)}, revision: ${
         plugin.revision ?? 0
-      }${readmeField}${readmesField}${documentsField}${manifestField}${packageField}${distributionField}${developmentField}${artifactGenerationField}${configuredGraphField}${unavailableField}${installedGraphField}${moduleField}${isolatedArtifactField} }`
+      }${readmeField}${readmesField}${documentsField}${manifestField}${packageField}${distributionField}${developmentField}${artifactGenerationField}${configuredGraphField}${unavailableField}${unavailablePermissionField}${installedGraphField}${moduleField}${isolatedArtifactField} }`
     }).join(',')
   }]`
   const providers = [

@@ -201,8 +201,15 @@ async function reserve(
         }
       }
       if (!omittedCurrent()) throw new Error('renderer-permission-handoff-unavailable')
+      if (entry.unavailablePolicyPlugins?.has(targetIdentity.pluginId)) {
+        const target = input.target({ ...binding, admitted: true }, targetIdentity.pluginId)
+        if (!target.policyOnly || !target.isCurrent()) throw new Error('renderer-permission-handoff-unavailable')
+        if (target.project(changes).policies.length > 0) {
+          return { id, entry, configured, peer, target, omittedCurrent: undefined }
+        }
+      }
       // This renderer has an owner-verified placeholder and no graph lease, so
-      // it cannot retain a grant. Its owner snapshot still advances below.
+      // it cannot retain this grant. Its owner snapshot still advances below.
       return { id, entry, configured, peer, target: undefined, omittedCurrent }
     }
     const target = input.target({ ...binding, admitted: true }, targetIdentity.pluginId)

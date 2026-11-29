@@ -9,6 +9,9 @@ import {
   persistedPermissionRecordKey,
 } from '../permission-persistence.js'
 import { ownerDeclaredRuntimePolicy } from './owner-adapter-runtime-declaration.js'
+import { CORDISX_PLUGIN_MANIFEST_SCHEMA_V4, type CordisXPluginManifestV4 } from '../permission-contracts.js'
+import { normalizePluginManifest } from '../renderer/platform/platform-manifest.js'
+import { manifestDeclarationsV2 } from '../renderer/platform/platform-permission-types.js'
 import type { CordisXConfigPlugin } from '../launcher/config.js'
 import { stagedPluginModulePath } from '../launcher/plugin-package.js'
 import { pluginAffectedClosure } from '../launcher/plugin-activation.js'
@@ -368,15 +371,55 @@ export class ServiceRendererIdentityProjection {
     return { id: item.id, source: value.source }
   }
 
+  /** Project only reviewable declarations, never the unavailable plugin's code or services. */
+  unavailablePolicyManifest(
+    context: ManagerRendererChannelContext,
+    alias: string,
+    item: CordisXPluginActivationItemV1,
+  ): CordisXPluginManifestV4 {
+    const value = this.current(context) ? this.aliases.get(alias) : undefined
+    if (!value?.unavailable || !value.activation || !attachmentEqual(value.activation, item) || !item.enabled) {
+      throw new Error('renderer-identity-unavailable')
+    }
+    const manifest = normalizePluginManifest(value.manifest, item.id)
+    const capabilities = manifest.schemaVersion === 1 ? [] : manifestDeclarationsV2(manifest).filter(declaration => {
+      try {
+        normalizePluginManifest({
+          $schema: CORDISX_PLUGIN_MANIFEST_SCHEMA_V4,
+          schemaVersion: 4,
+          id: item.id,
+          services: [],
+          capabilities: [declaration],
+        }, item.id)
+        return true
+      } catch {
+        return false
+      }
+    })
+    return normalizePluginManifest({
+      $schema: CORDISX_PLUGIN_MANIFEST_SCHEMA_V4,
+      schemaVersion: 4,
+      id: item.id,
+      services: [],
+      capabilities,
+    }, item.id) as CordisXPluginManifestV4
+  }
+
   /** Project only owner-approved Manager UI and exact declared runtime policies. */
   projectManagerPolicies(
     context: ManagerRendererChannelContext,
     alias: string,
     pluginId: string,
     records: readonly CordisXPersistedPermissionPolicyRecord[],
+    unavailableItem?: CordisXPluginActivationItemV1,
   ): readonly CordisXPersistedPermissionPolicyRecord[] {
-    const original = this.resolve(context, alias, pluginId)
+    const original = unavailableItem === undefined
+      ? this.resolve(context, alias, pluginId)
+      : this.resolveLifecycle(context, alias, pluginId, unavailableItem)
     const manifest = this.aliases.get(alias)?.manifest
+    const permissionManifest = unavailableItem === undefined
+      ? undefined
+      : this.unavailablePolicyManifest(context, alias, unavailableItem)
     if (records.length > 4096) throw new Error('renderer-identity-unavailable')
     const projected: CordisXPersistedPermissionPolicyRecord[] = []
     const keys = new Set<string>()
@@ -387,7 +430,10 @@ export class ServiceRendererIdentityProjection {
         || record.key.identity.pluginId !== pluginId || record.key.identity.source !== original.source
         || !(isPermissionPolicyRecordV2(record)
           ? ownerDeclaredRuntimePolicy({ manifest, pluginId, record })
-          : isPermissionPolicyRecordV3(record) && record.key.capability === 'ui.extension-points.render'
+            && (permissionManifest === undefined
+              || ownerDeclaredRuntimePolicy({ manifest: permissionManifest, pluginId, record }))
+          : permissionManifest === undefined && isPermissionPolicyRecordV3(record)
+            && record.key.capability === 'ui.extension-points.render'
             && record.key.scope.extensionPoints?.length === 1
             && ['manager.settings.navigation-items', 'manager.content'].includes(record.key.scope.extensionPoints[0]!))
       ) continue
@@ -413,12 +459,18 @@ export class ServiceRendererIdentityProjection {
     alias: string,
     pluginId: string,
     records: readonly unknown[],
+    unavailableItem?: CordisXPluginActivationItemV1,
   ): readonly CordisXPersistedPermissionPolicyRecord[] {
     if (context.admitted !== true || !Array.isArray(records) || records.length < 1 || records.length > 24) {
       throw new Error('renderer-identity-unavailable')
     }
-    const original = this.resolve(context, alias, pluginId)
+    const original = unavailableItem === undefined
+      ? this.resolve(context, alias, pluginId)
+      : this.resolveLifecycle(context, alias, pluginId, unavailableItem)
     const manifest = this.aliases.get(alias)?.manifest
+    const permissionManifest = unavailableItem === undefined
+      ? undefined
+      : this.unavailablePolicyManifest(context, alias, unavailableItem)
     const resolved: CordisXPersistedPermissionPolicyRecord[] = []
     const keys = new Set<string>()
     for (const raw of records) {
@@ -428,12 +480,17 @@ export class ServiceRendererIdentityProjection {
         || record.key.identity.pluginId !== pluginId || record.key.identity.source !== alias
       ) throw new Error('renderer-identity-unavailable')
       if (isPermissionPolicyRecordV2(record)) {
-        if (!ownerDeclaredRuntimePolicy({ manifest, pluginId, record })) {
+        if (
+          !ownerDeclaredRuntimePolicy({ manifest, pluginId, record })
+          || permissionManifest !== undefined
+            && !ownerDeclaredRuntimePolicy({ manifest: permissionManifest, pluginId, record })
+        ) {
           throw new Error('renderer-identity-unavailable')
         }
       } else {
         if (
-          !isPermissionPolicyRecordV3(record) || record.key.capability !== 'ui.extension-points.render'
+          permissionManifest !== undefined || !isPermissionPolicyRecordV3(record)
+          || record.key.capability !== 'ui.extension-points.render'
           || record.key.scope.extensionPoints?.length !== 1
           || !['manager.settings.navigation-items', 'manager.content'].includes(record.key.scope.extensionPoints[0]!)
         ) throw new Error('renderer-identity-unavailable')
