@@ -3,6 +3,8 @@ import type { CordisXPersistedPermissionPolicyRecord } from '../permission-persi
 import type { OwnerRendererLifecycle } from './owner-renderer-lifecycle.js'
 import type { ServiceRendererBootstrapEntry } from './service-renderer-bootstrap-state.js'
 import type { ManagerRendererChannelContext } from './manager-renderer-sessions.js'
+import { isPermissionPolicyRecordV4 } from '../permission-persistence.js'
+import { ownerAgentRuntimePolicyScope } from './owner-agent-runtime-policy.js'
 
 /** Owner-private, generation-bound projection; possession is not a permission grant. */
 export interface ManagerPolicyTarget {
@@ -16,6 +18,7 @@ export interface ManagerPolicyTarget {
   readonly policyOnly?: true
   isCurrent(): boolean
   verifyCurrent?(): Promise<boolean>
+  requiresOwnedAgentSession?(record: CordisXPersistedPermissionPolicyRecord): boolean
   project(records: readonly CordisXPersistedPermissionPolicyRecord[]): {
     readonly identity: { readonly id: string; readonly source: string }
     readonly moduleGeneration: string
@@ -121,6 +124,9 @@ export function installedManagerPermissionTarget(input: {
     artifact,
     ...(policyOnly ? { policyOnly: true as const } : {}),
     isCurrent: current,
+    requiresOwnedAgentSession: (record: CordisXPersistedPermissionPolicyRecord) =>
+      current() && isPermissionPolicyRecordV4(record)
+      && ownerAgentRuntimePolicyScope({ manifest: plugin.manifest, pluginId, record }) === 'route',
     project(records: readonly CordisXPersistedPermissionPolicyRecord[]) {
       if (!current()) return invalid()
       const policies = identity.projectManagerPolicies(

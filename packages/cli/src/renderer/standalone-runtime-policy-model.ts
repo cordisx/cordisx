@@ -84,7 +84,7 @@ export function createStandaloneRuntimePolicyModel(
         isHostDomPermissionCapability(capability)
           ? broker.reviewHostDomPolicy(identity, capability, policy)
           : isAgentRuntimePermission(capability)
-          ? broker.reviewStaticAgentRuntimePolicy(identity, capability, fingerprint, policy)
+          ? broker.reviewScopedAgentRuntimePolicy(identity, capability, fingerprint, policy)
           : broker.reviewPolicyV2(identity, name as CordisXPermissionCapabilityV2, policy, fingerprint)
       const initial = reviewPolicy('ask')
       if (initial.record.key.securityFingerprint !== fingerprint) return undefined
@@ -149,9 +149,9 @@ export function createStandaloneRuntimePolicyModel(
             return !runtime.disposed && broker.reviewHostDomPolicy(target, prepared.name, 'ask').observed === policy
           }
           if (isAgentRuntimePermission(prepared.name)) {
-            await broker.setStaticAgentRuntimePolicy(target, prepared.name, fingerprint, policy)
+            await broker.setScopedAgentRuntimePolicy(target, prepared.name, fingerprint, policy)
             return !runtime.disposed
-              && broker.reviewStaticAgentRuntimePolicy(target, prepared.name, fingerprint, 'ask').observed === policy
+              && broker.reviewScopedAgentRuntimePolicy(target, prepared.name, fingerprint, 'ask').observed === policy
           }
           await broker.setPolicyV2(target, prepared.name as CordisXPermissionCapabilityV2, policy, fingerprint)
           return !runtime.disposed

@@ -45,6 +45,8 @@ export interface ManagerPermissionPolicyAuthority {
     expected: readonly CordisXPersistedPermissionPolicyRecord[],
     proof: unknown,
   ): boolean | Promise<boolean>
+  /** Recheck owner-only scope facts immediately before committing the write. */
+  verify?(context: ManagerRendererChannelContext, request: PermissionBindingRequest): boolean | Promise<boolean>
   /** Record the owner-verified decision before dispatching its policy write. */
   trace?(
     context: ManagerRendererChannelContext,
@@ -163,6 +165,12 @@ export function createManagerRendererPermissionChannel(input: {
             requestId: request.requestId,
             records: resolved,
           }
+          const assertTarget = async () => {
+            if (authority.verify && !await authority.verify(context, authorized)) {
+              throw new Error('MANAGER_PERMISSION_UNAVAILABLE')
+            }
+          }
+          await assertTarget()
           if (
             !await authority.authorize(
               context,
@@ -190,6 +198,7 @@ export function createManagerRendererPermissionChannel(input: {
                 expected,
                 assertCurrent: async () => {
                   await assertAdmission()
+                  await assertTarget()
                   if (!await barrier.isCurrent() || context.signal.aborted) {
                     throw new Error('MANAGER_PERMISSION_UNAVAILABLE')
                   }

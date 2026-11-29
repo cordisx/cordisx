@@ -15,6 +15,12 @@ import {
   CORDISX_PLUGIN_MANIFEST_SCHEMA_V6,
 } from '../packages/cli/src/permission-contracts.js'
 import { agentRuntimePolicyRecord } from '../packages/cli/src/agent-runtime-policy.js'
+import {
+  issueNativeSessionHostToken,
+  NativeAgentSessionBridge,
+} from '../packages/cli/src/launcher/native-agent-session-rpc.js'
+import { issueOwnerDocumentPrincipalToken } from '../packages/cli/src/launcher/owner-document-rpc.js'
+import { OwnerDocumentStore } from '../packages/cli/src/launcher/owner-document-store.js'
 
 it('writes a native user decision through the owner and records a separate one-time decision', async () => {
   const homeDir = await mkdtemp(path.join(os.tmpdir(), 'cx-native-permission-policy-'))
@@ -159,111 +165,156 @@ it('writes a native user decision through the owner and records a separate one-t
   }
 })
 
-it('stores an owner-verified exact Agent approval policy and its native source', async () => {
-  const homeDir = await mkdtemp(path.join(os.tmpdir(), 'cx-native-agent-policy-'))
-  const configPath = path.join(homeDir, 'config.json')
-  await ensureHomeConfig(configPath)
-  const profileId = 'default', generation = 'owner-1', rendererId = 'a'.repeat(64), keyId = 'b'.repeat(64)
-  const digest = `sha256:${'c'.repeat(64)}` as const
-  const identity = { id: 'demo', source: 'file:///demo.js' }
-  const artifact = { version: '1.0.0', integrity: digest }
-  const runtimeManifest = {
-    $schema: CORDISX_PLUGIN_MANIFEST_SCHEMA_V6,
-    schemaVersion: 6,
-    id: identity.id,
-    services: [],
-    capabilities: [{ name: 'approvals.answer', required: false, scope: { sessionIds: ['session-a'] } }],
-  }
-  const active = {
-    recordKind: 'active',
-    profileId,
-    runtimeGeneration: generation,
-    plugins: [{
+it.each(['literal', 'route'] as const)(
+  'stores an owner-verified %s Agent approval policy and its native source',
+  async scope => {
+    const homeDir = await mkdtemp(path.join(os.tmpdir(), 'cx-native-agent-policy-'))
+    const configPath = path.join(homeDir, 'config.json')
+    await ensureHomeConfig(configPath)
+    const profileId = 'default', generation = 'owner-1', rendererId = 'a'.repeat(64), keyId = 'b'.repeat(64)
+    const digest = `sha256:${'c'.repeat(64)}` as const
+    const identity = { id: 'demo', source: 'file:///demo.js' }
+    const artifact = { version: '1.0.0', integrity: digest }
+    const runtimeManifest = {
+      $schema: CORDISX_PLUGIN_MANIFEST_SCHEMA_V6,
+      schemaVersion: 6,
       id: identity.id,
-      version: artifact.version,
-      digest,
-      moduleGeneration: 'module-1',
-      enabled: true,
-      dependencies: [],
-    }],
-  }
-  const context = { rendererId, signal: new AbortController().signal, current: () => true, live: () => true } as never
-  const signer = await createStandalonePermissionSigner({ rendererId, profileId, generation }, {
-    crypto: webcrypto as unknown as Crypto,
-    target: 'native',
-  })
-  const proof = new OwnerAdapterPermissionProof({ profileId, generation })
-  const journal = new PermissionDecisionJournal({ homeDir, profileId })
-  const fence = { fence: vi.fn(), isCurrent: () => true, release: () => true }
-  const barrier = {
-    isCurrent: () => true,
-    run: async (action: () => Promise<unknown>) => await action(),
-    complete: async () => true,
-    fence: vi.fn(),
-  }
-  const handler = createOwnerAdapterPermissionPolicy({
-    homeDir,
-    configPath,
-    profileId,
-    generation,
-    lifecycle: { snapshot: () => ({ active, registryEpoch: 1 }) } as never,
-    loadPolicies: async () => (await loadHomeConfig(configPath)).permissions,
-    journal,
-    proof,
-    loadPackage: async () =>
-      ({
-        digest,
-        identitySource: identity.source,
-        browserArtifact: {},
-        manifest: { id: identity.id, version: artifact.version, dependencies: [], runtimeManifest },
-      }) as never,
-    runtime: () => ({
-      bootstrap: { permissionAccess: { reserve: async () => barrier } } as never,
-      consumers: {
-        reserve: (_origin: unknown, target: { validateAgentRuntime(record: unknown): boolean }) => {
-          expect(target.validateAgentRuntime(record)).toBe(true)
-          return fence
+      services: [],
+      capabilities: [{
+        name: 'approvals.answer',
+        required: false,
+        scope: {
+          sessionIds: scope === 'literal'
+            ? ['session-a']
+            : { kind: 'host-route-param', routeId: 'room', param: 'sessionId' },
         },
-      } as never,
-      fence: async () => fence as never,
-    }),
-  })
-  const record = agentRuntimePolicyRecord({
-    profileId,
-    identity: { pluginId: identity.id, source: identity.source },
-    capability: 'approvals.answer',
-    sessionId: 'session-a',
-    policy: 'deny-persistent',
-  })
-  try {
-    await handler({ kind: 'permission-key-register', keyId, key: signer.publicKey }, context)
-    expect(signer.noteRuntimePolicy(
-      {
-        identity,
-        profileId,
-        runtimeGeneration: generation,
+      }],
+    }
+    const active = {
+      recordKind: 'active',
+      profileId,
+      runtimeGeneration: generation,
+      plugins: [{
+        id: identity.id,
+        version: artifact.version,
+        digest,
         moduleGeneration: 'module-1',
-        artifact,
-      },
-      record,
-      'ask',
-    )).toBeTypeOf('function')
-    const signed = { keyId, proof: await signer.sign('agent-policy-1', [record]) }
-    expect(
-      await handler({
-        kind: 'permission-policy-write',
-        requestId: 'agent-policy-1',
-        records: [record],
-        proof: signed,
-      }, context),
-    ).toEqual([record])
-    expect((await loadHomeConfig(configPath)).permissions).toEqual([record])
-    const events = await journal.recent([record])
-    expect(events).toMatchObject([{ entry: { client: 'codex', changes: [{ policy: 'deny-persistent' }] } }])
-    expect(events[0]?.committedAt).toBeDefined()
-  } finally {
-    signer.close()
-    proof.close()
-    await rm(homeDir, { recursive: true, force: true })
-  }
-})
+        enabled: true,
+        dependencies: [],
+      }],
+    }
+    const context = { rendererId, signal: new AbortController().signal, current: () => true, live: () => true } as never
+    const signer = await createStandalonePermissionSigner({ rendererId, profileId, generation }, {
+      crypto: webcrypto as unknown as Crypto,
+      target: 'native',
+    })
+    const proof = new OwnerAdapterPermissionProof({ profileId, generation })
+    const journal = new PermissionDecisionJournal({ homeDir, profileId })
+    const fence = { fence: vi.fn(), isCurrent: () => true, release: () => true }
+    const barrier = {
+      isCurrent: () => true,
+      run: async (action: () => Promise<unknown>) => await action(),
+      complete: async () => true,
+      fence: vi.fn(),
+    }
+    const handler = createOwnerAdapterPermissionPolicy({
+      homeDir,
+      configPath,
+      profileId,
+      generation,
+      lifecycle: { snapshot: () => ({ active, registryEpoch: 1 }) } as never,
+      loadPolicies: async () => (await loadHomeConfig(configPath)).permissions,
+      journal,
+      proof,
+      loadPackage: async () =>
+        ({
+          digest,
+          identitySource: identity.source,
+          browserArtifact: {},
+          manifest: { id: identity.id, version: artifact.version, dependencies: [], runtimeManifest },
+        }) as never,
+      runtime: () => ({
+        bootstrap: { permissionAccess: { reserve: async () => barrier } } as never,
+        consumers: {
+          reserve: (_origin: unknown, target: { validateAgentRuntime(record: unknown): boolean }) => {
+            expect(target.validateAgentRuntime(record)).toBe(true)
+            return fence
+          },
+        } as never,
+        fence: async () => fence as never,
+      }),
+    })
+    const record = agentRuntimePolicyRecord({
+      profileId,
+      identity: { pluginId: identity.id, source: identity.source },
+      capability: 'approvals.answer',
+      sessionId: 'session-a',
+      policy: 'deny-persistent',
+    })
+    try {
+      await handler({ kind: 'permission-key-register', keyId, key: signer.publicKey }, context)
+      expect(signer.noteRuntimePolicy(
+        {
+          identity,
+          profileId,
+          runtimeGeneration: generation,
+          moduleGeneration: 'module-1',
+          artifact,
+        },
+        record,
+        'ask',
+      )).toBeTypeOf('function')
+      const signed = { keyId, proof: await signer.sign('agent-policy-1', [record]) }
+      if (scope === 'route') {
+        const request = {
+          kind: 'permission-policy-write',
+          requestId: 'agent-policy-1',
+          records: [record],
+          proof: signed,
+        }
+        await expect(handler(request, context)).rejects.toThrow('adapter-permission-unavailable')
+        expect((await loadHomeConfig(configPath)).permissions).toEqual([])
+        const owner = {
+          profileId,
+          generation,
+          moduleGeneration: 'module-1',
+          identity: { pluginId: identity.id, source: identity.source },
+        }
+        const options = {
+          secret: 'test-secret',
+          profileId,
+          generation,
+          store: new OwnerDocumentStore(homeDir),
+          principalAllowed: () => true,
+        }
+        const bridge = new NativeAgentSessionBridge(options)
+        await bridge.handle({
+          version: 1,
+          requestId: 'save-session',
+          token: issueOwnerDocumentPrincipalToken('test-secret', owner),
+          nativeToken: issueNativeSessionHostToken(options),
+          operation: 'native-session-save-binding',
+          sessionId: 'session-a',
+          threadId: 'native-thread',
+          completedTurns: 0,
+        })
+      }
+      expect(
+        await handler({
+          kind: 'permission-policy-write',
+          requestId: 'agent-policy-1',
+          records: [record],
+          proof: signed,
+        }, context),
+      ).toEqual([record])
+      expect((await loadHomeConfig(configPath)).permissions).toEqual([record])
+      const events = await journal.recent([record])
+      expect(events).toMatchObject([{ entry: { client: 'codex', changes: [{ policy: 'deny-persistent' }] } }])
+      expect(events[0]?.committedAt).toBeDefined()
+    } finally {
+      signer.close()
+      proof.close()
+      await rm(homeDir, { recursive: true, force: true })
+    }
+  },
+)

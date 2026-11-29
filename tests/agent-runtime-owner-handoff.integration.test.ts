@@ -117,7 +117,7 @@ it('synchronizes one owner-approved Session policy to Web and the attached nativ
       rendererId: opened.rendererId,
       key: opened.policyPublicKey,
     }))!
-    expect(await nativeBroker.adoptOwnerStaticAgentRuntimePolicy(transition)).toBe(true)
+    expect(await nativeBroker.adoptOwnerScopedAgentRuntimePolicy(transition)).toBe(true)
     expect(
       await native.acknowledge(opened.sessionId, opened.grant, {
         id: command.id,
@@ -157,10 +157,10 @@ it('synchronizes one owner-approved Session policy to Web and the attached nativ
     })
     const webCommand = (await manager.next())!
     expect(JSON.stringify(webCommand)).not.toContain(identity.source)
-    const webTransition = webCommand.payload as Parameters<typeof webBroker.adoptOwnerStaticAgentRuntimePolicy>[0] & {
+    const webTransition = webCommand.payload as Parameters<typeof webBroker.adoptOwnerScopedAgentRuntimePolicy>[0] & {
       handoffId: string
     }
-    expect(await webBroker.adoptOwnerStaticAgentRuntimePolicy(webTransition)).toBe(true)
+    expect(await webBroker.adoptOwnerScopedAgentRuntimePolicy(webTransition)).toBe(true)
     expect(manager.acknowledge({
       id: webCommand.id,
       sequence: webCommand.sequence,

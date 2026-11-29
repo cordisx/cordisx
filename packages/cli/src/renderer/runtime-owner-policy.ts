@@ -41,7 +41,7 @@ export async function adoptOwnerPolicy(
   } else if (updates.every(isPermissionPolicyRecordV4)) {
     origin = transition.origin && store.canAdoptStandaloneV4?.(transition.requestId, updates) === true
     adopted = updates.length === 1 && isAgentRuntimePermission(updates[0]!.key.capability)
-      ? await broker.adoptOwnerStaticAgentRuntimePolicy({ ...transition, origin, onUnknown })
+      ? await broker.adoptOwnerScopedAgentRuntimePolicy({ ...transition, origin, onUnknown })
       : await broker.adoptOwnerHostDomPolicy({ ...transition, origin, onUnknown })
   }
   return adopted && !runtime.disposed ? origin ? 'origin' : true : false

@@ -9,7 +9,7 @@ import {
   persistedPermissionRecordKey,
 } from '../permission-persistence.js'
 import { ownerDeclaredHostDomPolicy, ownerDeclaredRuntimePolicy } from './owner-adapter-runtime-declaration.js'
-import { ownerDeclaredAgentRuntimePolicy } from './owner-agent-runtime-policy.js'
+import { ownerAgentRuntimePolicyScope, ownerDeclaredAgentRuntimePolicy } from './owner-agent-runtime-policy.js'
 import type { ManagerPolicyTarget } from './service-renderer-installed-permission.js'
 
 /** Map only the owner's exact Manager UI points to a native policy target. */
@@ -61,6 +61,9 @@ export function ownerAdapterManagerPolicyTarget(input: {
     digest: input.digest,
     artifact,
     isCurrent: input.isCurrent,
+    requiresOwnedAgentSession: (record: CordisXPersistedPermissionPolicyRecord) =>
+      input.isCurrent() && isPermissionPolicyRecordV4(record)
+      && ownerAgentRuntimePolicyScope({ manifest: input.manifest, pluginId: identity.id, record }) === 'route',
     ...(input.verifyCurrent === undefined ? {} : { verifyCurrent: input.verifyCurrent }),
     project,
     resolve(records: readonly CordisXPersistedPermissionPolicyRecord[]) {

@@ -77,7 +77,10 @@ export function unavailableRendererPolicyManifest(value: unknown, pluginId: stri
   const agent = manifest.schemaVersion === 1 ? [] : manifest.capabilities.filter(item => {
     if (!isAgentRuntimePermission(item.name)) return false
     const scope = item.scope as Record<string, unknown>
-    return Array.isArray(scope.sessionIds) && scope.task === undefined && scope.taskRequester === undefined
+    const sessions = scope.sessionIds
+    return (Array.isArray(sessions) || !!sessions && typeof sessions === 'object' && !Array.isArray(sessions)
+        && (sessions as Record<string, unknown>).kind === 'host-route-param')
+      && scope.task === undefined && scope.taskRequester === undefined
       && scope.authorityRequester === undefined
   })
   return normalizePluginManifest({

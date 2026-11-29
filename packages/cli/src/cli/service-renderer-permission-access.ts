@@ -30,6 +30,7 @@ export interface ServiceRendererPermissionEvidence {
   readonly policies: readonly CordisXPersistedPermissionPolicyRecord[]
   isCurrent(): boolean
   validateAgentRuntime?(record: CordisXPersistedPermissionPolicyRecord): boolean
+  requiresOwnedAgentSession?(record: CordisXPersistedPermissionPolicyRecord): boolean
 }
 
 /** Owner-private access to exact renderer-projected policy targets. */
@@ -162,6 +163,9 @@ export class ServiceRendererPermissionAccess {
           return false
         }
       },
+      ...(target.requiresOwnedAgentSession === undefined
+        ? {}
+        : { requiresOwnedAgentSession: target.requiresOwnedAgentSession }),
     }
     Object.freeze(evidence.ownerIdentity)
     Object.freeze(evidence.identity)

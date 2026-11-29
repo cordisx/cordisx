@@ -72,6 +72,30 @@ function parsed(value: unknown, sessionId: string): NativeAgentSessionRecord {
   }
   return valueRecord as unknown as NativeAgentSessionRecord
 }
+
+/** The service can verify a Session belongs to this plugin without exposing its ledger. */
+export async function nativeSessionOwnerHasSession(input: {
+  readonly homeDir: string
+  readonly profileId: string
+  readonly identity: OwnerDocumentIdentity
+  readonly sessionId: string
+}): Promise<boolean> {
+  try {
+    const sessionId = id(input.sessionId)
+    const store = new OwnerDocumentStore(input.homeDir)
+    const scope = nativeSessionStoreScope(input.profileId, input.identity)
+    const index = await store.load(scope, INDEX)
+    if (index.status !== 'loaded') return false
+    const entries = record(index.snapshot.value).sessionIds
+    if (!Array.isArray(entries) || entries.length > 48 || !entries.includes(sessionId)) return false
+    const saved = await store.load(scope, key(sessionId))
+    if (saved.status !== 'loaded') return false
+    parsed(saved.snapshot.value, sessionId)
+    return true
+  } catch {
+    return false
+  }
+}
 export function isNativeAgentSessionRequest(value: unknown): boolean {
   return !!value && typeof value === 'object' && 'operation' in value
     && String(value.operation).startsWith('native-session-')

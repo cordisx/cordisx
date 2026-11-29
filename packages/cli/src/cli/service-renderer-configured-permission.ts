@@ -5,6 +5,8 @@ import type { OwnerRendererLifecycle } from './owner-renderer-lifecycle.js'
 import type { ServiceRendererBootstrapEntry } from './service-renderer-bootstrap-state.js'
 import type { ServiceRendererConfiguredPlugin } from './service-renderer-configured-plugin.js'
 import type { ManagerPolicyTarget } from './service-renderer-installed-permission.js'
+import { isPermissionPolicyRecordV4 } from '../permission-persistence.js'
+import { ownerAgentRuntimePolicyScope } from './owner-agent-runtime-policy.js'
 
 /** Bind a policy target to one owner-verified configured archive and renderer lease. */
 export function configuredManagerPermissionTarget(input: {
@@ -68,6 +70,9 @@ export function configuredManagerPermissionTarget(input: {
     digest: binding.digest,
     artifact,
     isCurrent: current,
+    requiresOwnedAgentSession: (record: CordisXPersistedPermissionPolicyRecord) =>
+      current() && isPermissionPolicyRecordV4(record)
+      && ownerAgentRuntimePolicyScope({ manifest: captured.manifest, pluginId: plugin.pluginId, record }) === 'route',
     project(records: readonly CordisXPersistedPermissionPolicyRecord[]) {
       if (!current()) return invalid()
       const policies = binding.identity.projectManagerPolicies(bindingContext, binding.alias, plugin.pluginId, records)

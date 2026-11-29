@@ -48,7 +48,7 @@ it('adopts an owner-confirmed exact Session approval policy and fences older lea
     updates: [denied],
     candidate: [denied],
   }
-  expect(await broker.adoptOwnerStaticAgentRuntimePolicy(transition)).toBe(true)
+  expect(await broker.adoptOwnerScopedAgentRuntimePolicy(transition)).toBe(true)
   expect(broker.snapshots()).toContainEqual(expect.objectContaining({
     capability: 'approvals.answer',
     scope: { sessionIds: ['session-a'] },
@@ -57,7 +57,7 @@ it('adopts an owner-confirmed exact Session approval policy and fences older lea
   expect(broker.isAgentRuntimeLeaseActive(identity, lease.leaseId)).toBe(false)
   expect(await broker.authorizeAgentRuntime(request)).toEqual({ authorized: false })
   expect(prompt).toHaveBeenCalledOnce()
-  expect(await broker.adoptOwnerStaticAgentRuntimePolicy(transition)).toBe(false)
+  expect(await broker.adoptOwnerScopedAgentRuntimePolicy(transition)).toBe(false)
   const other = agentRuntimePolicyRecord({
     profileId: 'default',
     identity: { pluginId: identity.id, source: identity.source },
@@ -66,7 +66,7 @@ it('adopts an owner-confirmed exact Session approval policy and fences older lea
     policy: 'allow-persistent',
   })
   expect(
-    await broker.adoptOwnerStaticAgentRuntimePolicy({
+    await broker.adoptOwnerScopedAgentRuntimePolicy({
       ...transition,
       requestId: 'policy-2',
       updates: [other],
@@ -99,7 +99,7 @@ it('commits the originating client only after the owner handoff', async () => {
     writeV4: async (records: readonly unknown[]) => {
       expect(records).toEqual([record])
       expect(
-        await broker.adoptOwnerStaticAgentRuntimePolicy({
+        await broker.adoptOwnerScopedAgentRuntimePolicy({
           requestId: 'policy-1',
           origin: true,
           identity,
@@ -114,15 +114,92 @@ it('commits the originating client only after the owner handoff', async () => {
   })
   broker = new PermissionBroker(store, { request: async () => 'deny' })
   broker.register(identity, manifest, { pluginId: identity.id, moduleGeneration: 'module-1' })
-  await broker.setStaticAgentRuntimePolicy(
+  await broker.setScopedAgentRuntimePolicy(
     identity,
     'sessions.read',
     record.key.securityFingerprint,
     'allow-persistent',
   )
   expect(
-    broker.reviewStaticAgentRuntimePolicy(identity, 'sessions.read', record.key.securityFingerprint, 'ask').observed,
+    broker.reviewScopedAgentRuntimePolicy(identity, 'sessions.read', record.key.securityFingerprint, 'ask').observed,
   )
     .toBe('allow-persistent')
+  broker.dispose()
+})
+
+it('shows an observed route Session and applies a received policy without reviving its route lease', async () => {
+  const identity = { source: 'file:///fixture', id: 'plugin' }
+  const manifest = {
+    $schema: CORDISX_PLUGIN_MANIFEST_SCHEMA_V6,
+    schemaVersion: 6 as const,
+    id: identity.id,
+    services: [],
+    capabilities: [{
+      name: 'approvals.answer' as const,
+      required: false,
+      scope: { sessionIds: { kind: 'host-route-param' as const, routeId: 'room', param: 'sessionId' as const } },
+    }],
+  }
+  const broker = new PermissionBroker(new MemoryPermissionPolicyStore(), { request: async () => 'deny' })
+  broker.register(identity, manifest, { pluginId: identity.id, moduleGeneration: 'module-1' })
+  const route = {
+    kind: 'host-route' as const,
+    active: true as const,
+    owner: { pluginId: identity.id, source: identity.source },
+    routeId: 'room',
+    routeInstanceId: 'room-one',
+    path: '/room/session-a',
+    params: { sessionId: 'session-a' },
+  }
+  broker.replaceAgentRuntimeRouteScope(route)
+  const update = agentRuntimePolicyRecord({
+    profileId: 'default',
+    identity: { pluginId: identity.id, source: identity.source },
+    capability: 'approvals.answer',
+    sessionId: 'session-a',
+    policy: 'allow-persistent',
+  })
+  expect(broker.snapshots()).toContainEqual(expect.objectContaining({
+    capability: 'approvals.answer',
+    scope: { sessionIds: ['session-a'] },
+    policy: 'ask',
+  }))
+  broker.revokeAgentRuntimeRoute(route.routeInstanceId)
+  expect(
+    broker.reviewScopedAgentRuntimePolicy(identity, 'approvals.answer', update.key.securityFingerprint, 'ask').observed,
+  )
+    .toBe('ask')
+  expect(
+    await broker.adoptOwnerScopedAgentRuntimePolicy({
+      requestId: 'policy-route',
+      origin: false,
+      identity,
+      moduleGeneration: 'module-1',
+      expected: [],
+      updates: [update],
+      candidate: [update],
+    }),
+  ).toBe(true)
+  const connection = { connectionId: 'fixture', generation: 1 }
+  broker.replaceAgentRuntimeConnection(connection)
+  expect(
+    await broker.authorizeAgentRuntime({
+      identity,
+      capability: 'approvals.answer',
+      sessionId: 'session-a',
+      connection,
+      scopeSource: route,
+    }),
+  ).toEqual({ authorized: false })
+  broker.replaceAgentRuntimeRouteScope(route)
+  expect(
+    (await broker.authorizeAgentRuntime({
+      identity,
+      capability: 'approvals.answer',
+      sessionId: 'session-a',
+      connection,
+      scopeSource: route,
+    })).authorized,
+  ).toBe(true)
   broker.dispose()
 })

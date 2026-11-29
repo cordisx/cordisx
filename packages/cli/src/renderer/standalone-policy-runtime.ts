@@ -19,7 +19,7 @@ type PolicyBroker = {
   adoptOwnerHostDomPolicy(
     input: StandaloneDomPolicyAdoption & { readonly signal?: AbortSignal; readonly onUnknown?: () => void },
   ): Promise<boolean>
-  adoptOwnerStaticAgentRuntimePolicy(
+  adoptOwnerScopedAgentRuntimePolicy(
     input: StandaloneDomPolicyAdoption & { readonly signal?: AbortSignal; readonly onUnknown?: () => void },
   ): Promise<boolean>
 }
@@ -132,7 +132,7 @@ export function prepareStandalonePolicyRuntime(metadata: CordisXRuntimeMetadata)
           ? await broker.adoptOwnerRuntimePolicies(transition)
           : input.updates.length > 0 && input.updates.every(isPermissionPolicyRecordV4)
           ? input.updates.length === 1 && isAgentRuntimePermission(input.updates[0]!.key.capability)
-            ? await broker.adoptOwnerStaticAgentRuntimePolicy(transition)
+            ? await broker.adoptOwnerScopedAgentRuntimePolicy(transition)
             : await broker.adoptOwnerHostDomPolicy(transition)
           : await broker.adoptStandaloneDomPolicies(transition)
         return adopted && !signal?.aborted

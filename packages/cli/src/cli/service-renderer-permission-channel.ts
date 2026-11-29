@@ -13,6 +13,8 @@ import type { ServiceRendererLifecycle } from '../launcher/service-renderer-life
 import type { ServiceRendererPermissionEvidence } from './service-renderer-permission-access.js'
 import type { PermissionDecisionJournal } from './permission-decision-journal.js'
 import type { PermissionBindingRequest } from '../launcher/permission-rpc.js'
+import path from 'node:path'
+import { ownerAgentSessionAuthorization } from './owner-agent-session-authorization.js'
 
 /**
  * Compose the owner-verified decision and profile handoff. The caller must
@@ -21,6 +23,7 @@ import type { PermissionBindingRequest } from '../launcher/permission-rpc.js'
 export function createServiceRendererPermissionChannel(input: {
   readonly profileId: string
   readonly configPath: string
+  readonly homeDir?: string
   readonly bootstrap: ServiceRendererBootstrap
   readonly proof: ManagerPermissionProofAuthority
   readonly participants: ServiceRendererParticipants
@@ -65,6 +68,25 @@ export function createServiceRendererPermissionChannel(input: {
         }
       },
       snapshot: context => input.bootstrap.permissionAccess.snapshot(context),
+      verify: async (context, request) => {
+        try {
+          const pluginId = request.records[0]?.key.identity.pluginId
+          if (!pluginId) return false
+          const evidence = input.bootstrap.permissionAccess.evidence(context, pluginId)
+          return await ownerAgentSessionAuthorization({
+            homeDir: input.homeDir ?? path.dirname(input.configPath),
+            profileId: input.profileId,
+            identity: evidence.ownerIdentity,
+            records: request.records,
+            ...(evidence.requiresOwnedAgentSession === undefined
+              ? {}
+              : { requiresOwned: evidence.requiresOwnedAgentSession }),
+            current: () => input.bootstrap.permissionAccess.isCurrentEvidence(evidence),
+          })
+        } catch {
+          return false
+        }
+      },
       authorize: (context, request, expected, proof) => {
         try {
           const targetId = request.records[0]?.key.identity.pluginId

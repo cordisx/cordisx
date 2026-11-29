@@ -5,10 +5,13 @@ import path from 'node:path'
 import {
   issueNativeSessionHostToken,
   NativeAgentSessionBridge,
+  nativeSessionOwnerHasSession,
 } from '../packages/cli/src/launcher/native-agent-session-rpc.js'
 import { OwnerDocumentStore } from '../packages/cli/src/launcher/owner-document-store.js'
 import { issueOwnerDocumentPrincipalToken } from '../packages/cli/src/launcher/owner-document-rpc.js'
 import { beginAgentToolRecovery, getAgentToolSetup } from '../packages/cli/src/renderer/plugin-agent-tools.js'
+import { agentRuntimePolicyRecord } from '../packages/cli/src/agent-runtime-policy.js'
+import { ownerAgentSessionAuthorization } from '../packages/cli/src/cli/owner-agent-session-authorization.js'
 
 test('native binding and recovery-afterward ledger share authenticated locked persistence', async () => {
   const home = await mkdtemp(path.join(tmpdir(), 'native-session-persistence-'))
@@ -49,7 +52,52 @@ test('native binding and recovery-afterward ledger share authenticated locked pe
       }),
     ).rejects.toThrow('Host native Session authority')
     expect(await call('native-session-load')).toBeNull()
+    expect(
+      await nativeSessionOwnerHasSession({
+        homeDir: home,
+        profileId: principal.profileId,
+        identity,
+        sessionId: 'original-session',
+      }),
+    )
+      .toBe(false)
     await call('native-session-save-binding', { threadId: 'original-native-thread', completedTurns: 1 })
+    expect(
+      await nativeSessionOwnerHasSession({
+        homeDir: home,
+        profileId: principal.profileId,
+        identity,
+        sessionId: 'original-session',
+      }),
+    )
+      .toBe(true)
+    expect(
+      await nativeSessionOwnerHasSession({
+        homeDir: home,
+        profileId: principal.profileId,
+        identity: { source: 'file:///owned/other.js', pluginId: 'other' },
+        sessionId: 'original-session',
+      }),
+    )
+      .toBe(false)
+    const routePolicy = agentRuntimePolicyRecord({
+      profileId: principal.profileId,
+      identity,
+      capability: 'approvals.answer',
+      sessionId: 'original-session',
+      policy: 'allow-persistent',
+    })
+    const authorization = {
+      homeDir: home,
+      profileId: principal.profileId,
+      identity: { id: identity.pluginId, source: identity.source },
+      records: [routePolicy],
+      requiresOwned: () => true,
+      current: () => true,
+    }
+    expect(await ownerAgentSessionAuthorization(authorization)).toBe(true)
+    expect(await ownerAgentSessionAuthorization({ ...authorization, homeDir: path.join(home, 'other') })).toBe(false)
+    expect(await ownerAgentSessionAuthorization({ ...authorization, current: () => false })).toBe(false)
     const foreignToken = issueOwnerDocumentPrincipalToken('secret', {
       ...principal,
       identity: { source: 'file:///owned/other.js', pluginId: 'other' },

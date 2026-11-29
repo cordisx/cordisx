@@ -218,12 +218,7 @@ export class PermissionBroker extends PlatformUsagePermissionBroker {
       return registration.manifest.capabilities.flatMap((declaration): PlatformPermissionSnapshot[] => {
         const capability = declaration.name
         if (!isAgentRuntimePermission(capability)) return []
-        const scope = declaration.scope as Record<string, unknown>
-        if (
-          !Array.isArray(scope.sessionIds) || scope.task !== undefined || scope.taskRequester !== undefined
-          || scope.authorityRequester !== undefined
-        ) return []
-        return scope.sessionIds.map(sessionId => {
+        return this.agentRuntimePolicySessionIds(registration, capability).map(sessionId => {
           const record = this.agentRuntimePolicyRecord(registration, capability, sessionId, 'ask')
           const current = this.policyRecords.get(permissionRecordKeyV4(record))
           return {

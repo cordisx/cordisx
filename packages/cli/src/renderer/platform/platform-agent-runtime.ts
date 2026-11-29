@@ -37,6 +37,7 @@ import {
 } from './platform-permission-types.js'
 
 export abstract class PlatformAgentRuntimeBroker extends PlatformPermissionBrokerBase {
+  private readonly observedAgentRoutes = new Map<string, Set<string>>()
   private taskScopeValidator?: (
     identity: CordisXPluginIdentity,
     capability: AgentRuntimeCapability,
@@ -51,8 +52,44 @@ export abstract class PlatformAgentRuntimeBroker extends PlatformPermissionBroke
     source: AgentTaskScopeSource,
   ) => Promise<boolean>
 
-  /** Review a manifest's literal Session scope without granting a route or task lease. */
-  reviewStaticAgentRuntimePolicy(
+  protected agentRuntimePolicySessionIds(
+    registration: Registration,
+    capability: AgentRuntimeCapability,
+    ownerSession?: string,
+  ): readonly string[] {
+    if (registration.manifest.schemaVersion === 1) return []
+    const declaration = registration.manifest.capabilities.find(item => item.name === capability)
+    const scope = declaration?.scope as Record<string, unknown> | undefined
+    if (
+      !scope || scope.task !== undefined || scope.taskRequester !== undefined || scope.authorityRequester !== undefined
+    ) {
+      return []
+    }
+    if (Array.isArray(scope.sessionIds)) return scope.sessionIds.filter(validAgentRuntimeSessionId)
+    if (!isHostRouteSessionScopeBinding(scope.sessionIds)) return []
+    const identity = registration.identity
+    const key = `${
+      agentRuntimeIdentityKey({ source: identity.source, pluginId: identity.id })
+    }\u0000${scope.sessionIds.routeId}`
+    const ids = new Set(this.observedAgentRoutes.get(key) ?? [])
+    if (ownerSession && validAgentRuntimeSessionId(ownerSession)) ids.add(ownerSession)
+    for (const record of this.policyRecords.values()) {
+      if (
+        !isPermissionPolicyRecordV4(record) || record.key.profileId !== this.profileId
+        || record.key.identity.source !== identity.source || record.key.identity.pluginId !== identity.id
+        || record.key.capability !== capability || !Array.isArray(record.key.scope.sessionIds)
+        || record.key.scope.sessionIds.length !== 1
+      ) continue
+      const sessionId = record.key.scope.sessionIds[0]
+      if (!validAgentRuntimeSessionId(sessionId)) continue
+      const expected = this.agentRuntimePolicyRecord(registration, capability, sessionId, record.policy)
+      if (permissionRecordKeyV4(expected) === permissionRecordKeyV4(record)) ids.add(sessionId)
+    }
+    return [...ids]
+  }
+
+  /** Review one declared Session without granting its route or task lease. */
+  reviewScopedAgentRuntimePolicy(
     identity: CordisXPluginIdentity,
     capability: AgentRuntimeCapability,
     fingerprint: string,
@@ -62,14 +99,10 @@ export abstract class PlatformAgentRuntimeBroker extends PlatformPermissionBroke
     if (!registration || registration.manifest.schemaVersion === 1 || !isAgentRuntimePermission(capability)) {
       throw new Error('Agent Session permission is unavailable')
     }
-    const declaration = registration.manifest.capabilities.find(item => item.name === capability)
-    const scope = declaration?.scope as Record<string, unknown> | undefined
-    if (
-      !declaration || !scope || !Array.isArray(scope.sessionIds) || scope.task !== undefined
-      || scope.taskRequester !== undefined || scope.authorityRequester !== undefined
-      || !['ask', 'allow-persistent', 'deny-persistent'].includes(policy)
-    ) throw new Error('Agent Session permission is unavailable')
-    const candidates = scope.sessionIds.map(sessionId =>
+    if (!['ask', 'allow-persistent', 'deny-persistent'].includes(policy)) {
+      throw new Error('Agent Session permission is unavailable')
+    }
+    const candidates = this.agentRuntimePolicySessionIds(registration, capability).map(sessionId =>
       this.agentRuntimePolicyRecord(registration, capability, sessionId, policy)
     ).filter(record => record.key.securityFingerprint === fingerprint)
     if (candidates.length !== 1) throw new Error('Agent Session permission is unavailable')
@@ -78,7 +111,7 @@ export abstract class PlatformAgentRuntimeBroker extends PlatformPermissionBroke
     return { record, observed: isPermissionPolicyRecordV4(previous) ? previous.policy : 'ask' as const }
   }
 
-  async setStaticAgentRuntimePolicy(
+  async setScopedAgentRuntimePolicy(
     identity: CordisXPluginIdentity,
     capability: AgentRuntimeCapability,
     fingerprint: string,
@@ -86,7 +119,7 @@ export abstract class PlatformAgentRuntimeBroker extends PlatformPermissionBroke
   ): Promise<void> {
     const registration = this.registration(identity)
     if (!registration) throw new Error('Agent Session permission is unavailable')
-    const { record } = this.reviewStaticAgentRuntimePolicy(identity, capability, fingerprint, policy)
+    const { record } = this.reviewScopedAgentRuntimePolicy(identity, capability, fingerprint, policy)
     const key = permissionRecordKeyV4(record), previous = this.policyRecords.get(key)
     const publish = () => {
       this.policyRecords.set(key, record)
@@ -114,7 +147,7 @@ export abstract class PlatformAgentRuntimeBroker extends PlatformPermissionBroke
   }
 
   /** Adopt a service-confirmed exact Session policy and retire old Agent leases. */
-  async adoptOwnerStaticAgentRuntimePolicy(
+  async adoptOwnerScopedAgentRuntimePolicy(
     input: StandaloneDomPolicyAdoption & { readonly signal?: AbortSignal; readonly onUnknown?: () => void },
   ): Promise<boolean> {
     try {
@@ -128,14 +161,13 @@ export abstract class PlatformAgentRuntimeBroker extends PlatformPermissionBroke
       if (input.signal?.aborted || !this.isRegistered(registration)) return false
       const update = input.updates[0]
       if (!isPermissionPolicyRecordV4(update) || !isAgentRuntimePermission(update.key.capability)) return false
-      const selected = this.reviewStaticAgentRuntimePolicy(
-        input.identity,
-        update.key.capability,
-        update.key.securityFingerprint,
-        update.policy,
-      )
+      const sessions = update.key.scope.sessionIds
+      if (!Array.isArray(sessions) || sessions.length !== 1 || !validAgentRuntimeSessionId(sessions[0])) return false
+      const candidates = this.agentRuntimePolicySessionIds(registration, update.key.capability, sessions[0])
+      if (!candidates.includes(sessions[0])) return false
+      const selected = this.agentRuntimePolicyRecord(registration, update.key.capability, sessions[0], update.policy)
       if (
-        JSON.stringify(selected.record) !== JSON.stringify(update)
+        JSON.stringify(selected) !== JSON.stringify(update)
         || JSON.stringify(input.candidate[0]) !== JSON.stringify(update)
       ) return false
       const current = this.policyRecords.get(permissionRecordKeyV4(update))
@@ -181,6 +213,15 @@ export abstract class PlatformAgentRuntimeBroker extends PlatformPermissionBroke
   /** Host Router only: records the active same-plugin route projection. */
   replaceAgentRuntimeRouteScope(scope: AgentRuntimeRouteScope): void {
     if (!validAgentRuntimeRoute(scope)) throw new Error('Agent Session runtime route scope is invalid')
+    const routeKey = `${agentRuntimeIdentityKey(scope.owner)}\u0000${scope.routeId}`
+    if (!this.observedAgentRoutes.has(routeKey) && this.observedAgentRoutes.size >= 256) {
+      this.observedAgentRoutes.delete(this.observedAgentRoutes.keys().next().value!)
+    }
+    const sessions = this.observedAgentRoutes.get(routeKey) ?? new Set<string>()
+    const newlyObserved = !sessions.has(scope.params.sessionId)
+    if (!sessions.has(scope.params.sessionId) && sessions.size >= 128) sessions.delete(sessions.values().next().value!)
+    sessions.add(scope.params.sessionId)
+    this.observedAgentRoutes.set(routeKey, sessions)
     const key = agentRuntimeIdentityKey(scope.owner)
     const previous = this.agentRuntimeRoutes.get(key)
     const next = Object.freeze({
@@ -192,9 +233,11 @@ export abstract class PlatformAgentRuntimeBroker extends PlatformPermissionBroke
       this.agentRuntimeRoutes.set(key, next)
       this.clearPlaygroundScenarioAgentRuntimeRoutes(previous.routeInstanceId)
       this.fenceAgentRuntime({ source: previous.owner.source, id: previous.owner.pluginId }, 'route-replaced')
+      if (newlyObserved) this.changed()
       return
     }
     this.agentRuntimeRoutes.set(key, next)
+    if (newlyObserved) this.changed()
   }
 
   revokeAgentRuntimeRoute(routeInstanceId: string): void {
@@ -677,6 +720,10 @@ export abstract class PlatformAgentRuntimeBroker extends PlatformPermissionBroke
     // Unregister is independently fenced by its unique registration token.
     if (code !== 'plugin-generation-replaced') this.policyRecords.invalidate()
     if (code === 'plugin-generation-replaced' && identity !== undefined) {
+      const prefix = `${agentRuntimeIdentityKey({ source: identity.source, pluginId: identity.id })}\u0000`
+      for (const key of this.observedAgentRoutes.keys()) {
+        if (key.startsWith(prefix)) this.observedAgentRoutes.delete(key)
+      }
       for (const [routeInstanceId, record] of this.playgroundScenarioAgentRuntimeRoutes) {
         if (record.route.owner.source === identity.source && record.route.owner.pluginId === identity.id) {
           this.playgroundScenarioAgentRuntimeRoutes.delete(routeInstanceId)

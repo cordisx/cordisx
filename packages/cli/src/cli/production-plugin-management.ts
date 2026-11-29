@@ -331,6 +331,7 @@ export async function openProductionPluginManagementComposition(input: {
     : createServiceRendererPermissionChannel({
       profileId: input.profileId,
       configPath: input.configPath,
+      homeDir: input.homeDir,
       ...input.rendererPermissionPolicy,
       decisionJournal: decisionJournal!,
       participants: input.rendererParticipants!,

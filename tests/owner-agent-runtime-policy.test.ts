@@ -2,7 +2,10 @@ import { webcrypto } from 'node:crypto'
 import { expect, it } from 'vitest'
 import { agentRuntimePolicyRecord } from '../packages/cli/src/agent-runtime-policy.js'
 import { CORDISX_PLUGIN_MANIFEST_SCHEMA_V6 } from '../packages/cli/src/permission-contracts.js'
-import { ownerDeclaredAgentRuntimePolicy } from '../packages/cli/src/cli/owner-agent-runtime-policy.js'
+import {
+  ownerAgentRuntimePolicyScope,
+  ownerDeclaredAgentRuntimePolicy,
+} from '../packages/cli/src/cli/owner-agent-runtime-policy.js'
 import { ManagerPermissionProofAuthority } from '../packages/cli/src/cli/manager-permission-proof-authority.js'
 import { createStandalonePermissionSigner } from '../packages/cli/src/independent-manager/standalone-permission-signer.js'
 import { unavailableRendererPolicyManifest } from '../packages/cli/src/cli/service-renderer-identity.js'
@@ -31,16 +34,18 @@ it('matches an Agent approval policy only to the exact Session declared by the o
     .toBe(false)
   expect(accepted(manifest, { ...record, key: { ...record.key, securityFingerprint: `sha256:${'0'.repeat(64)}` } }))
     .toBe(false)
-  expect(accepted({
+  const dynamic = {
     ...manifest,
     capabilities: [{
       ...manifest.capabilities[0],
       scope: { sessionIds: { kind: 'host-route-param', routeId: 'room', param: 'sessionId' } },
     }],
-  })).toBe(false)
+  }
+  expect(accepted(dynamic)).toBe(true)
+  expect(ownerAgentRuntimePolicyScope({ manifest: dynamic, pluginId: 'plugin', record })).toBe('route')
 })
 
-it('projects only static Session declarations for a Web policy-only plugin', () => {
+it('projects Session declarations without executable plugin code for a Web policy-only plugin', () => {
   const manifest = {
     $schema: CORDISX_PLUGIN_MANIFEST_SCHEMA_V6,
     schemaVersion: 6,
@@ -59,6 +64,7 @@ it('projects only static Session declarations for a Web policy-only plugin', () 
   expect(projected.services).toEqual([])
   expect(projected.capabilities).toMatchObject([
     { name: 'sessions.read', scope: { sessionIds: ['session-a'] } },
+    { name: 'approvals.answer', scope: { sessionIds: { kind: 'host-route-param', routeId: 'room' } } },
   ])
 })
 
