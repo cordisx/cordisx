@@ -7,7 +7,7 @@ import type { OwnerRendererLifecycle } from './owner-renderer-lifecycle.js'
 import { ownerAdapterInstalledPermissionTarget } from './owner-adapter-permission-target.js'
 import type { ServiceOwnerPermissionConsumers } from './service-owner-permission-consumers.js'
 import type { ServiceRendererBootstrap } from './service-renderer-bootstrap.js'
-import type { ReviewedModelPolicy } from './service-renderer-reviewed-model-policy.js'
+import type { ReviewedRuntimePolicy } from './service-renderer-reviewed-runtime-policy.js'
 
 /** Publish a native installation choice to the same owner policy and client fleet. */
 export function createOwnerAdapterLifecyclePolicy(input: {
@@ -23,7 +23,7 @@ export function createOwnerAdapterLifecyclePolicy(input: {
     readonly fence: (rendererId: string) => Promise<ManagerOriginFence>
   } | undefined
 }) {
-  return async (context: OwnerAdapterManagementContext, requestId: string, policy: ReviewedModelPolicy) => {
+  return async (context: OwnerAdapterManagementContext, requestId: string, policy: ReviewedRuntimePolicy) => {
     const runtime = input.runtime()
     if (!runtime || !context.live()) throw new Error('adapter-reviewed-model-policy-unavailable')
     const target = await ownerAdapterInstalledPermissionTarget({

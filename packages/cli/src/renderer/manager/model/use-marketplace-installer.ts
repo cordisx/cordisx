@@ -251,7 +251,7 @@ export function useMarketplaceInstaller(
             snapshot.permissions.filter(item =>
               item.identity.id === plugin.id && item.identity.source === planV7.identity.source
             ),
-            ownerLifecycleReviewOptions(planV7, reviewOptions, manager.ownerModelLifecycleReview === true),
+            ownerLifecycleReviewOptions(planV7, reviewOptions, manager.ownerRuntimeLifecycleReview === true, 'native'),
           )
           if (decision === undefined) return
           result = await manager.applyPermissionLifecycleReviewV7(decision)

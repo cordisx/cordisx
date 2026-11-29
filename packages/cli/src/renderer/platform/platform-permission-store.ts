@@ -431,6 +431,7 @@ export type PermissionAuthorizationProjectionFactoryV2 = (
 export class BrowserPermissionAuthorizationPromptV2 implements PermissionAuthorizationPromptV2 {
   private readonly dialog: BrowserPermissionAuthorizationDialog
   private readonly sessionOnly: boolean
+  private readonly allowPersistentOnly: boolean
 
   constructor(
     document: Document = globalThis.document,
@@ -441,10 +442,14 @@ export class BrowserPermissionAuthorizationPromptV2 implements PermissionAuthori
       scope: scope => Object.keys(scope).length === 0 ? 'Host default scope' : JSON.stringify(scope),
       requestSource: identity.source,
     }),
-    options: PermissionAuthorizationDialogOptions & { readonly sessionOnly?: boolean } = {},
+    options: PermissionAuthorizationDialogOptions & {
+      readonly sessionOnly?: boolean
+      readonly allowPersistentOnly?: boolean
+    } = {},
   ) {
     this.dialog = new BrowserPermissionAuthorizationDialog(document, undefined, options)
     this.sessionOnly = options.sessionOnly === true
+    this.allowPersistentOnly = options.allowPersistentOnly === true
   }
 
   async request(
@@ -452,7 +457,10 @@ export class BrowserPermissionAuthorizationPromptV2 implements PermissionAuthori
     identity: CordisXPluginIdentity,
   ): Promise<CordisXPermissionAuthorizationDecisionV2 | undefined> {
     const result = await this.dialog.show(
-      new PermissionAuthorizationViewModel(plan, { sessionOnly: this.sessionOnly }),
+      new PermissionAuthorizationViewModel(plan, {
+        sessionOnly: this.sessionOnly,
+        allowPersistentOnly: this.allowPersistentOnly,
+      }),
       {
         project: () => this.project(plan, identity),
       },
@@ -465,7 +473,10 @@ export class BrowserPermissionAuthorizationPromptV2 implements PermissionAuthori
     identity: CordisXPluginIdentity,
   ): Promise<CordisXPermissionAuthorizationDecisionV3 | undefined> {
     const result = await this.dialog.show(
-      new PermissionAuthorizationViewModel(plan, { sessionOnly: this.sessionOnly }),
+      new PermissionAuthorizationViewModel(plan, {
+        sessionOnly: this.sessionOnly,
+        allowPersistentOnly: this.allowPersistentOnly,
+      }),
       {
         project: () => this.project(plan as unknown as CordisXPermissionAuthorizationPlanV2, identity),
       },
@@ -478,7 +489,10 @@ export class BrowserPermissionAuthorizationPromptV2 implements PermissionAuthori
     identity: CordisXPluginIdentity,
   ): Promise<CordisXPermissionAuthorizationDecisionV4 | undefined> {
     const result = await this.dialog.show(
-      new PermissionAuthorizationViewModel(plan, { sessionOnly: this.sessionOnly }),
+      new PermissionAuthorizationViewModel(plan, {
+        sessionOnly: this.sessionOnly,
+        allowPersistentOnly: this.allowPersistentOnly,
+      }),
       {
         project: () => this.project(plan as unknown as CordisXPermissionAuthorizationPlanV2, identity),
       },
@@ -491,7 +505,10 @@ export class BrowserPermissionAuthorizationPromptV2 implements PermissionAuthori
     identity: CordisXPluginIdentity,
   ): Promise<UsagePermissionAuthorizationDecisionV6 | undefined> {
     const result = await this.dialog.show(
-      new PermissionAuthorizationViewModel(plan, { sessionOnly: this.sessionOnly }),
+      new PermissionAuthorizationViewModel(plan, {
+        sessionOnly: this.sessionOnly,
+        allowPersistentOnly: this.allowPersistentOnly,
+      }),
       {
         project: () => this.project(plan as unknown as CordisXPermissionAuthorizationPlanV2, identity),
       },
@@ -507,7 +524,10 @@ export class BrowserPermissionAuthorizationPromptV2 implements PermissionAuthori
     identity: CordisXPluginIdentity,
   ): Promise<VisualPermissionAuthorizationDecisionV5 | undefined> {
     const result = await this.dialog.show(
-      new PermissionAuthorizationViewModel(plan, { sessionOnly: this.sessionOnly }),
+      new PermissionAuthorizationViewModel(plan, {
+        sessionOnly: this.sessionOnly,
+        allowPersistentOnly: this.allowPersistentOnly,
+      }),
       {
         project: () => this.project(plan as unknown as CordisXPermissionAuthorizationPlanV2, identity),
       },

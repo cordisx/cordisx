@@ -1,5 +1,8 @@
 import type { CordisXLocalizedText, CordisXPluginIdentity } from '../../contracts.js'
-import { CORDISX_PERMISSION_AUTHORIZATION_PLAN_SCHEMA_V4 } from '../../permission-contracts.js'
+import {
+  CORDISX_PERMISSION_AUTHORIZATION_PLAN_SCHEMA_V4,
+  CORDISX_PERMISSION_CAPABILITIES_V2,
+} from '../../permission-contracts.js'
 import {
   assertDeferredPermissionDecision,
   type DeferredPermissionDecision,
@@ -21,22 +24,29 @@ import type { ManagerPermissionSnapshot, ManagerPluginSnapshot } from '../manage
 type ReviewPlan = CordisXPermissionAuthorizationPlanV2 | CordisXPermissionAuthorizationPlanV4
 type ReviewOptions = {
   readonly sessionOnly?: boolean
+  readonly allowPersistentOnly?: boolean
   readonly requireTrustedEvents?: boolean
   readonly externalStyles?: boolean
 }
 
-/** Service-attached lifecycle review supports a permanent choice for one declared model capability. */
+const ownerRuntimeCapabilities = new Set<string>(CORDISX_PERMISSION_CAPABILITIES_V2)
+
+/** Offer only persistent choices the connected service can commit for this review. */
 export function ownerLifecycleReviewOptions(
   plan: DeferredPermissionPlan,
   options?: ReviewOptions,
   available = false,
+  target: 'web' | 'native' = 'web',
 ): ReviewOptions | undefined {
   if (options === undefined) return undefined
   const required = plan.declarations.filter(item => item.decisionRequired)
-  const model = available && required.length === 1 && required[0]!.capability === 'models.read'
+  const persistent = available && required.length === 1
+    && (target === 'web'
+      ? required[0]!.capability === 'models.read'
+      : ownerRuntimeCapabilities.has(required[0]!.capability))
     && required[0]!.allowedDecisions.includes('allow-persistent')
     && required[0]!.allowedDecisions.includes('allow-once')
-  return { ...options, sessionOnly: !model }
+  return { ...options, sessionOnly: !persistent, ...(persistent ? { allowPersistentOnly: true } : {}) }
 }
 
 function permissionAvailability(

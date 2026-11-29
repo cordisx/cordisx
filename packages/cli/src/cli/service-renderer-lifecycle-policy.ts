@@ -11,7 +11,7 @@ import type { ServiceRendererBootstrap } from './service-renderer-bootstrap.js'
 import type { ServiceRendererParticipants } from './service-renderer-participant.js'
 import type { ServiceRendererPermissionConsumerFence } from './service-renderer-permission-handoff.js'
 import type { ServiceRendererPermissionEvidence } from './service-renderer-permission-access.js'
-import type { ReviewedModelPolicy } from './service-renderer-reviewed-model-policy.js'
+import type { ReviewedRuntimePolicy } from './service-renderer-reviewed-runtime-policy.js'
 
 /** Publish a verified installation choice only after the candidate became active. */
 export function createServiceRendererLifecyclePolicy(input: {
@@ -27,7 +27,7 @@ export function createServiceRendererLifecyclePolicy(input: {
     evidence: ServiceRendererPermissionEvidence,
   ) => Promise<ServiceRendererPermissionConsumerFence>
 }) {
-  return async (context: ManagerRendererChannelContext, requestId: string, policy: ReviewedModelPolicy) => {
+  return async (context: ManagerRendererChannelContext, requestId: string, policy: ReviewedRuntimePolicy) => {
     const access = input.bootstrap.permissionAccess
     const expected = access.snapshot(context)
     const pluginId = policy.record.key.identity.pluginId

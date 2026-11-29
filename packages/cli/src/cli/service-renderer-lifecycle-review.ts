@@ -12,7 +12,7 @@ import type { ServiceRendererBootstrap } from './service-renderer-bootstrap.js'
 import { beginLifecycleDecisionJournal } from './lifecycle-decision-journal.js'
 import type { ServiceRendererRuntimeGrants } from './service-renderer-runtime-grants.js'
 import { issueReviewedModelGrant } from './service-renderer-reviewed-model-grant.js'
-import { type ReviewedModelPolicy, reviewedModelPolicy } from './service-renderer-reviewed-model-policy.js'
+import { type ReviewedRuntimePolicy, reviewedRuntimePolicy } from './service-renderer-reviewed-runtime-policy.js'
 
 /** Apply a trusted, session-bound Web review on the service lifecycle owner. */
 export function createServiceRendererLifecycleReview(input: {
@@ -27,7 +27,7 @@ export function createServiceRendererLifecycleReview(input: {
   readonly commitPolicy?: (
     context: ManagerRendererChannelContext,
     requestId: string,
-    policy: ReviewedModelPolicy,
+    policy: ReviewedRuntimePolicy,
   ) => Promise<void>
 }) {
   return async (
@@ -48,7 +48,7 @@ export function createServiceRendererLifecycleReview(input: {
     }
     let decision: DeferredPermissionDecision
     let activation: DeferredPermissionDecision
-    let policy: ReviewedModelPolicy | undefined
+    let policy: ReviewedRuntimePolicy | undefined
     let receipts: readonly { commit(): Promise<void> }[]
     let activationGrant: ReturnType<ServiceRendererRuntimeGrants['issueActivation']> | undefined
     try {
@@ -82,7 +82,7 @@ export function createServiceRendererLifecycleReview(input: {
       decision = ownerDecision
       activation = decision
       if (decision.decisions.some(item => item.decision === 'allow-persistent')) {
-        const prepared = await reviewedModelPolicy({
+        const prepared = await reviewedRuntimePolicy({
           homeDir: input.homeDir,
           coordinator: input.coordinator,
           plan: review.ownerPlan,

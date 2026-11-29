@@ -220,6 +220,7 @@ it('limits a service-attached native install review to trusted session decisions
     expect(overlay).not.toBeNull()
     expect(overlay.querySelector('[data-permission-decision="allow-once"]')).not.toBeNull()
     expect(overlay.querySelector('[data-permission-decision="allow-persistent"]')).toBeNull()
+    expect(overlay.querySelector('[data-permission-decision="deny-persistent"]')).toBeNull()
     await act(async () => {
       overlay.querySelector<HTMLElement>('[data-permission-decision="allow-once"]')!.click()
       overlay.querySelector<HTMLElement>('[data-permission-action="confirm"]')!.click()
@@ -326,7 +327,8 @@ it('opens a trusted Web review for the service-issued candidate and cancels with
     const overlay = fixture.document.querySelector<HTMLElement>('[data-permission-authorization]')!
     expect(overlay).not.toBeNull()
     expect(overlay.querySelector('[data-permission-decision="allow-once"]')).not.toBeNull()
-    expect(overlay.querySelector('[data-permission-decision="allow-persistent"]')).toBeNull()
+    expect(overlay.querySelector('[data-permission-decision="allow-persistent"]')).not.toBeNull()
+    expect(overlay.querySelector('[data-permission-decision="deny-persistent"]')).toBeNull()
     await act(async () => {
       overlay.querySelector<HTMLElement>('[data-permission-action="confirm"]')!.click()
       overlay.dispatchEvent(

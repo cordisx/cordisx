@@ -189,6 +189,7 @@ export async function runServiceOwner(runtime: CordisXCliRuntime): Promise<void>
             isLive: identity => rendererParticipants!.isLive(identity) || nativeAdapters?.isLive(identity) === true,
             canMutate: identity =>
               rendererParticipants!.canMutate(identity) || nativeAdapters?.isLive(identity) === true,
+            isNativeAdapter: identity => nativeAdapters?.isLive(identity) === true,
             canProjectIdentity: identity => rendererBootstrap?.canProjectLifecycle(identity) === true,
             projectIdentity: async (mutation, identity, stage) => {
               if (!rendererBootstrap) throw new Error('renderer-projection-session-unavailable')

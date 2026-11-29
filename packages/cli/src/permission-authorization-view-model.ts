@@ -210,7 +210,7 @@ export class PermissionAuthorizationViewModel {
       | CordisXPermissionAuthorizationPlanV4
       | VisualPermissionAuthorizationPlanV5
       | UsagePermissionAuthorizationPlanV6,
-    private readonly options: { readonly sessionOnly?: boolean } = {},
+    private readonly options: { readonly sessionOnly?: boolean; readonly allowPersistentOnly?: boolean } = {},
   ) {
     const seen = new Set<CordisXPermissionCapabilityV4 | typeof INTERACTION_CAPABILITY | 'usage.read'>()
     for (const item of plan.declarations) {
@@ -241,9 +241,10 @@ export class PermissionAuthorizationViewModel {
   }
 
   private available(decisions: readonly CordisXPermissionDecisionV2[]): readonly CordisXPermissionDecisionV2[] {
-    return this.options.sessionOnly === true
-      ? decisions.filter(decision => decision !== 'allow-persistent' && decision !== 'deny-persistent')
-      : decisions
+    return decisions.filter(decision =>
+      (this.options.sessionOnly !== true || decision !== 'allow-persistent' && decision !== 'deny-persistent')
+      && (this.options.allowPersistentOnly !== true || decision !== 'deny-persistent')
+    )
   }
 
   select(

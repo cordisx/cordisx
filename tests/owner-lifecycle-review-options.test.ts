@@ -2,7 +2,7 @@ import { expect, it } from 'vitest'
 import { buildDeferredPermissionPlan } from '../packages/cli/src/permission-deferral.js'
 import { ownerLifecycleReviewOptions } from '../packages/cli/src/renderer/manager/permission-review.js'
 
-it('offers persistent installation review only for a single supported model declaration', () => {
+it('offers only supported persistent installation choices for Web and native clients', () => {
   const plan = buildDeferredPermissionPlan({
     planId: 'fixture-review',
     operation: 'install',
@@ -14,11 +14,20 @@ it('offers persistent installation review only for a single supported model decl
     policiesV4: [],
   })
   const options = { sessionOnly: true, requireTrustedEvents: true }
-  expect(ownerLifecycleReviewOptions(plan, options, true)).toEqual({ sessionOnly: false, requireTrustedEvents: true })
+  expect(ownerLifecycleReviewOptions(plan, options, true)).toEqual({
+    sessionOnly: false,
+    requireTrustedEvents: true,
+    allowPersistentOnly: true,
+  })
   expect(ownerLifecycleReviewOptions(plan, options)).toEqual(options)
   expect(ownerLifecycleReviewOptions(plan, undefined)).toBeUndefined()
   const task = { ...plan, declarations: [{ ...plan.declarations[0]!, capability: 'tasks.catalog.read' as const }] }
   expect(ownerLifecycleReviewOptions(task, options, true)).toEqual(options)
+  expect(ownerLifecycleReviewOptions(task, options, true, 'native')).toEqual({
+    sessionOnly: false,
+    requireTrustedEvents: true,
+    allowPersistentOnly: true,
+  })
   const other = { ...plan, declarations: [{ ...plan.declarations[0]!, capability: 'ui.host-dom.read' as const }] }
   expect(ownerLifecycleReviewOptions(other, options, true)).toEqual(options)
   const multiple = { ...plan, declarations: [...plan.declarations, other.declarations[0]!] }

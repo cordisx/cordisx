@@ -306,6 +306,7 @@ export async function fixture(
       generation,
       isLive: identity => participants.isLive(identity) || options.nativeSessions?.()?.isLive(identity) === true,
       canMutate: identity => participants.canMutate(identity) || options.nativeSessions?.()?.isLive(identity) === true,
+      isNativeAdapter: identity => options.nativeSessions?.()?.isLive(identity) === true,
       canProjectIdentity: identity => bootstrap?.canProjectLifecycle(identity) === true,
       projectIdentity: async (mutation, identity, stage) => {
         if (!bootstrap) throw new Error('renderer-projection-session-unavailable')

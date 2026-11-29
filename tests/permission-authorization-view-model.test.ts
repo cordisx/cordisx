@@ -95,6 +95,14 @@ function projectionInput(locale: 'en' | 'zh-CN'): PermissionAuthorizationProject
 }
 
 describe('permission authorization information architecture', () => {
+  it('does not offer a permanent denial when only a permanent allowance can be applied', () => {
+    const viewModel = new PermissionAuthorizationViewModel(model().plan, { allowPersistentOnly: true })
+    const options = viewModel.project(projectionInput('en')).items[0]!.authorizationOptions
+    expect(options.map(item => item.value)).toContain('allow-persistent')
+    expect(options.map(item => item.value)).not.toContain('deny-persistent')
+    expect(() => viewModel.select('models.read', 'deny-persistent')).toThrow('permission decision is not allowed')
+  })
+
   it('projects one dialog heading, flat capability items, and separately labelled plugin rationale', () => {
     const projection = model().project(projectionInput('en'))
     expect(projection.heading).toBe('Review permissions before installing')

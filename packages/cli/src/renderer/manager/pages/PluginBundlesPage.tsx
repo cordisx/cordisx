@@ -139,7 +139,7 @@ export function LocalPluginInstallSection({ model, snapshot }: {
           },
           planV7,
           snapshot.permissions.filter(item => item.identity.id === inspection.package!.id),
-          ownerLifecycleReviewOptions(planV7, reviewOptions, model.ownerModelLifecycleReview === true),
+          ownerLifecycleReviewOptions(planV7, reviewOptions, model.ownerRuntimeLifecycleReview === true, 'native'),
         )
         if (decision !== undefined) result = await model.applyPermissionLifecycleReviewV7(decision)
       } else if (planV4 !== undefined) {

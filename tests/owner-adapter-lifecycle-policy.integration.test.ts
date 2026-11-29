@@ -1,5 +1,7 @@
 import { pathToFileURL } from 'node:url'
-import { webcrypto } from 'node:crypto'
+import { createHash, webcrypto } from 'node:crypto'
+import { readFile, writeFile } from 'node:fs/promises'
+import path from 'node:path'
 import { expect, it } from 'vitest'
 import { createOwnerAdapterLifecyclePolicy } from '../packages/cli/src/cli/owner-adapter-lifecycle-policy.js'
 import { createOwnerAdapterLifecycleReview } from '../packages/cli/src/cli/owner-adapter-lifecycle-review.js'
@@ -23,7 +25,11 @@ import {
 import { fixture } from './fixtures/service-renderer-bootstrap-fixture.js'
 import { localPackageV5 } from './suites/plugin-lifecycle.fixtures.js'
 
-it.each([false, true])('persists a native install review with a Web peer present: %s', async withWeb => {
+it.each([
+  { withWeb: false, capability: 'models.read' },
+  { withWeb: true, capability: 'models.read' },
+  { withWeb: false, capability: 'tasks.catalog.read' },
+])('persists a native $capability install review with Web present: $withWeb', async ({ withWeb, capability }) => {
   let native: OwnerAdapterSessions | undefined
   let f!: Awaited<ReturnType<typeof fixture>>
   const proof = new ManagerPermissionProofAuthority({
@@ -136,9 +142,21 @@ it.each([false, true])('persists a native install review with a Web peer present
       }),
     ).toBe(true)
     expect(await admission).toBe(true)
+    const source = await localPackageV5(f.root, false, false)
+    if (capability !== 'models.read') {
+      const runtimePath = path.join(source, 'runtime.json')
+      const packagePath = path.join(source, 'cordisx-package.json')
+      const runtime = JSON.parse(await readFile(runtimePath, 'utf8'))
+      runtime.capabilities[0].name = capability
+      const runtimeText = `${JSON.stringify(runtime, null, 2)}\n`
+      const pkg = JSON.parse(await readFile(packagePath, 'utf8'))
+      pkg.runtimeManifest.digest = `sha256:${createHash('sha256').update(runtimeText).digest('hex')}`
+      await writeFile(runtimePath, runtimeText)
+      await writeFile(packagePath, `${JSON.stringify(pkg, null, 2)}\n`)
+    }
     const staged = await f.coordinator.stagePackageSource({
       kind: 'local-directory',
-      location: pathToFileURL(await localPackageV5(f.root, false, false)).href,
+      location: pathToFileURL(source).href,
     })
     const candidate = await f.coordinator.inspectStagedPackage(staged, 'native-model-inspect')
     const scope = { profileId: f.profileId, runtimeGeneration: f.generation, expectedRevision: 0 }
@@ -335,7 +353,7 @@ it.each([false, true])('persists a native install review with a Web peer present
     await webWorker
     expect(adopted).toBe(true)
     const policies = await loadPolicies()
-    expect(policies).toMatchObject([{ key: { capability: 'models.read' }, policy: 'allow-persistent' }])
+    expect(policies).toMatchObject([{ key: { capability }, policy: 'allow-persistent' }])
     const saved = policies.find(isPermissionPolicyRecordV2)!
     const active = f.lifecycle.snapshot().active.plugins.find(plugin => plugin.id === staged.manifest.id)!
     expect(f.bootstrap.permissionAccess.runtimeOnceGrants.consumeActivation({
@@ -347,7 +365,7 @@ it.each([false, true])('persists a native install review with a Web peer present
     expect(await journal.recentLifecycle({ id: staged.manifest.id, source: staged.identitySource })).toMatchObject([{
       client: 'codex',
       committedAt: expect.any(String),
-      decisions: [{ capability: 'models.read', decision: 'allow-persistent' }],
+      decisions: [{ capability, decision: 'allow-persistent' }],
     }])
   } finally {
     broker?.dispose()

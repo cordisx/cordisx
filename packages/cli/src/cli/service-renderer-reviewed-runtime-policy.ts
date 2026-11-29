@@ -8,7 +8,7 @@ import { loadStagedPluginPackage } from '../launcher/plugin-package.js'
 import { ownerDeclaredRuntimePolicy } from './owner-adapter-runtime-declaration.js'
 import { isServiceRendererModelManifest } from './service-renderer-model-manifest.js'
 
-export type ReviewedModelPolicy = {
+export type ReviewedRuntimePolicy = {
   readonly record: CordisXPermissionPolicyRecordV2
   readonly digest: `sha256:${string}`
   readonly artifact: { readonly version: string; readonly integrity: `sha256:${string}` }
@@ -16,21 +16,21 @@ export type ReviewedModelPolicy = {
 }
 
 /** Resolve a previously authenticated lifecycle choice against its exact owner candidate. */
-export async function reviewedModelPolicy(input: {
+export async function reviewedRuntimePolicy(input: {
   readonly homeDir: string
   readonly coordinator: PluginLifecycleCoordinator
   readonly plan: DeferredPermissionPlan
   readonly decision: DeferredPermissionDecision
   readonly current: () => boolean
   readonly requireWebGraph?: true
-}): Promise<{ readonly policy: ReviewedModelPolicy; readonly activation: DeferredPermissionDecision }> {
+}): Promise<{ readonly policy: ReviewedRuntimePolicy; readonly activation: DeferredPermissionDecision }> {
   const { decision } = input
   assertDeferredPermissionDecision(input.plan, decision)
   const [selected] = decision.decisions
   const candidateId = decision.binding.requestId
   if (
     decision.origin !== 'explicit-user' || decision.decisions.length !== 1 || !selected
-    || selected.capability !== 'models.read' || selected.decision !== 'allow-persistent' || !candidateId
+    || selected.decision !== 'allow-persistent' || !candidateId
     || !['install', 'update', 'enable'].includes(decision.operation)
   ) throw new Error('renderer-reviewed-model-policy-unavailable')
   const candidate = await input.coordinator.store.loadCandidate(candidateId)

@@ -7,7 +7,7 @@ import type { OwnerAdapterManagementContext } from './owner-adapter-sessions.js'
 import type { PermissionDecisionJournal } from './permission-decision-journal.js'
 import { beginLifecycleDecisionJournal } from './lifecycle-decision-journal.js'
 import { issueReviewedModelGrant } from './service-renderer-reviewed-model-grant.js'
-import { type ReviewedModelPolicy, reviewedModelPolicy } from './service-renderer-reviewed-model-policy.js'
+import { type ReviewedRuntimePolicy, reviewedRuntimePolicy } from './service-renderer-reviewed-runtime-policy.js'
 import type { ServiceRendererRuntimeGrants } from './service-renderer-runtime-grants.js'
 import type {
   CordisXPermissionAuthorizationPlanV2,
@@ -28,7 +28,7 @@ export function createOwnerAdapterLifecycleReview(input: {
   readonly commitPolicy?: (
     context: OwnerAdapterManagementContext,
     requestId: string,
-    policy: ReviewedModelPolicy,
+    policy: ReviewedRuntimePolicy,
   ) => Promise<void>
   readonly now?: () => number
 }) {
@@ -86,13 +86,13 @@ export function createOwnerAdapterLifecycleReview(input: {
     }
     let activationRequest = request
     let activationDecision = decision
-    let policy: ReviewedModelPolicy | undefined
+    let policy: ReviewedRuntimePolicy | undefined
     if (decision.decisions.some(item => item.decision === 'allow-persistent' || item.decision === 'deny-persistent')) {
       if (
         !input.commitPolicy || request.kind !== 'permission-review-apply-v7'
         || review.plan.schemaVersion !== 7 || decision.schemaVersion !== 7
       ) throw new Error('adapter-review-unavailable')
-      const prepared = await reviewedModelPolicy({
+      const prepared = await reviewedRuntimePolicy({
         homeDir: input.homeDir,
         coordinator: input.coordinator,
         plan: review.plan,

@@ -225,6 +225,8 @@ export function createServiceRendererProjector(input: {
   readonly isLive: (identity: RendererAttachmentIdentity) => boolean
   /** A read-only identity snapshot cannot participate in package mutations. */
   readonly canMutate: (identity: RendererAttachmentIdentity) => boolean
+  /** Only the authenticated native adapter may receive its full plugin graph. */
+  readonly isNativeAdapter?: (identity: RendererAttachmentIdentity) => boolean
   /** Only a reserved owner handoff may project a session-specific identity. */
   readonly canProjectIdentity?: (identity: RendererAttachmentIdentity) => boolean
   readonly projectIdentity?: (
@@ -266,7 +268,16 @@ export function createServiceRendererProjector(input: {
     for (const pluginId of mutation.affectedPluginIds) {
       const item = after.plugins.find(plugin => plugin.id === pluginId)
       if (!item?.enabled) continue
-      const staged = await loadServiceRendererPackage(input.homeDir, item)
+      // A native adapter supports its own platform capabilities; standalone
+      // Web admission limits must not reject its otherwise verified package.
+      let staged: Awaited<ReturnType<typeof loadStagedPluginPackage>>
+      if (input.isNativeAdapter?.(identity) === true) {
+        const inspected = await inspectServiceRendererInitialPackage(input.homeDir, item)
+        if (!inspected.safeToOmit || !inspected.staged.browserArtifact) {
+          throw new Error('renderer-projection-plugin-unsupported')
+        }
+        staged = inspected.staged
+      } else staged = await loadServiceRendererPackage(input.homeDir, item)
       packages.set(pluginId, staged)
     }
     if (!input.isLive(identity)) throw new Error('renderer-projection-session-unavailable')
