@@ -18,6 +18,7 @@ import { MODEL_SERVICE_HEADER_ENV_PREFIX } from '../config/model-service-runtime
 import { connectExistingTerminalProvider } from '../launcher/existing-terminal-provider-rpc.js'
 import type { TerminalProviderRequest, TerminalProviderResult } from '../launcher/terminal-provider.js'
 import { TERMINAL_HELP, type TerminalInvocation } from './terminal-parse.js'
+import { readTerminalDefault, writeTerminalDefault } from './terminal-preferences.js'
 import type { CordisXCliRuntime } from './run-runtime.js'
 import { prepareTerminalCodexProviderLayer } from './terminal-codex-provider-layer.js'
 import { prepareSharedTerminalService, sharedTerminalServices } from './terminal-shared-service.js'
@@ -157,7 +158,18 @@ export async function runTerminalCommand(invocation: TerminalInvocation, runtime
   const stdout = runtime.stdout ?? console.log
   if (invocation.help) return stdout(TERMINAL_HELP)
   const environment = { ...runtime.env ?? process.env }
-  const client = invocation.client ?? 'codex'
+  const configOptions = {
+    env: environment,
+    ...(runtime.homedir === undefined ? {} : { homedir: runtime.homedir }),
+  }
+  if (invocation.setDefaultRuntime) {
+    await writeTerminalDefault(invocation.setDefaultRuntime, configOptions)
+    return stdout(`[cordisx] CLI default runtime: ${invocation.setDefaultRuntime}`)
+  }
+  if (invocation.showDefaultRuntime) {
+    return stdout(`[cordisx] CLI default runtime: ${await readTerminalDefault(configOptions)}`)
+  }
+  const client = invocation.client ?? await readTerminalDefault(configOptions)
   if (client === 'claude-code') {
     delete environment.CLAUDECODE
     delete environment.CLAUDE_CODE_SESSION_ID
@@ -194,10 +206,7 @@ export async function runTerminalCommand(invocation: TerminalInvocation, runtime
   let shared: ReturnType<typeof prepareSharedTerminalService>
   let declared: ReturnType<typeof sharedTerminalServices> = []
   let homeConfig: HomeConfig | undefined
-  const configPath = resolveHomeConfigPath({
-    env: environment,
-    ...(runtime.homedir === undefined ? {} : { homedir: runtime.homedir }),
-  })
+  const configPath = resolveHomeConfigPath(configOptions)
   try {
     await lstat(configPath)
     homeConfig = await loadHomeConfig(configPath)

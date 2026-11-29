@@ -1,10 +1,19 @@
 import { CordisXCliParseError } from './parse-error.js'
 
+export const TERMINAL_CLIENTS = ['codex', 'claude-code', 'agy', 'dsh'] as const
+export type TerminalClient = typeof TERMINAL_CLIENTS[number]
+
+export function isTerminalClient(value: unknown): value is TerminalClient {
+  return typeof value === 'string' && (TERMINAL_CLIENTS as readonly string[]).includes(value)
+}
+
 export interface TerminalInvocation {
   readonly action: 'terminal'
-  readonly client?: 'codex' | 'claude-code' | 'agy' | 'dsh'
+  readonly client?: TerminalClient
   readonly help: boolean
   readonly list: boolean
+  readonly showDefaultRuntime?: true
+  readonly setDefaultRuntime?: TerminalClient
   readonly profile?: string
   readonly service?: string
   readonly model?: string
@@ -14,12 +23,16 @@ export interface TerminalInvocation {
 }
 export const TERMINAL_HELP = `Usage:
   cordisx start --mode cli [codex|claude-code|agy|dsh] [-s SERVICE -m MODEL] [-- client-arguments...]
+  cordisx cli --set-default-runtime <codex|claude-code|agy|dsh>
+  cordisx cli --show-default-runtime
   cordisx cli [codex|claude-code|agy|dsh] --list [--profile ID]
-  cordisx cli --service PROVIDER --model MODEL [options] [-- codex-arguments...]
-  cordisx cli [--instructions-file PATH] [-- codex-arguments...]
+  cordisx cli --service PROVIDER --model MODEL [options] [-- client-arguments...]
+  cordisx cli [--instructions-file PATH] [-- client-arguments...]
 
 Options:
   -M, --mode cli           start: run the original terminal client
+  --set-default-runtime ID Set the default CLI runtime for this CordisX home
+  --show-default-runtime   Show the default CLI runtime
   --profile ID             Existing CordisX Codex profile
   -s, --service PROVIDER   Shared model service or live plugin provider ID
   -m, --model MODEL       Exact model ID for the selected service
@@ -29,8 +42,10 @@ Options:
   --list                   Print the live services/models as JSON; starts no CLI/App
   -h, --help               Show this help
 
-The selected native CLI runs with inherited stdio. Arguments after -- belong to
-that CLI. --profile above selects CordisX; a native --profile goes after --.
+The selected native CLI runs with inherited stdio. An explicit runtime overrides
+the saved CLI default for this launch; without a saved default it is Codex.
+Channel runtime defaults are configured separately. Arguments after -- belong
+to the selected CLI. --profile above selects CordisX; a native --profile goes after --.
 For DeepSeek Harness service selection use the headless or acp profile after --.
 Antigravity ACP service selection requires the Gemini protocol.
 Plugin and Manager-managed services reuse the existing Host and login; no App
@@ -44,8 +59,15 @@ export function parseTerminalCli(argv: readonly string[]): TerminalInvocation {
   const boundary = argv.indexOf('--')
   const options = boundary < 0 ? argv.slice(1) : argv.slice(1, boundary)
   const codexArgs = boundary < 0 ? [] : argv.slice(boundary + 1)
-  const flags = new Set(['--list', '--help', '-h'])
-  const values = new Set(['--profile', '--service', '--model', '--instructions-file', '--codex-executable'])
+  const flags = new Set(['--list', '--help', '-h', '--show-default-runtime'])
+  const values = new Set([
+    '--profile',
+    '--service',
+    '--model',
+    '--instructions-file',
+    '--codex-executable',
+    '--set-default-runtime',
+  ])
   const aliases = new Map([['-s', '--service'], ['-m', '--model'], ['--executable', '--codex-executable']])
   const positionals: string[] = []
   const seen = new Map<string, string>()
@@ -59,7 +81,7 @@ export function parseTerminalCli(argv: readonly string[]): TerminalInvocation {
     const rawKey = equal < 0 ? token : token.slice(0, equal)
     const key = aliases.get(rawKey) ?? rawKey
     if (!flags.has(key) && !values.has(key)) {
-      throw new CordisXCliParseError('unknown-option', `Unknown CLI option ${key}; pass Codex arguments after --`)
+      throw new CordisXCliParseError('unknown-option', `Unknown CLI option ${key}; pass client arguments after --`)
     }
     if (seen.has(key)) throw new CordisXCliParseError('duplicate-option', `${key} may only be specified once`)
     if (flags.has(key)) {
@@ -76,12 +98,23 @@ export function parseTerminalCli(argv: readonly string[]): TerminalInvocation {
   const profile = seen.get('--profile'), service = seen.get('--service'), model = seen.get('--model')
   const instructionsFile = seen.get('--instructions-file'), executable = seen.get('--codex-executable')
   const help = seen.has('--help') || seen.has('-h'), list = seen.has('--list')
-  const client = positionals[0] ?? 'codex'
-  if (!['codex', 'claude-code', 'agy', 'dsh'].includes(client) || positionals.length > 1) {
+  const client = positionals[0]
+  if (client !== undefined && !isTerminalClient(client) || positionals.length > 1) {
     throw new CordisXCliParseError(
       'unexpected-positional',
       'CLI client must be codex, claude-code, agy, or dsh; use --profile for CordisX profile',
     )
+  }
+  const setDefaultRuntime = seen.get('--set-default-runtime')
+  const showDefaultRuntime = seen.has('--show-default-runtime')
+  if (setDefaultRuntime !== undefined && !isTerminalClient(setDefaultRuntime)) {
+    throw new CordisXCliParseError(
+      'invalid-option-value',
+      'CLI default runtime must be codex, claude-code, agy, or dsh',
+    )
+  }
+  if ((setDefaultRuntime !== undefined || showDefaultRuntime) && (seen.size !== 1 || client || codexArgs.length)) {
+    throw new CordisXCliParseError('conflicting-options', 'CLI default runtime management accepts no other arguments')
   }
   if (profile !== undefined && !/^[a-z0-9][a-z0-9._-]{0,63}$/u.test(profile)) {
     throw new CordisXCliParseError('invalid-option-value', 'Invalid CordisX profile ID')
@@ -97,7 +130,9 @@ export function parseTerminalCli(argv: readonly string[]): TerminalInvocation {
     help,
     list,
     codexArgs,
-    ...(client === 'codex' ? {} : { client: client as 'claude-code' | 'agy' | 'dsh' }),
+    ...(client === undefined ? {} : { client: client as TerminalClient }),
+    ...(setDefaultRuntime === undefined ? {} : { setDefaultRuntime: setDefaultRuntime as TerminalClient }),
+    ...(showDefaultRuntime ? { showDefaultRuntime: true as const } : {}),
     ...(profile === undefined ? {} : { profile }),
     ...(service === undefined ? {} : { service }),
     ...(model === undefined ? {} : { model }),

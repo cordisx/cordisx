@@ -7,13 +7,19 @@ without a desktop App.
 For HTTP clients that need plugin services without a local Agent, use
 [standalone services](standalone-services.md).
 
-`cordisx cli` starts the original Codex CLI with inherited terminal input and
-output. It preserves its terminal UI, tools, approval controls, `exec`, `resume`,
-and `fork`. It does not modify the Codex binary or rewrite global configuration.
+`cordisx cli` launches the selected native CLI with inherited terminal input and
+output. Its initial default is Codex. CordisX does not modify the native
+executable or rewrite the client's global configuration. When Codex is selected,
+its terminal UI, tools, approval controls, `exec`, `resume`, and `fork` remain
+available.
 
 ## Unified start command
 
 ```sh
+cordisx cli --set-default-runtime agy
+cordisx cli --show-default-runtime
+cordisx start --mode cli
+cordisx cli codex -- --version
 cordisx start -s aiden -m gpt-6.1-sol
 cordisx start --mode cli -s aiden -m gpt-6.1-sol
 cordisx start --mode cli claude-code -s aiden -m gpt-6.1-sol
@@ -26,18 +32,27 @@ cordisx start --mode cli --list
 
 `-M` is the short form of `--mode`, for example `cordisx start -M cli -s aiden -m gpt-6.1-sol`.
 `--mode app` is the default. App mode keeps the configured default app/profile;
-explicit service/model selection currently targets Codex new drafts. It does
-not move an existing chat to a different service. `start` stays idempotent:
-a running instance with different launch options is never restarted implicitly.
-CLI mode defaults to Codex; `claude-code`, `agy`, and `dsh` select those native
-clients. The `cordisx cli` alias remains supported. `-s`/`-m` mean
-`--service`/`--model`. Both must be supplied together, and arguments after `--`
-belong to the selected client. `--profile` selects an existing CordisX Codex
-service profile, while client profile arguments belong after `--`.
+for Codex, explicit service/model selection targets new drafts and does not move
+an existing chat to a different service. `start` stays idempotent: a running
+instance with different launch options is never restarted implicitly.
+Set a default CLI runtime once with `cordisx cli --set-default-runtime agy` and
+inspect it with `cordisx cli --show-default-runtime`. Supported values are
+`codex`, `claude-code`, `agy`, and `dsh`; setting `codex` restores the initial
+default. The setting belongs to the selected CordisX home and applies to future
+`cordisx cli` and `cordisx start --mode cli` invocations. An explicitly named
+runtime overrides it for that launch. Channel defaults and App launches are
+configured separately. Older CordisX versions ignore this separate preference.
 
-CLI processes have separate terminal sessions and reuse the same selected
+The default selects only the runtime. `-s`/`-m` mean `--service`/`--model` and
+must be supplied together when selecting a CordisX model service for a launch.
+When omitted, the native client's own configuration and authentication apply.
+CordisX checks that the selected executable is available at launch time.
+Arguments after `--` belong to the selected client. `--profile` selects an
+existing CordisX Codex service profile, while client profile arguments belong
+after `--`.
+
+CLI processes have separate terminal sessions and can reuse the same selected
 CordisX gateway. Starting two terminals never restarts two Host services.
-Without service selection the client's own configuration/authentication applies.
 
 ## Progressive plugin readiness
 

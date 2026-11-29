@@ -14,7 +14,7 @@ export const HELP = `Usage:
   cordisx model export [options]
   cordisx codex <command> [options]
   cordisx models services <list|save> [options]
-  cordisx cli [options] [-- codex-arguments...]
+  cordisx cli [runtime] [options] [-- client-arguments...]
   cordisx plugin <command> [options]
   cordisx source <command> [options]
   cordisx adapter [status|install|use|pin|unpin|revoke|prune]
@@ -36,7 +36,7 @@ Options:
   --work-scope-guard <scope/epoch>  Require the original dev work ledger identity on admission
   dev without a path       Discover .cordisx/config.json (or cordisx.config.json) upwards
   model export --help      Show portable model service export commands
-  cli --help               Run the original Codex terminal with a selected model service
+  cli --help               Run a native CLI or configure its default runtime
   codex --help             Show supplemental chat/provider/defaults commands
   models --help            Show shared model-service commands
   plugin --help            Show plugin management commands
