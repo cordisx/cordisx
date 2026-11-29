@@ -419,7 +419,8 @@ describe('headless service lifecycle', () => {
   })
   it.each([true, false])('keeps approvals in the same service with Channel enabled: %s', async enabled => {
     f.enabled = enabled
-    const service = await startHeadlessService(input)
+    const root = await mkdtemp(path.join(os.tmpdir(), 'headless-approval-owner-'))
+    const service = await startHeadlessService({ ...input, homeDir: root })
     try {
       if (!enabled) expect(await service.platform.listModels({})).toMatchObject({ ok: true })
       const notify = enabled ? f.channelApprovalListener : f.approvalListener
@@ -447,6 +448,7 @@ describe('headless service lifecycle', () => {
       expect(service.approvals.list('thread')[0]).toMatchObject({ state: 'resolved', source: 'web' })
     } finally {
       await service.close()
+      await rm(root, { recursive: true, force: true })
     }
   })
   it('does not start a replacement when the previous owned backend could not be closed', async () => {

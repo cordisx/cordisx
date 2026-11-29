@@ -47,6 +47,7 @@ import { createServiceCodexPlatform } from './service-codex-platform.js'
 import { ChannelExternalInputJournal } from '../launcher/channel-external-input-journal.js'
 import { codexThreadMetadata } from '../launcher/agent-bridge-codex-history.js'
 import { createServiceApprovalObserver, ServiceApprovalRegistry } from '../launcher/service-approval-registry.js'
+import { RuntimeApprovalJournal } from './runtime-approval-journal.js'
 import type { NativeBridgeMethod } from '../launcher/native-submission-control-server.js'
 
 const execFileAsync = promisify(execFile)
@@ -85,7 +86,9 @@ export async function startHeadlessService(input: {
   readonly report: (code: string) => void
 }) {
   const cleanup: (() => Promise<void>)[] = []
-  const approvals = new ServiceApprovalRegistry()
+  const approvals = new ServiceApprovalRegistry(
+    new RuntimeApprovalJournal({ homeDir: input.homeDir, profileId: input.profileId }),
+  )
   cleanup.push(async () => approvals.close())
   let closing: Promise<void> | undefined
   const close = () =>
@@ -697,6 +700,11 @@ export async function startHeadlessService(input: {
         : {}),
       ...(authority.respondApproval ? { respondApproval: authority.respondApproval } : {}),
       onApprovalSource: (reference, source, decision) => approvals.recordSource(reference, source, decision),
+      answerChannelApproval: async value => {
+        const result = await approvals.answerChannel(value, () => closing === undefined)
+        if (result.status === 'unknown') throw new Error('HEADLESS_APPROVAL_WRITE_UNCONFIRMED')
+        return result
+      },
       report: input.report,
     })
     const approvalNative = native

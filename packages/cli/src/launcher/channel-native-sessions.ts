@@ -498,6 +498,7 @@ export class ChannelNativeSessions {
     return this.approvalObservers.subscribe(listener)
   }
   answerApproval(input: Record<string, unknown>, source?: 'channel') {
+    if (source && this.input.answerChannelApproval) return this.input.answerChannelApproval(input)
     const { respondApproval, onApprovalSource } = this.input
     return dispatchChannelApproval(input, source, this.external?.approvals, respondApproval, onApprovalSource)
   }

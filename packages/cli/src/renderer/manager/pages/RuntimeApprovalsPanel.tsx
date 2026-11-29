@@ -93,6 +93,8 @@ export function RuntimeApprovalsPanel(
           ? zh
             ? '结果未知，请核对运行时状态；不会自动重试。'
             : 'Result unknown; check the runtime. It will not be retried.'
+          : status === 'unavailable'
+          ? zh ? '审批服务暂不可用，未提交决定。' : 'The approval service is unavailable; no decision was submitted.'
           : zh
           ? '审批已失效或不支持此决定。'
           : 'The approval expired or does not support this decision.',
@@ -114,6 +116,11 @@ export function RuntimeApprovalsPanel(
     cancelled: zh ? '已取消' : 'Cancelled',
     unknown: zh ? '结果未知' : 'Unknown',
   }
+  const decisions = {
+    accept: zh ? '批准一次' : 'Allow once',
+    acceptForSession: zh ? '本会话批准' : 'Allow for session',
+    decline: zh ? '拒绝' : 'Deny',
+  }
   return (
     <section ref={root} data-runtime-approvals-panel="true">
       <h2>{zh ? '运行时审批' : 'Runtime approvals'}</h2>
@@ -128,7 +135,12 @@ export function RuntimeApprovalsPanel(
           <p>{item.reason}</p>
           <p>
             {zh ? '任务' : 'Task'}: {item.threadId} · {labels[item.state]}
-            {item.source ? ` · ${zh ? '来源' : 'Source'}: ${item.source}` : ''}
+            {item.source
+              ? ` · ${
+                item.state === 'unknown' ? zh ? '尝试来源' : 'Attempted from' : zh ? '来源' : 'Source'
+              }: ${item.source}`
+              : ''}
+            {item.decision ? ` · ${decisions[item.decision]}` : ''}
           </p>
           {handle && item.state === 'pending' && (
             <div className="cxf-form-action-buttons">

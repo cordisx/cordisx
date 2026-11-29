@@ -70,6 +70,7 @@ export interface ChannelManagerActionResult {
     | import('./service-approval-registry.js').ServiceApprovalState
     | 'expired'
     | 'unsupported'
+    | 'unavailable'
   /** Private coordinated owner readback; never exposed by the public Channel facade. */
   readonly channelProjection?: unknown
   readonly continuationDefaults?: import('./channel-continuation-defaults.js').ChannelContinuationDefaults

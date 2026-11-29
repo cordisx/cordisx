@@ -1,10 +1,19 @@
 import { randomUUID } from 'node:crypto'
 import { channelApprovalPreview } from './channel-approval-card.js'
+import type { RuntimeApprovalAudit, RuntimeApprovalAuditReceipt } from './runtime-approval-audit.js'
 
 export type ServiceApprovalSource = 'web' | 'codex' | 'channel'
 export type ServiceApprovalState = 'pending' | 'submitted' | 'resolved' | 'cancelled' | 'unknown'
 type Decision = 'accept' | 'acceptForSession' | 'decline'
 type Native = (value: Record<string, unknown>) => Promise<unknown>
+type AnswerInput = {
+  readonly id: string
+  readonly threadId: string
+  readonly decision: Decision
+  readonly source: ServiceApprovalSource
+  readonly current: () => boolean
+}
+type AnswerResult = { readonly status: ServiceApprovalState | 'expired' | 'unsupported' | 'unavailable' }
 type Pending = {
   readonly id: string
   readonly reference: string
@@ -22,6 +31,7 @@ type Pending = {
   state: ServiceApprovalState
   source?: ServiceApprovalSource
   decision?: Decision
+  audit?: RuntimeApprovalAuditReceipt
 }
 const object = (value: unknown): Record<string, unknown> =>
   value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : {}
@@ -32,7 +42,11 @@ const bounded = (value: unknown): value is string =>
 export class ServiceApprovalRegistry {
   private readonly byReference = new Map<string, Pending>()
   private readonly byId = new Map<string, Pending>()
+  private readonly inFlight = new Set<Promise<AnswerResult>>()
+  private readonly settlements = new Set<Promise<void>>()
   private closed = false
+
+  constructor(private readonly audit?: RuntimeApprovalAudit) {}
 
   observe(event: Record<string, unknown>, respond: Native): void {
     if (this.closed || !bounded(event.reference)) return
@@ -91,6 +105,11 @@ export class ServiceApprovalRegistry {
     if (event.event === 'resolved') existing.state = 'resolved'
     if (event.event === 'cancelled') existing.state = 'cancelled'
     if (event.event === 'unknown') existing.state = 'unknown'
+    if ((event.event === 'resolved' || event.event === 'cancelled') && existing.audit && existing.source) {
+      const settled = existing.audit.settle(event.event).catch(() => undefined)
+      this.settlements.add(settled)
+      void settled.finally(() => this.settlements.delete(settled))
+    }
   }
 
   /** The caller must separately prove that this client may view the selected task. */
@@ -117,6 +136,24 @@ export class ServiceApprovalRegistry {
     return [...threads].flatMap(threadId => this.list(threadId))
   }
 
+  async history() {
+    if (this.closed || !this.audit) return []
+    const items = await this.audit.recent()
+    if (this.closed) return []
+    return items.map(item => ({
+      id: item.id,
+      threadId: item.threadId,
+      turnId: item.turnId,
+      method: item.method,
+      summary: item.method === 'item/fileChange/requestApproval' ? 'File changes requested' : 'Runtime operation',
+      reason: 'Approval record from an earlier service session.',
+      sessionApproval: false,
+      state: item.state,
+      source: item.source,
+      decision: item.decision,
+    }))
+  }
+
   /** Record a locally verified transport after it accepted an exact decision. */
   recordSource(reference: string, source: ServiceApprovalSource, decision: Decision): void {
     const item = this.byReference.get(reference)
@@ -126,14 +163,32 @@ export class ServiceApprovalRegistry {
     }
   }
 
+  /** Channel supplies this only after its own actor and binding checks. */
+  async answerChannel(value: Record<string, unknown>, current: () => boolean) {
+    const item = typeof value.reference === 'string' ? this.byReference.get(value.reference) : undefined
+    if (
+      !item || value.requestId !== item.request.requestId || value.threadId !== item.request.threadId
+      || value.turnId !== item.request.turnId || value.itemId !== item.request.itemId
+      || !['accept', 'acceptForSession', 'decline'].includes(String(value.decision))
+    ) return { status: 'expired' as const }
+    return await this.answer({
+      id: item.id,
+      threadId: item.request.threadId,
+      decision: value.decision as Decision,
+      source: 'channel',
+      current,
+    })
+  }
+
   /** Claim once before dispatch; an uncertain write is never automatically retried. */
-  async answer(input: {
-    readonly id: string
-    readonly threadId: string
-    readonly decision: Decision
-    readonly source: ServiceApprovalSource
-    readonly current: () => boolean
-  }): Promise<{ readonly status: ServiceApprovalState | 'expired' | 'unsupported' }> {
+  answer(input: AnswerInput): Promise<AnswerResult> {
+    const work = this.decide(input)
+    this.inFlight.add(work)
+    void work.then(() => this.inFlight.delete(work), () => this.inFlight.delete(work))
+    return work
+  }
+
+  private async decide(input: AnswerInput): Promise<AnswerResult> {
     const item = this.byId.get(input.id)
     if (
       this.closed || !item || item.request.threadId !== input.threadId || item.state !== 'pending'
@@ -147,23 +202,60 @@ export class ServiceApprovalRegistry {
     }
     if (input.decision === 'acceptForSession' && !item.sessionApproval) return { status: 'unsupported' }
     item.state = 'submitted'
+    if (this.audit) {
+      try {
+        item.audit = await this.audit.begin({
+          id: item.id,
+          threadId: item.request.threadId,
+          turnId: item.request.turnId,
+          method: item.method,
+          source: input.source,
+          decision: input.decision,
+        })
+      } catch {
+        if (item.state === 'submitted') item.state = 'pending'
+        return { status: 'unavailable' }
+      }
+      let current = false
+      try {
+        current = !this.closed && input.current()
+      } catch { /* An invalid caller cannot dispatch. */ }
+      if (!current || item.state !== 'submitted') {
+        const receipt = item.audit
+        delete item.audit
+        await receipt.finish('not-dispatched').catch(() => undefined)
+        if (item.state === 'submitted') item.state = 'pending'
+        return { status: 'expired' }
+      }
+    }
+    let auditOutcome: 'submitted' | 'unknown' | 'not-dispatched' = 'unknown'
     try {
       const result = object(
         await item.respond({ reference: item.reference, ...item.request, decision: input.decision }),
       )
       if (result.status === 'unsupported' && item.state === 'submitted') {
-        item.state = 'pending'
+        const receipt = item.audit
+        delete item.audit
+        await receipt?.finish('not-dispatched').catch(() => undefined)
+        if (item.state === 'submitted') item.state = 'pending'
         delete item.source
         return { status: 'unsupported' }
       }
       // A Channel decision may claim the same native request while this
       // client is waiting. Preserve its verified source and report that this
       // client's decision did not acquire the request.
-      if (result.status === 'expired' && item.source && item.source !== input.source) return { status: 'expired' }
+      if (result.status === 'expired' && item.source && item.source !== input.source) {
+        const receipt = item.audit
+        delete item.audit
+        await receipt?.finish('not-dispatched').catch(() => undefined)
+        return { status: 'expired' }
+      }
       if (result.status === 'submitted') {
         item.source = input.source
         item.decision = input.decision
+        auditOutcome = 'submitted'
       }
+      if (result.status === 'expired') auditOutcome = 'not-dispatched'
       if (result.status !== 'submitted' && item.state === 'submitted') item.state = 'unknown'
     } catch (error) {
       // The headless authority uses this specific error after it accepted our
@@ -174,13 +266,26 @@ export class ServiceApprovalRegistry {
       }
       if (item.state === 'submitted') item.state = 'unknown'
     }
+    try {
+      await item.audit?.finish(auditOutcome)
+    } catch {
+      return { status: 'unknown' }
+    }
+    if (auditOutcome === 'not-dispatched') delete item.audit
+    // Runtime events can change the state while the response or journal write is pending.
+    const state = item.state as ServiceApprovalState
+    if (item.audit && item.source === input.source && (state === 'resolved' || state === 'cancelled')) {
+      await item.audit.settle(state).catch(() => undefined)
+    }
     return { status: item.state }
   }
 
-  close(): void {
+  async close(): Promise<void> {
     this.closed = true
     this.byReference.clear()
     this.byId.clear()
+    await Promise.allSettled([...this.inFlight])
+    await Promise.allSettled([...this.settlements])
   }
 }
 

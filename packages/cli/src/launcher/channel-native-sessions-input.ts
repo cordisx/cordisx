@@ -43,6 +43,8 @@ export interface ChannelNativeSessionsInput {
   readonly subscribeApprovals?: (listener: (event: Record<string, unknown>) => void) => () => void
   readonly subscribeContinuationEvents?: (listener: (method: string, params: unknown) => void) => () => void
   readonly respondApproval?: (input: Record<string, unknown>) => Promise<unknown>
+  /** Called only after Channel has verified the actor, binding and exact approval. */
+  readonly answerChannelApproval?: (input: Record<string, unknown>) => Promise<unknown>
   readonly onApprovalSource?: (
     reference: string,
     source: 'channel',
