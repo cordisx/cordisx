@@ -318,7 +318,9 @@ export class OwnerAdapterSessions {
   > {
     const registration = Boolean(
       payload && typeof payload === 'object' && !Array.isArray(payload)
-        && (payload as Record<string, unknown>).kind === 'permission-key-register',
+        && ['permission-key-register', 'managed-ui-bootstrap', 'managed-ui-read'].includes(
+          String((payload as Record<string, unknown>).kind),
+        ),
     )
     return await this.invoke(sessionId, grant, payload, this.input.management, registration, registration)
   }

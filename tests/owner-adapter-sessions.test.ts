@@ -28,6 +28,38 @@ const snapshot = { active, registryEpoch: 3 }
 const processIdentity = { pid: 123, processStartedAt: 'start-1' }
 
 describe('owner adapter sessions', () => {
+  it('only allows snapshot-bound managed UI reads before admission', async () => {
+    let currentSnapshot = snapshot
+    const management = vi.fn(async (operation: unknown, context: { current(write: boolean): boolean }) => {
+      expect(context.current(false)).toBe(true)
+      return operation
+    })
+    const sessions = new OwnerAdapterSessions({
+      scope,
+      adapter: { appId: 'codex', adapterId: 'codex-desktop' },
+      snapshot: () => currentSnapshot,
+      attach: async () => {},
+      ownerCurrent: () => true,
+      identify: async () => 'alive',
+      management,
+    })
+    try {
+      const opened = (await sessions.open(processIdentity))!
+      expect(await sessions.requestManagement(opened.sessionId, opened.grant, { kind: 'managed-ui-bootstrap' }))
+        .toEqual({ available: true, value: { kind: 'managed-ui-bootstrap' } })
+      expect(await sessions.requestManagement(opened.sessionId, opened.grant, { kind: 'execute' }))
+        .toEqual({ available: false })
+      currentSnapshot = { ...snapshot, registryEpoch: snapshot.registryEpoch + 1 }
+      expect(
+        await sessions.requestManagement(opened.sessionId, opened.grant, { kind: 'managed-ui-read', payload: '{}' }),
+      )
+        .toEqual({ available: false })
+      expect(management).toHaveBeenCalledOnce()
+    } finally {
+      sessions.close()
+    }
+  })
+
   it.skipIf(process.platform !== 'darwin' && process.platform !== 'linux')(
     'holds the shared profile permission fence while a native client is attached',
     async () => {

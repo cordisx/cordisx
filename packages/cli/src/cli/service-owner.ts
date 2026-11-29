@@ -65,6 +65,7 @@ import { createOwnerAdapterExecutionDefaults } from './owner-adapter-execution-d
 import { createOwnerAdapterRuntimeApprovals } from './owner-adapter-runtime-approvals.js'
 import { createOwnerAdapterChannelTaskDefaults } from './owner-adapter-channel-task-defaults.js'
 import { createOwnerAdapterPermissionPolicy } from './owner-adapter-permission-policy.js'
+import { createOwnerAdapterManagedServiceUI } from './owner-adapter-managed-service-ui.js'
 import { createOwnerAdapterLifecycleReview } from './owner-adapter-lifecycle-review.js'
 import { createOwnerAdapterLifecyclePolicy } from './owner-adapter-lifecycle-policy.js'
 import {
@@ -276,7 +277,19 @@ export async function runServiceOwner(runtime: CordisXCliRuntime): Promise<void>
                 return fence
               }
               const managers = management?.lifecycleParticipants
-              if (!managers || !managers.hasLive()) return withClients()
+              if (!managers || !managers.hasLive()) {
+                if (!rendererManagedServiceUI?.hasSessions()) return withClients()
+                return reserveQuiescedManagerLifecycle({
+                  quiesce: async () => ({ isCurrent: () => true, release: () => true, fence: () => {} }),
+                  managedUI: rendererManagedServiceUI,
+                }).then(
+                  manager => withClients(manager),
+                  error => {
+                    releaseClients()
+                    throw error
+                  },
+                )
+              }
               if (!rendererBootstrap || !rendererManagedServiceUI || !rendererLifecycle || !rendererParticipants) {
                 releaseClients()
                 throw new Error('manager-lifecycle-fence-unavailable')
@@ -437,6 +450,13 @@ export async function runServiceOwner(runtime: CordisXCliRuntime): Promise<void>
                 ? { platform: channel.platform, grants: rendererBootstrap.permissionAccess.runtimeOnceGrants }
                 : undefined,
           })
+          const nativeManagedServiceUI = createOwnerAdapterManagedServiceUI({
+            profileId,
+            generation,
+            snapshot: () => rendererLifecycle!.snapshot(),
+            capabilities: () => services!.capabilities(),
+            bridge: rendererManagedServiceUI!,
+          })
           nativeAdapters = new OwnerAdapterSessions({
             scope: rendererScope,
             adapter: { appId: 'codex', adapterId: 'codex-desktop' },
@@ -469,6 +489,9 @@ export async function runServiceOwner(runtime: CordisXCliRuntime): Promise<void>
             },
             management: async (value, context) => {
               const operation = attachmentRecord(value)
+              if (operation.kind === 'managed-ui-bootstrap' || operation.kind === 'managed-ui-read') {
+                return await nativeManagedServiceUI(operation, context)
+              }
               if (operation.kind === 'execution-defaults') return await nativeExecutionDefaults(operation, context)
               if (operation.kind === 'runtime-approvals') return await nativeRuntimeApprovals(operation, context)
               if (operation.kind === 'channel-task-defaults') return await nativeChannelTasks(operation, context)

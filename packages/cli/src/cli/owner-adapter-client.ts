@@ -251,6 +251,21 @@ export class OwnerAdapterClient {
     return result
   }
 
+  /** A service UI read uses only the current adapter's owner-issued alias. */
+  async managedServiceUI(
+    operation: { readonly kind: 'managed-ui-bootstrap' } | {
+      readonly kind: 'managed-ui-read'
+      readonly payload: string
+    },
+    signal?: AbortSignal,
+  ): Promise<unknown> {
+    if (this.closed || signal?.aborted) throw new Error('adapter-owner-unavailable')
+    const requestSignal = signal ? AbortSignal.any([this.controller.signal, signal]) : this.controller.signal
+    const result = valueOf(await this.request({ ...this.operation('management'), payload: operation }, requestSignal))
+    if (this.closed || signal?.aborted) throw new Error('adapter-owner-result-unknown')
+    return result
+  }
+
   /** An uncertain owner write retires this link so reconnection starts from a fresh snapshot. */
   invalidate(): void {
     if (this.closed) return

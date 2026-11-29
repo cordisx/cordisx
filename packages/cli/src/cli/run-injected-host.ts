@@ -154,6 +154,7 @@ export type OwnerReconnectionSession = {
     | 'remoteMarketplaceArtifact'
     | 'remotePluginLifecycle'
     | 'pluginManagement'
+    | 'managedServiceUI'
     | 'agentContext'
     | 'onReady'
   >
@@ -323,8 +324,9 @@ export async function runInjectedHost(input: InjectedHostInput): Promise<void> {
       launched = input.prelaunchedHost.child
       if (launched.pid === undefined) throw new Error('prelaunched Host exposed no PID')
     }
-    const { newDocumentSource: _oldDocumentSource, ...restartBase } = input
+    const { newDocumentSource: _oldDocumentSource, managedServiceUI: _oldManagedServiceUI, ...restartBase } = input
     void _oldDocumentSource
+    void _oldManagedServiceUI
     watchLifetime = runOwnerConnectionLoop({
       initial: input,
       initialWatcher: watcher,

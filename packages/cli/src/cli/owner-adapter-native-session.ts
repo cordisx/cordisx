@@ -27,6 +27,7 @@ import { type CordisXCliRuntime, pluginIdentities } from './run-support.js'
 import type { PreparedRunCommand } from './run-command-dispatch.js'
 import { rendererAgentContext } from './renderer-agent-context.js'
 import { buildRendererComposition, loadActiveBrowserGraphs } from './renderer-composition.js'
+import { parseNativeManagedServiceCapabilities } from './owner-adapter-native-managed-ui.js'
 
 export async function readNativeOwnerConfig(configPath: string) {
   return await loadValidatedConfigDocument(configPath, 'home config', value => ({
@@ -154,6 +155,16 @@ export async function createOwnerAdapterNativeSession(input: {
     const lifecycleToken = randomBytes(32).toString('hex')
     const managementToken = randomBytes(32).toString('hex')
     const executionToken = randomBytes(32).toString('hex')
+    let managedServiceCapabilities: ReturnType<typeof parseNativeManagedServiceCapabilities> = []
+    try {
+      managedServiceCapabilities = parseNativeManagedServiceCapabilities(
+        await owner.managedServiceUI({ kind: 'managed-ui-bootstrap' }),
+        owner.snapshot.active,
+      )
+    } catch {
+      stdout('[cordisx] service-backed plugin UI is unavailable for this connection')
+    }
+    input.ownerSignal.throwIfAborted()
     management = createOwnerAdapterManagement(owner)
     renderer = await buildRendererComposition(composition, stdout, {
       appId,
@@ -176,6 +187,7 @@ export async function createOwnerAdapterNativeSession(input: {
       },
       pluginManagement: { token: managementToken, profileId: selection.profileId },
       channelActionsBridgeToken: executionToken,
+      ...(managedServiceCapabilities.length === 0 ? {} : { managedServiceUICapabilities: managedServiceCapabilities }),
       agentContextBridgeToken: context.token,
       productionGraph: true,
       ...(runtime.internalBuildRendererBundle === undefined
@@ -230,6 +242,17 @@ export async function createOwnerAdapterNativeSession(input: {
       ...(renderer.newDocumentSource === undefined ? {} : { newDocumentSource: renderer.newDocumentSource }),
       hasLoopbackGraph: renderer.hasLoopbackGraph,
       pluginArtifactOrigin: artifacts.origin,
+      ...(managedServiceCapabilities.length === 0 ? {} : {
+        managedServiceUI: {
+          handleBindingValue: async (value: string, signal?: AbortSignal) => {
+            const response = await owner.managedServiceUI({ kind: 'managed-ui-read', payload: value }, signal)
+            if (!response || typeof response !== 'object' || Array.isArray(response)) {
+              throw new Error('adapter-managed-ui-unavailable')
+            }
+            return response as Record<string, unknown>
+          },
+        },
+      }),
       productionGraphBootstrap: graphBootstrap,
       agentHistoryBridgeToken: renderer.agentHistoryBridgeToken,
       remoteOwnerDocuments: {
