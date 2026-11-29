@@ -21,6 +21,7 @@ export class SessionEventLog {
   >()
   private readonly waiters = new Set<() => void>()
   private readonly unsubscribe: () => void
+  private closed = false
 
   constructor(
     private readonly native: Pick<NativeSubmissionControlServer, 'subscribeSessionEvents' | 'respondSessionRequest'>,
@@ -83,6 +84,7 @@ export class SessionEventLog {
   }
 
   async watch(threadId: string, cursor: unknown, limit: number, timeoutMs: number) {
+    if (this.closed) return { status: 'unavailable', reason: 'session-observer-closed' }
     const parse = typeof cursor === 'string' ? /^([0-9a-f-]{36}):(\d+)$/u.exec(cursor) : undefined
     if (cursor !== undefined && !parse) return { status: 'rejected', reason: 'invalid-event-cursor' }
     const epoch = parse?.[1] ?? this.epoch
@@ -96,14 +98,18 @@ export class SessionEventLog {
         let timer: ReturnType<typeof setTimeout>
         const done = () => {
           clearTimeout(timer)
-          this.waiters.delete(done)
+          this.waiters.delete(notify)
           resolve()
         }
+        const notify = () => {
+          if (this.closed || hasEvents()) done()
+        }
         timer = setTimeout(done, timeoutMs)
-        this.waiters.add(done)
-        if (hasEvents()) done()
+        this.waiters.add(notify)
+        notify()
       })
     }
+    if (this.closed) return { status: 'unavailable', reason: 'session-observer-closed' }
     const changed = epoch !== this.epoch
     const oldest = this.events[0]?.sequence ?? this.sequence + 1
     const gap = changed || after < oldest - 1
@@ -167,6 +173,7 @@ export class SessionEventLog {
 
   close() {
     this.unsubscribe()
+    this.closed = true
     this.pending.clear()
     this.incompleteRequests.clear()
     this.confirmations.clear()

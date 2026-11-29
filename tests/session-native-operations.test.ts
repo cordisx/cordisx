@@ -232,6 +232,22 @@ describe('unified native session operations', () => {
     f.events.close()
   })
 
+  it('keeps watching the requested session when another session emits an event', async () => {
+    const f = fixture()
+    const initial = await f.events.watch('target', undefined, 10, 0)
+    let settled = false
+    const waiting = f.events.watch('target', initial.nextCursor, 10, 1000).then(value => {
+      settled = true
+      return value
+    })
+    f.emit({ type: 'native-session-event', method: 'turn/started', params: { threadId: 'other' } })
+    await Promise.resolve()
+    expect(settled).toBe(false)
+    f.emit({ type: 'native-session-event', method: 'turn/completed', params: { threadId: 'target' } })
+    expect(await waiting).toMatchObject({ status: 'observed', events: [{ method: 'turn/completed' }] })
+    f.events.close()
+  })
+
   it('does not apply an old confirmation to a replaced native request', async () => {
     const f = fixture()
     const incoming = {
