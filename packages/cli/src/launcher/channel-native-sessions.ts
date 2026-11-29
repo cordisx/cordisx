@@ -48,6 +48,7 @@ import { type ChannelNativeSourceContext, startChannelNativeContinuation } from 
 import { channelNativeCreationSelection } from './channel-native-creation-selection.js'
 import { ChannelNativeProviderRecovery } from './channel-native-provider-recovery.js'
 import { dispatchChannelApproval } from './channel-native-approval-dispatch.js'
+import { ChannelApprovalObservers } from './channel-approval-observers.js'
 import { ChannelAcpSessions } from './channel-acp-sessions.js'
 import { registerChannelExternalTaskAuthority } from './channel-external-platform.js'
 import { isChannelExternalSession } from './channel-external-records.js'
@@ -73,6 +74,9 @@ const object = (value: unknown): Record<string, unknown> =>
 export class ChannelNativeSessions {
   readonly providerRecovery: ChannelNativeProviderRecovery
   private external?: ChannelAcpSessions
+  private readonly approvalObservers = new ChannelApprovalObservers(listener =>
+    this.input.subscribeApprovals?.(listener)
+  )
   private externalStore?: ChannelConversationStore
   attachChannelStore(store: ChannelConversationStore): void {
     if (!this.input.external || this.externalStore === store) return
@@ -84,10 +88,11 @@ export class ChannelNativeSessions {
       onDispatch: (operation, session, turn) => this.observedDispatch(operation, session, turn),
       ...(this.input.report ? { report: this.input.report } : {}),
     })
+    this.approvalObservers.attachExternal(listener => this.external!.approvals.subscribe(listener))
     registerChannelExternalTaskAuthority(this, { sessions: this.external, store, input: this.input })
   }
-  async close(): Promise<void> {
-    await this.external?.close()
+  close(): Promise<void> {
+    return this.approvalObservers.close(() => this.external?.close())
   }
   readonly logicalHandoffPermits = new ChannelLogicalHandoffPermits()
   private personaRegistry?: import('./channel-memory-personas.js').ChannelMemoryPersonas
@@ -490,12 +495,7 @@ export class ChannelNativeSessions {
     }
   }
   approvalEvents(listener: (event: Record<string, unknown>) => void) {
-    const native = this.input.subscribeApprovals?.(listener)
-    const external = this.external?.approvals.subscribe(listener)
-    return () => {
-      native?.()
-      external?.()
-    }
+    return this.approvalObservers.subscribe(listener)
   }
   answerApproval(input: Record<string, unknown>, source?: 'channel') {
     const { respondApproval, onApprovalSource } = this.input

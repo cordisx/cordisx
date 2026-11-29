@@ -2,6 +2,42 @@ import { expect, it, vi } from 'vitest'
 import { ChannelAcpApprovals } from '../packages/cli/src/launcher/channel-acp-approvals.js'
 import { ServiceApprovalRegistry } from '../packages/cli/src/launcher/service-approval-registry.js'
 import { dispatchChannelApproval } from '../packages/cli/src/launcher/channel-native-approval-dispatch.js'
+import { ChannelNativeSessions } from '../packages/cli/src/launcher/channel-native-sessions.js'
+import { channelExternalTaskAuthority } from '../packages/cli/src/launcher/channel-external-platform.js'
+
+it('delivers approvals to a service observer registered before the ACP runtime attaches', async () => {
+  const registry = new ServiceApprovalRegistry(), controller = new AbortController()
+  const sessions = new ChannelNativeSessions({
+    bridge: () => undefined,
+    cwd: '/tmp',
+    nativeRequest: async () => ({}),
+    external: { config: async () => ({}) as never, env: {} },
+  })
+  sessions.approvalEvents(event => registry.observe(event, input => sessions.answerApproval(input)))
+  sessions.attachChannelStore({} as never)
+  const acp = channelExternalTaskAuthority(sessions)!.sessions.approvals
+  const outcome = acp.request('session', 'turn', {
+    sessionId: 'private-native-session',
+    toolCall: { toolCallId: 'tool' },
+    options: [{ optionId: 'once', name: 'Once', kind: 'allow_once' }],
+  }, controller.signal)
+  const [request] = registry.list('session')
+  expect(request).toMatchObject({ state: 'pending' })
+  expect(
+    await registry.answer({
+      id: request!.id,
+      threadId: 'session',
+      source: 'codex',
+      decision: 'accept',
+      current: () => true,
+    }),
+  ).toEqual({ status: 'submitted' })
+  expect(await outcome).toEqual({ outcome: { outcome: 'selected', optionId: 'once' } })
+  acp.observed('session', 'turn', 'tool')
+  expect(registry.list('session')[0]).toMatchObject({ state: 'resolved', source: 'codex' })
+  await sessions.close()
+  registry.close()
+})
 
 it('keeps an ACP approval pending until its exact runtime confirms it', async () => {
   const acp = new ChannelAcpApprovals(), registry = new ServiceApprovalRegistry(), controller = new AbortController()
