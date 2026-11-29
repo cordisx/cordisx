@@ -64,7 +64,10 @@ export function ownerAdapterManagerPolicyTarget(input: {
     resolve(records: readonly CordisXPersistedPermissionPolicyRecord[]) {
       if (!input.isCurrent() || records.length < 1 || records.length > 24) return invalid()
       const values = records.map(record => normalizePersistedPermissionPolicyRecord(record))
-      if (values.length > 2 && !values.every(isPermissionPolicyRecordV2)) return invalid()
+      if (
+        values.length > 2
+        && !values.every(record => isPermissionPolicyRecordV2(record) || isPermissionPolicyRecordV4(record))
+      ) return invalid()
       for (const record of values) {
         if (!selected(record)) return invalid()
         if (isPermissionPolicyRecordV2(record) || isPermissionPolicyRecordV4(record)) continue

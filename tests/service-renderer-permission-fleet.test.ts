@@ -2,8 +2,18 @@ import { expect, it, vi } from 'vitest'
 import { ManagerRendererCommandPeer } from '../packages/cli/src/cli/manager-renderer-peer.js'
 import { synchronizeServiceRendererPolicies } from '../packages/cli/src/cli/service-renderer-permission-fleet.js'
 import type { CordisXPersistedPermissionPolicyRecord } from '../packages/cli/src/permission-persistence.js'
-import { CORDISX_PERMISSION_POLICY_SCHEMA_V2 } from '../packages/cli/src/permission-contracts.js'
-import { CORDISX_CAPABILITY_CATALOG_VERSION } from '../packages/cli/src/capability-risk-catalog.js'
+import {
+  CORDISX_PERMISSION_POLICY_SCHEMA_V2,
+  CORDISX_PERMISSION_POLICY_SCHEMA_V4,
+} from '../packages/cli/src/permission-contracts.js'
+import {
+  CORDISX_CAPABILITY_CATALOG_VERSION,
+  CORDISX_CAPABILITY_CATALOG_VERSION_V4,
+} from '../packages/cli/src/capability-risk-catalog.js'
+import {
+  hostDomPermissionAuthorizationKeyV4,
+  normalizePermissionPolicyRecordV4,
+} from '../packages/cli/src/permission-model-v4.js'
 import {
   normalizePermissionPolicyRecordV2,
   permissionSecurityFingerprint,
@@ -102,6 +112,62 @@ it('sends every policy in a runtime batch to each scoped Manager', async () => {
       expect(acknowledge(f.peers[index]!, command!)).toBe(true)
     }
     expect(await pending).toBe(true)
+  } finally {
+    for (const peer of f.peers) peer.close()
+  }
+})
+
+it('delivers mixed installation policies as ordered, owner-fenced handoffs', async () => {
+  const declaration = { name: 'models.read' as const, required: true, scope: { providers: ['codex'] } }
+  const identity = { pluginId: 'fixture-service', source: originalSource }
+  const model = normalizePermissionPolicyRecordV2({
+    $schema: CORDISX_PERMISSION_POLICY_SCHEMA_V2,
+    schemaVersion: 2,
+    key: {
+      profileId: scope.profileId,
+      identity,
+      capability: declaration.name,
+      scope: declaration.scope,
+      securityFingerprint: permissionSecurityFingerprint(CORDISX_CAPABILITY_CATALOG_VERSION, declaration),
+    },
+    policy: 'allow-persistent',
+  })
+  const hostDom = normalizePermissionPolicyRecordV4({
+    $schema: CORDISX_PERMISSION_POLICY_SCHEMA_V4,
+    schemaVersion: 4,
+    key: hostDomPermissionAuthorizationKeyV4({
+      profileId: scope.profileId,
+      identity,
+      catalogVersion: CORDISX_CAPABILITY_CATALOG_VERSION_V4,
+      declaration: {
+        name: 'ui.host-dom.read',
+        required: true,
+        rationale: {
+          title: { key: 'title' },
+          description: { key: 'description' },
+          feature: { key: 'feature' },
+          deniedBehavior: { key: 'denied' },
+        },
+        security: { dataUse: 'ephemeral', retention: 'runtime', externalTransfer: false },
+        scope: { rootIds: ['app.shell'], operations: ['read-text'] },
+      },
+    }),
+    policy: 'allow-persistent',
+  })
+  const f = fixture('fixture-service', [model, hostDom])
+  try {
+    const pending = f.run()
+    for (const version of [2, 4]) {
+      const commands = await Promise.all(f.peers.map(async peer => await peer.next()))
+      for (const [index, command] of commands.entries()) {
+        expect((command!.payload as { updates: { schemaVersion: number }[] }).updates.map(item => item.schemaVersion))
+          .toEqual([version])
+        expect(JSON.stringify(command)).not.toContain(originalSource)
+        expect(acknowledge(f.peers[index]!, command!)).toBe(true)
+      }
+    }
+    expect(await pending).toBe(true)
+    expect(f.fence).not.toHaveBeenCalled()
   } finally {
     for (const peer of f.peers) peer.close()
   }

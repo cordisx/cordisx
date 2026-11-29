@@ -154,9 +154,8 @@ export class ServiceOwnerPermissionConsumers {
           request.profileId !== this.input.profileId || request.ownerGeneration !== this.input.generation
           || !/^[A-Za-z0-9._:-]{1,160}$/u.test(request.requestId) || expected.length > 4096
           || !update || updates.length > 24
-          || (isPermissionPolicyRecordV2(update)
-            ? !updates.every(isPermissionPolicyRecordV2)
-            : !(isPermissionPolicyRecordV3(update) || isPermissionPolicyRecordV4(update)) || updates.length !== 1)
+          || !(updates.every(record => isPermissionPolicyRecordV2(record) || isPermissionPolicyRecordV4(record))
+            || updates.length === 1 && isPermissionPolicyRecordV3(update))
           || updates.some(record =>
             record.key.profileId !== this.input.profileId || record.key.identity.pluginId !== selected.id
             || record.key.identity.source !== selected.source
@@ -168,7 +167,9 @@ export class ServiceOwnerPermissionConsumers {
                 update.key.scope.extensionPoints[0]!,
               )
             )
-          || isPermissionPolicyRecordV4(update) && !isHostDomPermissionCapability(update.key.capability)
+          || updates.some(record =>
+            isPermissionPolicyRecordV4(record) && !isHostDomPermissionCapability(record.key.capability)
+          )
           || !attachmentEqual(candidate, mergePersistedPermissionPolicies(expected, updates))
         ) throw new Error('service-permission-consumers-unavailable')
         const readback = await this.input.loadPolicies()
@@ -176,53 +177,58 @@ export class ServiceOwnerPermissionConsumers {
           throw new Error('service-permission-consumers-unavailable')
         }
         if (nativePeers.length > 0) {
-          const updateKeys = new Set(updates.map(persistedPermissionRecordKey))
-          const relevant = (records: readonly CordisXPersistedPermissionPolicyRecord[]) =>
-            records.filter(record =>
-              isPermissionPolicyRecordV2(update)
-                ? isPermissionPolicyRecordV2(record) && updateKeys.has(persistedPermissionRecordKey(record))
-                : isPermissionPolicyRecordV4(update)
-                ? isPermissionPolicyRecordV4(record) && updateKeys.has(persistedPermissionRecordKey(record))
-                : (
-                  isPermissionPolicyRecordV3(record) && record.key.profileId === this.input.profileId
-                  && record.key.identity.pluginId === selected.id && record.key.identity.source === selected.source
-                  && record.key.capability === 'ui.extension-points.render'
-                  && record.key.scope.extensionPoints?.length === 1
-                  && ['manager.settings.navigation-items', 'manager.content'].includes(
-                    record.key.scope.extensionPoints[0]!,
-                  )
-                )
-            )
-          const handoffId = randomBytes(32).toString('hex')
+          const v2 = updates.filter(isPermissionPolicyRecordV2)
+          const v3 = updates.filter(isPermissionPolicyRecordV3)
+          const v4 = updates.filter(isPermissionPolicyRecordV4)
+          const groups = [...(v2.length ? [v2] : []), ...(v3.length ? [v3] : []), ...v4.map(record => [record])]
           await Promise.all(nativePeers.map(async peer => {
-            if (!current() || signal.aborted || peer.closed) throw new Error('service-permission-consumers-unavailable')
-            const transition = {
-              profileId: this.input.profileId,
-              ownerGeneration: this.input.generation,
-              rendererId: peer.identity.rendererId,
-              handoffId,
-              requestId: request.requestId,
-              origin: peer.identity.rendererId === origin.rendererId && !target?.lifecycleReview,
-              identity: selected,
-              moduleGeneration: needsProvenance
-                ? generations.get(peer.identity.rendererId)!
-                : target!.moduleGeneration!,
-              expected: relevant(expected),
-              updates: relevant(updates),
-              candidate: relevant(candidate),
+            for (const group of groups) {
+              if (!current() || signal.aborted || peer.closed) {
+                throw new Error('service-permission-consumers-unavailable')
+              }
+              const changed = group[0]!
+              const keys = new Set(group.map(persistedPermissionRecordKey))
+              const relevant = (records: readonly CordisXPersistedPermissionPolicyRecord[]) =>
+                records.filter(record =>
+                  isPermissionPolicyRecordV3(changed)
+                    ? isPermissionPolicyRecordV3(record) && record.key.profileId === this.input.profileId
+                      && record.key.identity.pluginId === selected.id && record.key.identity.source === selected.source
+                      && record.key.capability === 'ui.extension-points.render'
+                      && record.key.scope.extensionPoints?.length === 1
+                      && ['manager.settings.navigation-items', 'manager.content'].includes(
+                        record.key.scope.extensionPoints[0]!,
+                      )
+                    : record.schemaVersion === changed.schemaVersion && keys.has(persistedPermissionRecordKey(record))
+                )
+              const transition = {
+                profileId: this.input.profileId,
+                ownerGeneration: this.input.generation,
+                rendererId: peer.identity.rendererId,
+                handoffId: randomBytes(32).toString('hex'),
+                requestId: request.requestId,
+                origin: peer.identity.rendererId === origin.rendererId && !target?.lifecycleReview,
+                identity: selected,
+                moduleGeneration: needsProvenance
+                  ? generations.get(peer.identity.rendererId)!
+                  : target!.moduleGeneration!,
+                expected: relevant(expected),
+                updates: relevant(updates),
+                candidate: relevant(candidate),
+              }
+              if (transition.origin && groups.length !== 1) throw new Error('service-permission-consumers-unavailable')
+              const packet = this.input.nativeAdapters!.signPolicy(peer, transition)
+              const receipt = await peer.request('permission-policy', packet)
+              if (
+                signal.aborted || !current() || !attachmentEqual(receipt, {
+                  rendererId: transition.rendererId,
+                  ownerGeneration: transition.ownerGeneration,
+                  handoffId: transition.handoffId,
+                  requestId: transition.requestId,
+                  moduleGeneration: transition.moduleGeneration,
+                  adopted: true,
+                })
+              ) throw new Error('service-permission-consumers-unavailable')
             }
-            const packet = this.input.nativeAdapters!.signPolicy(peer, transition)
-            const receipt = await peer.request('permission-policy', packet)
-            if (
-              signal.aborted || !current() || !attachmentEqual(receipt, {
-                rendererId: transition.rendererId,
-                ownerGeneration: transition.ownerGeneration,
-                handoffId,
-                requestId: transition.requestId,
-                moduleGeneration: transition.moduleGeneration,
-                adopted: true,
-              })
-            ) throw new Error('service-permission-consumers-unavailable')
           }))
         }
         if (signal.aborted || !current()) throw new Error('service-permission-consumers-unavailable')

@@ -34,6 +34,8 @@ it.each([
   { withWeb: false, capabilities: ['models.read', 'tasks.catalog.read'], once: undefined },
   { withWeb: false, capabilities: ['models.read', 'tasks.catalog.read', 'tasks.create'], once: undefined },
   { withWeb: false, capabilities: ['models.read', 'tasks.catalog.read'], once: 'tasks.catalog.read' },
+  { withWeb: false, capabilities: ['models.read', 'ui.host-dom.read'], once: undefined },
+  { withWeb: true, capabilities: ['models.read', 'ui.host-dom.read'], once: undefined },
 ])('persists a native $capabilities install review with Web present: $withWeb', async ({
   withWeb,
   capabilities,
@@ -152,16 +154,21 @@ it.each([
       }),
     ).toBe(true)
     expect(await admission).toBe(true)
-    const source = await localPackageV5(f.root, false, false)
+    const hostDom = capabilities.includes('ui.host-dom.read')
+    const source = await localPackageV5(f.root, hostDom, hostDom)
     if (capabilities.length !== 1 || capabilities[0] !== 'models.read') {
       const runtimePath = path.join(source, 'runtime.json')
       const packagePath = path.join(source, 'cordisx-package.json')
       const runtime = JSON.parse(await readFile(runtimePath, 'utf8'))
-      runtime.capabilities = capabilities.map(name => ({
-        ...runtime.capabilities[0],
-        name,
-        ...(name === 'tasks.create' ? { scope: { providers: ['codex'], cwdRoots: ['/tmp/fixture'] } } : {}),
-      }))
+      runtime.capabilities = capabilities.map(name =>
+        name === 'ui.host-dom.read'
+          ? runtime.capabilities.find((value: { name: string }) => value.name === name)
+          : {
+            ...runtime.capabilities[0],
+            name,
+            ...(name === 'tasks.create' ? { scope: { providers: ['codex'], cwdRoots: ['/tmp/fixture'] } } : {}),
+          }
+      )
       const runtimeText = `${JSON.stringify(runtime, null, 2)}\n`
       const pkg = JSON.parse(await readFile(packagePath, 'utf8'))
       pkg.runtimeManifest.digest = `sha256:${createHash('sha256').update(runtimeText).digest('hex')}`
@@ -357,7 +364,11 @@ it.each([
           key: opened.policyPublicKey,
         })
         expect(transition?.origin).toBe(false)
-        expect(await broker!.adoptOwnerRuntimePolicies(transition!)).toBe(true)
+        expect(
+          (transition!.updates[0] as { schemaVersion: number }).schemaVersion === 4
+            ? await broker!.adoptOwnerHostDomPolicy(transition!)
+            : await broker!.adoptOwnerRuntimePolicies(transition!),
+        ).toBe(true)
         adopted = true
         value = {
           rendererId: opened.rendererId,

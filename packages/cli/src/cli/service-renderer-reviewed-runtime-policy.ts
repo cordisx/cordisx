@@ -1,15 +1,17 @@
-import { CORDISX_PERMISSION_POLICY_SCHEMA_V2 } from '../permission-contracts.js'
-import type { CordisXPermissionPolicyRecordV2 } from '../permission-contracts.js'
+import { CORDISX_PERMISSION_POLICY_SCHEMA_V2, CORDISX_PERMISSION_POLICY_SCHEMA_V4 } from '../permission-contracts.js'
+import type { CordisXPermissionPolicyRecordV2, CordisXPermissionPolicyRecordV4 } from '../permission-contracts.js'
 import type { DeferredPermissionDecision, DeferredPermissionPlan } from '../permission-deferral.js'
 import { assertDeferredPermissionDecision } from '../permission-deferral.js'
 import { normalizePermissionPolicyRecordV2 } from '../permission-model-v2.js'
 import type { PluginLifecycleCoordinator } from '../launcher/plugin-lifecycle.js'
 import { loadStagedPluginPackage } from '../launcher/plugin-package.js'
-import { ownerDeclaredRuntimePolicy } from './owner-adapter-runtime-declaration.js'
+import { ownerDeclaredHostDomPolicy, ownerDeclaredRuntimePolicy } from './owner-adapter-runtime-declaration.js'
+import { isHostDomPermissionCapability, normalizePermissionPolicyRecordV4 } from '../permission-model-v4.js'
+import { isPermissionPolicyRecordV4 } from '../permission-persistence.js'
 import { isServiceRendererModelManifest } from './service-renderer-model-manifest.js'
 
 export type ReviewedRuntimePolicy = {
-  readonly records: readonly CordisXPermissionPolicyRecordV2[]
+  readonly records: readonly (CordisXPermissionPolicyRecordV2 | CordisXPermissionPolicyRecordV4)[]
   readonly digest: `sha256:${string}`
   readonly artifact: { readonly version: string; readonly integrity: `sha256:${string}` }
   readonly moduleGeneration: string
@@ -46,10 +48,11 @@ export async function reviewedRuntimePolicy(input: {
       && !isServiceRendererModelManifest(staged.manifest.runtimeManifest, item.id)
     || !input.current()
   ) throw new Error('renderer-reviewed-model-policy-unavailable')
-  const records = selected.map(choice =>
-    normalizePermissionPolicyRecordV2({
-      $schema: CORDISX_PERMISSION_POLICY_SCHEMA_V2,
-      schemaVersion: 2,
+  const records = selected.map(choice => {
+    const hostDom = isHostDomPermissionCapability(choice.capability)
+    const raw = {
+      $schema: hostDom ? CORDISX_PERMISSION_POLICY_SCHEMA_V4 : CORDISX_PERMISSION_POLICY_SCHEMA_V2,
+      schemaVersion: hostDom ? 4 : 2,
       key: {
         profileId: decision.profileId,
         identity: decision.identity,
@@ -58,15 +61,14 @@ export async function reviewedRuntimePolicy(input: {
         securityFingerprint: choice.securityFingerprint,
       },
       policy: 'allow-persistent',
-    })
-  )
+    }
+    return hostDom ? normalizePermissionPolicyRecordV4(raw) : normalizePermissionPolicyRecordV2(raw)
+  })
   if (
     records.some(record =>
-      !ownerDeclaredRuntimePolicy({
-        manifest: staged.manifest.runtimeManifest,
-        pluginId: item.id,
-        record,
-      })
+      !(isPermissionPolicyRecordV4(record)
+        ? ownerDeclaredHostDomPolicy({ manifest: staged.manifest.runtimeManifest, pluginId: item.id, record })
+        : ownerDeclaredRuntimePolicy({ manifest: staged.manifest.runtimeManifest, pluginId: item.id, record }))
     )
   ) {
     throw new Error('renderer-reviewed-model-policy-unavailable')

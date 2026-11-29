@@ -55,7 +55,6 @@ export async function synchronizeServiceRendererPolicies(input: {
       || new Set(input.peers.map(item => item.peer.identity.rendererId)).size !== input.peers.length
       || input.peers.filter(item => item.origin).length > 1
     ) return fail()
-    const handoffId = randomBytes(32).toString('hex')
     const targets = input.peers.map(({ peer, origin, project }) => {
       if (peer.closed || !attachmentEqual(peer.scope, input.scope)) {
         throw new Error('renderer-permission-fleet-unavailable')
@@ -67,48 +66,57 @@ export async function synchronizeServiceRendererPolicies(input: {
         !attachmentEqual(before.identity, update.identity) || !attachmentEqual(before.identity, after.identity)
         || before.moduleGeneration !== update.moduleGeneration || before.moduleGeneration !== after.moduleGeneration
       ) throw new Error('renderer-permission-fleet-unavailable')
-      const changed = update.policies[0]
-      if (!changed) throw new Error('renderer-permission-fleet-unavailable')
-      const updateKeys = new Set(update.policies.map(persistedPermissionRecordKey))
-      const relevant = isPermissionPolicyRecordV2(changed)
-        ? (records: readonly CordisXPersistedPermissionPolicyRecord[]) =>
+      const v2 = update.policies.filter(isPermissionPolicyRecordV2)
+      const v3 = update.policies.filter(isPermissionPolicyRecordV3)
+      const v4 = update.policies.filter(isPermissionPolicyRecordV4)
+      if (v2.length + v3.length + v4.length !== update.policies.length) {
+        throw new Error('renderer-permission-fleet-unavailable')
+      }
+      const groups = [...(v2.length ? [v2] : []), ...(v3.length ? [v3] : []), ...v4.map(record => [record])]
+      if (!groups.length || origin && groups.length !== 1) throw new Error('renderer-permission-fleet-unavailable')
+      const payloads = groups.map(group => {
+        const changed = group[0]!
+        const keys = new Set(group.map(persistedPermissionRecordKey))
+        const relevant = (records: readonly CordisXPersistedPermissionPolicyRecord[]) =>
           records.filter(record =>
-            isPermissionPolicyRecordV2(record)
-            && updateKeys.has(persistedPermissionRecordKey(record))
+            isPermissionPolicyRecordV3(changed)
+              ? isPermissionPolicyRecordV3(record)
+              : record.schemaVersion === changed.schemaVersion && keys.has(persistedPermissionRecordKey(record))
           )
-        : isPermissionPolicyRecordV4(changed)
-        ? (records: readonly CordisXPersistedPermissionPolicyRecord[]) =>
-          records.filter(record =>
-            isPermissionPolicyRecordV4(record) && updateKeys.has(persistedPermissionRecordKey(record))
-          )
-        : (records: readonly CordisXPersistedPermissionPolicyRecord[]) => records.filter(isPermissionPolicyRecordV3)
-      const payload = parseStandalonePolicyHandoff({
-        rendererId: peer.identity.rendererId,
-        ownerGeneration: input.scope.generation,
-        handoffId,
-        requestId: input.requestId,
-        origin,
-        identity: before.identity,
-        moduleGeneration: before.moduleGeneration,
-        expected: relevant(before.policies),
-        updates: relevant(update.policies),
-        candidate: relevant(after.policies),
-      }, { profileId: input.scope.profileId, generation: input.scope.generation, rendererId: peer.identity.rendererId })
-      return { peer, payload }
-    })
-    if (!current()) return fail()
-    await Promise.all(targets.map(async ({ peer, payload }) => {
-      const receipt = await peer.request('permission-policy', payload)
-      if (
-        !current() || !attachmentEqual(receipt, {
+        return parseStandalonePolicyHandoff({
           rendererId: peer.identity.rendererId,
           ownerGeneration: input.scope.generation,
-          handoffId,
+          handoffId: randomBytes(32).toString('hex'),
           requestId: input.requestId,
-          moduleGeneration: payload.moduleGeneration,
-          adopted: true,
+          origin,
+          identity: before.identity,
+          moduleGeneration: before.moduleGeneration,
+          expected: relevant(before.policies),
+          updates: relevant(update.policies),
+          candidate: relevant(after.policies),
+        }, {
+          profileId: input.scope.profileId,
+          generation: input.scope.generation,
+          rendererId: peer.identity.rendererId,
         })
-      ) throw new Error('renderer-permission-fleet-unavailable')
+      })
+      return { peer, payloads }
+    })
+    if (!current()) return fail()
+    await Promise.all(targets.map(async ({ peer, payloads }) => {
+      for (const payload of payloads) {
+        const receipt = await peer.request('permission-policy', payload)
+        if (
+          !current() || !attachmentEqual(receipt, {
+            rendererId: peer.identity.rendererId,
+            ownerGeneration: input.scope.generation,
+            handoffId: payload.handoffId,
+            requestId: input.requestId,
+            moduleGeneration: payload.moduleGeneration,
+            adopted: true,
+          })
+        ) throw new Error('renderer-permission-fleet-unavailable')
+      }
     }))
     return current() || fail()
   } catch {

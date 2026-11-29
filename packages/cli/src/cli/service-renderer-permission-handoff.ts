@@ -3,7 +3,6 @@ import { attachmentEqual } from '../launcher/renderer-lifecycle-peer.js'
 import type { ServiceRendererLifecycle } from '../launcher/service-renderer-lifecycle.js'
 import {
   type CordisXPersistedPermissionPolicyRecord,
-  isPermissionPolicyRecordV2,
   mergePersistedPermissionPolicies,
   normalizePersistedPermissionPolicyRecord,
 } from '../permission-persistence.js'
@@ -221,7 +220,7 @@ async function reserve(
   })
   const writer = cohort.find(item => item.id === origin.rendererId)
   if (
-    changes.length === 0 || changes.length > (changes.every(isPermissionPolicyRecordV2) ? 24 : 2)
+    changes.length === 0 || changes.length > 24
     || adapterTarget === undefined && (!writer?.target || cohort.length === 0)
     || adapterTarget !== undefined && (writer !== undefined || !adapterTarget.isCurrent()
         || !origin.additionalPeers?.some(peer => peer.identity.rendererId === origin.rendererId))

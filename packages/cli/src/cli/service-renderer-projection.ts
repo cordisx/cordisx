@@ -1,6 +1,7 @@
 import { CORDISX_PLUGIN_MANIFEST_SCHEMA_V1 } from '../platform-contracts.js'
 import { CORDISX_PLUGIN_MANIFEST_SCHEMA_V16 } from '../channel-exact-request-permissions.js'
 import type { PluginRuntimeMutation } from '../launcher/plugin-lifecycle-model.js'
+import { usesIsolatedWorker } from '../launcher/plugin-lifecycle-model.js'
 import { attachmentEqual, type RendererAttachmentIdentity } from '../launcher/renderer-lifecycle-peer.js'
 import { loadStagedPluginPackage, stagedPluginModulePath } from '../launcher/plugin-package.js'
 import type { CordisXConfigPlugin } from '../launcher/config.js'
@@ -294,11 +295,14 @@ export function createServiceRendererProjector(input: {
       ...(mutation.runtimeArtifactLease === undefined ? [] : [mutation.runtimeArtifactLease]),
       ...(mutation.runtimeArtifactLeases ?? []),
     ].map(lease => [lease.leaseId, lease])).values()]
+    const graphPackages = new Set(
+      [...packages].filter(([, staged]) => !usesIsolatedWorker(staged.manifest.runtimeManifest)).map(([id]) => id),
+    )
     if (
-      leases.length !== packages.size || new Set(leases.map(lease => lease.pluginId)).size !== leases.length
+      leases.length !== graphPackages.size || new Set(leases.map(lease => lease.pluginId)).size !== leases.length
       || leases.some(lease => {
         const item = after.plugins.find(plugin => plugin.id === lease.pluginId)
-        return !packages.has(lease.pluginId) || !item?.enabled || item.moduleGeneration !== lease.moduleGeneration
+        return !graphPackages.has(lease.pluginId) || !item?.enabled || item.moduleGeneration !== lease.moduleGeneration
       })
     ) throw new Error('renderer-projection-graphs-unavailable')
     const packageProjection = target === undefined ? {} : {

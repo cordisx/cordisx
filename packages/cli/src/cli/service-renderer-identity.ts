@@ -496,7 +496,8 @@ export class ServiceRendererIdentityProjection {
     for (const raw of records) {
       const record = normalizePersistedPermissionPolicyRecord(raw)
       if (
-        records.length > 2 && !isPermissionPolicyRecordV2(record) || record.key.profileId !== context.profileId
+        records.length > 2 && !isPermissionPolicyRecordV2(record) && !isPermissionPolicyRecordV4(record)
+        || record.key.profileId !== context.profileId
         || record.key.identity.pluginId !== pluginId || record.key.identity.source !== alias
       ) throw new Error('renderer-identity-unavailable')
       if (isPermissionPolicyRecordV2(record)) {
