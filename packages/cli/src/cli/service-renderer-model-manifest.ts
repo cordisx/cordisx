@@ -3,7 +3,6 @@ import { serviceRendererReviewedInstallCapabilities } from '../service-renderer-
 import { isRuntimeExactRequestDeclaration } from '../runtime-exact-request-permissions.js'
 
 const unavailableOptional = new Set([
-  'tasks.control',
   'sessions.get',
   'sessions.read',
   'sessions.subscribe',

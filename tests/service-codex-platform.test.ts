@@ -13,6 +13,10 @@ it('routes task operations through the Channel-owned backend without starting an
         thread: { id: 'session-1', cwd: params.cwd, modelProvider: params.modelProvider },
       }
     }
+    if (method === 'thread/read') {
+      return { thread: { id: params.threadId, cwd: directory, modelProvider: 'provider-b', turns: [] } }
+    }
+    if (method === 'thread/archive') return {}
     if (method === 'turn/start') return { turn: { id: 'turn-1' } }
     throw new Error('unexpected request')
   })
@@ -32,7 +36,7 @@ it('routes task operations through the Channel-owned backend without starting an
       value: { models: [{ ref: { providerId: 'provider-b', modelId: 'model-b' } }] },
     })
     expect(platform.status().supportedCapabilities).toContain('tasks.create')
-    expect(platform.status().supportedCapabilities).not.toContain('tasks.control')
+    expect(platform.status().supportedCapabilities).toContain('tasks.control')
     const created = await platform.createTask({
       model: { providerId: 'provider-b', modelId: 'model-b' },
       cwd: directory,
@@ -42,6 +46,11 @@ it('routes task operations through the Channel-owned backend without starting an
       value: { ref: { providerId: 'provider-b', remoteSessionId: 'session-1' } },
     })
     if (!created.ok) throw new Error('fixture task was not created')
+    expect(await platform.controlTask({ session: created.value.ref, action: 'archive' })).toMatchObject({
+      ok: true,
+      value: { action: 'archive', session: { ref: created.value.ref, state: 'archived' } },
+    })
+    expect(nativeRequest).toHaveBeenCalledWith('thread/archive', { threadId: 'session-1' })
     expect(await platform.submitTurn({ session: created.value.ref, message: 'hello' })).toMatchObject({
       ok: true,
       value: { turnId: 'turn-1' },

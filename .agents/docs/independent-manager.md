@@ -197,10 +197,11 @@ and catalog paths remain private. Listing a model does not establish a live
 provider connection or enable selection through a native adapter.
 
 A verified service-free browser graph can use the service model and task
-catalogs, task content reads and creation, and turn submission and control
+catalogs, task content reads, creation and control, and turn submission and control
 under its declared permissions. These supported capabilities may be approved
 during Web installation. Only model and task catalog reads can run while the
 candidate is being staged; other operations are available only after admission.
+Task control uses a one-time approval for the selected task.
 Other required runtime capabilities and unsupported plugin graphs are not
 admitted by this path.
 

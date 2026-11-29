@@ -30,12 +30,13 @@ export class BrowserPlatformTasksBridge {
   }
 
   async run<Value>(
-    operation: 'models' | 'list' | 'read' | 'create' | 'submit' | 'control-turn',
+    operation: 'models' | 'list' | 'read' | 'create' | 'control-task' | 'submit' | 'control-turn',
     token: string,
     authorizationRequestId: string,
     input: unknown,
   ): Promise<CordisXPlatformResult<Value>> {
-    const unavailable = operation === 'create' || operation === 'submit' || operation === 'control-turn'
+    const unavailable = operation === 'create' || operation === 'control-task' || operation === 'submit'
+        || operation === 'control-turn'
       ? {
         ok: false as const,
         error: {

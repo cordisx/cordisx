@@ -15,11 +15,13 @@ it('binds task reads and dispatches to the exact approved target and does not re
     schemaVersion: 13,
     id: 'demo',
     services: [],
-    capabilities: ['tasks.content.read', 'tasks.create', 'turns.submit', 'turns.control'].map(name => ({
-      name,
-      required: false,
-      scope: { runtime: 'exact-request' },
-    })),
+    capabilities: ['tasks.content.read', 'tasks.create', 'tasks.control', 'turns.submit', 'turns.control'].map(
+      name => ({
+        name,
+        required: false,
+        scope: { runtime: 'exact-request' },
+      }),
+    ),
   }
   const staged = {
     digest,
@@ -53,10 +55,15 @@ it('binds task reads and dispatches to the exact approved target and does not re
     ok: true as const,
     value: { action: 'interrupt', session: ref, turnId: 'turn-1' },
   }))
+  const controlTask = vi.fn(async () => ({
+    ok: true as const,
+    value: { action: 'archive' as const, session: { ...summary, state: 'archived' as const } },
+  }))
   const adapter = {
     listModels: async () => ({ ok: true, value: { models: [{ ref: summary.model }] } }),
     readTask: async () => ({ ok: true, value: { ...summary, turns: [{ id: 'turn-previous' }] } }),
     createTask,
+    controlTask,
     submitTurn,
     controlTurn,
   }
@@ -137,6 +144,17 @@ it('binds task reads and dispatches to the exact approved target and does not re
     })
     expect(controlTurn).toHaveBeenCalledOnce()
     expect(await run('stop-1', 'control-turn', stop)).toMatchObject({ value: { ok: false } })
+    const archive = { session: ref, action: 'archive' }
+    approve('archive-1', 'control-task', archive)
+    expect(await run('archive-1', 'control-task', archive)).toMatchObject({
+      value: { ok: true, value: { action: 'archive', session: { ref } } },
+    })
+    expect(await run('archive-1', 'control-task', archive)).toMatchObject({ value: { ok: false } })
+    expect(controlTask).toHaveBeenCalledOnce()
+    approve('archive-2', 'control-task', archive)
+    expect(await run('archive-2', 'control-task', { ...archive, session: { ...ref, remoteSessionId: 'other' } }))
+      .toMatchObject({ value: { ok: false } })
+    expect(controlTask).toHaveBeenCalledOnce()
     createTask.mockImplementationOnce(async () => {
       throw new Error('connection lost after dispatch')
     })

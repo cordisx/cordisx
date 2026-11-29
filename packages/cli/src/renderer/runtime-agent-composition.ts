@@ -592,6 +592,8 @@ export const runRuntimeStage4077 = async (runtimeScope: RuntimeClosureScope, sig
             runtimeScope.ownerDocumentBroker()!.runTask(identity, moduleGeneration, requestId, 'read', input),
           createOwnerTask: (identity, moduleGeneration, requestId, input) =>
             runtimeScope.ownerDocumentBroker()!.runTask(identity, moduleGeneration, requestId, 'create', input),
+          controlOwnerTask: (identity, moduleGeneration, requestId, input) =>
+            runtimeScope.ownerDocumentBroker()!.runTask(identity, moduleGeneration, requestId, 'control-task', input),
           submitOwnerTurn: (identity, moduleGeneration, requestId, input) =>
             runtimeScope.ownerDocumentBroker()!.runTask(identity, moduleGeneration, requestId, 'submit', input),
           controlOwnerTurn: (identity, moduleGeneration, requestId, input) =>

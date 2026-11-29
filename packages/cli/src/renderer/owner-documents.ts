@@ -463,7 +463,7 @@ export class CordisXOwnerDocumentBroker {
     identity: { readonly id: string; readonly source: string },
     moduleGeneration: string,
     requestId: string,
-    operation: 'read' | 'create' | 'submit' | 'control-turn',
+    operation: 'read' | 'create' | 'control-task' | 'submit' | 'control-turn',
     input: unknown,
   ): Promise<import('../contracts.js').CordisXPlatformResult<Value>> {
     const token = this.#bindings.get(identityKey(identity, moduleGeneration))

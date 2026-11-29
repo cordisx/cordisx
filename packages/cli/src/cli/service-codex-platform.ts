@@ -21,6 +21,9 @@ const methods = new Set([
   'thread/start',
   'thread/fork',
   'thread/resume',
+  'thread/archive',
+  'thread/unarchive',
+  'thread/delete',
   'turn/start',
   'turn/steer',
   'turn/interrupt',
@@ -122,7 +125,7 @@ export function createServiceCodexPlatform(input: {
           hostId: 'cordisx-service',
           hostName: 'CordisX Service',
           supportedCapabilities: status.supportedCapabilities.filter(value =>
-            value !== 'tasks.control' && value !== 'turns.introduce' && value !== 'approvals.decide'
+            value !== 'turns.introduce' && value !== 'approvals.decide'
           ),
         }
         : {

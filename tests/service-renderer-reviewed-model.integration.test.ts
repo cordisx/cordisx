@@ -62,7 +62,7 @@ async function localModelPackageV13(root: string): Promise<string> {
 
 async function localModelAndTaskPackage(
   root: string,
-  capability: 'tasks.catalog.read' | 'tasks.create',
+  capability: 'tasks.catalog.read' | 'tasks.create' | 'tasks.control',
 ): Promise<string> {
   const source = await localPackageV5(root, false, false)
   const runtimeFile = path.join(source, 'runtime.json')
@@ -70,7 +70,11 @@ async function localModelAndTaskPackage(
   runtime.capabilities.push({
     name: capability,
     required: true,
-    scope: capability === 'tasks.create' ? { providers: ['codex'], cwdRoots: [root] } : { providers: ['codex'] },
+    scope: capability === 'tasks.create'
+      ? { providers: ['codex'], cwdRoots: [root] }
+      : capability === 'tasks.control'
+      ? { sessions: [{ providerId: 'codex', remoteSessionId: 'allowed' }] }
+      : { providers: ['codex'] },
   })
   const text = JSON.stringify(runtime)
   const packageFile = path.join(source, 'cordisx-package.json')
@@ -108,6 +112,13 @@ it.each(
       failAdoption: false,
       version: 5,
     },
+    {
+      choice: 'allow-persistent',
+      taskChoice: 'allow-once',
+      taskCapability: 'tasks.control',
+      failAdoption: false,
+      version: 5,
+    },
   ] as const,
 )(
   'reviews model $choice and task $taskChoice $taskCapability grants, adoption failure $failAdoption and manifest v$version',
@@ -124,6 +135,7 @@ it.each(
     let activeBroker: PermissionBroker | undefined
     let disposeRendering: (() => Promise<void>) | undefined
     let runPlatformCreate: (() => Promise<unknown>) | undefined
+    let runPlatformControl: (() => Promise<unknown>) | undefined
     const proof = new ManagerPermissionProofAuthority({
       profileId: 'default',
       generation: 'fixture-owner',
@@ -287,6 +299,12 @@ it.each(
         }],
       })
       let creations = 0
+      let controls = 0
+      const session = {
+        ref: { providerId: 'codex', remoteSessionId: 'allowed' },
+        model: { providerId: 'codex', modelId: 'model-a' },
+        cwd: f.root,
+      }
       const taskPlatform = {
         listModels: async () => ({
           ok: true,
@@ -306,6 +324,11 @@ it.each(
               cwd: input.cwd,
             },
           }
+        },
+        readTask: async () => ({ ok: true, value: { ...session, turns: [] } }),
+        controlTask: async () => {
+          controls++
+          return { ok: true, value: { action: 'archive', session: { ...session, state: 'archived' } } }
         },
         withExactProviderGeneration: async (_provider: string, execute: (adapter: any) => Promise<unknown>) =>
           await execute(taskPlatform),
@@ -387,6 +410,8 @@ it.each(
             },
             createOwnerTask: async (owner, generation, requestId, input) =>
               await documents.runTask(owner, generation, requestId, 'create', input),
+            controlOwnerTask: async (owner, generation, requestId, input) =>
+              await documents.runTask(owner, generation, requestId, 'control-task', input),
           })
           disposeRendering = async () => {
             await fiber.dispose()
@@ -415,19 +440,24 @@ it.each(
             })
             expect(await documents.listModels(identity, binding.moduleGeneration, authorizationRequestId, {}))
               .toMatchObject({ ok: false })
-            if (taskChoice && taskCapability === 'tasks.create') {
+            if (taskChoice && (taskCapability === 'tasks.create' || taskCapability === 'tasks.control')) {
               const request = JSON.stringify({
                 version: 1,
                 requestId: 'candidate-create',
                 token: binding.token,
                 authorizationRequestId: 'activation-task',
-                operation: 'create',
-                input: { cwd: f.root, model: { providerId: 'codex', modelId: 'model-a' } },
+                operation: taskCapability === 'tasks.create' ? 'create' : 'control-task',
+                input: taskCapability === 'tasks.create'
+                  ? { cwd: f.root, model: { providerId: 'codex', modelId: 'model-a' } }
+                  : { session: session.ref, action: 'archive' },
               })
               expect(await f.sessions.call(f.invocation, 'fixture-tasks', request)).toEqual({ status: 'unavailable' })
               expect(creations).toBe(0)
+              expect(controls).toBe(0)
               runPlatformCreate = async () =>
                 await ctx.platform.tasks.create({ cwd: f.root, model: { providerId: 'codex', modelId: 'model-a' } })
+              runPlatformControl = async () =>
+                await ctx.platform.tasks.control({ session: session.ref, action: 'archive' })
               keepRendering = true
             } else if (taskChoice && taskDuringStage) {
               const request = (requestId: string) =>
@@ -542,6 +572,11 @@ it.each(
           expect(created, JSON.stringify(created)).toMatchObject({ ok: true, value: { status: 'created' } })
           expect(await runPlatformCreate!()).toMatchObject({ ok: taskChoice === 'allow-persistent' })
           expect(creations).toBe(taskChoice === 'allow-persistent' ? 2 : 1)
+        } else if (taskCapability === 'tasks.control') {
+          const controlled = await runPlatformControl!()
+          expect(controlled, JSON.stringify(controlled)).toMatchObject({ ok: true, value: { action: 'archive' } })
+          expect(await runPlatformControl!()).toMatchObject({ ok: false })
+          expect(controls).toBe(1)
         } else {
           expect(await activeTask('active-task-1')).toMatchObject({
             status: 'ok',

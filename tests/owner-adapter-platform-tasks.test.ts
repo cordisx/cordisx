@@ -35,6 +35,10 @@ it('consumes a signed native task authorization in the service for the approved 
       name: 'models.read',
       required: false,
       scope: { providers: ['codex'] },
+    }, {
+      name: 'tasks.control',
+      required: false,
+      scope: { runtime: 'exact-request' },
     }],
   }
   const staged = {
@@ -79,7 +83,16 @@ it('consumes a signed native task authorization in the service for the approved 
   const model = { providerId: 'codex', modelId: 'model-1' }
   const ref = { providerId: 'codex', remoteSessionId: 'session-1' }
   const create = vi.fn(async () => ({ ok: true as const, value: { ref, model, cwd: '/work' } }))
-  const adapter = { listModels: async () => ({ ok: true, value: { models: [{ ref: model }] } }), createTask: create }
+  const control = vi.fn(async () => ({
+    ok: true as const,
+    value: { action: 'archive' as const, session: { ref, model, cwd: '/work', state: 'archived' as const } },
+  }))
+  const adapter = {
+    listModels: async () => ({ ok: true, value: { models: [{ ref: model }] } }),
+    createTask: create,
+    readTask: async () => ({ ok: true, value: { ref, model, cwd: '/work', turns: [] } }),
+    controlTask: control,
+  }
   const platform = {
     listModels: adapter.listModels,
     withExactProviderGeneration: async (_id: string, operation: (value: unknown) => unknown) =>
@@ -230,6 +243,46 @@ it('consumes a signed native task authorization in the service for the approved 
       ),
     )
       .toMatchObject({ ok: true, value: { models: [{ ref: model }] } })
+    const controlPlan = buildPermissionAuthorizationPlanV2({
+      planId: 'control-1',
+      operation: 'runtime',
+      profileId,
+      identity: { pluginId: identity.id, source: identity.source },
+      binding: { operationId: 'control-1', requestId: 'control-1', runtimeGeneration: generation, moduleGeneration },
+      declarations: [{ name: 'tasks.control', required: false, scope: { sessions: [ref] } }],
+      policies: [],
+      contextFor: () => ({
+        operation: 'runtime',
+        providerKind: 'current-connection',
+        providerTrust: 'configured',
+        availability: 'supported',
+      }),
+    }, new CapabilityRiskCatalog())
+    const controlView = new PermissionAuthorizationViewModel(controlPlan)
+    controlView.select('tasks.control', 'allow-once')
+    const controlChoice = controlView.confirm()
+    if (controlChoice.status !== 'confirmed' || controlChoice.decision.schemaVersion !== 2) {
+      throw new Error('fixture failed')
+    }
+    const controlSigned = await signer.signRuntimeOnce('control-1', controlPlan, controlChoice.decision)
+    await permission({
+      kind: 'permission-once',
+      requestId: 'control-1',
+      record: controlSigned.record,
+      decision: controlSigned.decision,
+      proof: { keyId, proof: controlSigned.proof },
+    }, context)
+    const controlPayload = JSON.stringify({
+      version: 1,
+      requestId: 'control-call',
+      authorizationRequestId: 'control-1',
+      token,
+      operation: 'control-task',
+      input: { action: 'archive', session: ref },
+    })
+    expect(await tasks(controlPayload, context)).toMatchObject({ ok: true, value: { action: 'archive' } })
+    expect(await tasks(controlPayload, context)).toMatchObject({ ok: false })
+    expect(control).toHaveBeenCalledOnce()
   } finally {
     controller.abort()
     signer.close()

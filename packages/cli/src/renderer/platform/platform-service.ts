@@ -241,6 +241,12 @@ export interface CordisXPlatformServiceOptions {
     requestId: string,
     input: CordisXTaskCreateInput,
   ) => Promise<CordisXPlatformResult<CordisXSessionCreateOutcome>>
+  readonly controlOwnerTask?: (
+    identity: CordisXPluginIdentity,
+    moduleGeneration: string,
+    requestId: string,
+    input: CordisXTaskControlInput,
+  ) => Promise<CordisXPlatformResult<CordisXTaskControlOutcome>>
   readonly submitOwnerTurn?: (
     identity: CordisXPluginIdentity,
     moduleGeneration: string,
@@ -697,15 +703,16 @@ export class CordisXPlatformService extends Service implements CordisXPlatform {
     ) {
       return failure('invalid-request', 'task control input is invalid')
     }
+    const owner = optionsFor(this).controlOwnerTask
     const exact = this.runtimeExact('tasks.control', token)
-    if (exact && !exactBound) {
+    if (exact && !exactBound && !owner) {
       const bound = this.exactGeneration(
         input.session.providerId,
         async current => await this.controlTask(input, token, invocation, current, true),
       )
       return bound === undefined ? safeAdapterFailure() : await this.guarded(async () => await bound)
     }
-    if (exact) {
+    if (exact && !owner) {
       const target = await this.guarded(async () => await adapter.readTask({ session: input.session }))
       if (!target.ok) return target
       if (!sameSession(target.value.ref, input.session)) return safeAdapterFailure()
@@ -716,6 +723,13 @@ export class CordisXPlatformService extends Service implements CordisXPlatform {
     }, token)
     if (!grant.ok) return grant
     invocation?.dispatch()
+    const options = optionsFor(this)
+    const ownerIdentity = token === undefined ? pluginIdentity(this.ctx) : options.console?.owner(token)
+    if (owner && ownerIdentity && grant.value.moduleGeneration && grant.value.ownerRequestId) {
+      return await this.guarded(async () =>
+        await owner(ownerIdentity, grant.value.moduleGeneration!, grant.value.ownerRequestId!, input)
+      )
+    }
     const scope = await this.ensureSessionScope(grant.value, input.session)
     if (!scope.ok) return scope
     return await this.guarded(async () => await adapter.controlTask(input))

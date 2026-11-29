@@ -100,6 +100,7 @@ class StandaloneModelStatusAdapter extends UnavailableCodexHostAdapter {
             'tasks.catalog.read' as const,
             'tasks.content.read' as const,
             'tasks.create' as const,
+            'tasks.control' as const,
             'turns.submit' as const,
             'turns.control' as const,
           ]

@@ -2,6 +2,7 @@ import type {
   CordisXModelsListInput,
   CordisXPlatformCapability,
   CordisXPlatformSessionRef,
+  CordisXTaskControlInput,
   CordisXTaskCreateInput,
   CordisXTaskReadInput,
   CordisXTasksListInput,
@@ -51,6 +52,12 @@ export type ServiceTaskRequest =
     readonly kind: 'create'
     readonly capability: 'tasks.create'
     readonly input: CordisXTaskCreateInput
+    readonly requested: RequestedScope
+  }
+  | {
+    readonly kind: 'control-task'
+    readonly capability: 'tasks.control'
+    readonly input: CordisXTaskControlInput
     readonly requested: RequestedScope
   }
   | {
@@ -154,18 +161,29 @@ export function parseServiceTaskRequest(kind: unknown, value: unknown): ServiceT
       requested: { providerId: modelRef.providerId, model: modelRef, cwd },
     }
   }
-  if (kind === 'read' || kind === 'submit' || kind === 'control-turn') {
+  if (kind === 'read' || kind === 'submit' || kind === 'control-turn' || kind === 'control-task') {
     only(
       input,
       kind === 'read'
         ? ['session']
         : kind === 'submit'
         ? ['session', 'message']
+        : kind === 'control-task'
+        ? ['session', 'action']
         : ['session', 'action', 'turnId', 'message'],
     )
     const ref = session(input.session)
     const requested = { providerId: ref.providerId, session: ref }
     if (kind === 'read') return { kind, capability: 'tasks.content.read', input: { session: ref }, requested }
+    if (kind === 'control-task') {
+      if (!['continue', 'fork', 'archive', 'restore', 'delete'].includes(String(input.action))) return invalid()
+      return {
+        kind,
+        capability: 'tasks.control',
+        input: { session: ref, action: input.action as CordisXTaskControlInput['action'] },
+        requested,
+      }
+    }
     if (kind === 'control-turn') {
       if (
         !['steer', 'interrupt'].includes(String(input.action))
@@ -208,7 +226,7 @@ export async function executeServiceTaskRequest(input: {
   readonly scope: CordisXPermissionScopeV2
   readonly platform: Pick<
     CordisXPlatformAdapter,
-    'listTasks' | 'listModels' | 'readTask' | 'createTask' | 'submitTurn' | 'controlTurn'
+    'listTasks' | 'listModels' | 'readTask' | 'createTask' | 'controlTask' | 'submitTurn' | 'controlTurn'
   >
   readonly current: () => boolean
   readonly markEffect: () => void
@@ -297,6 +315,23 @@ export async function executeServiceTaskRequest(input: {
   ) return unavailable
   if (request.kind === 'read') return target
   input.markEffect()
+  if (request.kind === 'control-task') {
+    const result = await platform.controlTask(request.input)
+    if (!result.ok || result.value.action !== request.input.action) return uncertain
+    if (result.value.action === 'delete') {
+      return result.value.deleted === true && result.value.session.providerId === request.input.session.providerId
+          && result.value.session.remoteSessionId === request.input.session.remoteSessionId
+        ? result
+        : uncertain
+    }
+    const updated = result.value.session
+    if (
+      updated.ref.providerId !== request.input.session.providerId
+      || request.input.action !== 'fork' && updated.ref.remoteSessionId !== request.input.session.remoteSessionId
+      || !scopeAllows(scope, { ...request.requested, cwd: updated.cwd })
+    ) return uncertain
+    return result
+  }
   const result = request.kind === 'submit'
     ? await platform.submitTurn(request.input)
     : await platform.controlTurn(request.input)

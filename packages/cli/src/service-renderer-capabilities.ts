@@ -9,6 +9,7 @@ export const serviceRendererReviewedInstallCapabilities: ReadonlySet<string> = n
   ...serviceRendererReviewedReadCapabilities,
   'tasks.content.read',
   'tasks.create',
+  'tasks.control',
   'turns.submit',
   'turns.control',
 ])
