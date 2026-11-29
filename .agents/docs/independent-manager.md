@@ -311,6 +311,9 @@ its short-lived recovery grant; the owner must confirm that the old renderer
 and its resources have retired before admitting a replacement. Writes and
 lifecycle commands are not replayed. Explicit denial, an in-flight write, or an
 unconfirmed result still prevents this recovery.
+Once retirement begins, the grant remains eligible for up to five minutes and
+the tab retries a safe transport interruption with bounded backoff. A service
+restart that loses the owner's in-memory grant still requires a new entry.
 If the response to the one-time Marketplace startup migration is lost while a
 tab is leaving, that tab may request recovery without replaying the migration.
 The owner must still confirm that the previous renderer and any write have

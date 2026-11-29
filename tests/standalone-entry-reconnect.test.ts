@@ -17,7 +17,7 @@ afterEach(() => {
   mocks.startup.mockReset()
 })
 
-function setup() {
+function setup(staysRecovering = false) {
   vi.useFakeTimers()
   const dom = new JSDOM('<!doctype html><html><body></body></html>', { url: 'http://localhost/?host=1' })
   vi.stubGlobal('window', dom.window)
@@ -44,7 +44,10 @@ function setup() {
     const index = clients.length
     const close = vi.fn(async () => {})
     clients.push({ unavailable: onUnavailable, close })
-    return { ready: index === 1 ? new Promise<boolean>(() => {}) : Promise.resolve(true), close }
+    return {
+      ready: index === 1 || staysRecovering && index > 0 ? new Promise<boolean>(() => {}) : Promise.resolve(true),
+      close,
+    }
   })
   return { dom, clients, surfaces }
 }
@@ -66,6 +69,23 @@ it.each([
     await vi.advanceTimersByTimeAsync(500)
     expect(clients).toHaveLength(3)
     expect(dom.window.document.documentElement.dataset.cordisxManagerReady).toBe('true')
+  } finally {
+    dom.window.close()
+  }
+})
+
+it('continues a safe reconnect past forty attempts with a slower retry interval', async () => {
+  const { dom, clients } = setup(true)
+  try {
+    await import('../packages/cli/src/independent-manager/standalone-entry.js')
+    await vi.advanceTimersByTimeAsync(0)
+    clients[0]!.unavailable('refresh')
+    await vi.advanceTimersByTimeAsync(500)
+    for (let index = 1; index <= 45; index++) {
+      clients[index]!.unavailable('resume-interrupted')
+      await vi.advanceTimersByTimeAsync(index <= 5 ? 500 : 5_000)
+    }
+    expect(clients).toHaveLength(47)
   } finally {
     dom.window.close()
   }

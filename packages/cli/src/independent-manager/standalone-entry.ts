@@ -36,7 +36,7 @@ function start(): void {
     const retryable = reason === 'open-refused' || reason === 'open-interrupted'
       || reason === 'bootstrap-interrupted' || reason === 'resume-interrupted'
     if (
-      !stopped && (resume || retryable && retryCount < (recovering ? 40 : 1) && !startup.disposed)
+      !stopped && (resume || retryable && retryCount < (recovering ? 60 : 1) && !startup.disposed)
     ) {
       if (!resume) retryCount++
       // The client starts its confirmed-retirement close after this callback.
@@ -45,9 +45,10 @@ function start(): void {
         void manager.close().then(() => {
           if (stopped) return
           if (startup.disposed) startup = createStandaloneStartup(document)
+          const delay = recovering ? retryCount <= 5 ? 500 : 5_000 : 0
           setTimeout(() => {
             if (!stopped) start()
-          }, recovering ? 500 : 0)
+          }, delay)
         })
       })
       return

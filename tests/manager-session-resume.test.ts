@@ -62,7 +62,7 @@ it('rejects uncertain retirement, explicit revocation, and expired resume window
   expect(await grants.claim(revoked.id, cookie(revoked.cookie))).toBe('denied')
   const expired = grants.issue('c'.repeat(64))
   grants.park('c'.repeat(64), Promise.resolve(true))
-  await vi.advanceTimersByTimeAsync(30_001)
+  await vi.advanceTimersByTimeAsync(5 * 60_000 + 1)
   expect(await grants.claim(expired.id, cookie(expired.cookie))).toBe('denied')
 })
 
@@ -79,8 +79,18 @@ it('retires an intermediate session if its recovery window expires while issuanc
   const exchange = grants.exchange(grant.id, cookie(grant.cookie), 'b'.repeat(64), retire, retire, issue)
   await vi.advanceTimersByTimeAsync(0)
   expect(issue).toHaveBeenCalledOnce()
-  await vi.advanceTimersByTimeAsync(30_001)
+  await vi.advanceTimersByTimeAsync(5 * 60_000 + 1)
   deliver({ token: 'c'.repeat(64), resumeId: 'd'.repeat(64), cookie: 'fixture' })
   expect(await exchange).toBe('denied')
   expect(retire).toHaveBeenCalledExactlyOnceWith('c'.repeat(64))
+})
+
+it('can recover after a minute offline when retirement was confirmed', async () => {
+  vi.useFakeTimers()
+  const grants = new ManagerSessionResumeGrants()
+  const token = 'a'.repeat(64)
+  const issued = grants.issue(token)
+  grants.park(token, Promise.resolve(true))
+  await vi.advanceTimersByTimeAsync(60_000)
+  expect(await grants.claim(issued.id, cookie(issued.cookie))).toBe('accepted')
 })

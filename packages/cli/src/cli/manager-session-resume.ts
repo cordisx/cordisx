@@ -2,7 +2,8 @@ import { randomBytes, timingSafeEqual } from 'node:crypto'
 
 const idPattern = /^[a-f0-9]{64}$/u
 const cookieName = 'cordisx_manager_resume'
-const graceMs = 30_000
+// Keep a safely retired tab recoverable through a short network outage.
+const graceMs = 5 * 60_000
 const limit = 64
 
 type Grant = {
