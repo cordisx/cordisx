@@ -131,10 +131,10 @@ export function platformAdapterCapabilityProvider(
 
 /** Web's model catalog is provided by the shared CordisX service. */
 export function serviceModelCapabilityProvider(status: CordisXPlatformAdapterStatus): CordisXCapabilityProviderReport {
-  const available = status.mode !== 'unavailable' && status.supportedCapabilities.includes('models.read')
+  const available = status.mode !== 'unavailable' && status.supportedCapabilities.length > 0
   const reason = available
-    ? message('provider.service-models.supported', 'The CordisX service provides the model catalog.')
-    : message('provider.service-models.unavailable', 'The CordisX service model catalog is unavailable.')
+    ? message('provider.service-models.supported', 'The CordisX service provides these capabilities.')
+    : message('provider.service-models.unavailable', 'The CordisX service is unavailable.')
   return report({
     providerId: 'cordisx-service-models',
     providerName: message('provider.service-models.name', 'CordisX service'),

@@ -1,4 +1,5 @@
 import type {
+  CordisXModelsListInput,
   CordisXPlatformCapability,
   CordisXPlatformSessionRef,
   CordisXTaskCreateInput,
@@ -27,6 +28,12 @@ import { scopeAllows } from '../renderer/platform/platform-permission-types.js'
 import { withDeclaredRuntimeAskPolicies } from './permission-decision-history.js'
 
 export type ServiceTaskRequest =
+  | {
+    readonly kind: 'models'
+    readonly capability: 'models.read'
+    readonly input: CordisXModelsListInput
+    readonly requested: RequestedScope
+  }
   | {
     readonly kind: 'list'
     readonly capability: 'tasks.catalog.read'
@@ -77,6 +84,20 @@ const session = (value: unknown): CordisXPlatformSessionRef => {
 /** Validate request shape before touching the owner or native runtime. */
 export function parseServiceTaskRequest(kind: unknown, value: unknown): ServiceTaskRequest {
   const input = object(value)
+  if (kind === 'models') {
+    only(input, ['providerIds'])
+    if (
+      input.providerIds !== undefined && (!Array.isArray(input.providerIds) || input.providerIds.length > 32
+        || input.providerIds.some(id => !provider(id)) || new Set(input.providerIds).size !== input.providerIds.length)
+    ) invalid()
+    const list = input as CordisXModelsListInput
+    return {
+      kind,
+      capability: 'models.read',
+      input: list,
+      requested: list.providerIds === undefined ? {} : { providerIds: list.providerIds },
+    }
+  }
   if (kind === undefined || kind === 'list') {
     only(input, ['providerIds', 'cwd', 'searchTerm', 'cursor', 'limit'])
     if (
@@ -159,9 +180,23 @@ export async function executeServiceTaskRequest(input: {
   readonly markEffect: () => void
 }): Promise<unknown> {
   const { request, scope, platform, current } = input
-  const supportedScope = request.kind === 'create' ? ['providers', 'cwdRoots'] : ['providers', 'cwdRoots', 'sessions']
+  const supportedScope = request.kind === 'models'
+    ? ['providers']
+    : request.kind === 'create'
+    ? ['providers', 'cwdRoots']
+    : ['providers', 'cwdRoots', 'sessions']
   if (Object.keys(scope).some(key => !supportedScope.includes(key))) return unavailable
   if (!scopeAllows(scope, request.requested) || !current()) return unavailable
+  if (request.kind === 'models') {
+    const result = await platform.listModels(request.input)
+    if (!current()) return unavailable
+    return result.ok
+      ? {
+        ...result,
+        value: { ...result.value, models: result.value.models.filter(item => scopeAllows(scope, { model: item.ref })) },
+      }
+      : result
+  }
   if (request.kind === 'list') {
     const result = await platform.listTasks(request.input)
     if (!current()) return unavailable

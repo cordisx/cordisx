@@ -426,10 +426,12 @@ export class CordisXOwnerDocumentBroker {
     input: import('../contracts.js').CordisXModelsListInput,
   ): Promise<import('../contracts.js').CordisXPlatformResult<import('../contracts.js').CordisXModelPage>> {
     const token = this.#bindings.get(identityKey(identity, moduleGeneration))
-    if (!token || !this.#models) {
+    if (!token || !this.#models && !this.#tasks) {
       return { ok: false, error: { code: 'adapter-unavailable', message: 'Service model catalog unavailable' } }
     }
-    return await this.#models.list(token, requestId, input)
+    return this.#models
+      ? await this.#models.list(token, requestId, input)
+      : await this.#tasks!.run('models', token, requestId, input)
   }
 
   registerBindings(bindings: readonly OwnerDocumentPrincipalBinding[]): void {
@@ -437,7 +439,7 @@ export class CordisXOwnerDocumentBroker {
   }
 
   modelsAvailable(): boolean {
-    return this.#models !== undefined
+    return this.#models !== undefined || this.#tasks !== undefined
   }
 
   tasksAvailable(): boolean {

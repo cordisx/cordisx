@@ -285,6 +285,13 @@ export class OwnerAdapterClient {
     }
   }
 
+  async platformTasks(payload: string): Promise<unknown> {
+    if (this.closed || !this.admitted) throw new Error('adapter-owner-unavailable')
+    const result = valueOf(await this.request({ ...this.operation('platform-tasks'), payload }, this.controller.signal))
+    if (this.closed || !this.admitted) throw new Error('adapter-owner-result-unknown')
+    return result
+  }
+
   async modelServicesRead(): Promise<ModelServicesReadResult> {
     const unavailable = { status: 'rejected' as const, code: 'unavailable' as const }
     if (this.closed || !this.admitted) return unavailable

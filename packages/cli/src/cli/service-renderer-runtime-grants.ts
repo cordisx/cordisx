@@ -1,5 +1,6 @@
+import { createHash } from 'node:crypto'
 import type { CordisXPermissionPolicyRecordV2 } from '../permission-contracts.js'
-import { persistedPermissionRecordKey } from '../permission-persistence.js'
+import { type CordisXPersistedPermissionPolicyRecord, persistedPermissionRecordKey } from '../permission-persistence.js'
 import type { ManagerRendererChannelContext } from './manager-renderer-sessions.js'
 
 type Grant = {
@@ -7,6 +8,7 @@ type Grant = {
   readonly moduleGeneration: string
   readonly expires: number
   readonly current: () => boolean
+  readonly policyRevision?: string
 }
 
 type ActivationGrant = {
@@ -19,6 +21,11 @@ type ActivationGrant = {
   readonly consumedPeers: Set<string>
 }
 
+/** A one-time receipt expires if the service permission snapshot changes. */
+export function runtimeGrantPolicyRevision(records: readonly CordisXPersistedPermissionPolicyRecord[]): string {
+  return createHash('sha256').update(JSON.stringify(records)).digest('hex')
+}
+
 /** Owner-side one-use grants for a specific admitted renderer and request. */
 export class ServiceRendererRuntimeGrants {
   private readonly sessions = new WeakMap<AbortSignal, Map<string, Grant>>()
@@ -29,6 +36,7 @@ export class ServiceRendererRuntimeGrants {
     readonly record: CordisXPermissionPolicyRecordV2
     readonly moduleGeneration: string
     readonly current: () => boolean
+    readonly policyRevision?: string
     readonly initial?: true
   }): void {
     if (context.admitted !== true && input.initial !== true || context.signal.aborted || !input.current()) {
@@ -48,6 +56,7 @@ export class ServiceRendererRuntimeGrants {
       moduleGeneration: input.moduleGeneration,
       expires: now + 60_000,
       current: input.current,
+      ...(input.policyRevision === undefined ? {} : { policyRevision: input.policyRevision }),
     })
   }
 
@@ -55,6 +64,7 @@ export class ServiceRendererRuntimeGrants {
     readonly requestId: string
     readonly record: CordisXPermissionPolicyRecordV2
     readonly moduleGeneration: string
+    readonly policyRevision?: string
     readonly initial?: true
   }): boolean {
     const grants = this.sessions.get(context.signal)
@@ -65,6 +75,7 @@ export class ServiceRendererRuntimeGrants {
       return (context.admitted === true || input.initial === true) && !context.signal.aborted
         && grant.expires >= Date.now()
         && grant.moduleGeneration === input.moduleGeneration
+        && (grant.policyRevision === undefined || grant.policyRevision === input.policyRevision)
         && grant.key === persistedPermissionRecordKey(input.record) && grant.current()
     } catch {
       return false

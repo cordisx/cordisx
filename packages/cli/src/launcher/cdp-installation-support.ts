@@ -22,6 +22,7 @@ import { CHANNEL_CREDENTIAL_BINDING, CHANNEL_CREDENTIAL_RECEIVER } from './chann
 import { CONFIG_BINDING, CONFIG_RECEIVER } from './config-rpc.js'
 import { ICON_THEME_PREFERENCE_BINDING, ICON_THEME_PREFERENCE_RECEIVER } from './icon-theme-rpc.js'
 import { OWNER_DOCUMENT_BINDING, OWNER_DOCUMENT_RECEIVER } from './owner-document-rpc.js'
+import { PLATFORM_TASKS_BINDING } from './platform-tasks-cdp.js'
 import { PERMISSION_BINDING, PERMISSION_ONCE_BINDING, PERMISSION_RECEIVER } from './permission-rpc.js'
 import { PLUGIN_LIFECYCLE_BINDING, PLUGIN_LIFECYCLE_RECEIVER } from './plugin-lifecycle-rpc.js'
 import { MANAGEMENT_BINDING, MANAGEMENT_RECEIVER } from './management-rpc.js'
@@ -299,6 +300,7 @@ export interface InstalledScript {
   readonly ownerDocumentController?: AbortController
   readonly removeOwnerDocumentBindingListener?: () => void
   readonly ownerDocumentBindingInstalled: boolean
+  readonly platformTasksBindingInstalled?: boolean
   readonly serviceConfigController?: AbortController
   readonly removeServiceConfigBindingListener?: () => void
   readonly serviceConfigBindingInstalled: boolean
@@ -476,6 +478,7 @@ export function installedBindingNames(installed: InstalledScript): readonly stri
     ...(installed.historyBindingInstalled ? [AGENT_HISTORY_BINDING] : []),
     ...(installed.configBindingInstalled ? [CONFIG_BINDING] : []),
     ...(installed.ownerDocumentBindingInstalled ? [OWNER_DOCUMENT_BINDING] : []),
+    ...(installed.platformTasksBindingInstalled ? [PLATFORM_TASKS_BINDING] : []),
     ...(installed.serviceConfigBindingInstalled ? [SERVICE_CONFIG_BINDING] : []),
     ...(installed.credentialBindingInstalled ? [CHANNEL_CREDENTIAL_BINDING] : []),
     ...(installed.actionsBindingInstalled ? [CHANNEL_ACTIONS_BINDING] : []),
@@ -911,6 +914,9 @@ export async function uninstall(
         : []),
       ...(installed.ownerDocumentBindingInstalled
         ? [session.send('Runtime.removeBinding', { name: OWNER_DOCUMENT_BINDING })]
+        : []),
+      ...(installed.platformTasksBindingInstalled
+        ? [session.send('Runtime.removeBinding', { name: PLATFORM_TASKS_BINDING })]
         : []),
       ...(installed.serviceConfigBindingInstalled
         ? [session.send('Runtime.removeBinding', { name: SERVICE_CONFIG_BINDING })]

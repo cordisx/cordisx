@@ -18,6 +18,7 @@ import type { ServiceRendererBootstrap } from './service-renderer-bootstrap.js'
 import type { ServiceOwnerPermissionConsumers } from './service-owner-permission-consumers.js'
 import { loadStagedPluginPackage } from '../launcher/plugin-package.js'
 import type { CordisXConfig } from '../launcher/config.js'
+import { runtimeGrantPolicyRevision } from './service-renderer-runtime-grants.js'
 
 /** Owner-only native permission writes use the same profile and renderer barrier as Web. */
 export function createOwnerAdapterPermissionPolicy(input: {
@@ -190,6 +191,21 @@ export function createOwnerAdapterPermissionPolicy(input: {
           !context.current(false) || !await targetCurrent() || !attachmentEqual(expected, await input.loadPolicies())
           || origin && !origin.isCurrent()
         ) throw new Error('adapter-permission-unavailable')
+        if (genericOnce && operation.decision === 'allow-once' && isPermissionPolicyRecordV2(updates[0]!)) {
+          runtime.bootstrap.permissionAccess.runtimeOnceGrants.issue({
+            rendererId: context.rendererId,
+            profileId: input.profileId,
+            ownerGeneration: input.generation,
+            signal: context.signal,
+            admitted: true,
+          }, {
+            requestId: request.requestId,
+            record: updates[0]!,
+            moduleGeneration: target.moduleGeneration,
+            policyRevision: runtimeGrantPolicyRevision(expected),
+            current: () => context.live() && target!.isCurrent(),
+          })
+        }
         if (origin) {
           released = origin.release()
           if (!released) throw new Error('adapter-permission-unavailable')

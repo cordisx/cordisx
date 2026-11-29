@@ -155,7 +155,10 @@ export interface WatchInjectionOptions {
   readonly agentHistoryBridgeToken?: string
   readonly configBridge?: support.ConfigBridgeHandler
   readonly ownerDocuments?: support.OwnerDocumentBridgeHandler
-  readonly remoteOwnerDocuments?: { readonly request: (payload: unknown) => Promise<unknown> }
+  readonly remoteOwnerDocuments?: {
+    readonly request: (payload: unknown) => Promise<unknown>
+    readonly platformTasks?: (payload: string) => Promise<unknown>
+  }
   readonly remoteMarketplaceArtifact?: import('./marketplace-artifact-cdp.js').RemoteMarketplaceArtifactBinding
   readonly serviceConfigBridge?: support.ServiceConfigBridgeHandler
   readonly channelCredentialBridge?: support.ChannelCredentialBridgeHandler

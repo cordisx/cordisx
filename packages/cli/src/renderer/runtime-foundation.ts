@@ -655,7 +655,7 @@ export const createRuntimeExternalProviderStatuses = (runtimeScope: RuntimeClosu
 
 export const createRuntimeCapabilityAvailability = (runtimeScope: RuntimeClosureScope) =>
   new CapabilityAvailabilityRegistry([
-    runtimeScope.metadata()!.hostKind === 'standalone'
+    runtimeScope.metadata()!.hostKind === 'standalone' || runtimeScope.ownerDocumentBroker()!.tasksAvailable()
       ? serviceModelCapabilityProvider(runtimeScope.platformAdapter()!.status())
       : platformAdapterCapabilityProvider(runtimeScope.agentAdapter()!.status(), {
         providerId: 'desktop-current-connection',

@@ -91,6 +91,32 @@ describe('owner adapter sessions', () => {
     }
   })
 
+  it('allows service task requests only for an admitted native client', async () => {
+    const platformTasks = vi.fn(async () => ({ ok: true }))
+    const sessions = new OwnerAdapterSessions({
+      scope,
+      adapter: { appId: 'codex', adapterId: 'codex-desktop' },
+      snapshot: () => snapshot,
+      attach: async () => {},
+      ownerCurrent: () => true,
+      identify: async () => 'alive',
+      platformTasks,
+    })
+    try {
+      const opened = (await sessions.open(processIdentity))!
+      expect(await sessions.requestPlatformTasks(opened.sessionId, opened.grant, '{}')).toEqual({ available: false })
+      expect(await sessions.admit(opened.sessionId, opened.grant)).toBe(true)
+      expect(await sessions.requestPlatformTasks(opened.sessionId, opened.grant, '{}'))
+        .toMatchObject({ available: true, value: { ok: true } })
+      const reservation = sessions.reserve()
+      expect(await sessions.requestPlatformTasks(opened.sessionId, opened.grant, '{}')).toEqual({ available: false })
+      expect(reservation.release()).toBe(true)
+      expect(platformTasks).toHaveBeenCalledOnce()
+    } finally {
+      sessions.close()
+    }
+  })
+
   it('admits only a live process after it confirms the owner snapshot', async () => {
     const attach = vi.fn(async peer => {
       expect(await peer.request('synchronize', snapshot)).toEqual(snapshot)

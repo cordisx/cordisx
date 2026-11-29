@@ -198,7 +198,10 @@ export async function createOwnerAdapterNativeSession(input: {
       pluginArtifactOrigin: artifacts.origin,
       productionGraphBootstrap: graphBootstrap,
       agentHistoryBridgeToken: renderer.agentHistoryBridgeToken,
-      remoteOwnerDocuments: { request: async payload => await owner.documentBinding(payload) },
+      remoteOwnerDocuments: {
+        request: async payload => await owner.documentBinding(payload),
+        platformTasks: async payload => await owner.platformTasks(payload),
+      },
       remoteMarketplaceArtifact: { request: async (payload, signal) => await owner.artifact(payload, signal) },
       permissionPersistence: {
         configPath,

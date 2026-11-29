@@ -12,6 +12,7 @@ import { OwnerAdapterPermissionProof } from '../packages/cli/src/cli/owner-adapt
 import { createOwnerAdapterPermissionHistory } from '../packages/cli/src/cli/owner-adapter-permission-history.js'
 import { withDeclaredRuntimeAskPolicies } from '../packages/cli/src/cli/permission-decision-history.js'
 import { PermissionDecisionJournal } from '../packages/cli/src/cli/permission-decision-journal.js'
+import { ServiceRendererRuntimeGrants } from '../packages/cli/src/cli/service-renderer-runtime-grants.js'
 import { createStandalonePermissionSigner } from '../packages/cli/src/independent-manager/standalone-permission-signer.js'
 import { loadConfig } from '../packages/cli/src/launcher/config.js'
 import { CORDISX_PLUGIN_MANIFEST_SCHEMA_V14 } from '../packages/cli/src/launcher/latest-runtime-manifest.js'
@@ -107,7 +108,11 @@ it('requires the service to authorize an exact native runtime decision before us
           },
         },
       }) as never,
-    runtime: () => ({ bootstrap: {} as never, consumers: {} as never, fence: async () => ({} as never) }),
+    runtime: () => ({
+      bootstrap: { permissionAccess: { runtimeOnceGrants: new ServiceRendererRuntimeGrants() } } as never,
+      consumers: {} as never,
+      fence: async () => ({} as never),
+    }),
   })
   try {
     await handler({ kind: 'permission-key-register', keyId, key: signer.publicKey }, context)
@@ -247,7 +252,11 @@ it('records an exact runtime target without exposing its scope or changing older
         browserArtifact: {},
         manifest: { id: identity.id, version: '1.0.0', dependencies: [], runtimeManifest: manifest },
       }) as never,
-    runtime: () => ({ bootstrap: {} as never, consumers: {} as never, fence: async () => ({} as never) }),
+    runtime: () => ({
+      bootstrap: { permissionAccess: { runtimeOnceGrants: new ServiceRendererRuntimeGrants() } } as never,
+      consumers: {} as never,
+      fence: async () => ({} as never),
+    }),
   })
   const signed = async (requestId: string, providers: string[]) => {
     const plan = makePlan(providers)
@@ -392,7 +401,7 @@ it.skipIf(!archive)('attributes a declared runtime choice for the exact configur
       proof,
       configured: () => ({ config, signal: signal.signal }),
       runtime: () => ({
-        bootstrap: {} as never,
+        bootstrap: { permissionAccess: { runtimeOnceGrants: new ServiceRendererRuntimeGrants() } } as never,
         consumers: {} as never,
         fence: async () => ({
           rendererId,

@@ -30,15 +30,21 @@ export class BrowserPlatformTasksBridge {
   }
 
   async run<Value>(
-    operation: 'list' | 'read' | 'create' | 'submit',
+    operation: 'models' | 'list' | 'read' | 'create' | 'submit',
     token: string,
     authorizationRequestId: string,
     input: unknown,
   ): Promise<CordisXPlatformResult<Value>> {
-    const unavailable = {
-      ok: false as const,
-      error: { code: 'adapter-unavailable' as const, message: 'Service task catalog unavailable' },
-    }
+    const unavailable = operation === 'create' || operation === 'submit'
+      ? {
+        ok: false as const,
+        error: {
+          code: 'adapter-failure' as const,
+          message: 'The service could not confirm whether the task operation completed.',
+          retryable: false,
+        },
+      }
+      : { ok: false as const, error: { code: 'adapter-unavailable' as const, message: 'Service task unavailable' } }
     if (this.closed || this.pending.size >= 64) return unavailable
     const requestId = globalThis.crypto.randomUUID()
     if (this.pending.has(requestId)) return unavailable

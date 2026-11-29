@@ -578,13 +578,13 @@ export const runRuntimeStage4077 = async (runtimeScope: RuntimeClosureScope, sig
       broker: runtimeScope.broker()!,
       console: runtimeScope.pluginConsole()!,
       executionPlatform: runtimeScope.metadata()!.executionPlatform,
-      ...(runtimeScope.metadata()!.hostKind === 'standalone' && runtimeScope.ownerDocumentBroker()!.modelsAvailable()
+      ...(runtimeScope.ownerDocumentBroker()!.modelsAvailable()
         ? {
           listOwnerModels: (identity, moduleGeneration, requestId, input) =>
             runtimeScope.ownerDocumentBroker()!.listModels(identity, moduleGeneration, requestId, input),
         }
         : {}),
-      ...(runtimeScope.metadata()!.hostKind === 'standalone' && runtimeScope.ownerDocumentBroker()!.tasksAvailable()
+      ...(runtimeScope.ownerDocumentBroker()!.tasksAvailable()
         ? {
           listOwnerTasks: (identity, moduleGeneration, requestId, input) =>
             runtimeScope.ownerDocumentBroker()!.listTasks(identity, moduleGeneration, requestId, input),

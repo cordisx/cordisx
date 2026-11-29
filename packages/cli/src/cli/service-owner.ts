@@ -31,6 +31,7 @@ import { createManagerManagedServiceUIBridge } from './manager-managed-service-u
 import { startServiceModelApi } from '../launcher/service-model-api.js'
 import { createServiceRendererModels } from './service-renderer-models.js'
 import { createServiceRendererTasks } from './service-renderer-tasks.js'
+import { createOwnerAdapterPlatformTasks } from './owner-adapter-platform-tasks.js'
 import { createServiceTerminalProvider } from '../launcher/service-terminal-provider.js'
 import { reserveManagedServiceClients } from '../launcher/managed-service-client-reservation.js'
 import { createHeadlessCodexOperations } from '../launcher/headless-codex-operations.js'
@@ -404,6 +405,19 @@ export async function runServiceOwner(runtime: CordisXCliRuntime): Promise<void>
             configured: configured.plugins,
             snapshot: () => rendererLifecycle!.snapshot(),
           })
+          const platformTasks = createOwnerAdapterPlatformTasks({
+            homeDir,
+            profileId,
+            generation,
+            lifecycle: rendererLifecycle,
+            loadPolicies,
+            configured: () =>
+              ownerConfigured === undefined ? undefined : { config: ownerConfigured, signal: lifetime.signal },
+            runtime: () =>
+              channel?.platform && rendererBootstrap
+                ? { platform: channel.platform, grants: rendererBootstrap.permissionAccess.runtimeOnceGrants }
+                : undefined,
+          })
           nativeAdapters = new OwnerAdapterSessions({
             scope: rendererScope,
             adapter: { appId: 'codex', adapterId: 'codex-desktop' },
@@ -416,6 +430,7 @@ export async function runServiceOwner(runtime: CordisXCliRuntime): Promise<void>
               },
             }),
             document: documents,
+            platformTasks,
             modelServicesRead: async () => await readModelServices(configPath, environment),
             artifact: async (value, signal) => {
               const request = parseMarketplaceArtifactBindingRequest(value)

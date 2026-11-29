@@ -108,7 +108,7 @@ export function createServiceRendererTasks(input: {
                 },
               })
             let result: unknown
-            if (request.kind === 'list') {
+            if (request.kind === 'list' || request.kind === 'models') {
               result = await execute(input.platform)
             } else {
               if (!input.platform.withExactProviderGeneration) throw new Error('renderer-tasks-unavailable')

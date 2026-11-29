@@ -19,6 +19,7 @@ import { installPermissionCdpBinding } from './permission-cdp-binding.js'
 import type { NativeSubmissionInstallation } from './native-submission-composition.js'
 import { type AgentContextCdpOptions, installAgentContextCdpBinding } from './agent-context-cdp.js'
 import { observeComposerDiagnostics } from './composer-diagnostics.js'
+import { installRemotePlatformTasksBinding, PLATFORM_TASKS_BINDING } from './platform-tasks-cdp.js'
 import {
   installRemotePluginLifecycleBinding,
   type RemotePluginLifecycleBinding,
@@ -66,7 +67,10 @@ export async function install(
   observeRetirement?: (session: support.CdpSession) => Promise<CdpTargetRetirementObserver>,
   agentContext?: AgentContextCdpOptions,
   remoteLifecycle?: RemotePluginLifecycleBinding & { readonly runtime: support.CdpPluginLifecycleRuntime },
-  remoteOwnerDocuments?: { readonly request: (payload: unknown) => Promise<unknown> },
+  remoteOwnerDocuments?: {
+    readonly request: (payload: unknown) => Promise<unknown>
+    readonly platformTasks?: (payload: string) => Promise<unknown>
+  },
   remoteMarketplaceArtifact?: RemoteMarketplaceArtifactBinding,
 ): Promise<support.InstalledScript> {
   if (lifecycle && remoteLifecycle) throw new Error('plugin lifecycle owner is ambiguous')
@@ -107,6 +111,7 @@ export async function install(
   let removeHistoryBindingListener = (): void => {}
   let removeConfigBindingListener = (): void => {}
   let removeOwnerDocumentBindingListener = (): void => {}
+  let removePlatformTasksBindingListener = (): void => {}
   let removeServiceConfigBindingListener = (): void => {}
   let removeCredentialBindingListener = (): void => {}
   let removeActionsBindingListener = (): void => {}
@@ -182,6 +187,7 @@ export async function install(
       ...(history === undefined ? [] : [support.AGENT_HISTORY_BINDING]),
       ...(config === undefined ? [] : [support.CONFIG_BINDING]),
       ...(ownerDocuments === undefined && remoteOwnerDocuments === undefined ? [] : [support.OWNER_DOCUMENT_BINDING]),
+      ...(remoteOwnerDocuments?.platformTasks === undefined ? [] : [PLATFORM_TASKS_BINDING]),
       ...(serviceConfig === undefined ? [] : [support.SERVICE_CONFIG_BINDING]),
       ...(credential === undefined ? [] : [support.CHANNEL_CREDENTIAL_BINDING]),
       ...(actions === undefined ? [] : [support.CHANNEL_ACTIONS_BINDING]),
@@ -193,6 +199,13 @@ export async function install(
       ...(managedServiceUI === undefined ? [] : [support.MANAGED_SERVICE_UI_BINDING]),
     ])
     removeBindingListener = support.installMarketplaceFeedBinding(session, marketplaceController.signal)
+    if (remoteOwnerDocuments?.platformTasks && ownerDocumentController) {
+      removePlatformTasksBindingListener = installRemotePlatformTasksBinding({
+        session,
+        signal: ownerDocumentController.signal,
+        request: remoteOwnerDocuments.platformTasks,
+      })
+    }
     if (lifecycle !== undefined || remoteMarketplaceArtifact !== undefined) {
       removeMarketplaceArtifactBindingListener = installMarketplaceArtifactBinding({
         session,
@@ -861,6 +874,7 @@ export async function install(
       marketplaceController,
       removeBindingListener: () => {
         removeBindingListener()
+        removePlatformTasksBindingListener()
         removeMarketplaceArtifactBindingListener()
         removeAgentContextBinding()
         removeComposerDiagnostics()
@@ -874,6 +888,7 @@ export async function install(
       configBindingInstalled: config !== undefined,
       ...(ownerDocumentController === undefined ? {} : { ownerDocumentController, removeOwnerDocumentBindingListener }),
       ownerDocumentBindingInstalled: ownerDocuments !== undefined || remoteOwnerDocuments !== undefined,
+      platformTasksBindingInstalled: remoteOwnerDocuments?.platformTasks !== undefined,
       ...(serviceConfigController === undefined ? {} : { serviceConfigController, removeServiceConfigBindingListener }),
       serviceConfigBindingInstalled: serviceConfig !== undefined,
       ...(credentialController === undefined ? {} : { credentialController, removeCredentialBindingListener }),
@@ -951,6 +966,7 @@ export async function install(
         removeHistoryBindingListener()
         removeConfigBindingListener()
         removeOwnerDocumentBindingListener()
+        removePlatformTasksBindingListener()
         removeServiceConfigBindingListener()
         removeCredentialBindingListener()
         removeActionsBindingListener()

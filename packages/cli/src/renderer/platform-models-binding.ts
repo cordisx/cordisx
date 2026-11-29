@@ -85,7 +85,7 @@ export class BrowserPlatformModelsBridge {
 }
 
 class StandaloneModelStatusAdapter extends UnavailableCodexHostAdapter {
-  constructor(private readonly tasksAvailable: boolean) {
+  constructor(private readonly modelsAvailable: boolean, private readonly tasksAvailable: boolean) {
     super()
   }
   override status(): CordisXPlatformAdapterStatus {
@@ -93,9 +93,17 @@ class StandaloneModelStatusAdapter extends UnavailableCodexHostAdapter {
       hostId: 'cordisx-service',
       hostName: 'CordisX Service',
       mode: this.tasksAvailable ? 'read-write' : 'read-only',
-      supportedCapabilities: this.tasksAvailable
-        ? ['models.read', 'tasks.catalog.read', 'tasks.content.read', 'tasks.create', 'turns.submit']
-        : ['models.read'],
+      supportedCapabilities: [
+        ...(this.modelsAvailable ? ['models.read' as const] : []),
+        ...(this.tasksAvailable
+          ? [
+            'tasks.catalog.read' as const,
+            'tasks.content.read' as const,
+            'tasks.create' as const,
+            'turns.submit' as const,
+          ]
+          : []),
+      ],
       diagnostics: [],
       secondConnectionCreated: false,
       rawBridgeExposed: false,
@@ -110,7 +118,9 @@ export function createStandaloneModelBridge(hostKind: string | undefined, hasBin
 export function createStandalonePlatformBridges(hostKind: string | undefined, hasBindings: boolean) {
   return {
     models: createStandaloneModelBridge(hostKind, hasBindings),
-    tasks: hostKind === 'standalone' && hasBindings ? BrowserPlatformTasksBridge.connect() : undefined,
+    tasks: (hostKind === 'standalone' || hostKind === undefined) && hasBindings
+      ? BrowserPlatformTasksBridge.connect()
+      : undefined,
   }
 }
 
@@ -119,5 +129,7 @@ export function standaloneModelFallback(
   fallback: UnavailableCodexHostAdapter,
   tasksAvailable = false,
 ) {
-  return bridge ? new StandaloneModelStatusAdapter(tasksAvailable) : fallback
+  return bridge || tasksAvailable
+    ? new StandaloneModelStatusAdapter(!!bridge || tasksAvailable, tasksAvailable)
+    : fallback
 }

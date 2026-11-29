@@ -41,6 +41,7 @@ export type OwnerAdapterSessionOperation =
   | { readonly action: 'lifecycle'; readonly sessionId: string; readonly grant: string; readonly payload: unknown }
   | { readonly action: 'management'; readonly sessionId: string; readonly grant: string; readonly payload: unknown }
   | { readonly action: 'document'; readonly sessionId: string; readonly grant: string; readonly payload: unknown }
+  | { readonly action: 'platform-tasks'; readonly sessionId: string; readonly grant: string; readonly payload: unknown }
   | { readonly action: 'artifact'; readonly sessionId: string; readonly grant: string; readonly payload: unknown }
 
 /** Private, session-bound authority; no secret is sent to a plugin Context. */
@@ -91,6 +92,7 @@ export class OwnerAdapterSessions {
       readonly lifecycle?: (payload: unknown, context: OwnerAdapterManagementContext) => Promise<unknown>
       readonly management?: (payload: unknown, context: OwnerAdapterManagementContext) => Promise<unknown>
       readonly document?: (payload: unknown, context: OwnerAdapterDocumentContext) => Promise<unknown>
+      readonly platformTasks?: (payload: unknown, context: OwnerAdapterManagementContext) => Promise<unknown>
       readonly modelServicesRead?: () => Promise<unknown>
       readonly artifact?: (payload: unknown, signal: AbortSignal) => Promise<unknown>
       /** Owner-held profile fence, shared with the Web fleet. */
@@ -328,6 +330,12 @@ export class OwnerAdapterSessions {
       : undefined
     const read = operation === 'load'
     return await this.invoke(sessionId, grant, payload, this.input.document, read, true)
+  }
+
+  async requestPlatformTasks(sessionId: string, grant: string, payload: unknown): Promise<
+    { readonly available: true; readonly value: unknown } | { readonly available: false }
+  > {
+    return await this.invoke(sessionId, grant, payload, this.input.platformTasks)
   }
 
   /** Read only the owner's redacted shared model-service snapshot. */
