@@ -16,6 +16,7 @@ import { createNativeProviderContinuation, dispatchNativeSelectionMutation } fro
 import { inheritNativeFork } from './native-session-fork.mjs'
 import { readNativeLines } from './native-json-lines.mjs'
 import { createNativeChatControl } from './native-chat-control.mjs'
+import { dispatchNativeSessionResponse } from './native-session-responses.mjs'
 import { createDesktopNativeContextCapture } from './desktop-native-context-capture.mjs'
 import { nativeLaunchConfiguration } from './native-launch-configuration.mjs'
 import { dispatchNativeTaskTool, normalizeNativeTaskFirstTurn } from './native-task-dispatch.mjs'
@@ -942,11 +943,7 @@ readLines(control, line => {
     return
   }
   if (settle(controlCalls, message, true)) return
-  if (message.type === 'native-approval-response' && typeof message.id === 'string') {
-    void chatControl.respond(message).then(value => write(control, { id: message.id, ok: true, value }))
-      .catch(() => write(control, { id: message.id, ok: false }).catch(stop))
-    return
-  }
+  if (dispatchNativeSessionResponse(message, { chatControl, write, control, stop })) return
   if (
     message.type === 'switch-cancel' && typeof message.switchId === 'string'
     && switchRequests.get(message.switchId) === message.threadId
@@ -967,6 +964,8 @@ readLines(control, line => {
       object,
       logicalWriteFence,
       uncertainSwitches,
+      switching,
+      recoveringTurns,
       configuredOverrides,
       nativeCall,
       write,

@@ -21,27 +21,11 @@ import type { ChannelLogicalHandoffPermits } from './channel-logical-handoff-per
 import { MAX_LINE, processId, record, rejectionReason, requestId, TIMEOUT, valid } from './native-control-validation.js'
 import { callConfiguredProvider, type ConfiguredProviderPreparation } from './native-configured-recovery.js'
 import { nativeAccountBridge } from '../../assets/launcher/native-owner-account.mjs'
+import { createNativeSessionListeners } from './native-session-listeners.js'
+import type { NativeBridgeMethod } from './native-bridge-methods.js'
+export type { NativeBridgeMethod } from './native-bridge-methods.js'
 
 // Requests stay small; authenticated native responses may contain history.
-export type NativeBridgeMethod =
-  | 'model/list'
-  | 'thread/list'
-  | 'thread/read'
-  | 'thread/turns/list'
-  | 'thread/settings/update'
-  | 'thread/items/list'
-  | 'thread/start'
-  | 'thread/fork'
-  | 'thread/resume'
-  | 'thread/name/set'
-  | 'thread/metadata/update'
-  | 'turn/start'
-  | 'turn/steer'
-  | 'turn/interrupt'
-  | 'threadSection/list'
-  | 'threadSection/create'
-  | 'thread/section/move'
-
 export interface NativeSubmissionControlServer {
   readonly socketPath: string
   readonly nonce: string
@@ -93,6 +77,8 @@ export interface NativeSubmissionControlServer {
   bindLogicalHistory(handler: (params: unknown) => Promise<unknown>): void
   bindLogicalTurns(authority: DesktopLogicalTurnAuthority): void
   subscribeNativeApprovals(listener: (event: Record<string, unknown>) => void): () => void
+  subscribeSessionEvents(listener: (event: Record<string, unknown>) => void): () => void
+  respondSessionRequest(input: Record<string, unknown>): Promise<unknown>
   subscribeContinuationEvents(listener: (method: string, params: unknown) => void): () => void
   respondNativeApproval(input: Record<string, unknown>): Promise<unknown>
   invokeCodexTool(
@@ -143,6 +129,7 @@ export async function startNativeSubmissionControlServer(
   let logicalHistory: ((params: unknown) => Promise<unknown>) | undefined
   let logicalTurns: DesktopLogicalTurnAuthority | undefined
   const approvalListeners = new Set<(event: Record<string, unknown>) => void>()
+  const sessionListeners = createNativeSessionListeners()
   const continuationListeners = new Set<(method: string, params: unknown) => void>()
   let closed = false
   let closePromise: Promise<void> | undefined
@@ -305,6 +292,7 @@ export async function startNativeSubmissionControlServer(
         if (options.requireLogicalFences && fenceBarrierInstalled) logicalFenceOwner?.store.pauseCommitBarrier()
         if (authenticated) {
           logicalTurns?.clear()
+          sessionListeners.dispatch({ type: 'native-session-disconnected' })
           for (const listener of continuationListeners) {
             try {
               listener('cordisx/connection/closed', {})
@@ -318,6 +306,11 @@ export async function startNativeSubmissionControlServer(
       }
     })
     const handle = async (value: Record<string, unknown>): Promise<void> => {
+      if (value.type === 'native-session-event' || value.type === 'native-session-request-event') {
+        if (!authenticated) throw new Error('Control unavailable')
+        sessionListeners.dispatch(value)
+        return
+      }
       if (value.type === 'continuation-event') {
         if (!authenticated || !valid(value.method)) throw new Error('Control unavailable')
         logicalTurns?.observe(value.method, value.params)
@@ -954,6 +947,12 @@ export async function startNativeSubmissionControlServer(
       approvalListeners.add(listener)
       return () => approvalListeners.delete(listener)
     },
+    subscribeSessionEvents(listener: (event: Record<string, unknown>) => void) {
+      return sessionListeners.subscribe(listener)
+    },
+    respondSessionRequest(input: Record<string, unknown>) {
+      return callPeer({ ...input, type: 'native-session-request-response' })
+    },
     subscribeContinuationEvents(listener: (method: string, params: unknown) => void) {
       continuationListeners.add(listener)
       return () => continuationListeners.delete(listener)
@@ -985,6 +984,7 @@ export async function startNativeSubmissionControlServer(
         closed = true
         handoff.releaseAll()
         approvalListeners.clear()
+        sessionListeners.clear()
         failPending()
         expiredIds.clear()
         peer?.destroy()

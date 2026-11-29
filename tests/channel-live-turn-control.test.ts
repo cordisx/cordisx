@@ -31,6 +31,14 @@ describe('Channel exact native turn control', () => {
     ).toBe('uncertain')
     expect(lost.mock.calls.filter(call => call[0] === 'turn/interrupt')).toHaveLength(1)
   })
+  it('does not interrupt after a final authority check rejects the effect', async () => {
+    const nativeRequest = vi.fn(async () => ({ data: [{ id: 'turn', status: 'inProgress' }] }))
+    expect(
+      await new ChannelLiveTurnControl({ nativeRequest }, async () => {}, 1)
+        .interruptExact('source', 'turn', async () => false),
+    ).toBe('authority-changed')
+    expect(nativeRequest.mock.calls.some(call => call[0] === 'turn/interrupt')).toBe(false)
+  })
   it('distinguishes a naturally completed turn from an accepted interruption', async () => {
     const nativeRequest = vi.fn(async () => ({ data: [{ id: 'turn', status: 'completed' }] }))
     expect(

@@ -176,6 +176,25 @@ describe('exact Channel task changes', () => {
         'openai/threadId': 'local-unbound',
       }),
     ).toBeUndefined()
+    expect(await tools.executionGuard('session-turn-control', { sessionId: 'unbound' }, metadata))
+      .toMatchObject({ code: 'CHANNEL_SESSION_TURN_CONTROL_UNAVAILABLE' })
+    expect(
+      await tools.executionGuard('session-turn-control', { sessionId: 'chat' }, { 'openai/threadId': 'local-unbound' }),
+    )
+      .toMatchObject({ code: 'CHANNEL_SESSION_TURN_CONTROL_UNAVAILABLE' })
+    expect(
+      await tools.executionGuard('session-turn-control', { sessionId: 'unbound' }, {
+        'openai/threadId': 'local-unbound',
+      }),
+    )
+      .toBeUndefined()
+    const withoutConsumer = new ChannelConversationTools(() => undefined)
+    expect(
+      await withoutConsumer.executionGuard('session-turn-control', { sessionId: 'unbound' }, {
+        'openai/threadId': 'local-unbound',
+      }),
+    ).toMatchObject({ status: 'unavailable', reason: 'channel-guard-unavailable' })
+    withoutConsumer.dispose()
     expect(await tools.executionGuard('fast-set', { sessionId: 'chat', fast: true, expectedRevision: 3 }, metadata))
       .toMatchObject({ application: 'approval-required', settings: { fast: true } })
     expect(f.native.applyTaskSelection).not.toHaveBeenCalled()

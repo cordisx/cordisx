@@ -1,8 +1,10 @@
 import { readFile } from 'node:fs/promises'
 import { connect } from 'node:net'
 import { createInterface } from 'node:readline'
+import { randomUUID } from 'node:crypto'
 import { channelAgentInstructions, channelAgentOperation, channelAgentTools } from './channel-agent-tools.mjs'
 import { codexAgentInstructions, codexAgentOperation, codexAgentTools } from './codex-agent-tools.mjs'
+import { sessionAgentOperation, sessionAgentTools } from './session-agent-tools.mjs'
 
 const bindingPath = process.argv[2]
 const tools = [
@@ -215,6 +217,7 @@ const tools = [
     },
   },
   ...codexAgentTools,
+  ...sessionAgentTools,
   ...channelAgentTools,
 ]
 const sessionTools = new Set([
@@ -269,6 +272,47 @@ async function invoke(operation, input, metadata) {
 
 const reader = createInterface({ input: process.stdin, crlfDelay: Infinity })
 let active = 0
+let elicitation = false
+const pendingClientRequests = new Map()
+
+async function confirmSessionRequest(request, proposed) {
+  if (!elicitation) return { status: 'unavailable', reason: 'human-confirmation-unavailable' }
+  if (
+    request.method === 'item/tool/requestUserInput' && request.params?.questions?.some(question => question.isSecret)
+  ) {
+    return { status: 'unavailable', reason: 'secret-input-requires-native-client' }
+  }
+  const detail = JSON.stringify({ request: request.params, proposedResponse: proposed }, null, 2)
+  if (Buffer.byteLength(detail) > 12000) return { status: 'unavailable', reason: 'confirmation-details-too-large' }
+  const id = `cordisx-elicitation-${randomUUID()}`
+  return await new Promise(resolve => {
+    const timer = setTimeout(() => {
+      pendingClientRequests.delete(id)
+      resolve({ status: 'unavailable', reason: 'human-confirmation-timeout' })
+    }, 60000)
+    pendingClientRequests.set(id, message => {
+      clearTimeout(timer)
+      if (message.result?.action === 'accept' && message.result.content?.confirm === true) {
+        resolve({ status: 'confirmed' })
+      } else resolve({ status: 'rejected', reason: 'human-confirmation-declined' })
+    })
+    process.stdout.write(
+      JSON.stringify({
+        jsonrpc: '2.0',
+        id,
+        method: 'elicitation/create',
+        params: {
+          message: `Confirm this exact response to the pending session request:\n${detail}`,
+          requestedSchema: {
+            type: 'object',
+            properties: { confirm: { type: 'boolean', title: 'Submit this response', default: false } },
+            required: ['confirm'],
+          },
+        },
+      }) + '\n',
+    )
+  })
+}
 reader.on('line', line => {
   if (Buffer.byteLength(line) > 256 * 1024 || active >= 16) {
     process.exitCode = 1
@@ -282,11 +326,22 @@ reader.on('line', line => {
     return
   }
   if (request.id === undefined) return
+  if (request.method === undefined) {
+    const pending = pendingClientRequests.get(request.id)
+    if (pending) {
+      pendingClientRequests.delete(request.id)
+      pending(request)
+    }
+    return
+  }
   active++
   void (async () => {
     try {
       let result
       if (request.method === 'initialize') {
+        const capability = request.params?.capabilities?.elicitation
+        elicitation = capability !== undefined && capability !== null
+          && (Object.keys(capability).length === 0 || capability.form !== undefined)
         result = {
           protocolVersion: request.params?.protocolVersion ?? '2024-11-05',
           capabilities: { tools: {} },
@@ -299,6 +354,7 @@ reader.on('line', line => {
       else if (request.method === 'resources/templates/list') result = { resourceTemplates: [] }
       else if (request.method === 'tools/call') {
         const supplementalOperation = codexAgentOperation(request.params?.name)
+          ?? sessionAgentOperation(request.params?.name)
           ?? channelAgentOperation(request.params?.name)
         const operation = supplementalOperation ?? (sessionTools.has(request.params?.name)
           ? `session:${request.params.name}`
@@ -312,10 +368,25 @@ reader.on('line', line => {
           ? 'create'
           : undefined)
         if (operation === undefined) throw new Error('Unknown native model tool')
-        const value = await invoke(operation, request.params.arguments ?? {}, {
-          ...request.params._meta,
+        const { 'cordisx/humanSessionRequestConfirmation': _untrusted, ...safeMeta } = request.params._meta ?? {}
+        const metadata = {
+          ...safeMeta,
           'cordisx/mcpRequestId': request.id,
-        })
+        }
+        const args = request.params.arguments ?? {}
+        let value = await invoke(operation, args, metadata)
+        if (
+          operation === 'unified-session:requests' && args.action === 'respond'
+          && value?.status === 'confirmation-required'
+        ) {
+          const confirmation = await confirmSessionRequest(value.request, args.result)
+          value = confirmation.status === 'confirmed'
+            ? await invoke(operation, args, {
+              ...metadata,
+              'cordisx/humanSessionRequestConfirmation': value.confirmationToken,
+            })
+            : confirmation
+        }
         result = {
           // Compact JSON: tool results are read by an agent, not a person.
           content: [{ type: 'text', text: JSON.stringify(value) }],

@@ -45,6 +45,9 @@ import {
 } from './native-submission-cdp-channel.js'
 import { startNativeSubmissionControlServer } from './native-submission-control-server.js'
 import { startNativeAgentModelsServer } from './native-agent-models.js'
+import { sessionTurnAuthority } from './session-turn-control.js'
+import { SessionEventLog } from './session-event-log.js'
+import { sessionNativeAuthority } from './session-native-operations.js'
 import { NativeAgentTaskRouting } from './native-agent-task-routing.js'
 import { nativeTaskSelectionAllowed } from './native-agent-task-effort.js'
 import { NativeAgentTasks } from './native-agent-tasks.js'
@@ -212,6 +215,7 @@ export async function prepareNativeSubmissionBootstrap(
   const control = await startNativeSubmissionControlServer(
     options.requireLogicalFences ? { requireLogicalFences: true } : {},
   )
+  const sessionEvents = new SessionEventLog(control)
   const nativeEntry = await createNativeCliEntry(node, nativeAppServerIntermediaryPath()).catch(async error => {
     await control.close()
     throw error
@@ -284,6 +288,7 @@ export async function prepareNativeSubmissionBootstrap(
       await chatConfiguration?.close()
       await chatExecution?.close()
       await agentModels.close()
+      sessionEvents.close()
       await taskRouting?.close()
       dynamic?.dispose()
       nativeDiscovery?.dispose()
@@ -915,6 +920,8 @@ export async function prepareNativeSubmissionBootstrap(
             completeOptions.channel?.('task-model-select', input, metadata) ?? Promise.resolve(undefined),
           sessionExecutionGuard: async (a, m) =>
             await completeOptions.chatSettingsGuard?.('session-start-execution', a, m),
+          ...sessionTurnAuthority(control, completeOptions),
+          ...sessionNativeAuthority(control, controller, catalog, sessionEvents, chatConfiguration),
           sessions: async (app, operation, input) => {
             if (agentBridge === undefined) throw new Error('The CordisX agent bridge is unavailable')
             return await agentBridge.call(app, operation, input)

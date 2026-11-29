@@ -51,6 +51,7 @@ export function createHeadlessCodexOperations(input: {
           projectSwitch: input.projectsAvailable === true,
           fastSettings: input.configuration !== undefined && input.models !== undefined,
           modelCreationDefaults: input.configuration !== undefined,
+          sessionTurnControl: { codex: false, claude: false, agy: false, dsh: false },
         },
       }
     }

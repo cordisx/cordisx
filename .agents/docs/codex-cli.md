@@ -161,6 +161,74 @@ An idle loaded headless chat's model change is confirmed by a fresh native
 settings event. Older backends without that event retain the existing resume
 readback path; missing confirmation is reported as uncertain.
 
+## Exact active-turn control
+
+Use `session_read` with `view: turn-status` to inspect the current native turn or a known turn ID. Live control requires a loaded local Codex Desktop session; Claude, AGY, DSH, Channel-managed targets, and headless service mode are unavailable. When the native backend can read an unloaded session, a known turn ID can be inspected without loading it.
+
+When acting on an explicit user request, read the target's status first. The source conversation must be known and distinct from the target. If the target has an active turn, pass its exact turn ID and a unique operation ID to the appropriate tool:
+
+- **`session_send` with `mode: steer`**: Appends the requested input to the specified turn with a separate agent-delegated source label and operation ID. An `accepted` result confirms native acknowledgement only; it does not confirm that the agent acted on the input. Steering never falls back to starting a new turn.
+- **`session_interrupt`**: Requests cancellation of the specified turn and reports `interrupted` only after reading back that terminal state. A turn may still finish on its own, and work already dispatched may have side effects. If the result is `reconciliation-required`, read the same turn ID before deciding how to proceed; do not automatically replay the operation.
+
+Operation IDs are deduplicated in memory for the lifetime of the Host process and are not durable across restarts. The launch refuses new control operations after 1,024 IDs rather than evicting a receipt and silently allowing a duplicate. After a lost acknowledgement or a Host restart, inspect the conversation and its source label before deciding whether to retry; the absence of a label is not proof that an effect did not occur.
+
+These controls reject Channel-origin callers and Channel-managed targets. Caller metadata and the owner-only local socket serve as local trust boundaries, not operating-system isolation from other processes running as the same user. The source label is not cryptographic proof of human authorization.
+
+## Unified session tools
+
+The same MCP server also exposes `session_list`, `session_read`, `session_watch`,
+`session_create`, `session_update`, `session_manage`, `session_send`,
+`session_interrupt`, and `session_requests`. The earlier tool names remain
+available. Check `codex_capabilities.unifiedSessions` before use: these unified
+native operations currently use the local Codex Desktop connection. Claude,
+AGY, DSH, Channel-managed targets and headless service mode are unavailable.
+
+Native operations accept the selected App Server method's parameters in
+`params`, including pagination, input, model, execution and optional protocol
+fields. The target `sessionId` must match any `threadId` in `params`. The native
+server validates parameter values against the
+[Codex App Server protocol](https://developers.openai.com/codex/app-server/)
+and may reject fields
+unsupported by its version or experimental-capability settings. `session_create`
+with `kind: task` uses CordisX's registered provider-aware task creation;
+`kind: native` uses `thread/start` and does not promise Desktop sidebar
+registration. Native creation uses the profile's creation defaults, falling
+back to the calling session's provider and model when needed. Explicit
+non-OpenAI providers must exist in the admitted CordisX
+catalog and use a Host-managed credential binding. Provider-routing entries in
+native `config` are reserved; select the provider and model through their
+dedicated parameters instead.
+
+`session_read` includes native thread, turn, item and goal views as well as
+CordisX execution, Fast, project and creation-default views. `session_update`
+routes provider, execution, Fast, project and default changes through the
+existing authorities and revision checks; it also exposes native settings and
+goal changes. The native `settings` and `turn-settings` operations depend on
+the backend's experimental support. A saved setting is not proof it has already
+applied to a running turn.
+
+`session_manage` supports native resume, fork, rename, archive, unarchive,
+compaction, history revert and deletion. Reverting conversation history does
+not revert files; deletion is permanent. `session_send` starts an idle loaded
+session's next turn or steers the exact named active turn. It preserves the
+native input array and prefixes a separate agent-delegated source marker.
+`session_interrupt` requests cancellation of the exact turn. These operations
+do not silently resume a target or automatically retry an uncertain effect.
+Mutations use launch-scoped operation IDs; inspect the session after an
+uncertain result or a Host restart before deciding whether to retry.
+
+`session_watch` returns bounded events and a cursor for the current native
+connection rather than a durable replay log. Its `gap` flag reports missed
+buffered events or a connection change. Events project documented status and
+progress fields; use `session_read` for full native items. `session_requests` lists pending native
+questions, command/file approvals, permission requests and MCP elicitations.
+To submit a response, the MCP client must independently confirm the exact
+pending request and proposed response; unsupported client elicitation leaves
+the request pending. A confirmation is bound to one source, request and result
+and expires on disconnect or replacement. Secret user-input questions remain
+with the native client. Channel source restrictions and the local same-user
+trust boundary described above still apply.
+
 ## Validation boundaries
 
 Focused checks execute the compiled CLI through the authenticated management

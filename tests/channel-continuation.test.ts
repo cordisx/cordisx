@@ -217,7 +217,8 @@ describe('Channel continuation durability', () => {
       }),
     )
     expect(JSON.stringify(events)).not.toContain('secret')
-    expect(JSON.stringify(events)).not.toContain('99999')
+    const continuationEvents = events.filter(event => event.type === 'continuation-event')
+    expect(JSON.stringify(continuationEvents)).not.toContain('99999')
     control.dispose()
   })
   it('requires observed permission, mode and tier and preserves a named profile', () => {
