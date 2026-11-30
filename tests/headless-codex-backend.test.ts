@@ -243,13 +243,15 @@ describe('headless Codex backend', () => {
   })
   it('uses the existing bridge and forwards native requests and notifications', async () => {
     const calls: string[] = []
+    const requests: { method: string; params: unknown }[] = []
     let onRequest: ((method: string, params: unknown, requestId?: string | number) => unknown) | undefined
     let onNotification: ((method: string, params: unknown) => void) | undefined
     const close = vi.fn(async () => {})
     const rpc: CodexAppServerRpc = {
       generation: 'own-process',
-      request: async <T>(method: string) => {
+      request: async <T>(method: string, params?: unknown) => {
         calls.push(method)
+        requests.push({ method, params })
         if (method === 'config/read') return { config: { model: 'available' } } as T
         if (method === 'model/list') {
           return { data: [{ id: 'available', model: 'available', hidden: false, isDefault: true }] } as T
@@ -275,6 +277,8 @@ describe('headless Codex backend', () => {
     const start = vi.fn(async () => rpc)
     const notification = vi.fn()
     const approval = vi.fn(() => ({ decision: 'decline' }))
+    const prepareProject = vi.fn(async () => ({ cwd: '/tmp' }))
+    const bindCreatedProject = vi.fn(async () => true)
     const backend = await startHeadlessCodexBackend({
       codexExecutable: '/codex',
       codexHome: '/login',
@@ -282,6 +286,9 @@ describe('headless Codex backend', () => {
       environment: { PATH: '/bin' },
       onRequest: approval,
       onNotification: notification,
+      prepareProject,
+      bindCreatedProject,
+      preparationTools: id => id === 'channel:project' ? [{ type: 'function', name: 'fixture' }] : undefined,
       startServer: start,
     })
     expect(start.mock.calls[0]?.[0]).toMatchObject({ codexExecutable: '/codex', codexHome: '/login' })
@@ -294,6 +301,19 @@ describe('headless Codex backend', () => {
     const result = await backend.call('codex', 'start_session', { operationId: 'op-1', cwd: '/tmp', prompt: 'hello' })
     expect(result).toMatchObject({ status: 'started', sessionId: 'thread-1', turnId: 'turn-1' })
     expect(calls).toEqual(['config/read', 'model/list', 'thread/start', 'turn/start'])
+    const project = await backend.call('codex', 'start_session', {
+      operationId: 'channel:project',
+      cwd: '/tmp',
+      prompt: 'project task',
+      projectId: 'project',
+    })
+    expect(project).toMatchObject({ status: 'started', sessionId: 'thread-1' })
+    expect(prepareProject).toHaveBeenCalledWith('project', false)
+    expect(bindCreatedProject).toHaveBeenCalledWith('thread-1', 'project')
+    expect(requests.filter(item => item.method === 'thread/start').at(-1)?.params).toMatchObject({
+      cwd: '/tmp',
+      dynamicTools: [{ type: 'function', name: 'fixture' }],
+    })
     await Promise.all([backend.close(), backend.close()])
     expect(close).toHaveBeenCalledTimes(1)
     expect(onRequest).toBeUndefined()

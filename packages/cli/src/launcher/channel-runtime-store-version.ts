@@ -13,6 +13,15 @@ function containsRuntimeField(value: unknown): boolean {
 /** Once runtime data is written, an older Host must reject rather than misroute it. */
 export function channelRuntimeStoreVersion(state: ChannelConversationState): void {
   if (
+    state.schemaVersion === 5
+    || Object.values(state.externalSessions ?? {}).some(session =>
+      session.effort !== undefined || session.pendingSelection?.effort !== undefined
+    )
+  ) {
+    state.schemaVersion = 5
+    return
+  }
+  if (
     state.schemaVersion === 4 || state.externalSessions !== undefined || state.externalTurns !== undefined
     || state.taskConfig?.externalRuntimePermissions !== undefined
     || containsRuntimeField(state.taskConfig) || containsRuntimeField(state.taskSettings)

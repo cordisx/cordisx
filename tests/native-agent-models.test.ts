@@ -389,6 +389,10 @@ describe('Agent model-provider tools', () => {
         })
       expect(advertised.find((tool: any) => tool.name === 'channel_remote_history').inputSchema.required)
         .toEqual(['account', 'conversationId', 'kind', 'startTime', 'endTime'])
+      expect(
+        advertised.find((tool: any) => tool.name === 'channel_task_settings_set')
+          .inputSchema.properties.settings.properties.runtime.enum,
+      ).toEqual(['codex', 'claude-code', 'agy', 'dsh'])
       const channelSendSchema = advertised.find((tool: any) => tool.name === 'channel_send').inputSchema
       expect(channelSendSchema.properties.target.properties.replyMode.enum).toEqual(['conversation', 'reply', 'thread'])
       expect(advertised.find((tool: any) => tool.name === 'channel_reply_mode').inputSchema.required)

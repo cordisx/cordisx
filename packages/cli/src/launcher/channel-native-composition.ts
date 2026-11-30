@@ -28,6 +28,7 @@ export function createChannelNativeSession(input: {
     beforeEffect?: () => Promise<boolean>,
   ) => Promise<unknown>
   memoryConnect?: import('./channel-user-memory-model.js').ChannelMemoryModelConnection | undefined
+  managedProvider?: ((id: string) => boolean) | undefined
 }) {
   const { options, bridge, control, execution, models } = input
   const runtimeHome = options.managedCatalog
@@ -66,6 +67,10 @@ export function createChannelNativeSession(input: {
             CLAUDE_CONFIG_DIR: runtimeHome!.claudeHome,
           },
           agyAppDataDir: runtimeHome!.agyAppDataDir,
+          ...(input.managedProvider ? { managed: input.managedProvider } : {}),
+          ...(input.memoryConnect ? { connect: input.memoryConnect } : {}),
+          ...(options.channel ? { channel: options.channel } : {}),
+          ...(options.channel ? { sessionTools: models } : {}),
         },
       }
       : {}),

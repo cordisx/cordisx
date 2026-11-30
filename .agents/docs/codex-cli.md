@@ -180,8 +180,47 @@ The same MCP server also exposes `session_list`, `session_read`, `session_watch`
 `session_create`, `session_update`, `session_manage`, `session_send`,
 `session_interrupt`, and `session_requests`. The earlier tool names remain
 available. Check `codex_capabilities.unifiedSessions` before use: these unified
-native operations currently use the local Codex Desktop connection. Claude,
-AGY, DSH, Channel-managed targets and headless service mode are unavailable.
+operations use the local Codex Desktop connection and can also manage eligible
+Claude Code, AGY and DSH sessions created by these tools. Channel-managed native
+targets remain unavailable through this surface. In headless Channel mode,
+external ACP sessions receive scoped session tools; newly created Codex Channel
+threads may receive the corresponding `cordisx_session_*` dynamic tools when
+the local app-server advertises the required experimental schema. These
+headless tools address external runtime tasks only. Existing Codex threads are
+not rewritten to add dynamic tools.
+
+External sessions support listing, reading bounded user and final assistant
+text, watching live events, creating task sessions, sending new text turns,
+requesting cancellation, reading or answering native approval options, and
+selecting compatible providers and models. Claude sessions can also change an
+advertised and confirmed effort with `session_update`, `action: "settings"`,
+and `params.effort`. Unsupported actions return an unavailable result. Create
+with `kind: task` and `params.prompt`, optionally specifying `projectId`,
+`providerId`, `model`, and, for Claude, `effort`; omitted values inherit from
+the source when they are known and compatible. A separate runtime session does
+not copy native history. It receives a reference and instructions for reading
+authorized earlier history; the Channel input history is a partial projection.
+
+For a Codex source, creating an external session requires an independently
+observed full-access, approval-never source turn. Restricted or unverified
+execution settings, unsupported reasoning effort, Fast and plan mode are
+rejected rather than silently weakened. An inherited project must still resolve
+to the source working directory. A Channel ACP
+source uses its explicitly configured `runtime-managed` policy. Channel-origin
+operations recheck the actual source actor, active turn, selected project and
+field grants for runtime, provider, model and project, plus effort when selected.
+The associated Channel
+tools remain usable only while the source turn is authorized. These checks do
+not provide operating-system isolation between processes running as the same
+user, and an already submitted request cannot be atomically withdrawn.
+
+External session records and their bounded text history are owned by this Host
+profile. `historyComplete: false` means that tools, attachments and other
+native items are not represented. Native ACP approval responses use
+`result: {"outcome":{"outcome":"selected","optionId":"..."}}` with an option
+actually offered by the pending request, or `{"outcome":{"outcome":"cancelled"}}`.
+Relay only an answer the user supplied in the calling conversation. A submitted
+cancellation or approval is not proof that the runtime has finished processing it.
 
 Native operations accept the selected App Server method's parameters in
 `params`, including pagination, input, model, execution and optional protocol

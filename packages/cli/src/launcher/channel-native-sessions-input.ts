@@ -12,6 +12,10 @@ export interface ChannelNativeSessionsInput {
     readonly config: () => Promise<import('../config/home-config.js').HomeConfig>
     readonly env: NodeJS.ProcessEnv
     readonly agyAppDataDir?: string
+    readonly managed?: (id: string) => boolean
+    readonly connect?: ChannelMemoryModelConnection
+    readonly channel?: (operation: string, input: unknown, metadata?: unknown) => Promise<unknown>
+    readonly sessionTools?: (operation: string, input: unknown, metadata?: unknown) => Promise<unknown>
   }
   readonly nativeVersion?: string
   readonly logicalHandoffWriteGuardReady?: () => boolean

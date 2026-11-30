@@ -1,10 +1,10 @@
-const runtime = { enum: ['codex', 'claude', 'agy', 'dsh'] }
+const runtime = { enum: ['codex', 'claude-code', 'claude', 'agy', 'dsh'] }
 const sessionId = { type: 'string', minLength: 1, maxLength: 512 }
 const operationId = { type: 'string', minLength: 1, maxLength: 128, pattern: '^[a-zA-Z0-9._:-]+$' }
 const params = {
   type: 'object',
   description:
-    'Parameters of the selected native App Server method, including optional parameters. The native server validates values. The target threadId is supplied by sessionId.',
+    'For Codex, parameters of the selected App Server method; threadId is supplied by sessionId. Other runtimes accept only the documented parameters for their supported actions.',
 }
 const tool = (name, description, properties, required = []) => ({
   name,
@@ -16,7 +16,7 @@ const tool = (name, description, properties, required = []) => ({
 export const sessionAgentTools = [
   tool(
     'session_list',
-    'List Codex sessions using thread/list or thread/loaded/list. params accepts the selected native method parameters, including filters, cursor, sorting and limit. Read-only.',
+    'List sessions. Codex supports native list filters and loaded view; other runtimes list only sessions owned by this caller with cursor and limit.',
     {
       runtime,
       view: { enum: ['all', 'loaded'] },
@@ -62,7 +62,7 @@ export const sessionAgentTools = [
   ),
   tool(
     'session_create',
-    'Create a Codex session only on the user request. kind=task reuses provider-aware registered task creation and its prompt/target parameters; kind=native uses thread/start with native params. Pass a unique operationId; never retry an uncertain effect with a new ID.',
+    'Create a session only on user request. Codex supports task and native creation. For claude-code, agy and dsh use kind=task with params.prompt and optional projectId, providerId and model; Claude also accepts effort when the session advertises it. Inherited settings must be compatible and the source permissions must allow the runtime. Pass a unique operationId; never retry an uncertain effect with a new ID.',
     {
       runtime,
       kind: { enum: ['task', 'native'] },
@@ -73,7 +73,7 @@ export const sessionAgentTools = [
   ),
   tool(
     'session_update',
-    'Change the requested session settings, provider, goal, or explicit creation defaults. Choose the operation and supply its existing CordisX or native parameters in params. Existing revision checks and Channel policy still apply; native settings may be experimental. Never treat saved settings as applied without readback.',
+    'Change the requested session settings, provider, goal, or explicit creation defaults. For a Claude external session, action=settings accepts params.effort when its ACP session advertises and confirms that value. Existing revision checks and Channel policy still apply; native settings may be experimental. Never treat saved settings as applied without readback.',
     {
       runtime,
       sessionId,
@@ -110,7 +110,7 @@ export const sessionAgentTools = [
   ),
   tool(
     'session_send',
-    'Start a turn on an idle loaded session or steer one exact running turn, only on the user request. params accepts all native turn/start or turn/steer parameters, including the input array. Delegated input is marked as agent-originated. Never retry an uncertain effect with a new operationId.',
+    'Send only on user request. Codex can start a turn or steer an exact running turn. Other runtimes currently accept mode=start and text input only. Delegated input is marked as agent-originated. Never retry an uncertain effect with a new operationId.',
     {
       runtime,
       sessionId,
@@ -134,7 +134,7 @@ export const sessionAgentTools = [
   ),
   tool(
     'session_requests',
-    'List pending native questions and approvals for a session, or submit the exact native result for one pending reference. Relay a response only when the user explicitly provided that answer or decision in the calling conversation; do not invent approvals or claim verified human identity. No additional MCP confirmation is required.',
+    'List pending questions and approvals, or submit the exact response for one reference. ACP approvals use result.outcome with outcome=selected and the offered optionId, or outcome=cancelled. Relay a response only when the user explicitly provided that answer or decision; do not invent approvals or claim verified human identity. No additional MCP confirmation is required.',
     {
       runtime,
       sessionId,

@@ -209,6 +209,16 @@ test('project creation uses actual native context and confirms the same project 
   expect(await f.service.call('project', { sessionId: 'chat' })).toMatchObject({ effective: { projectId: 'p' } })
 })
 
+test('handoff project observation never resumes a source chat', async () => {
+  const f = await fixture()
+  f.setNative({ projectId: 'p', cwd: f.directory, status: { type: 'notLoaded' }, model: undefined, sandbox: undefined })
+  expect(await f.service.observedProjectForHandoff('chat')).toEqual({ projectId: 'p', cwd: f.directory })
+  expect(f.request.mock.calls.map(([method]) => method)).toEqual(['thread/read'])
+  f.setNative({ status: { type: 'active' } })
+  expect(await f.service.observedProjectForHandoff('chat')).toBeUndefined()
+  expect(f.request.mock.calls.map(([method]) => method)).not.toContain('thread/resume')
+})
+
 test('model defaults use the selected provider default and explicit false, without changing existing chats', async () => {
   const f = await fixture()
   expect(

@@ -52,6 +52,9 @@ export interface NativeAgentModelsAuthority {
     control(input: unknown, sourceSessionId: string, beforeEffect: () => Promise<boolean>): Promise<unknown>
   }
   sessionTools?: SessionNativeOperations
+  externalSessionOnce?: import('./session-operation-ledger.js').SessionOperationLedger
+  externalSessionTools?: () => Promise<import('./session-acp-operations.js').SessionAcpOperations | undefined>
+  externalSessionToolsAvailable?: () => boolean
   sessionTurnGuard?(input: Record<string, unknown>, metadata?: unknown): Promise<unknown | undefined>
   /** Keep source-specific authority when a session start requests execution settings. */
   sessionExecutionGuard?(input: Record<string, unknown>, metadata?: unknown): Promise<unknown | undefined>
@@ -124,6 +127,7 @@ export function createNativeAgentModelsHandler(authority: NativeAgentModelsAutho
     const supplemental = await dispatchCodexSettings(authority, operation, input, metadata)
     if (supplemental !== undefined) return supplemental
     if (operation === 'capabilities') {
+      const externalSessions = authority.externalSessionToolsAvailable?.() === true
       return {
         status: 'ok',
         capabilities: {
@@ -136,7 +140,27 @@ export function createNativeAgentModelsHandler(authority: NativeAgentModelsAutho
           fastSettings: authority.configuration !== undefined,
           modelCreationDefaults: authority.configuration !== undefined,
           sessionTurnControl: { codex: authority.sessionTurns !== undefined, claude: false, agy: false, dsh: false },
-          unifiedSessions: { codex: authority.sessionTools !== undefined, claude: false, agy: false, dsh: false },
+          unifiedSessions: {
+            codex: authority.sessionTools !== undefined,
+            claude: externalSessions,
+            agy: externalSessions,
+            dsh: externalSessions,
+          },
+          ...(externalSessions
+            ? {
+              externalSessionActions: [
+                'list',
+                'read',
+                'watch',
+                'create-task',
+                'send-start',
+                'interrupt',
+                'requests',
+                'update-provider',
+                'update-claude-effort',
+              ],
+            }
+            : {}),
         },
       }
     }

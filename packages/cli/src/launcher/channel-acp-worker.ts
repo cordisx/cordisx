@@ -15,6 +15,8 @@ import { channelAcpMcp } from './channel-acp-mcp.js'
 import { channelAcpEnvironment } from './channel-acp-environment.js'
 import { startChannelClaudeRoute } from './channel-claude-route.js'
 import type { ChannelExternalRuntime } from './channel-external-records.js'
+import { applyChannelAcpEffort, type ChannelClaudeEffort } from './channel-acp-effort.js'
+import type { McpServer } from '@agentclientprotocol/sdk'
 
 const object = (value: unknown): Record<string, unknown> =>
   value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : {}
@@ -45,6 +47,7 @@ export class ChannelAcpWorker {
     readonly transport: AcpTransport,
     private readonly route: string | undefined,
     private readonly model: string,
+    private readonly effort: ChannelClaudeEffort | undefined,
     private readonly capabilities: Record<string, unknown>,
     private readonly mcpServers: Awaited<ReturnType<typeof channelAcpMcp>>,
     private readonly cleanup: () => Promise<void>,
@@ -55,11 +58,13 @@ export class ChannelAcpWorker {
     readonly config: HomeConfig
     readonly providerId: string
     readonly model: string
+    readonly effort?: ChannelClaudeEffort
     readonly cwd: string
     readonly env: NodeJS.ProcessEnv
     readonly handlers: AcpTransportHandlers
     readonly agyAppDataDir?: string
     readonly previousSelection?: { readonly providerId: string; readonly model: string }
+    readonly additionalMcp?: McpServer
   }) {
     const selected = prepareSharedTerminalService(
       input.config,
@@ -238,11 +243,18 @@ export class ChannelAcpWorker {
           input.cwd,
           object(capabilities.mcpCapabilities),
         )
+        if (input.additionalMcp) {
+          if (mcpServers.some(server => server.name === input.additionalMcp!.name)) {
+            throw new Error('ACP_MCP_RESERVED_NAME')
+          }
+          mcpServers.push(input.additionalMcp)
+        }
         return new ChannelAcpWorker(
           input.runtime,
           transport,
           dsh?.route,
           input.model,
+          input.effort,
           capabilities,
           mcpServers,
           cleanup,
@@ -275,7 +287,17 @@ export class ChannelAcpWorker {
     if (modelOption(options, this.runtime, this.route, this.model).current !== selection.desired) {
       throw new Error('ACP_MODEL_READBACK_MISMATCH')
     }
-    if (this.runtime === 'dsh') return
+    if (this.runtime === 'dsh') {
+      await applyChannelAcpEffort({
+        runtime: this.runtime,
+        effort: this.effort,
+        options,
+        set: async () => {
+          throw new Error('ACP_EFFORT_UNAVAILABLE')
+        },
+      })
+      return
+    }
     const mode = (items: unknown) =>
       Array.isArray(items)
         ? items.map(object).find(option => option.id === 'mode' && option.type === 'select')
@@ -296,6 +318,14 @@ export class ChannelAcpWorker {
       options = object(changed).configOptions
       current = mode(options)
     }
+    options = await applyChannelAcpEffort({
+      runtime: this.runtime,
+      effort: this.effort,
+      options,
+      set: value =>
+        this.transport.request('session/set_config_option', { sessionId, configId: 'effort', value }, 15_000),
+    })
+    current = mode(options)
     if (
       current?.currentValue !== 'default'
       || modelOption(options, this.runtime, this.route, this.model).current !== selection.desired

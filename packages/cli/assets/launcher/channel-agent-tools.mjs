@@ -58,6 +58,7 @@ const taskSettings = {
   type: 'object',
   additionalProperties: false,
   properties: {
+    runtime: { enum: ['codex', 'claude-code', 'agy', 'dsh'] },
     providerId: { ...string, maxLength: 128 },
     model: string,
     effort: { type: 'string', pattern: '^[a-z][a-z0-9-]{0,31}$' },
@@ -107,7 +108,7 @@ export const channelAgentTools = [
   ),
   tool(
     'model-list',
-    "Read this runtime's admitted providers, exact model IDs and supported reasoning efforts. No credentials.",
+    'Read admitted providers and exact model IDs for each available runtime, supported reasoning efforts and projects. No credentials.',
   ),
   tool(
     'task-settings',
@@ -116,7 +117,7 @@ export const channelAgentTools = [
   ),
   tool(
     'task-settings-set',
-    "Request exact provider/model/effort/Fast/project changes for the current or bound task, only on the sender's request. Use model-list to inspect native project IDs. The authenticated incoming user's field and target-value permissions apply. Authorized users queue directly; otherwise returns approval-required. Human approval must explicitly cover these exact values. Never approve for the user or retry unknown application.",
+    "Request exact runtime/provider/model/effort/Fast/project changes for the current or bound task, only on the sender's request. Existing sessions cannot change runtime in place; a different runtime requires a new binding. Use model-list to inspect admitted models and project IDs. The authenticated incoming user's field and target-value permissions apply. Authorized users queue directly; otherwise returns approval-required. Human approval must explicitly cover these exact values. Never approve for the user or retry unknown application.",
     { sessionId: string, settings: taskSettings, expectedRevision: { type: 'integer', minimum: 0 } },
     ['settings'],
   ),

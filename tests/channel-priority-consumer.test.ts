@@ -4,8 +4,83 @@ import { parseChannelTaskConfig } from '../packages/cli/src/launcher/channel-tas
 import { ChannelNativeSessions } from '../packages/cli/src/launcher/channel-native-sessions.js'
 import { type AgentBridge, createCodexBridgeHandler } from '../packages/cli/src/launcher/agent-bridge.js'
 import { a, channel, fixture, message, settle } from './helpers/channel-conversation-fixture.js'
+import { createDefaultHomeConfig } from '../packages/cli/src/config/home-config.js'
 
 describe('Channel priority and failure notices', () => {
+  it('selects a healthy permitted fallback through the external runtime protocol', async () => {
+    const f = await fixture()
+    await f.consumer.policySet({ enabled: true }, 0)
+    const config = {
+      ...createDefaultHomeConfig(),
+      providers: ['first', 'second'].map((id, index) => ({
+        id,
+        kind: 'model-service' as const,
+        displayName: id,
+        baseUrl: `https://${id}.example/v1`,
+        apiKeyEnv: 'KEY',
+        protocols: ['openai-completions' as const],
+        models: { shared: [index === 0 ? 'one' : 'two'] },
+      })),
+      environmentVariables: [{ name: 'KEY', value: 'synthetic-key', enabled: true }],
+    }
+    const sessions = new ChannelNativeSessions({
+      cwd: '/tmp',
+      nativeRequest: vi.fn() as never,
+      bridge: () => undefined,
+      external: { config: async () => config, env: {} },
+    })
+    const fetch = vi.fn(async (url: string) =>
+      url.includes('first.example')
+        ? new Response(null, { status: 503 })
+        : Response.json({ choices: [{ message: { role: 'assistant', content: 'OK' } }] })
+    )
+    vi.stubGlobal('fetch', fetch)
+    try {
+      Object.assign(f.native, { priorityExternalEvidence: sessions.priorityExternalEvidence })
+      f.consumer.setNativeExtras(() =>
+        ({
+          ...f.native,
+          modelOperation: async () => ({
+            providers: [
+              { providerId: 'first', models: [{ id: 'one' }] },
+              { providerId: 'second', models: [{ id: 'two' }] },
+            ],
+          }),
+          validateTaskConfiguration: async () => {},
+        }) as never
+      )
+      const store = (f.consumer as unknown as { store: ChannelConversationStore }).store
+      await store.mutate(state => {
+        state.taskConfig = parseChannelTaskConfig({
+          defaults: { runtime: 'dsh', providerId: 'first', model: 'one', projectId: 'repo' },
+          permissions: [{ id: 'allow', effect: 'allow', userIds: ['alice'], fields: ['providerId', 'model'] }],
+        })
+      })
+      await f.consumer.modelPriorityOperation('model-priority-set', {
+        expectedRevision: 0,
+        candidates: [{ providerId: 'first', model: 'one' }, { providerId: 'second', model: 'two' }],
+      })
+      const defaults = vi.spyOn(f.consumer.taskSettings, 'defaults').mockResolvedValue({
+        runtime: 'dsh',
+        providerId: 'first',
+        model: 'one',
+        projectId: 'repo',
+      })
+      await f.consumer.receive('external-health', message('external-health'))
+      await settle(f.consumer)
+      expect(f.native.start.mock.calls[0]![6]).toEqual({
+        runtime: 'dsh',
+        providerId: 'second',
+        model: 'two',
+        projectId: 'repo',
+      })
+      expect(fetch).toHaveBeenCalledTimes(2)
+      defaults.mockRestore()
+    } finally {
+      vi.unstubAllGlobals()
+      await sessions.close()
+    }
+  })
   it('uses an explicit matching scope without reading a broken global default and allows configuration repair', async () => {
     const global = vi.fn(async () => {
       throw new Error('GLOBAL_RUNTIME_CONFIGURATION_INVALID: CORDISX_DEFAULT_RUNTIME')

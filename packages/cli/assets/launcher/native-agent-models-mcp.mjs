@@ -4,8 +4,14 @@ import { createInterface } from 'node:readline'
 import { channelAgentInstructions, channelAgentOperation, channelAgentTools } from './channel-agent-tools.mjs'
 import { codexAgentInstructions, codexAgentOperation, codexAgentTools } from './codex-agent-tools.mjs'
 import { sessionAgentOperation, sessionAgentTools } from './session-agent-tools.mjs'
+import { channelSkillTool, readChannelSkill } from './channel-skill-resources.mjs'
 
 const bindingPath = process.argv[2]
+const channelAndSessions = process.argv[3] === 'channel-session-scoped'
+const sessionAndChannel = process.argv[3] === 'session-channel-scoped'
+const channelScoped = process.argv[3] === 'channel-scoped' || channelAndSessions
+const sessionScoped = process.argv[3] === 'session-scoped' || sessionAndChannel
+const scoped = channelScoped || sessionScoped
 const tools = [
   {
     name: 'list_model_providers',
@@ -294,39 +300,59 @@ reader.on('line', line => {
           protocolVersion: request.params?.protocolVersion ?? '2024-11-05',
           capabilities: { tools: {} },
           serverInfo: { name: 'cordisx-models', version: '1.0.0' },
-          instructions: `${codexAgentInstructions}\n\n${channelAgentInstructions}`,
+          instructions: scoped
+            ? `${
+              channelScoped
+                ? channelAgentInstructions
+                : 'Use the session tools only for the user-requested delegated task.'
+            }\n\nUse cordisx_skill_read to read the bundled CordisX Skill and its relevant references when needed.`
+            : `${codexAgentInstructions}\n\n${channelAgentInstructions}`,
         }
-      } else if (request.method === 'tools/list') result = { tools }
-      else if (request.method === 'ping') result = {}
+      } else if (request.method === 'tools/list') {
+        result = {
+          tools: scoped
+            ? [
+              ...(channelScoped ? channelAgentTools : sessionAgentTools),
+              ...(channelAndSessions ? sessionAgentTools : []),
+              ...(sessionAndChannel ? channelAgentTools : []),
+              channelSkillTool,
+            ]
+            : tools,
+        }
+      } else if (request.method === 'ping') result = {}
       else if (request.method === 'resources/list') result = { resources: [] }
       else if (request.method === 'resources/templates/list') result = { resourceTemplates: [] }
       else if (request.method === 'tools/call') {
-        const supplementalOperation = codexAgentOperation(request.params?.name)
-          ?? sessionAgentOperation(request.params?.name)
-          ?? channelAgentOperation(request.params?.name)
-        const operation = supplementalOperation ?? (sessionTools.has(request.params?.name)
-          ? `session:${request.params.name}`
-          : request.params?.name === 'integration_status'
-          ? 'integration_status'
-          : request.params?.name === 'list_model_providers'
-          ? 'list'
-          : request.params?.name === 'select_thread_model_provider'
-          ? 'select'
-          : request.params?.name === 'create_thread_with_provider'
-          ? 'create'
-          : undefined)
-        if (operation === undefined) throw new Error('Unknown native model tool')
-        const metadata = {
-          ...(request.params._meta ?? {}),
-          'cordisx/mcpRequestId': request.id,
-        }
-        const args = request.params.arguments ?? {}
-        const value = await invoke(operation, args, metadata)
-        result = {
-          // Compact JSON: tool results are read by an agent, not a person.
-          content: [{ type: 'text', text: JSON.stringify(value) }],
-          isError: value?.status === 'rejected' || value?.status === 'reconciliation-required'
-            || value?.status === 'unavailable' || value?.status === 'failed',
+        if (scoped && request.params?.name === 'cordisx_skill_read') {
+          result = { content: [{ type: 'text', text: await readChannelSkill(request.params.arguments) }] }
+        } else {
+          const supplementalOperation = (scoped ? undefined : codexAgentOperation(request.params?.name))
+            ?? (channelScoped && !channelAndSessions ? undefined : sessionAgentOperation(request.params?.name))
+            ?? (sessionScoped && !sessionAndChannel ? undefined : channelAgentOperation(request.params?.name))
+          const operation = supplementalOperation ?? (!scoped && sessionTools.has(request.params?.name)
+            ? `session:${request.params.name}`
+            : !scoped && request.params?.name === 'integration_status'
+            ? 'integration_status'
+            : !scoped && request.params?.name === 'list_model_providers'
+            ? 'list'
+            : !scoped && request.params?.name === 'select_thread_model_provider'
+            ? 'select'
+            : !scoped && request.params?.name === 'create_thread_with_provider'
+            ? 'create'
+            : undefined)
+          if (operation === undefined) throw new Error('Unknown native model tool')
+          const metadata = {
+            ...(request.params._meta ?? {}),
+            'cordisx/mcpRequestId': request.id,
+          }
+          const args = request.params.arguments ?? {}
+          const value = await invoke(operation, args, metadata)
+          result = {
+            // Compact JSON: tool results are read by an agent, not a person.
+            content: [{ type: 'text', text: JSON.stringify(value) }],
+            isError: value?.status === 'rejected' || value?.status === 'reconciliation-required'
+              || value?.status === 'unavailable' || value?.status === 'failed',
+          }
         }
       } else {
         process.stdout.write(
