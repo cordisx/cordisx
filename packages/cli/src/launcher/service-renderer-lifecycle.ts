@@ -1,7 +1,12 @@
 import { AsyncLocalStorage } from 'node:async_hooks'
 import type { CordisXPluginActivationRecordV1 } from '../plugin-lifecycle-contracts.js'
 import { normalizePluginActivation } from './plugin-activation.js'
-import type { PluginLifecycleRuntime, PluginRuntimeMutation, PluginRuntimePreflight } from './plugin-lifecycle-model.js'
+import {
+  ChannelLifecycleUnavailable,
+  type PluginLifecycleRuntime,
+  type PluginRuntimeMutation,
+  type PluginRuntimePreflight,
+} from './plugin-lifecycle-model.js'
 import {
   type AttachedRendererPeer,
   attachmentEqual,
@@ -9,7 +14,12 @@ import {
   type RendererAttachmentScope,
 } from './renderer-lifecycle-peer.js'
 import { RendererLifecycleFederation } from './renderer-lifecycle-federation.js'
-import { assertServiceMutationAllowed, createServicePluginRuntime } from './service-plugin-runtime.js'
+import {
+  assertServiceMutationAllowed,
+  createServicePluginRuntime,
+  serviceChannelMutationChanged,
+} from './service-plugin-runtime.js'
+import type { ServiceChannelLifecycle } from './service-channel-lifecycle.js'
 import type { PackageActivationTuple } from './packages/types.js'
 import {
   type PluginGenerationArtifactServer,
@@ -26,6 +36,7 @@ type ActiveTransaction = {
   epoch?: number
   affected?: readonly string[]
   leases?: readonly PluginGenerationGraphLease[]
+  channel?: ServiceChannelLifecycle
 }
 
 /**
@@ -62,6 +73,7 @@ export class ServiceRendererLifecycle implements PluginLifecycleRuntime {
   private readonly externalMutationContext = new AsyncLocalStorage<symbol>()
   private terminalFailure = false
   private closed = false
+  private channelLifecycle: ServiceChannelLifecycle | undefined
 
   constructor(input: {
     readonly scope: RendererAttachmentScope
@@ -71,9 +83,17 @@ export class ServiceRendererLifecycle implements PluginLifecycleRuntime {
     readonly createArtifactServer?: () => Promise<PluginGenerationArtifactServer>
   }) {
     this.scope = Object.freeze({ ...parseAttachmentScope(input.scope) })
-    this.headless = createServicePluginRuntime()
+    this.headless = createServicePluginRuntime({ channelControlled: () => this.channelLifecycle !== undefined })
     this.projectMutation = input.projectMutation
     this.createArtifactServer = input.createArtifactServer ?? startPluginGenerationArtifactServer
+  }
+
+  /** The profile owner binds its live Channel consumer before admitting clients. */
+  bindChannelLifecycle(channel: ServiceChannelLifecycle): void {
+    if (this.closed || this.channelLifecycle || this.transaction || this.reservation) {
+      throw new Error('service Channel lifecycle is unavailable')
+    }
+    this.channelLifecycle = channel
   }
 
   /** Call after package recovery and before admitting any renderer or request. */
@@ -282,7 +302,10 @@ export class ServiceRendererLifecycle implements PluginLifecycleRuntime {
     if (!attachmentEqual(normalizePluginActivation(input.previous), this.active)) {
       throw new Error('service renderer owner activation is stale')
     }
-    assertServiceMutationAllowed(input)
+    if (serviceChannelMutationChanged(input) && this.channelLifecycle) {
+      if (this.members.size > 0) throw new ChannelLifecycleUnavailable('clients')
+      this.channelLifecycle.preflight(input)
+    } else assertServiceMutationAllowed(input)
     const mode: Mode = this.members.size > 0 ? 'renderers' : 'headless'
     const reservation = { id: input.transactionId, mode, invalid: false, ready: false }
     this.reservation = reservation
@@ -387,7 +410,6 @@ export class ServiceRendererLifecycle implements PluginLifecycleRuntime {
     ]
     tx.leases = [...new Map(leases.map(lease => [lease.leaseId, lease])).values()]
     tx.affected = [...mutation.affectedPluginIds]
-    assertServiceMutationAllowed(mutation)
     if (
       tx.leases.some(lease => {
         const plugin = mutation.candidate.plugins.find(item => item.id === lease.pluginId)
@@ -398,11 +420,19 @@ export class ServiceRendererLifecycle implements PluginLifecycleRuntime {
       throw new Error('renderer artifact leases do not match the frozen candidate')
     }
     tx.candidate = mutation.candidate
-    return await tx.runtime.stage(mutation)
+    const result = await tx.runtime.stage(mutation)
+    if (serviceChannelMutationChanged(mutation)) {
+      const channel = this.channelLifecycle
+      if (!channel) throw new Error('Stop service mode before changing Channel activation')
+      tx.channel = channel
+      await channel.stage(mutation)
+    }
+    return result
   }
 
   async publish(id: string) {
     const tx = this.current(id)
+    await tx.channel?.publish(id)
     const result = await tx.runtime.publish!(id)
     tx.epoch = result.registryEpoch
     return result
@@ -416,6 +446,7 @@ export class ServiceRendererLifecycle implements PluginLifecycleRuntime {
     const tx = this.current(id)
     if (!tx.candidate || tx.epoch === undefined) throw new Error('service renderer transaction is incomplete')
     await tx.runtime.finalize!(id)
+    await tx.channel?.finalize(id)
     if (tx.mode === 'renderers') this.headless.adoptRegistryEpoch(tx.epoch)
     const nextLeases = new Map((tx.leases ?? []).map(lease => [lease.pluginId, lease]))
     for (const pluginId of tx.affected ?? []) {
@@ -451,6 +482,7 @@ export class ServiceRendererLifecycle implements PluginLifecycleRuntime {
     let result
     try {
       result = await tx.runtime.rollback!(id)
+      await tx.channel?.rollback(id)
     } catch (error) {
       this.terminalFailure = true
       for (const member of this.members.values()) member.peer.close()
@@ -514,6 +546,7 @@ export class ServiceRendererLifecycle implements PluginLifecycleRuntime {
   async abort(id: string): Promise<void> {
     const tx = this.current(id)
     await tx.runtime.abort(id)
+    await tx.channel?.abort(id)
     this.transaction = undefined
     this.releaseUnusedFederation()
   }

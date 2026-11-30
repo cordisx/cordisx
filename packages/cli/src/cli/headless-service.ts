@@ -12,6 +12,7 @@ import { readServiceConfigState } from '../config/service-config.js'
 import { PackagePluginServiceConfigStore } from '../launcher/package-plugin-service-config.js'
 import { loadConfig } from '../launcher/config.js'
 import { CHANNEL_SERVICE_CONFIG_INITIAL, createLocalChannelService } from '../launcher/channel-service.js'
+import { ServiceChannelLifecycle } from '../launcher/service-channel-lifecycle.js'
 import { ChannelNativeSessions } from '../launcher/channel-native-sessions.js'
 import { channelExternalRuntimeHome } from '../launcher/channel-external-runtime-home.js'
 import { channelSteerNotActive } from '../launcher/channel-native-steer-error.js'
@@ -54,6 +55,15 @@ import { HEADLESS_SESSION_TOOLS, headlessSessionToolCall } from '../launcher/hea
 import { headlessDynamicToolsAvailable } from '../launcher/headless-dynamic-capability.js'
 
 const execFileAsync = promisify(execFile)
+
+function channelCredentialReferences(configuration: ReturnType<typeof parseChannelServiceConfig>) {
+  return [
+    ...configuration.connections.map(connection => connection.secretRef),
+    ...(configuration.schemaVersion === 3
+      ? configuration.pendingConnections.map(connection => connection.secretRef)
+      : []),
+  ]
+}
 
 /** Native approval and execution are supplied by the shared Host authority, never recreated here. */
 export interface HeadlessNativeAuthority {
@@ -117,7 +127,7 @@ export async function startHeadlessService(input: {
     const configuredIds = new Set(configured.plugins.map(plugin => plugin.id))
     if (activated.some(plugin => configuredIds.has(plugin.id))) throw new Error('PLUGIN_ID_COLLISION')
     const plugins = [...configured.plugins, ...activated]
-    const plugin = plugins.find(item => item.id === 'channel' && item.enabled)
+    const plugin = plugins.find(item => item.id === 'channel' && (item.enabled || item.package !== undefined))
     if (!plugin) {
       const execution = await ChatExecutionPreferences.open({
         file: path.join(input.homeDir, 'apps', input.appId, 'profiles', input.profileId, 'chat-execution.json'),
@@ -279,6 +289,7 @@ export async function startHeadlessService(input: {
         approvals,
         platform,
         managerChannelOwner: undefined,
+        channelLifecycle: undefined,
         codex: createHeadlessCodexOperations({
           configuration: (operation, args, metadata) => configuration.call(operation, args, metadata),
           configPath: input.configPath,
@@ -323,12 +334,10 @@ export async function startHeadlessService(input: {
     const channelConfiguration = parseChannelServiceConfig(state.config)
     const homeConfig = await loadHomeConfig(input.configPath)
     const modelServices = prepareHeadlessModelServices(homeConfig, input.environment)
-    const credentialEnvironment = withoutLauncherSecrets(modelServices.environment, [
-      ...channelConfiguration.connections.map(connection => connection.secretRef),
-      ...(channelConfiguration.schemaVersion === 3
-        ? channelConfiguration.pendingConnections.map(connection => connection.secretRef)
-        : []),
-    ])
+    const credentialEnvironment = withoutLauncherSecrets(
+      modelServices.environment,
+      channelCredentialReferences(channelConfiguration),
+    )
     const availableServices = availableHeadlessModelServices(modelServices, credentialEnvironment, input.report)
     const backendEnvironment = { ...modelServiceRuntimeEnvironment(availableServices, credentialEnvironment) }
     delete backendEnvironment.CORDISX_EXPERIMENTAL_NATIVE_OPENAI_RECOVERY
@@ -495,6 +504,8 @@ export async function startHeadlessService(input: {
     let native: ChannelNativeSessions | undefined
     let chatConfiguration: CodexChatConfiguration | undefined
     let channelTools: ChannelConversationTools | undefined
+    let channelEnabled = () => false
+    const activeChannelTools = () => channelEnabled() ? channelTools : undefined
     let agentSessions: ReturnType<typeof headlessAgentSessions> | undefined
     let logicalHistory: ((params: unknown) => Promise<unknown>) | undefined
     let guardNativeSource: ((method: string, params: Readonly<Record<string, unknown>>) => () => void) | undefined
@@ -527,12 +538,12 @@ export async function startHeadlessService(input: {
             onRequest: (method, params, id) =>
               method === 'item/tool/call'
                 ? native?.isPreparing(String((params as { threadId?: unknown })?.threadId ?? ''))
-                  ? handlePreparationToolCall(params, native, channelTools)
+                  ? handlePreparationToolCall(params, native, activeChannelTools())
                   : (async () =>
                     await headlessSessionToolCall(params, (operation, value, metadata) =>
                       agentSessions?.call(operation, value, metadata)
                         ?? Promise.resolve({ status: 'unavailable', reason: 'session-operations-unavailable' }))
-                      ?? await logicalHistory?.(params)
+                      ?? (channelEnabled() ? await logicalHistory?.(params) : undefined)
                       ?? { success: false, contentItems: [{ type: 'inputText', text: '{"status":"unavailable"}' }] })()
                 : authority.request(method, params, id),
             onDispatch: (operationId, threadId, turnId) => native?.observedDispatch(operationId, threadId, turnId),
@@ -619,8 +630,8 @@ export async function startHeadlessService(input: {
       }
       return backendStart
     }
-    if (!executableMissing) await ensureBackend()
-    else input.report('CODEX_BACKEND_UNAVAILABLE')
+    if (plugin.enabled && !executableMissing) await ensureBackend()
+    else if (plugin.enabled) input.report('CODEX_BACKEND_UNAVAILABLE')
     const nativeRequest = async (
       method: NativeBridgeMethod,
       params: Readonly<Record<string, unknown>>,
@@ -642,7 +653,7 @@ export async function startHeadlessService(input: {
       stateDirectory: path.join(input.homeDir, 'apps', input.appId, 'profiles', input.profileId, 'platform-runtime'),
       generation: input.generation,
       taskApproval: async () => (await authority.execution!.defaults()).settings.approval,
-      externalTasks: () => externalTasks,
+      externalTasks: () => channelEnabled() ? externalTasks : undefined,
     })
     cleanup.push(() => platform.close())
     const workspace = input.environment.CORDISX_CHANNEL_WORKSPACE
@@ -689,7 +700,7 @@ export async function startHeadlessService(input: {
         },
         agyAppDataDir: externalHome.agyAppDataDir,
         channel: (operation, value, metadata) =>
-          channelTools?.call(operation, value, metadata)
+          activeChannelTools()?.call(operation, value, metadata)
             ?? Promise.resolve({ status: 'unavailable', code: 'CHANNEL_UNAVAILABLE' }),
         sessionTools: (operation, value, metadata) =>
           agentSessions?.call(operation, value, metadata)
@@ -761,7 +772,7 @@ export async function startHeadlessService(input: {
       execution: authority.execution!,
       configuration: chatConfiguration,
       native: () => native,
-      tools: () => channelTools,
+      tools: activeChannelTools,
       closed: () => closing !== undefined,
     })
     cleanup.push(() => agentSessions!.close())
@@ -771,10 +782,15 @@ export async function startHeadlessService(input: {
       configPath: input.configPath,
       appId: input.appId,
       logicalRuntime: true,
+      initiallyPaused: !plugin.enabled,
       profileId: input.profileId,
       native: () => native,
       report: input.report,
-      documents: value => configuredPluginDocuments(plugins, value),
+      documents: value =>
+        configuredPluginDocuments(
+          plugins.map(item => item.id === 'channel' ? { ...item, enabled: channelEnabled() } : item),
+          value,
+        ),
     })
     externalTasks = channel.consumer?.externalTasks.withJournal(
       new ChannelExternalInputJournal(
@@ -790,6 +806,7 @@ export async function startHeadlessService(input: {
       ),
     )
     channelTools = channel.tools
+    channelEnabled = () => !!service.generation() && channel.consumer?.lifecycle.suspended !== true
     logicalHistory = channel.consumer ? params => channel.consumer!.logicalHistoryCall(params) : undefined
     guardNativeSource = channel.consumer
       ? (method, params) => channel.consumer!.enterNativeSourceOperation(method, params)
@@ -803,7 +820,35 @@ export async function startHeadlessService(input: {
       externalTasks = undefined
       await channel.dispose()
     })
-    await service.start(state.config)
+    if (plugin.enabled) await service.start(state.config)
+    const channelLifecycle = plugin.package && packageStore && channel.consumer
+      ? new ServiceChannelLifecycle({
+        plugin,
+        service,
+        consumer: channel.consumer,
+        resolve: async active => (await loadPluginComposition(store, active)).find(item => item.id === 'channel'),
+        readConfiguration: async () => {
+          const configuration = parseChannelServiceConfig(
+            (await packageStore.persistence.read({
+              profileId: input.profileId,
+              pluginId: 'channel',
+              serviceId: 'runtime',
+              initialConfig: CHANNEL_SERVICE_CONFIG_INITIAL as unknown as Parameters<
+                typeof readServiceConfigState
+              >[0]['initialConfig'],
+            })).config,
+          )
+          const safeEnvironment = withoutLauncherSecrets(backendEnvironment, channelCredentialReferences(configuration))
+          const exposed = Object.keys(backendEnvironment).filter(key => !(key in safeEnvironment))
+          if (exposed.length) {
+            await retiredBackend
+            if (backendStart || backend) throw new Error('CHANNEL_CREDENTIAL_ENVIRONMENT_REQUIRES_NEW_BACKEND')
+            for (const key of exposed) delete backendEnvironment[key]
+          }
+          return configuration
+        },
+      })
+      : undefined
     const codex = createHeadlessCodexOperations({
       configuration: (operation, value, metadata) => chatConfiguration.call(operation, value, metadata),
       projectsAvailable: headlessProjects !== undefined,
@@ -813,8 +858,8 @@ export async function startHeadlessService(input: {
       ...(authority.execution
         ? { native: { executionPreferences: () => authority.execution, exists: id => native!.exists(id) } }
         : {}),
-      channelTools: () => channelTools,
-      preparing: metadata => channel.consumer?.agentAccess.preparation(metadata) === true,
+      channelTools: activeChannelTools,
+      preparing: metadata => channelEnabled() && channel.consumer?.agentAccess.preparation(metadata) === true,
       closed: () => closing !== undefined,
     })
     return {
@@ -824,13 +869,16 @@ export async function startHeadlessService(input: {
         args: unknown,
         beforeEffect?: () => boolean,
       ) => {
-        if (closing || !channel.consumer) throw new Error('CHANNEL_TASK_SETTINGS_UNAVAILABLE')
-        return await channel.consumer.taskSettings.call(operation, args, undefined, beforeEffect)
+        if (closing || !channel.consumer || !channelEnabled()) throw new Error('CHANNEL_TASK_SETTINGS_UNAVAILABLE')
+        return await channel.consumer.lifecycle.callback(async () =>
+          await channel.consumer!.taskSettings.call(operation, args, undefined, beforeEffect)
+        )
       },
       approvals,
       codex,
       platform,
       managerChannelOwner: { plugin, service },
+      channelLifecycle,
       snapshot: () => service.snapshot(),
       close,
     }

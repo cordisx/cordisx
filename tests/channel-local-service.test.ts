@@ -24,6 +24,30 @@ afterEach(async () => {
 })
 
 describe('built-in local Channel service', () => {
+  it('stops and reopens a simulated transport without replacing its service handle', async () => {
+    const root = await mkdtemp(path.join(os.tmpdir(), 'cordisx-channel-reopen-'))
+    temporary.add(root)
+    const service = createLocalChannelService({
+      artifactDirectory: channelArtifactDirectory,
+      dataDir: path.join(root, 'runtime'),
+      source: pathToFileURL(channelEntry).href,
+    })
+    try {
+      const first = await service.start(SIMULATOR_CHANNEL_SERVICE_CONFIG)
+      await service.stop()
+      expect(service.generation()).toBeUndefined()
+      expect(service.managementOwner()).toBeUndefined()
+      const next = await service.start(SIMULATOR_CHANNEL_SERVICE_CONFIG)
+      expect(next).not.toBe(first)
+      expect(service.snapshot()?.accounts).toEqual([expect.objectContaining({ connectionState: 'ready' })])
+      await expect(service.manager.connections.disable({
+        ref: SIMULATOR_CHANNEL_SERVICE_CONFIG.connections[0]!.ref,
+        generation: first,
+      })).resolves.toMatchObject({ status: 'unavailable' })
+    } finally {
+      await service.dispose()
+    }
+  })
   it('retains an authenticated pending account without registering it in the tenant runtime', async () => {
     const root = await mkdtemp(path.join(os.tmpdir(), 'cordisx-pending-channel-'))
     temporary.add(root)

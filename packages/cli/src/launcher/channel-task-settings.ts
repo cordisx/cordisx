@@ -47,6 +47,10 @@ export class ChannelTaskSettings {
   private readonly application: ChannelTaskSettingsPump
   private readonly recovery = new ChannelRecoveryScheduler()
   private readonly cardUpdates = new Map<string, Promise<void>>()
+
+  get busy(): boolean {
+    return this.application.busy || this.cardUpdates.size > 0
+  }
   constructor(
     private readonly input: {
       store: ChannelConversationStore

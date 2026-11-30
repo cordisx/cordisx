@@ -62,10 +62,19 @@ interface ActiveRuntime {
   dispose(): Promise<void>
 }
 
+/** A stop was refused before touching the active transport. */
+export class ChannelStopPreconditionError extends Error {
+  constructor() {
+    super('CHANNEL_UNAVAILABLE')
+  }
+}
+
 export interface LocalChannelService {
   managementOwner(): HostServiceCapabilityOwner | undefined
   generation(): string | undefined
   start(configuration: unknown): Promise<string>
+  /** Stop the live transport while retaining its Host-owned manager and listeners. */
+  stop(expectedGeneration?: string): Promise<unknown>
   restart(configuration: unknown, expectedGeneration?: string): Promise<{
     readonly generation: string
     rollback(): Promise<void>
@@ -242,6 +251,7 @@ export function createLocalChannelService(input: {
   const runtimeEntry = input.runtimeEntry ?? './service.mjs'
   const updateCard = bindDiagnosticContext(updateFeishuCard)
   let active: ActiveRuntime | undefined
+  let failedCleanup: ActiveRuntime | undefined
   let managementOwner: HostServiceCapabilityOwner | undefined
   let activeConfiguration: ReturnType<typeof parseChannelServiceConfig> | undefined
   let sequence = 0
@@ -601,6 +611,28 @@ export function createLocalChannelService(input: {
         return next.generation
       })
     },
+    async stop(expectedGeneration) {
+      return await serial(async () => {
+        if (
+          disposed || !active || !activeConfiguration || pendingConfiguration !== undefined
+          || expectedGeneration !== undefined && active.generation !== expectedGeneration
+        ) throw new ChannelStopPreconditionError()
+        const prior = active
+        const configuration = structuredClone(activeConfiguration)
+        active = undefined
+        activeConfiguration = undefined
+        managementOwner = undefined
+        try {
+          await prior.dispose()
+        } catch (error) {
+          // A failed disposal has an uncertain live transport; never start a duplicate.
+          failedCleanup = prior
+          disposed = true
+          throw error
+        }
+        return configuration
+      })
+    },
     async restart(configuration, expectedGeneration) {
       return serial(() => {
         if (expectedGeneration !== undefined && active?.generation !== expectedGeneration) {
@@ -809,10 +841,16 @@ export function createLocalChannelService(input: {
       disposed = true
       listeners.clear()
       await mutationTail
-      const prior = active
+      const prior = active ?? failedCleanup
       active = undefined
       activeConfiguration = undefined
-      await prior?.dispose()
+      try {
+        await prior?.dispose()
+        failedCleanup = undefined
+      } catch (error) {
+        failedCleanup = prior
+        throw error
+      }
     },
   }
 }

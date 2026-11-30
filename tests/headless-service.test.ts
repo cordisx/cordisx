@@ -46,6 +46,7 @@ const f = vi.hoisted(() => ({
   enabled: true,
   packageMode: false,
   packageReadCount: 0,
+  packageSecret: false,
   transportEnvironment: undefined as NodeJS.ProcessEnv | undefined,
   backendEnvironment: undefined as NodeJS.ProcessEnv | undefined,
   sourceGuard: undefined as undefined | ((method: string, params: Record<string, unknown>) => () => void),
@@ -123,9 +124,23 @@ vi.mock('../packages/cli/src/launcher/plugin-activation.js', () => ({
   },
 }))
 vi.mock('../packages/cli/src/launcher/plugin-composition.js', () => ({
-  loadPluginComposition: async () =>
+  loadPluginComposition: async (
+    _store: unknown,
+    active: { plugins?: Array<{ enabled: boolean; moduleGeneration: string }> },
+  ) =>
     f.packageMode
-      ? [{ id: 'channel', enabled: f.enabled, entry: '/plugin/index.mjs', package: { version: '0.1.7' } }]
+      ? [{
+        id: 'channel',
+        enabled: active.plugins?.[0]?.enabled ?? f.enabled,
+        entry: '/plugin/index.mjs',
+        source: 'file:///plugin/index.mjs',
+        package: {
+          version: '0.1.7',
+          digest: `sha256:${'a'.repeat(64)}`,
+          moduleGeneration: active.plugins?.[0]?.moduleGeneration ?? 'channel-1',
+          dependencies: [],
+        },
+      }]
       : [],
 }))
 vi.mock('../packages/cli/src/launcher/package-plugin-service-config.js', () => ({
@@ -137,7 +152,15 @@ vi.mock('../packages/cli/src/launcher/package-plugin-service-config.js', () => (
           config: {
             contract: 'cordisx.channel-service-config/v2',
             schemaVersion: 2,
-            connections: [],
+            connections: f.packageSecret
+              ? [{
+                ref: { adapterId: 'feishu', accountId: 'cli_fixture', tenantId: 'test' },
+                adapterKind: 'feishu',
+                enabled: false,
+                transport: { mode: 'websocket' },
+                secretRef: 'host-secret:env/CHANNEL_KEY',
+              }]
+              : [],
           },
         }
       },
@@ -164,13 +187,23 @@ vi.mock(
 )
 vi.mock('../packages/cli/src/launcher/channel-service.js', () => ({
   CHANNEL_SERVICE_CONFIG_INITIAL: {},
+  ChannelStopPreconditionError: class extends Error {},
   createLocalChannelService: (input: { environment: NodeJS.ProcessEnv }) => {
     f.transportEnvironment = input.environment
+    let active = false
     return ({
       conversationAccess: () => undefined,
+      generation: () => active ? 'fixture-generation' : undefined,
       start: async () => {
         f.events.push('service-start')
         if (f.failStart) throw new Error('start failed')
+        active = true
+        return 'fixture-generation'
+      },
+      stop: async () => {
+        active = false
+        f.events.push('service-stop')
+        return { contract: 'cordisx.channel-service-config/v2', schemaVersion: 2, connections: [] }
       },
       dispose: async () => {
         f.events.push('service-close')
@@ -255,10 +288,21 @@ vi.mock('../packages/cli/src/launcher/plugin-documents.js', () => ({ configuredP
 vi.mock(
   '../packages/cli/src/cli/channel-consumer-composition.js',
   () => ({
-    createConfiguredChannelConsumer: async () => {
+    createConfiguredChannelConsumer: async (input: { initiallyPaused?: boolean }) => {
       f.events.push('consumer-attached')
+      const lifecycle = {
+        suspended: input.initiallyPaused === true,
+        callback: async (action: () => Promise<unknown>) => await action(),
+        suspend: async () => {
+          lifecycle.suspended = true
+        },
+        resume: () => {
+          lifecycle.suspended = false
+        },
+      }
       return {
         consumer: {
+          lifecycle,
           externalTasks: {
             withJournal: () => ({ externalTaskSummaries: () => [], externalTaskRead: () => undefined }),
           },
@@ -334,6 +378,7 @@ describe('headless service lifecycle', () => {
     f.enabled = true
     f.packageMode = false
     f.packageReadCount = 0
+    f.packageSecret = false
     f.backendOptions = undefined
     f.sourceGuard = undefined
     f.rejectHandoff = false
@@ -699,6 +744,95 @@ describe('headless service lifecycle', () => {
     expect(f.packageReadCount).toBe(1)
     expect(f.events).toContain('service-start')
     await service.close()
+  })
+  it('keeps an installed disabled Channel dormant while the core backend remains available', async () => {
+    f.packageMode = true
+    f.enabled = false
+    const service = await startHeadlessService(input)
+    try {
+      expect(service.channelLifecycle).toBeDefined()
+      expect(service.channel?.consumer?.lifecycle.suspended).toBe(true)
+      expect(f.events).toEqual(['consumer-attached'])
+      await service.platform!.listTasks({ providerIds: ['openai'] })
+      expect(f.events).toContain('backend-start')
+      expect(f.events).not.toContain('service-start')
+    } finally {
+      await service.close()
+    }
+  })
+  it('reopens an installed disabled Channel through the service-owned lifecycle', async () => {
+    f.packageMode = true
+    f.enabled = false
+    const service = await startHeadlessService(input)
+    try {
+      const controller = service.channelLifecycle!
+      controller.bindFinalization(async () => {})
+      const previous = {
+        plugins: [{
+          id: 'channel',
+          version: '0.1.7',
+          digest: `sha256:${'a'.repeat(64)}`,
+          moduleGeneration: 'channel-1',
+          enabled: false,
+          dependencies: [],
+        }],
+      }
+      const candidate = {
+        plugins: [{ ...previous.plugins[0]!, enabled: true, moduleGeneration: 'channel-2' }],
+      }
+      const mutation = {
+        transactionId: 'enable',
+        operation: 'enable',
+        targetId: 'channel',
+        previous,
+        candidate,
+      } as never
+      await controller.stage(mutation)
+      await controller.publish('enable')
+      await controller.finalize('enable')
+      expect(f.events).toContain('service-start')
+      expect(f.events).not.toContain('backend-start')
+      expect(service.channel?.consumer?.lifecycle.suspended).toBe(false)
+    } finally {
+      await service.close()
+    }
+  })
+  it('refuses a new Channel credential reference while the backend still has that environment', async () => {
+    f.packageMode = true
+    f.enabled = false
+    const service = await startHeadlessService({ ...input, environment: { CHANNEL_KEY: 'fixture-only' } })
+    try {
+      await service.platform!.listTasks({ providerIds: ['openai'] })
+      f.packageSecret = true
+      const controller = service.channelLifecycle!
+      controller.bindFinalization(async () => {})
+      const previous = {
+        plugins: [{
+          id: 'channel',
+          version: '0.1.7',
+          digest: `sha256:${'a'.repeat(64)}`,
+          moduleGeneration: 'channel-1',
+          enabled: false,
+          dependencies: [],
+        }],
+      }
+      const candidate = { plugins: [{ ...previous.plugins[0]!, enabled: true, moduleGeneration: 'channel-2' }] }
+      const mutation = {
+        transactionId: 'enable',
+        operation: 'enable',
+        targetId: 'channel',
+        previous,
+        candidate,
+      } as never
+      await controller.stage(mutation)
+      await expect(controller.publish('enable')).rejects.toThrow('CHANNEL_CREDENTIAL_ENVIRONMENT_REQUIRES_NEW_BACKEND')
+      await controller.rollback('enable')
+      expect(service.channel?.consumer?.lifecycle.suspended).toBe(true)
+      expect(f.events).not.toContain('service-start')
+      expect(f.events).not.toContain('backend-close')
+    } finally {
+      await service.close()
+    }
   })
   it('cleans up every owner if startup fails', async () => {
     f.failStart = true

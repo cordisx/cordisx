@@ -65,7 +65,9 @@ export async function prepareServiceRendererInstalledGraphs(input: {
     if (!value.supported || input.unprojectedConfigIds.has(item.id)) {
       // A supported managed backend remains owned and running independently;
       // an unavailable browser configuration only omits its Manager graph.
-      if (!value.safeToOmit && !value.supported) throw new Error('renderer-bootstrap-plugin-unsupported')
+      if (item.enabled && !value.safeToOmit && !value.supported) {
+        throw new Error('renderer-bootstrap-plugin-unsupported')
+      }
       unavailable.add(item.id)
     }
   }

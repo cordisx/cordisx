@@ -580,6 +580,26 @@ export async function runServiceOwner(runtime: CordisXCliRuntime): Promise<void>
           generation,
           ownerCurrent: () => ownerOpen && !lifetime.signal.aborted,
         }, releaseRuntimeOwner !== undefined)
+        if (channel?.channelLifecycle && channel.managerChannelOwner) {
+          const controller = channel.channelLifecycle
+          const service = channel.managerChannelOwner.service
+          controller.bindFinalization(async plugin => {
+            const next = createManagerChannelCredentials({
+              plugin,
+              service,
+              lifecycle: services!,
+              configPath,
+              profileId,
+              generation,
+              ownerCurrent: () => ownerOpen && !lifetime.signal.aborted,
+            }, releaseRuntimeOwner !== undefined)
+            if (plugin.enabled && !next) throw new Error('Channel management could not be rebound')
+            const previous = managerChannel
+            managerChannel = next
+            await previous?.close()
+          })
+          rendererLifecycle.bindChannelLifecycle(controller)
+        }
         const channelOwner = channel?.managerChannelOwner
         if (
           protectProfileInputs && releaseRuntimeOwner !== undefined && channelOwner
@@ -790,9 +810,13 @@ export async function runServiceOwner(runtime: CordisXCliRuntime): Promise<void>
           }),
           mode: 'service',
           managerServiceAuth: operation => services!.managerAuth(operation),
-          ...(managerChannel === undefined
+          ...(managerChannel === undefined && !channel?.channelLifecycle
             ? {}
-            : { managerChannelCredentials: operation => managerChannel!.handle(operation) }),
+            : {
+              managerChannelCredentials: operation =>
+                managerChannel?.handle(operation)
+                  ?? Promise.resolve({ status: 'unavailable', code: 'CHANNEL_UNAVAILABLE' }),
+            }),
           terminalProvider: request => terminalProvider!.request(request),
           reserveServiceClients: identity =>
             reserveManagedServiceClients(identity, [

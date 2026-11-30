@@ -8,6 +8,8 @@ export interface ChannelConversationConsumerInput {
   readonly logicalRuntime?: boolean
   /** Wait for the shared Desktop native fence recovery before consuming jobs. */
   readonly logicalRecoveryRequired?: boolean
+  /** Keep an installed but disabled Channel dormant from the moment it is constructed. */
+  readonly initiallyPaused?: boolean
   readonly profileId: string
   readonly defaultRuntime?: () => Promise<NonNullable<import('./channel-task-config.js').ChannelTaskPatch['runtime']>>
   readonly access: () => ChannelConversationAccess | undefined

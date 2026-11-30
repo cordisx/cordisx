@@ -21,27 +21,10 @@ import { validateChannelTerminalIntent } from '../cli/channel-send-payload.js'
 import { canonicalTaskJson } from '../agent-task-record.js'
 import { reserveChannelTerminalDelivery } from './channel-terminal-delivery.js'
 import { channelAgentSessionAuthority } from './channel-agent-session-authority.js'
+import { object, remoteHistoryTime, sameAccount, text } from './channel-conversation-tool-values.js'
 
 import type { ChannelConversationAccess } from './channel-conversation-access.js'
 export type { ChannelConversationAccess } from './channel-conversation-access.js'
-
-const object = (value: unknown): Record<string, unknown> => {
-  if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('INVALID_REQUEST')
-  return value as Record<string, unknown>
-}
-const text = (value: unknown, maximum = 512, multiline = false): string => {
-  if (
-    typeof value !== 'string' || !value.trim() || value.length > maximum
-    || (multiline ? /\0/u : /[\0\r\n]/u).test(value)
-  ) {
-    throw new Error('INVALID_REQUEST')
-  }
-  return value
-}
-const remoteHistoryTime = (value: unknown): string =>
-  typeof value === 'number' && Number.isSafeInteger(value) ? String(value) : text(value, 12)
-const sameAccount = (left: ChannelTenantRef, right: ChannelTenantRef) =>
-  left.adapterId === right.adapterId && left.accountId === right.accountId && left.tenantId === right.tenantId
 
 /** Native tools and CLI reuse this launch's configured runtime, never a second SDK connection. */
 export class ChannelConversationTools {
@@ -64,6 +47,12 @@ export class ChannelConversationTools {
       return { status: 'rejected', code: 'CONTINUATION_PENDING' }
     }
     const meta = metadata && typeof metadata === 'object' ? metadata as Record<string, unknown> : {}
+    if (
+      this.consumer?.lifecycle?.suspended && (
+        meta['cordisx/channelContext'] !== undefined || caller && this.consumer.taskSettings.isBound(caller)
+        || target && this.consumer.taskSettings.isBound(target) || this.consumer.agentAccess.preparation(metadata)
+      )
+    ) return { status: 'rejected', code: 'CHANNEL_UNAVAILABLE' }
     if (operation === 'session-turn-control') {
       if (!this.consumer) return { status: 'unavailable', reason: 'channel-guard-unavailable' }
       if (target && this.consumer?.isNativeSourceMigrating(target)) {
@@ -116,7 +105,8 @@ export class ChannelConversationTools {
           if (Object.keys(args).some(key => !allowed.includes(key))) {
             return { status: 'rejected', code: 'INVALID_REQUEST' }
           }
-          return this.consumer!.taskSettings.configurationRequest(operation, source, target, args)
+          const request = () => this.consumer!.taskSettings.configurationRequest(operation, source, target, args)
+          return await this.consumer!.lifecycle.callback(request)
         }
         return undefined
       }
@@ -127,6 +117,20 @@ export class ChannelConversationTools {
 
   /** Management RPC only. Agent/native dispatch never calls this local-only entry. */
   async callLocal(operation: string, value: unknown, metadata?: unknown): Promise<unknown> {
+    let release: (() => void) | undefined
+    try {
+      release = this.consumer?.lifecycle?.enter?.()
+      return await this.callLocalActive(operation, value, metadata)
+    } catch (error) {
+      if (error instanceof Error && error.message === 'CHANNEL_LIFECYCLE_BUSY') {
+        return { status: 'rejected', code: 'CHANNEL_UNAVAILABLE' }
+      }
+      throw error
+    } finally {
+      release?.()
+    }
+  }
+  private async callLocalActive(operation: string, value: unknown, metadata?: unknown): Promise<unknown> {
     if (['model-priority', 'model-priority-set', 'failure-notices', 'failure-notices-set'].includes(operation)) {
       return channelModelPriorityLocal(this.consumer, operation, value, metadata)
     }
@@ -266,7 +270,7 @@ export class ChannelConversationTools {
     }
     if (operation !== 'local-bindings') return this.call(operation, value, metadata)
     try {
-      if (this.lifetime.signal.aborted) throw new Error('CHANNEL_UNAVAILABLE')
+      if (this.lifetime.signal.aborted || this.consumer?.lifecycle?.suspended) throw new Error('CHANNEL_UNAVAILABLE')
       if (metadata !== undefined) throw new Error('LOCAL_CLI_REQUIRED')
       const current = this.access()
       if (!current || !this.consumer) return { status: 'unavailable', code: 'CHANNEL_NOT_CONFIGURED' }
@@ -317,7 +321,9 @@ export class ChannelConversationTools {
   }
 
   async call(operation: string, value: unknown, metadata?: unknown): Promise<unknown> {
+    let release: (() => void) | undefined
     try {
+      release = this.consumer?.lifecycle?.enter?.()
       if (this.lifetime.signal.aborted) throw new Error('CHANNEL_UNAVAILABLE')
       if (
         this.consumer?.agentAccess.hasPreparation() && !channelOperationDuringPreparation(operation)
@@ -984,6 +990,8 @@ export class ChannelConversationTools {
         ? error.message
         : 'CHANNEL_OPERATION_FAILED'
       return { status: 'rejected', code }
+    } finally {
+      release?.()
     }
   }
   dispose(): void {

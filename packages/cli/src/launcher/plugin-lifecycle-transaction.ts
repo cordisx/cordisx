@@ -113,6 +113,7 @@ import {
   authorizationPlanV2,
   authorizationPlanV4,
   changedTarget,
+  ChannelLifecycleUnavailable,
   classify,
   type CoordinatorOptions,
   equalScope,
@@ -147,6 +148,18 @@ import {
 
 function readinessFailureDiagnostic(error: unknown): { readonly failureCode: string; readonly message?: string } {
   const message = error instanceof Error ? error.message : String(error)
+  if (message === 'CHANNEL_LIFECYCLE_BUSY') {
+    return {
+      failureCode: 'channel-work-in-progress',
+      message: 'Channel has active or unresolved work. Finish or reconcile it before switching the plugin.',
+    }
+  }
+  if (message === 'CHANNEL_CREDENTIAL_ENVIRONMENT_REQUIRES_NEW_BACKEND') {
+    return {
+      failureCode: 'channel-credential-environment-conflict',
+      message: 'The current backend environment is incompatible with the updated Channel credential configuration.',
+    }
+  }
   if (message.includes('plugin dependencies are unavailable: managedServices')) {
     return {
       failureCode: 'managed-service-dependency-unavailable',
@@ -357,7 +370,10 @@ export class PluginLifecycleCoordinatorTransaction extends PluginLifecycleCoordi
           ...(input.staged === undefined ? {} : { package: input.staged }),
         })
       } catch (error) {
-        if (error instanceof TerminalLifecycleUnavailable || error instanceof ModelApiLifecycleUnavailable) {
+        if (
+          error instanceof TerminalLifecycleUnavailable || error instanceof ModelApiLifecycleUnavailable
+          || error instanceof ChannelLifecycleUnavailable
+        ) {
           throw new LifecycleFailure('operation-unavailable', error.message)
         }
         throw new LifecycleFailure('operation-unavailable', safeError('operation-unavailable'))

@@ -328,6 +328,17 @@ export class ModelApiLifecycleUnavailable extends Error {
   }
 }
 
+/** Bounded owner explanation for Channel changes that the live service cannot yet coordinate. */
+export class ChannelLifecycleUnavailable extends Error {
+  constructor(reason: 'clients' | 'artifact') {
+    super(
+      reason === 'clients'
+        ? 'Channel lifecycle cannot switch while clients are attached'
+        : 'Channel replacement is unavailable in this service generation',
+    )
+  }
+}
+
 export function safeError(code: CordisXPluginLifecycleErrorCode): string {
   const messages: Record<CordisXPluginLifecycleErrorCode, string> = {
     'invalid-source': 'The selected local package source is unavailable or outside the supported boundary.',
