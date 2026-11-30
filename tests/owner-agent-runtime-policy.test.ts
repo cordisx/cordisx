@@ -11,6 +11,7 @@ import {
 import { ManagerPermissionProofAuthority } from '../packages/cli/src/cli/manager-permission-proof-authority.js'
 import { createStandalonePermissionSigner } from '../packages/cli/src/independent-manager/standalone-permission-signer.js'
 import { unavailableRendererPolicyManifest } from '../packages/cli/src/cli/service-renderer-identity.js'
+import { normalizePluginManifest } from '../packages/cli/src/renderer/platform.js'
 
 it('matches an Agent approval policy only to the exact Session declared by the owner package', () => {
   const manifest = {
@@ -105,9 +106,33 @@ it('recognizes the route branches of task-aware approval declarations without gr
       },
     }],
   }
-  expect(ownerHasAgentSessionPolicy(taskOnly, 'plugin')).toBe(false)
+  expect(ownerHasAgentSessionPolicy(taskOnly, 'plugin')).toBe(true)
   expect(ownerAgentRuntimePolicyScope({ manifest: taskOnly, pluginId: 'plugin', record: record('approvals.request') }))
     .toBeUndefined()
+  const normalized = normalizePluginManifest(taskOnly, 'plugin')
+  const declaration = normalized.capabilities[0]!
+  const taskRecord = agentRuntimePolicyRecord({
+    profileId: 'default',
+    identity: { source: 'file:///fixture', pluginId: 'plugin' },
+    capability: 'approvals.request',
+    sessionId: 'owned-session',
+    policy: 'allow-persistent',
+    taskPolicy: { kind: 'agent-task-command', commandId: 'send' },
+    manifestScope: { declaration },
+  })
+  expect(ownerAgentRuntimePolicyScope({ manifest: taskOnly, pluginId: 'plugin', record: taskRecord })).toBe('owned')
+  expect(unavailableRendererPolicyManifest(taskOnly, 'plugin').capabilities).toHaveLength(1)
+  expect(ownerDeclaredAgentRuntimePolicy({
+    manifest: {
+      ...taskOnly,
+      capabilities: [{
+        ...taskOnly.capabilities[0],
+        scope: { task: { kind: 'agent-task-command', commandId: 'other' } },
+      }],
+    },
+    pluginId: 'plugin',
+    record: taskRecord,
+  })).toBe(false)
 })
 
 it('projects Session declarations without executable plugin code for a Web policy-only plugin', () => {

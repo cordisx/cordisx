@@ -304,6 +304,33 @@ async function fixture(version = 12) {
 }
 
 describe.each([12, 13, 16])('production task manifest v%s through actual broker and runtime resolver', version => {
+  it('uses owner Session task-command policies only while the actual task authority is live', async () => {
+    const f = await fixture(version)
+    try {
+      f.broker.observeOwnerAgentSessions(identity, ['root'])
+      for (const capability of ['approvals.request', 'approvals.answer'] as const) {
+        const target = f.broker.snapshots().find(item =>
+          item.capability === capability && item.scope.sessionIds?.[0] === 'root'
+          && item.reason.fallback?.includes('task command send')
+        )
+        expect(target).toBeDefined()
+        await f.broker.setScopedAgentRuntimePolicy(identity, capability, target!.fingerprint, 'allow-persistent')
+      }
+      await f.install('root')
+      expect(await f.approve('root')).toBe('allowed-once')
+      expect(
+        f.prompt.mock.calls.filter(([request]) =>
+          request.declaration.name === 'approvals.request' || request.declaration.name === 'approvals.answer'
+        ),
+      ).toHaveLength(0)
+      await f.closeInstallation('root')
+      expect(await f.approve('root')).toBe('unavailable')
+      expect(f.human).toHaveBeenCalledOnce()
+    } finally {
+      await f.close()
+    }
+  })
+
   it('routes root human and child to Leader without a current page route; real permission denial prevents answering', async () => {
     const f = await fixture(version)
     try {

@@ -218,20 +218,26 @@ export class PermissionBroker extends PlatformUsagePermissionBroker {
       return registration.manifest.capabilities.flatMap((declaration): PlatformPermissionSnapshot[] => {
         const capability = declaration.name
         if (!isAgentRuntimePermission(capability)) return []
-        return this.agentRuntimePolicySessionIds(registration, capability).map(sessionId => {
-          const record = this.agentRuntimePolicyRecord(registration, capability, sessionId, 'ask')
+        return this.agentRuntimePolicyTargets(registration, capability, 'ask').map(({ record, taskCommand }) => {
+          const sessionId = (record.key.scope.sessionIds as readonly string[])[0]!
           const current = this.policyRecords.get(permissionRecordKeyV4(record))
           return {
             identity: registration.identity,
             capability,
             required: declaration.required,
-            reason: ('rationale' in declaration ? declaration.rationale?.description : undefined) ?? {
-              namespace: 'permission',
-              key: `agent-runtime.${capability}`,
-              fallback: capability === 'approvals.answer'
-                ? 'The plugin can approve or reject actions requested in this Session.'
-                : `${capability} for Session ${sessionId}`,
-            },
+            reason: taskCommand !== undefined
+              ? {
+                namespace: 'permission',
+                key: 'agent-runtime.task-policy',
+                fallback: `${capability} for task command ${taskCommand} and Session ${sessionId}`,
+              }
+              : ('rationale' in declaration ? declaration.rationale?.description : undefined) ?? {
+                namespace: 'permission',
+                key: `agent-runtime.${capability}`,
+                fallback: capability === 'approvals.answer'
+                  ? 'The plugin can approve or reject actions requested in this Session.'
+                  : `${capability} for Session ${sessionId}`,
+              },
             scope: { sessionIds: [sessionId] },
             fingerprint: record.key.securityFingerprint,
             policy: isPermissionPolicyRecordV4(current) && current.policy === 'allow-persistent'

@@ -11,6 +11,8 @@ export function agentRuntimePolicyRecord(input: {
   readonly sessionId: string
   readonly policy: CordisXPermissionPolicyV2
   readonly task?: unknown
+  /** Stable task-command policy; live task and authority leases are still checked separately. */
+  readonly taskPolicy?: { readonly kind: 'agent-task-command'; readonly commandId: string }
   readonly manifestScope?: unknown
 }) {
   return normalizePermissionPolicyRecordV4({
@@ -25,7 +27,11 @@ export function agentRuntimePolicyRecord(input: {
         sha256Hex(JSON.stringify({
           capability: input.capability,
           sessionId: input.sessionId,
-          ...(input.task === undefined ? {} : { task: input.task, manifestScope: input.manifestScope }),
+          ...(input.task !== undefined
+            ? { task: input.task, manifestScope: input.manifestScope }
+            : input.taskPolicy !== undefined
+            ? { taskPolicy: input.taskPolicy, manifestScope: input.manifestScope }
+            : {}),
         }))
       }`,
     },

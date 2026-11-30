@@ -21,6 +21,8 @@ import {
 } from '../packages/cli/src/launcher/native-agent-session-rpc.js'
 import { issueOwnerDocumentPrincipalToken } from '../packages/cli/src/launcher/owner-document-rpc.js'
 import { OwnerDocumentStore } from '../packages/cli/src/launcher/owner-document-store.js'
+import { CORDISX_PLUGIN_MANIFEST_SCHEMA_V12 } from '../packages/cli/src/runtime-exact-request-permissions.js'
+import { normalizePluginManifest } from '../packages/cli/src/renderer/platform.js'
 
 it('writes a native user decision through the owner and records a separate one-time decision', async () => {
   const homeDir = await mkdtemp(path.join(os.tmpdir(), 'cx-native-permission-policy-'))
@@ -165,7 +167,7 @@ it('writes a native user decision through the owner and records a separate one-t
   }
 })
 
-it.each(['literal', 'route'] as const)(
+it.each(['literal', 'route', 'task'] as const)(
   'stores an owner-verified %s Agent approval policy and its native source',
   async scope => {
     const homeDir = await mkdtemp(path.join(os.tmpdir(), 'cx-native-agent-policy-'))
@@ -176,14 +178,14 @@ it.each(['literal', 'route'] as const)(
     const identity = { id: 'demo', source: 'file:///demo.js' }
     const artifact = { version: '1.0.0', integrity: digest }
     const runtimeManifest = {
-      $schema: CORDISX_PLUGIN_MANIFEST_SCHEMA_V6,
-      schemaVersion: 6,
+      $schema: scope === 'task' ? CORDISX_PLUGIN_MANIFEST_SCHEMA_V12 : CORDISX_PLUGIN_MANIFEST_SCHEMA_V6,
+      schemaVersion: scope === 'task' ? 12 : 6,
       id: identity.id,
       services: [],
       capabilities: [{
         name: 'approvals.answer',
         required: false,
-        scope: {
+        scope: scope === 'task' ? { taskRequester: { kind: 'agent-task-command', commandId: 'send' } } : {
           sessionIds: scope === 'literal'
             ? ['session-a']
             : { kind: 'host-route-param', routeId: 'room', param: 'sessionId' },
@@ -244,12 +246,19 @@ it.each(['literal', 'route'] as const)(
         fence: async () => fence as never,
       }),
     })
+    const normalized = normalizePluginManifest(runtimeManifest, identity.id)
     const record = agentRuntimePolicyRecord({
       profileId,
       identity: { pluginId: identity.id, source: identity.source },
       capability: 'approvals.answer',
       sessionId: 'session-a',
       policy: 'deny-persistent',
+      ...(scope === 'task'
+        ? {
+          taskPolicy: { kind: 'agent-task-command' as const, commandId: 'send' },
+          manifestScope: { declaration: normalized.capabilities[0] },
+        }
+        : {}),
     })
     try {
       await handler({ kind: 'permission-key-register', keyId, key: signer.publicKey }, context)
@@ -265,7 +274,7 @@ it.each(['literal', 'route'] as const)(
         'ask',
       )).toBeTypeOf('function')
       const signed = { keyId, proof: await signer.sign('agent-policy-1', [record]) }
-      if (scope === 'route') {
+      if (scope !== 'literal') {
         const request = {
           kind: 'permission-policy-write',
           requestId: 'agent-policy-1',

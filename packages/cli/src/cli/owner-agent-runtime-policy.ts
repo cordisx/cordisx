@@ -5,6 +5,7 @@ import { normalizePermissionPolicyRecordV4 } from '../permission-model-v4.js'
 import { normalizePluginManifest } from '../renderer/platform/platform-manifest.js'
 import {
   agentPolicySessionRoute,
+  agentPolicyTaskCommand,
   isAgentRuntimePermission,
   isApprovalAuthorityRequesterRouteScope,
   isHostRouteSessionScopeBinding,
@@ -37,15 +38,22 @@ export function ownerAgentRuntimePolicyScope(input: {
       : route && (ids === undefined || isApprovalAuthorityRequesterRouteScope(scope.authorityRequester))
       ? 'owned'
       : undefined
-    if (!kind) return undefined
-    const expected = agentRuntimePolicyRecord({
+    const base = {
       profileId: record.key.profileId,
       identity: record.key.identity,
       capability: record.key.capability as AgentRuntimeCapability,
       sessionId: selected[0]!,
       policy: record.policy,
+    }
+    if (kind && attachmentEqual(agentRuntimePolicyRecord(base), record)) return kind
+    const taskPolicy = agentPolicyTaskCommand(record.key.capability, scope)
+    if (!taskPolicy) return undefined
+    const task = agentRuntimePolicyRecord({
+      ...base,
+      taskPolicy,
+      manifestScope: { declaration },
     })
-    return attachmentEqual(expected, record) ? kind : undefined
+    return attachmentEqual(task, record) ? 'owned' : undefined
   } catch {
     return undefined
   }
@@ -63,6 +71,7 @@ export function ownerHasAgentSessionPolicy(manifestValue: unknown, pluginId: str
       if (!isAgentRuntimePermission(item.name)) return false
       const scope = item.scope as Record<string, unknown>
       return agentPolicySessionRoute(item.name, scope) !== undefined
+        || agentPolicyTaskCommand(item.name, scope) !== undefined
     })
   } catch {
     return false

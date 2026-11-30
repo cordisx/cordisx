@@ -20,20 +20,22 @@ import {
 import { verifyOwnerPolicyPacket } from '../packages/cli/src/renderer/owner-policy-verification.js'
 
 // dprint-ignore
-it.each(['literal', 'owned', 'authority', 'task-route', 'task-authority'] as const)('synchronizes an owner-approved %s Session policy to both clients', async policyKind => {
+it.each(['literal', 'owned', 'authority', 'task-route', 'task-authority', 'task-request-policy', 'task-answer-policy'] as const)('synchronizes an owner-approved %s Session policy to both clients', async policyKind => {
   const profileId = 'default', generation = 'owner-1'
   const scope = { homeDigest: 'a'.repeat(64), ownerAppId: 'codex', profileId, generation }
   const identity = { id: 'plugin', source: 'file:///fixture' }
   const webIdentity = { id: identity.id, source: `https://renderer.cordisx.invalid/plugin/${'b'.repeat(64)}` }
   const capability = policyKind === 'owned' ? 'sessions.read' as const
-    : policyKind === 'task-route' ? 'approvals.request' as const : 'approvals.answer' as const
+    : policyKind === 'task-route' || policyKind === 'task-request-policy' ? 'approvals.request' as const : 'approvals.answer' as const
   const route = { kind: 'host-route-param', routeId: 'room', param: 'sessionId' }
   const authorityRequester = { kind: 'approval-authority-requester-route', requester: route }
   const declarationScope = policyKind === 'owned' ? {} : policyKind === 'literal' ? { sessionIds: ['session-a'] }
     : policyKind === 'authority' ? { authorityRequester }
     : policyKind === 'task-route' ? { sessionIds: route, task: { kind: 'agent-task-command', commandId: 'send' } }
+    : policyKind === 'task-request-policy' ? { task: { kind: 'agent-task-command', commandId: 'send' } }
+    : policyKind === 'task-answer-policy' ? { taskRequester: { kind: 'agent-task-command', commandId: 'send' } }
     : { authorityRequester, taskRequester: { kind: 'agent-task-command', commandId: 'send' } }
-  const task = policyKind === 'task-route' || policyKind === 'task-authority'
+  const task = policyKind.startsWith('task-')
   const manifest = {
     $schema: task ? CORDISX_PLUGIN_MANIFEST_SCHEMA_V12 : policyKind === 'authority'
       ? CORDISX_PLUGIN_MANIFEST_SCHEMA_V8 : CORDISX_PLUGIN_MANIFEST_SCHEMA_V6,
@@ -42,12 +44,19 @@ it.each(['literal', 'owned', 'authority', 'task-route', 'task-authority'] as con
     services: [],
     capabilities: [{ name: capability, required: policyKind === 'owned', scope: declarationScope }],
   }
+  const taskPolicy = policyKind === 'task-request-policy' || policyKind === 'task-answer-policy'
+    ? { kind: 'agent-task-command' as const, commandId: 'send' } : undefined
+  const normalized = normalizePluginManifest(manifest, identity.id)
   const update = agentRuntimePolicyRecord({
     profileId,
     identity: { pluginId: identity.id, source: identity.source },
     capability,
     sessionId: 'session-a',
     policy: 'deny-persistent',
+    ...(taskPolicy === undefined ? {} : {
+      taskPolicy,
+      manifestScope: { declaration: normalized.capabilities[0] },
+    }),
   })
   const active = {
     $schema: CORDISX_PLUGIN_ACTIVATION_SCHEMA_V1,

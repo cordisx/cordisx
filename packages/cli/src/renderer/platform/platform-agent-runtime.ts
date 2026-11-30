@@ -17,6 +17,7 @@ import type { StandaloneDomPolicyAdoption } from '../../standalone-permission-co
 import { object } from './platform-manifest.js'
 import {
   agentPolicySessionRoute,
+  agentPolicyTaskCommand,
   AgentRuntimeAuthorization,
   AgentRuntimeConnection,
   agentRuntimeIdentityKey,
@@ -79,19 +80,22 @@ export abstract class PlatformAgentRuntimeBroker extends PlatformPermissionBroke
       if (!isAgentRuntimePermission(declaration.name)) continue
       const scope = declaration.scope as Record<string, unknown>
       const route = agentPolicySessionRoute(declaration.name, scope)
-      if (!route) continue
-      const key = `${agentRuntimeIdentityKey({ source: identity.source, pluginId: identity.id })}\u0000${route}`
-      if (!this.observedAgentRoutes.has(key) && this.observedAgentRoutes.size >= 256) {
-        this.observedAgentRoutes.delete(this.observedAgentRoutes.keys().next().value!)
+      const task = agentPolicyTaskCommand(declaration.name, scope)
+      for (const name of [route, task && `\u0001task:${task.commandId}`]) {
+        if (!name) continue
+        const key = `${agentRuntimeIdentityKey({ source: identity.source, pluginId: identity.id })}\u0000${name}`
+        if (!this.observedAgentRoutes.has(key) && this.observedAgentRoutes.size >= 256) {
+          this.observedAgentRoutes.delete(this.observedAgentRoutes.keys().next().value!)
+        }
+        const sessions = this.observedAgentRoutes.get(key) ?? new Set<string>()
+        for (const id of sessionIds) {
+          if (sessions.has(id)) continue
+          if (sessions.size >= 128) sessions.delete(sessions.values().next().value!)
+          sessions.add(id)
+          changed = true
+        }
+        this.observedAgentRoutes.set(key, sessions)
       }
-      const sessions = this.observedAgentRoutes.get(key) ?? new Set<string>()
-      for (const id of sessionIds) {
-        if (sessions.has(id)) continue
-        if (sessions.size >= 128) sessions.delete(sessions.values().next().value!)
-        sessions.add(id)
-        changed = true
-      }
-      this.observedAgentRoutes.set(key, sessions)
     }
     if (changed) this.changed()
   }
@@ -130,6 +134,46 @@ export abstract class PlatformAgentRuntimeBroker extends PlatformPermissionBroke
     return [...ids]
   }
 
+  /** Include task-command policies as separate settings from any route policy. */
+  protected agentRuntimePolicyTargets(
+    registration: Registration,
+    capability: AgentRuntimeCapability,
+    policy: CordisXPermissionPolicyV2,
+    ownerSession?: string,
+  ): readonly { readonly record: CordisXPermissionPolicyRecordV4; readonly taskCommand?: string }[] {
+    const targets = this.agentRuntimePolicySessionIds(registration, capability, ownerSession).map(sessionId => ({
+      record: this.agentRuntimePolicyRecord(registration, capability, sessionId, policy),
+    }))
+    const declaration = registration.manifest.capabilities.find(item => item.name === capability)
+    const task = declaration && agentPolicyTaskCommand(capability, declaration.scope as Record<string, unknown>)
+    if (!task) return targets
+    const identity = registration.identity
+    const key = `${
+      agentRuntimeIdentityKey({ source: identity.source, pluginId: identity.id })
+    }\u0000\u0001task:${task.commandId}`
+    const ids = new Set(this.observedAgentRoutes.get(key) ?? [])
+    if (ownerSession && validAgentRuntimeSessionId(ownerSession)) ids.add(ownerSession)
+    for (const existing of this.policyRecords.values()) {
+      if (
+        !isPermissionPolicyRecordV4(existing) || existing.key.profileId !== this.profileId
+        || existing.key.identity.source !== identity.source || existing.key.identity.pluginId !== identity.id
+        || existing.key.capability !== capability || !Array.isArray(existing.key.scope.sessionIds)
+        || existing.key.scope.sessionIds.length !== 1
+      ) continue
+      const sessionId = existing.key.scope.sessionIds[0]
+      if (!validAgentRuntimeSessionId(sessionId)) continue
+      const expected = this.agentRuntimeTaskPolicyRecord(registration, capability, sessionId, existing.policy)
+      if (permissionRecordKeyV4(expected) === permissionRecordKeyV4(existing)) ids.add(sessionId)
+    }
+    return [
+      ...targets,
+      ...[...ids].map(sessionId => ({
+        record: this.agentRuntimeTaskPolicyRecord(registration, capability, sessionId, policy),
+        taskCommand: task.commandId,
+      })),
+    ]
+  }
+
   /** Review one declared Session without granting its route or task lease. */
   reviewScopedAgentRuntimePolicy(
     identity: CordisXPluginIdentity,
@@ -144,9 +188,8 @@ export abstract class PlatformAgentRuntimeBroker extends PlatformPermissionBroke
     if (!['ask', 'allow-persistent', 'deny-persistent'].includes(policy)) {
       throw new Error('Agent Session permission is unavailable')
     }
-    const candidates = this.agentRuntimePolicySessionIds(registration, capability).map(sessionId =>
-      this.agentRuntimePolicyRecord(registration, capability, sessionId, policy)
-    ).filter(record => record.key.securityFingerprint === fingerprint)
+    const candidates = this.agentRuntimePolicyTargets(registration, capability, policy).map(item => item.record)
+      .filter(record => record.key.securityFingerprint === fingerprint)
     if (candidates.length !== 1) throw new Error('Agent Session permission is unavailable')
     const record = candidates[0]!
     const previous = this.policyRecords.get(permissionRecordKeyV4(record))
@@ -205,11 +248,9 @@ export abstract class PlatformAgentRuntimeBroker extends PlatformPermissionBroke
       if (!isPermissionPolicyRecordV4(update) || !isAgentRuntimePermission(update.key.capability)) return false
       const sessions = update.key.scope.sessionIds
       if (!Array.isArray(sessions) || sessions.length !== 1 || !validAgentRuntimeSessionId(sessions[0])) return false
-      const candidates = this.agentRuntimePolicySessionIds(registration, update.key.capability, sessions[0])
-      if (!candidates.includes(sessions[0])) return false
-      const selected = this.agentRuntimePolicyRecord(registration, update.key.capability, sessions[0], update.policy)
+      const candidates = this.agentRuntimePolicyTargets(registration, update.key.capability, update.policy, sessions[0])
       if (
-        JSON.stringify(selected) !== JSON.stringify(update)
+        !candidates.some(item => JSON.stringify(item.record) === JSON.stringify(update))
         || JSON.stringify(input.candidate[0]) !== JSON.stringify(update)
       ) return false
       const current = this.policyRecords.get(permissionRecordKeyV4(update))
@@ -440,13 +481,9 @@ export abstract class PlatformAgentRuntimeBroker extends PlatformPermissionBroke
         ) return Object.freeze({ authorized: false })
       }
       if (decision === 'allow') {
-        const record = this.agentRuntimePolicyRecord(
-          registration,
-          input.capability,
-          input.sessionId,
-          'allow-persistent',
-          input.scopeSource,
-        )
+        const record = taskScope === undefined
+          ? this.agentRuntimePolicyRecord(registration, input.capability, input.sessionId, 'allow-persistent')
+          : this.agentRuntimeTaskPolicyRecord(registration, input.capability, input.sessionId, 'allow-persistent')
         try {
           await this.persistV4([record])
         } catch {
@@ -776,13 +813,38 @@ export abstract class PlatformAgentRuntimeBroker extends PlatformPermissionBroke
     })
   }
 
+  protected agentRuntimeTaskPolicyRecord(
+    registration: Registration,
+    capability: AgentRuntimeCapability,
+    sessionId: string,
+    policy: CordisXPermissionPolicyV2,
+  ): CordisXPermissionPolicyRecordV4 {
+    const declaration = registration.manifest.capabilities.find(item => item.name === capability)
+    const taskPolicy = declaration && agentPolicyTaskCommand(capability, declaration.scope as Record<string, unknown>)
+    if (!declaration || !taskPolicy) throw new Error('Agent task permission is unavailable')
+    return agentRuntimePolicyRecord({
+      profileId: this.profileId,
+      identity: { source: registration.identity.source, pluginId: registration.identity.id },
+      capability,
+      sessionId,
+      policy,
+      taskPolicy,
+      manifestScope: { declaration },
+    })
+  }
+
   protected agentRuntimePolicyKey(
     registration: Registration,
     capability: AgentRuntimeCapability,
     sessionId: string,
     scopeSource?: AgentRuntimeScopeSource,
   ): string {
-    return permissionRecordKeyV4(this.agentRuntimePolicyRecord(registration, capability, sessionId, 'ask', scopeSource))
+    const task = scopeSource?.kind === 'host-agent-task' || scopeSource?.kind === 'host-agent-task-authority'
+    return permissionRecordKeyV4(
+      task
+        ? this.agentRuntimeTaskPolicyRecord(registration, capability, sessionId, 'ask')
+        : this.agentRuntimePolicyRecord(registration, capability, sessionId, 'ask', scopeSource),
+    )
   }
 
   protected fenceAgentRuntime(

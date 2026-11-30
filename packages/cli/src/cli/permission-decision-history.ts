@@ -14,6 +14,7 @@ import { domPermissionAuthorizationKeyV3, normalizePermissionPolicyRecordV3 } fr
 import { normalizePermissionPolicyRecordV2, permissionSecurityFingerprint } from '../permission-model-v2.js'
 import {
   agentPolicySessionRoute,
+  agentPolicyTaskCommand,
   isAgentRuntimePermission,
   manifestDeclarationsV2,
   manifestHostDomDeclarationsV4,
@@ -52,18 +53,34 @@ export async function withDeclaredAgentRuntimeAskPolicies(
       : agentPolicySessionRoute(declaration.name, scope) !== undefined
       ? ownerSessions
       : []
+    const taskPolicy = agentPolicyTaskCommand(declaration.name, scope)
+    const add = (candidate: CordisXPersistedPermissionPolicyRecord) => {
+      const key = permissionDecisionKey(candidate)
+      if (!selected.has(key)) selected.set(key, candidate)
+      if (selected.size > 4096) throw new Error('permission-history-unavailable')
+    }
     for (const sessionId of ids) {
       if (typeof sessionId !== 'string') continue
-      const candidate = agentRuntimePolicyRecord({
+      add(agentRuntimePolicyRecord({
         profileId,
         identity: { pluginId: identity.id, source: identity.source },
         capability: declaration.name,
         sessionId,
         policy: 'ask',
-      })
-      const key = permissionDecisionKey(candidate)
-      if (!selected.has(key)) selected.set(key, candidate)
-      if (selected.size > 4096) throw new Error('permission-history-unavailable')
+      }))
+    }
+    if (taskPolicy) {
+      for (const sessionId of ownerSessions) {
+        add(agentRuntimePolicyRecord({
+          profileId,
+          identity: { pluginId: identity.id, source: identity.source },
+          capability: declaration.name,
+          sessionId,
+          policy: 'ask',
+          taskPolicy,
+          manifestScope: { declaration },
+        }))
+      }
     }
   }
   return [...selected.values()]

@@ -494,8 +494,28 @@ export function agentPolicySessionRoute(capability: string, scope: Record<string
   return undefined
 }
 
+/** A task policy covers one owned Session and the command explicitly declared by the plugin. */
+export function agentPolicyTaskCommand(
+  capability: string,
+  scope: Record<string, unknown>,
+): Readonly<{ kind: 'agent-task-command'; commandId: string }> | undefined {
+  const raw = capability === 'approvals.request'
+    ? scope.task
+    : capability === 'approvals.answer'
+    ? scope.taskRequester
+    : undefined
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined
+  const value = raw as Record<string, unknown>
+  if (
+    Object.keys(value).length !== 2 || value.kind !== 'agent-task-command'
+    || typeof value.commandId !== 'string' || value.commandId.length === 0
+  ) return undefined
+  return { kind: 'agent-task-command', commandId: value.commandId }
+}
+
 export function isAgentPolicySessionDeclaration(capability: string, scope: Record<string, unknown>): boolean {
   return Array.isArray(scope.sessionIds) && scope.task === undefined && scope.taskRequester === undefined
       && scope.authorityRequester === undefined
     || agentPolicySessionRoute(capability, scope) !== undefined
+    || agentPolicyTaskCommand(capability, scope) !== undefined
 }

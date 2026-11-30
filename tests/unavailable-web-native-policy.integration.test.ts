@@ -21,6 +21,12 @@ import { attachmentHomeDigest } from '../packages/cli/src/launcher/renderer-life
 import { PluginActivationStore } from '../packages/cli/src/launcher/plugin-activation.js'
 import { PLUGIN_PACKAGE_SCHEMA_V13 } from '../packages/cli/src/launcher/packages/manifest.js'
 import { loadPluginComposition } from '../packages/cli/src/launcher/plugin-composition.js'
+import {
+  issueNativeSessionHostToken,
+  NativeAgentSessionBridge,
+} from '../packages/cli/src/launcher/native-agent-session-rpc.js'
+import { issueOwnerDocumentPrincipalToken } from '../packages/cli/src/launcher/owner-document-rpc.js'
+import { OwnerDocumentStore } from '../packages/cli/src/launcher/owner-document-store.js'
 import { isPermissionPolicyRecordV2 } from '../packages/cli/src/permission-persistence.js'
 import { BindingPermissionPolicyStore } from '../packages/cli/src/renderer/permission-binding.js'
 import { verifyOwnerPolicyPacket } from '../packages/cli/src/renderer/owner-policy-verification.js'
@@ -36,7 +42,8 @@ import { nativePermissionPrompt } from '../packages/cli/src/renderer/native-perm
 import { fixture } from './fixtures/service-renderer-bootstrap-fixture.js'
 import { localPackageV5 } from './suites/plugin-lifecycle.fixtures.js'
 
-it.each([false, true])('synchronizes Web and native placeholder policies; exact target: %s', async exact => {
+// dprint-ignore
+it.each([false, true, 'task'] as const)('synchronizes Web and native placeholder policies; exact target: %s', async exact => {
   let f!: Awaited<ReturnType<typeof fixture>>
   let channel!: ReturnType<typeof createServiceRendererPermissionChannel>
   const proof = new ManagerPermissionProofAuthority({
@@ -85,7 +92,11 @@ it.each([false, true])('synchronizes Web and native placeholder policies; exact 
           name: 'tasks.create',
           required: false,
           scope: { runtime: 'exact-request' },
-        }],
+        }, ...(exact === 'task' ? [{
+          name: 'approvals.answer',
+          required: false,
+          scope: { taskRequester: { kind: 'agent-task-command', commandId: 'send' } },
+        }] : [])],
       })
       const packageFile = path.join(source, 'cordisx-package.json')
       const packageManifest = JSON.parse(await readFile(packageFile, 'utf8'))
@@ -137,6 +148,30 @@ it.each([false, true])('synchronizes Web and native placeholder policies; exact 
     ).toMatchObject({ outcome: 'applied' })
     const active = f.lifecycle.snapshot().active
     const item = active.plugins.find(plugin => plugin.id === staged.manifest.id)!
+    if (exact === 'task') {
+      const options = {
+        secret: 'fixture-task-secret',
+        profileId: f.profileId,
+        generation: f.generation,
+        store: new OwnerDocumentStore(f.homeDir),
+        principalAllowed: () => true,
+      }
+      await new NativeAgentSessionBridge(options).handle({
+        version: 1,
+        requestId: 'save-task-session',
+        token: issueOwnerDocumentPrincipalToken(options.secret, {
+          profileId: f.profileId,
+          generation: f.generation,
+          moduleGeneration: item.moduleGeneration,
+          identity: { pluginId: item.id, source: staged.identitySource },
+        }),
+        nativeToken: issueNativeSessionHostToken(options),
+        operation: 'native-session-save-binding',
+        sessionId: 'task-authority',
+        threadId: 'private-task-thread',
+        completedTurns: 0,
+      })
+    }
     const plugin = (await loadPluginComposition(
       new PluginActivationStore(f.homeDir, f.profileId, f.generation),
       active,
@@ -159,7 +194,8 @@ it.each([false, true])('synchronizes Web and native placeholder policies; exact 
       const projectedManifest = projection.unavailablePolicyManifest(binding, projectedAlias, item)
       webPolicyManifest = projectedManifest
       expect(projectedManifest.capabilities.map(value => value.name)).toEqual(
-        exact ? ['models.read', 'ui.host-dom.read', 'tasks.create'] : ['models.read', 'ui.host-dom.read'],
+        exact === 'task' ? ['models.read', 'ui.host-dom.read', 'approvals.answer', 'tasks.create']
+          : exact ? ['models.read', 'ui.host-dom.read', 'tasks.create'] : ['models.read', 'ui.host-dom.read'],
       )
       expect(projectedManifest.services).toEqual([])
       const records = withDeclaredRuntimeAskPolicies([], f.profileId, {
@@ -284,6 +320,7 @@ it.each([false, true])('synchronizes Web and native placeholder policies; exact 
           kind: evidence.kind,
           artifact: evidence.artifact,
           isCurrent: () => f.bootstrap.permissionAccess.isCurrentEvidence(evidence),
+          ...(evidence.validateAgentRuntime ? { validateAgentRuntime: evidence.validateAgentRuntime } : {}),
         })
         await reservation.prepare()
         return reservation
@@ -334,6 +371,10 @@ it.each([false, true])('synchronizes Web and native placeholder policies; exact 
       f.generation,
     )
     nativeBroker.register(ownerIdentity, ownerManifest, { pluginId: item.id, moduleGeneration: item.moduleGeneration })
+    if (exact === 'task') {
+      webBroker.observeOwnerAgentSessions(webIdentity, ['task-authority'])
+      nativeBroker.observeOwnerAgentSessions(ownerIdentity, ['task-authority'])
+    }
     const decision = webBroker.reviewPolicyV2(webIdentity, 'models.read', 'allow-persistent')
     expect(signer.noteRuntimePolicy(
       {
@@ -399,6 +440,78 @@ it.each([false, true])('synchronizes Web and native placeholder policies; exact 
       committedAt: expect.any(String),
     }])
     expect(unknown).not.toHaveBeenCalled()
+
+    if (exact === 'task') {
+      const target = webBroker.snapshots().find(value =>
+        value.capability === 'approvals.answer' && value.reason.fallback?.includes('task command send')
+      )!
+      expect(target).toBeDefined()
+      const reviewed = webBroker.reviewScopedAgentRuntimePolicy(
+        webIdentity,
+        'approvals.answer',
+        target.fingerprint,
+        'allow-persistent',
+      )
+      expect(signer.noteRuntimePolicy({
+        identity: webIdentity,
+        profileId: f.profileId,
+        runtimeGeneration: f.generation,
+        moduleGeneration: item.moduleGeneration,
+        artifact,
+      }, reviewed.record, reviewed.observed)).toBeTypeOf('function')
+      const savingTask = webBroker.setScopedAgentRuntimePolicy(
+        webIdentity,
+        'approvals.answer',
+        target.fingerprint,
+        'allow-persistent',
+      )
+      const command = (await native.poll(opened.sessionId, opened.grant, 5_000))!.command!
+      const taskTransition = (await verifyOwnerPolicyPacket(command.payload, {
+        profileId: f.profileId,
+        generation: f.generation,
+        rendererId: opened.rendererId,
+        key: opened.policyPublicKey,
+      }))!
+      expect(await nativeBroker.adoptOwnerScopedAgentRuntimePolicy(taskTransition)).toBe(true)
+      const pollingWeb = f.sessions.poll(f.invocation, 5_000)
+      expect(await native.acknowledge(opened.sessionId, opened.grant, {
+        id: command.id,
+        sequence: command.sequence,
+        ok: true,
+        value: {
+          rendererId: opened.rendererId,
+          ownerGeneration: f.generation,
+          handoffId: taskTransition.handoffId,
+          requestId: taskTransition.requestId,
+          moduleGeneration: item.moduleGeneration,
+          adopted: true,
+        },
+      })).toBe(true)
+      const webTask = (await pollingWeb as any).value.command
+      expect(await webBroker.adoptOwnerScopedAgentRuntimePolicy({ ...webTask.payload, onUnknown: unknown })).toBe(true)
+      expect(await f.sessions.acknowledge(f.invocation, {
+        id: webTask.id,
+        sequence: webTask.sequence,
+        ok: true,
+        value: {
+          rendererId: f.handle.rendererId,
+          ownerGeneration: f.generation,
+          handoffId: webTask.payload.handoffId,
+          requestId: webTask.payload.requestId,
+          moduleGeneration: item.moduleGeneration,
+          adopted: true,
+        },
+      })).toEqual({ status: 'ok', value: { accepted: true } })
+      await savingTask
+      expect(nativeBroker.snapshots()).toContainEqual(expect.objectContaining({
+        capability: 'approvals.answer',
+        fingerprint: target.fingerprint,
+        policy: 'allow',
+      }))
+      expect((await loadPolicies()).some(value =>
+        value.key.capability === 'approvals.answer' && value.policy === 'allow-persistent'
+      )).toBe(true)
+    }
 
     const hostDom = webBroker.reviewHostDomPolicy(webIdentity, 'ui.host-dom.read', 'allow-persistent')
     expect(ownerDeclaredHostDomPolicy({
