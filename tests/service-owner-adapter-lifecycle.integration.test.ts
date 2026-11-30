@@ -102,6 +102,7 @@ it('synchronizes a native adapter with a production service plugin transaction',
       readSnapshot: async () => snapshot,
       prepareBrowserGraph: async () => {},
       stage: async (mutation: PluginRuntimeMutation) => {
+        expect(mutation.managedServiceUICapabilities).toEqual([])
         staged = mutation
         return {
           transactionId: mutation.transactionId,

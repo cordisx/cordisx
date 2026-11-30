@@ -66,7 +66,7 @@ import { createOwnerAdapterExecutionDefaults } from './owner-adapter-execution-d
 import { createOwnerAdapterRuntimeApprovals } from './owner-adapter-runtime-approvals.js'
 import { createOwnerAdapterChannelTaskDefaults } from './owner-adapter-channel-task-defaults.js'
 import { createOwnerAdapterPermissionPolicy } from './owner-adapter-permission-policy.js'
-import { createOwnerAdapterManagedServiceUI } from './owner-adapter-managed-service-ui.js'
+import { createOwnerAdapterManagedServiceUI, projectOwnerManagedServiceUI } from './owner-adapter-managed-service-ui.js'
 import { createOwnerAdapterLifecycleReview } from './owner-adapter-lifecycle-review.js'
 import { createOwnerAdapterLifecyclePolicy } from './owner-adapter-lifecycle-policy.js'
 import {
@@ -206,7 +206,13 @@ export async function runServiceOwner(runtime: CordisXCliRuntime): Promise<void>
             allowNativeChannelToggle: mutation => channel?.channelLifecycle?.canSwitch(mutation) === true,
             projectManagedServiceUI: async (mutation, identity, owners) => {
               if (!rendererManagedServiceUI) throw new Error('renderer-projection-session-unavailable')
-              return await rendererManagedServiceUI.projectTransition(mutation, identity.rendererId, owners)
+              return await projectOwnerManagedServiceUI(
+                rendererManagedServiceUI,
+                mutation,
+                identity.rendererId,
+                owners,
+                nativeAdapters?.isLive(identity) === true,
+              )
             },
             canProjectIdentity: identity => rendererBootstrap?.canProjectLifecycle(identity) === true,
             projectIdentity: async (mutation, identity, stage) => {

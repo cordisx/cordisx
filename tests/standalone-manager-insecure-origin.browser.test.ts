@@ -30,6 +30,9 @@ it.skipIf(chrome === undefined)(
     let profile: string | undefined
     let browser: ChildProcess | undefined
     let page: CdpClient | undefined
+    let primaryFailed = false
+    let primaryFailure: unknown
+    const failures: Array<{ step: string; error: unknown }> = []
     try {
       web = await startManagerWeb({
         appId: 'codex',
@@ -69,25 +72,37 @@ it.skipIf(chrome === undefined)(
         outgoing.on('error', reject).end(JSON.stringify({ token: entry.hash.slice(1) }))
       })
       expect(status).toBe(200)
+    } catch (error) {
+      primaryFailed = true
+      primaryFailure = error
     } finally {
-      const failures: unknown[] = []
-      const cleanup = async (action: () => Promise<void>) => {
+      const cleanup = async (step: string, action: () => Promise<void>) => {
         try {
           await action()
         } catch (error) {
-          failures.push(error)
+          failures.push({ step, error })
         }
       }
-      await cleanup(async () => await page?.close())
-      await cleanup(async () => {
+      await cleanup('CDP', async () => await page?.close())
+      await cleanup('browser', async () => {
         if (browser) await stopChrome(browser)
       })
-      await cleanup(async () => await web?.close())
-      await cleanup(async () => {
-        if (profile) await rm(profile, { recursive: true, force: true })
+      await cleanup('web', async () => await web?.close())
+      await cleanup('profile', async () => {
+        if (profile) await rm(profile, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 })
       })
-      if (failures.length) throw new AggregateError(failures, 'browser test cleanup failed')
     }
+    if (failures.length) {
+      const details = failures.map(({ step, error }) => `${step}: ${error instanceof Error ? error.message : error}`)
+      if (primaryFailed) {
+        details.unshift(`test: ${primaryFailure instanceof Error ? primaryFailure.message : primaryFailure}`)
+      }
+      throw new AggregateError(
+        [...(primaryFailed ? [primaryFailure] : []), ...failures.map(({ error }) => error)],
+        `browser test cleanup failed: ${details.join('; ')}`,
+      )
+    }
+    if (primaryFailed) throw primaryFailure
   },
   45_000,
 )

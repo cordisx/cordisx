@@ -956,6 +956,7 @@ export function createManagerManagedServiceUIBridge(input: {
     waitForInitialReadiness,
     projectInitial,
     hasSessions: () => sessions.size > 0,
+    hasRendererSession: (rendererId: string) => sessions.has(rendererId),
     assertStatusCurrent,
     reserveTransition,
     projectTransition: async (

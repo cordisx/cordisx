@@ -1,6 +1,9 @@
 import { expect, it, vi } from 'vitest'
 import { createManagerManagedServiceUIBridge } from '../packages/cli/src/cli/manager-managed-service-ui.js'
-import { createOwnerAdapterManagedServiceUI } from '../packages/cli/src/cli/owner-adapter-managed-service-ui.js'
+import {
+  createOwnerAdapterManagedServiceUI,
+  projectOwnerManagedServiceUI,
+} from '../packages/cli/src/cli/owner-adapter-managed-service-ui.js'
 import { OwnerAdapterSessions } from '../packages/cli/src/cli/owner-adapter-sessions.js'
 import { CORDISX_PLUGIN_ACTIVATION_SCHEMA_V1 } from '../packages/cli/src/plugin-lifecycle-contracts.js'
 import { projectInitialManagedServiceUI } from '../packages/cli/src/cli/service-renderer-managed-initial.js'
@@ -8,6 +11,27 @@ import {
   createNativeManagedServiceUIBinding,
   parseNativeManagedServiceCapabilities,
 } from '../packages/cli/src/cli/owner-adapter-native-managed-ui.js'
+
+it('only omits service UI projection for a native adapter without a UI session', async () => {
+  const bridge = {
+    hasRendererSession: vi.fn(() => false),
+    projectTransition: vi.fn(async () => {
+      throw new Error('stage unavailable')
+    }),
+  }
+  const owners = new Map<string, string>()
+  const mutation = {} as never
+  expect(await projectOwnerManagedServiceUI(bridge, mutation, 'native', owners, true)).toEqual([])
+  expect(bridge.projectTransition).not.toHaveBeenCalled()
+  await expect(projectOwnerManagedServiceUI(bridge, mutation, 'web', owners, false)).rejects.toThrow(
+    'stage unavailable',
+  )
+  bridge.hasRendererSession.mockReturnValue(true)
+  await expect(projectOwnerManagedServiceUI(bridge, mutation, 'native', owners, true)).rejects.toThrow(
+    'stage unavailable',
+  )
+  expect(bridge.projectTransition).toHaveBeenCalledTimes(2)
+})
 
 it('lets the attached Codex adapter read only its staged service through the owner reservation', async () => {
   const profileId = 'work', generation = 'launch'
@@ -269,10 +293,13 @@ it('keeps an empty adapter-scoped bridge ready before any service plugin is enab
     live: () => true,
   }
   try {
+    expect(bridge.hasRendererSession(context.rendererId)).toBe(false)
     expect(await handler({ kind: 'managed-ui-bootstrap' }, context)).toEqual([])
     expect(bridge.hasSessions()).toBe(true)
+    expect(bridge.hasRendererSession(context.rendererId)).toBe(true)
     controller.abort()
     expect(bridge.hasSessions()).toBe(false)
+    expect(bridge.hasRendererSession(context.rendererId)).toBe(false)
   } finally {
     bridge.dispose()
   }

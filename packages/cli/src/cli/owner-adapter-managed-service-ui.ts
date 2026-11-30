@@ -1,7 +1,19 @@
 import type { CordisXPluginActivationRecordV1 } from '../plugin-lifecycle-contracts.js'
 import type { OwnerAdapterManagementContext } from './owner-adapter-sessions.js'
 import type { createManagerManagedServiceUIBridge } from './manager-managed-service-ui.js'
-import type { ManagedServiceUICapabilityMutation } from '../launcher/plugin-lifecycle-model.js'
+import type { ManagedServiceUICapabilityMutation, PluginRuntimeMutation } from '../launcher/plugin-lifecycle-model.js'
+
+/** Native adapters without a UI session receive no service UI capabilities. */
+export async function projectOwnerManagedServiceUI(
+  bridge: Pick<ReturnType<typeof createManagerManagedServiceUIBridge>, 'hasRendererSession' | 'projectTransition'>,
+  mutation: PluginRuntimeMutation,
+  rendererId: string,
+  owners: ReadonlyMap<string, string>,
+  isNativeAdapter: boolean,
+): Promise<readonly ManagedServiceUICapabilityMutation[]> {
+  if (isNativeAdapter && !bridge.hasRendererSession(rendererId)) return []
+  return await bridge.projectTransition(mutation, rendererId, owners)
+}
 
 /** Expose only session-local, read-only service UI aliases to one native adapter. */
 export function createOwnerAdapterManagedServiceUI(input: {
