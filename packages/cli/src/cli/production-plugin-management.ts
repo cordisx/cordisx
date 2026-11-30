@@ -380,6 +380,7 @@ export async function openProductionPluginManagementComposition(input: {
   rendererSessions = new ManagerRendererSessions({
     profileId: input.profileId,
     ownerGeneration: input.runtimeGeneration,
+    ...(input.mode === 'service' ? { sessionLifetimeMs: null } : {}),
     ownerCurrent: () => !closed,
     authenticateGateway: createManagerRendererGatewayAuthenticator({
       homeDir: input.homeDir,

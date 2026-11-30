@@ -36,6 +36,24 @@ it('keeps the local Web address and reconnects a browser after the service owner
       recovery: new ManagerRecoveryStore(directory, 'codex'),
     })
     expect(web.origin).toBe(origin)
+    for (const endpoint of ['/api/renderer/session', '/api/renderer/poll']) {
+      const check = (resumeId: string) =>
+        fetch(`${origin}${endpoint}`, {
+          method: 'POST',
+          headers: {
+            origin,
+            connection: 'close',
+            'content-type': 'application/json',
+            authorization: `Bearer ${session.token}`,
+            'x-cordisx-resume-id': resumeId,
+          },
+          body: '{}',
+        })
+      const oldSession = await check(session.resumeId)
+      expect(oldSession.status).toBe(409)
+      expect(await oldSession.json()).toEqual({ error: 'RECONNECT_REQUIRED' })
+      expect((await check('d'.repeat(64))).status).toBe(401)
+    }
     const resumed = await fetch(`${origin}/api/session/resume/${session.resumeId}`, {
       method: 'POST',
       headers: { origin, cookie, connection: 'close', 'content-type': 'application/json' },
@@ -51,6 +69,18 @@ it('keeps the local Web address and reconnects a browser after the service owner
     ).toBe(
       200,
     )
+    const stale = await fetch(`${origin}/api/renderer/session`, {
+      method: 'POST',
+      headers: {
+        origin,
+        connection: 'close',
+        'content-type': 'application/json',
+        authorization: `Bearer ${session.token}`,
+        'x-cordisx-resume-id': session.resumeId,
+      },
+      body: '{}',
+    })
+    expect(stale.status).toBe(401)
   } finally {
     await web?.close()
     await rm(directory, { recursive: true, force: true })

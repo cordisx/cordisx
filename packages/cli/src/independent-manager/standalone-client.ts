@@ -31,6 +31,7 @@ const resumeAttemptStorageKey = 'cordisx-manager-resume-attempt'
 const entryStorageKey = 'cordisx-manager-entry-attempt'
 
 class ManagerSessionTransportError extends Error {}
+class ManagerReconnectRequiredError extends Error {}
 class ManagerEntryTransportError extends Error {}
 class ManagerResumeTransportError extends Error {}
 class ManagerOpenUnavailableError extends Error {}
@@ -223,6 +224,9 @@ export function startStandaloneManager(input: {
         headers: {
           'content-type': 'application/json',
           ...(token === undefined ? {} : { authorization: `Bearer ${token}` }),
+          ...(path === '/api/renderer/session' && resumeId !== undefined
+            ? { 'x-cordisx-resume-id': resumeId }
+            : {}),
         },
         body: JSON.stringify(body),
         cache: 'no-store',
@@ -239,8 +243,9 @@ export function startStandaloneManager(input: {
         && (path === '/api/renderer/session' || path.startsWith('/api/session/resume/'))
       ) transportFailure(new Error('manager-upstream-unavailable'))
       const openUnavailable = path === '/api/renderer/open' && response.status === 503
+      const reconnectRequired = path === '/api/renderer/session' && response.status === 409
       if (
-        (!response.ok && !(allowPending && response.status === 409) && !openUnavailable)
+        (!response.ok && !(allowPending && response.status === 409) && !openUnavailable && !reconnectRequired)
         || closed || timeout.signal.aborted
       ) {
         throw new Error('manager-session-unavailable')
@@ -257,6 +262,12 @@ export function startStandaloneManager(input: {
       if (openUnavailable) {
         if (Object.keys(value).length === 1 && (value as Record<string, unknown>).error === 'RENDERER_UNAVAILABLE') {
           throw new ManagerOpenUnavailableError('manager-open-unavailable')
+        }
+        throw new Error('manager-session-unavailable')
+      }
+      if (reconnectRequired) {
+        if (Object.keys(value).length === 1 && (value as Record<string, unknown>).error === 'RECONNECT_REQUIRED') {
+          throw new ManagerReconnectRequiredError('manager-reconnect-required')
         }
         throw new Error('manager-session-unavailable')
       }
@@ -572,7 +583,7 @@ export function startStandaloneManager(input: {
       ) throw new Error('manager-owner-unavailable')
       const scope = { rendererId: opened.rendererId, generation: opened.generation, profileId: opened.profileId }
       const token = sessionToken
-      const checkSession = async (): Promise<'current' | 'transport' | 'unavailable'> => {
+      const checkSession = async (): Promise<'current' | 'transport' | 'reconnect' | 'unavailable'> => {
         for (let attempt = 0; attempt < 2; attempt++) {
           try {
             const state = record(await post('/api/renderer/session', {}, token), [
@@ -585,6 +596,7 @@ export function startStandaloneManager(input: {
               ? 'current'
               : 'unavailable'
           } catch (error) {
+            if (error instanceof ManagerReconnectRequiredError && !closed) return 'reconnect'
             // Only this read-only check may be retried. An explicit rejection,
             // invalid response, or mismatched owner remains immediately fatal.
             if (!(error instanceof ManagerSessionTransportError) || closed) return 'unavailable'
@@ -598,7 +610,11 @@ export function startStandaloneManager(input: {
         }
         return 'unavailable'
       }
-      const isSessionCurrent = async (): Promise<boolean> => await checkSession() === 'current'
+      const isSessionCurrent = async (): Promise<boolean> => {
+        const current = await checkSession()
+        if (current === 'reconnect') fail(undefined, true)
+        return current === 'current'
+      }
       const verifyReviewSession = Object.assign(async (): Promise<boolean> => {
         if (!await rendererAdmission || closed || !resourceAuth || lifecycle?.canResume() !== true) return false
         if (await resourceAuth.isBound() !== true) {
@@ -626,7 +642,7 @@ export function startStandaloneManager(input: {
             const current = await checkSession()
             // A lost read-only check can use the existing idle recovery path.
             // Explicit owner rejection must still revoke the session.
-            if (current !== 'current') fail(undefined, current === 'transport')
+            if (current !== 'current') fail(undefined, current === 'transport' || current === 'reconnect')
             return
           }
           if (bound !== false) {
@@ -762,6 +778,7 @@ export function startStandaloneManager(input: {
       pump = startManagerRendererLifecyclePump({
         window: browser,
         sessionToken: token,
+        ...(resumeId === undefined ? {} : { resumeId }),
         client: lifecycle,
         canRecoverPoll: () =>
           admissionConfirmed && lifecycle?.canResume() === true

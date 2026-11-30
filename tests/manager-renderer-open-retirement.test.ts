@@ -4,6 +4,30 @@ import { ManagerRendererSessions } from '../packages/cli/src/cli/manager-rendere
 
 const secret = () => randomBytes(32).toString('hex')
 
+it('keeps a service-owned renderer until its gateway retires or revokes it', async () => {
+  vi.useFakeTimers()
+  const gateway = { pid: 42, processStartedAt: 'fixture', instanceToken: secret() }
+  const authority = new ManagerRendererSessions({
+    profileId: 'fixture',
+    ownerGeneration: 'generation',
+    ownerCurrent: () => true,
+    authenticateGateway: async () => true,
+    sessionLifetimeMs: null,
+    monitorIntervalMs: 60 * 60_000,
+  })
+  const browserSessionId = secret()
+  try {
+    expect(await authority.open(gateway, browserSessionId)).toBeDefined()
+    await vi.advanceTimersByTimeAsync(9 * 60 * 60_000)
+    expect(authority.hasLiveRenderers()).toBe(true)
+    expect(await authority.revoke(gateway, browserSessionId)).toBe(true)
+    expect(authority.hasLiveRenderers()).toBe(false)
+  } finally {
+    authority.dispose()
+    vi.useRealTimers()
+  }
+})
+
 async function fixture(maxSessions?: number) {
   const gateway = { pid: 42, processStartedAt: 'fixture', instanceToken: secret() }
   let release!: (value: boolean) => void

@@ -82,6 +82,40 @@ it('closes without replay when an acknowledgement response is lost', async () =>
   expect(failed).toHaveBeenCalledOnce()
 })
 
+it('requests owner-confirmed reconnection after the service reports a retired renderer', async () => {
+  let polls = 0
+  let reconnect!: () => void
+  const resumeId = 'c'.repeat(64)
+  const fetch = vi.fn((path: string, options: RequestInit) => {
+    if (path === '/api/renderer/admit') return Promise.resolve(response({ admitted: true }))
+    if (path === '/api/renderer/poll' && polls++ === 0) return Promise.resolve(response({ command: null }))
+    if (path === '/api/renderer/poll') {
+      expect(options.headers).toMatchObject({ 'x-cordisx-resume-id': resumeId })
+      return new Promise<Response>(resolve => {
+        reconnect = () => resolve(new Response(JSON.stringify({ error: 'RECONNECT_REQUIRED' }), { status: 409 }))
+      })
+    }
+    return waitForAbort(options.signal!)
+  })
+  const failed = vi.fn()
+  const client = { closed: false, handle: vi.fn(), close: vi.fn(async () => {}) }
+  const pump = startManagerRendererLifecyclePump({
+    window: { fetch } as never,
+    sessionToken: 'b'.repeat(64),
+    resumeId,
+    client,
+    canRecoverPoll: () => true,
+    onFailure: failed,
+  })
+  expect(await pump.admitted).toBe(true)
+  await vi.waitFor(() => expect(reconnect).toBeTypeOf('function'))
+  reconnect()
+  await pump.stopped
+  expect(failed).toHaveBeenCalledExactlyOnceWith('poll-transport')
+  expect(fetch.mock.calls.some(call => call[0] === '/api/renderer/poll-recover')).toBe(false)
+  expect(client.handle).not.toHaveBeenCalled()
+})
+
 it('keeps an idle page connected after the sidecar confirms a lost poll had no command', async () => {
   let polls = 0
   let drop: (() => void) | undefined

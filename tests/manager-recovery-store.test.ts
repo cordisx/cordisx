@@ -34,7 +34,7 @@ it('restores the same browser after a new owner starts without storing its cooki
   }
 })
 
-it('does not restore revoked, expired, or differently scoped browser sessions', async () => {
+it('restores a browser after a long outage, but not after revocation or an origin change', async () => {
   vi.useFakeTimers()
   const directory = mkdtempSync(path.join(os.tmpdir(), 'cordisx-web-recovery-'))
   try {
@@ -42,15 +42,15 @@ it('does not restore revoked, expired, or differently scoped browser sessions', 
     const owner = new ManagerSessionResumeGrants(true, storage)
     const revoked = owner.issue('a'.repeat(64))
     owner.revoke('a'.repeat(64))
-    const expired = owner.issue('b'.repeat(64))
+    const retained = owner.issue('b'.repeat(64))
     owner.close(true)
-    await vi.advanceTimersByTimeAsync(8 * 60 * 60_000 + 1)
+    await vi.advanceTimersByTimeAsync(365 * 24 * 60 * 60_000)
     const restored = new ManagerSessionResumeGrants(
       true,
       new ManagerRecoveryStore(directory, 'codex', 'https://one.example'),
     )
     expect(await restored.claim(revoked.id, revoked.cookie.split(';')[0])).toBe('denied')
-    expect(await restored.claim(expired.id, expired.cookie.split(';')[0])).toBe('denied')
+    expect(await restored.claim(retained.id, retained.cookie.split(';')[0])).toBe('accepted')
     restored.close()
     const current = new ManagerSessionResumeGrants(
       true,

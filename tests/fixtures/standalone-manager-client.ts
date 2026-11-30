@@ -43,6 +43,7 @@ export function fixture(input: {
   readonly sessionTransportFailuresAt?: readonly number[]
   readonly sessionGatewayFailuresAt?: Readonly<Record<number, number>>
   readonly unauthorizedSessionAt?: number
+  readonly reconnectSessionAt?: number
   readonly bundlePath?: string
   readonly graphs?: readonly unknown[]
   readonly configuredGraphs?: readonly { readonly pluginId: string; readonly moduleGeneration: string }[]
@@ -210,6 +211,9 @@ export function fixture(input: {
       if (gatewayStatus !== undefined) return Promise.resolve(new Response('', { status: gatewayStatus }))
       if (checks === input.unauthorizedSessionAt) {
         return Promise.resolve(new Response('{}', { status: 401 }))
+      }
+      if (checks === input.reconnectSessionAt) {
+        return Promise.resolve(new Response(JSON.stringify({ error: 'RECONNECT_REQUIRED' }), { status: 409 }))
       }
       return Promise.resolve(
         response({ current: sessionCurrent && checks !== input.invalidSessionAt, rendererId, generation: 'owner-1' }),

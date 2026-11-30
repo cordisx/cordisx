@@ -1,10 +1,13 @@
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto'
+import type { IncomingMessage } from 'node:http'
 import type { ManagerRecoveryStore } from './manager-recovery-store.js'
 
 const idPattern = /^[a-f0-9]{64}$/u
 const cookieName = 'cordisx_manager_resume'
 // Keep a safely retired tab recoverable through a short network outage.
 const graceMs = 5 * 60_000
+// Service-owned tabs remain recoverable until explicitly revoked or evicted.
+const persistentExpiry = Number.MAX_SAFE_INTEGER
 const limit = 64
 
 type Grant = {
@@ -30,21 +33,24 @@ export class ManagerSessionResumeGrants {
   constructor(private readonly secure = false, private readonly storage?: ManagerRecoveryStore) {
     if (!storage) return
     const now = Date.now()
+    let changed = false
     for (const saved of storage.grants()) {
-      if (saved.expiresAt <= now) continue
+      if (saved.expiresAt <= now) {
+        changed = true
+        continue
+      }
       const grant: Grant = {
         ...saved,
+        expiresAt: persistentExpiry,
         session: randomBytes(32).toString('hex'),
-        parkedUntil: saved.expiresAt,
+        parkedUntil: persistentExpiry,
         retirement: Promise.resolve(true),
       }
+      if (saved.expiresAt !== persistentExpiry) changed = true
       this.grants.set(grant.id, grant)
       this.sessions.set(grant.session, grant.id)
     }
-  }
-
-  private get grace(): number {
-    return this.storage ? 8 * 60 * 60_000 : graceMs
+    if (changed) this.persist()
   }
 
   private persist(): void {
@@ -91,6 +97,14 @@ export class ManagerSessionResumeGrants {
       && grant.retirement !== undefined && grant.parkedUntil > Date.now()
   }
 
+  /** A hint is not authorization: exchanging still requires the tab's HttpOnly cookie. */
+  canReconnect(id: unknown): boolean {
+    if (!this.storage || typeof id !== 'string' || !idPattern.test(id)) return false
+    this.prune()
+    const grant = this.grants.get(id)
+    return grant !== undefined && this.parked(grant)
+  }
+
   issue(session: string): { readonly id: string; readonly cookie: string } {
     if (!idPattern.test(session) || this.sessions.has(session)) throw new Error('manager-resume-invalid')
     this.prune()
@@ -104,7 +118,7 @@ export class ManagerSessionResumeGrants {
       id: randomBytes(32).toString('hex'),
       verifier: createHash('sha256').update(Buffer.from(secret, 'hex')).digest('hex'),
       session,
-      expiresAt: Date.now() + this.grace,
+      expiresAt: this.storage ? persistentExpiry : Date.now() + graceMs,
     }
     this.grants.set(grant.id, grant)
     this.sessions.set(session, grant.id)
@@ -127,18 +141,8 @@ export class ManagerSessionResumeGrants {
     const id = this.sessions.get(session)
     const grant = id === undefined ? undefined : this.grants.get(id)
     if (!grant || grant.parkedUntil !== undefined) return
-    grant.parkedUntil = Math.min(grant.expiresAt, Date.now() + this.grace)
+    grant.parkedUntil = this.storage ? grant.expiresAt : Math.min(grant.expiresAt, Date.now() + graceMs)
     grant.retirement = retirement
-  }
-
-  /** Extend an active browser's recovery window without a write on every poll. */
-  touch(session: string): void {
-    if (!this.storage) return
-    const id = this.sessions.get(session)
-    const grant = id === undefined ? undefined : this.grants.get(id)
-    if (!grant || grant.parkedUntil !== undefined || grant.expiresAt - Date.now() > 7 * 60 * 60_000) return
-    grant.expiresAt = Date.now() + this.grace
-    this.persist()
   }
 
   revoke(session: string): void {
@@ -207,8 +211,8 @@ export class ManagerSessionResumeGrants {
       return {
         ...issued,
         retryCookie: this.cookie(
-          `${cookieName}=${authenticated.secret}; Path=/api/session/resume/${grant.id}; HttpOnly; SameSite=Strict; Max-Age=${
-            this.grace / 1_000
+          `${cookieName}=${authenticated.secret}; Path=/api/session/resume/${grant.id}; HttpOnly; SameSite=Strict${
+            this.storage ? '' : `; Max-Age=${graceMs / 1_000}`
           }`,
         ),
         ...(previous === undefined ? {} : { previousResumeId: previous.resumeId }),
@@ -242,6 +246,19 @@ export class ManagerSessionResumeGrants {
     this.sessions.clear()
     if (!preserve) this.persist()
   }
+}
+
+/** Only a same-origin read may ask whether a parked tab can reconnect. */
+export function mayHintManagerReconnect(
+  request: IncomingMessage,
+  origin: string,
+  pathname: string,
+  grants: ManagerSessionResumeGrants,
+): boolean {
+  return request.method === 'POST' && request.headers.origin === origin
+    && request.headers['content-type']?.startsWith('application/json') === true
+    && (pathname === '/api/renderer/session' || pathname === '/api/renderer/poll')
+    && grants.canReconnect(request.headers['x-cordisx-resume-id'])
 }
 
 /** Validate and exchange one resume request, including the legacy one-use form. */

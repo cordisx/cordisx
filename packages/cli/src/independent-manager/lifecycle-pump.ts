@@ -8,11 +8,13 @@ interface Client {
 }
 
 class PollTransportError extends Error {}
+class PollReconnectRequiredError extends PollTransportError {}
 
 /** A failure retires this renderer; the owner decides whether reconciliation is required. */
 export function startManagerRendererLifecyclePump(input: {
   readonly window: Pick<Window, 'fetch'>
   readonly sessionToken: string
+  readonly resumeId?: string
   readonly client: Client
   readonly onFailure?: (reason?: 'poll-transport') => void
   /** Only an idle, admitted renderer may attempt owner-confirmed poll recovery. */
@@ -25,6 +27,9 @@ export function startManagerRendererLifecyclePump(input: {
   close(): Promise<void>
 } {
   if (!/^[a-f0-9]{64}$/u.test(input.sessionToken)) throw new Error('renderer-pump-session-invalid')
+  if (input.resumeId !== undefined && !/^[a-f0-9]{64}$/u.test(input.resumeId)) {
+    throw new Error('renderer-pump-session-invalid')
+  }
   const controller = new AbortController()
   let closed = false
   let failureReported = false
@@ -67,7 +72,13 @@ export function startManagerRendererLifecyclePump(input: {
       }
       const response = await input.window.fetch(path, {
         method: 'POST',
-        headers: { 'content-type': 'application/json', authorization: `Bearer ${input.sessionToken}` },
+        headers: {
+          'content-type': 'application/json',
+          authorization: `Bearer ${input.sessionToken}`,
+          ...(path === '/api/renderer/poll' && input.resumeId !== undefined
+            ? { 'x-cordisx-resume-id': input.resumeId }
+            : {}),
+        },
         body: JSON.stringify(body),
         cache: 'no-store',
         credentials: 'omit',
@@ -79,6 +90,19 @@ export function startManagerRendererLifecyclePump(input: {
       // Recovery still requires the owner's sequence confirmation below.
       if (path === '/api/renderer/poll' && [502, 503, 504].includes(response.status)) {
         transportFailure(new Error('renderer-upstream-unavailable'))
+      }
+      if (path === '/api/renderer/poll' && response.status === 409 && input.resumeId !== undefined) {
+        const body = await response.text()
+        if (body.length <= 1024) {
+          try {
+            const value = JSON.parse(body) as Record<string, unknown>
+            if (Object.keys(value).length === 1 && value.error === 'RECONNECT_REQUIRED') {
+              throw new PollReconnectRequiredError('renderer-reconnect-required')
+            }
+          } catch (error) {
+            if (error instanceof PollTransportError) throw error
+          }
+        }
       }
       if (!response.ok || closed) throw new Error('renderer-pump-unavailable')
       if (timeout.signal.aborted) transportFailure(new Error('renderer-pump-timeout'))
@@ -131,7 +155,10 @@ export function startManagerRendererLifecyclePump(input: {
         try {
           result = await polling.result
         } catch (error) {
-          if (error instanceof PollTransportError && consecutiveRecoveries === 0 && canRecover()) {
+          if (
+            error instanceof PollTransportError && !(error instanceof PollReconnectRequiredError)
+            && consecutiveRecoveries === 0 && canRecover()
+          ) {
             try {
               const recovery = await post('/api/renderer/poll-recover', { pollSequence: polling.sequence })
               if (recovery.recovered === true && Object.keys(recovery).length === 1 && canRecover()) {

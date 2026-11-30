@@ -12,9 +12,10 @@ import { managerDocumentWrite } from './manager-document-write.js'
 import { MANAGER_RENDERER_BINDING_WIRE_BYTES } from '../independent-manager/owner-document-limits.js'
 import { MODEL_SERVICE_SAFE_WRITE_CONTRACT } from '../model-service-contracts.js'
 import { rendererManagementWrite } from '../management/renderer-operation-mode.js'
-import { exchangeManagerSessionResume, ManagerSessionResumeGrants } from './manager-session-resume.js'
+import * as managerResume from './manager-session-resume.js'
 import type { ManagerRecoveryStore } from './manager-recovery-store.js'
 import { listenManagerWeb } from './manager-web-listener.js'
+import { makeManagerSessionRoom } from './manager-web-session-capacity.js'
 import { ManagerBootstrapEntries } from './manager-bootstrap-entries.js'
 import { createManagerBrowserSessionIdIssuer } from './manager-browser-session-id.js'
 import { ManagerObservationPolls, observationRequestId } from './manager-observation-polls.js'
@@ -30,9 +31,6 @@ import {
 } from './manager-public-console.js'
 
 const assets = new URL('../../assets/manager/', import.meta.url)
-// Renderer retirement may have to drain active reads and release graph leases.
-// Keep it bounded within the browser's recovery window without treating a
-// normally slow, confirmed cleanup as an uncertain result after one second.
 const retirementTimeoutMs = 15_000
 const files: Readonly<Record<string, string>> = {
   '/': 'manager-standalone.html',
@@ -130,7 +128,10 @@ export async function startManagerWeb(owner: ManagerOwner, options: {
     : canonicalManagerBrowserOrigin(options.publicOrigin)
   const sessions = new Map<string, BrowserSession>()
   const browserSessionId = createManagerBrowserSessionIdIssuer(options.rendererGateway)
-  const resumes = new ManagerSessionResumeGrants(publicOrigin?.startsWith('https://') === true, options.recovery)
+  const resumes = new managerResume.ManagerSessionResumeGrants(
+    publicOrigin?.startsWith('https://') ?? false,
+    options.recovery,
+  )
   const closedSessions = new Map<string, { deadline: number; retired: Promise<boolean> }>()
   let authority = ''
   let managerOrigin = ''
@@ -220,10 +221,9 @@ export async function startManagerWeb(owner: ManagerOwner, options: {
   const revokeUrl = async (url: string) => await bootstraps.revoke(new URL(url).hash.slice(1))
   const touchSession = (token: string, id: string, managedServicesUsed: boolean): BrowserSession => {
     const previous = sessions.get(token)
-    if (previous) resumes.touch(token)
     if (previous) clearTimeout(previous.timer)
     const timer = setTimeout(() => {
-      void retireSession(token)
+      void retireSession(token, options.recovery !== undefined)
     }, 8 * 60 * 60_000)
     timer.unref()
     const session = previous ?? {
@@ -243,11 +243,11 @@ export async function startManagerWeb(owner: ManagerOwner, options: {
     sessions.set(token, session)
     return session
   }
+  const makeSessionRoom = () => makeManagerSessionRoom(sessions, retireSession, options.recovery !== undefined)
   const issueResumedSession = async () => {
     if (!await owner.isCurrent().catch(() => false)) return undefined
     const token = randomBytes(32).toString('hex')
-    for (const [key, session] of sessions) if (session.deadline <= Date.now()) await retireSession(key)
-    while (sessions.size >= 16) await retireSession(sessions.keys().next().value!)
+    await makeSessionRoom()
     const resume = resumes.issue(token)
     touchSession(token, browserSessionId(), false)
     return { token, resumeId: resume.id, cookie: resume.cookie }
@@ -316,8 +316,7 @@ export async function startManagerWeb(owner: ManagerOwner, options: {
         ) return json(response, 400, { error: 'INVALID_REQUEST' })
         const exchanged = await bootstraps.exchange(bootstrap, attempt as string | undefined, async () => {
           const token = randomBytes(32).toString('hex')
-          for (const [key, session] of sessions) if (session.deadline <= Date.now()) await retireSession(key)
-          while (sessions.size >= 16) await retireSession(sessions.keys().next().value!)
+          await makeSessionRoom()
           const resume = offered?.resume === true ? resumes.issue(token) : undefined
           touchSession(token, browserSessionId(), false)
           return { token, ...(resume ? { resumeId: resume.id, cookie: resume.cookie } : {}) }
@@ -348,7 +347,7 @@ export async function startManagerWeb(owner: ManagerOwner, options: {
       try {
         const input = object(await body(request))
         if (!input) return json(response, 400, { error: 'INVALID_REQUEST' })
-        const exchanged = await exchangeManagerSessionResume({
+        const exchanged = await managerResume.exchangeManagerSessionResume({
           id: resumeMatch[1]!,
           cookie: request.headers.cookie,
           payload: input,
@@ -383,7 +382,10 @@ export async function startManagerWeb(owner: ManagerOwner, options: {
             : json(response, 503, { error: 'RENDERER_CLOSE_UNAVAILABLE' })
         }
       }
-      await retireSession(token)
+      await retireSession(token, previousSession !== undefined && options.recovery !== undefined)
+      if (managerResume.mayHintManagerReconnect(request, managerOrigin, url.pathname, resumes)) {
+        return json(response, 409, { error: 'RECONNECT_REQUIRED' })
+      }
       return json(response, 401, { error: 'UNAUTHORIZED' })
     }
     const session = touchSession(token, previousSession.id, previousSession.managedServicesUsed)

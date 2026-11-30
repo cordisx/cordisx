@@ -67,7 +67,7 @@ interface Session {
   readonly timedBrowserSession: boolean
   readonly handle: ManagerRendererHandle
   readonly controller: AbortController
-  readonly timer: ReturnType<typeof setTimeout>
+  readonly timer: ReturnType<typeof setTimeout> | undefined
   peer?: ManagerRendererCommandPeer
   admission?: Promise<boolean>
   admitted?: boolean
@@ -163,7 +163,8 @@ export class ManagerRendererSessions {
         readonly attach: (peer: ManagerRendererCommandPeer) => Promise<void>
       }
       readonly maxSessions?: number
-      readonly sessionLifetimeMs?: number
+      /** A service-owned browser is retired by the gateway, disconnect, or explicit revocation. */
+      readonly sessionLifetimeMs?: number | null
       readonly monitorIntervalMs?: number
       readonly now?: () => number
     },
@@ -344,10 +345,12 @@ export class ManagerRendererSessions {
       grant: randomBytes(32).toString('hex'),
     }
     const controller = new AbortController()
-    const lifetime = Math.max(1, Math.min(this.input.sessionLifetimeMs ?? 8 * 60 * 60 * 1000, 8 * 60 * 60 * 1000))
+    const lifetime = this.input.sessionLifetimeMs === null
+      ? undefined
+      : Math.max(1, Math.min(this.input.sessionLifetimeMs ?? 8 * 60 * 60 * 1000, 8 * 60 * 60 * 1000))
     let session: Session
-    const timer = setTimeout(() => this.retire(session), lifetime)
-    timer.unref()
+    const timer = lifetime === undefined ? undefined : setTimeout(() => this.retire(session), lifetime)
+    timer?.unref()
     session = {
       gateway: { ...gateway },
       browserSessionId,
