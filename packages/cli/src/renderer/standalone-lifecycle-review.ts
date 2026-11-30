@@ -33,6 +33,7 @@ export async function reviewStandaloneLifecycle(
   plan: DeferredPermissionPlan,
   permissions: readonly ManagerPermissionSnapshot[],
   token: string,
+  target: 'web' | 'service-channel' = 'web',
 ) {
   const review = reviews.get(document)
   if (!review || review.busy || review.signal?.aborted || plan.binding.requestId !== token) {
@@ -48,11 +49,16 @@ export async function reviewStandaloneLifecycle(
       plugin,
       plan,
       permissions,
-      ownerLifecycleReviewOptions(plan, {
-        sessionOnly: true,
-        requireTrustedEvents: true,
-        externalStyles: true,
-      }, true),
+      ownerLifecycleReviewOptions(
+        plan,
+        {
+          sessionOnly: true,
+          requireTrustedEvents: true,
+          externalStyles: true,
+        },
+        true,
+        target,
+      ),
     )
     if (!decision) return undefined
     if (!await review.verify() || reviews.get(document) !== review || review.signal?.aborted) {

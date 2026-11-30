@@ -99,6 +99,9 @@ export function allowsManagementWrite(entry: ManagementProjectionEntry | undefin
       && operation.expectedRevision === plan.managementRevision
       && entry.snapshot?.active.revision === plan.activationRevision && permittedIntent(entry, plan.intent, true)
   }
+  if (operation.kind === 'plugin-operation-review') {
+    return restricted?.plans.available === true && (restricted.detachedIds?.size ?? 0) > 0
+  }
   if (
     operation.kind === 'execute' && (hasSessionExecutionToken(operation.request)
       || entry.scopedLifecycle && isPluginLifecycleRequest(operation.request))
@@ -376,6 +379,52 @@ export async function projectManagementRequest(input: {
   }
   if (!entry.current()) throw new Error('renderer-management-projection-unavailable')
   if (operation.kind === 'plugin-operation-status') return await dispatch()
+  if (operation.kind === 'plugin-operation-review') {
+    const plans = entry.restricted?.plans
+    if (!allowsManagementWrite(entry, operation) || !plans || !entry.snapshot || !await entry.unchanged()) {
+      throw new Error('renderer-management-projection-unavailable')
+    }
+    const result = await dispatch() as
+      | Extract<PluginManagementResult, { status: 'permission-review-required' }>
+      | undefined
+    const after = input.entry()
+    if (
+      !after || after.restricted?.plans !== plans || !after.current()
+      || !attachmentEqual(after.snapshot, entry.snapshot)
+      || !await after.unchanged()
+    ) throw new Error('renderer-management-projection-unavailable')
+    if (!result) return undefined
+    const intent = restrictedLifecycleIntent(result.request)
+    const review = result.permissionPlan
+    const target = intent && reviewTarget(entry, context, intent, result.package)
+    if (
+      !intent || intent.kind !== 'plugin-enable' || !entry.restricted?.detachedIds?.has(intent.pluginId)
+      || !permittedIntent(entry, intent, true) || !target || review.schemaVersion !== 7
+      || review.profileId !== context.profileId || review.identity.pluginId !== intent.pluginId
+      || review.identity.source !== target.source || review.binding.runtimeGeneration !== context.ownerGeneration
+      || review.binding.requestId !== result.candidateId || !target.operations.includes(review.operation)
+      || !review.declarations.some(item => item.decisionRequired)
+      || !review.declarations.every(item => !item.decisionRequired || item.allowedDecisions.includes('allow-once'))
+    ) throw new Error('renderer-management-projection-unavailable')
+    const snapshot = projectSnapshot(context, after, result.snapshot)
+    const issued = await plans.issueReview({
+      intent,
+      managementRevision: snapshot.revision,
+      activationRevision: snapshot.activationRevision,
+      ownerPlan: review,
+      operationId: operation.operationId,
+    })
+    if (!issued || !after.current() || !await after.unchanged()) {
+      throw new Error('renderer-management-projection-unavailable')
+    }
+    return {
+      status: 'permission-review-required',
+      request: intent,
+      snapshot,
+      candidateId: issued.token,
+      permissionPlan: issued.plan,
+    }
+  }
   if (operation.kind === 'plugin-operation-submit') {
     if (!allowsManagementWrite(entry, operation)) throw new Error('renderer-management-projection-unavailable')
     return await projectRestrictedLifecycle({ context, operation, dispatch, entry, currentEntry: input.entry })

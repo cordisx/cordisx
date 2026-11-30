@@ -3,6 +3,7 @@ import {
   CORDISX_PERMISSION_AUTHORIZATION_PLAN_SCHEMA_V2,
   CORDISX_PERMISSION_AUTHORIZATION_PLAN_SCHEMA_V3,
   CORDISX_PERMISSION_AUTHORIZATION_PLAN_SCHEMA_V4,
+  CORDISX_PERMISSION_CAPABILITIES_V2,
   CORDISX_PERMISSION_POLICY_SCHEMA_V2,
   CORDISX_PERMISSION_POLICY_SCHEMA_V3,
   CORDISX_PERMISSION_POLICY_SCHEMA_V4,
@@ -368,7 +369,10 @@ export async function createStandalonePermissionSigner(
         || !['install', 'update', 'enable'].includes(plan.operation) || decision.origin !== 'explicit-user'
         || decision.decisions.some(item =>
           item.decision !== 'allow-once' && item.decision !== 'deny-once'
-          && (item.decision !== 'allow-persistent' || !serviceRendererReviewedInstallCapabilities.has(item.capability))
+          && (item.decision !== 'allow-persistent' || !(serviceRendererReviewedInstallCapabilities.has(item.capability)
+            || plan.operation === 'enable' && plan.identity.pluginId === 'channel'
+              && ((CORDISX_PERMISSION_CAPABILITIES_V2 as readonly string[]).includes(item.capability)
+                || isHostDomPermissionCapability(item.capability))))
         )
       ) throw new Error('lifecycle-review-decision-unavailable')
       assertDeferredPermissionDecision(plan, decision)

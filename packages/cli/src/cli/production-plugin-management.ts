@@ -24,7 +24,7 @@ import type { ManagerRendererCommandPeer } from './manager-renderer-peer.js'
 import type { ServiceRendererParticipants } from './service-renderer-participant.js'
 import type { ServiceRendererLifecycle } from '../launcher/service-renderer-lifecycle.js'
 import { fenceManagerConsumers } from './manager-consumer-fence.js'
-import { fenceAdapterOrigin, type ManagerOriginFence } from './manager-origin-fence.js'
+import { fenceAdapterOrigin, fenceServiceOwnerOrigin, type ManagerOriginFence } from './manager-origin-fence.js'
 import { coordinateManagerChannelCredentials } from './manager-channel-credential-fence.js'
 import { coordinateManagerPermissionReview } from './manager-permission-review-fence.js'
 import { createManagerRendererServiceConfigChannel } from './manager-renderer-service-config.js'
@@ -66,6 +66,7 @@ export interface ProductionPluginManagementComposition {
   /** Lifecycle already fences native clients; retire only Web participants. */
   readonly quiesceManagersForLifecycle?: () => Promise<{ isCurrent(): boolean; release(): boolean; fence(): void }>
   readonly fenceAdapterPermissionOrigin?: (rendererId: string) => Promise<ManagerOriginFence>
+  readonly fenceServicePermissionOrigin?: () => Promise<ManagerOriginFence>
   readonly lifecycleParticipants?: {
     hasLive(): boolean
     admitted(peer: ManagerRendererCommandPeer): boolean
@@ -157,6 +158,10 @@ export async function openProductionPluginManagementComposition(input: {
     readonly proof: ManagerPermissionProofAuthority
     readonly reserveAdditionalPeers?: () => Promise<import('./manager-origin-fence.js').ManagerOriginAdditionalFence>
     readonly onFailure?: (phase: string, error: unknown) => void
+    readonly commitDetachedPolicy?: (
+      requestId: string,
+      policy: import('./service-renderer-reviewed-runtime-policy.js').ReviewedRuntimePolicy,
+    ) => Promise<void>
     readonly reserveOtherConsumers: (
       origin: ManagerOriginFence,
       evidence: import('./service-renderer-permission-access.js').ServiceRendererPermissionEvidence,
@@ -239,6 +244,7 @@ export async function openProductionPluginManagementComposition(input: {
     submitPluginOperation: async (request: Parameters<ServicePluginOperations['submit']>[0], source: 'web' | 'cli') =>
       await operations.submit(request, source),
     queryPluginOperation: async (operationId: string) => await operations.query(operationId),
+    queryPluginOperationReview: async (operationId: string) => await operations.queryReview(operationId),
   }
   let closed = false
   const rendererMarketplace = input.rendererParticipants === undefined
@@ -383,6 +389,10 @@ export async function openProductionPluginManagementComposition(input: {
       proof: input.rendererPermissionPolicy.proof,
       bootstrap: input.rendererPermissionPolicy.bootstrap,
       service,
+      ...(operations === undefined ? {} : { detachedOperations: operations }),
+      ...(input.rendererPermissionPolicy.commitDetachedPolicy === undefined
+        ? {}
+        : { commitDetachedPolicy: input.rendererPermissionPolicy.commitDetachedPolicy }),
       commitPolicy: createServiceRendererLifecyclePolicy({
         profileId: input.profileId,
         configPath: input.configPath,
@@ -523,6 +533,19 @@ export async function openProductionPluginManagementComposition(input: {
       service,
       ...(input.modelExport === undefined ? {} : { modelExport: input.modelExport }),
     },
+    ...(input.rendererPermissionPolicy === undefined ? {} : {
+      fenceServicePermissionOrigin: async () => {
+        if (closed) throw new Error('owner-permission-fence-unavailable')
+        return await fenceServiceOwnerOrigin({
+          sessions: rendererSessions,
+          participants: input.rendererParticipants!,
+          lifecycle: input.rendererLifecycle!,
+          ...(input.rendererPermissionPolicy!.reserveAdditionalPeers === undefined
+            ? {}
+            : { reserveAdditionalPeers: input.rendererPermissionPolicy!.reserveAdditionalPeers }),
+        })
+      },
+    }),
     ...(input.rendererPermissionPolicy?.reserveAdditionalPeers === undefined ? {} : {
       fenceAdapterPermissionOrigin: async (rendererId: string) => {
         if (closed) throw new Error('adapter-permission-fence-unavailable')

@@ -6,7 +6,11 @@ import {
   mergePersistedPermissionPolicies,
   normalizePersistedPermissionPolicyRecord,
 } from '../permission-persistence.js'
-import { isCurrentManagerOriginFence, type ManagerOriginFence } from './manager-origin-fence.js'
+import {
+  isCurrentManagerOriginFence,
+  isServiceOwnerOriginFence,
+  type ManagerOriginFence,
+} from './manager-origin-fence.js'
 import type { ManagerPermissionPolicyBarrier } from './manager-renderer-permission.js'
 import type { ManagerRendererReadLifetimes } from './manager-renderer-read-lifetimes.js'
 import type { ManagerRendererChannelContext } from './manager-renderer-sessions.js'
@@ -223,7 +227,8 @@ async function reserve(
     changes.length === 0 || changes.length > 24
     || adapterTarget === undefined && (!writer?.target || cohort.length === 0)
     || adapterTarget !== undefined && (writer !== undefined || !adapterTarget.isCurrent()
-        || !origin.additionalPeers?.some(peer => peer.identity.rendererId === origin.rendererId))
+        || !isServiceOwnerOriginFence(origin)
+          && !origin.additionalPeers?.some(peer => peer.identity.rendererId === origin.rendererId))
   ) {
     throw new Error('renderer-permission-handoff-unavailable')
   }
@@ -374,9 +379,11 @@ async function reserve(
           ) throw new Error('renderer-permission-handoff-unavailable')
           const scope = writer?.peer.scope
             ?? origin.additionalPeers?.find(peer => peer.identity.rendererId === origin.rendererId)?.scope
-          if (!scope) throw new Error('renderer-permission-handoff-unavailable')
-          const confirm = async (items: typeof cohort) =>
-            await synchronizeServiceRendererPolicies({
+            ?? cohort[0]?.peer.scope ?? origin.additionalPeers?.[0]?.scope
+          const confirm = async (items: typeof cohort) => {
+            if (items.length === 0) return true
+            if (!scope) throw new Error('renderer-permission-handoff-unavailable')
+            return await synchronizeServiceRendererPolicies({
               scope,
               peers: items.flatMap(item => {
                 const target = item.target
@@ -393,6 +400,7 @@ async function reserve(
               isCurrent: current,
               fence,
             })
+          }
           // The writer must have an explicit in-flight adoption path; ordinary
           // peer adoption waits for its own write and would deadlock here.
           if (

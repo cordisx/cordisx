@@ -97,6 +97,61 @@ export function usePluginLifecycleActions(
             continue
           }
           if (operation.status === 'accepted' || operation.status === 'running') continue
+          if (
+            operation.status === 'permission-review-required' && binding.queryPluginOperationReview
+            && binding.applyDetachedLifecycleReview
+          ) {
+            const plugin = snapshot.plugins.find(item => item.id === operation.pluginId)
+            const review = await binding.queryPluginOperationReview(operation.operationId)
+            if (!active) return
+            if (!plugin || !review || review.permissionPlan.schemaVersion !== 7) {
+              window.sessionStorage.removeItem(key)
+              notifications.current?.show({
+                kind: 'plugin.lifecycle.review.unavailable',
+                type: 'error',
+                message: productLocale(snapshot.localization.locale) === 'zh-CN'
+                  ? '无法获取插件权限申请'
+                  : 'Plugin permission review is unavailable',
+                description: productLocale(snapshot.localization.locale) === 'zh-CN'
+                  ? '请检查插件状态后重试。'
+                  : 'Check the plugin state and retry.',
+              })
+              continue
+            }
+            const choice = await reviewStandaloneLifecycle(
+              document,
+              { id: plugin.id, name: plugin.name, source: review.permissionPlan.identity.source },
+              review.permissionPlan,
+              snapshot.permissions.filter(item => item.identity.id === plugin.id),
+              review.candidateId,
+              'service-channel',
+            )
+            if (!active) return
+            if (!choice) {
+              window.sessionStorage.removeItem(key)
+              continue
+            }
+            const submitted = await binding.applyDetachedLifecycleReview(
+              review.candidateId,
+              choice.decision,
+              choice.proof,
+              choice.requestId,
+            )
+            if (submitted.status !== 'accepted' && submitted.status !== 'running' && submitted.status !== 'applied') {
+              window.sessionStorage.removeItem(key)
+              notifications.current?.show({
+                kind: 'plugin.lifecycle.review.rejected',
+                type: 'error',
+                message: productLocale(snapshot.localization.locale) === 'zh-CN'
+                  ? '插件权限申请未完成'
+                  : 'Plugin permission review did not complete',
+                description: productLocale(snapshot.localization.locale) === 'zh-CN'
+                  ? '请检查插件状态后重试。'
+                  : 'Check the plugin state and retry.',
+              })
+            }
+            continue
+          }
           window.sessionStorage.removeItem(key)
           const success = operation.status === 'applied'
           const zh = productLocale(snapshot.localization.locale) === 'zh-CN'
@@ -110,7 +165,7 @@ export function usePluginLifecycleActions(
               : (zh ? '插件操作未完成' : 'Plugin operation did not complete'),
             ...(success ? {} : {
               description: operation.status === 'permission-review-required'
-                ? (zh ? '请在 Codex 客户端中完成授权。' : 'Complete permission review in the Codex client.')
+                ? (zh ? '请检查插件权限后重试。' : 'Check the plugin permissions and retry.')
                 : (zh ? '请检查插件当前状态。' : 'Check the current plugin state.'),
             }),
           })

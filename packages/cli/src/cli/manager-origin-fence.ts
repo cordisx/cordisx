@@ -4,6 +4,7 @@ import type { ManagerRendererSessions } from './manager-renderer-sessions.js'
 import type { ServiceRendererParticipants } from './service-renderer-participant.js'
 import type { OwnerRendererLifecycle } from './owner-renderer-lifecycle.js'
 import type { ManagerRendererCommandPeer } from './manager-renderer-peer.js'
+import { randomBytes } from 'node:crypto'
 
 export interface ManagerOriginAdditionalFence {
   readonly peers: readonly ManagerRendererCommandPeer[]
@@ -39,7 +40,13 @@ const issued = new WeakMap<ManagerOriginFence, {
   readonly lifecycle: OwnerRendererLifecycle
   readonly current: () => boolean
   readonly consumeRelease: () => boolean
+  readonly kind: 'manager' | 'adapter' | 'owner'
 }>()
+
+/** Only an owner-issued reservation can act without a live originating client. */
+export function isServiceOwnerOriginFence(fence: ManagerOriginFence): boolean {
+  return issued.get(fence)?.kind === 'owner'
+}
 
 /** Read-only verification: callers cannot fabricate an origin reservation. */
 export function isCurrentManagerOriginFence(
@@ -98,6 +105,24 @@ export async function fenceAdapterOrigin(input: {
   return await issueOriginFence({ ...input, allowAdditionalManagers: true }, writes, input.originRendererId, 'adapter')
 }
 
+/** Reserve every client for a decision already authenticated and held by the service. */
+export async function fenceServiceOwnerOrigin(input: {
+  readonly sessions: ManagerRendererSessions
+  readonly participants: ServiceRendererParticipants
+  readonly lifecycle: ExternalLifecycle
+  readonly reserveAdditionalPeers?: () => Promise<ManagerOriginAdditionalFence>
+  readonly timeoutMs?: number
+}): Promise<ManagerOriginFence> {
+  if (!input.participants.isBoundTo(input.lifecycle)) throw new Error('manager-origin-fence-scope-invalid')
+  const writes = await input.sessions.suspendMutations(input.timeoutMs)
+  return await issueOriginFence(
+    { ...input, allowAdditionalManagers: true },
+    writes,
+    randomBytes(32).toString('hex'),
+    'owner',
+  )
+}
+
 async function issueOriginFence(
   input: {
     readonly sessions: ManagerRendererSessions
@@ -109,7 +134,7 @@ async function issueOriginFence(
   },
   writes: { isCurrent(): boolean; release(): boolean; fence(): void },
   rendererId: string,
-  originKind: 'manager' | 'adapter',
+  originKind: 'manager' | 'adapter' | 'owner',
 ): Promise<ManagerOriginFence> {
   let lifecycle: ExternalReservation
   let additional: ManagerOriginAdditionalFence | undefined
@@ -121,6 +146,7 @@ async function issueOriginFence(
     if (
       originKind === 'manager' && (!origin || !peers.includes(origin))
       || originKind === 'adapter' && origin !== undefined
+      || originKind === 'owner' && origin !== undefined
       || (!input.allowAdditionalManagers && peers.length !== 1)
       || peers.some(peer => !input.participants.isLive(peer.identity) || !input.sessions.hasAdmittedPeer(peer))
     ) {
@@ -133,6 +159,7 @@ async function issueOriginFence(
           || new Set(additional.peers).size !== additional.peers.length)
       || originKind === 'adapter' && (!additional || additional.originRendererId !== rendererId
           || additional.peers.filter(peer => peer.identity.rendererId === rendererId).length !== 1)
+      || originKind === 'owner' && additional?.originRendererId !== undefined
     ) throw new Error('manager-origin-fence-unavailable')
     phase = 'lifecycle-fence'
     lifecycle = await input.lifecycle.reserveExternalMutation([...peers, ...(additional?.peers ?? [])])
@@ -262,6 +289,7 @@ async function issueOriginFence(
       releaseReceipt = false
       return true
     },
+    kind: originKind,
   })
   return result
 }

@@ -39,6 +39,15 @@ export interface PluginManagementBinding {
     readonly expectedRevision: number
   }): Promise<PluginManagementOperation>
   queryPluginOperation?(operationId: string): Promise<PluginManagementOperation | undefined>
+  queryPluginOperationReview?(operationId: string): Promise<
+    Extract<PluginManagementResult, { readonly status: 'permission-review-required' }> | undefined
+  >
+  applyDetachedLifecycleReview?(
+    reviewToken: string,
+    decision: DeferredPermissionDecision,
+    proof: unknown,
+    requestId: string,
+  ): Promise<PluginManagementOperation | PluginManagementResult>
   applyLifecycleReview?(
     reviewToken: string,
     decision: DeferredPermissionDecision,
@@ -98,6 +107,21 @@ export class BrowserPluginManagementBinding implements PluginManagementBinding {
 
   async queryPluginOperation(operationId: string): Promise<PluginManagementOperation | undefined> {
     return await this.send({ kind: 'plugin-operation-status', operationId })
+  }
+
+  async queryPluginOperationReview(operationId: string): Promise<
+    Extract<PluginManagementResult, { readonly status: 'permission-review-required' }> | undefined
+  > {
+    return await this.send({ kind: 'plugin-operation-review', operationId })
+  }
+
+  async applyDetachedLifecycleReview(
+    reviewToken: string,
+    decision: DeferredPermissionDecision,
+    proof: unknown,
+    requestId: string,
+  ): Promise<PluginManagementOperation | PluginManagementResult> {
+    return await this.send({ kind: 'plugin-review-apply', reviewToken, decision, proof }, requestId)
   }
 
   async applyLifecycleReview(

@@ -14,6 +14,12 @@ import { createManagerRendererServiceConfigChannel } from '../../packages/cli/sr
 import { createManagerRendererChannelControl } from '../../packages/cli/src/cli/manager-renderer-channel-control.js'
 import { createManagerRendererChannelCredentials } from '../../packages/cli/src/cli/manager-renderer-channel-credentials.js'
 import { createManagerRendererManagementChannel } from '../../packages/cli/src/cli/manager-renderer-management.js'
+import { ManagerPermissionProofAuthority } from '../../packages/cli/src/cli/manager-permission-proof-authority.js'
+import { PermissionDecisionJournal } from '../../packages/cli/src/cli/permission-decision-journal.js'
+import { createServiceRendererLifecycleReview } from '../../packages/cli/src/cli/service-renderer-lifecycle-review.js'
+import { createServiceOwnerLifecyclePolicy } from '../../packages/cli/src/cli/service-owner-lifecycle-policy.js'
+import { ServiceOwnerPermissionConsumers } from '../../packages/cli/src/cli/service-owner-permission-consumers.js'
+import { fenceServiceOwnerOrigin } from '../../packages/cli/src/cli/manager-origin-fence.js'
 import { openPluginManagementService } from '../../packages/cli/src/management/service.js'
 import { channelConfigurationApi } from '../../packages/cli/src/cli/renderer-channel-composition.js'
 import { ReadonlyChannelRendererBridge } from '../../packages/cli/src/cli/readonly-channel-renderer-bridge.js'
@@ -52,7 +58,10 @@ import { PluginActivationStore } from '../../packages/cli/src/launcher/plugin-ac
 import { PluginLifecycleCoordinator } from '../../packages/cli/src/launcher/plugin-lifecycle.js'
 import { ManagerChannelCredentials } from '../../packages/cli/src/launcher/manager-channel-credentials.js'
 import { LauncherSecretStore } from '../../packages/cli/src/launcher/secret-store.js'
-import { persistPermissionPolicies } from '../../packages/cli/src/launcher/permission-rpc.js'
+import {
+  loadServicePermissionPolicies,
+  persistPermissionPolicies,
+} from '../../packages/cli/src/launcher/permission-rpc.js'
 import {
   type PluginGenerationGraphLease,
   startPluginGenerationArtifactServer,
@@ -460,6 +469,9 @@ export async function fixture(
     profileId,
     runtimeGeneration: generation,
     permissionPolicies: [],
+    ...(options.detachedOperations
+      ? { loadPermissionPolicies: async () => await loadServicePermissionPolicies(configPath, profileId) }
+      : {}),
     runtime: coordinatedRuntime,
     headless: true,
     reservedPluginIds: configuredChannel === undefined ? [] : [configuredChannel.plugin.id],
@@ -659,8 +671,58 @@ export async function fixture(
       submitPluginOperation: async (input: Parameters<ServicePluginOperations['submit']>[0], source: 'web' | 'cli') =>
         await operations.submit(input, source),
       queryPluginOperation: async (operationId: string) => await operations.query(operationId),
+      queryPluginOperationReview: async (operationId: string) => await operations.queryReview(operationId),
     }
     : baseManagement
+  const review = operations && management && options.permissionProof instanceof ManagerPermissionProofAuthority
+    ? createServiceRendererLifecycleReview({
+      homeDir,
+      profileId,
+      generation,
+      coordinator,
+      bootstrap,
+      service: management,
+      journal: new PermissionDecisionJournal({ homeDir, profileId }),
+      proof: options.permissionProof,
+      detachedOperations: operations,
+      commitDetachedPolicy: async (requestId, policy) => {
+        const loadPolicies = async () => await loadServicePermissionPolicies(configPath, profileId)
+        const adapter = options.nativeSessions?.()
+        const consumers = new ServiceOwnerPermissionConsumers({
+          profileId,
+          generation,
+          participants,
+          lifecycle,
+          ownerCurrent: () => true,
+          loadPolicies,
+          ...(adapter ? { nativeAdapters: adapter } : {}),
+        })
+        try {
+          await createServiceOwnerLifecyclePolicy({
+            homeDir,
+            configPath,
+            profileId,
+            generation,
+            signal: new AbortController().signal,
+            ownerCurrent: () => true,
+            lifecycle,
+            bootstrap,
+            consumers,
+            loadPolicies,
+            fence: async () =>
+              await fenceServiceOwnerOrigin({
+                sessions,
+                participants,
+                lifecycle,
+                ...(adapter ? { reserveAdditionalPeers: async () => await adapter.reserveForLifecycle() } : {}),
+              }),
+          })(requestId, policy)
+        } finally {
+          consumers.close()
+        }
+      },
+    })
+    : undefined
   sessions = new ManagerRendererSessions({
     profileId,
     ownerGeneration: generation,
@@ -683,7 +745,7 @@ export async function fixture(
     channels: new Map([
       ...(management === undefined
         ? []
-        : [['plugin-management', createManagerRendererManagementChannel(management, bootstrap)] as const]),
+        : [['plugin-management', createManagerRendererManagementChannel(management, bootstrap, review)] as const]),
       ['manager-bootstrap', bootstrap.channel()],
       ['managed-service-ui', managedUI.channel],
       ...(options.extraChannels?.() ?? []),

@@ -14,6 +14,7 @@ import { issueReviewedActivationGrants } from './service-renderer-reviewed-activ
 import { type ReviewedRuntimePolicy, reviewedRuntimePolicy } from './service-renderer-reviewed-runtime-policy.js'
 import { serviceRendererReviewedInstallCapabilities } from '../service-renderer-capabilities.js'
 import { runtimeGrantPolicyRevision } from './service-renderer-runtime-grants.js'
+import type { ServicePluginOperations } from './service-plugin-operations.js'
 
 /** Apply a trusted, session-bound Web review on the service lifecycle owner. */
 export function createServiceRendererLifecycleReview(input: {
@@ -25,6 +26,8 @@ export function createServiceRendererLifecycleReview(input: {
   readonly proof: ManagerPermissionProofAuthority
   readonly bootstrap: ServiceRendererBootstrap
   readonly service: PluginManagementService
+  readonly detachedOperations?: ServicePluginOperations
+  readonly commitDetachedPolicy?: (requestId: string, policy: ReviewedRuntimePolicy) => Promise<void>
   readonly commitPolicy?: (
     context: ManagerRendererChannelContext,
     requestId: string,
@@ -60,8 +63,9 @@ export function createServiceRendererLifecycleReview(input: {
         decision.origin !== 'explicit-user'
         || decision.decisions.some(item =>
           item.decision !== 'allow-once' && item.decision !== 'deny-once'
-          && (!serviceRendererReviewedInstallCapabilities.has(item.capability)
-            || item.decision !== 'allow-persistent' || !input.commitPolicy)
+          && (item.decision !== 'allow-persistent' || (review.operationId
+            ? !input.commitDetachedPolicy
+            : !serviceRendererReviewedInstallCapabilities.has(item.capability) || !input.commitPolicy))
         )
         || management.revision !== review.managementRevision
         || management.activationRevision !== review.activationRevision
@@ -90,7 +94,7 @@ export function createServiceRendererLifecycleReview(input: {
           plan: review.ownerPlan,
           decision,
           current,
-          requireWebGraph: true,
+          ...(review.operationId ? {} : { requireWebGraph: true as const }),
         })
         policy = prepared.policy
         activation = prepared.activation
@@ -118,6 +122,43 @@ export function createServiceRendererLifecycleReview(input: {
     } catch {
       activationGrant?.finish(false)
       return reject()
+    }
+    if (review.operationId) {
+      if (!input.detachedOperations) {
+        activationGrant?.finish(false)
+        return reject()
+      }
+      try {
+        const queued = await input.detachedOperations.resumeReview(review.operationId, async () => {
+          try {
+            const result = await input.coordinator.applyPermissionReviewV7({
+              requestId,
+              profileId: input.profileId,
+              runtimeGeneration: input.generation,
+              expectedRevision: review.activationRevision,
+              decision: activation,
+            })
+            if (result.outcome === 'applied') {
+              if (policy) await input.commitDetachedPolicy!(requestId, policy)
+              activationGrant?.finish(true)
+              for (const receipt of receipts) await receipt.commit()
+              return 'applied'
+            }
+            activationGrant?.finish(false)
+            return result.outcome === 'conflict' ? 'conflict' : 'rejected'
+          } catch (error) {
+            activationGrant?.finish(false)
+            if (error instanceof LifecycleFailure && (error.outcome === 'rejected' || error.outcome === 'conflict')) {
+              return error.outcome
+            }
+            throw error
+          }
+        })
+        return { requestId, ok: true, value: queued }
+      } catch {
+        activationGrant?.finish(false)
+        return reject()
+      }
     }
     try {
       const result = await input.coordinator.applyPermissionReviewV7({

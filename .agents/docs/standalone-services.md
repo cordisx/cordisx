@@ -58,8 +58,12 @@ cordisx plugin operation <operation-id> --json
 ```
 
 Use `enable` to switch it back on. Connected Web pages may briefly reconnect;
-their result remains available by operation ID. A switch requiring new
-permissions reports `permission-review-required`; it does not approve them.
+their result remains available by operation ID. When the switch needs new
+permissions, Web presents the service-issued review and can submit a one-time
+or eligible persistent choice. The service records its source, applies the
+choice, and synchronizes persistent policies with connected clients. A CLI
+operation reports `permission-review-required`; start the switch in Web to
+complete the review there.
 First installing Channel into a running service and switching to a different
 Channel package are not covered by this toggle. Automatic final-response forwarding is
 off by default; local commentary and final answers are not sent unless configured. Compatible plugins that expose their own loopback web console

@@ -38,7 +38,7 @@ export function ownerLifecycleReviewOptions(
   plan: DeferredPermissionPlan,
   options?: ReviewOptions,
   available = false,
-  target: 'web' | 'native' = 'web',
+  target: 'web' | 'native' | 'service-channel' = 'web',
 ): ReviewOptions | undefined {
   if (options === undefined) return undefined
   const required = plan.declarations.filter(item => item.decisionRequired)

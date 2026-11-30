@@ -57,7 +57,14 @@ export function createManagerRendererManagementChannel(
         ) throw new Error('MANAGER_RENDERER_UNAVAILABLE')
         return { mode: 'write', dispatch: async () => await review(operation, request.requestId, context) }
       }
-      const writes = ['refresh-catalog', 'plan', 'execute', 'plugin-operation-submit', 'migrate-legacy-sources']
+      const writes = [
+        'refresh-catalog',
+        'plan',
+        'execute',
+        'plugin-operation-submit',
+        'plugin-operation-review',
+        'migrate-legacy-sources',
+      ]
       const keys: Readonly<Record<string, readonly string[]>> = {
         query: ['kind'],
         'query-catalog': ['kind', 'query'],
@@ -67,10 +74,12 @@ export function createManagerRendererManagementChannel(
         execute: ['kind', 'request', 'expectedRevision'],
         'plugin-operation-submit': ['kind', 'operationId', 'executionToken', 'expectedRevision'],
         'plugin-operation-status': ['kind', 'operationId'],
+        'plugin-operation-review': ['kind', 'operationId'],
         'migrate-legacy-sources': ['kind', 'input'],
       }
       if (
         !isRendererManagementRead(kind) && !writes.includes(kind) || writes.includes(kind) && context.admitted !== true
+        || kind === 'plugin-operation-review' && authority === undefined
         || Object.keys(request.operation).some(key => !keys[kind]?.includes(key))
       ) {
         throw new Error('MANAGER_RENDERER_UNAVAILABLE')

@@ -88,6 +88,10 @@ export interface PluginManagementService {
     source: 'web' | 'cli',
   ): Promise<import('./contracts.js').PluginManagementOperation>
   queryPluginOperation?(operationId: string): Promise<import('./contracts.js').PluginManagementOperation | undefined>
+  /** Owner-only pending review; renderer projections must replace its private identity. */
+  queryPluginOperationReview?(
+    operationId: string,
+  ): Promise<Extract<PluginManagementResult, { readonly status: 'permission-review-required' }> | undefined>
   /** Owner-only cleanup for a plan that will no longer be exposed to a renderer. */
   discardExecutionPlan?(token: string): void
   migrateLegacySources(input: PluginManagementLegacySourceMigration): Promise<PluginManagementMigrationResult>

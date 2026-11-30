@@ -2,7 +2,7 @@ import { AsyncLocalStorage, AsyncResource } from 'node:async_hooks'
 import { createHash, randomBytes } from 'node:crypto'
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises'
 import path from 'node:path'
-import type { PluginManagementOperation } from '../management/contracts.js'
+import type { PluginManagementOperation, PluginManagementResult } from '../management/contracts.js'
 import type { PluginManagementService } from '../management/service.js'
 
 const ownerOperation = new AsyncLocalStorage<boolean>()
@@ -29,6 +29,11 @@ export class ServicePluginOperations {
   private readonly scope = new AsyncResource('cordisx-service-plugin-operations')
   private readonly volatile = new Map<string, StoredOperation>()
   private readonly submissions = new Map<string, Promise<PluginManagementOperation>>()
+  private readonly reviews = new Map<
+    string,
+    Extract<PluginManagementResult, { readonly status: 'permission-review-required' }>
+  >()
+  private readonly reviewSubmissions = new Set<string>()
   private tail: Promise<void> = Promise.resolve()
   private closed = false
 
@@ -77,7 +82,8 @@ export class ServicePluginOperations {
 
   private async project(record: StoredOperation): Promise<PluginManagementOperation> {
     const { generation, fingerprint: _fingerprint, ...operation } = record
-    const status = generation !== this.input.generation && ['accepted', 'running'].includes(operation.status)
+    const status = generation !== this.input.generation
+        && ['accepted', 'running', 'permission-review-required'].includes(operation.status)
       ? 'interrupted' as const
       : operation.status
     const snapshot = await this.input.service.query().catch(() => undefined)
@@ -96,6 +102,58 @@ export class ServicePluginOperations {
   async query(operationId: string): Promise<PluginManagementOperation | undefined> {
     const record = await this.load(operationId)
     return record === undefined ? undefined : await this.project(record)
+  }
+
+  async queryReview(operationId: string) {
+    const record = await this.load(operationId)
+    if (record?.generation !== this.input.generation || record.status !== 'permission-review-required') return undefined
+    const review = this.reviews.get(operationId)
+    return review === undefined ? undefined : structuredClone(review)
+  }
+
+  /** Resume only the exact owner-held review after the Web choice was authenticated. */
+  async resumeReview(
+    operationId: string,
+    apply: () => Promise<'applied' | 'rejected' | 'conflict'>,
+  ): Promise<PluginManagementOperation> {
+    if (this.closed || this.reviewSubmissions.has(operationId)) throw new Error('plugin review is unavailable')
+    this.reviewSubmissions.add(operationId)
+    try {
+      const record = await this.load(operationId)
+      if (
+        record?.generation !== this.input.generation || record.status !== 'permission-review-required'
+        || !this.reviews.has(operationId)
+      ) throw new Error('plugin review is unavailable')
+      const accepted = { ...record, status: 'accepted' as const }
+      await this.save(accepted)
+      this.reviews.delete(operationId)
+      this.scope.runInAsyncScope(() => {
+        this.tail = this.tail.then(async () => {
+          if (this.closed) return
+          const running = { ...accepted, status: 'running' as const }
+          try {
+            await this.save(running)
+          } catch {
+            this.volatile.set(operationId, { ...accepted, status: 'unknown' })
+            return
+          }
+          let status: 'applied' | 'rejected' | 'conflict' | 'unknown'
+          try {
+            status = await ownerOperation.run(true, apply)
+          } catch {
+            status = 'unknown'
+          }
+          try {
+            await this.save({ ...accepted, status })
+          } catch {
+            this.volatile.set(operationId, { ...accepted, status: 'unknown' })
+          }
+        }).catch(() => {})
+      })
+      return await this.project(accepted)
+    } finally {
+      this.reviewSubmissions.delete(operationId)
+    }
   }
 
   async submit(
@@ -175,6 +233,8 @@ export class ServicePluginOperations {
       if (result.status === 'applied' && !result.pendingActivation) {
         finished = { ...record, status: 'applied' }
       } else if (result.status === 'permission-review-required') {
+        if (this.reviews.size >= 32) this.reviews.delete(this.reviews.keys().next().value!)
+        this.reviews.set(record.operationId, structuredClone(result))
         finished = { ...record, status: 'permission-review-required' }
       } else if (result.status === 'rejected' || result.status === 'conflict') {
         finished = {

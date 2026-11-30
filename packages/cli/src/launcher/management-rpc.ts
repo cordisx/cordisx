@@ -92,6 +92,7 @@ export type PluginManagementRpcOperation =
     readonly expectedRevision: number
   }
   | { readonly kind: 'plugin-operation-status'; readonly operationId: string }
+  | { readonly kind: 'plugin-operation-review'; readonly operationId: string }
   | { readonly kind: 'migrate-legacy-sources'; readonly input: PluginManagementLegacySourceMigration }
 
 export interface PluginManagementRpcRequest {
@@ -237,6 +238,7 @@ export function parsePluginManagementRpcRequest(
       'execute',
       'plugin-operation-submit',
       'plugin-operation-status',
+      'plugin-operation-review',
       'migrate-legacy-sources',
     ].includes(String(operation.kind))
   ) throw new Error('plugin management operation is unsupported')
@@ -252,7 +254,10 @@ export function parsePluginManagementRpcRequest(
   if (operation.kind === 'manager-channel-credentials') parseManagerChannelCredentialOperation(operation)
   if (operation.kind === 'permission-review-apply') parsePermissionReviewOperation(operation, scope.profileId)
   if (operation.kind === 'terminal-provider') parseTerminalProviderRequest(operation.request)
-  if (operation.kind === 'plugin-operation-submit' || operation.kind === 'plugin-operation-status') {
+  if (
+    operation.kind === 'plugin-operation-submit' || operation.kind === 'plugin-operation-status'
+    || operation.kind === 'plugin-operation-review'
+  ) {
     const allowed = operation.kind === 'plugin-operation-submit'
       ? ['kind', 'operationId', 'executionToken', 'expectedRevision']
       : ['kind', 'operationId']
@@ -312,6 +317,10 @@ export async function handlePluginManagementRpcRequest(
   if (operation.kind === 'plugin-operation-status') {
     if (!service.queryPluginOperation) throw new Error('Service-owned plugin operations are unavailable')
     return await service.queryPluginOperation(operation.operationId)
+  }
+  if (operation.kind === 'plugin-operation-review') {
+    if (!service.queryPluginOperationReview) throw new Error('Service-owned plugin review is unavailable')
+    return await service.queryPluginOperationReview(operation.operationId)
   }
   if (operation.kind === 'channel') throw new Error('Channel requires the configured runtime owner')
   if (operation.kind === 'codex') throw new Error('Codex requires the native runtime owner')

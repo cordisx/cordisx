@@ -2,6 +2,9 @@ import { randomBytes, randomUUID } from 'node:crypto'
 import type { PluginManagementRequest } from '../management/contracts.js'
 import type { DeferredPermissionPlan } from '../permission-deferral.js'
 import { PluginActivationStore } from '../launcher/plugin-activation.js'
+import { loadStagedPluginPackage } from '../launcher/plugin-package.js'
+import { attachmentEqual } from '../launcher/renderer-lifecycle-peer.js'
+import type { CordisXPluginActivationRecordV1 } from '../plugin-lifecycle-contracts.js'
 import { loadServiceRendererInitialPackage, loadServiceRendererPackage } from './service-renderer-projection.js'
 
 type RestrictedInstalledIntent = Extract<
@@ -34,6 +37,7 @@ export interface RestrictedPermissionReview extends RestrictedLifecyclePlan {
   readonly ownerPlan: DeferredPermissionPlan
   readonly rendererPlan: DeferredPermissionPlan
   readonly expires: number
+  readonly operationId?: string
 }
 
 const ownerTokenPattern = /^management-execution-[a-f0-9-]{36}$/u
@@ -81,7 +85,9 @@ export class ServiceRendererManagementPlans {
   }
 
   /** Keep candidate identity and authority inside this one admitted session. */
-  async issueReview(input: RestrictedLifecyclePlan & { readonly ownerPlan: DeferredPermissionPlan }): Promise<
+  async issueReview(
+    input: RestrictedLifecyclePlan & { readonly ownerPlan: DeferredPermissionPlan; readonly operationId?: string },
+  ): Promise<
     {
       readonly token: string
       readonly plan: DeferredPermissionPlan
@@ -111,6 +117,7 @@ export class ServiceRendererManagementPlans {
       ownerPlan: structuredClone(input.ownerPlan),
       rendererPlan,
       expires: now + 15 * 60_000,
+      ...(input.operationId === undefined ? {} : { operationId: input.operationId }),
     })
     return { token, plan: structuredClone(rendererPlan) }
   }
@@ -170,6 +177,7 @@ export function createServiceRendererManagementPlans(input: {
   readonly dynamicManagedServiceUI?: boolean
   readonly restrictedManagement?: { readonly discardPlan: (token: string) => void }
   readonly permissionProof?: { readonly authorizeLifecycle?: unknown }
+  readonly detachedChannelSwitch?: (active: CordisXPluginActivationRecordV1) => boolean
 }): { readonly managementPlans?: ServiceRendererManagementPlans } {
   return input.protectProfileInputs && input.restrictedManagement
     ? {
@@ -191,9 +199,33 @@ export function createServiceRendererManagementPlans(input: {
               || candidate.lastGoodRevision !== revision || candidate.revision !== revision + 1
               || !item?.enabled || item.moduleGeneration !== plan.binding.moduleGeneration
             ) return false
-            const staged = input.dynamicManagedServiceUI
-              ? await loadServiceRendererInitialPackage(input.homeDir, item)
-              : await loadServiceRendererPackage(input.homeDir, item)
+            let staged: Awaited<ReturnType<typeof loadStagedPluginPackage>>
+            try {
+              staged = input.dynamicManagedServiceUI
+                ? await loadServiceRendererInitialPackage(input.homeDir, item)
+                : await loadServiceRendererPackage(input.homeDir, item)
+            } catch {
+              const active = await new PluginActivationStore(input.homeDir, input.profileId, input.generation)
+                .loadActive()
+              const previous = active.plugins.find(plugin => plugin.id === item.id)
+              if (
+                item.id !== 'channel' || !previous || previous.enabled || active.revision !== revision
+                || !input.detachedChannelSwitch?.(active) || previous.digest !== item.digest
+                || previous.version !== item.version || previous.canonicalSource !== item.canonicalSource
+                || !attachmentEqual(previous.dependencies, item.dependencies)
+                || candidate.plugins.length !== active.plugins.length
+                || active.plugins.some(plugin =>
+                  plugin.id !== item.id
+                  && !attachmentEqual(plugin, candidate.plugins.find(next => next.id === plugin.id))
+                )
+              ) return false
+              staged = await loadStagedPluginPackage(input.homeDir, item.digest)
+              if (
+                staged.manifest.id !== item.id || staged.manifest.version !== item.version
+                || staged.manifest.canonicalSource !== item.canonicalSource
+                || !attachmentEqual(staged.manifest.dependencies, item.dependencies)
+              ) return false
+            }
             return staged.identitySource === plan.identity.source
           } catch {
             return false

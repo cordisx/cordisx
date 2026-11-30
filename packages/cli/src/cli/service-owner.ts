@@ -79,6 +79,7 @@ import { ownerAdapterConfiguredHistoryIdentity } from './owner-adapter-configure
 import { type CordisXCliRuntime, waitForAbort } from './run-support.js'
 import { createStartupLifetime } from './startup-lifetime.js'
 import { isServiceOwnedPluginOperation } from './service-plugin-operations.js'
+import { createServiceOwnerLifecyclePolicy } from './service-owner-lifecycle-policy.js'
 import { createSupervisorRuntime } from './supervisor-runtime.js'
 
 /** Internal child entry. A published supervisor generation is required before opening any services. */
@@ -795,6 +796,24 @@ export async function runServiceOwner(runtime: CordisXCliRuntime): Promise<void>
             rendererPermissionPolicy: {
               bootstrap: rendererBootstrap,
               proof: rendererPermissionProof,
+              commitDetachedPolicy: async (requestId, policy) => {
+                if (!management?.fenceServicePermissionOrigin || !rendererPermissionConsumers) {
+                  throw new Error('owner-reviewed-policy-unavailable')
+                }
+                await createServiceOwnerLifecyclePolicy({
+                  homeDir,
+                  configPath,
+                  profileId,
+                  generation,
+                  signal: lifetime.signal,
+                  ownerCurrent: () => ownerOpen && !lifetime.signal.aborted,
+                  lifecycle: rendererLifecycle!,
+                  bootstrap: rendererBootstrap!,
+                  consumers: rendererPermissionConsumers,
+                  loadPolicies,
+                  fence: management.fenceServicePermissionOrigin,
+                })(requestId, policy)
+              },
               onFailure: (phase, error) =>
                 diagnostic({
                   event: 'service-permission-handoff-failed',

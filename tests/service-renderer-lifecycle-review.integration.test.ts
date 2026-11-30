@@ -2,7 +2,7 @@ import { mkdir } from 'node:fs/promises'
 import { webcrypto } from 'node:crypto'
 import { pathToFileURL } from 'node:url'
 import path from 'node:path'
-import { expect, it } from 'vitest'
+import { expect, it, vi } from 'vitest'
 import { ManagerPermissionProofAuthority } from '../packages/cli/src/cli/manager-permission-proof-authority.js'
 import { PermissionDecisionJournal } from '../packages/cli/src/cli/permission-decision-journal.js'
 import {
@@ -12,6 +12,7 @@ import {
 import { projectManagementRequest } from '../packages/cli/src/cli/service-renderer-management-projection.js'
 import { createServiceRendererLifecycleReview } from '../packages/cli/src/cli/service-renderer-lifecycle-review.js'
 import { ServiceRendererRuntimeGrants } from '../packages/cli/src/cli/service-renderer-runtime-grants.js'
+import { ServicePluginOperations } from '../packages/cli/src/cli/service-plugin-operations.js'
 import { createStandalonePermissionSigner } from '../packages/cli/src/independent-manager/standalone-permission-signer.js'
 import { PluginLifecycleCoordinator } from '../packages/cli/src/launcher/plugin-lifecycle.js'
 import { ensureHomeConfig } from '../packages/cli/src/config/home-config.js'
@@ -263,7 +264,11 @@ it('returns the actual reviewed candidate when enabling a plugin requires author
         aliases: new Map([[staged.manifest.id, alias]]),
         snapshot: ownerSnapshot(),
         scopedLifecycle: true,
-        restricted: { plans, writableIds: new Set([staged.manifest.id]) },
+        restricted: {
+          plans,
+          writableIds: new Set([staged.manifest.id]),
+          detachedIds: new Set([staged.manifest.id]),
+        },
       }) as any
     const context = {
       profileId: 'default',
@@ -298,6 +303,101 @@ it('returns the actual reviewed candidate when enabling a plugin requires author
       )
         ?.enabled,
     ).toBe(true)
+    const operations = new ServicePluginOperations({
+      homeDir: home,
+      profileId: 'default',
+      generation: 'runtime-1',
+      service,
+    })
+    const planned = await service.plan(intent)
+    expect(planned.status).toBe('planned')
+    if (planned.status !== 'planned' || planned.executionRequest?.kind !== 'plugin-execute-plan') {
+      throw new Error('plan')
+    }
+    const operationId = 'plugin-operation-aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'
+    await operations.submit({
+      operationId,
+      executionToken: planned.executionRequest.executionToken,
+      expectedRevision: planned.snapshot.revision,
+    }, 'web')
+    await vi.waitFor(async () =>
+      expect(await operations.query(operationId))
+        .toMatchObject({ status: 'permission-review-required' })
+    )
+    const pending = await projectManagementRequest({
+      context,
+      operation: { kind: 'plugin-operation-review', operationId },
+      entry,
+      ownerSnapshot,
+      dispatch: async () => await operations.queryReview(operationId),
+    }) as any
+    expect(pending).toMatchObject({ status: 'permission-review-required', request: intent })
+    const issuedPlan = pending.permissionPlan
+    const requiredChoice = issuedPlan.declarations.find((item: any) => item.decisionRequired)
+    const approved: DeferredPermissionDecision = {
+      $schema:
+        'https://raw.githubusercontent.com/cordisx/cordisx-protocol/main/schemas/permission-authorization-decision.v7.schema.json',
+      schemaVersion: 7,
+      origin: 'explicit-user',
+      planId: issuedPlan.planId,
+      operation: issuedPlan.operation,
+      profileId: issuedPlan.profileId,
+      identity: issuedPlan.identity,
+      binding: issuedPlan.binding,
+      decisions: [{
+        capability: requiredChoice.capability,
+        scope: requiredChoice.scope,
+        securityFingerprint: requiredChoice.securityFingerprint,
+        decision: 'allow-once',
+      }],
+    }
+    const signer = await createStandalonePermissionSigner({
+      rendererId: context.rendererId,
+      profileId: context.profileId,
+      generation: context.ownerGeneration,
+    }, { crypto: webcrypto as unknown as Crypto })
+    const proof = new ManagerPermissionProofAuthority({
+      profileId: context.profileId,
+      generation: context.ownerGeneration,
+      isCurrent: () => true,
+    })
+    proof.register({ ...context, admitted: false }, signer.publicKey)
+    const journal = new PermissionDecisionJournal({ homeDir: home, profileId: 'default' })
+    const review = createServiceRendererLifecycleReview({
+      homeDir: home,
+      profileId: 'default',
+      generation: 'runtime-1',
+      coordinator,
+      journal,
+      proof,
+      service,
+      detachedOperations: operations,
+      bootstrap: {
+        managementEntry: entry,
+        permissionAccess: { runtimeOnceGrants: new ServiceRendererRuntimeGrants() },
+      } as never,
+    })
+    const receipt = await review(
+      {
+        kind: 'plugin-review-apply',
+        reviewToken: pending.candidateId,
+        decision: approved,
+        proof: await signer.signLifecycle('web-approval', pending.candidateId, issuedPlan, approved),
+      },
+      'web-approval',
+      context,
+    )
+    expect(receipt).toMatchObject({ ok: true, value: { operationId, status: 'accepted' } })
+    await vi.waitFor(async () => expect(await operations.query(operationId)).toMatchObject({ status: 'applied' }))
+    expect(await journal.recentLifecycle({ id: staged.manifest.id, source: staged.identitySource })).toMatchObject([{
+      client: 'web',
+      operation: 'enable',
+      committedAt: expect.any(String),
+      decisions: [{ capability: 'models.read', decision: 'allow-once' }],
+    }])
+    await operations.close()
+    signer.close()
+    proof.close()
     plans.close()
   } finally {
     service.close()
