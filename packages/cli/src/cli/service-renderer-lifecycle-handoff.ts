@@ -78,6 +78,7 @@ export class ServiceRendererLifecycleHandoff {
       readonly documents?: ServiceRendererDocuments
       readonly configuredChannel: () => ServiceRendererConfiguredChannelInput | undefined
       readonly serviceOwnerBundledChannel?: boolean
+      readonly dynamicManagedServiceUI?: boolean
       readonly snapshot: () => ServiceRendererSnapshot
       readonly policies: () => Promise<readonly CordisXPersistedPermissionPolicyRecord[]>
       readonly profileInputs: (snapshot: ServiceRendererSnapshot) => Promise<Map<string, string>>
@@ -413,6 +414,7 @@ export class ServiceRendererLifecycleHandoff {
               inputs.plugins,
               new Set(entry.desktopLifecycleConfigPlugins),
               entry.unavailableInstalledPlugins,
+              this.input.dynamicManagedServiceUI === true,
             )
             : undefined
           if (!reservation.current() || !attachmentEqual(this.input.snapshot(), snapshot)) {

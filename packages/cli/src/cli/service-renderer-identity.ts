@@ -33,6 +33,7 @@ import type { ManagerRendererChannelContext } from './manager-renderer-sessions.
 import {
   inspectServiceRendererInitialPackage,
   loadServiceConfiguredArchive,
+  loadServiceRendererInitialPackage,
   loadServiceRendererPackage,
 } from './service-renderer-projection.js'
 
@@ -113,6 +114,7 @@ export class ServiceRendererIdentityProjection {
       readonly homeDir: string
       readonly context: ManagerRendererChannelContext
       readonly isCurrent: (context: ManagerRendererChannelContext) => boolean
+      readonly dynamicManagedServiceUI?: boolean
     },
   ) {
     this.context = Object.freeze({ ...input.context })
@@ -236,9 +238,8 @@ export class ServiceRendererIdentityProjection {
   }
 
   /**
-   * Reserve a per-renderer identity for an owner-selected v1 package change.
-   * Existing managed plugins may remain in the snapshot but cannot be part of
-   * this restricted mutation. The caller still owns the lifecycle and profile
+   * Reserve a per-renderer identity for an owner-selected package change.
+   * The caller still owns the lifecycle and profile
    * barriers; creating aliases does not grant admission or a permission.
    */
   async prepareCandidate(
@@ -283,13 +284,17 @@ export class ServiceRendererIdentityProjection {
     const reservation = Symbol('renderer-candidate-identity')
     this.preparing = reservation
     try {
-      // Validate both the retiring and candidate generations. Disabling or
-      // removing a managed package is not admitted by this v1-only path.
+      // Validate both the retiring and candidate generations against this owner's projection policy.
       const packages = new Map<string, Awaited<ReturnType<typeof loadServiceRendererPackage>>>()
       for (const id of changed) {
         for (const item of [before.get(id), after.get(id)]) {
           if (!item) continue
-          packages.set(item.digest, await loadServiceRendererPackage(this.input.homeDir, item))
+          packages.set(
+            item.digest,
+            this.input.dynamicManagedServiceUI
+              ? await loadServiceRendererInitialPackage(this.input.homeDir, item)
+              : await loadServiceRendererPackage(this.input.homeDir, item),
+          )
         }
       }
       if (

@@ -363,6 +363,25 @@ export class ManagerManagedServiceObservation {
   }
 
   /** Every upstream subscription must close before renderer retirement is acknowledged. */
+  async retireOwners(owners: ReadonlySet<string>): Promise<boolean> {
+    if (this.closed) return false
+    const cleanup = Promise.all(
+      [...this.streams.values()].filter(stream => owners.has(stream.alias.public.pluginId))
+        .map(async stream => await this.closeStream(stream)),
+    )
+      .then(results => results.every(result => result.confirmed)).catch(() => false)
+    let timer: ReturnType<typeof setTimeout> | undefined
+    try {
+      return await Promise.race([
+        cleanup,
+        new Promise<boolean>(resolve => timer = setTimeout(() => resolve(false), 5_000)),
+      ])
+    } finally {
+      if (timer !== undefined) clearTimeout(timer)
+    }
+  }
+
+  /** Every upstream subscription must close before renderer retirement is acknowledged. */
   retire(): Promise<boolean> {
     if (this.retirement) return this.retirement
     this.closed = true

@@ -1,11 +1,147 @@
 import { expect, it, vi } from 'vitest'
 import { createManagerManagedServiceUIBridge } from '../packages/cli/src/cli/manager-managed-service-ui.js'
 import { createOwnerAdapterManagedServiceUI } from '../packages/cli/src/cli/owner-adapter-managed-service-ui.js'
+import { OwnerAdapterSessions } from '../packages/cli/src/cli/owner-adapter-sessions.js'
+import { CORDISX_PLUGIN_ACTIVATION_SCHEMA_V1 } from '../packages/cli/src/plugin-lifecycle-contracts.js'
 import { projectInitialManagedServiceUI } from '../packages/cli/src/cli/service-renderer-managed-initial.js'
 import {
   createNativeManagedServiceUIBinding,
   parseNativeManagedServiceCapabilities,
 } from '../packages/cli/src/cli/owner-adapter-native-managed-ui.js'
+
+it('lets the attached Codex adapter read only its staged service through the owner reservation', async () => {
+  const profileId = 'work', generation = 'launch'
+  const active = {
+    $schema: CORDISX_PLUGIN_ACTIVATION_SCHEMA_V1,
+    schemaVersion: 1 as const,
+    recordKind: 'active' as const,
+    profileId,
+    runtimeGeneration: generation,
+    revision: 0,
+    lastGoodRevision: 0,
+    plugins: [],
+  }
+  const owner = { pluginId: 'demo', pluginGeneration: 'module-1', token: `private-${'x'.repeat(48)}` }
+  const binding = {
+    bindingId: 'binding-1',
+    identity: { source: 'https://example.test/demo', pluginId: 'demo', serviceId: 'gateway' },
+    scope: { profileId, generation },
+  }
+  let capabilities: (typeof owner)[] = []
+  let epoch = 1
+  const bridge = createManagerManagedServiceUIBridge({
+    profileId,
+    runtimeGeneration: generation,
+    ownerGeneration: generation,
+    ownerCurrent: () => true,
+    readLifecycleFence: () => epoch,
+    runtime: {
+      capabilities: () => capabilities,
+      reserveManagedServiceUIContinuity: () => ({ finish: () => ++epoch, cancel: () => true }),
+      managedServiceUI: {
+        handleBindingValue: async value => {
+          const parsed = JSON.parse(value)
+          if (parsed.token !== owner.token) throw new Error('unknown owner')
+          return {
+            requestId: parsed.requestId,
+            ok: true,
+            value: {
+              status: 'available',
+              service: {
+                $schema: 'https://example.test/service',
+                contract: 'cordisx.managed-service/v1',
+                schemaVersion: 1,
+                binding,
+                capabilities: { logout: false, readCatalog: false },
+              },
+            },
+          }
+        },
+      },
+    },
+  })
+  const handler = createOwnerAdapterManagedServiceUI({
+    profileId,
+    generation,
+    snapshot: () => ({ active }),
+    capabilities: () => capabilities,
+    bridge,
+  })
+  const sessions = new OwnerAdapterSessions({
+    scope: { homeDigest: 'a'.repeat(64), ownerAppId: 'codex', profileId, generation },
+    adapter: { appId: 'codex', adapterId: 'codex-desktop' },
+    snapshot: () => ({ active, registryEpoch: 0 }),
+    attach: async () => {},
+    ownerCurrent: () => true,
+    identify: async () => 'alive',
+    management: handler,
+    isTransitionRead: (raw, rendererId, signal) =>
+      bridge.isTransitionRead(
+        (raw as { payload: unknown }).payload,
+        { profileId, ownerGeneration: generation, rendererId, signal },
+      ),
+  })
+  try {
+    const client = (await sessions.open({ pid: 123, processStartedAt: 'start' }))!
+    const call = (operation: unknown) => sessions.requestManagement(client.sessionId, client.grant, operation)
+    expect(await call({ kind: 'managed-ui-bootstrap' })).toEqual({ available: true, value: [] })
+    expect(await sessions.admit(client.sessionId, client.grant)).toBe(true)
+    const nativeReservation = await sessions.reserveForLifecycle()
+    const held = await bridge.reserveTransition(undefined, { transactionId: 'install', affectedPluginIds: ['demo'] })
+    const candidate = {
+      ...active,
+      recordKind: 'candidate',
+      transactionId: 'install',
+      revision: 1,
+      lastGoodRevision: 0,
+      plugins: [{ id: 'demo', enabled: true, moduleGeneration: 'module-1' }],
+    }
+    const [alias] = await bridge.projectTransition(
+      {
+        transactionId: 'install',
+        operation: 'install',
+        previous: active,
+        candidate,
+        targetId: 'demo',
+        affectedPluginIds: ['demo'],
+        managedServiceUICapabilities: [owner],
+      } as never,
+      client.rendererId,
+      new Map([['demo', 'module-1']]),
+    )
+    const read = JSON.stringify({
+      version: 1,
+      token: alias!.token,
+      requestId: 'candidate-read',
+      operation: 'get',
+      serviceId: 'gateway',
+      scope: { profileId, runtimeGeneration: generation, pluginGeneration: 'module-1' },
+    })
+    expect(await call({ kind: 'managed-ui-read', payload: read })).toMatchObject({
+      available: true,
+      value: { ok: true },
+    })
+    expect(
+      await call({
+        kind: 'managed-ui-read',
+        payload: JSON.stringify({
+          ...JSON.parse(read),
+          operation: 'authenticate',
+        }),
+      }),
+    ).toEqual({ available: false })
+    capabilities = [owner]
+    expect(held.resume()).toBe(true)
+    expect(nativeReservation.release()).toBe(true)
+    expect(await call({ kind: 'managed-ui-read', payload: read })).toMatchObject({
+      available: true,
+      value: { ok: true },
+    })
+  } finally {
+    sessions.close()
+    bridge.dispose()
+  }
+})
 
 it('issues per-adapter aliases for active packages and reads through the owner', async () => {
   const token = 'owner-private-' + 'a'.repeat(64)

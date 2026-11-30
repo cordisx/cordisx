@@ -2,7 +2,7 @@ import { randomBytes, randomUUID } from 'node:crypto'
 import type { PluginManagementRequest } from '../management/contracts.js'
 import type { DeferredPermissionPlan } from '../permission-deferral.js'
 import { PluginActivationStore } from '../launcher/plugin-activation.js'
-import { loadServiceRendererPackage } from './service-renderer-projection.js'
+import { loadServiceRendererInitialPackage, loadServiceRendererPackage } from './service-renderer-projection.js'
 
 type RestrictedInstalledIntent = Extract<
   PluginManagementRequest,
@@ -167,6 +167,7 @@ export function createServiceRendererManagementPlans(input: {
   readonly profileId: string
   readonly generation: string
   readonly protectProfileInputs?: boolean
+  readonly dynamicManagedServiceUI?: boolean
   readonly restrictedManagement?: { readonly discardPlan: (token: string) => void }
   readonly permissionProof?: { readonly authorizeLifecycle?: unknown }
 }): { readonly managementPlans?: ServiceRendererManagementPlans } {
@@ -190,7 +191,9 @@ export function createServiceRendererManagementPlans(input: {
               || candidate.lastGoodRevision !== revision || candidate.revision !== revision + 1
               || !item?.enabled || item.moduleGeneration !== plan.binding.moduleGeneration
             ) return false
-            const staged = await loadServiceRendererPackage(input.homeDir, item)
+            const staged = input.dynamicManagedServiceUI
+              ? await loadServiceRendererInitialPackage(input.homeDir, item)
+              : await loadServiceRendererPackage(input.homeDir, item)
             return staged.identitySource === plan.identity.source
           } catch {
             return false

@@ -104,6 +104,8 @@ export async function fixture(
     installedPermissionPolicy?: boolean
     browserManagement?: boolean
     coordinateLifecycle?: boolean
+    dynamicManagedServiceUI?: boolean
+    onProjectionError?: (error: unknown) => void
     quiesceUnsupportedForNative?: boolean
     projectPluginConfig?: Pick<DesktopManagerConfigProjection, 'project' | 'clear'>
     selectedConfiguredPlugins?: ConstructorParameters<typeof ServiceRendererBootstrap>[0]['selectedConfiguredPlugins']
@@ -307,21 +309,35 @@ export async function fixture(
   let managedUI!: ReturnType<typeof createManagerManagedServiceUIBridge>
   const leaseReady = defer<PluginGenerationGraphLease>()
   const releaseLease = defer<void>()
+  const projectMutation = createServiceRendererProjector({
+    homeDir,
+    profileId,
+    generation,
+    isLive: identity => participants.isLive(identity) || options.nativeSessions?.()?.isLive(identity) === true,
+    canMutate: identity => participants.canMutate(identity) || options.nativeSessions?.()?.isLive(identity) === true,
+    isNativeAdapter: identity => options.nativeSessions?.()?.isLive(identity) === true,
+    ...(options.dynamicManagedServiceUI
+      ? {
+        projectManagedServiceUI: async (mutation, identity, owners) =>
+          await managedUI.projectTransition(mutation, identity.rendererId, owners),
+      }
+      : {}),
+    canProjectIdentity: identity => bootstrap?.canProjectLifecycle(identity) === true,
+    projectIdentity: async (mutation, identity, stage) => {
+      if (!bootstrap) throw new Error('renderer-projection-session-unavailable')
+      return await bootstrap.projectLifecycleMutation(mutation, identity, stage)
+    },
+  })
   const lifecycle = new ServiceRendererLifecycle({
     scope,
-    projectMutation: createServiceRendererProjector({
-      homeDir,
-      profileId,
-      generation,
-      isLive: identity => participants.isLive(identity) || options.nativeSessions?.()?.isLive(identity) === true,
-      canMutate: identity => participants.canMutate(identity) || options.nativeSessions?.()?.isLive(identity) === true,
-      isNativeAdapter: identity => options.nativeSessions?.()?.isLive(identity) === true,
-      canProjectIdentity: identity => bootstrap?.canProjectLifecycle(identity) === true,
-      projectIdentity: async (mutation, identity, stage) => {
-        if (!bootstrap) throw new Error('renderer-projection-session-unavailable')
-        return await bootstrap.projectLifecycleMutation(mutation, identity, stage)
-      },
-    }),
+    projectMutation: async (mutation, identity) => {
+      try {
+        return await projectMutation(mutation, identity)
+      } catch (error) {
+        options.onProjectionError?.(error)
+        throw error
+      }
+    },
     async createArtifactServer() {
       const server = await startPluginGenerationArtifactServer()
       return {
@@ -373,6 +389,7 @@ export async function fixture(
                 const web = await reserveQuiescedManagerLifecycle({
                   quiesce: async () => await fenceManagerConsumers({ sessions, participants }),
                   managedUI,
+                  ...(options.dynamicManagedServiceUI ? { mutation } : {}),
                 })
                 return includeClientLifecycleFence(native, web)
               }
@@ -387,6 +404,7 @@ export async function fixture(
                 managedUI,
                 lifecycle,
                 participants,
+                dynamicServiceUI: options.dynamicManagedServiceUI === true,
               })
               return includeClientLifecycleFence(native, web)
             } catch (error) {
@@ -407,6 +425,7 @@ export async function fixture(
           managedUI,
           lifecycle,
           participants,
+          dynamicServiceUI: options.dynamicManagedServiceUI === true,
         })
       },
     })
@@ -444,6 +463,7 @@ export async function fixture(
     participants,
     store,
     managedServiceUI: managedUI,
+    dynamicManagedServiceUI: options.dynamicManagedServiceUI === true,
     protectProfileInputs: options.protectProfileInputs === true,
     ...(options.selectedConfiguredPlugins === undefined
       ? {}

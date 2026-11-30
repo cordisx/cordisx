@@ -897,7 +897,9 @@ it('uses the owner projector for a real staged package after an authenticated re
     expect(await f.call({ action: 'complete', managerOrigin: origin, graphs: [project(original)] })).toEqual({
       status: 'unavailable',
     })
-    expect(await f.call({ action: 'status' })).toEqual({ status: 'ok', value: { status: 'ok', current: true } })
+    // This fixture deliberately omits the service-owner handoff; the prepared empty service bridge must
+    // therefore reject the stale owner fence after the package changes.
+    expect(await f.call({ action: 'status' })).toEqual({ status: 'ok', value: { status: 'ok', current: false } })
     expect(await f.sessions.close(f.invocation)).toBe(true)
     await pump
     expect((await fetch(stages[0].privateGraphs[0].entryUrl)).status).toBe(404)

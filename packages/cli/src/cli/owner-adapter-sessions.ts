@@ -73,6 +73,8 @@ export class OwnerAdapterSessions {
   private readonly sessions = new Map<string, Session>()
   private readonly callContext = new AsyncLocalStorage<symbol>()
   private readonly calls = new Set<symbol>()
+  private transitionReads = 0
+  private managedLongReads = 0
   private readonly callOwners = new Map<symbol, Session>()
   private readonly callsChanged = new Set<() => void>()
   private readonly admission: OwnerAdapterAdmission
@@ -92,6 +94,8 @@ export class OwnerAdapterSessions {
       readonly attach: (peer: ManagerRendererCommandPeer) => Promise<void>
       readonly lifecycle?: (payload: unknown, context: OwnerAdapterManagementContext) => Promise<unknown>
       readonly management?: (payload: unknown, context: OwnerAdapterManagementContext) => Promise<unknown>
+      /** Only an owner-validated staged managed-service read can enter during lifecycle reservation. */
+      readonly isTransitionRead?: (payload: unknown, rendererId: string, signal: AbortSignal) => boolean
       readonly document?: (payload: unknown, context: OwnerAdapterDocumentContext) => Promise<unknown>
       readonly platformTasks?: (payload: unknown, context: OwnerAdapterManagementContext) => Promise<unknown>
       readonly modelServicesRead?: () => Promise<unknown>
@@ -322,7 +326,9 @@ export class OwnerAdapterSessions {
           String((payload as Record<string, unknown>).kind),
         ),
     )
-    return await this.invoke(sessionId, grant, payload, this.input.management, registration, registration)
+    const managedRead = !!payload && typeof payload === 'object' && !Array.isArray(payload)
+      && (payload as Record<string, unknown>).kind === 'managed-ui-read'
+    return await this.invoke(sessionId, grant, payload, this.input.management, registration, registration, managedRead)
   }
 
   async requestDocument(sessionId: string, grant: string, payload: unknown): Promise<
@@ -401,11 +407,33 @@ export class OwnerAdapterSessions {
     handler: ((value: unknown, context: OwnerAdapterManagementContext) => Promise<unknown>) | undefined,
     allowUnadmittedRead = false,
     fenceResult = false,
+    allowTransitionRead = false,
   ): Promise<{ readonly available: true; readonly value: unknown } | { readonly available: false }> {
     const session = await this.lookup(sessionId, grant)
+    const reserved = this.reservation
+    let transitionRead = false
+    let transitionLongRead = false
+    let ordinaryLongRead = false
+    try {
+      const envelope = payload as { payload?: unknown }
+      const request = allowTransitionRead ? JSON.parse(String(envelope?.payload)) as { operation?: unknown } : undefined
+      const longRead = ['next', 'pull', 'closed', 'startupNext'].includes(String(request?.operation))
+      // The managed UI bridge parks these observations across lifecycle changes and verifies their owner on delivery.
+      ordinaryLongRead = !!session && session.admitted && reserved === undefined && allowTransitionRead && longRead
+      transitionRead = !!session && session.admitted && reserved !== undefined && allowTransitionRead
+        && this.input.isTransitionRead?.(payload, session.peer.identity.rendererId, session.controller.signal) === true
+      transitionLongRead = transitionRead && longRead
+    } catch {
+      transitionRead = false
+      transitionLongRead = false
+      ordinaryLongRead = false
+    }
     if (
-      !session || !session.admitted && !allowUnadmittedRead || !handler || this.reservation !== undefined
+      !session || !session.admitted && !allowUnadmittedRead || !handler
+      || this.reservation !== undefined && !transitionRead
       || this.calls.size >= 32
+      || (transitionLongRead || ordinaryLongRead) && this.managedLongReads >= 32
+      || transitionRead && !transitionLongRead && this.transitionReads >= 32
     ) {
       return { available: false }
     }
@@ -419,7 +447,10 @@ export class OwnerAdapterSessions {
       current: write => {
         try {
           return this.current() && this.sessions.get(sessionId) === session && !session.peer.closed
-            && this.reservation === undefined && (session.admitted || !write && allowUnadmittedRead
+            && (transitionRead
+              ? this.reservation === reserved || transitionLongRead && this.reservation === undefined
+              : ordinaryLongRead && !write || this.reservation === undefined)
+            && (session.admitted || !write && allowUnadmittedRead
                 && attachmentEqual(this.input.snapshot(), session.snapshot))
         } catch {
           return false
@@ -428,8 +459,13 @@ export class OwnerAdapterSessions {
     }
     if (!context.current(!allowUnadmittedRead)) return { available: false }
     const call = Symbol('adapter-owner-call')
-    this.calls.add(call)
-    this.callOwners.set(call, session)
+    if (transitionRead || ordinaryLongRead) {
+      if (transitionLongRead || ordinaryLongRead) this.managedLongReads++
+      else this.transitionReads++
+    } else {
+      this.calls.add(call)
+      this.callOwners.set(call, session)
+    }
     try {
       const value = await this.callContext.run(call, async () => await handler(payload, context))
       if (
@@ -441,8 +477,13 @@ export class OwnerAdapterSessions {
       }
       return { available: true, value }
     } finally {
-      this.calls.delete(call)
-      this.callOwners.delete(call)
+      if (transitionRead || ordinaryLongRead) {
+        if (transitionLongRead || ordinaryLongRead) this.managedLongReads--
+        else this.transitionReads--
+      } else {
+        this.calls.delete(call)
+        this.callOwners.delete(call)
+      }
       for (const wake of this.callsChanged) wake()
     }
   }
@@ -533,7 +574,7 @@ export class OwnerAdapterSessions {
       peers: inner.peers,
       isCurrent: current,
       release: () => {
-        if (!current() || !inner.release()) {
+        if (!current() || this.transitionReads !== 0 || !inner.release()) {
           fence()
           return false
         }

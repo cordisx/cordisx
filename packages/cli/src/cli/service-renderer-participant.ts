@@ -106,6 +106,7 @@ export class ServiceRendererParticipants {
       pluginId: string,
       snapshotItem?: CordisXPluginActivationItemV1,
     ) => { readonly source: string; readonly digest: string },
+    dynamicManagedServiceUI = false,
   ): void {
     const entry = this.entries.get(rendererId)
     if (
@@ -119,6 +120,7 @@ export class ServiceRendererParticipants {
         owner: ownerSnapshot,
         renderer: projected,
         rendererId,
+        dynamicManagedServiceUI,
         current: () => !this.closed && !this.fenced && this.entries.get(rendererId) === entry && !entry.peer.closed,
         resolve,
       })

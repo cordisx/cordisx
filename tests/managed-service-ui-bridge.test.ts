@@ -678,4 +678,34 @@ describe('browser managed service UI bridge', () => {
     expect(bridge.bind(nextOwner)).toBeDefined()
     bridge.dispose()
   })
+
+  it('retains an unchanged service capability on commit and rollback without accepting a substituted token', () => {
+    const nextOwner = { ...owner, pluginGeneration: 'plugin-4' }
+    const nextToken = 'next-token'
+    const bridge = BrowserManagedServiceUIBridge.connect([{ ...owner, token }], profileId, generation)
+    try {
+      expect(() =>
+        bridge.stage('bad', [owner.pluginId], [
+          { ...nextOwner, token: nextToken },
+          { ...owner, token: 'substituted' },
+        ])
+      ).toThrow()
+      expect(bridge.bind(nextOwner)).toBeUndefined()
+      bridge.stage('rollback', [owner.pluginId], [
+        { ...owner, token },
+        { ...nextOwner, token: nextToken },
+      ])
+      bridge.publish('rollback')
+      bridge.rollback('rollback')
+      bridge.completeRollback('rollback')
+      expect(bridge.bind(owner)).toBeDefined()
+      expect(bridge.bind(nextOwner)).toBeUndefined()
+      bridge.stage('commit', [owner.pluginId], [{ ...owner, token }])
+      bridge.publish('commit')
+      bridge.complete('commit')
+      expect(bridge.bind(owner)).toBeDefined()
+    } finally {
+      bridge.dispose()
+    }
+  })
 })

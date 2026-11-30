@@ -399,12 +399,28 @@ export class ManagerManagedServiceWebEntry {
     return result.ok === true && isDeepStrictEqual(result.value, { status: 'unavailable', reason: 'cancelled' })
   }
 
-  retire(): Promise<boolean> {
-    if (this.retirement) return this.retirement
-    this.closed = true
-    const pending = [...this.pending.values()]
-    const views = [...this.views.values()]
-    this.views.clear()
+  /** Close just the resources belonging to owners that are being replaced. */
+  retireOwners(owners: ReadonlySet<string>): Promise<boolean> {
+    if (this.closed) return Promise.resolve(false)
+    const selected = (entry: Entry) => owners.has(entry.alias.public.pluginId)
+    const pending = [...this.pending.values()].filter(item => selected(item.entry))
+    const views = [...this.views.values()].filter(view => selected(view.entry))
+    for (const [key, entry] of this.entries) if (selected(entry)) this.entries.delete(key)
+    for (const [key, view] of this.views) if (selected(view.entry)) this.views.delete(key)
+    return this.cleanup(pending, views)
+  }
+
+  /** Staged aliases can only perform short reads, so no view may outlive them. */
+  discardAliases(tokens: ReadonlySet<string>): boolean {
+    if (
+      [...this.pending.values()].some(item => tokens.has(item.entry.alias.public.token))
+      || [...this.views.values()].some(view => tokens.has(view.entry.alias.public.token))
+    ) return false
+    for (const [key, entry] of this.entries) if (tokens.has(entry.alias.public.token)) this.entries.delete(key)
+    return true
+  }
+
+  private cleanup(pending: readonly Pending[], views: readonly View[]): Promise<boolean> {
     const cleanup = [
       ...pending.map(async item => {
         const requestId = 'manager-web-retire-' + randomBytes(16).toString('hex')
@@ -428,15 +444,31 @@ export class ManagerManagedServiceWebEntry {
       }),
       ...views.map(async view => await this.retireView(view)),
     ]
-    this.retirement = Promise.race([
-      Promise.allSettled(cleanup).then(results =>
-        !this.uncertain && results.every(result => result.status === 'fulfilled' && result.value)
-      ),
-      new Promise<boolean>(resolve => {
-        const timer = setTimeout(() => resolve(false), 8_000)
-        timer.unref()
-      }),
-    ])
+    return (async () => {
+      let timer: ReturnType<typeof setTimeout> | undefined
+      try {
+        return await Promise.race([
+          Promise.allSettled(cleanup).then(results =>
+            !this.uncertain && results.every(result => result.status === 'fulfilled' && result.value)
+          ),
+          new Promise<boolean>(resolve => {
+            timer = setTimeout(() => resolve(false), 8_000)
+            timer.unref()
+          }),
+        ])
+      } finally {
+        if (timer !== undefined) clearTimeout(timer)
+      }
+    })()
+  }
+
+  retire(): Promise<boolean> {
+    if (this.retirement) return this.retirement
+    this.closed = true
+    const pending = [...this.pending.values()]
+    const views = [...this.views.values()]
+    this.views.clear()
+    this.retirement = this.cleanup(pending, views)
     return this.retirement
   }
 }

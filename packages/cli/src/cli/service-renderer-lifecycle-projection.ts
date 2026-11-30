@@ -6,6 +6,7 @@ import type { ManagerRendererCommandMethod, OwnerCommandProjection } from './man
 import { isServiceRendererVisualManifest } from './service-renderer-visual-manifest.js'
 import { isServiceRendererOptionalSessionManifest } from './service-renderer-optional-session-manifest.js'
 import { isServiceRendererModelManifest } from './service-renderer-model-manifest.js'
+import { isServiceRendererManagedManifest } from './service-renderer-managed-manifest.js'
 import { CORDISX_PERMISSION_POLICY_SCHEMA_V2 } from '../permission-contracts.js'
 import { normalizePermissionPolicyRecordV2 } from '../permission-model-v2.js'
 import { ownerDeclaredRuntimePolicy } from './owner-adapter-runtime-declaration.js'
@@ -40,6 +41,7 @@ const stageKeys = new Set([
   'authorizationDecision',
   'ownerDocumentBindings',
   'privateGraphs',
+  'managedServiceUICapabilities',
 ])
 
 function record(value: unknown): Record<string, unknown> {
@@ -128,6 +130,7 @@ export class ServiceRendererLifecycleProjection {
       readonly owner: Snapshot
       readonly renderer: Snapshot
       readonly rendererId: string
+      readonly dynamicManagedServiceUI?: boolean
       readonly current: () => boolean
       readonly resolve: (
         alias: string,
@@ -267,6 +270,26 @@ export class ServiceRendererLifecycleProjection {
     const target = candidate.owner.plugins.find(item => item.id === candidate.targetId)
       ?? this.owner.active.plugins.find(item => item.id === candidate.targetId)
     if (!target) throw new Error('renderer-identity-lifecycle-unavailable')
+    if (payload.managedServiceUICapabilities !== undefined) {
+      const capabilities = payload.managedServiceUICapabilities
+      if (!this.input.dynamicManagedServiceUI || !Array.isArray(capabilities) || capabilities.length > 256) {
+        throw new Error('renderer-identity-lifecycle-unavailable')
+      }
+      const ids = new Set<string>(), tokens = new Set<string>()
+      for (const raw of capabilities) {
+        const item = record(raw)
+        const plugin = candidate.owner.plugins.find(plugin => plugin.id === item.pluginId && plugin.enabled)
+        if (
+          Object.keys(item).some(key => !['pluginId', 'pluginGeneration', 'token', 'startup'].includes(key))
+          || typeof item.pluginId !== 'string' || ids.has(item.pluginId) || !candidate.affected.includes(item.pluginId)
+          || !plugin || item.pluginGeneration !== plugin.moduleGeneration
+          || typeof item.token !== 'string' || !/^[a-f0-9]{64}$/u.test(item.token) || tokens.has(item.token)
+          || item.startup !== undefined && item.startup !== true
+        ) throw new Error('renderer-identity-lifecycle-unavailable')
+        ids.add(item.pluginId)
+        tokens.add(item.token)
+      }
+    }
     const aliasMatches = (value: unknown): value is string => {
       if (typeof value !== 'string' || !aliasPattern.test(value)) return false
       const resolved = this.input.resolve(value, candidate.targetId)
@@ -311,7 +334,8 @@ export class ServiceRendererLifecycleProjection {
             && runtime.id === target.id && Array.isArray(runtime.capabilities) && runtime.capabilities.length === 0
           || isServiceRendererVisualManifest(runtime, target.id)
           || isServiceRendererOptionalSessionManifest(runtime, target.id)
-          || isServiceRendererModelManifest(runtime, target.id))
+          || isServiceRendererModelManifest(runtime, target.id)
+          || this.input.dynamicManagedServiceUI && isServiceRendererManagedManifest(runtime, target.id))
         || (target.canonicalSource === undefined
           ? manifest.canonicalSource !== undefined
           : manifest.canonicalSource !== pkg.identitySource)
@@ -321,19 +345,23 @@ export class ServiceRendererLifecycleProjection {
       const decision = record(payload.authorizationDecision)
       const identity = record(decision.identity)
       const v7 = decision.schemaVersion === 7
-      const binding = v7 ? record(decision.binding) : undefined
-      const runtime = v7 && payload.package !== undefined
+      const v4Managed = decision.schemaVersion === 4 && this.input.dynamicManagedServiceUI === true
+      const bound = v7 || v4Managed
+      const binding = bound ? record(decision.binding) : undefined
+      const runtime = bound && payload.package !== undefined
         ? record(record(record(payload.package).manifest).runtimeManifest)
         : undefined
       if (
-        (decision.schemaVersion !== 1 && !v7)
+        (decision.schemaVersion !== 1 && !bound)
         || !Array.isArray(decision.decisions)
         || (!v7 && decision.decisions.length !== 0)
         || identity.pluginId !== candidate.targetId || !aliasMatches(identity.source)
-        || (v7 && (
+        || (bound && (
           payload.package === undefined
           || decision.$schema
-            !== 'https://raw.githubusercontent.com/cordisx/cordisx-protocol/main/schemas/permission-authorization-decision.v7.schema.json'
+            !== `https://raw.githubusercontent.com/cordisx/cordisx-protocol/main/schemas/permission-authorization-decision.v${
+              v7 ? '7' : '4'
+            }.schema.json`
           || Object.keys(decision).some(key =>
             ![
               '$schema',
@@ -349,8 +377,16 @@ export class ServiceRendererLifecycleProjection {
               .includes(key)
           )
           || Object.keys(identity).some(key => !['source', 'pluginId'].includes(key))
-          || !(decision.origin === 'host-no-decision' && decision.decisions.length === 0
-            || safePlatformActivationDecision(decision, payload.package, candidate.owner.profileId, candidate.targetId))
+          || !(v4Managed
+            ? ['explicit-user', 'host-no-decision'].includes(String(decision.origin))
+              && isServiceRendererManagedManifest(runtime, candidate.targetId)
+            : decision.origin === 'host-no-decision' && decision.decisions.length === 0
+              || safePlatformActivationDecision(
+                decision,
+                payload.package,
+                candidate.owner.profileId,
+                candidate.targetId,
+              ))
           || decision.operation !== payload.operation
           || !['install', 'update', 'enable'].includes(String(decision.operation))
           || decision.profileId !== candidate.owner.profileId

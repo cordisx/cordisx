@@ -122,6 +122,7 @@ export class ServiceRendererBootstrap {
       readonly protectProfileInputs?: boolean
       /** Service owner may resolve its own bundled Channel archive. */
       readonly serviceOwnerBundledChannel?: boolean
+      readonly dynamicManagedServiceUI?: boolean
       /** Owner-selected experimental, read-only configured Channel composition. */
       readonly experimentalConfiguredChannel?: ConfiguredChannel
       /** The production owner also supplied the coordinated Channel configuration bridge. */
@@ -217,6 +218,7 @@ export class ServiceRendererBootstrap {
       ...(this.documents === undefined ? {} : { documents: this.documents }),
       configuredChannel: () => this.configuredChannel,
       serviceOwnerBundledChannel: input.serviceOwnerBundledChannel === true,
+      dynamicManagedServiceUI: input.dynamicManagedServiceUI === true,
       snapshot: () => input.lifecycle.snapshot(),
       policies: async () => await this.policies(),
       profileInputs: async snapshot => await this.profileInputs(snapshot),
@@ -573,10 +575,7 @@ export class ServiceRendererBootstrap {
           current: () => this.current(rendererId, entry),
         })
         const { unavailable, managedOwners } = installed
-        // A session which can install a package must already have an
-        // owner-issued identity projection, even when its initial profile is
-        // empty or contains only legacy packages. A later candidate can then
-        // be admitted without exposing its private owner identity.
+        // Installing candidates requires an owner-issued identity even for an empty profile.
         let needsIdentityProjection = installed.needsIdentityProjection || entry.managementPlans !== undefined
         const availablePlugins = plugins.filter(plugin => !unavailable.has(plugin.id))
         const {
@@ -652,6 +651,7 @@ export class ServiceRendererBootstrap {
             plugins,
             new Set(entry.desktopLifecycleConfigPlugins),
             unavailable,
+            this.input.dynamicManagedServiceUI === true,
           )
         }
         if (!await this.unchanged(rendererId, entry)) throw new Error('renderer-bootstrap-stale')
@@ -743,6 +743,7 @@ export class ServiceRendererBootstrap {
             homeDir: this.input.homeDir,
             context,
             isCurrent: () => this.current(rendererId, entry),
+            dynamicManagedServiceUI: this.input.dynamicManagedServiceUI === true,
           })
           entry.identity = identity
           entry.identityContext = context
@@ -876,8 +877,7 @@ export class ServiceRendererBootstrap {
           bytes.fill(0)
         }
         if (entry.managedContext) this.managedServiceUI?.assertBundleSafe(context, bundle)
-        // Include the largest allowed request ID, the session envelope and the
-        // terminating newline. The actual management RPC caps the whole frame.
+        // Check the largest permitted request ID and complete RPC envelope.
         const result = { status: 'ok', bundle: encoded, initialGraphs: graphs }
         const response = { requestId: 'x'.repeat(128), ok: true, value: { status: 'ok', value: result } }
         if (
@@ -893,6 +893,7 @@ export class ServiceRendererBootstrap {
             ? undefined
             : (alias, pluginId, snapshotItem) =>
               entry.identity!.resolveLifecycle(context, alias, pluginId, snapshotItem),
+          this.input.dynamicManagedServiceUI === true,
         )
         entry.bootstrapConfirmed = true
         this.input.permissionProof?.register(context, permissionPublicKey)

@@ -201,6 +201,10 @@ export async function runServiceOwner(runtime: CordisXCliRuntime): Promise<void>
             canMutate: identity =>
               rendererParticipants!.canMutate(identity) || nativeAdapters?.isLive(identity) === true,
             isNativeAdapter: identity => nativeAdapters?.isLive(identity) === true,
+            projectManagedServiceUI: async (mutation, identity, owners) => {
+              if (!rendererManagedServiceUI) throw new Error('renderer-projection-session-unavailable')
+              return await rendererManagedServiceUI.projectTransition(mutation, identity.rendererId, owners)
+            },
             canProjectIdentity: identity => rendererBootstrap?.canProjectLifecycle(identity) === true,
             projectIdentity: async (mutation, identity, stage) => {
               if (!rendererBootstrap) throw new Error('renderer-projection-session-unavailable')
@@ -283,6 +287,7 @@ export async function runServiceOwner(runtime: CordisXCliRuntime): Promise<void>
                 return reserveQuiescedManagerLifecycle({
                   quiesce: async () => ({ isCurrent: () => true, release: () => true, fence: () => {} }),
                   managedUI: rendererManagedServiceUI,
+                  mutation,
                 }).then(
                   manager => withClients(manager),
                   error => {
@@ -303,6 +308,7 @@ export async function runServiceOwner(runtime: CordisXCliRuntime): Promise<void>
                   return await reserveQuiescedManagerLifecycle({
                     quiesce: management.quiesceManagersForLifecycle,
                     managedUI: rendererManagedServiceUI!,
+                    mutation,
                   })
                 }
                 return await reserveServiceOwnerLifecycle({
@@ -312,6 +318,7 @@ export async function runServiceOwner(runtime: CordisXCliRuntime): Promise<void>
                   managedUI: rendererManagedServiceUI!,
                   lifecycle: rendererLifecycle!,
                   participants: rendererParticipants!,
+                  dynamicServiceUI: true,
                 })
               }
               return reserveManagers().then(
@@ -463,6 +470,14 @@ export async function runServiceOwner(runtime: CordisXCliRuntime): Promise<void>
             adapter: { appId: 'codex', adapterId: 'codex-desktop' },
             snapshot: () => rendererLifecycle!.snapshot(),
             attach: async peer => await rendererLifecycle!.attach(peer),
+            isTransitionRead: (raw, rendererId, signal) => {
+              if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return false
+              const operation = raw as Record<string, unknown>
+              return operation.kind === 'managed-ui-read' && rendererManagedServiceUI?.isTransitionRead(
+                    operation.payload,
+                    { profileId, ownerGeneration: generation, rendererId, signal, admitted: true },
+                  ) === true
+            },
             ...(process.platform !== 'darwin' && process.platform !== 'linux' ? {} : {
               acquirePermissionFence: async () => {
                 if (!rendererBootstrap) throw new Error('adapter-permission-fence-unavailable')
@@ -622,6 +637,7 @@ export async function runServiceOwner(runtime: CordisXCliRuntime): Promise<void>
           managedServiceUI: rendererManagedServiceUI,
           protectProfileInputs,
           serviceOwnerBundledChannel,
+          dynamicManagedServiceUI: true,
           experimentalInstalledPermissionPolicy: rendererPermissionProof !== undefined
             && rendererPermissionConsumers !== undefined,
           experimentalConfiguredPluginPermissionPolicy: rendererPermissionProof !== undefined

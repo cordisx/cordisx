@@ -102,6 +102,7 @@ export class BrowserManagedServiceUIBridge {
   private readonly transactions = new Map<string, {
     readonly affectedPluginIds: ReadonlySet<string>
     readonly candidateKeys: ReadonlySet<string>
+    readonly newKeys: ReadonlySet<string>
     published: boolean
   }>()
   private readonly revokedStartupOwners = new Set<string>()
@@ -263,11 +264,23 @@ export class BrowserManagedServiceUIBridge {
     if (this.transactions.has(transactionId)) {
       throw new Error('managed service UI capability transaction already exists')
     }
+    const affected = new Set(affectedPluginIds)
     const candidateKeys = new Set<string>()
+    const newKeys = new Set<string>()
     for (const capability of capabilities) {
       const key = ownerKey(capability)
-      if (this.capabilities.has(key)) throw new Error('managed service UI capability generation already exists')
+      const existing = this.capabilities.get(key)
+      if (
+        !affected.has(capability.pluginId) || candidateKeys.has(key)
+        || existing !== undefined && (existing.state !== 'active' || existing.token !== capability.token
+            || !!existing.startup !== !!capability.startup)
+      ) throw new Error('managed service UI capability generation already exists')
       candidateKeys.add(key)
+      if (existing === undefined) newKeys.add(key)
+    }
+    for (const capability of capabilities) {
+      const key = ownerKey(capability)
+      if (!newKeys.has(key)) continue
       this.capabilities.set(key, {
         token: capability.token,
         ...(capability.startup ? { startup: true } : {}),
@@ -275,8 +288,9 @@ export class BrowserManagedServiceUIBridge {
       })
     }
     this.transactions.set(transactionId, {
-      affectedPluginIds: new Set(affectedPluginIds),
+      affectedPluginIds: affected,
       candidateKeys,
+      newKeys,
       published: false,
     })
   }
@@ -312,7 +326,7 @@ export class BrowserManagedServiceUIBridge {
     const transaction = this.transactions.get(transactionId)
     if (transaction === undefined) return
     if (transaction.published) {
-      for (const key of transaction.candidateKeys) this.capabilities.get(key)!.state = 'retiring'
+      for (const key of transaction.newKeys) this.capabilities.get(key)!.state = 'retiring'
       for (const [key, capability] of this.capabilities) {
         if (transaction.affectedPluginIds.has(key.split('\u0000', 1)[0]!) && capability.state === 'retiring') {
           if (!transaction.candidateKeys.has(key)) capability.state = 'active'
@@ -320,14 +334,14 @@ export class BrowserManagedServiceUIBridge {
       }
       return
     }
-    for (const key of transaction.candidateKeys) this.removeCapability(key)
+    for (const key of transaction.newKeys) this.removeCapability(key)
     this.transactions.delete(transactionId)
   }
 
   completeRollback(transactionId: string): void {
     const transaction = this.transactions.get(transactionId)
     if (transaction === undefined) return
-    for (const key of transaction.candidateKeys) this.removeCapability(key)
+    for (const key of transaction.newKeys) this.removeCapability(key)
     this.transactions.delete(transactionId)
   }
 

@@ -12,7 +12,8 @@ export interface ServiceOwnerLifecycleFence {
   isCurrent(): boolean
   cancel(): boolean
   abort(): boolean
-  finish(): Promise<boolean>
+  beforeRollback?(): Promise<boolean>
+  finish(rolledBack?: boolean): Promise<boolean>
   fence(): void
 }
 
@@ -68,10 +69,11 @@ export function includeClientLifecycleFence(
     isCurrent: current,
     cancel: () => settle('cancel'),
     abort: () => settle('abort'),
-    finish: async () => {
+    beforeRollback: async () => current() && (manager?.beforeRollback === undefined || await manager.beforeRollback()),
+    finish: async rolledBack => {
       try {
         if (
-          current() && (manager === undefined || await manager.finish()) && client.isCurrent()
+          current() && (manager === undefined || await manager.finish(rolledBack)) && client.isCurrent()
           && client.release()
         ) {
           ended = true
@@ -93,12 +95,22 @@ export async function reserveServiceOwnerLifecycle(input: {
   readonly managedUI: ReturnType<typeof createManagerManagedServiceUIBridge>
   readonly lifecycle: OwnerRendererLifecycle
   readonly participants: ServiceRendererParticipants
+  /** The service owner can project a candidate's per-renderer service aliases. */
+  readonly dynamicServiceUI?: boolean
 }): Promise<ServiceOwnerLifecycleFence> {
   if (!input.participants.isBoundTo(input.lifecycle)) throw new Error('manager-lifecycle-fence-unavailable')
   const writes = await input.management.reserveWrites()
   let managed: Awaited<ReturnType<typeof input.managedUI.reserveTransition>>
   try {
-    managed = await input.managedUI.reserveTransition()
+    managed = await input.managedUI.reserveTransition(
+      undefined,
+      input.dynamicServiceUI
+        ? {
+          transactionId: input.mutation.transactionId,
+          affectedPluginIds: lifecycleAffectedPlugins(input.mutation),
+        }
+        : undefined,
+    )
   } catch {
     try {
       if (!writes.release()) writes.fence()
@@ -146,7 +158,10 @@ export async function reserveServiceOwnerLifecycle(input: {
   }
   const settle = (afterAbort: boolean): boolean => {
     try {
-      if (current() && handoff.cancel() && (afterAbort ? managed.resume() : managed.cancel()) && writes.release()) {
+      if (
+        current() && handoff.cancel()
+        && (afterAbort ? managed.resume('rollback') : managed.cancel()) && writes.release()
+      ) {
         ended = true
         return true
       }
@@ -158,14 +173,18 @@ export async function reserveServiceOwnerLifecycle(input: {
     isCurrent: current,
     cancel: () => settle(false),
     abort: () => settle(true),
-    finish: async () => {
+    beforeRollback: async () => current() && await managed.prepareRollback(),
+    finish: async rolledBack => {
       if (!current()) {
         fence()
         return false
       }
       try {
         const adopted = await handoff.adopt(input.lifecycle.snapshot())
-        if (adopted && current() && handoff.release() && managed.resume() && writes.release()) {
+        if (
+          adopted && current() && handoff.release()
+          && managed.resume(rolledBack ? 'rollback' : 'commit') && writes.release()
+        ) {
           ended = true
           return true
         }

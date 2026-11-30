@@ -32,11 +32,20 @@ export async function requiresManagerLifecycleQuiescence(homeDir: string, mutati
 export async function reserveQuiescedManagerLifecycle(input: {
   readonly quiesce: () => Promise<{ isCurrent(): boolean; release(): boolean; fence(): void }>
   readonly managedUI: ReturnType<typeof createManagerManagedServiceUIBridge>
+  readonly mutation?: PluginRuntimePreflight
 }): Promise<ServiceOwnerLifecycleFence> {
   const managers = await input.quiesce()
   let managed: Awaited<ReturnType<typeof input.managedUI.reserveTransition>>
   try {
-    managed = await input.managedUI.reserveTransition()
+    managed = await input.managedUI.reserveTransition(
+      undefined,
+      input.mutation
+        ? {
+          transactionId: input.mutation.transactionId,
+          affectedPluginIds: lifecycleAffectedPlugins(input.mutation),
+        }
+        : undefined,
+    )
   } catch (error) {
     try {
       if (!managers.release()) managers.fence()
@@ -58,9 +67,12 @@ export async function reserveQuiescedManagerLifecycle(input: {
       managers.fence()
     }
   }
-  const settle = (changed: boolean) => {
+  const settle = (changed: boolean, rolledBack = false) => {
     try {
-      if (current() && (changed ? managed.resume() : managed.cancel()) && managers.release()) {
+      if (
+        current() && (changed ? managed.resume(rolledBack ? 'rollback' : 'commit') : managed.cancel())
+        && managers.release()
+      ) {
         ended = true
         return true
       }
@@ -71,8 +83,9 @@ export async function reserveQuiescedManagerLifecycle(input: {
   return {
     isCurrent: current,
     cancel: () => settle(false),
-    abort: () => settle(true),
-    finish: async () => settle(true),
+    abort: () => settle(true, true),
+    beforeRollback: async () => current() && await managed.prepareRollback(),
+    finish: async rolledBack => settle(true, rolledBack),
     fence,
   }
 }

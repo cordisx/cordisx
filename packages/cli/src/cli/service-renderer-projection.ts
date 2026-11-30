@@ -1,6 +1,6 @@
 import { CORDISX_PLUGIN_MANIFEST_SCHEMA_V1 } from '../platform-contracts.js'
 import { CORDISX_PLUGIN_MANIFEST_SCHEMA_V16 } from '../channel-exact-request-permissions.js'
-import type { PluginRuntimeMutation } from '../launcher/plugin-lifecycle-model.js'
+import type { ManagedServiceUICapabilityMutation, PluginRuntimeMutation } from '../launcher/plugin-lifecycle-model.js'
 import { usesIsolatedWorker } from '../launcher/plugin-lifecycle-model.js'
 import { attachmentEqual, type RendererAttachmentIdentity } from '../launcher/renderer-lifecycle-peer.js'
 import { loadStagedPluginPackage, stagedPluginModulePath } from '../launcher/plugin-package.js'
@@ -228,6 +228,12 @@ export function createServiceRendererProjector(input: {
   readonly canMutate: (identity: RendererAttachmentIdentity) => boolean
   /** Only the authenticated native adapter may receive its full plugin graph. */
   readonly isNativeAdapter?: (identity: RendererAttachmentIdentity) => boolean
+  /** Service owner only: replace private candidate tokens with renderer-scoped aliases. */
+  readonly projectManagedServiceUI?: (
+    mutation: PluginRuntimeMutation,
+    identity: RendererAttachmentIdentity,
+    owners: ReadonlyMap<string, string>,
+  ) => Promise<readonly ManagedServiceUICapabilityMutation[]>
   /** Only a reserved owner handoff may project a session-specific identity. */
   readonly canProjectIdentity?: (identity: RendererAttachmentIdentity) => boolean
   readonly projectIdentity?: (
@@ -254,7 +260,8 @@ export function createServiceRendererProjector(input: {
       || !Array.isArray(mutation.affectedPluginIds) || mutation.affectedPluginIds.length === 0
       || new Set(mutation.affectedPluginIds).size !== mutation.affectedPluginIds.length
       || !mutation.affectedPluginIds.includes(mutation.targetId)
-      || (mutation.managedServiceUICapabilities?.length ?? 0) !== 0 || mutation.developmentPackage !== undefined
+      || !input.projectManagedServiceUI && (mutation.managedServiceUICapabilities?.length ?? 0) !== 0
+      || mutation.developmentPackage !== undefined
     ) throw new Error('renderer-projection-scope-invalid')
     await readSettledPackageInputs({
       homeDir: input.homeDir,
@@ -274,11 +281,18 @@ export function createServiceRendererProjector(input: {
       let staged: Awaited<ReturnType<typeof loadStagedPluginPackage>>
       if (input.isNativeAdapter?.(identity) === true) {
         const inspected = await inspectServiceRendererInitialPackage(input.homeDir, item)
-        if (!inspected.safeToOmit || !inspected.staged.browserArtifact) {
+        if (
+          (!inspected.safeToOmit && !(input.projectManagedServiceUI && inspected.supported))
+          || !inspected.staged.browserArtifact
+        ) {
           throw new Error('renderer-projection-plugin-unsupported')
         }
         staged = inspected.staged
-      } else staged = await loadServiceRendererPackage(input.homeDir, item)
+      } else {
+        staged = input.projectManagedServiceUI
+          ? await loadServiceRendererInitialPackage(input.homeDir, item)
+          : await loadServiceRendererPackage(input.homeDir, item)
+      }
       packages.set(pluginId, staged)
     }
     if (!input.isLive(identity)) throw new Error('renderer-projection-session-unavailable')
@@ -313,6 +327,16 @@ export function createServiceRendererProjector(input: {
         identitySource: target.identitySource,
       },
     }
+    const managedServiceUICapabilities = input.projectManagedServiceUI
+      ? await input.projectManagedServiceUI(
+        mutation,
+        identity,
+        new Map([...packages.keys()].map(id => {
+          const item = after.plugins.find(plugin => plugin.id === id)!
+          return [id, item.moduleGeneration]
+        })),
+      )
+      : undefined
     const result = {
       rendererId: identity.rendererId,
       transactionId: mutation.transactionId,
@@ -324,6 +348,7 @@ export function createServiceRendererProjector(input: {
       candidate: after,
       targetId: mutation.targetId,
       affectedPluginIds: [...mutation.affectedPluginIds],
+      ...(managedServiceUICapabilities === undefined ? {} : { managedServiceUICapabilities }),
       ...packageProjection,
       // Retirement never authorizes a candidate in the renderer. The owner
       // retains its transaction decision without projecting it as a grant.

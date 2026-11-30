@@ -197,6 +197,81 @@ function recoveryPlan(first: ReturnType<typeof activation>, transactionId: strin
 }
 
 describe('managed-service owner UI lifecycle fence', () => {
+  it.each(['commit', 'rollback'] as const)(
+    'projects private candidate service routes per renderer and safely %ss',
+    async outcome => {
+      const { runtime, base } = fixture()
+      const first = await initialize(runtime)
+      const bridge = createManagerManagedServiceUIBridge({
+        profileId: 'work',
+        runtimeGeneration: 'runtime-1',
+        ownerGeneration: 'owner-1',
+        ownerCurrent: () => true,
+        readLifecycleFence: () => runtime.readManagedServiceUIFence(),
+        runtime,
+      })
+      const a = {
+        profileId: 'work',
+        rendererId: '1'.repeat(64),
+        ownerGeneration: 'owner-1',
+        signal: new AbortController().signal,
+      }
+      const b = { ...a, rendererId: '2'.repeat(64), signal: new AbortController().signal }
+      const oldA = bridge.projectInitial(a)[0]!
+      const oldB = bridge.projectInitial(b)[0]!
+      const next = activation(2, 'next')
+      const held = await bridge.reserveTransition(undefined, {
+        transactionId: next.transactionId!,
+        affectedPluginIds: ['fixture-provider'],
+      })
+      let newA = '', newB = '', privateToken = ''
+      const originalStage = base.stage.getMockImplementation()!
+      base.stage.mockImplementation(async value => {
+        privateToken = value.managedServiceUICapabilities![0]!.token
+        const owners = new Map([['fixture-provider', 'next']])
+        ;[newA, newB] = (await Promise.all([
+          bridge.projectTransition(value, a.rendererId, owners),
+          bridge.projectTransition(value, b.rendererId, owners),
+        ])).map(items => items[0]!.token)
+        expect(newA).not.toBe(newB)
+        expect(newA).not.toBe(privateToken)
+        const get = (token: string) =>
+          JSON.stringify({
+            version: 1,
+            token,
+            requestId: 'get-candidate',
+            operation: 'get',
+            scope: { profileId: 'work', runtimeGeneration: 'runtime-1', pluginGeneration: 'next' },
+            serviceId: 'gateway',
+          })
+        await expect(bridge.channel.prepare(get(newA), a).dispatch()).resolves.toMatchObject({ ok: true })
+        expect(() => bridge.channel.prepare(get(newA), b)).toThrow('MANAGED_SERVICE_UI_UNAVAILABLE')
+        expect(() => bridge.channel.prepare(get(privateToken), a)).toThrow('MANAGED_SERVICE_UI_UNAVAILABLE')
+        expect(() => bridge.channel.prepare(JSON.stringify({ ...JSON.parse(get(newA)), operation: 'authenticate' }), a))
+          .toThrow('MANAGED_SERVICE_UI_UNAVAILABLE')
+        return await originalStage(value)
+      })
+      try {
+        runtime.prepare(next.transactionId!)
+        await runtime.stage(mutation(first, next))
+        await runtime.publish(next.transactionId!)
+        if (outcome === 'commit') {
+          await runtime.complete(next.transactionId!)
+          await runtime.finalize(next.transactionId!)
+        } else {
+          expect(await held.prepareRollback()).toBe(true)
+          await runtime.rollback(next.transactionId!)
+        }
+        expect(held.resume(outcome)).toBe(true)
+        expect(bridge.projectInitial(a)[0]!.token).toBe(outcome === 'commit' ? newA : oldA.token)
+        expect(bridge.projectInitial(b)[0]!.token).toBe(outcome === 'commit' ? newB : oldB.token)
+      } finally {
+        bridge.dispose()
+        await runtime.dispose()
+      }
+    },
+  )
+
   it('does not expose provisional startup routes until progressive adoption finishes', async () => {
     let finish!: () => void
     const adoption = new Promise<void>(resolve => {

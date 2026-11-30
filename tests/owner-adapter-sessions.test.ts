@@ -28,6 +28,140 @@ const snapshot = { active, registryEpoch: 3 }
 const processIdentity = { pid: 123, processStartedAt: 'start-1' }
 
 describe('owner adapter sessions', () => {
+  it('does not let an existing managed-service observation block a lifecycle reservation', async () => {
+    const payload = JSON.stringify({ operation: 'closed', token: 'active' })
+    let start!: () => void
+    let finish!: () => void
+    const started = new Promise<void>(resolve => start = resolve)
+    const pending = new Promise<void>(resolve => finish = resolve)
+    const sessions = new OwnerAdapterSessions({
+      scope,
+      adapter: { appId: 'codex', adapterId: 'codex-desktop' },
+      snapshot: () => snapshot,
+      attach: async () => {},
+      ownerCurrent: () => true,
+      identify: async () => 'alive',
+      management: async (_value, context) => {
+        start()
+        await pending
+        expect(context.current(false)).toBe(true)
+        return 'closed'
+      },
+    })
+    try {
+      const client = (await sessions.open(processIdentity))!
+      expect(await sessions.admit(client.sessionId, client.grant)).toBe(true)
+      const read = sessions.requestManagement(client.sessionId, client.grant, { kind: 'managed-ui-read', payload })
+      await started
+      const reservation = await sessions.reserveForLifecycle(1_000)
+      expect(reservation.isCurrent()).toBe(true)
+      expect(reservation.release()).toBe(true)
+      finish()
+      expect(await read).toEqual({ available: true, value: 'closed' })
+    } finally {
+      finish()
+      sessions.close()
+    }
+  })
+
+  it('lets a candidate observation finish after the native lifecycle reservation releases', async () => {
+    const payload = JSON.stringify({ operation: 'closed', token: 'candidate' })
+    let start!: () => void
+    let finish!: () => void
+    const started = new Promise<void>(resolve => start = resolve)
+    const pending = new Promise<void>(resolve => finish = resolve)
+    const sessions = new OwnerAdapterSessions({
+      scope,
+      adapter: { appId: 'codex', adapterId: 'codex-desktop' },
+      snapshot: () => snapshot,
+      attach: async () => {},
+      ownerCurrent: () => true,
+      identify: async () => 'alive',
+      isTransitionRead: value => (value as { payload?: string }).payload === payload,
+      management: async (_value, context) => {
+        start()
+        await pending
+        expect(context.current(false)).toBe(true)
+        return 'closed'
+      },
+    })
+    try {
+      const client = (await sessions.open(processIdentity))!
+      expect(await sessions.admit(client.sessionId, client.grant)).toBe(true)
+      const reservation = await sessions.reserveForLifecycle()
+      const read = sessions.requestManagement(client.sessionId, client.grant, { kind: 'managed-ui-read', payload })
+      await started
+      expect(reservation.isCurrent()).toBe(true)
+      expect(reservation.release()).toBe(true)
+      finish()
+      expect(await read).toEqual({ available: true, value: 'closed' })
+    } finally {
+      finish()
+      sessions.close()
+    }
+  })
+
+  it('admits only the owner-verified candidate read during a native lifecycle reservation', async () => {
+    let allowedRenderer = ''
+    const candidateRead = JSON.stringify({ operation: 'get', token: 'candidate' })
+    let start!: () => void
+    let finish!: () => void
+    const started = new Promise<void>(resolve => start = resolve)
+    const pending = new Promise<void>(resolve => finish = resolve)
+    const sessions = new OwnerAdapterSessions({
+      scope,
+      adapter: { appId: 'codex', adapterId: 'codex-desktop' },
+      snapshot: () => snapshot,
+      attach: async () => {},
+      ownerCurrent: () => true,
+      identify: async () => 'alive',
+      isTransitionRead: (value, rendererId) =>
+        rendererId === allowedRenderer
+        && (value as { payload?: string }).payload === candidateRead,
+      management: async (_value, context) => {
+        expect(context.current(false)).toBe(true)
+        start()
+        await pending
+        expect(context.current(false)).toBe(true)
+        return 'read'
+      },
+    })
+    try {
+      const first = (await sessions.open(processIdentity))!
+      const second = (await sessions.open(processIdentity))!
+      expect(await sessions.admit(first.sessionId, first.grant)).toBe(true)
+      expect(await sessions.admit(second.sessionId, second.grant)).toBe(true)
+      allowedRenderer = first.rendererId
+      const reservation = await sessions.reserveForLifecycle()
+      expect(
+        await sessions.requestManagement(first.sessionId, first.grant, {
+          kind: 'managed-ui-read',
+          payload: 'old-read',
+        }),
+      ).toEqual({ available: false })
+      expect(
+        await sessions.requestManagement(second.sessionId, second.grant, {
+          kind: 'managed-ui-read',
+          payload: candidateRead,
+        }),
+      ).toEqual({ available: false })
+      expect(await sessions.requestManagement(first.sessionId, first.grant, { kind: 'execute' }))
+        .toEqual({ available: false })
+      const read = sessions.requestManagement(first.sessionId, first.grant, {
+        kind: 'managed-ui-read',
+        payload: candidateRead,
+      })
+      await started
+      expect(reservation.isCurrent()).toBe(true)
+      finish()
+      expect(await read).toEqual({ available: true, value: 'read' })
+      expect(reservation.release()).toBe(true)
+    } finally {
+      finish()
+      sessions.close()
+    }
+  })
+
   it('only allows snapshot-bound managed UI reads before admission', async () => {
     let currentSnapshot = snapshot
     const management = vi.fn(async (operation: unknown, context: { current(write: boolean): boolean }) => {

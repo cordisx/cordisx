@@ -50,7 +50,7 @@ const candidate: CordisXPluginActivationRecordV1 = {
   plugins: [provider, extra],
 }
 
-function setup(first = '1', second = '2') {
+function setup(first = '1', second = '2', dynamicManagedServiceUI = false) {
   const firstAlias = alias(first)
   const secondAlias = alias(second)
   const rendererPrevious = { ...previous, plugins: [{ ...provider, canonicalSource: firstAlias }] }
@@ -67,6 +67,7 @@ function setup(first = '1', second = '2') {
     owner: { active: previous, registryEpoch: 7 },
     renderer: { active: rendererPrevious, registryEpoch: 7 },
     rendererId: 'seat',
+    dynamicManagedServiceUI,
     current: () => live,
     resolve: (value, id) => {
       const found = identities.get(value)
@@ -126,6 +127,33 @@ function setup(first = '1', second = '2') {
     stop: () => live = false,
   }
 }
+
+it('only forwards a scoped managed-service alias for an enabled affected candidate', () => {
+  const capability = { pluginId: 'extra', pluginGeneration: 'extra-1', token: 'c'.repeat(64) }
+  const admitted = setup('1', '2', true)
+  admitted.offer()
+  admitted.prepare()
+  expect(admitted.stage({ managedServiceUICapabilities: [capability] }).payload)
+    .toMatchObject({ managedServiceUICapabilities: [capability] })
+  for (
+    const invalid of [
+      [{ ...capability, pluginId: 'provider' }],
+      [{ ...capability, pluginGeneration: 'stale' }],
+      [{ ...capability, token: 'too-short' }],
+      [capability, capability],
+      [{ ...capability, startup: false }],
+    ]
+  ) {
+    const rejected = setup('1', '2', true)
+    rejected.offer()
+    rejected.prepare()
+    expect(() => rejected.stage({ managedServiceUICapabilities: invalid })).toThrow()
+  }
+  const unenabled = setup()
+  unenabled.offer()
+  unenabled.prepare()
+  expect(() => unenabled.stage({ managedServiceUICapabilities: [capability] })).toThrow()
+})
 
 it('accepts only owner-issued document grants for the exact candidate generation', () => {
   const grant = { source: alias('2'), pluginId: 'extra', moduleGeneration: 'extra-1', token: 'c'.repeat(64) }

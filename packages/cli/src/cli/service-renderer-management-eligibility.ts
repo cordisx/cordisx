@@ -1,6 +1,6 @@
 import type { CordisXConfigPlugin } from '../launcher/config.js'
 import { attachmentEqual } from '../launcher/renderer-lifecycle-peer.js'
-import { loadServiceRendererPackage } from './service-renderer-projection.js'
+import { loadServiceRendererInitialPackage, loadServiceRendererPackage } from './service-renderer-projection.js'
 import type { ServiceRendererSnapshot } from './service-renderer-bootstrap-state.js'
 
 /** Revalidate packages against the owner's current activation before exposing any operation. */
@@ -10,6 +10,7 @@ export async function restrictedLifecycleIds(
   plugins: readonly CordisXConfigPlugin[],
   configured: ReadonlySet<string> = new Set(),
   unavailable: ReadonlySet<string> = new Set(),
+  dynamicManagedServiceUI = false,
 ): Promise<ReadonlySet<string>> {
   const allowed = new Set<string>()
   const byId = new Map(plugins.map(plugin => [plugin.id, plugin]))
@@ -26,7 +27,9 @@ export async function restrictedLifecycleIds(
       || manifest === undefined
     ) continue
     try {
-      const staged = await loadServiceRendererPackage(homeDir, item)
+      const staged = dynamicManagedServiceUI
+        ? await loadServiceRendererInitialPackage(homeDir, item)
+        : await loadServiceRendererPackage(homeDir, item)
       if (attachmentEqual(staged.manifest.runtimeManifest, manifest) && staged.identitySource === plugin.source) {
         allowed.add(item.id)
       }

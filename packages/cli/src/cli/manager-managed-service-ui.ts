@@ -6,11 +6,17 @@ import {
   MAX_MANAGED_SERVICE_UI_REQUEST_BYTES,
   parseManagedServiceUIBindingRequest,
 } from '../launcher/managed-service-ui-rpc.js'
-import type { ManagedServiceUICapabilityMutation } from '../launcher/plugin-lifecycle-model.js'
+import type { ManagedServiceUICapabilityMutation, PluginRuntimeMutation } from '../launcher/plugin-lifecycle-model.js'
 import type { StartupUIRequest } from '../launcher/startup-ui-rpc.js'
 import type { ManagerRendererChannel, ManagerRendererChannelContext } from './manager-renderer-sessions.js'
 import { ManagerStartupObservation } from './manager-startup-observation.js'
 import { ManagerManagedServiceUIGate } from './manager-managed-service-ui-gate.js'
+import { reserveManagerManagedServiceUITransition } from './manager-managed-service-ui-transition.js'
+import {
+  findManagedServiceUIStage,
+  type ManagedServiceUIAlias,
+  ManagerManagedServiceUIStage,
+} from './manager-managed-service-ui-stage.js'
 import { ManagerManagedServiceAccounts } from './manager-managed-service-accounts.js'
 import { ManagerManagedServiceWebEntry } from './manager-managed-service-web-entry.js'
 import type { ManagedServiceBindingV1 } from '@cordisx/protocol/managed-service/v1'
@@ -51,15 +57,12 @@ export interface ManagerManagedServiceUICapability {
 }
 
 interface OwnerCapability extends ManagerManagedServiceUICapability {}
-interface Alias {
-  readonly public: ManagerManagedServiceUICapability
-  readonly ownerToken: string
-}
+interface Alias extends ManagedServiceUIAlias {}
 interface Session {
   readonly context: ManagerRendererChannelContext
   fence: number
-  readonly aliases: ReadonlyMap<string, Alias>
-  readonly capabilities: readonly OwnerCapability[]
+  readonly aliases: Map<string, Alias>
+  capabilities: readonly OwnerCapability[]
   readonly startup: ManagerStartupObservation
   readonly observation: ManagerManagedServiceObservation
   readonly webEntry?: ManagerManagedServiceWebEntry
@@ -156,11 +159,7 @@ function copyCapabilities(value: readonly ManagedServiceUICapabilityMutation[]):
   return copied
 }
 
-/**
- * Validate the complete JSON response before it crosses the owner boundary.
- * The real handler additionally sanitizes its source projections. This check
- * ensures even an unexpected handler response cannot disclose a route token.
- */
+/** Validate responses at the owner boundary and reject any private route token. */
 function checkedResponse(value: unknown, privateTokens: readonly string[]): unknown {
   let encoded: string | undefined
   try {
@@ -205,15 +204,9 @@ function validator(token: string, profileId: string, generation: string): Manage
 }
 
 /**
- * Owner-only bridge. `projectInitial` MUST receive the authenticated context
- * supplied by ManagerRendererSessions, not a context assembled by a browser.
- *
- * `readLifecycleFence` is an owner-provided monotonic epoch: it MUST return
- * undefined while a transaction or other route change is in progress, and
- * strictly advance before the new stable state can be observed. It MUST never
- * be reused, including after rollback. Until the real owner exposes that fence
- * this bridge must not be wired to production. A changed fence retires the
- * whole renderer rather than guessing how staged capabilities are projected.
+ * The owner supplies authenticated renderer contexts and a monotonic lifecycle fence.
+ * A fence is unavailable during transitions and never reused, including after rollback.
+ * Candidate routes are projected only under a reserved owner transaction.
  */
 export function createManagerManagedServiceUIBridge(input: {
   readonly profileId: string
@@ -234,7 +227,10 @@ export function createManagerManagedServiceUIBridge(input: {
   readonly runtime: {
     capabilities(): readonly ManagedServiceUICapabilityMutation[]
     waitForInitialManagedServiceUI?(signal: AbortSignal): Promise<void>
-    reserveManagedServiceUIContinuity?(): { finish(): number | undefined; cancel(): boolean }
+    reserveManagedServiceUIContinuity?(affectedPluginIds?: readonly string[]): {
+      finish(): number | undefined
+      cancel(): boolean
+    }
     readonly managedServiceUI: {
       handleBindingValue(value: string, signal?: AbortSignal): Promise<Record<string, unknown>>
       prepareAccountToggle?(value: string): Promise<unknown>
@@ -256,6 +252,7 @@ export function createManagerManagedServiceUIBridge(input: {
   }
   const lifetime = new AbortController()
   let disposed = false
+  let stage: ManagerManagedServiceUIStage<Session> | undefined
 
   async function waitForInitialReadiness(signal: AbortSignal): Promise<void> {
     const current = () => {
@@ -342,7 +339,10 @@ export function createManagerManagedServiceUIBridge(input: {
   }
 
   function sanitize(session: Session, value: unknown, requestId: string): Record<string, unknown> {
-    const response = object(checkedResponse(value, session.capabilities.map(item => item.token)))
+    const response = object(checkedResponse(value, [
+      ...session.capabilities.map(item => item.token),
+      ...(stage?.privateTokens() ?? []),
+    ]))
     if (response.requestId !== requestId || typeof response.ok !== 'boolean') throw unavailable()
     if (response.ok === false) {
       return {
@@ -401,7 +401,10 @@ export function createManagerManagedServiceUIBridge(input: {
       if (usedObservationIds.size >= 16_384) throw unavailable()
       let id: string
       do id = randomBytes(32).toString('hex')
-      while (usedObservationIds.has(id) || usedAliases.has(id) || capabilities.some(item => item.token === id))
+      while (
+        usedObservationIds.has(id) || usedAliases.has(id) || session.capabilities.some(item => item.token === id)
+        || stage?.privateTokens().includes(id)
+      )
       usedObservationIds.add(id)
       return id
     }
@@ -410,7 +413,9 @@ export function createManagerManagedServiceUIBridge(input: {
       runtimeGeneration: input.runtimeGeneration,
       allocateId,
       assertCurrent: (parkable = false) =>
-        parkable ? assertObservationCurrent(session, context) : assertCurrent(session, context),
+        parkable || stage?.hasSession(context)
+          ? assertObservationCurrent(session, context)
+          : assertCurrent(session, context),
       invoke: async (value: string, signal?: AbortSignal) =>
         await input.runtime.managedServiceUI.handleBindingValue(value, signal),
       sanitize: (value: unknown, requestId: string) => sanitize(session, value, requestId),
@@ -422,7 +427,7 @@ export function createManagerManagedServiceUIBridge(input: {
       runtimeGeneration: input.runtimeGeneration,
       consoleOrigins: browserConsoleOrigins,
       allocateId,
-      assertCurrent: () => assertCurrent(session, context),
+      assertCurrent: () => assertObservationCurrent(session, context),
       onUncertain: () => retire(context.rendererId),
       invoke: observationInput.invoke,
       sanitize: observationInput.sanitize,
@@ -450,19 +455,31 @@ export function createManagerManagedServiceUIBridge(input: {
       try {
         const session = sessions.get(context.rendererId)
         if (!session) throw unavailable()
-        assertCurrent(session, context)
         if (typeof payload !== 'string' || Buffer.byteLength(payload) > MAX_MANAGED_SERVICE_UI_REQUEST_BYTES) {
           throw unavailable()
         }
         const request = object(JSON.parse(payload))
         const scope = object(request.scope)
-        const alias = typeof request.token === 'string' ? session.aliases.get(request.token) : undefined
+        const staged = !gate.open && typeof request.token === 'string'
+          ? stage?.alias(context, request.token)
+          : undefined
+        const alias = staged ?? (typeof request.token === 'string' ? session.aliases.get(request.token) : undefined)
+        const assertSession = () => {
+          if (staged) {
+            if (!validContext(context) || stage?.alias(context, staged.public.token) !== staged) throw unavailable()
+          } else assertCurrent(session, context)
+        }
+        assertSession()
         if (
           !alias || request.version !== 1 || typeof request.requestId !== 'string' || !opaqueId.test(request.requestId)
           || typeof request.operation !== 'string'
           || !sameKeys(scope, ['profileId', 'runtimeGeneration', 'pluginGeneration'])
           || scope.profileId !== input.profileId || scope.runtimeGeneration !== input.runtimeGeneration
           || scope.pluginGeneration !== alias.public.pluginGeneration
+        ) throw unavailable()
+        if (
+          staged && !readOperations.has(request.operation) && !startupOperations.has(request.operation)
+          && !observationOperations.has(request.operation)
         ) throw unavailable()
         const requestId = request.requestId
         if (startupOperations.has(request.operation) && alias.public.startup) {
@@ -516,7 +533,7 @@ export function createManagerManagedServiceUIBridge(input: {
             accounts: accountReads,
             runtime: input.runtime.managedServiceUI,
             sanitize: (value, id) => sanitize(session, value, id),
-            assertCurrent: () => assertCurrent(session, context),
+            assertCurrent: () => assertSession(),
           })
         }
         if (
@@ -540,7 +557,7 @@ export function createManagerManagedServiceUIBridge(input: {
               action,
             },
             async dispatch() {
-              assertCurrent(session, context)
+              assertSession()
               if (session.authenticationRequests.has(requestId) || session.authenticationRequests.size >= 4_096) {
                 throw unavailable()
               }
@@ -563,7 +580,7 @@ export function createManagerManagedServiceUIBridge(input: {
                   ),
                   checkId,
                 )
-                assertCurrent(session, context)
+                assertSession()
                 const snapshot = object(check.value)
                 const projection = object(snapshot.projection)
                 const capabilities = object(projection.capabilities)
@@ -598,7 +615,7 @@ export function createManagerManagedServiceUIBridge(input: {
                 await input.runtime.managedServiceUI.handleBindingValue(JSON.stringify(forwarded), context.signal),
                 requestId,
               )
-              assertCurrent(session, context)
+              assertSession()
               if (response.ok !== true) throw unavailable()
               const result = projectAuthenticationResult(response.value, parsed)
               // A failed action can have changed the external service before
@@ -621,7 +638,7 @@ export function createManagerManagedServiceUIBridge(input: {
                 ),
                 confirmationId,
               )
-              assertCurrent(session, context)
+              assertSession()
               const snapshot = object(confirmation.value)
               const projection = object(snapshot.projection)
               const auth = object(projection.auth)
@@ -643,7 +660,7 @@ export function createManagerManagedServiceUIBridge(input: {
           return {
             mode: 'read',
             async dispatch() {
-              assertCurrent(session, context)
+              assertSession()
               return { requestId, ok: false, code: 'unsupported' }
             },
           }
@@ -658,7 +675,7 @@ export function createManagerManagedServiceUIBridge(input: {
         return {
           mode: 'read',
           async dispatch() {
-            assertCurrent(session, context)
+            assertSession()
             let result: Record<string, unknown>
             try {
               result = await input.runtime.managedServiceUI.handleBindingValue(
@@ -668,12 +685,12 @@ export function createManagerManagedServiceUIBridge(input: {
             } catch {
               throw unavailable()
             }
-            assertCurrent(session, context)
+            assertSession()
             const response = sanitize(session, result, requestId)
             if (response.ok === false) return response
             if (parsed.operation === 'readAccounts' && accountReads) {
               const projected = await accountReads.project(response.value, parsed.binding)
-              assertCurrent(session, context)
+              assertSession()
               if (projected.status === 'available') {
                 const confirmationId = 'accounts-' + randomBytes(16).toString('hex')
                 const confirmation = sanitize(
@@ -684,7 +701,7 @@ export function createManagerManagedServiceUIBridge(input: {
                   ),
                   confirmationId,
                 )
-                assertCurrent(session, context)
+                assertSession()
                 const snapshot = object(confirmation.value)
                 const projection = object(snapshot.projection)
                 if (
@@ -744,7 +761,7 @@ export function createManagerManagedServiceUIBridge(input: {
                 ),
                 checkId,
               )
-              assertCurrent(session, context)
+              assertSession()
               if (check.ok === true) {
                 const snapshot = object(check.value)
                 if (snapshot.status === 'available') {
@@ -796,15 +813,30 @@ export function createManagerManagedServiceUIBridge(input: {
     },
   }
 
+  function stagedRead(payload: unknown, context: ManagerRendererChannelContext) {
+    return findManagedServiceUIStage({
+      gateOpen: gate.open,
+      stage,
+      payload,
+      context,
+      validContext: validContext(context),
+    })
+  }
+
   const channel: ManagerRendererChannel = {
     prepare(payload, context) {
-      if (!gate.open) throw unavailable()
+      let token: unknown
+      try {
+        token = typeof payload === 'string' ? object(JSON.parse(payload)).token : undefined
+      } catch { /* Invalid. */ }
+      const staged = stagedRead(payload, context)
+      if (!gate.open && !staged) throw unavailable()
       const prepared = rawChannel.prepare(payload, context)
       return {
         ...prepared,
         async dispatch() {
           if (prepared.longLivedRead) {
-            if (!gate.open) throw unavailable()
+            if (!gate.open && (!staged || stagedRead(payload, context) !== staged)) throw unavailable()
             const result = await prepared.dispatch().then(
               value => ({ ok: true as const, value }),
               error => ({ ok: false as const, error }),
@@ -812,7 +844,7 @@ export function createManagerManagedServiceUIBridge(input: {
             const finish = await gate.beginWhenOpen(context.signal)
             try {
               const session = sessions.get(context.rendererId)
-              if (!session) throw unavailable()
+              if (!session || typeof token !== 'string' || !session.aliases.has(token)) throw unavailable()
               assertCurrent(session, context)
               if (!result.ok) throw result.error
               return result.value
@@ -820,6 +852,7 @@ export function createManagerManagedServiceUIBridge(input: {
               finish()
             }
           }
+          if (staged) return await staged.run(async () => await prepared.dispatch())
           const finish = gate.begin()
           try {
             return await prepared.dispatch()
@@ -856,109 +889,67 @@ export function createManagerManagedServiceUIBridge(input: {
     }
   }
 
-  /**
-   * Owner-only: freeze and drain this bridge before asking the runtime for its
-   * continuity evidence. The enclosing lifecycle still owns all other fences.
-   */
-  async function reserveTransition(timeoutMs?: number): Promise<{
-    isCurrent(): boolean
-    resume(): boolean
-    cancel(): boolean
-    fence(): void
-  }> {
-    if (!gate.open || !input.runtime.reserveManagedServiceUIContinuity) throw unavailable()
-    const cohort = [...sessions.values()]
-    const initialFence = fence()
-    const capabilities = copyCapabilities(input.runtime.capabilities())
-    for (const session of cohort) assertCurrent(session, session.context)
-    const current = () => {
-      try {
-        return !disposed && input.ownerCurrent() && sessions.size === cohort.length
-          && cohort.every(session =>
-            sessions.get(session.context.rendererId) === session && !session.context.signal.aborted
-          )
-      } catch {
-        return false
-      }
-    }
-    let lease: Awaited<ReturnType<ManagerManagedServiceUIGate['reserve']>>
-    try {
-      lease = await gate.reserve(current, timeoutMs)
-    } catch {
-      if (!gate.open) { for (const session of cohort) retire(session.context.rendererId) }
-      throw unavailable()
-    }
-    let continuity: ReturnType<NonNullable<typeof input.runtime.reserveManagedServiceUIContinuity>>
-    try {
-      if (
-        !lease.isCurrent() || fence() !== initialFence
-        || !sameCapabilities(capabilities, copyCapabilities(input.runtime.capabilities())) || fence() !== initialFence
-      ) throw unavailable()
-      continuity = input.runtime.reserveManagedServiceUIContinuity()
-    } catch {
-      lease.fence()
-      for (const session of cohort) retire(session.context.rendererId)
-      throw unavailable()
-    }
-    let ended = false
-    const fail = () => {
-      if (ended) return
-      ended = true
-      try {
-        continuity.cancel()
-      } catch { /* Failed continuity remains fenced. */ }
-      lease.fence()
-      for (const session of cohort) retire(session.context.rendererId)
-    }
-    const stable = (expected: number): boolean => {
-      try {
-        return lease.isCurrent() && fence() === expected
-          && sameCapabilities(capabilities, copyCapabilities(input.runtime.capabilities())) && fence() === expected
-      } catch {
-        return false
-      }
-    }
-    return {
-      isCurrent: () => !ended && lease.isCurrent(),
-      resume: () => {
-        if (ended || !lease.isCurrent()) {
-          fail()
-          return false
-        }
-        let next: number | undefined
-        try {
-          next = continuity.finish()
-        } catch { /* The result is unavailable. */ }
-        if (next === undefined || !stable(next)) {
-          fail()
-          return false
-        }
-        for (const session of cohort) session.fence = next
-        if (!lease.release()) {
-          fail()
-          return false
-        }
-        ended = true
-        return true
-      },
-      cancel: () => {
-        if (ended || !lease.isCurrent()) {
-          fail()
-          return false
-        }
-        let canceled = false
-        try {
-          canceled = continuity.cancel()
-        } catch { /* The result is unavailable. */ }
-        if (!canceled || !stable(initialFence) || !lease.release()) {
-          fail()
-          return false
-        }
-        ended = true
-        return true
-      },
-      fence: fail,
-    }
+  /** Stop service UI reads for the duration of one owner lifecycle transaction. */
+  async function reserveTransition(timeoutMs?: number, scope?: {
+    readonly transactionId: string
+    readonly affectedPluginIds: readonly string[]
+  }) {
+    if (!input.runtime.reserveManagedServiceUIContinuity) throw unavailable()
+    return await reserveManagerManagedServiceUITransition({
+      gate,
+      participants: () => [...sessions.values()],
+      currentParticipant: session => sessions.get(session.context.rendererId) === session,
+      assertCurrent: session => assertCurrent(session, session.context),
+      retire: session => retire(session.context.rendererId),
+      ownerCurrent: () => !disposed && input.ownerCurrent(),
+      fence,
+      capabilities: () => copyCapabilities(input.runtime.capabilities()),
+      reserveContinuity: () => input.runtime.reserveManagedServiceUIContinuity!(scope?.affectedPluginIds),
+      ...(scope === undefined ? {} : {
+        acquired: (cohort: readonly Session[], initial: readonly OwnerCapability[], lease: {
+          isCurrent(): boolean
+          run<T>(action: () => Promise<T>): Promise<T>
+        }) => {
+          if (stage) throw unavailable()
+          stage = new ManagerManagedServiceUIStage({
+            ...scope,
+            sessions: cohort,
+            initial,
+            lease,
+            current: () =>
+              !disposed && input.ownerCurrent()
+              && cohort.every(session =>
+                sessions.get(session.context.rendererId) === session && validContext(session.context)
+              ),
+            copyCapabilities,
+            allocate: owner => {
+              if (usedAliases.size >= 16_384) throw unavailable()
+              let token: string
+              do token = randomBytes(32).toString('hex')
+              while (usedAliases.has(token) || stage?.privateTokens().some(secret => token.includes(secret)))
+              usedAliases.add(token)
+              return {
+                public: Object.freeze({
+                  pluginId: owner.pluginId,
+                  pluginGeneration: owner.pluginGeneration,
+                  token,
+                  ...(owner.startup === true ? { startup: true as const } : {}),
+                }),
+                ownerToken: owner.token,
+              }
+            },
+          })
+        },
+        adopt: (capabilities: readonly OwnerCapability[], outcome: 'commit' | 'rollback') =>
+          stage?.adopt(capabilities, outcome) === true,
+        prepareRollback: async () => await stage?.prepareRollback() === true,
+        ended: () => {
+          stage?.close()
+          stage = undefined
+        },
+      }),
+      ...(timeoutMs === undefined ? {} : { timeoutMs }),
+    })
   }
 
   return {
@@ -967,6 +958,16 @@ export function createManagerManagedServiceUIBridge(input: {
     hasSessions: () => sessions.size > 0,
     assertStatusCurrent,
     reserveTransition,
+    projectTransition: async (
+      mutation: PluginRuntimeMutation,
+      rendererId: string,
+      owners: ReadonlyMap<string, string>,
+    ) => {
+      if (!stage) throw unavailable()
+      return await stage.project(mutation, rendererId, owners)
+    },
+    isTransitionRead: (payload: unknown, context: ManagerRendererChannelContext) =>
+      stagedRead(payload, context) !== undefined,
     reserveAccountAction,
     /** Abort one owner-issued projection if its bootstrap cannot complete. */
     retire(context: ManagerRendererChannelContext): void {

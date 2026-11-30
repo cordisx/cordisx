@@ -157,6 +157,9 @@ export class ServiceOwnerLifecycleRuntime implements PluginLifecycleRuntime {
     return await this.run(transactionId, async transition => {
       try {
         if (!this.input.runtime.rollback) throw new Error('plugin lifecycle rollback is unavailable')
+        if (transition?.fence.beforeRollback && !await transition.fence.beforeRollback()) {
+          throw new Error('manager-lifecycle-fence-unavailable')
+        }
         const result = await this.input.runtime.rollback(transactionId)
         if (transition) transition.rolledBack = true
         return result
@@ -187,7 +190,7 @@ export class ServiceOwnerLifecycleRuntime implements PluginLifecycleRuntime {
     })
   }
   private async finish(transition: Transition): Promise<void> {
-    if (!await transition.fence.finish()) {
+    if (!await transition.fence.finish(transition.rolledBack)) {
       const error = new Error('manager-lifecycle-fence-unavailable')
       this.fail(transition, error)
       throw error
@@ -203,6 +206,9 @@ export class ServiceOwnerLifecycleRuntime implements PluginLifecycleRuntime {
   async abort(transactionId: string): Promise<void> {
     await this.run(transactionId, async transition => {
       try {
+        if (transition?.prepared && transition.fence.beforeRollback && !await transition.fence.beforeRollback()) {
+          throw new Error('manager-lifecycle-fence-unavailable')
+        }
         await this.input.runtime.abort(transactionId)
         if (transition && !(transition.prepared ? transition.fence.abort() : transition.fence.cancel())) {
           throw new Error('manager-lifecycle-fence-unavailable')
