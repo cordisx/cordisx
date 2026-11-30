@@ -1,4 +1,42 @@
 const object = value => value && typeof value === 'object' && !Array.isArray(value) ? value : {}
+const SESSION_EVENTS = new Set([
+  'thread/started',
+  'thread/status/changed',
+  'thread/readState/changed',
+  'thread/archived',
+  'thread/deleted',
+  'thread/unarchived',
+  'thread/reverted',
+  'thread/name/updated',
+  'thread/section/changed',
+  'thread/goal/updated',
+  'thread/goal/cleared',
+  'thread/project/updated',
+  'thread/environment/connected',
+  'thread/environment/disconnected',
+  'thread/tokenUsage/updated',
+  'thread/compacted',
+  'thread/closed',
+  'thread/settings/updated',
+  'turn/started',
+  'turn/completed',
+  'turn/diff/updated',
+  'turn/plan/updated',
+  'item/started',
+  'item/completed',
+  'item/agentMessage/delta',
+  'item/commandExecution/outputDelta',
+  'item/fileChange/outputDelta',
+  'item/plan/delta',
+  'item/mcpToolCall/progress',
+  'item/fileChange/patchUpdated',
+  'item/reasoning/summaryTextDelta',
+  'item/reasoning/summaryPartAdded',
+  'item/autoApprovalReview/started',
+  'item/autoApprovalReview/completed',
+  'error',
+])
+export const isNativeSessionEvent = method => SESSION_EVENTS.has(method)
 const pick = (value, fields) =>
   Object.fromEntries(fields.flatMap(field => {
     const found = object(value)[field]

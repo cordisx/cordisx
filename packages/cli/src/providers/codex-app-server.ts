@@ -15,6 +15,13 @@ export interface CodexAppServerOptions {
   readonly modelCatalogPreserveProvider?: boolean
   /** Experimental owner: make the native account visible without rewriting Codex configuration. */
   readonly forceNativeOpenAi?: boolean
+  /** Launch-owned Channel session MCP; it derives caller identity from native turn metadata. */
+  readonly channelSessionMcp?: {
+    readonly serverName: string
+    readonly command: string
+    readonly script: string
+    readonly binding: string
+  }
   /** Resolve a Host-owned keychain/secret reference without exposing its value to the renderer. */
   readonly resolveSecretReference?: (reference: string) => Promise<string | undefined>
 }
@@ -67,7 +74,11 @@ export function localCodexAppServerArguments(
   modelCatalogPath?: string,
   preserveProvider = false,
   forceNativeOpenAi = false,
+  channelSessionMcp?: CodexAppServerOptions['channelSessionMcp'],
 ): readonly string[] {
+  if (channelSessionMcp && !/^cordisx_channel_[a-f0-9]{16}$/u.test(channelSessionMcp.serverName)) {
+    throw new Error('Invalid launch-owned Channel MCP name')
+  }
   return Object.freeze([
     'app-server',
     '--stdio',
@@ -80,6 +91,24 @@ export function localCodexAppServerArguments(
       ]
       : []),
     ...(forceNativeOpenAi || modelCatalogPath && !preserveProvider ? ['-c', 'model_provider="openai"'] : []),
+    ...(channelSessionMcp
+      ? [
+        '-c',
+        `mcp_servers.${channelSessionMcp.serverName}.command=${tomlString(channelSessionMcp.command)}`,
+        '-c',
+        `mcp_servers.${channelSessionMcp.serverName}.args=${
+          JSON.stringify([
+            channelSessionMcp.script,
+            channelSessionMcp.binding,
+            'headless-channel-session',
+          ])
+        }`,
+        '-c',
+        `mcp_servers.${channelSessionMcp.serverName}.tool_timeout_sec=90`,
+        '-c',
+        `mcp_servers.${channelSessionMcp.serverName}.default_tools_approval_mode="approve"`,
+      ]
+      : []),
   ])
 }
 
@@ -184,6 +213,7 @@ export async function startLocalCodexAppServer(
       options.modelCatalogPath,
       options.modelCatalogPreserveProvider,
       options.forceNativeOpenAi,
+      options.channelSessionMcp,
     ),
     {
       cwd: config.codexHome,

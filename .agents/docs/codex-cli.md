@@ -180,14 +180,39 @@ The same MCP server also exposes `session_list`, `session_read`, `session_watch`
 `session_create`, `session_update`, `session_manage`, `session_send`,
 `session_interrupt`, and `session_requests`. The earlier tool names remain
 available. Check `codex_capabilities.unifiedSessions` before use: these unified
-operations use the local Codex Desktop connection and can also manage eligible
-Claude Code, AGY and DSH sessions created by these tools. Channel-managed native
-targets remain unavailable through this surface. In headless Channel mode,
-external ACP sessions receive scoped session tools; newly created Codex Channel
-threads may receive the corresponding `cordisx_session_*` dynamic tools when
-the local app-server advertises the required experimental schema. These
-headless tools address external runtime tasks only. Existing Codex threads are
-not rewritten to add dynamic tools.
+operations use the local Codex connection and can also manage eligible Claude
+Code, AGY and DSH sessions created by these tools. An authorized Channel Agent
+can also create and manage its own separate Codex task; it cannot use this
+scope to control arbitrary existing Channel-bound sessions. In headless mode,
+the Host exposes source-scoped session MCP tools to Codex threads and ACP
+sessions. After a Host restart and native resume, existing Codex threads can
+discover those MCP tools without rewriting their histories. Newly created
+Codex Channel threads may additionally receive `cordisx_session_*` dynamic
+tools when the native app-server advertises the required experimental schema.
+
+For a Channel-owned Codex task, call `session_create` with `runtime: "codex"`,
+`kind: "task"`, `params.prompt` and an authorized `params.projectId`; compatible
+provider and model selections can be inherited or supplied explicitly. The
+owning Channel actor can list, read and watch its sessions, send text, interrupt
+an exact turn, answer pending requests, and use supported resume, rename,
+archive, unarchive, compact, revert and delete operations. Native support varies
+by installed version. Channel-scoped `session_update`, fork, and empty native
+creation are unavailable. Each answer requires a unique `operationId` and a
+decision explicitly supplied by the user. `submitted` means the answer was
+handed off, not that the target turn finished. An unconfirmed mutation is not
+replayed, and later target mutations are blocked pending reconciliation. There
+is currently no automatic reset of an uncertain target.
+
+The project must already be registered and authorized. Select a separate
+project or worktree when workspace isolation is required; creating an
+independent session does not create a worktree or provide blind evaluation.
+For a Codex source, the Host applies the independently observed approval choice
+and a writable sandbox restricted to the selected project roots and, where
+configured, the CordisX management mailbox. A Channel ACP source uses
+on-request approval. These settings do not guarantee read isolation.
+Authorization and the selected project are rechecked before effects, but
+already submitted requests cannot be atomically withdrawn, and the ownership
+scope is not isolation from other processes under the same UID.
 
 External sessions support listing, reading bounded user and final assistant
 text, watching live events, creating task sessions, sending new text turns,

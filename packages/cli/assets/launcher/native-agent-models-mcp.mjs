@@ -10,7 +10,8 @@ const bindingPath = process.argv[2]
 const channelAndSessions = process.argv[3] === 'channel-session-scoped'
 const sessionAndChannel = process.argv[3] === 'session-channel-scoped'
 const channelScoped = process.argv[3] === 'channel-scoped' || channelAndSessions
-const sessionScoped = process.argv[3] === 'session-scoped' || sessionAndChannel
+const sessionScoped = process.argv[3] === 'session-scoped' || process.argv[3] === 'headless-channel-session'
+  || sessionAndChannel
 const scoped = channelScoped || sessionScoped
 const tools = [
   {

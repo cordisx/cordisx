@@ -1031,9 +1031,21 @@ while that source turn is authorized. This is not a complete native transcript
 or an automatic migration of the Channel binding. See the
 [unified session guide](codex-cli.md#unified-session-tools) for operations and
 approval response shapes. Headless ACP sessions receive the same scoped tools;
-new headless Codex Channel threads may receive `cordisx_session_*` dynamic tools
-when the app-server advertises their experimental schema.
-Existing Codex threads are not modified to add them.
+headless Codex threads can discover scoped session MCP tools after a Host
+restart and native resume, and new threads may also receive
+`cordisx_session_*` dynamic tools when supported by the app-server.
+
+The same authorized Channel actor can create a separate Codex task with
+`session_create` using `runtime: "codex"`, `kind: "task"`, a prompt and an
+authorized project. The actor can manage only its own created Codex sessions;
+project and selection permissions are checked again before effects. Codex
+source tasks preserve their observed approval choice; writable sandbox roots
+are limited to the project and, where configured, the CordisX management
+mailbox. ACP source tasks retain the required runtime-managed consent and use
+Codex on-request approval. Creating a session does not create a worktree,
+guarantee read isolation, or provide a blind test; select an already isolated
+authorized project when needed. See the unified session guide for supported
+operations and uncertain-effect handling.
 
 When the active Host provides managed-provider leases, DSH Channel sessions can
 also use already-admitted providers that expose an OpenAI Responses gateway with

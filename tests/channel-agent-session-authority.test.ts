@@ -96,3 +96,104 @@ it('binds delegated session authority to the live actor, channel and all selecte
   expect(await channelAgentSessionAuthority({ ...base, value: { action: 'resolve' } }))
     .toMatchObject({ code: 'CHANNEL_SESSION_AUTHORITY_UNAVAILABLE' })
 })
+
+it('allows an unchanged Codex selection without external-runtime consent but still enforces explicit changes and denies', async () => {
+  const event = message('event', 'task', channel('oc_one')).source.event
+  const selection = { runtime: 'codex', providerId: 'provider', model: 'model', projectId: 'project' }
+  const state = {
+    policy: parseChannelConversationPolicy({ enabled: true }),
+    policyRevision: 1,
+    taskConfigRevision: 2,
+    taskConfig: parseChannelTaskConfig({ permissions: [] }),
+    inputs: { event: { input: { source: { event } }, persisted: true, accepted: true, routed: true } },
+    bindings: {
+      one: { state: 'active', sessionId: 'chat', hostId: 'local', profileId: 'profile', channel: eventThread(event) },
+    },
+  }
+  const agent = { caller: () => undefined, source: () => event, preparation: () => false }
+  const tasks = {
+    isBound: () => true,
+    read: async () => ({ application: 'applied', revision: 0, settings: selection }),
+  }
+  const base = {
+    store: { snapshot: () => state },
+    agent,
+    tasks,
+    metadata: { 'openai/threadId': 'chat', 'openai/turnId': 'turn' },
+  } as unknown as Omit<Parameters<typeof channelAgentSessionAuthority>[0], 'value'>
+  const resolve = await channelAgentSessionAuthority({ ...base, value: { action: 'resolve', targetRuntime: 'codex' } })
+  expect(resolve).toMatchObject({ status: 'ok' })
+  const check = {
+    action: 'check',
+    targetRuntime: 'codex',
+    owner: 'owner' in resolve ? resolve.owner : undefined,
+    taskRevision: 2,
+    policyRevision: 1,
+    selectionRevision: 0,
+    selection,
+  }
+  expect(await channelAgentSessionAuthority({ ...base, value: check })).toMatchObject({ status: 'ok' })
+  expect(
+    await channelAgentSessionAuthority({
+      ...base,
+      value: { ...check, selection: { ...selection, projectId: 'other' } },
+    }),
+  ).toMatchObject({ code: 'CHANNEL_SESSION_SELECTION_DENIED' })
+  state.taskConfig = parseChannelTaskConfig({
+    permissions: [{
+      id: 'deny-model',
+      effect: 'deny',
+      userIds: ['alice'],
+      fields: ['model'],
+    }],
+  })
+  expect(await channelAgentSessionAuthority({ ...base, value: check }))
+    .toMatchObject({ code: 'CHANNEL_SESSION_SELECTION_DENIED' })
+})
+
+it('requires runtime-managed consent and the actor’s runtime grant for an ACP source to create a Codex target', async () => {
+  const event = message('event', 'task', channel('oc_one')).source.event
+  const selection = { runtime: 'codex', providerId: 'provider', model: 'model', projectId: 'project' }
+  const state = {
+    policy: parseChannelConversationPolicy({ enabled: true }),
+    policyRevision: 1,
+    taskConfigRevision: 2,
+    taskConfig: parseChannelTaskConfig({ permissions: [] }),
+    inputs: { event: { input: { source: { event } }, persisted: true, accepted: true, routed: true } },
+    bindings: {
+      one: { state: 'active', sessionId: 'chat', hostId: 'local', profileId: 'profile', channel: eventThread(event) },
+    },
+  }
+  const base = {
+    store: { snapshot: () => state },
+    agent: { caller: () => undefined, source: () => event, preparation: () => false },
+    tasks: {
+      isBound: () => true,
+      read: async () => ({ application: 'applied', revision: 1, settings: { ...selection, runtime: 'dsh' } }),
+    },
+    metadata: { 'openai/threadId': 'chat', 'openai/turnId': 'turn' },
+  } as unknown as Omit<Parameters<typeof channelAgentSessionAuthority>[0], 'value'>
+  const resolve = () => channelAgentSessionAuthority({ ...base, value: { action: 'resolve', targetRuntime: 'codex' } })
+  expect(await resolve()).toMatchObject({ status: 'rejected' })
+  state.taskConfig = parseChannelTaskConfig({ externalRuntimePermissions: 'runtime-managed', permissions: [] })
+  const origin = await resolve()
+  expect(origin).toMatchObject({ status: 'ok' })
+  const check = {
+    action: 'check',
+    targetRuntime: 'codex',
+    owner: 'owner' in origin ? origin.owner : undefined,
+    taskRevision: 2,
+    policyRevision: 1,
+    selectionRevision: 1,
+    selection,
+  }
+  expect(await channelAgentSessionAuthority({ ...base, value: check }))
+    .toMatchObject({ code: 'CHANNEL_SESSION_SELECTION_DENIED' })
+  state.taskConfig = parseChannelTaskConfig({
+    externalRuntimePermissions: 'runtime-managed',
+    permissions: [{ id: 'owner', effect: 'allow', userIds: ['alice'], fields: ['runtime'], runtimeIds: ['codex'] }],
+  })
+  expect(await channelAgentSessionAuthority({ ...base, value: check })).toMatchObject({ status: 'ok' })
+  state.taskConfig = parseChannelTaskConfig({ permissions: [] })
+  expect(await resolve()).toMatchObject({ status: 'rejected' })
+})

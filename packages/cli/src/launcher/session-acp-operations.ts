@@ -194,6 +194,21 @@ export class SessionAcpOperations {
     return session?.agentOwner === source && session.runtime === selected ? session : undefined
   }
 
+  /** A delegated ACP worker may act only while its exact originating turn remains live. */
+  validDelegation(
+    source: string,
+    turn: string,
+    owner: string,
+    delegation: { readonly session: unknown; readonly token: unknown },
+  ): boolean {
+    if (!identifier(delegation.session) || !identifier(delegation.token)) return false
+    const origin = this.activeOrigins.get(delegation.session)
+    const session = this.sessions.record(delegation.session)
+    return !!origin && origin.source === source && origin.turn === turn && origin.owner === owner
+      && origin.token === delegation.token && session?.agentOwner === owner
+      && this.permitted(source, turn, origin.managedSource === true)
+  }
+
   /** Require independently observed unrestricted Codex permissions before starting an unsandboxed worker. */
   private permitted(source: string, turn: string | undefined, managedSource = false): boolean {
     // A Channel ACP source already runs under the explicitly selected runtime-managed policy.
