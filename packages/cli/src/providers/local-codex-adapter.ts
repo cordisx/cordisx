@@ -383,12 +383,12 @@ export class LocalCodexProviderAdapter implements ProviderConnection {
     }
   }
 
-  async controlSession(input: Parameters<ProviderConnection['controlSession']>[0]) {
+  async controlSession(input: Parameters<ProviderConnection['controlSession']>[0], beforeEffect?: () => boolean) {
     const invalid = this.checkRef(input.session)
     if (invalid !== undefined) return invalid
     try {
       if (input.action === 'delete') {
-        await this.rpc.request('thread/delete', { threadId: input.session.remoteSessionId })
+        await this.rpc.request('thread/delete', { threadId: input.session.remoteSessionId }, undefined, beforeEffect)
         return {
           ok: true as const,
           value: { action: 'delete' as const, session: input.session, deleted: true as const },
@@ -397,7 +397,7 @@ export class LocalCodexProviderAdapter implements ProviderConnection {
       if (input.action === 'archive') {
         const read = await this.readSession(input.session)
         if (!read.ok) return read
-        await this.rpc.request('thread/archive', { threadId: input.session.remoteSessionId })
+        await this.rpc.request('thread/archive', { threadId: input.session.remoteSessionId }, undefined, beforeEffect)
         const { turns: _turns, ...summary } = read.value
         return {
           ok: true as const,
@@ -409,9 +409,14 @@ export class LocalCodexProviderAdapter implements ProviderConnection {
         : input.action === 'fork'
         ? 'thread/fork'
         : 'thread/unarchive'
-      const response = await this.rpc.request<{ thread?: unknown; model?: unknown }>(method, {
-        threadId: input.session.remoteSessionId,
-      })
+      const response = await this.rpc.request<{ thread?: unknown; model?: unknown }>(
+        method,
+        {
+          threadId: input.session.remoteSessionId,
+        },
+        undefined,
+        beforeEffect,
+      )
       const thread = response.thread as AppServerThread
       const id = string(thread?.id)
       if (id === undefined) throw new Error('invalid thread control response')
@@ -511,6 +516,7 @@ export class LocalCodexProviderAdapter implements ProviderConnection {
 
   async controlTurn(
     input: Parameters<ProviderConnection['controlTurn']>[0],
+    beforeEffect?: () => boolean,
   ): Promise<CordisXPlatformResult<CordisXTurnControlOutcome>> {
     const invalid = this.checkRef(input.session)
     if (invalid !== undefined) return invalid
@@ -520,17 +526,27 @@ export class LocalCodexProviderAdapter implements ProviderConnection {
         return failure('turn-not-found', 'No active turn was found for the local Codex session')
       }
       if (input.action === 'steer') {
-        const response = await this.rpc.request<{ turnId?: unknown }>('turn/steer', {
-          threadId: input.session.remoteSessionId,
-          expectedTurnId: turnId,
-          input: [{ type: 'text', text: input.message, text_elements: [] }],
-        })
+        const response = await this.rpc.request<{ turnId?: unknown }>(
+          'turn/steer',
+          {
+            threadId: input.session.remoteSessionId,
+            expectedTurnId: turnId,
+            input: [{ type: 'text', text: input.message, text_elements: [] }],
+          },
+          undefined,
+          beforeEffect,
+        )
         return {
           ok: true,
           value: { action: 'steer', session: input.session, turnId: string(response.turnId) ?? turnId },
         }
       }
-      await this.rpc.request('turn/interrupt', { threadId: input.session.remoteSessionId, turnId })
+      await this.rpc.request(
+        'turn/interrupt',
+        { threadId: input.session.remoteSessionId, turnId },
+        undefined,
+        beforeEffect,
+      )
       return { ok: true, value: { action: 'interrupt', session: input.session, turnId } }
     } catch (error) {
       return diagnostic(error)

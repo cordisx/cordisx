@@ -23,9 +23,9 @@ export function exactProviderAdapter(
     },
     readTask: async input => await connection.readSession(input.session),
     createTask: async (input, fence) => await connection.createSession(input, fence?.isCurrent),
-    controlTask: async input => await connection.controlSession(input),
+    controlTask: async (input, fence) => await connection.controlSession(input, fence?.isCurrent),
     submitTurn: async (input, fence) => await connection.submitTurn(input, fence?.isCurrent),
-    controlTurn: async input => await connection.controlTurn(input),
+    controlTurn: async (input, fence) => await connection.controlTurn(input, fence?.isCurrent),
   }
 }
 

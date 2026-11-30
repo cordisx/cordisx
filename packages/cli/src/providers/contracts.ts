@@ -88,7 +88,10 @@ export interface ProviderConnection {
     /** Host-private AgentLoop policy; public Platform callers cannot set it. */
     readonly approvalPolicy?: 'never' | 'on-request'
   }, beforeEffect?: () => boolean): Promise<CordisXPlatformResult<CordisXSessionSummary>>
-  controlSession(input: CordisXTaskControlInput): Promise<CordisXPlatformResult<CordisXTaskControlOutcome>>
+  controlSession(
+    input: CordisXTaskControlInput,
+    beforeEffect?: () => boolean,
+  ): Promise<CordisXPlatformResult<CordisXTaskControlOutcome>>
   submitTurn(input: {
     readonly session: CordisXPlatformSessionRef
     readonly message: string
@@ -121,7 +124,10 @@ export interface ProviderConnection {
     readonly operationId: string
     readonly operationDigest: string
   }): Promise<CordisXPlatformResult<{ readonly turnId: string }>>
-  controlTurn(input: CordisXTurnControlInput): Promise<CordisXPlatformResult<CordisXTurnControlOutcome>>
+  controlTurn(
+    input: CordisXTurnControlInput,
+    beforeEffect?: () => boolean,
+  ): Promise<CordisXPlatformResult<CordisXTurnControlOutcome>>
   /** Node-only normalized signal source; raw App Server frames never cross this seam. */
   subscribeLifecycle?(listener: (event: ProviderLifecycleSignal) => void): () => void
   close(): Promise<void>

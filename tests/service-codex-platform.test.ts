@@ -145,6 +145,79 @@ it('does not create a task after its authorization is revoked during preparation
   }
 })
 
+it.each(
+  [
+    ['task', 'direct'],
+    ['task', 'exact'],
+    ['turn', 'direct'],
+    ['turn', 'exact'],
+  ] as const,
+)('rechecks a %s control authorization before dispatch through %s routing', async (kind, routing) => {
+  const directory = await mkdtemp(path.join(os.tmpdir(), 'cx-service-control-revoked-'))
+  let release!: () => void
+  let entered!: () => void
+  const preparing = new Promise<void>(resolve => entered = resolve)
+  const resumed = new Promise<void>(resolve => release = resolve)
+  let blocked = true
+  let current = true
+  const nativeRequest = vi.fn(async (method: string, params: Readonly<Record<string, unknown>>) => {
+    if (method === 'thread/read') {
+      if (blocked) {
+        entered()
+        await resumed
+      }
+      return {
+        thread: {
+          id: params.threadId,
+          cwd: directory,
+          modelProvider: 'provider',
+          model: 'model',
+          turns: [{ id: 'turn', status: 'inProgress', items: [] }],
+        },
+      }
+    }
+    if (method === 'thread/archive' || method === 'turn/interrupt') return {}
+    throw new Error('unexpected request')
+  })
+  const platform = createServiceCodexPlatform({
+    backend: {
+      models: async () => ({ providers: [{ providerId: 'provider', models: [{ id: 'model', label: 'Model' }] }] }),
+      nativeRequest: nativeRequest as never,
+    },
+    stateDirectory: directory,
+    generation: 'owner',
+  })
+  const session = { providerId: 'provider', remoteSessionId: 'task' }
+  const fence = { isCurrent: () => current, source: 'web' as const }
+  const control = async () => {
+    const call = async (adapter: Pick<typeof platform, 'controlTask' | 'controlTurn'>) =>
+      kind === 'task'
+        ? await adapter.controlTask({ session, action: 'archive' }, fence)
+        : await adapter.controlTurn({ session, action: 'interrupt' }, fence)
+    return routing === 'direct'
+      ? await call(platform)
+      : await platform.withExactProviderGeneration!('provider', async adapter => await call(adapter))
+  }
+  try {
+    const pending = control()
+    await preparing
+    current = false
+    blocked = false
+    release()
+    expect(await pending).toMatchObject({ ok: false })
+    expect(nativeRequest.mock.calls.map(([method]) => method)).toEqual(['thread/read'])
+    current = true
+    expect(await control()).toMatchObject({ ok: true })
+    expect(nativeRequest.mock.calls.map(([method]) => method)).toContain(
+      kind === 'task' ? 'thread/archive' : 'turn/interrupt',
+    )
+  } finally {
+    release()
+    await platform.close()
+    await rm(directory, { recursive: true, force: true })
+  }
+})
+
 it('fences an old task lease when its shared backend is replaced', async () => {
   const directory = await mkdtemp(path.join(os.tmpdir(), 'cx-service-generation-'))
   let instance: string | undefined = 'first'

@@ -248,7 +248,7 @@ export function createServiceCodexPlatform(input: {
     ) =>
       isChannelExternalSession(value.session.remoteSessionId)
         ? await continueExternal(owner, value, fence)
-        : await base.controlTask(value),
+        : await base.controlTask(value, fence),
     submitTurn: async (
       value: Parameters<CordisXExactProviderAdapter['submitTurn']>[0],
       fence?: CordisXPlatformMutationFence,
@@ -262,7 +262,7 @@ export function createServiceCodexPlatform(input: {
     ) =>
       isChannelExternalSession(value.session.remoteSessionId)
         ? await controlExternal(owner, value, fence)
-        : await base.controlTurn(value),
+        : await base.controlTurn(value, fence),
   })
   return {
     status: () => {
@@ -321,10 +321,18 @@ export function createServiceCodexPlatform(input: {
         ? await fleet.withExactProviderGeneration(value.model.providerId, adapter => adapter.createTask(value, fence))
         : await fleet.createTask(value)
     },
-    controlTask: async (value, fence) =>
-      isChannelExternalSession(value.session.remoteSessionId)
-        ? await continueExternal(input.externalTasks?.(), value, fence)
-        : await (await ensure()).controlTask(value),
+    controlTask: async (value, fence) => {
+      if (isChannelExternalSession(value.session.remoteSessionId)) {
+        return await continueExternal(input.externalTasks?.(), value, fence)
+      }
+      const fleet = await ensure()
+      return fence
+        ? await fleet.withExactProviderGeneration(
+          value.session.providerId,
+          adapter => adapter.controlTask(value, fence),
+        )
+        : await fleet.controlTask(value)
+    },
     submitTurn: async (value, fence) => {
       if (isChannelExternalSession(value.session.remoteSessionId)) {
         return await submitExternal(input.externalTasks?.(), value, fence)
@@ -334,10 +342,18 @@ export function createServiceCodexPlatform(input: {
         ? await fleet.withExactProviderGeneration(value.session.providerId, adapter => adapter.submitTurn(value, fence))
         : await fleet.submitTurn(value)
     },
-    controlTurn: async (value, fence) =>
-      isChannelExternalSession(value.session.remoteSessionId)
-        ? await controlExternal(input.externalTasks?.(), value, fence)
-        : await (await ensure()).controlTurn(value),
+    controlTurn: async (value, fence) => {
+      if (isChannelExternalSession(value.session.remoteSessionId)) {
+        return await controlExternal(input.externalTasks?.(), value, fence)
+      }
+      const fleet = await ensure()
+      return fence
+        ? await fleet.withExactProviderGeneration(
+          value.session.providerId,
+          adapter => adapter.controlTurn(value, fence),
+        )
+        : await fleet.controlTurn(value)
+    },
     withExactProviderGeneration: async (providerId, operation) => {
       const owner = input.externalTasks?.()
       const hasExternal = owner?.externalTaskSummaries().some(task => task.ref.providerId === providerId) === true

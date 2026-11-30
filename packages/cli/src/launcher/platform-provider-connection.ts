@@ -178,10 +178,13 @@ export function providerConnection(input: {
         return boundaryFailure(error)
       }
     },
-    controlSession: async request => {
+    controlSession: async (request, beforeEffect) => {
       if (!supports('sessions.control')) return unsupported('sessions.control')
       try {
         const session = projection.inputSession(request.session)
+        if (beforeEffect && !beforeEffect()) {
+          return { ok: false, error: { code: 'adapter-unavailable', message: 'Task authorization changed' } }
+        }
         const result = await adapter.sessions.control({ ...request, session })
         assertProviderResult(result, value => {
           if (request.action === 'delete') assertProviderDeleted(value)
@@ -270,9 +273,12 @@ export function providerConnection(input: {
         return boundaryFailure(error)
       }
     },
-    controlTurn: async request => {
+    controlTurn: async (request, beforeEffect) => {
       if (!supports('turns.control')) return unsupported('turns.control')
       try {
+        if (beforeEffect && !beforeEffect()) {
+          return { ok: false, error: { code: 'adapter-unavailable', message: 'Task authorization changed' } }
+        }
         const result = await adapter.turns.control({
           action: request.action,
           session: projection.inputSession(request.session),
