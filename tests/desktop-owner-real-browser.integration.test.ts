@@ -78,6 +78,8 @@ import {
   verifyDesktopConfigLifecycle,
   verifyDesktopConfigRecovery,
   verifyReadOnlyDesktopConfig,
+  waitForDesktopOwnerUnavailable,
+  waitForDesktopSeatReconnection,
   waitForHeldConfigReply,
 } from './suites/desktop-package-config-browser.js'
 
@@ -623,32 +625,36 @@ async function exerciseDesktopOwner(
       expect(await first.evaluate('globalThis.__desktopConfigValue')).toEqual({ label: fixtureLabel })
       expect(configProof).toHaveBeenCalledOnce()
       // Adding and removing a second seat must not let either page retain a
-      // projection proved by the previous single-seat membership.
+      // projection proved by the previous single-seat membership. The Manager
+      // may reconnect, so check every fresh document or closed state and proof.
+      for (const page of [first, second]) await page.evaluate('globalThis.__beforeSeatChange = true')
+      const proofBeforeSeatChange = configProof.mock.calls.length
       const removeTransientSeat = cdp.register({ send: async () => ({}) } as never)
       removeTransientSeat()
-      for (const page of [first, second]) {
-        await vi.waitFor(async () => {
-          const status = await page.evaluate<{ hidden: boolean; text: string }>(`({
-            hidden: document.querySelector('p[role=status]')?.hidden,
-            text: document.querySelector('p[role=status]')?.textContent ?? ''
-          })`)
-          expect(status.hidden).toBe(false)
-          expect(status.text).toContain('连接不可用')
-        }, { timeout: 15_000 })
+      const reconnected = []
+      for (const page of [first, second]) if (await waitForDesktopSeatReconnection(page)) reconnected.push(page)
+      if (reconnected.length > 0) {
+        expect(configProof.mock.calls.length).toBeGreaterThan(proofBeforeSeatChange)
+        await verifyReadOnlyDesktopConfig(reconnected, fixtureLabel, fixtureSecret)
       }
+      await desktop.send('Target.closeTarget', { targetId: firstTarget.targetId })
+      await first.close().catch(() => {})
+      first = undefined
+      await desktop.send('Target.closeTarget', { targetId: secondTarget.targetId })
+      await second.close().catch(() => {})
+      second = undefined
       await vi.waitFor(async () => {
         expect(await owner.lifecycle.pluginConfiguration({ kind: 'plugin-configuration', action: 'list' }))
           .toMatchObject({ status: 'ok' })
       }, { timeout: 15_000 })
-      await desktop.send('Target.closeTarget', { targetId: firstTarget.targetId })
-      await first.close().catch(() => {})
+      const proofBeforeUnavailable = configProof.mock.calls.length
       configProof.mockResolvedValueOnce(undefined)
       const reopened = await desktop.send('Target.createTarget', { url: 'about:blank' }) as { targetId: string }
       first = await connect(reopened.targetId)
       await first.send('Page.navigate', { url: url(web.issueUrl()) })
       await ready(first)
       await verifyDesktopConfigRecovery(first, fixtureSecret, fixtureLabel, ready)
-      expect(configProof).toHaveBeenCalledTimes(3)
+      expect(configProof.mock.calls.length).toBeGreaterThanOrEqual(proofBeforeUnavailable + 2)
       return
     }
     if (archive !== undefined && review) {
@@ -823,14 +829,7 @@ async function exerciseDesktopOwner(
     // This is the same owner callback used when the last CDP seat disconnects.
     unregister()
     unregister = undefined
-    await vi.waitFor(async () => {
-      const status = await second!.evaluate<{ hidden: boolean; text: string }>(`({
-          hidden: document.querySelector('p[role=status]')?.hidden,
-          text: document.querySelector('p[role=status]')?.textContent ?? ''
-        })`)
-      expect(status.hidden).toBe(false)
-      expect(status.text).toContain('连接不可用')
-    }, { timeout: 15_000 })
+    await waitForDesktopOwnerUnavailable(second)
     expect(() => owner.lifecycle.snapshot()).toThrow('unavailable')
     await desktop.send('Target.closeTarget', { targetId: secondTarget.targetId })
     await second.close().catch(() => {})

@@ -29,6 +29,15 @@ export async function verifyDesktopSharedModelServices(first: CdpClient, second:
     expect(await first.evaluate('getComputedStyle(document.querySelector(".cxmc-editor-actions")).display'))
       .toBe('flex')
   }, { timeout: 10_000 })
+  await first.evaluate(`(() => {
+    const toggle = document.querySelector('[data-config-path="forCodex"] [role="switch"]')
+    if (!toggle) throw new Error('Codex protocol switch is unavailable')
+    toggle.click()
+  })()`)
+  await vi.waitFor(async () => {
+    expect(await first.evaluate('Boolean(document.querySelector(".cxmc-editor [data-config-path=codexModels] input"))'))
+      .toBe(true)
+  }, { timeout: 10_000 })
   for (
     const [field, value] of [
       ['id', 'desktop-fixture'],

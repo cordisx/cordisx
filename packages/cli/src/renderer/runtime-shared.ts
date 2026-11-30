@@ -841,6 +841,9 @@ export function createController(item: RuntimeBrowserPlugin, pluginConsole: Plug
     ) {
       throw new Error('isolated artifact requires an authoritative isolated-worker manifest')
     }
+    // Unsupported configured entries use a disabled projection to avoid
+    // loading their code; disabled installed packages retain their true state.
+    const standaloneUnavailable = item.standaloneUnavailable && (item.enabled || item.package === undefined)
     return {
       item: boundItem,
       identity,
@@ -848,14 +851,14 @@ export function createController(item: RuntimeBrowserPlugin, pluginConsole: Plug
       activation,
       principalLive: true,
       manifest,
-      status: !item.enabled
-        ? 'configured-disabled'
-        : item.standaloneUnavailable
+      status: standaloneUnavailable
         ? 'failed'
+        : !item.enabled
+        ? 'configured-disabled'
         : (!isolated && module === undefined)
         ? 'configured-disabled'
         : 'active',
-      ...(item.enabled && item.standaloneUnavailable
+      ...(standaloneUnavailable
         ? { error: 'This plugin is not yet available in the standalone Manager.' }
         : {}),
     }

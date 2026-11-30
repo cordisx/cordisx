@@ -81,7 +81,7 @@ it('runs the production CLI and installed backend without Desktop, then reaps bo
     })
     expect(JSON.parse(await cmd('codex', 'capabilities', '--profile', profile))).toMatchObject({
       status: 'ok',
-      capabilities: { modelServices: true, providerCatalog: false, executionSettings: true },
+      capabilities: { modelServices: true, providerCatalog: true, executionSettings: true },
     })
     expect(JSON.parse(await cmd('codex', 'defaults', 'get', '--profile', profile))).toMatchObject({
       scope: 'creation-defaults',

@@ -8,8 +8,10 @@ const matrix = { project: projects }
 if (EVENT === 'push' || FULL === 'true' || NODE_ALL === 'true') {
   matrix.exclude = [{ project: 'integration' }]
   matrix.include = [
-    { project: 'integration', shard: '1/2', shard_id: '1' },
-    { project: 'integration', shard: '2/2', shard_id: '2' },
+    { project: 'integration', shard: '1/4', shard_id: '1' },
+    { project: 'integration', shard: '2/4', shard_id: '2' },
+    { project: 'integration', shard: '3/4', shard_id: '3' },
+    { project: 'integration', shard: '4/4', shard_id: '4' },
   ]
 }
 

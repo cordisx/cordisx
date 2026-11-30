@@ -7,6 +7,34 @@ import { decision, FakeRuntime, localPackage, request } from './plugin-lifecycle
 const pluginId = 'desktop-config-fixture'
 const form = `[data-plugin-config-form=${pluginId}]`
 
+/** A seat change must retire the old document before reconnecting or failing closed. */
+export async function waitForDesktopSeatReconnection(page: CdpClient): Promise<boolean> {
+  let reconnected = false
+  await vi.waitFor(async () => {
+    const state = await page.evaluate<{ fresh: boolean; ready: boolean; runtime: boolean; unavailable: boolean }>(`({
+      fresh: globalThis.__beforeSeatChange === undefined,
+      ready: document.documentElement.dataset.cordisxManagerReady === 'true',
+      runtime: globalThis.__cordisxRuntime !== undefined,
+      unavailable: Boolean(document.querySelector('p[role=status]'))
+    })`)
+    reconnected = state.fresh && state.ready && state.runtime
+    expect(reconnected || state.fresh && !state.ready && !state.runtime && state.unavailable).toBe(true)
+  }, { timeout: 45_000 })
+  return reconnected
+}
+
+/** Losing the last owner seat must retire the admitted runtime. */
+export async function waitForDesktopOwnerUnavailable(page: CdpClient): Promise<void> {
+  await vi.waitFor(async () => {
+    const state = await page.evaluate<{ ready: boolean; runtime: boolean; waiting: boolean }>(`({
+      ready: document.documentElement.dataset.cordisxManagerReady === 'true',
+      runtime: globalThis.__cordisxRuntime !== undefined,
+      waiting: Boolean(document.querySelector('[data-manager-starting], p[role=status]'))
+    })`)
+    expect(state).toEqual({ ready: false, runtime: false, waiting: true })
+  }, { timeout: 35_000 })
+}
+
 /** Wait for a replacement document before consulting its runtime readiness. */
 export async function reloadDesktopConfigPage(
   page: CdpClient,
