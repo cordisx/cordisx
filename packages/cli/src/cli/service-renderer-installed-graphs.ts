@@ -48,6 +48,7 @@ export async function prepareServiceRendererInstalledGraphs(input: {
   readonly plugins: readonly CordisXPluginActivationItemV1[]
   readonly unprojectedConfigIds: ReadonlySet<string>
   readonly managedServiceUIAvailable: boolean
+  readonly ownerChannel?: (item: CordisXPluginActivationItemV1) => boolean
   readonly leases: PluginGenerationGraphLease[]
   readonly server: () => Promise<PluginGenerationArtifactServer>
   readonly current: () => boolean
@@ -65,7 +66,7 @@ export async function prepareServiceRendererInstalledGraphs(input: {
     if (!value.supported || input.unprojectedConfigIds.has(item.id)) {
       // A supported managed backend remains owned and running independently;
       // an unavailable browser configuration only omits its Manager graph.
-      if (item.enabled && !value.safeToOmit && !value.supported) {
+      if (item.enabled && !value.safeToOmit && !value.supported && input.ownerChannel?.(item) !== true) {
         throw new Error('renderer-bootstrap-plugin-unsupported')
       }
       unavailable.add(item.id)

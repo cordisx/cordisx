@@ -36,6 +36,7 @@ import {
   unavailableConfiguredPlugin,
 } from './service-renderer-configured-plugin.js'
 import { ServiceRendererIdentityProjection } from './service-renderer-identity.js'
+import { type InstalledChannelOwner, installedChannelOwnerMatches } from './service-renderer-installed-channel.js'
 import { allowsManagementWrite } from './service-renderer-management-projection.js'
 import { serviceRendererManagementEntry } from './service-renderer-management-entry.js'
 import type { ManagerOriginFence } from './manager-origin-fence.js'
@@ -126,6 +127,8 @@ export class ServiceRendererBootstrap {
       readonly dynamicManagedServiceUI?: boolean
       /** Owner-selected experimental, read-only configured Channel composition. */
       readonly experimentalConfiguredChannel?: ConfiguredChannel
+      /** Installed Channel may remain service-owned when its Web graph is unavailable. */
+      readonly installedChannelOwner?: () => InstalledChannelOwner | undefined
       /** The production owner also supplied the coordinated Channel configuration bridge. */
       readonly experimentalChannelServiceConfig?: boolean
       /** The owner also supplied the coordinated connection-control bridge. */
@@ -252,16 +255,13 @@ export class ServiceRendererBootstrap {
   usesPermissionProof(proof: ManagerPermissionProofAuthority): boolean {
     return !this.closed && this.input.permissionProof === proof
   }
-
   private current(rendererId: string, entry: Entry): boolean {
     return !this.closed && !entry.stale && this.entries.get(rendererId) === entry && !entry.peer.closed
       && this.input.participants.peer(rendererId) === entry.peer
   }
-
   private async policies(): Promise<readonly CordisXPersistedPermissionPolicyRecord[]> {
     return await loadServicePermissionPolicies(this.input.configPath, this.input.profileId)
   }
-
   private async profileInputs(snapshot: Snapshot): Promise<Map<string, string>> {
     return await readOwnerProfileInputs(this.input, this.ownerStartupConfig, snapshot)
   }
@@ -569,6 +569,7 @@ export class ServiceRendererBootstrap {
           plugins: snapshot.active.plugins,
           unprojectedConfigIds: initialConfigs.unavailable,
           managedServiceUIAvailable: this.managedServiceUI !== undefined,
+          ownerChannel: item => installedChannelOwnerMatches(item, this.input.installedChannelOwner?.()),
           leases,
           server: async () => await this.input.lifecycle.artifactServer(),
           current: () => this.current(rendererId, entry),
@@ -743,6 +744,8 @@ export class ServiceRendererBootstrap {
             context,
             isCurrent: () => this.current(rendererId, entry),
             dynamicManagedServiceUI: this.input.dynamicManagedServiceUI === true,
+            allowUnavailableService: (item, plugin) =>
+              installedChannelOwnerMatches(item, this.input.installedChannelOwner?.(), plugin),
           })
           entry.identity = identity
           entry.identityContext = context
@@ -914,7 +917,6 @@ export class ServiceRendererBootstrap {
       unchanged: async entry => await this.unchanged(context.rendererId, entry),
     })
   }
-
   allowsManagementWrite(context: ManagerRendererChannelContext, operation: PluginManagementRpcOperation): boolean {
     return allowsManagementWrite(this.managementEntry(context), operation)
   }
@@ -942,11 +944,9 @@ export class ServiceRendererBootstrap {
 
   readonly reservePackageConfig = (origin: ManagerOriginFence, pluginId: string) =>
     this.lifecycleHandoff.reservePackageConfig(origin, pluginId)
-
   canProjectLifecycle(identity: RendererAttachmentIdentity): boolean {
     return this.lifecycleHandoff.canProject(identity)
   }
-
   async projectLifecycleMutation(
     mutation: PluginRuntimeMutation,
     identity: RendererAttachmentIdentity,

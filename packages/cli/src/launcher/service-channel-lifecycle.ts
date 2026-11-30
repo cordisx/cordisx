@@ -44,6 +44,11 @@ export class ServiceChannelLifecycle {
     this.onFinalized = handler
   }
 
+  /** The owner uses this only to verify the current service generation. */
+  currentPlugin(): CordisXConfigPlugin {
+    return this.current
+  }
+
   preflight(input: PluginRuntimePreflight): void {
     const previous = selected(input.previous), candidate = selected(input.candidate)
     if (isDeepStrictEqual(previous, candidate)) return

@@ -657,6 +657,14 @@ export async function runServiceOwner(runtime: CordisXCliRuntime): Promise<void>
           protectProfileInputs,
           serviceOwnerBundledChannel,
           dynamicManagedServiceUI: true,
+          ...(channel?.channelLifecycle && channel.managerChannelOwner
+            ? {
+              installedChannelOwner: () => ({
+                plugin: channel!.channelLifecycle!.currentPlugin(),
+                service: channel!.managerChannelOwner!.service,
+              }),
+            }
+            : {}),
           experimentalInstalledPermissionPolicy: rendererPermissionProof !== undefined
             && rendererPermissionConsumers !== undefined,
           experimentalConfiguredPluginPermissionPolicy: rendererPermissionProof !== undefined

@@ -112,6 +112,8 @@ export class ServiceRendererIdentityProjection {
       readonly context: ManagerRendererChannelContext
       readonly isCurrent: (context: ManagerRendererChannelContext) => boolean
       readonly dynamicManagedServiceUI?: boolean
+      /** Owner-only proof for a running service that Web exposes as settings-only. */
+      readonly allowUnavailableService?: (item: CordisXPluginActivationItemV1, plugin: CordisXConfigPlugin) => boolean
     },
   ) {
     this.context = Object.freeze({ ...input.context })
@@ -172,6 +174,7 @@ export class ServiceRendererIdentityProjection {
       !this.current(context) || this.plugins.has(captured.id) || this.aliases.size >= 256
       || (options.unavailable
         ? captured.enabled && !inspected.safeToOmit && !inspected.supported
+          && this.input.allowUnavailableService?.(captured, plugin) !== true
         : !inspected.supported)
       || plugin.id !== captured.id || plugin.enabled !== captured.enabled || !plugin.package
       || plugin.entry !== stagedPluginModulePath(this.input.homeDir, captured.digest)

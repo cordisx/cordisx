@@ -5,6 +5,7 @@ import path from 'node:path'
 import { expect, vi } from 'vitest'
 import { SIMULATOR_CHANNEL_SERVICE_CONFIG } from '../../packages/channel-runtime/src/simulator.js'
 import { ServiceRendererBootstrap } from '../../packages/cli/src/cli/service-renderer-bootstrap.js'
+import type { InstalledChannelOwner } from '../../packages/cli/src/cli/service-renderer-installed-channel.js'
 import type { OwnerAdapterSessions } from '../../packages/cli/src/cli/owner-adapter-sessions.js'
 import type { DesktopManagerConfigProjection } from '../../packages/cli/src/cli/desktop-manager-config-projection.js'
 import { createConfiguredChannelOwner } from '../../packages/cli/src/cli/configured-channel-owner.js'
@@ -110,6 +111,12 @@ export async function fixture(
     projectPluginConfig?: Pick<DesktopManagerConfigProjection, 'project' | 'clear'>
     selectedConfiguredPlugins?: ConstructorParameters<typeof ServiceRendererBootstrap>[0]['selectedConfiguredPlugins']
     nativeSessions?: () => OwnerAdapterSessions | undefined
+    installedChannel?: (input: {
+      homeDir: string
+      profileId: string
+      generation: string
+      store: PluginActivationStore
+    }) => Promise<InstalledChannelOwner>
   } = {},
 ) {
   const root = await mkdtemp(path.join(os.tmpdir(), 'cx-service-bootstrap-'))
@@ -365,6 +372,7 @@ export async function fixture(
     },
   })
   const store = new PluginActivationStore(homeDir, profileId, generation)
+  const installedChannel = await options.installedChannel?.({ homeDir, profileId, generation, store })
   const managed = createProductionManagedServiceLifecycle({
     runtime: lifecycle,
     homeDir,
@@ -465,6 +473,7 @@ export async function fixture(
     managedServiceUI: managedUI,
     dynamicManagedServiceUI: options.dynamicManagedServiceUI === true,
     protectProfileInputs: options.protectProfileInputs === true,
+    ...(installedChannel === undefined ? {} : { installedChannelOwner: () => installedChannel }),
     ...(options.selectedConfiguredPlugins === undefined
       ? {}
       : { selectedConfiguredPlugins: options.selectedConfiguredPlugins }),
@@ -734,6 +743,7 @@ export async function fixture(
     leaseReady,
     releaseLease,
     configuredChannel,
+    installedChannel,
     credentialValues,
     channelCredentialsEnabled: options.channelCredentials === true,
     setCredentialCleanupFailure(value: boolean) {
@@ -754,6 +764,7 @@ export async function fixture(
       await lifecycle.close()
       await managed.dispose()
       await configuredChannel?.service.dispose()
+      await installedChannel?.service.dispose()
       if (!options.preserveRoot) {
         const digests = await readdir(path.join(homeDir, 'packages', 'sha256')).catch(() => [])
         await Promise.all(digests.map(async digest => await removeStagedPluginPackage(homeDir, `sha256:${digest}`)))
