@@ -17,18 +17,7 @@ import { readSettledPackageInputs } from './service-renderer-profile-inputs.js'
 import { isServiceRendererVisualManifest } from './service-renderer-visual-manifest.js'
 import { isServiceRendererOptionalSessionManifest } from './service-renderer-optional-session-manifest.js'
 import { isServiceRendererModelManifest } from './service-renderer-model-manifest.js'
-
-// Initial managed graphs may declare these capabilities as optional; their
-// operations still require an owner-backed bridge and an explicit grant.
-const unavailablePlatformCapabilities = new Set([
-  'models.read',
-  'tasks.catalog.read',
-  'tasks.content.read',
-  'tasks.create',
-  'tasks.control',
-  'turns.submit',
-  'turns.control',
-])
+import { isServiceRendererManagedManifest } from './service-renderer-managed-manifest.js'
 
 /** Private owner→sidecar only. URLs carry an upstream lease secret. */
 export interface ServiceRendererPrivateGraph {
@@ -190,22 +179,13 @@ async function inspectRendererPackage(
   const managedVersion = manifest.$schema === CORDISX_PLUGIN_MANIFEST_SCHEMA_V14 && manifest.schemaVersion === 14
     || manifest.$schema === CORDISX_PLUGIN_MANIFEST_SCHEMA_V15 && manifest.schemaVersion === 15
     || manifest.$schema === CORDISX_PLUGIN_MANIFEST_SCHEMA_V16 && manifest.schemaVersion === 16
-  const managed = allowReadOnlyManaged && managedVersion
-    && manifest.services.some(service => service.kind === 'managed-backend')
-    && manifest.services.every(service =>
-      (service.kind === 'managed-backend' || service.kind === 'platform-provider') && service.owner === 'host'
-    )
+  const managed = allowReadOnlyManaged && managedVersion && isServiceRendererManagedManifest(manifest, item.id)
     && staged.serviceModules.length === manifest.services.length
     && manifest.services.every(service =>
       staged.serviceModules.filter(module => attachmentEqual(module.declaration, service)).length === 1
     )
   const supported = (legacy || managed || visual || optionalSessions || reads)
-    && !(legacy
-      ? manifest.capabilities.length !== 0
-      : managed && manifest.capabilities.some(capability =>
-        capability.name !== 'ui.extension-points.render'
-        && (capability.required !== false || !unavailablePlatformCapabilities.has(capability.name))
-      ))
+    && (!legacy || manifest.capabilities.length === 0)
     && staged.entityTemplates.length === 0 && (staged.documents?.length ?? 0) === 0
     && staged.browserArtifact !== undefined
   const safeToOmit = (!('services' in manifest) || manifest.services.length === 0)

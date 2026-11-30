@@ -6,6 +6,22 @@ import {
   unavailableOptionalVisualCapabilities,
 } from './service-renderer-optional-session-manifest.js'
 
+/** Only capabilities backed by the service's scoped Platform bridge can run in Web. */
+export function isServiceRendererPlatformDeclaration(
+  capability: { readonly name: string; readonly scope: object },
+): boolean {
+  return isRuntimeExactRequestDeclaration(capability)
+    ? serviceRendererReviewedInstallCapabilities.has(capability.name)
+    : capability.name === 'models.read'
+    ? Object.keys(capability.scope).every(key => key === 'providers')
+    : capability.name === 'tasks.catalog.read'
+    ? Object.keys(capability.scope).every(key => ['providers', 'cwdRoots', 'sessions'].includes(key))
+    : capability.name === 'tasks.create'
+    ? Object.keys(capability.scope).every(key => ['providers', 'cwdRoots'].includes(key))
+    : serviceRendererReviewedInstallCapabilities.has(capability.name)
+      && Object.keys(capability.scope).every(key => ['providers', 'cwdRoots', 'sessions'].includes(key))
+}
+
 /** Require only operations with an owner-backed Web path; writes remain unavailable during staging. */
 export function isServiceRendererModelManifest(value: unknown, pluginId: string): boolean {
   try {
@@ -17,19 +33,10 @@ export function isServiceRendererModelManifest(value: unknown, pluginId: string)
     if (manifest.schemaVersion === 1 || manifest.services.length !== 0) return false
     return manifest.capabilities.some(capability => serviceRendererReviewedInstallCapabilities.has(capability.name))
       && manifest.capabilities.every(capability =>
-        isRuntimeExactRequestDeclaration(capability)
-          ? serviceRendererReviewedInstallCapabilities.has(capability.name)
-          : capability.name === 'models.read'
-          ? Object.keys(capability.scope).every(key => key === 'providers')
-          : capability.name === 'tasks.catalog.read'
-          ? Object.keys(capability.scope).every(key => ['providers', 'cwdRoots', 'sessions'].includes(key))
-          : capability.name === 'tasks.create'
-          ? Object.keys(capability.scope).every(key => ['providers', 'cwdRoots'].includes(key))
-          : serviceRendererReviewedInstallCapabilities.has(capability.name)
-          ? Object.keys(capability.scope).every(key => ['providers', 'cwdRoots', 'sessions'].includes(key))
-          : capability.name === 'ui.extension-points.render'
-            || capability.required === false && (unavailableOptionalAgentCapabilities.has(capability.name)
-                || unavailableOptionalVisualCapabilities.has(capability.name))
+        isServiceRendererPlatformDeclaration(capability)
+        || capability.name === 'ui.extension-points.render'
+        || capability.required === false && (unavailableOptionalAgentCapabilities.has(capability.name)
+            || unavailableOptionalVisualCapabilities.has(capability.name))
       )
   } catch {
     return false

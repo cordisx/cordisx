@@ -98,6 +98,7 @@ export async function stageServiceModePlugin(
     readonly channelExact?: boolean
     readonly expectedConfigMarker?: string
     readonly uiPoints?: readonly string[]
+    readonly requiredModels?: boolean
     readonly authentication?: boolean
     readonly logout?: boolean
     readonly nodeConfig?: boolean
@@ -206,6 +207,7 @@ export async function prepare(ctx, input) {
         required: true,
         scope: { extensionPoints: options.uiPoints },
       }]),
+      ...(options.requiredModels ? [{ name: 'models.read', required: true, scope: { providers: ['codex'] } }] : []),
       ...(options.channelExact
         ? [{
           name: 'channel.accounts.connect',
@@ -313,7 +315,10 @@ export async function prepare(ctx, input) {
     ...identity,
     target: { kind: 'candidate', candidateId: staged.candidateId },
   })
-  if (!plan || options.uiPoints === undefined && plan.declarations.some(declaration => declaration.decisionRequired)) {
+  if (
+    !plan || options.uiPoints === undefined && !options.requiredModels
+      && plan.declarations.some(declaration => declaration.decisionRequired)
+  ) {
     throw new Error('Unexpected fixture permission review')
   }
   const applied = await coordinator.applyPermissionReviewV4({

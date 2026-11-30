@@ -9,6 +9,7 @@ import { ownerDeclaredHostDomPolicy, ownerDeclaredRuntimePolicy } from './owner-
 import { isHostDomPermissionCapability, normalizePermissionPolicyRecordV4 } from '../permission-model-v4.js'
 import { isPermissionPolicyRecordV4 } from '../permission-persistence.js'
 import { isServiceRendererModelManifest } from './service-renderer-model-manifest.js'
+import { isServiceRendererManagedManifest } from './service-renderer-managed-manifest.js'
 import { serviceRendererReviewedInstallCapabilities } from '../service-renderer-capabilities.js'
 
 export type ReviewedRuntimePolicy = {
@@ -48,6 +49,7 @@ export async function reviewedRuntimePolicy(input: {
     staged.identitySource !== decision.identity.source || staged.manifest.id !== item.id
     || staged.manifest.version !== item.version || input.requireWebGraph
       && !isServiceRendererModelManifest(staged.manifest.runtimeManifest, item.id)
+      && !isServiceRendererManagedManifest(staged.manifest.runtimeManifest, item.id)
     || !input.current()
   ) throw new Error('renderer-reviewed-model-policy-unavailable')
   const records = selected.map(choice => {

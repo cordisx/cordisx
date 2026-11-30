@@ -248,7 +248,7 @@ it.each(['commit', 'rollback'] as const)(
         true,
         'https://example.test/new-service',
         'export function apply() {}',
-        { pluginId: 'fixture-extra' },
+        { pluginId: 'fixture-extra', requiredModels: true },
       )
       const installRevision = f.lifecycle.snapshot().active.revision
       const inspected = await f.coordinator.handle({
@@ -268,11 +268,21 @@ it.each(['commit', 'rollback'] as const)(
         target: { kind: 'candidate' as const, candidateId: inspected.candidateId! },
       }
       const installPlan = (await f.coordinator.permissionReviewPlanV4(installReview))!
+      expect(installPlan.declarations).toEqual(expect.arrayContaining([
+        expect.objectContaining({ capability: 'models.read', required: true, decisionRequired: true }),
+      ]))
       const installed = await f.coordinator.applyPermissionReviewV4({
         ...installReview,
-        decision: allowedDecisionV4(installPlan),
-      })
-      expect(installed, JSON.stringify(installed)).toMatchObject({ outcome: 'applied' })
+        decision: {
+          ...allowedDecisionV4(installPlan),
+          decisions: allowedDecisionV4(installPlan).decisions.map(choice => ({ ...choice, decision: 'allow-once' })),
+        },
+      }).catch(error => error)
+      expect(
+        installed,
+        JSON.stringify({ installed, methods, acknowledgements, pumpError, projectionErrors, peerErrors }),
+      )
+        .toMatchObject({ outcome: 'applied' })
       expect(f.lifecycle.snapshot().active.plugins.find(item => item.id === 'fixture-extra')?.enabled).toBe(true)
       expect(await f.call({ action: 'status' })).toMatchObject({ value: { current: true } })
       expect(

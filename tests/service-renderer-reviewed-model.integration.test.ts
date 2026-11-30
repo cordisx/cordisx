@@ -1,5 +1,5 @@
 import { createHash, webcrypto } from 'node:crypto'
-import { readFile, writeFile } from 'node:fs/promises'
+import { mkdir, readdir, readFile, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { expect, it } from 'vitest'
@@ -13,6 +13,7 @@ import { createServiceRendererModels } from '../packages/cli/src/cli/service-ren
 import { createServiceRendererTasks } from '../packages/cli/src/cli/service-renderer-tasks.js'
 import { loadHomeConfig } from '../packages/cli/src/config/home-config.js'
 import { PLUGIN_PACKAGE_SCHEMA_V13 } from '../packages/cli/src/launcher/packages/manifest.js'
+import { removeStagedPluginPackage } from '../packages/cli/src/launcher/plugin-package.js'
 import type { ManagerRendererChannel } from '../packages/cli/src/cli/manager-renderer-sessions.js'
 import { createStandalonePermissionSigner } from '../packages/cli/src/independent-manager/standalone-permission-signer.js'
 import { BrowserPlatformModelsBridge } from '../packages/cli/src/renderer/platform-models-binding.js'
@@ -28,6 +29,7 @@ import {
 import { CORDISX_PLUGIN_ID, CORDISX_PLUGIN_SOURCE } from '../packages/cli/src/renderer/service.js'
 import type { DeferredPermissionDecision } from '../packages/cli/src/permission-deferral.js'
 import { fixture } from './fixtures/service-renderer-bootstrap-fixture.js'
+import { stageServiceModePlugin } from './fixtures/service-mode-plugin.js'
 import { localPackageV4, localPackageV5 } from './suites/plugin-lifecycle.fixtures.js'
 import { CORDISX_PLUGIN_MANIFEST_SCHEMA_V13 } from '../packages/cli/src/runtime-exact-request-permissions.js'
 
@@ -110,6 +112,8 @@ it.each(
     { choice: 'allow-persistent', failAdoption: false, version: 4 },
     { choice: 'allow-once', failAdoption: false, version: 13 },
     { choice: 'allow-persistent', failAdoption: false, version: 13 },
+    { choice: 'allow-once', failAdoption: false, version: 15 },
+    { choice: 'allow-persistent', failAdoption: false, version: 15 },
     { choice: 'allow-once', taskChoice: 'allow-once', failAdoption: false, version: 5 },
     { choice: 'allow-persistent', taskChoice: 'allow-persistent', failAdoption: false, version: 5 },
     { choice: 'allow-persistent', taskChoice: 'allow-once', failAdoption: false, version: 5 },
@@ -152,6 +156,7 @@ it.each(
     let disposeRendering: (() => Promise<void>) | undefined
     let runPlatformCreate: (() => Promise<unknown>) | undefined
     let runPlatformControl: (() => Promise<unknown>) | undefined
+    let offlineHome: string | undefined
     const proof = new ManagerPermissionProofAuthority({
       profileId: 'default',
       generation: 'fixture-owner',
@@ -163,6 +168,7 @@ it.each(
       installedPermissionPolicy: true,
       browserManagement: true,
       coordinateLifecycle: true,
+      dynamicManagedServiceUI: version === 15,
       writeDispatch: async (context, payload) => await action(context, payload),
       extraChannels: () => [
         ['fixture-models', { prepare: (payload, context) => modelChannel.prepare(payload, context) }],
@@ -207,11 +213,26 @@ it.each(
       })
       expect(await admission).toMatchObject({ status: 'ok', value: { admitted: true } })
 
+      if (version === 15) {
+        offlineHome = path.join(f.root, 'review-managed-offline')
+        await mkdir(offlineHome)
+        await stageServiceModePlugin(
+          f.root,
+          offlineHome,
+          f.profileId,
+          true,
+          'https://example.test/review-managed',
+          'export function apply() {}',
+          { pluginId: 'review-managed', requiredModels: true },
+        )
+      }
       const staged = await f.coordinator.stagePackageSource({
         kind: 'local-directory',
         location: pathToFileURL(
           await (taskChoice
             ? localModelAndTaskPackage(f.root, taskCapability)
+            : version === 15
+            ? path.join(f.root, 'review-managed')
             : version === 13
             ? localModelPackageV13(f.root)
             : optionalTask
@@ -672,6 +693,12 @@ it.each(
       consumers.close()
       signer.close()
       proof.close()
+      if (offlineHome) {
+        const digests = await readdir(path.join(offlineHome, 'packages', 'sha256')).catch(() => [])
+        await Promise.all(
+          digests.map(async digest => await removeStagedPluginPackage(offlineHome!, `sha256:${digest}`)),
+        )
+      }
       await f.close()
     }
   },

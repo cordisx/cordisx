@@ -9,6 +9,7 @@ import type { PluginLifecycleCoordinator } from '../launcher/plugin-lifecycle.js
 import { loadStagedPluginPackage } from '../launcher/plugin-package.js'
 import { ownerDeclaredRuntimePolicy } from './owner-adapter-runtime-declaration.js'
 import { isServiceRendererModelManifest } from './service-renderer-model-manifest.js'
+import { isServiceRendererManagedManifest } from './service-renderer-managed-manifest.js'
 import type { ServiceRendererRuntimeGrants } from './service-renderer-runtime-grants.js'
 import { type CordisXPersistedPermissionPolicyRecord, persistedPermissionRecordKey } from '../permission-persistence.js'
 import { serviceRendererReviewedInstallCapabilities } from '../service-renderer-capabilities.js'
@@ -43,7 +44,10 @@ export async function issueReviewedActivationGrants(input: {
   if (staged.identitySource !== decision.identity.source || !input.current()) {
     throw new Error('renderer-runtime-grant-unavailable')
   }
-  if (input.target === 'web' && !isServiceRendererModelManifest(staged.manifest.runtimeManifest, item.id)) {
+  if (
+    input.target === 'web' && !isServiceRendererModelManifest(staged.manifest.runtimeManifest, item.id)
+    && !isServiceRendererManagedManifest(staged.manifest.runtimeManifest, item.id)
+  ) {
     return undefined
   }
   const records = selected.map(choice =>

@@ -57,11 +57,14 @@ function safePlatformActivationDecision(
   value: unknown,
   profileId: string,
   pluginId: string,
+  dynamicManagedServiceUI: boolean,
 ): boolean {
   try {
     const runtime = record(record(record(value).manifest).runtimeManifest)
     if (
-      !isServiceRendererModelManifest(runtime, pluginId) || decision.origin !== 'explicit-user'
+      !(isServiceRendererModelManifest(runtime, pluginId)
+        || dynamicManagedServiceUI && isServiceRendererManagedManifest(runtime, pluginId))
+      || decision.origin !== 'explicit-user'
       || !Array.isArray(decision.decisions) || decision.decisions.length === 0
       || decision.decisions.length > serviceRendererReviewedInstallCapabilities.size
     ) return false
@@ -354,7 +357,7 @@ export class ServiceRendererLifecycleProjection {
       if (
         (decision.schemaVersion !== 1 && !bound)
         || !Array.isArray(decision.decisions)
-        || (!v7 && decision.decisions.length !== 0)
+        || (!bound && decision.decisions.length !== 0)
         || identity.pluginId !== candidate.targetId || !aliasMatches(identity.source)
         || (bound && (
           payload.package === undefined
@@ -378,14 +381,23 @@ export class ServiceRendererLifecycleProjection {
           )
           || Object.keys(identity).some(key => !['source', 'pluginId'].includes(key))
           || !(v4Managed
-            ? ['explicit-user', 'host-no-decision'].includes(String(decision.origin))
-              && isServiceRendererManagedManifest(runtime, candidate.targetId)
+            ? isServiceRendererManagedManifest(runtime, candidate.targetId)
+              && (['explicit-user', 'host-no-decision'].includes(String(decision.origin))
+                  && decision.decisions.length === 0
+                || safePlatformActivationDecision(
+                  decision,
+                  payload.package,
+                  candidate.owner.profileId,
+                  candidate.targetId,
+                  true,
+                ))
             : decision.origin === 'host-no-decision' && decision.decisions.length === 0
               || safePlatformActivationDecision(
                 decision,
                 payload.package,
                 candidate.owner.profileId,
                 candidate.targetId,
+                this.input.dynamicManagedServiceUI === true,
               ))
           || decision.operation !== payload.operation
           || !['install', 'update', 'enable'].includes(String(decision.operation))

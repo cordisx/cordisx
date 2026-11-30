@@ -3,16 +3,8 @@ import {
   CORDISX_PLUGIN_MANIFEST_SCHEMA_V14,
   CORDISX_PLUGIN_MANIFEST_SCHEMA_V15,
 } from '../launcher/latest-runtime-manifest.js'
-
-const optional = new Set([
-  'models.read',
-  'tasks.catalog.read',
-  'tasks.content.read',
-  'tasks.create',
-  'tasks.control',
-  'turns.submit',
-  'turns.control',
-])
+import { normalizePluginManifest } from '../renderer/platform/platform-manifest.js'
+import { isServiceRendererPlatformDeclaration } from './service-renderer-model-manifest.js'
 
 /** Synchronous declaration check; package integrity and service modules are verified separately by the owner. */
 export function isServiceRendererManagedManifest(value: unknown, pluginId: string): boolean {
@@ -25,14 +17,19 @@ export function isServiceRendererManagedManifest(value: unknown, pluginId: strin
     !supportedVersion || manifest.id !== pluginId || !Array.isArray(manifest.services)
     || !Array.isArray(manifest.capabilities)
   ) return false
-  return manifest.services.some(service => service?.kind === 'managed-backend')
+  const servicesSupported = manifest.services.some(service => service?.kind === 'managed-backend')
     && manifest.services.every(service =>
       service && typeof service === 'object' && !Array.isArray(service)
       && (service.kind === 'managed-backend' || service.kind === 'platform-provider') && service.owner === 'host'
     )
-    && manifest.capabilities.every(capability =>
-      capability && typeof capability === 'object'
-      && !Array.isArray(capability) && (capability.name === 'ui.extension-points.render'
-        || capability.required === false && optional.has(capability.name))
-    )
+  if (!servicesSupported) return false
+  try {
+    const normalized = normalizePluginManifest(value, pluginId)
+    return normalized.schemaVersion !== 1
+      && normalized.capabilities.every(capability =>
+        capability.name === 'ui.extension-points.render' || isServiceRendererPlatformDeclaration(capability)
+      )
+  } catch {
+    return false
+  }
 }
