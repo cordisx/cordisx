@@ -24,6 +24,7 @@ vi.mock('../packages/cli/src/launcher/headless-native-authority.js', () => ({
   createHeadlessNativeAuthority: async () => ({
     authority: { request: () => ({}) },
     setReader: () => {},
+    setKnownNewThreadDefault: () => {},
     close: async () => {},
   }),
 }))
@@ -34,7 +35,11 @@ vi.mock('../packages/cli/src/launcher/headless-codex-backend.js', () => ({
     close: async () => {},
   }),
 }))
-vi.mock('../packages/cli/src/launcher/channel-native-sessions.js', () => ({ ChannelNativeSessions: class {} }))
+vi.mock('../packages/cli/src/launcher/channel-native-sessions.js', () => ({
+  ChannelNativeSessions: class {
+    async close() {}
+  },
+}))
 vi.mock('../packages/cli/src/cli/channel-consumer-composition.js', () => ({
   createConfiguredChannelConsumer: async (input: { service?: { dispose(): Promise<void> } }) => ({
     tools: { callLocal: async () => ({}) },

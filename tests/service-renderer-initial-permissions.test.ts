@@ -35,6 +35,7 @@ function staged() {
       runtimeManifest: {
         $schema: CORDISX_PLUGIN_MANIFEST_SCHEMA_V14,
         schemaVersion: 14,
+        id: item.id,
         capabilities: [] as unknown[],
         services: [service],
       },
@@ -250,7 +251,11 @@ it('classifies only owner-matched service-free packages as safe to omit', async 
     safeToOmit: true,
   })
   const service = staged()
-  service.manifest.runtimeManifest.capabilities.push({ name: 'models.read', required: true, scope: {} })
+  service.manifest.runtimeManifest.capabilities.push({
+    name: 'usage.read',
+    required: true,
+    scope: { profile: 'current' },
+  })
   vi.mocked(loadStagedPluginPackage).mockResolvedValueOnce(service as never)
   expect(await inspectServiceRendererInitialPackage('/fixture', item)).toMatchObject({
     supported: false,
@@ -264,7 +269,11 @@ it('classifies only owner-matched service-free packages as safe to omit', async 
 
 it('still rejects an unsupported managed package instead of omitting its service graph', async () => {
   const value = staged()
-  value.manifest.runtimeManifest.capabilities.push({ name: 'models.read', required: true, scope: {} })
+  value.manifest.runtimeManifest.capabilities.push({
+    name: 'usage.read',
+    required: true,
+    scope: { profile: 'current' },
+  })
   vi.mocked(loadStagedPluginPackage).mockResolvedValue(value as never)
   const server = vi.fn()
   await expect(prepareServiceRendererInstalledGraphs({
@@ -281,7 +290,14 @@ it('still rejects an unsupported managed package instead of omitting its service
 
 it('admits mixed Host services with optional Platform declarations only for the initial projection', async () => {
   const value = staged()
-  const provider = { id: 'fixture-provider', kind: 'platform-provider', owner: 'host' }
+  const provider = {
+    id: 'fixture-provider',
+    kind: 'platform-provider',
+    owner: 'host',
+    entry: './provider.mjs',
+    schema: 'https://raw.githubusercontent.com/cordisx/cordisx-protocol/main/schemas/provider.v1.schema.json',
+    applicationMode: 'service-restart',
+  }
   value.manifest.runtimeManifest.services.push(provider)
   value.serviceModules.push({ declaration: provider })
   value.manifest.runtimeManifest.capabilities.push(
@@ -302,7 +318,11 @@ it('rejects declared permissions, unrelated services, documents and mismatched o
     },
     () => {
       const value = staged()
-      value.manifest.runtimeManifest.capabilities.push({ name: 'models.read', required: true, scope: {} })
+      value.manifest.runtimeManifest.capabilities.push({
+        name: 'usage.read',
+        required: true,
+        scope: { profile: 'current' },
+      })
       return value
     },
     () => {

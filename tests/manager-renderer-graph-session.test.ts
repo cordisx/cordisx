@@ -386,6 +386,42 @@ it('does not forward unprojected owner service or document capabilities', async 
   }
 })
 
+it('forwards candidate-scoped managed service aliases during a lifecycle change', async () => {
+  const fixture = await managerRendererGraphFixture()
+  try {
+    const previous = await fixture.lease('old')
+    const candidate = await fixture.lease('new')
+    const capability = { pluginId: 'fixture', pluginGeneration: 'new', token: 'b'.repeat(64), startup: true }
+    for (const capabilities of [[], [capability]]) {
+      const target = createManagerRendererGraphSession(baseInput)
+      target.projectInitial([descriptor(previous)])
+      const payload = { ...stage('old', 'new', descriptor(candidate)), managedServiceUICapabilities: capabilities }
+      expect(target.projectCommand(command('stage', 1, payload))).toMatchObject({
+        payload: { managedServiceUICapabilities: capabilities },
+      })
+      target.close()
+    }
+    for (
+      const capabilities of [
+        [{ ...capability, pluginId: 'other' }],
+        [{ ...capability, pluginGeneration: 'old' }],
+        [{ ...capability, token: 'short' }],
+        [{ ...capability, token: forbidden[0] }],
+        [{ ...capability, startup: false }],
+        [capability, capability],
+      ]
+    ) {
+      const target = createManagerRendererGraphSession(baseInput)
+      target.projectInitial([descriptor(previous)])
+      const payload = { ...stage('old', 'new', descriptor(candidate)), managedServiceUICapabilities: capabilities }
+      expect(() => target.projectCommand(command('stage', 1, payload))).toThrow('MANAGER_RENDERER_GRAPH_INVALID')
+      expect(target.closed).toBe(true)
+    }
+  } finally {
+    await fixture.close()
+  }
+})
+
 it('forwards only a candidate-scoped document grant with an opaque renderer identity', async () => {
   const fixture = await managerRendererGraphFixture()
   try {

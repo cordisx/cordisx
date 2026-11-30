@@ -321,7 +321,7 @@ describe('Agent model-provider tools', () => {
     try {
       const initialized = await request(1, 'initialize', { protocolVersion: '2024-11-05' })
       expect(initialized.capabilities).toEqual({ tools: {} })
-      expect(initialized.instructions).toContain('cordisx manager')
+      expect(initialized.instructions).toContain('independent CordisX management page or service')
       expect(initialized.instructions).toContain('bundled cordisx Skill')
       const advertised = (await request(2, 'tools/list', {})).tools
       expect(

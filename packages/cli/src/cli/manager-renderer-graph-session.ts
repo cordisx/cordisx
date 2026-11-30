@@ -59,6 +59,7 @@ const stageKeys = new Set([
   'authorizationDecision',
   'ownerDocumentBindings',
   'privateGraphs',
+  'managedServiceUICapabilities',
 ])
 
 function invalid(): Error {
@@ -322,6 +323,29 @@ export function createManagerRendererGraphSession(input: {
             )
           ) throw invalid()
           const affected = payload.affectedPluginIds as string[]
+          if (payload.managedServiceUICapabilities !== undefined) {
+            const capabilities = payload.managedServiceUICapabilities
+            if (!Array.isArray(capabilities) || capabilities.length > 256) throw invalid()
+            const ids = new Set<string>()
+            const tokens = new Set<string>()
+            for (const raw of capabilities) {
+              const capability = object(raw)
+              const plugin = typeof capability.pluginId === 'string'
+                ? candidate.plugins.get(capability.pluginId)
+                : undefined
+              if (
+                Object.keys(capability).some(key => !['pluginId', 'pluginGeneration', 'token', 'startup'].includes(key))
+                || typeof capability.pluginId !== 'string' || ids.has(capability.pluginId)
+                || !affected.includes(capability.pluginId) || !plugin?.enabled
+                || capability.pluginGeneration !== plugin.moduleGeneration
+                || typeof capability.token !== 'string' || !secret.test(capability.token)
+                || tokens.has(capability.token)
+                || capability.startup !== undefined && capability.startup !== true
+              ) throw invalid()
+              ids.add(capability.pluginId)
+              tokens.add(capability.token)
+            }
+          }
           if (
             payload.ownerDocumentBindings !== undefined
             && !validManagerDocumentBindings(payload.ownerDocumentBindings, affected, candidate.record.plugins)

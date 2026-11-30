@@ -6,12 +6,47 @@ import type { StandaloneStartupFailure } from '../renderer/manager/standalone-st
 let startup = createStandaloneStartup(document)
 let stopped = false
 let retryCount = 0
-let recovering = false
+const recoveryKey = 'cordisx-manager-auto-reconnect'
+const rememberRecovery = (value: boolean) => {
+  try {
+    if (value) window.sessionStorage.setItem(recoveryKey, '1')
+    else window.sessionStorage.removeItem(recoveryKey)
+  } catch { /* Recovery can still make its initial attempt without session storage. */ }
+}
+let recovering = (() => {
+  try {
+    return window.sessionStorage.getItem(recoveryKey) === '1'
+  } catch {
+    return false
+  }
+})()
 window.addEventListener('pagehide', () => stopped = true, { once: true })
 const showUnavailable = (reason?: StandaloneStartupFailure) => {
   delete document.documentElement.dataset.cordisxManagerReady
   if (startup.disposed) startup = createStandaloneStartup(document)
   startup.unavailable(reason)
+}
+
+function reloadWhenAvailable(): void {
+  if (stopped) return
+  const controller = new AbortController()
+  const timeout = setTimeout(() => controller.abort(), 5_000)
+  void Promise.resolve().then(() =>
+    window.fetch('/', { method: 'GET', cache: 'no-store', credentials: 'omit', signal: controller.signal })
+  ).then(response => {
+    if (!response.ok) throw new Error('manager-unavailable')
+    if (stopped) return
+    try {
+      location.reload()
+    } catch {
+      rememberRecovery(false)
+      showUnavailable('refresh')
+    }
+  }).catch(() => {
+    if (stopped) return
+    retryCount = Math.min(retryCount + 1, 6)
+    setTimeout(reloadWhenAvailable, retryCount <= 5 ? 500 : 5_000)
+  }).finally(() => clearTimeout(timeout))
 }
 
 function start(): void {
@@ -31,10 +66,14 @@ function start(): void {
     if (resume) {
       recovering = true
       retryCount = 0
+      rememberRecovery(true)
       delete document.documentElement.dataset.cordisxManagerReady
     }
     // A restored tab can begin while the service is still restarting.
-    if (reason === 'resume-interrupted') recovering = true
+    if (reason === 'resume-interrupted') {
+      recovering = true
+      rememberRecovery(true)
+    }
     const retryable = reason === 'open-refused' || reason === 'open-interrupted'
       || reason === 'bootstrap-interrupted' || reason === 'resume-interrupted'
     if (
@@ -46,6 +85,13 @@ function start(): void {
         if (stopped) return
         void manager.close().then(() => {
           if (stopped) return
+          if (resume) {
+            // A new document receives the new owner bundle instead of reusing
+            // the browser's cached one-shot module from the previous session.
+            // Keep this document alive while the service is still offline.
+            reloadWhenAvailable()
+            return
+          }
           if (startup.disposed) startup = createStandaloneStartup(document)
           const delay = recovering ? retryCount <= 5 ? 500 : 5_000 : 0
           setTimeout(() => {
@@ -55,6 +101,7 @@ function start(): void {
       })
       return
     }
+    rememberRecovery(false)
     showUnavailable(
       retryable || resume
         ? 'refresh'
@@ -68,6 +115,7 @@ function start(): void {
       if (startup.connected()) {
         recovering = false
         retryCount = 0
+        rememberRecovery(false)
         document.documentElement.dataset.cordisxManagerReady = 'true'
         return
       }

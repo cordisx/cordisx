@@ -8,6 +8,7 @@ import { ChannelAgentAccess } from '../packages/cli/src/launcher/channel-agent-a
 import { type ChannelTaskPatch, parseChannelTaskConfig } from '../packages/cli/src/launcher/channel-task-config.js'
 import { parseChannelConversationPolicy } from '../packages/cli/src/launcher/channel-conversation-policy.js'
 import { ChannelConversationTools } from '../packages/cli/src/launcher/channel-conversation-tools.js'
+import { ChannelConsumerLifecycle } from '../packages/cli/src/launcher/channel-consumer-lifecycle.js'
 
 const roots: string[] = [], stores: ChannelConversationStore[] = []
 afterEach(async () => {
@@ -176,6 +177,7 @@ describe('exact Channel task changes', () => {
       () => undefined,
       {
         taskSettings: f.tasks,
+        lifecycle: new ChannelConsumerLifecycle({ pump: () => undefined, busy: () => false, resume: () => {} }),
         isNativeSourceMigrating: () => false,
         agentAccess: new ChannelAgentAccess(() => f.store.snapshot(), () => f.native as never),
       } as never,

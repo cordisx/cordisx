@@ -164,7 +164,7 @@ describe('frozen delegated Channel manifest through Host admission and broker', 
       expect(controller.status).toBe('active')
       expect(mount).toHaveBeenCalledTimes(2)
       await expect(createRuntimeSetPermissionPolicy(scope, 'channel', 'channel.accounts.connect', 'allow', {}))
-        .rejects.toThrow('does not declare channel.accounts.connect')
+        .rejects.toThrow('does not declare this exact channel.accounts.connect target')
       expect(f.store.records.some(item => JSON.stringify(item).includes('exact-request'))).toBe(false)
       expect(f.prompt).not.toHaveBeenCalled()
     } finally {

@@ -289,28 +289,30 @@ it.skipIf(chrome === undefined)(
       }, { timeout: 25_000 })
       await first.evaluate('globalThis.__fixtureRestoreSessionFetch()')
       // If both read-only heartbeat attempts lose transport while idle, the
-      // same tab may resume only after the owner retires its old renderer.
+      // same tab reconnects after the owner retires its old renderer.
       await first.evaluate(`(() => {
         const previous = window.fetch
         const state = globalThis.__fixtureHeartbeatFailures = { count: 0 }
         window.fetch = function(request, options) {
           if (request === '/api/renderer/session' && state.count < 2) {
             state.count++
+            sessionStorage.setItem('fixture-heartbeat-failures', String(state.count))
             return Promise.reject(new TypeError('controlled temporary network failure'))
           }
           return previous.call(this, request, options)
         }
       })()`)
       await vi.waitFor(async () => {
-        const state = await first!.evaluate<{ count: number; status: string }>(`({
-          count: globalThis.__fixtureHeartbeatFailures.count,
-          status: document.querySelector('p[role=status]')?.textContent ?? ''
+        const state = await first!.evaluate<{ count: number; ready: string; resume: string }>(`({
+          count: Number(sessionStorage.getItem('fixture-heartbeat-failures')),
+          ready: document.documentElement.dataset.cordisxManagerReady ?? '',
+          resume: sessionStorage.getItem('cordisx-manager-resume-id') ?? ''
         })`)
         expect(state.count).toBe(2)
-        expect(state.status).toMatch(/Connection interrupted|连接中断/u)
+        expect(state.ready).toBe('true')
+        expect(state.resume).toMatch(/^[a-f0-9]{64}$/u)
+        expect(state.resume).not.toBe(priorResume)
       }, { timeout: 25_000 })
-      expect(await first.evaluate("sessionStorage.getItem('cordisx-manager-resume-id')")).toBe(priorResume)
-      await first.send('Page.reload')
       await ready(first)
       const recoveredResume = await first.evaluate<string>("sessionStorage.getItem('cordisx-manager-resume-id')")
       expect(recoveredResume).toMatch(/^[a-f0-9]{64}$/u)

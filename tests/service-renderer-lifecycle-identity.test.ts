@@ -668,18 +668,20 @@ describe('owner-scoped lifecycle identity observations', () => {
         manifest: { ...payload.package.manifest, runtimeManifest: sessionRuntime },
       },
     }
-    expect(() =>
-      session.projection.project('stage', {
-        ...sessionStage,
-        package: {
-          ...sessionStage.package,
-          manifest: {
-            ...sessionStage.package.manifest,
-            runtimeManifest: { ...sessionRuntime, capabilities: [{ name: 'sessions.get', required: true, scope: {} }] },
-          },
+    const requiredSession = setup()
+    requiredSession.offer()
+    requiredSession.prepare()
+    const requiredSessionStage = requiredSession.projection.project('stage', {
+      ...sessionStage,
+      package: {
+        ...sessionStage.package,
+        manifest: {
+          ...sessionStage.package.manifest,
+          runtimeManifest: { ...sessionRuntime, capabilities: [{ name: 'sessions.get', required: true, scope: {} }] },
         },
-      })
-    ).toThrow('renderer-identity-lifecycle-unavailable')
+      },
+    })
+    expect(requiredSessionStage.receipt!(requiredSession.stagedReceipt)).toMatchObject({ observation: candidate })
     const acceptedSession = session.projection.project('stage', sessionStage)
     expect(acceptedSession.receipt!(session.stagedReceipt)).toMatchObject({ observation: candidate })
     const stage = f.projection.project('stage', payload)

@@ -22,7 +22,10 @@ function setup(staysRecovering = false, initiallyPending = false) {
   const dom = new JSDOM('<!doctype html><html><body></body></html>', { url: 'http://localhost/?host=1' })
   vi.stubGlobal('window', dom.window)
   vi.stubGlobal('document', dom.window.document)
-  vi.stubGlobal('location', dom.window.location)
+  const reload = vi.fn()
+  vi.stubGlobal('location', { pathname: '/', search: '?host=1', reload })
+  const fetch = vi.fn(async () => ({ ok: true }))
+  Object.assign(dom.window, { fetch })
   const surfaces: Array<{ unavailable: ReturnType<typeof vi.fn> }> = []
   mocks.startup.mockImplementation(() => {
     let disposed = false
@@ -51,43 +54,74 @@ function setup(staysRecovering = false, initiallyPending = false) {
       close,
     }
   })
-  return { dom, clients, surfaces }
+  return { dom, clients, surfaces, reload, fetch }
 }
 
-it.each([
-  { initial: 'owner-quiesced', retry: 'open-refused' },
-  { initial: 'refresh', retry: 'resume-interrupted' },
-])('reopens a safe Web session after $initial and retries $retry', async ({ initial, retry }) => {
-  const { dom, clients } = setup()
+it.each(['owner-quiesced', 'refresh'])('reloads a safely retired Web session after %s', async initial => {
+  const { dom, clients, reload } = setup()
   try {
     await import('../packages/cli/src/independent-manager/standalone-entry.js')
     await vi.advanceTimersByTimeAsync(0)
     expect(dom.window.document.documentElement.dataset.cordisxManagerReady).toBe('true')
     clients[0]!.unavailable(initial)
-    await vi.advanceTimersByTimeAsync(500)
-    expect(clients).toHaveLength(2)
+    await vi.advanceTimersByTimeAsync(0)
     expect(clients[0]!.close).toHaveBeenCalledOnce()
-    clients[1]!.unavailable(retry)
-    await vi.advanceTimersByTimeAsync(500)
-    expect(clients).toHaveLength(3)
-    expect(dom.window.document.documentElement.dataset.cordisxManagerReady).toBe('true')
+    expect(reload).toHaveBeenCalledOnce()
+    expect(dom.window.sessionStorage.getItem('cordisx-manager-auto-reconnect')).toBe('1')
   } finally {
     dom.window.close()
   }
 })
 
-it('continues a safe reconnect while the service is unavailable', async () => {
-  const { dom, clients } = setup(true)
+it('waits for the service before reloading a disconnected tab', async () => {
+  const { dom, clients, reload, fetch } = setup()
   try {
+    fetch.mockRejectedValueOnce(new TypeError('offline'))
+    fetch.mockResolvedValueOnce({ ok: false })
     await import('../packages/cli/src/independent-manager/standalone-entry.js')
     await vi.advanceTimersByTimeAsync(0)
     clients[0]!.unavailable('refresh')
+    await vi.advanceTimersByTimeAsync(0)
+    expect(fetch).toHaveBeenCalledTimes(1)
+    expect(reload).not.toHaveBeenCalled()
+    await vi.advanceTimersByTimeAsync(500)
+    expect(fetch).toHaveBeenCalledTimes(2)
+    expect(reload).not.toHaveBeenCalled()
+    await vi.advanceTimersByTimeAsync(500)
+    expect(fetch).toHaveBeenCalledTimes(3)
+    expect(fetch).toHaveBeenLastCalledWith('/', expect.objectContaining({ method: 'GET', credentials: 'omit' }))
+    expect(reload).toHaveBeenCalledOnce()
+  } finally {
+    dom.window.close()
+  }
+})
+
+it('continues a safe reconnect after reload while the service is unavailable', async () => {
+  const { dom, clients } = setup(true, true)
+  try {
+    dom.window.sessionStorage.setItem('cordisx-manager-auto-reconnect', '1')
+    await import('../packages/cli/src/independent-manager/standalone-entry.js')
+    await vi.advanceTimersByTimeAsync(0)
+    clients[0]!.unavailable('open-refused')
     await vi.advanceTimersByTimeAsync(500)
     for (let index = 1; index <= 80; index++) {
       clients[index]!.unavailable('resume-interrupted')
-      await vi.advanceTimersByTimeAsync(index <= 5 ? 500 : 5_000)
+      await vi.advanceTimersByTimeAsync(index < 5 ? 500 : 5_000)
     }
     expect(clients).toHaveLength(82)
+  } finally {
+    dom.window.close()
+  }
+})
+
+it('clears the reconnect marker after the new session is ready', async () => {
+  const { dom } = setup()
+  try {
+    dom.window.sessionStorage.setItem('cordisx-manager-auto-reconnect', '1')
+    await import('../packages/cli/src/independent-manager/standalone-entry.js')
+    await vi.advanceTimersByTimeAsync(0)
+    expect(dom.window.document.documentElement.dataset.cordisxManagerReady).toBe('true')
+    expect(dom.window.sessionStorage.getItem('cordisx-manager-auto-reconnect')).toBeNull()
   } finally {
     dom.window.close()
   }

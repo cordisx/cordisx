@@ -79,13 +79,14 @@ it.each(
   expect(fetch).toHaveBeenCalledOnce()
   const [url, init] = fetch.mock.calls[0] as unknown as [string, RequestInit]
   expect(new URL(url).pathname).toBe(path)
-  const headers = init.headers as Record<string, string>
-  if (runtime === 'agy') expect(headers.authorization).toBe('Bearer selected-key')
-  if (runtime === 'dsh' && protocol === 'google-generative-ai') expect(headers['x-goog-api-key']).toBe('selected-key')
-  if (runtime === 'dsh' && protocol === 'anthropic-messages') expect(headers['x-api-key']).toBe('selected-key')
+  const headers = new Headers(init.headers)
+  if (runtime === 'dsh' && protocol === 'google-generative-ai') {
+    expect(headers.get('x-goog-api-key')).toBe('selected-key')
+  } else if (runtime === 'dsh' && protocol === 'anthropic-messages') {
+    expect(headers.get('x-api-key')).toBe('selected-key')
+  } else expect(headers.get('authorization')).toBe('Bearer selected-key')
   expect(init.redirect).toBe('error')
-  expect(JSON.stringify(init)).toContain('selected-key')
-  expect(JSON.stringify(init)).not.toContain('other-secret')
+  expect(JSON.stringify({ url, body: init.body, headers: [...headers] })).not.toContain('other-secret')
   expect(JSON.stringify(init.body)).not.toContain('Channel message')
 })
 
