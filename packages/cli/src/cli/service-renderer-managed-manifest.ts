@@ -5,6 +5,10 @@ import {
 } from '../launcher/latest-runtime-manifest.js'
 import { normalizePluginManifest } from '../renderer/platform/platform-manifest.js'
 import { isServiceRendererPlatformDeclaration } from './service-renderer-model-manifest.js'
+import {
+  unavailableOptionalAgentCapabilities,
+  unavailableOptionalVisualCapabilities,
+} from './service-renderer-optional-session-manifest.js'
 
 /** Synchronous declaration check; package integrity and service modules are verified separately by the owner. */
 export function isServiceRendererManagedManifest(value: unknown, pluginId: string): boolean {
@@ -28,6 +32,8 @@ export function isServiceRendererManagedManifest(value: unknown, pluginId: strin
     return normalized.schemaVersion !== 1
       && normalized.capabilities.every(capability =>
         capability.name === 'ui.extension-points.render' || isServiceRendererPlatformDeclaration(capability)
+        || capability.required === false && (unavailableOptionalAgentCapabilities.has(capability.name)
+            || unavailableOptionalVisualCapabilities.has(capability.name))
       )
   } catch {
     return false

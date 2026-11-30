@@ -114,6 +114,20 @@ it.each(
     { choice: 'allow-persistent', failAdoption: false, version: 13 },
     { choice: 'allow-once', failAdoption: false, version: 15 },
     { choice: 'allow-persistent', failAdoption: false, version: 15 },
+    {
+      choice: 'allow-persistent',
+      taskChoice: 'allow-once',
+      taskCapability: 'tasks.create',
+      failAdoption: false,
+      version: 15,
+    },
+    {
+      choice: 'allow-persistent',
+      taskChoice: 'allow-persistent',
+      taskCapability: 'tasks.create',
+      failAdoption: false,
+      version: 15,
+    },
     { choice: 'allow-once', taskChoice: 'allow-once', failAdoption: false, version: 5 },
     { choice: 'allow-persistent', taskChoice: 'allow-persistent', failAdoption: false, version: 5 },
     { choice: 'allow-persistent', taskChoice: 'allow-once', failAdoption: false, version: 5 },
@@ -147,7 +161,7 @@ it.each(
     const taskChoice = 'taskChoice' in scenario ? scenario.taskChoice : undefined
     const taskCapability = 'taskCapability' in scenario ? scenario.taskCapability : 'tasks.catalog.read'
     const taskDuringStage = !('taskDuringStage' in scenario) || scenario.taskDuringStage
-    const optionalTask = version !== 5
+    const optionalTask = version !== 5 && taskChoice === undefined
     let f!: Awaited<ReturnType<typeof fixture>>
     let modelChannel!: ManagerRendererChannel
     let taskChannel!: ManagerRendererChannel
@@ -223,16 +237,21 @@ it.each(
           true,
           'https://example.test/review-managed',
           'export function apply() {}',
-          { pluginId: 'review-managed', requiredModels: true },
+          {
+            pluginId: 'review-managed',
+            requiredModels: true,
+            optionalAgent: true,
+            requiredTask: taskChoice !== undefined,
+          },
         )
       }
       const staged = await f.coordinator.stagePackageSource({
         kind: 'local-directory',
         location: pathToFileURL(
-          await (taskChoice
-            ? localModelAndTaskPackage(f.root, taskCapability)
-            : version === 15
+          await (version === 15
             ? path.join(f.root, 'review-managed')
+            : taskChoice
+            ? localModelAndTaskPackage(f.root, taskCapability)
             : version === 13
             ? localModelPackageV13(f.root)
             : optionalTask
@@ -472,6 +491,29 @@ it.each(
               { version: staged.manifest.version, integrity: staged.artifactIntegrity ?? staged.digest },
             )
             await broker.authorizeActivationV7(identity, payload.authorizationDecision, 'install')
+            if (version === 15) {
+              const connection = { connectionId: 'web-fixture', generation: 1 }
+              const scopeSource = {
+                kind: 'host-route' as const,
+                active: true as const,
+                owner: { source: identity.source, pluginId: identity.id },
+                routeId: 'room',
+                routeInstanceId: 'web-room',
+                path: '/room/:sessionId',
+                params: { sessionId: 'web-session' },
+              }
+              broker.replaceAgentRuntimeConnection(connection)
+              broker.replaceAgentRuntimeRouteScope(scopeSource)
+              expect(
+                await broker.authorizeAgentRuntime({
+                  identity,
+                  capability: 'approvals.request',
+                  sessionId: 'web-session',
+                  scopeSource,
+                  connection,
+                }),
+              ).toEqual({ authorized: false })
+            }
             if (version === 13) {
               expect(await broker.authorizeUsage(identity)).toBe(false)
               const connection = { connectionId: 'fixture', generation: 1 }

@@ -1,10 +1,11 @@
 import { randomBytes } from 'node:crypto'
-import { mkdir, readdir } from 'node:fs/promises'
+import { mkdir, readdir, readFile } from 'node:fs/promises'
 import path from 'node:path'
 import { expect, it, vi } from 'vitest'
 import { allowedDecisionV4 } from '../packages/cli/src/launcher/plugin-lifecycle-model.js'
 import { removeStagedPluginPackage } from '../packages/cli/src/launcher/plugin-package.js'
 import { RendererAttachmentRejected } from '../packages/cli/src/launcher/renderer-lifecycle-peer.js'
+import { isServiceRendererManagedManifest } from '../packages/cli/src/cli/service-renderer-managed-manifest.js'
 import type { ServiceRendererPrivateGraph } from '../packages/cli/src/cli/service-renderer-projection.js'
 import { fixture } from './fixtures/service-renderer-bootstrap-fixture.js'
 import { stageServiceModePlugin } from './fixtures/service-mode-plugin.js'
@@ -248,8 +249,16 @@ it.each(['commit', 'rollback'] as const)(
         true,
         'https://example.test/new-service',
         'export function apply() {}',
-        { pluginId: 'fixture-extra', requiredModels: true },
+        { pluginId: 'fixture-extra', requiredModels: true, optionalAgent: true },
       )
+      const runtimeManifest = JSON.parse(await readFile(path.join(f.root, 'fixture-extra', 'runtime.json'), 'utf8'))
+      expect(isServiceRendererManagedManifest(runtimeManifest, 'fixture-extra')).toBe(true)
+      expect(isServiceRendererManagedManifest({
+        ...runtimeManifest,
+        capabilities: runtimeManifest.capabilities.map((value: any) =>
+          value.name === 'approvals.request' ? { ...value, required: true } : value
+        ),
+      }, 'fixture-extra')).toBe(false)
       const installRevision = f.lifecycle.snapshot().active.revision
       const inspected = await f.coordinator.handle({
         ...request(
@@ -271,6 +280,7 @@ it.each(['commit', 'rollback'] as const)(
       expect(installPlan.declarations).toEqual(expect.arrayContaining([
         expect.objectContaining({ capability: 'models.read', required: true, decisionRequired: true }),
       ]))
+      expect(installPlan.declarations.some(item => item.capability === 'approvals.request')).toBe(false)
       const installed = await f.coordinator.applyPermissionReviewV4({
         ...installReview,
         decision: {

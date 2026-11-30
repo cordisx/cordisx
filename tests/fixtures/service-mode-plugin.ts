@@ -99,6 +99,8 @@ export async function stageServiceModePlugin(
     readonly expectedConfigMarker?: string
     readonly uiPoints?: readonly string[]
     readonly requiredModels?: boolean
+    readonly optionalAgent?: boolean
+    readonly requiredTask?: boolean
     readonly authentication?: boolean
     readonly logout?: boolean
     readonly nodeConfig?: boolean
@@ -208,6 +210,20 @@ export async function prepare(ctx, input) {
         scope: { extensionPoints: options.uiPoints },
       }]),
       ...(options.requiredModels ? [{ name: 'models.read', required: true, scope: { providers: ['codex'] } }] : []),
+      ...(options.requiredTask
+        ? [{
+          name: 'tasks.create',
+          required: true,
+          scope: { providers: ['codex'], cwdRoots: [root] },
+        }]
+        : []),
+      ...(options.optionalAgent
+        ? [{
+          name: 'approvals.request',
+          required: false,
+          scope: { sessionIds: { kind: 'host-route-param', routeId: 'room', param: 'sessionId' } },
+        }]
+        : []),
       ...(options.channelExact
         ? [{
           name: 'channel.accounts.connect',
@@ -316,7 +332,7 @@ export async function prepare(ctx, input) {
     target: { kind: 'candidate', candidateId: staged.candidateId },
   })
   if (
-    !plan || options.uiPoints === undefined && !options.requiredModels
+    !plan || options.uiPoints === undefined && !options.requiredModels && !options.requiredTask
       && plan.declarations.some(declaration => declaration.decisionRequired)
   ) {
     throw new Error('Unexpected fixture permission review')
