@@ -848,10 +848,16 @@ export function createController(item: RuntimeBrowserPlugin, pluginConsole: Plug
       activation,
       principalLive: true,
       manifest,
-      status: item.standaloneUnavailable ? 'failed' : !item.enabled || (!isolated && module === undefined)
+      status: !item.enabled
+        ? 'configured-disabled'
+        : item.standaloneUnavailable
+        ? 'failed'
+        : (!isolated && module === undefined)
         ? 'configured-disabled'
         : 'active',
-      ...(item.standaloneUnavailable ? { error: 'This plugin is not yet available in the standalone Manager.' } : {}),
+      ...(item.enabled && item.standaloneUnavailable
+        ? { error: 'This plugin is not yet available in the standalone Manager.' }
+        : {}),
     }
   } catch (error) {
     return {

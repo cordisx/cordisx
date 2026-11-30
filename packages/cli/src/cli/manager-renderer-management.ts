@@ -57,7 +57,7 @@ export function createManagerRendererManagementChannel(
         ) throw new Error('MANAGER_RENDERER_UNAVAILABLE')
         return { mode: 'write', dispatch: async () => await review(operation, request.requestId, context) }
       }
-      const writes = ['refresh-catalog', 'plan', 'execute', 'migrate-legacy-sources']
+      const writes = ['refresh-catalog', 'plan', 'execute', 'plugin-operation-submit', 'migrate-legacy-sources']
       const keys: Readonly<Record<string, readonly string[]>> = {
         query: ['kind'],
         'query-catalog': ['kind', 'query'],
@@ -65,6 +65,8 @@ export function createManagerRendererManagementChannel(
         'refresh-catalog': ['kind', 'sourceUrl'],
         plan: ['kind', 'request'],
         execute: ['kind', 'request', 'expectedRevision'],
+        'plugin-operation-submit': ['kind', 'operationId', 'executionToken', 'expectedRevision'],
+        'plugin-operation-status': ['kind', 'operationId'],
         'migrate-legacy-sources': ['kind', 'input'],
       }
       if (
@@ -92,7 +94,7 @@ export function createManagerRendererManagementChannel(
         mode: writes.includes(kind) ? 'write' : 'read',
         dispatch: async () => {
           const dispatch = async (operation = request.operation) =>
-            await handlePluginManagementRpcRequest(service, { ...request, operation })
+            await handlePluginManagementRpcRequest(service, { ...request, operation }, { source: 'web' })
           return {
             requestId: request.requestId,
             ok: true,

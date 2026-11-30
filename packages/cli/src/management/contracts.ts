@@ -162,6 +162,25 @@ export type PluginManagementPluginRequest =
 
 export type PluginManagementRequest = PluginManagementConfigRequest | PluginManagementPluginRequest
 
+/** A service-owned plugin switch can be observed after its caller disconnects. */
+export interface PluginManagementOperation {
+  readonly operationId: string
+  readonly pluginId: string
+  readonly action: 'enable' | 'disable'
+  readonly source: 'web' | 'cli'
+  readonly status:
+    | 'accepted'
+    | 'running'
+    | 'applied'
+    | 'conflict'
+    | 'rejected'
+    | 'permission-review-required'
+    | 'unknown'
+    | 'interrupted'
+  readonly error?: { readonly code: string; readonly message: string }
+  readonly current?: { readonly enabled: boolean; readonly status: string; readonly activationRevision: number }
+}
+
 export interface PluginManagementLegacySourceMigration {
   readonly sources: readonly PluginManagementLegacySourceInput[]
 }

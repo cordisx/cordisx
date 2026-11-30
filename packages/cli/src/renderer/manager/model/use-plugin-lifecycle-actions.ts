@@ -27,6 +27,7 @@ export function usePluginLifecycleActions(
   snapshot: ManagerSnapshot,
 ): PluginLifecycleActions {
   const [busyPluginId, setBusyPluginId] = useState<string>()
+  const [pendingOperations, setPendingOperations] = useState(0)
   const standalone = useContext(StandalonePluginLifecycleContext)
   const notifications = useRef<NotificationsV1 | undefined>(undefined)
   const dialogs = useRef<DialogsV1 | undefined>(undefined)
@@ -58,6 +59,71 @@ export function usePluginLifecycleActions(
       notificationBinding?.dispose()
     }
   }, [snapshot.localization.locale])
+  const profileId = snapshot.pluginLifecycle?.profileId
+  useEffect(() => {
+    const binding = standalone?.binding
+    if (!profileId || !binding?.queryPluginOperation) return undefined
+    let active = true
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const missing = new Map<string, number>()
+    const prefix = `cordisx:plugin-operation:${profileId}:`
+    const poll = async () => {
+      let keys: string[]
+      try {
+        keys = Array.from({ length: window.sessionStorage.length }, (_, index) => window.sessionStorage.key(index))
+          .filter((key): key is string => key !== null && key.startsWith(prefix))
+      } catch {
+        return
+      }
+      for (const key of keys) {
+        try {
+          const operation = await binding.queryPluginOperation!(key.slice(prefix.length))
+          if (!active) return
+          if (!operation) {
+            const attempts = (missing.get(key) ?? 0) + 1
+            missing.set(key, attempts)
+            if (attempts < 5) continue
+            window.sessionStorage.removeItem(key)
+            notifications.current?.show({
+              kind: 'plugin.lifecycle.operation.missing',
+              type: 'error',
+              message: productLocale(snapshot.localization.locale) === 'zh-CN'
+                ? '未找到插件操作'
+                : 'Plugin operation not found',
+              description: productLocale(snapshot.localization.locale) === 'zh-CN'
+                ? '请检查插件当前状态后重试。'
+                : 'Check the current plugin state before retrying.',
+            })
+            continue
+          }
+          if (operation.status === 'accepted' || operation.status === 'running') continue
+          window.sessionStorage.removeItem(key)
+          const success = operation.status === 'applied'
+          const zh = productLocale(snapshot.localization.locale) === 'zh-CN'
+          notifications.current?.show({
+            kind: `plugin.lifecycle.operation.${operation.status}`,
+            type: success ? 'success' : 'error',
+            message: success
+              ? (zh ? '插件操作已完成' : 'Plugin operation completed')
+              : operation.status === 'permission-review-required'
+              ? (zh ? '插件需要授权' : 'Plugin permission review required')
+              : (zh ? '插件操作未完成' : 'Plugin operation did not complete'),
+            ...(success ? {} : {
+              description: operation.status === 'permission-review-required'
+                ? (zh ? '请在 Codex 客户端中完成授权。' : 'Complete permission review in the Codex client.')
+                : (zh ? '请检查插件当前状态。' : 'Check the current plugin state.'),
+            }),
+          })
+        } catch { /* The page may be reconnecting; retry using the stored operation ID. */ }
+      }
+      if (active && keys.length > 0) timer = setTimeout(() => void poll(), 1_000)
+    }
+    void poll()
+    return () => {
+      active = false
+      if (timer !== undefined) clearTimeout(timer)
+    }
+  }, [profileId, standalone?.binding, snapshot.localization.locale, pendingOperations])
   const operationsAvailable = snapshot.pluginLifecycle?.operationsAvailable === true
     && model.requestPluginLifecycle !== undefined
   const reviewOptions = model.permissionReviewInWeb === true
@@ -108,6 +174,23 @@ export function usePluginLifecycleActions(
             run: () => {},
           })
           if (confirmation?.status !== 'completed') return
+        }
+        if (
+          plugin.id === 'channel' && operation.kind !== 'uninstall' && standalone.binding.submitPluginOperation
+          && profileId
+        ) {
+          const operationId = `plugin-operation-${window.crypto.randomUUID()}`
+          const key = `cordisx:plugin-operation:${profileId}:${operationId}`
+          window.sessionStorage.setItem(key, 'pending')
+          setPendingOperations(value => value + 1)
+          try {
+            await standalone.binding.submitPluginOperation({
+              operationId,
+              executionToken: plan.executionRequest.executionToken,
+              expectedRevision: plan.snapshot.revision,
+            })
+          } catch { /* The owner may have accepted the switch before the connection was retired. */ }
+          return
         }
         let result = await standalone.binding.executeLifecycle!(plan.executionRequest, plan.snapshot.revision)
         if (result.status === 'permission-review-required' && operation.kind === 'enable') {

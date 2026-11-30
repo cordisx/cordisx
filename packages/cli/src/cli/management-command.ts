@@ -1,4 +1,5 @@
 import path from 'node:path'
+import { randomUUID } from 'node:crypto'
 import os from 'node:os'
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import type { Readable, Writable } from 'node:stream'
@@ -277,6 +278,48 @@ async function runMutation(
   return result
 }
 
+async function submitAsyncPluginMutation(
+  invocation: CordisXPluginManagementInvocation,
+  service: PluginManagementService,
+  runtime: ManagementCommandRuntime,
+  request: PluginManagementRequest,
+) {
+  if (!service.submitPluginOperation) throw new Error('A running service is required for an asynchronous plugin switch')
+  if (invocation.options.operationId && service.queryPluginOperation) {
+    const existing = await service.queryPluginOperation(invocation.options.operationId)
+    if (existing) {
+      if (
+        existing.source !== 'cli' || existing.pluginId !== invocation.target || existing.action !== invocation.command
+      ) {
+        throw new Error('plugin operation id is already in use')
+      }
+      return existing
+    }
+  }
+  const planned = await service.plan(request)
+  const failure = resultError(planned)
+  if (failure) throw failure
+  if (planned.status === 'permission-review-required') {
+    throw new CordisXManagementCommandError('permission-review-required', 'Plugin permission review is required.', 2)
+  }
+  if (planned.status !== 'planned' || planned.executionRequest?.kind !== 'plugin-execute-plan') {
+    throw new Error('plugin management plan did not provide an executable request')
+  }
+  if (!invocation.options.yes) {
+    const confirmed = await confirmManagementMutation(mutationPrompt(invocation, planned), {
+      ...(runtime.stdin === undefined ? {} : { stdin: runtime.stdin }),
+      ...(runtime.stderr === undefined ? {} : { stderr: runtime.stderr }),
+      ...(runtime.internalManagementConfirm === undefined ? {} : { confirm: runtime.internalManagementConfirm }),
+    })
+    if (!confirmed) return { status: 'cancelled' as const }
+  }
+  return await service.submitPluginOperation({
+    operationId: invocation.options.operationId ?? `plugin-operation-${randomUUID()}`,
+    executionToken: planned.executionRequest.executionToken,
+    expectedRevision: planned.snapshot.revision,
+  }, 'cli')
+}
+
 function printJson(stdout: (line: string) => void, value: unknown): void {
   stdout(JSON.stringify(value))
 }
@@ -453,6 +496,15 @@ export async function runManagementCommand(
       env: environment,
     })
     if (invocation.namespace === 'plugin') {
+      if (invocation.command === 'operation') {
+        if (!invocation.target || !service.queryPluginOperation) {
+          throw new Error('A running service and operation ID are required')
+        }
+        const result = await service.queryPluginOperation(invocation.target)
+        if (!result) throw new Error('Plugin operation was not found')
+        invocation.options.json ? printJson(stdout, result) : stdout(`${result.operationId}: ${result.status}`)
+        return
+      }
       if (invocation.command === 'list') {
         const snapshot = await service.query()
         invocation.options.json ? printJson(stdout, snapshot) : printPluginList(stdout, snapshot)
@@ -474,6 +526,18 @@ export async function runManagementCommand(
         })
         if (detail === undefined) throw new Error(`marketplace plugin was not found: ${invocation.target}`)
         invocation.options.json ? printJson(stdout, detail) : printPluginInfo(stdout, detail)
+        return
+      }
+      if (invocation.options.async) {
+        const result = await submitAsyncPluginMutation(
+          invocation,
+          service,
+          runtime,
+          await pluginRequest(invocation, service),
+        )
+        if (invocation.options.json) printJson(stdout, result)
+        else if (result.status === 'cancelled') stdout('Cancelled; no plugin operation was submitted.')
+        else stdout(`${result.operationId}: ${result.status}`)
         return
       }
       const result = await runMutation(invocation, service, runtime, await pluginRequest(invocation, service))

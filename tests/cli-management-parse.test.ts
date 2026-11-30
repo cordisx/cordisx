@@ -2,6 +2,15 @@ import { describe, expect, it } from 'vitest'
 import { CordisXCliParseError, parseCordisXCli } from '../packages/cli/src/cli/parse.js'
 
 describe('management CLI parsing', () => {
+  it('parses service-owned plugin switches and status queries', () => {
+    const id = 'plugin-operation-aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'
+    expect(parseCordisXCli(['plugin', 'disable', 'channel', '--async', '--operation-id', id, '--yes', '--json']))
+      .toMatchObject({ command: 'disable', target: 'channel', options: { async: true, operationId: id, yes: true } })
+    expect(parseCordisXCli(['plugin', 'operation', id, '--json']))
+      .toMatchObject({ command: 'operation', target: id, options: { json: true } })
+    expect(() => parseCordisXCli(['plugin', 'disable', 'channel', '--operation-id', id])).toThrow('--async')
+    expect(() => parseCordisXCli(['source', 'add', 'https://example.test', '--async'])).toThrow()
+  })
   it('parses plugin queries with profile and JSON selection', () => {
     expect(parseCordisXCli(['plugin', 'list', '--include-hidden', '--profile', 'work', '--json'])).toEqual({
       action: 'management',

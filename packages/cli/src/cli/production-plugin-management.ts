@@ -57,6 +57,7 @@ import { createServiceRendererPermissionOnce } from './service-renderer-permissi
 import { createManagerRendererExecutionDefaults } from './manager-renderer-execution-defaults.js'
 import { createManagerRendererRuntimeApprovals } from './manager-renderer-runtime-approvals.js'
 import { createManagerRendererChannelTaskDefaults } from './manager-renderer-channel-task-defaults.js'
+import { ServicePluginOperations } from './service-plugin-operations.js'
 
 export interface ProductionPluginManagementComposition {
   readonly handler: PluginManagementBridgeHandler
@@ -214,7 +215,7 @@ export async function openProductionPluginManagementComposition(input: {
           || input.rendererDesktopLifecycle.lifecycle !== input.rendererDesktopPackageConfig.lifecycle
         ))
   ) throw new Error('manager-consumer-fence-scope-invalid')
-  const service = await openPluginManagementService({
+  const baseService = await openPluginManagementService({
     configPath: input.configPath,
     homeDir: input.homeDir,
     appId: input.appId,
@@ -225,6 +226,20 @@ export async function openProductionPluginManagementComposition(input: {
       ...(input.mode === undefined ? {} : { mode: input.mode }),
     },
   })
+  const operations = input.mode === 'service'
+    ? new ServicePluginOperations({
+      homeDir: input.homeDir,
+      profileId: input.profileId,
+      generation: input.runtimeGeneration,
+      service: baseService,
+    })
+    : undefined
+  const service = operations === undefined ? baseService : {
+    ...baseService,
+    submitPluginOperation: async (request: Parameters<ServicePluginOperations['submit']>[0], source: 'web' | 'cli') =>
+      await operations.submit(request, source),
+    queryPluginOperation: async (operationId: string) => await operations.query(operationId),
+  }
   let closed = false
   const rendererMarketplace = input.rendererParticipants === undefined
     ? undefined
@@ -496,6 +511,7 @@ export async function openProductionPluginManagementComposition(input: {
   } catch (error) {
     rendererSessions.dispose()
     input.rendererPermissionPolicy?.proof.close()
+    await operations?.close()
     service.close()
     throw error
   }
@@ -554,6 +570,7 @@ export async function openProductionPluginManagementComposition(input: {
       try {
         await server.close()
       } finally {
+        await operations?.close()
         service.close()
       }
     },

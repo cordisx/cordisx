@@ -129,6 +129,7 @@ export class ServiceRendererBootstrap {
       readonly experimentalConfiguredChannel?: ConfiguredChannel
       /** Installed Channel may remain service-owned when its Web graph is unavailable. */
       readonly installedChannelOwner?: () => InstalledChannelOwner | undefined
+      readonly detachedChannelSwitch?: (active: Snapshot['active']) => boolean
       /** The production owner also supplied the coordinated Channel configuration bridge. */
       readonly experimentalChannelServiceConfig?: boolean
       /** The owner also supplied the coordinated connection-control bridge. */
@@ -910,9 +911,8 @@ export class ServiceRendererBootstrap {
 
   managementEntry(context: ManagerRendererChannelContext) {
     return serviceRendererManagementEntry(this.entries.get(context.rendererId), {
-      ...(this.input.restrictedManagement === undefined
-        ? {}
-        : { available: this.input.restrictedManagement.available }),
+      ...(this.input.restrictedManagement && { available: this.input.restrictedManagement.available }),
+      ...(this.input.detachedChannelSwitch && { detachedChannelSwitch: this.input.detachedChannelSwitch }),
       current: entry => this.current(context.rendererId, entry),
       unchanged: async entry => await this.unchanged(context.rendererId, entry),
     })

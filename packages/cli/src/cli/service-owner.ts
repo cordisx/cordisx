@@ -70,6 +70,7 @@ import { createOwnerAdapterManagedServiceUI } from './owner-adapter-managed-serv
 import { createOwnerAdapterLifecycleReview } from './owner-adapter-lifecycle-review.js'
 import { createOwnerAdapterLifecyclePolicy } from './owner-adapter-lifecycle-policy.js'
 import {
+  detachedChannelSwitchEligible,
   requiresManagerLifecycleQuiescence,
   reserveQuiescedManagerLifecycle,
 } from './service-owner-lifecycle-quiescence.js'
@@ -77,6 +78,7 @@ import { ownerAdapterInstalledHistoryIdentity } from './owner-adapter-permission
 import { ownerAdapterConfiguredHistoryIdentity } from './owner-adapter-configured-history.js'
 import { type CordisXCliRuntime, waitForAbort } from './run-support.js'
 import { createStartupLifetime } from './startup-lifetime.js'
+import { isServiceOwnedPluginOperation } from './service-plugin-operations.js'
 import { createSupervisorRuntime } from './supervisor-runtime.js'
 
 /** Internal child entry. A published supervisor generation is required before opening any services. */
@@ -302,7 +304,7 @@ export async function runServiceOwner(runtime: CordisXCliRuntime): Promise<void>
               }
               const reserveManagers = async () => {
                 if (
-                  nativeOrigin && management?.quiesceManagersForLifecycle
+                  (nativeOrigin || isServiceOwnedPluginOperation()) && management?.quiesceManagersForLifecycle
                   && await requiresManagerLifecycleQuiescence(
                     homeDir,
                     mutation,
@@ -669,6 +671,7 @@ export async function runServiceOwner(runtime: CordisXCliRuntime): Promise<void>
                 plugin: channel!.channelLifecycle!.currentPlugin(),
                 service: channel!.managerChannelOwner!.service,
               }),
+              detachedChannelSwitch: active => detachedChannelSwitchEligible(active, channel?.channelLifecycle),
             }
             : {}),
           experimentalInstalledPermissionPolicy: rendererPermissionProof !== undefined

@@ -1,5 +1,6 @@
 export const PLUGIN_MANAGEMENT_HELP = `Usage:
   cordisx plugin list [--include-hidden] [--profile <profile>] [--json]
+  cordisx plugin operation <operation-id> [--profile <profile>] [--json]
   cordisx plugin search <query> [--source <url-or-name>] [--include-hidden] [--profile <profile>] [--json]
   cordisx plugin info <plugin-id> [--source <url-or-name>] [--profile <profile>] [--json]
   cordisx plugin install <plugin-id> [--source <url-or-name>] [--version <version>] [options]
@@ -10,6 +11,8 @@ export const PLUGIN_MANAGEMENT_HELP = `Usage:
 Mutation options:
   --dry-run             Print the management plan without changing persistent state
   --yes                 Confirm the management change without prompting
+  --async               Submit an enable/disable operation to the running service
+  --operation-id <id>   Choose an operation ID when using --async
 
 Common options:
   --source <url-or-name> Select a Marketplace by canonical URL or its configured local name
@@ -18,7 +21,7 @@ Common options:
   -h, --help            Show plugin management help
 
 --yes never approves plugin permissions. Permission review remains a separate
-Host-owned action.`
+Host-owned action. An operation ID has the form plugin-operation-<UUID>.`
 
 export const SOURCE_MANAGEMENT_HELP = `Usage:
   cordisx source list [--profile <profile>] [--json]

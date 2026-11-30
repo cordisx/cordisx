@@ -48,8 +48,20 @@ compatible browser contributions.
 For Channel, use `cordisx channel connections --profile work` to inspect connection
 state and `cordisx channel help` for listening, binding and explicit sends. A
 started service does not guarantee an account is connected. The profile owns
-Channel configuration and permissions; stop service mode before changing Channel
-plugin activation, then start it again. Automatic final-response forwarding is
+Channel configuration and permissions. When the service owns the same installed
+Channel package and no Channel work is active or uncertain, it can switch that
+plugin without restarting the core service:
+
+```bash
+cordisx plugin disable channel --async --yes --json
+cordisx plugin operation <operation-id> --json
+```
+
+Use `enable` to switch it back on. Connected Web pages may briefly reconnect;
+their result remains available by operation ID. A switch requiring new
+permissions reports `permission-review-required`; it does not approve them.
+First installing Channel into a running service and switching to a different
+Channel package are not covered by this toggle. Automatic final-response forwarding is
 off by default; local commentary and final answers are not sent unless configured. Compatible plugins that expose their own loopback web console
 can still be configured there. For example, the fakemodel console normally
 opens at `http://127.0.0.1:8397/login`; use its configured port and existing

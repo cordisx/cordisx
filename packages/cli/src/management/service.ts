@@ -78,6 +78,16 @@ export interface PluginManagementService {
   ): Promise<readonly import('../permission-decision-history.js').PluginAuthorizationHistoryItem[]>
   plan(request: PluginManagementRequest): Promise<PluginManagementResult>
   execute(request: PluginManagementRequest, expectedRevision?: number): Promise<PluginManagementResult>
+  /** Owner-only inspection; a plan is still consumed by execute exactly once. */
+  inspectExecutionPlan?(token: string): {
+    readonly request: PluginManagementPluginRequest
+    readonly activationRevision: number
+  } | undefined
+  submitPluginOperation?(
+    input: { readonly operationId: string; readonly executionToken: string; readonly expectedRevision: number },
+    source: 'web' | 'cli',
+  ): Promise<import('./contracts.js').PluginManagementOperation>
+  queryPluginOperation?(operationId: string): Promise<import('./contracts.js').PluginManagementOperation | undefined>
   /** Owner-only cleanup for a plan that will no longer be exposed to a renderer. */
   discardExecutionPlan?(token: string): void
   migrateLegacySources(input: PluginManagementLegacySourceMigration): Promise<PluginManagementMigrationResult>
@@ -746,6 +756,10 @@ export async function openPluginManagementService(
     },
     plan,
     execute,
+    inspectExecutionPlan(token) {
+      const planned = executionPlans.get(token)
+      return planned === undefined ? undefined : structuredClone(planned)
+    },
     discardExecutionPlan(token) {
       executionPlans.delete(token)
     },

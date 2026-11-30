@@ -31,9 +31,14 @@ import {
   reserveServiceOwnerLifecycle,
 } from '../../packages/cli/src/cli/service-owner-lifecycle-fence.js'
 import {
+  detachedChannelSwitchEligible,
   requiresManagerLifecycleQuiescence,
   reserveQuiescedManagerLifecycle,
 } from '../../packages/cli/src/cli/service-owner-lifecycle-quiescence.js'
+import {
+  isServiceOwnedPluginOperation,
+  ServicePluginOperations,
+} from '../../packages/cli/src/cli/service-plugin-operations.js'
 import { fenceManagerConsumers } from '../../packages/cli/src/cli/manager-consumer-fence.js'
 import { ServiceOwnerLifecycleRuntime } from '../../packages/cli/src/cli/service-owner-lifecycle-runtime.js'
 import {
@@ -105,6 +110,7 @@ export async function fixture(
     initialModelPolicy?: 'allow-persistent' | 'deny-persistent'
     installedPermissionPolicy?: boolean
     browserManagement?: boolean
+    detachedOperations?: boolean
     coordinateLifecycle?: boolean
     dynamicManagedServiceUI?: boolean
     onProjectionError?: (error: unknown) => void
@@ -398,7 +404,7 @@ export async function fixture(
             try {
               if (!sessions?.hasLiveRenderers()) return includeClientLifecycleFence(native)
               if (
-                'originRendererId' in native
+                ('originRendererId' in native || isServiceOwnedPluginOperation())
                 && await requiresManagerLifecycleQuiescence(
                   homeDir,
                   mutation,
@@ -489,6 +495,9 @@ export async function fixture(
         ...installedChannel,
         plugin: options.channelLifecycle?.()?.currentPlugin() ?? installedChannel.plugin,
       }),
+      ...(options.detachedOperations
+        ? { detachedChannelSwitch: active => detachedChannelSwitchEligible(active, options.channelLifecycle?.()) }
+        : {}),
     }),
     ...(options.selectedConfiguredPlugins === undefined
       ? {}
@@ -631,7 +640,7 @@ export async function fixture(
       },
     })
     : undefined
-  const management = options.browserManagement
+  const baseManagement = options.browserManagement
     ? await openPluginManagementService({
       configPath,
       homeDir,
@@ -641,6 +650,17 @@ export async function fixture(
       lifecycle: { coordinator, runtimeGeneration: generation, mode: 'service' },
     })
     : undefined
+  const operations = options.detachedOperations && baseManagement
+    ? new ServicePluginOperations({ homeDir, profileId, generation, service: baseManagement })
+    : undefined
+  const management = operations && baseManagement
+    ? {
+      ...baseManagement,
+      submitPluginOperation: async (input: Parameters<ServicePluginOperations['submit']>[0], source: 'web' | 'cli') =>
+        await operations.submit(input, source),
+      queryPluginOperation: async (operationId: string) => await operations.query(operationId),
+    }
+    : baseManagement
   sessions = new ManagerRendererSessions({
     profileId,
     ownerGeneration: generation,
@@ -773,6 +793,7 @@ export async function fixture(
       sessions.dispose()
       await bootstrap.close()
       await credentialManager?.close()
+      await operations?.close()
       management?.close()
       channelBridge?.close()
       managedUI.dispose()

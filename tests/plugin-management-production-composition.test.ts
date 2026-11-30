@@ -11,6 +11,9 @@ import { PluginLifecycleCoordinator } from '../packages/cli/src/launcher/plugin-
 import type { PluginLifecycleRuntime } from '../packages/cli/src/launcher/plugin-lifecycle.js'
 import { attachmentHomeDigest } from '../packages/cli/src/launcher/renderer-lifecycle-peer.js'
 import { PackageLifecycleAuthority } from '../packages/cli/src/launcher/packages/authority.js'
+import { removeStagedPluginPackage } from '../packages/cli/src/launcher/plugin-package.js'
+import { processStartIdentity } from '../packages/cli/src/cli/supervisor-state.js'
+import { decision, localPackage, request } from './suites/plugin-lifecycle.fixtures.js'
 import {
   pluginManagementRpcPaths,
   readPluginManagementRpcEndpoint,
@@ -41,6 +44,73 @@ function runtime(): PluginLifecycleRuntime {
 }
 
 describe('production plugin management composition', () => {
+  it('routes CLI switch submission and status to the service-owned operation journal', async () => {
+    const { homeDir, configPath } = await fixture()
+    const runtimeGeneration = 'production-operation-generation'
+    const coordinator = new PluginLifecycleCoordinator({
+      homeDir,
+      profileId: 'default',
+      runtimeGeneration,
+      permissionPolicies: [],
+      runtime: runtime(),
+      headless: true,
+    })
+    await coordinator.recover()
+    await coordinator.store.bindRuntimeGeneration()
+    const sourceDirectory = await localPackage({ root: homeDir, id: 'fixture-plugin' })
+    const planned = await coordinator.handle({
+      ...request({ kind: 'inspect-local', sourceDirectory }, 0, runtimeGeneration),
+      profileId: 'default',
+    })
+    expect(planned.outcome).toBe('planned')
+    const installed = await coordinator.handle({
+      ...request(
+        {
+          kind: 'install',
+          candidateId: planned.candidateId!,
+          authorizationDecision: decision(planned.authorizationPlan!),
+        },
+        0,
+        runtimeGeneration,
+      ),
+      profileId: 'default',
+    })
+    expect(installed.outcome).toBe('applied')
+    const digest = (await coordinator.store.loadActive()).plugins[0]!.digest
+    const composition = await openProductionPluginManagementComposition({
+      mode: 'service',
+      configPath,
+      homeDir,
+      appId: 'codex',
+      profileId: 'default',
+      runtimeGeneration,
+      token: 'renderer-token',
+      coordinator,
+      processStartedAt: (await processStartIdentity(process.pid))!,
+    })
+    try {
+      const output: string[] = []
+      await runCordisXCli(['plugin', 'disable', 'fixture-plugin', '--async', '--yes', '--json'], {
+        env: { CORDISX_HOME: homeDir },
+        stdout: line => output.push(line),
+      })
+      const submitted = JSON.parse(output[0]!) as { operationId: string; status: string }
+      expect(submitted).toMatchObject({ status: 'accepted', operationId: expect.stringMatching(/^plugin-operation-/u) })
+      await vi.waitFor(async () =>
+        expect(await composition.handler.service.queryPluginOperation!(submitted.operationId))
+          .toMatchObject({ status: 'applied', current: { enabled: false } })
+      )
+      const readback: string[] = []
+      await runCordisXCli(['plugin', 'operation', submitted.operationId, '--json'], {
+        env: { CORDISX_HOME: homeDir },
+        stdout: line => readback.push(line),
+      })
+      expect(JSON.parse(readback[0]!)).toMatchObject({ status: 'applied', pluginId: 'fixture-plugin', source: 'cli' })
+    } finally {
+      await composition.close()
+      await removeStagedPluginPackage(homeDir, digest)
+    }
+  })
   it('binds Desktop lifecycle coordination to the exact owner registry', async () => {
     const { homeDir, configPath } = await fixture()
     const profileId = 'default'

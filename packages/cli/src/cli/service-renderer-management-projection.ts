@@ -1,6 +1,7 @@
 import type {
   PluginManagementCatalogDetail,
   PluginManagementCatalogSummary,
+  PluginManagementOperation,
   PluginManagementPlugin,
   PluginManagementResult,
   PluginManagementSnapshot,
@@ -33,6 +34,7 @@ export interface ManagementProjectionEntry {
   readonly scopedLifecycle: boolean
   readonly restricted: {
     readonly writableIds: ReadonlySet<string>
+    readonly detachedIds?: ReadonlySet<string>
     readonly configuredIds?: ReadonlySet<string>
     readonly plans: ServiceRendererManagementPlans
   } | undefined
@@ -40,12 +42,18 @@ export interface ManagementProjectionEntry {
 
 type Operation = PluginManagementRpcRequest['operation']
 
-function permittedIntent(entry: ManagementProjectionEntry, intent: RestrictedLifecycleIntent): boolean {
+function permittedIntent(
+  entry: ManagementProjectionEntry,
+  intent: RestrictedLifecycleIntent,
+  detached = false,
+): boolean {
   if (!entry.snapshot || !entry.restricted) return false
   const active = entry.snapshot.active.plugins
   const target = active.find(plugin => plugin.id === intent.pluginId)
   if (intent.kind === 'plugin-plan-marketplace' && !target) return true
-  if (!entry.restricted.writableIds.has(intent.pluginId)) return false
+  const detachedTarget = detached && (intent.kind === 'plugin-enable' || intent.kind === 'plugin-disable')
+    && entry.restricted.detachedIds?.has(intent.pluginId) === true
+  if (!entry.restricted.writableIds.has(intent.pluginId) && !detachedTarget) return false
   if (intent.kind === 'plugin-plan-marketplace' && target?.canonicalSource !== intent.expectedCanonicalSource) {
     return false
   }
@@ -57,7 +65,7 @@ function permittedIntent(entry: ManagementProjectionEntry, intent: RestrictedLif
   if (intent.kind === 'plugin-enable') return true
   try {
     const affected = pluginDependentClosure(active, intent.pluginId)
-    return affected.every(id => entry.restricted!.writableIds.has(id))
+    return affected.every(id => entry.restricted!.writableIds.has(id) || detachedTarget && id === intent.pluginId)
       && (!['plugin-uninstall', 'plugin-plan-marketplace'].includes(intent.kind)
         || affected.every(id => !entry.restricted!.configuredIds?.has(id)))
   } catch {
@@ -79,10 +87,17 @@ export function allowsManagementWrite(entry: ManagementProjectionEntry | undefin
   if (operation.kind === 'plan') {
     const intent = restrictedLifecycleIntent(operation.request)
     if (entry.scopedLifecycle && isPluginLifecycleRequest(operation.request)) {
-      return !!intent && !!restricted && restricted.plans.available && permittedIntent(entry, intent)
+      return !!intent && !!restricted && restricted.plans.available && permittedIntent(entry, intent, true)
     }
-    if (intent && restricted) return restricted.plans.available && permittedIntent(entry, intent)
+    if (intent && restricted) return restricted.plans.available && permittedIntent(entry, intent, true)
     return !entry.identity
+  }
+  if (operation.kind === 'plugin-operation-submit') {
+    const token = restrictedExecutionToken({ kind: 'plugin-execute-plan', executionToken: operation.executionToken })
+    const plan = token === undefined ? undefined : restricted?.plans.peek(token)
+    return !!plan && (plan.intent.kind === 'plugin-enable' || plan.intent.kind === 'plugin-disable')
+      && operation.expectedRevision === plan.managementRevision
+      && entry.snapshot?.active.revision === plan.activationRevision && permittedIntent(entry, plan.intent, true)
   }
   if (
     operation.kind === 'execute' && (hasSessionExecutionToken(operation.request)
@@ -131,7 +146,7 @@ function projectSnapshot(
               : operation === 'uninstall'
               ? 'plugin-uninstall'
               : undefined
-            return kind !== undefined && permittedIntent(entry, { kind, pluginId: plugin.id })
+            return kind !== undefined && permittedIntent(entry, { kind, pluginId: plugin.id }, true)
           },
         ),
         ...(original.canonicalSource === undefined || !identity ? {} : { canonicalSource: alias! }),
@@ -184,11 +199,11 @@ function reviewTarget(
 
 async function projectRestrictedLifecycle(input: {
   readonly context: ManagerRendererChannelContext
-  readonly operation: Extract<Operation, { readonly kind: 'plan' | 'execute' }>
+  readonly operation: Extract<Operation, { readonly kind: 'plan' | 'execute' | 'plugin-operation-submit' }>
   readonly dispatch: (operation?: Operation) => Promise<unknown>
   readonly entry: ManagementProjectionEntry
   readonly currentEntry: () => ManagementProjectionEntry | undefined
-}): Promise<PluginManagementResult> {
+}): Promise<PluginManagementResult | PluginManagementOperation> {
   const { context, operation, entry } = input
   const plans = entry.restricted?.plans
   if (!plans || !entry.snapshot || !entry.current() || !await entry.unchanged()) {
@@ -196,7 +211,7 @@ async function projectRestrictedLifecycle(input: {
   }
   if (operation.kind === 'plan') {
     const intent = restrictedLifecycleIntent(operation.request)
-    if (!intent || !plans.available || !permittedIntent(entry, intent)) {
+    if (!intent || !plans.available || !permittedIntent(entry, intent, true)) {
       throw new Error('renderer-management-projection-unavailable')
     }
     const result = await input.dispatch() as PluginManagementResult
@@ -239,13 +254,34 @@ async function projectRestrictedLifecycle(input: {
       throw error
     }
   }
-  const token = restrictedExecutionToken(operation.request)
+  const token = restrictedExecutionToken(
+    operation.kind === 'plugin-operation-submit'
+      ? { kind: 'plugin-execute-plan', executionToken: operation.executionToken }
+      : operation.request,
+  )
   const plan = token === undefined ? undefined : plans.take(token)
+  let transferred = false
   try {
     if (
       !token || !plan || operation.expectedRevision !== plan.managementRevision
-      || entry.snapshot.active.revision !== plan.activationRevision || !permittedIntent(entry, plan.intent)
+      || entry.snapshot.active.revision !== plan.activationRevision
+      || !permittedIntent(entry, plan.intent, operation.kind === 'plugin-operation-submit')
     ) throw new Error('renderer-management-projection-unavailable')
+    if (operation.kind === 'plugin-operation-submit') {
+      if (plan.intent.kind !== 'plugin-enable' && plan.intent.kind !== 'plugin-disable') {
+        throw new Error('renderer-management-projection-unavailable')
+      }
+      const result = await input.dispatch({
+        ...operation,
+        executionToken: plan.ownerToken,
+      }) as PluginManagementOperation
+      transferred = true
+      if (
+        result.operationId !== operation.operationId || result.pluginId !== plan.intent.pluginId
+        || result.action !== (plan.intent.kind === 'plugin-enable' ? 'enable' : 'disable') || result.source !== 'web'
+      ) throw new Error('renderer-management-projection-unavailable')
+      return result
+    }
     const result = await input.dispatch({
       ...operation,
       request: { kind: 'plugin-execute-plan', executionToken: plan.ownerToken },
@@ -314,7 +350,7 @@ async function projectRestrictedLifecycle(input: {
     }
     throw new Error('renderer-management-projection-unavailable')
   } finally {
-    if (plan) plans.discardOwner(plan.ownerToken)
+    if (plan && !transferred) plans.discardOwner(plan.ownerToken)
   }
 }
 
@@ -339,6 +375,11 @@ export async function projectManagementRequest(input: {
     return result
   }
   if (!entry.current()) throw new Error('renderer-management-projection-unavailable')
+  if (operation.kind === 'plugin-operation-status') return await dispatch()
+  if (operation.kind === 'plugin-operation-submit') {
+    if (!allowsManagementWrite(entry, operation)) throw new Error('renderer-management-projection-unavailable')
+    return await projectRestrictedLifecycle({ context, operation, dispatch, entry, currentEntry: input.entry })
+  }
   if (
     entry.scopedLifecycle && (operation.kind === 'plan' || operation.kind === 'execute')
     && isPluginLifecycleRequest(operation.request) && !allowsManagementWrite(entry, operation)

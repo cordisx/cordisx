@@ -1,7 +1,7 @@
 import { randomBytes } from 'node:crypto'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
-import { expect, it } from 'vitest'
+import { expect, it, vi } from 'vitest'
 import { SIMULATOR_CHANNEL_SERVICE_CONFIG } from '../packages/channel-runtime/src/simulator.js'
 import { CORDISX_PLUGIN_MANIFEST_SCHEMA_V16 } from '../packages/cli/src/channel-exact-request-permissions.js'
 import { OwnerAdapterSessions } from '../packages/cli/src/cli/owner-adapter-sessions.js'
@@ -26,7 +26,7 @@ import {
 } from '../packages/cli/src/plugin-lifecycle-contracts.js'
 import { fixture } from './fixtures/service-renderer-bootstrap-fixture.js'
 
-it('quiesces a Web seat for a native Channel toggle and admits a fresh Web seat afterwards', async () => {
+it('quiesces and reconnects Web around native and Web Channel switches', async () => {
   let native: OwnerAdapterSessions | undefined
   let channel: ServiceChannelLifecycle | undefined
   const f = await fixture({
@@ -34,6 +34,8 @@ it('quiesces a Web seat for a native Channel toggle and admits a fresh Web seat 
     coordinateLifecycle: true,
     quiesceUnsupportedForNative: true,
     dynamicManagedServiceUI: true,
+    browserManagement: true,
+    detachedOperations: true,
     nativeSessions: () => native,
     channelLifecycle: () => channel,
     installedChannel: async ({ homeDir, profileId, generation, store }) => {
@@ -303,6 +305,86 @@ it('quiesces a Web seat for a native Channel toggle and admits a fresh Web seat 
     second = undefined
     await acceptNative()
     expect(await enabling).toMatchObject({ available: true, value: { outcome: 'applied', revision: 3 } })
+    expect(f.installedChannel!.service.snapshot()?.accounts).toEqual([
+      expect.objectContaining({ connectionState: 'ready' }),
+    ])
+    second = await openWeb()
+
+    // A Web request ends before the owner retires that same Web seat. The
+    // result remains available after a new seat joins the service.
+    const management = async (session: typeof f.invocation, requestId: string, operation: unknown) =>
+      await f.sessions.call(
+        session,
+        'plugin-management',
+        JSON.stringify({
+          version: 1,
+          requestId,
+          token: 'fixture',
+          profileId: f.profileId,
+          operation,
+        }),
+      ) as any
+    const toggleFromWeb = async (session: typeof f.invocation, action: 'enable' | 'disable', suffix: string) => {
+      const planned = await management(session, `web-plan-${suffix}`, {
+        kind: 'plan',
+        request: { kind: `plugin-${action}`, pluginId: 'channel' },
+      })
+      expect(planned, JSON.stringify(planned)).toMatchObject({
+        status: 'ok',
+        value: { ok: true, value: { status: 'planned' } },
+      })
+      const plan = planned.value.value
+      const synchronous = await management(session, `web-sync-${suffix}`, {
+        kind: 'execute',
+        request: plan.executionRequest,
+        expectedRevision: plan.snapshot.revision,
+      })
+      expect(synchronous).toMatchObject({ status: 'ok', value: { ok: false } })
+      const operationId = `plugin-operation-${suffix.repeat(8)}-${suffix.repeat(4)}-4${suffix.repeat(3)}-8${
+        suffix.repeat(3)
+      }-${suffix.repeat(12)}`
+      const submitted = await management(session, `web-submit-${suffix}`, {
+        kind: 'plugin-operation-submit',
+        operationId,
+        executionToken: plan.executionRequest.executionToken,
+        expectedRevision: plan.snapshot.revision,
+      })
+      expect(submitted, JSON.stringify(submitted)).toMatchObject({
+        status: 'ok',
+        value: { ok: true, value: { status: 'accepted', operationId, source: 'web' } },
+      })
+      const command = (await f.sessions.poll(session, 5_000) as any).value.command
+      expect(command.method).toBe('quiesce')
+      expect(
+        await f.sessions.acknowledge(session, {
+          id: command.id,
+          sequence: command.sequence,
+          ok: true,
+          value: {
+            fenceId: command.payload.fenceId,
+            rendererId: session.handle.rendererId,
+            ownerGeneration: f.generation,
+            quiesced: true,
+          },
+        }),
+      ).toMatchObject({ status: 'ok' })
+      expect(await f.sessions.close(session)).toBe(true)
+      await acceptNative()
+      await vi.waitFor(async () =>
+        expect(await f.management!.queryPluginOperation!(operationId)).toMatchObject({
+          status: 'applied',
+          current: { enabled: action === 'enable' },
+        }), { timeout: 10_000 })
+      return operationId
+    }
+    const disableId = await toggleFromWeb(second, 'disable', 'a')
+    second = undefined
+    expect(f.installedChannel!.service.generation()).toBeUndefined()
+    second = await openWeb()
+    expect(await management(second, 'web-status', { kind: 'plugin-operation-status', operationId: disableId }))
+      .toMatchObject({ status: 'ok', value: { ok: true, value: { status: 'applied', source: 'web' } } })
+    await toggleFromWeb(second, 'enable', 'b')
+    second = undefined
     expect(f.installedChannel!.service.snapshot()?.accounts).toEqual([
       expect.objectContaining({ connectionState: 'ready' }),
     ])

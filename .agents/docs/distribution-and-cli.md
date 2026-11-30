@@ -46,7 +46,7 @@ cordisx app update
 cordisx config
 cordisx doctor
 cordisx dev [plugin-path]
-cordisx plugin list|search|info|install|update|enable|disable|uninstall|hide|unhide [arguments] [options]
+cordisx plugin list|operation|search|info|install|update|enable|disable|uninstall|hide|unhide [arguments] [options]
 cordisx source list|add|edit|enable|disable|remove|refresh [arguments] [options]
 ```
 
@@ -145,6 +145,15 @@ without an interactive prompt. `--yes` never grants plugin permissions. An
 install or update that needs new permissions remains in the Host-owned permission
 review flow. JSON mode emits one JSON value for success or failure. Management
 errors exit nonzero; exit status 2 identifies a required permission review.
+
+For a running service, `plugin enable` and `plugin disable` also accept
+`--async`. The service returns an operation ID; use `cordisx plugin operation
+<operation-id> --json` to read its outcome and the current plugin state. An
+Agent may supply `--operation-id plugin-operation-<UUID>` to keep a known ID if
+the submission response is lost. Repeating the same ID and operation reads the
+existing record. `permission-review-required` does not grant the requested
+permissions. After an interruption or unknown result, check the current state
+before choosing whether to retry; the service does not replay the old switch.
 
 Management remains useful while the Host App is stopped. Successful offline
 mutations persist the desired profile state through the same management service

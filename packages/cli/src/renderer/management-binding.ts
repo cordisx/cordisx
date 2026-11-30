@@ -4,6 +4,7 @@ import type {
   PluginManagementConfigRequest,
   PluginManagementLegacySourceMigration,
   PluginManagementMigrationResult,
+  PluginManagementOperation,
   PluginManagementRequest,
   PluginManagementResult,
   PluginManagementSnapshot,
@@ -32,6 +33,12 @@ export interface PluginManagementBinding {
   mutate(request: PluginManagementConfigRequest, expectedRevision: number): Promise<PluginManagementResult>
   planLifecycle?(request: PluginManagementLifecycleRequest): Promise<PluginManagementResult>
   executeLifecycle?(request: PluginManagementRequest, expectedRevision: number): Promise<PluginManagementResult>
+  submitPluginOperation?(input: {
+    readonly operationId: string
+    readonly executionToken: string
+    readonly expectedRevision: number
+  }): Promise<PluginManagementOperation>
+  queryPluginOperation?(operationId: string): Promise<PluginManagementOperation | undefined>
   applyLifecycleReview?(
     reviewToken: string,
     decision: DeferredPermissionDecision,
@@ -79,6 +86,18 @@ export class BrowserPluginManagementBinding implements PluginManagementBinding {
     const result = await this.send<PluginManagementResult>({ kind: 'execute', request, expectedRevision })
     this.publish(result.snapshot)
     return result
+  }
+
+  async submitPluginOperation(input: {
+    readonly operationId: string
+    readonly executionToken: string
+    readonly expectedRevision: number
+  }): Promise<PluginManagementOperation> {
+    return await this.send({ kind: 'plugin-operation-submit', ...input })
+  }
+
+  async queryPluginOperation(operationId: string): Promise<PluginManagementOperation | undefined> {
+    return await this.send({ kind: 'plugin-operation-status', operationId })
   }
 
   async applyLifecycleReview(

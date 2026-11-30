@@ -85,6 +85,13 @@ export type PluginManagementRpcOperation =
   }
   | { readonly kind: 'plan'; readonly request: PluginManagementRequest }
   | { readonly kind: 'execute'; readonly request: PluginManagementRequest; readonly expectedRevision?: number }
+  | {
+    readonly kind: 'plugin-operation-submit'
+    readonly operationId: string
+    readonly executionToken: string
+    readonly expectedRevision: number
+  }
+  | { readonly kind: 'plugin-operation-status'; readonly operationId: string }
   | { readonly kind: 'migrate-legacy-sources'; readonly input: PluginManagementLegacySourceMigration }
 
 export interface PluginManagementRpcRequest {
@@ -228,6 +235,8 @@ export function parsePluginManagementRpcRequest(
       'plugin-review-apply',
       'plan',
       'execute',
+      'plugin-operation-submit',
+      'plugin-operation-status',
       'migrate-legacy-sources',
     ].includes(String(operation.kind))
   ) throw new Error('plugin management operation is unsupported')
@@ -243,6 +252,20 @@ export function parsePluginManagementRpcRequest(
   if (operation.kind === 'manager-channel-credentials') parseManagerChannelCredentialOperation(operation)
   if (operation.kind === 'permission-review-apply') parsePermissionReviewOperation(operation, scope.profileId)
   if (operation.kind === 'terminal-provider') parseTerminalProviderRequest(operation.request)
+  if (operation.kind === 'plugin-operation-submit' || operation.kind === 'plugin-operation-status') {
+    const allowed = operation.kind === 'plugin-operation-submit'
+      ? ['kind', 'operationId', 'executionToken', 'expectedRevision']
+      : ['kind', 'operationId']
+    if (
+      Object.keys(operation).length !== allowed.length || Object.keys(operation).some(key => !allowed.includes(key))
+      || typeof operation.operationId !== 'string' || !/^plugin-operation-[a-f0-9-]{36}$/u.test(operation.operationId)
+      || operation.kind === 'plugin-operation-submit' && (
+          typeof operation.executionToken !== 'string'
+          || !/^(?:management|renderer-management)-execution-[a-f0-9-]{36}$/u.test(operation.executionToken)
+          || !Number.isSafeInteger(operation.expectedRevision) || (operation.expectedRevision as number) < 0
+        )
+    ) throw new Error('invalid plugin operation request')
+  }
   if (
     operation.kind === 'channel' && (typeof operation.operation !== 'string'
       || !/^[a-z][a-z-]{0,48}$/u.test(operation.operation)
@@ -267,6 +290,7 @@ export function parsePluginManagementRpcRequest(
 export async function handlePluginManagementRpcRequest(
   service: PluginManagementService,
   request: PluginManagementRpcRequest,
+  context: { readonly source?: 'web' | 'cli' } = {},
 ): Promise<unknown> {
   const operation = request.operation
   if (operation.kind === 'manager-renderer') throw new Error('Manager renderer requires the local owner')
@@ -281,6 +305,14 @@ export async function handlePluginManagementRpcRequest(
   if (operation.kind === 'plugin-configuration') throw new Error('Plugin configuration requires the renderer owner')
   if (operation.kind === 'permission-review-apply') throw new Error('Permission review requires the lifecycle owner')
   if (operation.kind === 'plugin-review-apply') throw new Error('Plugin review requires the admitted renderer owner')
+  if (operation.kind === 'plugin-operation-submit') {
+    if (!service.submitPluginOperation) throw new Error('Service-owned plugin operations are unavailable')
+    return await service.submitPluginOperation(operation, context.source ?? 'cli')
+  }
+  if (operation.kind === 'plugin-operation-status') {
+    if (!service.queryPluginOperation) throw new Error('Service-owned plugin operations are unavailable')
+    return await service.queryPluginOperation(operation.operationId)
+  }
   if (operation.kind === 'channel') throw new Error('Channel requires the configured runtime owner')
   if (operation.kind === 'codex') throw new Error('Codex requires the native runtime owner')
   if (operation.kind === 'model-export') throw new Error('Model export requires the native catalog owner')

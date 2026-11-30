@@ -1,6 +1,6 @@
 /** Operations the owner exposes as read-only to an independent renderer. */
 export function isRendererManagementRead(kind: unknown): boolean {
-  return kind === 'query' || kind === 'query-catalog' || kind === 'plugin-info'
+  return kind === 'query' || kind === 'query-catalog' || kind === 'plugin-info' || kind === 'plugin-operation-status'
 }
 
 /** Invalid envelopes are not dispatched; all other operations retain write uncertainty. */

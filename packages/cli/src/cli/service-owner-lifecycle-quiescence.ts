@@ -2,6 +2,32 @@ import type { PluginRuntimePreflight } from '../launcher/plugin-lifecycle-model.
 import { lifecycleAffectedPlugins, type ServiceOwnerLifecycleFence } from './service-owner-lifecycle-fence.js'
 import { inspectServiceRendererInitialPackage, loadServiceRendererPackage } from './service-renderer-projection.js'
 import type { createManagerManagedServiceUIBridge } from './manager-managed-service-ui.js'
+import type { CordisXPluginActivationRecordV1 } from '../plugin-lifecycle-contracts.js'
+import type { ServiceChannelLifecycle } from '../launcher/service-channel-lifecycle.js'
+
+/** Expose only a toggle of the exact Channel artifact held by the service owner. */
+export function detachedChannelSwitchEligible(
+  active: CordisXPluginActivationRecordV1,
+  channel: ServiceChannelLifecycle | undefined,
+): boolean {
+  const item = active.plugins.find(plugin => plugin.id === 'channel')
+  if (!item || !channel) return false
+  const candidate = {
+    ...active,
+    recordKind: 'candidate' as const,
+    transactionId: 'detached-channel-eligibility',
+    revision: active.revision + 1,
+    lastGoodRevision: active.revision,
+    plugins: active.plugins.map(plugin => plugin.id === 'channel' ? { ...plugin, enabled: !plugin.enabled } : plugin),
+  }
+  return channel.canSwitch({
+    transactionId: candidate.transactionId,
+    operation: item.enabled ? 'disable' : 'enable',
+    targetId: 'channel',
+    previous: active,
+    candidate,
+  })
+}
 
 /** A native mutation may retire Web graphs that cannot safely run the candidate. */
 export async function requiresManagerLifecycleQuiescence(

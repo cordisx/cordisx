@@ -77,6 +77,85 @@ function enablePlan(source: string) {
 }
 
 describe('React Manager plugin actions', () => {
+  it('keeps a Web Channel switch ID across a disconnected submission and checks it after remount', async () => {
+    const fixture = reactManagerFixture()
+    const dialogs = await installLifecycleDialogHost(fixture)
+    const { PluginsPage } = await import('../packages/cli/src/renderer/manager/pages/PluginsPage.js')
+    const { StandalonePluginLifecycleContext } = await import(
+      '../packages/cli/src/renderer/manager/model/standalone-plugin-lifecycle.js'
+    )
+    const alias = 'https://renderer.cordisx.invalid/plugin/' + 'a'.repeat(64)
+    const digest = ('sha256:' + 'b'.repeat(64)) as any
+    const installed = {
+      ...plugin(),
+      id: 'channel',
+      name: 'Channel',
+      source: alias,
+      status: 'failed' as const,
+      package: {
+        version: '1.0.0',
+        digest,
+        moduleGeneration: 'channel-generation',
+        dependencies: [],
+        canonicalSource: alias,
+      },
+    }
+    const state = managerSnapshot({
+      plugins: [installed],
+      pluginLifecycle: { profileId: 'test', revision: 1, runtimeGeneration: 'runtime', operationsAvailable: false },
+    })
+    const projected: any = {
+      profileId: 'test',
+      revision: 4,
+      activationRevision: 1,
+      rendererLifecycleAccess: 'session-scoped-v1',
+      runtime: { kind: 'active', runtimeGeneration: 'runtime', mode: 'service' },
+      plugins: [{ ...installed.package, id: 'channel', enabled: true, availableOperations: ['disable'] }],
+    }
+    let status: 'running' | 'applied' = 'running'
+    const binding: any = {
+      planLifecycle: vi.fn().mockResolvedValue({
+        status: 'planned',
+        snapshot: projected,
+        executionRequest: { kind: 'plugin-execute-plan', executionToken: 'session-plan' },
+        affectedPluginIds: ['channel'],
+      }),
+      executeLifecycle: vi.fn(),
+      submitPluginOperation: vi.fn().mockRejectedValue(new Error('disconnected')),
+      queryPluginOperation: vi.fn(async (operationId: string) => ({
+        operationId,
+        pluginId: 'channel',
+        action: 'disable',
+        source: 'web',
+        status,
+      })),
+    }
+    const page = () => (
+      <StandalonePluginLifecycleContext.Provider value={{ binding, snapshot: projected }}>
+        <PluginsPage model={managerModel(state)} snapshot={state} router={managerRouter()} />
+      </StandalonePluginLifecycleContext.Provider>
+    )
+    try {
+      await fixture.render(page())
+      await fixture.click('[aria-label="Disable plugin"]')
+      const center = dialogs.center(fixture.document)!
+      const confirmation = center.visible()[0]!
+      await act(async () => center.run(confirmation, confirmation.chrome.footer!.primaryAction!))
+      expect(binding.submitPluginOperation).toHaveBeenCalledOnce()
+      expect(binding.executeLifecycle).not.toHaveBeenCalled()
+      const operationId = binding.submitPluginOperation.mock.calls[0]![0].operationId as string
+      const key = `cordisx:plugin-operation:test:${operationId}`
+      expect(fixture.dom.window.sessionStorage.getItem(key)).toBe('pending')
+      await fixture.render(<div />)
+      status = 'applied'
+      await fixture.render(page())
+      await vi.waitFor(() => expect(fixture.dom.window.sessionStorage.getItem(key)).toBeNull())
+      expect(binding.queryPluginOperation).toHaveBeenCalledWith(operationId)
+    } finally {
+      await act(async () => dialogs.dispose())
+      await fixture.dispose()
+    }
+  })
   it('does not offer lifecycle actions for an unprojected configured plugin in standalone mode', async () => {
     const fixture = reactManagerFixture()
     const { PluginsPage } = await import('../packages/cli/src/renderer/manager/pages/PluginsPage.js')

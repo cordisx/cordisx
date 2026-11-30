@@ -65,6 +65,8 @@ export async function openCliPluginManagementClient(
             request: operation,
             ...(expectedRevision === undefined ? {} : { expectedRevision }),
           }),
+        submitPluginOperation: async operation => await request({ kind: 'plugin-operation-submit', ...operation }),
+        queryPluginOperation: async operationId => await request({ kind: 'plugin-operation-status', operationId }),
         migrateLegacySources: async migration =>
           await request<PluginManagementMigrationResult>({
             kind: 'migrate-legacy-sources',
