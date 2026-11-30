@@ -4,7 +4,10 @@ import type {
   PluginRuntimeMutation,
   PluginRuntimePreflight,
 } from '../launcher/plugin-lifecycle-model.js'
-import type { PluginGenerationArtifactServer } from '../launcher/plugin-generation-artifact-server.js'
+import type {
+  PluginGenerationArtifactServer,
+  PluginGenerationGraphLease,
+} from '../launcher/plugin-generation-artifact-server.js'
 import type { RendererConfigOperation, RendererConfigResult } from '../launcher/renderer-config-management.js'
 import { CdpPluginLifecycleRuntime } from '../launcher/cdp-plugin-lifecycle-runtime.js'
 import { DesktopRendererLifecycle } from '../launcher/desktop-renderer-lifecycle.js'
@@ -81,6 +84,13 @@ export class DesktopOwnerRendererLifecycle implements PluginLifecycleRuntime, Ow
   async artifactServer(): Promise<PluginGenerationArtifactServer> {
     this.ready()
     return this.input.artifactServer
+  }
+  isActiveGraphLease(lease: PluginGenerationGraphLease): boolean {
+    if (this.phase !== 'ready' || !this.lifecycle || this.failed) return false
+    const item = this.lifecycle.snapshot().active.plugins.find(plugin => plugin.id === lease.pluginId)
+    return item?.enabled === true && item.moduleGeneration === lease.moduleGeneration
+      && this.input.cdp.isActivePluginGenerationLease(lease)
+      && this.input.artifactServer.isActiveLease(lease)
   }
   onActivationFinalized(listener: (active: CordisXPluginActivationRecordV1) => void): () => void {
     if (this.phase === 'closed' || this.failed) throw new Error('Desktop owner lifecycle is unavailable')

@@ -130,6 +130,10 @@ export class CdpPluginLifecycleRuntime implements PluginLifecycleRuntime {
     this.activeArtifactLeases.set(lease.pluginId, lease)
   }
 
+  isActivePluginGenerationLease(lease: PluginGenerationGraphLease): boolean {
+    return this.activeArtifactLeases.get(lease.pluginId) === lease
+  }
+
   activeBrowserGraph(
     pluginId: string,
     moduleGeneration: string,

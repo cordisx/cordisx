@@ -176,6 +176,19 @@ describe('plugin generation loader', () => {
     expect(loaded.runtimeArtifactSource).toContain('await import(')
     expect(loaded.lease.publishSource).toContain('.publish(')
     expect(loaded.lease.retireSource).toContain('.retire(')
+    expect(server.isActiveLease(loaded.lease)).toBe(true)
+    expect(server.isActiveLease({ ...loaded.lease })).toBe(false)
+    loaded.lease.retire()
+    expect(server.isActiveLease(loaded.lease)).toBe(false)
+    const replacement = await loadPluginGenerationArtifactForRuntime(
+      accessFor(graph.directory),
+      'replacement-generation',
+      server,
+    )
+    if (replacement.kind !== 'browser-esm-graph') throw new Error('graph loader returned a legacy artifact')
+    expect(server.isActiveLease(replacement.lease)).toBe(true)
+    await server.close()
+    expect(server.isActiveLease(replacement.lease)).toBe(false)
   })
 
   it('rejects graph manifests with unknown fields, undeclared entries, or invalid initial styles', () => {

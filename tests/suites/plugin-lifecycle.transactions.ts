@@ -225,6 +225,7 @@ export function registerTransactionsTests() {
           retire: vi.fn(),
         }
       }),
+      isActiveLease: () => true,
       requestTrace: () => [],
       close: async () => undefined,
     } satisfies PluginGenerationArtifactServer
