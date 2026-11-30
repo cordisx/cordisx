@@ -85,6 +85,7 @@ it.each(['route', 'task-routes'] as const)(
             }]
             : []),
           { name: 'sessions.read', required: true, scope: {} },
+          { name: 'agents.create', required: true, scope: {} },
         ],
       })
       const packageFile = path.join(source, 'cordisx-package.json')
@@ -173,6 +174,20 @@ it.each(['route', 'task-routes'] as const)(
         requestId: 'agent-once',
         records: [agentDecision],
         onceDecision: 'allow-once',
+      })).commit()
+      const createDecision = agentRuntimePolicyRecord({
+        profileId: f.profileId,
+        identity: owner.identity,
+        capability: 'agents.create',
+        sessionId: 'new-session',
+        policy: 'ask',
+      })
+      await (await journal.begin({
+        client: 'codex',
+        requestId: 'agent-create-once',
+        records: [createDecision],
+        onceDecision: 'allow-once',
+        runtimeIndex: true,
       })).commit()
       history = createServiceRendererPermissionHistory({
         homeDir: f.homeDir,
@@ -264,6 +279,17 @@ it.each(['route', 'task-routes'] as const)(
       })
       expect(JSON.stringify(decisionHistory)).not.toContain(staged.identitySource)
       expect(JSON.stringify(decisionHistory)).not.toContain('private-native-thread')
+      const createHistory = await f.sessions.call(
+        f.invocation,
+        'fixture-history',
+        JSON.stringify({ requestId: 'read-create-history', pluginId: plugin.id, kind: 'lifecycle' }),
+      ) as any
+      expect(createHistory.value.value).toContainEqual(expect.objectContaining({
+        client: 'codex',
+        operation: 'runtime',
+        decisions: [{ capability: 'agents.create', decision: 'allow-once' }],
+      }))
+      expect(JSON.stringify(createHistory)).not.toContain('new-session')
       const before = await query()
       expect(before.value.value.ownerAgentPolicySessions).toEqual([{
         pluginId: plugin.id,
