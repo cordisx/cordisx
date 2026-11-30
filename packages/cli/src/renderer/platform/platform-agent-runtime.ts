@@ -45,6 +45,7 @@ export abstract class PlatformAgentRuntimeBroker extends PlatformPermissionBroke
     readonly artifact: { readonly version: string; readonly integrity: `sha256:${string}` }
     readonly record: CordisXPermissionPolicyRecordV4
     readonly taskScope?: AgentTaskScopeSource
+    readonly createScope?: Extract<AgentRuntimeScopeSource, { readonly kind: 'host-create' }>
   }) => Promise<boolean>
 
   /** Installed by the native Host before plugin code executes. */
@@ -458,7 +459,11 @@ export abstract class PlatformAgentRuntimeBroker extends PlatformPermissionBroke
           || input.scopeSource.kind === 'host-agent-task-authority'
         ? input.scopeSource
         : undefined
-      if (decision === 'allow-once' && this.ownerAgentOnce && (ownerEligible || taskScope !== undefined)) {
+      const createScope = input.scopeSource.kind === 'host-create' ? input.scopeSource : undefined
+      if (
+        decision === 'allow-once' && this.ownerAgentOnce
+        && (ownerEligible || taskScope !== undefined || createScope !== undefined)
+      ) {
         const moduleGeneration = registration.generation.moduleGeneration
         const artifact = registration.artifact
         if (!moduleGeneration || !artifact) return Object.freeze({ authorized: false })
@@ -470,6 +475,7 @@ export abstract class PlatformAgentRuntimeBroker extends PlatformPermissionBroke
             artifact: { version: artifact.version, integrity: artifact.integrity },
             record,
             ...(taskScope === undefined ? {} : { taskScope }),
+            ...(createScope === undefined ? {} : { createScope }),
           })
         } catch { /* Owner review failure never grants a lease. */ }
         if (

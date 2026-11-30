@@ -25,7 +25,7 @@ import {
   NativeAgentSessionBridge,
 } from '../packages/cli/src/launcher/native-agent-session-rpc.js'
 
-it.each(['literal', 'route', 'unbound', 'authority', 'task-route', 'task-authority'] as const)(
+it.each(['literal', 'route', 'unbound', 'authority', 'task-route', 'task-authority', 'create'] as const)(
   'uses the service for a native %s Session decision',
   async scope => {
     const homeDir = await mkdtemp(path.join(os.tmpdir(), 'cx-native-agent-owner-'))
@@ -36,14 +36,16 @@ it.each(['literal', 'route', 'unbound', 'authority', 'task-route', 'task-authori
     const rendererId = 'a'.repeat(64), digest = `sha256:${'c'.repeat(64)}` as const
     const identity = { id: 'demo', source: 'https://example.test/plugin' }
     const artifact = { version: '1.0.0', integrity: digest }
-    const capability = scope === 'unbound'
+    const capability = scope === 'create'
+      ? 'agents.create' as const
+      : scope === 'unbound'
       ? 'sessions.read' as const
       : scope === 'task-route'
       ? 'approvals.request' as const
       : 'approvals.answer' as const
     const requesterRoute = { kind: 'host-route-param', routeId: 'room', param: 'sessionId' }
     const authorityScope = { kind: 'approval-authority-requester-route', requester: requesterRoute }
-    const declarationScope = scope === 'unbound'
+    const declarationScope = scope === 'unbound' || scope === 'create'
       ? {}
       : scope === 'literal'
       ? { sessionIds: ['session-a'] }
@@ -67,7 +69,7 @@ it.each(['literal', 'route', 'unbound', 'authority', 'task-route', 'task-authori
       services: [],
       capabilities: [{
         name: capability,
-        required: scope === 'unbound',
+        required: scope === 'unbound' || scope === 'create',
         scope: declarationScope,
       }],
     }
@@ -182,11 +184,13 @@ it.each(['literal', 'route', 'unbound', 'authority', 'task-route', 'task-authori
       sessionId: 'session-a',
       scopeSource: ['route', 'authority', 'task-route', 'task-authority'].includes(scope)
         ? route
+        : scope === 'create'
+        ? { kind: 'host-create' as const, reservedSessionId: 'session-a' }
         : { kind: 'host-exact' as const, exactSessionId: 'session-a' },
       connection,
     }
     try {
-      if (scope !== 'literal') {
+      if (scope !== 'literal' && scope !== 'create') {
         expect((await broker.authorizeAgentRuntime(request)).authorized).toBe(false)
         const principal = {
           profileId,
@@ -226,12 +230,14 @@ it.each(['literal', 'route', 'unbound', 'authority', 'task-route', 'task-authori
         loadPolicies: async () => policies,
         reviewIdentity: async () => ({ identity, manifest, isCurrent: () => true }),
       })
-      expect(await history({ kind: 'permission-history', pluginId: identity.id }, context)).toMatchObject([{
-        record: { key: { capability, scope: { sessionIds: ['session-a'] } } },
-        client: 'codex',
-        decision: 'allow-once',
-        committedAt: expect.any(String),
-      }])
+      if (scope !== 'create') {
+        expect(await history({ kind: 'permission-history', pluginId: identity.id }, context)).toMatchObject([{
+          record: { key: { capability, scope: { sessionIds: ['session-a'] } } },
+          client: 'codex',
+          decision: 'allow-once',
+          committedAt: expect.any(String),
+        }])
+      }
       expect(await history({ kind: 'plugin-authorization-history', pluginId: identity.id }, context)).toMatchObject([{
         client: 'codex',
         operation: 'runtime',
@@ -244,12 +250,19 @@ it.each(['literal', 'route', 'unbound', 'authority', 'task-route', 'task-authori
         artifact,
         lastRequest.record,
         'allow-once',
+        undefined,
+        scope === 'create' ? { kind: 'host-create', reservedSessionId: 'session-a' } : undefined,
       )
       const signedRequest = { kind: 'permission-once', requestId: 'tamper-1', ...signed }
       await expect(handler({
         ...signedRequest,
         record: { ...signed.record, key: { ...signed.record.key, scope: { sessionIds: ['other'] } } },
       }, context)).rejects.toThrow()
+      if (scope === 'create') {
+        const changed = structuredClone(signedRequest) as any
+        changed.proof.proof.payload.createScope.reservedSessionId = 'other'
+        await expect(handler(changed, context)).rejects.toThrow()
+      }
       expect(await handler(signedRequest, context)).toBe(true)
       policies = [agentRuntimePolicyRecord({
         profileId,
@@ -262,6 +275,43 @@ it.each(['literal', 'route', 'unbound', 'authority', 'task-route', 'task-authori
       policies = []
       beforeReply = () => broker.replaceAgentRuntimeConnection({ ...connection, generation: 2 })
       expect((await broker.authorizeAgentRuntime(request)).authorized).toBe(false)
+      if (scope === 'create') {
+        const principal = {
+          profileId,
+          generation,
+          moduleGeneration,
+          identity: { pluginId: identity.id, source: identity.source },
+        }
+        const options = {
+          secret: 'fixture',
+          profileId,
+          generation,
+          store: new OwnerDocumentStore(homeDir),
+          principalAllowed: () => true,
+        }
+        const bridge = new NativeAgentSessionBridge(options)
+        await bridge.handle({
+          version: 1,
+          requestId: 'save',
+          token: issueOwnerDocumentPrincipalToken('fixture', principal),
+          nativeToken: issueNativeSessionHostToken(options),
+          operation: 'native-session-save-binding',
+          sessionId: 'session-a',
+          threadId: 'thread-a',
+          completedTurns: 0,
+        })
+        const duplicate = await prepared.standalonePermissionSigner!.signAgentRuntimeOnce(
+          'duplicate-create',
+          moduleGeneration,
+          artifact,
+          lastRequest.record,
+          'allow-once',
+          undefined,
+          { kind: 'host-create', reservedSessionId: 'session-a' },
+        )
+        await expect(handler({ kind: 'permission-once', requestId: 'duplicate-create', ...duplicate }, context))
+          .rejects.toThrow()
+      }
     } finally {
       broker.dispose()
       runtime.dispose()

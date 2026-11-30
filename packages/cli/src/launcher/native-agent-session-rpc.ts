@@ -165,6 +165,32 @@ export async function nativeSessionOwnerHasSession(input: {
   }
 }
 
+/** Fail closed if the owner's Session index or target cannot be read. */
+export async function nativeSessionOwnerCanCreate(input: {
+  readonly homeDir: string
+  readonly profileId: string
+  readonly identity: OwnerDocumentIdentity
+  readonly sessionId: string
+}): Promise<boolean> {
+  try {
+    const sessionId = id(input.sessionId)
+    const store = new OwnerDocumentStore(input.homeDir)
+    const scope = nativeSessionStoreScope(input.profileId, input.identity)
+    const index = await store.load(scope, INDEX)
+    if (index.status !== 'missing' && index.status !== 'loaded') return false
+    if (index.status === 'loaded') {
+      const entries = record(index.snapshot.value).sessionIds
+      if (
+        !Array.isArray(entries) || entries.length >= 48 || entries.some(value => typeof value !== 'string')
+        || new Set(entries).size !== entries.length || entries.includes(sessionId)
+      ) return false
+    }
+    return (await store.load(scope, key(sessionId))).status === 'missing'
+  } catch {
+    return false
+  }
+}
+
 /** Confirm an authority Session's saved Agent definition without returning its binding. */
 export async function nativeSessionOwnerMatchesDefinition(input: {
   readonly homeDir: string

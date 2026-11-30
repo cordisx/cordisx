@@ -23,6 +23,7 @@ import { runtimeGrantPolicyRevision } from './service-renderer-runtime-grants.js
 import { ownerAgentSessionAuthorization } from './owner-agent-session-authorization.js'
 import { isAgentRuntimePermission } from '../renderer/platform/platform-permission-types.js'
 import { ownerAgentTaskOnce } from './owner-agent-task-once.js'
+import { ownerAgentCreateOnce } from './owner-agent-create-once.js'
 
 /** Owner-only native permission writes use the same profile and renderer barrier as Web. */
 export function createOwnerAdapterPermissionPolicy(input: {
@@ -113,7 +114,10 @@ export function createOwnerAdapterPermissionPolicy(input: {
       ? attachmentRecord(attachmentRecord(attachmentRecord(operation.proof).proof).payload)
       : undefined
     const taskScope = payload?.kind === 'agent-runtime-v4' ? payload.taskScope : undefined
+    const createScope = payload?.kind === 'agent-runtime-v4' ? payload.createScope : undefined
     const taskOnce = agentOnce && taskScope !== undefined
+    const createOnce = agentOnce && createScope !== undefined
+    if (taskOnce && createOnce) throw new Error('adapter-permission-unavailable')
     let exactRuntime = false
     let taskManifest: unknown
     let updates: readonly CordisXPersistedPermissionPolicyRecord[]
@@ -128,7 +132,7 @@ export function createOwnerAdapterPermissionPolicy(input: {
         record: first,
       }).exact
       updates = request.records
-    } else if (taskOnce) {
+    } else if (taskOnce || createOnce) {
       const staged = await (input.loadPackage ?? loadStagedPluginPackage)(input.homeDir, target.digest)
       if (!await targetCurrent() || staged.identitySource !== target.identity.source) {
         throw new Error('adapter-permission-unavailable')
@@ -142,7 +146,17 @@ export function createOwnerAdapterPermissionPolicy(input: {
       }
     }
     const agentSessionCurrent = async () =>
-      taskOnce && isPermissionPolicyRecordV4(first)
+      createOnce && isPermissionPolicyRecordV4(first)
+        ? await ownerAgentCreateOnce({
+          homeDir: input.homeDir,
+          profileId: input.profileId,
+          identity: target!.ownerIdentity,
+          manifest: taskManifest,
+          record: first,
+          createScope,
+          current: () => context.live() && target!.isCurrent(),
+        })
+        : taskOnce && isPermissionPolicyRecordV4(first)
         ? await ownerAgentTaskOnce({
           homeDir: input.homeDir,
           profileId: input.profileId,
@@ -200,7 +214,7 @@ export function createOwnerAdapterPermissionPolicy(input: {
         requestId: request.requestId,
         records: updates,
         ...(once ? { onceDecision: operation.decision as 'allow-once' | 'deny-once' } : {}),
-        ...(exactRuntime || taskOnce ? { runtimeIndex: true } : {}),
+        ...(exactRuntime || taskOnce || createOnce ? { runtimeIndex: true } : {}),
       })
     if (!context.live() || !await targetCurrent()) throw new Error('adapter-permission-unavailable')
     if (once) {

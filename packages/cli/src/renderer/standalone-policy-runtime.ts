@@ -17,6 +17,7 @@ type PolicyBroker = {
       readonly artifact: { readonly version: string; readonly integrity: `sha256:${string}` }
       readonly record: CordisXPermissionPolicyRecordV4
       readonly taskScope?: unknown
+      readonly createScope?: { readonly kind: 'host-create'; readonly reservedSessionId: string }
     }) => Promise<boolean>,
   ): boolean
   adoptStandaloneDomPolicies(
@@ -107,7 +108,7 @@ export function prepareStandalonePolicyRuntime(metadata: CordisXRuntimeMetadata)
         ) throw new Error('Native Host DOM permission review is unavailable')
         if (
           metadata.nativeOwnerPermissionReview === true
-          && !broker.bindOwnerAgentRuntimeOnce(async ({ moduleGeneration, artifact, record, taskScope }) =>
+          && !broker.bindOwnerAgentRuntimeOnce(async ({ moduleGeneration, artifact, record, taskScope, createScope }) =>
             once
               ? await once.authorizeAgentRuntime(
                 standalonePermissionSigner,
@@ -115,6 +116,7 @@ export function prepareStandalonePolicyRuntime(metadata: CordisXRuntimeMetadata)
                 artifact,
                 record,
                 taskScope,
+                createScope,
               )
               : false
           )

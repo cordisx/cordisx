@@ -19,6 +19,7 @@ export interface AgentRuntimeOnceProof {
   readonly record: CordisXPermissionPolicyRecordV4
   readonly decision: 'allow-once' | 'deny-once'
   readonly taskScope?: unknown
+  readonly createScope?: { readonly kind: 'host-create'; readonly reservedSessionId: string }
 }
 
 export function normalizeAgentRuntimeOnceProof(value: unknown): AgentRuntimeOnceProof {
@@ -42,6 +43,7 @@ export function normalizeAgentRuntimeOnceProof(value: unknown): AgentRuntimeOnce
     'record',
     'decision',
     ...(Object.hasOwn(item, 'taskScope') ? ['taskScope'] : []),
+    ...(Object.hasOwn(item, 'createScope') ? ['createScope'] : []),
   ]
   if (
     Object.keys(item).length !== keys.length || Object.keys(item).some(key => !keys.includes(key))
@@ -74,6 +76,21 @@ export function normalizeAgentRuntimeOnceProof(value: unknown): AgentRuntimeOnce
     || !Array.isArray(record.key.scope.sessionIds) || record.key.scope.sessionIds.length !== 1
   ) return invalid()
   let taskScope: unknown
+  let createScope: AgentRuntimeOnceProof['createScope']
+  if (Object.hasOwn(item, 'createScope')) {
+    const value = item.createScope
+    if (!value || typeof value !== 'object' || Array.isArray(value) || Object.hasOwn(item, 'taskScope')) {
+      return invalid()
+    }
+    const scope = value as Record<string, unknown>
+    if (
+      Object.keys(scope).length !== 2 || scope.kind !== 'host-create'
+      || typeof scope.reservedSessionId !== 'string' || scope.reservedSessionId.length < 1
+      || scope.reservedSessionId.length > 512 || /[\u0000-\u001f\u007f]/u.test(scope.reservedSessionId)
+      || capability !== 'agents.create' || record.key.scope.sessionIds[0] !== scope.reservedSessionId
+    ) return invalid()
+    createScope = { kind: 'host-create', reservedSessionId: scope.reservedSessionId }
+  }
   if (Object.hasOwn(item, 'taskScope')) {
     try {
       if (!item.taskScope || canonicalTaskJson(item.taskScope).length > 16_384) return invalid()
@@ -97,6 +114,7 @@ export function normalizeAgentRuntimeOnceProof(value: unknown): AgentRuntimeOnce
     record,
     decision: item.decision,
     ...(taskScope === undefined ? {} : { taskScope }),
+    ...(createScope === undefined ? {} : { createScope }),
   }
 }
 

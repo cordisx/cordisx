@@ -79,6 +79,7 @@ export class BrowserPermissionOnceBinding {
     artifact: Parameters<StandalonePermissionSigner['signAgentRuntimeOnce']>[2],
     record: Parameters<StandalonePermissionSigner['signAgentRuntimeOnce']>[3],
     taskScope?: unknown,
+    createScope?: Parameters<StandalonePermissionSigner['signAgentRuntimeOnce']>[6],
   ): Promise<boolean> {
     if (this.closed) return false
     const requestId = globalThis.crypto.randomUUID()
@@ -89,6 +90,7 @@ export class BrowserPermissionOnceBinding {
       record,
       'allow-once',
       taskScope,
+      createScope,
     )
     return await this.submit(requestId, signed)
   }

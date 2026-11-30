@@ -478,6 +478,7 @@ export async function createStandalonePermissionSigner(
       record: CordisXPermissionPolicyRecordV4,
       decision: 'allow-once' | 'deny-once',
       taskScope?: unknown,
+      createScope?: { readonly kind: 'host-create'; readonly reservedSessionId: string },
     ): Promise<
       { readonly record: CordisXPermissionPolicyRecordV4; readonly decision: typeof decision; readonly proof: unknown }
     > {
@@ -498,6 +499,7 @@ export async function createStandalonePermissionSigner(
         record,
         decision,
         ...(taskScope === undefined ? {} : { taskScope }),
+        ...(createScope === undefined ? {} : { createScope }),
       }
       const signature = await provider.subtle.sign(
         { name: 'ECDSA', hash: 'SHA-256' },

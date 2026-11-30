@@ -90,8 +90,16 @@ export async function prepareNativePermissionBootstrap(
           const result = await signer.signHostDomOnce(id, artifact, plan, decision)
           return { ...result, proof: { keyId, proof: result.proof } }
         },
-        signAgentRuntimeOnce: async (id, moduleGeneration, artifact, record, decision, taskScope) => {
-          const result = await signer.signAgentRuntimeOnce(id, moduleGeneration, artifact, record, decision, taskScope)
+        signAgentRuntimeOnce: async (id, moduleGeneration, artifact, record, decision, taskScope, createScope) => {
+          const result = await signer.signAgentRuntimeOnce(
+            id,
+            moduleGeneration,
+            artifact,
+            record,
+            decision,
+            taskScope,
+            createScope,
+          )
           return { ...result, proof: { keyId, proof: result.proof } }
         },
       },
