@@ -115,7 +115,7 @@ async function fixture() {
     await consumer.pump()
     await consumer.pump()
   }
-  const receive = async (id: string) => {
+  const receive = async (id: string, mentionedBot = true) => {
     activeEvent = event(id)
     await consumer.receive(id, {
       contract: 'cordisx.channel-user-input/v1',
@@ -124,7 +124,7 @@ async function fixture() {
       content: [{ type: 'text', text: id }],
       source: { kind: 'channel', event: activeEvent },
       receivedAt: new Date().toISOString(),
-    }, true)
+    }, mentionedBot)
     await settle()
     return Object.values(consumer.profileLogicalOwner().store.snapshot().jobs).find(job => job.recordId === id)!
   }
@@ -178,6 +178,12 @@ async function fixture() {
 }
 
 describe('steered replies with a real outbox', () => {
+  it('passes each incoming mention flag to the model when steering an active turn', async () => {
+    const f = await fixture()
+    await f.receive('first')
+    await f.receive('second')
+    expect((f.native.steer.mock.calls[0] as unknown as unknown[])[6]).toMatchObject({ mentionedBot: true })
+  })
   const terminal = (inputOperationId: string) => ({
     contract: 'cordisx.channel-terminal-intent/v1',
     schemaVersion: 1,

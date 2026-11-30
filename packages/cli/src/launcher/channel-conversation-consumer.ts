@@ -808,11 +808,12 @@ export class ChannelConversationConsumer {
           .catch(() => undefined) ?? channelMessageContext(message, record.addressing)
         const logicalHistory = !continuation && channelLogicalHistoryAvailable(captured, event, job.sessionId)
         if (!await ensureChannelLogicalPersona(this.personas, this.store, job.id, event, this.input)) return
-        const context = await channelUserMemoryDispatch(this.userMemory.context, native, job.id)(
+        const enrichedContext = await channelUserMemoryDispatch(this.userMemory.context, native, job.id)(
           record,
           continuation ? undefined : job.sessionId,
           baseContext,
         )
+        const context = { ...enrichedContext, mentionedBot: record.mentionedBot === true }
         const handoff = await channelDispatchHandoff(this.store, job.id, event)
         if (handoff === false) return
         const selected = await selectChannelCreationModel({
