@@ -6,12 +6,13 @@ import type {
   CordisXPermissionPolicyV2,
 } from '../permission-contracts.js'
 import type { StandalonePermissionSigner } from '../independent-manager/standalone-permission-signer.js'
+import type { AgentCreatePolicy } from '../agent-create-policy.js'
 import { isNativeManagerDomTarget, isStandaloneManagerDomTarget } from '../standalone-permission-contract.js'
 
 type Review = Parameters<StandalonePermissionSigner['noteRuntimePolicy']>[0]
 type Authorize = (
   review: Review,
-  record: CordisXPermissionPolicyRecordV2 | CordisXPermissionPolicyRecordV4,
+  record: CordisXPermissionPolicyRecordV2 | CordisXPermissionPolicyRecordV4 | AgentCreatePolicy,
   observed: CordisXPermissionPolicyV2,
 ) => (() => void) | undefined
 const reviewers = new WeakMap<object, Authorize>()

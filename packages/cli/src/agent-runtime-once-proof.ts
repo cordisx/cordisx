@@ -20,6 +20,7 @@ export interface AgentRuntimeOnceProof {
   readonly decision: 'allow-once' | 'deny-once'
   readonly taskScope?: unknown
   readonly createScope?: { readonly kind: 'host-create'; readonly reservedSessionId: string }
+  readonly persistentCreateFingerprint?: `sha256:${string}`
 }
 
 export function normalizeAgentRuntimeOnceProof(value: unknown): AgentRuntimeOnceProof {
@@ -44,6 +45,7 @@ export function normalizeAgentRuntimeOnceProof(value: unknown): AgentRuntimeOnce
     'decision',
     ...(Object.hasOwn(item, 'taskScope') ? ['taskScope'] : []),
     ...(Object.hasOwn(item, 'createScope') ? ['createScope'] : []),
+    ...(Object.hasOwn(item, 'persistentCreateFingerprint') ? ['persistentCreateFingerprint'] : []),
   ]
   if (
     Object.keys(item).length !== keys.length || Object.keys(item).some(key => !keys.includes(key))
@@ -99,6 +101,12 @@ export function normalizeAgentRuntimeOnceProof(value: unknown): AgentRuntimeOnce
       return invalid()
     }
   }
+  if (
+    item.persistentCreateFingerprint !== undefined && (
+      !createScope || typeof item.persistentCreateFingerprint !== 'string'
+      || !/^sha256:[a-f0-9]{64}$/u.test(item.persistentCreateFingerprint) || item.decision !== 'allow-once'
+    )
+  ) return invalid()
   return {
     version: 1,
     kind: 'agent-runtime-v4',
@@ -115,6 +123,9 @@ export function normalizeAgentRuntimeOnceProof(value: unknown): AgentRuntimeOnce
     decision: item.decision,
     ...(taskScope === undefined ? {} : { taskScope }),
     ...(createScope === undefined ? {} : { createScope }),
+    ...(item.persistentCreateFingerprint === undefined
+      ? {}
+      : { persistentCreateFingerprint: item.persistentCreateFingerprint as `sha256:${string}` }),
   }
 }
 

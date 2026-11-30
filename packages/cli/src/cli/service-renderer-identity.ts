@@ -3,6 +3,7 @@ import { CORDISX_CAPABILITY_CATALOG_VERSION } from '../capability-risk-catalog.j
 import { domPermissionAuthorizationKeyV3 } from '../permission-model-v3.js'
 import {
   type CordisXPersistedPermissionPolicyRecord,
+  isAgentCreatePolicy,
   isPermissionPolicyRecordV2,
   isPermissionPolicyRecordV3,
   isPermissionPolicyRecordV4,
@@ -468,6 +469,10 @@ export class ServiceRendererIdentityProjection {
           ? ownerDeclaredRuntimePolicy({ manifest, pluginId, record })
             && (permissionManifest === undefined
               || ownerDeclaredRuntimePolicy({ manifest: permissionManifest, pluginId, record }))
+          : isAgentCreatePolicy(record)
+          ? ownerDeclaredAgentRuntimePolicy({ manifest, pluginId, record })
+            && (permissionManifest === undefined
+              || ownerDeclaredAgentRuntimePolicy({ manifest: permissionManifest, pluginId, record }))
           : isPermissionPolicyRecordV4(record)
           ? (ownerDeclaredHostDomPolicy({ manifest, pluginId, record })
             || ownerDeclaredAgentRuntimePolicy({ manifest, pluginId, record }))
@@ -519,6 +524,7 @@ export class ServiceRendererIdentityProjection {
       const record = normalizePersistedPermissionPolicyRecord(raw)
       if (
         records.length > 2 && !isPermissionPolicyRecordV2(record) && !isPermissionPolicyRecordV4(record)
+          && !isAgentCreatePolicy(record)
         || record.key.profileId !== context.profileId
         || record.key.identity.pluginId !== pluginId || record.key.identity.source !== alias
       ) throw new Error('renderer-identity-unavailable')
@@ -530,6 +536,12 @@ export class ServiceRendererIdentityProjection {
         ) {
           throw new Error('renderer-identity-unavailable')
         }
+      } else if (isAgentCreatePolicy(record)) {
+        if (
+          !ownerDeclaredAgentRuntimePolicy({ manifest, pluginId, record })
+          || permissionManifest !== undefined
+            && !ownerDeclaredAgentRuntimePolicy({ manifest: permissionManifest, pluginId, record })
+        ) throw new Error('renderer-identity-unavailable')
       } else if (isPermissionPolicyRecordV4(record)) {
         if (
           !(ownerDeclaredHostDomPolicy({ manifest, pluginId, record })

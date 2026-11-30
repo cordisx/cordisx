@@ -6,6 +6,7 @@ import type {
 } from '../permission-contracts.js'
 import {
   type CordisXPersistedPermissionPolicyRecord,
+  isAgentCreatePolicy,
   isPermissionPolicyRecordV2,
   isPermissionPolicyRecordV3,
   isPermissionPolicyRecordV4,
@@ -13,6 +14,7 @@ import {
   persistedPermissionMigrationKey,
   persistedPermissionRecordKey,
 } from '../permission-persistence.js'
+import type { AgentCreatePolicy } from '../agent-create-policy.js'
 import type { LegacyStoredPolicy, PermissionPolicyStore } from './platform.js'
 
 const PERMISSION_BINDING = '__cordisxPermissionPolicyRequestV1'
@@ -92,7 +94,7 @@ export class BindingPermissionPolicyStore implements PermissionPolicyStore {
     return clone(
       [...this.records.values()].filter(record =>
         !isPermissionPolicyRecordV2(record) && !isPermissionPolicyRecordV3(record)
-        && !isPermissionPolicyRecordV4(record)
+        && !isPermissionPolicyRecordV4(record) && !isAgentCreatePolicy(record)
       ),
     )
   }
@@ -107,6 +109,10 @@ export class BindingPermissionPolicyStore implements PermissionPolicyStore {
 
   readV4(): readonly CordisXPermissionPolicyRecordV4[] {
     return clone([...this.records.values()].filter(isPermissionPolicyRecordV4))
+  }
+
+  readV6(): readonly AgentCreatePolicy[] {
+    return clone([...this.records.values()].filter(isAgentCreatePolicy))
   }
 
   async write(records: readonly CordisXPermissionPolicyRecordV1[]): Promise<void> {
@@ -183,6 +189,30 @@ export class BindingPermissionPolicyStore implements PermissionPolicyStore {
 
   markAdoptedStandaloneV4(requestId: string, records: readonly CordisXPermissionPolicyRecordV4[]): boolean {
     if (!this.canAdoptStandaloneV4(requestId, records)) return false
+    this.pending.get(requestId)!.adopted = true
+    return true
+  }
+
+  async writeV6(records: readonly AgentCreatePolicy[]): Promise<void> {
+    await this.writeRecords(records)
+  }
+
+  canAdoptStandaloneV6(requestId: string, records: readonly AgentCreatePolicy[]): boolean {
+    const pending = this.pending.get(requestId)
+    if (
+      !this.standalone || this.closed || !pending || !pending.sent || pending.adopted
+      || !pending.records.every(isAgentCreatePolicy)
+    ) return false
+    try {
+      return JSON.stringify(pending.records)
+        === JSON.stringify(records.map(record => normalizePersistedPermissionPolicyRecord(record)))
+    } catch {
+      return false
+    }
+  }
+
+  markAdoptedStandaloneV6(requestId: string, records: readonly AgentCreatePolicy[]): boolean {
+    if (!this.canAdoptStandaloneV6(requestId, records)) return false
     this.pending.get(requestId)!.adopted = true
     return true
   }

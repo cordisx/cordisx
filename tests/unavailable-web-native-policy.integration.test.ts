@@ -15,7 +15,7 @@ import { withDeclaredRuntimeAskPolicies } from '../packages/cli/src/cli/permissi
 import { ServiceRendererIdentityProjection } from '../packages/cli/src/cli/service-renderer-identity.js'
 import { createServiceRendererPermissionChannel } from '../packages/cli/src/cli/service-renderer-permission-channel.js'
 import { ServiceOwnerPermissionConsumers } from '../packages/cli/src/cli/service-owner-permission-consumers.js'
-import { loadHomeConfig } from '../packages/cli/src/config/home-config.js'
+import { loadServicePermissionPolicies } from '../packages/cli/src/launcher/permission-rpc.js'
 import { createStandalonePermissionSigner } from '../packages/cli/src/independent-manager/standalone-permission-signer.js'
 import { attachmentHomeDigest } from '../packages/cli/src/launcher/renderer-lifecycle-peer.js'
 import { PluginActivationStore } from '../packages/cli/src/launcher/plugin-activation.js'
@@ -40,10 +40,11 @@ import { CORDISX_PLUGIN_MANIFEST_SCHEMA_V13 } from '../packages/cli/src/runtime-
 import { PermissionAuthorizationViewModel } from '../packages/cli/src/permission-authorization-view-model.js'
 import { nativePermissionPrompt } from '../packages/cli/src/renderer/native-permission-prompt.js'
 import { fixture } from './fixtures/service-renderer-bootstrap-fixture.js'
+import { verifyFutureAgentPolicy } from './fixtures/future-agent-policy-fixture.js'
 import { localPackageV5 } from './suites/plugin-lifecycle.fixtures.js'
 
 // dprint-ignore
-it.each([false, true, 'task'] as const)('synchronizes Web and native placeholder policies; exact target: %s', async exact => {
+it.each([false, true, 'task', 'future'] as const)('synchronizes Web and native placeholder policies; exact target: %s', async exact => {
   let f!: Awaited<ReturnType<typeof fixture>>
   let channel!: ReturnType<typeof createServiceRendererPermissionChannel>
   const proof = new ManagerPermissionProofAuthority({
@@ -96,7 +97,7 @@ it.each([false, true, 'task'] as const)('synchronizes Web and native placeholder
           name: 'approvals.answer',
           required: false,
           scope: { taskRequester: { kind: 'agent-task-command', commandId: 'send' } },
-        }] : [])],
+        }] : exact === 'future' ? [{ name: 'agents.create', required: true, scope: {} }] : [])],
       })
       const packageFile = path.join(source, 'cordisx-package.json')
       const packageManifest = JSON.parse(await readFile(packageFile, 'utf8'))
@@ -195,6 +196,7 @@ it.each([false, true, 'task'] as const)('synchronizes Web and native placeholder
       webPolicyManifest = projectedManifest
       expect(projectedManifest.capabilities.map(value => value.name)).toEqual(
         exact === 'task' ? ['models.read', 'ui.host-dom.read', 'approvals.answer', 'tasks.create']
+          : exact === 'future' ? ['models.read', 'ui.host-dom.read', 'agents.create', 'tasks.create']
           : exact ? ['models.read', 'ui.host-dom.read', 'tasks.create'] : ['models.read', 'ui.host-dom.read'],
       )
       expect(projectedManifest.services).toEqual([])
@@ -253,8 +255,7 @@ it.each([false, true, 'task'] as const)('synchronizes Web and native placeholder
     const webIdentity = { id: item.id, source: alias! }
     const artifact = { version: item.version, integrity: staged.artifactIntegrity ?? staged.digest }
     const journal = new PermissionDecisionJournal({ homeDir: f.homeDir, profileId: f.profileId })
-    const loadPolicies = async () =>
-      (await loadHomeConfig(f.configPath)).permissions.filter(record => record.key.profileId === f.profileId)
+    const loadPolicies = async () => await loadServicePermissionPolicies(f.configPath, f.profileId)
     nativeProof = new OwnerAdapterPermissionProof({ profileId: f.profileId, generation: f.generation })
     let nativeHandler!: ReturnType<typeof createOwnerAdapterPermissionPolicy>
     native = new OwnerAdapterSessions({
@@ -440,15 +441,17 @@ it.each([false, true, 'task'] as const)('synchronizes Web and native placeholder
       committedAt: expect.any(String),
     }])
     expect(unknown).not.toHaveBeenCalled()
-
-    if (exact === 'task') {
+    if (exact === 'task' || exact === 'future') {
+      const capability = exact === 'task' ? 'approvals.answer' as const : 'agents.create' as const
       const target = webBroker.snapshots().find(value =>
-        value.capability === 'approvals.answer' && value.reason.fallback?.includes('task command send')
+        value.capability === capability && (exact === 'task'
+          ? value.reason.fallback?.includes('task command send')
+          : value.scope.newSessions === true)
       )!
       expect(target).toBeDefined()
       const reviewed = webBroker.reviewScopedAgentRuntimePolicy(
         webIdentity,
-        'approvals.answer',
+        capability,
         target.fingerprint,
         'allow-persistent',
       )
@@ -461,7 +464,7 @@ it.each([false, true, 'task'] as const)('synchronizes Web and native placeholder
       }, reviewed.record, reviewed.observed)).toBeTypeOf('function')
       const savingTask = webBroker.setScopedAgentRuntimePolicy(
         webIdentity,
-        'approvals.answer',
+        capability,
         target.fingerprint,
         'allow-persistent',
       )
@@ -504,15 +507,14 @@ it.each([false, true, 'task'] as const)('synchronizes Web and native placeholder
       })).toEqual({ status: 'ok', value: { accepted: true } })
       await savingTask
       expect(nativeBroker.snapshots()).toContainEqual(expect.objectContaining({
-        capability: 'approvals.answer',
+        capability,
         fingerprint: target.fingerprint,
         policy: 'allow',
       }))
       expect((await loadPolicies()).some(value =>
-        value.key.capability === 'approvals.answer' && value.policy === 'allow-persistent'
+        value.key.capability === capability && value.policy === 'allow-persistent'
       )).toBe(true)
     }
-
     const hostDom = webBroker.reviewHostDomPolicy(webIdentity, 'ui.host-dom.read', 'allow-persistent')
     expect(ownerDeclaredHostDomPolicy({
       manifest: staged.manifest.runtimeManifest,
@@ -580,11 +582,11 @@ it.each([false, true, 'task'] as const)('synchronizes Web and native placeholder
     expect(nativeBroker.hostDomPolicy(ownerIdentity, 'ui.host-dom.read')).toBe('allow')
     persisted = await loadPolicies()
     expect(persisted).toContainEqual(expect.objectContaining({ schemaVersion: 4, policy: 'allow-persistent' }))
-
     // The next mutation originates from the native peer. Keep the same
     // owner-issued Web projection, but use a native binding as the writer.
     const webPolicies = store.readV2()
     const webHostDomPolicies = store.readV4()
+    const webCreatePolicies = store.readV6()
     webBroker.dispose()
     nativeBroker.dispose()
     store.dispose()
@@ -630,7 +632,7 @@ it.each([false, true, 'task'] as const)('synchronizes Web and native placeholder
     )
     nativeBroker.register(ownerIdentity, ownerManifest, { pluginId: item.id, moduleGeneration: item.moduleGeneration })
     webBroker = new PermissionBroker(
-      new MemoryPermissionPolicyStore([], webPolicies, [], webHostDomPolicies),
+      new MemoryPermissionPolicyStore([], webPolicies, [], webHostDomPolicies, webCreatePolicies),
       { request: async () => 'deny' },
       () => new Date(),
       30_000,
@@ -700,7 +702,12 @@ it.each([false, true, 'task'] as const)('synchronizes Web and native placeholder
     expect(webBroker.policyV2(webIdentity, 'models.read')).toBe('deny-persistent')
     expect((await journal.recent(await loadPolicies())).map(item => item.entry.client)).toContain('codex')
     expect(unknown).not.toHaveBeenCalled()
-
+    if (exact === 'future') {
+      await verifyFutureAgentPolicy({
+        f, native, nativeBroker, webBroker, nativeSigner, opened, ownerIdentity, item, artifact, unknown, journal,
+        loadPolicies,
+      })
+    }
     const nativeHostDomDecision = nativeBroker.reviewHostDomPolicy(ownerIdentity, 'ui.host-dom.read', 'deny-persistent')
     expect(nativeSigner.noteRuntimePolicy(
       {
@@ -872,7 +879,6 @@ it.each([false, true, 'task'] as const)('synchronizes Web and native placeholder
       expect(webBroker.reviewPolicyV2(webIdentity, 'tasks.create', 'ask', exactPolicy.key.securityFingerprint).observed)
         .toBe('allow-persistent')
       expect((await journal.recent(await loadPolicies())).map(value => value.entry.client)).toContain('codex')
-
       const projected = [
         webBroker.reviewPolicyV2(webIdentity, 'models.read', 'deny-persistent').record,
         webBroker.reviewPolicyV2(webIdentity, 'tasks.create', 'allow-persistent', exactPolicy.key.securityFingerprint)

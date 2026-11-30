@@ -266,7 +266,9 @@ export function PermissionDetailPage(
       </section>
       <section className="cxr-section">
         <h3>使用范围</h3>
-        <pre className="cxr-code">{JSON.stringify(permission.scope, null, 2)}</pre>
+        <pre className="cxr-code">{permission.scope.newSessions === true
+            ? productLocale(snapshot.localization.locale) === 'zh-CN' ? '此插件以后新建的会话' : 'New Sessions created by this plugin'
+            : JSON.stringify(permission.scope, null, 2)}</pre>
       </section>
       <PermissionDecisionHistory
         permission={permission}

@@ -116,7 +116,7 @@ export interface ManagerPermissionSnapshot {
   readonly required: boolean
   readonly reason: CordisXLocalizedText
   readonly reasonText: string
-  readonly scope: CordisXPermissionScopeV4
+  readonly scope: CordisXPermissionScopeV4 & { readonly newSessions?: true }
   readonly fingerprint: string
   readonly policy: CordisXPermissionPolicy
   readonly lastRequested?: RequestedScope

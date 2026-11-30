@@ -20,6 +20,7 @@ const ZH_AGENT_RUNTIME_NAMES: Partial<Record<CordisXPermissionCapabilityV5, stri
 })
 
 const EN_UI_MESSAGES = Object.freeze({
+  'agent-runtime.create-new-sessions': 'Allow this plugin to create new Agent Sessions.',
   'agent-runtime.approvals.answer': 'The plugin can approve or reject actions requested in this Session.',
   'permission.usage.available': 'Validated local Token usage is available with a generation-scoped grant.',
   'permission.usage.unavailable': 'The local usage bridge is unavailable.',
@@ -83,6 +84,7 @@ const EN_UI_MESSAGES = Object.freeze({
 })
 
 const ZH_UI_MESSAGES = Object.freeze({
+  'agent-runtime.create-new-sessions': '允许此插件新建 Agent 会话，不包含读取已有会话或批准操作。',
   'agent-runtime.approvals.answer': '插件可以批准或拒绝该会话请求执行的操作。',
   'permission.usage.available': '本地 Token 用量可用；允许后仅对当前插件实例授予读取权限。',
   'permission.usage.unavailable': '本地用量服务暂不可用。',

@@ -37,6 +37,7 @@ import type {
   CordisXPermissionPolicyRecordV4,
 } from '../../permission-contracts.js'
 import {
+  isAgentCreatePolicy,
   isPermissionPolicyRecordV2,
   isPermissionPolicyRecordV3,
   isPermissionPolicyRecordV4,
@@ -45,6 +46,7 @@ import {
   persistedPermissionRecordKey,
 } from '../../permission-persistence.js'
 import type { CordisXPersistedPermissionPolicyRecord } from '../../permission-persistence.js'
+import type { AgentCreatePolicy } from '../../agent-create-policy.js'
 
 import { copy, LEGACY_POLICY_STORAGE_KEY, object, POLICY_STORAGE_KEY } from './platform-manifest.js'
 
@@ -72,6 +74,10 @@ export interface PermissionPolicyStore {
   writeV4?(records: readonly CordisXPermissionPolicyRecordV4[]): void | Promise<void>
   canAdoptStandaloneV4?(requestId: string, records: readonly CordisXPermissionPolicyRecordV4[]): boolean
   markAdoptedStandaloneV4?(requestId: string, records: readonly CordisXPermissionPolicyRecordV4[]): boolean
+  readV6?(): readonly AgentCreatePolicy[]
+  writeV6?(records: readonly AgentCreatePolicy[]): void | Promise<void>
+  canAdoptStandaloneV6?(requestId: string, records: readonly AgentCreatePolicy[]): boolean
+  markAdoptedStandaloneV6?(requestId: string, records: readonly AgentCreatePolicy[]): boolean
   /** One atomic write for mixed-version records in the single profile ledger. */
   writeAll?(records: readonly CordisXPersistedPermissionPolicyRecord[]): void | Promise<void>
   legacy?(): readonly LegacyStoredPolicy[]
@@ -86,15 +92,16 @@ export class MemoryPermissionPolicyStore implements PermissionPolicyStore {
     recordsV2: readonly CordisXPermissionPolicyRecordV2[] = [],
     recordsV3: readonly CordisXPermissionPolicyRecordV3[] = [],
     recordsV4: readonly CordisXPermissionPolicyRecordV4[] = [],
+    recordsV6: readonly AgentCreatePolicy[] = [],
   ) {
-    this.records = copy([...records, ...recordsV2, ...recordsV3, ...recordsV4])
+    this.records = copy([...records, ...recordsV2, ...recordsV3, ...recordsV4, ...recordsV6])
   }
 
   read(): readonly CordisXPermissionPolicyRecordV1[] {
     return copy(
       this.records.filter(record =>
         !isPermissionPolicyRecordV2(record) && !isPermissionPolicyRecordV3(record)
-        && !isPermissionPolicyRecordV4(record)
+        && !isPermissionPolicyRecordV4(record) && !isAgentCreatePolicy(record)
       ),
     ) as readonly CordisXPermissionPolicyRecordV1[]
   }
@@ -111,6 +118,10 @@ export class MemoryPermissionPolicyStore implements PermissionPolicyStore {
     return copy(this.records.filter(isPermissionPolicyRecordV4))
   }
 
+  readV6(): readonly AgentCreatePolicy[] {
+    return copy(this.records.filter(isAgentCreatePolicy))
+  }
+
   write(records: readonly CordisXPermissionPolicyRecordV1[]): void {
     this.writeRecords(records)
   }
@@ -124,6 +135,10 @@ export class MemoryPermissionPolicyStore implements PermissionPolicyStore {
   }
 
   writeV4(records: readonly CordisXPermissionPolicyRecordV4[]): void {
+    this.writeRecords(records)
+  }
+
+  writeV6(records: readonly AgentCreatePolicy[]): void {
     this.writeRecords(records)
   }
 
@@ -151,6 +166,7 @@ export class BrowserPermissionPolicyStore implements PermissionPolicyStore {
   read(): readonly CordisXPermissionPolicyRecordV1[] {
     return this.readAll().filter((record): record is CordisXPermissionPolicyRecordV1 => (
       !isPermissionPolicyRecordV2(record) && !isPermissionPolicyRecordV3(record) && !isPermissionPolicyRecordV4(record)
+      && !isAgentCreatePolicy(record)
       && record.key.profileId === this.profileId
     ))
   }
@@ -173,6 +189,11 @@ export class BrowserPermissionPolicyStore implements PermissionPolicyStore {
     ))
   }
 
+  readV6(): readonly AgentCreatePolicy[] {
+    return this.readAll().filter(record => isAgentCreatePolicy(record) && record.key.profileId === this.profileId)
+      .filter(isAgentCreatePolicy)
+  }
+
   write(nextRecords: readonly CordisXPermissionPolicyRecordV1[]): void {
     this.writeRecords(nextRecords)
   }
@@ -186,6 +207,10 @@ export class BrowserPermissionPolicyStore implements PermissionPolicyStore {
   }
 
   writeV4(nextRecords: readonly CordisXPermissionPolicyRecordV4[]): void {
+    this.writeRecords(nextRecords)
+  }
+
+  writeV6(nextRecords: readonly AgentCreatePolicy[]): void {
     this.writeRecords(nextRecords)
   }
 

@@ -3,6 +3,7 @@ import { parseStandalonePolicyHandoff } from '../independent-manager/standalone-
 import { attachmentEqual } from '../launcher/renderer-lifecycle-peer.js'
 import {
   type CordisXPersistedPermissionPolicyRecord,
+  isAgentCreatePolicy,
   isPermissionPolicyRecordV2,
   isPermissionPolicyRecordV3,
   isPermissionPolicyRecordV4,
@@ -69,10 +70,16 @@ export async function synchronizeServiceRendererPolicies(input: {
       const v2 = update.policies.filter(isPermissionPolicyRecordV2)
       const v3 = update.policies.filter(isPermissionPolicyRecordV3)
       const v4 = update.policies.filter(isPermissionPolicyRecordV4)
-      if (v2.length + v3.length + v4.length !== update.policies.length) {
+      const v6 = update.policies.filter(isAgentCreatePolicy)
+      if (v2.length + v3.length + v4.length + v6.length !== update.policies.length) {
         throw new Error('renderer-permission-fleet-unavailable')
       }
-      const groups = [...(v2.length ? [v2] : []), ...(v3.length ? [v3] : []), ...v4.map(record => [record])]
+      const groups = [
+        ...(v2.length ? [v2] : []),
+        ...(v3.length ? [v3] : []),
+        ...v4.map(record => [record]),
+        ...v6.map(record => [record]),
+      ]
       if (!groups.length || origin && groups.length !== 1) throw new Error('renderer-permission-fleet-unavailable')
       const payloads = groups.map(group => {
         const changed = group[0]!

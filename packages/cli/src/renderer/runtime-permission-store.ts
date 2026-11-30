@@ -1,4 +1,5 @@
 import {
+  isAgentCreatePolicy,
   isPermissionPolicyRecordV2,
   isPermissionPolicyRecordV3,
   isPermissionPolicyRecordV4,
@@ -34,11 +35,12 @@ export function createRuntimePermissionStore(
     return new MemoryPermissionPolicyStore(
       metadata.permissionPolicies.filter(record =>
         !isPermissionPolicyRecordV2(record) && !isPermissionPolicyRecordV3(record)
-        && !isPermissionPolicyRecordV4(record)
+        && !isPermissionPolicyRecordV4(record) && !isAgentCreatePolicy(record)
       ),
       metadata.permissionPolicies.filter(isPermissionPolicyRecordV2),
       metadata.permissionPolicies.filter(isPermissionPolicyRecordV3),
       metadata.permissionPolicies.filter(isPermissionPolicyRecordV4),
+      metadata.permissionPolicies.filter(isAgentCreatePolicy),
     )
   }
   return new BrowserPermissionPolicyStore(metadata.profileId)

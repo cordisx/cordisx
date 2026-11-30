@@ -115,6 +115,9 @@ export function createOwnerAdapterPermissionPolicy(input: {
       : undefined
     const taskScope = payload?.kind === 'agent-runtime-v4' ? payload.taskScope : undefined
     const createScope = payload?.kind === 'agent-runtime-v4' ? payload.createScope : undefined
+    const persistentCreateFingerprint = payload?.kind === 'agent-runtime-v4'
+      ? payload.persistentCreateFingerprint
+      : undefined
     const taskOnce = agentOnce && taskScope !== undefined
     const createOnce = agentOnce && createScope !== undefined
     if (taskOnce && createOnce) throw new Error('adapter-permission-unavailable')
@@ -154,6 +157,8 @@ export function createOwnerAdapterPermissionPolicy(input: {
           manifest: taskManifest,
           record: first,
           createScope,
+          persistentCreateFingerprint,
+          policies: await input.loadPolicies(),
           current: () => context.live() && target!.isCurrent(),
         })
         : taskOnce && isPermissionPolicyRecordV4(first)
@@ -208,13 +213,22 @@ export function createOwnerAdapterPermissionPolicy(input: {
       })
       : input.proof.authorize({ ...common, records: updates })
     if (!authorized) throw new Error('adapter-permission-unavailable')
+    const creationPolicy = persistentCreateFingerprint === undefined
+      ? undefined
+      : expected.find(record =>
+        record.schemaVersion === 6 && record.key.securityFingerprint === persistentCreateFingerprint
+        && record.key.identity.pluginId === target!.ownerIdentity.id
+        && record.key.identity.source === target!.ownerIdentity.source
+        && record.policy === 'allow-persistent'
+      )
+    if (persistentCreateFingerprint !== undefined && !creationPolicy) throw new Error('adapter-permission-unavailable')
     const beginTrace = async () =>
       await input.journal.begin({
         client: 'codex',
         requestId: request.requestId,
-        records: updates,
-        ...(once ? { onceDecision: operation.decision as 'allow-once' | 'deny-once' } : {}),
-        ...(exactRuntime || taskOnce || createOnce ? { runtimeIndex: true } : {}),
+        records: creationPolicy ? [creationPolicy] : updates,
+        ...(once && !creationPolicy ? { onceDecision: operation.decision as 'allow-once' | 'deny-once' } : {}),
+        ...(!creationPolicy && (exactRuntime || taskOnce || createOnce) ? { runtimeIndex: true } : {}),
       })
     if (!context.live() || !await targetCurrent()) throw new Error('adapter-permission-unavailable')
     if (once) {

@@ -5,11 +5,12 @@ import type {
 } from './permission-contracts.js'
 import { normalizePermissionPolicyRecordV2 } from './permission-model-v2.js'
 import { normalizePermissionPolicyRecordV4 } from './permission-model-v4.js'
+import { type AgentCreatePolicy, normalizeAgentCreatePolicy } from './agent-create-policy.js'
 import { isNativeManagerDomTarget, isStandaloneManagerDomTarget } from './standalone-permission-contract.js'
 
 export interface RuntimePolicyProof {
   readonly version: 1
-  readonly kind: 'runtime-policy-v2' | 'runtime-policy-v4'
+  readonly kind: 'runtime-policy-v2' | 'runtime-policy-v4' | 'runtime-policy-v6'
   readonly target: 'standalone' | 'native'
   readonly rendererId: string
   readonly profileId: string
@@ -20,7 +21,7 @@ export interface RuntimePolicyProof {
   readonly decisionId: string
   readonly issuedAt: number
   readonly observed: CordisXPermissionPolicyV2
-  readonly record: CordisXPermissionPolicyRecordV2 | CordisXPermissionPolicyRecordV4
+  readonly record: CordisXPermissionPolicyRecordV2 | CordisXPermissionPolicyRecordV4 | AgentCreatePolicy
 }
 
 /** A distinct signature domain for a single Host-reviewed persistent policy change. */
@@ -47,7 +48,8 @@ export function normalizeRuntimePolicyProof(value: unknown, target: 'standalone'
   ]
   if (
     Object.keys(item).length !== keys.length || Object.keys(item).some(key => !keys.includes(key))
-    || item.version !== 1 || item.kind !== 'runtime-policy-v2' && item.kind !== 'runtime-policy-v4'
+    || item.version !== 1
+    || !['runtime-policy-v2', 'runtime-policy-v4', 'runtime-policy-v6'].includes(String(item.kind))
     || item.target !== target
     || typeof item.rendererId !== 'string' || !/^[a-f0-9]{64}$/u.test(item.rendererId)
     || typeof item.profileId !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/u.test(item.profileId)
@@ -67,6 +69,8 @@ export function normalizeRuntimePolicyProof(value: unknown, target: 'standalone'
   ) return invalid()
   const record = item.kind === 'runtime-policy-v2'
     ? normalizePermissionPolicyRecordV2(item.record)
+    : item.kind === 'runtime-policy-v6'
+    ? normalizeAgentCreatePolicy(item.record)
     : normalizePermissionPolicyRecordV4(item.record)
   const identity = { id: record.key.identity.pluginId, source: record.key.identity.source }
   if (
@@ -75,7 +79,7 @@ export function normalizeRuntimePolicyProof(value: unknown, target: 'standalone'
   ) return invalid()
   return {
     version: 1,
-    kind: item.kind,
+    kind: item.kind as RuntimePolicyProof['kind'],
     target,
     rendererId: item.rendererId,
     profileId: item.profileId,

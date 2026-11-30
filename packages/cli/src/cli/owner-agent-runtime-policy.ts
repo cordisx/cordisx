@@ -1,5 +1,7 @@
 import type { AgentRuntimeCapability } from '@cordisx/protocol/agents/v1'
 import { agentRuntimePolicyRecord } from '../agent-runtime-policy.js'
+import { type AgentCreatePolicy, agentCreatePolicyRecord } from '../agent-create-policy.js'
+import { isAgentCreatePolicy } from '../permission-persistence.js'
 import type { CordisXPermissionPolicyRecordV4 } from '../permission-contracts.js'
 import { normalizePermissionPolicyRecordV4 } from '../permission-model-v4.js'
 import { normalizePluginManifest } from '../renderer/platform/platform-manifest.js'
@@ -16,9 +18,26 @@ import { attachmentEqual } from '../launcher/renderer-lifecycle-peer.js'
 export function ownerAgentRuntimePolicyScope(input: {
   readonly manifest: unknown
   readonly pluginId: string
-  readonly record: CordisXPermissionPolicyRecordV4
-}): 'literal' | 'route' | 'owned' | undefined {
+  readonly record: CordisXPermissionPolicyRecordV4 | AgentCreatePolicy
+}): 'literal' | 'route' | 'owned' | 'new-sessions' | undefined {
   try {
+    if (isAgentCreatePolicy(input.record)) {
+      const manifest = normalizePluginManifest(input.manifest, input.pluginId)
+      if (manifest.schemaVersion === 1 || manifest.schemaVersion === 4) return undefined
+      const declaration = manifest.capabilities.find(item => item.name === 'agents.create')
+      if (!declaration || Object.keys(declaration.scope).length !== 0) return undefined
+      return attachmentEqual(
+          agentCreatePolicyRecord({
+            profileId: input.record.key.profileId,
+            identity: input.record.key.identity,
+            declaration,
+            policy: input.record.policy,
+          }),
+          input.record,
+        )
+        ? 'new-sessions'
+        : undefined
+    }
     const record = normalizePermissionPolicyRecordV4(input.record)
     if (!isAgentRuntimePermission(record.key.capability)) return undefined
     const manifest = normalizePluginManifest(input.manifest, input.pluginId)

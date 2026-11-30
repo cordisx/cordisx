@@ -3,6 +3,7 @@ import path from 'node:path'
 import os from 'node:os'
 import { startHeadlessService } from './headless-service.js'
 import { loadHomeConfig } from '../config/home-config.js'
+import { loadServicePermissionPolicies } from '../launcher/permission-rpc.js'
 import { loadConfig } from '../launcher/config.js'
 import { mergeHomeEnvironment } from '../config/home-config-environment.js'
 import { diagnostic, diagnosticError, diagnosticId, withDiagnostics } from '../diagnostics/context.js'
@@ -155,10 +156,7 @@ export async function runServiceOwner(runtime: CordisXCliRuntime): Promise<void>
           throw new Error('invalid CordisX Web setting')
         }
         releaseRuntimeOwner = await acquireProfileRuntimeOwner(homeDir, profileId)
-        const loadPolicies = async () =>
-          (await loadHomeConfig(configPath)).permissions.filter(
-            policy => policy.key.profileId === profileId,
-          )
+        const loadPolicies = async () => await loadServicePermissionPolicies(configPath, profileId)
         const decisionJournal = new PermissionDecisionJournal({ homeDir, profileId })
         const permissionHistory = createOwnerAdapterPermissionHistory({
           homeDir,
@@ -440,6 +438,7 @@ export async function runServiceOwner(runtime: CordisXCliRuntime): Promise<void>
           ownerConfigured = configured
           const documents = createOwnerAdapterDocuments({
             homeDir,
+            configPath,
             profileId,
             generation,
             configured: configured.plugins,

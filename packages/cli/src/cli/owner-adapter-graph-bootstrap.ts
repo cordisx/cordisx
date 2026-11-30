@@ -1,7 +1,7 @@
 import path from 'node:path'
 import type { CordisXConfig } from '../launcher/config.js'
 import { loadConfig } from '../launcher/config.js'
-import { loadHomeConfig } from '../config/home-config.js'
+import { loadServicePermissionPolicies } from '../launcher/permission-rpc.js'
 import type { CdpPluginLifecycleRuntime, WatchInjectionOptions } from '../launcher/cdp.js'
 import type { PluginActivationStore } from '../launcher/plugin-activation.js'
 import { loadPluginComposition } from '../launcher/plugin-composition.js'
@@ -28,10 +28,10 @@ export function createOwnerAdapterGraphBootstrap(input: {
     if (!input.current()) throw new Error('adapter-owner-unavailable')
     const active = await input.store.loadActive()
     const registryEpoch = input.cdp.currentRegistryEpoch()
-    const [configured, plugins, home] = await Promise.all([
+    const [configured, plugins, policies] = await Promise.all([
       loadConfig(input.configPath, { profileId: input.profileId, projectRoot: path.dirname(input.configPath) }),
       loadPluginComposition(input.store, active),
-      loadHomeConfig(input.configPath),
+      loadServicePermissionPolicies(input.configPath, input.profileId),
     ])
     if (configuredPluginTopology(configured) !== topology) throw new Error('adapter-configured-topology-changed')
     const currentPlugins = await Promise.all(plugins.map(async plugin => {
@@ -43,7 +43,6 @@ export function createOwnerAdapterGraphBootstrap(input: {
       return { ...plugin, runtimeGraph: graph }
     }))
     if (!input.current()) throw new Error('adapter-owner-unavailable')
-    const policies = home.permissions.filter(policy => policy.key.profileId === input.profileId)
     const composition = { ...configured, plugins: [...configured.plugins, ...currentPlugins] }
     return {
       active,

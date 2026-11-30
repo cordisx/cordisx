@@ -26,7 +26,12 @@ import { isNativeManagerDomTarget, isStandaloneManagerDomTarget } from '../stand
 import { standaloneOncePermissionProofBytes, standalonePermissionProofBytes } from '../standalone-permission-proof.js'
 import { assertPermissionAuthorizationDecisionV2, normalizePermissionPolicyRecordV2 } from '../permission-model-v2.js'
 import { nativeRuntimeOnceProofBytes } from '../native-runtime-once-proof.js'
-import { isPermissionPolicyRecordV2, isPermissionPolicyRecordV4 } from '../permission-persistence.js'
+import {
+  isAgentCreatePolicy,
+  isPermissionPolicyRecordV2,
+  isPermissionPolicyRecordV4,
+} from '../permission-persistence.js'
+import { type AgentCreatePolicy, normalizeAgentCreatePolicy } from '../agent-create-policy.js'
 import {
   assertPermissionAuthorizationDecisionV4,
   isHostDomPermissionCapability,
@@ -65,7 +70,7 @@ type Approval = {
 type RuntimeReview = Omit<Review, 'pointId'>
 type RuntimeApproval = {
   readonly review: RuntimeReview
-  readonly record: CordisXPermissionPolicyRecordV2 | CordisXPermissionPolicyRecordV4
+  readonly record: CordisXPermissionPolicyRecordV2 | CordisXPermissionPolicyRecordV4 | AgentCreatePolicy
   readonly observed: CordisXPermissionPolicyV2
   readonly expires: number
 }
@@ -241,12 +246,14 @@ export async function createStandalonePermissionSigner(
   }
   const rememberRuntime = (
     review: RuntimeReview,
-    raw: CordisXPermissionPolicyRecordV2 | CordisXPermissionPolicyRecordV4,
+    raw: CordisXPermissionPolicyRecordV2 | CordisXPermissionPolicyRecordV4 | AgentCreatePolicy,
     observed: CordisXPermissionPolicyV2,
   ): (() => void) | undefined => {
     try {
       const record = isPermissionPolicyRecordV2(raw)
         ? normalizePermissionPolicyRecordV2(raw)
+        : isAgentCreatePolicy(raw)
+        ? normalizeAgentCreatePolicy(raw)
         : normalizePermissionPolicyRecordV4(raw)
       const current = now()
       if (
@@ -479,6 +486,7 @@ export async function createStandalonePermissionSigner(
       decision: 'allow-once' | 'deny-once',
       taskScope?: unknown,
       createScope?: { readonly kind: 'host-create'; readonly reservedSessionId: string },
+      persistentCreateFingerprint?: `sha256:${string}`,
     ): Promise<
       { readonly record: CordisXPermissionPolicyRecordV4; readonly decision: typeof decision; readonly proof: unknown }
     > {
@@ -500,6 +508,7 @@ export async function createStandalonePermissionSigner(
         decision,
         ...(taskScope === undefined ? {} : { taskScope }),
         ...(createScope === undefined ? {} : { createScope }),
+        ...(persistentCreateFingerprint === undefined ? {} : { persistentCreateFingerprint }),
       }
       const signature = await provider.subtle.sign(
         { name: 'ECDSA', hash: 'SHA-256' },
@@ -635,7 +644,7 @@ export async function createStandalonePermissionSigner(
     /** Host-owned settings controls call this only after consuming a trusted click. */
     noteRuntimePolicy(
       review: RuntimeReview,
-      raw: CordisXPermissionPolicyRecordV2 | CordisXPermissionPolicyRecordV4,
+      raw: CordisXPermissionPolicyRecordV2 | CordisXPermissionPolicyRecordV4 | AgentCreatePolicy,
       observed: CordisXPermissionPolicyV2,
     ): (() => void) | undefined {
       return rememberRuntime(review, raw, observed)
@@ -709,9 +718,14 @@ export async function createStandalonePermissionSigner(
     },
     async sign(requestId: string, records: readonly unknown[]): Promise<unknown> {
       if (closed || records.length !== 1) throw new Error('standalone-permission-decision-unavailable')
-      if (isPermissionPolicyRecordV2(records[0]) || isPermissionPolicyRecordV4(records[0])) {
+      if (
+        isPermissionPolicyRecordV2(records[0]) || isPermissionPolicyRecordV4(records[0])
+        || isAgentCreatePolicy(records[0])
+      ) {
         const record = isPermissionPolicyRecordV2(records[0])
           ? normalizePermissionPolicyRecordV2(records[0])
+          : isAgentCreatePolicy(records[0])
+          ? normalizeAgentCreatePolicy(records[0])
           : normalizePermissionPolicyRecordV4(records[0])
         const key = JSON.stringify(record)
         const approval = runtimeApprovals.get(key)
@@ -723,7 +737,11 @@ export async function createStandalonePermissionSigner(
         const random = provider.getRandomValues(new Uint8Array(32))
         const payload = {
           version: 1 as const,
-          kind: isPermissionPolicyRecordV2(record) ? 'runtime-policy-v2' as const : 'runtime-policy-v4' as const,
+          kind: isPermissionPolicyRecordV2(record)
+            ? 'runtime-policy-v2' as const
+            : isAgentCreatePolicy(record)
+            ? 'runtime-policy-v6' as const
+            : 'runtime-policy-v4' as const,
           target,
           rendererId: scope.rendererId,
           profileId: scope.profileId,

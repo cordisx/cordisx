@@ -22,6 +22,7 @@ import {
 import { hostDomPermissionAuthorizationKeyV4, normalizePermissionPolicyRecordV4 } from '../permission-model-v4.js'
 import { normalizePluginManifest } from '../renderer/platform/platform-manifest.js'
 import { agentRuntimePolicyRecord } from '../agent-runtime-policy.js'
+import { agentCreatePolicyRecord } from '../agent-create-policy.js'
 import { nativeSessionOwnerSessionIds } from '../launcher/native-agent-session-rpc.js'
 import { ownerHasAgentSessionPolicy } from './owner-agent-runtime-policy.js'
 
@@ -58,6 +59,14 @@ export async function withDeclaredAgentRuntimeAskPolicies(
       const key = permissionDecisionKey(candidate)
       if (!selected.has(key)) selected.set(key, candidate)
       if (selected.size > 4096) throw new Error('permission-history-unavailable')
+    }
+    if (declaration.name === 'agents.create' && Object.keys(scope).length === 0) {
+      add(agentCreatePolicyRecord({
+        profileId,
+        identity: { pluginId: identity.id, source: identity.source },
+        declaration,
+        policy: 'ask',
+      }))
     }
     for (const sessionId of ids) {
       if (typeof sessionId !== 'string') continue

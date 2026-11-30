@@ -1,6 +1,7 @@
 import { randomBytes } from 'node:crypto'
 import { pathToFileURL } from 'node:url'
 import { loadValidatedConfigDocument, parseHomeConfig } from '../config/home-config.js'
+import { loadServicePermissionPolicies } from '../launcher/permission-rpc.js'
 import { CdpPluginLifecycleRuntime } from '../launcher/cdp.js'
 import { loadConfig } from '../launcher/config.js'
 import { PluginActivationStore } from '../launcher/plugin-activation.js'
@@ -176,7 +177,7 @@ export async function createOwnerAdapterNativeSession(input: {
       ...(selection.profile.iconTheme === undefined ? {} : { iconThemePreference: selection.profile.iconTheme }),
       permission: {
         profileId: selection.profileId,
-        policies: home.permissions.filter(policy => policy.key.profileId === selection.profileId),
+        policies: await loadServicePermissionPolicies(configPath, selection.profileId),
         persistent: true,
         ownerSnapshot: true,
         nativeOwnerReview: true,

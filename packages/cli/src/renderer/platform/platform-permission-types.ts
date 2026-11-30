@@ -58,7 +58,7 @@ export interface PlatformPermissionSnapshot {
     | 'usage.read'
   readonly required: boolean
   readonly reason: CordisXLocalizedText
-  readonly scope: CordisXPermissionScopeV4
+  readonly scope: CordisXPermissionScopeV4 & { readonly newSessions?: true }
   readonly fingerprint: string
   readonly policy: CordisXPermissionPolicy
   readonly lastRequested?: RequestedScope
@@ -514,7 +514,8 @@ export function agentPolicyTaskCommand(
 }
 
 export function isAgentPolicySessionDeclaration(capability: string, scope: Record<string, unknown>): boolean {
-  return Array.isArray(scope.sessionIds) && scope.task === undefined && scope.taskRequester === undefined
+  return capability === 'agents.create' && Object.keys(scope).length === 0
+    || Array.isArray(scope.sessionIds) && scope.task === undefined && scope.taskRequester === undefined
       && scope.authorityRequester === undefined
     || agentPolicySessionRoute(capability, scope) !== undefined
     || agentPolicyTaskCommand(capability, scope) !== undefined

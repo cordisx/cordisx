@@ -4,6 +4,7 @@ import type {
   CordisXPermissionPolicyRecordV4,
 } from '../permission-contracts.js'
 import {
+  isAgentCreatePolicy,
   isPermissionPolicyRecordV2,
   isPermissionPolicyRecordV3,
   isPermissionPolicyRecordV4,
@@ -11,9 +12,14 @@ import {
   normalizePersistedPermissionPolicyRecord,
   persistedPermissionRecordKey,
 } from '../permission-persistence.js'
+import type { AgentCreatePolicy } from '../agent-create-policy.js'
 import { isStandaloneManagerDomTarget } from '../standalone-permission-contract.js'
 
-type Policy = CordisXPermissionPolicyRecordV2 | CordisXPermissionPolicyRecordV3 | CordisXPermissionPolicyRecordV4
+type Policy =
+  | CordisXPermissionPolicyRecordV2
+  | CordisXPermissionPolicyRecordV3
+  | CordisXPermissionPolicyRecordV4
+  | AgentCreatePolicy
 
 export interface StandalonePolicyHandoff {
   readonly rendererId: string
@@ -73,7 +79,7 @@ export function parseStandalonePolicyHandoff(
       const record = normalizePersistedPermissionPolicyRecord(raw)
       if (
         !isPermissionPolicyRecordV2(record) && !isPermissionPolicyRecordV3(record)
-          && !isPermissionPolicyRecordV4(record)
+          && !isPermissionPolicyRecordV4(record) && !isAgentCreatePolicy(record)
         || record.key.profileId !== scope.profileId || record.key.identity.pluginId !== identity.id
         || record.key.identity.source !== identity.source
       ) return invalid()

@@ -285,6 +285,8 @@ export class NativeAgentSessionBridge {
       readonly generation: string
       readonly store: OwnerDocumentStore
       readonly principalAllowed: (principal: OwnerDocumentPrincipal) => boolean
+      /** Service owner checks current future-creation denials before binding a new Session. */
+      readonly authorizeNewSession?: (principal: OwnerDocumentPrincipal, sessionId: string) => Promise<boolean>
       readonly approvals?: {
         readonly authority: NativeAgentApprovalAuthority
         readonly current: () => boolean
@@ -446,6 +448,11 @@ export class NativeAgentSessionBridge {
       return { threadId: existing.threadId, completedTurns: existing.completedTurns, setupDigest: existing.setupDigest }
     }
     if (request.operation === 'native-session-save-binding') {
+      if (
+        existing === undefined && this.input.authorizeNewSession !== undefined && (
+          !await this.input.authorizeNewSession(principal, sessionId) || !this.input.principalAllowed(principal)
+        )
+      ) throw new Error('Native Session creation is denied')
       const requiredTaskOperationId = request.requiredTaskOperationId === undefined
         ? existing?.requiredTaskOperationId
         : id(request.requiredTaskOperationId)

@@ -3,6 +3,7 @@ import { randomBytes } from 'node:crypto'
 import type { ServiceRendererLifecycle } from '../launcher/service-renderer-lifecycle.js'
 import {
   type CordisXPersistedPermissionPolicyRecord,
+  isAgentCreatePolicy,
   isPermissionPolicyRecordV2,
   isPermissionPolicyRecordV3,
   isPermissionPolicyRecordV4,
@@ -156,7 +157,9 @@ export class ServiceOwnerPermissionConsumers {
           request.profileId !== this.input.profileId || request.ownerGeneration !== this.input.generation
           || !/^[A-Za-z0-9._:-]{1,160}$/u.test(request.requestId) || expected.length > 4096
           || !update || updates.length > 24
-          || !(updates.every(record => isPermissionPolicyRecordV2(record) || isPermissionPolicyRecordV4(record))
+          || !(updates.every(record =>
+            isPermissionPolicyRecordV2(record) || isPermissionPolicyRecordV4(record) || isAgentCreatePolicy(record)
+          )
             || updates.length === 1 && isPermissionPolicyRecordV3(update))
           || updates.some(record =>
             record.key.profileId !== this.input.profileId || record.key.identity.pluginId !== selected.id
@@ -170,7 +173,8 @@ export class ServiceOwnerPermissionConsumers {
               )
             )
           || updates.some(record =>
-            isPermissionPolicyRecordV4(record) && !isHostDomPermissionCapability(record.key.capability)
+            (isAgentCreatePolicy(record)
+              || isPermissionPolicyRecordV4(record) && !isHostDomPermissionCapability(record.key.capability))
             && target?.validateAgentRuntime?.(record) !== true
           )
           || !attachmentEqual(candidate, mergePersistedPermissionPolicies(expected, updates))
@@ -183,7 +187,13 @@ export class ServiceOwnerPermissionConsumers {
           const v2 = updates.filter(isPermissionPolicyRecordV2)
           const v3 = updates.filter(isPermissionPolicyRecordV3)
           const v4 = updates.filter(isPermissionPolicyRecordV4)
-          const groups = [...(v2.length ? [v2] : []), ...(v3.length ? [v3] : []), ...v4.map(record => [record])]
+          const v6 = updates.filter(isAgentCreatePolicy)
+          const groups = [
+            ...(v2.length ? [v2] : []),
+            ...(v3.length ? [v3] : []),
+            ...v4.map(record => [record]),
+            ...v6.map(record => [record]),
+          ]
           await Promise.all(nativePeers.map(async peer => {
             for (const group of groups) {
               if (!current() || signal.aborted || peer.closed) {

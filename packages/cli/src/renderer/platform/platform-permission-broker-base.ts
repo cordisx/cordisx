@@ -49,6 +49,7 @@ import {
   persistedPermissionRecordKey,
 } from '../../permission-persistence.js'
 import type { CordisXPersistedPermissionPolicyRecord } from '../../permission-persistence.js'
+import { type AgentCreatePolicy, normalizeAgentCreatePolicy } from '../../agent-create-policy.js'
 
 import { certifiedArtifactKey, object, platformIdentityKey } from './platform-manifest.js'
 import {
@@ -215,6 +216,16 @@ export abstract class PlatformPermissionBrokerBase {
     onUnknown?: () => void
   } | undefined
 
+  private pendingAgentCreatePolicyCommit: {
+    readonly records: readonly AgentCreatePolicy[]
+    readonly publish: () => void
+    readonly assertPublish: () => void
+    adopted: boolean
+    adopting: boolean
+    failed: boolean
+    onUnknown?: () => void
+  } | undefined
+
   private pendingRuntimePolicyCommit: {
     readonly records: readonly CordisXPermissionPolicyRecordV2[]
     readonly publish: () => void
@@ -262,6 +273,9 @@ export abstract class PlatformPermissionBrokerBase {
       if (record.key.profileId === profileId) this.policyRecords.set(persistedPermissionRecordKey(record), record)
     }
     for (const record of store.readV4?.() ?? []) {
+      if (record.key.profileId === profileId) this.policyRecords.set(persistedPermissionRecordKey(record), record)
+    }
+    for (const record of store.readV6?.() ?? []) {
       if (record.key.profileId === profileId) this.policyRecords.set(persistedPermissionRecordKey(record), record)
     }
     visibility?.connect({ notify: () => this.changed() })
@@ -605,6 +619,80 @@ export abstract class PlatformPermissionBrokerBase {
     })
     this.hostDomPolicyCommitTail = task.catch(() => undefined)
     return task
+  }
+
+  /** Serialize future-Session policy handoffs with the other owner-backed policy writes. */
+  protected commitAgentCreatePolicyRecords(
+    records: readonly AgentCreatePolicy[],
+    publish: () => void,
+    assertCurrent: () => void,
+  ): Promise<void> {
+    const task = this.hostDomPolicyCommitTail.then(async () => {
+      assertCurrent()
+      const pending = {
+        records: records.map(record => normalizeAgentCreatePolicy(record)),
+        publish,
+        assertPublish: assertCurrent,
+        adopted: false,
+        adopting: false,
+        failed: false,
+      }
+      this.pendingAgentCreatePolicyCommit = pending
+      try {
+        if (!this.store.writeV6) throw new Error('Agent creation policy persistence is unavailable')
+        await this.store.writeV6(pending.records)
+        if (pending.failed) throw new Error('Agent creation policy adoption is uncertain')
+        if (!pending.adopted) {
+          assertCurrent()
+          publish()
+          this.changed()
+        }
+      } catch (error) {
+        if (pending.adopted || pending.failed) {
+          try {
+            this.pendingAgentCreatePolicyCommit?.onUnknown?.()
+          } catch { /* write remains uncertain */ }
+        }
+        throw error
+      } finally {
+        if (this.pendingAgentCreatePolicyCommit === pending) this.pendingAgentCreatePolicyCommit = undefined
+      }
+    })
+    this.hostDomPolicyCommitTail = task.catch(() => undefined)
+    return task
+  }
+
+  protected adoptPendingStandaloneAgentCreatePolicy(
+    requestId: string,
+    records: readonly AgentCreatePolicy[],
+    onUnknown: () => void,
+  ): boolean {
+    const pending = this.pendingAgentCreatePolicyCommit
+    if (
+      !pending || pending.adopted || pending.adopting || pending.failed
+      || JSON.stringify(pending.records) !== JSON.stringify(records)
+      || this.store.canAdoptStandaloneV6?.(requestId, records) !== true
+    ) return false
+    pending.adopting = true
+    pending.onUnknown = onUnknown
+    try {
+      pending.assertPublish()
+      pending.publish()
+      if (this.store.markAdoptedStandaloneV6?.(requestId, records) !== true) {
+        throw new Error('Agent creation policy adoption is uncertain')
+      }
+      pending.adopted = true
+      this.changed()
+      return true
+    } catch {
+      pending.failed = true
+      try {
+        onUnknown()
+      } catch { /* write remains uncertain */ }
+      return false
+    } finally {
+      pending.adopting = false
+    }
   }
 
   protected adoptPendingStandaloneHostDomPolicy(

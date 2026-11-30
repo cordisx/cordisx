@@ -1,8 +1,10 @@
 import { timingSafeEqual } from 'node:crypto'
 import type { CordisXPluginIdentity } from '../platform-contracts.js'
-import { updateHomeConfigAtomic } from '../config/home-config.js'
+import { loadHomeConfig, updateHomeConfigAtomic } from '../config/home-config.js'
+import { readAgentCreatePolicies, writeAgentCreatePolicies } from './agent-create-policy-store.js'
 import {
   type CordisXPersistedPermissionPolicyRecord,
+  isAgentCreatePolicy,
   mergePersistedPermissionPolicies,
   normalizePersistedPermissionPolicyRecord,
   persistedPermissionRecordKey,
@@ -134,11 +136,24 @@ export async function persistPermissionPolicies(
   records: readonly CordisXPersistedPermissionPolicyRecord[],
 ): Promise<readonly CordisXPersistedPermissionPolicyRecord[]> {
   const normalized = records.map(item => normalizePersistedPermissionPolicyRecord(item))
+  if (normalized.some(isAgentCreatePolicy)) throw new Error('Agent creation policy requires the service owner')
   const updated = await updateHomeConfigAtomic(current => ({
     ...current,
     permissions: mergePersistedPermissionPolicies(current.permissions, normalized),
   }), context.configPath)
   return readbackPermissionPolicies(updated.permissions, normalized)
+}
+
+/** Read both owner ledgers without adding new records to the legacy Home configuration. */
+export async function loadServicePermissionPolicies(
+  configPath: string,
+  profileId: string,
+): Promise<readonly CordisXPersistedPermissionPolicyRecord[]> {
+  const [home, creation] = await Promise.all([
+    loadHomeConfig(configPath),
+    readAgentCreatePolicies(configPath, profileId),
+  ])
+  return [...home.permissions.filter(record => record.key.profileId === profileId), ...creation]
 }
 
 function readbackPermissionPolicies(
@@ -197,15 +212,31 @@ export async function persistPermissionPoliciesIfUnchanged(
     || new Set(expected.map(persistedPermissionRecordKey)).size !== expected.length
   ) throw new Error('Permission policy snapshot is invalid')
   const expectedSnapshot = policySnapshot(expected, context.profileId)
+  const creation = normalized.filter(isAgentCreatePolicy)
+  if (creation.length && creation.length !== normalized.length) {
+    throw new Error('Mixed creation policy write is unsupported')
+  }
   const updated = await updateHomeConfigAtomic(async current => {
     await context.assertCurrent()
-    if (policySnapshot(current.permissions, context.profileId) !== expectedSnapshot) {
+    const sidecar = await readAgentCreatePolicies(context.configPath, context.profileId)
+    if (policySnapshot([...current.permissions, ...sidecar], context.profileId) !== expectedSnapshot) {
       throw new PermissionPolicyConflictError()
+    }
+    if (creation.length) {
+      const next = mergePersistedPermissionPolicies(sidecar, creation)
+      if (!next.every(isAgentCreatePolicy)) throw new Error('Agent creation policy write is invalid')
+      await context.assertCurrent()
+      await writeAgentCreatePolicies(context.configPath, context.profileId, next)
+      return current
     }
     return { ...current, permissions: mergePersistedPermissionPolicies(current.permissions, normalized) }
   }, context.configPath)
+  const policies = [
+    ...updated.permissions.filter(item => item.key.profileId === context.profileId),
+    ...await readAgentCreatePolicies(context.configPath, context.profileId),
+  ]
   return {
-    records: readbackPermissionPolicies(updated.permissions, normalized),
-    policies: updated.permissions.filter(item => item.key.profileId === context.profileId),
+    records: readbackPermissionPolicies(policies, normalized),
+    policies,
   }
 }

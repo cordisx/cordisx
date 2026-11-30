@@ -18,6 +18,7 @@ import { prepareStandalonePolicyRuntime } from '../packages/cli/src/renderer/sta
 import { createRuntimeBroker } from '../packages/cli/src/renderer/runtime-permission-broker.js'
 import { MemoryPermissionPolicyStore, normalizePluginManifest } from '../packages/cli/src/renderer/platform.js'
 import { agentRuntimePolicyRecord } from '../packages/cli/src/agent-runtime-policy.js'
+import { agentCreatePolicyRecord } from '../packages/cli/src/agent-create-policy.js'
 import { OwnerDocumentStore } from '../packages/cli/src/launcher/owner-document-store.js'
 import { issueOwnerDocumentPrincipalToken } from '../packages/cli/src/launcher/owner-document-rpc.js'
 import {
@@ -276,6 +277,64 @@ it.each(['literal', 'route', 'unbound', 'authority', 'task-route', 'task-authori
       beforeReply = () => broker.replaceAgentRuntimeConnection({ ...connection, generation: 2 })
       expect((await broker.authorizeAgentRuntime(request)).authorized).toBe(false)
       if (scope === 'create') {
+        beforeReply = undefined
+        const future = agentCreatePolicyRecord({
+          profileId,
+          identity: { pluginId: identity.id, source: identity.source },
+          declaration: normalizePluginManifest(manifest, identity.id).capabilities[0]!,
+          policy: 'allow-persistent',
+        })
+        policies = [future]
+        expect(
+          await broker.adoptOwnerScopedAgentRuntimePolicy({
+            requestId: 'future-allow',
+            origin: false,
+            identity,
+            moduleGeneration,
+            expected: [],
+            updates: [future],
+            candidate: [future],
+          }),
+        ).toBe(true)
+        const nextRequest = {
+          ...request,
+          sessionId: 'session-b',
+          scopeSource: { kind: 'host-create' as const, reservedSessionId: 'session-b' },
+          connection: { ...connection, generation: 2 },
+        }
+        expect((await broker.authorizeAgentRuntime(nextRequest)).authorized).toBe(true)
+        expect(lastRequest.proof.proof.payload.persistentCreateFingerprint).toBe(future.key.securityFingerprint)
+        expect(await journal.recent([future])).toMatchObject([{
+          entry: { client: 'codex', changes: [{ capability: 'agents.create', policy: 'allow-persistent' }] },
+          committedAt: expect.any(String),
+        }])
+        const wrongPolicy = await prepared.standalonePermissionSigner!.signAgentRuntimeOnce(
+          'wrong-policy',
+          moduleGeneration,
+          artifact,
+          agentRuntimePolicyRecord({
+            profileId,
+            identity: { pluginId: identity.id, source: identity.source },
+            capability: 'agents.create',
+            sessionId: 'session-d',
+            policy: 'ask',
+          }),
+          'allow-once',
+          undefined,
+          { kind: 'host-create', reservedSessionId: 'session-d' },
+          `sha256:${'0'.repeat(64)}`,
+        )
+        await expect(handler({ kind: 'permission-once', requestId: 'wrong-policy', ...wrongPolicy }, context))
+          .rejects.toThrow()
+        policies = [{ ...future, policy: 'deny-persistent' }]
+        expect(
+          (await broker.authorizeAgentRuntime({
+            ...nextRequest,
+            sessionId: 'session-c',
+            scopeSource: { kind: 'host-create', reservedSessionId: 'session-c' },
+          })).authorized,
+        ).toBe(false)
+        policies = []
         const principal = {
           profileId,
           generation,
@@ -304,7 +363,13 @@ it.each(['literal', 'route', 'unbound', 'authority', 'task-route', 'task-authori
           'duplicate-create',
           moduleGeneration,
           artifact,
-          lastRequest.record,
+          agentRuntimePolicyRecord({
+            profileId,
+            identity: { pluginId: identity.id, source: identity.source },
+            capability: 'agents.create',
+            sessionId: 'session-a',
+            policy: 'ask',
+          }),
           'allow-once',
           undefined,
           { kind: 'host-create', reservedSessionId: 'session-a' },

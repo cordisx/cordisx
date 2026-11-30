@@ -6,6 +6,11 @@ import { OwnerDocumentStore } from '../packages/cli/src/launcher/owner-document-
 import { CORDISX_PLUGIN_ACTIVATION_SCHEMA_V1 } from '../packages/cli/src/plugin-lifecycle-contracts.js'
 import { createOwnerAdapterDocuments } from '../packages/cli/src/cli/owner-adapter-documents.js'
 import { issueNativeSessionHostToken } from '../packages/cli/src/launcher/native-agent-session-rpc.js'
+import path from 'node:path'
+import { agentCreatePolicyRecord } from '../packages/cli/src/agent-create-policy.js'
+import { CORDISX_PLUGIN_MANIFEST_SCHEMA_V6 } from '../packages/cli/src/permission-contracts.js'
+import { persistPermissionPoliciesIfUnchanged } from '../packages/cli/src/launcher/permission-rpc.js'
+import { normalizePluginManifest } from '../packages/cli/src/renderer/platform.js'
 
 const identity = { source: 'https://example.test/plugin', pluginId: 'fixture' }
 const active = {
@@ -31,6 +36,63 @@ const token = (secret: string, source = identity.source) =>
     moduleGeneration: 'module-1',
     identity: { pluginId: identity.pluginId, source },
   })
+
+it('enforces a future-Session denial at the service binding boundary, including for an older client', async () => {
+  const root = await mkdtemp('/tmp/cx-adapter-create-policy-')
+  const configPath = path.join(root, 'config.json')
+  const secret = 'c'.repeat(64)
+  const manifest = {
+    $schema: CORDISX_PLUGIN_MANIFEST_SCHEMA_V6,
+    schemaVersion: 6,
+    id: identity.pluginId,
+    services: [],
+    capabilities: [{ name: 'agents.create', required: true, scope: {} }],
+  }
+  const declaration = normalizePluginManifest(manifest, identity.pluginId).capabilities[0]!
+  const denied = agentCreatePolicyRecord({
+    profileId: 'default',
+    identity,
+    declaration,
+    policy: 'deny-persistent',
+  })
+  const handler = createOwnerAdapterDocuments({
+    homeDir: root,
+    configPath,
+    profileId: 'default',
+    generation: 'owner-1',
+    configured: [{ ...configured[0]!, manifest }] as CordisXConfigPlugin[],
+    snapshot: () => ({ active, registryEpoch: 0 }),
+  })
+  const request = {
+    version: 1,
+    requestId: 'create',
+    token: token(secret),
+    nativeToken: issueNativeSessionHostToken({ secret, profileId: 'default', generation: 'owner-1' }),
+    operation: 'native-session-save-binding',
+    sessionId: 'new-session',
+    threadId: 'fixture-thread',
+    completedTurns: 0,
+  }
+  try {
+    await persistPermissionPoliciesIfUnchanged({
+      configPath,
+      profileId: 'default',
+      expected: [],
+      assertCurrent: () => {},
+    }, [denied])
+    await expect(handler(request, { secret, current: () => true })).rejects.toThrow('Native Session creation is denied')
+    const ask = agentCreatePolicyRecord({ profileId: 'default', identity, declaration, policy: 'ask' })
+    await persistPermissionPoliciesIfUnchanged({
+      configPath,
+      profileId: 'default',
+      expected: [denied],
+      assertCurrent: () => {},
+    }, [ask])
+    await expect(handler(request, { secret, current: () => true })).resolves.toBeNull()
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
 
 it('shares documents through the owner while rejecting another principal or session secret', async () => {
   const root = await mkdtemp('/tmp/cx-adapter-document-')

@@ -9,6 +9,7 @@ import { randomUUID } from 'node:crypto'
 import { parseProfileModelOptions, PROFILE_MODEL_OPTION_KEYS } from './home-config-model-catalogs.js'
 import {
   type CordisXPersistedPermissionPolicyRecord,
+  isAgentCreatePolicy,
   normalizePersistedPermissionPolicyRecord,
   persistedPermissionRecordKey,
 } from '../permission-persistence.js'
@@ -305,6 +306,7 @@ export function parseHomeConfig(value: unknown): HomeConfig {
   const seenPermissions = new Set<string>()
   const permissions = (config.permissions ?? []).map((value, index) => {
     const policy = normalizePersistedPermissionPolicyRecord(value, `config.permissions[${index}]`)
+    if (isAgentCreatePolicy(policy)) throw new Error('Agent creation policies belong to the service ledger')
     const key = persistedPermissionRecordKey(policy)
     if (seenPermissions.has(key)) throw new Error(`duplicate permission policy key at config.permissions[${index}]`)
     seenPermissions.add(key)

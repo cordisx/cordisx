@@ -1,4 +1,5 @@
 import { pathToFileURL } from 'node:url'
+import path from 'node:path'
 import type { CordisXConfigPlugin } from '../launcher/config.js'
 import { attachmentEqual } from '../launcher/renderer-lifecycle-peer.js'
 import {
@@ -9,6 +10,9 @@ import {
 import { OwnerDocumentStore } from '../launcher/owner-document-store.js'
 import { NativeAgentApprovalAuthority } from '../launcher/native-agent-approval-authority.js'
 import { loadStagedPluginPackage } from '../launcher/plugin-package.js'
+import { readAgentCreatePolicies } from '../launcher/agent-create-policy-store.js'
+import { ownerDeclaredAgentRuntimePolicy } from './owner-agent-runtime-policy.js'
+import { normalizePluginManifest } from '../renderer/platform/platform-manifest.js'
 import type { CordisXPluginActivationRecordV1 } from '../plugin-lifecycle-contracts.js'
 import type { OwnerAdapterDocumentContext } from './owner-adapter-sessions.js'
 import {
@@ -20,6 +24,7 @@ import {
 /** The service owns durable documents; native sessions supply only an owner-issued principal. */
 export function createOwnerAdapterDocuments(input: {
   readonly homeDir: string
+  readonly configPath?: string
   readonly profileId: string
   readonly generation: string
   readonly configured: readonly CordisXConfigPlugin[]
@@ -30,7 +35,7 @@ export function createOwnerAdapterDocuments(input: {
   const configured = new Map(
     input.configured.filter(plugin => plugin.enabled).map(plugin => [
       plugin.id,
-      plugin.source ?? pathToFileURL(plugin.entry).href,
+      { source: plugin.source ?? pathToFileURL(plugin.entry).href, manifest: plugin.manifest },
     ]),
   )
   let nativeQueue: Promise<unknown> = Promise.resolve()
@@ -66,7 +71,8 @@ export function createOwnerAdapterDocuments(input: {
     }
     const identity = principal.identity
     let installedDigest: string | undefined
-    if (configured.get(identity.pluginId) !== identity.source) {
+    let policyManifest = configured.get(identity.pluginId)?.manifest
+    if (configured.get(identity.pluginId)?.source !== identity.source) {
       const plugin = snapshot.active.plugins.find(item => item.id === identity.pluginId && item.enabled)
       if (!plugin || plugin.moduleGeneration !== principal.moduleGeneration) return unavailable()
       const staged = await loadStagedPluginPackage(input.homeDir, plugin.digest).catch(() => undefined)
@@ -76,13 +82,14 @@ export function createOwnerAdapterDocuments(input: {
         || !attachmentEqual(staged.manifest.dependencies, plugin.dependencies)
       ) return unavailable()
       installedDigest = plugin.digest
+      policyManifest = staged.manifest.runtimeManifest
     }
     if (!current()) return unavailable()
     if (native) {
       const approvalCurrent = () => {
         try {
           if (!context.current(false) || context.signal?.aborted) return false
-          if (installedDigest === undefined) return configured.get(identity.pluginId) === identity.source
+          if (installedDigest === undefined) return configured.get(identity.pluginId)?.source === identity.source
           const plugin = input.snapshot().active.plugins.find(item => item.id === identity.pluginId && item.enabled)
           return plugin?.moduleGeneration === principal.moduleGeneration && plugin.digest === installedDigest
         } catch {
@@ -96,6 +103,26 @@ export function createOwnerAdapterDocuments(input: {
           profileId: input.profileId,
           generation: input.generation,
           store,
+          authorizeNewSession: async () => {
+            const policies = await readAgentCreatePolicies(
+              input.configPath ?? path.join(input.homeDir, 'config.json'),
+              input.profileId,
+            )
+            const denied = policies.filter(policy =>
+              policy.key.identity.pluginId === identity.pluginId && policy.key.identity.source === identity.source
+              && policy.policy === 'deny-persistent'
+            )
+            if (denied.length && policyManifest === undefined) return false
+            if (denied.length) normalizePluginManifest(policyManifest, identity.pluginId)
+            return current()
+              && !denied.some(policy =>
+                ownerDeclaredAgentRuntimePolicy({
+                  manifest: policyManifest,
+                  pluginId: identity.pluginId,
+                  record: policy,
+                })
+              )
+          },
           approvals: {
             authority: approvals,
             current: approvalCurrent,

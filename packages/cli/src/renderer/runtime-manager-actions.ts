@@ -593,7 +593,7 @@ export const createRuntimeManagerSnapshot = (runtimeScope: RuntimeClosureScope):
         required: permission.required,
         reason: permission.reason,
         reasonText: runtimeScope.i18nService?.resolveFor(
-          (permission.capability === 'ui.extension-points.render'
+          (permission.scope.newSessions === true || permission.capability === 'ui.extension-points.render'
               || permission.capability === 'ui.extension-points.interact' || permission.capability === 'usage.read')
             ? 'host'
             : permission.identity.id,

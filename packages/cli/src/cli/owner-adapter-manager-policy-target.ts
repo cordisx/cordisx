@@ -2,6 +2,7 @@ import { CORDISX_CAPABILITY_CATALOG_VERSION } from '../capability-risk-catalog.j
 import { domPermissionAuthorizationKeyV3 } from '../permission-model-v3.js'
 import {
   type CordisXPersistedPermissionPolicyRecord,
+  isAgentCreatePolicy,
   isPermissionPolicyRecordV2,
   isPermissionPolicyRecordV3,
   isPermissionPolicyRecordV4,
@@ -41,6 +42,9 @@ export function ownerAdapterManagerPolicyTarget(input: {
       return ownerDeclaredHostDomPolicy({ manifest: input.manifest, pluginId: identity.id, record })
         || ownerDeclaredAgentRuntimePolicy({ manifest: input.manifest, pluginId: identity.id, record })
     }
+    if (isAgentCreatePolicy(record) && input.manifest !== undefined) {
+      return ownerDeclaredAgentRuntimePolicy({ manifest: input.manifest, pluginId: identity.id, record })
+    }
     return isPermissionPolicyRecordV3(record) && record.key.capability === 'ui.extension-points.render'
       && record.key.scope.extensionPoints?.length === 1
       && ['manager.settings.navigation-items', 'manager.content'].includes(record.key.scope.extensionPoints[0]!)
@@ -73,11 +77,15 @@ export function ownerAdapterManagerPolicyTarget(input: {
       const values = records.map(record => normalizePersistedPermissionPolicyRecord(record))
       if (
         values.length > 2
-        && !values.every(record => isPermissionPolicyRecordV2(record) || isPermissionPolicyRecordV4(record))
+        && !values.every(record =>
+          isPermissionPolicyRecordV2(record) || isPermissionPolicyRecordV4(record) || isAgentCreatePolicy(record)
+        )
       ) return invalid()
       for (const record of values) {
         if (!selected(record)) return invalid()
-        if (isPermissionPolicyRecordV2(record) || isPermissionPolicyRecordV4(record)) continue
+        if (isPermissionPolicyRecordV2(record) || isPermissionPolicyRecordV4(record) || isAgentCreatePolicy(record)) {
+          continue
+        }
         if (!isPermissionPolicyRecordV3(record)) return invalid()
         const pointId = record.key.scope.extensionPoints![0]!
         const expected = domPermissionAuthorizationKeyV3({

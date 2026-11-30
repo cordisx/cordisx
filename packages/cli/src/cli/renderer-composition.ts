@@ -1,7 +1,7 @@
 import { randomBytes } from 'node:crypto'
 import path from 'node:path'
 import type { HomeConfigIconThemePreference } from '../config/home-config.js'
-import { loadHomeConfig } from '../config/home-config.js'
+import { loadServicePermissionPolicies } from '../launcher/permission-rpc.js'
 import { buildRendererBundle, type BuildRendererBundleOptions } from '../launcher/bundle.js'
 import type { CdpPluginLifecycleRuntime, WatchInjectionOptions } from '../launcher/cdp.js'
 import { type CordisXConfig, loadConfig } from '../launcher/config.js'
@@ -463,10 +463,10 @@ export function createProductionGraphBootstrap(input: {
   const loadCurrentProjection = async () => {
     const active = await input.lifecycleStore.loadActive()
     const registryEpoch = input.lifecycleRuntime.currentRegistryEpoch()
-    const [freshConfigured, packagePlugins, freshHomeConfig, pluginBundles, channelManager] = await Promise.all([
+    const [freshConfigured, packagePlugins, permissionPolicies, pluginBundles, channelManager] = await Promise.all([
       loadConfig(input.configPath, { profileId: input.profileId, projectRoot: path.dirname(input.configPath) }),
       loadPluginComposition(input.lifecycleStore, active),
-      loadHomeConfig(input.configPath),
+      loadServicePermissionPolicies(input.configPath, input.profileId),
       input.pluginBundleCoordinator.snapshot(),
       input.loadChannelManagerProjection(),
     ])
@@ -486,7 +486,6 @@ export function createProductionGraphBootstrap(input: {
       }
       return { ...plugin, runtimeGraph }
     }))
-    const permissionPolicies = freshHomeConfig.permissions.filter(policy => policy.key.profileId === input.profileId)
     const managedServiceUICapabilities = input.managedServiceLifecycleRuntime.capabilities()
     const currentComposition: CordisXConfig = {
       ...freshConfigured,

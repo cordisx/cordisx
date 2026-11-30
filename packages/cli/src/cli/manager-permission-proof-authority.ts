@@ -1,6 +1,7 @@
 import { createPublicKey, type JsonWebKey, type KeyObject, verify } from 'node:crypto'
 import {
   type CordisXPersistedPermissionPolicyRecord,
+  isAgentCreatePolicy,
   isPermissionPolicyRecordV2,
   isPermissionPolicyRecordV3,
   isPermissionPolicyRecordV4,
@@ -267,7 +268,7 @@ export class ManagerPermissionProofAuthority {
       if (signature.length !== 64 || signature.toString('base64url') !== proof.signature) return false
       const record = normalizePersistedPermissionPolicyRecord(input.records[0])
       const now = (this.input.now ?? Date.now)()
-      if (isPermissionPolicyRecordV2(record) || isPermissionPolicyRecordV4(record)) {
+      if (isPermissionPolicyRecordV2(record) || isPermissionPolicyRecordV4(record) || isAgentCreatePolicy(record)) {
         const target = this.input.target ?? 'standalone'
         const payload = normalizeRuntimePolicyProof(proof.payload, target)
         if (
@@ -281,7 +282,7 @@ export class ManagerPermissionProofAuthority {
         ) return false
         const key = persistedPermissionRecordKey(payload.record)
         const prior = input.expected.filter(item =>
-          (isPermissionPolicyRecordV2(item) || isPermissionPolicyRecordV4(item))
+          (isPermissionPolicyRecordV2(item) || isPermissionPolicyRecordV4(item) || isAgentCreatePolicy(item))
           && persistedPermissionRecordKey(item) === key
         )
         if (prior.length > 1 || (prior[0]?.policy ?? 'ask') !== payload.observed) return false

@@ -15,9 +15,11 @@ import {
 import { domPermissionAuthorizationKeyV3 } from '../../permission-model-v3.js'
 import { permissionRecordKeyV4 } from '../../permission-model-v4.js'
 import {
+  isAgentCreatePolicy,
   isPermissionPolicyRecordV2,
   isPermissionPolicyRecordV3,
   isPermissionPolicyRecordV4,
+  persistedPermissionRecordKey,
 } from '../../permission-persistence.js'
 import { exactPolicyDeclaration } from '../../runtime-exact-policy.js'
 
@@ -219,13 +221,20 @@ export class PermissionBroker extends PlatformUsagePermissionBroker {
         const capability = declaration.name
         if (!isAgentRuntimePermission(capability)) return []
         return this.agentRuntimePolicyTargets(registration, capability, 'ask').map(({ record, taskCommand }) => {
-          const sessionId = (record.key.scope.sessionIds as readonly string[])[0]!
-          const current = this.policyRecords.get(permissionRecordKeyV4(record))
+          const future = isAgentCreatePolicy(record)
+          const sessionId = future ? undefined : (record.key.scope.sessionIds as readonly string[])[0]!
+          const current = this.policyRecords.get(persistedPermissionRecordKey(record))
           return {
             identity: registration.identity,
             capability,
             required: declaration.required,
-            reason: taskCommand !== undefined
+            reason: future
+              ? {
+                namespace: 'permission',
+                key: 'agent-runtime.create-new-sessions',
+                fallback: 'Allow this plugin to create new Agent Sessions.',
+              }
+              : taskCommand !== undefined
               ? {
                 namespace: 'permission',
                 key: 'agent-runtime.task-policy',
@@ -238,11 +247,13 @@ export class PermissionBroker extends PlatformUsagePermissionBroker {
                   ? 'The plugin can approve or reject actions requested in this Session.'
                   : `${capability} for Session ${sessionId}`,
               },
-            scope: { sessionIds: [sessionId] },
+            scope: future ? { newSessions: true } : { sessionIds: [sessionId!] },
             fingerprint: record.key.securityFingerprint,
-            policy: isPermissionPolicyRecordV4(current) && current.policy === 'allow-persistent'
+            policy: (isPermissionPolicyRecordV4(current) || isAgentCreatePolicy(current))
+                && current.policy === 'allow-persistent'
               ? 'allow'
-              : isPermissionPolicyRecordV4(current) && current.policy === 'deny-persistent'
+              : (isPermissionPolicyRecordV4(current) || isAgentCreatePolicy(current))
+                  && current.policy === 'deny-persistent'
               ? 'deny'
               : 'ask',
             denialCount: 0,

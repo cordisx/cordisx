@@ -1,4 +1,5 @@
 import {
+  isAgentCreatePolicy,
   isPermissionPolicyRecordV2,
   isPermissionPolicyRecordV3,
   isPermissionPolicyRecordV4,
@@ -38,6 +39,9 @@ export async function adoptOwnerPolicy(
   } else if (updates.every(isPermissionPolicyRecordV2)) {
     origin = transition.origin && store.canAdoptStandaloneV2?.(transition.requestId, updates) === true
     adopted = await broker.adoptOwnerRuntimePolicies({ ...transition, origin, onUnknown })
+  } else if (updates.every(isAgentCreatePolicy)) {
+    origin = transition.origin && store.canAdoptStandaloneV6?.(transition.requestId, updates) === true
+    adopted = await broker.adoptOwnerScopedAgentRuntimePolicy({ ...transition, origin, onUnknown })
   } else if (updates.every(isPermissionPolicyRecordV4)) {
     origin = transition.origin && store.canAdoptStandaloneV4?.(transition.requestId, updates) === true
     adopted = updates.length === 1 && isAgentRuntimePermission(updates[0]!.key.capability)

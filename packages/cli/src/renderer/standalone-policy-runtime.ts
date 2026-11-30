@@ -4,7 +4,11 @@ import { standaloneDomReview } from './standalone-dom-review.js'
 import { BrowserPermissionOnceBinding } from './permission-once-binding.js'
 import { nativeRuntimePrompt } from './native-permission-prompt.js'
 import { standaloneRuntimePrompt } from './standalone-runtime-prompt.js'
-import { isPermissionPolicyRecordV2, isPermissionPolicyRecordV4 } from '../permission-persistence.js'
+import {
+  isAgentCreatePolicy,
+  isPermissionPolicyRecordV2,
+  isPermissionPolicyRecordV4,
+} from '../permission-persistence.js'
 import { bindStandaloneRuntimePolicyReviewer } from './standalone-runtime-policy-review.js'
 import { bindStandaloneLifecycleReview } from './standalone-lifecycle-review.js'
 import { isAgentRuntimePermission } from './platform/platform-permission-types.js'
@@ -18,6 +22,7 @@ type PolicyBroker = {
       readonly record: CordisXPermissionPolicyRecordV4
       readonly taskScope?: unknown
       readonly createScope?: { readonly kind: 'host-create'; readonly reservedSessionId: string }
+      readonly persistentCreateFingerprint?: `sha256:${string}`
     }) => Promise<boolean>,
   ): boolean
   adoptStandaloneDomPolicies(
@@ -108,7 +113,9 @@ export function prepareStandalonePolicyRuntime(metadata: CordisXRuntimeMetadata)
         ) throw new Error('Native Host DOM permission review is unavailable')
         if (
           metadata.nativeOwnerPermissionReview === true
-          && !broker.bindOwnerAgentRuntimeOnce(async ({ moduleGeneration, artifact, record, taskScope, createScope }) =>
+          && !broker.bindOwnerAgentRuntimeOnce(async (
+            { moduleGeneration, artifact, record, taskScope, createScope, persistentCreateFingerprint },
+          ) =>
             once
               ? await once.authorizeAgentRuntime(
                 standalonePermissionSigner,
@@ -117,6 +124,7 @@ export function prepareStandalonePolicyRuntime(metadata: CordisXRuntimeMetadata)
                 record,
                 taskScope,
                 createScope,
+                persistentCreateFingerprint,
               )
               : false
           )
@@ -153,7 +161,9 @@ export function prepareStandalonePolicyRuntime(metadata: CordisXRuntimeMetadata)
           ...(signal === undefined ? {} : { signal }),
           ...(onUnknown === undefined ? {} : { onUnknown }),
         }
-        const adopted = input.updates.length > 0 && input.updates.every(isPermissionPolicyRecordV2)
+        const adopted = input.updates.length === 1 && isAgentCreatePolicy(input.updates[0])
+          ? await broker.adoptOwnerScopedAgentRuntimePolicy(transition)
+          : input.updates.length > 0 && input.updates.every(isPermissionPolicyRecordV2)
           ? await broker.adoptOwnerRuntimePolicies(transition)
           : input.updates.length > 0 && input.updates.every(isPermissionPolicyRecordV4)
           ? input.updates.length === 1 && isAgentRuntimePermission(input.updates[0]!.key.capability)

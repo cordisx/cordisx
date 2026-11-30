@@ -151,7 +151,7 @@ export abstract class PlatformAuthorizationBroker extends PlatformAuthorizationV
         policy: 'ask',
       })))
       const policy = record !== undefined && !isPermissionPolicyRecordV2(record) && !isPermissionPolicyRecordV3(record)
-          && !isPermissionPolicyRecordV4(record)
+          && !isPermissionPolicyRecordV4(record) && record.schemaVersion !== 6
         ? record.policy
         : 'ask'
       return policy !== 'deny' && this.developmentPermission(registration, capability) ? 'allow' : policy

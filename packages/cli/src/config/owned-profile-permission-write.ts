@@ -5,6 +5,7 @@ import { isDeepStrictEqual } from 'node:util'
 import { acquireKernelOperationLock, KernelOperationBusyError } from '../launcher/kernel-operation-lock.js'
 import {
   type CordisXPersistedPermissionPolicyRecord,
+  isAgentCreatePolicy,
   mergePersistedPermissionPolicies,
   normalizePersistedPermissionPolicyRecord,
   persistedPermissionRecordKey,
@@ -116,8 +117,12 @@ async function runOwnedPermissionWrite<T>(input: {
   const owner: Owner = {
     configPath: path.resolve(input.configPath),
     profileId: input.profileId,
-    expected: JSON.stringify(expected),
-    candidate: JSON.stringify(mergePersistedPermissionPolicies(expected, updates)),
+    // New-Session policies live in an owner ledger beside the legacy Home
+    // configuration; the config lock compares only the records it contains.
+    expected: JSON.stringify(expected.filter(record => !isAgentCreatePolicy(record))),
+    candidate: JSON.stringify(
+      mergePersistedPermissionPolicies(expected, updates).filter(record => !isAgentCreatePolicy(record)),
+    ),
     current: () => accepting && authorityCurrent(),
     borrow() {
       if (!owner.current() || used) throw new ProfilePermissionFenceBusyError()

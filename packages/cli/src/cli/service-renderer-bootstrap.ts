@@ -1,4 +1,5 @@
-import { type HomeConfigProfile, loadHomeConfig } from '../config/home-config.js'
+import { type HomeConfigProfile } from '../config/home-config.js'
+import { loadServicePermissionPolicies } from '../launcher/permission-rpc.js'
 import { SharedProfilePermissionFence } from '../config/profile-permission-fence.js'
 import { SharedProfilePluginConfigFence } from '../config/profile-plugin-config-fence.js'
 import { ServiceRendererLifecycle } from '../launcher/service-renderer-lifecycle.js'
@@ -258,9 +259,7 @@ export class ServiceRendererBootstrap {
   }
 
   private async policies(): Promise<readonly CordisXPersistedPermissionPolicyRecord[]> {
-    return (await loadHomeConfig(this.input.configPath)).permissions.filter(
-      policy => policy.key.profileId === this.input.profileId,
-    )
+    return await loadServicePermissionPolicies(this.input.configPath, this.input.profileId)
   }
 
   private async profileInputs(snapshot: Snapshot): Promise<Map<string, string>> {
