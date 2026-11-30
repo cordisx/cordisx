@@ -1,0 +1,118 @@
+import { expect, it, vi } from 'vitest'
+import { createDefaultHomeConfig } from '../packages/cli/src/config/home-config.js'
+import { channelManagedExternalServices } from '../packages/cli/src/launcher/channel-managed-external-service.js'
+import { channelExternalCatalog } from '../packages/cli/src/launcher/channel-external-catalog.js'
+
+it('projects only admitted gateway models into DSH without changing the saved configuration', async () => {
+  const config = createDefaultHomeConfig()
+  const dispose = vi.fn()
+  const connect = vi.fn(async () => ({
+    baseUrl: 'http://127.0.0.1:12345/v1',
+    headers: { authorization: 'Bearer synthetic-lease' },
+    protocols: ['openai-responses'],
+    dispose,
+  }))
+  const result = await channelManagedExternalServices({
+    config,
+    runtime: 'dsh',
+    selections: [{ providerId: 'managed', model: 'qualified/model' }],
+    managed: id => id === 'managed',
+    connect,
+  })
+  expect(config.providers).toEqual([])
+  expect(JSON.stringify(config).includes('synthetic-lease')).toBe(false)
+  expect(result.config.providers).toMatchObject([{
+    id: 'managed',
+    protocols: ['openai-responses'],
+    models: { dsh: ['qualified/model'] },
+  }])
+  expect(result.config.environmentVariables.some(entry => entry.value === 'synthetic-lease')).toBe(true)
+  expect(dispose).not.toHaveBeenCalled()
+  result.dispose()
+  result.dispose()
+  expect(dispose).toHaveBeenCalledOnce()
+})
+
+it('does not project unauthorized runtimes or arbitrary non-bearer connection headers', async () => {
+  const config = createDefaultHomeConfig()
+  const dispose = vi.fn()
+  const connect = vi.fn(async () => ({
+    baseUrl: 'http://127.0.0.1:12345/v1',
+    headers: { 'x-secret': 'token' },
+    dispose,
+  }))
+  await expect(channelManagedExternalServices({
+    config,
+    runtime: 'agy',
+    selections: [{ providerId: 'managed', model: 'model' }],
+    managed: () => true,
+    connect,
+  })).rejects.toThrow('MODEL_SERVICE_UNAVAILABLE')
+  expect(connect).not.toHaveBeenCalled()
+  await expect(channelManagedExternalServices({
+    config,
+    runtime: 'dsh',
+    selections: [{ providerId: 'managed', model: 'model' }],
+    managed: () => true,
+    connect,
+  })).rejects.toThrow('MODEL_SERVICE_UNAVAILABLE')
+  expect(dispose).toHaveBeenCalledOnce()
+})
+
+it('releases a gateway lease when authorization is withdrawn during acquisition', async () => {
+  const dispose = vi.fn()
+  let checks = 0
+  await expect(channelManagedExternalServices({
+    config: createDefaultHomeConfig(),
+    runtime: 'dsh',
+    selections: [{ providerId: 'managed', model: 'model' }],
+    managed: () => true,
+    beforeConnect: async () => ++checks === 1,
+    connect: async () => ({
+      baseUrl: 'http://127.0.0.1:12345/v1',
+      headers: { authorization: 'Bearer lease' },
+      dispose,
+    }),
+  })).rejects.toThrow('EXTERNAL_AUTHORITY_CHANGED')
+  expect(dispose).toHaveBeenCalledOnce()
+})
+
+it('does not merge differently authorized model leases into one worker credential', async () => {
+  const dispose = vi.fn()
+  await expect(channelManagedExternalServices({
+    config: createDefaultHomeConfig(),
+    runtime: 'dsh',
+    selections: [{ providerId: 'managed', model: 'first' }, { providerId: 'managed', model: 'second' }],
+    managed: () => true,
+    connect: async (_id, model) => ({
+      baseUrl: 'http://127.0.0.1:12345/v1',
+      headers: { authorization: `Bearer synthetic-${model}` },
+      dispose,
+    }),
+  })).rejects.toThrow('MODEL_SERVICE_UNAVAILABLE')
+  expect(dispose).toHaveBeenCalledTimes(2)
+})
+
+it('lists only managed providers for DSH and does not admit unmanaged catalog entries', async () => {
+  const input = {
+    cwd: '/tmp',
+    bridge: () => undefined,
+    nativeRequest: vi.fn() as never,
+    external: {
+      config: async () => createDefaultHomeConfig(),
+      env: {},
+      managed: (id: string) => id === 'managed',
+      connect: vi.fn(),
+    },
+    models: async () => ({
+      providers: [
+        { providerId: 'managed', models: [{ id: 'model' }] },
+        { providerId: 'unmanaged', models: [{ id: 'model' }] },
+      ],
+    }),
+  }
+  expect(await channelExternalCatalog(input, 'dsh')).toMatchObject({
+    providers: [{ providerId: 'managed', managed: true, models: [{ id: 'model' }] }],
+  })
+  expect(await channelExternalCatalog(input, 'agy')).toEqual({ status: 'ok', providers: [] })
+})

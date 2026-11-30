@@ -1,4 +1,4 @@
-import { callerThreadId } from './agent-bridge-context.js'
+import { callerThreadId, callerTurnId } from './agent-bridge-context.js'
 import type { NativeAgentModelsAuthority } from './native-agent-models.js'
 
 type Data = Record<string, unknown>
@@ -9,7 +9,17 @@ const id = (value: unknown): value is string => typeof value === 'string' && val
 
 /** Route the unified surface through the same source and Channel guards as existing controls. */
 export async function dispatchUnifiedSession(
-  authority: NativeAgentModelsAuthority,
+  authority: Pick<
+    NativeAgentModelsAuthority,
+    | 'sessionTools'
+    | 'externalSessionOnce'
+    | 'externalSessionTools'
+    | 'sessionTurnGuard'
+    | 'channel'
+    | 'execution'
+    | 'configuration'
+    | 'createTask'
+  >,
   operation: string,
   input: unknown,
   metadata: unknown,
@@ -18,14 +28,99 @@ export async function dispatchUnifiedSession(
 ): Promise<unknown> {
   const suite = authority.sessionTools
   const args = object(input)
-  const source = callerThreadId(metadata)
-  if (!args || !source || object(metadata)?.['cordisx/channelContext'] !== undefined) {
+  let source = callerThreadId(metadata)
+  const meta = object(metadata)
+  if (!args) {
     return { status: 'rejected', reason: 'session-source-unavailable' }
   }
   if (args.runtime !== 'codex') {
-    return { status: 'unavailable', reason: 'runtime-session-operations-unavailable' }
+    const once = authority.externalSessionOnce ?? suite
+    if (!once) return { status: 'unavailable', reason: 'session-operations-unavailable' }
+    if (!['claude', 'claude-code', 'agy', 'dsh'].includes(String(args.runtime)) || !authority.externalSessionTools) {
+      return { status: 'unavailable', reason: 'runtime-session-operations-unavailable' }
+    }
+    try {
+      const initial = await authority.sessionTurnGuard?.(args, metadata)
+      const isChannel = meta?.['cordisx/channelContext'] !== undefined
+        || object(initial)?.code === 'CHANNEL_SESSION_TURN_CONTROL_UNAVAILABLE'
+      let channel: import('./session-acp-operations.js').ChannelAgentSessionScope | undefined
+      let channelTurn: string | undefined
+      let guard: () => Promise<unknown | undefined>
+      if (isChannel) {
+        const read = async () =>
+          object(await authority.channel?.('agent-session-authority', { action: 'resolve' }, metadata))
+        const origin = await read()
+        if (
+          origin?.status !== 'ok' || !id(origin.threadId) || !id(origin.turnId) || !id(origin.owner)
+          || !object(origin.sourceSelection) || !Number.isSafeInteger(origin.taskRevision)
+          || !Number.isSafeInteger(origin.policyRevision)
+        ) return origin ?? { status: 'rejected', reason: 'channel-session-authority-unavailable' }
+        source = origin.threadId
+        channelTurn = origin.turnId
+        const captured = {
+          owner: origin.owner,
+          taskRevision: origin.taskRevision,
+          policyRevision: origin.policyRevision,
+        }
+        channel = {
+          owner: origin.owner,
+          sourceSelection: object(origin.sourceSelection)!,
+          metadata: typeof meta?.['cordisx/channelContext'] === 'string'
+            ? { 'cordisx/channelContext': meta['cordisx/channelContext'] }
+            : {},
+          validate: async selection =>
+            object(
+              await authority.channel?.('agent-session-authority', {
+                action: 'check',
+                ...captured,
+                selection,
+              }, metadata),
+            )?.status === 'ok',
+        }
+        guard = async () => {
+          const now = await read()
+          return now?.status === 'ok' && now.owner === captured.owner && now.threadId === source
+              && now.turnId === channelTurn && now.taskRevision === captured.taskRevision
+              && now.policyRevision === captured.policyRevision
+            ? undefined
+            : { status: 'rejected', reason: 'channel-session-authority-changed' }
+        }
+      } else {
+        if (initial !== undefined) return initial
+        guard = async () => await authority.sessionTurnGuard?.(args, metadata)
+      }
+      if (!source) return { status: 'rejected', reason: 'session-source-unavailable' }
+      const target = args.sessionId ?? (operation === 'create' || operation === 'list' ? undefined : source)
+      if (target !== undefined && !id(target)) return { status: 'rejected', reason: 'invalid-session-id' }
+      const normalized = { ...args, ...(target === undefined ? {} : { sessionId: target }) }
+      if (!channel) guard = async () => await authority.sessionTurnGuard?.(normalized, metadata)
+      const check = async () => (beforeEffect === undefined || await beforeEffect()) && await guard() === undefined
+      const denied = await guard()
+      if (denied !== undefined) return denied
+      const external = await authority.externalSessionTools()
+      if (!external) return { status: 'unavailable', reason: 'runtime-session-operations-unavailable' }
+      const delegation = meta?.['cordisx/delegatedRuntimeSession'] === undefined
+          && meta?.['cordisx/delegatedRuntimeToken'] === undefined
+        ? undefined
+        : { session: meta?.['cordisx/delegatedRuntimeSession'], token: meta?.['cordisx/delegatedRuntimeToken'] }
+      const run = () =>
+        external.call(operation, normalized, source!, channelTurn ?? callerTurnId(metadata), check, delegation, channel)
+      const result = ['create', 'update', 'manage', 'send', 'interrupt'].includes(operation)
+        ? await once.once(`external-${operation}`, normalized, channel?.owner ?? source, run)
+        : await run()
+      const changed = await guard()
+      if (changed === undefined) return result
+      return ['list', 'read', 'watch'].includes(operation) || operation === 'requests' && args.action === 'list'
+        ? changed
+        : { status: 'reconciliation-required', reason: 'session-authority-changed-after-effect' }
+    } catch {
+      return { status: 'unavailable', reason: 'runtime-session-operations-unavailable' }
+    }
   }
   if (!suite) return { status: 'unavailable', reason: 'session-operations-unavailable' }
+  if (!source || meta?.['cordisx/channelContext'] !== undefined) {
+    return { status: 'rejected', reason: 'session-source-unavailable' }
+  }
   const defaults = ['execution-defaults', 'model-defaults'].includes(String(args.view ?? args.action))
   if (defaults && args.sessionId !== undefined) {
     return { status: 'rejected', reason: 'defaults-are-not-session-settings' }

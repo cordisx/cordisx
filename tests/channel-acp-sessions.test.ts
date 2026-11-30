@@ -9,6 +9,77 @@ import { ChannelConversationStore } from '../packages/cli/src/launcher/channel-c
 
 afterEach(() => vi.restoreAllMocks())
 
+it('keeps an explicit Claude effort through selection and cold resume', async () => {
+  const root = await mkdtemp(path.join(os.tmpdir(), 'cx-claude-effort-'))
+  const file = path.join(root, 'state.json')
+  const config = {
+    ...createDefaultHomeConfig(),
+    providers: [{
+      id: 'fixture',
+      kind: 'model-service' as const,
+      displayName: 'Fixture',
+      baseUrl: 'https://fixture.example/v1',
+      apiKeyEnv: 'KEY',
+      protocols: ['anthropic-messages' as const],
+      models: { claude: ['model'] },
+    }],
+    environmentVariables: [{ name: 'KEY', value: 'synthetic', enabled: true }],
+  }
+  const resume = vi.fn(async () => {})
+  const start = vi.spyOn(ChannelAcpWorker, 'start').mockImplementation(async () =>
+    ({
+      create: async () => 'native-session',
+      resume,
+      close: async () => {},
+      transport: {
+        request: async () => ({ stopReason: 'end_turn' }),
+        notify: async () => {},
+        closed: new Promise<void>(() => {}),
+      },
+    }) as unknown as ChannelAcpWorker
+  )
+  let store = await ChannelConversationStore.open(file)
+  let sessions = new ChannelAcpSessions({ store, config: async () => config, env: {}, onDispatch: () => {} })
+  try {
+    const first = await sessions.start({
+      operationId: 'first-effort',
+      runtime: 'claude-code',
+      providerId: 'fixture',
+      model: 'model',
+      effort: 'high',
+      cwd: root,
+      prompt: 'first',
+    })
+    await vi.waitFor(() => expect(sessions.completion(first.sessionId!, first.turnId!, false).state).toBe('completed'))
+    expect(start.mock.calls.at(-1)?.[0].effort).toBe('high')
+    expect(store.snapshot().schemaVersion).toBe(5)
+    expect(await sessions.select(first.sessionId!, { providerId: 'fixture', model: 'model', effort: 'low' }))
+      .toMatchObject({ status: 'selected', application: 'applied' })
+    expect(start.mock.calls.at(-1)?.[0].effort).toBe('low')
+    await sessions.close()
+    await store.close()
+    store = await ChannelConversationStore.open(file)
+    sessions = new ChannelAcpSessions({ store, config: async () => config, env: {}, onDispatch: () => {} })
+    const second = await sessions.start({
+      operationId: 'second-effort',
+      sessionId: first.sessionId,
+      cwd: root,
+      prompt: 'next',
+    })
+    expect(second.state).toBe('running')
+    expect(start.mock.calls.at(-1)?.[0].effort).toBe('low')
+    expect(sessions.selection(first.sessionId!)?.effort).toBe('low')
+    expect(resume).toHaveBeenCalledTimes(2)
+    await vi.waitFor(() =>
+      expect(sessions.completion(second.sessionId!, second.turnId!, false).state).toBe('completed')
+    )
+  } finally {
+    await sessions.close()
+    await store.close()
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
 it('retains an AGY session data identity after the CordisX home path changes', async () => {
   const root = await mkdtemp(path.join(os.tmpdir(), 'cx-agy-move-'))
   const file = path.join(root, 'state.json')

@@ -20,6 +20,7 @@ import { authorizedChannelForwardOperation } from './channel-forward-authority.j
 import { validateChannelTerminalIntent } from '../cli/channel-send-payload.js'
 import { canonicalTaskJson } from '../agent-task-record.js'
 import { reserveChannelTerminalDelivery } from './channel-terminal-delivery.js'
+import { channelAgentSessionAuthority } from './channel-agent-session-authority.js'
 
 import type { ChannelConversationAccess } from './channel-conversation-access.js'
 export type { ChannelConversationAccess } from './channel-conversation-access.js'
@@ -328,6 +329,15 @@ export class ChannelConversationTools {
           : { status: 'unavailable', code: 'DOCUMENTS_UNAVAILABLE' }
       }
       const input = object(value)
+      if (operation === 'agent-session-authority' && this.consumer) {
+        return await channelAgentSessionAuthority({
+          store: this.consumer.profileLogicalOwner().store,
+          agent: this.consumer.agentAccess,
+          tasks: this.consumer.taskSettings,
+          value: input,
+          metadata,
+        })
+      }
       if (operation === 'memory') {
         if (!this.consumer?.memory) throw new Error('CHANNEL_CONSUMER_UNAVAILABLE')
         const caller = this.consumer.agentAccess.caller(metadata)
@@ -531,7 +541,10 @@ export class ChannelConversationTools {
         if (!sessionId) throw new Error('SESSION_REQUIRED')
         if (callerSession !== undefined && callerSession !== sessionId) throw new Error('REPLY_OPERATION_NOT_FOUND')
         const { sessionId: _session, ...request } = input
-        return { status: 'ok', ...await this.consumer.selectReplyMode(request, sessionId, callerTurnId(metadata)) }
+        return {
+          status: 'ok',
+          ...await this.consumer.selectReplyMode(request, sessionId, scopedCaller?.turnId ?? callerTurnId(metadata)),
+        }
       }
       if (['bind', 'unbind', 'bind-status', 'history', 'policy', 'policy-set'].includes(operation)) {
         if (!this.consumer) return { status: 'unavailable', code: 'CHANNEL_CONSUMER_UNAVAILABLE' }

@@ -110,6 +110,25 @@ export class CodexChatConfiguration {
       ),
     )
   }
+  /** Read a completed source's project without resuming or otherwise changing its native session. */
+  async observedProjectForHandoff(threadId: string) {
+    if (this.closed) return undefined
+    const saved = this.records[threadId] && structuredClone(this.records[threadId])
+    if (saved && saved.application !== 'applied') return undefined
+    const result = object(await this.authority.request('thread/read', { threadId, includeTurns: false }))
+    const thread = object(result.thread)
+    if (thread.id !== threadId || !['idle', 'notLoaded'].includes(String(object(thread.status).type))) return undefined
+    if (!identity(thread.cwd)) return undefined
+    const projectId = saved?.project?.projectId ?? thread.projectId
+    if (!identity(projectId)) return undefined
+    if (
+      saved?.project && (
+        saved.project.cwd !== thread.cwd || !await this.membership(threadId, projectId)
+      )
+    ) return undefined
+    if (!isDeepStrictEqual(this.records[threadId], saved)) return undefined
+    return { projectId, cwd: thread.cwd }
+  }
   async bindCreatedProject(threadId: string, projectId: string) {
     const current = object(await this.call('project', { sessionId: threadId }))
     if (current.status !== 'ok') return false

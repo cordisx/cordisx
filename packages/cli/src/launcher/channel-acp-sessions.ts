@@ -8,7 +8,12 @@ import { ChannelAcpWorker } from './channel-acp-worker.js'
 import { type ChannelExternalAuthority, channelExternalAuthorityCurrent } from './channel-external-authority.js'
 import type { ChannelConversationStore } from './channel-conversation-store.js'
 import type { ChannelExternalRuntime, ChannelExternalSession } from './channel-external-records.js'
+import { type ChannelClaudeEffort, channelClaudeEffort } from './channel-acp-effort.js'
 import type { ChannelNativeTurnResult } from './channel-native-result.js'
+import { channelManagedExternalServices } from './channel-managed-external-service.js'
+import type { ChannelMemoryModelConnection } from './channel-user-memory-model.js'
+import { startChannelAcpScopedMcp } from './channel-acp-scoped-mcp.js'
+export { channelAcpScopedToolAuthority } from './channel-acp-scoped-mcp.js'
 
 interface ActiveTurn {
   readonly id: string
@@ -20,6 +25,7 @@ interface ActiveSession {
   readonly worker: ChannelAcpWorker
   readonly nativeId: string
   readonly fingerprint: string
+  readonly close: () => Promise<void>
   current?: ActiveTurn
 }
 
@@ -37,7 +43,20 @@ export class ChannelAcpSessions {
       readonly config: () => Promise<HomeConfig>
       readonly env: NodeJS.ProcessEnv
       readonly agyAppDataDir?: string
+      readonly managed?: (id: string) => boolean
+      readonly connect?: ChannelMemoryModelConnection
+      readonly tools?: {
+        readonly call: (operation: string, input: unknown, metadata?: unknown) => Promise<unknown>
+        readonly sessionCall?: (operation: string, input: unknown, metadata?: unknown) => Promise<unknown>
+        readonly context: (sessionId: string, turnId: string) => string | undefined
+      }
+      readonly scopedMcp?: (
+        sessionId: string,
+        activeTurn: () => string | undefined,
+      ) => Promise<Awaited<ReturnType<typeof startChannelAcpScopedMcp>>>
       readonly onDispatch: (operationId: string, sessionId: string, turnId: string) => void
+      readonly onUpdate?: (sessionId: string, turnId: string, update: unknown) => void
+      readonly onComplete?: (sessionId: string, turnId: string, state: 'completed' | 'failed' | 'unknown') => void
       readonly report?: (code: string) => void
     },
   ) {}
@@ -61,7 +80,7 @@ export class ChannelAcpSessions {
 
   async select(
     id: string,
-    target: { readonly providerId: string; readonly model: string },
+    target: { readonly providerId: string; readonly model: string; readonly effort?: ChannelClaudeEffort },
     beforeEffect?: () => Promise<boolean>,
     beforeCommit?: (state: import('./channel-conversation-store.js').ChannelConversationState) => boolean,
   ) {
@@ -69,7 +88,12 @@ export class ChannelAcpSessions {
     if (!session || session.state !== 'ready' || !this.idle(id)) {
       return { status: 'rejected' as const, reason: 'thread-not-idle' }
     }
-    if (session.providerId === target.providerId && session.model === target.model) {
+    const effort = target.effort ?? session.effort
+    if (effort !== undefined && (session.runtime !== 'claude-code' || !channelClaudeEffort(effort))) {
+      return { status: 'rejected' as const, reason: 'external-settings-unavailable' }
+    }
+    const selection = { providerId: target.providerId, model: target.model, ...(effort ? { effort } : {}) }
+    if (session.providerId === target.providerId && session.model === target.model && session.effort === effort) {
       return { status: 'selected' as const, application: 'applied' as const }
     }
     if (this.claims.has(id)) return { status: 'rejected' as const, reason: 'selection-busy' }
@@ -77,9 +101,14 @@ export class ChannelAcpSessions {
     let changing = false
     try {
       const config = await this.input.config()
-      if (
-        !prepareSharedTerminalService(config, session.runtime, target.providerId, target.model, this.input.env, 'acp')
-      ) {
+      const declared = config.providers.some(provider => provider.id === target.providerId)
+      if (declared) {
+        if (
+          !prepareSharedTerminalService(config, session.runtime, target.providerId, target.model, this.input.env, 'acp')
+        ) {
+          return { status: 'rejected' as const, reason: 'external-model-service-unavailable' }
+        }
+      } else if (session.runtime !== 'dsh' || !this.input.managed?.(target.providerId) || !this.input.connect) {
         return { status: 'rejected' as const, reason: 'external-model-service-unavailable' }
       }
       if (beforeEffect && !await beforeEffect()) return { status: 'rejected' as const, reason: 'selection-busy' }
@@ -87,17 +116,17 @@ export class ChannelAcpSessions {
         const current = state.externalSessions?.[id]
         if (
           !current || current.state !== 'ready' || current.providerId !== session.providerId
-          || current.model !== session.model
+          || current.model !== session.model || current.effort !== session.effort
         ) {
           throw new Error('EXTERNAL_SELECTION_FENCE_CHANGED')
         }
         current.state = 'changing'
-        current.pendingSelection = target
+        current.pendingSelection = selection
       })
       changing = true
       await this.worker(
         id,
-        { ...session, ...target },
+        { ...session, ...selection },
         { providerId: session.providerId, model: session.model },
         async () => {
           this.preEffect.add(id)
@@ -113,10 +142,12 @@ export class ChannelAcpSessions {
         const current = state.externalSessions?.[id]
         if (
           !current || current.state !== 'changing' || current.pendingSelection?.providerId !== target.providerId
-          || current.pendingSelection.model !== target.model
+          || current.pendingSelection.model !== target.model || current.pendingSelection.effort !== effort
         ) throw new Error('EXTERNAL_SELECTION_FENCE_CHANGED')
         current.providerId = target.providerId
         current.model = target.model
+        if (effort === undefined) delete current.effort
+        else current.effort = effort
         current.state = 'ready'
         delete current.pendingSelection
       })
@@ -155,102 +186,164 @@ export class ChannelAcpSessions {
       if (beforeResume && !await beforeResume()) throw new Error(code)
     }
     await guard()
-    const config = await this.input.config()
-    const service = config.providers.find(provider =>
-      provider.kind === 'model-service' && provider.id === session.providerId
-    )
-    if (!service || service.kind !== 'model-service' || service.enabled === false) {
-      throw new Error('MODEL_SERVICE_UNAVAILABLE')
-    }
-    const environment = mergeHomeEnvironment(this.input.env, config.environmentVariables)
-    // A change to the default affects new bindings, not an existing worker.
-    // Keep it in the fingerprint if the selected service or MCP explicitly uses it.
-    const runtimeVariableUsed = JSON.stringify([service, config.mcp]).includes(JSON.stringify(DEFAULT_RUNTIME_VARIABLE))
-    const fingerprint = createHash('sha256').update(JSON.stringify({
-      service,
-      model: session.model,
-      key: environment[service.apiKeyEnv],
-      mcp: config.mcp,
-      environmentVariables: config.environmentVariables.filter(entry =>
-        entry.name !== DEFAULT_RUNTIME_VARIABLE || runtimeVariableUsed
-      ),
-    })).digest('hex')
-    const existing = this.active.get(id)
-    if (existing && existing.fingerprint === fingerprint) {
-      await guard()
-      this.active.delete(id)
-      this.active.set(id, existing)
-      return existing
-    }
-    if (existing) {
-      if (existing.current) throw new Error('EXTERNAL_SESSION_BUSY')
-      this.active.delete(id)
-      await existing.worker.close()
-    }
-    while (this.active.size >= 8) {
-      const candidate = [...this.active.entries()].find(([key, value]) => !value.current && !this.claims.has(key))
-      if (!candidate) throw new Error('EXTERNAL_RUNTIME_CAPACITY')
-      this.active.delete(candidate[0])
-      await candidate[1].worker.close()
-    }
+    const original = await this.input.config()
     await guard()
-    const instance = await ChannelAcpWorker.start({
+    const projection = await channelManagedExternalServices({
+      config: original,
       runtime: session.runtime,
-      config,
-      providerId: session.providerId,
-      model: session.model,
-      ...(previousSelection ? { previousSelection } : {}),
-      cwd: session.cwd,
-      env: this.input.env,
-      ...(session.runtime === 'agy' && (session.agyAppDataDir ?? this.input.agyAppDataDir)
-        ? { agyAppDataDir: session.agyAppDataDir ?? this.input.agyAppDataDir }
-        : {}),
-      handlers: {
-        update: event => {
-          const live = this.active.get(id)
-          if (!live?.current || event.sessionId !== live.nativeId) return
-          const update = event.update
-          if (update.sessionUpdate === 'tool_call' || update.sessionUpdate === 'tool_call_update') {
-            const previous = live.current.tools.get(update.toolCallId)
-            if (previous || live.current.tools.size < 256) {
-              live.current.tools.set(update.toolCallId, { ...previous, ...update })
-            }
-          }
-          if (update.sessionUpdate === 'tool_call') live.current.text = ''
-          if (update.sessionUpdate === 'tool_call_update' && update.status && update.status !== 'pending') {
-            this.approvals.observed(id, live.current.id, update.toolCallId)
-          }
-          if (update.sessionUpdate === 'agent_message_chunk' && update.content.type === 'text') {
-            if (live.current.text.length + update.content.text.length > 1_000_000) live.current.overflow = true
-            else if (!live.current.overflow) live.current.text += update.content.text
-          }
-        },
-        permission: async (request, signal) => {
-          const live = this.active.get(id)
-          if (!live?.current || request.sessionId !== live.nativeId) return { outcome: { outcome: 'cancelled' } }
-          const observed = live.current.tools.get(request.toolCall.toolCallId)
-          return await this.approvals.request(id, live.current.id, {
-            ...request,
-            toolCall: { ...observed, ...request.toolCall },
-          }, signal)
-        },
+      selections: [
+        { providerId: session.providerId, model: session.model },
+        ...(previousSelection ? [previousSelection] : []),
+      ],
+      ...(this.input.managed ? { managed: this.input.managed } : {}),
+      ...(this.input.connect ? { connect: this.input.connect } : {}),
+      beforeConnect: async () => {
+        await guard()
+        return true
       },
     })
+    let transferred = false
+    let instance: ChannelAcpWorker | undefined
+    let scoped: Awaited<ReturnType<typeof startChannelAcpScopedMcp>> | undefined
     try {
+      const config = projection.config
+      const service = config.providers.find(provider =>
+        provider.kind === 'model-service' && provider.id === session.providerId
+      )
+      if (!service || service.kind !== 'model-service' || service.enabled === false) {
+        throw new Error('MODEL_SERVICE_UNAVAILABLE')
+      }
+      const environment = mergeHomeEnvironment(this.input.env, config.environmentVariables)
+      // A change to the default affects new bindings, not an existing worker.
+      // Keep it in the fingerprint if the selected service or MCP explicitly uses it.
+      const runtimeVariableUsed = JSON.stringify([service, config.mcp]).includes(
+        JSON.stringify(DEFAULT_RUNTIME_VARIABLE),
+      )
+      const fingerprint = createHash('sha256').update(JSON.stringify({
+        service,
+        model: session.model,
+        effort: session.effort,
+        key: environment[service.apiKeyEnv],
+        mcp: config.mcp,
+        environmentVariables: config.environmentVariables.filter(entry =>
+          entry.name !== DEFAULT_RUNTIME_VARIABLE || runtimeVariableUsed
+        ),
+      })).digest('hex')
+      const existing = this.active.get(id)
+      if (existing && existing.fingerprint === fingerprint) {
+        await guard()
+        this.active.delete(id)
+        this.active.set(id, existing)
+        return existing
+      }
+      if (existing) {
+        if (existing.current) throw new Error('EXTERNAL_SESSION_BUSY')
+        this.active.delete(id)
+        await existing.close()
+      }
+      while (this.active.size >= 8) {
+        const candidate = [...this.active.entries()].find(([key, value]) => !value.current && !this.claims.has(key))
+        if (!candidate) throw new Error('EXTERNAL_RUNTIME_CAPACITY')
+        this.active.delete(candidate[0])
+        await candidate[1].close()
+      }
+      await guard()
+      if (this.input.scopedMcp) {
+        scoped = await this.input.scopedMcp(id, () => this.active.get(id)?.current?.id)
+      } else if (this.input.tools) {
+        const tools = this.input.tools
+        scoped = await startChannelAcpScopedMcp({
+          context: () => {
+            const turn = this.active.get(id)?.current?.id
+            return turn ? tools.context(id, turn) : undefined
+          },
+          call: tools.call,
+          ...(tools.sessionCall ? { sessionCall: tools.sessionCall } : {}),
+        })
+      }
+      await guard()
+      instance = await ChannelAcpWorker.start({
+        runtime: session.runtime,
+        config,
+        providerId: session.providerId,
+        model: session.model,
+        ...(session.effort === undefined ? {} : { effort: session.effort }),
+        ...(previousSelection ? { previousSelection } : {}),
+        ...(scoped ? { additionalMcp: scoped.descriptor } : {}),
+        cwd: session.cwd,
+        env: this.input.env,
+        ...(session.runtime === 'agy' && (session.agyAppDataDir ?? this.input.agyAppDataDir)
+          ? { agyAppDataDir: session.agyAppDataDir ?? this.input.agyAppDataDir }
+          : {}),
+        handlers: {
+          update: event => {
+            const live = this.active.get(id)
+            if (!live?.current || event.sessionId !== live.nativeId) return
+            const update = event.update
+            this.input.onUpdate?.(id, live.current.id, update)
+            if (update.sessionUpdate === 'tool_call' || update.sessionUpdate === 'tool_call_update') {
+              const previous = live.current.tools.get(update.toolCallId)
+              if (previous || live.current.tools.size < 256) {
+                live.current.tools.set(update.toolCallId, { ...previous, ...update })
+              }
+            }
+            if (update.sessionUpdate === 'tool_call') live.current.text = ''
+            if (update.sessionUpdate === 'tool_call_update' && update.status && update.status !== 'pending') {
+              this.approvals.observed(id, live.current.id, update.toolCallId)
+            }
+            if (update.sessionUpdate === 'agent_message_chunk' && update.content.type === 'text') {
+              if (live.current.text.length + update.content.text.length > 1_000_000) live.current.overflow = true
+              else if (!live.current.overflow) live.current.text += update.content.text
+            }
+          },
+          permission: async (request, signal) => {
+            const live = this.active.get(id)
+            if (!live?.current || request.sessionId !== live.nativeId) return { outcome: { outcome: 'cancelled' } }
+            const observed = live.current.tools.get(request.toolCall.toolCallId)
+            return await this.approvals.request(id, live.current.id, {
+              ...request,
+              toolCall: { ...observed, ...request.toolCall },
+            }, signal)
+          },
+        },
+      })
       await guard()
       if (session.nativeId) await instance.resume(session.cwd, session.nativeId)
       const nativeId = session.nativeId ?? await instance.create(session.cwd)
       await guard('EXTERNAL_EFFECT_UNCERTAIN')
-      const entry: ActiveSession = { worker: instance, nativeId, fingerprint }
+      const worker = instance
+      const entry: ActiveSession = {
+        worker,
+        nativeId,
+        fingerprint,
+        close: async () => {
+          try {
+            await worker.close()
+          } finally {
+            try {
+              await scoped?.close()
+            } finally {
+              projection.dispose()
+            }
+          }
+        },
+      }
       this.active.set(id, entry)
-      void instance.transport.closed.then(() => {
+      transferred = true
+      void worker.transport.closed.then(() => {
         if (this.active.get(id) === entry) this.active.delete(id)
-        void instance.close().catch(() => this.input.report?.('CHANNEL_ACP_CLEANUP_FAILED'))
+        void entry.close().catch(() => this.input.report?.('CHANNEL_ACP_CLEANUP_FAILED'))
       })
       return entry
     } catch (error) {
-      await instance.close()
+      try {
+        await instance?.close()
+      } finally {
+        await scoped?.close()
+      }
       throw error
+    } finally {
+      if (!transferred) projection.dispose()
     }
   }
 
@@ -260,9 +353,14 @@ export class ChannelAcpSessions {
     readonly runtime?: ChannelExternalRuntime
     readonly providerId?: string
     readonly model?: string
+    readonly effort?: ChannelClaudeEffort
     readonly cwd: string
     readonly projectId?: string
     readonly prompt: string
+    readonly agentOwner?: string
+    readonly agentChannel?: true
+    readonly recordInput?: string
+    readonly beforeEffect?: () => Promise<boolean>
     readonly images?: readonly { readonly type: 'image'; readonly data: string; readonly mimeType: string }[]
     readonly signal?: AbortSignal
     readonly beforePrompt?: () => Promise<ChannelExternalAuthority | undefined>
@@ -280,13 +378,22 @@ export class ChannelAcpSessions {
       }
       if (!session) {
         if (!input.runtime || !input.providerId || !input.model) return { state: 'failed', code: 'SELECTION_REQUIRED' }
+        if (
+          input.effort !== undefined && input.effort !== 'inherit'
+          && (input.runtime !== 'claude-code' || !channelClaudeEffort(input.effort))
+        ) {
+          return { state: 'failed', code: 'EXTERNAL_SETTINGS_UNAVAILABLE' }
+        }
         session = {
           id,
           runtime: input.runtime,
           providerId: input.providerId,
           model: input.model,
+          ...(input.runtime === 'claude-code' && input.effort ? { effort: input.effort } : {}),
           cwd: input.cwd,
           creationOperationId: input.operationId,
+          ...(input.agentOwner ? { agentOwner: input.agentOwner } : {}),
+          ...(input.agentChannel ? { agentChannel: true as const } : {}),
           ...(input.runtime === 'agy' && this.input.agyAppDataDir ? { agyAppDataDir: this.input.agyAppDataDir } : {}),
           ...(input.projectId ? { projectId: input.projectId } : {}),
           state: 'creating',
@@ -306,7 +413,11 @@ export class ChannelAcpSessions {
         id,
         session,
         undefined,
-        input.beforePrompt ? async () => !!await input.beforePrompt!() : undefined,
+        input.beforePrompt || input.beforeEffect
+          ? async () =>
+            (!input.beforePrompt || !!await input.beforePrompt())
+            && (!input.beforeEffect || await input.beforeEffect())
+          : undefined,
         'EXTERNAL_AUTHORITY_CHANGED',
       )
       if (input.images?.length && !entry.worker.supportsImageInput()) {
@@ -323,6 +434,7 @@ export class ChannelAcpSessions {
       if (input.signal?.aborted || this.closing) return { state: 'failed', code: 'CANCELLED' }
       const authority = await input.beforePrompt?.()
       if (input.beforePrompt && !authority) throw new Error('EXTERNAL_AUTHORITY_CHANGED')
+      if (input.beforeEffect && !await input.beforeEffect()) throw new Error('EXTERNAL_AUTHORITY_CHANGED')
       const turnId = `cx-turn-${randomUUID()}`
       await this.input.store.mutate(state => {
         if (input.signal?.aborted || this.closing) throw new Error('CANCELLED')
@@ -330,7 +442,8 @@ export class ChannelAcpSessions {
         if (
           !stored || stored.state !== 'ready' || stored.nativeId !== entry!.nativeId
           || stored.runtime !== session!.runtime || stored.providerId !== session!.providerId
-          || stored.model !== session!.model || stored.cwd !== session!.cwd || stored.projectId !== session!.projectId
+          || stored.model !== session!.model || stored.effort !== session!.effort
+          || stored.cwd !== session!.cwd || stored.projectId !== session!.projectId
         ) throw new Error('EXTERNAL_AUTHORITY_CHANGED')
         if (authority && !channelExternalAuthorityCurrent(state, authority)) {
           throw new Error('EXTERNAL_AUTHORITY_CHANGED')
@@ -343,6 +456,7 @@ export class ChannelAcpSessions {
           id: turnId,
           sessionId: id,
           operationId: input.operationId,
+          ...(input.recordInput === undefined ? {} : { inputText: input.recordInput }),
           state: 'dispatching',
         }
       })
@@ -362,7 +476,7 @@ export class ChannelAcpSessions {
       }
       if (entry && this.active.get(id) === entry && !entry.current) {
         this.active.delete(id)
-        await entry.worker.close().catch(() => undefined)
+        await entry.close().catch(() => undefined)
       }
       // Session setup may leave an orphan, but no prompt has been dispatched yet.
       const detail = error instanceof Error && [
@@ -370,6 +484,7 @@ export class ChannelAcpSessions {
           'ACP_MCP_URL_INVALID',
           'ACP_MCP_EXECUTABLE_UNAVAILABLE',
           'ACP_MCP_ENVIRONMENT_UNAVAILABLE',
+          'ACP_MCP_RESERVED_NAME',
           'EXTERNAL_IMAGE_INPUT_UNAVAILABLE',
           'EXTERNAL_AUTHORITY_CHANGED',
           'EXTERNAL_EFFECT_UNCERTAIN',
@@ -377,6 +492,9 @@ export class ChannelAcpSessions {
           'CANCELLED',
           'ACP_PERMISSION_MODE_UNAVAILABLE',
           'ACP_PERMISSION_MODE_MISMATCH',
+          'ACP_EFFORT_UNAVAILABLE',
+          'ACP_EFFORT_NOT_ADVERTISED',
+          'ACP_EFFORT_READBACK_MISMATCH',
           'CLAUDE_ACP_ADAPTER_UNAVAILABLE',
           'CLAUDE_ACP_MANAGED_POLICY_CONFLICT',
           'CLAUDE_ACP_MANAGED_POLICY_UNAVAILABLE',
@@ -428,13 +546,18 @@ export class ChannelAcpSessions {
       const finalText = entry.current?.id === turnId ? entry.current.text : ''
       this.approvals.finishTurn(sessionId, turnId, state === 'unknown')
       delete entry.current
+      let persisted = true
       await this.input.store.mutate(store => {
         const turn = store.externalTurns?.[turnId]
         if (!turn || turn.sessionId !== sessionId || turn.state !== 'dispatching') return
         turn.state = state
         if (state === 'completed') turn.text = finalText
         if (code) turn.code = code
-      }).catch(() => this.input.report?.('CHANNEL_ACP_RESULT_PERSISTENCE_FAILED'))
+      }).catch(() => {
+        persisted = false
+        this.input.report?.('CHANNEL_ACP_RESULT_PERSISTENCE_FAILED')
+      })
+      this.input.onComplete?.(sessionId, turnId, persisted ? state : 'unknown')
     }
   }
 
@@ -446,6 +569,26 @@ export class ChannelAcpSessions {
     if (turn.state === 'dispatching' || turn.state === 'running') return { state: 'running' as const }
     if (turn.state === 'failed') return { state: 'failed' as const, code: turn.code ?? 'EXTERNAL_TURN_FAILED' }
     return { state: 'completed' as const, ...(includeFinal && turn.text ? { text: turn.text } : {}) }
+  }
+
+  /** ACP cancellation is a request, not proof that the turn has stopped. */
+  async cancel(sessionId: string, turnId: string) {
+    if (this.claims.has(sessionId)) return { status: 'rejected' as const, reason: 'session-busy' }
+    this.claims.add(sessionId)
+    try {
+      const entry = this.active.get(sessionId)
+      const turn = this.input.store.snapshot().externalTurns?.[turnId]
+      if (
+        !entry || entry.current?.id !== turnId || !turn || turn.sessionId !== sessionId
+        || !['dispatching', 'running'].includes(turn.state)
+      ) return { status: 'rejected' as const, reason: 'turn-not-active' }
+      await entry.worker.transport.notify('session/cancel', { sessionId: entry.nativeId })
+      return { status: 'submitted' as const }
+    } catch {
+      return { status: 'reconciliation-required' as const, reason: 'cancel-unconfirmed' }
+    } finally {
+      this.claims.delete(sessionId)
+    }
   }
 
   reconcile(operationId: string) {
@@ -469,7 +612,7 @@ export class ChannelAcpSessions {
     this.approvals.dispose()
     const entries = [...this.active.values()]
     this.active.clear()
-    await Promise.allSettled(entries.map(entry => entry.worker.close()))
+    await Promise.allSettled(entries.map(entry => entry.close()))
     await Promise.allSettled([...this.pending])
   }
 }

@@ -100,3 +100,67 @@ it('fences a local runtime-permission choice even when no runtime is selected', 
     await rm(root, { recursive: true, force: true })
   }
 })
+
+it('keeps Claude effort and unknown effects across restart and fences an older store reader', async () => {
+  const root = await mkdtemp(path.join(os.tmpdir(), 'cx-claude-effort-version-'))
+  const file = path.join(root, 'state.json')
+  try {
+    const store = await ChannelConversationStore.open(file)
+    await store.mutate(state => {
+      state.externalSessions = {
+        [sessionId]: {
+          id: sessionId,
+          runtime: 'claude-code',
+          providerId: 'service',
+          model: 'model',
+          effort: 'high',
+          cwd: root,
+          nativeId: 'native-session',
+          state: 'ready',
+        },
+      }
+      state.externalTurns = { [turnId]: { id: turnId, sessionId, operationId: 'operation', state: 'unknown' } }
+      state.jobs.job = {
+        id: 'job',
+        recordId: 'input',
+        autoCreate: true,
+        sessionId,
+        turnId,
+        state: 'reconciliation-required',
+        code: 'NATIVE_EFFECT_UNCERTAIN',
+      }
+    })
+    expect(store.snapshot().schemaVersion).toBe(5)
+    await store.close()
+    const reopened = await ChannelConversationStore.open(file)
+    expect(reopened.snapshot().externalSessions?.[sessionId]?.effort).toBe('high')
+    expect(reopened.snapshot().externalTurns?.[turnId]?.state).toBe('unknown')
+    expect(reopened.snapshot().jobs.job.state).toBe('reconciliation-required')
+    await reopened.mutate(state => {
+      delete state.externalSessions?.[sessionId]?.effort
+      channelTerminalSchema(state)
+    })
+    expect(reopened.snapshot().schemaVersion).toBe(5)
+    await reopened.close()
+    expect(() =>
+      parseChannelExternalRecords(
+        {
+          [sessionId]: {
+            id: sessionId,
+            runtime: 'claude-code',
+            providerId: 'service',
+            model: 'model',
+            effort: 'high',
+            cwd: root,
+            nativeId: 'native-session',
+            state: 'ready',
+          },
+        },
+        {},
+        4,
+      )
+    ).toThrow('INVALID_EXTERNAL_RUNTIME_STORE')
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})

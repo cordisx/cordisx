@@ -42,6 +42,7 @@ The bundled revision and owning source for this entry are recorded in
   use synthetic fixtures and existing authorized model configuration only.
 - For supplemental chat settings, explicit creation defaults, shared model-service
   commands, or cross-session controls and pending questions, read
+  [the bundled session guide](references/sessions.md) and
   [the Codex CLI guide](https://raw.githubusercontent.com/cordisx/cordisx/main/.agents/docs/codex-cli.md).
   Prefer native tools for ordinary chat operations; an omitted session never means
   global defaults, and Channel-originated mutations retain Channel authorization.

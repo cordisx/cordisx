@@ -157,7 +157,7 @@ export interface ChannelConversationJob {
 }
 export interface ChannelConversationState {
   readonly contract: 'cordisx.channel-conversation-store/v1'
-  schemaVersion: 1 | 2 | 3 | 4
+  schemaVersion: 1 | 2 | 3 | 4 | 5
   revision: number
   policyRevision: number
   policy: ChannelConversationPolicy
@@ -248,11 +248,12 @@ export class ChannelConversationStore {
     try {
       const parsed = JSON.parse(await readFile(file, 'utf8')) as ChannelConversationState
       if (
-        parsed.contract !== value.contract || ![1, 2, 3, 4].includes(parsed.schemaVersion)
+        parsed.contract !== value.contract || ![1, 2, 3, 4, 5].includes(parsed.schemaVersion)
         || !Number.isSafeInteger(parsed.revision)
         || !Number.isSafeInteger(parsed.nextSequence) || typeof parsed.inputCursor !== 'string'
         || !parsed.bindings || !parsed.inputs || !parsed.jobs
       ) throw new Error('INVALID_CONVERSATION_STORE')
+      const storedVersion = parsed.schemaVersion
       channelRuntimeStoreVersion(parsed)
       if (parsed.schemaVersion === 2 || parsed.schemaVersion >= 3 && parsed.logicalContinuations !== undefined) {
         parsed.logicalContinuations = parseLogicalContinuationState(parsed.logicalContinuations)
@@ -274,7 +275,7 @@ export class ChannelConversationStore {
       parsed.continuations ??= {}
       parsed.liveTakeovers ??= {}
       if (parsed.externalSessions !== undefined || parsed.externalTurns !== undefined) {
-        Object.assign(parsed, parseChannelExternalRecords(parsed.externalSessions, parsed.externalTurns))
+        Object.assign(parsed, parseChannelExternalRecords(parsed.externalSessions, parsed.externalTurns, storedVersion))
       }
       if (!parsed.liveTakeovers || typeof parsed.liveTakeovers !== 'object' || Array.isArray(parsed.liveTakeovers)) {
         throw new Error('INVALID_LIVE_TAKEOVER_STORE')
@@ -491,7 +492,7 @@ export class ChannelConversationStore {
       if (this.commitBarrier && !this.barrierReady) throw new Error('CONVERSATION_STORE_UNAVAILABLE')
       const value = structuredClone(this.value)
       result = update(value)
-      if (this.value.schemaVersion === 4) value.schemaVersion = 4
+      if (this.value.schemaVersion >= 4) value.schemaVersion = this.value.schemaVersion
       channelRuntimeStoreVersion(value)
       if (JSON.stringify(value) === JSON.stringify(this.value)) return
       value.revision += 1

@@ -1,9 +1,9 @@
-import { createHash } from 'node:crypto'
 import type { NativeBridgeMethod, NativeSubmissionControlServer } from './native-submission-control-server.js'
 import type { NativeSubmissionController } from './native-submission-controller.js'
 import type { NativeModelProviderCatalogEntry } from './native-model-provider-catalog.js'
 import { SessionTurnControl } from './session-turn-control.js'
 import { SessionEventLog } from './session-event-log.js'
+import { SessionOperationLedger } from './session-operation-ledger.js'
 
 type Data = Record<string, unknown>
 type Result = Readonly<Record<string, unknown>>
@@ -56,7 +56,7 @@ export function sessionNativeAuthority(
 
 /** Native session requests use this Desktop's authenticated app-server connection. */
 export class SessionNativeOperations {
-  private readonly operations = new Map<string, { fingerprint: string; result: Promise<Result> }>()
+  private readonly operations = new SessionOperationLedger()
   private readonly turns: SessionTurnControl
   constructor(
     private readonly native: Pick<NativeSubmissionControlServer, 'nativeRequest'>,
@@ -82,18 +82,7 @@ export class SessionNativeOperations {
 
   /** Keep the exact request and outcome for the launch, including uncertain effects. */
   async once(kind: string, args: Data, source: string, effect: () => Promise<Result>): Promise<Result> {
-    if (!operationId(args.operationId)) return { status: 'rejected', reason: 'operation-id-required' }
-    const fingerprint = createHash('sha256').update(JSON.stringify({ kind, args, source })).digest('hex')
-    const prior = this.operations.get(args.operationId)
-    if (prior) {
-      return prior.fingerprint === fingerprint
-        ? { ...await prior.result, repeated: true }
-        : { status: 'rejected', reason: 'operation-id-conflict' }
-    }
-    if (this.operations.size >= 1024) return { status: 'unavailable', reason: 'session-operation-capacity' }
-    const result = effect()
-    this.operations.set(args.operationId, { fingerprint, result })
-    return await result
+    return await this.operations.once(kind, args, source, effect)
   }
 
   async list(args: Data, allowed: (target: string) => Promise<boolean>) {

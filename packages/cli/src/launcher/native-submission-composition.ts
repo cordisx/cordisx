@@ -52,7 +52,7 @@ import { NativeAgentTaskRouting } from './native-agent-task-routing.js'
 import { nativeTaskSelectionAllowed } from './native-agent-task-effort.js'
 import { NativeAgentTasks } from './native-agent-tasks.js'
 import { createChannelNativeSession } from './channel-native-composition.js'
-import { channelMemoryRuntimeConnection } from './channel-user-memory-connection.js'
+import { sessionAcpComposition } from './session-acp-composition.js'
 import * as desktopContext from './desktop-native-context-observer.js'
 import type { DesktopStaticCatalogLease } from './desktop-static-catalog.js'
 import type { NativeResourceTransform } from './native-predispatch-interception.js'
@@ -91,7 +91,7 @@ import {
   PluginPreferenceAuthority,
   PluginPreferenceManagementAdapter,
 } from '../model-catalog/plugin-preference-authority.js'
-type NativeSubmissionActivation =
+export type NativeSubmissionActivation =
   & Pick<ManagedServiceNodeActivation, 'nativeProviderIds' | 'prepareNativeConnection'>
   & {
     readonly startup?: ManagedServiceNativeActivation['startup']
@@ -168,24 +168,7 @@ export function nativeAppServerIntermediaryPath(): string {
   return fileURLToPath(new URL('../../assets/launcher/native-app-server-intermediary.mjs', import.meta.url))
 }
 
-export async function createNativeSubmissionComposition(
-  activation: NativeSubmissionActivation,
-  desktopExecutable: string,
-  codexHome: string,
-  options: NativeSubmissionCatalogOptions & Readonly<{ cacheDirectory?: string }> = {},
-): Promise<NativeSubmissionComposition> {
-  const bootstrap = await prepareNativeSubmissionBootstrap(desktopExecutable, {
-    ...(options.cacheDirectory === undefined ? {} : { cacheDirectory: options.cacheDirectory }),
-    ...(options.nativeDiscoveryEnvironment === undefined ? {} : { environment: options.nativeDiscoveryEnvironment }),
-    ...(options.remoteTerminalProvider === undefined ? {} : { remoteTerminalProvider: options.remoteTerminalProvider }),
-  })
-  try {
-    return await bootstrap.complete(activation, codexHome, options)
-  } catch (error) {
-    await bootstrap.close()
-    throw error
-  }
-}
+export { createNativeSubmissionComposition } from './native-submission-convenience.js'
 
 /** Start only the fail-closed native transport; compatibility discovery continues off the Host launch path. */
 export async function prepareNativeSubmissionBootstrap(
@@ -271,6 +254,7 @@ export async function prepareNativeSubmissionBootstrap(
   let contextObserver: import('./native-context-observer.js').NativeContextObserver | undefined
   let unsubscribeContext: (() => void) | undefined
   let modelApi: Awaited<ReturnType<typeof startModelApiServer>> | undefined
+  let externalAgentSessions: ReturnType<typeof sessionAcpComposition> | undefined
   const apiAgentCredentials = new Map<string, { dispose(): void }>()
   const close = (): Promise<void> =>
     closePromise ??= (async () => {
@@ -278,6 +262,7 @@ export async function prepareNativeSubmissionBootstrap(
       options.signal?.removeEventListener('abort', abort)
       await preparation.close()
       const completed = await completion?.catch(() => undefined)
+      await externalAgentSessions?.close()
       await completed?.channelSession?.close()
       await modelApi?.close()
       unsubscribeContext?.()
@@ -907,6 +892,17 @@ export async function prepareNativeSubmissionBootstrap(
           })
         }
         lifetime.signal.throwIfAborted()
+        externalAgentSessions = sessionAcpComposition({
+          home: completeOptions.managedCatalog,
+          environment: completeOptions.nativeDiscoveryEnvironment,
+          active: () => closePromise === undefined && !!completeOptions.managedCatalog,
+          managed: id => managed?.owns(id) === true || hasPluginProvider(id),
+          prepare: resolveConnection,
+          configuration: () => chatConfiguration,
+          execution: () => chatExecution,
+          channel: () => channelSession,
+          agentCall: (operation, input, metadata) => agentModels.call(operation, input, metadata),
+        })
         const modelHandler = agentModels.bind({
           preparing: metadata => {
             const threadId = callerThreadId(metadata)
@@ -922,6 +918,8 @@ export async function prepareNativeSubmissionBootstrap(
             await completeOptions.chatSettingsGuard?.('session-start-execution', a, m),
           ...sessionTurnAuthority(control, completeOptions),
           ...sessionNativeAuthority(control, controller, catalog, sessionEvents, chatConfiguration),
+          externalSessionTools: () => externalAgentSessions!.sessions(),
+          externalSessionToolsAvailable: () => externalAgentSessions!.available(),
           sessions: async (app, operation, input) => {
             if (agentBridge === undefined) throw new Error('The CordisX agent bridge is unavailable')
             return await agentBridge.call(app, operation, input)
@@ -953,13 +951,8 @@ export async function prepareNativeSubmissionBootstrap(
         lifetime.signal.throwIfAborted()
         reportStage('native-submission-controller-bound')
         channelSession = createChannelNativeSession({
-          memoryConnect: channelMemoryRuntimeConnection({
-            active: () => closePromise === undefined && !!completeOptions.managedCatalog,
-            managed: id => managed?.owns(id) === true || hasPluginProvider(id),
-            prepare: resolveConnection,
-            config: () => loadHomeConfig(path.join(completeOptions.managedCatalog!.homeDir, 'config.json')),
-            environment: completeOptions.nativeDiscoveryEnvironment ?? process.env,
-          }),
+          managedProvider: id => managed?.owns(id) === true || hasPluginProvider(id),
+          memoryConnect: externalAgentSessions.memoryConnect,
           options: completeOptions,
           codexHome,
           ...(nativeVersion ? { nativeVersion } : {}),
