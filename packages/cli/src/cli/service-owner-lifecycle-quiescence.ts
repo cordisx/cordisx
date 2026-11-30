@@ -4,7 +4,11 @@ import { inspectServiceRendererInitialPackage, loadServiceRendererPackage } from
 import type { createManagerManagedServiceUIBridge } from './manager-managed-service-ui.js'
 
 /** A native mutation may retire Web graphs that cannot safely run the candidate. */
-export async function requiresManagerLifecycleQuiescence(homeDir: string, mutation: PluginRuntimePreflight) {
+export async function requiresManagerLifecycleQuiescence(
+  homeDir: string,
+  mutation: PluginRuntimePreflight,
+  allowOwnedChannelToggle?: (mutation: PluginRuntimePreflight) => boolean,
+) {
   const ids = lifecycleAffectedPlugins(mutation)
   let unavailable = false
   for (const id of ids) {
@@ -20,7 +24,9 @@ export async function requiresManagerLifecycleQuiescence(homeDir: string, mutati
       } catch {
         const inspected = await inspectServiceRendererInitialPackage(homeDir, item)
         // Preserve the normal rejection for service-backed or unverifiable graphs.
-        if (!inspected.safeToOmit || !inspected.staged.browserArtifact) return false
+        const ownedChannel = id === 'channel' && mutation.targetId === id
+          && allowOwnedChannelToggle?.(mutation) === true
+        if ((!inspected.safeToOmit && !ownedChannel) || !inspected.staged.browserArtifact) return false
         unavailable = true
       }
     }

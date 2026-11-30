@@ -61,6 +61,16 @@ export class ServiceChannelLifecycle {
     ) throw new ChannelLifecycleUnavailable('artifact')
   }
 
+  /** Owner-only eligibility check; lifecycle preflight remains authoritative. */
+  canSwitch(input: PluginRuntimePreflight): boolean {
+    try {
+      this.preflight(input)
+      return !isDeepStrictEqual(selected(input.previous), selected(input.candidate))
+    } catch {
+      return false
+    }
+  }
+
   async stage(input: PluginRuntimeMutation): Promise<void> {
     const previous = selected(input.previous), candidate = selected(input.candidate)
     if (isDeepStrictEqual(previous, candidate)) return

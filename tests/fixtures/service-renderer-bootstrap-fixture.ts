@@ -6,6 +6,7 @@ import { expect, vi } from 'vitest'
 import { SIMULATOR_CHANNEL_SERVICE_CONFIG } from '../../packages/channel-runtime/src/simulator.js'
 import { ServiceRendererBootstrap } from '../../packages/cli/src/cli/service-renderer-bootstrap.js'
 import type { InstalledChannelOwner } from '../../packages/cli/src/cli/service-renderer-installed-channel.js'
+import type { ServiceChannelLifecycle } from '../../packages/cli/src/launcher/service-channel-lifecycle.js'
 import type { OwnerAdapterSessions } from '../../packages/cli/src/cli/owner-adapter-sessions.js'
 import type { DesktopManagerConfigProjection } from '../../packages/cli/src/cli/desktop-manager-config-projection.js'
 import { createConfiguredChannelOwner } from '../../packages/cli/src/cli/configured-channel-owner.js'
@@ -111,6 +112,7 @@ export async function fixture(
     projectPluginConfig?: Pick<DesktopManagerConfigProjection, 'project' | 'clear'>
     selectedConfiguredPlugins?: ConstructorParameters<typeof ServiceRendererBootstrap>[0]['selectedConfiguredPlugins']
     nativeSessions?: () => OwnerAdapterSessions | undefined
+    channelLifecycle?: () => ServiceChannelLifecycle | undefined
     installedChannel?: (input: {
       homeDir: string
       profileId: string
@@ -323,6 +325,7 @@ export async function fixture(
     isLive: identity => participants.isLive(identity) || options.nativeSessions?.()?.isLive(identity) === true,
     canMutate: identity => participants.canMutate(identity) || options.nativeSessions?.()?.isLive(identity) === true,
     isNativeAdapter: identity => options.nativeSessions?.()?.isLive(identity) === true,
+    allowNativeChannelToggle: mutation => options.channelLifecycle?.()?.canSwitch(mutation) === true,
     ...(options.dynamicManagedServiceUI
       ? {
         projectManagedServiceUI: async (mutation, identity, owners) =>
@@ -337,6 +340,7 @@ export async function fixture(
   })
   const lifecycle = new ServiceRendererLifecycle({
     scope,
+    isNativeAdapter: identity => options.nativeSessions?.()?.isLive(identity) === true,
     projectMutation: async (mutation, identity) => {
       try {
         return await projectMutation(mutation, identity)
@@ -393,7 +397,14 @@ export async function fixture(
             const native = await options.nativeSessions!()!.reserveForLifecycle()
             try {
               if (!sessions?.hasLiveRenderers()) return includeClientLifecycleFence(native)
-              if ('originRendererId' in native && await requiresManagerLifecycleQuiescence(homeDir, mutation)) {
+              if (
+                'originRendererId' in native
+                && await requiresManagerLifecycleQuiescence(
+                  homeDir,
+                  mutation,
+                  value => options.channelLifecycle?.()?.canSwitch(value) === true,
+                )
+              ) {
                 const web = await reserveQuiescedManagerLifecycle({
                   quiesce: async () => await fenceManagerConsumers({ sessions, participants }),
                   managedUI,
@@ -473,7 +484,12 @@ export async function fixture(
     managedServiceUI: managedUI,
     dynamicManagedServiceUI: options.dynamicManagedServiceUI === true,
     protectProfileInputs: options.protectProfileInputs === true,
-    ...(installedChannel === undefined ? {} : { installedChannelOwner: () => installedChannel }),
+    ...(installedChannel === undefined ? {} : {
+      installedChannelOwner: () => ({
+        ...installedChannel,
+        plugin: options.channelLifecycle?.()?.currentPlugin() ?? installedChannel.plugin,
+      }),
+    }),
     ...(options.selectedConfiguredPlugins === undefined
       ? {}
       : { selectedConfiguredPlugins: options.selectedConfiguredPlugins }),

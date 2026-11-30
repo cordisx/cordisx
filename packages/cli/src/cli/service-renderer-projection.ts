@@ -208,6 +208,8 @@ export function createServiceRendererProjector(input: {
   readonly canMutate: (identity: RendererAttachmentIdentity) => boolean
   /** Only the authenticated native adapter may receive its full plugin graph. */
   readonly isNativeAdapter?: (identity: RendererAttachmentIdentity) => boolean
+  /** Only the owner may admit the exact installed Channel toggle to a native adapter. */
+  readonly allowNativeChannelToggle?: (mutation: PluginRuntimeMutation) => boolean
   /** Service owner only: replace private candidate tokens with renderer-scoped aliases. */
   readonly projectManagedServiceUI?: (
     mutation: PluginRuntimeMutation,
@@ -261,8 +263,10 @@ export function createServiceRendererProjector(input: {
       let staged: Awaited<ReturnType<typeof loadStagedPluginPackage>>
       if (input.isNativeAdapter?.(identity) === true) {
         const inspected = await inspectServiceRendererInitialPackage(input.homeDir, item)
+        const channelToggle = item.id === 'channel' && mutation.targetId === item.id
+          && input.allowNativeChannelToggle?.(mutation) === true
         if (
-          (!inspected.safeToOmit && !(input.projectManagedServiceUI && inspected.supported))
+          (!inspected.safeToOmit && !(input.projectManagedServiceUI && inspected.supported) && !channelToggle)
           || !inspected.staged.browserArtifact
         ) {
           throw new Error('renderer-projection-plugin-unsupported')

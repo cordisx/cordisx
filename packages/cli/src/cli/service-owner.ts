@@ -191,6 +191,7 @@ export async function runServiceOwner(runtime: CordisXCliRuntime): Promise<void>
         rendererParticipants = new ServiceRendererParticipants(rendererScope)
         rendererLifecycle = new ServiceRendererLifecycle({
           scope: rendererScope,
+          isNativeAdapter: identity => nativeAdapters?.isLive(identity) === true,
           projectMutation: createServiceRendererProjector({
             homeDir,
             profileId,
@@ -199,6 +200,7 @@ export async function runServiceOwner(runtime: CordisXCliRuntime): Promise<void>
             canMutate: identity =>
               rendererParticipants!.canMutate(identity) || nativeAdapters?.isLive(identity) === true,
             isNativeAdapter: identity => nativeAdapters?.isLive(identity) === true,
+            allowNativeChannelToggle: mutation => channel?.channelLifecycle?.canSwitch(mutation) === true,
             projectManagedServiceUI: async (mutation, identity, owners) => {
               if (!rendererManagedServiceUI) throw new Error('renderer-projection-session-unavailable')
               return await rendererManagedServiceUI.projectTransition(mutation, identity.rendererId, owners)
@@ -301,7 +303,11 @@ export async function runServiceOwner(runtime: CordisXCliRuntime): Promise<void>
               const reserveManagers = async () => {
                 if (
                   nativeOrigin && management?.quiesceManagersForLifecycle
-                  && await requiresManagerLifecycleQuiescence(homeDir, mutation)
+                  && await requiresManagerLifecycleQuiescence(
+                    homeDir,
+                    mutation,
+                    value => channel?.channelLifecycle?.canSwitch(value) === true,
+                  )
                 ) {
                   return await reserveQuiescedManagerLifecycle({
                     quiesce: management.quiesceManagersForLifecycle,

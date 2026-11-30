@@ -71,6 +71,17 @@ it('loads only the owner-selected package and loopback graph for a native adapte
       moduleGeneration: 'module-1',
       baseUrl,
     })
+    const serviceCapability = { pluginId: 'native-fixture', pluginGeneration: 'module-1', token: 'e'.repeat(64) }
+    expect(
+      (await loadOwnerAdapterMutation({
+        ...input,
+        value: { ...value, managedServiceUICapabilities: [serviceCapability] },
+      })).managedServiceUICapabilities,
+    ).toEqual([serviceCapability])
+    await expect(loadOwnerAdapterMutation({
+      ...input,
+      value: { ...value, managedServiceUICapabilities: [{ ...serviceCapability, pluginGeneration: 'stale' }] },
+    })).rejects.toThrow('adapter-managed-ui-unavailable')
     await expect(loadOwnerAdapterMutation({
       ...input,
       value: { ...value, privateGraphs: [{ ...graph, entryUrl: 'https://example.com/entry.js' }] },

@@ -11,6 +11,7 @@ import {
   type AttachedRendererPeer,
   attachmentEqual,
   parseAttachmentScope,
+  type RendererAttachmentIdentity,
   type RendererAttachmentScope,
 } from './renderer-lifecycle-peer.js'
 import { RendererLifecycleFederation } from './renderer-lifecycle-federation.js'
@@ -55,6 +56,7 @@ export class ServiceRendererLifecycle implements PluginLifecycleRuntime {
   private readonly activeLeases = new Map<string, PluginGenerationGraphLease>()
   private readonly activationListeners = new Set<(active: CordisXPluginActivationRecordV1) => void>()
   private readonly createArtifactServer: () => Promise<PluginGenerationArtifactServer>
+  private readonly isNativeAdapter: (identity: RendererAttachmentIdentity) => boolean
   private artifactServerPromise: Promise<PluginGenerationArtifactServer> | undefined
   private federation: RendererLifecycleFederation | undefined
   private active: CordisXPluginActivationRecordV1 | undefined
@@ -79,10 +81,13 @@ export class ServiceRendererLifecycle implements PluginLifecycleRuntime {
     readonly scope: RendererAttachmentScope
     /** Must be supplied by the owner; never accept raw mutations or capabilities from a renderer. */
     readonly projectMutation?: ConstructorParameters<typeof RendererLifecycleFederation>[0]['projectMutation']
+    /** The owner identifies its own authenticated native adapter peers. */
+    readonly isNativeAdapter?: (identity: RendererAttachmentIdentity) => boolean
     /** Host-private factory; production creates a loopback server lazily. */
     readonly createArtifactServer?: () => Promise<PluginGenerationArtifactServer>
   }) {
     this.scope = Object.freeze({ ...parseAttachmentScope(input.scope) })
+    this.isNativeAdapter = input.isNativeAdapter ?? (() => false)
     this.headless = createServicePluginRuntime({ channelControlled: () => this.channelLifecycle !== undefined })
     this.projectMutation = input.projectMutation
     this.createArtifactServer = input.createArtifactServer ?? startPluginGenerationArtifactServer
@@ -303,7 +308,9 @@ export class ServiceRendererLifecycle implements PluginLifecycleRuntime {
       throw new Error('service renderer owner activation is stale')
     }
     if (serviceChannelMutationChanged(input) && this.channelLifecycle) {
-      if (this.members.size > 0) throw new ChannelLifecycleUnavailable('clients')
+      if ([...this.members.values()].some(({ peer }) => !this.isNativeAdapter(peer.identity))) {
+        throw new ChannelLifecycleUnavailable('clients')
+      }
       this.channelLifecycle.preflight(input)
     } else assertServiceMutationAllowed(input)
     const mode: Mode = this.members.size > 0 ? 'renderers' : 'headless'

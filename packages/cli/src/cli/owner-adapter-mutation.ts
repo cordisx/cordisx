@@ -6,6 +6,7 @@ import { normalizePluginActivation, pluginAffectedClosure } from '../launcher/pl
 import type { PluginRuntimeMutation } from '../launcher/plugin-lifecycle-model.js'
 import { loadStagedPluginPackage } from '../launcher/plugin-package.js'
 import { attachmentEqual, attachmentRecord } from '../launcher/renderer-lifecycle-peer.js'
+import { parseNativeManagedServiceCapabilities } from './owner-adapter-native-managed-ui.js'
 
 function ownerGraph(value: unknown): PluginGenerationGraphLease {
   const item = attachmentRecord(value)
@@ -85,6 +86,7 @@ export async function loadOwnerAdapterMutation(input: {
     'affectedPluginIds',
     'package',
     'authorizationDecision',
+    'managedServiceUICapabilities',
     'privateGraphs',
   ]
   if (
@@ -115,8 +117,14 @@ export async function loadOwnerAdapterMutation(input: {
     )
   ) throw new Error('adapter-mutation-invalid')
   const leases = value.privateGraphs.map(ownerGraph)
+  const managedServiceUICapabilities = value.managedServiceUICapabilities === undefined
+    ? undefined
+    : parseNativeManagedServiceCapabilities(value.managedServiceUICapabilities, candidate)
   if (
-    new Set(leases.map(lease => lease.pluginId)).size !== leases.length
+    managedServiceUICapabilities?.some(capability =>
+      !(value.affectedPluginIds as string[]).includes(capability.pluginId)
+    )
+    || new Set(leases.map(lease => lease.pluginId)).size !== leases.length
     || leases.some(lease => {
       const item = candidate.plugins.find(plugin => plugin.id === lease.pluginId)
       return !value.affectedPluginIds || !(value.affectedPluginIds as string[]).includes(lease.pluginId)
@@ -147,6 +155,7 @@ export async function loadOwnerAdapterMutation(input: {
     candidate,
     targetId: value.targetId,
     affectedPluginIds: [...value.affectedPluginIds] as string[],
+    ...(managedServiceUICapabilities === undefined ? {} : { managedServiceUICapabilities }),
     ...(staged === undefined ? {} : { package: staged }),
     ...(value.authorizationDecision === undefined
       ? {}
