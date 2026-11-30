@@ -10,7 +10,7 @@ export const HEADLESS_SESSION_TOOLS = Object.freeze([
   ...sessionAgentTools.map(tool => ({
     type: 'function',
     name: `cordisx_${tool.name}`,
-    description: `${tool.description} In headless Channel mode, only external-runtime targets are supported.`,
+    description: tool.description,
     inputSchema: tool.inputSchema,
   })),
   { type: 'function', ...channelSkillTool },

@@ -16,7 +16,7 @@ const tool = (name, description, properties, required = []) => ({
 export const sessionAgentTools = [
   tool(
     'session_list',
-    'List sessions. Codex supports native list filters and loaded view; other runtimes list only sessions owned by this caller with cursor and limit.',
+    'List sessions. Codex supports native list filters and loaded view; Channel-scoped Codex and other runtimes list only sessions owned by this caller with cursor and limit.',
     {
       runtime,
       view: { enum: ['all', 'loaded'] },
@@ -62,7 +62,7 @@ export const sessionAgentTools = [
   ),
   tool(
     'session_create',
-    'Create a session only on user request. Codex supports task and native creation. For claude-code, agy and dsh use kind=task with params.prompt and optional projectId, providerId and model; Claude also accepts effort when the session advertises it. Inherited settings must be compatible and the source permissions must allow the runtime. Pass a unique operationId; never retry an uncertain effect with a new ID.',
+    'Create a session only on user request. Channel-scoped Codex and claude-code, agy or dsh use kind=task with params.prompt and an authorized projectId, providerId and model (inherited when compatible). Other Codex callers also support native creation. Claude accepts effort when advertised. A separate session is not an isolated workspace: choose an already isolated authorized project when required. Pass a unique operationId; never retry an uncertain effect with a new ID.',
     {
       runtime,
       kind: { enum: ['task', 'native'] },
@@ -98,7 +98,7 @@ export const sessionAgentTools = [
   ),
   tool(
     'session_manage',
-    'Manage one session on the user request: resume, fork, rename, archive, unarchive, compact, revert history, or delete. params accepts the selected native method parameters. Revert does not undo files; delete is permanent. Use a unique operationId and inspect uncertain results before retrying.',
+    'Manage one session on the user request: resume, fork, rename, archive, unarchive, compact, revert history, or delete, when supported. Channel-scoped Codex cannot fork. params accepts the selected native method parameters. Revert does not undo files; delete is permanent. Use a unique operationId and inspect uncertain results before retrying.',
     {
       runtime,
       sessionId,
@@ -110,7 +110,7 @@ export const sessionAgentTools = [
   ),
   tool(
     'session_send',
-    'Send only on user request. Codex can start a turn or steer an exact running turn. Other runtimes currently accept mode=start and text input only. Delegated input is marked as agent-originated. Never retry an uncertain effect with a new operationId.',
+    'Send only on user request. Codex can start a turn or steer an exact running turn; Channel-scoped Codex accepts text input only. Other runtimes currently accept mode=start and text input only. Delegated input is marked as agent-originated. Never retry an uncertain effect with a new operationId.',
     {
       runtime,
       sessionId,
@@ -134,11 +134,12 @@ export const sessionAgentTools = [
   ),
   tool(
     'session_requests',
-    'List pending questions and approvals, or submit the exact response for one reference. ACP approvals use result.outcome with outcome=selected and the offered optionId, or outcome=cancelled. Relay a response only when the user explicitly provided that answer or decision; do not invent approvals or claim verified human identity. No additional MCP confirmation is required.',
+    'List pending questions and approvals, or submit the exact response for one reference. Channel-scoped Codex responses require a unique operationId. ACP approvals use result.outcome with outcome=selected and the offered optionId, or outcome=cancelled. Relay a response only when the user explicitly provided that answer or decision; do not invent approvals or claim verified human identity. No additional MCP confirmation is required.',
     {
       runtime,
       sessionId,
       action: { enum: ['list', 'respond'] },
+      operationId,
       reference: { type: 'string', minLength: 1, maxLength: 128 },
       result: { type: 'object', description: 'The exact response payload for the pending App Server request.' },
     },

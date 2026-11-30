@@ -54,6 +54,9 @@ export interface NativeAgentModelsAuthority {
   sessionTools?: SessionNativeOperations
   externalSessionOnce?: import('./session-operation-ledger.js').SessionOperationLedger
   externalSessionTools?: () => Promise<import('./session-acp-operations.js').SessionAcpOperations | undefined>
+  channelCodexSessionTools?: () => Promise<
+    import('./channel-agent-codex-sessions.js').ChannelAgentCodexSessions | undefined
+  >
   externalSessionToolsAvailable?: () => boolean
   sessionTurnGuard?(input: Record<string, unknown>, metadata?: unknown): Promise<unknown | undefined>
   /** Keep source-specific authority when a session start requests execution settings. */
@@ -386,6 +389,9 @@ export async function startNativeAgentModelsServer() {
       handler = createNativeAgentModelsHandler(authority)
       const { channelModelSelection: _guard, ...trusted } = authority
       return createNativeAgentModelsHandler(trusted)
+    },
+    bindHandler(next: NonNullable<typeof handler>) {
+      handler = next
     },
     async close() {
       if (closed) return

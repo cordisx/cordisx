@@ -48,6 +48,7 @@ import { startNativeAgentModelsServer } from './native-agent-models.js'
 import { sessionTurnAuthority } from './session-turn-control.js'
 import { SessionEventLog } from './session-event-log.js'
 import { sessionNativeAuthority } from './session-native-operations.js'
+import { channelAgentCodexComposition } from './channel-agent-codex-composition.js'
 import { NativeAgentTaskRouting } from './native-agent-task-routing.js'
 import { nativeTaskSelectionAllowed } from './native-agent-task-effort.js'
 import { NativeAgentTasks } from './native-agent-tasks.js'
@@ -905,10 +906,17 @@ export async function prepareNativeSubmissionBootstrap(
           controller,
           channelModelSelection: (input, metadata) =>
             completeOptions.channel?.('task-model-select', input, metadata) ?? Promise.resolve(undefined),
-          sessionExecutionGuard: async (a, m) =>
-            await completeOptions.chatSettingsGuard?.('session-start-execution', a, m),
+          sessionExecutionGuard: async (a, m) => completeOptions.chatSettingsGuard?.('session-start-execution', a, m),
           ...sessionTurnAuthority(control, completeOptions),
           ...sessionNativeAuthority(control, controller, catalog, sessionEvents, chatConfiguration),
+          channelCodexSessionTools: channelAgentCodexComposition({
+            home: completeOptions.managedCatalog,
+            configuration: () => closePromise === undefined ? chatConfiguration : undefined,
+            execution: () => chatExecution,
+            suite:
+              sessionNativeAuthority(control, controller, catalog, sessionEvents, chatConfiguration, true).sessionTools,
+            catalog,
+          }),
           externalSessionTools: () => externalAgentSessions!.sessions(),
           externalSessionToolsAvailable: () => externalAgentSessions!.available(),
           sessions: async (app, operation, input) => {

@@ -1,5 +1,6 @@
 import { callerThreadId, callerTurnId } from './agent-bridge-context.js'
 import type { NativeAgentModelsAuthority } from './native-agent-models.js'
+import { dispatchChannelAgentCodexSession } from './channel-agent-codex-dispatch.js'
 
 type Data = Record<string, unknown>
 type Result = Readonly<Record<string, unknown>>
@@ -14,6 +15,7 @@ export async function dispatchUnifiedSession(
     | 'sessionTools'
     | 'externalSessionOnce'
     | 'externalSessionTools'
+    | 'channelCodexSessionTools'
     | 'sessionTurnGuard'
     | 'channel'
     | 'execution'
@@ -43,6 +45,9 @@ export async function dispatchUnifiedSession(
       const initial = await authority.sessionTurnGuard?.(args, metadata)
       const isChannel = meta?.['cordisx/channelContext'] !== undefined
         || object(initial)?.code === 'CHANNEL_SESSION_TURN_CONTROL_UNAVAILABLE'
+      if (isChannel && initial !== undefined && object(initial)?.code !== 'CHANNEL_SESSION_TURN_CONTROL_UNAVAILABLE') {
+        return initial
+      }
       let channel: import('./session-acp-operations.js').ChannelAgentSessionScope | undefined
       let channelTurn: string | undefined
       let guard: () => Promise<unknown | undefined>
@@ -117,6 +122,27 @@ export async function dispatchUnifiedSession(
       return { status: 'unavailable', reason: 'runtime-session-operations-unavailable' }
     }
   }
+  let initial: unknown
+  try {
+    initial = await authority.sessionTurnGuard?.(args, metadata)
+  } catch {
+    return { status: 'unavailable', reason: 'session-operations-unavailable' }
+  }
+  if (
+    meta?.['cordisx/channelContext'] !== undefined
+    || object(initial)?.code === 'CHANNEL_SESSION_TURN_CONTROL_UNAVAILABLE'
+  ) {
+    if (initial !== undefined && object(initial)?.code !== 'CHANNEL_SESSION_TURN_CONTROL_UNAVAILABLE') return initial
+    if (!authority.channel || !authority.channelCodexSessionTools) {
+      return { status: 'rejected', reason: 'session-source-unavailable' }
+    }
+    try {
+      return await dispatchChannelAgentCodexSession(authority, operation, args, metadata, beforeEffect)
+    } catch {
+      return { status: 'unavailable', reason: 'channel-codex-sessions-unavailable' }
+    }
+  }
+  if (initial !== undefined) return initial
   if (!suite) return { status: 'unavailable', reason: 'session-operations-unavailable' }
   if (!source || meta?.['cordisx/channelContext'] !== undefined) {
     return { status: 'rejected', reason: 'session-source-unavailable' }

@@ -219,6 +219,77 @@ test('handoff project observation never resumes a source chat', async () => {
   expect(f.request.mock.calls.map(([method]) => method)).not.toContain('thread/resume')
 })
 
+test('Channel-owned project verification fences any native settings recovery', async () => {
+  const f = await fixture()
+  try {
+    expect(await f.service.bindCreatedProject('chat', 'p')).toBe(true)
+    await f.service.close()
+    const restored = await CodexChatConfiguration.open(f.authority)
+    try {
+      f.setNative({ sandbox: undefined, status: { type: 'idle' } })
+      f.request.mockClear()
+      const selection = { providerId: 'openai', model: 'official' }
+      await expect(
+        restored.verifyAgentCreatedProject('chat', 'p', f.directory, 'source', 'turn', selection, async () => false),
+      )
+        .rejects.toThrow('SESSION_AUTHORITY_CHANGED')
+      expect(f.request.mock.calls.map(([method]) => method)).not.toContain('thread/resume')
+      const changedDuringResume = vi.fn().mockResolvedValueOnce(true).mockResolvedValueOnce(false)
+      await expect(
+        restored.verifyAgentCreatedProject('chat', 'p', f.directory, 'source', 'turn', selection, changedDuringResume),
+      )
+        .rejects.toThrow('SESSION_AUTHORITY_CHANGED')
+      expect(f.request.mock.calls.filter(([method]) => method === 'thread/resume')).toHaveLength(1)
+    } finally {
+      await restored.close()
+    }
+  } finally {
+    await f.service.close()
+    await f.preferences.close()
+  }
+})
+
+test('Channel-owned project verification requires a fresh model readback when thread/read omits it', async () => {
+  const f = await fixture()
+  try {
+    expect(await f.service.bindCreatedProject('chat', 'p')).toBe(true)
+    f.setNative({ model: undefined })
+    const verify = (model: string) =>
+      f.service.verifyAgentCreatedProject(
+        'chat',
+        'p',
+        f.directory,
+        'source',
+        'turn',
+        { providerId: 'openai', model },
+        async () => true,
+      )
+    expect(await verify('official')).toBe(true)
+    expect(await verify('different')).toBe(false)
+    await f.service.close()
+    const restored = await CodexChatConfiguration.open(f.authority)
+    try {
+      f.setNative({ status: { type: 'active' } })
+      expect(
+        await restored.verifyAgentCreatedProject(
+          'chat',
+          'p',
+          f.directory,
+          'source',
+          'turn',
+          { providerId: 'openai', model: 'official' },
+          async () => true,
+        ),
+      ).toBe(false)
+    } finally {
+      await restored.close()
+    }
+  } finally {
+    await f.service.close()
+    await f.preferences.close()
+  }
+})
+
 test('model defaults use the selected provider default and explicit false, without changing existing chats', async () => {
   const f = await fixture()
   expect(

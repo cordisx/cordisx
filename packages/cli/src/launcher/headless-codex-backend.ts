@@ -10,6 +10,8 @@ import { HeadlessContextCapture } from './headless-context-capture.js'
 import { HeadlessSettingsObserver } from './headless-settings-observer.js'
 import { nativeOwnerIdentity } from '../../assets/launcher/native-owner-account.mjs'
 import type { NativeModelProviderCatalogEntry } from './native-model-provider-catalog.js'
+import { fileURLToPath } from 'node:url'
+import { randomUUID } from 'node:crypto'
 
 /** A native preflight refusal is safe to report; transport failures remain uncertain. */
 function providerSwitchRefused(error: unknown, current: unknown, requested: string): boolean {
@@ -28,6 +30,7 @@ export async function startHeadlessCodexBackend(input: {
   readonly modelCatalogPreserveProvider?: boolean
   readonly forceNativeOpenAiForRecovery?: boolean
   readonly nativeRecoveryReady?: () => Promise<boolean>
+  readonly channelSessionMcpBinding?: string
   readonly staticCatalog?: {
     readonly path: string
     readonly bytes: Uint8Array
@@ -61,6 +64,16 @@ export async function startHeadlessCodexBackend(input: {
   }, {
     environment: { ...input.environment ?? process.env, HOME: input.home },
     experimentalApi: true,
+    ...(input.channelSessionMcpBinding
+      ? {
+        channelSessionMcp: {
+          serverName: `cordisx_channel_${randomUUID().replaceAll('-', '').slice(0, 16)}`,
+          command: process.execPath,
+          script: fileURLToPath(new URL('../../assets/launcher/native-agent-models-mcp.mjs', import.meta.url)),
+          binding: input.channelSessionMcpBinding,
+        },
+      }
+      : {}),
     ...(input.forceNativeOpenAiForRecovery ? { forceNativeOpenAi: true } : {}),
     ...(input.modelCatalogPath ? { modelCatalogPath: input.modelCatalogPath } : {}),
     ...(input.modelCatalogPreserveProvider ? { modelCatalogPreserveProvider: true } : {}),

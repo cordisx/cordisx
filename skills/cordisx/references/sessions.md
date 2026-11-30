@@ -6,9 +6,34 @@ tools. Use `session_*` only for the user-requested task and keep a stable unique
 `operationId` for each mutation. Inspect the same operation and session after
 an uncertain effect; do not replay it with a new ID.
 
-Newly created headless Codex Channel threads may expose the same external-task
-operations as `cordisx_session_*` dynamic tools. Existing threads are not
-rewritten to add them. Headless ACP sessions use the scoped `session_*` tools.
+Channel Agents can create and manage their own separate Codex tasks as well as
+eligible external-runtime tasks, in both Desktop and headless Hosts. Headless
+Codex exposes scoped `session_*` MCP tools after the Host starts; existing
+threads can use them after a Host restart and native resume. Newly created
+threads may also expose `cordisx_session_*` dynamic tools. Headless ACP sessions
+use the scoped `session_*` tools.
+
+For a Channel-owned Codex task, use `session_create` with `runtime: codex`,
+`kind: task`, `params.prompt`, and an authorized `params.projectId`; compatible
+provider and model selections can be inherited or supplied explicitly. The
+caller can list, read, watch, send text, interrupt, answer pending requests,
+resume, rename, archive, unarchive, compact, revert, or delete only the Codex
+sessions it owns. Channel-scoped native creation without a prompt, fork, and
+`session_update` are not supported. Native method availability also depends on
+the installed Codex version. Answer a request only when the user supplied the
+decision, and include a unique `operationId`; `submitted` does not mean the
+turn has completed. Unconfirmed effects block further mutations of that target
+until reconciled; inspection remains available where access can be verified.
+There is currently no automatic reset of an uncertain target.
+
+The selected project must already exist and be authorized. Choose a separate
+project or worktree when the task requires workspace isolation: creating a
+session does not create a worktree or ensure a blind evaluation. For a Codex
+source, the new session preserves the observed approval choice; a writable
+sandbox permits the selected project roots and, where configured, the CordisX
+management mailbox. A Channel ACP source uses on-request approval. These
+settings do not guarantee read isolation, and same-user processes are not
+isolated by session ownership.
 
 Codex supports its native operations. Eligible `claude-code`, `agy` and `dsh`
 sessions created by these tools support `session_list`, `session_read`,
@@ -24,8 +49,8 @@ For an external task, specify `params.prompt`; optionally specify `projectId`,
 `providerId` and `model`. Claude also accepts an `effort` candidate; the
 actual session must advertise and confirm it. Omitted selections inherit when
 known and compatible.
-The authorized project supplies the working directory, not a filesystem
-sandbox. A Codex source must have a confirmed full-access, approval-never turn;
+For an external runtime, the authorized project supplies the working directory,
+not a filesystem sandbox. A Codex source must have a confirmed full-access, approval-never turn;
 do not bypass a rejection by changing its permissions. Channel ACP sources use
 the explicitly configured runtime-managed policy and require the source actor's
 runtime, provider, model and project field grants; an effort choice also requires

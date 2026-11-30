@@ -23,11 +23,24 @@ export class NativeExactTurnControl {
     private readonly native: Reader,
     private readonly pause: () => Promise<void> = () => new Promise(resolve => setTimeout(resolve, 250)),
     private readonly attempts = 40,
+    private readonly observedTurn?: (
+      threadId: string,
+      turnId?: string,
+    ) => { turnId: string; status: string } | undefined,
   ) {}
+
+  private async turn(sessionId: string, turnId: string, timeout: number) {
+    try {
+      const value = await bounded(codexTurn(this.native, sessionId, turnId), timeout)
+      if (value?.id === turnId && typeof value.status === 'string') return value
+    } catch { /* Use only exact, current-connection evidence when native history is unavailable. */ }
+    const observed = this.observedTurn?.(sessionId, turnId)
+    return observed?.turnId === turnId ? { id: observed.turnId, status: observed.status } : undefined
+  }
 
   async turnState(sessionId: string, turnId: string): Promise<TurnState> {
     try {
-      const turn = await bounded(codexTurn(this.native, sessionId, turnId), 3_000)
+      const turn = await this.turn(sessionId, turnId, 3_000)
       if (turn?.id !== turnId) return 'unknown'
       if (turn.status === 'inProgress' || turn.status === 'running') return 'active'
       if (turn.status === 'completed') return 'completed'
@@ -68,10 +81,7 @@ export class NativeExactTurnControl {
     for (let i = 0; i < this.attempts && Date.now() < deadline; i++) {
       let turn: Awaited<ReturnType<typeof codexTurn>>
       try {
-        turn = await bounded(
-          codexTurn(this.native, sessionId, turnId),
-          Math.max(1, Math.min(3_000, deadline - Date.now())),
-        )
+        turn = await this.turn(sessionId, turnId, Math.max(1, Math.min(3_000, deadline - Date.now())))
       } catch {
         return 'uncertain'
       }

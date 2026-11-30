@@ -95,11 +95,12 @@ export class CodexChatConfiguration {
   async validateProject(projectId: string, caller?: string) {
     await this.project(projectId, undefined, this.authority.headlessProjects ? '' : await this.projectCaller(caller))
   }
-  async prepareProject(projectId: string, readOnly = false) {
+  async prepareProject(projectId: string, readOnly = false, caller?: string, turn?: string) {
     const project = await this.project(
       projectId,
       undefined,
-      this.authority.headlessProjects ? '' : await this.projectCaller(),
+      this.authority.headlessProjects ? '' : await this.projectCaller(caller),
+      turn,
     )
     return projectResume(
       project,
@@ -128,6 +129,80 @@ export class CodexChatConfiguration {
     ) return undefined
     if (!isDeepStrictEqual(this.records[threadId], saved)) return undefined
     return { projectId, cwd: thread.cwd }
+  }
+  async bindAgentCreatedProject(
+    threadId: string,
+    projectId: string,
+    source: string,
+    turn: string,
+    beforeEffect: () => Promise<boolean>,
+  ) {
+    if (!this.records[threadId]) {
+      const project = await this.project(projectId, undefined, this.authority.headlessProjects ? '' : source, turn)
+      const observed = this.authority.preferences.read('local', threadId)
+      const native = object(await this.authority.request('thread/read', { threadId, includeTurns: false }))
+      const thread = object(native.thread)
+      if (
+        !observed?.effective || observed.application !== 'applied' || thread.id !== threadId
+        || object(thread.status).type !== 'idle' || thread.cwd !== project.cwd
+        || !projectMatches(project, observed.effective, this.authority.sandboxAuxiliaryRoot)
+        || !await beforeEffect()
+      ) return false
+      try {
+        if (!this.authority.headlessProjects) {
+          if (!this.authority.tool || !await beforeEffect()) return false
+          toolResult(
+            await this.authority.tool({
+              tool: 'move_thread_to_project',
+              sourceThreadId: source,
+              sourceTurnId: turn,
+              arguments: { threadId, hostId: 'local', projectId },
+            }),
+          )
+          if (!await beforeEffect()) return false
+        }
+        await this.save(
+          threadId,
+          { revision: 1, project, application: 'applied' },
+          async () =>
+            !this.records[threadId] && isDeepStrictEqual(this.authority.preferences.read('local', threadId), observed)
+            && await beforeEffect(),
+        )
+        await this.observe(threadId, observed.effective)
+        return await beforeEffect() && await this.membership(threadId, projectId, {
+          'openai/threadId': source,
+          'openai/turnId': turn,
+        })
+      } catch {
+        return false
+      }
+    }
+    return false
+  }
+  async verifyAgentCreatedProject(
+    threadId: string,
+    projectId: string,
+    cwd: string,
+    source: string,
+    turn: string,
+    selection: { providerId: string; model: string },
+    beforeResume: () => Promise<boolean>,
+  ) {
+    const saved = this.records[threadId]
+    if (
+      !saved?.project || !['applied', 'unknown'].includes(saved.application) || saved.project.projectId !== projectId
+      || saved.project.cwd !== cwd
+    ) return false
+    const project = await this.project(projectId, cwd, this.authority.headlessProjects ? '' : source, turn)
+    const native = await this.nativeThread(threadId, beforeResume)
+    const read = object(await this.authority.request('thread/read', { threadId, includeTurns: false }))
+    const thread = object(read.thread), observed = this.observations.get(threadId)?.value ?? {}
+    return isDeepStrictEqual(project.roots, saved.project.roots) && native.cwd === cwd
+      && thread.id === threadId && (thread.modelProvider ?? observed.modelProvider) === selection.providerId
+      && (thread.model ?? observed.model) === selection.model
+      && projectMatches(project, native, this.authority.sandboxAuxiliaryRoot)
+      && await this.membership(threadId, projectId, { 'openai/threadId': source, 'openai/turnId': turn })
+      && isDeepStrictEqual(this.records[threadId], saved)
   }
   async bindCreatedProject(threadId: string, projectId: string) {
     const current = object(await this.call('project', { sessionId: threadId }))
@@ -250,9 +325,9 @@ export class CodexChatConfiguration {
     )
     return service
   }
-  private async save(id: string, value: Configuration, guard?: () => boolean) {
+  private async save(id: string, value: Configuration, guard?: () => boolean | Promise<boolean>) {
     const task = this.tail.then(async () => {
-      if (guard && !guard()) throw new Error('CHAT_CONFIGURATION_CHANGED')
+      if (guard && !await guard()) throw new Error('CHAT_CONFIGURATION_CHANGED')
       const next = { ...this.records, [id]: value }, temporary = `${this.authority.file}.${randomUUID()}.tmp`
       await mkdir(path.dirname(temporary), { recursive: true, mode: 0o700 })
       try {
@@ -261,7 +336,7 @@ export class CodexChatConfiguration {
           JSON.stringify({ schema: 'cordisx.codex-chat-configuration/v1', records: next }) + '\n',
           { mode: 0o600, flag: 'wx' },
         )
-        if (guard && !guard()) throw new Error('CHAT_CONFIGURATION_CHANGED')
+        if (guard && !await guard()) throw new Error('CHAT_CONFIGURATION_CHANGED')
         await rename(temporary, this.authority.file)
         this.records = next
       } finally {
@@ -299,7 +374,7 @@ export class CodexChatConfiguration {
     }
     return undefined
   }
-  private async nativeThread(id: string): Promise<Record<string, unknown>> {
+  private async nativeThread(id: string, beforeResume?: () => Promise<boolean>): Promise<Record<string, unknown>> {
     const result = object(await this.authority.request('thread/read', { threadId: id, includeTurns: false }))
     const thread = object(result.thread)
     if (thread.id !== id) throw new Error('SESSION_NOT_FOUND')
@@ -317,8 +392,10 @@ export class CodexChatConfiguration {
       const before = this.observations.get(id)?.revision ?? 0
       this.hydrating.add(id)
       try {
+        if (beforeResume && !await beforeResume()) throw new Error('SESSION_AUTHORITY_CHANGED')
         const resumed = object(await this.authority.request('thread/resume', { threadId: id, excludeTurns: true }))
         if (object(resumed.thread).id !== id) throw new Error('CHAT_SETTINGS_UNAVAILABLE')
+        if (beforeResume && !await beforeResume()) throw new Error('SESSION_AUTHORITY_CHANGED')
         const fresh = this.observations.get(id)
         settings = { ...resumed, ...(fresh && fresh.revision > before ? fresh.value : {}) }
         await this.observe(id, settings)

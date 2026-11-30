@@ -1,6 +1,10 @@
 import { randomUUID } from 'node:crypto'
 import { validSessionRequestResult } from './native-session-request-result.mjs'
-import { projectNativeSessionEvent, projectNativeSessionRequest } from './native-session-event-projection.mjs'
+import {
+  isNativeSessionEvent,
+  projectNativeSessionEvent,
+  projectNativeSessionRequest,
+} from './native-session-event-projection.mjs'
 
 const object = value => value && typeof value === 'object' && !Array.isArray(value) ? value : {}
 const METHODS = new Set(['thread/start', 'thread/resume', 'turn/start'])
@@ -10,43 +14,6 @@ const SESSION_REQUESTS = new Set([
   'item/permissions/requestApproval',
   'item/tool/requestUserInput',
   'mcpServer/elicitation/request',
-])
-const SESSION_EVENTS = new Set([
-  'thread/started',
-  'thread/status/changed',
-  'thread/readState/changed',
-  'thread/archived',
-  'thread/deleted',
-  'thread/unarchived',
-  'thread/reverted',
-  'thread/name/updated',
-  'thread/section/changed',
-  'thread/goal/updated',
-  'thread/goal/cleared',
-  'thread/project/updated',
-  'thread/environment/connected',
-  'thread/environment/disconnected',
-  'thread/tokenUsage/updated',
-  'thread/compacted',
-  'thread/closed',
-  'thread/settings/updated',
-  'turn/started',
-  'turn/completed',
-  'turn/diff/updated',
-  'turn/plan/updated',
-  'item/started',
-  'item/completed',
-  'item/agentMessage/delta',
-  'item/commandExecution/outputDelta',
-  'item/fileChange/outputDelta',
-  'item/plan/delta',
-  'item/mcpToolCall/progress',
-  'item/fileChange/patchUpdated',
-  'item/reasoning/summaryTextDelta',
-  'item/reasoning/summaryPartAdded',
-  'item/autoApprovalReview/started',
-  'item/autoApprovalReview/completed',
-  'error',
 ])
 const key = id => JSON.stringify(id)
 
@@ -177,7 +144,7 @@ export function createNativeChatControl({ controlCall, readNative, writeNative, 
       }
       const params = object(message.params)
       const sessionThreadId = params.threadId ?? object(params.thread).id
-      if (SESSION_EVENTS.has(message.method) && typeof sessionThreadId === 'string') {
+      if (isNativeSessionEvent(message.method) && typeof sessionThreadId === 'string') {
         const projected = projectNativeSessionEvent(message.method, params, sessionThreadId)
         const size = Buffer.byteLength(JSON.stringify(projected.params))
         emitEvent({
