@@ -37,6 +37,11 @@ it('offers only a same-person direct-channel source reference for a new runtime'
   expect(instruction).toContain(a)
   expect(instruction).toContain('channel_remote_history')
   expect(instruction).not.toContain('private source text')
+  for (const stateAfterStop of ['failed', 'cancelled'] as const) {
+    const stopped = structuredClone(state)
+    stopped.jobs.old!.state = stateAfterStop
+    expect(channelRuntimeHandoffHint(stopped, 'current', event, 'dsh')).toEqual(hint)
+  }
   const active = structuredClone(state)
   active.bindings.other = { state: 'active', sessionId: a } as never
   expect(channelRuntimeHandoffHint(active, 'current', event, 'dsh')).toBeUndefined()
