@@ -2,7 +2,7 @@ import { normalizePluginManifest } from '../renderer/platform/platform-manifest.
 import { serviceRendererReviewedInstallCapabilities } from '../service-renderer-capabilities.js'
 import { isRuntimeExactRequestDeclaration } from '../runtime-exact-request-permissions.js'
 import {
-  unavailableOptionalAgentCapabilities,
+  unavailableAgentCapabilities,
   unavailableOptionalVisualCapabilities,
 } from './service-renderer-optional-session-manifest.js'
 
@@ -27,7 +27,7 @@ export function isServiceRendererModelManifest(value: unknown, pluginId: string)
   try {
     if (
       !value || typeof value !== 'object' || Array.isArray(value)
-      || ![4, 5, 10, 11, 12, 13, 16].includes(Number((value as { schemaVersion?: unknown }).schemaVersion))
+      || ![4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 16].includes(Number((value as { schemaVersion?: unknown }).schemaVersion))
     ) return false
     const manifest = normalizePluginManifest(value, pluginId)
     if (manifest.schemaVersion === 1 || manifest.services.length !== 0) return false
@@ -35,8 +35,8 @@ export function isServiceRendererModelManifest(value: unknown, pluginId: string)
       && manifest.capabilities.every(capability =>
         isServiceRendererPlatformDeclaration(capability)
         || capability.name === 'ui.extension-points.render'
-        || capability.required === false && (unavailableOptionalAgentCapabilities.has(capability.name)
-            || unavailableOptionalVisualCapabilities.has(capability.name))
+        || unavailableAgentCapabilities.has(capability.name)
+        || capability.required === false && unavailableOptionalVisualCapabilities.has(capability.name)
       )
   } catch {
     return false

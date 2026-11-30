@@ -1,7 +1,7 @@
 import { normalizePluginManifest } from '../renderer/platform/platform-manifest.js'
 
-/** Optional runtime declarations do not create a standalone Agent/Session transport. */
-export const unavailableOptionalAgentCapabilities: ReadonlySet<string> = new Set([
+/** Agent declarations do not create a standalone Agent/Session transport. */
+export const unavailableAgentCapabilities: ReadonlySet<string> = new Set([
   'agents.create',
   'agents.resume',
   'agents.get',
@@ -16,25 +16,26 @@ export const unavailableOptionalAgentCapabilities: ReadonlySet<string> = new Set
   'approvals.answer',
 ])
 
-/** These native-only services can be declared as optional in a Web graph. */
+/** These native-only visual services can be declared as optional in a Web graph. */
 export const unavailableOptionalVisualCapabilities: ReadonlySet<string> = new Set([
   'ui.extension-points.interact',
   'usage.read',
 ])
 
-export function isServiceRendererOptionalSessionManifest(value: unknown, pluginId: string): boolean {
+/** Keep the plugin usable in Web even when an Agent driver is not connected. */
+export function isServiceRendererSessionManifest(value: unknown, pluginId: string): boolean {
   try {
     if (
       !value || typeof value !== 'object' || Array.isArray(value)
-      || ![5, 10, 11, 12, 13, 16].includes(Number((value as { schemaVersion?: unknown }).schemaVersion))
+      || ![5, 6, 7, 8, 9, 10, 11, 12, 13, 16].includes(Number((value as { schemaVersion?: unknown }).schemaVersion))
     ) return false
     const manifest = normalizePluginManifest(value, pluginId)
     if (manifest.schemaVersion === 1 || manifest.services.length !== 0) return false
-    return manifest.capabilities.some(capability => unavailableOptionalAgentCapabilities.has(capability.name))
+    return manifest.capabilities.some(capability => unavailableAgentCapabilities.has(capability.name))
       && manifest.capabilities.every(capability =>
         capability.name === 'ui.extension-points.render'
-        || capability.required === false && (unavailableOptionalAgentCapabilities.has(capability.name)
-            || unavailableOptionalVisualCapabilities.has(capability.name))
+        || unavailableAgentCapabilities.has(capability.name)
+        || capability.required === false && unavailableOptionalVisualCapabilities.has(capability.name)
       )
   } catch {
     return false

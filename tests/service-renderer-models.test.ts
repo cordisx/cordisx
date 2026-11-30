@@ -15,7 +15,11 @@ import { isServiceRendererModelManifest } from '../packages/cli/src/cli/service-
 import { ServiceRendererRuntimeGrants } from '../packages/cli/src/cli/service-renderer-runtime-grants.js'
 import { createStandalonePermissionSigner } from '../packages/cli/src/independent-manager/standalone-permission-signer.js'
 import { PermissionAuthorizationViewModel } from '../packages/cli/src/permission-authorization-view-model.js'
-import { CORDISX_PLUGIN_MANIFEST_SCHEMA_V4 } from '../packages/cli/src/permission-contracts.js'
+import {
+  CORDISX_PLUGIN_MANIFEST_SCHEMA_V4,
+  CORDISX_PLUGIN_MANIFEST_SCHEMA_V6,
+} from '../packages/cli/src/permission-contracts.js'
+import { isServiceRendererSessionManifest } from '../packages/cli/src/cli/service-renderer-optional-session-manifest.js'
 import {
   CORDISX_PLUGIN_MANIFEST_SCHEMA_V12,
   CORDISX_PLUGIN_MANIFEST_SCHEMA_V13,
@@ -61,6 +65,26 @@ it('admits bridged task capabilities and rejects required task controls', () => 
   ) {
     expect(isServiceRendererModelManifest({ ...manifest, schemaVersion, $schema }, 'demo')).toBe(true)
   }
+})
+
+it('admits a required Agent declaration while keeping native-only visual services optional', () => {
+  const agent = { name: 'agents.create', required: true, scope: {} }
+  const manifest = {
+    $schema: CORDISX_PLUGIN_MANIFEST_SCHEMA_V6,
+    schemaVersion: 6,
+    id: 'demo',
+    services: [],
+    capabilities: [agent],
+  }
+  expect(isServiceRendererSessionManifest(manifest, 'demo')).toBe(true)
+  expect(isServiceRendererModelManifest({
+    ...manifest,
+    capabilities: [agent, { name: 'models.read', required: true, scope: {} }],
+  }, 'demo')).toBe(true)
+  expect(isServiceRendererSessionManifest({
+    ...manifest,
+    capabilities: [agent, { name: 'usage.read', required: true, scope: { profile: 'current' } }],
+  }, 'demo')).toBe(false)
 })
 
 it('consumes a plugin-scoped one-time model grant and filters the owner catalog', async () => {

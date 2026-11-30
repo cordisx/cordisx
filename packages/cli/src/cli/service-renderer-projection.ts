@@ -15,7 +15,7 @@ import { type ManagerRendererGraph, parseManagerRendererGraph } from '../indepen
 import type { ServiceRendererBootstrapEntry } from './service-renderer-bootstrap-state.js'
 import { readSettledPackageInputs } from './service-renderer-profile-inputs.js'
 import { isServiceRendererVisualManifest } from './service-renderer-visual-manifest.js'
-import { isServiceRendererOptionalSessionManifest } from './service-renderer-optional-session-manifest.js'
+import { isServiceRendererSessionManifest } from './service-renderer-optional-session-manifest.js'
 import { isServiceRendererModelManifest } from './service-renderer-model-manifest.js'
 import { isServiceRendererManagedManifest } from './service-renderer-managed-manifest.js'
 
@@ -172,7 +172,7 @@ async function inspectRendererPackage(
   // identity projection and the normal permission bridge.
   const visual = isServiceRendererVisualManifest(manifest, item.id) && staged.serviceModules.length === 0
     && staged.managedServiceResources.length === 0
-  const optionalSessions = isServiceRendererOptionalSessionManifest(manifest, item.id)
+  const sessions = isServiceRendererSessionManifest(manifest, item.id)
     && staged.serviceModules.length === 0 && staged.managedServiceResources.length === 0
   const reads = isServiceRendererModelManifest(manifest, item.id)
     && staged.serviceModules.length === 0 && staged.managedServiceResources.length === 0
@@ -184,7 +184,7 @@ async function inspectRendererPackage(
     && manifest.services.every(service =>
       staged.serviceModules.filter(module => attachmentEqual(module.declaration, service)).length === 1
     )
-  const supported = (legacy || managed || visual || optionalSessions || reads)
+  const supported = (legacy || managed || visual || sessions || reads)
     && (!legacy || manifest.capabilities.length === 0)
     && staged.entityTemplates.length === 0 && (staged.documents?.length ?? 0) === 0
     && staged.browserArtifact !== undefined

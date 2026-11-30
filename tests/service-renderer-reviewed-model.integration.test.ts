@@ -32,8 +32,9 @@ import { fixture } from './fixtures/service-renderer-bootstrap-fixture.js'
 import { stageServiceModePlugin } from './fixtures/service-mode-plugin.js'
 import { localPackageV4, localPackageV5 } from './suites/plugin-lifecycle.fixtures.js'
 import { CORDISX_PLUGIN_MANIFEST_SCHEMA_V13 } from '../packages/cli/src/runtime-exact-request-permissions.js'
+import { UnavailableAgentSessionTransport } from '../packages/cli/src/renderer/codex-desktop-agent-session-transport.js'
 
-async function localModelPackageV13(root: string): Promise<string> {
+async function localModelPackageV13(root: string, requiredAgent = false): Promise<string> {
   const source = await localPackageV4(root)
   const runtimeFile = path.join(source, 'runtime.json')
   const runtime = JSON.parse(await readFile(runtimeFile, 'utf8'))
@@ -50,8 +51,10 @@ async function localModelPackageV13(root: string): Promise<string> {
       },
       {
         name: 'agents.create',
-        required: false,
-        scope: { sessionIds: { kind: 'host-route-param', routeId: 'session.timeline', param: 'sessionId' } },
+        required: requiredAgent,
+        scope: requiredAgent
+          ? {}
+          : { sessionIds: { kind: 'host-route-param', routeId: 'session.timeline', param: 'sessionId' } },
       },
       {
         name: 'approvals.answer',
@@ -112,6 +115,7 @@ it.each(
     { choice: 'allow-persistent', failAdoption: false, version: 4 },
     { choice: 'allow-once', failAdoption: false, version: 13 },
     { choice: 'allow-persistent', failAdoption: false, version: 13 },
+    { choice: 'allow-once', failAdoption: false, version: 13, requiredAgent: true },
     { choice: 'allow-once', failAdoption: false, version: 15 },
     { choice: 'allow-persistent', failAdoption: false, version: 15 },
     {
@@ -253,7 +257,7 @@ it.each(
             : taskChoice
             ? localModelAndTaskPackage(f.root, taskCapability)
             : version === 13
-            ? localModelPackageV13(f.root)
+            ? localModelPackageV13(f.root, 'requiredAgent' in scenario && scenario.requiredAgent)
             : optionalTask
             ? localPackageV4(f.root)
             : localPackageV5(f.root, false, false)),
@@ -491,6 +495,21 @@ it.each(
               { version: staged.manifest.version, integrity: staged.artifactIntegrity ?? staged.digest },
             )
             await broker.authorizeActivationV7(identity, payload.authorizationDecision, 'install')
+            if ('requiredAgent' in scenario && scenario.requiredAgent) {
+              expect(await new UnavailableAgentSessionTransport().create()).toEqual({
+                status: 'unavailable',
+                code: 'host-unavailable',
+              })
+              expect(
+                await broker.authorizeAgentRuntime({
+                  identity,
+                  capability: 'agents.create',
+                  sessionId: 'new-session',
+                  scopeSource: { kind: 'host-create', reservedSessionId: 'new-session' },
+                  connection: { connectionId: 'missing', generation: 1 },
+                }),
+              ).toEqual({ authorized: false })
+            }
             if (version === 15) {
               const connection = { connectionId: 'web-fixture', generation: 1 }
               const scopeSource = {

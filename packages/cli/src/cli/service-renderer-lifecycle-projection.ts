@@ -4,7 +4,7 @@ import { attachmentEqual } from '../launcher/renderer-lifecycle-peer.js'
 import { pluginAffectedClosure } from '../launcher/plugin-activation.js'
 import type { ManagerRendererCommandMethod, OwnerCommandProjection } from './manager-renderer-peer.js'
 import { isServiceRendererVisualManifest } from './service-renderer-visual-manifest.js'
-import { isServiceRendererOptionalSessionManifest } from './service-renderer-optional-session-manifest.js'
+import { isServiceRendererSessionManifest } from './service-renderer-optional-session-manifest.js'
 import { isServiceRendererModelManifest } from './service-renderer-model-manifest.js'
 import { isServiceRendererManagedManifest } from './service-renderer-managed-manifest.js'
 import { CORDISX_PERMISSION_POLICY_SCHEMA_V2 } from '../permission-contracts.js'
@@ -336,7 +336,7 @@ export class ServiceRendererLifecycleProjection {
         || !(runtime.$schema === CORDISX_PLUGIN_MANIFEST_SCHEMA_V1 && runtime.schemaVersion === 1
             && runtime.id === target.id && Array.isArray(runtime.capabilities) && runtime.capabilities.length === 0
           || isServiceRendererVisualManifest(runtime, target.id)
-          || isServiceRendererOptionalSessionManifest(runtime, target.id)
+          || isServiceRendererSessionManifest(runtime, target.id)
           || isServiceRendererModelManifest(runtime, target.id)
           || this.input.dynamicManagedServiceUI && isServiceRendererManagedManifest(runtime, target.id))
         || (target.canonicalSource === undefined
