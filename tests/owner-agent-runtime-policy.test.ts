@@ -2,9 +2,11 @@ import { webcrypto } from 'node:crypto'
 import { expect, it } from 'vitest'
 import { agentRuntimePolicyRecord } from '../packages/cli/src/agent-runtime-policy.js'
 import { CORDISX_PLUGIN_MANIFEST_SCHEMA_V6 } from '../packages/cli/src/permission-contracts.js'
+import { CORDISX_PLUGIN_MANIFEST_SCHEMA_V12 } from '../packages/cli/src/runtime-exact-request-permissions.js'
 import {
   ownerAgentRuntimePolicyScope,
   ownerDeclaredAgentRuntimePolicy,
+  ownerHasAgentSessionPolicy,
 } from '../packages/cli/src/cli/owner-agent-runtime-policy.js'
 import { ManagerPermissionProofAuthority } from '../packages/cli/src/cli/manager-permission-proof-authority.js'
 import { createStandalonePermissionSigner } from '../packages/cli/src/independent-manager/standalone-permission-signer.js'
@@ -55,6 +57,57 @@ it('matches an Agent approval policy only to the exact Session declared by the o
     policy: 'ask',
   })
   expect(ownerAgentRuntimePolicyScope({ manifest: unbound, pluginId: 'plugin', record: unboundRecord })).toBe('owned')
+})
+
+it('recognizes the route branches of task-aware approval declarations without granting a task', () => {
+  const route = { kind: 'host-route-param', routeId: 'room', param: 'sessionId' }
+  const manifest = {
+    $schema: CORDISX_PLUGIN_MANIFEST_SCHEMA_V12,
+    schemaVersion: 12,
+    id: 'plugin',
+    services: [],
+    capabilities: [
+      {
+        name: 'approvals.request',
+        required: false,
+        scope: { sessionIds: route, task: { kind: 'agent-task-command', commandId: 'send' } },
+      },
+      {
+        name: 'approvals.answer',
+        required: false,
+        scope: {
+          authorityRequester: { kind: 'approval-authority-requester-route', requester: route },
+          taskRequester: { kind: 'agent-task-command', commandId: 'send' },
+        },
+      },
+    ],
+  }
+  const record = (capability: 'approvals.request' | 'approvals.answer') =>
+    agentRuntimePolicyRecord({
+      profileId: 'default',
+      identity: { source: 'file:///fixture', pluginId: 'plugin' },
+      capability,
+      sessionId: 'owned-session',
+      policy: 'allow-persistent',
+    })
+  expect(ownerHasAgentSessionPolicy(manifest, 'plugin')).toBe(true)
+  expect(ownerAgentRuntimePolicyScope({ manifest, pluginId: 'plugin', record: record('approvals.request') }))
+    .toBe('route')
+  expect(ownerAgentRuntimePolicyScope({ manifest, pluginId: 'plugin', record: record('approvals.answer') }))
+    .toBe('owned')
+  expect(unavailableRendererPolicyManifest(manifest, 'plugin').capabilities).toHaveLength(2)
+  const taskOnly = {
+    ...manifest,
+    capabilities: [{
+      ...manifest.capabilities[0],
+      scope: {
+        task: { kind: 'agent-task-command', commandId: 'send' },
+      },
+    }],
+  }
+  expect(ownerHasAgentSessionPolicy(taskOnly, 'plugin')).toBe(false)
+  expect(ownerAgentRuntimePolicyScope({ manifest: taskOnly, pluginId: 'plugin', record: record('approvals.request') }))
+    .toBeUndefined()
 })
 
 it('projects Session declarations without executable plugin code for a Web policy-only plugin', () => {

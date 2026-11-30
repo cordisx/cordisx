@@ -14,6 +14,7 @@ import { ownerDeclaredAgentRuntimePolicy } from './owner-agent-runtime-policy.js
 import { CORDISX_PLUGIN_MANIFEST_SCHEMA_V4, type CordisXPluginManifestV4 } from '../permission-contracts.js'
 import { normalizePluginManifest } from '../renderer/platform/platform-manifest.js'
 import {
+  isAgentPolicySessionDeclaration,
   isAgentRuntimePermission,
   manifestDeclarationsV2,
   manifestHostDomDeclarationsV4,
@@ -78,12 +79,7 @@ export function unavailableRendererPolicyManifest(value: unknown, pluginId: stri
   const agent = manifest.schemaVersion === 1 ? [] : manifest.capabilities.filter(item => {
     if (!isAgentRuntimePermission(item.name)) return false
     const scope = item.scope as Record<string, unknown>
-    const sessions = scope.sessionIds
-    return (Array.isArray(sessions) || !!sessions && typeof sessions === 'object' && !Array.isArray(sessions)
-        && (sessions as Record<string, unknown>).kind === 'host-route-param'
-      || sessions === undefined && item.name !== 'agents.create')
-      && scope.task === undefined && scope.taskRequester === undefined
-      && scope.authorityRequester === undefined
+    return isAgentPolicySessionDeclaration(item.name, scope)
   })
   return normalizePluginManifest({
     $schema: exact.length || hostDom.length || agent.length

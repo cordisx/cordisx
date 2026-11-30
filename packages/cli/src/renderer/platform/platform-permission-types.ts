@@ -477,3 +477,25 @@ function isApprovalAuthorityRequesterRouteScope(value: unknown): value is Readon
   const requester = (value as { requester?: unknown }).requester
   return isHostRouteSessionScopeBinding(requester)
 }
+
+/** Settings may list owner-held Sessions for each independently declared route branch. */
+export function agentPolicySessionRoute(capability: string, scope: Record<string, unknown>): string | undefined {
+  if (isHostRouteSessionScopeBinding(scope.sessionIds) && scope.authorityRequester === undefined) {
+    return scope.sessionIds.routeId
+  }
+  if (
+    capability === 'approvals.answer' && scope.sessionIds === undefined
+    && isApprovalAuthorityRequesterRouteScope(scope.authorityRequester)
+  ) return `authority:${scope.authorityRequester.requester.routeId}`
+  if (
+    capability !== 'agents.create' && scope.sessionIds === undefined && scope.task === undefined
+    && scope.taskRequester === undefined && scope.authorityRequester === undefined
+  ) return `unbound:${capability}`
+  return undefined
+}
+
+export function isAgentPolicySessionDeclaration(capability: string, scope: Record<string, unknown>): boolean {
+  return Array.isArray(scope.sessionIds) && scope.task === undefined && scope.taskRequester === undefined
+      && scope.authorityRequester === undefined
+    || agentPolicySessionRoute(capability, scope) !== undefined
+}

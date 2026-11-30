@@ -32,7 +32,11 @@ import { normalizePluginManifest } from '../renderer/platform/platform-manifest.
 import { CORDISX_PLUGIN_MANIFEST_SCHEMA_V5 } from '../permission-contracts.js'
 import { isChannelExactRequestDeclaration } from '../channel-exact-request-permissions.js'
 import { isRuntimeExactRequestDeclaration } from '../runtime-exact-request-permissions.js'
-import { validAgentRuntimeSessionId } from '../renderer/platform/platform-permission-types.js'
+import {
+  isAgentPolicySessionDeclaration,
+  isAgentRuntimePermission,
+  validAgentRuntimeSessionId,
+} from '../renderer/platform/platform-permission-types.js'
 
 /** Owner-private, per-session admission; never populated from a browser request. */
 export interface StandaloneOwnerAttachment {
@@ -208,8 +212,13 @@ async function assertStandaloneOwner(
         throw new Error('Standalone Manager unavailable permission projection is invalid')
       }
       if (manifest.schemaVersion === 16) {
-        // A settings-only placeholder contains ordinary v5 declarations and
-        // exact-request markers, never a wider executable plugin manifest.
+        // Policy-only Agent declarations may name an owner-checked Session route but cannot execute a graph.
+        if (
+          manifest.capabilities.some(item =>
+            isAgentRuntimePermission(item.name)
+            && !isAgentPolicySessionDeclaration(item.name, item.scope as Record<string, unknown>)
+          )
+        ) throw new Error('Standalone Manager unavailable permission projection is invalid')
         normalizePluginManifest({
           $schema: CORDISX_PLUGIN_MANIFEST_SCHEMA_V5,
           schemaVersion: 5,
@@ -217,6 +226,7 @@ async function assertStandaloneOwner(
           services: [],
           capabilities: manifest.capabilities.filter(item =>
             !isRuntimeExactRequestDeclaration(item) && !isChannelExactRequestDeclaration(item)
+            && !isAgentRuntimePermission(item.name)
           ),
         }, plugin.id)
       }

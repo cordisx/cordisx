@@ -7,23 +7,40 @@ import { OwnerAdapterSessions } from '../packages/cli/src/cli/owner-adapter-sess
 import { ServiceOwnerPermissionConsumers } from '../packages/cli/src/cli/service-owner-permission-consumers.js'
 import { synchronizeServiceRendererPolicies } from '../packages/cli/src/cli/service-renderer-permission-fleet.js'
 import { CORDISX_PLUGIN_ACTIVATION_SCHEMA_V1 } from '../packages/cli/src/plugin-lifecycle-contracts.js'
-import { CORDISX_PLUGIN_MANIFEST_SCHEMA_V6 } from '../packages/cli/src/permission-contracts.js'
-import { MemoryPermissionPolicyStore, PermissionBroker } from '../packages/cli/src/renderer/platform.js'
+import {
+  CORDISX_PLUGIN_MANIFEST_SCHEMA_V6,
+  CORDISX_PLUGIN_MANIFEST_SCHEMA_V8,
+} from '../packages/cli/src/permission-contracts.js'
+import { CORDISX_PLUGIN_MANIFEST_SCHEMA_V12 } from '../packages/cli/src/runtime-exact-request-permissions.js'
+import {
+  MemoryPermissionPolicyStore,
+  normalizePluginManifest,
+  PermissionBroker,
+} from '../packages/cli/src/renderer/platform.js'
 import { verifyOwnerPolicyPacket } from '../packages/cli/src/renderer/owner-policy-verification.js'
 
 // dprint-ignore
-it.each(['literal', 'owned'] as const)('synchronizes an owner-approved %s Session policy to both clients', async policyKind => {
+it.each(['literal', 'owned', 'authority', 'task-route', 'task-authority'] as const)('synchronizes an owner-approved %s Session policy to both clients', async policyKind => {
   const profileId = 'default', generation = 'owner-1'
   const scope = { homeDigest: 'a'.repeat(64), ownerAppId: 'codex', profileId, generation }
   const identity = { id: 'plugin', source: 'file:///fixture' }
   const webIdentity = { id: identity.id, source: `https://renderer.cordisx.invalid/plugin/${'b'.repeat(64)}` }
-  const capability = policyKind === 'literal' ? 'approvals.answer' as const : 'sessions.read' as const
+  const capability = policyKind === 'owned' ? 'sessions.read' as const
+    : policyKind === 'task-route' ? 'approvals.request' as const : 'approvals.answer' as const
+  const route = { kind: 'host-route-param', routeId: 'room', param: 'sessionId' }
+  const authorityRequester = { kind: 'approval-authority-requester-route', requester: route }
+  const declarationScope = policyKind === 'owned' ? {} : policyKind === 'literal' ? { sessionIds: ['session-a'] }
+    : policyKind === 'authority' ? { authorityRequester }
+    : policyKind === 'task-route' ? { sessionIds: route, task: { kind: 'agent-task-command', commandId: 'send' } }
+    : { authorityRequester, taskRequester: { kind: 'agent-task-command', commandId: 'send' } }
+  const task = policyKind === 'task-route' || policyKind === 'task-authority'
   const manifest = {
-    $schema: CORDISX_PLUGIN_MANIFEST_SCHEMA_V6,
-    schemaVersion: 6 as const,
+    $schema: task ? CORDISX_PLUGIN_MANIFEST_SCHEMA_V12 : policyKind === 'authority'
+      ? CORDISX_PLUGIN_MANIFEST_SCHEMA_V8 : CORDISX_PLUGIN_MANIFEST_SCHEMA_V6,
+    schemaVersion: task ? 12 : policyKind === 'authority' ? 8 : 6,
     id: identity.id,
     services: [],
-    capabilities: [{ name: capability, required: policyKind === 'owned', scope: policyKind === 'owned' ? {} : { sessionIds: ['session-a'] } }],
+    capabilities: [{ name: capability, required: policyKind === 'owned', scope: declarationScope }],
   }
   const update = agentRuntimePolicyRecord({
     profileId,
@@ -76,8 +93,8 @@ it.each(['literal', 'owned'] as const)('synchronizes an owner-approved %s Sessio
   const sessions = { suspendMutationsForCurrentWrite: async () => writes, hasAdmittedPeer: () => true }
   const nativeBroker = new PermissionBroker(new MemoryPermissionPolicyStore(), { request: async () => 'deny' })
   const webBroker = new PermissionBroker(new MemoryPermissionPolicyStore(), { request: async () => 'deny' })
-  nativeBroker.register(identity, manifest, { pluginId: identity.id, moduleGeneration: 'module-1' })
-  webBroker.register(webIdentity, manifest, { pluginId: identity.id, moduleGeneration: 'module-1' })
+  nativeBroker.register(identity, normalizePluginManifest(manifest, identity.id), { pluginId: identity.id, moduleGeneration: 'module-1' })
+  webBroker.register(webIdentity, normalizePluginManifest(manifest, identity.id), { pluginId: identity.id, moduleGeneration: 'module-1' })
   try {
     const opened = (await native.open({ pid: 123, processStartedAt: 'fixture' }))!
     expect(await native.admit(opened.sessionId, opened.grant)).toBe(true)

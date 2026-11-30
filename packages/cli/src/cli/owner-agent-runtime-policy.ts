@@ -4,7 +4,9 @@ import type { CordisXPermissionPolicyRecordV4 } from '../permission-contracts.js
 import { normalizePermissionPolicyRecordV4 } from '../permission-model-v4.js'
 import { normalizePluginManifest } from '../renderer/platform/platform-manifest.js'
 import {
+  agentPolicySessionRoute,
   isAgentRuntimePermission,
+  isApprovalAuthorityRequesterRouteScope,
   isHostRouteSessionScopeBinding,
 } from '../renderer/platform/platform-permission-types.js'
 import { attachmentEqual } from '../launcher/renderer-lifecycle-peer.js'
@@ -25,17 +27,14 @@ export function ownerAgentRuntimePolicyScope(input: {
     const scope = declaration.scope as Record<string, unknown>
     const ids = scope.sessionIds
     const selected = record.key.scope.sessionIds
-    if (
-      !Array.isArray(selected) || selected.length !== 1 || scope.task !== undefined
-      || scope.taskRequester !== undefined || scope.authorityRequester !== undefined
-    ) return undefined
-    const kind = Array.isArray(ids) && ids.includes(selected[0])
+    if (!Array.isArray(selected) || selected.length !== 1) return undefined
+    const route = agentPolicySessionRoute(record.key.capability, scope)
+    const kind = Array.isArray(ids) && ids.includes(selected[0]) && scope.task === undefined
+        && scope.taskRequester === undefined && scope.authorityRequester === undefined
       ? 'literal'
-      : ids && typeof ids === 'object' && !Array.isArray(ids)
-          && (ids as Record<string, unknown>).kind === 'host-route-param'
-          && (ids as Record<string, unknown>).param === 'sessionId'
+      : route && isHostRouteSessionScopeBinding(ids)
       ? 'route'
-      : ids === undefined && record.key.capability !== 'agents.create'
+      : route && (ids === undefined || isApprovalAuthorityRequesterRouteScope(scope.authorityRequester))
       ? 'owned'
       : undefined
     if (!kind) return undefined
@@ -63,10 +62,7 @@ export function ownerHasAgentSessionPolicy(manifestValue: unknown, pluginId: str
     return manifest.schemaVersion !== 1 && manifest.capabilities.some(item => {
       if (!isAgentRuntimePermission(item.name)) return false
       const scope = item.scope as Record<string, unknown>
-      return (isHostRouteSessionScopeBinding(scope.sessionIds)
-        || scope.sessionIds === undefined && item.name !== 'agents.create')
-        && scope.task === undefined
-        && scope.taskRequester === undefined && scope.authorityRequester === undefined
+      return agentPolicySessionRoute(item.name, scope) !== undefined
     })
   } catch {
     return false

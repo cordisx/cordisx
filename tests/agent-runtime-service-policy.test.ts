@@ -1,7 +1,94 @@
 import { expect, it, vi } from 'vitest'
 import { agentRuntimePolicyRecord } from '../packages/cli/src/agent-runtime-policy.js'
 import { CORDISX_PLUGIN_MANIFEST_SCHEMA_V6 } from '../packages/cli/src/permission-contracts.js'
-import { MemoryPermissionPolicyStore, PermissionBroker } from '../packages/cli/src/renderer/platform.js'
+import { CORDISX_PLUGIN_MANIFEST_SCHEMA_V12 } from '../packages/cli/src/runtime-exact-request-permissions.js'
+import {
+  MemoryPermissionPolicyStore,
+  normalizePluginManifest,
+  PermissionBroker,
+} from '../packages/cli/src/renderer/platform.js'
+
+it('synchronizes route-bound approval authority policies without granting an inactive route', async () => {
+  const identity = { source: 'file:///fixture', id: 'plugin' }
+  const routeSelector = { kind: 'host-route-param', routeId: 'room', param: 'sessionId' }
+  const manifest = normalizePluginManifest({
+    $schema: CORDISX_PLUGIN_MANIFEST_SCHEMA_V12,
+    schemaVersion: 12,
+    id: identity.id,
+    services: [],
+    capabilities: [{
+      name: 'approvals.answer',
+      required: false,
+      scope: {
+        authorityRequester: { kind: 'approval-authority-requester-route', requester: routeSelector },
+        taskRequester: { kind: 'agent-task-command', commandId: 'send' },
+      },
+    }],
+  }, identity.id)
+  const native = new PermissionBroker(new MemoryPermissionPolicyStore(), { request: async () => 'allow-once' })
+  const web = new PermissionBroker(new MemoryPermissionPolicyStore(), { request: async () => 'deny' })
+  const artifact = { version: '1.0.0', integrity: `sha256:${'c'.repeat(64)}` as const }
+  for (const broker of [native, web]) {
+    broker.register(identity, manifest, { pluginId: identity.id, moduleGeneration: 'module-1' }, undefined, artifact)
+    broker.observeOwnerAgentSessions(identity, ['requester', 'authority'])
+  }
+  const route = {
+    kind: 'host-route' as const,
+    active: true as const,
+    owner: { pluginId: identity.id, source: identity.source },
+    routeId: 'room',
+    routeInstanceId: 'route-1',
+    path: '/room/requester',
+    params: { sessionId: 'requester' },
+  }
+  const connection = { connectionId: 'fixture', generation: 1 }
+  const request = {
+    identity,
+    capability: 'approvals.answer' as const,
+    sessionId: 'authority',
+    scopeSource: route,
+    connection,
+  }
+  const once = vi.fn(async () => true)
+  native.bindOwnerAgentRuntimeOnce(once)
+  native.replaceAgentRuntimeConnection(connection)
+  native.replaceAgentRuntimeRouteScope(route)
+  const lease = (await native.authorizeAgentRuntime(request)).lease!
+  expect(lease).toBeDefined()
+  expect(once).toHaveBeenCalledWith(expect.objectContaining({
+    record: expect.objectContaining({ key: expect.objectContaining({ scope: { sessionIds: ['authority'] } }) }),
+  }))
+  const denied = agentRuntimePolicyRecord({
+    profileId: 'default',
+    identity: { pluginId: identity.id, source: identity.source },
+    capability: 'approvals.answer',
+    sessionId: 'authority',
+    policy: 'deny-persistent',
+  })
+  for (const broker of [native, web]) {
+    expect(
+      await broker.adoptOwnerScopedAgentRuntimePolicy({
+        requestId: 'authority-policy',
+        origin: false,
+        identity,
+        moduleGeneration: 'module-1',
+        expected: [],
+        updates: [denied],
+        candidate: [denied],
+      }),
+    ).toBe(true)
+    expect(broker.snapshots()).toContainEqual(expect.objectContaining({
+      capability: 'approvals.answer',
+      scope: { sessionIds: ['authority'] },
+      policy: 'deny',
+    }))
+  }
+  expect(native.isAgentRuntimeLeaseActive(identity, lease.leaseId)).toBe(false)
+  expect((await native.authorizeAgentRuntime(request)).authorized).toBe(false)
+  expect((await web.authorizeAgentRuntime(request)).authorized).toBe(false)
+  native.dispose()
+  web.dispose()
+})
 
 it('adopts an owner-confirmed exact Session approval policy and fences older leases', async () => {
   const identity = { source: 'file:///fixture', id: 'plugin' }

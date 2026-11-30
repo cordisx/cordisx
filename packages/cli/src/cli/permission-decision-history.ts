@@ -13,8 +13,8 @@ import {
 import { domPermissionAuthorizationKeyV3, normalizePermissionPolicyRecordV3 } from '../permission-model-v3.js'
 import { normalizePermissionPolicyRecordV2, permissionSecurityFingerprint } from '../permission-model-v2.js'
 import {
+  agentPolicySessionRoute,
   isAgentRuntimePermission,
-  isHostRouteSessionScopeBinding,
   manifestDeclarationsV2,
   manifestHostDomDeclarationsV4,
 } from '../renderer/platform/platform-permission-types.js'
@@ -46,13 +46,10 @@ export async function withDeclaredAgentRuntimeAskPolicies(
   for (const declaration of normalized.capabilities) {
     if (!isAgentRuntimePermission(declaration.name)) continue
     const scope = declaration.scope as Record<string, unknown>
-    if (scope.task !== undefined || scope.taskRequester !== undefined || scope.authorityRequester !== undefined) {
-      continue
-    }
-    const ids = Array.isArray(scope.sessionIds)
+    const ids = Array.isArray(scope.sessionIds) && scope.task === undefined && scope.taskRequester === undefined
+        && scope.authorityRequester === undefined
       ? scope.sessionIds
-      : isHostRouteSessionScopeBinding(scope.sessionIds)
-          || scope.sessionIds === undefined && declaration.name !== 'agents.create'
+      : agentPolicySessionRoute(declaration.name, scope) !== undefined
       ? ownerSessions
       : []
     for (const sessionId of ids) {

@@ -16,6 +16,7 @@ import type { StandaloneDomPolicyAdoption } from '../../standalone-permission-co
 
 import { object } from './platform-manifest.js'
 import {
+  agentPolicySessionRoute,
   AgentRuntimeAuthorization,
   AgentRuntimeConnection,
   agentRuntimeIdentityKey,
@@ -77,14 +78,7 @@ export abstract class PlatformAgentRuntimeBroker extends PlatformPermissionBroke
     for (const declaration of registration.manifest.capabilities) {
       if (!isAgentRuntimePermission(declaration.name)) continue
       const scope = declaration.scope as Record<string, unknown>
-      if (
-        scope.task !== undefined || scope.taskRequester !== undefined || scope.authorityRequester !== undefined
-      ) continue
-      const route = isHostRouteSessionScopeBinding(scope.sessionIds)
-        ? scope.sessionIds.routeId
-        : scope.sessionIds === undefined && declaration.name !== 'agents.create'
-        ? `unbound:${declaration.name}`
-        : undefined
+      const route = agentPolicySessionRoute(declaration.name, scope)
       if (!route) continue
       const key = `${agentRuntimeIdentityKey({ source: identity.source, pluginId: identity.id })}\u0000${route}`
       if (!this.observedAgentRoutes.has(key) && this.observedAgentRoutes.size >= 256) {
@@ -110,17 +104,12 @@ export abstract class PlatformAgentRuntimeBroker extends PlatformPermissionBroke
     if (registration.manifest.schemaVersion === 1) return []
     const declaration = registration.manifest.capabilities.find(item => item.name === capability)
     const scope = declaration?.scope as Record<string, unknown> | undefined
+    if (!scope) return []
     if (
-      !scope || scope.task !== undefined || scope.taskRequester !== undefined || scope.authorityRequester !== undefined
-    ) {
-      return []
-    }
-    if (Array.isArray(scope.sessionIds)) return scope.sessionIds.filter(validAgentRuntimeSessionId)
-    const route = isHostRouteSessionScopeBinding(scope.sessionIds)
-      ? scope.sessionIds.routeId
-      : scope.sessionIds === undefined && capability !== 'agents.create'
-      ? `unbound:${capability}`
-      : undefined
+      Array.isArray(scope.sessionIds) && scope.task === undefined && scope.taskRequester === undefined
+      && scope.authorityRequester === undefined
+    ) return scope.sessionIds.filter(validAgentRuntimeSessionId)
+    const route = agentPolicySessionRoute(capability, scope)
     if (!route) return []
     const identity = registration.identity
     const key = `${agentRuntimeIdentityKey({ source: identity.source, pluginId: identity.id })}\u0000${route}`
@@ -419,12 +408,11 @@ export abstract class PlatformAgentRuntimeBroker extends PlatformPermissionBroke
         return Object.freeze({ authorized: false })
       }
       const scope = declaration.scope as Record<string, unknown>
-      const ownerEligible = scope.task === undefined && scope.taskRequester === undefined
-        && scope.authorityRequester === undefined
-        && (Array.isArray(declaredSessionIds) && declaredSessionIds.includes(input.sessionId)
-          || isHostRouteSessionScopeBinding(declaredSessionIds)
-          || declaredSessionIds === undefined && input.scopeSource.kind === 'host-exact'
-            && input.capability !== 'agents.create')
+      const ownerEligible = Array.isArray(declaredSessionIds) && declaredSessionIds.includes(input.sessionId)
+          && scope.task === undefined && scope.taskRequester === undefined && scope.authorityRequester === undefined
+        || input.scopeSource.kind === 'host-route' && agentPolicySessionRoute(input.capability, scope) !== undefined
+        || declaredSessionIds === undefined && input.scopeSource.kind === 'host-exact'
+          && agentPolicySessionRoute(input.capability, scope)?.startsWith('unbound:') === true
       const taskScope = input.scopeSource.kind === 'host-agent-task'
           || input.scopeSource.kind === 'host-agent-task-authority'
         ? input.scopeSource
