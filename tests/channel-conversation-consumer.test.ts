@@ -631,15 +631,30 @@ describe('persistent Channel chat consumer', () => {
     await f.consumer.receive('inbox:idle', message('om_idle', 'unrelated', source))
     await settle(f.consumer)
     expect(f.native.start).not.toHaveBeenCalled()
-    await f.consumer.receive('inbox:mention', message('om_mention', 'hello', source), true, false)
+    await f.consumer.receive('inbox:mention', message('om_mention', '@Bob what do you think?', source), true, false)
     await settle(f.consumer)
     expect(f.native.start).not.toHaveBeenCalled()
-    await f.consumer.receive('inbox:mention', message('om_mention', 'hello', source), true, true)
+    await f.consumer.receive('inbox:mention', message('om_mention', '@Bob what do you think?', source), true, true, {
+      mentions: [{ key: '@1', userId: 'ou_bob', name: 'Bob' }],
+    })
     await settle(f.consumer)
     expect(f.native.start).toHaveBeenCalledTimes(1)
+    const [, input, , , reply, context] = f.native.start.mock.calls[0] as unknown as unknown[]
+    expect(input).toMatchObject({ content: [{ type: 'text', text: '@Bob what do you think?' }] })
+    expect(context).toMatchObject({ mentionedBot: true, mentions: [{ name: 'Bob' }] })
+    expect(reply).toMatchObject({ enabled: false })
     expect(f.consumer.bindings()[0]?.sessionId).toBe(a)
     expect(f.runtime.notifyOnce).not.toHaveBeenCalled()
     expect(f.native.completion).toHaveBeenCalledWith(a, 'turn-1', false, false)
+  })
+  it('does not claim the bot was mentioned when the platform did not report it', async () => {
+    const f = await fixture(), source = channel('oc_one', 'direct')
+    await f.consumer.policySet({ enabled: true }, 0)
+    await f.consumer.bind({ channel: source, mode: 'deliver' }, a)
+    await f.consumer.receive('inbox:unmentioned', message('om_unmentioned', 'hello', source), false, true)
+    await settle(f.consumer)
+    const context = (f.native.start.mock.calls[0] as unknown as unknown[])[5]
+    expect(context).toMatchObject({ mentionedBot: false })
   })
   it('queues for a busy chat and unbinding suppresses queued and running replies', async () => {
     const f = await fixture()

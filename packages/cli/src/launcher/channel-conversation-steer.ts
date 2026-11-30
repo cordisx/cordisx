@@ -165,7 +165,8 @@ export async function steerChannelQueued(
       .catch(() => undefined) ?? channelMessageContext(message, record.addressing)
     const parent = await owner.store.mutate(state => claimChannelSteer(state, job.id))
     if (!parent?.turnId) return
-    const context = await owner.memoryContext?.(record, sessionId, baseContext) ?? baseContext
+    const enrichedContext = await owner.memoryContext?.(record, sessionId, baseContext) ?? baseContext
+    const context = { ...enrichedContext, mentionedBot: record.mentionedBot === true }
     const targetTurn = parent.turnId
     const captured = owner.store.snapshot(), binding = job.bindingId ? captured.bindings[job.bindingId] : undefined
     const defaults = channelReplyDefaults(captured.policy, event, binding)
