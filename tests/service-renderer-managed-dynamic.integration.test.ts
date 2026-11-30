@@ -1,9 +1,13 @@
 import { randomBytes } from 'node:crypto'
+import { mkdir, readdir } from 'node:fs/promises'
+import path from 'node:path'
 import { expect, it, vi } from 'vitest'
 import { allowedDecisionV4 } from '../packages/cli/src/launcher/plugin-lifecycle-model.js'
+import { removeStagedPluginPackage } from '../packages/cli/src/launcher/plugin-package.js'
 import { RendererAttachmentRejected } from '../packages/cli/src/launcher/renderer-lifecycle-peer.js'
 import type { ServiceRendererPrivateGraph } from '../packages/cli/src/cli/service-renderer-projection.js'
 import { fixture } from './fixtures/service-renderer-bootstrap-fixture.js'
+import { stageServiceModePlugin } from './fixtures/service-mode-plugin.js'
 import { request } from './suites/plugin-lifecycle.fixtures.js'
 
 const secret = () => randomBytes(32).toString('hex')
@@ -39,6 +43,7 @@ it.each(['commit', 'rollback'] as const)(
     let candidateSubscription = ''
     let candidateClosed: Promise<unknown> | undefined
     let candidateGeneration = ''
+    let offlineHome: string | undefined
     const methods: string[] = []
     const acknowledgements: unknown[] = []
     const peerErrors: string[] = []
@@ -234,7 +239,66 @@ it.each(['commit', 'rollback'] as const)(
         ),
       ).toMatchObject({ status: 'ok', value: { ok: true } })
       expect(await candidateClosed).toMatchObject({ status: 'ok', value: { ok: true } })
+      offlineHome = path.join(f.root, 'offline-package-home')
+      await mkdir(offlineHome)
+      await stageServiceModePlugin(
+        f.root,
+        offlineHome,
+        f.profileId,
+        true,
+        'https://example.test/new-service',
+        'export function apply() {}',
+        { pluginId: 'fixture-extra' },
+      )
+      const installRevision = f.lifecycle.snapshot().active.revision
+      const inspected = await f.coordinator.handle({
+        ...request(
+          { kind: 'inspect-local', sourceDirectory: path.join(f.root, 'fixture-extra') },
+          installRevision,
+          f.generation,
+        ),
+        profileId: f.profileId,
+      })
+      expect(inspected.outcome).toBe('planned')
+      const installReview = {
+        requestId: 'install-fixture-extra',
+        profileId: f.profileId,
+        runtimeGeneration: f.generation,
+        expectedRevision: installRevision,
+        target: { kind: 'candidate' as const, candidateId: inspected.candidateId! },
+      }
+      const installPlan = (await f.coordinator.permissionReviewPlanV4(installReview))!
+      const installed = await f.coordinator.applyPermissionReviewV4({
+        ...installReview,
+        decision: allowedDecisionV4(installPlan),
+      })
+      expect(installed, JSON.stringify(installed)).toMatchObject({ outcome: 'applied' })
+      expect(f.lifecycle.snapshot().active.plugins.find(item => item.id === 'fixture-extra')?.enabled).toBe(true)
+      expect(await f.call({ action: 'status' })).toMatchObject({ value: { current: true } })
+      expect(
+        await f.sessions.call(
+          f.invocation,
+          'managed-service-ui',
+          JSON.stringify({
+            version: 1,
+            token: stageAlias,
+            requestId: 'installed-unsubscribe',
+            operation: 'unsubscribe',
+            serviceId: 'gateway',
+            scope: { profileId: f.profileId, runtimeGeneration: f.generation, pluginGeneration: candidateGeneration },
+            binding: candidateBinding,
+            subscriptionId: candidateSubscription,
+          }),
+        ),
+      ).toMatchObject({ status: 'ok', value: { ok: true } })
+      expect(await candidateClosed).toMatchObject({ status: 'ok', value: { ok: true } })
     } finally {
+      if (offlineHome) {
+        const digests = await readdir(path.join(offlineHome, 'packages', 'sha256')).catch(() => [])
+        await Promise.all(
+          digests.map(async digest => await removeStagedPluginPackage(offlineHome!, `sha256:${digest}`)),
+        )
+      }
       await f.close()
       await pump
     }
