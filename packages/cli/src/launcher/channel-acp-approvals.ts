@@ -33,6 +33,7 @@ interface Pending {
   readonly sessionId: string
   readonly turnId: string
   readonly itemId: string
+  readonly description: string
   readonly options: RequestPermissionRequest['options']
   readonly finish: (response: RequestPermissionResponse) => void
 }
@@ -83,7 +84,14 @@ export class ChannelAcpApprovals {
       }
       const timer = setTimeout(cancelled, 10 * 60_000)
       timer.unref()
-      this.pending.set(reference, { sessionId, turnId, itemId, options: request.options, finish })
+      this.pending.set(reference, {
+        sessionId,
+        turnId,
+        itemId,
+        description: toolDescription(request.toolCall),
+        options: request.options,
+        finish,
+      })
       signal.addEventListener('abort', cancelled, { once: true })
       if (signal.aborted) return cancelled()
       this.emit({
@@ -116,6 +124,40 @@ export class ChannelAcpApprovals {
     entry.finish({ outcome: { outcome: 'selected', optionId: matches[0]!.optionId } })
     this.submitted.set(reference, { sessionId: entry.sessionId, turnId: entry.turnId, itemId: entry.itemId })
     this.emit({ event: 'answered', reference })
+    return { status: 'submitted' as const }
+  }
+
+  list(sessionId: string) {
+    return [...this.pending.entries()].filter(([, entry]) => entry.sessionId === sessionId).map((
+      [reference, entry],
+    ) => ({
+      reference,
+      sessionId: entry.sessionId,
+      turnId: entry.turnId,
+      itemId: entry.itemId,
+      description: entry.description,
+      options: entry.options.map(option => ({ optionId: option.optionId, kind: option.kind, name: option.name })),
+    }))
+  }
+
+  /** Deliver exactly one option actually offered by the native runtime. */
+  answerOption(sessionId: string, reference: string, optionId: string) {
+    const entry = this.pending.get(reference)
+    if (!entry || entry.sessionId !== sessionId) return { status: 'expired' as const }
+    if (entry.options.filter(option => option.optionId === optionId).length !== 1) {
+      return { status: 'rejected' as const, reason: 'approval-option-unavailable' }
+    }
+    entry.finish({ outcome: { outcome: 'selected', optionId } })
+    this.submitted.set(reference, { sessionId: entry.sessionId, turnId: entry.turnId, itemId: entry.itemId })
+    this.emit({ event: 'answered', reference })
+    return { status: 'submitted' as const }
+  }
+
+  cancelRequest(sessionId: string, reference: string) {
+    const entry = this.pending.get(reference)
+    if (!entry || entry.sessionId !== sessionId) return { status: 'expired' as const }
+    entry.finish({ outcome: { outcome: 'cancelled' } })
+    this.emit({ event: 'cancelled', reference })
     return { status: 'submitted' as const }
   }
 

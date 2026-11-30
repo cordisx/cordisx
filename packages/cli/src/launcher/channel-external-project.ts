@@ -3,6 +3,7 @@ import type { ChannelExternalSession } from './channel-external-records.js'
 import type { ChannelTaskPatch } from './channel-task-config.js'
 import { type ChatExecutionSettings, mergeChatExecutionSettings } from '../chat-execution-settings.js'
 import type { ChatExecutionPreferences } from './chat-execution-preferences.js'
+import { channelClaudeEffort } from './channel-acp-effort.js'
 
 export async function channelConfigurationRevision(
   configuration: CodexChatConfiguration | undefined,
@@ -41,7 +42,10 @@ export async function validateChannelTaskConfiguration(input: {
     if (!['agy', 'dsh', 'claude-code'].includes(settings.runtime) || !input.available) {
       throw new Error('EXTERNAL_RUNTIME_UNAVAILABLE')
     }
-    if (settings.fast === true || settings.effort && settings.effort !== 'inherit') {
+    if (
+      settings.fast === true || settings.effort && settings.effort !== 'inherit'
+        && (settings.runtime !== 'claude-code' || !channelClaudeEffort(settings.effort))
+    ) {
       throw new Error('EXTERNAL_SETTINGS_UNAVAILABLE')
     }
   } else if (settings.fast !== undefined && !input.configuration) {

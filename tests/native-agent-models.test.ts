@@ -10,6 +10,9 @@ import {
   NativeAgentModelSelectionRejected,
   startNativeAgentModelsServer,
 } from '../packages/cli/src/launcher/native-agent-models.js'
+import { SessionTurnControl } from '../packages/cli/src/launcher/session-turn-control.js'
+import { SessionEventLog } from '../packages/cli/src/launcher/session-event-log.js'
+import { SessionNativeOperations } from '../packages/cli/src/launcher/session-native-operations.js'
 
 function fixture() {
   const authority = {
@@ -39,6 +42,40 @@ function fixture() {
 const target = { threadId: 'target-thread', providerId: 'configured', model: 'shared-model' }
 
 describe('Agent model-provider tools', () => {
+  it('requires a known local source and rechecks authority for exact-turn control', async () => {
+    const f = fixture()
+    let blocked = false
+    const guard = vi.fn(async () => blocked ? { status: 'rejected', reason: 'not-allowed' } : undefined)
+    const status = vi.fn(async () => ({ status: 'active', turnId: 'turn' }))
+    const control = vi.fn(async (_args: unknown, source: string, beforeEffect: () => Promise<boolean>) => {
+      blocked = true
+      return { source, permitted: await beforeEffect() }
+    })
+    const handler = createNativeAgentModelsHandler({
+      ...f.authority,
+      sessionTurns: { status, control },
+      sessionTurnGuard: guard,
+    })
+    const args = { runtime: 'codex', sessionId: 'target', turnId: 'turn', action: 'interrupt', operationId: 'op' }
+    expect(await handler('session-turn:control', args)).toMatchObject({ reason: 'session-turn-source-unavailable' })
+    expect(
+      await handler('session-turn:control', args, { 'cordisx/channelContext': 'channel', 'openai/threadId': 'source' }),
+    )
+      .toMatchObject({ reason: 'session-turn-source-unavailable' })
+    expect(control).not.toHaveBeenCalled()
+    expect(
+      await handler('session-turn:status', { runtime: 'codex', sessionId: 'target' }, { 'openai/threadId': 'source' }),
+    )
+      .toEqual({ status: 'active', turnId: 'turn' })
+    expect(await handler('session-turn:control', args, { 'openai/threadId': 'source' }))
+      .toEqual({ source: 'source', permitted: false })
+    expect(control).toHaveBeenCalledOnce()
+    expect(guard).toHaveBeenCalledTimes(3)
+    expect(await handler('capabilities', {})).toMatchObject({
+      capabilities: { sessionTurnControl: { codex: true, claude: false, agy: false, dsh: false } },
+    })
+  })
+
   it('checks source authority before forwarding explicit session execution settings', async () => {
     const f = fixture(), sessions = vi.fn(async () => ({ status: 'started' }))
     const guard = vi.fn(async (_input: unknown, metadata: unknown) =>
@@ -314,6 +351,15 @@ describe('Agent model-provider tools', () => {
         'codex_chat_defaults_set',
         'model_services_read',
         'model_services_save',
+        'session_list',
+        'session_read',
+        'session_watch',
+        'session_create',
+        'session_update',
+        'session_manage',
+        'session_send',
+        'session_interrupt',
+        'session_requests',
         'channel_continuation_takeover_ready',
         'channel_continuation_history',
         'channel_continuation_checkpoint',
@@ -346,6 +392,10 @@ describe('Agent model-provider tools', () => {
         })
       expect(advertised.find((tool: any) => tool.name === 'channel_remote_history').inputSchema.required)
         .toEqual(['account', 'conversationId', 'kind', 'startTime', 'endTime'])
+      expect(
+        advertised.find((tool: any) => tool.name === 'channel_task_settings_set')
+          .inputSchema.properties.settings.properties.runtime.enum,
+      ).toEqual(['codex', 'claude-code', 'agy', 'dsh'])
       const channelSendSchema = advertised.find((tool: any) => tool.name === 'channel_send').inputSchema
       expect(channelSendSchema.properties.target.properties.replyMode.enum).toEqual(['conversation', 'reply', 'thread'])
       expect(advertised.find((tool: any) => tool.name === 'channel_reply_mode').inputSchema.required)
@@ -377,6 +427,44 @@ describe('Agent model-provider tools', () => {
       })
       expect(stderr).toBe('')
       const taskAuthority: NativeAgentModelsAuthority = f.authority
+      const nativeRequest = vi.fn(async (method: string, params: Readonly<Record<string, unknown>>) => {
+        if (method === 'thread/read') return { thread: { id: params.threadId, status: { type: 'active' } } }
+        if (method === 'thread/turns/list') return { data: [{ id: 'turn', status: 'inProgress' }] }
+        if (method === 'turn/steer') return { turnId: 'turn' }
+        throw new Error('unexpected method')
+      })
+      taskAuthority.sessionTurns = new SessionTurnControl({ nativeRequest })
+      const eventLog = new SessionEventLog({
+        subscribeSessionEvents: () => () => {},
+        respondSessionRequest: async () => ({}),
+      })
+      taskAuthority.sessionTools = new SessionNativeOperations(
+        { nativeRequest },
+        taskAuthority.controller,
+        taskAuthority.catalog,
+        eventLog,
+      )
+      const observed = await request(61, 'tools/call', {
+        name: 'session_read',
+        arguments: { runtime: 'codex', sessionId: 'target', view: 'turn-status' },
+        _meta: { 'openai/threadId': 'source' },
+      })
+      expect(JSON.parse(observed.content[0].text)).toMatchObject({ status: 'active', turnId: 'turn' })
+      const steered = await request(62, 'tools/call', {
+        name: 'session_send',
+        arguments: {
+          runtime: 'codex',
+          sessionId: 'target',
+          turnId: 'turn',
+          mode: 'steer',
+          operationId: 'unique-operation',
+          params: { input: [{ type: 'text', text: 'Follow the revised instruction.' }] },
+        },
+        _meta: { 'openai/threadId': 'source' },
+      })
+      expect(JSON.parse(steered.content[0].text)).toMatchObject({ status: 'accepted', origin: 'agent-delegated' })
+      expect(nativeRequest.mock.calls.filter(call => call[0] === 'turn/steer')).toHaveLength(1)
+      eventLog.close()
       taskAuthority.execution = vi.fn(async (operation, input, metadata) => ({
         status: 'ok',
         operation,

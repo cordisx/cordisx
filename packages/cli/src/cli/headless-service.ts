@@ -49,6 +49,9 @@ import { codexThreadMetadata } from '../launcher/agent-bridge-codex-history.js'
 import { createServiceApprovalObserver, ServiceApprovalRegistry } from '../launcher/service-approval-registry.js'
 import { RuntimeApprovalJournal } from './runtime-approval-journal.js'
 import type { NativeBridgeMethod } from '../launcher/native-submission-control-server.js'
+import { headlessAgentSessions } from '../launcher/headless-agent-sessions.js'
+import { HEADLESS_SESSION_TOOLS, headlessSessionToolCall } from '../launcher/headless-session-dynamic-tools.js'
+import { headlessDynamicToolsAvailable } from '../launcher/headless-dynamic-capability.js'
 
 const execFileAsync = promisify(execFile)
 
@@ -380,6 +383,7 @@ export async function startHeadlessService(input: {
     let catalog: Awaited<ReturnType<typeof prepareHeadlessStaticCatalog>>
     let reviewCatalog: Awaited<ReturnType<typeof prepareApprovalReviewCatalog>>
     let configuredRecoveryAvailable = false, forceNativeOpenAiForRecovery = false, resourcesPrepared = false
+    let dynamicToolsAvailable = false
     let backendStart: Promise<NonNullable<typeof backend>> | undefined
     let backendInstance: string | undefined
     let retiredBackend = Promise.resolve()
@@ -409,6 +413,12 @@ export async function startHeadlessService(input: {
         })).stdout.trim()
         executableMissing = false
       }
+      dynamicToolsAvailable = await headlessDynamicToolsAvailable({
+        executable: input.codexExecutable,
+        cwd: input.cwd,
+        home: input.userHome,
+        environment: input.environment,
+      })
       if (availableServices.length > 0) {
         const projection = await projectModelServicesToCodex(availableServices, input.codexHome)
         if (projection.providerIds.length !== availableServices.length) {
@@ -483,7 +493,9 @@ export async function startHeadlessService(input: {
       }
     }
     let native: ChannelNativeSessions | undefined
+    let chatConfiguration: CodexChatConfiguration | undefined
     let channelTools: ChannelConversationTools | undefined
+    let agentSessions: ReturnType<typeof headlessAgentSessions> | undefined
     let logicalHistory: ((params: unknown) => Promise<unknown>) | undefined
     let guardNativeSource: ((method: string, params: Readonly<Record<string, unknown>>) => () => void) | undefined
     let guardNativeHandoff: ((method: string, params: Readonly<Record<string, unknown>>) => void) | undefined
@@ -516,14 +528,26 @@ export async function startHeadlessService(input: {
               method === 'item/tool/call'
                 ? native?.isPreparing(String((params as { threadId?: unknown })?.threadId ?? ''))
                   ? handlePreparationToolCall(params, native, channelTools)
-                  : logicalHistory?.(params)
-                    ?? { success: false, contentItems: [{ type: 'inputText', text: '{"status":"unavailable"}' }] }
+                  : (async () =>
+                    await headlessSessionToolCall(params, (operation, value, metadata) =>
+                      agentSessions?.call(operation, value, metadata)
+                        ?? Promise.resolve({ status: 'unavailable', reason: 'session-operations-unavailable' }))
+                      ?? await logicalHistory?.(params)
+                      ?? { success: false, contentItems: [{ type: 'inputText', text: '{"status":"unavailable"}' }] })()
                 : authority.request(method, params, id),
             onDispatch: (operationId, threadId, turnId) => native?.observedDispatch(operationId, threadId, turnId),
             preparationTools: operationId =>
               version === 'codex-cli 0.167.0-alpha.3.2' && native?.isPreparationOperation(operationId)
                 ? CHANNEL_PREPARATION_TOOLS
+                : dynamicToolsAvailable && operationId.startsWith('channel:')
+                ? HEADLESS_SESSION_TOOLS
                 : undefined,
+            prepareProject: async (projectId, readOnly) => {
+              if (!chatConfiguration) throw new Error('PROJECT_AUTHORITY_UNAVAILABLE')
+              return await chatConfiguration.prepareProject(projectId, readOnly)
+            },
+            bindCreatedProject: async (threadId, projectId) =>
+              await chatConfiguration?.bindCreatedProject(threadId, projectId) ?? false,
             nativeRequest: async (method, params, next) => {
               const release = guardNativeSource?.(method, params)
               let effectPossible = false, settled = false
@@ -623,7 +647,7 @@ export async function startHeadlessService(input: {
     cleanup.push(() => platform.close())
     const workspace = input.environment.CORDISX_CHANNEL_WORKSPACE
     const headlessProjects = workspace ? await HeadlessProjectCatalog.open(workspace) : undefined
-    const chatConfiguration = await CodexChatConfiguration.open({
+    chatConfiguration = await CodexChatConfiguration.open({
       preferences: authority.execution!,
       ...(headlessProjects
         ? {
@@ -664,6 +688,12 @@ export async function startHeadlessService(input: {
           CLAUDE_CONFIG_DIR: externalHome.claudeHome,
         },
         agyAppDataDir: externalHome.agyAppDataDir,
+        channel: (operation, value, metadata) =>
+          channelTools?.call(operation, value, metadata)
+            ?? Promise.resolve({ status: 'unavailable', code: 'CHANNEL_UNAVAILABLE' }),
+        sessionTools: (operation, value, metadata) =>
+          agentSessions?.call(operation, value, metadata)
+            ?? Promise.resolve({ status: 'unavailable', reason: 'session-operations-unavailable' }),
       },
       get nativeVersion() {
         return version
@@ -723,6 +753,18 @@ export async function startHeadlessService(input: {
     )
     cleanup.push(async () => unsubscribeApprovals?.())
     cleanup.push(() => native!.close())
+    agentSessions = headlessAgentSessions({
+      home: input.homeDir,
+      profile: input.profileId,
+      configPath: input.configPath,
+      environment: input.environment,
+      execution: authority.execution!,
+      configuration: chatConfiguration,
+      native: () => native,
+      tools: () => channelTools,
+      closed: () => closing !== undefined,
+    })
+    cleanup.push(() => agentSessions!.close())
     const channel = await createConfiguredChannelConsumer({
       service,
       homeDir: input.homeDir,

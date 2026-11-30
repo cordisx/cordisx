@@ -118,6 +118,12 @@ export async function selectChannelCreationModel(input: {
     signal?: AbortSignal,
     beforeProbe?: () => Promise<boolean>,
   ) => Promise<import('./channel-model-connectivity.js').ChannelConnectivityEvidence>
+  readonly externalEvidence?: (
+    runtime: import('./channel-external-records.js').ChannelExternalRuntime,
+    candidate: ChannelModelCandidate,
+    signal?: AbortSignal,
+    beforeProbe?: () => Promise<boolean>,
+  ) => Promise<import('./channel-model-connectivity.js').ChannelConnectivityEvidence>
   readonly signal: AbortSignal
   readonly event: ChannelEventRef
   readonly jobId: string
@@ -155,9 +161,9 @@ export async function selectChannelCreationModel(input: {
     ...(globalDefault !== undefined ? { globalDefault } : {}),
   })
   const defaults = channelTaskDefaults(captured.taskConfig, captured.policy, event, globalDefault)
-  if (defaults.runtime && defaults.runtime !== 'codex') {
-    // The existing probes speak Codex Responses and cannot prove health for
-    // an ACP runtime. Do not silently bypass an operator's priority policy.
+  const runtime = defaults.runtime && defaults.runtime !== 'codex' ? defaults.runtime : undefined
+  if (runtime && !input.externalEvidence) {
+    // Never use a Codex-specific probe as evidence for an external runtime.
     if (!input.continuing && captured.modelPriority.candidates.length) {
       const selectionCurrent = await current()
       await store.mutate(state => {
@@ -181,6 +187,14 @@ export async function selectChannelCreationModel(input: {
     }
     return ready(await tasks.defaults(event, globalDefault))
   }
+  const evidence = runtime && input.externalEvidence
+    ? (candidate: ChannelModelCandidate, signal?: AbortSignal, before?: () => Promise<boolean>) =>
+      input.externalEvidence!(runtime, candidate, signal, before)
+    : input.evidence
+  const preflight = runtime && evidence
+    ? async (candidate: ChannelModelCandidate, signal?: AbortSignal, before?: () => Promise<boolean>) =>
+      await evidence(candidate, signal, before) === 'healthy'
+    : input.preflight
   const priority = !input.continuing ? captured.modelPriority : undefined
   if (!priority?.candidates.length) return ready(await tasks.defaults(event, globalDefault))
   const fence = {
@@ -195,11 +209,11 @@ export async function selectChannelCreationModel(input: {
     const position = candidates.findIndex(candidate =>
       candidate.providerId === initial.providerId && candidate.model === initial.model
     )
-    if (!input.evidence || !initial.providerId || !initial.model) {
+    if (!evidence || !initial.providerId || !initial.model) {
       return ready(initial)
     }
     const candidate = { providerId: initial.providerId, model: initial.model }
-    const evidence = await input.evidence(
+    const initialEvidence = await evidence(
       candidate,
       input.signal,
       current,
@@ -210,7 +224,7 @@ export async function selectChannelCreationModel(input: {
       })
       return { state: 'stop' }
     }
-    if (evidence !== 'unavailable') return ready(initial, fence)
+    if (initialEvidence !== 'unavailable') return ready(initial, fence)
     // If a default is absent from the list, it still stays first while healthy;
     // only an explicit failure permits considering the configured candidates.
     candidates = position < 0 ? candidates : candidates.slice(position + 1)
@@ -235,20 +249,14 @@ export async function selectChannelCreationModel(input: {
         throw error
       }
       if (!await current()) break
-      if (
-        !input.preflight || !await input.preflight(
-          candidate,
-          input.signal,
-          current,
-        )
-      ) continue
-      if (
-        requireHealthyFallback && (!input.evidence || await input.evidence(
-              candidate,
-              input.signal,
-              current,
-            ) !== 'healthy')
-      ) continue
+      if (requireHealthyFallback && runtime) {
+        if (!evidence || await evidence(candidate, input.signal, current) !== 'healthy') continue
+      } else {
+        if (!preflight || !await preflight(candidate, input.signal, current)) continue
+        if (requireHealthyFallback && (!evidence || await evidence(candidate, input.signal, current) !== 'healthy')) {
+          continue
+        }
+      }
       settings = selection
       break
     }

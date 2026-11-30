@@ -3,6 +3,8 @@ import type { StartupProviderAdmission } from './startup-provider-admission.js'
 import { parseModelReasoningCapabilities } from '../model-reasoning-capabilities.js'
 import { callerThreadId } from './agent-bridge-context.js'
 import { dispatchCodexSettings } from './codex-settings-dispatch.js'
+import { dispatchUnifiedSession } from './unified-session-dispatch.js'
+import type { SessionNativeOperations } from './session-native-operations.js'
 import { bridgeFailure } from './agent-bridge-contract.js'
 import { randomBytes } from 'node:crypto'
 import { chmod, mkdtemp, rm, writeFile } from 'node:fs/promises'
@@ -44,6 +46,16 @@ export interface NativeAgentModelsAuthority {
   createTask?(input: unknown, metadata: unknown): Promise<unknown>
   /** Cross-app session tools through the CordisX agent bridge; `app` names the target. */
   sessions?(app: SessionApp, operation: SessionOperation, input: unknown, metadata?: unknown): Promise<unknown>
+  /** Exact-turn control on this Desktop's native connection; never resumes a target. */
+  sessionTurns?: {
+    status(input: unknown): Promise<unknown>
+    control(input: unknown, sourceSessionId: string, beforeEffect: () => Promise<boolean>): Promise<unknown>
+  }
+  sessionTools?: SessionNativeOperations
+  externalSessionOnce?: import('./session-operation-ledger.js').SessionOperationLedger
+  externalSessionTools?: () => Promise<import('./session-acp-operations.js').SessionAcpOperations | undefined>
+  externalSessionToolsAvailable?: () => boolean
+  sessionTurnGuard?(input: Record<string, unknown>, metadata?: unknown): Promise<unknown | undefined>
   /** Keep source-specific authority when a session start requests execution settings. */
   sessionExecutionGuard?(input: Record<string, unknown>, metadata?: unknown): Promise<unknown | undefined>
   /** The read-only integration report. Reads files and probes; never launches or writes. */
@@ -81,9 +93,41 @@ export function createNativeAgentModelsHandler(authority: NativeAgentModelsAutho
         ? { status: 'unavailable', code: 'CHANNEL_NOT_CONFIGURED' }
         : await authority.channel(operation.slice('channel:'.length), input, metadata)
     }
+    if (operation === 'session-turn:status' || operation === 'session-turn:control') {
+      const args = object(input) ?? {}
+      const source = callerThreadId(metadata)
+      if (!source || object(metadata)?.['cordisx/channelContext'] !== undefined) {
+        return { status: 'rejected', reason: 'session-turn-source-unavailable' }
+      }
+      if (!authority.sessionTurns) return { status: 'unavailable', reason: 'session-turn-control-unavailable' }
+      const guard = async () => await authority.sessionTurnGuard?.(args, metadata)
+      try {
+        const denied = await guard()
+        if (denied !== undefined) return denied
+        if (operation === 'session-turn:status') return await authority.sessionTurns.status(args)
+        return await authority.sessionTurns.control(
+          args,
+          source,
+          async () => (beforeEffect === undefined || await beforeEffect()) && await guard() === undefined,
+        )
+      } catch {
+        return { status: 'unavailable', reason: 'session-turn-control-unavailable' }
+      }
+    }
+    if (typeof operation === 'string' && operation.startsWith('unified-session:')) {
+      return await dispatchUnifiedSession(
+        authority,
+        operation.slice('unified-session:'.length),
+        input,
+        metadata,
+        beforeEffect,
+        selection => createNativeAgentModelsHandler(authority)('select', selection, metadata, beforeEffect),
+      )
+    }
     const supplemental = await dispatchCodexSettings(authority, operation, input, metadata)
     if (supplemental !== undefined) return supplemental
     if (operation === 'capabilities') {
+      const externalSessions = authority.externalSessionToolsAvailable?.() === true
       return {
         status: 'ok',
         capabilities: {
@@ -95,6 +139,28 @@ export function createNativeAgentModelsHandler(authority: NativeAgentModelsAutho
           projectSwitch: authority.configuration !== undefined,
           fastSettings: authority.configuration !== undefined,
           modelCreationDefaults: authority.configuration !== undefined,
+          sessionTurnControl: { codex: authority.sessionTurns !== undefined, claude: false, agy: false, dsh: false },
+          unifiedSessions: {
+            codex: authority.sessionTools !== undefined,
+            claude: externalSessions,
+            agy: externalSessions,
+            dsh: externalSessions,
+          },
+          ...(externalSessions
+            ? {
+              externalSessionActions: [
+                'list',
+                'read',
+                'watch',
+                'create-task',
+                'send-start',
+                'interrupt',
+                'requests',
+                'update-provider',
+                'update-claude-effort',
+              ],
+            }
+            : {}),
         },
       }
     }

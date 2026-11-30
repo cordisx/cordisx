@@ -24,6 +24,25 @@ for a reply decision; bot self-events are ignored. Older releases may lack this.
 
 Use the running profile's `channel_*` MCP tools when present. The CLI has the
 equivalent request shapes through `cordisx channel <operation> --input '<JSON>'`; question cards are CLI-only.
+External Channel runtime sessions receive source-scoped Channel MCP tools when
+the Host provides a Channel handler. Use `cordisx_skill_read` to read the bundled
+CordisX Skill and its Markdown references on demand. This does not install or
+replace native Skills, and tool availability remains subject to the current turn
+and Channel permissions.
+Claude Channel sessions can request `low`, `medium`, `high`, `xhigh`, or `max`
+effort when the actual ACP session advertises and confirms the value. AGY and
+DSH do not currently expose an equivalent confirmed option. Storing a Claude
+effort moves the Channel store to schema version 5; older Hosts reject it.
+For a Responses-only provider, the CLI guide describes a separately configured
+CLIProxyAPI gateway for Claude and AGY. Do not assume it is installed or that a
+specific upstream has been verified.
+When a direct Channel conversation moves to a different external runtime, the
+Host may provide the same sender's preceding completed session reference. Use
+authorized remote Channel history when needed; the reference does not grant
+access to the original native transcript. An uncertain source is not a handoff.
+If no project is explicitly selected, the Host may reuse that source's project
+only when the sender has project permission and its directory remains authorized.
+This does not transfer the source runtime's sandbox or approval settings.
 For fields and compatibility, read the owning [CLI reference](https://raw.githubusercontent.com/cordisx/cordisx/main/.agents/docs/channel-cli.md).
 For Channel connection and message-delivery troubleshooting, use the plugin's
 [troubleshooting guide](https://github.com/cordisx/plugin-channel/blob/main/docs/troubleshooting.md).

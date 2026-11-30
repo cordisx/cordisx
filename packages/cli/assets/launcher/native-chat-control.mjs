@@ -1,6 +1,53 @@
+import { randomUUID } from 'node:crypto'
+import { validSessionRequestResult } from './native-session-request-result.mjs'
+import { projectNativeSessionEvent, projectNativeSessionRequest } from './native-session-event-projection.mjs'
+
 const object = value => value && typeof value === 'object' && !Array.isArray(value) ? value : {}
 const METHODS = new Set(['thread/start', 'thread/resume', 'turn/start'])
 const APPROVALS = new Set(['item/commandExecution/requestApproval', 'item/fileChange/requestApproval'])
+const SESSION_REQUESTS = new Set([
+  ...APPROVALS,
+  'item/permissions/requestApproval',
+  'item/tool/requestUserInput',
+  'mcpServer/elicitation/request',
+])
+const SESSION_EVENTS = new Set([
+  'thread/started',
+  'thread/status/changed',
+  'thread/readState/changed',
+  'thread/archived',
+  'thread/deleted',
+  'thread/unarchived',
+  'thread/reverted',
+  'thread/name/updated',
+  'thread/section/changed',
+  'thread/goal/updated',
+  'thread/goal/cleared',
+  'thread/project/updated',
+  'thread/environment/connected',
+  'thread/environment/disconnected',
+  'thread/tokenUsage/updated',
+  'thread/compacted',
+  'thread/closed',
+  'thread/settings/updated',
+  'turn/started',
+  'turn/completed',
+  'turn/diff/updated',
+  'turn/plan/updated',
+  'item/started',
+  'item/completed',
+  'item/agentMessage/delta',
+  'item/commandExecution/outputDelta',
+  'item/fileChange/outputDelta',
+  'item/plan/delta',
+  'item/mcpToolCall/progress',
+  'item/fileChange/patchUpdated',
+  'item/reasoning/summaryTextDelta',
+  'item/reasoning/summaryPartAdded',
+  'item/autoApprovalReview/started',
+  'item/autoApprovalReview/completed',
+  'error',
+])
 const key = id => JSON.stringify(id)
 
 /** Shared chat policy and exact native approvals. This module never owns model routing or account identity. */
@@ -12,7 +59,6 @@ export function createNativeChatControl({ controlCall, readNative, writeNative, 
     answered.set(key(request.id), request)
     if (answered.size > 256) answered.delete(answered.keys().next().value)
   }
-  let sequence = 0
   const emitEvent = event => void emit(event).catch(() => undefined)
   return {
     async prepare(method, value) {
@@ -130,6 +176,17 @@ export function createNativeChatControl({ controlCall, readNative, writeNative, 
         if (captureId) void this.complete(captureId, message.error === undefined, message.result).catch(() => undefined)
       }
       const params = object(message.params)
+      const sessionThreadId = params.threadId ?? object(params.thread).id
+      if (SESSION_EVENTS.has(message.method) && typeof sessionThreadId === 'string') {
+        const projected = projectNativeSessionEvent(message.method, params, sessionThreadId)
+        const size = Buffer.byteLength(JSON.stringify(projected.params))
+        emitEvent({
+          ...projected,
+          params: size <= 128 * 1024
+            ? projected.params
+            : { threadId: sessionThreadId, truncated: true },
+        })
+      }
       if (
         [
           'thread/tokenUsage/updated',
@@ -171,18 +228,24 @@ export function createNativeChatControl({ controlCall, readNative, writeNative, 
           },
         })
       }
-      if (APPROVALS.has(message.method) && message.id !== undefined && typeof params.threadId === 'string') {
-        if (requests.size >= 128) return
+      if (SESSION_REQUESTS.has(message.method) && message.id !== undefined && typeof params.threadId === 'string') {
+        if (requests.size >= 128) {
+          emitEvent({ type: 'native-session-request-event', event: 'overflow', threadId: params.threadId })
+          return
+        }
         answered.delete(key(message.id))
-        const reference = `approval-${++sequence}`
-        requests.set(key(message.id), {
+        const reference = `approval-${randomUUID()}`
+        const request = {
           reference,
           id: message.id,
           threadId: params.threadId,
           turnId: params.turnId,
           itemId: params.itemId,
           method: message.method,
-        })
+        }
+        // Existing Channel approval events expose only their established projection.
+        Object.defineProperty(request, 'nativeParams', { value: params })
+        requests.set(key(message.id), request)
         const preview = {}
         for (
           const field of [
@@ -200,14 +263,27 @@ export function createNativeChatControl({ controlCall, readNative, writeNative, 
         ) {
           if (params[field] !== undefined) preview[field] = params[field]
         }
-        emitEvent({
-          type: 'native-approval-event',
-          event: 'requested',
-          reference,
-          requestId: message.id,
-          method: message.method,
-          params: preview,
-        })
+        if (APPROVALS.has(message.method)) {
+          emitEvent({
+            type: 'native-approval-event',
+            event: 'requested',
+            reference,
+            requestId: message.id,
+            method: message.method,
+            params: preview,
+          })
+        }
+        const requestParams = projectNativeSessionRequest(message.method, params)
+        if (Buffer.byteLength(JSON.stringify(requestParams)) <= 128 * 1024) {
+          emitEvent({
+            type: 'native-session-request-event',
+            event: 'requested',
+            reference,
+            requestId: message.id,
+            method: message.method,
+            params: requestParams,
+          })
+        }
       }
       if (message.method === 'thread/settings/updated' && typeof params.threadId === 'string') {
         const settings = object(params.threadSettings), safe = {}
@@ -234,10 +310,11 @@ export function createNativeChatControl({ controlCall, readNative, writeNative, 
         if (request?.threadId === params.threadId) {
           requests.delete(key(params.requestId))
           answered.delete(key(params.requestId))
-          emitEvent({ type: 'native-approval-event', event: 'resolved', ...request })
+          if (APPROVALS.has(request.method)) emitEvent({ type: 'native-approval-event', event: 'resolved', ...request })
+          emitEvent({ type: 'native-session-request-event', event: 'resolved', ...request })
         }
       }
-      if (['turn/completed', 'thread/closed', 'thread/status/changed'].includes(message.method)) {
+      if (['turn/completed', 'thread/closed', 'thread/deleted', 'thread/status/changed'].includes(message.method)) {
         const turnId = object(params.turn).id ?? params.turnId
         const inactive = message.method !== 'thread/status/changed' || object(params.status).type === 'idle'
         if (inactive) {
@@ -245,7 +322,10 @@ export function createNativeChatControl({ controlCall, readNative, writeNative, 
             if (request.threadId !== params.threadId || turnId && request.turnId !== turnId) continue
             requests.delete(id)
             answered.delete(id)
-            emitEvent({ type: 'native-approval-event', event: 'cancelled', ...request })
+            if (APPROVALS.has(request.method)) {
+              emitEvent({ type: 'native-approval-event', event: 'cancelled', ...request })
+            }
+            emitEvent({ type: 'native-session-request-event', event: 'cancelled', ...request })
           }
         }
       }
@@ -257,7 +337,10 @@ export function createNativeChatControl({ controlCall, readNative, writeNative, 
       if (!request) return false
       requests.delete(key(message.id))
       remember(request)
-      emitEvent({ type: 'native-approval-event', event: 'answered', ...request, source: 'desktop' })
+      if (APPROVALS.has(request.method)) {
+        emitEvent({ type: 'native-approval-event', event: 'answered', ...request, source: 'desktop' })
+      }
+      emitEvent({ type: 'native-session-request-event', event: 'answered', ...request, source: 'desktop' })
       return false
     },
     async respond(message) {
@@ -273,18 +356,43 @@ export function createNativeChatControl({ controlCall, readNative, writeNative, 
       try {
         await writeNative({ id: request.id, result: { decision: message.decision } })
       } catch (error) {
+        emitEvent({ type: 'native-session-request-event', event: 'unknown', ...request })
         emitEvent({ type: 'native-approval-event', event: 'unknown', ...request })
         throw error
       }
+      emitEvent({ type: 'native-session-request-event', event: 'answered', ...request })
       emitEvent({ type: 'native-approval-event', event: 'answered', ...request, decision: message.decision })
+      return { status: 'submitted' }
+    },
+    async respondSessionRequest(message) {
+      const request = requests.get(key(message.requestId))
+      if (!request || closed() || request.reference !== message.reference || request.threadId !== message.threadId) {
+        return { status: 'expired' }
+      }
+      if (!validSessionRequestResult(request.method, request.nativeParams, message.result)) {
+        return { status: 'rejected', reason: 'invalid-request-result' }
+      }
+      requests.delete(key(message.requestId))
+      remember(request)
+      try {
+        await writeNative({ id: request.id, result: message.result })
+      } catch (error) {
+        if (APPROVALS.has(request.method)) emitEvent({ type: 'native-approval-event', event: 'unknown', ...request })
+        emitEvent({ type: 'native-session-request-event', event: 'unknown', ...request })
+        throw error
+      }
+      if (APPROVALS.has(request.method)) emitEvent({ type: 'native-approval-event', event: 'answered', ...request })
+      emitEvent({ type: 'native-session-request-event', event: 'answered', ...request })
       return { status: 'submitted' }
     },
     disconnect() {
       for (const request of requests.values()) {
-        emitEvent({ type: 'native-approval-event', event: 'cancelled', ...request })
+        if (APPROVALS.has(request.method)) emitEvent({ type: 'native-approval-event', event: 'cancelled', ...request })
+        emitEvent({ type: 'native-session-request-event', event: 'cancelled', ...request })
       }
       for (const request of answered.values()) {
-        emitEvent({ type: 'native-approval-event', event: 'unknown', ...request })
+        if (APPROVALS.has(request.method)) emitEvent({ type: 'native-approval-event', event: 'unknown', ...request })
+        emitEvent({ type: 'native-session-request-event', event: 'unknown', ...request })
       }
       captures.clear()
       requests.clear()

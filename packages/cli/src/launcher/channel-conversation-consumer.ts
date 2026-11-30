@@ -76,6 +76,7 @@ import { clearChannelIdlePriorityOffers, removeChannelIdlePriorityGrant } from '
 import { logicalContinuationManagement } from './logical-continuation-management.js'
 import { assertChannelLogicalHandoff, confirmChannelLogicalHandoff } from './channel-logical-handoff.js'
 import { finishChannelJob } from './channel-conversation-completion.js'
+import { isChannelExternalSession } from './channel-external-records.js'
 import { channelCommandReplyTarget, type ChannelReplyMode, channelReplyMode } from './channel-reply-routing.js'
 import {
   CHANNEL_COMMANDS,
@@ -418,7 +419,7 @@ export class ChannelConversationConsumer {
     const args = channelRecord(value)
     channelExact(args, ['afterSequence', 'limit'])
     const afterSequence = args.afterSequence ?? 0, limit = args.limit ?? 50
-    if (!isThread(sessionId)) throw new Error('INVALID_REQUEST')
+    if (!isThread(sessionId) && !isChannelExternalSession(sessionId)) throw new Error('INVALID_REQUEST')
     if (
       !Number.isSafeInteger(afterSequence) || Number(afterSequence) < 0 || !Number.isInteger(limit)
       || Number(limit) < 1 || Number(limit) > 100
@@ -892,6 +893,9 @@ export class ChannelConversationConsumer {
           signal: this.lifetime.signal,
           ...(native.priorityPreflight ? { preflight: native.priorityPreflight.bind(native) } : {}),
           ...(native.priorityEvidence ? { evidence: native.priorityEvidence.bind(native) } : {}),
+          ...(native.priorityExternalEvidence
+            ? { externalEvidence: native.priorityExternalEvidence.bind(native) }
+            : {}),
         }).catch(error => channelCreationSelectionFailure(this.store, captured, event, job.id, error))
         if (selected.state === 'stop') return
         const result = await native.start(

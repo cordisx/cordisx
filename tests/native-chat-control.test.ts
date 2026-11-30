@@ -132,4 +132,70 @@ describe('exact native approval and execution bridge', () => {
     expect(events.at(-1)!.event).toBe('resolved')
     control.dispose()
   })
+
+  it('routes an exact pending user-input response and refuses mismatched questions', async () => {
+    const f = fixture()
+    f.control.received({
+      id: 9,
+      method: 'item/tool/requestUserInput',
+      params: {
+        ...params,
+        unexpectedSecret: 'not-forwarded',
+        questions: [{ id: 'question', header: 'H', question: 'Choose', unexpectedSecret: 'not-forwarded' }],
+      },
+    })
+    const event = f.events.find(value => value.type === 'native-session-request-event')!
+    expect(JSON.stringify(event)).not.toContain('not-forwarded')
+    const base = { requestId: 9, reference: event.reference, threadId: 'chat' }
+    expect(await f.control.respondSessionRequest({ ...base, result: { answers: { other: { answers: ['yes'] } } } }))
+      .toMatchObject({ status: 'rejected' })
+    expect(await f.control.respondSessionRequest({ ...base, result: { answers: { question: { answers: ['yes'] } } } }))
+      .toMatchObject({ status: 'submitted' })
+    expect(await f.control.respondSessionRequest({ ...base, result: { answers: { question: { answers: ['yes'] } } } }))
+      .toMatchObject({ status: 'expired' })
+    expect(f.writes).toEqual([{ id: 9, result: { answers: { question: { answers: ['yes'] } } } }])
+    expect(f.control.desktopResponse({ id: 9, result: {} })).toBe(true)
+    f.control.dispose()
+  })
+
+  it('does not reuse a request reference when a native request ID is reused', async () => {
+    const f = fixture()
+    const incoming = { id: 9, method: 'item/fileChange/requestApproval', params }
+    f.control.received(incoming)
+    const first = f.events.find(value => value.type === 'native-session-request-event')!
+    f.control.received(incoming)
+    const second = f.events.filter(value => value.type === 'native-session-request-event').at(-1)!
+    expect(second.reference).not.toEqual(first.reference)
+    expect(
+      await f.control.respondSessionRequest({
+        requestId: 9,
+        reference: first.reference,
+        threadId: 'chat',
+        result: { decision: 'accept' },
+      }),
+    ).toEqual({ status: 'expired' })
+    expect(f.writes).toEqual([])
+    f.control.dispose()
+  })
+
+  it('does not permit an approval response to grant permissions that were not requested', async () => {
+    const f = fixture()
+    f.control.received({
+      id: 10,
+      method: 'item/permissions/requestApproval',
+      params: { ...params, permissions: { fileSystem: { read: ['/requested'] }, network: { enabled: false } } },
+    })
+    const event = f.events.find(value => value.type === 'native-session-request-event')!
+    const base = { requestId: 10, reference: event.reference, threadId: 'chat' }
+    expect(await f.control.respondSessionRequest({ ...base, result: { permissions: { network: { enabled: true } } } }))
+      .toMatchObject({ status: 'rejected' })
+    expect(
+      await f.control.respondSessionRequest({
+        ...base,
+        result: { permissions: { fileSystem: { read: ['/requested'] } }, scope: 'turn' },
+      }),
+    )
+      .toMatchObject({ status: 'submitted' })
+    f.control.dispose()
+  })
 })

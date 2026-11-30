@@ -88,6 +88,10 @@ it.skipIf(process.platform !== 'darwin')(
             ? { thread: { id: 'api-task', modelProvider: 'fixture' } }
             : input.method === 'turn/start'
             ? { turn: { id: 'api-turn' } }
+            : input.method === 'thread/turns/list'
+            ? { data: [{ id: 'api-turn', status: 'inProgress' }] }
+            : input.method === 'turn/steer'
+            ? { turnId: 'api-turn' }
             : { thread: { id: 'api-task', modelProvider: 'fixture', status: { type: 'active' }, turns: [] } }
           peer.write(JSON.stringify({ id: input.id, ok: true, value }) + '\n')
         }
@@ -95,6 +99,27 @@ it.skipIf(process.platform !== 'darwin')(
     })
     try {
       await authenticated
+      expect(
+        await composition.codex?.('session-turn:status', {
+          runtime: 'codex',
+          sessionId: 'api-task',
+        }, { 'openai/threadId': 'source' }),
+      ).toMatchObject({ status: 'active', turnId: 'api-turn' })
+      expect(
+        await composition.codex?.('session-turn:control', {
+          runtime: 'codex',
+          sessionId: 'api-task',
+          turnId: 'api-turn',
+          action: 'steer',
+          operationId: 'api-steer',
+          message: 'Change direction.',
+        }, { 'openai/threadId': 'source' }),
+      ).toMatchObject({ status: 'accepted', origin: 'agent-delegated' })
+      expect(dispatched.find(call => call.method === 'turn/steer')?.params).toMatchObject({
+        threadId: 'api-task',
+        expectedTurnId: 'api-turn',
+        clientUserMessageId: 'api-steer',
+      })
       const binding = JSON.parse(await readFile(path.join(home, 'run/model-api/api-fixture/server.json'), 'utf8'))
       const key = (await readFile(binding.accessKeyFile, 'utf8')).trim()
       const headers = { authorization: `Bearer ${key}`, 'content-type': 'application/json' }

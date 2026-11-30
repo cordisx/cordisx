@@ -49,24 +49,27 @@ import { channelNativeCreationSelection } from './channel-native-creation-select
 import { ChannelNativeProviderRecovery } from './channel-native-provider-recovery.js'
 import { dispatchChannelApproval } from './channel-native-approval-dispatch.js'
 import { ChannelApprovalObservers } from './channel-approval-observers.js'
-import { ChannelAcpSessions } from './channel-acp-sessions.js'
 import { registerChannelExternalTaskAuthority } from './channel-external-platform.js'
+import { channelAcpScopedToolAuthority, ChannelAcpSessions } from './channel-acp-sessions.js'
 import { isChannelExternalSession } from './channel-external-records.js'
 import {
   channelExternalCreationSelection,
   channelExternalDispatchSelection,
   channelExternalSessionLabel,
+  channelExternalStartSelection,
+  channelExternalTaskSelection,
 } from './channel-external-dispatch-selection.js'
+import { channelRuntimeHandoffPrompt, channelRuntimeHandoffSetup } from './channel-runtime-handoff-project.js'
 import type { ChannelConversationStore } from './channel-conversation-store.js'
-import { channelExternalServices } from './channel-external-catalog.js'
+import { channelExternalCatalog } from './channel-external-catalog.js'
 import {
   channelConfigurationRevision,
   channelExternalExecutionPermitted,
-  channelExternalProject,
   validateChannelTaskConfiguration,
 } from './channel-external-project.js'
-import { channelNativeCompletion } from './channel-native-completion.js'
+import { channelNativeCompletion, channelNativeReconciliation } from './channel-native-completion.js'
 import { channelExternalPromptFence, selectChannelExternalSession } from './channel-external-authority.js'
+import { channelExternalPriorityEvidence } from './channel-external-connectivity.js'
 
 const object = (value: unknown): Record<string, unknown> =>
   value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : {}
@@ -85,6 +88,7 @@ export class ChannelNativeSessions {
     this.external = new ChannelAcpSessions({
       store,
       ...this.input.external,
+      ...channelAcpScopedToolAuthority(this.input.external, this.sources),
       onDispatch: (operation, session, turn) => this.observedDispatch(operation, session, turn),
       ...(this.input.report ? { report: this.input.report } : {}),
     })
@@ -287,8 +291,7 @@ export class ChannelNativeSessions {
       if (operation !== 'list' || !this.input.external) {
         return { status: 'unavailable', code: 'EXTERNAL_RUNTIME_UNAVAILABLE' }
       }
-      const providers = channelExternalServices(await this.input.external.config(), runtime)
-      return { status: 'ok', providers }
+      return await channelExternalCatalog(this.input, runtime, beforeEffect)
     }
     if (runtime !== undefined && runtime !== 'codex') {
       return { status: 'unavailable', code: 'EXTERNAL_RUNTIME_UNAVAILABLE' }
@@ -330,12 +333,7 @@ export class ChannelNativeSessions {
     if (isChannelExternalSession(threadId)) {
       const session = this.external?.selection(threadId)
       if (!session) throw new Error('SESSION_NOT_FOUND')
-      return {
-        runtime: session.runtime,
-        providerId: session.providerId,
-        model: session.model,
-        ...(session.projectId ? { projectId: session.projectId } : {}),
-      }
+      return channelExternalTaskSelection(session)
     }
     const metadata = await codexThreadMetadata(this.input, threadId)
     if (metadata?.id !== threadId) throw new Error('SESSION_NOT_FOUND')
@@ -552,7 +550,6 @@ export class ChannelNativeSessions {
   liveTurnControl(): ChannelLiveTurnControl {
     return new ChannelLiveTurnControl(this.input)
   }
-
   /** Restore and confirm the source settings before starting the separate business turn. */
   async startLiveBusiness(input: {
     operationId: string
@@ -664,14 +661,15 @@ export class ChannelNativeSessions {
     if (isChannelExternalSession(sessionId)) return Promise.resolve(false)
     return channelSteerObserved(this.input.nativeRequest, operationId, sessionId, turnId)
   }
-
   get priorityPreflight() {
     return channelModelPriorityProbes(this.input).preflight
   }
   get priorityEvidence() {
     return channelModelPriorityProbes(this.input).evidence
   }
-
+  get priorityExternalEvidence() {
+    return channelExternalPriorityEvidence(this.input.external)
+  }
   async start(
     operationId: string,
     message: ChannelUserInput,
@@ -766,15 +764,22 @@ export class ChannelNativeSessions {
           this.sources.delete(operationId)
           return { state: 'failed', code: 'SELECTION_REQUIRED' }
         }
-        const project = await channelExternalProject({
+        const setup = await channelRuntimeHandoffSetup({
+          state: this.externalStore?.snapshot(),
+          operationId,
+          event,
           configuration: this.input.configuration,
+          runtime: externalRuntime,
+          providerId,
+          model,
           projectId: settings?.projectId,
           session: sessionId ? this.external.record(sessionId) : undefined,
         })
-        if ('code' in project) {
+        if ('code' in setup) {
           this.sources.delete(operationId)
-          return { state: 'failed', code: project.code }
+          return { state: 'failed', code: setup.code }
         }
+        const { project, hint: handoff, inherited: inheritedProject } = setup
         if (this.externalStore?.snapshot().taskConfig.externalRuntimePermissions !== 'runtime-managed') {
           this.sources.delete(operationId)
           return { state: 'failed', code: 'EXTERNAL_RUNTIME_CONSENT_REQUIRED' }
@@ -810,9 +815,9 @@ export class ChannelNativeSessions {
         }
         const result = await this.external.start({
           operationId,
-          ...(sessionId ? { sessionId } : { runtime: externalRuntime, providerId: providerId!, model: model! }),
+          ...channelExternalStartSelection(sessionId, externalRuntime, providerId, model, settings),
           ...project,
-          prompt: [prompt, attachments.text].filter(Boolean).join('\n'),
+          prompt: channelRuntimeHandoffPrompt(prompt, handoff, attachments.text),
           images,
           beforePrompt: channelExternalPromptFence(this.externalStore!, this.input, this.external, {
             operationId,
@@ -821,6 +826,8 @@ export class ChannelNativeSessions {
             project,
             creationOverrides,
             beforeDispatch,
+            ...(handoff ? { handoff, runtime: externalRuntime } : {}),
+            ...(inheritedProject ? { inheritedProject, providerId, model } : {}),
           }),
           ...(signal ? { signal } : {}),
         })
@@ -891,7 +898,6 @@ export class ChannelNativeSessions {
                   providerId: providerId,
                 }
                 : {}),
-
               ...(model
                 ? { model: model }
                 : {}),
@@ -969,30 +975,13 @@ export class ChannelNativeSessions {
     }
   }
   async reconcile(operationId: string): Promise<ChannelNativeReconciliationResult> {
-    const state = this.externalStore?.snapshot()
-    if (
-      state && (Object.values(state.externalTurns ?? {}).some(turn => turn.operationId === operationId)
-        || Object.values(state.externalSessions ?? {}).some(session => session.creationOperationId === operationId))
-    ) {
-      return this.external!.reconcile(operationId)
-    }
-    const bridge = this.input.bridge()
-    if (!bridge) return { state: 'reconciliation-required', code: 'NATIVE_BACKEND_UNAVAILABLE' }
-    try {
-      const result = object(await bridge.call('codex', 'check_operation', { operationId }))
-      if (typeof result.sessionId === 'string' && typeof result.turnId === 'string') {
-        this.observedDispatch(operationId, result.sessionId, result.turnId)
-        return { state: 'running', sessionId: result.sessionId, turnId: result.turnId }
-      }
-      return {
-        state: 'reconciliation-required',
-        code: result.reason === 'operation-not-found'
-          ? 'NATIVE_OPERATION_UNAVAILABLE_AFTER_RESTART'
-          : 'NATIVE_EFFECT_UNCERTAIN',
-      }
-    } catch {
-      return { state: 'reconciliation-required', code: 'NATIVE_EFFECT_UNCERTAIN' }
-    }
+    return channelNativeReconciliation(
+      this.input,
+      this.external,
+      this.externalStore,
+      operationId,
+      (op, session, turn) => this.observedDispatch(op, session, turn),
+    )
   }
   completion(sessionId: string, turnId: string, includeFinal = false, reaction = false) {
     return channelNativeCompletion(this.input, this.external, this.sources, sessionId, turnId, includeFinal, reaction)

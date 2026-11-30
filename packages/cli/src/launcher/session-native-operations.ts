@@ -1,0 +1,402 @@
+import type { NativeBridgeMethod, NativeSubmissionControlServer } from './native-submission-control-server.js'
+import type { NativeSubmissionController } from './native-submission-controller.js'
+import type { NativeModelProviderCatalogEntry } from './native-model-provider-catalog.js'
+import { SessionTurnControl } from './session-turn-control.js'
+import { SessionEventLog } from './session-event-log.js'
+import { SessionOperationLedger } from './session-operation-ledger.js'
+
+type Data = Record<string, unknown>
+type Result = Readonly<Record<string, unknown>>
+type Check = () => Promise<boolean>
+type CreationConfiguration = { prepare(method: string, params: Data): Promise<Data> }
+const object = (value: unknown): Data | undefined =>
+  value !== null && typeof value === 'object' && !Array.isArray(value) ? value as Data : undefined
+const id = (value: unknown, max = 512): value is string =>
+  typeof value === 'string' && value.length > 0 && value.length <= max && !/[\0\r\n]/u.test(value)
+const operationId = (value: unknown): value is string =>
+  typeof value === 'string' && /^[a-zA-Z0-9._:-]{1,128}$/u.test(value)
+const nativeMethods: Record<string, NativeBridgeMethod> = {
+  resume: 'thread/resume',
+  fork: 'thread/fork',
+  rename: 'thread/name/set',
+  archive: 'thread/archive',
+  unarchive: 'thread/unarchive',
+  compact: 'thread/compact/start',
+  revert: 'thread/revert',
+  delete: 'thread/delete',
+  settings: 'thread/settings/update',
+  'turn-settings': 'turn/settings/update',
+  'goal-set': 'thread/goal/set',
+  'goal-clear': 'thread/goal/clear',
+}
+const reads: Record<string, NativeBridgeMethod> = {
+  thread: 'thread/read',
+  turns: 'thread/turns/list',
+  items: 'thread/items/list',
+  goal: 'thread/goal/get',
+}
+
+export function sessionNativeAuthority(
+  native: Pick<NativeSubmissionControlServer, 'nativeRequest'>,
+  controller: Pick<NativeSubmissionController, 'prepareThreadResume' | 'completeThreadResume'>,
+  catalog: () => Promise<readonly NativeModelProviderCatalogEntry[]>,
+  events: SessionEventLog,
+  configuration?: CreationConfiguration,
+) {
+  return {
+    sessionTools: new SessionNativeOperations(
+      native,
+      controller,
+      catalog,
+      events,
+      params => configuration?.prepare('thread/start', params) ?? Promise.resolve(params),
+    ),
+  }
+}
+
+/** Native session requests use this Desktop's authenticated app-server connection. */
+export class SessionNativeOperations {
+  private readonly operations = new SessionOperationLedger()
+  private readonly turns: SessionTurnControl
+  constructor(
+    private readonly native: Pick<NativeSubmissionControlServer, 'nativeRequest'>,
+    private readonly controller: Pick<NativeSubmissionController, 'prepareThreadResume' | 'completeThreadResume'>,
+    private readonly catalog: () => Promise<readonly NativeModelProviderCatalogEntry[]>,
+    readonly events: SessionEventLog,
+    private readonly prepareCreation: (params: Data) => Promise<Data> = async params => params,
+  ) {
+    this.turns = new SessionTurnControl(native)
+  }
+
+  private async modelAllowed(threadId: string, model: unknown) {
+    if (model === undefined || model === null) return true
+    if (!id(model)) return false
+    const read = object(await this.native.nativeRequest('thread/read', { threadId, includeTurns: false }))
+    const thread = object(read?.thread)
+    if (!thread || thread.id !== threadId || !id(thread.modelProvider, 128)) return false
+    return thread.modelProvider === 'openai'
+      || (await this.catalog()).some(entry =>
+        entry.providerId === thread.modelProvider && entry.models.some(candidate => candidate.id === model)
+      )
+  }
+
+  /** Keep the exact request and outcome for the launch, including uncertain effects. */
+  async once(kind: string, args: Data, source: string, effect: () => Promise<Result>): Promise<Result> {
+    return await this.operations.once(kind, args, source, effect)
+  }
+
+  async list(args: Data, allowed: (target: string) => Promise<boolean>) {
+    const params = object(args.params) ?? {}
+    if (args.params !== undefined && !object(args.params)) return { status: 'rejected', reason: 'invalid-parameters' }
+    const method = args.view === undefined || args.view === 'all'
+      ? 'thread/list'
+      : args.view === 'loaded'
+      ? 'thread/loaded/list'
+      : undefined
+    if (!method) return { status: 'rejected', reason: 'invalid-session-view' }
+    try {
+      const response = object(await this.native.nativeRequest(method, params))
+      if (!response || !Array.isArray(response.data)) {
+        return { status: 'unavailable', reason: 'invalid-native-response' }
+      }
+      const entries: unknown[] = []
+      for (const entry of response.data) {
+        const target = typeof entry === 'string' ? entry : object(entry)?.id
+        if (id(target) && await allowed(target)) entries.push(entry)
+      }
+      const visible = new Set(entries.map(entry => typeof entry === 'string' ? entry : object(entry)?.id))
+      const readStates = object(response.readStates)
+      return {
+        status: 'observed',
+        ...response,
+        data: entries,
+        ...(readStates === undefined
+          ? {}
+          : { readStates: Object.fromEntries(Object.entries(readStates).filter(([key]) => visible.has(key))) }),
+      }
+    } catch {
+      return { status: 'unavailable', reason: 'native-session-list-unavailable' }
+    }
+  }
+
+  async read(args: Data) {
+    if (args.view === 'turn-status') {
+      const params = object(args.params) ?? {}
+      if (args.params !== undefined && !object(args.params) || Object.keys(params).some(key => key !== 'turnId')) {
+        return { status: 'rejected', reason: 'invalid-session-read' }
+      }
+      return await this.turns.status({ runtime: 'codex', sessionId: args.sessionId, ...params })
+    }
+    if (!id(args.sessionId) || typeof args.view !== 'string' || !reads[args.view]) {
+      return { status: 'rejected', reason: 'invalid-session-read' }
+    }
+    const params = object(args.params) ?? {}
+    if (
+      (args.params !== undefined && !object(args.params))
+      || (params.threadId !== undefined && params.threadId !== args.sessionId)
+    ) {
+      return { status: 'rejected', reason: 'session-target-mismatch' }
+    }
+    try {
+      const value = await this.native.nativeRequest(reads[args.view]!, { ...params, threadId: args.sessionId })
+      if (object(value)?.cordisxMethodUnavailable === true) {
+        return { status: 'unavailable', reason: 'native-method-unsupported' }
+      }
+      return { status: 'observed', runtime: 'codex', sessionId: args.sessionId, value }
+    } catch {
+      return { status: 'unavailable', reason: 'native-session-read-unavailable' }
+    }
+  }
+
+  async watch(args: Data) {
+    if (
+      !id(args.sessionId)
+      || (args.timeoutMs !== undefined
+        && (!Number.isInteger(args.timeoutMs) || (args.timeoutMs as number) < 0 || (args.timeoutMs as number) > 25000))
+      || (args.limit !== undefined
+        && (!Number.isInteger(args.limit) || (args.limit as number) < 1 || (args.limit as number) > 100))
+    ) {
+      return { status: 'rejected', reason: 'invalid-session-watch' }
+    }
+    return await this.events.watch(
+      args.sessionId,
+      args.cursor,
+      args.limit as number ?? 50,
+      args.timeoutMs as number ?? 0,
+    )
+  }
+
+  async requests(args: Data, beforeEffect: Check) {
+    if (!id(args.sessionId)) return { status: 'rejected', reason: 'invalid-session-request' }
+    if (args.action === 'list') {
+      return {
+        status: 'observed',
+        requests: this.events.listRequests(args.sessionId),
+        complete: this.events.requestsComplete(args.sessionId),
+      }
+    }
+    if (args.action !== 'respond' || !id(args.reference, 128) || !object(args.result)) {
+      return { status: 'rejected', reason: 'invalid-session-request' }
+    }
+    const request = this.events.getRequest(args.sessionId, args.reference)
+    if (!request) return { status: 'expired' }
+    if (!await beforeEffect()) return { status: 'rejected', reason: 'session-authority-changed' }
+    try {
+      return await this.events.respond(request, object(args.result)!)
+    } catch {
+      return { status: 'reconciliation-required', reason: 'request-response-unconfirmed' }
+    }
+  }
+
+  async interrupt(args: Data, source: string, beforeEffect: Check) {
+    return await this.turns.control({ ...args, action: 'interrupt' }, source, beforeEffect)
+  }
+
+  async send(args: Data, source: string, beforeEffect: Check): Promise<Result> {
+    if (
+      !id(args.sessionId) || source === args.sessionId || !operationId(args.operationId)
+      || !['start', 'steer'].includes(String(args.mode))
+    ) return { status: 'rejected', reason: 'invalid-session-send' }
+    const params = object(args.params)
+    if (
+      !params || !Array.isArray(params.input) || params.input.length === 0
+      || params.threadId !== undefined && params.threadId !== args.sessionId
+      || args.mode === 'steer'
+        && (!id(args.turnId) || params.expectedTurnId !== undefined && params.expectedTurnId !== args.turnId)
+    ) {
+      return { status: 'rejected', reason: 'invalid-session-send' }
+    }
+    return await this.once('send', args, source, async () => {
+      const state = await this.turns.status({ runtime: 'codex', sessionId: args.sessionId })
+      if (args.mode === 'start' ? state.status !== 'idle' : state.status !== 'active' || state.turnId !== args.turnId) {
+        return { status: state.status === 'unavailable' ? 'unavailable' : 'rejected', reason: 'session-state-changed' }
+      }
+      if (args.mode === 'start' && !await this.modelAllowed(args.sessionId as string, params.model)) {
+        return { status: 'rejected', reason: 'selection-outside-catalog' }
+      }
+      if (!await beforeEffect()) return { status: 'rejected', reason: 'session-authority-changed' }
+      const marker = JSON.stringify({ kind: 'agent-delegated', sessionId: source, operationId: args.operationId })
+      const request = {
+        ...params,
+        threadId: args.sessionId,
+        ...(args.mode === 'steer' ? { expectedTurnId: args.turnId } : {}),
+        clientUserMessageId: params.clientUserMessageId ?? args.operationId,
+        input: [
+          { type: 'text', text: `[CordisX delegated input ${marker}]`, text_elements: [] },
+          ...params.input as unknown[],
+        ],
+      }
+      try {
+        const response = object(
+          await this.native.nativeRequest(args.mode === 'steer' ? 'turn/steer' : 'turn/start', request),
+        )
+        if (response?.cordisxSteerRejected === true) return { status: 'rejected', reason: 'turn-changed' }
+        const turnId = args.mode === 'steer' ? response?.turnId : object(response?.turn)?.id
+        if (!id(turnId) || args.mode === 'steer' && turnId !== args.turnId) {
+          return { status: 'reconciliation-required', reason: 'send-unconfirmed' }
+        }
+        return { status: 'accepted', runtime: 'codex', sessionId: args.sessionId, turnId, origin: 'agent-delegated' }
+      } catch {
+        return { status: 'reconciliation-required', reason: 'send-unconfirmed' }
+      }
+    })
+  }
+
+  async nativeEffect(method: NativeBridgeMethod, args: Data, source: string, beforeEffect: Check): Promise<Result> {
+    let params = object(args.params) ?? {}
+    if (args.params !== undefined && !object(args.params)) return { status: 'rejected', reason: 'invalid-parameters' }
+    const target = method === 'thread/start' ? undefined : args.sessionId
+    if (method !== 'thread/start' && (!id(target) || params.threadId !== undefined && params.threadId !== target)) {
+      return { status: 'rejected', reason: 'session-target-mismatch' }
+    }
+    const config = object(params.config)
+    if (
+      config
+      && Object.keys(config).some(key =>
+        key === 'cordisx.model_service_options' || key === 'model_provider' || key === 'model_providers'
+        || key.startsWith('model_providers.') || key === 'model'
+      )
+    ) {
+      return { status: 'rejected', reason: 'reserved-native-config' }
+    }
+    let resumeToken: string | undefined
+    let attempted = false
+    let completed = false
+    const leaseSource = method === 'thread/start' ? source : target as string
+    try {
+      if (method === 'thread/start') {
+        params = await this.prepareCreation(params)
+        if (params.modelProvider == null || params.model == null) {
+          const read = object(await this.native.nativeRequest('thread/read', { threadId: source, includeTurns: false }))
+          const sourceThread = object(read?.thread)
+          if (!sourceThread || sourceThread.id !== source) {
+            return { status: 'unavailable', reason: 'session-source-unavailable' }
+          }
+          const selectedProvider = params.modelProvider ?? sourceThread.modelProvider
+          const selectedModel = params.model
+            ?? (selectedProvider === sourceThread.modelProvider ? sourceThread.model : undefined)
+            ?? (await this.catalog()).find(entry => entry.providerId === selectedProvider)?.defaultModelId
+          if (!id(selectedProvider, 128) || !id(selectedModel)) {
+            return { status: 'unavailable', reason: 'session-default-model-unavailable' }
+          }
+          params = {
+            ...params,
+            modelProvider: selectedProvider,
+            model: selectedModel,
+            serviceTier: params.serviceTier ?? null,
+          }
+        }
+        if (params.serviceTier === undefined) params = { ...params, serviceTier: null }
+      }
+      let provider = params.modelProvider
+      let model = params.model
+      if (['thread/resume', 'thread/fork'].includes(method) && (provider === undefined || model === undefined)) {
+        const read = object(await this.native.nativeRequest('thread/read', { threadId: target, includeTurns: false }))
+        const thread = object(read?.thread)
+        if (!thread || thread.id !== target) return { status: 'unavailable', reason: 'session-state-unavailable' }
+        provider ??= thread.modelProvider
+        model ??= thread.model
+      }
+      if (
+        ['thread/settings/update', 'turn/settings/update'].includes(method)
+        && !await this.modelAllowed(target as string, params.model)
+      ) {
+        return { status: 'rejected', reason: 'selection-outside-catalog' }
+      }
+      let overrides: Readonly<Record<string, unknown>> | undefined
+      if (
+        provider !== undefined && provider !== null && provider !== 'openai'
+        && ['thread/start', 'thread/resume', 'thread/fork'].includes(method)
+      ) {
+        if (
+          !id(provider, 128) || !id(model)
+          || !(await this.catalog()).some(entry =>
+            entry.providerId === provider && entry.models.some(candidate => candidate.id === model)
+          )
+        ) return { status: 'rejected', reason: 'selection-outside-catalog' }
+        const prepared = await this.controller.prepareThreadResume({
+          threadId: leaseSource,
+          providerId: provider,
+          model,
+        })
+        if (prepared.kind !== 'resume') return { status: 'unavailable', reason: 'provider-preparation-failed' }
+        resumeToken = prepared.resumeToken
+        overrides = prepared.configOverrides
+      }
+      if (!await beforeEffect()) return { status: 'rejected', reason: 'session-authority-changed' }
+      attempted = true
+      const value = await this.native.nativeRequest(method, {
+        ...params,
+        ...(target === undefined ? {} : { threadId: target }),
+      }, overrides)
+      if (object(value)?.cordisxMethodUnavailable === true) {
+        return { status: 'unavailable', reason: 'native-method-unsupported' }
+      }
+      if (
+        ['thread/start', 'thread/resume', 'thread/fork'].includes(method) && id(provider, 128) && id(model)
+        && (object(value)?.modelProvider !== provider || object(value)?.model !== model)
+      ) return { status: 'reconciliation-required', reason: 'native-selection-unconfirmed' }
+      if (resumeToken) {
+        const created = object(object(value)?.thread)?.id
+        if ((method === 'thread/start' || method === 'thread/fork') && !id(created)) {
+          return { status: 'reconciliation-required', reason: 'native-session-id-unconfirmed' }
+        }
+        completed = await this.controller.completeThreadResume({
+          threadId: leaseSource,
+          resumeToken,
+          succeeded: true,
+          ...((method === 'thread/start' || method === 'thread/fork') && id(created)
+            ? { createdThreadId: created }
+            : {}),
+        })
+        resumeToken = undefined
+        if (!completed) return { status: 'reconciliation-required', reason: 'provider-binding-unconfirmed' }
+      }
+      return { status: 'accepted', value }
+    } catch {
+      return {
+        status: attempted ? 'reconciliation-required' : 'unavailable',
+        reason: 'native-session-operation-unavailable',
+      }
+    } finally {
+      // A timed-out native request may have created a session. Keep its lease until this launch ends.
+      if (resumeToken && !attempted) {
+        await this.controller.completeThreadResume({ threadId: leaseSource, resumeToken, succeeded: false }).catch(() =>
+          undefined
+        )
+      }
+    }
+  }
+
+  async manage(args: Data, source: string, beforeEffect: Check) {
+    if (
+      typeof args.action !== 'string' || !nativeMethods[args.action]
+      || !['resume', 'fork', 'rename', 'archive', 'unarchive', 'compact', 'revert', 'delete'].includes(args.action)
+    ) {
+      return { status: 'rejected', reason: 'invalid-session-action' }
+    }
+    if (args.sessionId === source && ['delete', 'archive', 'revert'].includes(args.action)) {
+      return { status: 'rejected', reason: 'cannot-modify-calling-session' }
+    }
+    return await this.once(
+      'manage',
+      args,
+      source,
+      () => this.nativeEffect(nativeMethods[args.action as string]!, args, source, beforeEffect),
+    )
+  }
+
+  async updateNative(args: Data, source: string, beforeEffect: Check) {
+    if (
+      typeof args.action !== 'string' || !['settings', 'turn-settings', 'goal-set', 'goal-clear'].includes(args.action)
+    ) {
+      return { status: 'rejected', reason: 'invalid-session-action' }
+    }
+    return await this.once(
+      'update',
+      args,
+      source,
+      () => this.nativeEffect(nativeMethods[args.action as string]!, args, source, beforeEffect),
+    )
+  }
+}

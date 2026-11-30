@@ -1,0 +1,223 @@
+import { createHash } from 'node:crypto'
+import { NativeExactTurnControl } from './native-turn-interrupt.js'
+import { codexTurn } from './agent-bridge-codex-history.js'
+import type { NativeBridgeMethod } from './native-submission-control-server.js'
+
+type Native = { nativeRequest(method: NativeBridgeMethod, params: Readonly<Record<string, unknown>>): Promise<unknown> }
+type Action = 'steer' | 'interrupt'
+type EffectCheck = () => Promise<boolean>
+type Result = Readonly<Record<string, unknown>>
+type RecordOfOperation = { readonly fingerprint: string; readonly result: Promise<Result> }
+type Guard = (operation: string, args: Record<string, unknown>, metadata?: unknown) => Promise<unknown | undefined>
+
+const object = (value: unknown): Record<string, unknown> | undefined =>
+  value !== null && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : undefined
+const identifier = (value: unknown, max = 512): value is string =>
+  typeof value === 'string' && value.length > 0 && value.length <= max && !/[\0\r\n]/u.test(value)
+const operationId = (value: unknown): value is string =>
+  typeof value === 'string' && /^[a-zA-Z0-9._:-]{1,128}$/u.test(value)
+const runtimes = ['codex', 'claude', 'agy', 'dsh'] as const
+const active = (status: unknown): boolean => status === 'inProgress' || status === 'running'
+
+/** A launch-scoped, exact-turn capability. It never resumes a target or falls back to a new turn. */
+export class SessionTurnControl {
+  private readonly operations = new Map<string, RecordOfOperation>()
+  private readonly interrupt: NativeExactTurnControl
+
+  constructor(private readonly native: Native, pause?: () => Promise<void>, attempts?: number) {
+    this.interrupt = new NativeExactTurnControl(native, pause, attempts)
+  }
+
+  async status(input: unknown): Promise<Result> {
+    const args = object(input)
+    if (
+      !args || Object.keys(args).some(key => !['runtime', 'sessionId', 'turnId'].includes(key))
+      || !runtimes.includes(args.runtime as typeof runtimes[number]) || !identifier(args.sessionId)
+      || (args.turnId !== undefined && !identifier(args.turnId))
+    ) return { status: 'rejected', reason: 'invalid-session-turn-request' }
+    if (args.runtime !== 'codex') return { status: 'unavailable', reason: 'runtime-turn-control-unavailable' }
+    try {
+      const read = object(
+        await this.native.nativeRequest('thread/read', {
+          threadId: args.sessionId,
+          includeTurns: false,
+        }),
+      )
+      const thread = object(read?.thread)
+      const state = object(thread?.status)?.type
+      if (thread?.id !== args.sessionId) return { status: 'unavailable', reason: 'session-state-unavailable' }
+      if (typeof args.turnId === 'string') {
+        const turn = await codexTurn(this.native, args.sessionId, args.turnId)
+        if (turn?.id !== args.turnId || typeof turn.status !== 'string') {
+          return { status: 'unavailable', reason: 'turn-state-unavailable' }
+        }
+        return {
+          status: 'observed',
+          runtime: 'codex',
+          sessionId: args.sessionId,
+          turnId: args.turnId,
+          turnStatus: turn.status,
+        }
+      }
+      if (state === 'notLoaded') return { status: 'unavailable', reason: 'session-not-loaded' }
+      if (state !== 'active' && state !== 'idle') return { status: 'unavailable', reason: 'session-state-unavailable' }
+      const page = object(
+        await this.native.nativeRequest('thread/turns/list', {
+          threadId: args.sessionId,
+          limit: 1,
+          itemsView: 'notLoaded',
+          sortDirection: 'desc',
+        }),
+      )
+      if (!Array.isArray(page?.data) || page.data.length > 1) {
+        return { status: 'unavailable', reason: 'turn-state-unavailable' }
+      }
+      const turn = object(page.data[0])
+      if (state === 'active') {
+        if (!turn || !identifier(turn.id) || !active(turn.status)) {
+          return { status: 'unavailable', reason: 'turn-state-unavailable' }
+        }
+        return { status: 'active', runtime: 'codex', sessionId: args.sessionId, turnId: turn.id }
+      }
+      if (turn && active(turn.status)) return { status: 'unavailable', reason: 'turn-state-unavailable' }
+      return {
+        status: 'idle',
+        runtime: 'codex',
+        sessionId: args.sessionId,
+        ...(identifier(turn?.id) && typeof turn?.status === 'string'
+          ? { lastTurn: { turnId: turn.id, status: turn.status } }
+          : {}),
+      }
+    } catch {
+      return { status: 'unavailable', reason: 'turn-state-unavailable' }
+    }
+  }
+
+  async control(input: unknown, sourceSessionId: string, beforeEffect: EffectCheck): Promise<Result> {
+    const args = object(input)
+    if (
+      !args
+      || Object.keys(args).some(key =>
+        !['runtime', 'sessionId', 'turnId', 'action', 'message', 'operationId'].includes(key)
+      )
+      || !runtimes.includes(args.runtime as typeof runtimes[number]) || !identifier(args.sessionId)
+      || !identifier(args.turnId) || !operationId(args.operationId)
+      || (args.action !== 'steer' && args.action !== 'interrupt')
+      || (args.action === 'steer'
+        ? typeof args.message !== 'string' || args.message.trim().length === 0 || args.message.length > 100_000
+          || args.message.includes('\0')
+        : args.message !== undefined)
+    ) return { status: 'rejected', reason: 'invalid-session-turn-request' }
+    if (args.runtime !== 'codex') return { status: 'unavailable', reason: 'runtime-turn-control-unavailable' }
+    if (!identifier(sourceSessionId) || sourceSessionId === args.sessionId) {
+      return { status: 'rejected', reason: 'session-turn-source-unavailable' }
+    }
+    const request = {
+      sessionId: args.sessionId,
+      turnId: args.turnId,
+      action: args.action as Action,
+      operationId: args.operationId,
+      ...(typeof args.message === 'string' ? { message: args.message } : {}),
+      sourceSessionId,
+    }
+    const fingerprint = createHash('sha256').update(JSON.stringify(request)).digest('hex')
+    const prior = this.operations.get(args.operationId)
+    if (prior) {
+      if (prior.fingerprint !== fingerprint) return { status: 'rejected', reason: 'operation-id-conflict' }
+      return { ...await prior.result, repeated: true }
+    }
+    // Never evict an uncertain operation and silently allow a duplicate during this launch.
+    if (this.operations.size >= 1024) return { status: 'unavailable', reason: 'session-turn-operation-capacity' }
+    const result = this.perform(request, beforeEffect)
+    this.operations.set(args.operationId, { fingerprint, result })
+    return await result
+  }
+
+  private async perform(
+    input: {
+      readonly sessionId: string
+      readonly turnId: string
+      readonly action: Action
+      readonly operationId: string
+      readonly message?: string
+      readonly sourceSessionId: string
+    },
+    beforeEffect: EffectCheck,
+  ): Promise<Result> {
+    const base = {
+      runtime: 'codex',
+      sessionId: input.sessionId,
+      turnId: input.turnId,
+      operationId: input.operationId,
+      action: input.action,
+    }
+    const state = await this.status({ runtime: 'codex', sessionId: input.sessionId })
+    if (state.status !== 'active' || state.turnId !== input.turnId) {
+      return state.status === 'unavailable'
+        ? { ...base, status: 'unavailable', reason: 'turn-state-unavailable' }
+        : { ...base, status: 'rejected', reason: 'turn-changed' }
+    }
+    try {
+      if (!await beforeEffect()) return { ...base, status: 'rejected', reason: 'session-turn-authority-changed' }
+    } catch {
+      return { ...base, status: 'rejected', reason: 'session-turn-authority-unavailable' }
+    }
+    if (input.action === 'interrupt') {
+      try {
+        const result = await this.interrupt.interruptExact(input.sessionId, input.turnId, beforeEffect)
+        if (result === 'interrupted') return { ...base, status: 'interrupted' }
+        if (result === 'already-completed') return { ...base, status: 'already-completed' }
+        if (result === 'authority-changed') {
+          return { ...base, status: 'rejected', reason: 'session-turn-authority-changed' }
+        }
+        return { ...base, status: 'reconciliation-required', reason: 'interrupt-unconfirmed' }
+      } catch {
+        return { ...base, status: 'reconciliation-required', reason: 'interrupt-unconfirmed' }
+      }
+    }
+    const source = JSON.stringify({
+      kind: 'agent-delegated',
+      sessionId: input.sourceSessionId,
+      operationId: input.operationId,
+    })
+    try {
+      const result = object(
+        await this.native.nativeRequest('turn/steer', {
+          threadId: input.sessionId,
+          expectedTurnId: input.turnId,
+          clientUserMessageId: input.operationId,
+          input: [{
+            type: 'text',
+            text: `[CordisX delegated input ${source}]\n\n${input.message}`,
+            text_elements: [],
+          }],
+        }),
+      )
+      if (result?.cordisxSteerRejected === true) return { ...base, status: 'rejected', reason: 'turn-changed' }
+      if (result?.turnId !== input.turnId) {
+        return { ...base, status: 'reconciliation-required', reason: 'steer-unconfirmed' }
+      }
+      return { ...base, status: 'accepted', origin: 'agent-delegated' }
+    } catch {
+      return { ...base, status: 'reconciliation-required', reason: 'steer-unconfirmed' }
+    }
+  }
+}
+
+/** Bind one controller to the existing launch and retain its Channel authority boundary. */
+export function sessionTurnAuthority(
+  native: Native,
+  options: { readonly channel?: unknown; readonly chatSettingsGuard?: Guard },
+) {
+  return {
+    ...(options.channel !== undefined && options.chatSettingsGuard === undefined
+      ? {}
+      : { sessionTurns: new SessionTurnControl(native) }),
+    sessionTurnGuard: async (args: Record<string, unknown>, metadata?: unknown) =>
+      options.chatSettingsGuard
+        ? await options.chatSettingsGuard('session-turn-control', args, metadata)
+        : options.channel === undefined
+        ? undefined
+        : { status: 'unavailable', reason: 'channel-guard-unavailable' },
+  }
+}

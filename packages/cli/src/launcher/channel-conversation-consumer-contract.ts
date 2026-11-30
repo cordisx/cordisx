@@ -26,6 +26,7 @@ export interface ChannelConversationConsumerInput {
           | 'creationSelection'
           | 'priorityPreflight'
           | 'priorityEvidence'
+          | 'priorityExternalEvidence'
         >
       >
     )

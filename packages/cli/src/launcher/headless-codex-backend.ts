@@ -40,6 +40,8 @@ export async function startHeadlessCodexBackend(input: {
   readonly onNotification?: (method: string, params: unknown) => void
   readonly onDispatch?: (operationId: string, threadId: string, turnId?: string) => void
   readonly preparationTools?: (operationId: string) => readonly unknown[] | undefined
+  readonly prepareProject?: (projectId: string, readOnly?: boolean) => Promise<Record<string, unknown>>
+  readonly bindCreatedProject?: (threadId: string, projectId: string) => Promise<boolean>
   readonly nativeRequest?: (
     method: NativeBridgeMethod,
     params: Readonly<Record<string, unknown>>,
@@ -84,6 +86,8 @@ export async function startHeadlessCodexBackend(input: {
     const authority: AgentBridgeCodexAuthority = {
       ...(input.onDispatch ? { observedDispatch: input.onDispatch } : {}),
       ...(input.preparationTools ? { preparationTools: input.preparationTools } : {}),
+      ...(input.prepareProject ? { prepareProject: input.prepareProject } : {}),
+      ...(input.bindCreatedProject ? { bindCreatedProject: input.bindCreatedProject } : {}),
       nativeRequest: async (method: NativeBridgeMethod, params, beforeEffect) => {
         const dispatch = async (value: Readonly<Record<string, unknown>>) => {
           let selected = value

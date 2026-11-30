@@ -980,6 +980,15 @@ re-verifies it before subsequent turns. Changing projects requires a new
 session. This selects the working directory only; it does not apply Codex's
 filesystem sandbox to ACP processes. Review the selected runtime's own
 permissions before enabling it.
+
+For a new external binding in a direct conversation, the Host can give the
+runtime a reference to the most recent completed Channel session when the same
+verified sender changes runtimes and that source has no active binding. The
+runtime can use authorized remote Channel history for that conversation as
+handoff context; the reference does not grant access to the original native
+transcript. Group conversations, uncertain source tasks and changed authority
+do not receive this hint. Creating the new binding remains a separate step.
+
 External sessions require **Use runtime permissions** to be selected in the
 local Task models configuration. The choice is stored as
 `externalRuntimePermissions: "runtime-managed"` in the Channel task config;
@@ -1006,14 +1015,70 @@ CordisX cannot promise a prompt for every action. The runtime must advertise its
 supported MCP transports. Only the selected service
 credential and required system settings enter the worker's environment;
 switching an existing DSH session also requires its previous service credential.
-Configured MCP values are sent separately. Image
-input requires both runtime and model support; unsupported AGY models may receive
-an attachment notice instead of image data. External sessions do not support
-Codex-specific steering, Agent-mode progress reminders, Fast, effort or logical
-continuation. Existing model-priority health probes use the Codex protocol and
-cannot choose a fallback for these runtimes. If priority candidates are configured,
-new external sessions fail with `EXTERNAL_MODEL_PRIORITY_UNAVAILABLE` instead of
-silently ignoring the policy. AGY's Channel catalog includes only services whose
+Configured MCP values are sent separately. When the Host provides a Channel
+handler, external sessions also receive source-scoped Channel MCP tools.
+`cordisx_skill_read` reads the bundled CordisX Skill and its Markdown references
+on demand without installing or replacing native Skills. Tool calls retain the
+current turn's Channel permissions. When the Host also provides unified session
+tools, an authorized Channel Agent can create and manage eligible separate
+runtime tasks. The selected runtime, provider, model and project each require
+a matching field grant; the source turn and local runtime-managed choice are
+rechecked. For a Codex source, the independently observed source turn must have
+full access and no approval requirement. A Channel ACP source continues to use
+its explicitly configured runtime-managed policy. The separate task receives a
+source reference and can use `channel_history` to read retained Channel inputs
+while that source turn is authorized. This is not a complete native transcript
+or an automatic migration of the Channel binding. See the
+[unified session guide](codex-cli.md#unified-session-tools) for operations and
+approval response shapes. Headless ACP sessions receive the same scoped tools;
+new headless Codex Channel threads may receive `cordisx_session_*` dynamic tools
+when the app-server advertises their experimental schema.
+Existing Codex threads are not modified to add them.
+
+When the active Host provides managed-provider leases, DSH Channel sessions can
+also use already-admitted providers that expose an OpenAI Responses gateway with
+bearer authentication. The Host releases the temporary lease when the worker
+stops and does not copy its credential into saved configuration. Headless service
+mode currently uses declared model services instead. Other external runtimes still
+require compatible declared services.
+
+To use a Responses-only model with Claude Code or AGY Channel sessions, you can
+configure a separate [CLIProxyAPI](https://github.com/router-for-me/CLIProxyAPI)
+8.1.8 gateway to translate requests. Restrict the gateway to loopback, require
+a client key, disable unneeded management access, and configure the upstream
+under `api-keys.codex`. The upstream must implement Responses and support its
+chosen authentication. Keep gateway credentials in a protected local configuration,
+not in a repository.
+
+Add one CordisX model-service entry with the gateway root URL, the
+`anthropic-messages` and `google-generative-ai` protocols, and the desired
+`models.shared` list. Set `apiKeyEnv` to the name of an environment variable
+holding the gateway client key. Use the gateway root rather than a URL ending
+in `/v1`, because the Claude adapter appends `/v1/messages` and AGY appends
+`/v1beta` itself. DSH may continue to use the original Responses service directly.
+CordisX does not automatically configure, launch, or manage this external gateway.
+This translation has been exercised with a simulated Responses upstream and a
+real model reply relayed by a test fixture, not with every vendor or production
+credential.
+
+Image input requires both runtime and model support; unsupported AGY models may
+receive an attachment notice instead of image data. Claude Code Channel sessions
+support the candidate effort values `low`, `medium`, `high`, `xhigh`, and `max`.
+These values are candidates rather than proof of model support: the Host requires
+the actual ACP session to advertise the requested value and confirm it after it
+is set; otherwise, the Host stops before sending the prompt. AGY and DSH do not
+currently expose an equivalent confirmed effort option. Fast, live steering,
+Agent progress reminders, and logical continuation also remain unsupported for
+external Channel runtimes.
+
+For a new external session with a model priority policy, the Host
+uses a synthetic request in the selected runtime protocol. An explicit default
+remains selected when its health is inconclusive; the Host moves to a permitted
+fallback only after explicit unavailability, and the fallback must be healthy.
+Without a configured default, it chooses the first authorized healthy candidate.
+Failure occurs before dispatch; an uncertain turn is never automatically retried.
+If this Host cannot provide an external-runtime probe, it fails with
+`EXTERNAL_MODEL_PRIORITY_UNAVAILABLE`. AGY's Channel catalog includes only services whose
 selected protocol works with AGY ACP; its CLI can also use OpenAI Chat Completions.
 Each CordisX profile gives Channel DSH a separate persistent `DSH_HOME`, Claude
 Code a separate `CLAUDE_CONFIG_DIR`, and AGY a stable app-data name for session
@@ -1025,15 +1090,22 @@ path changes. Preserve the corresponding AGY app-data directory under the
 runtime account's home when migrating accounts or machines; copying only the
 Channel store does not move native conversation files.
 Once runtime settings or external-session records are saved, the Channel store
-uses version 4. Older Hosts reject that store rather than processing external
-sessions as Codex. Downgrading requires a separately reviewed migration that
+uses version 4. Once a Claude effort is stored, the Channel store uses schema
+version 5. Older Hosts reject these stores rather than processing unsupported
+settings or external sessions as Codex. Downgrading requires a separately reviewed migration that
 preserves messages and unresolved effects; restoring an old snapshot over newer
 state would lose data and is not a supported rollback procedure.
 
 To create an external binding, open **Task models** in Manager, select the
 runtime and its provider/model, and select an authorized project in the same
-default or scope before saving. Changing a scope's runtime clears its inherited
-project, so select the project again even if the former Codex session had one.
+default or scope. Changing a scope's runtime clears its inherited project, so
+you normally need to select the project again. If no project is selected, a new
+external binding in a direct conversation can reuse the project from the
+immediately preceding completed session for the same verified sender. To do so,
+the sender must have project field permission, related source jobs and settings
+must be resolved, and the previous working directory must still match the
+authorized project. This does not copy the previous runtime's sandbox or
+approval settings.
 For CLI management, `cordisx channel model-list --input '{}'` lists available
 projects and runtimes, and `cordisx channel task-config --input '{}'` reads the
 current defaults, scopes, permissions and revision. `task-config-set` replaces

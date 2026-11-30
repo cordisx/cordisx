@@ -260,7 +260,7 @@ export function channelExternalTaskView(
             ...project,
             prompt: request.message,
             beforePrompt,
-            beforeEffect: () =>
+            beforeDispatch: () =>
               current() && captured !== undefined
               && channelExternalAuthorityCurrent(owner.store.snapshot(), captured),
           })

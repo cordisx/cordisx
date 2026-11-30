@@ -10,11 +10,26 @@ import type { CodexChatConfiguration } from './codex-chat-configuration.js'
 import type { ChannelNativeSessionsInput } from './channel-native-sessions-input.js'
 import type { ChatExecutionSettings } from '../chat-execution-settings.js'
 import { channelExternalExecutionPermitted, channelExternalProject } from './channel-external-project.js'
+import { channelClaudeEffort } from './channel-acp-effort.js'
+import { channelRuntimeHandoffHint } from './channel-runtime-handoff-hint.js'
+import { channelRuntimeHandoffProject, channelRuntimeHandoffProjectCurrent } from './channel-runtime-handoff-project.js'
 
 export interface ChannelExternalAuthority {
   readonly revision: number
   readonly policyRevision: number
   readonly job?: { readonly id: string; readonly event: ChannelEventRef }
+  readonly handoff?: {
+    readonly operationId: string
+    readonly event: ChannelEventRef
+    readonly runtime: ChannelExternalSession['runtime']
+    readonly hint: NonNullable<ReturnType<typeof channelRuntimeHandoffHint>>
+    readonly project?: {
+      readonly projectId: string
+      readonly cwd: string
+      readonly providerId: string
+      readonly model: string
+    }
+  }
 }
 
 function currentJob(state: ChannelConversationState, id: string, event: ChannelEventRef): boolean {
@@ -40,9 +55,22 @@ export function captureChannelExternalAuthority(
 }
 
 export function channelExternalAuthorityCurrent(state: ChannelConversationState, authority: ChannelExternalAuthority) {
+  const handoff = authority.handoff
   return state.taskConfigRevision === authority.revision && state.policyRevision === authority.policyRevision
     && state.taskConfig.externalRuntimePermissions === 'runtime-managed'
     && (!authority.job || currentJob(state, authority.job.id, authority.job.event))
+    && (!handoff || isDeepStrictEqual(
+          handoff.hint,
+          channelRuntimeHandoffHint(state, handoff.operationId, handoff.event, handoff.runtime),
+        ) && (!handoff.project || channelRuntimeHandoffProjectCurrent({
+          state,
+          event: handoff.event,
+          hint: handoff.hint,
+          runtime: handoff.runtime,
+          providerId: handoff.project.providerId,
+          model: handoff.project.model,
+          project: handoff.project,
+        })))
 }
 
 export function channelExternalPromptFence(
@@ -56,6 +84,11 @@ export function channelExternalPromptFence(
     readonly project: { projectId: string; cwd: string }
     readonly creationOverrides: ChatExecutionSettings | undefined
     readonly beforeDispatch: (() => Promise<boolean>) | undefined
+    readonly handoff?: ReturnType<typeof channelRuntimeHandoffHint>
+    readonly runtime?: ChannelExternalSession['runtime']
+    readonly inheritedProject?: { readonly projectId: string; readonly cwd: string }
+    readonly providerId?: string | undefined
+    readonly model?: string | undefined
   },
 ) {
   return async () => {
@@ -63,7 +96,27 @@ export function channelExternalPromptFence(
     if (
       !await channelExternalExecutionPermitted(input.execution, context.creationOverrides)
       || context.beforeDispatch && !await context.beforeDispatch()
+      || context.handoff && (!context.runtime || !isDeepStrictEqual(
+          context.handoff,
+          channelRuntimeHandoffHint(store.snapshot(), context.operationId, context.event, context.runtime),
+        ))
     ) return undefined
+    if (context.inheritedProject) {
+      if (
+        !context.handoff || !context.runtime || !isDeepStrictEqual(
+          context.inheritedProject,
+          await channelRuntimeHandoffProject({
+            state: store.snapshot(),
+            event: context.event,
+            hint: context.handoff,
+            configuration: input.configuration,
+            runtime: context.runtime,
+            providerId: context.providerId,
+            model: context.model,
+          }),
+        )
+      ) return undefined
+    }
     const session = context.sessionId ? sessions.record(context.sessionId) : undefined
     if (context.sessionId && !session) return undefined
     const checked = await channelExternalProject({
@@ -72,7 +125,30 @@ export function channelExternalPromptFence(
       session,
     })
     if ('code' in checked || checked.cwd !== context.project.cwd) return undefined
-    return captureChannelExternalAuthority(state, context.operationId, context.event)
+    const authority = captureChannelExternalAuthority(state, context.operationId, context.event)
+    if (!authority) return undefined
+    if (context.inheritedProject && (!context.providerId || !context.model)) return undefined
+    const fenced: ChannelExternalAuthority = context.handoff && context.runtime
+      ? {
+        ...authority,
+        handoff: {
+          operationId: context.operationId,
+          event: context.event,
+          runtime: context.runtime,
+          hint: context.handoff,
+          ...(context.inheritedProject
+            ? {
+              project: {
+                ...context.inheritedProject,
+                providerId: context.providerId!,
+                model: context.model!,
+              },
+            }
+            : {}),
+        },
+      }
+      : authority
+    return channelExternalAuthorityCurrent(store.snapshot(), fenced) ? fenced : undefined
   }
 }
 
@@ -90,6 +166,7 @@ export async function selectChannelExternalSession(input: {
   if (
     !settings.providerId || !settings.model || settings.fast === true
     || settings.effort && settings.effort !== 'inherit'
+      && (session.runtime !== 'claude-code' || !channelClaudeEffort(settings.effort))
     || settings.projectId && settings.projectId !== session.projectId
   ) return { status: 'rejected' as const, reason: 'external-settings-unavailable' }
   const captured = store.snapshot()
@@ -106,7 +183,11 @@ export async function selectChannelExternalSession(input: {
   if (!await allowed()) return { status: 'rejected' as const, reason: 'external-authorization-unavailable' }
   return await input.sessions.select(
     session.id,
-    { providerId: settings.providerId, model: settings.model },
+    {
+      providerId: settings.providerId,
+      model: settings.model,
+      ...(session.runtime === 'claude-code' && channelClaudeEffort(settings.effort) ? { effort: settings.effort } : {}),
+    },
     allowed,
     current,
   )

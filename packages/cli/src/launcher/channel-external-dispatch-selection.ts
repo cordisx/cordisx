@@ -5,6 +5,7 @@ import {
 } from './channel-external-records.js'
 import type { ChannelTaskPatch } from './channel-task-config.js'
 import type { ChatExecutionSettings } from '../chat-execution-settings.js'
+import { channelClaudeEffort } from './channel-acp-effort.js'
 
 const object = (value: unknown): Record<string, unknown> =>
   value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : {}
@@ -28,6 +29,31 @@ export function channelExternalSessionLabel(runtime?: ChannelExternalRuntime) {
     : runtime === 'claude-code'
     ? 'Claude Code 对话'
     : '对话'
+}
+
+export function channelExternalTaskSelection(session: ChannelExternalSession): ChannelTaskPatch {
+  return {
+    runtime: session.runtime,
+    providerId: session.providerId,
+    model: session.model,
+    ...(session.effort ? { effort: session.effort } : {}),
+    ...(session.projectId ? { projectId: session.projectId } : {}),
+  }
+}
+
+export function channelExternalStartSelection(
+  sessionId: string | undefined,
+  runtime: ChannelExternalRuntime,
+  providerId: string | undefined,
+  model: string | undefined,
+  settings: ChannelTaskPatch | undefined,
+) {
+  return sessionId ? { sessionId } : {
+    runtime,
+    providerId: providerId!,
+    model: model!,
+    ...(runtime === 'claude-code' && channelClaudeEffort(settings?.effort) ? { effort: settings.effort } : {}),
+  }
 }
 
 /** Validate a dispatch against its durable runtime identity before reserving a turn. */
@@ -55,7 +81,8 @@ export function channelExternalDispatchSelection(input: {
   }
   if (
     session && (settings?.providerId && settings.providerId !== session.providerId
-      || settings?.model && settings.model !== session.model)
+      || settings?.model && settings.model !== session.model
+      || settings?.effort && settings.effort !== 'inherit' && settings.effort !== session.effort)
   ) return { error: 'EXTERNAL_MODEL_CHANGE_UNAVAILABLE' }
   return { runtime: external ? runtime : undefined, external }
 }
