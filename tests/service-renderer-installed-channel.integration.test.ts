@@ -1,6 +1,8 @@
 import path from 'node:path'
 import { webcrypto } from 'node:crypto'
 import { pathToFileURL } from 'node:url'
+import { transform } from 'esbuild'
+import { JSDOM } from 'jsdom'
 import { expect, it, vi } from 'vitest'
 import { SIMULATOR_CHANNEL_SERVICE_CONFIG } from '../packages/channel-runtime/src/simulator.js'
 import { CORDISX_PLUGIN_MANIFEST_SCHEMA_V16 } from '../packages/cli/src/channel-exact-request-permissions.js'
@@ -121,6 +123,50 @@ it('opens Web and synchronizes the installed Channel policy through the service'
       expect(content).toContain('standalonePermissionManifest')
       expect(content).not.toContain(f.homeDir)
       expect(content).not.toContain(f.installedChannel!.plugin.source!)
+      const dom = new JSDOM('<!doctype html><html><head></head><body></body></html>', {
+        runScripts: 'dangerously',
+        url: 'http://127.0.0.1:43123',
+      })
+      try {
+        Object.defineProperty(dom.window, 'structuredClone', { configurable: true, value: structuredClone })
+        Object.assign(dom.window, { TextEncoder, TextDecoder, __cordisxPermissionPolicyRequestV1: () => {} })
+        const module = await transform(content, { format: 'iife', globalName: '__testChannelOwnerModule' })
+        dom.window.eval(module.code)
+        const verifySession = Object.assign(async () => true, { isAdmitted: () => true })
+        await (dom.window as any).__testChannelOwnerModule.startStandaloneManagerComposition(
+          new AbortController().signal,
+          verifySession,
+          () => {},
+          () => {},
+          { ...signer, close() {} },
+        )
+        await vi.waitFor(() => expect(dom.window.document.documentElement.dataset.cordisxReady).toBe('true'), {
+          timeout: 10_000,
+        })
+        const runtime = (dom.window as any).__cordisxRuntime
+        expect(runtime.snapshot().permissions).toEqual(expect.arrayContaining([
+          expect.objectContaining({ identity: { id: 'channel', source: alias }, capability: 'channel.events.receive' }),
+        ]))
+        await vi.waitFor(() => expect(dom.window.document.querySelector('[data-plugin-id="channel"]')).not.toBeNull())
+        dom.window.document.querySelector<HTMLButtonElement>('[data-plugin-id="channel"]')!.click()
+        await vi.waitFor(() =>
+          expect(dom.window.document.querySelector('[data-plugin-detail-tab="permissions"]')).not.toBeNull()
+        )
+        dom.window.document.querySelector<HTMLButtonElement>('[data-plugin-detail-tab="permissions"]')!.click()
+        let permissionButton: HTMLButtonElement | undefined
+        await vi.waitFor(() => {
+          permissionButton = [...dom.window.document.querySelectorAll<HTMLButtonElement>('button.cxr-card')]
+            .find(button => button.textContent?.includes('channel.events.receive'))
+          expect(permissionButton).toBeDefined()
+        })
+        permissionButton!.click()
+        await vi.waitFor(() => expect(dom.window.document.body.textContent).toContain('Current service policy'))
+        expect(dom.window.document.body.textContent).toContain('Always allow')
+        expect(dom.window.document.body.textContent).toContain('Always deny')
+        await runtime.dispose()
+      } finally {
+        dom.window.close()
+      }
     } finally {
       bundle.fill(0)
     }
