@@ -12,6 +12,9 @@ import { loadPluginComposition } from '../packages/cli/src/launcher/plugin-compo
 import { createLocalChannelService } from '../packages/cli/src/launcher/channel-service.js'
 import { decodeManagerRendererBundle } from '../packages/cli/src/cli/manager-renderer-bundle-codec.js'
 import { ManagerPermissionProofAuthority } from '../packages/cli/src/cli/manager-permission-proof-authority.js'
+import { fenceAdapterOrigin } from '../packages/cli/src/cli/manager-origin-fence.js'
+import { createOwnerAdapterPermissionPolicy } from '../packages/cli/src/cli/owner-adapter-permission-policy.js'
+import { OwnerAdapterPermissionProof } from '../packages/cli/src/cli/owner-adapter-permission-proof.js'
 import { OwnerAdapterSessions } from '../packages/cli/src/cli/owner-adapter-sessions.js'
 import { PermissionDecisionJournal } from '../packages/cli/src/cli/permission-decision-journal.js'
 import { unavailableRendererPolicyManifest } from '../packages/cli/src/cli/service-renderer-identity.js'
@@ -97,6 +100,8 @@ it('opens Web and synchronizes the installed Channel policy through the service'
   let store: BindingPermissionPolicyStore | undefined
   let webBroker: PermissionBroker | undefined
   let nativeBroker: PermissionBroker | undefined
+  let nativeProof: OwnerAdapterPermissionProof | undefined
+  let nativeSigner: Awaited<ReturnType<typeof createStandalonePermissionSigner>> | undefined
   try {
     const prepared = await f.call({ action: 'prepare' }) as any
     expect(prepared).toMatchObject({ status: 'ok', value: { status: 'ok', privateGraphs: [] } })
@@ -137,6 +142,8 @@ it('opens Web and synchronizes the installed Channel policy through the service'
     const artifact = { version: item.version, integrity: plugin.package!.artifactIntegrity ?? item.digest }
     const journal = new PermissionDecisionJournal({ homeDir: f.homeDir, profileId: f.profileId })
     const loadPolicies = async () => await loadServicePermissionPolicies(f.configPath, f.profileId)
+    nativeProof = new OwnerAdapterPermissionProof({ profileId: f.profileId, generation: f.generation })
+    let nativeHandler!: ReturnType<typeof createOwnerAdapterPermissionPolicy>
     native = new OwnerAdapterSessions({
       scope: {
         homeDigest: attachmentHomeDigest(f.homeDir),
@@ -150,6 +157,7 @@ it('opens Web and synchronizes the installed Channel policy through the service'
       acquirePermissionFence: async () => await f.bootstrap.permissionAccess.acquireAdapterPermissionFence(),
       ownerCurrent: () => true,
       identify: async () => 'alive',
+      management: async (value, context) => await nativeHandler(value, context),
     })
     consumers = new ServiceOwnerPermissionConsumers({
       profileId: f.profileId,
@@ -160,6 +168,28 @@ it('opens Web and synchronizes the installed Channel policy through the service'
       nativeAdapters: native,
       ownerCurrent: () => true,
       loadPolicies,
+    })
+    nativeHandler = createOwnerAdapterPermissionPolicy({
+      homeDir: f.homeDir,
+      configPath: f.configPath,
+      profileId: f.profileId,
+      generation: f.generation,
+      lifecycle: f.lifecycle,
+      loadPolicies,
+      journal,
+      proof: nativeProof,
+      runtime: () => ({
+        bootstrap: f.bootstrap,
+        consumers: consumers!,
+        fence: async rendererId =>
+          await fenceAdapterOrigin({
+            sessions: f.sessions,
+            participants: f.participants,
+            lifecycle: f.lifecycle,
+            originRendererId: rendererId,
+            reserveAdditionalPeers: async () => await native!.reserveForLifecycle(),
+          }),
+      }),
     })
     channel = createServiceRendererPermissionChannel({
       profileId: f.profileId,
@@ -291,6 +321,121 @@ it('opens Web and synchronizes the installed Channel policy through the service'
       entry: { client: 'web', changes: [{ capability: 'channel.events.receive', policy: 'allow-persistent' }] },
     }])
     expect(unknown).not.toHaveBeenCalled()
+
+    const webPolicies = store.readV2()
+    webBroker.dispose()
+    nativeBroker.dispose()
+    store.dispose()
+    nativeSigner = await createStandalonePermissionSigner({
+      rendererId: opened.rendererId,
+      profileId: f.profileId,
+      generation: f.generation,
+    }, { crypto: webcrypto as unknown as Crypto, target: 'native' })
+    const keyId = 'a'.repeat(64)
+    expect(
+      await native.requestManagement(opened.sessionId, opened.grant, {
+        kind: 'permission-key-register',
+        keyId,
+        key: nativeSigner.publicKey,
+      }),
+    ).toMatchObject({ available: true, value: true })
+    globalThis.__cordisxPermissionPolicyRequestV1 = payload => {
+      const request = JSON.parse(payload) as { requestId: string; records: unknown; proof: unknown }
+      void native!.requestManagement(opened.sessionId, opened.grant, {
+        kind: 'permission-policy-write',
+        requestId: request.requestId,
+        records: request.records,
+        proof: request.proof,
+      }).then(result => {
+        globalThis.__cordisxPermissionPolicyReceiveV1?.(JSON.stringify({
+          requestId: request.requestId,
+          ok: result.available,
+          value: result.available ? result.value : undefined,
+        }))
+      })
+    }
+    store = BindingPermissionPolicyStore.connect(STANDALONE_PERMISSION_BINDING_MARKER, persisted, {
+      onUnknown: unknown,
+      sign: async (requestId, records) => ({ keyId, proof: await nativeSigner!.sign(requestId, records) }),
+    })
+    nativeBroker = new PermissionBroker(
+      store,
+      { request: async () => 'deny' },
+      () => new Date(),
+      30_000,
+      f.profileId,
+      f.generation,
+    )
+    webBroker = new PermissionBroker(
+      new MemoryPermissionPolicyStore([], webPolicies),
+      { request: async () => 'deny' },
+      () => new Date(),
+      30_000,
+      f.profileId,
+      f.generation,
+    )
+    nativeBroker.register(ownerIdentity, normalizePluginManifest(plugin.manifest, item.id), metadata)
+    webBroker.register(webIdentity, unavailableRendererPolicyManifest(plugin.manifest, item.id), metadata)
+    const nativeDecision = nativeBroker.reviewPolicyV2(ownerIdentity, 'channel.events.receive', 'deny-persistent')
+    expect(nativeSigner.noteRuntimePolicy(
+      {
+        identity: ownerIdentity,
+        profileId: f.profileId,
+        runtimeGeneration: f.generation,
+        moduleGeneration: item.moduleGeneration,
+        artifact,
+      },
+      nativeDecision.record,
+      nativeDecision.observed,
+    )).toBeTypeOf('function')
+    const nativeSaving = nativeBroker.setPolicyV2(ownerIdentity, 'channel.events.receive', 'deny-persistent')
+    const nativeUpdate = (await native.poll(opened.sessionId, opened.grant, 5_000))!.command!
+    const nativeTransition = (await verifyOwnerPolicyPacket(nativeUpdate.payload, {
+      profileId: f.profileId,
+      generation: f.generation,
+      rendererId: opened.rendererId,
+      key: opened.policyPublicKey,
+    }))!
+    expect(nativeTransition.origin).toBe(true)
+    expect(await nativeBroker.adoptOwnerRuntimePolicies({ ...nativeTransition, onUnknown: unknown })).toBe(true)
+    const pendingWeb = f.sessions.poll(f.invocation, 5_000)
+    expect(
+      await native.acknowledge(opened.sessionId, opened.grant, {
+        id: nativeUpdate.id,
+        sequence: nativeUpdate.sequence,
+        ok: true,
+        value: {
+          rendererId: opened.rendererId,
+          ownerGeneration: f.generation,
+          handoffId: nativeTransition.handoffId,
+          requestId: nativeTransition.requestId,
+          moduleGeneration: item.moduleGeneration,
+          adopted: true,
+        },
+      }),
+    ).toBe(true)
+    const webUpdate = (await pendingWeb as any).value.command
+    expect(await webBroker.adoptOwnerRuntimePolicies(webUpdate.payload)).toBe(true)
+    expect(
+      await f.sessions.acknowledge(f.invocation, {
+        id: webUpdate.id,
+        sequence: webUpdate.sequence,
+        ok: true,
+        value: {
+          rendererId: f.handle.rendererId,
+          ownerGeneration: f.generation,
+          handoffId: webUpdate.payload.handoffId,
+          requestId: webUpdate.payload.requestId,
+          moduleGeneration: item.moduleGeneration,
+          adopted: true,
+        },
+      }),
+    ).toEqual({ status: 'ok', value: { accepted: true } })
+    await nativeSaving
+    expect(nativeBroker.policyV2(ownerIdentity, 'channel.events.receive')).toBe('deny-persistent')
+    expect(webBroker.policyV2(webIdentity, 'channel.events.receive')).toBe('deny-persistent')
+    expect((await journal.recent(await loadPolicies())).map(value => value.entry.client)).toContain('codex')
+    expect(unknown).not.toHaveBeenCalled()
     expect(f.installedChannel!.service.snapshot()?.accounts).toEqual([
       expect.objectContaining({ connectionState: 'ready' }),
     ])
@@ -300,6 +445,8 @@ it('opens Web and synchronizes the installed Channel policy through the service'
     nativeBroker?.dispose()
     webBroker?.dispose()
     consumers?.close()
+    nativeSigner?.close()
+    nativeProof?.close()
     native?.close()
     signer.close()
     await f.close()
