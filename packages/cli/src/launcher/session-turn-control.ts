@@ -24,8 +24,16 @@ export class SessionTurnControl {
   private readonly operations = new Map<string, RecordOfOperation>()
   private readonly interrupt: NativeExactTurnControl
 
-  constructor(private readonly native: Native, pause?: () => Promise<void>, attempts?: number) {
-    this.interrupt = new NativeExactTurnControl(native, pause, attempts)
+  constructor(
+    private readonly native: Native,
+    pause?: () => Promise<void>,
+    attempts?: number,
+    private readonly observedTurn?: (
+      threadId: string,
+      turnId?: string,
+    ) => { turnId: string; status: string } | undefined,
+  ) {
+    this.interrupt = new NativeExactTurnControl(native, pause, attempts, observedTurn)
   }
 
   async status(input: unknown): Promise<Result> {
@@ -47,9 +55,19 @@ export class SessionTurnControl {
       const state = object(thread?.status)?.type
       if (thread?.id !== args.sessionId) return { status: 'unavailable', reason: 'session-state-unavailable' }
       if (typeof args.turnId === 'string') {
-        const turn = await codexTurn(this.native, args.sessionId, args.turnId)
+        const turn = await codexTurn(this.native, args.sessionId, args.turnId).catch(() => undefined)
         if (turn?.id !== args.turnId || typeof turn.status !== 'string') {
-          return { status: 'unavailable', reason: 'turn-state-unavailable' }
+          const observed = this.observedTurn?.(args.sessionId, args.turnId)
+          return observed
+            ? {
+              status: 'observed',
+              runtime: 'codex',
+              sessionId: args.sessionId,
+              turnId: observed.turnId,
+              turnStatus: observed.status,
+              observation: 'current-connection-only',
+            }
+            : { status: 'unavailable', reason: 'turn-state-unavailable' }
         }
         return {
           status: 'observed',
@@ -67,8 +85,23 @@ export class SessionTurnControl {
           limit: 1,
           itemsView: 'notLoaded',
           sortDirection: 'desc',
-        }),
+        }).catch(() => undefined),
       )
+      if (!page) {
+        if (!this.observedTurn) return { status: 'unavailable', reason: 'turn-state-unavailable' }
+        const observed = this.observedTurn?.(args.sessionId)
+        if (state === 'idle') return { status: 'idle', runtime: 'codex', sessionId: args.sessionId }
+        if (observed && active(observed.status)) {
+          return {
+            status: 'active',
+            runtime: 'codex',
+            sessionId: args.sessionId,
+            turnId: observed.turnId,
+            observation: 'current-connection-only',
+          }
+        }
+        return { status: 'unavailable', reason: 'turn-state-unavailable' }
+      }
       if (!Array.isArray(page?.data) || page.data.length > 1) {
         return { status: 'unavailable', reason: 'turn-state-unavailable' }
       }

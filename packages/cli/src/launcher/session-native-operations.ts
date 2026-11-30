@@ -42,6 +42,7 @@ export function sessionNativeAuthority(
   catalog: () => Promise<readonly NativeModelProviderCatalogEntry[]>,
   events: SessionEventLog,
   configuration?: CreationConfiguration,
+  allowObservedTurns = false,
 ) {
   return {
     sessionTools: new SessionNativeOperations(
@@ -50,6 +51,7 @@ export function sessionNativeAuthority(
       catalog,
       events,
       params => configuration?.prepare('thread/start', params) ?? Promise.resolve(params),
+      allowObservedTurns,
     ),
   }
 }
@@ -64,8 +66,14 @@ export class SessionNativeOperations {
     private readonly catalog: () => Promise<readonly NativeModelProviderCatalogEntry[]>,
     readonly events: SessionEventLog,
     private readonly prepareCreation: (params: Data) => Promise<Data> = async params => params,
+    allowObservedTurns = false,
   ) {
-    this.turns = new SessionTurnControl(native)
+    this.turns = new SessionTurnControl(
+      native,
+      undefined,
+      undefined,
+      allowObservedTurns ? (thread, turn) => events.turnStatus(thread, turn) : undefined,
+    )
   }
 
   private async modelAllowed(threadId: string, model: unknown) {
@@ -236,6 +244,45 @@ export class SessionNativeOperations {
           return { status: 'reconciliation-required', reason: 'send-unconfirmed' }
         }
         return { status: 'accepted', runtime: 'codex', sessionId: args.sessionId, turnId, origin: 'agent-delegated' }
+      } catch {
+        return { status: 'reconciliation-required', reason: 'send-unconfirmed' }
+      }
+    })
+  }
+
+  /** Start the first turn of a just-created thread, whose rollout may not exist yet. */
+  async sendFresh(args: Data, source: string, beforeEffect: Check): Promise<Result> {
+    const params = object(args.params)
+    if (
+      !id(args.sessionId) || source === args.sessionId || !operationId(args.operationId)
+      || !params || !Array.isArray(params.input) || !params.input.length
+      || Object.keys(params).some(key => key !== 'input')
+    ) return { status: 'rejected', reason: 'invalid-session-send' }
+    return await this.once('fresh-send', args, source, async () => {
+      try {
+        const read = object(
+          await this.native.nativeRequest('thread/read', { threadId: args.sessionId, includeTurns: false }),
+        )
+        const thread = object(read?.thread)
+        if (
+          thread?.id !== args.sessionId || object(thread?.status)?.type !== 'idle'
+        ) return { status: 'rejected', reason: 'session-state-changed' }
+        if (!await beforeEffect()) return { status: 'rejected', reason: 'session-authority-changed' }
+        const marker = JSON.stringify({ kind: 'agent-delegated', sessionId: source, operationId: args.operationId })
+        const response = object(
+          await this.native.nativeRequest('turn/start', {
+            threadId: args.sessionId,
+            clientUserMessageId: args.operationId,
+            input: [
+              { type: 'text', text: `[CordisX delegated input ${marker}]`, text_elements: [] },
+              ...params.input as unknown[],
+            ],
+          }),
+        )
+        const turnId = object(response?.turn)?.id
+        return id(turnId)
+          ? { status: 'accepted', runtime: 'codex', sessionId: args.sessionId, turnId, origin: 'agent-delegated' }
+          : { status: 'reconciliation-required', reason: 'send-unconfirmed' }
       } catch {
         return { status: 'reconciliation-required', reason: 'send-unconfirmed' }
       }

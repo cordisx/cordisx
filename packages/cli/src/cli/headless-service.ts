@@ -41,6 +41,8 @@ import { modelServiceRuntimeEnvironment } from '../launcher/model-service-runtim
 import { nativeOpenAiRecoveryEnabled, startResponsesRecovery } from '../launcher/responses-recovery-composition.js'
 import { prepareResponsesRecoveryRequest } from '../../assets/launcher/native-responses-recovery.mjs'
 import { headlessAgentSessions } from '../launcher/headless-agent-sessions.js'
+import { HeadlessSessionEvents } from '../launcher/headless-session-events.js'
+import { startNativeAgentModelsServer } from '../launcher/native-agent-models.js'
 import { HEADLESS_SESSION_TOOLS, headlessSessionToolCall } from '../launcher/headless-session-dynamic-tools.js'
 import { headlessDynamicToolsAvailable } from '../launcher/headless-dynamic-capability.js'
 
@@ -277,6 +279,16 @@ export async function startHeadlessService(input: {
     let chatConfiguration: CodexChatConfiguration | undefined
     let channelTools: ChannelConversationTools | undefined
     let agentSessions: ReturnType<typeof headlessAgentSessions> | undefined
+    const sessionEvents = new HeadlessSessionEvents()
+    cleanup.push(async () => sessionEvents.close())
+    const sessionMcp = await startNativeAgentModelsServer()
+    sessionMcp.bindHandler(async (operation, value, metadata) =>
+      typeof operation === 'string' && operation.startsWith('unified-session:')
+        ? await agentSessions?.call(operation, value, metadata)
+          ?? { status: 'unavailable', reason: 'session-operations-unavailable' }
+        : { status: 'unavailable', reason: 'session-operation-unsupported' }
+    )
+    cleanup.push(() => sessionMcp.close())
     let logicalHistory: ((params: unknown) => Promise<unknown>) | undefined
     let guardNativeSource: ((method: string, params: Readonly<Record<string, unknown>>) => () => void) | undefined
     let guardNativeHandoff: ((method: string, params: Readonly<Record<string, unknown>>) => void) | undefined
@@ -285,6 +297,7 @@ export async function startHeadlessService(input: {
       codexHome: input.codexHome,
       home: input.userHome,
       environment: backendEnvironment,
+      channelSessionMcpBinding: sessionMcp.bindingPath,
       declaredProviders: availableServices.map(service => declarationCatalogEntry(service, 'codex')),
       ...(catalog ? { modelCatalogPath: catalog.path } : {}),
       ...(reviewCatalog ? { modelCatalogPath: reviewCatalog.path, modelCatalogPreserveProvider: true } : {}),
@@ -301,7 +314,16 @@ export async function startHeadlessService(input: {
                   ?? Promise.resolve({ status: 'unavailable', reason: 'session-operations-unavailable' }))
                 ?? await logicalHistory?.(params)
                 ?? { success: false, contentItems: [{ type: 'inputText', text: '{"status":"unavailable"}' }] })()
-          : authority.request(method, params, id),
+          : (async () => {
+            const handled = await sessionEvents.request(
+              method,
+              params,
+              id,
+              async threadId =>
+                await agentSessions?.isCodexSession(threadId) === true,
+            )
+            return handled.handled ? await handled.result : await authority.request(method, params, id)
+          })(),
       onDispatch: (operationId, threadId, turnId) => native?.observedDispatch(operationId, threadId, turnId),
       preparationTools: operationId =>
         version === 'codex-cli 0.167.0-alpha.3.2' && native?.isPreparationOperation(operationId)
@@ -353,7 +375,10 @@ export async function startHeadlessService(input: {
           if (settled) release?.()
         }
       },
-      ...(authority.notification ? { onNotification: authority.notification } : {}),
+      onNotification: (method, params) => {
+        authority.notification?.(method, params)
+        sessionEvents.notification(method, params)
+      },
     })
     cleanup.push(() => backend.close())
     nativeAuthority.setReader(backend.nativeRequest)
@@ -444,12 +469,16 @@ export async function startHeadlessService(input: {
     })
     cleanup.push(() => native!.close())
     agentSessions = headlessAgentSessions({
+      appId: input.appId,
       home: input.homeDir,
       profile: input.profileId,
       configPath: input.configPath,
       environment: input.environment,
       execution: authority.execution!,
       configuration: chatConfiguration,
+      nativeRequest: backend.nativeRequest,
+      events: sessionEvents.events,
+      catalog: async () => (await models('list', {})).providers ?? [],
       native: () => native,
       tools: () => channelTools,
       closed: () => closing !== undefined,

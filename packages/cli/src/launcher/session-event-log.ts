@@ -124,6 +124,19 @@ export class SessionEventLog {
     return [...this.pending.values()].filter(request => request.threadId === threadId)
   }
 
+  /** Current-connection evidence only; a missing event never implies an idle turn. */
+  turnStatus(threadId: string, turnId?: string) {
+    for (let index = this.events.length - 1; index >= 0; index--) {
+      const event = this.events[index]!
+      if (event.threadId !== threadId || !['turn/started', 'turn/completed'].includes(event.method)) continue
+      const turn = object(object(event.params)?.turn)
+      if (typeof turn?.id !== 'string' || turnId !== undefined && turn.id !== turnId) continue
+      const status = event.method === 'turn/started' ? 'inProgress' : turn.status
+      if (typeof status === 'string') return { turnId: turn.id, status }
+    }
+    return undefined
+  }
+
   requestsComplete(threadId: string) {
     return !this.incompleteRequests.has(threadId)
   }

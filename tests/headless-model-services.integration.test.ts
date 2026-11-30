@@ -94,23 +94,45 @@ if(process.argv.includes('generate-json-schema')) {
 const {createInterface}=await import('node:readline');
 createInterface({input:process.stdin}).on('line',line=>{
   const m=JSON.parse(line);if(m.method==='initialized')return;
-  if(m.id==='dynamic-call' && !m.method) { fs.writeFileSync(path.join(process.cwd(),'dynamic-result.json'),JSON.stringify(m.result)); return }
+  if(m.id==='dynamic-call' && !m.method) {
+    fs.writeFileSync(path.join(process.cwd(),'dynamic-result.json'),JSON.stringify(m.result));
+    setTimeout(()=>process.stdout.write(JSON.stringify({id:'codex-child-call',method:'item/tool/call',params:{
+      threadId:'00000000-0000-4000-8000-000000000001',turnId:'00000000-0000-4000-8000-000000000002',
+      callId:'codex-child-call',tool:'cordisx_session_create',arguments:{runtime:'codex',kind:'task',
+        operationId:'codex-independent-child',params:{prompt:'independent synthetic task',
+          projectId:fs.readFileSync(path.join(process.cwd(),'project-id.txt'),'utf8')}}
+    }})+'\\n'),50); return
+  }
+  if(m.id==='codex-child-call' && !m.method) { fs.writeFileSync(path.join(process.cwd(),'codex-child-result.json'),JSON.stringify(m.result)); return }
   const ready=process.env.FIRST_KEY==='saved-first'&&process.env.SECOND_KEY==='saved-second'
     &&process.env.THIRD_KEY==='saved-third'&&process.env.UNRELATED_KEY===undefined;
   const thread='00000000-0000-4000-8000-000000000001',turn='00000000-0000-4000-8000-000000000002';
-  const settings={cwd:${
+  const child='00000000-0000-4000-8000-000000000003',childTurn='00000000-0000-4000-8000-000000000004';
+  let settings={cwd:${
       JSON.stringify(workspace)
     },model:'work',modelProvider:'first',sandbox:{type:'dangerFullAccess'},approvalPolicy:'never'};
-  if(m.method==='thread/start')fs.writeFileSync(path.join(process.cwd(),'dynamic-start.json'),JSON.stringify(m.params.dynamicTools));
+  const childFile=path.join(process.cwd(),'codex-child-settings.json');
+  if(m.method==='thread/start' && !m.params.dynamicTools) {
+    const roots=m.params.config?.['sandbox_workspace_write.writable_roots'] || [m.params.cwd];
+    fs.writeFileSync(childFile,JSON.stringify({cwd:m.params.cwd,model:'work',modelProvider:'first',approvalPolicy:'never',
+      activePermissionProfile:null,sandbox:{type:'workspaceWrite',writableRoots:roots,networkAccess:false,
+        excludeTmpdirEnvVar:true,excludeSlashTmp:true}}));
+  }
+  if(m.method==='thread/start' && m.params.dynamicTools)fs.writeFileSync(path.join(process.cwd(),'dynamic-start.json'),JSON.stringify(m.params.dynamicTools));
+  if((m.method==='thread/read'||m.method==='thread/turns/list')&&m.params.threadId===child && fs.existsSync(childFile))
+    settings=JSON.parse(fs.readFileSync(childFile,'utf8'));
   const result=m.method==='model/list'?{data:[{id:'native',model:'native',hidden:false,displayName:ready?'Credentials ready':'Credentials missing'}]}
-    :m.method==='thread/start'?{thread:{id:thread,...settings},...settings}
+    :m.method==='thread/start'?m.params.dynamicTools?{thread:{id:thread,...settings},...settings}
+      :{thread:{id:child,...JSON.parse(fs.readFileSync(childFile,'utf8'))},...JSON.parse(fs.readFileSync(childFile,'utf8'))}
     :m.method==='thread/read'?{thread:m.params.threadId==='00000000-0000-4000-8000-000000000099'
       ?{...settings,id:m.params.threadId,cwd:${JSON.stringify(await realpath(project))},
         projectId:fs.readFileSync(path.join(process.cwd(),'project-id.txt'),'utf8'),status:{type:'idle'},turns:[]}
+      :m.params.threadId===child?{id:child,...settings,status:{type:'idle'},turns:[]}
       :{id:thread,...settings,status:{type:'active'},turns:[]}}
-    :m.method==='turn/start'?{turn:{id:turn},...settings}:{};
+    :m.method==='thread/turns/list'?{data:[]}
+    :m.method==='turn/start'?{turn:{id:m.params.threadId===child?childTurn:turn},...settings}:{};
   process.stdout.write(JSON.stringify({id:m.id,result})+'\\n');
-  if(m.method==='turn/start')setTimeout(()=>process.stdout.write(JSON.stringify({id:'dynamic-call',method:'item/tool/call',params:{
+  if(m.method==='turn/start' && m.params.threadId===thread)setTimeout(()=>process.stdout.write(JSON.stringify({id:'dynamic-call',method:'item/tool/call',params:{
     threadId:thread,turnId:turn,callId:'dynamic-call',tool:'cordisx_session_create',arguments:{runtime:'dsh',kind:'task',
       operationId:'codex-dynamic-child',params:{prompt:'synthetic dynamic task',projectId:fs.readFileSync(path.join(process.cwd(),'project-id.txt'),'utf8')}}
   }})+'\\n'),500);
@@ -354,6 +376,13 @@ readline.createInterface({ input: process.stdin }).on('line', line => {
       const response = JSON.parse(await readFile(path.join(codexHome, 'dynamic-result.json'), 'utf8'))
       expect(response).toMatchObject({ success: true })
       expect(JSON.parse(response.contentItems[0].text)).toMatchObject({ status: 'started', runtime: 'dsh' })
+      const codexResponse = JSON.parse(await readFile(path.join(codexHome, 'codex-child-result.json'), 'utf8'))
+      expect(codexResponse).toMatchObject({ success: true })
+      expect(JSON.parse(codexResponse.contentItems[0].text)).toMatchObject({
+        status: 'started',
+        runtime: 'codex',
+        sessionId: '00000000-0000-4000-8000-000000000003',
+      })
     }, { timeout: 12_000 })
     await service.close()
     service = undefined

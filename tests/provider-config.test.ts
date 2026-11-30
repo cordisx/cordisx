@@ -11,6 +11,19 @@ import {
 import { resolveLocalCodexProviderConfig } from '../packages/cli/src/providers/config.js'
 
 describe('external provider configuration', () => {
+  it('adds the launch-owned Channel MCP without replacing user server names', () => {
+    const options = {
+      serverName: 'cordisx_channel_0123456789abcdef',
+      command: '/node',
+      script: '/bridge.mjs',
+      binding: '/binding',
+    }
+    const args = localCodexAppServerArguments(undefined, false, false, options)
+    expect(args).toContain('mcp_servers.cordisx_channel_0123456789abcdef.command="/node"')
+    expect(args).not.toContain('mcp_servers.cordisx_sessions.command="/node"')
+    expect(() => localCodexAppServerArguments(undefined, false, false, { ...options, serverName: 'custom' }))
+      .toThrow('Invalid launch-owned Channel MCP name')
+  })
   it('opts into the authenticated local CLI without embedding credentials', async () => {
     const directory = await mkdtemp(path.join(os.tmpdir(), 'cordisx-local-provider-'))
     const configPath = path.join(directory, 'config.json')

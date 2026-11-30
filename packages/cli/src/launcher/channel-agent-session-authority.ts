@@ -5,7 +5,13 @@ import { channelDispatchAllowed } from './channel-group-access.js'
 import { channelCommandDenied } from './channel-conversation-policy.js'
 import { channelLogicalActor } from './channel-logical-actor.js'
 import { eventThread } from './channel-conversation-refs.js'
-import { channelTaskChangeAllowed, channelTaskFields, parseChannelTaskPatch } from './channel-task-config.js'
+import {
+  channelTaskChangeAllowed,
+  channelTaskChangeDenied,
+  channelTaskFields,
+  type ChannelTaskPatch,
+  parseChannelTaskPatch,
+} from './channel-task-config.js'
 import type { ChannelAgentAccess } from './channel-agent-access.js'
 import type { ChannelConversationStore } from './channel-conversation-store.js'
 import type { ChannelTaskSettings } from './channel-task-settings.js'
@@ -23,6 +29,10 @@ export async function channelAgentSessionAuthority(input: {
 }) {
   const args = object(input.value), metadata = object(input.metadata)
   if (!['resolve', 'check'].includes(String(args.action))) return { status: 'rejected', code: 'INVALID_REQUEST' }
+  if (args.targetRuntime !== undefined && args.targetRuntime !== 'codex') {
+    return { status: 'rejected', code: 'INVALID_REQUEST' }
+  }
+  const codexTarget = args.targetRuntime === 'codex'
   const scoped = input.agent.caller(metadata)
   if (metadata['cordisx/channelContext'] !== undefined && !scoped) {
     return { status: 'rejected', code: 'CHANNEL_CONTEXT_UNAVAILABLE' }
@@ -35,7 +45,8 @@ export async function channelAgentSessionAuthority(input: {
     !threadId || !turnId || !event?.actor?.userId || event.actor.adapterId !== event.adapterId
     || event.actor.accountId !== event.accountId || event.actor.tenantId !== event.tenantId
     || !['direct', 'group'].includes(event.kind) || !state.policy.enabled
-    || !channelDispatchAllowed(state, event) || state.taskConfig.externalRuntimePermissions !== 'runtime-managed'
+    || !channelDispatchAllowed(state, event)
+    || !codexTarget && state.taskConfig.externalRuntimePermissions !== 'runtime-managed'
     || input.agent.preparation(metadata)
   ) return { status: 'rejected', code: 'CHANNEL_SESSION_AUTHORITY_UNAVAILABLE' }
   const records = Object.values(state.inputs).filter(record => isDeepStrictEqual(record.input.source.event, event))
@@ -54,10 +65,20 @@ export async function channelAgentSessionAuthority(input: {
       channelLogicalActor(event),
     ])).digest('hex')
   }`
+  const read = await input.tasks.read(threadId)
+  const current = input.store.snapshot()
+  if (
+    read.application !== 'applied' || read.pending || current.taskConfigRevision !== state.taskConfigRevision
+    || current.policyRevision !== state.policyRevision || input.agent.source(threadId, turnId) !== event
+      && !isDeepStrictEqual(input.agent.source(threadId, turnId), event)
+    || codexTarget && read.settings.runtime !== undefined && read.settings.runtime !== 'codex'
+      && state.taskConfig.externalRuntimePermissions !== 'runtime-managed'
+  ) return { status: 'rejected', code: 'CHANNEL_SESSION_AUTHORITY_CHANGED' }
   if (args.action === 'check') {
     if (
       args.owner !== owner || args.taskRevision !== state.taskConfigRevision
       || args.policyRevision !== state.policyRevision
+      || codexTarget && args.selectionRevision !== read.revision
     ) return { status: 'rejected', code: 'CHANNEL_SESSION_AUTHORITY_CHANGED' }
     let selection
     try {
@@ -65,22 +86,21 @@ export async function channelAgentSessionAuthority(input: {
     } catch {
       return { status: 'rejected', code: 'INVALID_TASK_CONFIGURATION' }
     }
+    const baseline = { ...read.settings, runtime: read.settings.runtime ?? 'codex' }
+    const changed = Object.fromEntries(
+      Object.entries(selection).filter(([key, value]) => baseline[key as keyof typeof baseline] !== value),
+    ) as ChannelTaskPatch
     if (
-      !selection.runtime || selection.runtime === 'codex' || !selection.providerId || !selection.model
+      !selection.runtime || (selection.runtime === 'codex') !== codexTarget || !selection.providerId || !selection.model
       || !selection.projectId || ![4, 5].includes(Object.keys(selection).length)
       || Object.keys(selection).length === 5 && selection.effort === undefined
       || channelTaskFields(selection).some(command => channelCommandDenied(state.policy, event, command))
-      || !channelTaskChangeAllowed(state.taskConfig, state.policy, event, selection, selection)
+      || codexTarget && (channelTaskChangeDenied(state.taskConfig, state.policy, event, selection, selection)
+          || !channelTaskChangeAllowed(state.taskConfig, state.policy, event, changed, selection))
+      || !codexTarget && !channelTaskChangeAllowed(state.taskConfig, state.policy, event, selection, selection)
     ) return { status: 'rejected', code: 'CHANNEL_SESSION_SELECTION_DENIED' }
     return { status: 'ok' }
   }
-  const read = await input.tasks.read(threadId)
-  const current = input.store.snapshot()
-  if (
-    read.application !== 'applied' || read.pending || current.taskConfigRevision !== state.taskConfigRevision
-    || current.policyRevision !== state.policyRevision || input.agent.source(threadId, turnId) !== event
-      && !isDeepStrictEqual(input.agent.source(threadId, turnId), event)
-  ) return { status: 'rejected', code: 'CHANNEL_SESSION_AUTHORITY_CHANGED' }
   return {
     status: 'ok',
     owner,
@@ -89,5 +109,6 @@ export async function channelAgentSessionAuthority(input: {
     sourceSelection: read.settings,
     taskRevision: state.taskConfigRevision,
     policyRevision: state.policyRevision,
+    ...(codexTarget ? { selectionRevision: read.revision } : {}),
   }
 }
