@@ -8,7 +8,7 @@ import { isServiceRendererPlatformDeclaration } from './service-renderer-model-m
 import {
   unavailableAgentCapabilities,
   unavailableOptionalVisualCapabilities,
-} from './service-renderer-optional-session-manifest.js'
+} from './service-renderer-session-manifest.js'
 
 /** Synchronous declaration check; package integrity and service modules are verified separately by the owner. */
 export function isServiceRendererManagedManifest(value: unknown, pluginId: string): boolean {

@@ -1,6 +1,6 @@
 import { normalizePluginManifest } from '../renderer/platform/platform-manifest.js'
 
-/** Agent declarations do not create a standalone Agent/Session transport. */
+/** Declaring Agent capabilities does not create an Agent/Session transport. */
 export const unavailableAgentCapabilities: ReadonlySet<string> = new Set([
   'agents.create',
   'agents.resume',

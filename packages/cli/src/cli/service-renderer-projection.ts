@@ -15,7 +15,7 @@ import { type ManagerRendererGraph, parseManagerRendererGraph } from '../indepen
 import type { ServiceRendererBootstrapEntry } from './service-renderer-bootstrap-state.js'
 import { readSettledPackageInputs } from './service-renderer-profile-inputs.js'
 import { isServiceRendererVisualManifest } from './service-renderer-visual-manifest.js'
-import { isServiceRendererSessionManifest } from './service-renderer-optional-session-manifest.js'
+import { isServiceRendererSessionManifest } from './service-renderer-session-manifest.js'
 import { isServiceRendererModelManifest } from './service-renderer-model-manifest.js'
 import { isServiceRendererManagedManifest } from './service-renderer-managed-manifest.js'
 
@@ -195,8 +195,8 @@ async function inspectRendererPackage(
 }
 
 /**
- * Project only packages whose Manager capabilities have an owner-backed
- * path. Other plugins fail preflight until that path is implemented.
+ * Project supported packages through owner-backed paths. Agent operations
+ * remain unavailable when this renderer has no Agent transport.
  */
 export function createServiceRendererProjector(input: {
   readonly homeDir: string

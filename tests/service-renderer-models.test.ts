@@ -19,7 +19,7 @@ import {
   CORDISX_PLUGIN_MANIFEST_SCHEMA_V4,
   CORDISX_PLUGIN_MANIFEST_SCHEMA_V6,
 } from '../packages/cli/src/permission-contracts.js'
-import { isServiceRendererSessionManifest } from '../packages/cli/src/cli/service-renderer-optional-session-manifest.js'
+import { isServiceRendererSessionManifest } from '../packages/cli/src/cli/service-renderer-session-manifest.js'
 import {
   CORDISX_PLUGIN_MANIFEST_SCHEMA_V12,
   CORDISX_PLUGIN_MANIFEST_SCHEMA_V13,

@@ -4,7 +4,7 @@ import { isRuntimeExactRequestDeclaration } from '../runtime-exact-request-permi
 import {
   unavailableAgentCapabilities,
   unavailableOptionalVisualCapabilities,
-} from './service-renderer-optional-session-manifest.js'
+} from './service-renderer-session-manifest.js'
 
 /** Only capabilities backed by the service's scoped Platform bridge can run in Web. */
 export function isServiceRendererPlatformDeclaration(
@@ -22,7 +22,7 @@ export function isServiceRendererPlatformDeclaration(
       && Object.keys(capability.scope).every(key => ['providers', 'cwdRoots', 'sessions'].includes(key))
 }
 
-/** Require only operations with an owner-backed Web path; writes remain unavailable during staging. */
+/** Allow bridged operations and unavailable Agent declarations; writes remain unavailable during staging. */
 export function isServiceRendererModelManifest(value: unknown, pluginId: string): boolean {
   try {
     if (
