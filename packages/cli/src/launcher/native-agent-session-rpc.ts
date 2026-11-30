@@ -6,6 +6,7 @@ import type { AgentSetup } from '@cordisx/protocol/agents/v1'
 import type { CordisXJsonValue } from '../contracts.js'
 import type { CordisXPersistedSession } from '../renderer/agent-session-runtime.js'
 import { nativeAgentInstructions } from '../renderer/codex-desktop-agent-setup.js'
+import type { NativeAgentApprovalAuthority } from './native-agent-approval-authority.js'
 import { validatePersistedAgentSession } from '../playground/agent-session-store.js'
 import { type OwnerDocumentPrincipal, verifyOwnerDocumentPrincipalToken } from './owner-document-rpc.js'
 import { type OwnerDocumentIdentity, OwnerDocumentStore, type OwnerDocumentStoreScope } from './owner-document-store.js'
@@ -258,6 +259,11 @@ export class NativeAgentSessionBridge {
       readonly generation: string
       readonly store: OwnerDocumentStore
       readonly principalAllowed: (principal: OwnerDocumentPrincipal) => boolean
+      readonly approvals?: {
+        readonly authority: NativeAgentApprovalAuthority
+        readonly current: () => boolean
+        readonly signal?: AbortSignal
+      }
     },
   ) {}
 
@@ -368,8 +374,33 @@ export class NativeAgentSessionBridge {
       if (!Array.isArray(entries) || entries.length > 48) throw new Error('native Session index invalid')
       const records = []
       for (const sessionId of entries) {
-        const snapshot = await load(key(id(sessionId)))
-        if (snapshot !== undefined) records.push(withTaskRestriction(parsed(snapshot.value, sessionId)))
+        const documentId = key(id(sessionId))
+        const snapshot = await load(documentId)
+        if (snapshot === undefined) continue
+        let binding = withTaskRestriction(parsed(snapshot.value, sessionId))
+        if (binding.session && this.input.approvals) {
+          const abandoned = this.input.approvals.authority.abandoned(principal, sessionId, binding.session.events)
+          if (abandoned.length > 0) {
+            const events = abandoned.map((approvalId, index) => ({
+              $schema:
+                'https://raw.githubusercontent.com/cordisx/cordisx-protocol/main/schemas/session-event.v1.schema.json',
+              contract: 'cordisx.session-event/v1',
+              schemaVersion: 1,
+              sessionId,
+              seq: binding.session!.events.length + index,
+              time: Date.now(),
+              type: 'approval/decided',
+              data: { id: approvalId, outcome: 'unavailable' },
+            }))
+            const session = validatePersistedAgentSession({
+              ...binding.session,
+              events: [...binding.session.events, ...events],
+            })
+            binding = { ...binding, session }
+            await write(documentId, snapshot.revision, binding)
+          }
+        }
+        records.push(binding)
       }
       return records
     }
@@ -442,8 +473,13 @@ export class NativeAgentSessionBridge {
     }
     if (existing === undefined) throw new Error('native Session mapping unavailable')
     let session: CordisXPersistedSession
+    let approvalCommit: { commit(): void } | undefined
     if (request.operation === 'native-session-create') {
       session = validatePersistedAgentSession(request.session)
+      if (
+        this.input.approvals
+        && session.events.some(event => event.type === 'approval/asked' || event.type === 'approval/decided')
+      ) throw new Error('native Session cannot create approval history')
       if (existing.session !== undefined && JSON.stringify(existing.session) !== JSON.stringify(session)) {
         throw new Error('native Session already exists')
       }
@@ -457,13 +493,37 @@ export class NativeAgentSessionBridge {
         if (
           JSON.stringify(existing.session.events.slice(expectedSeq, expectedSeq + request.events.length))
             === JSON.stringify(request.events)
-        ) return null
+        ) {
+          this.input.approvals?.authority.assertReplay({
+            principal,
+            connectionSecret: this.input.secret,
+            ...(this.input.approvals.signal === undefined ? {} : { signal: this.input.approvals.signal }),
+            sessionId,
+            events: existing.session.events.slice(expectedSeq, expectedSeq + request.events.length),
+          })
+          return null
+        }
         throw new Error('native Session cursor conflict')
       }
       session = validatePersistedAgentSession({
         ...existing.session,
         events: [...existing.session.events, ...request.events],
       })
+      const appended = session.events.slice(expectedSeq)
+      if (
+        this.input.approvals
+        && appended.some(event => event.type === 'approval/asked' || event.type === 'approval/decided')
+      ) {
+        approvalCommit = this.input.approvals.authority.prepare({
+          principal,
+          connectionSecret: this.input.secret,
+          current: this.input.approvals.current,
+          ...(this.input.approvals.signal === undefined ? {} : { signal: this.input.approvals.signal }),
+          sessionId,
+          existing: existing.session.events,
+          events: appended,
+        })
+      }
     } else if (request.operation === 'native-session-update-setup') {
       if (
         existing.session === undefined || request.sessionGeneration !== existing.session.generation
@@ -475,6 +535,7 @@ export class NativeAgentSessionBridge {
       throw new Error('native Session identity mismatch')
     }
     await write(documentId, snapshot!.revision, { ...existing, session })
+    approvalCommit?.commit()
     return null
   }
 }

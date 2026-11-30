@@ -7,6 +7,7 @@ import {
   verifyOwnerDocumentPrincipalToken,
 } from '../launcher/owner-document-rpc.js'
 import { OwnerDocumentStore } from '../launcher/owner-document-store.js'
+import { NativeAgentApprovalAuthority } from '../launcher/native-agent-approval-authority.js'
 import { loadStagedPluginPackage } from '../launcher/plugin-package.js'
 import type { CordisXPluginActivationRecordV1 } from '../plugin-lifecycle-contracts.js'
 import type { OwnerAdapterDocumentContext } from './owner-adapter-sessions.js'
@@ -33,6 +34,7 @@ export function createOwnerAdapterDocuments(input: {
     ]),
   )
   let nativeQueue: Promise<unknown> = Promise.resolve()
+  const approvals = new NativeAgentApprovalAuthority()
   return async (value: unknown, context: OwnerAdapterDocumentContext): Promise<unknown> => {
     const native = isNativeAgentSessionRequest(value)
     const request = native ? value as Record<string, unknown> : parseOwnerDocumentBindingRequest(value)
@@ -63,6 +65,7 @@ export function createOwnerAdapterDocuments(input: {
       }
     }
     const identity = principal.identity
+    let installedDigest: string | undefined
     if (configured.get(identity.pluginId) !== identity.source) {
       const plugin = snapshot.active.plugins.find(item => item.id === identity.pluginId && item.enabled)
       if (!plugin || plugin.moduleGeneration !== principal.moduleGeneration) return unavailable()
@@ -72,9 +75,20 @@ export function createOwnerAdapterDocuments(input: {
         || staged.manifest.version !== plugin.version
         || !attachmentEqual(staged.manifest.dependencies, plugin.dependencies)
       ) return unavailable()
+      installedDigest = plugin.digest
     }
     if (!current()) return unavailable()
     if (native) {
+      const approvalCurrent = () => {
+        try {
+          if (!context.current(false) || context.signal?.aborted) return false
+          if (installedDigest === undefined) return configured.get(identity.pluginId) === identity.source
+          const plugin = input.snapshot().active.plugins.find(item => item.id === identity.pluginId && item.enabled)
+          return plugin?.moduleGeneration === principal.moduleGeneration && plugin.digest === installedDigest
+        } catch {
+          return false
+        }
+      }
       const work = nativeQueue.then(async () => {
         if (!current()) throw new Error('native Session owner unavailable')
         const bridge = new NativeAgentSessionBridge({
@@ -82,6 +96,11 @@ export function createOwnerAdapterDocuments(input: {
           profileId: input.profileId,
           generation: input.generation,
           store,
+          approvals: {
+            authority: approvals,
+            current: approvalCurrent,
+            ...(context.signal === undefined ? {} : { signal: context.signal }),
+          },
           principalAllowed: candidate => current() && attachmentEqual(candidate, principal),
         })
         return await bridge.handle(request)

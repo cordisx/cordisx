@@ -48,6 +48,7 @@ export type OwnerAdapterSessionOperation =
 /** Private, session-bound authority; no secret is sent to a plugin Context. */
 export interface OwnerAdapterDocumentContext {
   readonly secret: string
+  readonly signal?: AbortSignal
   current(write: boolean): boolean
 }
 
