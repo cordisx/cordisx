@@ -92,7 +92,7 @@
   },
   "dependencies": {
     "@agentclientprotocol/sdk": "1.4.0",
-    "@cordisx/protocol": "github:cordisx/cordisx-protocol#18953bee181c60dfe06881fda40005ab9a4d05b0",
+    "@cordisx/protocol": "github:cordisx/cordisx-protocol#0c7306a371771d4fbd17e73cc3a081074d332f65",
     "@cordisx/schemastery-ui": "0.1.0-beta.7",
     "@deepseek-ai/cordis": "4.0.1",
     "@deepseek-ai/schemastery": "^3.18.1",
@@ -156,7 +156,7 @@
     "@cordisx/schemastery-ui"
   ],
   "cordisxSources": {
-    "@cordisx/channel": "github:cordisx/plugin-channel#3b8b7af13c78778e32ac78aa614d43d229acbadc",
+    "@cordisx/channel": "github:cordisx/plugin-channel#5cf52ce9b59fdc1e6ad03067cf736c83c638f6d7",
     "@cordisx/plugin-cli-proxy-api": "github:cordisx/plugin-cli-proxy-api#25ff53db12e51e66b304f9f2139c706af0b0c761"
   }
 }
