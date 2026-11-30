@@ -26,6 +26,7 @@ import {
   type CordisXPluginServiceDeclarationV4,
 } from './permission-contracts.js'
 import type { CordisXPlatformSessionRef } from './platform-contracts.js'
+import { clearPermissionOnceCapabilities, type PermissionOnceCapabilityFilter } from './permission-once-capabilities.js'
 
 const LOCAL_ID = /^[a-z0-9][a-z0-9._-]{0,95}$/
 const REFERENCE = /^[a-z0-9][a-z0-9._-]{0,95}(?::[a-z0-9][a-z0-9._-]{0,95})?$/
@@ -964,6 +965,10 @@ export class PermissionOnceGrantLedger {
         this.#grants.delete(grant)
       }
     }
+  }
+
+  clearCapabilities(input: PermissionOnceCapabilityFilter): void {
+    clearPermissionOnceCapabilities(this.#grants, input)
   }
 
   dispose(): void {

@@ -28,7 +28,9 @@ export interface CodexAppServerOptions {
 
 export interface CodexAppServerRpc {
   readonly generation: string
-  request<Result>(method: string, params: unknown, signal?: AbortSignal): Promise<Result>
+  /** Resolves when this connection is no longer usable, including an unexpected transport failure. */
+  readonly disconnected?: Promise<void>
+  request<Result>(method: string, params: unknown, signal?: AbortSignal, beforeEffect?: () => boolean): Promise<Result>
   requestWithReceipt?<Result>(
     method: string,
     params: unknown,
@@ -114,6 +116,8 @@ export function localCodexAppServerArguments(
 
 class SpawnedCodexAppServer implements CodexAppServerRpc {
   readonly generation = randomUUID()
+  private resolveDisconnected!: () => void
+  readonly disconnected = new Promise<void>(resolve => this.resolveDisconnected = resolve)
   private closed = false
   private readonly rpc: JsonLineRpcClient
   private readonly notifications = new Set<(method: string, params: unknown) => void>()
@@ -127,6 +131,7 @@ class SpawnedCodexAppServer implements CodexAppServerRpc {
       input: child.stdout,
       output: child.stdin,
       timeoutMs,
+      onClose: () => this.resolveDisconnected(),
       onNotification: (method, params) => {
         for (const listener of this.notifications) listener(method, params)
       },
@@ -144,7 +149,13 @@ class SpawnedCodexAppServer implements CodexAppServerRpc {
     })
   }
 
-  request<Result>(method: string, params: unknown, signal?: AbortSignal): Promise<Result> {
+  request<Result>(
+    method: string,
+    params: unknown,
+    signal?: AbortSignal,
+    beforeEffect?: () => boolean,
+  ): Promise<Result> {
+    if (beforeEffect && !beforeEffect()) return Promise.reject(new Error('PROVIDER_AUTHORIZATION_CHANGED'))
     return this.rpc.request<Result>(method, params, signal)
   }
 

@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto'
 import type { AgentTaskContext, AgentTaskResolvedContext } from '@cordisx/protocol/agent-task/v1'
-import { type AgentTaskRecord, canonicalTaskJson } from '../agent-task-record.js'
+import { type AgentTaskRecord, canonicalTaskJson, validTaskRequest } from '../agent-task-record.js'
 import { resolveAgentTaskContext, resolveNativeProjectRoots } from './agent-task-context.js'
 
 type Snapshot = { revision: number; value: unknown }
@@ -10,6 +10,7 @@ export async function handleAgentTaskStore(
     load(id: string): Promise<Snapshot | undefined>
     write(id: string, revision: number, value: unknown): Promise<void>
     context(sessionId: string): Promise<AgentTaskResolvedContext | undefined>
+    bindingMatches?(task: AgentTaskRecord, definition: unknown): Promise<boolean>
   },
 ): Promise<unknown> {
   if (request.operation === 'native-session-task-context') {
@@ -28,6 +29,32 @@ export async function handleAgentTaskStore(
   const snapshot = await storage.load(key)
   const existing = snapshot?.value as AgentTaskRecord | undefined
   if (existing !== undefined && existing.operationId !== operationId) throw new Error('Task operation scope mismatch')
+  // This is only durable correlation; a caller must separately hold the live approval registration.
+  if (request.operation === 'native-session-task-provenance') {
+    if (request.stage !== 'install' && request.stage !== 'use') throw new Error('Invalid task provenance stage')
+    if (
+      !existing || existing.bindingPolicy !== 'required'
+      || !['approval-installing', 'submitting', 'finished'].includes(existing.phase)
+      || request.stage === 'install' && existing.phase !== 'approval-installing'
+      || existing.phase === 'finished' && existing.result?.status !== 'accepted' || !storage.bindingMatches
+    ) return null
+    try {
+      const original = JSON.parse(existing.fingerprint)
+      if (
+        !validTaskRequest(original) || original.operationId !== operationId
+        || canonicalTaskJson(original) !== existing.fingerprint
+        || !await storage.bindingMatches(existing, original.definition)
+      ) return null
+      return {
+        operationId,
+        sessionId: existing.sessionId,
+        commandId: original.tool.commandId,
+        definition: original.definition,
+      }
+    } catch {
+      return null
+    }
+  }
   if (request.operation === 'native-session-task-load') {
     if (existing === undefined) return null
     if (existing.result?.status === 'accepted' || await storage.context(existing.sessionId) === undefined) {

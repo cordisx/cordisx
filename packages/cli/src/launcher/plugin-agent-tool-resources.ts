@@ -49,18 +49,20 @@ async function resource(root: string, value: unknown, directory: boolean): Promi
 export async function readAgentToolResources(entry: string): Promise<AgentToolResources | undefined> {
   let root = path.dirname(entry)
   let ancestor = root
-  while (true) {
-    const packagePath = path.join(ancestor, 'cordisx-package.json')
-    const packageFile = await lstat(packagePath).catch(error => {
-      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return undefined
-      throw error
-    })
-    if (packageFile !== undefined) {
-      if (!packageFile.isFile()) throw new Error('agent tool package manifest must be a real file')
-      const manifest = record(JSON.parse(await readFile(packagePath, 'utf8')))
-      if (typeof manifest.entry === 'string' && path.resolve(ancestor, manifest.entry) === path.resolve(entry)) {
-        root = ancestor
-        break
+  search: while (true) {
+    for (const name of ['cordisx-package.json', 'cordisx.plugin.json']) {
+      const packagePath = path.join(ancestor, name)
+      const packageFile = await lstat(packagePath).catch(error => {
+        if ((error as NodeJS.ErrnoException).code === 'ENOENT') return undefined
+        throw error
+      })
+      if (packageFile !== undefined) {
+        if (!packageFile.isFile()) throw new Error('agent tool package manifest must be a real file')
+        const manifest = record(JSON.parse(await readFile(packagePath, 'utf8')))
+        if (typeof manifest.entry === 'string' && path.resolve(ancestor, manifest.entry) === path.resolve(entry)) {
+          root = ancestor
+          break search
+        }
       }
     }
     const parent = path.dirname(ancestor)

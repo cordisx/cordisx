@@ -21,6 +21,7 @@ export function artifactDigest(
   entityTemplatesText?: string,
   browserArtifact?: BuiltPluginGenerationArtifact,
   documentsText?: string,
+  agentToolsText?: string,
 ): `sha256:${string}` {
   const digest = createHash('sha256')
     .update(manifestText)
@@ -48,6 +49,7 @@ export function artifactDigest(
   }
   if (entityTemplatesText !== undefined) digest.update('\0entity-templates\0').update(entityTemplatesText)
   if (documentsText !== undefined) digest.update('\0plugin-documents\0').update(documentsText)
+  if (agentToolsText !== undefined) digest.update('\0agent-tools\0').update(agentToolsText)
   if (browserArtifact !== undefined) {
     digest.update('\0browser-artifact\0').update(`${JSON.stringify(browserArtifact.manifest, null, 2)}\n`)
     for (const [file, contents] of [...browserArtifact.files].sort(([left], [right]) => left.localeCompare(right))) {

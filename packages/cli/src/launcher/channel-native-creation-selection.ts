@@ -6,7 +6,12 @@ const object = (value: unknown): Record<string, unknown> =>
 /** Preserve explicit Channel/profile choices before applying the native owner's fallback. */
 export async function channelNativeCreationSelection(
   defaults: CodexCreationSettings,
-  input: { providerId?: string; model?: string; fallbackProviderId?: string; fallbackModel?: string },
+  input: {
+    providerId?: string
+    model?: string
+    fallbackProviderId?: string | undefined
+    fallbackModel?: string | undefined
+  },
   list: () => Promise<unknown>,
 ) {
   const selection = {

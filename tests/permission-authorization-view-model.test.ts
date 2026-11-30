@@ -95,6 +95,14 @@ function projectionInput(locale: 'en' | 'zh-CN'): PermissionAuthorizationProject
 }
 
 describe('permission authorization information architecture', () => {
+  it('does not offer a permanent denial when only a permanent allowance can be applied', () => {
+    const viewModel = new PermissionAuthorizationViewModel(model().plan, { allowPersistentOnly: true })
+    const options = viewModel.project(projectionInput('en')).items[0]!.authorizationOptions
+    expect(options.map(item => item.value)).toContain('allow-persistent')
+    expect(options.map(item => item.value)).not.toContain('deny-persistent')
+    expect(() => viewModel.select('models.read', 'deny-persistent')).toThrow('permission decision is not allowed')
+  })
+
   it('projects one dialog heading, flat capability items, and separately labelled plugin rationale', () => {
     const projection = model().project(projectionInput('en'))
     expect(projection.heading).toBe('Review permissions before installing')
@@ -127,6 +135,15 @@ describe('permission authorization information architecture', () => {
     expect(highRisk).toMatchObject({ reviewMode: 'explicit', reviewModeLabel: 'Explicit review' })
     expect(highRisk.authorizationOptions.map(item => item.value)).not.toContain('allow-persistent')
     expect(highRisk.authorizationOptions.find(item => item.value === 'deny-once')?.selected).toBe(true)
+  })
+
+  it('offers only session decisions when the connected owner cannot persist a native review', () => {
+    const viewModel = new PermissionAuthorizationViewModel(model().plan, { sessionOnly: true })
+    const options = viewModel.project(projectionInput('en')).items.flatMap(item => item.authorizationOptions)
+    expect(options.some(item => item.value === 'allow-persistent' || item.value === 'deny-persistent')).toBe(false)
+    expect(() => viewModel.select('models.read', 'allow-persistent')).toThrow('permission decision is not allowed')
+    viewModel.select('models.read', 'allow-once')
+    expect(viewModel.confirm()).toMatchObject({ status: 'confirmed' })
   })
 
   it('reprojects locale without losing the request or selected authorization lifetime', () => {

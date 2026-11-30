@@ -1,6 +1,6 @@
 import { afterEach, expect, test } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { execFile } from 'node:child_process'
@@ -18,6 +18,14 @@ import {
   installAgentTools,
 } from '../packages/cli/src/renderer/plugin-agent-tools.js'
 import type { BrowserOwnerDocumentBridge } from '../packages/cli/src/renderer/owner-documents.js'
+import {
+  loadStagedPluginPackage,
+  removeStagedPluginPackage,
+  stagedPluginModulePath,
+  stageLocalPluginPackage,
+} from '../packages/cli/src/launcher/plugin-package.js'
+import { CORDISX_PLUGIN_MANIFEST_SCHEMA_V1 } from '../packages/cli/src/platform-contracts.js'
+import { CORDISX_PLUGIN_PACKAGE_SCHEMA_V1 } from '../packages/cli/src/plugin-lifecycle-contracts.js'
 
 const cleanup: (() => Promise<unknown>)[] = []
 afterEach(async () => {
@@ -131,4 +139,88 @@ test('package descriptor is outside browser graph and its entry must match; trav
     }),
   )
   await expect(deployAgentToolResources(entry, 'send', path.join(root, 'deployed'))).rejects.toThrow('path segment')
+})
+
+test('installed tools use integrity-checked package resources and follow plugin generations', async () => {
+  const root = await fixture()
+  const homeDir = path.join(root, 'home')
+  await writeFile(
+    path.join(root, 'cordisx.plugin.json'),
+    JSON.stringify({
+      $schema: CORDISX_PLUGIN_PACKAGE_SCHEMA_V1,
+      schemaVersion: 1,
+      id: 'room',
+      version: '1.0.0',
+      entry: './index.js',
+      canonicalSource: 'https://plugins.example/room',
+      compatibility: { runtimeAbi: 1, protocol: 1 },
+      dependencies: [],
+      runtimeManifest: { $schema: CORDISX_PLUGIN_MANIFEST_SCHEMA_V1, schemaVersion: 1, id: 'room', capabilities: [] },
+    }),
+  )
+  const first = await stageLocalPluginPackage(homeDir, root)
+  cleanup.push(() => removeStagedPluginPackage(homeDir, first.digest))
+  await writeFile(path.join(root, 'skills/room/SKILL.md'), '# Updated Skill')
+  const second = await stageLocalPluginPackage(homeDir, root)
+  cleanup.push(() => removeStagedPluginPackage(homeDir, second.digest))
+  expect(second.digest).not.toBe(first.digest)
+  const makePlugin = (digest: `sha256:${string}`, moduleGeneration: string) => ({
+    id: 'room',
+    entry: stagedPluginModulePath(homeDir, digest),
+    source: 'https://plugins.example/room',
+    enabled: true,
+    package: { digest, moduleGeneration },
+  })
+  const oldPlugin = makePlugin(first.digest, 'old')
+  const newPlugin = makePlugin(second.digest, 'new')
+  let plugins = [oldPlugin, newPlugin]
+  let active = 'old'
+  const authority = new PluginAgentToolAuthority({
+    secret: 'test-secret',
+    profileId: 'test',
+    generation: 'launch',
+    homeDir,
+    plugins: () => plugins,
+    principalAllowed: principal => principal.moduleGeneration === active,
+  })
+  cleanup.push(() => authority.close())
+  const token = (moduleGeneration: string) =>
+    issueOwnerDocumentPrincipalToken('test-secret', {
+      profileId: 'test',
+      generation: 'launch',
+      moduleGeneration,
+      identity: { source: 'https://plugins.example/room', pluginId: 'room' },
+    })
+  const dispatch = async (value: Record<string, unknown>) =>
+    value.action === 'validate' ? value.sessionId === 'session-owned' : { accepted: true }
+  const setup = async (generation: string) => {
+    const request = (value: Record<string, unknown>) =>
+      authority.handle({ token: token(generation), ...value }, dispatch)
+    await request({ operation: 'agent-tools-register', commandId: 'send', registrationId: generation })
+    const binding = await request({
+      operation: 'agent-tools-bind',
+      registrationId: generation,
+      sessionId: 'session-owned',
+      scope: {},
+    }) as { bindingId: string }
+    return await request({
+      operation: 'agent-tools-setup',
+      registrationId: generation,
+      bindingId: binding.bindingId,
+    }) as { skills: { content: string }[]; commands: { argv: string[] }[] }
+  }
+  const before = await setup('old')
+  expect(before.skills[0]?.content).toContain('real CLI')
+  const run = (argv: string[]) => promisify(execFile)(argv[0]!, [...argv.slice(1), '{}'])
+  expect(JSON.parse((await run(before.commands[0]!.argv)).stdout)).toEqual({ accepted: true })
+  active = 'new'
+  await expect(run(before.commands[0]!.argv)).rejects.toThrow()
+  const after = await setup('new')
+  plugins = [newPlugin]
+  expect(after.skills[0]?.content).toContain('Updated Skill')
+  expect(JSON.parse((await run(after.commands[0]!.argv)).stdout)).toEqual({ accepted: true })
+  const stored = path.join(homeDir, 'packages', 'sha256', second.digest.slice(7), 'agent-tools.json')
+  await chmod(stored, 0o600)
+  await writeFile(stored, '{}')
+  await expect(loadStagedPluginPackage(homeDir, second.digest)).rejects.toThrow('integrity readback')
 })

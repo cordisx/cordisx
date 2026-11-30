@@ -3,7 +3,10 @@ import { createServer, type Server } from 'node:http'
 import { chmod, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
+import { pathToFileURL } from 'node:url'
 import { deployAgentToolResources, readAgentToolResources } from './plugin-agent-tool-resources.js'
+import { deployPackagedAgentTools } from './plugin-agent-tool-package.js'
+import { loadStagedPluginPackage, stagedPluginModulePath } from './plugin-package.js'
 import { type OwnerDocumentPrincipal, verifyOwnerDocumentPrincipalToken } from './owner-document-rpc.js'
 
 export type AgentToolDispatch = (request: Record<string, unknown>) => Promise<unknown>
@@ -26,6 +29,13 @@ interface Binding {
   readonly bindingPath: string
   readonly deployment: Awaited<ReturnType<typeof deployAgentToolResources>>
   revoked: boolean
+}
+type ToolPlugin = {
+  readonly id: string
+  readonly entry: string
+  readonly source?: string
+  readonly enabled: boolean
+  readonly package?: { readonly moduleGeneration: string; readonly digest: `sha256:${string}` }
 }
 function object(value: unknown): Record<string, unknown> {
   if (value === null || typeof value !== 'object' || Array.isArray(value)) throw new Error('invalid agent tool request')
@@ -65,15 +75,14 @@ export class PluginAgentToolAuthority {
       readonly profileId: string
       readonly generation: string
       readonly principalAllowed: (principal: OwnerDocumentPrincipal) => boolean
-      readonly plugins: readonly {
-        readonly id: string
-        readonly entry: string
-        readonly source?: string
-        readonly enabled: boolean
-        readonly package?: { readonly moduleGeneration: string }
-      }[]
+      readonly homeDir?: string
+      readonly plugins: readonly ToolPlugin[] | (() => readonly ToolPlugin[])
     },
   ) {}
+
+  private plugins(): readonly ToolPlugin[] {
+    return typeof this.options.plugins === 'function' ? this.options.plugins() : this.options.plugins
+  }
 
   private principal(raw: Record<string, unknown>): OwnerDocumentPrincipal {
     const principal = verifyOwnerDocumentPrincipalToken(this.options.secret, text(raw.token))
@@ -173,14 +182,30 @@ export class PluginAgentToolAuthority {
     if (raw.operation === 'agent-tools-register') {
       if (this.registrations.size >= 64) throw new Error('agent tool registration limit reached')
       const commandId = text(raw.commandId)
-      const plugin = this.options.plugins.find(item => item.enabled && item.id === principal.identity.pluginId)
-      if (
-        plugin === undefined
-        || (plugin.package !== undefined && plugin.package.moduleGeneration !== principal.moduleGeneration)
-      ) throw new Error('agent tool plugin generation unavailable')
-      const resources = await readAgentToolResources(plugin.entry)
-      if (!resources?.commands.some(command => command.id === commandId)) {
-        throw new Error('agent tool command is undeclared')
+      const plugin = this.plugins().find(item =>
+        item.enabled && item.id === principal.identity.pluginId
+        && (item.source ?? pathToFileURL(item.entry).href) === principal.identity.source
+        && (item.package === undefined || item.package.moduleGeneration === principal.moduleGeneration)
+      )
+      if (plugin === undefined) throw new Error('agent tool plugin generation unavailable')
+      let packaged: string | undefined
+      if (plugin.package !== undefined) {
+        if (
+          !this.options.homeDir || plugin.entry !== stagedPluginModulePath(this.options.homeDir, plugin.package.digest)
+        ) {
+          throw new Error('agent tool plugin package unavailable')
+        }
+        const staged = await loadStagedPluginPackage(this.options.homeDir, plugin.package.digest)
+        if (staged.manifest.id !== plugin.id || staged.identitySource !== principal.identity.source) {
+          throw new Error('agent tool plugin package unavailable')
+        }
+        packaged = staged.agentToolsText
+        if (packaged === undefined) throw new Error('agent tool command is undeclared')
+      } else {
+        const resources = await readAgentToolResources(plugin.entry)
+        if (!resources?.commands.some(command => command.id === commandId)) {
+          throw new Error('agent tool command is undeclared')
+        }
       }
       const registrationId = text(raw.registrationId)
       if (this.registrations.has(registrationId)) throw new Error('agent tool registration duplicate')
@@ -190,11 +215,19 @@ export class PluginAgentToolAuthority {
         }
       }
       await this.start()
-      const deployment = await deployAgentToolResources(
-        plugin.entry,
-        commandId,
-        await mkdtemp(path.join(this.directory!, 'resources-')),
-      )
+      const directory = await mkdtemp(path.join(this.directory!, 'resources-'))
+      const deployment = packaged === undefined
+        ? await deployAgentToolResources(plugin.entry, commandId, directory)
+        : await deployPackagedAgentTools(packaged, commandId, directory)
+      this.principal(raw)
+      if (!this.plugins().includes(plugin) || this.registrations.has(registrationId)) {
+        throw new Error('agent tool plugin generation unavailable')
+      }
+      for (const prior of this.registrations.values()) {
+        if (principalKey(prior.principal) === principalKey(principal) && prior.commandId === commandId) {
+          throw new Error('agent tool command already active')
+        }
+      }
       this.registrations.set(registrationId, {
         deployment,
         id: registrationId,

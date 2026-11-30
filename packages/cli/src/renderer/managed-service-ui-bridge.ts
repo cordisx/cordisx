@@ -12,7 +12,7 @@ import { createBrowserStartupObserver, StartupObservationTerminated } from './st
 import type {
   ManagedServiceBindingV1,
   ManagedServiceCliProxyAccountControlV1,
-  ManagedServiceCliProxyAccountToggleRequestV1,
+  ManagedServiceCliProxyAccountsV1,
   ManagedServiceCliProxyOAuthCancelRequestV1,
   ManagedServiceCliProxyOAuthStartRequestV1,
   ManagedServiceLoginRequestV1,
@@ -27,6 +27,9 @@ import type {
 import type { StartupUIPrincipal } from '../launcher/startup-ui-rpc.js'
 import type { ManagedServiceUIBindingRequest, ManagedServiceUIOwner } from '../launcher/managed-service-ui-rpc.js'
 import type { NativeProviderProjection } from './model-providers.js'
+import type { ManagedServiceStateConfirmation } from '../managed-service-state-confirmation.js'
+import type { ManagedServiceAccountAdoption } from '../managed-service-account-adoption.js'
+import { ManagedServiceAccountObservers } from './managed-service-account-observers.js'
 
 const MANAGED_SERVICE_UI_BINDING = '__cordisxManagedServiceUIRequestV1'
 const MANAGED_SERVICE_UI_RECEIVER = '__cordisxManagedServiceUIReceiveV1'
@@ -61,6 +64,9 @@ interface AvailableServiceDescriptor {
   readonly capabilities: {
     readonly logout: boolean
     readonly readCatalog: boolean
+    readonly readAccounts?: boolean
+    readonly toggleAccount?: boolean
+    readonly observeAccounts?: boolean
     readonly accountControl: boolean
   }
 }
@@ -88,6 +94,7 @@ function nextRequestId(): string {
 /** Renderer transport. Only owner-bound registries receive a capability token. */
 export class BrowserManagedServiceUIBridge {
   private readonly pending = new Map<string, Pending>()
+  private readonly accountObservers = new ManagedServiceAccountObservers()
   private readonly capabilities = new Map<
     string,
     { token: string; startup?: boolean; state: 'active' | 'staged' | 'retiring' }
@@ -95,6 +102,7 @@ export class BrowserManagedServiceUIBridge {
   private readonly transactions = new Map<string, {
     readonly affectedPluginIds: ReadonlySet<string>
     readonly candidateKeys: ReadonlySet<string>
+    readonly newKeys: ReadonlySet<string>
     published: boolean
   }>()
   private readonly revokedStartupOwners = new Set<string>()
@@ -142,6 +150,59 @@ export class BrowserManagedServiceUIBridge {
     return new BrowserManagedServiceUIRegistry(this, owner, capability.token)
   }
 
+  observeAccounts(
+    owner: ManagedServiceUIOwner,
+    serviceId: string,
+    binding: ManagedServiceBindingV1,
+    observer: (accounts: ManagedServiceCliProxyAccountsV1) => void | Promise<void>,
+  ): () => void {
+    const key = ownerKey(owner)
+    const capability = this.capabilities.get(key)
+    if (!capability || capability.state !== 'active' || this.closed || this.disposing) {
+      throw new Error('managed-account-observer-unavailable')
+    }
+    return this.accountObservers.observe(key, serviceId, binding, observer)
+  }
+
+  async adoptAccounts(value: ManagedServiceAccountAdoption): Promise<boolean> {
+    const key = ownerKey({ pluginId: value.pluginId, pluginGeneration: value.pluginGeneration })
+    const capability = this.capabilities.get(key)
+    if (!capability || capability.state !== 'active' || this.closed || this.disposing) return false
+    return await this.accountObservers.adopt(
+      key,
+      value,
+      () =>
+        !this.closed && !this.disposing && this.capabilities.get(key) === capability && capability.state === 'active',
+    )
+  }
+
+  /** Confirm state using only this renderer's existing owner-scoped capability. */
+  async confirmState(input: ManagedServiceStateConfirmation): Promise<boolean> {
+    const owner = { pluginId: input.pluginId, pluginGeneration: input.pluginGeneration }
+    const key = ownerKey(owner)
+    const capability = this.capabilities.get(key)
+    if (!capability || capability.state !== 'active' || this.closed || this.disposing) return false
+    try {
+      const registry = new BrowserManagedServiceUIRegistry(this, owner, capability.token)
+      const service = await registry.get({ serviceId: input.serviceId })
+      if (service.status !== 'available') return false
+      const snapshot = await service.service.snapshot()
+      if (
+        this.closed || this.disposing || this.capabilities.get(key) !== capability || capability.state !== 'active'
+        || snapshot.status !== 'available' || snapshot.projection.binding.identity.pluginId !== input.pluginId
+        || snapshot.projection.binding.identity.serviceId !== input.serviceId
+        || snapshot.projection.binding.scope.profileId !== this.profileId
+        || snapshot.projection.binding.scope.generation !== this.generation
+      ) return false
+      return input.phase === 'prepare'
+        ? snapshot.projection.sequence === input.sequence
+        : snapshot.projection.sequence >= input.sequence
+          && snapshot.projection.auth.state === (input.action === 'login' ? 'authenticated' : 'logged-out')
+    } catch {
+      return false
+    }
+  }
+
   bindHostStartup() {
     return this.startupFor({ kind: 'host', hostGeneration: this.generation })
   }
@@ -180,6 +241,7 @@ export class BrowserManagedServiceUIBridge {
   }
 
   private removeCapability(key: string): void {
+    this.accountObservers.releaseOwner(key)
     for (const [id, pending] of this.pending) {
       if (pending.webEntryOwner !== key) continue
       pending.cancel?.()
@@ -202,11 +264,23 @@ export class BrowserManagedServiceUIBridge {
     if (this.transactions.has(transactionId)) {
       throw new Error('managed service UI capability transaction already exists')
     }
+    const affected = new Set(affectedPluginIds)
     const candidateKeys = new Set<string>()
+    const newKeys = new Set<string>()
     for (const capability of capabilities) {
       const key = ownerKey(capability)
-      if (this.capabilities.has(key)) throw new Error('managed service UI capability generation already exists')
+      const existing = this.capabilities.get(key)
+      if (
+        !affected.has(capability.pluginId) || candidateKeys.has(key)
+        || existing !== undefined && (existing.state !== 'active' || existing.token !== capability.token
+            || !!existing.startup !== !!capability.startup)
+      ) throw new Error('managed service UI capability generation already exists')
       candidateKeys.add(key)
+      if (existing === undefined) newKeys.add(key)
+    }
+    for (const capability of capabilities) {
+      const key = ownerKey(capability)
+      if (!newKeys.has(key)) continue
       this.capabilities.set(key, {
         token: capability.token,
         ...(capability.startup ? { startup: true } : {}),
@@ -214,8 +288,9 @@ export class BrowserManagedServiceUIBridge {
       })
     }
     this.transactions.set(transactionId, {
-      affectedPluginIds: new Set(affectedPluginIds),
+      affectedPluginIds: affected,
       candidateKeys,
+      newKeys,
       published: false,
     })
   }
@@ -251,7 +326,7 @@ export class BrowserManagedServiceUIBridge {
     const transaction = this.transactions.get(transactionId)
     if (transaction === undefined) return
     if (transaction.published) {
-      for (const key of transaction.candidateKeys) this.capabilities.get(key)!.state = 'retiring'
+      for (const key of transaction.newKeys) this.capabilities.get(key)!.state = 'retiring'
       for (const [key, capability] of this.capabilities) {
         if (transaction.affectedPluginIds.has(key.split('\u0000', 1)[0]!) && capability.state === 'retiring') {
           if (!transaction.candidateKeys.has(key)) capability.state = 'active'
@@ -259,14 +334,14 @@ export class BrowserManagedServiceUIBridge {
       }
       return
     }
-    for (const key of transaction.candidateKeys) this.removeCapability(key)
+    for (const key of transaction.newKeys) this.removeCapability(key)
     this.transactions.delete(transactionId)
   }
 
   completeRollback(transactionId: string): void {
     const transaction = this.transactions.get(transactionId)
     if (transaction === undefined) return
-    for (const key of transaction.candidateKeys) this.removeCapability(key)
+    for (const key of transaction.newKeys) this.removeCapability(key)
     this.transactions.delete(transactionId)
   }
 
@@ -295,6 +370,7 @@ export class BrowserManagedServiceUIBridge {
   dispose(): void {
     if (this.closed || this.disposing) return
     this.disposing = true
+    this.accountObservers.close()
     // Dispatch the owner-bound close requests while the transport can still send them.
     for (const observer of this.startupObservers.values()) observer.dispose('host-replaced')
     this.startupObservers.clear()
@@ -510,23 +586,25 @@ class BrowserManagedServiceUIRegistry implements ManagedServiceWebEntryUIRegistr
     const authenticationTimeoutMs = authenticationActionTimeoutMs === undefined
       ? REQUEST_TIMEOUT_MS
       : authenticationActionTimeoutMs + AUTHENTICATION_RESPONSE_GRACE_MS
+    const readAccounts: ManagedServiceCliProxyAccountControlV1['readAccounts'] = async () =>
+      await invoke({
+        requestId: nextRequestId(),
+        operation: 'readAccounts',
+        serviceId,
+        binding: descriptor.binding,
+      }) as Awaited<ReturnType<ManagedServiceCliProxyAccountControlV1['readAccounts']>>
+    const toggleAccount: ManagedServiceCliProxyAccountControlV1['toggleAccount'] = async request =>
+      await invoke({
+        requestId: nextRequestId(),
+        operation: 'toggleAccount',
+        serviceId,
+        binding: descriptor.binding,
+        request,
+      }) as Awaited<ReturnType<ManagedServiceCliProxyAccountControlV1['toggleAccount']>>
     const accountControl: ManagedServiceCliProxyAccountControlV1 | undefined = descriptor.capabilities.accountControl
       ? {
-        readAccounts: async () =>
-          await invoke({
-            requestId: nextRequestId(),
-            operation: 'readAccounts',
-            serviceId,
-            binding: descriptor.binding,
-          }) as Awaited<ReturnType<ManagedServiceCliProxyAccountControlV1['readAccounts']>>,
-        toggleAccount: async (request: ManagedServiceCliProxyAccountToggleRequestV1) =>
-          await invoke({
-            requestId: nextRequestId(),
-            operation: 'toggleAccount',
-            serviceId,
-            binding: descriptor.binding,
-            request,
-          }) as Awaited<ReturnType<ManagedServiceCliProxyAccountControlV1['toggleAccount']>>,
+        readAccounts,
+        toggleAccount,
         startOAuth: async (request: ManagedServiceCliProxyOAuthStartRequestV1) =>
           await invoke({
             requestId: nextRequestId(),
@@ -596,7 +674,9 @@ class BrowserManagedServiceUIRegistry implements ManagedServiceWebEntryUIRegistr
           serviceId,
           binding: descriptor.binding,
           request,
-        }) as Awaited<ReturnType<ManagedServiceV1['logout']>>,
+        }, MAX_AUTHENTICATION_TIMEOUT_MS + AUTHENTICATION_RESPONSE_GRACE_MS) as Awaited<
+          ReturnType<ManagedServiceV1['logout']>
+        >,
       ...(descriptor.capabilities.readCatalog
         ? {
           readCatalog: async () =>
@@ -606,6 +686,14 @@ class BrowserManagedServiceUIRegistry implements ManagedServiceWebEntryUIRegistr
               serviceId,
               binding: descriptor.binding,
             }) as Awaited<ReturnType<NonNullable<ManagedServiceV1['readCatalog']>>>,
+        }
+        : {}),
+      ...(descriptor.capabilities.readAccounts === true ? { readAccounts } : {}),
+      ...(descriptor.capabilities.toggleAccount === true ? { toggleAccount } : {}),
+      ...(descriptor.capabilities.observeAccounts === true
+        ? {
+          observeAccounts: (observer: (accounts: ManagedServiceCliProxyAccountsV1) => void | Promise<void>) =>
+            this.bridge.observeAccounts(this.owner, serviceId, descriptor.binding, observer),
         }
         : {}),
       ...(accountControl === undefined ? {} : { accountControl }),

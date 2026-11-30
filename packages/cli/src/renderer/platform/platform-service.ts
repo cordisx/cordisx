@@ -35,6 +35,12 @@ import { RequestedScope } from './platform-permission-store.js'
 import { AuthorizationGrant, normalizedPath, scopeAllows } from './platform-permission-types.js'
 import { normalizeAbsoluteCwd, type PlatformExecutionPlatform } from './platform-runtime-exact-scope.js'
 
+/** Host-private evidence for a write that may await runtime readiness before dispatch. */
+export interface CordisXPlatformMutationFence {
+  readonly isCurrent: () => boolean
+  readonly source: 'web' | 'codex'
+}
+
 export interface CordisXPlatformAdapter {
   status(): CordisXPlatformAdapterStatus
   listModels(input: CordisXModelsListInput): Promise<CordisXPlatformResult<CordisXModelPage>>
@@ -42,10 +48,20 @@ export interface CordisXPlatformAdapter {
   readTask(input: CordisXTaskReadInput): Promise<CordisXPlatformResult<CordisXSessionProjection>>
   createTask(
     input: Omit<CordisXTaskCreateInput, 'initialMessage'>,
+    fence?: CordisXPlatformMutationFence,
   ): Promise<CordisXPlatformResult<CordisXSessionSummary>>
-  controlTask(input: CordisXTaskControlInput): Promise<CordisXPlatformResult<CordisXTaskControlOutcome>>
-  submitTurn(input: CordisXTurnSubmitInput): Promise<CordisXPlatformResult<CordisXTurnStart>>
-  controlTurn(input: CordisXTurnControlInput): Promise<CordisXPlatformResult<CordisXTurnControlOutcome>>
+  controlTask(
+    input: CordisXTaskControlInput,
+    fence?: CordisXPlatformMutationFence,
+  ): Promise<CordisXPlatformResult<CordisXTaskControlOutcome>>
+  submitTurn(
+    input: CordisXTurnSubmitInput,
+    fence?: CordisXPlatformMutationFence,
+  ): Promise<CordisXPlatformResult<CordisXTurnStart>>
+  controlTurn(
+    input: CordisXTurnControlInput,
+    fence?: CordisXPlatformMutationFence,
+  ): Promise<CordisXPlatformResult<CordisXTurnControlOutcome>>
   /** Host-only generation lease; the callback receives no transport or authority object. */
   withExactProviderGeneration?<Value>(
     providerId: string,
@@ -217,6 +233,48 @@ export interface CordisXPlatformServiceOptions {
   readonly broker: PermissionBroker
   readonly console?: PluginConsoleAspect
   readonly executionPlatform?: PlatformExecutionPlatform
+  readonly listOwnerModels?: (
+    identity: CordisXPluginIdentity,
+    moduleGeneration: string,
+    requestId: string,
+    input: CordisXModelsListInput,
+  ) => Promise<CordisXPlatformResult<CordisXModelPage>>
+  readonly listOwnerTasks?: (
+    identity: CordisXPluginIdentity,
+    moduleGeneration: string,
+    requestId: string,
+    input: CordisXTasksListInput,
+  ) => Promise<CordisXPlatformResult<CordisXSessionPage>>
+  readonly readOwnerTask?: (
+    identity: CordisXPluginIdentity,
+    moduleGeneration: string,
+    requestId: string,
+    input: CordisXTaskReadInput,
+  ) => Promise<CordisXPlatformResult<CordisXSessionProjection>>
+  readonly createOwnerTask?: (
+    identity: CordisXPluginIdentity,
+    moduleGeneration: string,
+    requestId: string,
+    input: CordisXTaskCreateInput,
+  ) => Promise<CordisXPlatformResult<CordisXSessionCreateOutcome>>
+  readonly controlOwnerTask?: (
+    identity: CordisXPluginIdentity,
+    moduleGeneration: string,
+    requestId: string,
+    input: CordisXTaskControlInput,
+  ) => Promise<CordisXPlatformResult<CordisXTaskControlOutcome>>
+  readonly submitOwnerTurn?: (
+    identity: CordisXPluginIdentity,
+    moduleGeneration: string,
+    requestId: string,
+    input: CordisXTurnSubmitInput,
+  ) => Promise<CordisXPlatformResult<CordisXTurnStart>>
+  readonly controlOwnerTurn?: (
+    identity: CordisXPluginIdentity,
+    moduleGeneration: string,
+    requestId: string,
+    input: CordisXTurnControlInput,
+  ) => Promise<CordisXPlatformResult<CordisXTurnControlOutcome>>
 }
 
 const platformServiceOptions = new WeakMap<object, CordisXPlatformServiceOptions>()
@@ -421,7 +479,13 @@ export class CordisXPlatformService extends Service implements CordisXPlatform {
     }, token)
     if (!grant.ok) return grant
     invocation?.dispatch()
-    const result = await this.guarded(async () => await optionsFor(this).adapter.listModels(input))
+    const options = optionsFor(this)
+    const identity = token === undefined ? pluginIdentity(this.ctx) : options.console?.owner(token)
+    const result = await this.guarded(async () =>
+      options.listOwnerModels && identity && grant.value.moduleGeneration && grant.value.ownerRequestId
+        ? await options.listOwnerModels(identity, grant.value.moduleGeneration, grant.value.ownerRequestId, input)
+        : await options.adapter.listModels(input)
+    )
     if (!result.ok) return result
     return {
       ok: true,
@@ -458,7 +522,13 @@ export class CordisXPlatformService extends Service implements CordisXPlatform {
     }, token)
     if (!grant.ok) return grant
     invocation?.dispatch()
-    const result = await this.guarded(async () => await optionsFor(this).adapter.listTasks(input))
+    const options = optionsFor(this)
+    const identity = token === undefined ? pluginIdentity(this.ctx) : options.console?.owner(token)
+    const result = await this.guarded(async () =>
+      options.listOwnerTasks && identity && grant.value.moduleGeneration && grant.value.ownerRequestId
+        ? await options.listOwnerTasks(identity, grant.value.moduleGeneration, grant.value.ownerRequestId, input)
+        : await options.adapter.listTasks(input)
+    )
     if (!result.ok) return result
     return {
       ok: true,
@@ -485,15 +555,16 @@ export class CordisXPlatformService extends Service implements CordisXPlatform {
     if (!validSessionRef(input.session)) {
       return failure('invalid-request', 'session must be a complete Platform session reference')
     }
+    const owner = optionsFor(this).readOwnerTask
     const exact = this.runtimeExact('tasks.content.read', token)
-    if (exact && !exactBound) {
+    if (exact && !exactBound && !owner) {
       const bound = this.exactGeneration(
         input.session.providerId,
         async current => await this.readTask(input, token, invocation, current, true),
       )
       return bound === undefined ? safeAdapterFailure() : await this.guarded(async () => await bound)
     }
-    const preflight = exact
+    const preflight = exact && !owner
       ? await this.guarded(async () => await adapter.readTask(input))
       : undefined
     if (preflight !== undefined && !preflight.ok) return preflight
@@ -506,7 +577,13 @@ export class CordisXPlatformService extends Service implements CordisXPlatform {
     const grant = await this.authorize('tasks.content.read', requested, token)
     if (!grant.ok) return grant
     invocation?.dispatch()
-    const result = preflight ?? await this.guarded(async () => await adapter.readTask(input))
+    const options = optionsFor(this)
+    const ownerIdentity = token === undefined ? pluginIdentity(this.ctx) : options.console?.owner(token)
+    const result = owner && ownerIdentity && grant.value.moduleGeneration && grant.value.ownerRequestId
+      ? await this.guarded(async () =>
+        await owner(ownerIdentity, grant.value.moduleGeneration!, grant.value.ownerRequestId!, input)
+      )
+      : preflight ?? await this.guarded(async () => await adapter.readTask(input))
     if (!result.ok) return result
     if (!sameSession(result.value.ref, input.session) || result.value.model.providerId !== input.session.providerId) {
       return safeAdapterFailure()
@@ -538,8 +615,9 @@ export class CordisXPlatformService extends Service implements CordisXPlatform {
     if (input.initialMessage !== undefined && !validText(input.initialMessage)) {
       return failure('invalid-request', 'initialMessage must be a non-empty string')
     }
+    const owner = optionsFor(this).createOwnerTask
     const exact = this.runtimeExact('tasks.create', token)
-    if (exact && !exactBound) {
+    if (exact && !exactBound && !owner) {
       const bound = this.exactGeneration(
         input.model.providerId,
         async current => await this.createTask(input, token, invocation, current, true),
@@ -550,7 +628,7 @@ export class CordisXPlatformService extends Service implements CordisXPlatform {
       ? normalizeAbsoluteCwd(input.cwd, optionsFor(this).executionPlatform ?? 'posix')
       : input.cwd
     if (normalizedCwd === undefined) return failure('invalid-request', 'cwd is invalid for the Host execution platform')
-    const preflightModels = exact
+    const preflightModels = exact && !owner
       ? await this.guarded(async () => await adapter.listModels({ providerIds: [input.model.providerId] }))
       : undefined
     if (preflightModels !== undefined && !preflightModels.ok) return preflightModels
@@ -575,6 +653,16 @@ export class CordisXPlatformService extends Service implements CordisXPlatform {
     }, token)
     if (!grant.ok) return grant
     invocation?.dispatch()
+    const options = optionsFor(this)
+    const ownerIdentity = token === undefined ? pluginIdentity(this.ctx) : options.console?.owner(token)
+    if (owner && ownerIdentity && grant.value.moduleGeneration && grant.value.ownerRequestId) {
+      return await this.guarded(async () =>
+        await owner(ownerIdentity, grant.value.moduleGeneration!, grant.value.ownerRequestId!, {
+          ...input,
+          cwd: normalizedCwd,
+        })
+      )
+    }
     const models = preflightModels
       ?? await this.guarded(async () => await adapter.listModels({ providerIds: [input.model.providerId] }))
     if (!models.ok) return models
@@ -631,15 +719,16 @@ export class CordisXPlatformService extends Service implements CordisXPlatform {
     ) {
       return failure('invalid-request', 'task control input is invalid')
     }
+    const owner = optionsFor(this).controlOwnerTask
     const exact = this.runtimeExact('tasks.control', token)
-    if (exact && !exactBound) {
+    if (exact && !exactBound && !owner) {
       const bound = this.exactGeneration(
         input.session.providerId,
         async current => await this.controlTask(input, token, invocation, current, true),
       )
       return bound === undefined ? safeAdapterFailure() : await this.guarded(async () => await bound)
     }
-    if (exact) {
+    if (exact && !owner) {
       const target = await this.guarded(async () => await adapter.readTask({ session: input.session }))
       if (!target.ok) return target
       if (!sameSession(target.value.ref, input.session)) return safeAdapterFailure()
@@ -650,6 +739,13 @@ export class CordisXPlatformService extends Service implements CordisXPlatform {
     }, token)
     if (!grant.ok) return grant
     invocation?.dispatch()
+    const options = optionsFor(this)
+    const ownerIdentity = token === undefined ? pluginIdentity(this.ctx) : options.console?.owner(token)
+    if (owner && ownerIdentity && grant.value.moduleGeneration && grant.value.ownerRequestId) {
+      return await this.guarded(async () =>
+        await owner(ownerIdentity, grant.value.moduleGeneration!, grant.value.ownerRequestId!, input)
+      )
+    }
     const scope = await this.ensureSessionScope(grant.value, input.session)
     if (!scope.ok) return scope
     return await this.guarded(async () => await adapter.controlTask(input))
@@ -665,15 +761,16 @@ export class CordisXPlatformService extends Service implements CordisXPlatform {
     if (!validSessionRef(input.session) || !validText(input.message)) {
       return failure('invalid-request', 'session and message must be valid')
     }
+    const owner = optionsFor(this).submitOwnerTurn
     const exact = this.runtimeExact('turns.submit', token)
-    if (exact && !exactBound) {
+    if (exact && !exactBound && !owner) {
       const bound = this.exactGeneration(
         input.session.providerId,
         async current => await this.submitTurn(input, token, invocation, current, true),
       )
       return bound === undefined ? safeAdapterFailure() : await this.guarded(async () => await bound)
     }
-    if (exact) {
+    if (exact && !owner) {
       const target = await this.guarded(async () => await adapter.readTask({ session: input.session }))
       if (!target.ok) return target
       if (!sameSession(target.value.ref, input.session)) return safeAdapterFailure()
@@ -685,6 +782,13 @@ export class CordisXPlatformService extends Service implements CordisXPlatform {
     )
     if (!grant.ok) return grant
     invocation?.dispatch()
+    const options = optionsFor(this)
+    const ownerIdentity = token === undefined ? pluginIdentity(this.ctx) : options.console?.owner(token)
+    if (owner && ownerIdentity && grant.value.moduleGeneration && grant.value.ownerRequestId) {
+      return await this.guarded(async () =>
+        await owner(ownerIdentity, grant.value.moduleGeneration!, grant.value.ownerRequestId!, input)
+      )
+    }
     const scope = await this.ensureSessionScope(grant.value, input.session)
     if (!scope.ok) return scope
     return await this.guarded(async () => await adapter.submitTurn(input))
@@ -703,15 +807,16 @@ export class CordisXPlatformService extends Service implements CordisXPlatform {
     if (input.action === 'steer' && !validText(input.message)) {
       return failure('invalid-request', 'steer message must be a non-empty string')
     }
+    const owner = optionsFor(this).controlOwnerTurn
     const exact = this.runtimeExact('turns.control', token)
-    if (exact && !exactBound) {
+    if (exact && !exactBound && !owner) {
       const bound = this.exactGeneration(
         input.session.providerId,
         async current => await this.controlTurn(input, token, invocation, current, true),
       )
       return bound === undefined ? safeAdapterFailure() : await this.guarded(async () => await bound)
     }
-    if (exact) {
+    if (exact && !owner) {
       const target = await this.guarded(async () => await adapter.readTask({ session: input.session }))
       if (!target.ok) return target
       if (!sameSession(target.value.ref, input.session)) return safeAdapterFailure()
@@ -722,6 +827,13 @@ export class CordisXPlatformService extends Service implements CordisXPlatform {
     }, token)
     if (!grant.ok) return grant
     invocation?.dispatch()
+    const options = optionsFor(this)
+    const ownerIdentity = token === undefined ? pluginIdentity(this.ctx) : options.console?.owner(token)
+    if (owner && ownerIdentity && grant.value.moduleGeneration && grant.value.ownerRequestId) {
+      return await this.guarded(async () =>
+        await owner(ownerIdentity, grant.value.moduleGeneration!, grant.value.ownerRequestId!, input)
+      )
+    }
     const scope = await this.ensureSessionScope(grant.value, input.session)
     if (!scope.ok) return scope
     return await this.guarded(async () => await adapter.controlTurn(input))

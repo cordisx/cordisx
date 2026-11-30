@@ -70,3 +70,48 @@ it('expires child requests when their turn finishes', async () => {
     events.close()
   }
 })
+
+it('expires old requests and cursors when the owned backend disconnects', async () => {
+  const events = new HeadlessSessionEvents()
+  try {
+    const request = await events.request(
+      'item/commandExecution/requestApproval',
+      { threadId: 'child', turnId: 'turn' },
+      1,
+      async () => true,
+    )
+    if (!request.handled) throw new Error('expected child request')
+    const [pending] = events.events.listRequests('child')
+    const before = await events.events.watch('child', undefined, 20, 0)
+    if (before.status !== 'observed') throw new Error('expected session observation')
+    const rejected = expect(request.result).rejects.toThrow('HEADLESS_SESSION_CLOSED')
+    events.disconnected()
+    await rejected
+    expect(events.events.listRequests('child')).toEqual([])
+    expect(await events.events.respond(pending!, { decision: 'accept' })).toEqual({ status: 'expired' })
+    expect(await events.events.watch('child', before.nextCursor, 20, 0)).toMatchObject({ gap: true })
+  } finally {
+    events.close()
+  }
+})
+
+it.each([true, false])('rejects an old request after disconnect during ownership lookup (%s)', async isOwned => {
+  const events = new HeadlessSessionEvents()
+  try {
+    let resolveOwned!: (owned: boolean) => void
+    const owned = new Promise<boolean>(resolve => resolveOwned = resolve)
+    const request = events.request(
+      'item/commandExecution/requestApproval',
+      { threadId: 'child', turnId: 'turn' },
+      1,
+      async () => await owned,
+    )
+    events.disconnected()
+    resolveOwned(isOwned)
+    await expect(request).rejects.toThrow('HEADLESS_SESSION_REQUEST_UNAVAILABLE')
+    expect(events.events.listRequests('child')).toEqual([])
+    expect(events.events.requestsComplete('child')).toBe(true)
+  } finally {
+    events.close()
+  }
+})

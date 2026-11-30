@@ -99,3 +99,17 @@ test('MCP and generic settings retain Channel authorization before touching pref
   )
     .toEqual({ status: 'rejected', reason: 'preparation-read-only' })
 })
+
+test('does not save a Codex execution override for an external runtime session', async () => {
+  const set = vi.fn(), exists = vi.fn(async () => true)
+  const execution = createCodexChatSettings({ native: { executionPreferences: () => ({ set }) as never, exists } })
+  expect(
+    await execution('execution-settings-set', {
+      sessionId: 'cx-acp-12345678-1234-1234-1234-123456789abc',
+      settings: { execution: 'workspace-write' },
+      expectedRevision: 0,
+    }),
+  ).toEqual({ status: 'rejected', code: 'EXECUTION_SETTINGS_UNSUPPORTED_RUNTIME' })
+  expect(exists).not.toHaveBeenCalled()
+  expect(set).not.toHaveBeenCalled()
+})

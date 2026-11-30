@@ -25,10 +25,12 @@ export interface ChannelNativeSessionsInput {
   readonly logicalOwnerIdentity?: () => Promise<string | undefined>
   readonly providerId?: string
   readonly model?: string
-  readonly fallbackProviderId?: string
-  readonly fallbackModel?: string
-  readonly crossProviderForkReady?: (target: { providerId: string; model: string }) => Promise<boolean>
-  readonly confirmedResumeTarget?: (threadId: string) => Promise<{ providerId: string; model: string } | undefined>
+  readonly fallbackProviderId?: string | undefined
+  readonly fallbackModel?: string | undefined
+  readonly crossProviderForkReady?: ((target: { providerId: string; model: string }) => Promise<boolean>) | undefined
+  readonly confirmedResumeTarget?:
+    | ((threadId: string) => Promise<{ providerId: string; model: string } | undefined>)
+    | undefined
   readonly memoryConnect?: ChannelMemoryModelConnection | undefined
   readonly cli?: ChannelNativeCliContext
   readonly execution?: ChatExecutionPreferences
@@ -45,4 +47,11 @@ export interface ChannelNativeSessionsInput {
   readonly subscribeApprovals?: (listener: (event: Record<string, unknown>) => void) => () => void
   readonly subscribeContinuationEvents?: (listener: (method: string, params: unknown) => void) => () => void
   readonly respondApproval?: (input: Record<string, unknown>) => Promise<unknown>
+  /** Called only after Channel has verified the actor, binding and exact approval. */
+  readonly answerChannelApproval?: (input: Record<string, unknown>) => Promise<unknown>
+  readonly onApprovalSource?: (
+    reference: string,
+    source: 'channel',
+    decision: 'accept' | 'acceptForSession' | 'decline',
+  ) => void
 }

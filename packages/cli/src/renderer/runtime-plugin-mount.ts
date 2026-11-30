@@ -7,6 +7,7 @@ import { nativeAgentTaskClient } from './native-agent-session-recovery.js'
 import { disposePluginTransports, installPluginTransports } from './plugin-transports.js'
 import { installAgentTasks } from './agent-tasks-install.js'
 import { registerNativeSessionOwner } from './native-agent-session-recovery.js'
+import { isAgentRuntimePermission } from './platform/platform-permission-types.js'
 import { installAgentTools } from './plugin-agent-tools.js'
 import { Context, type Fiber, type FiberState, type Plugin } from '@deepseek-ai/cordis'
 import { CORDISX_PLATFORM_CAPABILITIES, CORDISX_PLUGIN_ACTIVATION_SCHEMA_V1 } from '../contracts.js'
@@ -620,6 +621,17 @@ export const createRuntimeMountPlugin = async (
       owner,
       entityPrincipal,
       () => controller.principalLive,
+      runtimeScope.metadata()?.nativeOwnerPermissionReview === true
+        && controller.manifest.schemaVersion !== 1
+        && controller.manifest.capabilities.some(item => isAgentRuntimePermission(item.name))
+        ? sessionIds => {
+          try {
+            if (controller.principalLive) {
+              runtimeScope.broker()?.observeOwnerAgentSessions(controller.identity, sessionIds)
+            }
+          } catch { /* The owner or plugin generation may have changed. */ }
+        }
+        : undefined,
     )
     installPluginTransports(pluginContext, controller, {
       diagnostic: (_, message) =>

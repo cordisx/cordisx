@@ -4,6 +4,8 @@ import type { ManagerModel } from '../../manager.js'
 import type { NotificationCenter } from '../../notifications/model.js'
 import { ChatExecutionForm } from '../../chat-execution-form.js'
 import { EmptyState } from '../../host-ui/EmptyState.js'
+import { RuntimeApprovalsPanel } from './RuntimeApprovalsPanel.js'
+import { ChannelTaskDefaultsPanel } from './ChannelTaskDefaultsPanel.js'
 
 /** Profile defaults stay Host-owned; plugin settings destinations cannot replace this page. */
 export function ChatExecutionPage(
@@ -52,16 +54,21 @@ export function ChatExecutionPage(
         ? (
           <ChatExecutionForm
             initial={state.readback}
+            serviceOwnedDefaults={workflow.serviceOwnedDefaults}
             locale={locale}
             signal={state.signal}
             read={() => workflow.read(undefined, state.signal)}
-            save={(settings, revision) => workflow.saveDefaults(settings, revision)}
+            save={(settings, revision, event) => workflow.saveDefaults(settings, revision, event)}
             onResult={result => {
               notification?.api.show({
                 kind: 'chat.execution.settings',
                 type: result.status === 'applied' ? 'success' : 'error',
                 message: result.status === 'applied'
-                  ? zh ? '已保存，新建对话时使用。' : 'Saved for newly created chats.'
+                  ? workflow.serviceOwnedDefaults
+                    ? zh ? '已保存，新建服务对话时使用。' : 'Saved for new service-created chats.'
+                    : zh
+                    ? '已保存，新建对话时使用。'
+                    : 'Saved for newly created chats.'
                   : result.code === 'REVISION_CONFLICT'
                   ? zh ? '配置已变化，请重新读取后保存。' : 'Settings changed. Refresh before saving.'
                   : zh
@@ -72,6 +79,8 @@ export function ChatExecutionPage(
           />
         )
         : <span role="status">{zh ? '正在读取…' : 'Loading…'}</span>}
+      {model.runtimeApprovals && <RuntimeApprovalsPanel run={model.runtimeApprovals} locale={locale} />}
+      {model.channelTaskDefaults && <ChannelTaskDefaultsPanel run={model.channelTaskDefaults} locale={locale} />}
     </section>
   )
 }

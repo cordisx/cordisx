@@ -110,6 +110,29 @@ describe('permission manifest-v4 package boundary', () => {
     ).toThrow(/requires an explicit scope/)
   })
 
+  it('retains declared agent tool resources when installing a resolved package', async () => {
+    const root = await fixture(3)
+    const home = path.join(root, '.host-home')
+    await mkdir(path.join(root, 'skill'))
+    await writeFile(path.join(root, 'skill/SKILL.md'), '# Package tool')
+    await writeFile(path.join(root, 'tool.js'), 'export const tool = true')
+    await writeFile(
+      path.join(root, 'cordisx-agent-tools.json'),
+      JSON.stringify({
+        contract: 'cordisx.agent-tools/v1',
+        skills: [{ id: 'tool', path: './skill' }],
+        commands: [{ id: 'tool', entry: './tool.js', skillId: 'tool' }],
+      }),
+    )
+    const resolved = await new JsonPackageManifestV2Resolver({ runtimeValidators }).resolve(root)
+    const staged = await stageResolvedPluginPackage(home, root, resolved)
+    try {
+      expect(staged.agentToolsText).toContain('cordisx.packaged-agent-tools/v1')
+    } finally {
+      await removeStagedPluginPackage(home, staged.digest)
+    }
+  })
+
   it.each(
     [
       ['initial', 'examples/plugins/permission-v2-smoke', '1.0.0'],

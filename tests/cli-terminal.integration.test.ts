@@ -1,6 +1,6 @@
 import { type ChildProcess, spawn } from 'node:child_process'
 import { readFileSync } from 'node:fs'
-import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { parse as parseToml } from 'smol-toml'
@@ -10,7 +10,10 @@ import { createDefaultHomeConfig } from '../packages/cli/src/config/home-config.
 import { runCordisXCli } from '../packages/cli/src/cli/run.js'
 import { openProductionPluginManagementComposition } from '../packages/cli/src/cli/production-plugin-management.js'
 import { PluginLifecycleCoordinator } from '../packages/cli/src/launcher/plugin-lifecycle.js'
-import { createNativeProviderCredentialBroker } from '../packages/cli/src/launcher/native-provider-credential-broker.js'
+import {
+  createNativeProviderCredentialBroker,
+  nativeProviderCredentialHelperPath,
+} from '../packages/cli/src/launcher/native-provider-credential-broker.js'
 import { createTerminalProviderAuthority } from '../packages/cli/src/launcher/terminal-provider.js'
 import type { NativeManagedGatewayConnectionSession } from '../packages/cli/src/launcher/managed-service-native-connection.js'
 
@@ -30,36 +33,6 @@ async function fixture() {
   for (const key of Object.keys(env)) if (key.startsWith('CORDISX_') && key !== 'CORDISX_HOME') delete env[key]
   return { root, configPath, env, stdout: [] as string[] }
 }
-
-it('runs ordinary native Codex commands without a Host or CordisX config', async () => {
-  const f = await fixture()
-  const missing = path.join(f.root, 'missing-home')
-  const received: string[][] = []
-  await runCordisXCli(['cli', '--', '--version'], {
-    internalCheckTerminalClient: checkClient,
-    env: {
-      ...f.env,
-      CORDISX_HOME: missing,
-      CORDISX_NATIVE_CONTROL_NONCE: 'old-app',
-      CORDISX_SUPERVISOR_HOME: '/old-app',
-      CODEX_THREAD_ID: 'old-thread',
-      CODEX_CLI_PATH: '/old-intermediary',
-    },
-    internalSpawnTerminal: ((executable: string, args: string[], options: object) => {
-      received.push(args)
-      expect(executable).toBe('codex')
-      expect(options).toMatchObject({ stdio: 'inherit', shell: false })
-      for (
-        const key of ['CORDISX_NATIVE_CONTROL_NONCE', 'CORDISX_SUPERVISOR_HOME', 'CODEX_THREAD_ID', 'CODEX_CLI_PATH']
-      ) {
-        expect((options as any).env).not.toHaveProperty(key)
-      }
-      return spawn(process.execPath, ['-e', 'process.exit(0)'])
-    }) as typeof spawn,
-  })
-  expect(received).toEqual([['--version']])
-  await expect(readFile(path.join(missing, 'config.json'))).rejects.toThrow()
-})
 
 it.each(['codex', 'claude-code'] as const)(
   'starts %s from a shared declaration without an App or global config write',
@@ -481,7 +454,9 @@ it('uses the production management socket, real credential helper and original t
     },
     dispose,
   })
-  const credentials = createNativeProviderCredentialBroker({ resolve: connection })
+  const helperPath = path.join(f.root, "credential helper's fixture.mjs")
+  await symlink(nativeProviderCredentialHelperPath(), helperPath)
+  const credentials = createNativeProviderCredentialBroker({ resolve: connection, helperPath })
   closes.push(() => credentials.close())
   const authority = createTerminalProviderAuthority({
     catalog: async () => [{
@@ -570,6 +545,42 @@ it('uses the production management socket, real credential helper and original t
     child.once('exit', code => resolve(code))
   })
   expect(status).toBe(1)
+  let claudeHelper = ''
+  await runCordisXCli([
+    'start',
+    '--mode',
+    'cli',
+    'claude-code',
+    '--service',
+    'fixture-provider',
+    '--model',
+    'model-one',
+    '--',
+    '--version',
+  ], {
+    ...runtime,
+    internalCheckTerminalClient: checkClient,
+    internalSpawnTerminal: ((executable: string, args: string[], options: { env: NodeJS.ProcessEnv }): ChildProcess => {
+      expect(executable).toBe('claude')
+      expect(JSON.stringify(args)).not.toContain('TEST_HOST_PRIVATE_TOKEN')
+      expect(JSON.stringify(options.env)).not.toContain('TEST_HOST_PRIVATE_TOKEN')
+      expect(options.env.CORDISX_TERMINAL_SERVICE_KEY).toBeUndefined()
+      const settings = JSON.parse(args[args.indexOf('--settings') + 1]!) as { apiKeyHelper: string }
+      claudeHelper = settings.apiKeyHelper
+      return spawn(process.execPath, [
+        '-e',
+        "const {spawnSync}=require('node:child_process');"
+        + "const result=spawnSync('/bin/sh',['-c',process.argv[1]],{encoding:'utf8'});"
+        + "process.exit(result.status===0 && result.stdout==='TEST_HOST_PRIVATE_TOKEN' ? 0 : 42);",
+        claudeHelper,
+      ])
+    }) as typeof spawn,
+  })
+  const claudeStatus = await new Promise<number | null>(resolve => {
+    const child = spawn('/bin/sh', ['-c', claudeHelper], { stdio: 'ignore' })
+    child.once('exit', code => resolve(code))
+  })
+  expect(claudeStatus).toBe(1)
   await runCordisXCli(['cli', '--list'], runtime)
 })
 
@@ -890,3 +901,72 @@ it.each(['codex', 'claude-code'] as const)('loads Skills and MCP from the same h
     }) as typeof spawn,
   })
 })
+
+it.skipIf(process.platform === 'win32')('stops an unresponsive terminal when its provider owner retires', async () => {
+  const f = await fixture()
+  const server = await openProductionPluginManagementComposition({
+    homeDir: f.root,
+    configPath: f.configPath,
+    appId: 'codex',
+    profileId: 'default',
+    runtimeGeneration: 'runtime-one',
+    token: 'a'.repeat(64),
+    coordinator: new PluginLifecycleCoordinator({
+      homeDir: f.root,
+      profileId: 'default',
+      runtimeGeneration: 'runtime-one',
+      permissionPolicies: [],
+      runtime: {
+        stage: async () => undefined,
+        commit: async () => undefined,
+        abort: async () => undefined,
+        reload: async () => undefined,
+      },
+    }),
+    terminalProvider: async request => {
+      if (request.kind === 'prepare') {
+        return {
+          kind: 'prepared',
+          leaseId: 'lease',
+          providerId: 'fixture',
+          model: 'model',
+          provider: { name: 'Fixture' },
+        }
+      }
+      if (request.kind === 'renew') throw new Error('owner retired')
+      return { kind: 'released' }
+    },
+  })
+  closes.push(() => server.close())
+  let child: ChildProcess | undefined
+  let ready!: Promise<void>
+  const result = runCordisXCli(['cli', '--service', 'fixture', '--model', 'model'], {
+    env: f.env,
+    internalCheckTerminalClient: checkClient,
+    internalSpawnTerminal: (() => {
+      child = spawn(process.execPath, [
+        '-e',
+        "process.on('SIGTERM', () => {}); process.stdout.write('ready\\n'); setInterval(() => {}, 1000)",
+      ], { env: { HOME: f.root, PATH: '/usr/bin:/bin' }, stdio: ['ignore', 'pipe', 'ignore'] })
+      ready = new Promise(resolve => child!.stdout!.once('data', () => resolve()))
+      return child
+    }) as typeof spawn,
+  }).then(() => undefined, error => error as Error)
+  let timer: ReturnType<typeof setTimeout> | undefined
+  try {
+    await vi.waitFor(() => expect(child).toBeDefined(), { timeout: 5_000 })
+    await ready
+    const error = await Promise.race([
+      result,
+      new Promise<never>((_resolve, reject) => {
+        timer = setTimeout(() => reject(new Error('unresponsive terminal did not exit')), 18_000)
+      }),
+    ])
+    expect(error?.message).toContain('CordisX provider retired')
+    expect(child!.signalCode).toBe('SIGKILL')
+  } finally {
+    clearTimeout(timer)
+    if (child?.exitCode === null && child.signalCode === null) child.kill('SIGKILL')
+    await result
+  }
+}, 25_000)

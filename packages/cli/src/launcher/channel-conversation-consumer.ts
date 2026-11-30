@@ -1,7 +1,7 @@
 import { catchupChannelInputs, storeChannelInput } from './channel-conversation-input.js'
-import { isDeepStrictEqual } from 'node:util'
 import { recordChannelDispatchFailure } from './channel-dispatch-diagnostic.js'
 import { channelConsumerReplies } from './channel-command-reply.js'
+import { channelExternalTaskAuthority, channelExternalTaskView } from './channel-external-platform.js'
 import { channelUserMemoryComposition } from './channel-user-memory-context.js'
 import { channelUserMemoryDispatch } from './channel-user-memory-dispatch.js'
 import { channelDispatchAllowed } from './channel-group-access.js'
@@ -19,8 +19,8 @@ import { channelBindingLabels } from './channel-binding-labels.js'
 import { ChannelQuestions } from './channel-questions.js'
 import { createChannelMemory } from './channel-memory-composition.js'
 import { createChannelFeedback } from './channel-feedback-composition.js'
-import { channelCardAction } from './channel-card-actions.js'
-import { bindingIdentity, eventThread, identity, sameConversation, thread } from './channel-conversation-refs.js'
+import { channelLifecycleCardAction } from './channel-card-actions.js'
+import { eventThread, identity, sameConversation } from './channel-conversation-refs.js'
 import type { ChannelEventRef, ChannelUserInput } from '@cordisx/channel-runtime'
 import { type ChannelConversationConsumerInput, isThread } from './channel-conversation-consumer-contract.js'
 export type { ChannelConversationConsumerInput } from './channel-conversation-consumer-contract.js'
@@ -71,12 +71,12 @@ import { channelLogicalCommand } from './channel-logical-command.js'
 import { attemptChannelIdlePriority } from './channel-idle-priority-attempt.js'
 import { attemptChannelGroupPriority } from './channel-group-priority-attempt.js'
 import { recoverChannelIdlePriorityJob } from './channel-idle-priority-status.js'
-import { clearChannelIdlePriorityOffers, removeChannelIdlePriorityGrant } from './channel-idle-priority-revoke.js'
+import { clearChannelIdlePriorityOffers } from './channel-idle-priority-revoke.js'
 import { logicalContinuationManagement } from './logical-continuation-management.js'
 import { assertChannelLogicalHandoff, confirmChannelLogicalHandoff } from './channel-logical-handoff.js'
 import { finishChannelJob } from './channel-conversation-completion.js'
 import { isChannelExternalSession } from './channel-external-records.js'
-import { channelCommandReplyTarget, type ChannelReplyMode, channelReplyMode } from './channel-reply-routing.js'
+import { channelCommandReplyTarget } from './channel-reply-routing.js'
 import {
   CHANNEL_COMMANDS,
   channelCommandDenied,
@@ -89,6 +89,8 @@ import {
 } from './channel-conversation-policy.js'
 import type * as Conversation from './channel-conversation-store.js'
 import { ChannelConversationStore } from './channel-conversation-store.js'
+import { channelConsumerBusy, ChannelConsumerLifecycle } from './channel-consumer-lifecycle.js'
+import { channelBind, channelUnbind } from './channel-consumer-bindings.js'
 
 export class ChannelConversationConsumer {
   private readonly deliveryClaims = new Set<string>()
@@ -96,6 +98,16 @@ export class ChannelConversationConsumer {
   private readonly timer: ReturnType<typeof setInterval>
   private pumping: Promise<void> | undefined
   private readonly sessionClaims = new Set<string>()
+  readonly lifecycle = new ChannelConsumerLifecycle({
+    pump: () => this.pumping,
+    busy: () =>
+      channelConsumerBusy(
+        this.store.snapshot(),
+        this.sessionClaims.size + this.deliveryClaims.size,
+        this.taskSettings.busy,
+      ),
+    resume: () => void this.pump(),
+  })
   private readonly logicalOwner: ProfileLogicalConversationOwner
   private readonly sourceFence: ProfileLogicalConversationOwner['fence']
   private readonly commandUsers = new ChannelCommandUsers()
@@ -104,6 +116,10 @@ export class ChannelConversationConsumer {
   private readonly sessionCommands: ChannelSessionCommands
   private readonly approvals: ChannelNativeApprovals
   readonly agentAccess = new ChannelAgentAccess(() => this.store.snapshot(), () => this.extraNative?.())
+  readonly externalTasks = channelExternalTaskView(
+    () => this.store.snapshot(),
+    () => channelExternalTaskAuthority(this.extraNative?.()),
+  )
   readonly taskSettings: ChannelTaskSettings
   private readonly creationDefaults: ChannelCreationDefaults
   readonly questions: ChannelQuestions
@@ -118,6 +134,7 @@ export class ChannelConversationConsumer {
     private readonly store: ChannelConversationStore,
     private readonly input: ChannelConversationConsumerInput & { readonly file: string },
   ) {
+    if (input.initiallyPaused) this.lifecycle.suspendBeforeAdmission()
     this.logicalOwner = profileLogicalConversationOwner(store)
     this.sourceFence = this.logicalOwner.fence
     if (input.appId && (input.logicalRuntime || input.logicalRecoveryRequired)) {
@@ -239,9 +256,10 @@ export class ChannelConversationConsumer {
     ref: import('@cordisx/channel-runtime').ChannelTenantRef,
     action: import('@larksuiteoapi/node-sdk').CardActionEvent,
   ) {
-    if (await this.questions.action(ref, action)) return
-    return channelCardAction(
+    return await channelLifecycleCardAction(
       {
+        lifecycle: this.lifecycle,
+        questions: this.questions,
         bindings: () => this.bindings(),
         tasks: this.taskSettings,
         approvals: this.approvals,
@@ -298,102 +316,22 @@ export class ChannelConversationConsumer {
       id => clearChannelIdlePriorityOffers(this.logicalOwner.idlePriorityOffers, id),
     )
   }
+  private bindingContext() {
+    return {
+      store: this.store,
+      profileId: this.input.profileId,
+      native: () => this.input.native(),
+      access: () => this.input.access(),
+      signal: this.lifetime.signal,
+      sourceFence: this.sourceFence,
+      logicalOwner: this.logicalOwner,
+    }
+  }
   async bind(value: unknown, sessionId: string): Promise<Conversation.ChannelChatBinding> {
-    const args = channelRecord(value)
-    channelExact(args, ['channel', 'mode', 'autoReply', 'replyMode', 'replyFallbackMode'])
-    const channel = thread(args.channel)
-    const mode = args.mode ?? 'listen'
-    if (
-      !['listen', 'deliver'].includes(String(mode))
-      || args.autoReply !== undefined && typeof args.autoReply !== 'boolean'
-      || !isThread(sessionId)
-    ) throw new Error('INVALID_REQUEST')
-    const replyOptions = {
-      ...(args.replyMode == null ? {} : { replyMode: channelReplyMode(args.replyMode, true) }),
-      ...(args.replyFallbackMode == null
-        ? {}
-        : { replyFallbackMode: channelReplyMode(args.replyFallbackMode) as ChannelReplyMode }),
-    }
-    const access = this.input.access()
-    if (
-      !access?.accounts().some(account =>
-        sameConversation({
-          ...account.ref,
-          conversationId: channel.conversationId,
-          kind: channel.kind,
-          threadId: channel.threadId,
-          semantics: channel.semantics,
-        }, channel) && account.state === 'ready'
-      )
-    ) {
-      throw new Error('CONNECTION_NOT_READY')
-    }
-    if (!await this.input.native()?.exists(sessionId)) throw new Error('SESSION_UNAVAILABLE')
-    if (this.lifetime.signal.aborted) throw new Error('CHANNEL_UNAVAILABLE')
-    return this.store.mutate(state => {
-      if (this.sourceFence.isMigrating(sessionId)) throw new Error('CONTINUATION_PENDING')
-      if (ChannelConversationStore.logicalSessionFenced(state, sessionId)) throw new Error('CONTINUATION_PENDING')
-      const id = Object.values(state.bindings).find(binding =>
-        binding.sessionId === sessionId
-        && sameConversation(binding.channel, channel)
-      )?.id ?? bindingIdentity(this.input.profileId, channel, sessionId)
-      const prior = state.bindings[id]
-      if (prior?.state === 'active') {
-        const updated = {
-          ...prior,
-          ...replyOptions,
-          mode: mode as 'listen' | 'deliver',
-          autoReply: args.autoReply === true,
-        }
-        if (args.replyMode === null) delete updated.replyMode
-        if (args.replyFallbackMode === null) delete updated.replyFallbackMode
-        if (!isDeepStrictEqual(prior, updated)) {
-          removeChannelIdlePriorityGrant(state.logicalContinuations, id)
-          clearChannelIdlePriorityOffers(this.logicalOwner.idlePriorityOffers, id)
-        }
-        state.bindings[id] = updated
-        return updated
-      }
-      const binding: Conversation.ChannelChatBinding = {
-        id,
-        channel,
-        sessionId,
-        hostId: 'local',
-        profileId: this.input.profileId,
-        createdAt: new Date().toISOString(),
-        fromSequence: state.nextSequence,
-        mode: mode as 'listen' | 'deliver',
-        autoReply: args.autoReply === true,
-        ...replyOptions,
-        state: 'active',
-      }
-      removeChannelIdlePriorityGrant(state.logicalContinuations, id)
-      clearChannelIdlePriorityOffers(this.logicalOwner.idlePriorityOffers, id)
-      state.bindings[id] = binding
-      return binding
-    })
+    return await channelBind(this.bindingContext(), value, sessionId)
   }
   async unbind(value: unknown, sessionId: string): Promise<number> {
-    const args = channelRecord(value)
-    channelExact(args, ['bindingId', 'channel'])
-    const selected = args.channel === undefined ? undefined : thread(args.channel)
-    return this.store.mutate(state => {
-      let count = 0
-      for (const [id, binding] of Object.entries(state.bindings)) {
-        if (
-          binding.sessionId !== sessionId || args.bindingId !== undefined && id !== args.bindingId
-          || selected !== undefined && !sameConversation(binding.channel, selected)
-        ) continue
-        removeChannelIdlePriorityGrant(state.logicalContinuations, id)
-        clearChannelIdlePriorityOffers(this.logicalOwner.idlePriorityOffers, id)
-        delete state.bindings[id]
-        count += 1
-        for (const job of Object.values(state.jobs)) {
-          if (job.bindingId === id && job.state === 'queued') job.state = 'cancelled'
-        }
-      }
-      return count
-    })
+    return await channelUnbind(this.bindingContext(), value, sessionId)
   }
   status(sessionId?: string) {
     return channelStatusReadback(this.store.snapshot(), sessionId)
@@ -457,7 +395,7 @@ export class ChannelConversationConsumer {
     await catchupChannelInputs(this.store, this.input.access(), this.lifetime.signal, this.receive.bind(this))
   }
   async pump(): Promise<void> {
-    if (this.lifetime.signal.aborted || this.pumping) return this.pumping
+    if (this.lifetime.signal.aborted || this.lifecycle.suspended || this.pumping) return this.pumping
     if (this.input.logicalRecoveryRequired && !this.store.hasCommitBarrier()) return
     this.pumping = (async () => {
       this.extraNative?.()?.attachChannelStore?.(this.store)

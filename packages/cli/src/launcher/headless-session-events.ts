@@ -26,6 +26,7 @@ export class HeadlessSessionEvents {
   private readonly listeners = new Set<(event: Data) => void>()
   private readonly pending = new Map<string | number, Pending>()
   private closed = false
+  private generation = 0
   readonly events = new SessionEventLog({
     subscribeSessionEvents: listener => {
       this.listeners.add(listener)
@@ -58,6 +59,7 @@ export class HeadlessSessionEvents {
     id: string | number | undefined,
     owned: (threadId: string) => Promise<boolean>,
   ): Promise<{ handled: false } | { handled: true; result: Promise<unknown> }> {
+    const generation = this.generation
     const value = object(params)
     if (
       ![
@@ -69,11 +71,14 @@ export class HeadlessSessionEvents {
       ]
         .includes(method)
       || typeof value.threadId !== 'string' || typeof value.turnId !== 'string'
-      || id === undefined || !await owned(value.threadId)
+      || id === undefined
     ) return { handled: false }
+    const isOwned = await owned(value.threadId)
+    if (this.closed || this.generation !== generation) throw new Error('HEADLESS_SESSION_REQUEST_UNAVAILABLE')
+    if (!isOwned) return { handled: false }
     const projected = projectNativeSessionRequest(method, value)
     if (
-      this.closed || this.pending.has(id) || this.pending.size >= 128
+      this.pending.has(id) || this.pending.size >= 128
       || Buffer.byteLength(JSON.stringify(projected)) > 128 * 1024
     ) {
       this.emit({ type: 'native-session-request-event', event: 'overflow', threadId: value.threadId })
@@ -118,10 +123,16 @@ export class HeadlessSessionEvents {
     }
   }
 
-  close() {
-    this.closed = true
+  disconnected() {
+    this.generation++
     for (const pending of this.pending.values()) pending.reject(new Error('HEADLESS_SESSION_CLOSED'))
     this.pending.clear()
+    this.emit({ type: 'native-session-disconnected' })
+  }
+
+  close() {
+    this.closed = true
+    this.disconnected()
     this.events.close()
     this.listeners.clear()
   }

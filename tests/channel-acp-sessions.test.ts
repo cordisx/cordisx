@@ -6,6 +6,7 @@ import { createDefaultHomeConfig } from '../packages/cli/src/config/home-config.
 import { ChannelAcpSessions } from '../packages/cli/src/launcher/channel-acp-sessions.js'
 import { ChannelAcpWorker } from '../packages/cli/src/launcher/channel-acp-worker.js'
 import { ChannelConversationStore } from '../packages/cli/src/launcher/channel-conversation-store.js'
+import { channelExternalTaskRead } from '../packages/cli/src/launcher/channel-external-platform.js'
 
 afterEach(() => vi.restoreAllMocks())
 
@@ -137,6 +138,10 @@ it('retains an AGY session data identity after the CordisX home path changes', a
       agyAppDataDir: 'relocated-profile',
       onDispatch: () => {},
     })
+    expect(await sessions.resume(first.sessionId!, async () => false)).toEqual({ status: 'unavailable' })
+    expect(resume).not.toHaveBeenCalled()
+    expect(await sessions.resume(first.sessionId!, async () => true)).toEqual({ status: 'ready' })
+    expect(resume).toHaveBeenCalledOnce()
     const second = await sessions.start({
       operationId: 'second',
       sessionId: first.sessionId,
@@ -255,6 +260,56 @@ it('records a turn before dispatch, stores only its final segment, and refuses d
   }
 })
 
+it('interrupts only the authorized active turn and waits for the runtime confirmation', async () => {
+  const f = await fixture()
+  try {
+    const started = await f.start()
+    const sessionId = started.sessionId!, turnId = started.turnId!
+    expect(await f.sessions.interrupt(sessionId, 'another-turn', () => true)).toEqual({ status: 'unavailable' })
+    expect(await f.sessions.interrupt(sessionId, turnId, () => false)).toEqual({ status: 'unavailable' })
+    expect(f.worker.transport.notify).not.toHaveBeenCalled()
+    f.handlers.update({
+      sessionId: 'native-session',
+      update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'partial answer' } },
+    })
+    const stopping = f.sessions.interrupt(sessionId, turnId, () => true)
+    expect(f.worker.transport.notify).toHaveBeenCalledWith('session/cancel', { sessionId: 'native-session' })
+    expect(await f.sessions.interrupt(sessionId, turnId, () => true)).toEqual({ status: 'unavailable' })
+    f.resolve({ stopReason: 'cancelled' })
+    expect(await stopping).toEqual({ status: 'interrupted', turnId })
+    expect(f.sessions.completion(sessionId, turnId, false)).toEqual({ state: 'failed', code: 'CANCELLED' })
+    const restored = JSON.parse(await readFile(f.file, 'utf8')) as ReturnType<typeof f.store.snapshot>
+    expect(channelExternalTaskRead(restored, { providerId: 'fixture', remoteSessionId: sessionId })?.turns)
+      .toMatchObject([{
+        id: turnId,
+        state: 'interrupted',
+        items: [{ kind: 'assistant-message', text: 'partial answer' }],
+      }])
+  } finally {
+    f.resolve({ stopReason: 'cancelled' })
+    await f.sessions.close()
+    await f.store.close()
+    await rm(f.root, { recursive: true, force: true })
+  }
+})
+
+it('does not claim an interruption when the runtime finishes normally', async () => {
+  const f = await fixture()
+  try {
+    const started = await f.start()
+    const stopping = f.sessions.interrupt(started.sessionId!, started.turnId!, () => true)
+    f.resolve({ stopReason: 'end_turn' })
+    expect(await stopping).toEqual({ status: 'unknown' })
+    expect(f.sessions.completion(started.sessionId!, started.turnId!, false)).toEqual({ state: 'completed' })
+    expect(f.worker.transport.notify).toHaveBeenCalledOnce()
+  } finally {
+    f.resolve({ stopReason: 'end_turn' })
+    await f.sessions.close()
+    await f.store.close()
+    await rm(f.root, { recursive: true, force: true })
+  }
+})
+
 it.each([true, false])('checks native image support before dispatch: %s', async supported => {
   const f = await fixture()
   ;(f.worker as unknown as { supportsImageInput: () => boolean }).supportsImageInput = () => supported
@@ -297,8 +352,18 @@ it('keeps a lost native result uncertain and does not dispatch another message t
   try {
     const started = await f.start()
     const sessionId = started.sessionId!, turnId = started.turnId!
+    f.handlers.update({
+      sessionId: 'native-session',
+      update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'partial before disconnect' } },
+    })
     f.reject(new Error('connection lost'))
     await vi.waitFor(() => expect(f.sessions.completion(sessionId, turnId, false).state).toBe('uncertain'))
+    expect(channelExternalTaskRead(f.store.snapshot(), { providerId: 'fixture', remoteSessionId: sessionId })?.turns)
+      .toMatchObject([{
+        id: turnId,
+        state: 'unknown',
+        items: [{ kind: 'assistant-message', text: 'partial before disconnect' }],
+      }])
     const next = await f.sessions.start({ operationId: 'next', sessionId, cwd: f.root, prompt: 'continue' })
     expect(next.state).toBe('failed')
     expect(f.request).toHaveBeenCalledTimes(1)
@@ -338,6 +403,32 @@ it('does not send a prompt when the persisted session selection changes before d
     })
     expect(result).toMatchObject({ state: 'failed', code: 'EXTERNAL_AUTHORITY_CHANGED' })
     expect(f.request).toHaveBeenCalledOnce()
+  } finally {
+    await f.sessions.close()
+    await f.store.close()
+    await rm(f.root, { recursive: true, force: true })
+  }
+})
+
+it('does not invoke the runtime when the client authorization is revoked at dispatch', async () => {
+  const f = await fixture()
+  try {
+    const first = await f.start()
+    f.resolve({ stopReason: 'end_turn' })
+    await vi.waitFor(() =>
+      expect(f.sessions.completion(first.sessionId!, first.turnId!, false).state).toBe('completed')
+    )
+    const result = await f.sessions.start({
+      operationId: 'revoked',
+      sessionId: first.sessionId,
+      cwd: f.root,
+      prompt: 'must not run',
+      beforeDispatch: () => false,
+    })
+    expect(result).toMatchObject({ state: 'failed', code: 'EXTERNAL_AUTHORITY_CHANGED' })
+    expect(f.request).toHaveBeenCalledOnce()
+    expect(Object.values(f.store.snapshot().externalTurns ?? {}).find(turn => turn.operationId === 'revoked'))
+      .toMatchObject({ state: 'failed', code: 'EXTERNAL_AUTHORITY_CHANGED' })
   } finally {
     await f.sessions.close()
     await f.store.close()

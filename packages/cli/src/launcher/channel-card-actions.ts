@@ -4,8 +4,25 @@ import type { CardActionEvent } from '@larksuiteoapi/node-sdk'
 import type { ChannelChatBinding } from './channel-conversation-store.js'
 import type { ChannelTaskSettings } from './channel-task-settings.js'
 import type { ChannelNativeApprovals } from './channel-native-approvals.js'
+import type { ChannelConsumerLifecycle } from './channel-consumer-lifecycle.js'
+import type { ChannelQuestions } from './channel-questions.js'
 
 const identity = (value: unknown) => createHash('sha256').update(JSON.stringify(value)).digest('hex')
+
+/** Keep user callbacks outside a paused Channel generation. */
+export async function channelLifecycleCardAction(
+  input: Parameters<typeof channelCardAction>[0] & {
+    lifecycle: ChannelConsumerLifecycle
+    questions: ChannelQuestions
+  },
+  ref: ChannelTenantRef,
+  action: CardActionEvent,
+): Promise<void> {
+  await input.lifecycle.callback(async () => {
+    if (await input.questions.action(ref, action)) return
+    await channelCardAction(input, ref, action)
+  })
+}
 /** Normalize verified adapter callbacks once; card values cannot impersonate an actor or retarget approval. */
 export async function channelCardAction(
   input: {

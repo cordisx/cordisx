@@ -158,6 +158,28 @@ describe('exact native approval and execution bridge', () => {
     f.control.dispose()
   })
 
+  it('lets only the first session-tool or Desktop approval response reach the native request', async () => {
+    const f = fixture()
+    const method = 'item/commandExecution/requestApproval'
+    f.control.received({ id: 11, method, params })
+    const first = f.events.find(value => value.type === 'native-session-request-event')!
+    const response = { requestId: 11, reference: first.reference, threadId: 'chat', result: { decision: 'accept' } }
+    expect(await f.control.respondSessionRequest(response)).toEqual({ status: 'submitted' })
+    expect(f.control.desktopResponse({ id: 11, result: { decision: 'decline' } })).toBe(true)
+    expect(f.writes).toEqual([{ id: 11, result: { decision: 'accept' } }])
+
+    f.control.received({ id: 12, method, params })
+    const second = f.events.filter(value =>
+      value.type === 'native-session-request-event' && value.event === 'requested'
+    )
+      .at(-1)!
+    expect(f.control.desktopResponse({ id: 12, result: { decision: 'decline' } })).toBe(false)
+    expect(await f.control.respondSessionRequest({ ...response, requestId: 12, reference: second.reference }))
+      .toEqual({ status: 'expired' })
+    expect(f.writes).toHaveLength(1)
+    f.control.dispose()
+  })
+
   it('does not reuse a request reference when a native request ID is reused', async () => {
     const f = fixture()
     const incoming = { id: 9, method: 'item/fileChange/requestApproval', params }

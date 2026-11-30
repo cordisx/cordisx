@@ -8,6 +8,7 @@ import { ChannelAgentAccess } from '../packages/cli/src/launcher/channel-agent-a
 import { type ChannelTaskPatch, parseChannelTaskConfig } from '../packages/cli/src/launcher/channel-task-config.js'
 import { parseChannelConversationPolicy } from '../packages/cli/src/launcher/channel-conversation-policy.js'
 import { ChannelConversationTools } from '../packages/cli/src/launcher/channel-conversation-tools.js'
+import { ChannelConsumerLifecycle } from '../packages/cli/src/launcher/channel-consumer-lifecycle.js'
 
 const roots: string[] = [], stores: ChannelConversationStore[] = []
 afterEach(async () => {
@@ -124,6 +125,23 @@ async function fixture() {
 }
 
 describe('exact Channel task changes', () => {
+  it('keeps other runtime settings available when one model catalog is offline', async () => {
+    const f = await fixture()
+    f.native.modelOperation.mockImplementation(async (...args: unknown[]) => {
+      const runtime = (args[1] as { runtime?: string } | undefined)?.runtime
+      if (runtime === undefined || runtime === 'agy') throw new Error('offline')
+      return { providers: [{ providerId: `${runtime}-provider`, models: [] }] } as never
+    })
+    expect(await f.tasks.catalog()).toMatchObject({
+      status: 'ok',
+      runtimes: [
+        { id: 'codex', status: 'unavailable', providers: [] },
+        { id: 'claude-code', status: 'ok', providers: [{ providerId: 'claude-code-provider' }] },
+        { id: 'agy', status: 'unavailable', providers: [] },
+        { id: 'dsh', status: 'ok', providers: [{ providerId: 'dsh-provider' }] },
+      ],
+    })
+  })
   it('does not accept a task selection while logical migration is reserved', async () => {
     const f = await fixture()
     await f.store.mutate(state => {
@@ -159,6 +177,7 @@ describe('exact Channel task changes', () => {
       () => undefined,
       {
         taskSettings: f.tasks,
+        lifecycle: new ChannelConsumerLifecycle({ pump: () => undefined, busy: () => false, resume: () => {} }),
         isNativeSourceMigrating: () => false,
         agentAccess: new ChannelAgentAccess(() => f.store.snapshot(), () => f.native as never),
       } as never,
@@ -399,5 +418,24 @@ describe('exact Channel task changes', () => {
       expectedRevision: 0,
     })
     expect(await f.tasks.defaults(source)).toEqual({ providerId: 'one', model: 'new', effort: 'low' })
+  })
+
+  it('rechecks the client authorization after validation and before saving task defaults', async () => {
+    const f = await fixture()
+    const before = f.store.snapshot()
+    const current = vi.fn(() => false)
+    await expect(f.tasks.call(
+      'task-config-set',
+      {
+        config: { defaults: { model: 'new' } },
+        expectedRevision: before.taskConfigRevision,
+      },
+      undefined,
+      current,
+    )).rejects.toThrow('CHANNEL_TASK_AUTHORIZATION_CHANGED')
+    expect(f.native.validateTaskConfiguration).toHaveBeenCalled()
+    expect(current).toHaveBeenCalledOnce()
+    expect(f.store.snapshot().taskConfigRevision).toBe(before.taskConfigRevision)
+    expect(f.store.snapshot().taskConfig).toEqual(before.taskConfig)
   })
 })

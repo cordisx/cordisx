@@ -89,6 +89,14 @@ describe('headless native authority', () => {
     second(true, 'default', false)
     expect(evidence.get('thread')).toBeUndefined()
   })
+  it('applies a later version probe only to newly created sessions', () => {
+    const evidence = new HeadlessWorkMode(false)
+    evidence.started('before')
+    evidence.setKnownNewThreadDefault(true)
+    evidence.started('after')
+    expect(evidence.get('before')).toBeUndefined()
+    expect(evidence.get('after')).toBe('default')
+  })
   it('requires the actual native request id and delegates exact approval to shared chat control', async () => {
     const native = await createHeadlessNativeAuthority(input)
     const events: Record<string, unknown>[] = []
@@ -105,6 +113,31 @@ describe('headless native authority', () => {
     })
     await expect(result).rejects.toThrow('HEADLESS_APPROVAL_WRITE_UNCONFIRMED')
     expect(await response).toEqual({ decision: 'accept' })
+    expect(
+      await native.authority.respondApproval!({
+        reference: events[0]!.reference,
+        requestId: 41,
+        ...params,
+        decision: 'accept',
+      }),
+    ).toEqual({ status: 'expired' })
+    await native.close()
+  })
+  it('retires pending approvals and mode evidence when the backend disconnects', async () => {
+    const native = await createHeadlessNativeAuthority({ ...input, knownNewThreadDefault: true })
+    const events: Record<string, unknown>[] = []
+    const continuation = vi.fn()
+    native.authority.subscribeApprovals!(event => events.push(event))
+    native.authority.subscribeContinuationEvents!(continuation)
+    await native.authority.nativeRequest!('thread/start', {}, async () => ({ thread: { id: 'thread' } }))
+    const params = { threadId: 'thread', turnId: 'turn', itemId: 'item' }
+    const pending = Promise.resolve(native.authority.request('item/commandExecution/requestApproval', params, 41))
+    const rejected = expect(pending).rejects.toThrow('HEADLESS_BACKEND_DISCONNECTED')
+    native.authority.notification!('cordisx/connection/closed', {})
+    await rejected
+    expect(events).toMatchObject([{ event: 'requested' }, { event: 'cancelled' }])
+    expect(native.authority.confirmedWorkMode!('thread')).toBeUndefined()
+    expect(continuation).toHaveBeenCalledWith('cordisx/connection/closed', {})
     expect(
       await native.authority.respondApproval!({
         reference: events[0]!.reference,

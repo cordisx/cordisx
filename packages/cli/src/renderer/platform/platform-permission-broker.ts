@@ -7,12 +7,24 @@ import {
   permissionScopeFingerprint,
 } from '../../permissions.js'
 import type { CordisXPermissionCapabilityV2, CordisXPermissionScopeV4 } from '../../permission-contracts.js'
-import { migratePermissionPolicyV1, permissionRecordKeyV2 } from '../../permission-model-v2.js'
+import {
+  migratePermissionPolicyV1,
+  permissionRecordKeyV2,
+  permissionSecurityFingerprint,
+} from '../../permission-model-v2.js'
 import { domPermissionAuthorizationKeyV3 } from '../../permission-model-v3.js'
-import { isPermissionPolicyRecordV3, isPermissionPolicyRecordV4 } from '../../permission-persistence.js'
+import { permissionRecordKeyV4 } from '../../permission-model-v4.js'
+import {
+  isAgentCreatePolicy,
+  isPermissionPolicyRecordV2,
+  isPermissionPolicyRecordV3,
+  isPermissionPolicyRecordV4,
+  persistedPermissionRecordKey,
+} from '../../permission-persistence.js'
+import { exactPolicyDeclaration } from '../../runtime-exact-policy.js'
 
 import { declarationFingerprint, object, platformIdentityKey } from './platform-manifest.js'
-import { PlatformPermissionSnapshot, Registration } from './platform-permission-types.js'
+import { isAgentRuntimePermission, PlatformPermissionSnapshot, Registration } from './platform-permission-types.js'
 
 export class PermissionBroker extends PlatformUsagePermissionBroker {
   runtimeExactExplanations(): readonly {
@@ -56,10 +68,9 @@ export class PermissionBroker extends PlatformUsagePermissionBroker {
             }
           })
         }
-        const operationId = `snapshot:${this.generation}:${
-          registration.generation.moduleGeneration ?? 'host'
-        }:${registration.identity.id}`
-        const plan = this.planV2(registration, 'enable', this.binding(registration, operationId))
+        // Snapshot plans only read declarations and are never submitted as
+        // authorization decisions. Keep the ID bounded when generations are long.
+        const plan = this.planV2(registration, 'enable', this.binding(registration, 'snapshot'))
         const denied = new Set(this.requiredDenied(registration.identity))
         return plan.declarations.map(item => {
           const declaration = registration.declarationsV2.get(item.capability)!
@@ -169,10 +180,93 @@ export class PermissionBroker extends PlatformUsagePermissionBroker {
         })
       })
     })
+    const exact = [...this.registrations.values()].flatMap(registration => {
+      if (this.visibility?.visible(registration.generation) === false) return []
+      const declared = new Set([...registration.runtimeExactCapabilities, ...registration.channelExactCapabilities])
+      return [...this.policyRecords.values()].flatMap((record): PlatformPermissionSnapshot[] => {
+        if (
+          !isPermissionPolicyRecordV2(record) || record.key.profileId !== this.profileId
+          || record.key.identity.pluginId !== registration.identity.id
+          || record.key.identity.source !== registration.identity.source
+        ) return []
+        const declaration = exactPolicyDeclaration(record.key.capability, record.key.scope, declared)
+        if (
+          !declaration
+          || permissionSecurityFingerprint(this.catalog.version, declaration) !== record.key.securityFingerprint
+        ) {
+          return []
+        }
+        const audit = this.audit.get(this.auditKey(platformIdentityKey(registration.identity), declaration.name))
+          ?? { denialCount: 0 }
+        return [{
+          identity: registration.identity,
+          capability: declaration.name,
+          required: false,
+          reason: this.catalog.get(declaration.name).presentation.description,
+          scope: declaration.scope,
+          fingerprint: record.key.securityFingerprint,
+          policy: record.policy === 'allow-persistent' ? 'allow' : record.policy === 'deny-persistent' ? 'deny' : 'ask',
+          ...(audit.lastRequested === undefined ? {} : { lastRequested: audit.lastRequested }),
+          ...(audit.lastUsedAt === undefined ? {} : { lastUsedAt: audit.lastUsedAt }),
+          ...(audit.lastDeniedAt === undefined ? {} : { lastDeniedAt: audit.lastDeniedAt }),
+          denialCount: audit.denialCount,
+        }]
+      })
+    })
+    const agentRuntime = [...this.registrations.values()].flatMap(registration => {
+      if (this.visibility?.visible(registration.generation) === false || registration.manifest.schemaVersion === 1) {
+        return []
+      }
+      return registration.manifest.capabilities.flatMap((declaration): PlatformPermissionSnapshot[] => {
+        const capability = declaration.name
+        if (!isAgentRuntimePermission(capability)) return []
+        return this.agentRuntimePolicyTargets(registration, capability, 'ask').map(({ record, taskCommand }) => {
+          const future = isAgentCreatePolicy(record)
+          const sessionId = future ? undefined : (record.key.scope.sessionIds as readonly string[])[0]!
+          const current = this.policyRecords.get(persistedPermissionRecordKey(record))
+          return {
+            identity: registration.identity,
+            capability,
+            required: declaration.required,
+            reason: future
+              ? {
+                namespace: 'permission',
+                key: 'agent-runtime.create-new-sessions',
+                fallback: 'Allow this plugin to create new Agent Sessions.',
+              }
+              : taskCommand !== undefined
+              ? {
+                namespace: 'permission',
+                key: 'agent-runtime.task-policy',
+                fallback: `${capability} for task command ${taskCommand} and Session ${sessionId}`,
+              }
+              : ('rationale' in declaration ? declaration.rationale?.description : undefined) ?? {
+                namespace: 'permission',
+                key: `agent-runtime.${capability}`,
+                fallback: capability === 'approvals.answer'
+                  ? 'The plugin can approve or reject actions requested in this Session.'
+                  : `${capability} for Session ${sessionId}`,
+              },
+            scope: future ? { newSessions: true } : { sessionIds: [sessionId!] },
+            fingerprint: record.key.securityFingerprint,
+            policy: (isPermissionPolicyRecordV4(current) || isAgentCreatePolicy(current))
+                && current.policy === 'allow-persistent'
+              ? 'allow'
+              : (isPermissionPolicyRecordV4(current) || isAgentCreatePolicy(current))
+                  && current.policy === 'deny-persistent'
+              ? 'deny'
+              : 'ask',
+            denialCount: 0,
+          }
+        })
+      })
+    })
     const snapshots: PlatformPermissionSnapshot[] = [
       ...platform,
+      ...exact,
       ...dom,
       ...hostDom,
+      ...agentRuntime,
       ...this.visualPermissionSnapshots(),
       ...this.usagePermissionSnapshots(),
       ...[...this.registrations.values()]
@@ -218,6 +312,7 @@ export class PermissionBroker extends PlatformUsagePermissionBroker {
   }
 
   dispose(): void {
+    this.policyRecords.invalidate()
     this.disposeUsagePermissions()
     this.disposeVisualInteractions()
     this.clearAgentRuntimeConnection()

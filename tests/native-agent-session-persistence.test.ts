@@ -5,10 +5,15 @@ import path from 'node:path'
 import {
   issueNativeSessionHostToken,
   NativeAgentSessionBridge,
+  nativeSessionOwnerHasSession,
+  nativeSessionOwnerSessionIds,
 } from '../packages/cli/src/launcher/native-agent-session-rpc.js'
 import { OwnerDocumentStore } from '../packages/cli/src/launcher/owner-document-store.js'
 import { issueOwnerDocumentPrincipalToken } from '../packages/cli/src/launcher/owner-document-rpc.js'
 import { beginAgentToolRecovery, getAgentToolSetup } from '../packages/cli/src/renderer/plugin-agent-tools.js'
+import { agentRuntimePolicyRecord } from '../packages/cli/src/agent-runtime-policy.js'
+import { ownerAgentSessionAuthorization } from '../packages/cli/src/cli/owner-agent-session-authorization.js'
+import { NativeAgentSessionPersistence } from '../packages/cli/src/renderer/native-agent-session-recovery.js'
 
 test('native binding and recovery-afterward ledger share authenticated locked persistence', async () => {
   const home = await mkdtemp(path.join(tmpdir(), 'native-session-persistence-'))
@@ -49,7 +54,72 @@ test('native binding and recovery-afterward ledger share authenticated locked pe
       }),
     ).rejects.toThrow('Host native Session authority')
     expect(await call('native-session-load')).toBeNull()
+    expect(await nativeSessionOwnerSessionIds({ homeDir: home, profileId: principal.profileId, identity })).toEqual([])
+    expect(
+      await nativeSessionOwnerHasSession({
+        homeDir: home,
+        profileId: principal.profileId,
+        identity,
+        sessionId: 'original-session',
+      }),
+    )
+      .toBe(false)
     await call('native-session-save-binding', { threadId: 'original-native-thread', completedTurns: 1 })
+    expect(await call('native-session-list', { projection: 'policy-targets' }))
+      .toEqual([{ sessionId: 'original-session' }])
+    expect(
+      await nativeSessionOwnerHasSession({
+        homeDir: home,
+        profileId: principal.profileId,
+        identity,
+        sessionId: 'original-session',
+      }),
+    )
+      .toBe(true)
+    expect(await nativeSessionOwnerSessionIds({ homeDir: home, profileId: principal.profileId, identity }))
+      .toEqual(['original-session'])
+    const cachedReads = vi.spyOn(OwnerDocumentStore.prototype, 'load')
+    try {
+      expect(await nativeSessionOwnerSessionIds({ homeDir: home, profileId: principal.profileId, identity }))
+        .toEqual(['original-session'])
+      expect(cachedReads).toHaveBeenCalledTimes(1)
+    } finally {
+      cachedReads.mockRestore()
+    }
+    expect(
+      await nativeSessionOwnerSessionIds({
+        homeDir: home,
+        profileId: principal.profileId,
+        identity: { source: 'file:///owned/other.js', pluginId: 'other' },
+      }),
+    ).toEqual([])
+    expect(
+      await nativeSessionOwnerHasSession({
+        homeDir: home,
+        profileId: principal.profileId,
+        identity: { source: 'file:///owned/other.js', pluginId: 'other' },
+        sessionId: 'original-session',
+      }),
+    )
+      .toBe(false)
+    const routePolicy = agentRuntimePolicyRecord({
+      profileId: principal.profileId,
+      identity,
+      capability: 'approvals.answer',
+      sessionId: 'original-session',
+      policy: 'allow-persistent',
+    })
+    const authorization = {
+      homeDir: home,
+      profileId: principal.profileId,
+      identity: { id: identity.pluginId, source: identity.source },
+      records: [routePolicy],
+      requiresOwned: () => true,
+      current: () => true,
+    }
+    expect(await ownerAgentSessionAuthorization(authorization)).toBe(true)
+    expect(await ownerAgentSessionAuthorization({ ...authorization, homeDir: path.join(home, 'other') })).toBe(false)
+    expect(await ownerAgentSessionAuthorization({ ...authorization, current: () => false })).toBe(false)
     const foreignToken = issueOwnerDocumentPrincipalToken('secret', {
       ...principal,
       identity: { source: 'file:///owned/other.js', pluginId: 'other' },
@@ -131,6 +201,45 @@ test('native binding and recovery-afterward ledger share authenticated locked pe
     await expect(call('native-session-load')).rejects.toThrow('stale')
   } finally {
     await rm(home, { recursive: true, force: true })
+  }
+})
+
+test('refreshes native settings targets for the owning plugin and stops polling on disposal', async () => {
+  vi.useFakeTimers()
+  let records = [{ sessionId: 'session-a' }]
+  const request = vi.fn(async () => records)
+  const principal = { source: 'file:///plugin.js', pluginId: 'plugin', moduleGeneration: 'module', token: 'fixture' }
+  const candidate = { ...principal, moduleGeneration: 'candidate-module', token: 'candidate-token' }
+  const persistence = new NativeAgentSessionPersistence({ request } as never, [principal], 'host-token')
+  const onSessions = vi.fn()
+  try {
+    await persistence.load()
+    const unregister = persistence.register({ pluginId: 'file:///plugin.js:plugin', generation: 2 }, {
+      principal: candidate,
+      active: () => true,
+      onSessions,
+    })
+    await vi.advanceTimersByTimeAsync(0)
+    expect(onSessions).toHaveBeenLastCalledWith(['session-a'])
+    expect(request).toHaveBeenLastCalledWith(
+      'candidate-token',
+      expect.objectContaining({
+        operation: 'native-session-list',
+        projection: 'policy-targets',
+      }),
+    )
+    records = [{ sessionId: 'session-a' }, { sessionId: 'session-b' }]
+    await vi.advanceTimersByTimeAsync(5_000)
+    expect(onSessions).toHaveBeenLastCalledWith(['session-a', 'session-b'])
+    await persistence.create({ id: 'session-a' } as never)
+    expect(request).toHaveBeenLastCalledWith('fixture', expect.objectContaining({ operation: 'native-session-create' }))
+    unregister()
+    const count = request.mock.calls.length
+    await vi.advanceTimersByTimeAsync(5_000)
+    expect(request).toHaveBeenCalledTimes(count)
+  } finally {
+    persistence.dispose()
+    vi.useRealTimers()
   }
 })
 

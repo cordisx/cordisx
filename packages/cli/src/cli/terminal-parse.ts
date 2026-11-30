@@ -16,6 +16,7 @@ export interface TerminalInvocation {
   readonly showDefaultRuntime?: true
   readonly setDefaultRuntime?: TerminalClient
   readonly profile?: string
+  readonly ownerApp?: string
   readonly service?: string
   readonly model?: string
   readonly instructionsFile?: string
@@ -35,6 +36,7 @@ Options:
   --set-default-runtime ID Set the default runtime for this CordisX home
   --show-default-runtime   Show the default runtime
   --profile ID             Existing CordisX Codex profile
+  --owner-app ID           Require this configured App namespace to own the selected profile
   -s, --service PROVIDER   Shared model service or live plugin provider ID
   -m, --model MODEL       Exact model ID for the selected service
   --instructions-file PATH Replace supported client instructions for this invocation
@@ -64,6 +66,7 @@ export function parseTerminalCli(argv: readonly string[]): TerminalInvocation {
   const flags = new Set(['--list', '--help', '-h', '--show-default-runtime'])
   const values = new Set([
     '--profile',
+    '--owner-app',
     '--service',
     '--model',
     '--instructions-file',
@@ -98,6 +101,7 @@ export function parseTerminalCli(argv: readonly string[]): TerminalInvocation {
     seen.set(key, value)
   }
   const profile = seen.get('--profile'), service = seen.get('--service'), model = seen.get('--model')
+  const ownerApp = seen.get('--owner-app')
   const instructionsFile = seen.get('--instructions-file'), executable = seen.get('--codex-executable')
   const help = seen.has('--help') || seen.has('-h'), list = seen.has('--list')
   const client = positionals[0]
@@ -121,11 +125,17 @@ export function parseTerminalCli(argv: readonly string[]): TerminalInvocation {
   if (profile !== undefined && !/^[a-z0-9][a-z0-9._-]{0,63}$/u.test(profile)) {
     throw new CordisXCliParseError('invalid-option-value', 'Invalid CordisX profile ID')
   }
+  if (ownerApp !== undefined && !/^[a-z0-9][a-z0-9._-]{0,63}$/u.test(ownerApp)) {
+    throw new CordisXCliParseError('invalid-option-value', 'Invalid CordisX owner app ID')
+  }
   if (!help && (service === undefined) !== (model === undefined)) {
     throw new CordisXCliParseError('conflicting-options', '--service and --model must be selected together')
   }
+  if (!help && ownerApp !== undefined && !list && service === undefined) {
+    throw new CordisXCliParseError('conflicting-options', '--owner-app requires --list or --service')
+  }
   if (list && (service || model || instructionsFile || executable || codexArgs.length)) {
-    throw new CordisXCliParseError('conflicting-options', '--list accepts only --profile')
+    throw new CordisXCliParseError('conflicting-options', '--list accepts only --profile and --owner-app')
   }
   return {
     action: 'terminal',
@@ -136,6 +146,7 @@ export function parseTerminalCli(argv: readonly string[]): TerminalInvocation {
     ...(setDefaultRuntime === undefined ? {} : { setDefaultRuntime: setDefaultRuntime as TerminalClient }),
     ...(showDefaultRuntime ? { showDefaultRuntime: true as const } : {}),
     ...(profile === undefined ? {} : { profile }),
+    ...(ownerApp === undefined ? {} : { ownerApp }),
     ...(service === undefined ? {} : { service }),
     ...(model === undefined ? {} : { model }),
     ...(instructionsFile === undefined ? {} : { instructionsFile }),

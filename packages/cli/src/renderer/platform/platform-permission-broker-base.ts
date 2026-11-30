@@ -37,14 +37,19 @@ import type {
 import { CapabilityRiskCatalog } from '../../capability-risk-catalog.js'
 import type { RuntimeServiceCapabilityOwner } from '../../service-capability-ownership.js'
 import { ServiceCapabilityOwnership } from './service-capability-ownership.js'
-import { PermissionOnceGrantLedger } from '../../permission-model-v2.js'
-import { normalizeCertifiedPermissionProjectionV1 } from '../../permission-model-v4.js'
+import { normalizePermissionPolicyRecordV2, PermissionOnceGrantLedger } from '../../permission-model-v2.js'
+import {
+  normalizeCertifiedPermissionProjectionV1,
+  normalizePermissionPolicyRecordV4,
+} from '../../permission-model-v4.js'
+import { normalizePermissionPolicyRecordV3 } from '../../permission-model-v3.js'
 import {
   isPermissionPolicyRecordV2,
   isPermissionPolicyRecordV4,
   persistedPermissionRecordKey,
 } from '../../permission-persistence.js'
 import type { CordisXPersistedPermissionPolicyRecord } from '../../permission-persistence.js'
+import { type AgentCreatePolicy, normalizeAgentCreatePolicy } from '../../agent-create-policy.js'
 
 import { certifiedArtifactKey, object, platformIdentityKey } from './platform-manifest.js'
 import {
@@ -72,6 +77,38 @@ import {
   scopeAllows,
 } from './platform-permission-types.js'
 
+/** A process-local, monotonic fence; it does not replace the profile owner barrier. */
+class PermissionPolicyRevisionMap extends Map<string, CordisXPersistedPermissionPolicyRecord> {
+  #revision = 0n
+
+  get revision(): bigint {
+    return this.#revision
+  }
+
+  invalidate(): void {
+    this.#revision++
+  }
+
+  override set(key: string, value: CordisXPersistedPermissionPolicyRecord): this {
+    super.set(key, value)
+    this.invalidate()
+    return this
+  }
+
+  override delete(key: string): boolean {
+    const deleted = super.delete(key)
+    if (deleted) this.invalidate()
+    return deleted
+  }
+
+  override clear(): void {
+    if (this.size > 0) {
+      super.clear()
+      this.invalidate()
+    }
+  }
+}
+
 export abstract class PlatformPermissionBrokerBase {
   private readonly serviceOwnership: ServiceCapabilityOwnership
   protected readonly registrations = new Map<string, Registration>()
@@ -86,7 +123,7 @@ export abstract class PlatformPermissionBrokerBase {
   protected certifiedProjectionAvailable = false
 
   /** One profile ledger index for both the retiring v1 records and authoritative v2 records. */
-  protected readonly policyRecords = new Map<string, CordisXPersistedPermissionPolicyRecord>()
+  protected readonly policyRecords = new PermissionPolicyRevisionMap()
 
   protected readonly audit = new Map<string, AuditRecord>()
 
@@ -165,6 +202,50 @@ export abstract class PlatformPermissionBrokerBase {
 
   protected domPolicyCommitTail: Promise<void> = Promise.resolve()
 
+  protected runtimePolicyCommitTail: Promise<void> = Promise.resolve()
+
+  protected hostDomPolicyCommitTail: Promise<void> = Promise.resolve()
+
+  private pendingHostDomPolicyCommit: {
+    readonly records: readonly CordisXPermissionPolicyRecordV4[]
+    readonly publish: () => void
+    readonly assertPublish: () => void
+    adopted: boolean
+    adopting: boolean
+    failed: boolean
+    onUnknown?: () => void
+  } | undefined
+
+  private pendingAgentCreatePolicyCommit: {
+    readonly records: readonly AgentCreatePolicy[]
+    readonly publish: () => void
+    readonly assertPublish: () => void
+    adopted: boolean
+    adopting: boolean
+    failed: boolean
+    onUnknown?: () => void
+  } | undefined
+
+  private pendingRuntimePolicyCommit: {
+    readonly records: readonly CordisXPermissionPolicyRecordV2[]
+    readonly publish: () => void
+    readonly assertPublish: () => void
+    adopted: boolean
+    adopting: boolean
+    failed: boolean
+    onUnknown?: () => void
+  } | undefined
+
+  private pendingDomPolicyCommit: {
+    readonly records: readonly CordisXPermissionPolicyRecordV3[]
+    readonly publish: () => void
+    readonly assertPublish: () => void
+    adopted: boolean
+    adopting: boolean
+    failed: boolean
+    onUnknown?: () => void
+  } | undefined
+
   protected changeBatchDepth = 0
 
   protected changePending = false
@@ -192,6 +273,9 @@ export abstract class PlatformPermissionBrokerBase {
       if (record.key.profileId === profileId) this.policyRecords.set(persistedPermissionRecordKey(record), record)
     }
     for (const record of store.readV4?.() ?? []) {
+      if (record.key.profileId === profileId) this.policyRecords.set(persistedPermissionRecordKey(record), record)
+    }
+    for (const record of store.readV6?.() ?? []) {
       if (record.key.profileId === profileId) this.policyRecords.set(persistedPermissionRecordKey(record), record)
     }
     visibility?.connect({ notify: () => this.changed() })
@@ -402,6 +486,10 @@ export abstract class PlatformPermissionBrokerBase {
     return [...this.registrations.values()].some(candidate => candidate.token === registration.token)
   }
 
+  protected isAuthorizationCurrent(registration: Registration, revision: bigint): boolean {
+    return this.isRegistered(registration) && this.policyRecords.revision === revision
+  }
+
   runtimeExactRequest(
     identity: CordisXPluginIdentity,
     capability: CordisXPlatformCapability,
@@ -420,17 +508,302 @@ export abstract class PlatformPermissionBrokerBase {
     return Promise.resolve(this.store.writeV3(records))
   }
 
+  protected commitRuntimePolicyRecords(
+    records: readonly CordisXPermissionPolicyRecordV2[],
+    publish: () => void,
+    assertCurrent: () => void = () => {},
+  ): Promise<void> {
+    const task = this.runtimePolicyCommitTail.then(async () => {
+      assertCurrent()
+      const pending = {
+        records: records.map(record => normalizePermissionPolicyRecordV2(record)),
+        publish,
+        assertPublish: assertCurrent,
+        adopted: false,
+        adopting: false,
+        failed: false,
+      }
+      this.pendingRuntimePolicyCommit = pending
+      try {
+        await this.persistV2(pending.records)
+        if (pending.failed) throw new Error('Runtime permission adoption is uncertain')
+        if (!pending.adopted) {
+          assertCurrent()
+          publish()
+          this.changed()
+        }
+      } catch (error) {
+        if (pending.adopted || pending.failed) {
+          try {
+            this.pendingRuntimePolicyCommit?.onUnknown?.()
+          } catch { /* the write remains uncertain */ }
+        }
+        throw error
+      } finally {
+        if (this.pendingRuntimePolicyCommit === pending) this.pendingRuntimePolicyCommit = undefined
+      }
+    })
+    this.runtimePolicyCommitTail = task.catch(() => undefined)
+    return task
+  }
+
+  protected adoptPendingStandaloneRuntimePolicy(
+    requestId: string,
+    records: readonly CordisXPermissionPolicyRecordV2[],
+    afterPublish: () => void,
+    onUnknown: () => void,
+  ): boolean {
+    const pending = this.pendingRuntimePolicyCommit
+    if (
+      !pending || pending.adopted || pending.adopting || pending.failed
+      || JSON.stringify(pending.records) !== JSON.stringify(records)
+      || this.store.canAdoptStandaloneV2?.(requestId, records) !== true
+    ) return false
+    pending.adopting = true
+    pending.onUnknown = onUnknown
+    try {
+      pending.assertPublish()
+      pending.publish()
+      afterPublish()
+      if (this.store.markAdoptedStandaloneV2?.(requestId, records) !== true) {
+        throw new Error('Runtime permission adoption is uncertain')
+      }
+      pending.adopted = true
+      this.changed()
+      return true
+    } catch {
+      pending.failed = true
+      try {
+        onUnknown()
+      } catch { /* the write remains uncertain */ }
+      return false
+    } finally {
+      pending.adopting = false
+    }
+  }
+
+  protected commitHostDomPolicyRecords(
+    records: readonly CordisXPermissionPolicyRecordV4[],
+    publish: () => void,
+    assertCurrent: () => void,
+  ): Promise<void> {
+    const task = this.hostDomPolicyCommitTail.then(async () => {
+      assertCurrent()
+      const pending = {
+        records: records.map(record => normalizePermissionPolicyRecordV4(record)),
+        publish,
+        assertPublish: assertCurrent,
+        adopted: false,
+        adopting: false,
+        failed: false,
+      }
+      this.pendingHostDomPolicyCommit = pending
+      try {
+        await this.persistV4(pending.records)
+        if (pending.failed) throw new Error('Host UI permission adoption is uncertain')
+        if (!pending.adopted) {
+          assertCurrent()
+          publish()
+          this.changed()
+        }
+      } catch (error) {
+        if (pending.adopted || pending.failed) {
+          try {
+            this.pendingHostDomPolicyCommit?.onUnknown?.()
+          } catch { /* the write remains uncertain */ }
+        }
+        throw error
+      } finally {
+        if (this.pendingHostDomPolicyCommit === pending) this.pendingHostDomPolicyCommit = undefined
+      }
+    })
+    this.hostDomPolicyCommitTail = task.catch(() => undefined)
+    return task
+  }
+
+  /** Serialize future-Session policy handoffs with the other owner-backed policy writes. */
+  protected commitAgentCreatePolicyRecords(
+    records: readonly AgentCreatePolicy[],
+    publish: () => void,
+    assertCurrent: () => void,
+  ): Promise<void> {
+    const task = this.hostDomPolicyCommitTail.then(async () => {
+      assertCurrent()
+      const pending = {
+        records: records.map(record => normalizeAgentCreatePolicy(record)),
+        publish,
+        assertPublish: assertCurrent,
+        adopted: false,
+        adopting: false,
+        failed: false,
+      }
+      this.pendingAgentCreatePolicyCommit = pending
+      try {
+        if (!this.store.writeV6) throw new Error('Agent creation policy persistence is unavailable')
+        await this.store.writeV6(pending.records)
+        if (pending.failed) throw new Error('Agent creation policy adoption is uncertain')
+        if (!pending.adopted) {
+          assertCurrent()
+          publish()
+          this.changed()
+        }
+      } catch (error) {
+        if (pending.adopted || pending.failed) {
+          try {
+            this.pendingAgentCreatePolicyCommit?.onUnknown?.()
+          } catch { /* write remains uncertain */ }
+        }
+        throw error
+      } finally {
+        if (this.pendingAgentCreatePolicyCommit === pending) this.pendingAgentCreatePolicyCommit = undefined
+      }
+    })
+    this.hostDomPolicyCommitTail = task.catch(() => undefined)
+    return task
+  }
+
+  protected adoptPendingStandaloneAgentCreatePolicy(
+    requestId: string,
+    records: readonly AgentCreatePolicy[],
+    onUnknown: () => void,
+  ): boolean {
+    const pending = this.pendingAgentCreatePolicyCommit
+    if (
+      !pending || pending.adopted || pending.adopting || pending.failed
+      || JSON.stringify(pending.records) !== JSON.stringify(records)
+      || this.store.canAdoptStandaloneV6?.(requestId, records) !== true
+    ) return false
+    pending.adopting = true
+    pending.onUnknown = onUnknown
+    try {
+      pending.assertPublish()
+      pending.publish()
+      if (this.store.markAdoptedStandaloneV6?.(requestId, records) !== true) {
+        throw new Error('Agent creation policy adoption is uncertain')
+      }
+      pending.adopted = true
+      this.changed()
+      return true
+    } catch {
+      pending.failed = true
+      try {
+        onUnknown()
+      } catch { /* write remains uncertain */ }
+      return false
+    } finally {
+      pending.adopting = false
+    }
+  }
+
+  protected adoptPendingStandaloneHostDomPolicy(
+    requestId: string,
+    records: readonly CordisXPermissionPolicyRecordV4[],
+    afterPublish: () => void,
+    onUnknown: () => void,
+  ): boolean {
+    const pending = this.pendingHostDomPolicyCommit
+    if (
+      !pending || pending.adopted || pending.adopting || pending.failed
+      || JSON.stringify(pending.records) !== JSON.stringify(records)
+      || this.store.canAdoptStandaloneV4?.(requestId, records) !== true
+    ) return false
+    pending.adopting = true
+    pending.onUnknown = onUnknown
+    try {
+      pending.assertPublish()
+      pending.publish()
+      afterPublish()
+      if (this.store.markAdoptedStandaloneV4?.(requestId, records) !== true) {
+        throw new Error('Host UI permission adoption is uncertain')
+      }
+      pending.adopted = true
+      this.changed()
+      return true
+    } catch {
+      pending.failed = true
+      try {
+        onUnknown()
+      } catch { /* the write remains uncertain */ }
+      return false
+    } finally {
+      pending.adopting = false
+    }
+  }
+
   protected commitDomPolicyRecords(
     records: readonly CordisXPermissionPolicyRecordV3[],
     publish: () => void,
+    assertCurrent: () => void = () => {},
+    assertPublish: () => void = assertCurrent,
   ): Promise<void> {
     const task = this.domPolicyCommitTail.then(async () => {
-      await this.persistV3(records)
-      publish()
-      this.changed()
+      assertCurrent()
+      const pending = {
+        records: records.map(record => normalizePermissionPolicyRecordV3(record)),
+        publish,
+        assertPublish,
+        adopted: false,
+        adopting: false,
+        failed: false,
+      }
+      this.pendingDomPolicyCommit = pending
+      try {
+        await this.persistV3(pending.records)
+        if (pending.failed) throw new Error('Standalone permission adoption is uncertain')
+        if (!pending.adopted) {
+          assertPublish()
+          publish()
+          this.changed()
+        }
+      } catch (error) {
+        if (pending.adopted || pending.failed) {
+          try {
+            this.pendingDomPolicyCommit?.onUnknown?.()
+          } catch { /* the write remains uncertain */ }
+        }
+        throw error
+      } finally {
+        if (this.pendingDomPolicyCommit === pending) this.pendingDomPolicyCommit = undefined
+      }
     })
     this.domPolicyCommitTail = task.catch(() => undefined)
     return task
+  }
+
+  /** Adopt only the exact standalone request currently waiting on its owner. */
+  protected adoptPendingStandaloneDomPolicy(
+    requestId: string,
+    records: readonly CordisXPermissionPolicyRecordV3[],
+    afterPublish: () => void,
+    onUnknown: () => void,
+  ): boolean {
+    const pending = this.pendingDomPolicyCommit
+    if (
+      !pending || pending.adopted || pending.adopting || pending.failed
+      || JSON.stringify(pending.records) !== JSON.stringify(records)
+      || this.store.canAdoptStandaloneV3?.(requestId, records) !== true
+    ) return false
+    pending.adopting = true
+    pending.onUnknown = onUnknown
+    try {
+      pending.assertPublish()
+      pending.publish()
+      afterPublish()
+      if (this.store.markAdoptedStandaloneV3?.(requestId, records) !== true) {
+        throw new Error('Standalone permission adoption is uncertain')
+      }
+      pending.adopted = true
+      this.changed()
+      return true
+    } catch {
+      pending.failed = true
+      try {
+        onUnknown()
+      } catch { /* the write remains uncertain */ }
+      return false
+    } finally {
+      pending.adopting = false
+    }
   }
 
   protected persistV4(records: readonly CordisXPermissionPolicyRecordV4[]): Promise<void> {

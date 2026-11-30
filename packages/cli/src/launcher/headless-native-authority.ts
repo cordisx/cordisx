@@ -10,6 +10,7 @@ type NativeReader = (method: NativeBridgeMethod, params: Readonly<Record<string,
 interface ChatControl {
   received(message: Record<string, unknown>): void
   respond(message: Record<string, unknown>): Promise<unknown>
+  disconnect(): void
   dispose(): void
 }
 const record = (value: unknown): Record<string, unknown> =>
@@ -23,9 +24,11 @@ export async function createHeadlessNativeAuthority(input: {
   profileId: string
   report(code: string): void
   knownNewThreadDefault?: boolean
+  /** Reuse the service's existing preferences rather than opening a second writer. */
+  execution?: ChatExecutionPreferences
 }) {
   const workMode = new HeadlessWorkMode(input.knownNewThreadDefault === true)
-  const execution = await ChatExecutionPreferences.open({
+  const execution = input.execution ?? await ChatExecutionPreferences.open({
     file: path.join(input.homeDir, 'apps', input.appId, 'profiles', input.profileId, 'chat-execution.json'),
     configPath: input.configPath,
     appId: input.appId,
@@ -88,6 +91,14 @@ export async function createHeadlessNativeAuthority(input: {
       })
     },
     notification: (method, params) => {
+      if (method === 'cordisx/connection/closed') {
+        control.disconnect()
+        for (const request of pending.values()) request.reject(new Error('HEADLESS_BACKEND_DISCONNECTED'))
+        pending.clear()
+        workMode.clear()
+        for (const listener of continuationListeners) listener(method, {})
+        return
+      }
       control.received({ method, params })
       const value = record(params)
       if (method === 'thread/closed' && typeof value.threadId === 'string') workMode.forget(value.threadId)
@@ -211,6 +222,7 @@ export async function createHeadlessNativeAuthority(input: {
   }
   return {
     authority,
+    setKnownNewThreadDefault: (known: boolean) => workMode.setKnownNewThreadDefault(known),
     setReader: (reader: NativeReader) => {
       read = reader
     },
@@ -223,7 +235,7 @@ export async function createHeadlessNativeAuthority(input: {
       listeners.clear()
       continuationListeners.clear()
       workMode.clear()
-      await execution.close()
+      if (!input.execution) await execution.close()
     },
   }
 }

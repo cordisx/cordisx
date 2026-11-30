@@ -101,7 +101,7 @@ export async function startHeadlessCodexBackend(input: {
       ...(input.preparationTools ? { preparationTools: input.preparationTools } : {}),
       ...(input.prepareProject ? { prepareProject: input.prepareProject } : {}),
       ...(input.bindCreatedProject ? { bindCreatedProject: input.bindCreatedProject } : {}),
-      nativeRequest: async (method: NativeBridgeMethod, params) => {
+      nativeRequest: async (method: NativeBridgeMethod, params, beforeEffect) => {
         const dispatch = async (value: Readonly<Record<string, unknown>>) => {
           let selected = value
           if (method === 'thread/start' && value.model == null && value.modelProvider == null) {
@@ -121,9 +121,11 @@ export async function startHeadlessCodexBackend(input: {
               }
             }
           }
-          return contextCapture
-            ? contextCapture.dispatch(method, selected, params => server.request(method, params))
-            : server.request(method, selected)
+          const send = (params: Readonly<Record<string, unknown>>) => {
+            if (beforeEffect && !beforeEffect()) throw new Error('PROVIDER_AUTHORIZATION_CHANGED')
+            return server.request(method, params)
+          }
+          return contextCapture ? contextCapture.dispatch(method, selected, send) : send(selected)
         }
         return input.nativeRequest ? input.nativeRequest(method, params, dispatch) : dispatch(params)
       },
@@ -262,6 +264,7 @@ export async function startHeadlessCodexBackend(input: {
     let closed: Promise<void> | undefined
     return {
       ...(catalogReceipt ? { catalogReceipt } : {}),
+      ...(server.disconnected ? { disconnected: server.disconnected } : {}),
       nativeRequest: authority.nativeRequest,
       readRecoveryAccount: () => server.request('account/read', { refreshToken: false }),
       async nativeOwnerIdentity() {

@@ -12,7 +12,7 @@ const invocation = parseCordisXCli(['start'])
 if (invocation.action !== 'start') throw new Error('Expected a managed start invocation')
 const options = invocation.options
 
-function fingerprint(management?: Record<string, unknown>): string {
+function fingerprint(management?: Record<string, unknown>, chatExecution?: Record<string, unknown>): string {
   return launchFingerprint({
     source: JSON.stringify({
       ...base,
@@ -22,6 +22,7 @@ function fingerprint(management?: Record<string, unknown>): string {
             preview: {
               ...base.apps.codex.profiles.preview,
               ...(management === undefined ? {} : { management }),
+              ...(chatExecution === undefined ? {} : { chatExecution }),
             },
           },
         },
@@ -45,6 +46,10 @@ describe('launch configuration intent', () => {
   it('reuses the initial generation after inherited Marketplace selections are materialized', () => {
     expect(fingerprint(materialized)).toBe(fingerprint())
     expect(fingerprint({ ...materialized, revision: 9 })).toBe(fingerprint())
+  })
+
+  it('reuses the client after service-owned execution defaults change', () => {
+    expect(fingerprint(undefined, { revision: 4, settings: { execution: 'workspace-write' } })).toBe(fingerprint())
   })
 
   it.each([

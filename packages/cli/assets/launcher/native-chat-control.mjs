@@ -352,6 +352,19 @@ export function createNativeChatControl({ controlCall, readNative, writeNative, 
       emitEvent({ type: 'native-session-request-event', event: 'answered', ...request })
       return { status: 'submitted' }
     },
+    disconnect() {
+      for (const request of requests.values()) {
+        if (APPROVALS.has(request.method)) emitEvent({ type: 'native-approval-event', event: 'cancelled', ...request })
+        emitEvent({ type: 'native-session-request-event', event: 'cancelled', ...request })
+      }
+      for (const request of answered.values()) {
+        if (APPROVALS.has(request.method)) emitEvent({ type: 'native-approval-event', event: 'unknown', ...request })
+        emitEvent({ type: 'native-session-request-event', event: 'unknown', ...request })
+      }
+      captures.clear()
+      requests.clear()
+      answered.clear()
+    },
     dispose() {
       captures.clear()
       requests.clear()

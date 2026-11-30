@@ -45,6 +45,8 @@ export interface StagedPluginPackage {
   readonly artifactIntegrity?: `sha256:${string}`
   readonly moduleSource: string
   readonly artifactSource: string
+  /** Private, integrity-checked Node command and Skill resources. */
+  readonly agentToolsText?: string
   readonly browserArtifact?: BuiltPluginGenerationArtifact
   readonly serviceModules: readonly StagedPluginServiceModule[]
   readonly managedServiceResources: readonly ManagedServicePackageResource[]

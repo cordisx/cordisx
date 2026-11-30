@@ -11,6 +11,7 @@ import type {
   CordisXPermissionAuthorizationKeyV4,
   CordisXPermissionAuthorizationPlanV4,
   CordisXPermissionDecisionV2,
+  CordisXPermissionPolicyRecordV4,
   CordisXPermissionPolicyV2,
 } from '../../permission-contracts.js'
 import { buildHostDomPermissionAuthorizationPlanV4 } from '../../capability-risk-catalog.js'
@@ -21,6 +22,7 @@ import {
   permissionRecordKeyV4,
 } from '../../permission-model-v4.js'
 import { isPermissionPolicyRecordV4 } from '../../permission-persistence.js'
+import type { StandaloneDomPolicyAdoption } from '../../standalone-permission-contract.js'
 
 import { platformIdentityKey } from './platform-manifest.js'
 import {
@@ -119,12 +121,12 @@ export abstract class PlatformHostDomPermissionBroker extends PlatformDomPermiss
     }
   }
 
-  async setHostDomPolicy(
+  reviewHostDomPolicy(
     identity: CordisXPluginIdentity,
     capability: 'ui.host-dom.read' | 'ui.host-dom.modify',
     policy: CordisXPermissionPolicyV2,
     view?: PluginGenerationView,
-  ): Promise<void> {
+  ): { readonly record: CordisXPermissionPolicyRecordV4; readonly observed: CordisXPermissionPolicyV2 } {
     const registration = this.registration(identity, view)
     if (registration?.declarationsV4.has(capability) !== true) {
       throw new Error(`plugin ${identity.id} does not declare ${capability}`)
@@ -146,12 +148,37 @@ export abstract class PlatformHostDomPermissionBroker extends PlatformDomPermiss
       },
       policy,
     })
+    const current = this.policyRecords.get(permissionRecordKeyV4(record))
+    return { record, observed: isPermissionPolicyRecordV4(current) ? current.policy : 'ask' }
+  }
+
+  async setHostDomPolicy(
+    identity: CordisXPluginIdentity,
+    capability: 'ui.host-dom.read' | 'ui.host-dom.modify',
+    policy: CordisXPermissionPolicyV2,
+    view?: PluginGenerationView,
+  ): Promise<void> {
+    const registration = this.registration(identity, view)
+    if (!registration) throw new Error(`plugin ${identity.id} is not registered`)
+    const { record } = this.reviewHostDomPolicy(identity, capability, policy, view)
     const key = permissionRecordKeyV4(record)
     const previous = this.policyRecords.get(key)
-    this.policyRecords.set(key, record)
-    this.clearExactHostDomLease(registration, capability)
-    this.bumpHostDomPolicyRevision(registration, capability)
-    this.cancelHostDomPrompts(registration, capability)
+    const publish = () => {
+      this.policyRecords.set(key, record)
+      this.clearExactHostDomLease(registration, capability)
+      this.bumpHostDomPolicyRevision(registration, capability)
+      this.cancelHostDomPrompts(registration, capability)
+      this.onceV2.clearGeneration(this.generation, registration.generation.moduleGeneration)
+    }
+    if (this.store.canAdoptStandaloneV4 !== undefined) {
+      await this.commitHostDomPolicyRecords([record], publish, () => {
+        if (!this.isRegistered(registration) || this.policyRecords.get(key) !== previous) {
+          throw new Error('Host UI permission was invalidated')
+        }
+      })
+      return
+    }
+    publish()
     this.changed()
     try {
       await this.persistV4([record])
@@ -164,7 +191,60 @@ export abstract class PlatformHostDomPermissionBroker extends PlatformDomPermiss
       this.changed()
       throw error
     }
-    this.onceV2.clearGeneration(this.generation, registration.generation.moduleGeneration)
+  }
+
+  /** Apply one owner-confirmed Host UI policy to the exact current plugin graph. */
+  async adoptOwnerHostDomPolicy(
+    input: StandaloneDomPolicyAdoption & { readonly signal?: AbortSignal; readonly onUnknown?: () => void },
+  ): Promise<boolean> {
+    try {
+      if (
+        input.signal?.aborted || !/^[A-Za-z0-9._:-]{1,160}$/u.test(input.requestId)
+        || !Array.isArray(input.updates) || input.updates.length !== 1
+        || !Array.isArray(input.expected) || input.expected.length > 1
+        || !Array.isArray(input.candidate) || input.candidate.length !== 1
+      ) return false
+      const registration = this.registration(input.identity)
+      if (!registration || registration.generation.moduleGeneration !== input.moduleGeneration) return false
+      if (!input.origin) await this.hostDomPolicyCommitTail
+      if (input.signal?.aborted || !this.isRegistered(registration)) return false
+      const update = normalizePermissionPolicyRecordV4(input.updates[0])
+      const capability = update.key.capability
+      if (capability !== 'ui.host-dom.read' && capability !== 'ui.host-dom.modify') return false
+      const expectedKey = this.hostDomKey(registration, capability)
+      if (
+        JSON.stringify(update.key) !== JSON.stringify(expectedKey)
+        || update.policy === 'allow-persistent' && !this.catalog.get(capability).persistentAllow
+        || update.policy === 'deny-persistent' && !this.catalog.get(capability).persistentDeny
+        || JSON.stringify(normalizePermissionPolicyRecordV4(input.candidate[0])) !== JSON.stringify(update)
+      ) return false
+      const key = permissionRecordKeyV4(update)
+      const current = this.policyRecords.get(key)
+      const expected = input.expected.map(value => normalizePermissionPolicyRecordV4(value))
+      if (JSON.stringify(expected) !== JSON.stringify(current === undefined ? [] : [current])) return false
+      const publish = () => {
+        this.policyRecords.set(key, update)
+        this.clearExactHostDomLease(registration, capability)
+        this.bumpHostDomPolicyRevision(registration, capability)
+        this.cancelHostDomPrompts(registration, capability)
+        this.onceV2.clearCapabilities({
+          runtimeGeneration: this.generation,
+          moduleGeneration: registration.generation.moduleGeneration,
+          profileId: this.profileId,
+          identity: { source: registration.identity.source, pluginId: registration.identity.id },
+          capabilities: new Set([capability]),
+        })
+      }
+      if (input.origin) {
+        return !!input.onUnknown
+          && this.adoptPendingStandaloneHostDomPolicy(input.requestId, [update], () => {}, input.onUnknown)
+      }
+      publish()
+      this.changed()
+      return true
+    } catch {
+      return false
+    }
   }
 
   async authorizeHostDom(
@@ -271,7 +351,16 @@ export abstract class PlatformHostDomPermissionBroker extends PlatformDomPermiss
       this.hostDomPromptPlans.set(plan.planId, { plan, cancel: cancelPrompt })
       try {
         decision = await Promise.race([
-          this.promptV2?.requestV4?.(plan, identity) ?? Promise.resolve(undefined),
+          this.promptV2?.requestV4?.(plan, identity, {
+            ownerReviewEligible: registration.artifact !== undefined,
+            ownerPolicyEligible: this.visibility?.visible(registration.generation) !== false,
+            ...(registration.artifact === undefined ? {} : {
+              ownerReviewArtifact: {
+                version: registration.artifact.version,
+                integrity: registration.artifact.integrity,
+              },
+            }),
+          }) ?? Promise.resolve(undefined),
           cancelled,
           new Promise<undefined>(resolve => {
             timer = setTimeout(() => resolve(undefined), this.promptTimeoutMs)
@@ -285,6 +374,7 @@ export abstract class PlatformHostDomPermissionBroker extends PlatformDomPermiss
         this.promptV2?.cancelV4?.(plan.planId, plan.binding)
       }
       if (!this.isRegistered(registration)) {
+        if (decision) this.promptV2?.releaseHostDomDecision?.(decision)
         return Object.freeze({
           authorized: false,
           state: 'denied',
@@ -294,6 +384,7 @@ export abstract class PlatformHostDomPermissionBroker extends PlatformDomPermiss
       }
       const currentPolicy = this.hostDomPolicy(identity, capability, view)
       if (currentPolicy === 'deny') {
+        if (decision) this.promptV2?.releaseHostDomDecision?.(decision)
         this.recordHostDomAudit(registration, capability, false, 'explicit-user', 'Persistent user denial')
         return Object.freeze({
           authorized: false,
@@ -303,6 +394,7 @@ export abstract class PlatformHostDomPermissionBroker extends PlatformDomPermiss
         })
       }
       if (this.hostDomPolicyRevision(registration, capability) !== policyRevision) {
+        if (decision) this.promptV2?.releaseHostDomDecision?.(decision)
         return Object.freeze({
           authorized: false,
           state: 'denied',
@@ -325,7 +417,12 @@ export abstract class PlatformHostDomPermissionBroker extends PlatformDomPermiss
           policy: 'inherit',
         })
       }
-      const committed = await this.commitHostDomDecision(registration, plan, decision)
+      let committed: Awaited<ReturnType<typeof this.commitHostDomDecision>>
+      try {
+        committed = await this.commitHostDomDecision(registration, plan, decision)
+      } finally {
+        this.promptV2?.releaseHostDomDecision?.(decision)
+      }
       const selected = committed.decision
       if (!this.isRegistered(registration)) {
         return Object.freeze({

@@ -14,11 +14,13 @@ import { channelGroupGuidanceReply } from '../launcher/channel-group-guidance-re
 import { ChannelConversationStore } from '../launcher/channel-conversation-store.js'
 import { profileLogicalConversationOwner } from '../launcher/profile-logical-conversation-owner.js'
 import { logicalContinuationManagement } from '../launcher/logical-continuation-management.js'
+import { isChannelExternalSession } from '../launcher/channel-external-records.js'
 
 /** Finish every owned boundary even when an earlier cleanup reports a failure. */
 export function configuredLaunchCleanup(input: {
   readonly documents: OwnerDocumentBridgeHandler
   readonly credentials: ChannelCredentialBridgeHandler | undefined
+  readonly managerCredentials?: { close(): Promise<void> }
   readonly channel: () => Promise<void>
   readonly providers: () => Promise<void>
 }): () => Promise<void> {
@@ -31,6 +33,7 @@ export function configuredLaunchCleanup(input: {
         () => input.documents.http.dispose(),
         () => input.documents.agentTools?.close(),
         () => input.credentials?.dispose?.(),
+        () => input.managerCredentials?.close(),
         input.channel,
         input.providers,
       ]
@@ -53,6 +56,7 @@ export async function createConfiguredChannelConsumer(input: {
   readonly appId: string
   readonly logicalRuntime?: boolean
   readonly logicalOwnerOnly?: boolean
+  readonly initiallyPaused?: boolean
   readonly profileId: string
   readonly native: () => ChannelNativeSessions | undefined
   readonly report: (code: string) => void
@@ -104,6 +108,7 @@ export async function createConfiguredChannelConsumer(input: {
   const consumer = await ChannelConversationConsumer.open({
     appId: input.appId,
     ...(input.logicalRuntime ? { logicalRuntime: true } : {}),
+    ...(input.initiallyPaused ? { initiallyPaused: true } : {}),
     ...(input.logicalOwnerOnly ? { logicalRecoveryRequired: true } : {}),
     profileId: input.profileId,
     defaultRuntime: () =>
@@ -124,13 +129,22 @@ export async function createConfiguredChannelConsumer(input: {
     execution,
     pairing,
   )
-  service.setPairingHandler((ref, generation, message) =>
-    receiveAdminPairing(pairing, guidance, consumer, ref, generation, message)
-  )
+  service.setPairingHandler(async (ref, generation, message) => {
+    if (consumer.lifecycle.suspended) return { accepted: false, reply: false }
+    return await consumer.lifecycle.callback(async () =>
+      await receiveAdminPairing(pairing, guidance, consumer, ref, generation, message)
+    )
+  })
   consumer.setNativeExtras(() => input.native())
   service.setConversationManager({
-    bindings: () =>
-      consumer.bindings().map(binding => ({
+    bindings: () => {
+      const providers = new Map(
+        consumer.externalTasks.externalTaskSummaries().map(task => [
+          task.ref.remoteSessionId,
+          task.ref.providerId,
+        ]),
+      )
+      return consumer.bindings().map(binding => ({
         bindingId: binding.id,
         channel: {
           adapterId: binding.channel.adapterId,
@@ -139,24 +153,41 @@ export async function createConfiguredChannelConsumer(input: {
           conversationId: binding.channel.conversationId,
           threadId: binding.channel.threadId,
         },
-        session: { providerId: 'codex', remoteSessionId: binding.sessionId },
+        session: {
+          providerId: isChannelExternalSession(binding.sessionId)
+            ? providers.get(binding.sessionId) ?? 'channel-unavailable'
+            : 'codex',
+          remoteSessionId: binding.sessionId,
+        },
         routeId: 'host-channel-consumer',
-        state: binding.state,
-      })),
-    binding: (action, id) => consumer.bindingAction(action, id),
+        state: isChannelExternalSession(binding.sessionId) && !providers.has(binding.sessionId)
+          ? 'unavailable' as const
+          : binding.state,
+      }))
+    },
+    binding: async (action, id) =>
+      consumer.lifecycle.suspended
+        ? false
+        : await consumer.lifecycle.callback(async () => await consumer.bindingAction(action, id)),
   })
   const disposeInputs = service.observeInputs(async (recordId, message, mentionedBot, persisted, addressing) => {
-    await consumer.receive(recordId, message, mentionedBot, persisted, addressing)
-    if (persisted) {
-      await channelGroupGuidanceReply({
-        message,
-        recordId,
-        mentionedBot,
-        consumer,
-        access: () => service.conversationAccess(),
-        guidance,
-      }).catch(() => input.report('CHANNEL_GROUP_GUIDANCE_UNAVAILABLE'))
+    if (consumer.lifecycle.suspended) {
+      await consumer.receive(recordId, message, mentionedBot, persisted, addressing)
+      return
     }
+    await consumer.lifecycle.callback(async () => {
+      await consumer.receive(recordId, message, mentionedBot, persisted, addressing)
+      if (persisted) {
+        await channelGroupGuidanceReply({
+          message,
+          recordId,
+          mentionedBot,
+          consumer,
+          access: () => service.conversationAccess(),
+          guidance,
+        }).catch(() => input.report('CHANNEL_GROUP_GUIDANCE_UNAVAILABLE'))
+      }
+    })
   })
   const disposeCards = service.observeCardActions((ref, event) => consumer.cardAction(ref, event))
   let disposal: Promise<void> | undefined

@@ -5,6 +5,7 @@ import { expect, test, vi } from 'vitest'
 import {
   issueNativeSessionHostToken,
   NativeAgentSessionBridge,
+  nativeSessionOwnerTaskProvenance,
   nativeSessionStoreScope,
 } from '../packages/cli/src/launcher/native-agent-session-rpc.js'
 import { OwnerDocumentStore } from '../packages/cli/src/launcher/owner-document-store.js'
@@ -15,6 +16,8 @@ import {
 } from '../packages/cli/src/renderer/native-agent-session-recovery.js'
 import type { BrowserOwnerDocumentBridge } from '../packages/cli/src/renderer/owner-documents.js'
 import { AgentRouteSessionScopeAuthority } from '../packages/cli/src/renderer/agent-route-session-scope.js'
+import { canonicalTaskJson } from '../packages/cli/src/agent-task-record.js'
+import { validateOwnerTaskApproval } from '../packages/cli/src/renderer/agent-task-owner-approval.js'
 
 test.each(['atomic', 'legacy-unmarked'] as const)(
   'required provenance survives %s cold restart without restoring a lease',
@@ -185,3 +188,140 @@ test.each(['atomic', 'legacy-unmarked'] as const)(
     }
   },
 )
+
+test('the owner resolves a required task source without disclosing its message or native thread', async () => {
+  const home = await mkdtemp(path.join(tmpdir(), 'task-owner-source-'))
+  const identity = { source: 'file:///task/plugin.js', pluginId: 'plugin' }
+  const principal = { profileId: 'profile', generation: 'launch', moduleGeneration: 'module', identity }
+  const options = {
+    secret: 'secret',
+    profileId: principal.profileId,
+    generation: principal.generation,
+    store: new OwnerDocumentStore(home),
+    principalAllowed: () => true,
+  }
+  const bridge = new NativeAgentSessionBridge(options)
+  const call = (operation: string, input: object, selected = principal) =>
+    bridge.handle({
+      version: 1,
+      requestId: 'fixture',
+      token: issueOwnerDocumentPrincipalToken(options.secret, selected),
+      nativeToken: issueNativeSessionHostToken(options),
+      operation,
+      ...input,
+    })
+  const definition = { agentId: 'worker', revision: 'r1' }
+  const setup = {
+    definition,
+    definitions: [{
+      $schema:
+        'https://raw.githubusercontent.com/cordisx/cordisx-protocol/main/schemas/agent-definition.v1.schema.json',
+      contract: 'cordisx.agent-definition/v1',
+      schemaVersion: 1,
+      identity: definition,
+      inherit: {
+        promptSections: 'none',
+        rules: 'none',
+        skills: 'none',
+        tools: 'none',
+        mcpServers: 'none',
+        runtimeDefaults: 'none',
+      },
+    }],
+  }
+  const request = {
+    operationId: 'operation-1',
+    definition,
+    text: 'private task text',
+    tool: { commandId: 'send', scope: { project: 'fixture' } },
+  }
+  const task = {
+    operationId: request.operationId,
+    fingerprint: canonicalTaskJson(request),
+    sessionId: 'session-1',
+    messageId: 'message-1',
+    context: { cwd: home },
+    phase: 'intent',
+    bindingPolicy: 'required',
+  }
+  try {
+    await call('native-session-task-claim', { operationId: task.operationId, record: task })
+    expect(await call('native-session-task-provenance', { operationId: task.operationId, stage: 'install' })).toBeNull()
+    await call('native-session-save-binding', {
+      sessionId: task.sessionId,
+      threadId: 'private-native-thread',
+      completedTurns: 0,
+      setup,
+      requiredTaskOperationId: task.operationId,
+    })
+    await call('native-session-task-save', {
+      operationId: task.operationId,
+      record: { ...task, phase: 'approval-installing' },
+    })
+    const result = await call('native-session-task-provenance', { operationId: task.operationId, stage: 'install' })
+    expect(result).toEqual({ operationId: task.operationId, sessionId: task.sessionId, commandId: 'send', definition })
+    const ownerRead = {
+      homeDir: home,
+      profileId: principal.profileId,
+      identity,
+      operationId: task.operationId,
+      current: () => true,
+    }
+    expect(await nativeSessionOwnerTaskProvenance(ownerRead)).toEqual(result)
+    expect(await nativeSessionOwnerTaskProvenance({ ...ownerRead, current: () => false })).toBeNull()
+    expect(
+      await nativeSessionOwnerTaskProvenance({
+        ...ownerRead,
+        identity: { source: 'file:///task/other.js', pluginId: 'other' },
+      }),
+    ).toBeNull()
+    const validationClient = {
+      store: { load: async (operationId: string) => await call('native-session-task-load', { operationId }) },
+      taskProvenance: async (operationId: string, stage: 'install' | 'use') =>
+        await call('native-session-task-provenance', { operationId, stage }),
+    }
+    expect(await validateOwnerTaskApproval(validationClient as never, request as never, task as never, 'install'))
+      .toBe(true)
+    expect(JSON.stringify(result)).not.toContain('private task text')
+    expect(JSON.stringify(result)).not.toContain('private-native-thread')
+    expect(
+      await call('native-session-task-provenance', { operationId: task.operationId, stage: 'use' }, {
+        ...principal,
+        identity: { source: 'file:///task/other.js', pluginId: 'other' },
+      }),
+    ).toBeNull()
+    await call('native-session-task-save', {
+      operationId: task.operationId,
+      record: { ...task, phase: 'submitting' },
+    })
+    expect(await call('native-session-task-provenance', { operationId: task.operationId, stage: 'install' })).toBeNull()
+    expect(await call('native-session-task-provenance', { operationId: task.operationId, stage: 'use' })).toEqual(
+      result,
+    )
+    const scope = nativeSessionStoreScope(principal.profileId, identity)
+    const documents = await options.store.readDocuments(scope, 'native-session.')
+    const [documentId, saved] = Object.entries(documents)[0]!
+    const { requiredTaskOperationId: _marker, ...legacy } = saved.value as Record<string, unknown>
+    expect(
+      await options.store.replace({
+        scope,
+        documentId,
+        expectedRevision: saved.revision,
+        schemaVersion: 1,
+        value: legacy,
+      }),
+    ).toMatchObject({ status: 'accepted' })
+    expect(await call('native-session-task-provenance', { operationId: task.operationId, stage: 'use' })).toEqual(
+      result,
+    )
+    const competing = { ...task, operationId: 'other-operation' }
+    await call('native-session-task-claim', { operationId: competing.operationId, record: competing })
+    expect(await call('native-session-task-provenance', { operationId: task.operationId, stage: 'use' })).toBeNull()
+    expect(await nativeSessionOwnerTaskProvenance(ownerRead)).toBeNull()
+    expect(await validateOwnerTaskApproval(validationClient as never, request as never, task as never, 'use')).toBe(
+      false,
+    )
+  } finally {
+    await rm(home, { recursive: true, force: true })
+  }
+})

@@ -51,10 +51,14 @@ export interface AuditRecord {
 
 export interface PlatformPermissionSnapshot {
   readonly identity: CordisXPluginIdentity
-  readonly capability: CordisXPermissionCapabilityV4 | 'ui.extension-points.interact' | 'usage.read'
+  readonly capability:
+    | CordisXPermissionCapabilityV4
+    | AgentRuntimeCapability
+    | 'ui.extension-points.interact'
+    | 'usage.read'
   readonly required: boolean
   readonly reason: CordisXLocalizedText
-  readonly scope: CordisXPermissionScopeV4
+  readonly scope: CordisXPermissionScopeV4 & { readonly newSessions?: true }
   readonly fingerprint: string
   readonly policy: CordisXPermissionPolicy
   readonly lastRequested?: RequestedScope
@@ -240,6 +244,9 @@ function permissionPlanDeclarations(
 
 export interface AuthorizationGrant {
   readonly declaration: CordisXCapabilityDeclaration
+  /** Host-private binding for an owner-side capability invocation. */
+  readonly ownerRequestId?: string
+  readonly moduleGeneration?: string
 }
 
 export function normalizedPath(value: string): string {
@@ -469,4 +476,47 @@ function isApprovalAuthorityRequesterRouteScope(value: unknown): value is Readon
   ) return false
   const requester = (value as { requester?: unknown }).requester
   return isHostRouteSessionScopeBinding(requester)
+}
+
+/** Settings may list owner-held Sessions for each independently declared route branch. */
+export function agentPolicySessionRoute(capability: string, scope: Record<string, unknown>): string | undefined {
+  if (isHostRouteSessionScopeBinding(scope.sessionIds) && scope.authorityRequester === undefined) {
+    return scope.sessionIds.routeId
+  }
+  if (
+    capability === 'approvals.answer' && scope.sessionIds === undefined
+    && isApprovalAuthorityRequesterRouteScope(scope.authorityRequester)
+  ) return `authority:${scope.authorityRequester.requester.routeId}`
+  if (
+    capability !== 'agents.create' && scope.sessionIds === undefined && scope.task === undefined
+    && scope.taskRequester === undefined && scope.authorityRequester === undefined
+  ) return `unbound:${capability}`
+  return undefined
+}
+
+/** A task policy covers one owned Session and the command explicitly declared by the plugin. */
+export function agentPolicyTaskCommand(
+  capability: string,
+  scope: Record<string, unknown>,
+): Readonly<{ kind: 'agent-task-command'; commandId: string }> | undefined {
+  const raw = capability === 'approvals.request'
+    ? scope.task
+    : capability === 'approvals.answer'
+    ? scope.taskRequester
+    : undefined
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined
+  const value = raw as Record<string, unknown>
+  if (
+    Object.keys(value).length !== 2 || value.kind !== 'agent-task-command'
+    || typeof value.commandId !== 'string' || value.commandId.length === 0
+  ) return undefined
+  return { kind: 'agent-task-command', commandId: value.commandId }
+}
+
+export function isAgentPolicySessionDeclaration(capability: string, scope: Record<string, unknown>): boolean {
+  return capability === 'agents.create' && Object.keys(scope).length === 0
+    || Array.isArray(scope.sessionIds) && scope.task === undefined && scope.taskRequester === undefined
+      && scope.authorityRequester === undefined
+    || agentPolicySessionRoute(capability, scope) !== undefined
+    || agentPolicyTaskCommand(capability, scope) !== undefined
 }

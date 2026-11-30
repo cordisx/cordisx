@@ -13,6 +13,10 @@ const object = (value: unknown): Record<string, unknown> =>
 export class ChannelTaskSettingsPump {
   private pumping = false
   private offset = 0
+
+  get busy(): boolean {
+    return this.pumping
+  }
   constructor(
     private readonly input: {
       store: ChannelConversationStore

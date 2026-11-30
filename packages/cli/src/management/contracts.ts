@@ -52,6 +52,14 @@ export interface PluginManagementCatalogQuery {
   readonly includeHidden?: boolean
 }
 
+export interface PluginManagementCatalogLookup {
+  readonly pluginId: string
+  readonly sourceUrl?: string
+  readonly version?: string
+  readonly expectedCanonicalSource?: string
+  readonly expectedArtifactIntegrity?: string
+}
+
 export interface PluginManagementCatalogSummary {
   readonly identity: PluginManagementCatalogIdentity
   readonly schemaVersion: 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8
@@ -112,6 +120,14 @@ export interface PluginManagementSnapshot {
   readonly runtime: PluginManagementRuntimeState
   readonly activationRevision: number
   readonly plugins: readonly PluginManagementPlugin[]
+  /** Owner-issued only on a Manager session with restricted, scoped lifecycle plans. */
+  readonly rendererLifecycleAccess?: 'session-scoped-v1'
+  /** Authenticated owner projection used by Host policy settings, never an execution grant. */
+  readonly ownerAgentPolicySessions?: readonly {
+    readonly pluginId: string
+    readonly moduleGeneration: string
+    readonly sessionIds: readonly string[]
+  }[]
 }
 
 export type PluginManagementConfigRequest =
@@ -135,6 +151,9 @@ export type PluginManagementPluginRequest =
     readonly pluginId: string
     readonly sourceUrl?: string
     readonly version?: string
+    /** Bind an interactive selection to the catalog entry the user saw. */
+    readonly expectedCanonicalSource?: string
+    readonly expectedArtifactIntegrity?: string
   }
   | { readonly kind: 'plugin-enable'; readonly pluginId: string }
   | { readonly kind: 'plugin-disable'; readonly pluginId: string }
@@ -142,6 +161,25 @@ export type PluginManagementPluginRequest =
   | { readonly kind: 'plugin-execute-plan'; readonly executionToken: string }
 
 export type PluginManagementRequest = PluginManagementConfigRequest | PluginManagementPluginRequest
+
+/** A service-owned plugin switch can be observed after its caller disconnects. */
+export interface PluginManagementOperation {
+  readonly operationId: string
+  readonly pluginId: string
+  readonly action: 'enable' | 'disable'
+  readonly source: 'web' | 'cli'
+  readonly status:
+    | 'accepted'
+    | 'running'
+    | 'applied'
+    | 'conflict'
+    | 'rejected'
+    | 'permission-review-required'
+    | 'unknown'
+    | 'interrupted'
+  readonly error?: { readonly code: string; readonly message: string }
+  readonly current?: { readonly enabled: boolean; readonly status: string; readonly activationRevision: number }
+}
 
 export interface PluginManagementLegacySourceMigration {
   readonly sources: readonly PluginManagementLegacySourceInput[]

@@ -43,6 +43,7 @@ interface AppServerThread {
   readonly id?: unknown
   readonly preview?: unknown
   readonly modelProvider?: unknown
+  readonly model?: unknown
   readonly createdAt?: unknown
   readonly updatedAt?: unknown
   readonly status?: unknown
@@ -84,6 +85,9 @@ function iso(seconds: unknown): string | undefined {
 }
 
 function diagnostic(error: unknown): CordisXPlatformResult<never> {
+  if (error instanceof Error && error.message === 'SERVICE_RUNTIME_RESULT_UNKNOWN') {
+    return failure('adapter-failure', 'The service could not confirm whether the task operation completed.')
+  }
   if (error instanceof JsonLineRpcError && error.message.includes('timed out')) {
     return failure('timeout', 'Local Codex provider request timed out', true)
   }
@@ -340,7 +344,7 @@ export class LocalCodexProviderAdapter implements ProviderConnection {
     }
   }
 
-  async createSession(input: Parameters<ProviderConnection['createSession']>[0]) {
+  async createSession(input: Parameters<ProviderConnection['createSession']>[0], beforeEffect?: () => boolean) {
     if (input.model.providerId !== this.providerId) {
       return failure('invalid-provider', 'Model provider does not match the routed adapter')
     }
@@ -353,15 +357,20 @@ export class LocalCodexProviderAdapter implements ProviderConnection {
       ).join('\n\n')
       : input.developerInstructions
     try {
-      const response = await this.rpc.request<{ thread?: unknown; model?: unknown }>('thread/start', {
-        model: sourceModelId,
-        modelProvider: this.sourceProviderId(),
-        cwd: input.cwd,
-        approvalPolicy: input.approvalPolicy ?? 'never',
-        sandbox: 'read-only',
-        ...(developerInstructions === undefined ? {} : { developerInstructions }),
-        ...(input.effort === undefined ? {} : { effort: input.effort }),
-      })
+      const response = await this.rpc.request<{ thread?: unknown; model?: unknown }>(
+        'thread/start',
+        {
+          model: sourceModelId,
+          modelProvider: this.sourceProviderId(),
+          cwd: input.cwd,
+          approvalPolicy: input.approvalPolicy ?? 'never',
+          sandbox: 'read-only',
+          ...(developerInstructions === undefined ? {} : { developerInstructions }),
+          ...(input.effort === undefined ? {} : { effort: input.effort }),
+        },
+        undefined,
+        beforeEffect,
+      )
       const thread = response.thread as AppServerThread
       const id = string(thread?.id)
       if (id === undefined) throw new Error('invalid thread start response')
@@ -374,12 +383,12 @@ export class LocalCodexProviderAdapter implements ProviderConnection {
     }
   }
 
-  async controlSession(input: Parameters<ProviderConnection['controlSession']>[0]) {
+  async controlSession(input: Parameters<ProviderConnection['controlSession']>[0], beforeEffect?: () => boolean) {
     const invalid = this.checkRef(input.session)
     if (invalid !== undefined) return invalid
     try {
       if (input.action === 'delete') {
-        await this.rpc.request('thread/delete', { threadId: input.session.remoteSessionId })
+        await this.rpc.request('thread/delete', { threadId: input.session.remoteSessionId }, undefined, beforeEffect)
         return {
           ok: true as const,
           value: { action: 'delete' as const, session: input.session, deleted: true as const },
@@ -388,7 +397,7 @@ export class LocalCodexProviderAdapter implements ProviderConnection {
       if (input.action === 'archive') {
         const read = await this.readSession(input.session)
         if (!read.ok) return read
-        await this.rpc.request('thread/archive', { threadId: input.session.remoteSessionId })
+        await this.rpc.request('thread/archive', { threadId: input.session.remoteSessionId }, undefined, beforeEffect)
         const { turns: _turns, ...summary } = read.value
         return {
           ok: true as const,
@@ -400,9 +409,14 @@ export class LocalCodexProviderAdapter implements ProviderConnection {
         : input.action === 'fork'
         ? 'thread/fork'
         : 'thread/unarchive'
-      const response = await this.rpc.request<{ thread?: unknown; model?: unknown }>(method, {
-        threadId: input.session.remoteSessionId,
-      })
+      const response = await this.rpc.request<{ thread?: unknown; model?: unknown }>(
+        method,
+        {
+          threadId: input.session.remoteSessionId,
+        },
+        undefined,
+        beforeEffect,
+      )
       const thread = response.thread as AppServerThread
       const id = string(thread?.id)
       if (id === undefined) throw new Error('invalid thread control response')
@@ -421,17 +435,23 @@ export class LocalCodexProviderAdapter implements ProviderConnection {
 
   async submitTurn(
     input: Parameters<ProviderConnection['submitTurn']>[0],
+    beforeEffect?: () => boolean,
   ): Promise<CordisXPlatformResult<CordisXTurnStart>> {
     const invalid = this.checkRef(input.session)
     if (invalid !== undefined) return invalid
     try {
-      const response = await this.rpc.request<{ turn?: unknown }>('turn/start', {
-        threadId: input.session.remoteSessionId,
-        input: [{ type: 'text', text: input.message, text_elements: [] }],
-        ...(input.operationId === undefined ? {} : {
-          clientUserMessageId: input.operationId,
-        }),
-      })
+      const response = await this.rpc.request<{ turn?: unknown }>(
+        'turn/start',
+        {
+          threadId: input.session.remoteSessionId,
+          input: [{ type: 'text', text: input.message, text_elements: [] }],
+          ...(input.operationId === undefined ? {} : {
+            clientUserMessageId: input.operationId,
+          }),
+        },
+        undefined,
+        beforeEffect,
+      )
       const turn = object(response.turn)
       const turnId = string(turn?.id)
       if (turnId === undefined) throw new Error('invalid turn start response')
@@ -496,6 +516,7 @@ export class LocalCodexProviderAdapter implements ProviderConnection {
 
   async controlTurn(
     input: Parameters<ProviderConnection['controlTurn']>[0],
+    beforeEffect?: () => boolean,
   ): Promise<CordisXPlatformResult<CordisXTurnControlOutcome>> {
     const invalid = this.checkRef(input.session)
     if (invalid !== undefined) return invalid
@@ -505,17 +526,27 @@ export class LocalCodexProviderAdapter implements ProviderConnection {
         return failure('turn-not-found', 'No active turn was found for the local Codex session')
       }
       if (input.action === 'steer') {
-        const response = await this.rpc.request<{ turnId?: unknown }>('turn/steer', {
-          threadId: input.session.remoteSessionId,
-          expectedTurnId: turnId,
-          input: [{ type: 'text', text: input.message, text_elements: [] }],
-        })
+        const response = await this.rpc.request<{ turnId?: unknown }>(
+          'turn/steer',
+          {
+            threadId: input.session.remoteSessionId,
+            expectedTurnId: turnId,
+            input: [{ type: 'text', text: input.message, text_elements: [] }],
+          },
+          undefined,
+          beforeEffect,
+        )
         return {
           ok: true,
           value: { action: 'steer', session: input.session, turnId: string(response.turnId) ?? turnId },
         }
       }
-      await this.rpc.request('turn/interrupt', { threadId: input.session.remoteSessionId, turnId })
+      await this.rpc.request(
+        'turn/interrupt',
+        { threadId: input.session.remoteSessionId, turnId },
+        undefined,
+        beforeEffect,
+      )
       return { ok: true, value: { action: 'interrupt', session: input.session, turnId } }
     } catch (error) {
       return diagnostic(error)
@@ -715,7 +746,10 @@ export class LocalCodexProviderAdapter implements ProviderConnection {
     const id = string(thread?.id)
     const cwd = string(thread?.cwd)
     if (id === undefined || cwd === undefined || thread.modelProvider !== this.sourceProviderId()) return undefined
-    const modelId = await this.modelIndex.get(id) ?? 'unknown'
+    const nativeModel = string(thread.model)
+    const modelId = nativeModel === undefined
+      ? await this.modelIndex.get(id) ?? 'unknown'
+      : this.publicModelId(nativeModel)
     const title = string(thread.name) ?? string(thread.preview)
     const createdAt = iso(thread.createdAt)
     const updatedAt = iso(thread.updatedAt)

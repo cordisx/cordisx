@@ -1,7 +1,7 @@
 import { randomBytes } from 'node:crypto'
 import path from 'node:path'
 import type { HomeConfigIconThemePreference } from '../config/home-config.js'
-import { loadHomeConfig } from '../config/home-config.js'
+import { loadServicePermissionPolicies } from '../launcher/permission-rpc.js'
 import { buildRendererBundle, type BuildRendererBundleOptions } from '../launcher/bundle.js'
 import type { CdpPluginLifecycleRuntime, WatchInjectionOptions } from '../launcher/cdp.js'
 import { type CordisXConfig, loadConfig } from '../launcher/config.js'
@@ -50,7 +50,7 @@ export interface RendererComposition {
     initialRegistryEpoch: number,
     current?: Readonly<{
       permissionPolicies: readonly CordisXPersistedPermissionPolicyRecord[]
-      pluginBundles: CordisXPluginBundleManagerSnapshotV1
+      pluginBundles?: CordisXPluginBundleManagerSnapshotV1
       channelManager?: ChannelManagerBundleProjection
       startupHostCapability?: { readonly token: string }
       managedServiceUICapabilities?: readonly {
@@ -69,6 +69,7 @@ export interface BuildRendererCompositionOptions {
   readonly serviceCapabilityOwners?: readonly HostServiceCapabilityOwner[]
   readonly profileId?: string
   readonly managerPresentationMode?: 'workspace'
+  readonly ownerPolicyVerification?: { readonly publicKey: string; readonly rendererId: string }
   readonly nativeAppVersion?: string
   readonly appId?: string
   readonly iconThemePreference?: HomeConfigIconThemePreference
@@ -78,6 +79,9 @@ export interface BuildRendererCompositionOptions {
     readonly profileId: string
     readonly policies: readonly CordisXPersistedPermissionPolicyRecord[]
     readonly persistent: boolean
+    /** Read the service owner's snapshot until a coordinated write bridge exists. */
+    readonly ownerSnapshot?: true
+    readonly nativeOwnerReview?: true
   }
   readonly generation?: string
   readonly pluginLifecycle?: {
@@ -107,6 +111,8 @@ export interface BuildRendererCompositionOptions {
   readonly productionGraph?: boolean
   /** Test or embedder override for the persistent stable Host graph cache. */
   readonly productionGraphCacheRoot?: string
+  /** Independent owner supplies a session-scoped document authority. */
+  readonly ownerDocumentSecret?: string
   /** Opt-in development transport; normal launches keep immutable package delivery. */
   readonly developmentBuild?: typeof buildRendererBundle
 }
@@ -124,7 +130,8 @@ export async function buildRendererComposition(
     : undefined
   const agentHistoryBridgeToken = randomBytes(32).toString('hex')
   const configBridgeToken = options.writable === true ? randomBytes(32).toString('hex') : undefined
-  const ownerDocumentSecret = randomBytes(32).toString('hex')
+  const ownerDocumentSecret = options.ownerDocumentSecret ?? randomBytes(32).toString('hex')
+  if (!/^[a-f0-9]{64}$/u.test(ownerDocumentSecret)) throw new Error('owner document authority is invalid')
   const serviceConfigBridgeToken = (options.serviceConfigWritable ?? options.writable) === true
     ? randomBytes(32).toString('hex')
     : undefined
@@ -136,6 +143,9 @@ export async function buildRendererComposition(
   const profileId = options.permission?.profileId ?? options.profileId ?? 'development'
   const bundleOptions: BuildRendererBundleOptions = {
     ...(options.managerPresentationMode === 'workspace' ? { managerPresentationMode: 'workspace' as const } : {}),
+    ...(options.ownerPolicyVerification === undefined
+      ? {}
+      : { ownerPolicyVerification: options.ownerPolicyVerification }),
     ...(options.nativeAppVersion === undefined ? {} : { nativeAppVersion: options.nativeAppVersion }),
     ...(providerBridgeToken === undefined ? {} : { providerBridgeToken }),
     agentHistoryBridgeToken,
@@ -165,6 +175,8 @@ export async function buildRendererComposition(
         permission: {
           profileId: options.permission.profileId,
           policies: options.permission.policies,
+          ...(options.permission.ownerSnapshot === true ? { ownerSnapshot: true as const } : {}),
+          ...(options.permission.nativeOwnerReview === true ? { nativeOwnerReview: true as const } : {}),
           ...(permissionBridgeToken === undefined ? {} : { bridgeToken: permissionBridgeToken }),
         },
       }),
@@ -262,7 +274,7 @@ export async function buildRendererComposition(
           void _pluginBundleSnapshot
           return {
             ...stable,
-            pluginBundleSnapshot: current.pluginBundles,
+            ...(current.pluginBundles === undefined ? {} : { pluginBundleSnapshot: current.pluginBundles }),
             ...(current.channelManager === undefined ? {} : { channelManager: current.channelManager }),
             ...(current.managedServiceUICapabilities === undefined
               ? {}
@@ -327,7 +339,7 @@ export function assertProductionGraphBootstrapSnapshot(
   ) throw new Error('browser graph admission activation snapshot is stale')
 }
 
-function configuredPluginTopology(config: CordisXConfig): string {
+export function configuredPluginTopology(config: CordisXConfig): string {
   return JSON.stringify(config.plugins.map(plugin => ({
     id: plugin.id,
     entry: plugin.entry,
@@ -336,7 +348,7 @@ function configuredPluginTopology(config: CordisXConfig): string {
   })))
 }
 
-function usesIsolatedPackageWorker(plugin: CordisXConfig['plugins'][number]): boolean {
+export function usesIsolatedPackageWorker(plugin: CordisXConfig['plugins'][number]): boolean {
   const manifest = plugin.manifest
   return manifest?.schemaVersion === 7
     || ((manifest?.schemaVersion === 5 || manifest?.schemaVersion === 6)
@@ -355,7 +367,8 @@ export async function loadActiveBrowserGraphs(
     : await loadPluginComposition(store, activation)
   const activatedPlugins = await attachActiveBrowserGraphs({ ...options, plugins })
   const hasManagedBackends = activatedPlugins.some(plugin =>
-    plugin.enabled && (plugin.manifest?.schemaVersion === 14 || plugin.manifest?.schemaVersion === 15)
+    plugin.enabled && (plugin.manifest?.schemaVersion === 14 || plugin.manifest?.schemaVersion === 15
+      || plugin.manifest?.schemaVersion === 16)
     && plugin.manifest.services.some(service => service.kind === 'managed-backend')
   )
   return { activatedPlugins, hasManagedBackends }
@@ -450,10 +463,10 @@ export function createProductionGraphBootstrap(input: {
   const loadCurrentProjection = async () => {
     const active = await input.lifecycleStore.loadActive()
     const registryEpoch = input.lifecycleRuntime.currentRegistryEpoch()
-    const [freshConfigured, packagePlugins, freshHomeConfig, pluginBundles, channelManager] = await Promise.all([
+    const [freshConfigured, packagePlugins, permissionPolicies, pluginBundles, channelManager] = await Promise.all([
       loadConfig(input.configPath, { profileId: input.profileId, projectRoot: path.dirname(input.configPath) }),
       loadPluginComposition(input.lifecycleStore, active),
-      loadHomeConfig(input.configPath),
+      loadServicePermissionPolicies(input.configPath, input.profileId),
       input.pluginBundleCoordinator.snapshot(),
       input.loadChannelManagerProjection(),
     ])
@@ -473,7 +486,6 @@ export function createProductionGraphBootstrap(input: {
       }
       return { ...plugin, runtimeGraph }
     }))
-    const permissionPolicies = freshHomeConfig.permissions.filter(policy => policy.key.profileId === input.profileId)
     const managedServiceUICapabilities = input.managedServiceLifecycleRuntime.capabilities()
     const currentComposition: CordisXConfig = {
       ...freshConfigured,

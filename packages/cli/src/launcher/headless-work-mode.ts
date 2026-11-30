@@ -16,7 +16,12 @@ export class HeadlessWorkMode {
   private readonly pending = new Map<string, number>()
   private readonly concurrent = new Set<string>()
   private revision = 0
-  constructor(private readonly knownNewThreadDefault: boolean) {}
+  constructor(private knownNewThreadDefault: boolean) {}
+
+  /** A later backend probe affects only sessions created after that probe. */
+  setKnownNewThreadDefault(known: boolean): void {
+    this.knownNewThreadDefault = known
+  }
 
   private put(threadId: string, mode?: WorkMode, pendingObservation?: WorkMode): Evidence {
     const entry = {

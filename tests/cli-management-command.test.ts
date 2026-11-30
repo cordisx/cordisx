@@ -77,6 +77,39 @@ afterEach(async () => {
 })
 
 describe('management CLI commands', () => {
+  it('submits a confirmed switch once and reads its operation status', async () => {
+    const operationId = 'plugin-operation-aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'
+    const token = 'management-execution-bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb'
+    let stored: import('../packages/cli/src/management/contracts.js').PluginManagementOperation | undefined
+    const management = service({
+      plan: vi.fn(async request => ({
+        status: 'planned',
+        request,
+        snapshot,
+        executionRequest: { kind: 'plugin-execute-plan', executionToken: token },
+      })),
+      submitPluginOperation: vi.fn(async input =>
+        stored = {
+          operationId: input.operationId,
+          pluginId: 'channel',
+          action: 'disable',
+          source: 'cli',
+          status: 'accepted',
+        }
+      ),
+      queryPluginOperation: vi.fn(async () => stored),
+    })
+    const output: string[] = []
+    const args = ['plugin', 'disable', 'channel', '--async', '--operation-id', operationId, '--yes', '--json']
+    await runWithService(args, management, { stdout: output })
+    expect(JSON.parse(output[0]!)).toMatchObject({ operationId, status: 'accepted' })
+    await runWithService(args, management)
+    expect(management.submitPluginOperation).toHaveBeenCalledTimes(1)
+    expect(management.execute).not.toHaveBeenCalled()
+    const status: string[] = []
+    await runWithService(['plugin', 'operation', operationId, '--json'], management, { stdout: status })
+    expect(JSON.parse(status[0]!)).toMatchObject({ operationId, action: 'disable' })
+  })
   it('does not create a home or profile during a real-service dry run', async () => {
     const parent = await mkdtemp(path.join(os.tmpdir(), 'cordisx-management-cli-parent-'))
     roots.push(parent)

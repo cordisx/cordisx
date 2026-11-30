@@ -47,6 +47,9 @@ import { createChannelLogicalDestination } from './channel-native-logical-destin
 import { type ChannelNativeSourceContext, startChannelNativeContinuation } from './channel-native-start-continuation.js'
 import { channelNativeCreationSelection } from './channel-native-creation-selection.js'
 import { ChannelNativeProviderRecovery } from './channel-native-provider-recovery.js'
+import { dispatchChannelApproval } from './channel-native-approval-dispatch.js'
+import { ChannelApprovalObservers } from './channel-approval-observers.js'
+import { registerChannelExternalTaskAuthority } from './channel-external-platform.js'
 import { channelAcpScopedToolAuthority, ChannelAcpSessions } from './channel-acp-sessions.js'
 import { isChannelExternalSession } from './channel-external-records.js'
 import {
@@ -59,7 +62,11 @@ import {
 import { channelRuntimeHandoffPrompt, channelRuntimeHandoffSetup } from './channel-runtime-handoff-project.js'
 import type { ChannelConversationStore } from './channel-conversation-store.js'
 import { channelExternalCatalog } from './channel-external-catalog.js'
-import { channelExternalExecutionPermitted, validateChannelTaskConfiguration } from './channel-external-project.js'
+import {
+  channelConfigurationRevision,
+  channelExternalExecutionPermitted,
+  validateChannelTaskConfiguration,
+} from './channel-external-project.js'
 import { channelNativeCompletion, channelNativeReconciliation } from './channel-native-completion.js'
 import { channelExternalPromptFence, selectChannelExternalSession } from './channel-external-authority.js'
 import { channelExternalPriorityEvidence } from './channel-external-connectivity.js'
@@ -70,6 +77,9 @@ const object = (value: unknown): Record<string, unknown> =>
 export class ChannelNativeSessions {
   readonly providerRecovery: ChannelNativeProviderRecovery
   private external?: ChannelAcpSessions
+  private readonly approvalObservers = new ChannelApprovalObservers(listener =>
+    this.input.subscribeApprovals?.(listener)
+  )
   private externalStore?: ChannelConversationStore
   attachChannelStore(store: ChannelConversationStore): void {
     if (!this.input.external || this.externalStore === store) return
@@ -82,9 +92,11 @@ export class ChannelNativeSessions {
       onDispatch: (operation, session, turn) => this.observedDispatch(operation, session, turn),
       ...(this.input.report ? { report: this.input.report } : {}),
     })
+    this.approvalObservers.attachExternal(listener => this.external!.approvals.subscribe(listener))
+    registerChannelExternalTaskAuthority(this, { sessions: this.external, store, input: this.input })
   }
-  async close(): Promise<void> {
-    await this.external?.close()
+  close(): Promise<void> {
+    return this.approvalObservers.close(() => this.external?.close())
   }
   readonly logicalHandoffPermits = new ChannelLogicalHandoffPermits()
   private personaRegistry?: import('./channel-memory-personas.js').ChannelMemoryPersonas
@@ -384,10 +396,7 @@ export class ChannelNativeSessions {
     })
   }
   async configurationRevision(threadId: string) {
-    if (!this.input.configuration) throw new Error('CHAT_CONFIGURATION_UNAVAILABLE')
-    const current = object(await this.input.configuration.call('fast', { sessionId: threadId }))
-    if (current.status !== 'ok') throw new Error(String(current.code ?? 'CHAT_CONFIGURATION_UNAVAILABLE'))
-    return Number(current.revision)
+    return await channelConfigurationRevision(this.input.configuration, threadId)
   }
   async applyTaskSelection(
     threadId: string,
@@ -484,18 +493,12 @@ export class ChannelNativeSessions {
     }
   }
   approvalEvents(listener: (event: Record<string, unknown>) => void) {
-    const native = this.input.subscribeApprovals?.(listener)
-    const external = this.external?.approvals.subscribe(listener)
-    return () => {
-      native?.()
-      external?.()
-    }
+    return this.approvalObservers.subscribe(listener)
   }
-  answerApproval(input: Record<string, unknown>) {
-    if (typeof input.reference === 'string' && input.reference.startsWith('acp-approval-')) {
-      return Promise.resolve(this.external?.approvals.answer(input) ?? { status: 'expired' })
-    }
-    return this.input.respondApproval?.(input) ?? Promise.resolve({ status: 'unavailable' })
+  answerApproval(input: Record<string, unknown>, source?: 'channel') {
+    if (source && this.input.answerChannelApproval) return this.input.answerChannelApproval(input)
+    const { respondApproval, onApprovalSource } = this.input
+    return dispatchChannelApproval(input, source, this.external?.approvals, respondApproval, onApprovalSource)
   }
   cliApprovalOperation(command: unknown) {
     return configuredChannelApprovalOperation(command, this.input.cli)

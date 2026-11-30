@@ -121,6 +121,8 @@ export interface PluginGenerationArtifactServer {
     moduleGeneration: string,
     artifact?: unknown,
   ): Promise<PluginGenerationGraphLease>
+  /** True only while this server still owns the exact, unretired lease. */
+  isActiveLease(lease: PluginGenerationGraphLease): boolean
   requestTrace(): readonly PluginGenerationArtifactRequestTrace[]
   close(): Promise<void>
 }
@@ -491,7 +493,8 @@ async function readVerifiedFile(
   }
 }
 
-function resourceRegistryInstallSource(): string {
+/** Existing browser registry bootstrap, emitted as static JS by Host launchers. */
+export function resourceRegistryInstallSource(): string {
   return `(() => {
   if (globalThis.__cordisxPluginGenerationResourcesV1 !== undefined) return;
   const records = new Map();
@@ -657,6 +660,7 @@ function status(response: ServerResponse, value: number): void {
 export async function startPluginGenerationArtifactServer(): Promise<PluginGenerationArtifactServer> {
   const secret = randomBytes(32).toString('hex')
   const routes = new Map<string, Route>()
+  const activeLeases = new Map<string, PluginGenerationGraphLease>()
   const trace: PluginGenerationArtifactRequestTrace[] = []
   let closed = false
   let origin = ''
@@ -794,7 +798,7 @@ export async function startPluginGenerationArtifactServer(): Promise<PluginGener
       }); try { await resources.ready; return await import(${
         JSON.stringify(entryUrl)
       }); } catch (error) { globalThis.${registry}.retire(${JSON.stringify(leaseId)}); throw error; } })()`
-      return Object.freeze({
+      const lease: PluginGenerationGraphLease = Object.freeze({
         leaseId,
         pluginId: module.packageIdentity.pluginId,
         moduleGeneration,
@@ -814,8 +818,14 @@ export async function startPluginGenerationArtifactServer(): Promise<PluginGener
           if (retired) return
           retired = true
           routes.delete(leaseId)
+          activeLeases.delete(leaseId)
         },
       })
+      activeLeases.set(leaseId, lease)
+      return lease
+    },
+    isActiveLease(lease) {
+      return !closed && activeLeases.get(lease.leaseId) === lease && routes.has(lease.leaseId)
     },
     requestTrace() {
       return Object.freeze(trace.map(item => Object.freeze({ ...item })))
@@ -824,6 +834,7 @@ export async function startPluginGenerationArtifactServer(): Promise<PluginGener
       if (closed) return
       closed = true
       routes.clear()
+      activeLeases.clear()
       await new Promise<void>((resolve, reject) =>
         server.close(error => error === undefined ? resolve() : reject(error))
       )

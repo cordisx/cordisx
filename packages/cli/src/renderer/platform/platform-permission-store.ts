@@ -20,7 +20,10 @@ import type {
 import { HostThemeProjection } from '../host-theme.js'
 import { PermissionAuthorizationViewModel } from '../../permission-authorization-view-model.js'
 import type { PermissionAuthorizationProjectionInput } from '../../permission-authorization-view-model.js'
-import { BrowserPermissionAuthorizationDialog } from '../permission-authorization-dialog.js'
+import {
+  BrowserPermissionAuthorizationDialog,
+  type PermissionAuthorizationDialogOptions,
+} from '../permission-authorization-dialog.js'
 import type {
   CordisXPermissionAuthorizationBindingV2,
   CordisXPermissionAuthorizationDecisionV2,
@@ -34,6 +37,7 @@ import type {
   CordisXPermissionPolicyRecordV4,
 } from '../../permission-contracts.js'
 import {
+  isAgentCreatePolicy,
   isPermissionPolicyRecordV2,
   isPermissionPolicyRecordV3,
   isPermissionPolicyRecordV4,
@@ -42,6 +46,7 @@ import {
   persistedPermissionRecordKey,
 } from '../../permission-persistence.js'
 import type { CordisXPersistedPermissionPolicyRecord } from '../../permission-persistence.js'
+import type { AgentCreatePolicy } from '../../agent-create-policy.js'
 
 import { copy, LEGACY_POLICY_STORAGE_KEY, object, POLICY_STORAGE_KEY } from './platform-manifest.js'
 
@@ -57,10 +62,22 @@ export interface PermissionPolicyStore {
   write(records: readonly CordisXPermissionPolicyRecordV1[]): void | Promise<void>
   readV2?(): readonly CordisXPermissionPolicyRecordV2[]
   writeV2?(records: readonly CordisXPermissionPolicyRecordV2[]): void | Promise<void>
+  /** Owner-attached only: acknowledge the exact in-flight generic policy write. */
+  canAdoptStandaloneV2?(requestId: string, records: readonly CordisXPermissionPolicyRecordV2[]): boolean
+  markAdoptedStandaloneV2?(requestId: string, records: readonly CordisXPermissionPolicyRecordV2[]): boolean
   readV3?(): readonly CordisXPermissionPolicyRecordV3[]
   writeV3?(records: readonly CordisXPermissionPolicyRecordV3[]): void | Promise<void>
+  /** Standalone only: bind the writer's adoption to its exact in-flight request. */
+  canAdoptStandaloneV3?(requestId: string, records: readonly CordisXPermissionPolicyRecordV3[]): boolean
+  markAdoptedStandaloneV3?(requestId: string, records: readonly CordisXPermissionPolicyRecordV3[]): boolean
   readV4?(): readonly CordisXPermissionPolicyRecordV4[]
   writeV4?(records: readonly CordisXPermissionPolicyRecordV4[]): void | Promise<void>
+  canAdoptStandaloneV4?(requestId: string, records: readonly CordisXPermissionPolicyRecordV4[]): boolean
+  markAdoptedStandaloneV4?(requestId: string, records: readonly CordisXPermissionPolicyRecordV4[]): boolean
+  readV6?(): readonly AgentCreatePolicy[]
+  writeV6?(records: readonly AgentCreatePolicy[]): void | Promise<void>
+  canAdoptStandaloneV6?(requestId: string, records: readonly AgentCreatePolicy[]): boolean
+  markAdoptedStandaloneV6?(requestId: string, records: readonly AgentCreatePolicy[]): boolean
   /** One atomic write for mixed-version records in the single profile ledger. */
   writeAll?(records: readonly CordisXPersistedPermissionPolicyRecord[]): void | Promise<void>
   legacy?(): readonly LegacyStoredPolicy[]
@@ -75,15 +92,16 @@ export class MemoryPermissionPolicyStore implements PermissionPolicyStore {
     recordsV2: readonly CordisXPermissionPolicyRecordV2[] = [],
     recordsV3: readonly CordisXPermissionPolicyRecordV3[] = [],
     recordsV4: readonly CordisXPermissionPolicyRecordV4[] = [],
+    recordsV6: readonly AgentCreatePolicy[] = [],
   ) {
-    this.records = copy([...records, ...recordsV2, ...recordsV3, ...recordsV4])
+    this.records = copy([...records, ...recordsV2, ...recordsV3, ...recordsV4, ...recordsV6])
   }
 
   read(): readonly CordisXPermissionPolicyRecordV1[] {
     return copy(
       this.records.filter(record =>
         !isPermissionPolicyRecordV2(record) && !isPermissionPolicyRecordV3(record)
-        && !isPermissionPolicyRecordV4(record)
+        && !isPermissionPolicyRecordV4(record) && !isAgentCreatePolicy(record)
       ),
     ) as readonly CordisXPermissionPolicyRecordV1[]
   }
@@ -100,6 +118,10 @@ export class MemoryPermissionPolicyStore implements PermissionPolicyStore {
     return copy(this.records.filter(isPermissionPolicyRecordV4))
   }
 
+  readV6(): readonly AgentCreatePolicy[] {
+    return copy(this.records.filter(isAgentCreatePolicy))
+  }
+
   write(records: readonly CordisXPermissionPolicyRecordV1[]): void {
     this.writeRecords(records)
   }
@@ -113,6 +135,10 @@ export class MemoryPermissionPolicyStore implements PermissionPolicyStore {
   }
 
   writeV4(records: readonly CordisXPermissionPolicyRecordV4[]): void {
+    this.writeRecords(records)
+  }
+
+  writeV6(records: readonly AgentCreatePolicy[]): void {
     this.writeRecords(records)
   }
 
@@ -140,6 +166,7 @@ export class BrowserPermissionPolicyStore implements PermissionPolicyStore {
   read(): readonly CordisXPermissionPolicyRecordV1[] {
     return this.readAll().filter((record): record is CordisXPermissionPolicyRecordV1 => (
       !isPermissionPolicyRecordV2(record) && !isPermissionPolicyRecordV3(record) && !isPermissionPolicyRecordV4(record)
+      && !isAgentCreatePolicy(record)
       && record.key.profileId === this.profileId
     ))
   }
@@ -162,6 +189,11 @@ export class BrowserPermissionPolicyStore implements PermissionPolicyStore {
     ))
   }
 
+  readV6(): readonly AgentCreatePolicy[] {
+    return this.readAll().filter(record => isAgentCreatePolicy(record) && record.key.profileId === this.profileId)
+      .filter(isAgentCreatePolicy)
+  }
+
   write(nextRecords: readonly CordisXPermissionPolicyRecordV1[]): void {
     this.writeRecords(nextRecords)
   }
@@ -175,6 +207,10 @@ export class BrowserPermissionPolicyStore implements PermissionPolicyStore {
   }
 
   writeV4(nextRecords: readonly CordisXPermissionPolicyRecordV4[]): void {
+    this.writeRecords(nextRecords)
+  }
+
+  writeV6(nextRecords: readonly AgentCreatePolicy[]): void {
     this.writeRecords(nextRecords)
   }
 
@@ -275,6 +311,8 @@ export interface PermissionPrompt {
 }
 
 export interface PermissionAuthorizationPromptV2 {
+  /** A Host-owned review may keep a new DOM lease hidden until its final fence. */
+  isDomLeaseVisible?(identity: CordisXPluginIdentity, pointId: string, moduleGeneration?: string): boolean
   requestUsageV6?(
     plan: UsagePermissionAuthorizationPlanV6,
     identity: CordisXPluginIdentity,
@@ -288,7 +326,14 @@ export interface PermissionAuthorizationPromptV2 {
   request(
     plan: CordisXPermissionAuthorizationPlanV2,
     identity: CordisXPluginIdentity,
+    context?: {
+      readonly ownerReviewEligible: boolean
+      readonly ownerPolicyEligible?: boolean
+      readonly ownerReviewArtifact?: { readonly version: string; readonly integrity: `sha256:${string}` }
+    },
   ): Promise<CordisXPermissionAuthorizationDecisionV2 | undefined>
+  cancelV2?(planId: string, binding: CordisXPermissionAuthorizationBindingV2): void
+  releaseRuntimeDecision?(decision: CordisXPermissionAuthorizationDecisionV2): void
   requestV3?(
     plan: CordisXPermissionAuthorizationPlanV3,
     identity: CordisXPluginIdentity,
@@ -297,8 +342,14 @@ export interface PermissionAuthorizationPromptV2 {
   requestV4?(
     plan: CordisXPermissionAuthorizationPlanV4,
     identity: CordisXPluginIdentity,
+    context?: {
+      readonly ownerReviewEligible: boolean
+      readonly ownerPolicyEligible?: boolean
+      readonly ownerReviewArtifact?: { readonly version: string; readonly integrity: `sha256:${string}` }
+    },
   ): Promise<CordisXPermissionAuthorizationDecisionV4 | undefined>
   cancelV4?(planId: string, binding: CordisXPermissionAuthorizationBindingV2): void
+  releaseHostDomDecision?(decision: CordisXPermissionAuthorizationDecisionV4): void
   dispose?(): void
 }
 
@@ -306,7 +357,10 @@ export class BrowserPermissionPrompt implements PermissionPrompt {
   private queue = Promise.resolve()
   private readonly theme: HostThemeProjection
 
-  constructor(private readonly document: Document | undefined = globalThis.document) {
+  constructor(
+    private readonly document: Document | undefined = globalThis.document,
+    private readonly options: { readonly sessionOnly?: boolean; readonly requireTrustedEvents?: boolean } = {},
+  ) {
     this.theme = new HostThemeProjection(document ?? globalThis.document)
   }
 
@@ -375,23 +429,31 @@ export class BrowserPermissionPrompt implements PermissionPrompt {
       once.type = 'button'
       once.dataset.permissionDecision = 'allow-once'
       once.textContent = '仅此次允许'
-      once.addEventListener('click', () => finish('allow-once'), { once: true })
+      once.addEventListener('click', event => {
+        if (this.options.requireTrustedEvents && !event.isTrusted) return
+        finish('allow-once')
+      })
       const allow = document.createElement('button')
       allow.type = 'button'
       allow.dataset.permissionDecision = 'allow'
       allow.dataset.primary = 'true'
       allow.textContent = '始终允许'
-      allow.addEventListener('click', () => finish('allow'), { once: true })
+      allow.addEventListener('click', event => {
+        if (this.options.requireTrustedEvents && !event.isTrusted) return
+        finish('allow')
+      })
       overlay.addEventListener('keydown', (event) => {
         if (event.key !== 'Escape') return
         event.preventDefault()
         finish('deny')
       })
-      actions.append(deny, once, allow)
+      actions.append(deny, once)
+      if (!this.options.sessionOnly) actions.append(allow)
       dialog.append(title, description, reasonNode, actions)
       overlay.append(dialog)
       document.body.append(overlay)
-      allow.focus()
+      if (this.options.sessionOnly) once.focus()
+      else allow.focus()
     })
   }
 }
@@ -404,6 +466,9 @@ export type PermissionAuthorizationProjectionFactoryV2 = (
 /** Host-owned v2 modal; plugin text is already validated and only reaches text nodes. */
 export class BrowserPermissionAuthorizationPromptV2 implements PermissionAuthorizationPromptV2 {
   private readonly dialog: BrowserPermissionAuthorizationDialog
+  private readonly sessionOnly: boolean
+  private readonly sessionOnlyForUnverified: boolean
+  private readonly allowPersistentOnly: boolean
 
   constructor(
     document: Document = globalThis.document,
@@ -414,17 +479,33 @@ export class BrowserPermissionAuthorizationPromptV2 implements PermissionAuthori
       scope: scope => Object.keys(scope).length === 0 ? 'Host default scope' : JSON.stringify(scope),
       requestSource: identity.source,
     }),
+    options: PermissionAuthorizationDialogOptions & {
+      readonly sessionOnly?: boolean
+      readonly sessionOnlyForUnverified?: boolean
+      readonly allowPersistentOnly?: boolean
+    } = {},
   ) {
-    this.dialog = new BrowserPermissionAuthorizationDialog(document)
+    this.dialog = new BrowserPermissionAuthorizationDialog(document, undefined, options)
+    this.sessionOnly = options.sessionOnly === true
+    this.sessionOnlyForUnverified = options.sessionOnlyForUnverified === true
+    this.allowPersistentOnly = options.allowPersistentOnly === true
   }
 
   async request(
     plan: CordisXPermissionAuthorizationPlanV2,
     identity: CordisXPluginIdentity,
+    context?: { readonly ownerReviewEligible: boolean; readonly ownerPolicyEligible?: boolean },
   ): Promise<CordisXPermissionAuthorizationDecisionV2 | undefined> {
-    const result = await this.dialog.show(new PermissionAuthorizationViewModel(plan), {
-      project: () => this.project(plan, identity),
-    })
+    const result = await this.dialog.show(
+      new PermissionAuthorizationViewModel(plan, {
+        sessionOnly: this.sessionOnly || this.sessionOnlyForUnverified
+            && (context?.ownerReviewEligible !== true || context.ownerPolicyEligible === false),
+        allowPersistentOnly: this.allowPersistentOnly,
+      }),
+      {
+        project: () => this.project(plan, identity),
+      },
+    )
     return result.status === 'confirmed' && result.decision.schemaVersion === 2 ? result.decision : undefined
   }
 
@@ -432,19 +513,37 @@ export class BrowserPermissionAuthorizationPromptV2 implements PermissionAuthori
     plan: CordisXPermissionAuthorizationPlanV3,
     identity: CordisXPluginIdentity,
   ): Promise<CordisXPermissionAuthorizationDecisionV3 | undefined> {
-    const result = await this.dialog.show(new PermissionAuthorizationViewModel(plan), {
-      project: () => this.project(plan as unknown as CordisXPermissionAuthorizationPlanV2, identity),
-    })
+    const result = await this.dialog.show(
+      new PermissionAuthorizationViewModel(plan, {
+        sessionOnly: this.sessionOnly || this.sessionOnlyForUnverified,
+        allowPersistentOnly: this.allowPersistentOnly,
+      }),
+      {
+        project: () => this.project(plan as unknown as CordisXPermissionAuthorizationPlanV2, identity),
+      },
+    )
     return result.status === 'confirmed' && result.decision.schemaVersion === 3 ? result.decision : undefined
+  }
+
+  cancelV2(planId: string, binding: CordisXPermissionAuthorizationBindingV2): void {
+    this.dialog.cancel(planId, binding)
   }
 
   async requestV4(
     plan: CordisXPermissionAuthorizationPlanV4,
     identity: CordisXPluginIdentity,
+    context?: { readonly ownerReviewEligible: boolean; readonly ownerPolicyEligible?: boolean },
   ): Promise<CordisXPermissionAuthorizationDecisionV4 | undefined> {
-    const result = await this.dialog.show(new PermissionAuthorizationViewModel(plan), {
-      project: () => this.project(plan as unknown as CordisXPermissionAuthorizationPlanV2, identity),
-    })
+    const result = await this.dialog.show(
+      new PermissionAuthorizationViewModel(plan, {
+        sessionOnly: this.sessionOnly || this.sessionOnlyForUnverified
+            && (context?.ownerReviewEligible !== true || context.ownerPolicyEligible === false),
+        allowPersistentOnly: this.allowPersistentOnly,
+      }),
+      {
+        project: () => this.project(plan as unknown as CordisXPermissionAuthorizationPlanV2, identity),
+      },
+    )
     return result.status === 'confirmed' && result.decision.schemaVersion === 4 ? result.decision : undefined
   }
 
@@ -452,9 +551,15 @@ export class BrowserPermissionAuthorizationPromptV2 implements PermissionAuthori
     plan: UsagePermissionAuthorizationPlanV6,
     identity: CordisXPluginIdentity,
   ): Promise<UsagePermissionAuthorizationDecisionV6 | undefined> {
-    const result = await this.dialog.show(new PermissionAuthorizationViewModel(plan), {
-      project: () => this.project(plan as unknown as CordisXPermissionAuthorizationPlanV2, identity),
-    })
+    const result = await this.dialog.show(
+      new PermissionAuthorizationViewModel(plan, {
+        sessionOnly: this.sessionOnly || this.sessionOnlyForUnverified,
+        allowPersistentOnly: this.allowPersistentOnly,
+      }),
+      {
+        project: () => this.project(plan as unknown as CordisXPermissionAuthorizationPlanV2, identity),
+      },
+    )
     return result.status === 'confirmed' && result.decision.schemaVersion === 6 ? result.decision : undefined
   }
   cancelUsageV6(planId: string, binding: CordisXPermissionAuthorizationBindingV2): void {
@@ -465,9 +570,15 @@ export class BrowserPermissionAuthorizationPromptV2 implements PermissionAuthori
     plan: VisualPermissionAuthorizationPlanV5,
     identity: CordisXPluginIdentity,
   ): Promise<VisualPermissionAuthorizationDecisionV5 | undefined> {
-    const result = await this.dialog.show(new PermissionAuthorizationViewModel(plan), {
-      project: () => this.project(plan as unknown as CordisXPermissionAuthorizationPlanV2, identity),
-    })
+    const result = await this.dialog.show(
+      new PermissionAuthorizationViewModel(plan, {
+        sessionOnly: this.sessionOnly || this.sessionOnlyForUnverified,
+        allowPersistentOnly: this.allowPersistentOnly,
+      }),
+      {
+        project: () => this.project(plan as unknown as CordisXPermissionAuthorizationPlanV2, identity),
+      },
+    )
     return result.status === 'confirmed' && result.decision.schemaVersion === 5 ? result.decision : undefined
   }
   cancelVisualV5(planId: string, binding: CordisXPermissionAuthorizationBindingV2): void {

@@ -1,5 +1,8 @@
 import type { CordisXLocalizedText, CordisXPluginIdentity } from '../../contracts.js'
-import { CORDISX_PERMISSION_AUTHORIZATION_PLAN_SCHEMA_V4 } from '../../permission-contracts.js'
+import {
+  CORDISX_PERMISSION_AUTHORIZATION_PLAN_SCHEMA_V4,
+  CORDISX_PERMISSION_CAPABILITIES_V2,
+} from '../../permission-contracts.js'
 import {
   assertDeferredPermissionDecision,
   type DeferredPermissionDecision,
@@ -7,6 +10,8 @@ import {
   noDeferredPermissionDecision,
 } from '../../permission-deferral.js'
 import { PermissionAuthorizationViewModel } from '../../permission-authorization-view-model.js'
+import { isHostDomPermissionCapability } from '../../permission-model-v4.js'
+import { serviceRendererReviewedInstallCapabilities } from '../../service-renderer-capabilities.js'
 import type {
   CordisXPermissionAuthorizationDecisionV2,
   CordisXPermissionAuthorizationDecisionV4,
@@ -19,6 +24,34 @@ import { BrowserPermissionAuthorizationPromptV2 } from '../platform/platform-per
 import type { ManagerPermissionSnapshot, ManagerPluginSnapshot } from '../manager.js'
 
 type ReviewPlan = CordisXPermissionAuthorizationPlanV2 | CordisXPermissionAuthorizationPlanV4
+type ReviewOptions = {
+  readonly sessionOnly?: boolean
+  readonly allowPersistentOnly?: boolean
+  readonly requireTrustedEvents?: boolean
+  readonly externalStyles?: boolean
+}
+
+const ownerRuntimeCapabilities = new Set<string>(CORDISX_PERMISSION_CAPABILITIES_V2)
+
+/** Offer only persistent choices the connected service can commit for this review. */
+export function ownerLifecycleReviewOptions(
+  plan: DeferredPermissionPlan,
+  options?: ReviewOptions,
+  available = false,
+  target: 'web' | 'native' | 'service-channel' = 'web',
+): ReviewOptions | undefined {
+  if (options === undefined) return undefined
+  const required = plan.declarations.filter(item => item.decisionRequired)
+  const persistent = available && required.length > 0
+    && (target === 'web'
+      ? required.every(item => serviceRendererReviewedInstallCapabilities.has(item.capability))
+      : required.every(item =>
+        ownerRuntimeCapabilities.has(item.capability) || isHostDomPermissionCapability(item.capability)
+      ))
+    && required.every(item => item.allowedDecisions.includes('allow-once'))
+    && required.some(item => item.allowedDecisions.includes('allow-persistent'))
+  return { ...options, sessionOnly: !persistent, ...(persistent ? { allowPersistentOnly: true } : {}) }
+}
 
 function permissionAvailability(
   plan: ReviewPlan,
@@ -53,6 +86,7 @@ function prompt(
   plugin: Pick<ManagerPluginSnapshot, 'id' | 'source' | 'name'>,
   plan: ReviewPlan,
   permissions: readonly ManagerPermissionSnapshot[],
+  options: ReviewOptions,
 ): BrowserPermissionAuthorizationPromptV2 {
   const availability = permissionAvailability(plan, permissions)
   return new BrowserPermissionAuthorizationPromptV2(document, (_current, identity) => ({
@@ -61,7 +95,7 @@ function prompt(
     resolve: message => message.fallback ?? `[[${message.namespace ?? 'permission'}:${message.key}]]`,
     scope: scope => Object.keys(scope).length === 0 ? 'Host default scope' : JSON.stringify(scope),
     requestSource: identity.source,
-  }))
+  }), options)
 }
 
 function identity(plugin: Pick<ManagerPluginSnapshot, 'id' | 'source'>): CordisXPluginIdentity {
@@ -73,12 +107,13 @@ export async function requestPluginAuthorizationV2(
   plugin: Pick<ManagerPluginSnapshot, 'id' | 'source' | 'name'>,
   plan: CordisXPermissionAuthorizationPlanV2,
   permissions: readonly ManagerPermissionSnapshot[],
+  options: ReviewOptions = {},
 ): Promise<CordisXPermissionAuthorizationDecisionV2 | undefined> {
   if (plan.declarations.length === 0) {
     const result = new PermissionAuthorizationViewModel(plan).confirm()
     return result.status === 'confirmed' && result.decision.schemaVersion === 2 ? result.decision : undefined
   }
-  const authorization = prompt(document, plugin, plan, permissions)
+  const authorization = prompt(document, plugin, plan, permissions, options)
   try {
     return await authorization.request(plan, identity(plugin))
   } finally {
@@ -91,12 +126,13 @@ export async function requestPluginAuthorizationV4(
   plugin: Pick<ManagerPluginSnapshot, 'id' | 'source' | 'name'>,
   plan: CordisXPermissionAuthorizationPlanV4,
   permissions: readonly ManagerPermissionSnapshot[],
+  options: ReviewOptions = {},
 ): Promise<CordisXPermissionAuthorizationDecisionV4 | undefined> {
   if (!plan.declarations.some(item => item.decisionRequired)) {
     const result = new PermissionAuthorizationViewModel(plan).confirm()
     return result.status === 'confirmed' && result.decision.schemaVersion === 4 ? result.decision : undefined
   }
-  const authorization = prompt(document, plugin, plan, permissions)
+  const authorization = prompt(document, plugin, plan, permissions, options)
   try {
     return await authorization.requestV4(plan, identity(plugin))
   } finally {
@@ -110,6 +146,7 @@ export async function requestPluginAuthorizationV7(
   plugin: Pick<ManagerPluginSnapshot, 'id' | 'source' | 'name'>,
   plan: DeferredPermissionPlan,
   permissions: readonly ManagerPermissionSnapshot[],
+  options: ReviewOptions = {},
 ): Promise<DeferredPermissionDecision | undefined> {
   const pending = plan.declarations.filter((item): item is CordisXPermissionAuthorizationItemV4 =>
     item.decisionRequired && item.authorizationMode !== 'deferred'
@@ -121,7 +158,7 @@ export async function requestPluginAuthorizationV7(
     schemaVersion: 4,
     declarations: pending,
   }
-  const choice = await requestPluginAuthorizationV4(document, plugin, review, permissions)
+  const choice = await requestPluginAuthorizationV4(document, plugin, review, permissions, options)
   if (choice === undefined) return undefined
   const result: DeferredPermissionDecision = {
     ...choice,

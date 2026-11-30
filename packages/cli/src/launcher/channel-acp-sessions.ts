@@ -20,6 +20,8 @@ interface ActiveTurn {
   readonly tools: Map<string, Record<string, unknown>>
   text: string
   overflow: boolean
+  completion?: Promise<'cancelled' | 'other' | 'unknown'>
+  cancelRequested?: boolean
 }
 interface ActiveSession {
   readonly worker: ChannelAcpWorker
@@ -65,6 +67,12 @@ export class ChannelAcpSessions {
     return this.input.store.snapshot().externalSessions?.[id]
   }
 
+  /** The owner can project only the currently observed text for the exact turn. */
+  liveOutput(sessionId: string, turnId: string): string | undefined {
+    const turn = this.active.get(sessionId)?.current
+    return !this.closing && turn?.id === turnId && turn.text ? turn.text : undefined
+  }
+
   selection(id: string): ChannelExternalSession | undefined {
     const session = this.record(id)
     return session?.state === 'ready' || session?.state === 'changing' && this.preEffect.has(id) ? session : undefined
@@ -76,6 +84,28 @@ export class ChannelAcpSessions {
       && !Object.values(snapshot.externalTurns ?? {}).some(turn =>
         turn.sessionId === id && ['dispatching', 'running', 'unknown'].includes(turn.state)
       )
+  }
+
+  /** Reattach an idle task to its existing runtime session, without submitting a turn. */
+  async resume(id: string, beforeResume: () => Promise<boolean>) {
+    const session = this.record(id)
+    if (this.closing || !session || session.state !== 'ready' || !this.idle(id) || this.claims.has(id)) {
+      return { status: 'unavailable' as const }
+    }
+    this.claims.add(id)
+    try {
+      await this.worker(id, session, undefined, beforeResume, 'EXTERNAL_AUTHORITY_CHANGED')
+      if (!await beforeResume()) return { status: 'unknown' as const }
+      return { status: 'ready' as const }
+    } catch (error) {
+      return {
+        status: error instanceof Error && error.message === 'EXTERNAL_EFFECT_UNCERTAIN'
+          ? 'unknown' as const
+          : 'unavailable' as const,
+      }
+    } finally {
+      this.claims.delete(id)
+    }
   }
 
   async select(
@@ -364,6 +394,8 @@ export class ChannelAcpSessions {
     readonly images?: readonly { readonly type: 'image'; readonly data: string; readonly mimeType: string }[]
     readonly signal?: AbortSignal
     readonly beforePrompt?: () => Promise<ChannelExternalAuthority | undefined>
+    /** Check the caller's live authorization immediately before invoking the native runtime. */
+    readonly beforeDispatch?: () => boolean
   }): Promise<ChannelNativeTurnResult> {
     if (this.closing || input.signal?.aborted) return { state: 'failed', code: 'CANCELLED' }
     const id = input.sessionId ?? `cx-acp-${randomUUID()}`
@@ -460,12 +492,32 @@ export class ChannelAcpSessions {
           state: 'dispatching',
         }
       })
-      entry.current = { id: turnId, tools: new Map(), text: '', overflow: false }
+      let effectAllowed = true
+      try {
+        if (input.beforeEffect) effectAllowed = await input.beforeEffect() === true
+        if (effectAllowed && input.beforeDispatch) effectAllowed = input.beforeDispatch() === true
+      } catch {
+        effectAllowed = false
+      }
+      if (!effectAllowed) {
+        await this.input.store.mutate(state => {
+          const turn = state.externalTurns?.[turnId]
+          if (turn?.state === 'dispatching') {
+            turn.state = 'failed'
+            turn.code = 'EXTERNAL_AUTHORITY_CHANGED'
+          }
+        })
+        return { state: 'failed', code: 'EXTERNAL_AUTHORITY_CHANGED' }
+      }
+      const current: ActiveTurn = { id: turnId, tools: new Map(), text: '', overflow: false }
+      entry.current = current
       this.input.onDispatch(input.operationId, id, turnId)
       const owner = entry
       const task = this.prompt(owner, id, turnId, input.prompt, input.images ?? [], input.signal)
-      this.pending.add(task)
-      void task.finally(() => this.pending.delete(task)).catch(() => undefined)
+      current.completion = task
+      const pending = task.then(() => undefined)
+      this.pending.add(pending)
+      void pending.finally(() => this.pending.delete(pending)).catch(() => undefined)
       return { state: 'running', sessionId: id, turnId }
     } catch (error) {
       if (creationStarted) {
@@ -516,8 +568,9 @@ export class ChannelAcpSessions {
     text: string,
     images: readonly { readonly type: 'image'; readonly data: string; readonly mimeType: string }[],
     signal?: AbortSignal,
-  ) {
+  ): Promise<'cancelled' | 'other' | 'unknown'> {
     let state: 'completed' | 'failed' | 'unknown' = 'unknown', code: string | undefined
+    let cancelled = false, persisted = false
     const cancel = () => {
       void entry.worker.transport.notify('session/cancel', { sessionId: entry.nativeId }).catch(() => undefined)
     }
@@ -533,10 +586,15 @@ export class ChannelAcpSessions {
         signal?.addEventListener('abort', cancel, { once: true })
         if (signal?.aborted) cancel()
         const result = await request
+        cancelled = result.stopReason === 'cancelled'
         if (result.stopReason === 'end_turn' && !entry.current?.overflow) state = 'completed'
         else {
           state = 'failed'
-          code = entry.current?.overflow ? 'EXTERNAL_OUTPUT_TOO_LARGE' : 'EXTERNAL_TURN_STOPPED'
+          code = entry.current?.overflow
+            ? 'EXTERNAL_OUTPUT_TOO_LARGE'
+            : cancelled
+            ? 'CANCELLED'
+            : 'EXTERNAL_TURN_STOPPED'
         }
       }
     } catch {
@@ -546,18 +604,49 @@ export class ChannelAcpSessions {
       const finalText = entry.current?.id === turnId ? entry.current.text : ''
       this.approvals.finishTurn(sessionId, turnId, state === 'unknown')
       delete entry.current
-      let persisted = true
       await this.input.store.mutate(store => {
         const turn = store.externalTurns?.[turnId]
-        if (!turn || turn.sessionId !== sessionId || turn.state !== 'dispatching') return
+        if (!turn || turn.sessionId !== sessionId || turn.state !== 'dispatching') throw new Error('TURN_STALE')
         turn.state = state
-        if (state === 'completed') turn.text = finalText
+        // Keep output already observed before an interruption or transport
+        // failure. Its state still reports whether the result was confirmed.
+        if (finalText) turn.text = finalText
         if (code) turn.code = code
-      }).catch(() => {
-        persisted = false
-        this.input.report?.('CHANNEL_ACP_RESULT_PERSISTENCE_FAILED')
-      })
+      }).then(() => persisted = true).catch(() => this.input.report?.('CHANNEL_ACP_RESULT_PERSISTENCE_FAILED'))
       this.input.onComplete?.(sessionId, turnId, persisted ? state : 'unknown')
+    }
+    return !persisted || state === 'unknown' ? 'unknown' : cancelled ? 'cancelled' : 'other'
+  }
+
+  /** ACP cancellation is a notification; report success only after the runtime confirms its stop reason. */
+  async interrupt(sessionId: string, turnId: string | undefined, beforeEffect: () => boolean) {
+    const entry = this.active.get(sessionId)
+    const active = entry?.current
+    if (!entry || !active || !active.completion || turnId !== undefined && turnId !== active.id) {
+      return { status: 'unavailable' as const }
+    }
+    let allowed = false
+    try {
+      allowed = beforeEffect() === true
+    } catch { /* A lost authorization never starts a cancellation. */ }
+    if (!allowed || active.cancelRequested) return { status: 'unavailable' as const }
+    active.cancelRequested = true
+    try {
+      await entry.worker.transport.notify('session/cancel', { sessionId: entry.nativeId })
+    } catch {
+      return { status: 'unknown' as const }
+    }
+    let timer: ReturnType<typeof setTimeout> | undefined
+    try {
+      const result = await Promise.race([
+        active.completion,
+        new Promise<'unknown'>(resolve => timer = setTimeout(() => resolve('unknown'), 5_000)),
+      ])
+      return result === 'cancelled'
+        ? { status: 'interrupted' as const, turnId: active.id }
+        : { status: 'unknown' as const }
+    } finally {
+      if (timer !== undefined) clearTimeout(timer)
     }
   }
 

@@ -31,6 +31,7 @@ export interface NativeSessionRecoveryStore {
 interface OwnerClient {
   readonly principal: OwnerDocumentPrincipalBinding
   readonly active: () => boolean
+  readonly onSessions?: (sessionIds: readonly string[]) => void
 }
 const ownerKey = (owner: PluginOwnerIdentity): string => JSON.stringify([owner.pluginId, owner.generation])
 let current: NativeAgentSessionPersistence | undefined
@@ -39,6 +40,7 @@ let current: NativeAgentSessionPersistence | undefined
 export class NativeAgentSessionPersistence implements CordisXSessionEventPersistence, NativeSessionRecoveryStore {
   private owners = new Map<string, OwnerClient>()
   private readonly requiredTasks = new Set<string>()
+  private readonly sessionTimers = new Set<ReturnType<typeof setInterval>>()
   private sessions = new Map<string, OwnerDocumentPrincipalBinding>()
   readonly details = new NativeSessionDetailReferences()
   private closed = false
@@ -52,6 +54,39 @@ export class NativeAgentSessionPersistence implements CordisXSessionEventPersist
   register(owner: PluginOwnerIdentity, client: OwnerClient): () => void {
     const key = ownerKey(owner)
     this.owners.set(key, client)
+    let pending = false
+    const refresh = async () => {
+      if (pending || this.closed || this.owners.get(key) !== client || !client.active() || !client.onSessions) return
+      pending = true
+      try {
+        const records = await this.call(client.principal, 'native-session-list', {
+          projection: 'policy-targets',
+        }) as readonly {
+          sessionId: string
+        }[]
+        if (
+          this.closed || this.owners.get(key) !== client || !client.active() || !Array.isArray(records)
+          || records.length > 48 || records.some(item => typeof item?.sessionId !== 'string' || !item.sessionId)
+          || new Set(records.map(item => item.sessionId)).size !== records.length
+        ) return
+        for (const item of records) {
+          const previous = this.sessions.get(item.sessionId)
+          if (
+            previous && (previous.source !== client.principal.source || previous.pluginId !== client.principal.pluginId)
+          ) return
+        }
+        // Settings readback must not replace the execution principal while a
+        // candidate plugin generation is staging.
+        client.onSessions(records.map(item => item.sessionId))
+      } catch {
+        /* Retain the last known settings targets during a temporary outage. */
+      } finally {
+        pending = false
+      }
+    }
+    const timer = client.onSessions ? setInterval(() => void refresh(), 5_000) : undefined
+    if (timer !== undefined) this.sessionTimers.add(timer)
+    void refresh()
     const releaseDetails = this.details.register(owner, {
       active: () => !this.closed && this.owners.get(key) === client && client.active(),
       read: async sessionId => {
@@ -63,6 +98,10 @@ export class NativeAgentSessionPersistence implements CordisXSessionEventPersist
       },
     })
     return () => {
+      if (timer !== undefined) {
+        clearInterval(timer)
+        this.sessionTimers.delete(timer)
+      }
       releaseDetails()
       if (this.owners.get(key) === client) this.owners.delete(key)
     }
@@ -149,6 +188,8 @@ export class NativeAgentSessionPersistence implements CordisXSessionEventPersist
   }
   dispose(): void {
     this.closed = true
+    for (const timer of this.sessionTimers) clearInterval(timer)
+    this.sessionTimers.clear()
     this.details.dispose()
     this.owners.clear()
     this.sessions.clear()
@@ -160,9 +201,10 @@ export function registerNativeSessionOwner(
   owner: PluginOwnerIdentity,
   principal: OwnerDocumentPrincipalBinding | undefined,
   active: () => boolean,
+  onSessions?: (sessionIds: readonly string[]) => void,
 ): () => void {
   if (current === undefined || principal === undefined) return () => {}
-  return current.register(owner, { principal, active })
+  return current.register(owner, { principal, active, ...(onSessions === undefined ? {} : { onSessions }) })
 }
 export async function saveNativeSessionBinding(
   owner: PluginOwnerIdentity,
@@ -188,6 +230,13 @@ export function nativeAgentTaskClient(owner: PluginOwnerIdentity) {
     return await current.taskCall(owner, operation, input)
   }
   return {
+    taskProvenance: async (
+      operationId: string,
+      stage: 'install' | 'use',
+    ): Promise<import('../agent-task-record.js').NativeAgentTaskProvenance | null> =>
+      await call('provenance', { operationId, stage }) as
+        | import('../agent-task-record.js').NativeAgentTaskProvenance
+        | null,
     store: {
       recover: async (operationId: string): Promise<{ claimed: boolean; record: AgentTaskRecord }> =>
         await call('recover', { operationId }) as { claimed: boolean; record: AgentTaskRecord },

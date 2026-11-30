@@ -20,7 +20,15 @@ import path from 'node:path'
 vi.mock('../packages/cli/src/launcher/chat-execution-preferences.js', () => ({
   ChatExecutionPreferences: class {
     static async open() {
-      return { close: async () => {} }
+      return {
+        read: (_host: string, id: string) => f.executionRecords.get(id),
+        set: async (_host: string, id: string, settings: unknown, revision: number) => {
+          const result = { revision: revision + 1, application: 'saved', override: settings }
+          f.executionRecords.set(id, result)
+          return result
+        },
+        close: async () => {},
+      }
     }
   },
 }))
@@ -38,6 +46,7 @@ const f = vi.hoisted(() => ({
   enabled: true,
   packageMode: false,
   packageReadCount: 0,
+  packageSecret: false,
   transportEnvironment: undefined as NodeJS.ProcessEnv | undefined,
   backendEnvironment: undefined as NodeJS.ProcessEnv | undefined,
   sourceGuard: undefined as undefined | ((method: string, params: Record<string, unknown>) => () => void),
@@ -65,7 +74,16 @@ const f = vi.hoisted(() => ({
     | undefined
     | ((target: { providerId: string; model: string }) => Promise<boolean>),
   external: undefined as undefined | { env: NodeJS.ProcessEnv; agyAppDataDir: string; config: () => Promise<unknown> },
+  nativeModels: undefined as undefined | ((operation: string, input: unknown) => Promise<unknown>),
+  nativeInput: undefined as undefined | { readonly nativeVersion?: string },
+  knownNewThreadDefault: false,
   nativeClosed: false,
+  disconnect: undefined as undefined | (() => void),
+  failBackendClose: false,
+  existingThread: undefined as string | undefined,
+  executionRecords: new Map<string, { revision: number; application: string; override: unknown }>(),
+  approvalListener: undefined as undefined | ((event: Record<string, unknown>) => void),
+  channelApprovalListener: undefined as undefined | ((event: Record<string, unknown>) => void),
 }))
 vi.mock('../packages/cli/src/launcher/model-service-projection.js', async importOriginal => ({
   ...await importOriginal<typeof import('../packages/cli/src/launcher/model-service-projection.js')>(),
@@ -106,9 +124,23 @@ vi.mock('../packages/cli/src/launcher/plugin-activation.js', () => ({
   },
 }))
 vi.mock('../packages/cli/src/launcher/plugin-composition.js', () => ({
-  loadPluginComposition: async () =>
+  loadPluginComposition: async (
+    _store: unknown,
+    active: { plugins?: Array<{ enabled: boolean; moduleGeneration: string }> },
+  ) =>
     f.packageMode
-      ? [{ id: 'channel', enabled: f.enabled, entry: '/plugin/index.mjs', package: { version: '0.1.7' } }]
+      ? [{
+        id: 'channel',
+        enabled: active.plugins?.[0]?.enabled ?? f.enabled,
+        entry: '/plugin/index.mjs',
+        source: 'file:///plugin/index.mjs',
+        package: {
+          version: '0.1.7',
+          digest: `sha256:${'a'.repeat(64)}`,
+          moduleGeneration: active.plugins?.[0]?.moduleGeneration ?? 'channel-1',
+          dependencies: [],
+        },
+      }]
       : [],
 }))
 vi.mock('../packages/cli/src/launcher/package-plugin-service-config.js', () => ({
@@ -120,7 +152,15 @@ vi.mock('../packages/cli/src/launcher/package-plugin-service-config.js', () => (
           config: {
             contract: 'cordisx.channel-service-config/v2',
             schemaVersion: 2,
-            connections: [],
+            connections: f.packageSecret
+              ? [{
+                ref: { adapterId: 'feishu', accountId: 'cli_fixture', tenantId: 'test' },
+                adapterKind: 'feishu',
+                enabled: false,
+                transport: { mode: 'websocket' },
+                secretRef: 'host-secret:env/CHANNEL_KEY',
+              }]
+              : [],
           },
         }
       },
@@ -147,13 +187,23 @@ vi.mock(
 )
 vi.mock('../packages/cli/src/launcher/channel-service.js', () => ({
   CHANNEL_SERVICE_CONFIG_INITIAL: {},
+  ChannelStopPreconditionError: class extends Error {},
   createLocalChannelService: (input: { environment: NodeJS.ProcessEnv }) => {
     f.transportEnvironment = input.environment
+    let active = false
     return ({
       conversationAccess: () => undefined,
+      generation: () => active ? 'fixture-generation' : undefined,
       start: async () => {
         f.events.push('service-start')
         if (f.failStart) throw new Error('start failed')
+        active = true
+        return 'fixture-generation'
+      },
+      stop: async () => {
+        active = false
+        f.events.push('service-stop')
+        return { contract: 'cordisx.channel-service-config/v2', schemaVersion: 2, connections: [] }
       },
       dispose: async () => {
         f.events.push('service-close')
@@ -175,11 +225,21 @@ vi.mock('../packages/cli/src/launcher/headless-codex-backend.js', () => ({
     f.backendOptions = input as unknown as NonNullable<typeof f.backendOptions>
     f.backendReview = input
     f.events.push('backend-start')
+    const disconnected = new Promise<void>(resolve => f.disconnect = resolve)
     return {
+      disconnected,
       call: async () => ({}),
-      nativeRequest: async (method: string) =>
+      models: async () => ({ providers: [{ providerId: 'openai', models: [] }] }),
+      nativeRequest: async (method: string, params: Record<string, unknown>) =>
         method === 'thread/read'
-          ? { thread: { modelProvider: f.persistedProvider } }
+          ? {
+            thread: {
+              id: params.threadId === f.existingThread ? f.existingThread : undefined,
+              modelProvider: f.persistedProvider,
+            },
+          }
+          : method === 'thread/list'
+          ? { data: [], nextCursor: null }
           : {},
       readRecoveryAccount: async () => {
         f.accountReads += 1
@@ -187,18 +247,36 @@ vi.mock('../packages/cli/src/launcher/headless-codex-backend.js', () => ({
       },
       close: async () => {
         f.events.push('backend-close')
+        if (f.failBackendClose) throw new Error('backend cleanup failed')
+        f.disconnect?.()
       },
     }
   },
 }))
 vi.mock('../packages/cli/src/launcher/channel-native-sessions.js', () => ({
   ChannelNativeSessions: class {
-    constructor(input: { crossProviderForkReady?: typeof f.crossProviderForkReady; external?: typeof f.external }) {
+    constructor(input: {
+      crossProviderForkReady?: typeof f.crossProviderForkReady
+      external?: typeof f.external
+      models?: typeof f.nativeModels
+      nativeVersion?: string
+    }) {
       f.crossProviderForkReady = input.crossProviderForkReady
       f.external = input.external
+      f.nativeModels = input.models
+      f.nativeInput = input
     }
     isPreparing() {
       return false
+    }
+    approvalEvents(listener: (event: Record<string, unknown>) => void) {
+      f.channelApprovalListener = listener
+      return () => {
+        f.channelApprovalListener = undefined
+      }
+    }
+    async answerApproval() {
+      return { status: 'submitted' }
     }
     async close() {
       f.nativeClosed = true
@@ -210,10 +288,24 @@ vi.mock('../packages/cli/src/launcher/plugin-documents.js', () => ({ configuredP
 vi.mock(
   '../packages/cli/src/cli/channel-consumer-composition.js',
   () => ({
-    createConfiguredChannelConsumer: async () => {
+    createConfiguredChannelConsumer: async (input: { initiallyPaused?: boolean }) => {
       f.events.push('consumer-attached')
+      const lifecycle = {
+        suspended: input.initiallyPaused === true,
+        callback: async (action: () => Promise<unknown>) => await action(),
+        suspend: async () => {
+          lifecycle.suspended = true
+        },
+        resume: () => {
+          lifecycle.suspended = false
+        },
+      }
       return {
         consumer: {
+          lifecycle,
+          externalTasks: {
+            withJournal: () => ({ externalTaskSummaries: () => [], externalTaskRead: () => undefined }),
+          },
           logicalHistoryCall: async () => ({ success: true, contentItems: [] }),
           enterNativeSourceOperation: (method: string, params: Record<string, unknown>) => {
             f.events.push('source-enter')
@@ -242,12 +334,21 @@ vi.mock('../packages/cli/src/launcher/headless-native-authority.js', () => ({
   createHeadlessNativeAuthority: async () => ({
     authority: {
       request: () => ({}),
+      notification: (method: string) => f.events.push(method),
+      subscribeApprovals: (listener: (event: Record<string, unknown>) => void) => {
+        f.approvalListener = listener
+        return () => {
+          f.approvalListener = undefined
+        }
+      },
+      respondApproval: async () => ({ status: 'submitted' }),
       execution: {
         bindReviewProvider: (provider: string) => {
           f.events.push(`review-bound:${provider}`)
         },
       },
     },
+    setKnownNewThreadDefault: (known: boolean) => f.knownNewThreadDefault = known,
     setReader: () => {},
     close: async () => {
       f.events.push('authority-close')
@@ -264,7 +365,7 @@ const input = {
   profileId: 'test',
   userHome: '/user',
   codexHome: '/user/.codex',
-  codexExecutable: '/codex',
+  codexExecutable: process.execPath,
   cwd: '/work',
   environment: {},
   generation: 'test-generation',
@@ -277,6 +378,7 @@ describe('headless service lifecycle', () => {
     f.enabled = true
     f.packageMode = false
     f.packageReadCount = 0
+    f.packageSecret = false
     f.backendOptions = undefined
     f.sourceGuard = undefined
     f.rejectHandoff = false
@@ -292,7 +394,16 @@ describe('headless service lifecycle', () => {
     f.recoveryAccount = undefined
     f.crossProviderForkReady = undefined
     f.external = undefined
+    f.nativeModels = undefined
+    f.nativeInput = undefined
+    f.knownNewThreadDefault = false
     f.nativeClosed = false
+    f.disconnect = undefined
+    f.failBackendClose = false
+    f.existingThread = undefined
+    f.executionRecords.clear()
+    f.approvalListener = undefined
+    f.channelApprovalListener = undefined
   })
   it('wires profile-owned external runtimes and closes them with the headless service', async () => {
     const service = await startHeadlessService({ ...input, environment: { PATH: '/fixture/bin' } })
@@ -303,6 +414,100 @@ describe('headless service lifecycle', () => {
     expect(await f.external?.config()).toMatchObject({ providers: [] })
     await service.close()
     expect(f.nativeClosed).toBe(true)
+  })
+  it('starts Channel without Codex and starts one shared backend when it becomes available', async () => {
+    const root = await mkdtemp(path.join(os.tmpdir(), 'headless-without-codex-'))
+    const executable = path.join(root, 'codex-fixture')
+    let service: Awaited<ReturnType<typeof startHeadlessService>> | undefined
+    try {
+      service = await startHeadlessService({
+        ...input,
+        homeDir: root,
+        userHome: root,
+        codexHome: path.join(root, 'codex-home'),
+        codexExecutable: executable,
+        report: code => f.reports.push(code),
+      })
+      expect(f.events).toContain('service-start')
+      expect(f.events).not.toContain('backend-start')
+      expect(f.reports).toContain('CODEX_BACKEND_UNAVAILABLE')
+      expect(f.nativeInput?.nativeVersion).toBe('')
+      await expect(f.nativeModels!('list', {})).rejects.toMatchObject({ code: 'ENOENT' })
+      await writeFile(executable, '#!/bin/sh\nprintf "codex-cli 0.172.0\\n"\n', { mode: 0o755 })
+      const results = await Promise.all([f.nativeModels!('list', {}), f.nativeModels!('list', {})])
+      expect(results).toEqual([{ providers: [{ providerId: 'openai', models: [] }] }, {
+        providers: [{ providerId: 'openai', models: [] }],
+      }])
+      expect(f.events.filter(event => event === 'backend-start')).toHaveLength(1)
+      expect(f.nativeInput?.nativeVersion).toBe('codex-cli 0.172.0')
+      expect(f.knownNewThreadDefault).toBe(true)
+    } finally {
+      await service?.close()
+      await rm(root, { recursive: true, force: true })
+    }
+  })
+  it.each([true, false])('reuses a new backend after disconnection with Channel enabled: %s', async enabled => {
+    f.enabled = enabled
+    const service = await startHeadlessService(input)
+    try {
+      expect(await service.platform.listModels({})).toMatchObject({ ok: true })
+      expect(f.events.filter(event => event === 'backend-start')).toHaveLength(1)
+      f.disconnect!()
+      await vi.waitFor(() => expect(f.events).toContain('backend-close'))
+      expect(f.events).toContain('cordisx/connection/closed')
+      const results = await Promise.all([service.platform.listModels({}), service.platform.listModels({})])
+      expect(results).toEqual([expect.objectContaining({ ok: true }), expect.objectContaining({ ok: true })])
+      expect(f.events.filter(event => event === 'backend-start')).toHaveLength(2)
+    } finally {
+      await service.close()
+    }
+  })
+  it.each([true, false])('keeps approvals in the same service with Channel enabled: %s', async enabled => {
+    f.enabled = enabled
+    const root = await mkdtemp(path.join(os.tmpdir(), 'headless-approval-owner-'))
+    const service = await startHeadlessService({ ...input, homeDir: root })
+    try {
+      if (!enabled) expect(await service.platform.listModels({})).toMatchObject({ ok: true })
+      const notify = enabled ? f.channelApprovalListener : f.approvalListener
+      if (!notify) throw new Error('approval observer was not installed')
+      notify({
+        event: 'requested',
+        reference: 'native-approval',
+        requestId: 1,
+        method: 'item/fileChange/requestApproval',
+        params: { threadId: 'thread', turnId: 'turn', itemId: 'item' },
+      })
+      const [pending] = service.approvals.list('thread')
+      expect(pending).toMatchObject({ state: 'pending' })
+      expect(
+        await service.approvals.answer({
+          id: pending!.id,
+          threadId: 'thread',
+          decision: 'accept',
+          source: 'web',
+          current: () => true,
+        }),
+      ).toEqual({ status: 'submitted' })
+      expect(service.approvals.list('thread')[0]).toMatchObject({ state: 'submitted', source: 'web' })
+      notify({ event: 'resolved', reference: 'native-approval' })
+      expect(service.approvals.list('thread')[0]).toMatchObject({ state: 'resolved', source: 'web' })
+    } finally {
+      await service.close()
+      await rm(root, { recursive: true, force: true })
+    }
+  })
+  it('does not start a replacement when the previous owned backend could not be closed', async () => {
+    const service = await startHeadlessService(input)
+    try {
+      expect(await service.platform.listModels({})).toMatchObject({ ok: true })
+      f.failBackendClose = true
+      f.disconnect!()
+      await vi.waitFor(() => expect(f.events).toContain('backend-close'))
+      await expect(service.platform.listModels({})).rejects.toThrow('backend cleanup failed')
+      expect(f.events.filter(event => event === 'backend-start')).toHaveLength(1)
+    } finally {
+      await expect(service.close()).rejects.toThrow('Headless service cleanup failed')
+    }
   })
   it('passes profile review routing to the native backend before ingress and closes its snapshot', async () => {
     f.reviewSettings = { providerId: 'gateway' }
@@ -540,6 +745,95 @@ describe('headless service lifecycle', () => {
     expect(f.events).toContain('service-start')
     await service.close()
   })
+  it('keeps an installed disabled Channel dormant while the core backend remains available', async () => {
+    f.packageMode = true
+    f.enabled = false
+    const service = await startHeadlessService(input)
+    try {
+      expect(service.channelLifecycle).toBeDefined()
+      expect(service.channel?.consumer?.lifecycle.suspended).toBe(true)
+      expect(f.events).toEqual(['consumer-attached'])
+      await service.platform!.listTasks({ providerIds: ['openai'] })
+      expect(f.events).toContain('backend-start')
+      expect(f.events).not.toContain('service-start')
+    } finally {
+      await service.close()
+    }
+  })
+  it('reopens an installed disabled Channel through the service-owned lifecycle', async () => {
+    f.packageMode = true
+    f.enabled = false
+    const service = await startHeadlessService(input)
+    try {
+      const controller = service.channelLifecycle!
+      controller.bindFinalization(async () => {})
+      const previous = {
+        plugins: [{
+          id: 'channel',
+          version: '0.1.7',
+          digest: `sha256:${'a'.repeat(64)}`,
+          moduleGeneration: 'channel-1',
+          enabled: false,
+          dependencies: [],
+        }],
+      }
+      const candidate = {
+        plugins: [{ ...previous.plugins[0]!, enabled: true, moduleGeneration: 'channel-2' }],
+      }
+      const mutation = {
+        transactionId: 'enable',
+        operation: 'enable',
+        targetId: 'channel',
+        previous,
+        candidate,
+      } as never
+      await controller.stage(mutation)
+      await controller.publish('enable')
+      await controller.finalize('enable')
+      expect(f.events).toContain('service-start')
+      expect(f.events).not.toContain('backend-start')
+      expect(service.channel?.consumer?.lifecycle.suspended).toBe(false)
+    } finally {
+      await service.close()
+    }
+  })
+  it('refuses a new Channel credential reference while the backend still has that environment', async () => {
+    f.packageMode = true
+    f.enabled = false
+    const service = await startHeadlessService({ ...input, environment: { CHANNEL_KEY: 'fixture-only' } })
+    try {
+      await service.platform!.listTasks({ providerIds: ['openai'] })
+      f.packageSecret = true
+      const controller = service.channelLifecycle!
+      controller.bindFinalization(async () => {})
+      const previous = {
+        plugins: [{
+          id: 'channel',
+          version: '0.1.7',
+          digest: `sha256:${'a'.repeat(64)}`,
+          moduleGeneration: 'channel-1',
+          enabled: false,
+          dependencies: [],
+        }],
+      }
+      const candidate = { plugins: [{ ...previous.plugins[0]!, enabled: true, moduleGeneration: 'channel-2' }] }
+      const mutation = {
+        transactionId: 'enable',
+        operation: 'enable',
+        targetId: 'channel',
+        previous,
+        candidate,
+      } as never
+      await controller.stage(mutation)
+      await expect(controller.publish('enable')).rejects.toThrow('CHANNEL_CREDENTIAL_ENVIRONMENT_REQUIRES_NEW_BACKEND')
+      await controller.rollback('enable')
+      expect(service.channel?.consumer?.lifecycle.suspended).toBe(true)
+      expect(f.events).not.toContain('service-start')
+      expect(f.events).not.toContain('backend-close')
+    } finally {
+      await service.close()
+    }
+  })
   it('cleans up every owner if startup fails', async () => {
     f.failStart = true
     await expect(startHeadlessService(input)).rejects.toThrow('start failed')
@@ -569,11 +863,54 @@ describe('headless service lifecycle', () => {
     const service = await startHeadlessService(input)
     expect(service.channel).toBeUndefined()
     expect(await service.codex('capabilities', {})).toMatchObject({
-      capabilities: { modelServices: true, providerCatalog: false, executionSettings: true },
+      capabilities: { modelServices: true, providerCatalog: true, executionSettings: true },
     })
     expect(f.events).toEqual([])
     await service.close()
     expect(await service.codex('capabilities', {})).toMatchObject({ code: 'CODEX_RUNTIME_UNAVAILABLE' })
+  })
+  it('starts one shared core backend on demand without enabling Channel', async () => {
+    f.enabled = false
+    const service = await startHeadlessService(input)
+    try {
+      expect(service.channel).toBeUndefined()
+      expect(f.events).toEqual([])
+      const results = await Promise.all([
+        service.platform!.listTasks({ providerIds: ['openai'] }),
+        service.platform!.listTasks({ providerIds: ['openai'] }),
+      ])
+      expect(results).toMatchObject([{ ok: true }, { ok: true }])
+      expect(f.events.filter(event => event === 'backend-start')).toHaveLength(1)
+      expect(f.events).not.toContain('service-start')
+    } finally {
+      await service.close()
+    }
+    expect(f.events.filter(event => event === 'backend-close')).toHaveLength(1)
+  })
+  it('reads and writes existing chat settings and the model catalog without Channel', async () => {
+    f.enabled = false
+    f.existingThread = 'existing-thread'
+    const service = await startHeadlessService(input)
+    try {
+      expect(await service.codex('execution:execution-settings', { sessionId: 'missing-thread' }))
+        .toMatchObject({ status: 'rejected', code: 'SESSION_NOT_FOUND' })
+      expect(
+        await service.codex('execution:execution-settings-set', {
+          sessionId: 'existing-thread',
+          settings: { effort: 'high' },
+          expectedRevision: 0,
+        }),
+      ).toMatchObject({ status: 'ok', settings: { revision: 1, override: { effort: 'high' } } })
+      expect(await service.codex('execution:execution-settings', { sessionId: 'existing-thread' }))
+        .toMatchObject({ status: 'ok', settings: { revision: 1, override: { effort: 'high' } } })
+      expect(await service.codex('list', {})).toMatchObject({
+        status: 'ok',
+        providers: [{ providerId: 'openai' }],
+      })
+      expect(f.events.filter(event => event === 'backend-start')).toHaveLength(1)
+    } finally {
+      await service.close()
+    }
   })
   it('wires all saved shared services into the backend while keeping unrelated and Channel secrets out', async () => {
     f.providers = ['one', 'two', 'three'].map(id => ({

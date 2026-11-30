@@ -1,7 +1,15 @@
 import { expect, it, vi } from 'vitest'
+import { readdir, readFile } from 'node:fs/promises'
+import path from 'node:path'
 import { createDefaultHomeConfig } from '../packages/cli/src/config/home-config.js'
 import { ChannelAcpWorker } from '../packages/cli/src/launcher/channel-acp-worker.js'
 import { ChannelNativeSessions } from '../packages/cli/src/launcher/channel-native-sessions.js'
+import { createServiceCodexPlatform } from '../packages/cli/src/cli/service-codex-platform.js'
+import {
+  executeServiceTaskRequest,
+  parseServiceTaskRequest,
+} from '../packages/cli/src/cli/service-renderer-task-operations.js'
+import { ChannelExternalInputJournal } from '../packages/cli/src/launcher/channel-external-input-journal.js'
 import { account, channel, fixture, message, settle } from './helpers/channel-conversation-fixture.js'
 
 it.each([
@@ -125,6 +133,8 @@ it('creates and replies through the selected Channel runtime without using the C
     environmentVariables: [{ name: 'KEY', value: 'PRIVATE_TEST_KEY', enabled: true }],
   }
   const prompt = vi.fn()
+  let finishInterrupted: ((result: { stopReason: string }) => void) | undefined
+  const cancel = vi.fn(async () => finishInterrupted?.({ stopReason: 'cancelled' }))
   const workerStart = vi.spyOn(ChannelAcpWorker, 'start').mockImplementation(async input =>
     ({
       create: async () => 'native-session',
@@ -132,9 +142,17 @@ it('creates and replies through the selected Channel runtime without using the C
       close: async () => {},
       transport: {
         closed: new Promise<void>(() => {}),
-        notify: async () => {},
+        notify: cancel,
         request: async (method: string, value: unknown) => {
           prompt(method, value)
+          const request = value as { prompt?: readonly { text?: string }[] }
+          if (request.prompt?.[0]?.text === 'interrupt me') {
+            input.handlers.update({
+              sessionId: 'native-session',
+              update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'live partial' } },
+            })
+            return await new Promise<{ stopReason: string }>(resolve => finishInterrupted = resolve)
+          }
           input.handlers.update({
             sessionId: 'native-session',
             update: {
@@ -161,6 +179,14 @@ it('creates and replies through the selected Channel runtime without using the C
   const consumerInput = (f.consumer as unknown as { input: { native: () => unknown } }).input
   consumerInput.native = () => native
   f.consumer.setNativeExtras(() => native)
+  const journalDirectory = path.join(path.dirname(f.file), 'platform-inputs')
+  const externalTasks = f.consumer.externalTasks.withJournal(new ChannelExternalInputJournal(journalDirectory))
+  const platform = createServiceCodexPlatform({
+    backend: { models: async () => ({ providers: [] }), nativeRequest: codex as never },
+    stateDirectory: '/tmp/unused-external-platform',
+    generation: 'owner',
+    externalTasks: () => externalTasks,
+  })
   try {
     await f.consumer.policySet({ enabled: true, autoCreate: true, autoReply: true }, 0)
     await f.consumer.taskSettings.call('task-config-set', {
@@ -182,9 +208,173 @@ it('creates and replies through the selected Channel runtime without using the C
     )
     expect(prompt).toHaveBeenCalledOnce()
     expect(codex).not.toHaveBeenCalled()
-    expect(f.consumer.bindings()[0]?.sessionId).toMatch(/^cx-acp-/u)
+    const sessionId = f.consumer.bindings()[0]?.sessionId
+    expect(sessionId).toMatch(/^cx-acp-/u)
+    expect(f.consumer.externalTasks.externalTaskRead({ providerId: 'service', remoteSessionId: sessionId! }))
+      .toMatchObject({
+        ref: { providerId: 'service', remoteSessionId: sessionId },
+        model: { providerId: 'service', modelId: 'model' },
+        turns: [{
+          items: [{ kind: 'user-message', text: 'hello' }, { kind: 'assistant-message', text: 'runtime reply' }],
+        }],
+      })
+    expect(f.consumer.externalTasks.externalTaskRead({ providerId: 'other', remoteSessionId: sessionId! }))
+      .toBeUndefined()
+    expect(await platform.listTasks({})).toMatchObject({
+      ok: true,
+      value: { sessions: [{ ref: { providerId: 'service', remoteSessionId: sessionId } }] },
+    })
+    const projected = await platform.withExactProviderGeneration!(
+      'service',
+      adapter => adapter.readTask({ session: { providerId: 'service', remoteSessionId: sessionId! } }),
+    )
+    expect(projected).toMatchObject({ ok: true, value: { ref: { providerId: 'service', remoteSessionId: sessionId } } })
+    expect(JSON.stringify(projected)).not.toContain('native-session')
+    expect(JSON.stringify(projected)).not.toContain('PRIVATE_TEST_KEY')
+    const ref = { providerId: 'service', remoteSessionId: sessionId! }
+    const notificationCount = f.runtime.notifyOnce.mock.calls.length
+    const continuation = parseServiceTaskRequest('control-task', { action: 'continue', session: ref })
+    expect(
+      await platform.withExactProviderGeneration!('service', adapter =>
+        executeServiceTaskRequest({
+          request: continuation,
+          scope: { sessions: [ref] },
+          platform: { ...adapter, listTasks: input => platform.listTasks(input) },
+          current: () => true,
+          source: 'web',
+          markEffect: vi.fn(),
+        })),
+    ).toMatchObject({ ok: true, value: { action: 'continue', session: { ref } } })
+    expect(workerStart).toHaveBeenCalledOnce()
+    const request = parseServiceTaskRequest('submit', { session: ref, message: 'continue from web' })
+    const submitted = await platform.withExactProviderGeneration!('service', adapter =>
+      executeServiceTaskRequest({
+        request,
+        scope: { sessions: [ref] },
+        platform: { ...adapter, listTasks: input => platform.listTasks(input) },
+        current: () => true,
+        source: 'web',
+        markEffect: vi.fn(),
+      }))
+    expect(submitted).toMatchObject({ ok: true, value: { session: ref } })
+    await vi.waitFor(async () => {
+      const read = await platform.readTask({ session: ref })
+      expect(read).toMatchObject({
+        ok: true,
+        value: {
+          turns: expect.arrayContaining([expect.objectContaining({
+            items: expect.arrayContaining([
+              expect.objectContaining({ kind: 'user-message', text: 'continue from web' }),
+              expect.objectContaining({ kind: 'assistant-message', text: 'runtime reply' }),
+            ]),
+          })]),
+        },
+      })
+    })
+    const nativeRequest = parseServiceTaskRequest('submit', { session: ref, message: 'continue from codex' })
+    const nativeSubmitted = await platform.withExactProviderGeneration!(
+      'service',
+      adapter =>
+        executeServiceTaskRequest({
+          request: nativeRequest,
+          scope: { sessions: [ref] },
+          platform: { ...adapter, listTasks: input => platform.listTasks(input) },
+          current: () => true,
+          source: 'codex',
+          markEffect: vi.fn(),
+        }),
+    )
+    expect(nativeSubmitted).toMatchObject({ ok: true, value: { session: ref } })
+    await vi.waitFor(async () => {
+      const read = await platform.readTask({ session: ref })
+      expect(read).toMatchObject({
+        ok: true,
+        value: {
+          turns: expect.arrayContaining([expect.objectContaining({
+            state: 'completed',
+            items: expect.arrayContaining([
+              expect.objectContaining({ kind: 'user-message', text: 'continue from codex' }),
+            ]),
+          })]),
+        },
+      })
+    })
+    const pendingRequest = parseServiceTaskRequest('submit', { session: ref, message: 'interrupt me' })
+    const pending = await platform.withExactProviderGeneration!('service', adapter =>
+      executeServiceTaskRequest({
+        request: pendingRequest,
+        scope: { sessions: [ref] },
+        platform: { ...adapter, listTasks: input => platform.listTasks(input) },
+        current: () => true,
+        source: 'web',
+        markEffect: vi.fn(),
+      })) as { ok: boolean; value?: { turnId: string } }
+    expect(pending).toMatchObject({ ok: true, value: { session: ref } })
+    expect(await platform.readTask({ session: ref })).toMatchObject({
+      ok: true,
+      value: {
+        turns: expect.arrayContaining([expect.objectContaining({
+          id: pending.value!.turnId,
+          state: 'in-progress',
+          items: expect.arrayContaining([
+            expect.objectContaining({ kind: 'user-message', text: 'interrupt me' }),
+            expect.objectContaining({ kind: 'assistant-message', text: 'live partial' }),
+          ]),
+        })]),
+      },
+    })
+    const interruption = parseServiceTaskRequest('control-turn', {
+      action: 'interrupt',
+      session: ref,
+      turnId: pending.value!.turnId,
+    })
+    expect(
+      await platform.withExactProviderGeneration!('service', adapter =>
+        executeServiceTaskRequest({
+          request: interruption,
+          scope: { sessions: [ref] },
+          platform: { ...adapter, listTasks: input => platform.listTasks(input) },
+          current: () => true,
+          source: 'codex',
+          markEffect: vi.fn(),
+        })),
+    ).toMatchObject({ ok: true, value: { action: 'interrupt', turnId: pending.value!.turnId } })
+    expect(await platform.readTask({ session: ref })).toMatchObject({
+      ok: true,
+      value: {
+        turns: expect.arrayContaining([expect.objectContaining({
+          id: pending.value!.turnId,
+          state: 'interrupted',
+          items: expect.arrayContaining([expect.objectContaining({ kind: 'assistant-message', text: 'live partial' })]),
+        })]),
+      },
+    })
+    expect(cancel).toHaveBeenCalledWith('session/cancel', { sessionId: 'native-session' })
+    const journalFiles = await readdir(journalDirectory)
+    const sources = await Promise.all(
+      journalFiles.map(async file => JSON.parse(await readFile(path.join(journalDirectory, file), 'utf8')).source),
+    )
+    expect(sources.sort()).toEqual(['codex', 'web', 'web'])
+    const recovered = await f.consumer.externalTasks.withJournal(new ChannelExternalInputJournal(journalDirectory))
+      .externalTaskRead(ref)
+    expect(recovered?.turns.map(turn => turn.items.find(item => item.kind === 'user-message')?.text))
+      .toEqual(['hello', 'continue from web', 'continue from codex', 'interrupt me'])
+    const rejected = await platform.withExactProviderGeneration!('service', adapter =>
+      executeServiceTaskRequest({
+        request,
+        scope: { sessions: [ref] },
+        platform: { ...adapter, listTasks: input => platform.listTasks(input) },
+        current: () => false,
+        source: 'web',
+        markEffect: vi.fn(),
+      }))
+    expect(rejected).toMatchObject({ ok: false })
+    expect(prompt).toHaveBeenCalledTimes(4)
+    expect(f.runtime.notifyOnce.mock.calls.length).toBe(notificationCount)
     expect(JSON.stringify(f.runtime.notifyOnce.mock.calls)).toContain('runtime reply')
   } finally {
+    finishInterrupted?.({ stopReason: 'cancelled' })
+    await platform.close()
     await native.close()
     workerStart.mockRestore()
   }

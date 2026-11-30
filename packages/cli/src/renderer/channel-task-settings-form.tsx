@@ -6,6 +6,7 @@ import type { ChannelManagerFormOutcomeV1 } from '@cordisx/protocol/channel-mana
 import { HostSchemaFormPage } from './host-ui/SchemaForm.js'
 import { HostIcon } from './host-ui/HostIcon.js'
 import { ChannelSettingsDraft } from './channel-settings-draft.js'
+import { registerChannelTaskDefaultsForm } from './channel-task-defaults-review.js'
 import {
   type ChannelTaskConfig,
   type ChannelTaskPatch,
@@ -382,7 +383,8 @@ export function ChannelTaskSettingsForm(props: {
   draft?: ChannelSettingsDraft
   signal: AbortSignal
   read(): Promise<ChannelTaskFormReadback>
-  save(value: ChannelTaskConfig | ChannelTaskPatch, revision: number): Promise<ChannelTaskFormReadback>
+  save(value: ChannelTaskConfig | ChannelTaskPatch, revision: number, event?: Event): Promise<ChannelTaskFormReadback>
+  reviewHandle?: object
   onResult(result: ChannelManagerFormOutcomeV1): void
 }) {
   const zh = props.locale.startsWith('zh'),
@@ -394,7 +396,8 @@ export function ChannelTaskSettingsForm(props: {
     [valid, setValid] = useState(true)
   const lock = useRef(false), dirty = JSON.stringify(value) !== JSON.stringify(baseline)
   const source = useMemo(() => taskSchema(readback, zh, value), [readback, zh, value])
-  const run = async (save: boolean) => {
+  const formRelease = useRef<(() => void) | undefined>(undefined)
+  const run = async (save: boolean, event?: Event) => {
     if (lock.current || props.signal.aborted || save && (!valid || !dirty || conflict)) return
     lock.current = true
     setBusy(true)
@@ -403,7 +406,9 @@ export function ChannelTaskSettingsForm(props: {
       const payload = save
         ? props.initial.config ? parseChannelTaskConfig(normalized) : parseChannelTaskPatch(normalized)
         : undefined
-      const latest = save ? await props.save(payload!, revision) : await props.read()
+      const latest = !save ? await props.read() : props.reviewHandle
+        ? await props.save(payload!, revision, event)
+        : await props.save(payload!, revision)
       if (props.signal.aborted) return
       setReadback(latest)
       if (save) {
@@ -424,11 +429,20 @@ export function ChannelTaskSettingsForm(props: {
   }
   return (
     <form
+      ref={form => {
+        formRelease.current?.()
+        formRelease.current = form && props.reviewHandle && props.initial.config
+          ? registerChannelTaskDefaultsForm(props.reviewHandle, form, () => {
+            if (props.signal.aborted || !valid || !dirty || conflict) return undefined
+            return { kind: 'save', config: parseChannelTaskConfig(clean(value)), expectedRevision: revision }
+          })
+          : undefined
+      }}
       className="cxr-channel-execution-form"
       data-channel-task-form={props.initial.config ? 'defaults' : 'chat'}
       onSubmit={event => {
         event.preventDefault()
-        void run(true)
+        void run(true, event.nativeEvent)
       }}
     >
       <HostSchemaFormPage

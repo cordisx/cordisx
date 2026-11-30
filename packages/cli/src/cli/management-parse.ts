@@ -2,6 +2,7 @@ import { CordisXCliParseError } from './parse-error.js'
 
 export type CordisXPluginManagementCommand =
   | 'list'
+  | 'operation'
   | 'search'
   | 'info'
   | 'install'
@@ -26,6 +27,8 @@ export interface CordisXManagementOptions {
   readonly json: boolean
   readonly dryRun: boolean
   readonly yes: boolean
+  readonly async?: true
+  readonly operationId?: string
 }
 
 interface CordisXManagementBaseInvocation {
@@ -63,8 +66,8 @@ export type CordisXManagementInvocation =
   | CordisXPluginManagementInvocation
   | CordisXSourceManagementInvocation
 
-type BooleanOption = 'json' | 'dryRun' | 'yes' | 'includeHidden' | 'trusted' | 'untrusted' | 'help'
-type ValueOption = 'profile' | 'source' | 'version' | 'url' | 'name' | 'description'
+type BooleanOption = 'json' | 'dryRun' | 'yes' | 'async' | 'includeHidden' | 'trusted' | 'untrusted' | 'help'
+type ValueOption = 'profile' | 'source' | 'version' | 'url' | 'name' | 'description' | 'operationId'
 type Option = BooleanOption | ValueOption
 
 interface ParsedManagementArguments {
@@ -77,6 +80,7 @@ const BOOLEAN_OPTIONS = new Map<string, BooleanOption>([
   ['--json', 'json'],
   ['--dry-run', 'dryRun'],
   ['--yes', 'yes'],
+  ['--async', 'async'],
   ['--include-hidden', 'includeHidden'],
   ['--trusted', 'trusted'],
   ['--untrusted', 'untrusted'],
@@ -91,10 +95,12 @@ const VALUE_OPTIONS = new Map<string, ValueOption>([
   ['--url', 'url'],
   ['--name', 'name'],
   ['--description', 'description'],
+  ['--operation-id', 'operationId'],
 ])
 
 const PLUGIN_COMMANDS = new Set<CordisXPluginManagementCommand>([
   'list',
+  'operation',
   'search',
   'info',
   'install',
@@ -186,6 +192,8 @@ function options(parsed: ParsedManagementArguments): CordisXManagementOptions {
     json: parsed.booleans.has('json'),
     dryRun: parsed.booleans.has('dryRun'),
     yes: parsed.booleans.has('yes'),
+    ...(parsed.booleans.has('async') ? { async: true as const } : {}),
+    ...(parsed.values.operationId === undefined ? {} : { operationId: parsed.values.operationId }),
   }
 }
 
@@ -224,6 +232,7 @@ function parsePlugin(parsed: ParsedManagementArguments): CordisXManagementInvoca
   const pluginCommand = command as CordisXPluginManagementCommand
   const operands = parsed.positionals.slice(1)
   const queryCommand = pluginCommand === 'list' || pluginCommand === 'search' || pluginCommand === 'info'
+    || pluginCommand === 'operation'
   if (queryCommand) rejectOptions(parsed, `cordisx plugin ${pluginCommand}`, ['dryRun', 'yes'])
   if (pluginCommand !== 'list' && pluginCommand !== 'search') {
     rejectOptions(parsed, `cordisx plugin ${pluginCommand}`, ['includeHidden'])
@@ -235,6 +244,15 @@ function parsePlugin(parsed: ParsedManagementArguments): CordisXManagementInvoca
     rejectOptions(parsed, `cordisx plugin ${pluginCommand}`, ['version'])
   }
   rejectOptions(parsed, `cordisx plugin ${pluginCommand}`, ['url', 'name', 'description', 'trusted', 'untrusted'])
+  if (pluginCommand !== 'enable' && pluginCommand !== 'disable') {
+    rejectOptions(parsed, `cordisx plugin ${pluginCommand}`, ['async', 'operationId'])
+  }
+  if (parsed.values.operationId !== undefined && !parsed.booleans.has('async')) {
+    throw new CordisXCliParseError('unsupported-option', '--operation-id requires --async')
+  }
+  if (parsed.booleans.has('async') && parsed.booleans.has('dryRun')) {
+    throw new CordisXCliParseError('unsupported-option', '--async cannot be combined with --dry-run')
+  }
 
   if (pluginCommand === 'list') requireExactly(operands, 0, 'cordisx plugin list [options]')
   else {
@@ -259,6 +277,7 @@ function parsePlugin(parsed: ParsedManagementArguments): CordisXManagementInvoca
 }
 
 function parseSource(parsed: ParsedManagementArguments): CordisXManagementInvocation {
+  rejectOptions(parsed, 'cordisx source', ['async', 'operationId'])
   const command = parsed.positionals[0]
   if (parsed.booleans.has('help') || command === undefined || command === 'help') {
     return { action: 'management', namespace: 'source', command: 'help', options: options(parsed) }
