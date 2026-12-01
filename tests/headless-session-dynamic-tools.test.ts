@@ -9,6 +9,8 @@ it('forwards only known headless tools using native thread and turn identity', a
   expect(names).toContain('cordisx_session_create')
   expect(names).toContain('cordisx_session_requests')
   expect(names).toContain('cordisx_skill_read')
+  expect(names).toContain('channel_runtime_switch')
+  expect(names).toContain('channel_runtime_switch_status')
   const call = vi.fn(async () => ({ status: 'started', sessionId: 'fixture' }))
   const args = { runtime: 'dsh', kind: 'task', operationId: 'fixture', params: { prompt: 'task' } }
   const result = await headlessSessionToolCall({
@@ -36,4 +38,22 @@ it('forwards only known headless tools using native thread and turn identity', a
     arguments: { skill: 'cordisx', path: 'references/sessions.md' },
   }, call)
   expect(JSON.stringify(skill)).toContain('Unified session operations')
+})
+
+it('routes only the Channel switch tools with the native turn identity', async () => {
+  const sessions = vi.fn(async () => ({ status: 'unavailable' }))
+  const channel = vi.fn(async () => ({ status: 'accepted', state: 'queued' }))
+  const args = { settings: { runtime: 'agy', model: 'Gemini Neon' }, summary: 'continue task' }
+  const request = { tool: 'channel_runtime_switch', threadId: 'source', turnId: 'turn', arguments: args }
+  expect(await headlessSessionToolCall(request, sessions, channel)).toMatchObject({ success: true })
+  expect(channel).toHaveBeenCalledExactlyOnceWith('runtime-switch', args, {
+    'x-codex-turn-metadata': JSON.stringify({ thread_id: 'source', turn_id: 'turn' }),
+  })
+  expect(sessions).not.toHaveBeenCalled()
+  expect(await headlessSessionToolCall({ ...request, turnId: undefined }, sessions, channel))
+    .toMatchObject({ success: false })
+  expect(await headlessSessionToolCall({ ...request, namespace: 'other' }, sessions, channel))
+    .toMatchObject({ success: false })
+  expect(await headlessSessionToolCall(request, sessions)).toMatchObject({ success: false })
+  expect(channel).toHaveBeenCalledOnce()
 })

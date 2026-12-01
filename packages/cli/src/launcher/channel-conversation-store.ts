@@ -1,6 +1,7 @@
 import { parseChannelTaskRecords } from './channel-task-records.js'
 import { isChannelExternalSession, parseChannelExternalRecords } from './channel-external-records.js'
 import { channelRuntimeStoreVersion } from './channel-runtime-store-version.js'
+import { parseChannelRuntimeSwitches } from './channel-runtime-switch-records.js'
 import { taskProviderDestination } from './channel-task-provider-reference.js'
 import { validateChannelTerminalDeliveries } from './channel-terminal-delivery.js'
 import { type ChannelModelPriority, parseChannelModelPriority } from './channel-model-priority.js'
@@ -157,7 +158,7 @@ export interface ChannelConversationJob {
 }
 export interface ChannelConversationState {
   readonly contract: 'cordisx.channel-conversation-store/v1'
-  schemaVersion: 1 | 2 | 3 | 4 | 5
+  schemaVersion: 1 | 2 | 3 | 4 | 5 | 6
   revision: number
   policyRevision: number
   policy: ChannelConversationPolicy
@@ -181,6 +182,7 @@ export interface ChannelConversationState {
   liveTakeovers: Record<string, import('./channel-live-takeover.js').LiveTakeoverIntent>
   externalSessions?: Record<string, import('./channel-external-records.js').ChannelExternalSession>
   externalTurns?: Record<string, import('./channel-external-records.js').ChannelExternalTurn>
+  runtimeSwitches?: Record<string, import('./channel-runtime-switch-records.js').ChannelRuntimeSwitchRecord>
   logicalContinuations?: LogicalContinuationState
 }
 
@@ -248,12 +250,16 @@ export class ChannelConversationStore {
     try {
       const parsed = JSON.parse(await readFile(file, 'utf8')) as ChannelConversationState
       if (
-        parsed.contract !== value.contract || ![1, 2, 3, 4, 5].includes(parsed.schemaVersion)
+        parsed.contract !== value.contract || ![1, 2, 3, 4, 5, 6].includes(parsed.schemaVersion)
         || !Number.isSafeInteger(parsed.revision)
         || !Number.isSafeInteger(parsed.nextSequence) || typeof parsed.inputCursor !== 'string'
         || !parsed.bindings || !parsed.inputs || !parsed.jobs
       ) throw new Error('INVALID_CONVERSATION_STORE')
       const storedVersion = parsed.schemaVersion
+      if (parsed.runtimeSwitches !== undefined && storedVersion < 6) throw new Error('INVALID_CONVERSATION_STORE')
+      if (parsed.runtimeSwitches !== undefined) {
+        parsed.runtimeSwitches = parseChannelRuntimeSwitches(parsed.runtimeSwitches)
+      }
       channelRuntimeStoreVersion(parsed)
       if (parsed.schemaVersion === 2 || parsed.schemaVersion >= 3 && parsed.logicalContinuations !== undefined) {
         parsed.logicalContinuations = parseLogicalContinuationState(parsed.logicalContinuations)
@@ -352,6 +358,12 @@ export class ChannelConversationStore {
     // A process died after reserving a native effect. Never blindly recreate/resend it.
     await store.mutate(state => {
       if (state.logicalContinuations) recoverLogicalContinuations(state.logicalContinuations)
+      for (const intent of Object.values(state.runtimeSwitches ?? {})) {
+        if (intent.state === 'dispatching') {
+          intent.state = 'unknown'
+          intent.code = 'RUNTIME_SWITCH_EFFECT_UNCERTAIN'
+        }
+      }
       for (const intent of Object.values(state.liveTakeovers)) {
         if (['preparing', 'ready'].includes(intent.state)) intent.state = 'abandoned'
         else if (intent.state === 'interrupting' || intent.state === 'business-starting') intent.state = 'unknown'

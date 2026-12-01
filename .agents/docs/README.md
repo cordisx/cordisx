@@ -196,6 +196,7 @@ or protocol sources. Availability depends on the installed CordisX version.
 - [Local model and Agent API](local-model-api.md) — experimental loopback API candidate.
 
 - [Channel CLI and chat bindings](channel-cli.md): configured-runtime message tools, persistent bindings and receipt reconciliation.
+- [Channel runtime handoff](channel-runtime-switch.md): switch a working Channel binding, hand off context and inspect its status.
 - [Independent Channel forwarding](channel-forward.md): single/merge/native-topic operation choice, source/target permissions, platform restrictions and durable receipts.
 - [Scoped remote message search](channel-message-search.md): exact conversation/time filters, authoritative hit verification, bounded pagination, and read authorization.
 - [Channel media and reactions](channel-media-reactions.md): model capability boundaries, bot-owned reaction CLI, completion mapping and event context.

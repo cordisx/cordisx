@@ -225,6 +225,68 @@ async function fixture() {
   }
 }
 
+it('prepares an ACP destination without sending a prompt and reuses it for the handoff', async () => {
+  const f = await fixture()
+  try {
+    const prepared = await f.sessions.prepareSwitch({
+      operationId: 'handoff',
+      runtime: 'dsh',
+      providerId: 'fixture',
+      model: 'model',
+      cwd: f.root,
+      projectId: 'project',
+      allowed: async () => true,
+      current: () => true,
+      signal: new AbortController().signal,
+    })
+    expect(prepared.state).toBe('prepared')
+    expect(f.request).not.toHaveBeenCalled()
+    expect(f.store.snapshot().externalSessions?.[prepared.sessionId!]).toMatchObject({ state: 'ready' })
+    const started = await f.sessions.start({
+      operationId: 'handoff',
+      sessionId: prepared.sessionId,
+      cwd: f.root,
+      prompt: 'continue the task',
+    })
+    expect(started).toMatchObject({ state: 'running', sessionId: prepared.sessionId })
+    expect(f.request).toHaveBeenCalledOnce()
+    f.resolve({ stopReason: 'end_turn' })
+  } finally {
+    await f.sessions.close()
+    await f.store.close()
+    await rm(f.root, { recursive: true, force: true })
+  }
+})
+
+it('does not prompt or retry when authority changes during ACP session creation', async () => {
+  const f = await fixture()
+  let allowed = true
+  vi.mocked(f.worker.create).mockImplementationOnce(async () => {
+    allowed = false
+    return 'native-session'
+  })
+  try {
+    const prepared = await f.sessions.prepareSwitch({
+      operationId: 'revoked-handoff',
+      runtime: 'dsh',
+      providerId: 'fixture',
+      model: 'model',
+      cwd: f.root,
+      projectId: 'project',
+      allowed: async () => allowed,
+      current: () => allowed,
+      signal: new AbortController().signal,
+    })
+    expect(prepared.state).toBe('unknown')
+    expect(f.store.snapshot().externalSessions?.[prepared.sessionId!]?.state).toBe('unknown')
+    expect(f.request).not.toHaveBeenCalled()
+  } finally {
+    await f.sessions.close()
+    await f.store.close()
+    await rm(f.root, { recursive: true, force: true })
+  }
+})
+
 it('records a turn before dispatch, stores only its final segment, and refuses duplicate operations', async () => {
   const f = await fixture()
   try {

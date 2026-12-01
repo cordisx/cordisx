@@ -51,6 +51,7 @@ export const channelAgentInstructions =
   + 'For incoming Channel replies, invoke the exact configured Channel CLI described in the task prompt; use explicit send/send-many and inspect its receipt. '
   + 'Only when automatic forwarding is explicitly enabled may channel_reply_mode choose the final route; select none before a manual reply to avoid duplicate delivery. '
   + 'Use channel_model_list and channel_task_settings to inspect task model settings. For a user-requested change use channel_task_settings_set; keep any approval request ID and wait for an eligible human. An Agent cannot approve its own request. '
+  + "When the current user explicitly asks to change this Channel's working runtime, use channel_runtime_switch with their target runtime and model and a concise task handoff, then end the current turn. Do not claim success until the Host confirms the binding. "
   + 'For long Channel tasks, use channel_continuation_checkpoint and channel_continuation_checkpoint_set to maintain a bounded handoff for this active turn. '
   + 'The bundled cordisx Skill includes the configured-runtime Channel CLI guide.'
 
@@ -109,6 +110,17 @@ export const channelAgentTools = [
   tool(
     'model-list',
     'Read admitted providers and exact model IDs for each available runtime, supported reasoning efforts and projects. No credentials.',
+  ),
+  tool(
+    'runtime-switch',
+    'Only for an explicit request from the current Channel user: enqueue a handoff to a runtime and the model they named. Omit model if they did not name one; the Host resolves a single admitted default or reports ambiguity. Include a concise task summary. The Host checks the authenticated sender, permissions, project, target and prior work; preserve the returned operation ID. Once accepted, end this turn so the Host can start the new runtime. Never retry an unknown result.',
+    { settings: taskSettings, summary: { type: 'string', minLength: 1, maxLength: 16000 } },
+    ['settings'],
+  ),
+  tool(
+    'runtime-switch-status',
+    'Read the current user’s latest runtime handoff or the exact returned operationId. Never repeat an unknown effect.',
+    { operationId: { type: 'string', minLength: 1, maxLength: 1024 } },
   ),
   tool(
     'task-settings',

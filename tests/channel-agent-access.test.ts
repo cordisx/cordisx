@@ -150,6 +150,13 @@ describe('configured Channel CLI routine approval', () => {
       expect(access.routine(argv(operation, {}, 'old'), 'chat', 'turn')).toBe(false)
     }
     expect(access.routine(argv('history', { sessionId: 'other' }), 'chat', 'turn')).toBe(false)
+    const handoff = { settings: { runtime: 'agy', model: 'Gemini Neon' }, summary: 'Continue the task.' }
+    expect(access.routine(argv('runtime-switch', handoff, 'current'), 'chat', 'turn')).toBe(true)
+    expect(access.routine(argv('runtime-switch', handoff, 'old'), 'chat', 'turn')).toBe(false)
+    expect(access.routine(argv('runtime-switch', handoff), 'chat', 'turn')).toBe(false)
+    expect(access.routine(argv('runtime-switch', { ...handoff, sessionId: 'other' }, 'current'), 'chat', 'turn'))
+      .toBe(false)
+    expect(access.routine(argv('runtime-switch-status', {}, 'current'), 'chat', 'turn')).toBe(true)
     const memory = (action: string, token?: string) => {
       const command = argv('memory', {}, token)
       command.splice(6, 0, action)

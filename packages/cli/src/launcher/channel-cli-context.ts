@@ -97,6 +97,7 @@ export function channelCliSendInstructions(
     'Pass JSON through proper shell quoting or spawn argument arrays. The CLI reuses this runtime connection and credentials; do not start another service or ask for keys.',
     'Keep --context for all operations: it identifies this real incoming message. It does not grant additional account, destination or configuration permissions.',
     `For task configuration read ${prefix} model-list ${scope} --input '{}' and task-settings with {sessionId}. Change through task-settings-set with {sessionId,settings:{runtime?,providerId?,model?,effort?,fast?,projectId?},expectedRevision}. Existing sessions retain their runtime; changing it requires a new binding.`,
+    `Only when this user explicitly asks to switch the current Channel runtime, use ${prefix} runtime-switch ${scope} --input '<JSON>' with {settings:{runtime,model?},summary:"concise handoff"}, then end this turn. The Host validates the actual sender, model and grants; accepted means queued. Read runtime-switch-status with {operationId?}; never repeat an unknown outcome.`,
     "Task configuration reads are available for bound tasks. Writes use the incoming user's field and value permissions; an approval-required result means wait for an authorized human, not retry with another tool. Fast requires model support; project uses a returned local projectId and may be unavailable in headless service mode. Never guess IDs or widen the task filesystem boundary.",
   ]
 }

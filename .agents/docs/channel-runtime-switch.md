@@ -1,0 +1,73 @@
+# Channel runtime handoff
+
+A Channel user can ask to continue the current task with Codex, Claude Code,
+AGY or DSH. The Host creates a new native session; it does not transfer the
+source runtime's native session. The original session, unrelated bindings and
+the CordisX default runtime are retained.
+
+## Request a switch
+
+Use an addressed message in the existing Channel conversation, for example:
+
+```text
+/runtime agy --model "Gemini Neon"
+/runtime dsh --provider provider-id --model model-id --project project-id
+/runtime status
+```
+
+`--target` chooses a source session when several delivery bindings exist.
+`--effort` and `--fast true|false` request those settings where the destination
+runtime and the user's existing field grants support them.
+Model IDs and labels are resolved against the selected runtime's admitted
+catalog. If the model is omitted, the Host requires one unambiguous provider
+default. An ambiguous or unavailable selection is reported; the Host does not
+choose another provider silently. The selected provider, model, project and
+runtime remain subject to the incoming user's Channel field and value grants.
+External runtimes also require the profile's existing `runtime-managed` choice
+and an authorized project.
+
+An Agent receiving an explicit request such as “switch to AGY and Gemini Neon”
+can call `channel_runtime_switch` with `settings` and an optional concise task
+`summary`. Omit a model the user did not specify. An accepted response means
+the request is queued, not that the destination is already active; the Agent
+should end its current turn. The Host verifies the original incoming request
+and permissions independently. `channel_runtime_switch_status` and `/runtime
+status [operation-id]` read the requesting user's current result.
+
+Existing sessions without the new dynamic tool can use the configured Channel
+CLI shown in their current turn: `runtime-switch` with the same `settings` and
+`summary` JSON and the current `--context`. The corresponding
+`runtime-switch-status` operation reads the result in the same scope.
+
+## Handoff and status
+
+The Host waits for earlier source work to settle. Later inputs for this binding
+remain queued. It prepares and checks an idle destination, changes the binding,
+then submits the handoff. Once the Host accepts the target turn for dispatch, queued inputs use
+the new binding. A supplied summary is background data; otherwise the target
+receives a reference to the source and can consult authorized Channel history.
+An existing checkpoint is not sent implicitly. A reference does not grant access
+to the source's native transcript. If the source cannot be confirmed idle, the handoff waits
+instead of assuming its effects have stopped.
+
+When configured reactions are enabled and the transport supports them, the
+initiating message shows received, switching, confirmed, failed or uncertain
+status. The usual received, processing and stopped emoji settings are honored;
+`CrossMark` indicates failure and `OneSecond` indicates an uncertain result.
+The completion reaction means the destination binding is active and the Host
+accepted the first turn for dispatch. It does not prove that the runtime or
+model accepted the prompt or that the delegated task has finished. A reaction failure
+does not cause the switch to be repeated or decide its result.
+
+Runtime permissions and sandboxes are not universally equivalent. A new
+external session uses its own runtime permission model; Codex settings cannot
+silently be treated as an ACP sandbox. Unsupported Fast or effort settings,
+missing project authority and unavailable runtimes stop the handoff. Read the
+[Channel CLI guide](channel-cli.md) for runtime prerequisites and grants.
+
+The first saved switch record upgrades the Channel store to schema version 6.
+Older Hosts reject that store. A crash during an effect is marked uncertain;
+the Host retains the source and any recorded destination, blocks affected
+queued inputs and does not replay the effect automatically. Inspect the status
+and actual destination before deciding how to recover. Do not overwrite newer
+messages or unresolved receipts with an older snapshot.

@@ -98,6 +98,8 @@ const OPERATIONS = [
   'failure-notices-set',
   'task-settings',
   'task-settings-set',
+  'runtime-switch',
+  'runtime-switch-status',
   'task-config',
   'task-config-set',
   'task-requests',
@@ -194,6 +196,7 @@ export async function runConfiguredChannelCommand(
     )
   }
   stdout(JSON.stringify(result))
+  if (operation === 'runtime-switch' && (result as { status?: string }).status === 'accepted') return
   if (operation === 'card-action-receipt' && result === null) return
   if ((result as { status?: string }).status !== 'ok') throw new Error('CHANNEL_OPERATION_REJECTED')
 }

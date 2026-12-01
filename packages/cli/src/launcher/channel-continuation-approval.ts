@@ -1,6 +1,7 @@
 import { continuationCheckpoint } from './channel-continuation.js'
 import type { ChannelCliApprovalOperation } from './channel-cli-approval.js'
 import type { ChannelNativeSessions } from './channel-native-sessions.js'
+import { parseChannelTaskPatch } from './channel-task-config.js'
 
 /** Only this task's exact active context can use the bounded checkpoint/history commands routinely. */
 export function continuationRoutine(
@@ -10,7 +11,13 @@ export function continuationRoutine(
   native: ChannelNativeSessions | undefined,
 ): boolean | undefined {
   if (
-    !['continuation-checkpoint', 'continuation-checkpoint-set', 'continuation-history', 'continuation-takeover-ready']
+    ![
+      'continuation-checkpoint',
+      'continuation-checkpoint-set',
+      'continuation-history',
+      'continuation-takeover-ready',
+      'runtime-switch',
+    ]
       .includes(operation.operation)
   ) {
     return undefined
@@ -19,6 +26,17 @@ export function continuationRoutine(
   const entry = native?.contextFor(operation.context)
   if (entry?.threadId !== threadId || entry.turnId !== turnId) return false
   const input = operation.input
+  if (operation.operation === 'runtime-switch') {
+    if (
+      Object.keys(input).some(key => !['settings', 'summary'].includes(key))
+      || input.summary !== undefined && (typeof input.summary !== 'string' || input.summary.length > 16_000)
+    ) return false
+    try {
+      return !!parseChannelTaskPatch(input.settings).runtime
+    } catch {
+      return false
+    }
+  }
   if (operation.operation === 'continuation-takeover-ready') {
     return Object.keys(input).length === 1 && typeof input.token === 'string' && /^[a-f0-9]{64}$/u.test(input.token)
   }

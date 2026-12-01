@@ -553,9 +553,15 @@ export async function startHeadlessService(input: {
                 ? native?.isPreparing(String((params as { threadId?: unknown })?.threadId ?? ''))
                   ? handlePreparationToolCall(params, native, activeChannelTools())
                   : (async () =>
-                    await headlessSessionToolCall(params, (operation, value, metadata) =>
-                      agentSessions?.call(operation, value, metadata)
-                        ?? Promise.resolve({ status: 'unavailable', reason: 'session-operations-unavailable' }))
+                    await headlessSessionToolCall(
+                      params,
+                      (operation, value, metadata) =>
+                        agentSessions?.call(operation, value, metadata)
+                          ?? Promise.resolve({ status: 'unavailable', reason: 'session-operations-unavailable' }),
+                      (operation, value, metadata) =>
+                        activeChannelTools()?.call(operation, value, metadata)
+                          ?? Promise.resolve({ status: 'unavailable', reason: 'channel-operations-unavailable' }),
+                    )
                       ?? (channelEnabled() ? await logicalHistory?.(params) : undefined)
                       ?? { success: false, contentItems: [{ type: 'inputText', text: '{"status":"unavailable"}' }] })()
                 : (async () => {
@@ -563,8 +569,7 @@ export async function startHeadlessService(input: {
                     method,
                     params,
                     id,
-                    async threadId =>
-                      await agentSessions?.isCodexSession(threadId) === true,
+                    async threadId => await agentSessions?.isCodexSession(threadId) === true,
                   )
                   return handled.handled ? await handled.result : await authority.request(method, params, id)
                 })(),
@@ -672,6 +677,8 @@ export async function startHeadlessService(input: {
     const bridge = {
       call: async (...args: Parameters<AgentBridge['call']>) =>
         await (await ensureBackend()).call(args[0], args[1], args[2]),
+      prepareChannelSession: async (...args: Parameters<NonNullable<AgentBridge['prepareChannelSession']>>) =>
+        await (await ensureBackend()).prepareChannelSession(...args),
     } as unknown as AgentBridge
     let externalTasks: import('./service-external-tasks.js').ServiceExternalTasks | undefined
     const platform = createServiceCodexPlatform({

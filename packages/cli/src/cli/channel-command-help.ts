@@ -127,6 +127,10 @@ const HELP: Readonly<Record<string, string>> = {
   docs:
     'List or read packaged plugin documentation. Input: {pluginId?:string,id?:string,locale?:string}. Select pluginId to disambiguate a document ID. Read-only; never loads credential files.',
   'model-list': 'Read admitted providers/models and supported efforts. Input: {}.',
+  'runtime-switch':
+    'Active Channel turn with --context only: accept an explicit user-requested runtime handoff. Input: {settings:{runtime,providerId?,model?,effort?,fast?,projectId?},summary?}. Accepted means queued; end the turn. The Host checks the original request, sender, selection and grants.',
+  'runtime-switch-status':
+    'Active Channel turn with --context only: inspect this requester’s runtime handoff. Input: {operationId?}. Do not repeat an uncertain effect.',
   'model-priority': 'Read the local Channel model priority and revision. Input: {}.',
   'failure-notices': 'Read the Channel failure notice setting and revision. Input: {}.',
   'failure-notices-set': 'Set Channel failure notices. Input: {expectedRevision,enabled:boolean}.',

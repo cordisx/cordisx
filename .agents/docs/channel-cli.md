@@ -1108,6 +1108,9 @@ settings or external sessions as Codex. Downgrading requires a separately review
 preserves messages and unresolved effects; restoring an old snapshot over newer
 state would lose data and is not a supported rollback procedure.
 
+For switching an existing binding with a task handoff, see the
+[Channel runtime handoff guide](channel-runtime-switch.md).
+
 To create an external binding, open **Task models** in Manager, select the
 runtime and its provider/model, and select an authorized project in the same
 default or scope. Changing a scope's runtime clears its inherited project, so

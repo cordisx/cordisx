@@ -68,6 +68,15 @@ function fixture() {
 }
 
 describe('stopped-turn feedback', () => {
+  it('does not mistake completion of the source turn for completion of a runtime switch', async () => {
+    const f = fixture()
+    f.stopped.accepted('record', 'generation-a', 'DONE')
+    f.state.runtimeSwitches = { pending: { recordId: 'record', state: 'queued' } }
+    f.setTurn('completed')
+    await f.stopped.check('record')
+    expect(f.react).not.toHaveBeenCalled()
+  })
+
   it('keeps processing while active or unknown, then adds DONE before removing the owned processing reaction', async () => {
     const f = fixture()
     f.stopped.accepted('record', 'generation-a', 'DONE')

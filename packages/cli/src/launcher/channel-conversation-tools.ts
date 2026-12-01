@@ -22,6 +22,8 @@ import { canonicalTaskJson } from '../agent-task-record.js'
 import { reserveChannelTerminalDelivery } from './channel-terminal-delivery.js'
 import { channelAgentSessionAuthority } from './channel-agent-session-authority.js'
 import { object, remoteHistoryTime, sameAccount, text } from './channel-conversation-tool-values.js'
+import { channelConversationToolScope } from './channel-conversation-tool-scope.js'
+import { channelRuntimeSwitchTool } from './channel-runtime-switch-agent.js'
 
 import type { ChannelConversationAccess } from './channel-conversation-access.js'
 export type { ChannelConversationAccess } from './channel-conversation-access.js'
@@ -371,15 +373,13 @@ export class ChannelConversationTools {
         if (!this.consumer) return { status: 'unavailable', code: 'CHANNEL_CONSUMER_UNAVAILABLE' }
         return await this.consumer.taskSettings.call(operation, input, metadata)
       }
-      const scopedCaller = this.consumer?.agentAccess.caller(metadata)
-      const nativeCaller = callerThreadId(metadata)
-      const metadataObject = metadata && typeof metadata === 'object' ? metadata as Record<string, unknown> : {}
-      if (metadataObject['cordisx/channelContext'] !== undefined && !scopedCaller) {
-        throw new Error('CHANNEL_CONTEXT_UNAVAILABLE')
+      const { scopedCaller, nativeCaller, source, callerSession } = channelConversationToolScope(
+        this.consumer,
+        metadata,
+      )
+      if (operation === 'runtime-switch' || operation === 'runtime-switch-status') {
+        return await channelRuntimeSwitchTool(operation, this.consumer, source, callerSession, input, metadata)
       }
-      const source = scopedCaller?.source
-        ?? (nativeCaller ? this.consumer?.agentAccess.source(nativeCaller, callerTurnId(metadata)) : undefined)
-      const callerSession = scopedCaller?.threadId ?? nativeCaller
       if (operation === 'input-ack' || operation === 'input-status') {
         if (!scopedCaller || !this.consumer || Object.keys(input).length) throw new Error('CHANNEL_CONTEXT_UNAVAILABLE')
         return this.consumer.feedback.inputStatus(scopedCaller.source, scopedCaller.threadId, operation === 'input-ack')

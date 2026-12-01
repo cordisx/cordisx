@@ -6,6 +6,7 @@ import {
 } from './channel-conversation-store.js'
 import { bindingIdentity, eventThread, sameConversation } from './channel-conversation-refs.js'
 import { removeChannelIdlePriorityGrant } from './channel-idle-priority-revoke.js'
+import { channelRuntimeSwitchPending } from './channel-runtime-switch-authority.js'
 
 export function channelBindingAction(
   store: ChannelConversationStore,
@@ -17,6 +18,7 @@ export function channelBindingAction(
   return store.mutate(state => {
     const binding = state.bindings[id]
     if (!binding) return false
+    if (channelRuntimeSwitchPending(state, id)) throw new Error('RUNTIME_SWITCH_PENDING')
     if (isMigrating(binding.sessionId) || ChannelConversationStore.logicalSourceFenced(state, binding.sessionId)) {
       throw new Error('CONTINUATION_PENDING')
     }
