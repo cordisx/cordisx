@@ -10,6 +10,7 @@ import { startPluginManagementRpcServer } from '../packages/cli/src/launcher/man
 import type { PluginManagementService } from '../packages/cli/src/management/service.js'
 import { ChannelConversationTools } from '../packages/cli/src/launcher/channel-conversation-tools.js'
 import { ChannelConversationStore } from '../packages/cli/src/launcher/channel-conversation-store.js'
+import { prepareChannelRuntimeDestination } from '../packages/cli/src/launcher/channel-runtime-switch-prepare.js'
 import { headlessSessionToolCall } from '../packages/cli/src/launcher/headless-session-dynamic-tools.js'
 import { identity as channelIdentity } from '../packages/cli/src/launcher/channel-conversation-refs.js'
 import { a, channel, fixture, message, settle } from './helpers/channel-conversation-fixture.js'
@@ -702,4 +703,114 @@ it('restores the source binding if the target turn definitively fails before dis
   })
   expect(f.consumer.bindings()[0]?.sessionId).toBe(a)
   expect(f.reactions).not.toContain('DONE')
+})
+
+it.each(
+  [
+    ['profile', 'before-install', false],
+    ['channel', 'before-install', false],
+    ['profile', 'before-prompt', false],
+    ['channel', 'before-prompt', false],
+    ['profile', 'before-prompt', true],
+    ['channel', 'before-prompt', true],
+    ['profile', 'after-dispatch', false],
+    ['channel', 'after-dispatch', false],
+  ] as const,
+)('keeps the created full-access target unknown when %s authorization changes %s', async (kind, phase, restore) => {
+  const f = await setup()
+  const source = 'cx-acp-00000000-0000-4000-8000-000000000002', preparedTarget = a
+  await f.store.mutate(state => {
+    Object.values(state.bindings)[0]!.sessionId = source
+  })
+  let revision = 0
+  let defaults: Record<string, unknown> = { execution: 'full-access', approval: 'never', networkAccess: true }
+  let dispatched = false
+  const revoke = async () => {
+    if (kind === 'profile') {
+      const original = defaults
+      defaults = { execution: 'workspace-write' }
+      revision++
+      if (restore) {
+        defaults = original
+        revision++
+      }
+    } else {
+      await f.store.mutate(state => {
+        const original = state.creationDefaults.settings
+        state.creationDefaults = {
+          revision: state.creationDefaults.revision + 1,
+          settings: restore ? original : { execution: 'workspace-write' },
+        }
+      })
+    }
+  }
+  const execution = {
+    defaults: async () => ({ revision, settings: defaults }),
+    read: () => undefined,
+    set: async (_host: string, _id: string, settings: unknown) => ({ override: settings }),
+    recordModelSelection: async () => {},
+  }
+  const bridge = {
+    prepareChannelSession: async (request: { fullAccessProject?: boolean }, allowed: () => Promise<boolean>) => {
+      expect(request.fullAccessProject).toBe(true)
+      expect(await allowed()).toBe(true)
+      return { state: 'prepared' as const, sessionId: preparedTarget }
+    },
+  }
+  f.native.prepareRuntimeSwitch.mockImplementationOnce(async args => {
+    const result = await prepareChannelRuntimeDestination(
+      f.native as never,
+      {
+        execution,
+        configuration: { prepareProject: async () => ({ cwd: '/project' }) },
+        bridge: () => bridge,
+      } as never,
+      undefined,
+      {
+        ...args,
+        selection: { ...args.selection, runtime: 'codex', projectId: 'project' },
+      },
+    )
+    expect(result.state).toBe('prepared')
+    if (phase === 'before-install') await revoke()
+    return result
+  })
+  f.native.start.mockImplementationOnce(
+    async (
+      _id,
+      _message,
+      sessionId,
+      _signal,
+      _reply,
+      _context,
+      _selection,
+      _overrides,
+      _continuation,
+      _history,
+      _handoff,
+      allowed,
+    ) => {
+      if (phase !== 'after-dispatch') await revoke()
+      if (!await allowed()) return { state: 'failed', code: 'RUNTIME_SWITCH_AUTHORITY_CHANGED' }
+      dispatched = true
+      if (phase === 'after-dispatch') await revoke()
+      return { state: 'running', sessionId, turnId: 'target-turn' }
+    },
+  )
+  await f.consumer.receive('revoke-full', message('revoke-full', '/runtime codex --model "Gemini Neon"'))
+  await vi.waitFor(async () => {
+    await settle(f.consumer)
+    expect(Object.values(f.store.snapshot().runtimeSwitches ?? {})[0]).toMatchObject({
+      state: 'unknown',
+      ...(phase === 'after-dispatch' ? { targetTurnId: 'target-turn' } : { code: 'RUNTIME_SWITCH_AUTHORITY_CHANGED' }),
+      targetSessionId: preparedTarget,
+    })
+  })
+  expect(dispatched).toBe(phase === 'after-dispatch')
+  expect(f.native.start).toHaveBeenCalledTimes(phase === 'before-install' ? 0 : 1)
+  if (phase !== 'before-install') {
+    expect(Object.values(f.store.snapshot().jobs).some(job => job.state === 'reconciliation-required')).toBe(true)
+  }
+  await settle(f.consumer)
+  expect(f.native.prepareRuntimeSwitch).toHaveBeenCalledOnce()
 })

@@ -22,13 +22,17 @@ export interface ChannelRuntimeSwitchPreparation {
   readonly signal: AbortSignal
 }
 
+export type ChannelRuntimePreparedResult = ChannelPreparedCodexResult & {
+  readonly authority?: (() => Promise<boolean>) | undefined
+}
+
 /** Prepare a target without sending any user or business instruction to it. */
 export async function prepareChannelRuntimeDestination(
   native: ChannelNativeSessions,
   input: ChannelNativeSessionsInput,
   external: ChannelAcpSessions | undefined,
   args: ChannelRuntimeSwitchPreparation,
-): Promise<ChannelPreparedCodexResult> {
+): Promise<ChannelRuntimePreparedResult> {
   const { selection, store, current, signal } = args
   const runtime = selection.runtime ?? 'codex'
   if (!selection.providerId || !selection.model || !selection.projectId) {
@@ -81,7 +85,8 @@ export async function prepareChannelRuntimeDestination(
       return { state: 'failed', code: 'SOURCE_EXECUTION_UNCONFIRMED' }
     }
     if (source && source.cwd !== project.cwd) return { state: 'failed', code: 'SOURCE_PROJECT_CHANGED' }
-    const defaults = source?.execution ?? (await input.execution.defaults()).settings
+    const defaultsSnapshot = source ? undefined : await input.execution.defaults()
+    const defaults = source?.execution ?? defaultsSnapshot!.settings
     const execution = mergeChatExecutionSettings(
       mergeChatExecutionSettings(defaults, args.creationOverrides ?? {}),
       selection.effort === undefined ? {} : { effort: selection.effort },
@@ -93,7 +98,8 @@ export async function prepareChannelRuntimeDestination(
     if (fullAccess) {
       fullAccessAuthority = async () =>
         (!args.creationOverridesCurrent || args.creationOverridesCurrent())
-        && isDeepStrictEqual((await input.execution!.defaults()).settings, defaults)
+        && isDeepStrictEqual(await input.execution!.defaults(), defaultsSnapshot)
+        && (!args.creationOverridesCurrent || args.creationOverridesCurrent())
     }
     creationAttempted = true
     const result = await bridge.prepareChannelSession(
@@ -126,7 +132,7 @@ export async function prepareChannelRuntimeDestination(
       model: selection.model,
     })
     return await allowed()
-      ? result
+      ? { ...result, ...(fullAccessAuthority ? { authority: fullAccessAuthority } : {}) }
       : { state: 'unknown', code: 'RUNTIME_SWITCH_AUTHORITY_CHANGED', sessionId: result.sessionId }
   } catch {
     return creationAttempted
