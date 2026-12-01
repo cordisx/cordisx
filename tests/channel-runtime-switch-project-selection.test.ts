@@ -1,6 +1,9 @@
 import { expect, it, vi } from 'vitest'
 import { resolveChannelRuntimeSwitch } from '../packages/cli/src/launcher/channel-runtime-switch-selection.js'
-import { channelSwitchProjectNameMentioned } from '../packages/cli/src/launcher/channel-runtime-switch-project-selection.js'
+import {
+  channelSwitchProjectIdMentioned,
+  channelSwitchProjectNameMentioned,
+} from '../packages/cli/src/launcher/channel-runtime-switch-project-selection.js'
 
 function native(projects: { projectId: string; name: string }[]) {
   return {
@@ -175,6 +178,21 @@ it('resolves an explicit project ID even if the agent omits it, and rejects an u
     '切换到 AGY 和 Gemini Neon，项目 ID 是 new-id',
   )
   expect(selected.selection.projectId).toBe('new-id')
+  const noQuestion = await resolveChannelRuntimeSwitch(
+    runtime as never,
+    'source',
+    { ...patch, projectId: 'new-id' },
+    {},
+    '切换到 AGY 和 Gemini Neon，项目 ID 是 new-id，无需询问',
+  )
+  expect(noQuestion.selection.projectId).toBe('new-id')
+  await expect(resolveChannelRuntimeSwitch(
+    runtime as never,
+    'source',
+    { ...patch, projectId: 'new-id' },
+    {},
+    '切换到 AGY 和 Gemini Neon，项目 ID 是 new-id，无需询问，但不要用这个项目',
+  )).rejects.toThrow('EXPLICIT_PROJECT_SELECTION_REQUIRED')
   await expect(resolveChannelRuntimeSwitch(
     runtime as never,
     'source',
@@ -215,6 +233,15 @@ it('requires a complete Chinese project name rather than a substring', () => {
   expect(channelSwitchProjectNameMentioned('use アプリ project', 'アプリ')).toBe(true)
   expect(channelSwitchProjectNameMentioned('请在 alpha-repo 项目工作，不需要再问我', 'alpha-repo')).toBe(true)
   expect(channelSwitchProjectNameMentioned('请在 alpha-repo 项目工作，不需要再问我，别用它', 'alpha-repo'))
+    .toBe(false)
+})
+
+it('recognizes a project ID when the user says no further questions are needed', () => {
+  const text = '请把当前会话切换回 Codex，使用 OpenAI 的模型，在项目 ID headless-123 继续；'
+    + '按照已授权的完全访问和联网权限工作，不需要询问。接管后请发送确认。'
+  expect(channelSwitchProjectIdMentioned(text, 'headless-123')).toBe(true)
+  expect(channelSwitchProjectIdMentioned(text.replace('不需要询问', '不必确认'), 'headless-123')).toBe(true)
+  expect(channelSwitchProjectIdMentioned(text.replace('不需要询问', '不需要询问，但不要用此项目'), 'headless-123'))
     .toBe(false)
 })
 
