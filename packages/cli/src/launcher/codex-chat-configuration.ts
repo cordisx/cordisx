@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto'
+import { AsyncLocalStorage } from 'node:async_hooks'
 import { isDeepStrictEqual } from 'node:util'
 import { access, mkdir, readFile, realpath, rename, rm, stat, writeFile } from 'node:fs/promises'
 import { constants } from 'node:fs'
@@ -64,7 +65,21 @@ export class CodexChatConfiguration {
   private tail: Promise<void> = Promise.resolve()
   private closed = false
   private readonly pending = new Set<Promise<unknown>>()
+  private readonly revalidation = new AsyncLocalStorage<{
+    threadId: string
+    active: boolean
+    reads: Set<Promise<void>>
+  }>()
   private constructor(private readonly authority: CodexConfigurationAuthority) {}
+  private async revalidate(threadId: string, beforeEffect: () => Promise<boolean>) {
+    const scope = { threadId, active: true, reads: new Set<Promise<void>>() }
+    try {
+      return await this.revalidation.run(scope, beforeEffect)
+    } finally {
+      scope.active = false
+      await Promise.all(scope.reads)
+    }
+  }
   private hasUncertainNativeWrite(threadId: string) {
     return this.uncertainNativeWrites.has(threadId)
       || this.authority.preferences.hasUncertainNativeEffect('local', threadId)
@@ -665,7 +680,7 @@ export class CodexChatConfiguration {
     metadata?: unknown,
     beforeEffect?: () => Promise<boolean>,
   ): Promise<unknown> {
-    let id: string | undefined, claimed = false
+    let id: string | undefined, claimed = false, releaseRevalidationRead: (() => void) | undefined
     try {
       if (!input || typeof input !== 'object' || Array.isArray(input)) throw new Error('INVALID_REQUEST')
       const args = object(input), defaults = operation.startsWith('model-defaults')
@@ -740,9 +755,21 @@ export class CodexChatConfiguration {
           validation: this.authority.catalog ? 'catalog' : 'deferred-until-creation',
         }
       }
-      if (this.active.has(id!) || this.nativeWriters.has(id!)) throw new Error('CHAT_SETTINGS_BUSY')
-      this.active.add(id!)
-      claimed = true
+      const scope = this.revalidation.getStore()
+      const reentrantRead = !operation.endsWith('-set') && scope?.active && scope.threadId === id
+      if (this.nativeWriters.has(id!) || !reentrantRead && this.active.has(id!)) throw new Error('CHAT_SETTINGS_BUSY')
+      if (reentrantRead) {
+        let release!: () => void
+        const finished = new Promise<void>(resolve => release = resolve)
+        scope.reads.add(finished)
+        releaseRevalidationRead = () => {
+          scope.reads.delete(finished)
+          release()
+        }
+      } else {
+        this.active.add(id!)
+        claimed = true
+      }
       let native = await this.nativeThread(id!)
       const current = structuredClone(this.records[id!] ?? { revision: 0, application: 'unknown' as const })
       if (!operation.endsWith('-set')) {
@@ -814,7 +841,7 @@ export class CodexChatConfiguration {
       const latest = await this.nativeThread(id!)
       if (object(latest.status).type !== 'idle') throw new Error('THREAD_NOT_IDLE')
       if (operation === 'fast-set' && args.fast === true) await this.fastSupported(latest)
-      if (beforeEffect && !await beforeEffect()) throw new Error('CHANNEL_CHANGE_REVOKED')
+      if (beforeEffect && !await this.revalidate(id!, beforeEffect)) throw new Error('CHANNEL_CHANGE_REVOKED')
       await this.save(
         id!,
         next,
@@ -822,11 +849,11 @@ export class CodexChatConfiguration {
           this.active.has(id!) && !this.confirmingProjects.has(id!) && !this.nativeWriters.has(id!)
           && !this.hasUncertainNativeWrite(id!)
           && isDeepStrictEqual(this.records[id!] ?? { revision: 0, application: 'unknown' }, current)
-          && (!beforeEffect || await beforeEffect()),
+          && (!beforeEffect || await this.revalidate(id!, beforeEffect)),
       )
       const before = this.observations.get(id!)?.revision ?? 0
       try {
-        if (beforeEffect && !await beforeEffect()) throw new Error('CHANNEL_CHANGE_REVOKED')
+        if (beforeEffect && !await this.revalidate(id!, beforeEffect)) throw new Error('CHANNEL_CHANGE_REVOKED')
         if (this.hasUncertainNativeWrite(id!)) throw new Error('NATIVE_EFFECT_UNCERTAIN')
         if (operation === 'project-set' && !this.authority.headlessProjects) {
           toolResult(
@@ -872,6 +899,7 @@ export class CodexChatConfiguration {
           : 'CHAT_CONFIGURATION_UNAVAILABLE',
       }
     } finally {
+      releaseRevalidationRead?.()
       if (id && claimed) this.active.delete(id)
     }
   }
