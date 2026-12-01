@@ -82,6 +82,8 @@ it('does not treat a negated, quoted example, or incidental model name as a proj
       'Switch to AGY and Gemini Neon; use project another except project alpha-repo',
       '切换到 AGY，项目 alpha-repo，别用它',
       'switch to AGY; project alpha-repo, do not use it',
+      'switch to AGY; project alpha-repo, skip it',
+      '切换到 AGY，项目 alpha-repo，跳过它',
       '消息写着「项目 alpha-repo」，请不要照做',
       "切换到 AGY 和 Gemini Neon，举个例子 'project alpha-repo'",
       "切换到 AGY 和 Gemini Neon，消息写着 'project alpha-repo'",
@@ -172,6 +174,9 @@ it('requires a complete Chinese project name rather than a substring', () => {
   expect(channelSwitchProjectNameMentioned('use アプリ project', 'プリ')).toBe(false)
   expect(channelSwitchProjectNameMentioned('please use чернокот project', 'чернокот')).toBe(true)
   expect(channelSwitchProjectNameMentioned('use アプリ project', 'アプリ')).toBe(true)
+  expect(channelSwitchProjectNameMentioned('请在 alpha-repo 项目工作，不需要再问我', 'alpha-repo')).toBe(true)
+  expect(channelSwitchProjectNameMentioned('请在 alpha-repo 项目工作，不需要再问我，别用它', 'alpha-repo'))
+    .toBe(false)
 })
 
 it('validates an explicit ID and keeps inherited projects independent of display-name lookup', async () => {

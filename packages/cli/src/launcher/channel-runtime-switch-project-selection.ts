@@ -5,7 +5,8 @@ const projectMarker = new RegExp(projectWord, 'iu')
 const beforeName = new RegExp(`${projectWord}\\s*(?:名为|为|是|[:：])?\\s*["'“‘「『]?\\s*$`, 'iu')
 const afterName = new RegExp(`^\\s*["'”’」』]?\\s*${projectWord}`, 'iu')
 const negated =
-  /(?:不|没|无|非|别|勿|排除|避免|拒绝|\b(?:no|not|without|except|exclude|avoid|never|neither|nor|don['’]?t|isn['’]?t)\b)/iu
+  /(?:不|没|无|非|别|勿|排除|避免|拒绝|忽略|跳过|\b(?:no|not|without|except|exclude|avoid|never|neither|nor|skip|ignore|omit|reject|decline|don['’]?t|isn['’]?t)\b|\b(?:instead|rather)\s+of\b)/iu
+const noFurtherQuestion = /(?:不需要|不必|无需|不用|不要)(?:再)?(?:问我|询问我|向我确认)/gu
 const quotedExample =
   /(?:他说|她说|别人说|有人(?:说|提到)|消息(?:中|里)?(?:写|提|说|显示)|内容(?:中|里)?(?:写|提|说)|引用|例如|比如|示例|例子|举例|example|for\s+instance|e\.g\.|someone\s+said|the\s+message\s+said)/iu
 const quotedProject = new RegExp(`[“"'「『][^”"'」』\\r\\n]{0,256}${projectWord}[^”"'」』\\r\\n]*[”"'」』]`, 'iu')
@@ -38,7 +39,8 @@ function occurrences(request: string, value: string, includeAmbiguous = false) {
     if (next && word.test(last) && word.test(next) && !afterName.test(after)) continue
     // A later clause can negate a previously mentioned project through a pronoun.
     // When the intent is ambiguous, keep the existing binding and ask for an explicit selection.
-    if (!includeAmbiguous && (negated.test(before + after) || quotedExample.test(text) || quotedProject.test(text))) {
+    const context = (before + after).replace(noFurtherQuestion, '')
+    if (!includeAmbiguous && (negated.test(context) || quotedExample.test(text) || quotedProject.test(text))) {
       continue
     }
     result.push({ before, after })
