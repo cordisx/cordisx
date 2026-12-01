@@ -1,5 +1,6 @@
 import type { NativeModelProviderCatalogEntry } from './native-model-provider-catalog.js'
 import type { RemoteTerminalProviderClient } from './remote-terminal-provider-client.js'
+import { nativeManagedModelList } from './native-managed-model-list.js'
 
 /** Local service owners precede the explicit remote service owner; native tables are projections, not ownership. */
 export function nativeRemoteProviderSource(options: {
@@ -33,6 +34,26 @@ export function nativeRemoteProviderSource(options: {
       source(selection.providerId) === 'remote'
         ? await options.remote!.validateSelection(selection)
         : await options.validateLocal(selection),
+  }
+}
+
+/** Recover only from the current owner; a historical remote ID is not an authorization. */
+export function nativeRoutedModelList(options: {
+  readonly source: (id: string) => 'managed' | 'config' | 'remote' | undefined
+  readonly catalog: () => Promise<readonly NativeModelProviderCatalogEntry[]>
+  readonly remote?: RemoteTerminalProviderClient
+}) {
+  const local = nativeManagedModelList({
+    catalog: options.catalog,
+    owns: id => id !== 'openai' && options.source(id) === 'managed',
+  })
+  return async (request: Parameters<ReturnType<typeof nativeManagedModelList>>[0]) => {
+    const id = request.providerId
+    if (id === 'openai') return undefined
+    if (options.source(id) === 'managed') return await local(request)
+    if (!options.remote) return undefined
+    const result = await options.remote.recoverModelList(request)
+    return options.source(id) === 'remote' ? result : undefined
   }
 }
 

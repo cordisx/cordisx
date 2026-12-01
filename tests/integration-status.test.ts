@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { describe, expect, it } from 'vitest'
@@ -6,6 +6,12 @@ import {
   createIntegrationStatus,
   type IntegrationStatusInput,
 } from '../packages/cli/src/launcher/integration-status.js'
+import {
+  clientSupervisorPaths,
+  processStartIdentity,
+  supervisorPaths,
+  writeSupervisorState,
+} from '../packages/cli/src/cli/supervisor-state.js'
 
 const CLI_ID = '0b5c8a52-6c6a-4a1c-b982-51a43c159cba'
 
@@ -117,6 +123,74 @@ const status = (overrides: Partial<IntegrationStatusInput> & { readonly cordisxH
   createIntegrationStatus({ caller: 'codex', environment: {}, ...overrides })
 
 describe('integration status', () => {
+  it('checks a service-attached desktop identity separately from its missing bridge', async () => {
+    const homeDir = await home()
+    try {
+      await writeConfig(homeDir)
+      await writeLaunchRecords(homeDir, { codexProfile: 'work' })
+      await rm(path.join(homeDir, 'run', 'agent-bridge.json'))
+      const started = (await processStartIdentity(process.pid))!
+      const state = {
+        schemaVersion: 1 as const,
+        appId: 'codex',
+        profileId: 'work',
+        phase: 'ready' as const,
+        pid: process.pid,
+        processStartedAt: started,
+        instanceToken: 'a'.repeat(64),
+        createdAt: new Date().toISOString(),
+        version: 'test',
+        effectiveConfig: 'test',
+      }
+      await writeSupervisorState(supervisorPaths(homeDir, 'codex', 'work'), { ...state, mode: 'service' })
+      await writeSupervisorState(clientSupervisorPaths(homeDir, 'codex', 'work'), {
+        ...state,
+        clientOfService: true,
+        hostPid: process.pid,
+        hostProcessStartedAt: started,
+      })
+      const report = await status({ cordisxHomeDir: homeDir, bridgeAnswers: () => false })()
+      expect(report.self).toMatchObject({ status: 'unreachable', reason: 'codex-running-without-bridge' })
+      expect(report.self.bridge).toMatchObject({ status: 'missing', token: 'missing' })
+      expect(report.status).toBe('unavailable')
+    } finally {
+      await rm(homeDir, { recursive: true, force: true })
+    }
+  })
+
+  it('checks a legacy desktop identity and rejects a reused or unverified process ID', async () => {
+    const homeDir = await home()
+    try {
+      await writeConfig(homeDir)
+      await writeLaunchRecords(homeDir, { codexProfile: 'work' })
+      const started = (await processStartIdentity(process.pid))!
+      const state = {
+        schemaVersion: 1 as const,
+        appId: 'codex',
+        profileId: 'work',
+        phase: 'ready' as const,
+        pid: process.pid,
+        processStartedAt: started,
+        instanceToken: 'b'.repeat(64),
+        createdAt: new Date().toISOString(),
+        version: 'test',
+        effectiveConfig: 'test',
+        hostPid: process.pid,
+        hostProcessStartedAt: started,
+      }
+      const paths = supervisorPaths(homeDir, 'codex', 'work')
+      await writeSupervisorState(paths, state)
+      const read = status({ cordisxHomeDir: homeDir, bridgeAnswers: () => false })
+      expect((await read()).self.status).toBe('unreachable')
+      await writeSupervisorState(paths, { ...state, hostProcessStartedAt: 'Sat Jan  1 00:00:00 2000' })
+      expect((await read()).self.status).toBe('not-running')
+      await writeSupervisorState(paths, { ...state, hostProcessStartedAt: 'unverified' })
+      expect((await read()).self.status).toBe('unknown')
+    } finally {
+      await rm(homeDir, { recursive: true, force: true })
+    }
+  })
+
   it('reports a healthy pair with both sides answering and their declared services', async () => {
     const homeDir = await home()
     await writeConfig(homeDir, { key: 'sk-live', responsesKey: 'sk-live-2' })

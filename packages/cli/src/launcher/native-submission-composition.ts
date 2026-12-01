@@ -1,5 +1,6 @@
 import { nativeSubmissionEnvironment } from './native-submission-environment.js'
 import { nativeRemoteProviderSource, nativeRemoteUnmarkedGuard } from './native-remote-provider-source.js'
+import { nativeRoutedModelList } from './native-remote-provider-source.js'
 import { createDesktopLogicalServices } from './desktop-logical-composition.js'
 import { desktopLogicalDispatchIdentity } from './desktop-logical-identity.js'
 import { desktopLogicalTargetAdmission } from './desktop-logical-target.js'
@@ -60,7 +61,6 @@ import type { NativeResourceTransform } from './native-predispatch-interception.
 export { nativeSubmissionTransformsForApp } from './native-adapter-analysis.js'
 import type { NativeAccountCapabilityDescriptor } from '../native-account-capability.js'
 import { combinedNativeModelProviderCatalog } from './native-model-provider-catalog.js'
-import { nativeManagedModelList } from './native-managed-model-list.js'
 import { dynamicConfiguredCatalog } from './model-catalog/configured-source.js'
 import { mergeDeclaredIntoCodexProjection } from './model-service-projection.js'
 import { type AgentBridge, startAgentBridge } from './agent-bridge.js'
@@ -565,9 +565,11 @@ export async function prepareNativeSubmissionBootstrap(
             const defaultModelId = models.find(model => model.id === provider.defaultModelId)?.id ?? models[0]!.id
             return [{ ...provider, models, defaultModelId }]
           })
-        control.bindManagedModelList(
-          nativeManagedModelList({ catalog, owns: id => id !== 'openai' && providerSources.source(id) === 'managed' }),
-        )
+        control.bindManagedModelList(nativeRoutedModelList({
+          catalog,
+          source: providerSources.source,
+          ...(remote === undefined ? {} : { remote }),
+        }))
         if (remote) {
           control.bindUnmarkedProviderGuard(nativeRemoteUnmarkedGuard({
             localSource: id => {

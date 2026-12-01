@@ -6,6 +6,8 @@ import {
 import type { TerminalProviderRequest, TerminalProviderResult } from './terminal-provider.js'
 import type { NativeModelProviderCatalogEntry } from './native-model-provider-catalog.js'
 import { modelProviderDisplays } from '../model-provider-display.js'
+import { parseModelReasoningCapabilities } from '../model-reasoning-capabilities.js'
+import { nativeManagedModelList, type NativeManagedModelListRequest } from './native-managed-model-list.js'
 
 export interface RemotePreparedProvider {
   readonly provider: Readonly<Record<string, unknown>>
@@ -65,6 +67,7 @@ export class RemoteTerminalProviderClient {
   #startup: Extract<TerminalProviderResult, { kind: 'list' }>['startup']
   #state: 'pending' | 'available' | 'unavailable' = 'pending'
   #epoch = 0
+  #revision = 0
   #suspended = false
 
   constructor(
@@ -128,10 +131,21 @@ export class RemoteTerminalProviderClient {
             managementOwner: 'remote' as const,
             title: provider.title,
             ...(display === undefined ? {} : { display }),
+            ...(provider.defaultModelId !== undefined
+                && provider.models.some(model => model.id === provider.defaultModelId)
+              ? { defaultModelId: provider.defaultModelId }
+              : {}),
             models: Object.freeze(provider.models.map(model => {
               if (!model.id || models.has(model.id)) throw new Error('Invalid remote model')
               models.add(model.id)
-              return Object.freeze({ id: model.id, label: model.label, aliases: Object.freeze([]) })
+              const reasoningCapabilities = parseModelReasoningCapabilities(model.reasoningCapabilities)
+              return Object.freeze({
+                id: model.id,
+                label: model.label,
+                aliases: Object.freeze([]),
+                ...(reasoningCapabilities === undefined ? {} : { reasoningCapabilities }),
+                ...(typeof model.supportsFastMode === 'boolean' ? { supportsFastMode: model.supportsFastMode } : {}),
+              })
             })),
           })
         })
@@ -148,6 +162,7 @@ export class RemoteTerminalProviderClient {
         throw error
       } finally {
         if (this.#epoch === epoch && JSON.stringify([this.#state, this.#providers, this.#startup]) !== previous) {
+          this.#revision++
           for (const listener of this.#listeners) {
             try {
               listener()
@@ -162,6 +177,31 @@ export class RemoteTerminalProviderClient {
     })
     this.#read = { epoch, promise }
     return promise
+  }
+
+  /** Use only a fresh catalog from the pinned owner and reject changes during projection. */
+  async recoverModelList(request: NativeManagedModelListRequest): Promise<unknown | undefined> {
+    const epoch = this.#epoch
+    try {
+      await this.refresh()
+      if (this.#closed || this.#suspended || this.#epoch !== epoch || this.#state !== 'available') return undefined
+      const provider = this.#providers.find(item => item.providerId === request.providerId)
+      if (!provider) return undefined
+      const revision = this.#revision
+      const list = nativeManagedModelList({ owns: id => id === provider.providerId, catalog: async () => [provider] })
+      const result = await list(request)
+      if (result === undefined) return undefined
+      // Each refresh performs the pinned endpoint/scope/generation checks before
+      // and after its RPC. Never answer from the sticky known-provider set alone.
+      await this.refresh()
+      if (
+        this.#closed || this.#suspended || this.#epoch !== epoch || this.#state !== 'available'
+        || this.#revision !== revision || !this.#providers.some(item => item.providerId === request.providerId)
+      ) return undefined
+      return result
+    } catch {
+      return undefined
+    }
   }
 
   /** Retire old leases and in-flight results; no request is replayed to a replacement owner. */
