@@ -185,7 +185,7 @@ export class ChannelConversationConsumer {
       access: this.input.access,
       sessionClaims: this.sessionClaims,
       sourceFence: this.sourceFence,
-      creationOverrides: () => this.creationDefaults.read().settings,
+      creationDefaults: () => this.creationDefaults.read(),
       signal: this.lifetime.signal,
       wake: () => void this.pump(),
       notify: (event, text, id) => this.commandReply(id, event, text),
