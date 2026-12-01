@@ -53,6 +53,7 @@ export interface CodexConfigurationAuthority {
 /** Supplemental settings share the production app-server; paths and secrets never become plugin contracts. */
 export class CodexChatConfiguration {
   private records: Record<string, Configuration> = {}
+  private persistedRecords: Record<string, Configuration> = {}
   private readonly observations = new Map<string, { revision: number; value: Record<string, unknown> }>()
   private observationGeneration = 0
   private readonly active = new Set<string>()
@@ -379,6 +380,7 @@ export class CodexChatConfiguration {
         ) {
           throw new Error('INVALID_CHAT_CONFIGURATION')
         }
+        service.persistedRecords[id] = structuredClone(row) as unknown as Configuration
         service.records[id] = { ...row, application: 'unknown' } as unknown as Configuration
       }
     } catch (error) {
@@ -419,8 +421,12 @@ export class CodexChatConfiguration {
   private async save(id: string, value: Configuration, guard?: () => boolean | Promise<boolean>) {
     const task = this.tail.then(async () => {
       if (guard && !await guard()) throw new Error('CHAT_CONFIGURATION_CHANGED')
-      const next = { ...this.records, [id]: value }, temporary = `${this.authority.file}.${randomUUID()}.tmp`
-      const schema = Object.values(next).some(record => record.projectAssociation === 'pending')
+      const next = { ...this.records, [id]: value }
+      // Reloaded records are untrusted in memory, but writing another session
+      // must not rewrite their persisted reconciliation state.
+      const persisted = { ...this.persistedRecords, [id]: structuredClone(value) }
+      const temporary = `${this.authority.file}.${randomUUID()}.tmp`
+      const schema = Object.values(persisted).some(record => record.projectAssociation === 'pending')
         ? 'cordisx.codex-chat-configuration/v2'
         : 'cordisx.codex-chat-configuration/v1'
       await mkdir(path.dirname(temporary), { recursive: true, mode: 0o700 })
@@ -428,12 +434,13 @@ export class CodexChatConfiguration {
       try {
         await writeFile(
           temporary,
-          JSON.stringify({ schema, records: next }) + '\n',
+          JSON.stringify({ schema, records: persisted }) + '\n',
           { mode: 0o600, flag: 'wx' },
         )
         if (guard && !await guard()) throw new Error('CHAT_CONFIGURATION_CHANGED')
         await rename(temporary, this.authority.file)
         this.records = next
+        this.persistedRecords = persisted
         committed = true
       } finally {
         // Once rename succeeded the association is committed; a temporary-file
