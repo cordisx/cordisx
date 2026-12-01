@@ -29,6 +29,32 @@ describe('user-owned chat execution preferences', () => {
     services.push(reopened)
     expect(reopened.read('local', 'chat')).toMatchObject({ application: 'unknown', code: 'NATIVE_EFFECT_UNCERTAIN' })
   })
+  it('retains an uncertain effect across unrelated acknowledgements, observations, and settings edits', async () => {
+    const { service, file, configPath } = await fixture()
+    const first = await service.prepare('turn/start', { threadId: 'chat' })
+    const second = await service.prepare('turn/start', { threadId: 'chat' })
+    await service.uncertain(first.captureId!)
+    await service.complete(second.captureId!, true, { turn: { id: 'other-turn' } })
+    await service.observe('chat', { cwd: '/tmp', sandbox: { type: 'dangerFullAccess' } })
+    await expect(service.set('local', 'chat', { execution: 'full-access' }, 0)).rejects.toThrow(
+      'NATIVE_EFFECT_UNCERTAIN',
+    )
+    expect(service.read('local', 'chat')).toMatchObject({ application: 'unknown', code: 'NATIVE_EFFECT_UNCERTAIN' })
+    const reopened = await ChatExecutionPreferences.open({ file, configPath, appId: 'codex', profileId: 'default' })
+    services.push(reopened)
+    expect(reopened.read('local', 'chat')).toMatchObject({ application: 'unknown', code: 'NATIVE_EFFECT_UNCERTAIN' })
+  })
+  it('records an uncertain effect even if a newer settings revision was saved first', async () => {
+    const { service } = await fixture()
+    const prepared = await service.prepare('turn/start', { threadId: 'chat' })
+    await service.set('local', 'chat', { execution: 'read-only' }, 0)
+    await service.uncertain(prepared.captureId!)
+    expect(service.read('local', 'chat')).toMatchObject({
+      revision: 1,
+      application: 'unknown',
+      code: 'NATIVE_EFFECT_UNCERTAIN',
+    })
+  })
   it('persists a confirmed model selection and its uncertain replacement per thread', async () => {
     const { service, file, configPath } = await fixture()
     await service.recordModelSelection('chat', { providerId: 'provider', model: 'model' })

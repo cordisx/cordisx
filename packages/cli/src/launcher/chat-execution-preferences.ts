@@ -192,6 +192,10 @@ export class ChatExecutionPreferences {
     const current = this.records.records[key(hostId, threadId)]
     return current === undefined ? undefined : structuredClone(current)
   }
+  hasUncertainNativeEffect(hostId: string, threadId: string) {
+    if (!identity(hostId) || !identity(threadId)) return false
+    return this.records.records[key(hostId, threadId)]?.code === 'NATIVE_EFFECT_UNCERTAIN'
+  }
   async recordModelSelection(
     threadId: string,
     selection?: { providerId: string; model: string } | null,
@@ -241,6 +245,7 @@ export class ChatExecutionPreferences {
     return this.mutate(() => {
       const id = key(hostId, threadId)
       const current = this.records.records[id]
+      if (current?.code === 'NATIVE_EFFECT_UNCERTAIN') throw new Error('NATIVE_EFFECT_UNCERTAIN')
       if ((current?.revision ?? 0) !== expectedRevision) throw new Error('REVISION_CONFLICT')
       // Editing an existing chat never captures today's defaults retroactively.
       const next: ChatExecutionRecord = {
@@ -311,8 +316,10 @@ export class ChatExecutionPreferences {
       if (current) {
         await this.mutate(() => {
           const record = this.records.records[key('local', current.threadId)]!
-          record.application = 'restricted'
-          record.code = error instanceof Error ? error.message : 'EXECUTION_UNAVAILABLE'
+          if (record.code !== 'NATIVE_EFFECT_UNCERTAIN') {
+            record.application = 'restricted'
+            record.code = error instanceof Error ? error.message : 'EXECUTION_UNAVAILABLE'
+          }
         })
       }
       throw error
@@ -458,11 +465,22 @@ export class ChatExecutionPreferences {
           revision: 0,
           application: 'unknown',
         }
+      // An uncertain effect is independent of a newer settings revision and
+      // cannot be cleared by an unrelated acknowledgement or observation.
+      if (uncertain) {
+        record.application = 'unknown'
+        record.code = 'NATIVE_EFFECT_UNCERTAIN'
+        this.records.records[id] = record
+        return
+      }
+      const unresolved = record.code === 'NATIVE_EFFECT_UNCERTAIN'
       // An old acknowledgement cannot apply a newer saved selection.
       if (current && current.revision !== capture.revision) return
       if (!accepted) {
-        record.application = uncertain ? 'unknown' : 'restricted'
-        record.code = uncertain ? 'NATIVE_EFFECT_UNCERTAIN' : 'NATIVE_EXECUTION_REJECTED'
+        if (!unresolved) {
+          record.application = 'restricted'
+          record.code = 'NATIVE_EXECUTION_REJECTED'
+        }
       } else {
         const effective = { ...record.effective }
         for (
@@ -512,8 +530,10 @@ export class ChatExecutionPreferences {
           ? { ...record.capturedDefaults, ...record.pendingCreation }
           : capture.settings
         record.submittedSettings = requested
-        record.application = executionSettingsMatch(requested, effective) ? 'applied' : 'submitted'
-        delete record.code
+        if (!unresolved) {
+          record.application = executionSettingsMatch(requested, effective) ? 'applied' : 'submitted'
+          delete record.code
+        }
       }
       this.records.records[id] = record
     })
@@ -563,7 +583,7 @@ export class ChatExecutionPreferences {
         record.capturedDefaults = { ...record.capturedDefaults, ...observedExecutionSettings(effective) }
       }
       if (
-        record.application !== 'saved'
+        record.application !== 'saved' && record.code !== 'NATIVE_EFFECT_UNCERTAIN'
         && executionSettingsMatch(
           record.submittedSettings ?? { ...record.pendingCreation, ...record.override },
           effective,

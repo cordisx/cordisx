@@ -64,6 +64,10 @@ export class CodexChatConfiguration {
   private closed = false
   private readonly pending = new Set<Promise<unknown>>()
   private constructor(private readonly authority: CodexConfigurationAuthority) {}
+  private hasUncertainNativeWrite(threadId: string) {
+    return this.uncertainNativeWrites.has(threadId)
+      || this.authority.preferences.hasUncertainNativeEffect('local', threadId)
+  }
   catalog() {
     return this.authority.catalog?.() ?? Promise.resolve([])
   }
@@ -117,7 +121,7 @@ export class CodexChatConfiguration {
   }
   /** Read a completed source's project without resuming or otherwise changing its native session. */
   async observedProjectForHandoff(threadId: string) {
-    if (this.closed || this.confirmingProjects.has(threadId)) return undefined
+    if (this.closed || this.confirmingProjects.has(threadId) || this.hasUncertainNativeWrite(threadId)) return undefined
     const saved = this.records[threadId] && structuredClone(this.records[threadId])
     if (saved && saved.application !== 'applied') return undefined
     const result = object(await this.authority.request('thread/read', { threadId, includeTurns: false }))
@@ -131,7 +135,7 @@ export class CodexChatConfiguration {
         saved.project.cwd !== thread.cwd || !await this.membership(threadId, projectId)
       )
     ) return undefined
-    if (!isDeepStrictEqual(this.records[threadId], saved)) return undefined
+    if (this.hasUncertainNativeWrite(threadId) || !isDeepStrictEqual(this.records[threadId], saved)) return undefined
     return { projectId, cwd: thread.cwd }
   }
   async bindAgentCreatedProject(
@@ -143,7 +147,7 @@ export class CodexChatConfiguration {
   ) {
     if (
       this.confirmingProjects.has(threadId) || this.active.has(threadId) || this.nativeWriters.has(threadId)
-      || this.uncertainNativeWrites.has(threadId)
+      || this.hasUncertainNativeWrite(threadId)
     ) return false
     this.confirmingProjects.add(threadId)
     this.active.add(threadId)
@@ -226,7 +230,8 @@ export class CodexChatConfiguration {
   ) {
     const saved = this.records[threadId]
     if (
-      this.confirmingProjects.has(threadId) || saved?.projectAssociation === 'pending'
+      this.confirmingProjects.has(threadId) || this.hasUncertainNativeWrite(threadId)
+      || saved?.projectAssociation === 'pending'
       || !saved?.project || !['applied', 'unknown'].includes(saved.application) || saved.project.projectId !== projectId
       || saved.project.cwd !== cwd
     ) return false
@@ -239,14 +244,14 @@ export class CodexChatConfiguration {
       && (thread.model ?? observed.model) === selection.model
       && projectMatches(project, native, this.authority.sandboxAuxiliaryRoot)
       && await this.membership(threadId, projectId, { 'openai/threadId': source, 'openai/turnId': turn })
-      && isDeepStrictEqual(this.records[threadId], saved)
+      && !this.hasUncertainNativeWrite(threadId) && isDeepStrictEqual(this.records[threadId], saved)
   }
   async bindCreatedProject(
     threadId: string,
     projectId: string,
     beforeEffect: () => Promise<boolean> = async () => true,
   ) {
-    if (this.uncertainNativeWrites.has(threadId)) return false
+    if (this.hasUncertainNativeWrite(threadId)) return false
     // A newly created headless thread may not have a rollout until its first
     // turn. If thread/start already confirmed the exact project and sandbox,
     // adopt that observation instead of changing the still-empty thread.
@@ -274,12 +279,13 @@ export class CodexChatConfiguration {
   async verifiedProjectSandbox(threadId: string, effective: Record<string, unknown>) {
     const saved = this.records[threadId] && structuredClone(this.records[threadId])
     if (
-      this.confirmingProjects.has(threadId) || saved?.projectAssociation === 'pending'
+      this.confirmingProjects.has(threadId) || this.hasUncertainNativeWrite(threadId)
+      || saved?.projectAssociation === 'pending'
       || !saved?.project || !this.authority.headlessProjects
       || !projectMatches(saved.project, effective, this.authority.sandboxAuxiliaryRoot)
     ) return false
     return await this.membership(threadId, saved.project.projectId)
-      && isDeepStrictEqual(this.records[threadId], saved)
+      && !this.hasUncertainNativeWrite(threadId) && isDeepStrictEqual(this.records[threadId], saved)
       && isDeepStrictEqual(this.authority.preferences.read('local', threadId)?.effective, effective)
   }
   /** Preserve a verified project on a confirmed, still-unbound continuation. */
@@ -289,6 +295,7 @@ export class CodexChatConfiguration {
     effective: { cwd: unknown; sandbox: unknown },
     available: () => boolean,
   ) {
+    if (this.hasUncertainNativeWrite(source) || this.hasUncertainNativeWrite(destination)) return false
     const saved = this.records[source] && structuredClone(this.records[source])
     if (!saved?.project || !this.authority.headlessProjects) return true
     const actual = this.authority.preferences.read('local', source)?.effective
@@ -318,10 +325,12 @@ export class CodexChatConfiguration {
         },
         () =>
           available() && !this.records[destination] && isDeepStrictEqual(this.records[source], saved)
+          && !this.hasUncertainNativeWrite(source) && !this.hasUncertainNativeWrite(destination)
           && isDeepStrictEqual(this.authority.preferences.read('local', source)?.effective, actual)
           && isDeepStrictEqual(this.authority.preferences.read('local', destination), target),
       )
-      return available() && isDeepStrictEqual(this.records[source], saved)
+      return available() && !this.hasUncertainNativeWrite(source) && !this.hasUncertainNativeWrite(destination)
+        && isDeepStrictEqual(this.records[source], saved)
         && isDeepStrictEqual(this.authority.preferences.read('local', source)?.effective, actual)
         && isDeepStrictEqual(this.authority.preferences.read('local', destination), target)
     } catch {
@@ -471,7 +480,7 @@ export class CodexChatConfiguration {
     if (thread.id !== id) throw new Error('SESSION_NOT_FOUND')
     let settings = this.observations.get(id)?.value ?? {}
     if (
-      !this.hydrating.has(id) && !this.uncertainNativeWrites.has(id) && object(thread.status).type === 'idle'
+      !this.hydrating.has(id) && !this.hasUncertainNativeWrite(id) && object(thread.status).type === 'idle'
       && (!this.observations.has(id) && this.records[id] !== undefined
           && (thread.model === undefined || thread.sandbox === undefined)
         || settings.model === undefined && thread.model === undefined
@@ -696,7 +705,7 @@ export class CodexChatConfiguration {
         : await this.authority.guard?.(operation, { ...args, ...(id ? { sessionId: id } : {}) }, metadata)
       if (guard !== undefined) return guard
       if (id && this.confirmingProjects.has(id)) throw new Error('PROJECT_ASSOCIATION_UNCONFIRMED')
-      if (id && operation.endsWith('-set') && this.uncertainNativeWrites.has(id)) {
+      if (id && operation.endsWith('-set') && this.hasUncertainNativeWrite(id)) {
         throw new Error('NATIVE_EFFECT_UNCERTAIN')
       }
       if (id && this.records[id]?.projectAssociation === 'pending') {
@@ -804,14 +813,14 @@ export class CodexChatConfiguration {
         next,
         async () =>
           this.active.has(id!) && !this.confirmingProjects.has(id!) && !this.nativeWriters.has(id!)
-          && !this.uncertainNativeWrites.has(id!)
+          && !this.hasUncertainNativeWrite(id!)
           && isDeepStrictEqual(this.records[id!] ?? { revision: 0, application: 'unknown' }, current)
           && (!beforeEffect || await beforeEffect()),
       )
       const before = this.observations.get(id!)?.revision ?? 0
       try {
         if (beforeEffect && !await beforeEffect()) throw new Error('CHANNEL_CHANGE_REVOKED')
-        if (this.uncertainNativeWrites.has(id!)) throw new Error('NATIVE_EFFECT_UNCERTAIN')
+        if (this.hasUncertainNativeWrite(id!)) throw new Error('NATIVE_EFFECT_UNCERTAIN')
         if (operation === 'project-set' && !this.authority.headlessProjects) {
           toolResult(
             await this.authority.tool!({
