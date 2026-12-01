@@ -856,6 +856,7 @@ describe('native provider selection client', () => {
         scope: { ...scope, threadId: 'thread-1', composerId: 'composer-1' },
         idle: true,
         effective: { providerId: 'a', model: 'a-model' },
+        nativeControlSignature: 'fixture-control',
       }
       h.setAuthority(initial)
       const read = deferred<NativeProviderSelectionProjection>()

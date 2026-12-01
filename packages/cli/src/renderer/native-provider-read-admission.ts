@@ -25,7 +25,8 @@ export const sameNativeSubmissionScope = (left: NativeSubmissionScope, right: Na
   && left.composerId === right.composerId
 
 export function nativeReadControlSignature(control: NativeModelSelectionControl | undefined): string | undefined {
-  return control && JSON.stringify([control.reasoningEffort, control.serviceTierKnown, control.serviceTier])
+  return control
+    && JSON.stringify([control.model, control.reasoningEffort, control.serviceTierKnown, control.serviceTier])
 }
 
 export const validNativeOperationToken = (value: unknown): value is string =>
@@ -97,6 +98,7 @@ export class NativeProviderReadAdmission {
       reads.some(operation => !operation.read || !operation.settled) || intent.intent !== 'ordinary-send'
       || !before.idle
       || !before.scope.threadId || intent.threadId !== before.scope.threadId
+      || before.scope.composerId !== undefined && before.nativeControlSignature === undefined
       || !before.effective || !projection.effective || projection.pending !== undefined
       || before.effective.providerId !== projection.effective.providerId
       || before.effective.model !== projection.effective.model

@@ -1,0 +1,107 @@
+import { JSDOM } from 'jsdom'
+import { describe, expect, it, vi } from 'vitest'
+import { locateNativeModelSelectionControl } from '../packages/cli/src/renderer/adapter/native-model-provider-seat.js'
+import { nativeProviderSelectionAuthority } from '../packages/cli/src/renderer/native-provider-selection-authority.js'
+import {
+  NativeProviderSelectionClient,
+  type NativeProviderSelectionCommandChannel,
+  type NativeProviderSelectionProjection,
+} from '../packages/cli/src/renderer/native-provider-selection-client.js'
+import { composer } from './fixtures/native-model-provider-composer.js'
+
+const scope = {
+  targetId: 'target',
+  rendererGeneration: 'renderer',
+  navigationGeneration: 1,
+  composerId: 'composer',
+  threadId: 'thread',
+}
+const action = {
+  target: 'local',
+  thread: 'thread',
+  response: false,
+  followUp: 'local',
+  followUpThread: 'thread',
+  defaultAction: 'steer',
+  explicitAction: undefined,
+  edit: undefined,
+  promptOverride: false,
+}
+const projection: NativeProviderSelectionProjection = {
+  available: true,
+  revision: 1,
+  effective: { providerId: 'provider-a', model: 'model-a' },
+}
+
+async function fixture(controlAvailable: boolean) {
+  const dom = new JSDOM('<!doctype html><body></body>', { url: 'app://-/index.html' })
+  const { trigger } = composer(dom.window.document, 'thread')
+  // The old visible trigger can be detached before the transport publishes new state.
+  const staleVisibleTrigger = dom.window.document.createElement('button')
+  const state = { available: true, busy: false, modelProvider: 'provider-a', model: 'model-a' }
+  const authority = () =>
+    nativeProviderSelectionAuthority({
+      scope,
+      state,
+      turnBusy: false,
+      control: controlAvailable ? locateNativeModelSelectionControl(trigger) : undefined,
+      visibleTrigger: staleVisibleTrigger,
+    })
+  const channel = {
+    selectionRead: vi.fn(async () => projection),
+    submissionPrepare: vi.fn(async () => ({ status: 'pass-through' as const })),
+  } as unknown as NativeProviderSelectionCommandChannel
+  const client = new NativeProviderSelectionClient(channel, authority, vi.fn(), vi.fn(async () => {}))
+  await client.refresh()
+  return { dom, trigger, authority, channel, client }
+}
+
+describe('native selection read admission', () => {
+  it('fences a changed native model while the transport still reports the old model', async () => {
+    const h = await fixture(true)
+    try {
+      const before = h.authority()
+      let finish!: (value: NativeProviderSelectionProjection) => void
+      vi.mocked(h.channel.selectionRead).mockReturnValueOnce(
+        new Promise(resolve => {
+          finish = resolve
+        }),
+      )
+      const refresh = h.client.refresh()
+      const send = h.client.submitHook(action)
+      const props = (h.trigger as any).__reactFiber$test.return.memoizedProps
+      props.model = 'model-b'
+      const after = h.authority()
+      expect(after.effective).toEqual(before.effective)
+      expect(after.nativeControlSignature).not.toBe(before.nativeControlSignature)
+      finish(projection)
+      await refresh
+      expect(await send).toEqual({ allow: false })
+      expect(h.channel.submissionPrepare).not.toHaveBeenCalled()
+    } finally {
+      h.client.dispose()
+      h.dom.window.close()
+    }
+  })
+
+  it('does not treat an unreadable native control as an unchanged real composer', async () => {
+    const h = await fixture(false)
+    try {
+      expect(h.authority().nativeControlSignature).toBeUndefined()
+      let finish!: (value: NativeProviderSelectionProjection) => void
+      vi.mocked(h.channel.selectionRead).mockReturnValueOnce(
+        new Promise(resolve => {
+          finish = resolve
+        }),
+      )
+      const refresh = h.client.refresh()
+      expect(await h.client.submitHook(action)).toEqual({ allow: false })
+      finish(projection)
+      await refresh
+      expect(h.channel.submissionPrepare).not.toHaveBeenCalled()
+    } finally {
+      h.client.dispose()
+      h.dom.window.close()
+    }
+  })
+})
