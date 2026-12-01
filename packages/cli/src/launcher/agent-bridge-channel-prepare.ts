@@ -1,4 +1,4 @@
-import { type ChatExecutionSettings, nativeExecutionStart } from '../chat-execution-settings.js'
+import { type ChatExecutionSettings, executionSettingsMatch, nativeExecutionStart } from '../chat-execution-settings.js'
 import { type ContinuationConfiguration, continuationStartMatches } from './channel-continuation-config.js'
 import type { AgentBridgeCodexAuthority } from './agent-bridge.js'
 
@@ -11,6 +11,7 @@ export interface ChannelPreparedCodexRequest {
   readonly model: string
   readonly projectId: string
   readonly execution: ChatExecutionSettings
+  readonly fullAccessProject?: true
   readonly serviceTier?: 'priority' | 'default' | null
   readonly source?: ContinuationConfiguration
 }
@@ -24,6 +25,13 @@ export type ChannelCodexPrepare = (
   allowed: () => Promise<boolean>,
   current: () => boolean,
 ) => Promise<ChannelPreparedCodexResult>
+
+export type ChannelProjectBind = (
+  threadId: string,
+  projectId: string,
+  beforeEffect?: () => Promise<boolean>,
+  fullAccess?: true,
+) => Promise<boolean>
 
 /** Create only an idle target; the Channel owner commits its binding before any business turn. */
 export async function prepareChannelCodexSession(input: {
@@ -53,6 +61,9 @@ export async function prepareChannelCodexSession(input: {
     const project = await authority.prepareProject(request.projectId, request.execution.execution === 'read-only')
     if (!await allowed()) return { state: 'failed', code: 'RUNTIME_SWITCH_AUTHORITY_CHANGED' }
     const execution = nativeExecutionStart(request.execution)
+    if (request.fullAccessProject && (request.source || request.execution.execution !== 'full-access')) {
+      return { state: 'failed', code: 'EXECUTION_AUTHORITY_UNAVAILABLE' }
+    }
     if (request.source?.permissions) delete execution.sandbox
     const tools = authority.preparationTools?.(request.operationId)
     started = true
@@ -60,6 +71,9 @@ export async function prepareChannelCodexSession(input: {
       await authority.nativeRequest('thread/start', {
         ...execution,
         ...project,
+        ...(request.fullAccessProject
+          ? { sandbox: execution.sandbox, config: object(execution.config) }
+          : {}),
         ...(request.source?.permissions ? { permissions: request.source.permissions } : {}),
         ...(request.source?.approvalsReviewer ? { approvalsReviewer: request.source.approvalsReviewer } : {}),
         ...(request.serviceTier !== undefined
@@ -77,6 +91,16 @@ export async function prepareChannelCodexSession(input: {
     if (!await allowed()) return { state: 'unknown', code: 'RUNTIME_SWITCH_AUTHORITY_CHANGED', sessionId }
     if (
       result.modelProvider !== request.providerId || result.model !== request.model
+      || request.fullAccessProject && (
+          result.cwd !== project.cwd || result.activePermissionProfile !== null
+          || !executionSettingsMatch({
+            execution: 'full-access',
+            ...(request.execution.approval === undefined ? {} : { approval: request.execution.approval }),
+            ...(request.execution.networkAccess === undefined
+              ? {}
+              : { networkAccess: request.execution.networkAccess }),
+          }, result)
+        )
       || request.source && !continuationStartMatches(result, {
           ...request.source,
           providerId: request.providerId,
@@ -85,7 +109,10 @@ export async function prepareChannelCodexSession(input: {
           serviceTier: request.serviceTier === undefined ? request.source.serviceTier : request.serviceTier,
         })
     ) return { state: 'unknown', code: 'NATIVE_CONFIGURATION_UNCONFIRMED', sessionId }
-    if (!await authority.bindCreatedProject(sessionId, request.projectId, allowed) || !await allowed()) {
+    const bound = request.fullAccessProject
+      ? await authority.bindCreatedProject(sessionId, request.projectId, allowed, true)
+      : await authority.bindCreatedProject(sessionId, request.projectId, allowed)
+    if (!bound || !await allowed()) {
       return { state: 'unknown', code: 'PROJECT_ASSOCIATION_UNCONFIRMED', sessionId }
     }
     return { state: 'prepared', sessionId }

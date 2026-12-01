@@ -62,6 +62,7 @@ import { configuredSecret } from './agent-bridge-secret.js'
 import {
   type ChannelCodexPrepare,
   type ChannelPreparedCodexRequest,
+  type ChannelProjectBind,
   prepareChannelCodexSession,
 } from './agent-bridge-channel-prepare.js'
 import {
@@ -113,7 +114,7 @@ export interface AgentBridgeCodexAuthority {
   observedDispatch?(operationId: string, threadId: string, turnId?: string): void
   preparationTools?(operationId: string): readonly unknown[] | undefined
   prepareProject?(projectId: string, readOnly?: boolean): Promise<Record<string, unknown>>
-  bindCreatedProject?(threadId: string, projectId: string, beforeEffect?: () => Promise<boolean>): Promise<boolean>
+  bindCreatedProject?: ChannelProjectBind
 }
 
 export interface AgentBridgeBinding {

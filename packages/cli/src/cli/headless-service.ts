@@ -584,8 +584,8 @@ export async function startHeadlessService(input: {
               if (!chatConfiguration) throw new Error('PROJECT_AUTHORITY_UNAVAILABLE')
               return await chatConfiguration.prepareProject(projectId, readOnly)
             },
-            bindCreatedProject: async (threadId, projectId, beforeEffect) =>
-              await chatConfiguration?.bindCreatedProject(threadId, projectId, beforeEffect) ?? false,
+            bindCreatedProject: async (threadId, projectId, beforeEffect, fullAccess) =>
+              await chatConfiguration?.bindCreatedProject(threadId, projectId, beforeEffect, fullAccess) ?? false,
             nativeRequest: async (method, params, next) => {
               const release = guardNativeSource?.(method, params)
               let effectPossible = false, settled = false
