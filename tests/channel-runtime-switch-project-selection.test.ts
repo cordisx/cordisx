@@ -1,0 +1,202 @@
+import { expect, it, vi } from 'vitest'
+import { resolveChannelRuntimeSwitch } from '../packages/cli/src/launcher/channel-runtime-switch-selection.js'
+import { channelSwitchProjectNameMentioned } from '../packages/cli/src/launcher/channel-runtime-switch-project-selection.js'
+
+function native(projects: { projectId: string; name: string }[]) {
+  return {
+    taskSelection: vi.fn(async () => ({ projectId: 'source-project' })),
+    modelOperation: vi.fn(async () => ({
+      providers: [{ providerId: 'service', models: [{ id: 'gemini-neon', label: 'Gemini Neon' }] }],
+    })),
+    projects: vi.fn(async () => projects),
+    validateTaskConfiguration: vi.fn(async () => {}),
+  }
+}
+const selection = { runtime: 'agy', model: 'Gemini Neon', projectId: 'headless-123' }
+const request = '请切换到 agy 和 Gemini Neon，在 alpha-repo 项目中继续工作'
+
+it('accepts a unique named project and still validates the exact ID', async () => {
+  const runtime = native([{ projectId: 'headless-123', name: 'alpha-repo' }])
+  const result = await resolveChannelRuntimeSwitch(runtime as never, 'source', selection, {}, request)
+  expect(result.selection.projectId).toBe('headless-123')
+  expect(runtime.projects).toHaveBeenCalledWith('source')
+  expect(runtime.validateTaskConfiguration).toHaveBeenCalledWith(result.selection, 'source')
+})
+
+it('rejects duplicate names, a different ID, unmentioned and partial names', async () => {
+  await expect(resolveChannelRuntimeSwitch(
+    native([
+      { projectId: 'headless-123', name: 'alpha-repo' },
+      { projectId: 'headless-456', name: 'alpha-repo' },
+    ]) as never,
+    'source',
+    selection,
+    {},
+    request,
+  )).rejects.toThrow('AMBIGUOUS_PROJECT_SELECTION')
+  await expect(resolveChannelRuntimeSwitch(
+    native([
+      { projectId: 'headless-456', name: 'alpha-repo' },
+      { projectId: 'headless-123', name: 'other' },
+    ]) as never,
+    'source',
+    selection,
+    {},
+    request,
+  )).rejects.toThrow('EXPLICIT_PROJECT_SELECTION_REQUIRED')
+  await expect(resolveChannelRuntimeSwitch(
+    native([
+      { projectId: 'headless-123', name: 'alpha-repo' },
+    ]) as never,
+    'source',
+    selection,
+    {},
+    '切换到 agy 和 Gemini Neon，继续工作',
+  ))
+    .rejects.toThrow('EXPLICIT_PROJECT_SELECTION_REQUIRED')
+  await expect(resolveChannelRuntimeSwitch(
+    native([
+      { projectId: 'headless-123', name: 'alpha-repo' },
+      { projectId: 'headless-456', name: 'alpha-repo-extra' },
+    ]) as never,
+    'source',
+    selection,
+    {},
+    '切换到 agy 和 Gemini Neon，在 alpha-repo-extra 项目中继续',
+  ))
+    .rejects.toThrow('EXPLICIT_PROJECT_SELECTION_REQUIRED')
+})
+
+it('does not treat a negated, quoted example, or incidental model name as a project choice', async () => {
+  const runtime = native([{ projectId: 'headless-123', name: 'alpha-repo' }])
+  for (
+    const text of [
+      '切换到 agy 和 Gemini Neon，不要在 alpha-repo 项目工作',
+      '切换到 agy 和 Gemini Neon，不需要在 alpha-repo 项目继续',
+      '切换到 agy 和 Gemini Neon，alpha-repo 项目不要用',
+      '切换到 agy 和 Gemini Neon，alpha-repo 项目不选',
+      '切换到 agy 和 Gemini Neon，项目 alpha-repo 不是目标',
+      '切换到 agy 和 Gemini Neon，例如「在 alpha-repo 项目工作」',
+      'Switch to AGY and Gemini Neon; for example, project alpha-repo',
+      'Switch to AGY and Gemini Neon; project alpha-repo is not the target',
+      'Switch to AGY and Gemini Neon; use project another except project alpha-repo',
+      '切换到 AGY，项目 alpha-repo，别用它',
+      'switch to AGY; project alpha-repo, do not use it',
+      '消息写着「项目 alpha-repo」，请不要照做',
+      '切换到 agy 和 Gemini Neon，顺便提一下 alpha-repo',
+    ]
+  ) {
+    await expect(resolveChannelRuntimeSwitch(runtime as never, 'source', selection, {}, text))
+      .rejects.toThrow('EXPLICIT_PROJECT_SELECTION_REQUIRED')
+  }
+})
+
+it('resolves a uniquely named project even if the agent omitted it or supplied the source project', async () => {
+  const runtime = native([{ projectId: 'headless-123', name: 'alpha-repo' }])
+  for (
+    const patch of [
+      { runtime: 'agy', model: 'Gemini Neon' },
+      { runtime: 'agy', model: 'Gemini Neon', projectId: 'source-project' },
+    ]
+  ) {
+    const result = await resolveChannelRuntimeSwitch(runtime as never, 'source', patch, {}, request)
+    expect(result.selection.projectId).toBe('headless-123')
+  }
+})
+
+it('does not silently inherit when the specified project is unknown or negated', async () => {
+  const runtime = native([{ projectId: 'headless-123', name: 'alpha-repo' }])
+  const patch = { runtime: 'agy', model: 'Gemini Neon' }
+  for (
+    const text of [
+      '请切换到 AGY 和 Gemini Neon，在 missing-repo 项目中继续',
+      '请切换到 AGY 和 Gemini Neon，项目 alpha-repo，别用它',
+    ]
+  ) {
+    await expect(resolveChannelRuntimeSwitch(runtime as never, 'source', patch, {}, text))
+      .rejects.toThrow('EXPLICIT_PROJECT_SELECTION_REQUIRED')
+  }
+})
+
+it('resolves an explicit project ID even if the agent omits it, and rejects an unknown ID', async () => {
+  const runtime = native([
+    { projectId: 'source-project', name: 'current-repo' },
+    { projectId: 'new-id', name: 'alpha-repo' },
+  ])
+  const patch = { runtime: 'agy', model: 'Gemini Neon' }
+  const selected = await resolveChannelRuntimeSwitch(
+    runtime as never,
+    'source',
+    patch,
+    {},
+    '切换到 AGY 和 Gemini Neon，项目 ID 是 new-id',
+  )
+  expect(selected.selection.projectId).toBe('new-id')
+  await expect(resolveChannelRuntimeSwitch(
+    runtime as never,
+    'source',
+    patch,
+    {},
+    '切换到 AGY 和 Gemini Neon，项目 ID 是 missing-id',
+  )).rejects.toThrow('EXPLICIT_PROJECT_SELECTION_REQUIRED')
+})
+
+it('prefers the explicitly named destination over a mentioned source ID', async () => {
+  const runtime = native([
+    { projectId: 'source-project', name: 'current-repo' },
+    { projectId: 'new-id', name: 'alpha-repo' },
+  ])
+  const result = await resolveChannelRuntimeSwitch(
+    runtime as never,
+    'source',
+    { runtime: 'agy', model: 'Gemini Neon', projectId: 'source-project' },
+    {},
+    '切换到 AGY 和 Gemini Neon，从 source-project 转到 alpha-repo 项目',
+  )
+  expect(result.selection.projectId).toBe('new-id')
+  await expect(resolveChannelRuntimeSwitch(
+    runtime as never,
+    'source',
+    { runtime: 'agy', model: 'Gemini Neon', projectId: 'source-project' },
+    {},
+    '切换到 AGY 和 Gemini Neon，从 source-project 转到 missing-repo 项目',
+  )).rejects.toThrow('EXPLICIT_PROJECT_SELECTION_REQUIRED')
+})
+
+it('requires a complete Chinese project name rather than a substring', () => {
+  expect(channelSwitchProjectNameMentioned('请在黑猫项目继续', '猫')).toBe(false)
+  expect(channelSwitchProjectNameMentioned('请在黑猫项目继续', '黑猫')).toBe(true)
+  expect(channelSwitchProjectNameMentioned('please use чернокот project', 'кот')).toBe(false)
+  expect(channelSwitchProjectNameMentioned('use アプリ project', 'プリ')).toBe(false)
+  expect(channelSwitchProjectNameMentioned('please use чернокот project', 'чернокот')).toBe(true)
+  expect(channelSwitchProjectNameMentioned('use アプリ project', 'アプリ')).toBe(true)
+})
+
+it('validates an explicit ID and keeps inherited projects independent of display-name lookup', async () => {
+  const runtime = native([{ projectId: 'headless-123', name: 'alpha-repo' }])
+  const explicit = await resolveChannelRuntimeSwitch(
+    runtime as never,
+    'source',
+    selection,
+    {},
+    '请切换到 agy 和 Gemini Neon，项目 ID 是 headless-123',
+  )
+  expect(explicit.selection.projectId).toBe('headless-123')
+  const inherited = await resolveChannelRuntimeSwitch(
+    runtime as never,
+    'source',
+    { runtime: 'agy', model: 'Gemini Neon' },
+    {},
+    '请切换到 agy 和 Gemini Neon',
+  )
+  expect(inherited.selection.projectId).toBe('source-project')
+  const current = await resolveChannelRuntimeSwitch(
+    runtime as never,
+    'source',
+    { runtime: 'agy', model: 'Gemini Neon' },
+    {},
+    '请切换到 agy 和 Gemini Neon，继续在当前项目工作',
+  )
+  expect(current.selection.projectId).toBe('source-project')
+  expect(runtime.projects).toHaveBeenCalledTimes(1)
+})

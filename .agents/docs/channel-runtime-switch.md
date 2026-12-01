@@ -39,6 +39,11 @@ should end its current turn. The Host verifies the original incoming request
 and permissions independently. `channel_runtime_switch_status` and `/runtime
 status [operation-id]` read the requesting user's current result.
 
+For a natural-language request that names a project, the Host resolves a unique
+name or an explicit project ID against the current project directory. The sender
+must also have permission to select it. The Host rechecks the selection before
+handoff; if the name or target is unclear, clarify the project name or ID.
+
 Existing sessions without the new dynamic tool can use the configured Channel
 CLI shown in their current turn: `runtime-switch` with the same `settings` and
 `summary` JSON and the current `--context`. The corresponding
