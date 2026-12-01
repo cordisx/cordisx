@@ -16,6 +16,7 @@ export interface ChannelRuntimeSwitchPreparation {
   readonly selection: ChannelTaskPatch
   readonly store: ChannelConversationStore
   readonly current: (state: ChannelConversationState) => boolean
+  readonly projectCurrent?: (() => Promise<boolean>) | undefined
   readonly creationOverrides?: ChatExecutionSettings | undefined
   readonly signal: AbortSignal
 }
@@ -40,6 +41,7 @@ export async function prepareChannelRuntimeDestination(
     if ('code' in project) return { state: 'failed', code: project.code ?? 'PROJECT_AUTHORITY_UNAVAILABLE' }
     const allowed = async () => {
       if (signal.aborted || !current(store.snapshot())) return false
+      if (args.projectCurrent && !await args.projectCurrent()) return false
       await native.validateTaskConfiguration(selection, args.sourceSessionId)
       const checked = await channelExternalProject({
         configuration: input.configuration,

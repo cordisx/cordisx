@@ -13,6 +13,7 @@ import {
 import { channelDispatchAllowed } from './channel-group-access.js'
 import { channelCommandDenied } from './channel-conversation-policy.js'
 import { channelRuntimeSwitchExplicitIntent, resolveChannelRuntimeSwitch } from './channel-runtime-switch-selection.js'
+import { validateChannelSwitchProjectIntent } from './channel-runtime-switch-project-selection.js'
 import { ChannelRuntimeSwitchFeedback } from './channel-runtime-switch-feedback.js'
 import { readChannelFeedbackSettings } from './channel-feedback-settings.js'
 import type { ChannelConversationAccess } from './channel-conversation-access.js'
@@ -266,12 +267,18 @@ export class ChannelRuntimeSwitch {
         return !!value && value.state === 'dispatching' && !value.bindingCommitted
           && channelRuntimeSwitchAuthorized(state, value)
       }
+      const projectCurrent = async () => await this.projectCurrent(id, native)
+      if (!await projectCurrent()) {
+        await this.finish(id, 'failed', 'EXPLICIT_PROJECT_SELECTION_REQUIRED')
+        return
+      }
       const prepared = await native.prepareRuntimeSwitch({
         operationId: id,
         sourceSessionId: intent.sourceSessionId,
         selection: intent.selection,
         store: this.input.store,
         current,
+        projectCurrent,
         creationOverrides: this.input.creationOverrides(),
         signal: this.input.signal,
       })
@@ -279,9 +286,13 @@ export class ChannelRuntimeSwitch {
         await this.finish(id, prepared.state === 'unknown' ? 'unknown' : 'failed', prepared.code, prepared.sessionId)
         return
       }
+      if (!await projectCurrent()) {
+        await this.finish(id, 'unknown', 'RUNTIME_SWITCH_AUTHORITY_CHANGED', prepared.sessionId)
+        return
+      }
       const installed = await this.install(id, prepared.sessionId)
       if (!installed) return
-      await this.startTarget(id, prepared.sessionId, native)
+      await this.startTarget(id, prepared.sessionId, native, projectCurrent)
     } catch {
       await this.finish(id, 'unknown', 'RUNTIME_SWITCH_EFFECT_UNCERTAIN').catch(() => undefined)
     } finally {
@@ -333,7 +344,40 @@ export class ChannelRuntimeSwitch {
     return result
   }
 
-  private async startTarget(id: string, target: string, native: ChannelNativeSessions) {
+  private async projectCurrent(id: string, native: ChannelNativeSessions) {
+    const state = this.input.store.snapshot(), intent = state.runtimeSwitches?.[id]
+    const record = intent && state.inputs[intent.recordId]
+    if (!intent || !record || !channelRuntimeSwitchAuthorized(state, intent)) return false
+    if (intent.requestKind !== 'agent') return true
+    const request = record.input.content.filter(part => part.type === 'text').map(part => part.text).join('\n')
+    try {
+      const source = await native.taskSelection(intent.sourceSessionId).catch(() =>
+        state.taskSettings[intent.sourceSessionId]?.settings ?? {}
+      )
+      const selectedProjectId = await validateChannelSwitchProjectIntent(
+        native,
+        intent.sourceSessionId,
+        intent.selection.projectId,
+        source.projectId,
+        request,
+      )
+      if (selectedProjectId !== intent.selection.projectId) return false
+    } catch {
+      return false
+    }
+    const latest = this.input.store.snapshot(), current = latest.runtimeSwitches?.[id]
+    const input = current && latest.inputs[current.recordId]
+    return !!current && !!input && isDeepStrictEqual(current.selection, intent.selection)
+      && input.input.content.filter(part => part.type === 'text').map(part => part.text).join('\n') === request
+      && channelRuntimeSwitchAuthorized(latest, current)
+  }
+
+  private async startTarget(
+    id: string,
+    target: string,
+    native: ChannelNativeSessions,
+    projectCurrent: () => Promise<boolean>,
+  ) {
     const state = this.input.store.snapshot(), intent = state.runtimeSwitches?.[id], job = state.jobs[id]
     const record = intent && state.inputs[intent.recordId]
     if (!intent || !job || !record || !job.replyDefaults) throw new Error('RUNTIME_SWITCH_EFFECT_UNCERTAIN')
@@ -361,6 +405,7 @@ export class ChannelRuntimeSwitch {
         || current.targetSessionId !== target || latest.jobs[id]?.state !== 'dispatching'
         || !channelRuntimeSwitchAuthorized(latest, current)
       ) return false
+      if (!await projectCurrent()) return false
       try {
         await native.validateTaskConfiguration(current.selection, current.sourceSessionId)
       } catch {

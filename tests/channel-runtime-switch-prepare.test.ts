@@ -34,3 +34,33 @@ it.each(['codex', 'agy'] as const)(
     expect(external.prepareSwitch).toHaveBeenCalledTimes(runtime === 'agy' ? 1 : 0)
   },
 )
+
+it('rechecks project-name authority before an external worker can create a session', async () => {
+  let current = true
+  const external = {
+    prepareSwitch: vi.fn(async (args: { allowed: () => Promise<boolean> }) => {
+      current = false
+      expect(await args.allowed()).toBe(false)
+      return { state: 'failed', code: 'RUNTIME_SWITCH_AUTHORITY_CHANGED' }
+    }),
+  }
+  const result = await prepareChannelRuntimeDestination(
+    { validateTaskConfiguration: async () => {} } as never,
+    {
+      configuration: { prepareProject: async () => ({ cwd: '/project' }) },
+      execution: { defaults: async () => ({ settings: {} }) },
+    } as never,
+    external as never,
+    {
+      operationId: 'channel:switch',
+      sourceSessionId: 'source',
+      selection: { runtime: 'agy', providerId: 'provider', model: 'model', projectId: 'project' },
+      store: { snapshot: () => ({}) } as never,
+      current: () => true,
+      projectCurrent: async () => current,
+      signal: new AbortController().signal,
+    },
+  )
+  expect(result).toMatchObject({ state: 'failed', code: 'RUNTIME_SWITCH_AUTHORITY_CHANGED' })
+  expect(external.prepareSwitch).toHaveBeenCalledOnce()
+})

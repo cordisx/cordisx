@@ -49,6 +49,7 @@ async function setup() {
       }],
     })),
     taskSelection: vi.fn(async () => ({ providerId: 'old', model: 'old', projectId: 'project' })),
+    projects: vi.fn(async () => [{ projectId: 'project', name: 'source-project' }]),
     validateTaskConfiguration: vi.fn(async () => {}),
     prepareRuntimeSwitch: vi.fn(async (input: any) => {
       expect(input.current(store.snapshot())).toBe(true)
@@ -312,6 +313,175 @@ it('accepts a natural-language switch only from the bound Agent and waits for th
       expect(Object.values(f.store.snapshot().runtimeSwitches ?? {})[0]?.state).toBe('applied')
     })
     expect(f.native.start.mock.calls[0]![1].content[0].text).toContain('已完成准备，还需继续任务。')
+  } finally {
+    tools.dispose()
+  }
+})
+
+it.each([
+  ['the agent provides the ID', { runtime: 'agy', model: 'Gemini Neon', projectId: 'headless-123' }],
+  ['the agent omits the ID', { runtime: 'agy', model: 'Gemini Neon' }],
+  ['the agent supplies the source project', { runtime: 'agy', model: 'Gemini Neon', projectId: 'project' }],
+])('switches to the uniquely named project when %s', async (_description, settings) => {
+  const f = await setup()
+  f.native.projects.mockResolvedValue([{ projectId: 'headless-123', name: 'alpha-repo' }])
+  f.native.completion.mockResolvedValue({ state: 'running' } as never)
+  const incoming = message('named-project', '请切换到 agy 和 Gemini Neon，在 alpha-repo 项目中继续工作')
+  await f.consumer.receive('named-project', incoming)
+  await vi.waitFor(async () => {
+    await settle(f.consumer)
+    expect(Object.values(f.store.snapshot().jobs).some(job => job.sessionId === a && job.state === 'running')).toBe(
+      true,
+    )
+  })
+  Object.assign(f.native, {
+    sourceFor: () => incoming.source.event,
+    contextFor: (token: string) =>
+      token === 'current'
+        ? { source: incoming.source.event, threadId: a, turnId: 'turn-1' }
+        : undefined,
+  })
+  const tools = new ChannelConversationTools(() => f.access, f.consumer)
+  try {
+    expect(
+      await tools.call('runtime-switch', { settings }, { 'cordisx/channelContext': 'current' }),
+    ).toMatchObject({ status: 'accepted' })
+    f.native.completion.mockResolvedValue({ state: 'completed', text: 'ready' } as never)
+    await vi.waitFor(async () => {
+      await settle(f.consumer)
+      expect(Object.values(f.store.snapshot().runtimeSwitches ?? {})[0]).toMatchObject({
+        state: 'applied',
+        selection: { projectId: 'headless-123' },
+      })
+    })
+    expect(f.native.projects.mock.calls.length).toBeGreaterThanOrEqual(3)
+  } finally {
+    tools.dispose()
+  }
+})
+
+it('does not let a unique project name bypass the actor’s project grant', async () => {
+  const f = await setup()
+  await f.store.mutate(state => {
+    state.taskConfig = {
+      ...state.taskConfig,
+      permissions: [{ id: 'alice', effect: 'allow', userIds: ['alice'], fields: ['runtime', 'providerId', 'model'] }],
+    }
+  })
+  f.native.projects.mockResolvedValue([{ projectId: 'headless-123', name: 'alpha-repo' }])
+  f.native.completion.mockResolvedValue({ state: 'running' } as never)
+  const incoming = message('named-project-denied', '切换到 agy 和 Gemini Neon，在 alpha-repo 项目中继续')
+  await f.consumer.receive('named-project-denied', incoming)
+  await vi.waitFor(async () => {
+    await settle(f.consumer)
+    expect(Object.values(f.store.snapshot().jobs).some(job => job.sessionId === a && job.state === 'running')).toBe(
+      true,
+    )
+  })
+  Object.assign(f.native, {
+    sourceFor: () => incoming.source.event,
+    contextFor: (token: string) =>
+      token === 'current' ? { source: incoming.source.event, threadId: a, turnId: 'turn-1' } : undefined,
+  })
+  const tools = new ChannelConversationTools(() => f.access, f.consumer)
+  try {
+    expect(
+      await tools.call('runtime-switch', {
+        settings: { runtime: 'agy', model: 'Gemini Neon' },
+      }, { 'cordisx/channelContext': 'current' }),
+    ).toMatchObject({ status: 'rejected', code: 'RUNTIME_SWITCH_PERMISSION_DENIED' })
+    expect(Object.values(f.store.snapshot().runtimeSwitches ?? {})).toHaveLength(0)
+    expect(f.native.prepareRuntimeSwitch).not.toHaveBeenCalled()
+  } finally {
+    tools.dispose()
+  }
+})
+
+it('fails before target creation if a named project becomes ambiguous while the source turn runs', async () => {
+  const f = await setup()
+  f.native.projects.mockResolvedValue([{ projectId: 'headless-123', name: 'alpha-repo' }])
+  f.native.completion.mockResolvedValue({ state: 'running' } as never)
+  const incoming = message('named-project-changed', '请切换到 agy 和 Gemini Neon，在 alpha-repo 项目中继续工作')
+  await f.consumer.receive('named-project-changed', incoming)
+  await vi.waitFor(async () => {
+    await settle(f.consumer)
+    expect(Object.values(f.store.snapshot().jobs).some(job => job.sessionId === a && job.state === 'running')).toBe(
+      true,
+    )
+  })
+  Object.assign(f.native, {
+    sourceFor: () => incoming.source.event,
+    contextFor: (token: string) =>
+      token === 'current'
+        ? { source: incoming.source.event, threadId: a, turnId: 'turn-1' }
+        : undefined,
+  })
+  const tools = new ChannelConversationTools(() => f.access, f.consumer)
+  try {
+    expect(
+      await tools.call('runtime-switch', {
+        settings: { runtime: 'agy', model: 'Gemini Neon', projectId: 'headless-123' },
+      }, { 'cordisx/channelContext': 'current' }),
+    ).toMatchObject({ status: 'accepted' })
+    f.native.projects.mockResolvedValue([
+      { projectId: 'headless-123', name: 'alpha-repo' },
+      { projectId: 'headless-456', name: 'alpha-repo' },
+    ])
+    f.native.completion.mockResolvedValue({ state: 'completed', text: 'ready' } as never)
+    await vi.waitFor(async () => {
+      await settle(f.consumer)
+      expect(Object.values(f.store.snapshot().runtimeSwitches ?? {})[0]).toMatchObject({
+        state: 'failed',
+        code: 'EXPLICIT_PROJECT_SELECTION_REQUIRED',
+      })
+    })
+    expect(f.native.prepareRuntimeSwitch).not.toHaveBeenCalled()
+    expect(f.consumer.bindings()[0]?.sessionId).toBe(a)
+  } finally {
+    tools.dispose()
+  }
+})
+
+it('retains an uncertain prepared target if the named project changes before binding', async () => {
+  const f = await setup()
+  f.native.projects.mockResolvedValue([{ projectId: 'headless-123', name: 'alpha-repo' }])
+  f.native.completion.mockResolvedValue({ state: 'running' } as never)
+  const incoming = message('named-project-prepared', '切换到 agy 和 Gemini Neon，在 alpha-repo 项目中继续')
+  await f.consumer.receive('named-project-prepared', incoming)
+  await vi.waitFor(async () => {
+    await settle(f.consumer)
+    expect(Object.values(f.store.snapshot().jobs).some(job => job.sessionId === a && job.state === 'running')).toBe(
+      true,
+    )
+  })
+  Object.assign(f.native, {
+    sourceFor: () => incoming.source.event,
+    contextFor: (token: string) =>
+      token === 'current' ? { source: incoming.source.event, threadId: a, turnId: 'turn-1' } : undefined,
+  })
+  f.native.prepareRuntimeSwitch.mockImplementationOnce(async () => {
+    f.native.projects.mockResolvedValue([
+      { projectId: 'headless-123', name: 'alpha-repo' },
+      { projectId: 'headless-456', name: 'alpha-repo' },
+    ])
+    return { state: 'prepared', sessionId: target }
+  })
+  const tools = new ChannelConversationTools(() => f.access, f.consumer)
+  try {
+    await tools.call('runtime-switch', {
+      settings: { runtime: 'agy', model: 'Gemini Neon', projectId: 'headless-123' },
+    }, { 'cordisx/channelContext': 'current' })
+    f.native.completion.mockResolvedValue({ state: 'completed', text: 'ready' } as never)
+    await vi.waitFor(async () => {
+      await settle(f.consumer)
+      expect(Object.values(f.store.snapshot().runtimeSwitches ?? {})[0]).toMatchObject({
+        state: 'unknown',
+        code: 'RUNTIME_SWITCH_AUTHORITY_CHANGED',
+        targetSessionId: target,
+      })
+    })
+    expect(f.consumer.bindings()[0]?.sessionId).toBe(a)
+    expect(f.native.start).not.toHaveBeenCalled()
   } finally {
     tools.dispose()
   }
