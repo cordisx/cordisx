@@ -136,5 +136,9 @@ it('lists only managed providers for DSH and does not admit unmanaged catalog en
   expect(await channelExternalCatalog(input, 'dsh')).toMatchObject({
     providers: [{ providerId: 'managed', managed: true, models: [{ id: 'model' }] }],
   })
-  expect(await channelExternalCatalog(input, 'agy')).toEqual({ status: 'ok', providers: [] })
+  expect(await channelExternalCatalog(input, 'agy')).toEqual({
+    status: 'ok',
+    agyNativeStatus: 'permission-required',
+    providers: [],
+  })
 })

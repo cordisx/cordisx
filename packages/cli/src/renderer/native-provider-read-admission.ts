@@ -1,0 +1,171 @@
+import {
+  type NativeSubmissionOrchestratorDescriptor,
+  normalizeNativeSubmissionAction,
+} from './adapter/native-submission-action-normalizer.js'
+import { logComposerTiming } from './native-composer-diagnostics.js'
+import type { NativeModelSelectionControl } from './adapter/native-model-provider-seat.js'
+import type {
+  MutableNativeSubmitAuthority,
+  NativeProviderSelectionCommandChannel,
+  NativeProviderSelectionProjection,
+  NativeSubmissionScope,
+  NativeSubmitHookResult,
+  PendingNativeProviderSelection,
+} from './native-provider-selection-client.js'
+
+export interface NativeSelectionOperation {
+  readonly scope: NativeSubmissionScope
+  readonly read?: true
+  readonly settled?: Promise<void>
+}
+
+export const sameNativeSubmissionScope = (left: NativeSubmissionScope, right: NativeSubmissionScope): boolean =>
+  left.targetId === right.targetId && left.rendererGeneration === right.rendererGeneration
+  && left.navigationGeneration === right.navigationGeneration && left.threadId === right.threadId
+  && left.composerId === right.composerId
+
+export function nativeReadControlSignature(control: NativeModelSelectionControl | undefined): string | undefined {
+  return control
+    && JSON.stringify([control.model, control.reasoningEffort, control.serviceTierKnown, control.serviceTier])
+}
+
+export const validNativeOperationToken = (value: unknown): value is string =>
+  typeof value === 'string' && value.length >= 16 && value.length <= 256 && !/[\0\r\n]/u.test(value)
+
+export const sameNativePendingSelection = (
+  left: PendingNativeProviderSelection | undefined,
+  right: PendingNativeProviderSelection | undefined,
+): boolean =>
+  left?.providerId === right?.providerId && left?.model === right?.model
+  && left?.generation === right?.generation
+
+export async function cancelNativeSubmissionQuietly(
+  channel: NativeProviderSelectionCommandChannel,
+  scope: NativeSubmissionScope,
+  id: string,
+): Promise<void> {
+  if (!validNativeOperationToken(id)) return
+  try {
+    await channel.submissionCancel({ scope, id })
+  } catch { /* The Node authority still owns expiry and final cleanup. */ }
+}
+
+interface ReadAdmissionOptions {
+  authority(): MutableNativeSubmitAuthority
+  projection(): NativeProviderSelectionProjection
+  operations(): ReadonlySet<NativeSelectionOperation>
+  generation(): number
+  lifetime(): number
+  scopeCurrent(scope: NativeSubmissionScope, lifetime: number): boolean
+  unsynchronized(threadId: string): boolean
+  intentUnacknowledged(): boolean
+  hasNextSend(): boolean
+  submit(descriptor: NativeSubmissionOrchestratorDescriptor): Promise<NativeSubmitHookResult>
+  cancelToken(scope: NativeSubmissionScope, token: string): Promise<void>
+  notice(): void
+}
+
+/** Wait for an already-running read only; never repeat a submission or provider mutation. */
+export class NativeProviderReadAdmission {
+  private current: { cancelled: boolean; preparing: boolean; cancel(): void } | undefined
+
+  constructor(private readonly options: ReadAdmissionOptions) {}
+
+  get active(): boolean {
+    return this.current !== undefined
+  }
+
+  get preparing(): boolean {
+    return this.current?.preparing === true
+  }
+
+  cancel(): void {
+    if (this.current) {
+      this.current.cancelled = true
+      this.current.cancel()
+    }
+  }
+
+  async run(descriptor: NativeSubmissionOrchestratorDescriptor): Promise<NativeSubmitHookResult> {
+    const before = this.options.authority()
+    const projection = this.options.projection()
+    const reads = [...this.options.operations()].filter(operation =>
+      sameNativeSubmissionScope(operation.scope, before.scope)
+    )
+    if (reads.length === 0) return this.options.submit(descriptor)
+    const intent = normalizeNativeSubmissionAction({ operationId: '', operationGeneration: 0 }, descriptor)
+    if (
+      reads.some(operation => !operation.read || !operation.settled) || intent.intent !== 'ordinary-send'
+      || !before.idle
+      || !before.scope.threadId || intent.threadId !== before.scope.threadId
+      || before.scope.composerId !== undefined && before.nativeControlSignature === undefined
+      || !before.effective || !projection.effective || projection.pending !== undefined
+      || before.effective.providerId !== projection.effective.providerId
+      || before.effective.model !== projection.effective.model
+    ) return this.options.submit(descriptor)
+
+    const generation = this.options.generation()
+    const lifetime = this.options.lifetime()
+    const target = { ...projection.effective }
+    const startedAt = performance.now()
+    let cancel!: () => void
+    const cancelled = new Promise<'cancelled'>(resolve => {
+      cancel = () => resolve('cancelled')
+    })
+    const admission = { cancel, cancelled: false, preparing: false }
+    this.current = admission
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const unchanged = (): boolean => {
+      const after = this.options.authority()
+      const current = this.options.projection()
+      return this.current === admission && !admission.cancelled && this.options.scopeCurrent(before.scope, lifetime)
+        && this.options.generation() === generation && after.idle
+        && ![...this.options.operations()].some(operation => sameNativeSubmissionScope(operation.scope, before.scope))
+        && !this.options.unsynchronized(before.scope.threadId!) && current.available
+        && current.revision === projection.revision && current.pending === undefined
+        && current.pendingProviderIntent === undefined && !this.options.intentUnacknowledged()
+        && !this.options.hasNextSend()
+        && after.reasoningEffort === before.reasoningEffort && after.serviceTier === before.serviceTier
+        && after.nativeControlSignature === before.nativeControlSignature
+        && current.effective?.providerId === target.providerId && current.effective.model === target.model
+        && after.effective?.providerId === target.providerId && after.effective.model === target.model
+    }
+    const reject = (): NativeSubmitHookResult => {
+      if (this.options.scopeCurrent(before.scope, lifetime)) this.options.notice()
+      return { allow: false }
+    }
+    logComposerTiming('submission/read-wait', 'pending', startedAt)
+    try {
+      const outcome = await Promise.race([
+        Promise.all(reads.map(operation => operation.settled!)).then(() => 'ready' as const),
+        new Promise<'timeout'>(resolve => {
+          timer = setTimeout(() => resolve('timeout'), 2_000)
+        }),
+        cancelled,
+      ])
+      if (outcome !== 'ready' || !unchanged()) {
+        const state = outcome === 'timeout'
+          ? 'timeout'
+          : outcome === 'cancelled'
+          ? 'stale'
+          : !this.options.projection().available || this.options.unsynchronized(before.scope.threadId!)
+          ? 'failed'
+          : 'stale'
+        logComposerTiming('submission/read-wait', state, startedAt)
+        return reject()
+      }
+      logComposerTiming('submission/read-wait', 'ready', startedAt)
+      admission.preparing = true
+      const result = await this.options.submit(descriptor)
+      if (result.allow && !unchanged()) {
+        if (result.operationToken) await this.options.cancelToken(before.scope, result.operationToken)
+        logComposerTiming('submission/read-wait', 'stale', startedAt)
+        return reject()
+      }
+      return result
+    } finally {
+      if (timer !== undefined) clearTimeout(timer)
+      if (this.current === admission) this.current = undefined
+    }
+  }
+}

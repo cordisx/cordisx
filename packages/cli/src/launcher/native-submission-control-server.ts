@@ -15,6 +15,7 @@ import type { DesktopLogicalTurnAuthority } from './desktop-logical-turn-authori
 import { callLogicalHistory, unavailableLogicalHistory } from './desktop-logical-turn-rpc.js'
 import { nativeMarkedRequestRpc } from './native-marked-request-rpc.js'
 import type { ChatExecutionPreferences } from './chat-execution-preferences.js'
+import { nativeExecutionControl } from './native-execution-control.js'
 import type { NativeManagedModelListRequest } from './native-managed-model-list.js'
 import { createDesktopLogicalHandoffControl } from './desktop-logical-handoff-control.js'
 import type { ChannelLogicalHandoffPermits } from './channel-logical-handoff-permits.js'
@@ -478,35 +479,15 @@ export async function startNativeSubmissionControlServer(
         }
         return
       }
-      if (value.type === 'execution-prepare' || value.type === 'execution-complete') {
+      if (
+        value.type === 'execution-prepare' || value.type === 'execution-complete' || value.type === 'execution-abandon'
+        || value.type === 'execution-uncertain'
+      ) {
         if (!authenticated || active >= 32) throw new Error('Control unavailable')
         active++
         activeIds.add(value.id)
         try {
-          if (value.type === 'execution-prepare') {
-            if (!['thread/start', 'thread/resume', 'turn/start'].includes(String(value.method))) {
-              throw new Error('Invalid native method')
-            }
-            const params = record(value.params) ?? {}
-            const prepared = await chatExecution?.prepare(String(value.method), params, record(value.context))
-            await write(socket, {
-              id: value.id,
-              ok: true,
-              value: prepared
-                ? {
-                  fields: prepared.params,
-                  captureId: prepared.captureId,
-                  contextRequired: prepared.contextRequired === true,
-                }
-                : { fields: {} },
-            })
-          } else {
-            if (!valid(value.captureId) || typeof value.accepted !== 'boolean') {
-              throw new Error('Invalid execution completion')
-            }
-            await chatExecution?.complete(value.captureId, value.accepted, value.result)
-            await write(socket, { id: value.id, ok: true })
-          }
+          await write(socket, { id: value.id, ok: true, value: await nativeExecutionControl(value, chatExecution) })
         } catch {
           await write(socket, { id: value.id, ok: false })
         } finally {

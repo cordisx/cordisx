@@ -31,7 +31,7 @@ it('creates an idle thread with the Channel tools and associates its project wit
   expect(result).toEqual({ state: 'prepared', sessionId: 'target' })
   expect(authority.nativeRequest).toHaveBeenCalledOnce()
   expect(authority.nativeRequest.mock.calls[0]![0]).toBe('thread/start')
-  expect(authority.bindCreatedProject).toHaveBeenCalledWith('target', 'project')
+  expect(authority.bindCreatedProject).toHaveBeenCalledWith('target', 'project', expect.any(Function))
 })
 
 it('retains a created target as uncertain if authorization changes before association', async () => {
@@ -54,6 +54,81 @@ it('retains a created target as uncertain if authorization changes before associ
   })
   expect(result).toEqual({ state: 'unknown', code: 'RUNTIME_SWITCH_AUTHORITY_CHANGED', sessionId: 'target' })
   expect(authority.bindCreatedProject).not.toHaveBeenCalled()
+})
+
+it('preserves explicitly authorized full access while confirming project and native readback', async () => {
+  const nativeRequest = vi.fn(async (_method: string, _params: Record<string, unknown>) => ({
+    thread: { id: 'target' },
+    cwd: '/project',
+    modelProvider: 'provider',
+    model: 'model',
+    sandbox: { type: 'dangerFullAccess' },
+    activePermissionProfile: null,
+    approvalPolicy: 'never',
+  }))
+  const authority = {
+    catalog: async () => [{ providerId: 'provider', models: [{ id: 'model' }] }],
+    prepareProject: async () => ({
+      cwd: '/project',
+      runtimeWorkspaceRoots: ['/project'],
+      permissions: null,
+      sandbox: 'workspace-write',
+      config: { 'sandbox_workspace_write.network_access': false },
+    }),
+    bindCreatedProject: vi.fn(async () => true),
+    nativeRequest,
+  }
+  const fullRequest = {
+    ...request,
+    fullAccessProject: true as const,
+    execution: { execution: 'full-access' as const, approval: 'never' as const, networkAccess: true },
+  }
+  const run = () =>
+    prepareChannelCodexSession({
+      authority: authority as never,
+      request: fullRequest,
+      allowed: async () => true,
+      current: () => true,
+      keyAvailable: async () => true,
+    })
+  expect(await run()).toEqual({ state: 'prepared', sessionId: 'target' })
+  expect(nativeRequest.mock.calls[0]![1]).toMatchObject({
+    cwd: '/project',
+    sandbox: 'danger-full-access',
+    approvalPolicy: 'never',
+    config: { 'sandbox_workspace_write.network_access': true },
+  })
+  expect(authority.bindCreatedProject).toHaveBeenCalledWith('target', 'project', expect.any(Function), true)
+  nativeRequest.mockResolvedValueOnce({
+    thread: { id: 'target' },
+    cwd: '/project',
+    modelProvider: 'provider',
+    model: 'model',
+    sandbox: { type: 'workspaceWrite' },
+    activePermissionProfile: null,
+    approvalPolicy: 'never',
+  })
+  expect(await run()).toMatchObject({ state: 'unknown', code: 'NATIVE_CONFIGURATION_UNCONFIRMED' })
+  nativeRequest.mockResolvedValueOnce({
+    thread: { id: 'target' },
+    cwd: '/project',
+    modelProvider: 'provider',
+    model: 'model',
+    sandbox: { type: 'dangerFullAccess' },
+    activePermissionProfile: { id: 'named' },
+    approvalPolicy: 'never',
+  })
+  expect(await run()).toMatchObject({ state: 'unknown', code: 'NATIVE_CONFIGURATION_UNCONFIRMED' })
+  expect(authority.bindCreatedProject).toHaveBeenCalledTimes(1)
+  const unsupported = await prepareChannelCodexSession({
+    authority: authority as never,
+    request: { ...fullRequest, execution: { ...fullRequest.execution, networkAccess: false } },
+    allowed: async () => true,
+    current: () => true,
+    keyAvailable: async () => true,
+  })
+  expect(unsupported.state).toBe('failed')
+  expect(nativeRequest).toHaveBeenCalledTimes(3)
 })
 
 it('exposes the same idle preparation through the desktop bridge owner', async () => {

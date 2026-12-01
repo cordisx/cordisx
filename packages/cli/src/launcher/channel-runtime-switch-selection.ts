@@ -1,6 +1,8 @@
 import type { ChannelNativeSessions } from './channel-native-sessions.js'
 import { type ChannelTaskPatch, parseChannelTaskPatch } from './channel-task-config.js'
 import { channelTaskCatalog, validateChannelTaskSelection } from './channel-task-selection.js'
+import { AGY_NATIVE_PROVIDER } from './channel-agy-native.js'
+import { validateChannelSwitchProjectIntent } from './channel-runtime-switch-project-selection.js'
 
 const normalize = (value: string) => value.toLocaleLowerCase().replace(/[^\p{L}\p{N}]+/gu, '')
 const mentioned = (request: string, value: string) => {
@@ -47,7 +49,7 @@ const modelMentioned = (request: string, model: Record<string, unknown>) => {
 
 /** Resolve only a unique admitted ID or label; never select by catalog order. */
 export async function resolveChannelRuntimeSwitch(
-  native: Pick<ChannelNativeSessions, 'modelOperation' | 'taskSelection' | 'validateTaskConfiguration'>,
+  native: Pick<ChannelNativeSessions, 'modelOperation' | 'taskSelection' | 'validateTaskConfiguration' | 'projects'>,
   sourceSessionId: string,
   requested: unknown,
   fallback: ChannelTaskPatch = {},
@@ -58,7 +60,19 @@ export async function resolveChannelRuntimeSwitch(
   const source = await native.taskSelection(sourceSessionId).catch(() => fallback)
   const listed = await native.modelOperation('list', { runtime: patch.runtime })
   const catalog = channelTaskCatalog(listed)
-  const raw = listed && typeof listed === 'object' ? listed as { providers?: unknown[] } : {}
+  const raw = listed && typeof listed === 'object'
+    ? listed as { providers?: unknown[]; agyNativeStatus?: unknown }
+    : {}
+  if (
+    patch.runtime === 'agy' && patch.providerId === AGY_NATIVE_PROVIDER
+    && !catalog.some(provider => provider.providerId === AGY_NATIVE_PROVIDER)
+  ) {
+    throw new Error(
+      raw.agyNativeStatus === 'permission-required'
+        ? 'EXTERNAL_RUNTIME_CONSENT_REQUIRED'
+        : 'AGY_NATIVE_UNAVAILABLE',
+    )
+  }
   const provider = Array.isArray(raw.providers)
     ? raw.providers.find(value =>
       !!value && typeof value === 'object' && (value as { providerId?: unknown }).providerId === patch.providerId
@@ -71,9 +85,15 @@ export async function resolveChannelRuntimeSwitch(
       patch.providerId && !mentioned(userText, patch.providerId)
       && !(typeof provider?.title === 'string' && mentioned(userText, provider.title))
     ) delete effective.providerId
-    if (patch.projectId && patch.projectId !== source.projectId && !mentioned(userText, patch.projectId)) {
-      throw new Error('EXPLICIT_PROJECT_SELECTION_REQUIRED')
-    }
+    const selectedProjectId = await validateChannelSwitchProjectIntent(
+      native,
+      sourceSessionId,
+      patch.projectId,
+      source.projectId,
+      userText,
+    )
+    if (selectedProjectId) effective.projectId = selectedProjectId
+    else delete effective.projectId
     if (
       patch.effort !== undefined && patch.effort !== source.effort
       && (!mentioned(userText, patch.effort) || !/(?:effort|reasoning|思考|强度)/iu.test(userText))
@@ -129,7 +149,7 @@ export async function resolveChannelRuntimeSwitch(
   if (userText && patch.model && (named.length !== 1 || named[0] !== match.model)) {
     throw new Error('EXPLICIT_MODEL_SELECTION_REQUIRED')
   }
-  const projectId = patch.projectId ?? source.projectId, effort = patch.effort ?? source.effort
+  const projectId = effective.projectId ?? source.projectId, effort = patch.effort ?? source.effort
   const fast = patch.fast ?? source.fast
   const selection: ChannelTaskPatch = {
     runtime: patch.runtime,

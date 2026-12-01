@@ -3,188 +3,40 @@ import {
   normalizeNativeSubmissionAction,
 } from './adapter/native-submission-action-normalizer.js'
 import type { NormalizedNativeSubmissionAction } from './native-provider-submission-policy.js'
-import type { CatalogManagementChannel } from '../model-catalog-management.js'
 import type { ModelReasoningEffort } from '../model-reasoning-capabilities.js'
 import { logComposerTiming } from './native-composer-diagnostics.js'
-import type { LogicalChain, NativeProviderSubmitConfirmation } from './native-provider-confirmation-types.js'
+import {
+  cancelNativeSubmissionQuietly,
+  NativeProviderReadAdmission,
+  type NativeSelectionOperation,
+  sameNativePendingSelection as samePending,
+  sameNativeSubmissionScope as sameScope,
+  validNativeOperationToken as validToken,
+} from './native-provider-read-admission.js'
+import type { NativeProviderSubmitConfirmation } from './native-provider-confirmation-types.js'
+import type {
+  MutableNativeSubmitAuthority,
+  NativeProviderSelection,
+  NativeProviderSelectionCommandChannel,
+  NativeProviderSelectionProjection,
+  NativeSubmissionRejection,
+  NativeSubmissionScope,
+  NativeSubmitHookResult,
+  PendingNativeProviderSelection,
+} from './native-provider-selection-contracts.js'
 export type { LogicalChain, NativeProviderSubmitConfirmation } from './native-provider-confirmation-types.js'
-
-export interface NativeSubmissionScope {
-  readonly targetId: string
-  readonly rendererGeneration: string
-  readonly navigationGeneration: number
-  readonly composerId?: string
-  readonly threadId?: string
-}
-
-export interface NativeProviderSelection {
-  readonly providerId: string
-  readonly model: string
-}
-
-export interface NativeProviderContinuation {
-  readonly sourceThreadId: string
-  readonly threadId: string
-}
-
-export interface PendingNativeProviderSelection extends NativeProviderSelection {
-  readonly generation: number
-  readonly sendOnly?: boolean
-  readonly blockedReason?: import('../launcher/native-thread-switch-error.js').NativeThreadSwitchReason
-}
-
-export interface NativeProviderSelectionProjection {
-  readonly available: boolean
-  readonly revision: number
-  readonly effective?: NativeProviderSelection
-  readonly pending?: PendingNativeProviderSelection
-  readonly pendingProviderIntent?: Readonly<{ providerId: string; generation: number }>
-  readonly nextSend?: NativeProviderSelection & { readonly reasoningEffort?: ModelReasoningEffort }
-  readonly draftPreference?: Readonly<{
-    readonly model?: string
-    readonly providerId: string
-    readonly generation: number
-  }>
-}
-
-export interface NativeProviderSelectionCommandChannel extends Partial<CatalogManagementChannel> {
-  catalogRead?(): Promise<readonly import('./model-providers.js').NativeProviderProjection[]>
-  catalogSubscribe?(listener: () => void): () => void
-  catalogSnapshotRead?(): Promise<{
-    epoch: string
-    sequence: number
-    providers: readonly import('./model-providers.js').NativeProviderProjection[]
-  }>
-  selectionRead(
-    input: Readonly<{ scope: NativeSubmissionScope; effective?: NativeProviderSelection }>,
-  ): Promise<NativeProviderSelectionProjection>
-  selectionProviderIntent?(
-    input: Readonly<{ scope: NativeSubmissionScope; providerId: string; expectedRevision: number }>,
-  ): Promise<NativeProviderSelectionProjection>
-  selectionCancelProviderIntent?(
-    input: Readonly<{ scope: NativeSubmissionScope; expectedRevision: number }>,
-  ): Promise<NativeProviderSelectionProjection>
-  selectionSelect(
-    input: Readonly<{
-      scope: NativeSubmissionScope
-      providerId: string
-      model: string
-      source?: 'user' | 'preference'
-      mode?: 'stage-send'
-      expectedRevision?: number
-    }>,
-  ): Promise<
-    | Readonly<{
-      status: 'accepted'
-      revision: number
-      effective: NativeProviderSelection
-      pending?: PendingNativeProviderSelection
-    }>
-    | Readonly<
-      NativeProviderSelectionProjection & {
-        status: 'reject'
-        reason: import('../launcher/native-thread-switch-error.js').NativeThreadSwitchReason
-      }
-    >
-  >
-  selectionDiscard(
-    input: Readonly<{ scope: NativeSubmissionScope; expectedRevision: number }>,
-  ): Promise<NativeProviderSelectionProjection>
-  logicalPrevious?(input: Readonly<{ scope: NativeSubmissionScope }>): Promise<string | null>
-  logicalNext?(input: Readonly<{ scope: NativeSubmissionScope }>): Promise<string | null>
-  logicalSourceNavigation?(input: Readonly<{ scope: NativeSubmissionScope; sessionId: string }>): Promise<boolean>
-  submissionPrepare(
-    input: Readonly<{
-      scope: NativeSubmissionScope
-      action: NormalizedNativeSubmissionAction
-    }>,
-  ): Promise<
-    | Readonly<{ status: 'pass-through' }>
-    | Readonly<{ status: 'allow-logical-turn'; operationToken: string }>
-    | Readonly<
-      {
-        status: 'confirm-logical'
-        confirmationId: string
-        expectedSelectionRevision: number
-        recommended: 'linked' | 'fork'
-        forkAvailable: boolean
-        linkedAvailable: boolean
-        legacyFreshPreference?: boolean
-        channelBound?: boolean
-        channelChallenge?: string
-        chain?: LogicalChain
-      }
-    >
-    | Readonly<{ status: 'confirm'; confirmationId: string; expectedSelectionRevision: number }>
-    | Readonly<{
-      status: 'allow-original'
-      operationToken: string
-      projection?: NativeProviderSelectionProjection
-      continuation?: NativeProviderContinuation
-    }>
-    | Readonly<{ status: 'reject'; reason: string; projection?: NativeProviderSelectionProjection }>
-  >
-  submissionConfirm(
-    input: Readonly<{
-      scope: NativeSubmissionScope
-      confirmationId: string
-      expectedSelectionRevision: number
-    }>,
-  ): Promise<
-    | Readonly<{
-      status: 'allow-original'
-      operationToken: string
-      projection: NativeProviderSelectionProjection
-      continuation?: NativeProviderContinuation
-    }>
-    | Readonly<{ status: 'reject'; reason: string; projection?: NativeProviderSelectionProjection }>
-  >
-  submissionConfirmLogical?(
-    input: Readonly<{
-      scope: NativeSubmissionScope
-      confirmationId: string
-      expectedSelectionRevision: number
-      mode: 'linked' | 'fork'
-      historyConsent: 'on-demand' | 'inherit'
-      remember?: 'conversation' | 'profile' | 'inherit'
-      channelCode?: string
-    }>,
-  ): Promise<
-    | Readonly<
-      { status: 'allow-logical-continuation'; operationToken: string; continuation: NativeProviderContinuation }
-    >
-    | Readonly<{ status: 'reject'; reason: string; projection?: NativeProviderSelectionProjection }>
-  >
-  submissionCancel(input: Readonly<{ scope: NativeSubmissionScope; id: string }>): Promise<unknown>
-}
-
-export interface NativeProviderSelectionOwner {
-  readonly targetId: string
-  readonly rendererGeneration: string
-}
-
-export interface MutableNativeSubmitAuthority {
-  readonly scope: NativeSubmissionScope
-  readonly idle: boolean
-  readonly effective?: NativeProviderSelection
-  readonly reasoningEffort?: ModelReasoningEffort
-}
-
-export type NativeSubmitHookResult =
-  | Readonly<{ allow: false }>
-  | Readonly<
-    {
-      allow: true
-      operationToken?: string
-      reasoningEffort?: ModelReasoningEffort
-      serviceTier?: 'priority' | 'default'
-      continuation?: NativeProviderContinuation
-    }
-  >
-export type NativeSubmissionRejection =
-  | 'unsupported-submission-intent'
-  | 'submission-rejected'
-  | import('../launcher/native-thread-switch-error.js').NativeThreadSwitchReason
+export type {
+  MutableNativeSubmitAuthority,
+  NativeProviderContinuation,
+  NativeProviderSelection,
+  NativeProviderSelectionCommandChannel,
+  NativeProviderSelectionOwner,
+  NativeProviderSelectionProjection,
+  NativeSubmissionRejection,
+  NativeSubmissionScope,
+  NativeSubmitHookResult,
+  PendingNativeProviderSelection,
+} from './native-provider-selection-contracts.js'
 
 type LogicalChoice = {
   mode: 'linked' | 'fork'
@@ -196,21 +48,6 @@ interface ConfirmationWaiter {
   readonly resolve: (confirmed: boolean | LogicalChoice) => void
 }
 
-const validToken = (value: unknown): value is string =>
-  typeof value === 'string' && value.length >= 16 && value.length <= 256 && !/[\0\r\n]/u.test(value)
-
-const sameScope = (left: NativeSubmissionScope, right: NativeSubmissionScope): boolean =>
-  left.targetId === right.targetId && left.rendererGeneration === right.rendererGeneration
-  && left.navigationGeneration === right.navigationGeneration && left.threadId === right.threadId
-  && left.composerId === right.composerId
-
-const samePending = (
-  left: PendingNativeProviderSelection | undefined,
-  right: PendingNativeProviderSelection | undefined,
-): boolean =>
-  left?.providerId === right?.providerId && left?.model === right?.model
-  && left?.generation === right?.generation
-
 /** Mutable renderer projection only; all sensitive provider material remains in Node. */
 export class NativeProviderSelectionClient {
   private readonly listeners = new Set<() => void>()
@@ -220,6 +57,7 @@ export class NativeProviderSelectionClient {
   private lifetimeGeneration = 0
   private operationSequence = 0
   private admission: number | undefined
+  private readonly readAdmission: NativeProviderReadAdmission
   private intentUnacknowledged = false
   private disposed = false
   private nextSend: NativeProviderSelectionProjection['nextSend']
@@ -228,7 +66,7 @@ export class NativeProviderSelectionClient {
   private submittedEffort: ModelReasoningEffort | undefined
   private readonly unsynchronized = new Set<string>()
   // A failed acknowledgement keeps Send fenced, but is no longer an in-flight selector operation.
-  private readonly selectionOperations = new Set<{ readonly scope: NativeSubmissionScope; readonly read?: true }>()
+  private readonly selectionOperations = new Set<NativeSelectionOperation>()
 
   constructor(
     private readonly channel: NativeProviderSelectionCommandChannel,
@@ -244,13 +82,32 @@ export class NativeProviderSelectionClient {
     private readonly validateNextSend: (
       selection: NonNullable<NativeProviderSelectionProjection['nextSend']>,
     ) => Promise<boolean> = async () => true,
-  ) {}
+  ) {
+    this.readAdmission = new NativeProviderReadAdmission({
+      authority: () => this.authority(),
+      projection: () => this.projection,
+      operations: () => this.selectionOperations,
+      generation: () => this.projectionGeneration,
+      lifetime: () => this.lifetimeGeneration,
+      scopeCurrent: (scope, lifetime) => this.scopeCurrent(scope, lifetime),
+      unsynchronized: id => this.unsynchronized.has(id),
+      intentUnacknowledged: () => this.intentUnacknowledged,
+      hasNextSend: () => this.nextSend !== undefined,
+      submit: descriptor => this.submitCurrent(descriptor),
+      cancelToken: (scope, token) => this.cancelQuietly(scope, token),
+      notice: () => this.notice('submission-rejected'),
+    })
+  }
 
   snapshot = (): NativeProviderSelectionProjection => ({
     ...this.projection,
     ...(this.nextSend ? { nextSend: this.nextSend } : {}),
   })
-  reserveDraftEdit = (): number => ++this.draftEditGeneration
+  reserveDraftEdit = (): number => {
+    this.cancelReadAdmission()
+    return ++this.draftEditGeneration
+  }
+  cancelReadAdmission = (): void => this.readAdmission.cancel()
   stageNextSend(
     target: NonNullable<NativeProviderSelectionProjection['nextSend']>,
     generation = this.reserveDraftEdit(),
@@ -264,7 +121,7 @@ export class NativeProviderSelectionClient {
     this.emit()
     return true
   }
-  submissionActive = (): boolean => this.admission !== undefined || this.nextSendActive
+  submissionActive = (): boolean => this.admission !== undefined || this.nextSendActive || this.readAdmission.preparing
   synchronizationActive = (): boolean => {
     const threadId = this.authority().scope.threadId
     return threadId !== undefined && this.unsynchronized.has(threadId)
@@ -289,7 +146,11 @@ export class NativeProviderSelectionClient {
   async refresh(authority = this.authority(), ready?: () => void): Promise<void> {
     if (this.disposed) return
     const scope = authority.scope
-    const operation = { scope, read: true as const }
+    let settleRead!: () => void
+    const settled = new Promise<void>(resolve => {
+      settleRead = resolve
+    })
+    const operation = { scope, read: true as const, settled }
     const generation = ++this.projectionGeneration
     const synchronize = scope.threadId !== undefined && authority.idle && !this.submissionActive()
       && this.projection.pending === undefined
@@ -334,14 +195,17 @@ export class NativeProviderSelectionClient {
     } finally {
       this.selectionOperations.delete(operation)
       this.emit()
+      settleRead()
     }
   }
 
   async selectProviderIntent(providerId: string): Promise<'accepted' | 'unavailable'> {
+    this.cancelReadAdmission()
     return this.changeProviderIntent(providerId)
   }
 
   async cancelProviderIntent(): Promise<'accepted' | 'unavailable'> {
+    this.cancelReadAdmission()
     return this.changeProviderIntent()
   }
 
@@ -398,7 +262,11 @@ export class NativeProviderSelectionClient {
     target: NativeProviderSelection,
     options: Readonly<{ source?: 'user' | 'preference'; expectedRevision?: number }> = {},
   ): Promise<'accepted' | 'unavailable'> {
-    if (this.disposed || this.nextSendActive || this.selectionActive() || !this.projection.available) {
+    this.cancelReadAdmission()
+    if (
+      this.disposed || this.nextSendActive || this.readAdmission.preparing || this.selectionActive()
+      || !this.projection.available
+    ) {
       return 'unavailable'
     }
     if (this.projection.pendingProviderIntent) this.intentUnacknowledged = true
@@ -496,16 +364,17 @@ export class NativeProviderSelectionClient {
     this.projectionGeneration++
     this.confirmSubmission(false)
     this.admission = undefined
+    this.cancelReadAdmission()
     this.replace({ available: false, revision: 0 })
   }
 
   readonly submitHook = async (descriptor: NativeSubmissionOrchestratorDescriptor): Promise<NativeSubmitHookResult> => {
     if (
-      this.nextSendActive || !this.projection.available || this.intentUnacknowledged
+      this.nextSendActive || this.readAdmission.active || !this.projection.available || this.intentUnacknowledged
       || this.projection.pendingProviderIntent !== undefined
     ) return { allow: false }
     const draft = this.nextSend
-    if (!draft) return this.submitCurrent(descriptor)
+    if (!draft) return this.readAdmission.run(descriptor)
     const before = this.authority()
     const intent = normalizeNativeSubmissionAction({ operationId: this.createId(), operationGeneration: 0 }, descriptor)
     if (intent.intent !== 'ordinary-send') return this.submitCurrent(descriptor)
@@ -957,14 +826,8 @@ export class NativeProviderSelectionClient {
       && samePending(this.projection.pending, pending)
   }
 
-  private async cancelQuietly(scope: NativeSubmissionScope, id: string): Promise<void> {
-    if (!validToken(id)) return
-    try {
-      await this.channel.submissionCancel({ scope, id })
-    } catch {
-      // The Node authority still owns expiry and final cleanup.
-    }
-  }
+  private cancelQuietly = (scope: NativeSubmissionScope, id: string): Promise<void> =>
+    cancelNativeSubmissionQuietly(this.channel, scope, id)
 
   private notice(reason: string): void {
     if (!this.disposed) {

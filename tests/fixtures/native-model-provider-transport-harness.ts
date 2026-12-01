@@ -57,6 +57,7 @@ export async function harness(
   handler?: (request: Record<string, unknown>, view: Window) => boolean | void,
   catalogReasoning?: Parameters<typeof CodexDesktopNativeModelProviderTransport.connect>[3],
   storage?: Storage,
+  scopedComposer = false,
 ) {
   const dom = new JSDOM('<!doctype html><body></body>', { url: 'app://-/index.html' })
   if (storage) Object.defineProperty(dom.window, 'localStorage', { configurable: true, value: storage })
@@ -152,6 +153,8 @@ export async function harness(
     },
     channel,
     catalogReasoning,
+    scopedComposer ? control.trigger.closest<HTMLElement>('[data-codex-composer-root]') ?? undefined : undefined,
+    scopedComposer ? 'composer-fixture' : undefined,
   )
   if (transport === undefined) throw new Error('transport unavailable')
   transports.add(transport)

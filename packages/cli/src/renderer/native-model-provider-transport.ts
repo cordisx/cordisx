@@ -32,6 +32,7 @@ import { type CatalogReasoningLookup, ComposerModelReasoning, PendingModelReason
 import { stageEffortNextSend, stageModelNextSend, validateNextSendSelection } from './native-next-send-selection.js'
 import { isModelReasoningEffort } from '../model-reasoning-capabilities.js'
 import { NativeModelSelectionSynchronizer } from './native-model-selection-synchronizer.js'
+import { nativeProviderSelectionAuthority } from './native-provider-selection-authority.js'
 import { applyNativeFastMode } from './native-model-fast-mode.js'
 import { NativeSessionDisplayCache, nativeSessionDisplayPrefix } from './native-session-display-cache.js'
 import { NativeSettingsReconciliation } from './native-settings-reconciliation.js'
@@ -153,21 +154,14 @@ export class CodexDesktopNativeModelProviderTransport implements ProviderSelecti
     this.visibleThreadId = currentThreadId(document, this.composer)
     this.selectionClient = new NativeProviderSelectionClient(
       commandChannel,
-      () => ({
-        scope: this.currentSubmissionScope(),
-        idle: this.state.available && !this.turnBusy,
-        ...(isModelReasoningEffort(this.state.reasoningEffort) ? { reasoningEffort: this.state.reasoningEffort } : {}),
-        ...(this.state.modelProvider === undefined || this.state.model === undefined
-          ? {}
-          : {
-            effective: {
-              providerId: this.state.modelProvider,
-              model: this.visibleTrigger?.isConnected
-                ? locateNativeModelSelectionControl(this.visibleTrigger)?.model ?? this.state.model
-                : this.state.model,
-            },
-          }),
-      }),
+      () =>
+        nativeProviderSelectionAuthority({
+          scope: this.currentSubmissionScope(),
+          state: this.state,
+          turnBusy: this.turnBusy,
+          control: this.modelControl(),
+          visibleTrigger: this.visibleTrigger,
+        }),
       reason => this.publishPatch({ submissionError: reason }),
       async (selection, submittedEffort) => {
         const navigation = this.navigationGeneration
@@ -394,6 +388,7 @@ export class CodexDesktopNativeModelProviderTransport implements ProviderSelecti
   }
 
   async selectProviderIntent(providerId: string): Promise<'accepted' | 'busy' | 'unavailable'> {
+    this.selectionClient.cancelReadAdmission()
     if (this.disposed || this.modelControl() === undefined || this.state.providerSwitchAvailable === false) {
       return 'unavailable'
     }
@@ -403,6 +398,7 @@ export class CodexDesktopNativeModelProviderTransport implements ProviderSelecti
   }
 
   async cancelProviderIntent(): Promise<'accepted' | 'busy' | 'unavailable'> {
+    this.selectionClient.cancelReadAdmission()
     if (this.disposed) return 'unavailable'
     if (this.selectionClient.submissionActive() || this.selectionClient.selectionActive()) return 'busy'
     return this.selectionClient.cancelProviderIntent()
@@ -414,6 +410,7 @@ export class CodexDesktopNativeModelProviderTransport implements ProviderSelecti
   }, options: Readonly<{ source: 'preference'; expectedRevision: number }> | undefined = undefined): Promise<
     'accepted' | 'busy' | 'unavailable'
   > {
+    this.selectionClient.cancelReadAdmission()
     if (this.disposed || !this.state.available || this.modelControl() === undefined) return 'unavailable'
     if (this.selectionClient.submissionActive() || this.selectionClient.selectionActive()) return 'busy'
     this.refreshGeneration++
@@ -513,6 +510,7 @@ export class CodexDesktopNativeModelProviderTransport implements ProviderSelecti
   }
 
   async selectReasoningEffort(reasoningEffort: string): Promise<'accepted' | 'busy' | 'unavailable'> {
+    this.selectionClient.cancelReadAdmission()
     if (this.disposed || !this.nativeManagedModelRoutingAvailable || !this.state.available) return 'unavailable'
     if (this.selectionClient.submissionActive()) return 'busy'
     this.refreshGeneration++
@@ -587,6 +585,7 @@ export class CodexDesktopNativeModelProviderTransport implements ProviderSelecti
   }
 
   async selectFastMode(enabled: boolean): Promise<'accepted' | 'busy' | 'unavailable'> {
+    this.selectionClient.cancelReadAdmission()
     if (this.disposed || !this.nativeManagedModelRoutingAvailable || !this.state.available) return 'unavailable'
     if (this.state.busy || this.selectionClient.submissionActive()) return 'busy'
     this.refreshGeneration++

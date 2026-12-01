@@ -966,7 +966,8 @@ Native tools expose corresponding `channel_*` operations. Source-scoped writes
 use the actual received user's rights, even when requested through an Agent.
 
 The task form selects `codex`, `claude-code`, `agy`, or `dsh`, followed by a
-compatible model service and model. New bindings without a Channel runtime
+compatible provider and model. AGY can use a model service or its signed-in
+native account. New bindings without a Channel runtime
 default inherit the CordisX home default set by `cordisx cli --set-default-runtime`;
 when neither is configured, they use Codex. An explicit Channel default takes
 precedence. A scoped default that changes the runtime
@@ -1007,6 +1008,25 @@ The Host checks authorization before starting or resuming a worker and again
 before sending a prompt. A process startup or request already in flight cannot
 be atomically undone when authorization is revoked; uncertain selection effects
 require reconciliation rather than automatic replay.
+
+AGY can also use the native account already signed in for the Host's system
+user. After enabling runtime permissions, select provider `native:agy` and an
+AGY model from the Channel catalog, for example `/runtime agy --provider
+native:agy --model MODEL_ID`. CordisX obtains the model choices from an AGY ACP
+session and verifies the chosen model again when preparing or resuming the
+target. Discovery may create an empty native session; it sends no prompt. If
+native login or discovery is unavailable, configured gateway services remain
+available. An explicit native selection reports `AGY_NATIVE_UNAVAILABLE` when
+discovery fails; check the executable, the Host user's AGY login and network.
+A model listing or session creation does not prove that a later
+inference will succeed; failed or uncertain turns are not automatically
+replayed.
+
+The native account uses AGY's usual login and application-data location rather
+than a gateway credential or a separate per-CordisX-profile login. Profiles
+under the same system user can therefore share AGY account and native session
+data; use separate system accounts for an operating-system security boundary.
+Gateway-backed AGY sessions retain their existing isolated gateway settings.
 
 Native permission requests use one-time Channel approvals. ACP does not inherit
 Codex's automatic reviewer or command-specific approval exemptions. The selected

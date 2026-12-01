@@ -785,7 +785,8 @@ export async function prepareNativeSubmissionBootstrap(
             codex: {
               catalog: () => chatConfiguration!.catalog(),
               prepareProject: (projectId, readOnly) => chatConfiguration!.prepareProject(projectId, readOnly),
-              bindCreatedProject: (threadId, projectId) => chatConfiguration!.bindCreatedProject(threadId, projectId),
+              bindCreatedProject: (threadId, projectId, beforeEffect, fullAccess) =>
+                chatConfiguration!.bindCreatedProject(threadId, projectId, beforeEffect, fullAccess),
               observedDispatch: (operationId, threadId, turnId) =>
                 channelSession?.observedDispatch(operationId, threadId, turnId),
               nativeRequest: nativeApiProviderRequest({

@@ -17,6 +17,7 @@ import { startChannelClaudeRoute } from './channel-claude-route.js'
 import type { ChannelExternalRuntime } from './channel-external-records.js'
 import { applyChannelAcpEffort, type ChannelClaudeEffort } from './channel-acp-effort.js'
 import type { McpServer } from '@agentclientprotocol/sdk'
+import { AGY_NATIVE_PROVIDER, agyNativeEnvironment } from './channel-agy-native.js'
 
 const object = (value: unknown): Record<string, unknown> =>
   value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : {}
@@ -66,7 +67,8 @@ export class ChannelAcpWorker {
     readonly previousSelection?: { readonly providerId: string; readonly model: string }
     readonly additionalMcp?: McpServer
   }) {
-    const selected = prepareSharedTerminalService(
+    const nativeAgy = input.runtime === 'agy' && input.providerId === AGY_NATIVE_PROVIDER
+    const selected = nativeAgy ? undefined : prepareSharedTerminalService(
       input.config,
       input.runtime,
       input.providerId,
@@ -74,13 +76,15 @@ export class ChannelAcpWorker {
       input.env,
       'acp',
     )
-    if (!selected) throw new Error('MODEL_SERVICE_UNAVAILABLE')
+    if (!nativeAgy && !selected) throw new Error('MODEL_SERVICE_UNAVAILABLE')
     const service = input.config.providers.find(item => item.kind === 'model-service' && item.id === input.providerId)
-    if (!service || service.kind !== 'model-service') throw new Error('MODEL_SERVICE_UNAVAILABLE')
-    const env = channelAcpEnvironment(selected.environment, input.runtime, service.apiKeyEnv)
+    if (!nativeAgy && (!service || service.kind !== 'model-service')) throw new Error('MODEL_SERVICE_UNAVAILABLE')
+    const env = nativeAgy
+      ? agyNativeEnvironment(mergeHomeEnvironment(input.env, input.config.environmentVariables))
+      : channelAcpEnvironment(selected!.environment, input.runtime, service!.apiKeyEnv)
     let claudeRoute: { baseUrl: string; key: string } | undefined
     if (input.runtime === 'claude-code') {
-      const key = selected.environment.ANTHROPIC_AUTH_TOKEN
+      const key = selected!.environment.ANTHROPIC_AUTH_TOKEN
       if (
         !service || service.kind !== 'model-service' || !key || /[\r\n\0]/u.test(key)
         || ['PATH', 'HOME'].includes(service.apiKeyEnv)
@@ -109,7 +113,7 @@ export class ChannelAcpWorker {
       env.ANTHROPIC_CUSTOM_MODEL_OPTION = input.model
       env.CLAUDE_AGENT_ACP_PROTOCOL = 'v1'
     }
-    if (input.runtime === 'agy') {
+    if (input.runtime === 'agy' && !nativeAgy) {
       await assertAgyGatewayPolicy({
         platform: process.platform,
         homeDir: env.HOME ?? os.homedir(),
@@ -123,7 +127,7 @@ export class ChannelAcpWorker {
         cwd: input.cwd,
         env,
         client: input.runtime,
-        ...(input.runtime === 'agy'
+        ...(input.runtime === 'agy' && !nativeAgy
           ? { requireAgyAcpGateway: true }
           : input.runtime === 'dsh'
           ? { requireDshProjection: true }
@@ -163,7 +167,7 @@ export class ChannelAcpWorker {
     }
     try {
       if (input.runtime === 'dsh') {
-        if (!selected.dsh) throw new Error('MODEL_SERVICE_UNAVAILABLE')
+        if (!selected?.dsh) throw new Error('MODEL_SERVICE_UNAVAILABLE')
         const previous = input.previousSelection
           ? prepareSharedTerminalService(
             input.config,
@@ -183,7 +187,7 @@ export class ChannelAcpWorker {
             ? { service: previous.dsh, keyEnv: 'CORDISX_DSH_PREVIOUS_KEY' }
             : undefined,
         )
-      } else if (input.runtime === 'agy') {
+      } else if (input.runtime === 'agy' && !nativeAgy) {
         if (input.previousSelection && input.previousSelection.model !== input.model) {
           if (input.previousSelection.model.includes(',')) throw new Error('ACP_PREVIOUS_MODEL_UNAVAILABLE')
           env.AGY_LLM_GATEWAY_MODELS = `${input.previousSelection.model},${input.model}`
@@ -201,7 +205,7 @@ export class ChannelAcpWorker {
         args: input.runtime === 'dsh'
           ? ['--profile', 'acp', '--patch', dsh!.file]
           : input.runtime === 'agy'
-          ? ['acp', '--stdio', ...(input.agyAppDataDir ? ['--app-data-dir', input.agyAppDataDir] : [])]
+          ? ['acp', '--stdio', ...(!nativeAgy && input.agyAppDataDir ? ['--app-data-dir', input.agyAppDataDir] : [])]
           : [],
         cwd: input.cwd,
         env,

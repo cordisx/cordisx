@@ -22,10 +22,12 @@ const descriptor = {
 const token = 'exact-operation-token'
 function deferred<T>() {
   let resolve!: (value: T) => void
-  const promise = new Promise<T>(done => {
+  let reject!: (error: Error) => void
+  const promise = new Promise<T>((done, fail) => {
     resolve = done
+    reject = fail
   })
-  return { promise, resolve }
+  return { promise, resolve, reject }
 }
 async function harness(hasPending = true, existing = false, effort?: 'low' | 'high' | 'max') {
   let authority: MutableNativeSubmitAuthority = {
@@ -625,6 +627,264 @@ describe('native provider selection client', () => {
     await refresh
     await expect(h.client.submitHook(descriptor)).resolves.toEqual({ allow: true })
   })
+
+  it('waits for an unchanged existing-thread selection read and admits only one Send', async () => {
+    const h = await harness(false, true)
+    h.setAuthority({
+      scope: { ...scope, threadId: 'thread-1' },
+      idle: true,
+      effective: { providerId: 'a', model: 'a-model' },
+    })
+    const read = deferred<NativeProviderSelectionProjection>()
+    h.channel.selectionRead.mockReturnValueOnce(read.promise)
+    const refresh = h.client.refresh()
+    const action = { ...descriptor, target: 'local', thread: 'thread-1', followUp: 'local', followUpThread: 'thread-1' }
+    const first = h.client.submitHook(action)
+    expect(await h.client.submitHook(action)).toEqual({ allow: false })
+    expect(h.channel.submissionPrepare).not.toHaveBeenCalled()
+    read.resolve(h.client.snapshot())
+    await refresh
+    expect(await first).toEqual({ allow: true })
+    expect(h.channel.submissionPrepare).toHaveBeenCalledTimes(1)
+  })
+
+  it('does not admit another Send after the read finishes while preparation is still pending', async () => {
+    const h = await harness(false, true)
+    h.setAuthority({
+      scope: { ...scope, threadId: 'thread-1' },
+      idle: true,
+      effective: { providerId: 'a', model: 'a-model' },
+    })
+    const read = deferred<NativeProviderSelectionProjection>()
+    const preparation = deferred<Awaited<ReturnType<NativeProviderSelectionCommandChannel['submissionPrepare']>>>()
+    h.channel.selectionRead.mockReturnValueOnce(read.promise)
+    h.channel.submissionPrepare.mockReturnValueOnce(preparation.promise)
+    const refresh = h.client.refresh()
+    const action = { ...descriptor, target: 'local', thread: 'thread-1', followUp: 'local', followUpThread: 'thread-1' }
+    const first = h.client.submitHook(action)
+    read.resolve(h.client.snapshot())
+    await refresh
+    await vi.waitFor(() => expect(h.channel.submissionPrepare).toHaveBeenCalledTimes(1))
+    expect(await h.client.submitHook(action)).toEqual({ allow: false })
+    preparation.resolve({ status: 'pass-through' })
+    expect(await first).toEqual({ allow: true })
+    expect(h.channel.submissionPrepare).toHaveBeenCalledTimes(1)
+  })
+
+  it('cancels an issued token if the native model changes during Send preparation', async () => {
+    const h = await harness(false, true)
+    const initial = {
+      scope: { ...scope, threadId: 'thread-1' },
+      idle: true,
+      effective: { providerId: 'a', model: 'a-model' },
+    }
+    h.setAuthority(initial)
+    const read = deferred<NativeProviderSelectionProjection>()
+    const preparation = deferred<Awaited<ReturnType<NativeProviderSelectionCommandChannel['submissionPrepare']>>>()
+    h.channel.selectionRead.mockReturnValueOnce(read.promise)
+    h.channel.submissionPrepare.mockReturnValueOnce(preparation.promise)
+    const refresh = h.client.refresh()
+    const action = { ...descriptor, target: 'local', thread: 'thread-1', followUp: 'local', followUpThread: 'thread-1' }
+    const send = h.client.submitHook(action)
+    read.resolve(h.client.snapshot())
+    await refresh
+    await vi.waitFor(() => expect(h.channel.submissionPrepare).toHaveBeenCalledTimes(1))
+    h.setAuthority({ ...initial, effective: { providerId: 'a', model: 'other' } })
+    preparation.resolve({ status: 'allow-logical-turn', operationToken: token })
+    expect(await send).toEqual({ allow: false })
+    expect(h.channel.submissionCancel).toHaveBeenCalledOnce()
+    expect(h.channel.submissionCancel).toHaveBeenCalledWith({ scope: initial.scope, id: token })
+  })
+
+  it('cancels the waiting Send when the user attempts a new provider selection', async () => {
+    const h = await harness(false, true)
+    h.setAuthority({
+      scope: { ...scope, threadId: 'thread-1' },
+      idle: true,
+      effective: { providerId: 'a', model: 'a-model' },
+    })
+    const read = deferred<NativeProviderSelectionProjection>()
+    h.channel.selectionRead.mockReturnValueOnce(read.promise)
+    const refresh = h.client.refresh()
+    const action = { ...descriptor, target: 'local', thread: 'thread-1', followUp: 'local', followUpThread: 'thread-1' }
+    const send = h.client.submitHook(action)
+    expect(await h.client.select({ providerId: 'b', model: 'b-model' })).toBe('unavailable')
+    expect(await send).toEqual({ allow: false })
+    read.resolve(h.client.snapshot())
+    await refresh
+    expect(h.channel.submissionPrepare).not.toHaveBeenCalled()
+  })
+
+  it('fences another Send and provider mutation while a cancelled preparation is in flight', async () => {
+    const h = await harness(false, true)
+    h.setAuthority({
+      scope: { ...scope, threadId: 'thread-1' },
+      idle: true,
+      effective: { providerId: 'a', model: 'a-model' },
+    })
+    const read = deferred<NativeProviderSelectionProjection>()
+    const preparation = deferred<Awaited<ReturnType<NativeProviderSelectionCommandChannel['submissionPrepare']>>>()
+    h.channel.selectionRead.mockReturnValueOnce(read.promise)
+    h.channel.submissionPrepare.mockReturnValueOnce(preparation.promise)
+    const refresh = h.client.refresh()
+    const action = { ...descriptor, target: 'local', thread: 'thread-1', followUp: 'local', followUpThread: 'thread-1' }
+    const send = h.client.submitHook(action)
+    read.resolve(h.client.snapshot())
+    await refresh
+    await vi.waitFor(() => expect(h.channel.submissionPrepare).toHaveBeenCalledTimes(1))
+    expect(await h.client.select({ providerId: 'b', model: 'b-model' })).toBe('unavailable')
+    expect(await h.client.submitHook(action)).toEqual({ allow: false })
+    expect(h.channel.selectionSelect).not.toHaveBeenCalled()
+    preparation.resolve({ status: 'allow-logical-turn', operationToken: token })
+    expect(await send).toEqual({ allow: false })
+    expect(h.channel.submissionPrepare).toHaveBeenCalledTimes(1)
+    expect(h.channel.submissionCancel).toHaveBeenCalledOnce()
+  })
+
+  it('times out the read wait without dispatching when the old read later completes', async () => {
+    const h = await harness(false, true)
+    h.setAuthority({
+      scope: { ...scope, threadId: 'thread-1' },
+      idle: true,
+      effective: { providerId: 'a', model: 'a-model' },
+    })
+    const read = deferred<NativeProviderSelectionProjection>()
+    h.channel.selectionRead.mockReturnValueOnce(read.promise)
+    vi.useFakeTimers()
+    try {
+      const refresh = h.client.refresh()
+      const action = {
+        ...descriptor,
+        target: 'local',
+        thread: 'thread-1',
+        followUp: 'local',
+        followUpThread: 'thread-1',
+      }
+      const send = h.client.submitHook(action)
+      await vi.advanceTimersByTimeAsync(2_000)
+      expect(await send).toEqual({ allow: false })
+      read.resolve(h.client.snapshot())
+      await refresh
+      expect(h.channel.submissionPrepare).not.toHaveBeenCalled()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it.each(['dispose', 'invalidateScope'] as const)('cancels an in-flight read wait on %s', async action => {
+    const h = await harness(false, true)
+    h.setAuthority({
+      scope: { ...scope, threadId: 'thread-1' },
+      idle: true,
+      effective: { providerId: 'a', model: 'a-model' },
+    })
+    const read = deferred<NativeProviderSelectionProjection>()
+    h.channel.selectionRead.mockReturnValueOnce(read.promise)
+    const refresh = h.client.refresh()
+    const send = h.client.submitHook({
+      ...descriptor,
+      target: 'local',
+      thread: 'thread-1',
+      followUp: 'local',
+      followUpThread: 'thread-1',
+    })
+    h.client[action]()
+    expect(await send).toEqual({ allow: false })
+    read.resolve({ available: true, revision: 2, effective: { providerId: 'a', model: 'a-model' } })
+    await refresh
+    expect(h.channel.submissionPrepare).not.toHaveBeenCalled()
+  })
+
+  it.each(['ready', 'timeout', 'failed'] as const)(
+    'records bounded read-wait timing for %s without selection or message data',
+    async outcome => {
+      const h = await harness(false, true)
+      h.setAuthority({
+        scope: { ...scope, threadId: 'thread-1' },
+        idle: true,
+        effective: { providerId: 'a', model: 'a-model' },
+      })
+      const read = deferred<NativeProviderSelectionProjection>()
+      h.channel.selectionRead.mockReturnValueOnce(read.promise)
+      const debug = vi.spyOn(console, 'debug').mockImplementation(() => {})
+      if (outcome === 'timeout') vi.useFakeTimers()
+      try {
+        const refresh = h.client.refresh()
+        const send = h.client.submitHook({
+          ...descriptor,
+          target: 'local',
+          thread: 'thread-1',
+          followUp: 'local',
+          followUpThread: 'thread-1',
+        })
+        if (outcome === 'timeout') await vi.advanceTimersByTimeAsync(2_000)
+        else if (outcome === 'failed') read.reject(new Error('fixture failure'))
+        else read.resolve(h.client.snapshot())
+        expect((await send).allow).toBe(outcome === 'ready')
+        if (outcome === 'timeout') read.resolve(h.client.snapshot())
+        await refresh
+        const events = debug.mock.calls.flatMap(([channel, raw]) => {
+          if (channel !== 'cordisx-composer-timing-v1' || typeof raw !== 'string') return []
+          const parsed = JSON.parse(raw)
+          return parsed.phase === 'submission/read-wait' ? [parsed] : []
+        })
+        expect(events.map(event => event.state)).toEqual(['pending', outcome])
+        for (const event of events) expect(Object.keys(event).sort()).toEqual(['elapsedMs', 'phase', 'state'])
+      } finally {
+        vi.useRealTimers()
+        debug.mockRestore()
+      }
+    },
+  )
+
+  it.each(
+    [
+      'navigation',
+      'composer',
+      'native-model',
+      'effort',
+      'service-tier',
+      'selection',
+      'read-failure',
+      'sync-failure',
+    ] as const,
+  )(
+    'does not dispatch after %s during an in-flight read',
+    async change => {
+      const h = await harness(false, true)
+      const initial = {
+        scope: { ...scope, threadId: 'thread-1', composerId: 'composer-1' },
+        idle: true,
+        effective: { providerId: 'a', model: 'a-model' },
+        nativeControlSignature: 'fixture-control',
+      }
+      h.setAuthority(initial)
+      const read = deferred<NativeProviderSelectionProjection>()
+      h.channel.selectionRead.mockReturnValueOnce(read.promise)
+      if (change === 'sync-failure') h.synchronizeEffective.mockRejectedValueOnce(new Error('not acknowledged'))
+      const refresh = h.client.refresh()
+      const action = {
+        ...descriptor,
+        target: 'local',
+        thread: 'thread-1',
+        followUp: 'local',
+        followUpThread: 'thread-1',
+      }
+      const send = h.client.submitHook(action)
+      if (change === 'navigation') h.setAuthority({ ...initial, scope: { ...initial.scope, threadId: 'thread-2' } })
+      if (change === 'composer') h.setAuthority({ ...initial, scope: { ...initial.scope, composerId: 'composer-2' } })
+      if (change === 'native-model') h.setAuthority({ ...initial, effective: { providerId: 'a', model: 'other' } })
+      if (change === 'effort') h.setAuthority({ ...initial, reasoningEffort: 'high' })
+      if (change === 'service-tier') h.setAuthority({ ...initial, serviceTier: 'priority' })
+      if (change === 'read-failure') read.reject(new Error('unavailable'))
+      else if (change === 'selection') {
+        read.resolve({ available: true, revision: 3, effective: { providerId: 'b', model: 'b-model' } })
+      } else read.resolve(h.client.snapshot())
+      await refresh
+      expect(await send).toEqual({ allow: false })
+      expect(h.channel.submissionPrepare).not.toHaveBeenCalled()
+    },
+  )
 
   it('rejects stale native model state before an unchanged Send and starts recovery', async () => {
     const h = await harness(false, true)

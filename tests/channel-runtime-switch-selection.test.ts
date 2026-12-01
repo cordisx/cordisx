@@ -25,6 +25,22 @@ it('resolves a model label uniquely and validates the inherited project', async 
   expect(runtime.validateTaskConfiguration).toHaveBeenCalledWith(result.selection, 'source')
 })
 
+it.each([
+  ['permission-required', 'EXTERNAL_RUNTIME_CONSENT_REQUIRED'],
+  ['unavailable', 'AGY_NATIVE_UNAVAILABLE'],
+])('reports native AGY discovery status %s without inventing a model', async (agyNativeStatus, code) => {
+  const runtime = {
+    taskSelection: vi.fn(async () => ({ projectId: 'project' })),
+    modelOperation: vi.fn(async () => ({ providers: [], agyNativeStatus })),
+    validateTaskConfiguration: vi.fn(async () => {}),
+  }
+  await expect(resolveChannelRuntimeSwitch(runtime as never, 'source', {
+    runtime: 'agy',
+    providerId: 'native:agy',
+    model: 'model',
+  })).rejects.toThrow(code)
+})
+
 it('does not guess between providers or omit an unavailable project', async () => {
   const model = { id: 'gemini-neon', label: 'Gemini Neon' }
   await expect(resolveChannelRuntimeSwitch(

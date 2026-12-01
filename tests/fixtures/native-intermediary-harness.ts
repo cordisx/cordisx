@@ -153,7 +153,8 @@ export async function harness(
       await closed
       await server.close()
       if (!actual) {
-        expect(stderr.trim().split('\n').filter(Boolean).every(line => line.startsWith('[cordisx-native] '))).toBe(true)
+        expect(stderr.trim().split('\n').filter(Boolean).every(line => line.startsWith('[cordisx-native] ')), stderr)
+          .toBe(true)
       }
     },
   }

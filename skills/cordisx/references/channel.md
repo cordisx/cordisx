@@ -31,11 +31,16 @@ replace native Skills, and tool availability remains subject to the current turn
 and Channel permissions.
 For an explicit current-user request to switch this Channel's runtime, use
 `channel_runtime_switch` with the requested runtime, any named model and a concise
-handoff. An accepted request is queued: end the current turn and use
+handoff. When the user names a project, pass its exact authorized ID if known,
+or its explicitly requested display name if the ID is unknown; the Host resolves
+a unique authorized match. Do not treat examples or negative mentions as a project selection. If the
+project is unclear, ask the user to clarify. An accepted request is queued: end the current turn and use
 `channel_runtime_switch_status` to inspect its result. Never unbind or retry an
 uncertain effect to force the switch. See the
 [runtime handoff guide](https://raw.githubusercontent.com/cordisx/cordisx/main/.agents/docs/channel-runtime-switch.md)
 for authorization, reactions and recovery boundaries.
+For AGY's signed-in native account, select `native:agy` from the actual Channel
+catalog; follow the linked guide for login and shared-system-user boundaries.
 After a handoff, `channel_runtime_switch_history` reads bounded, confirmed
 exchanges for the same sender and binding; use `nextBeforeSequence` to page
 older entries. It is not the complete native transcript. The configured Channel

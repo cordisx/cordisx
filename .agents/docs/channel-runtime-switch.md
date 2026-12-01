@@ -26,6 +26,11 @@ runtime remain subject to the incoming user's Channel field and value grants.
 External runtimes also require the profile's existing `runtime-managed` choice
 and an authorized project.
 
+To use the Host user's signed-in AGY account rather than a configured gateway,
+select `--provider native:agy`. Models are read from the actual ACP session;
+if login or discovery is unavailable, that provider is not offered. See the
+[Channel CLI guide](channel-cli.md) for account sharing and failure boundaries.
+
 An Agent receiving an explicit request such as “switch to AGY and Gemini Neon”
 can call `channel_runtime_switch` with `settings` and an optional concise task
 `summary`. Omit a model the user did not specify. An accepted response means
@@ -33,6 +38,11 @@ the request is queued, not that the destination is already active; the Agent
 should end its current turn. The Host verifies the original incoming request
 and permissions independently. `channel_runtime_switch_status` and `/runtime
 status [operation-id]` read the requesting user's current result.
+
+For a natural-language request that names a project, the Host resolves a unique
+name or an explicit project ID against the current project directory. The sender
+must also have permission to select it. The Host rechecks the selection before
+handoff; if the name or target is unclear, clarify the project name or ID.
 
 Existing sessions without the new dynamic tool can use the configured Channel
 CLI shown in their current turn: `runtime-switch` with the same `settings` and
@@ -81,3 +91,18 @@ the Host retains the source and any recorded destination, blocks affected
 queued inputs and does not replay the effect automatically. Inspect the status
 and actual destination before deciding how to recover. Do not overwrite newer
 messages or unresolved receipts with an older snapshot.
+
+When local execution configuration explicitly selects full access for a new
+Codex target, the Host verifies the selected project and the actual native
+permissions before associating the session. Full access is unrestricted; the
+project directory identifies the task and is not a filesystem sandbox. The
+association uses chat-configuration schema version 3, which older Hosts reject.
+Preserve unresolved records and resolve them before downgrading or retrying.
+This authorization is scoped to the created target; it is not automatically
+copied to a separate continuation session.
+
+During a new Codex target's project confirmation, its chat-configuration store
+uses schema version 2 until the association is verified. If confirmation is
+interrupted, the pending record remains visible, and resume and new turns for
+that target are blocked rather than replayed. Older Hosts reject that pending
+store; retain it and resolve the unknown association before a downgrade.

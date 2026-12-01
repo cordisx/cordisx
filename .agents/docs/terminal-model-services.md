@@ -43,7 +43,7 @@ to Codex when unconfigured and applies to future CLI launches and new Channel
 bindings unless a runtime is explicitly selected. Existing bindings retain
 their runtime, and App launches retain their own configuration. Older Hosts
 accept and preserve this entry without applying the new default. External
-Channel runtimes still require compatible services and models, project
+Channel runtimes still require compatible providers and models, project
 authorization, and the separate runtime-permission choice.
 
 Older Hosts preserve the setting during routine configuration updates, but

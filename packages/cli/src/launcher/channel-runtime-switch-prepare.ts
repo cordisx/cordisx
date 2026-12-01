@@ -16,8 +16,14 @@ export interface ChannelRuntimeSwitchPreparation {
   readonly selection: ChannelTaskPatch
   readonly store: ChannelConversationStore
   readonly current: (state: ChannelConversationState) => boolean
+  readonly projectCurrent?: (() => Promise<boolean>) | undefined
   readonly creationOverrides?: ChatExecutionSettings | undefined
+  readonly creationOverridesCurrent?: (() => boolean) | undefined
   readonly signal: AbortSignal
+}
+
+export type ChannelRuntimePreparedResult = ChannelPreparedCodexResult & {
+  readonly authority?: (() => Promise<boolean>) | undefined
 }
 
 /** Prepare a target without sending any user or business instruction to it. */
@@ -26,7 +32,7 @@ export async function prepareChannelRuntimeDestination(
   input: ChannelNativeSessionsInput,
   external: ChannelAcpSessions | undefined,
   args: ChannelRuntimeSwitchPreparation,
-): Promise<ChannelPreparedCodexResult> {
+): Promise<ChannelRuntimePreparedResult> {
   const { selection, store, current, signal } = args
   const runtime = selection.runtime ?? 'codex'
   if (!selection.providerId || !selection.model || !selection.projectId) {
@@ -34,12 +40,15 @@ export async function prepareChannelRuntimeDestination(
   }
   if (signal.aborted || !current(store.snapshot())) return { state: 'failed', code: 'RUNTIME_SWITCH_AUTHORITY_CHANGED' }
   let preparedSession: string | undefined, creationAttempted = false
+  let fullAccessAuthority: (() => Promise<boolean>) | undefined
   try {
     await native.validateTaskConfiguration(selection, args.sourceSessionId)
     const project = await channelExternalProject({ configuration: input.configuration, projectId: selection.projectId })
     if ('code' in project) return { state: 'failed', code: project.code ?? 'PROJECT_AUTHORITY_UNAVAILABLE' }
     const allowed = async () => {
       if (signal.aborted || !current(store.snapshot())) return false
+      if (args.projectCurrent && !await args.projectCurrent()) return false
+      if (fullAccessAuthority && !await fullAccessAuthority()) return false
       await native.validateTaskConfiguration(selection, args.sourceSessionId)
       const checked = await channelExternalProject({
         configuration: input.configuration,
@@ -76,11 +85,22 @@ export async function prepareChannelRuntimeDestination(
       return { state: 'failed', code: 'SOURCE_EXECUTION_UNCONFIRMED' }
     }
     if (source && source.cwd !== project.cwd) return { state: 'failed', code: 'SOURCE_PROJECT_CHANGED' }
-    const defaults = source?.execution ?? (await input.execution.defaults()).settings
+    const defaultsSnapshot = source ? undefined : await input.execution.defaults()
+    const defaults = source?.execution ?? defaultsSnapshot!.settings
     const execution = mergeChatExecutionSettings(
       mergeChatExecutionSettings(defaults, args.creationOverrides ?? {}),
       selection.effort === undefined ? {} : { effort: selection.effort },
     )
+    // Only a configured, explicit full-access choice for an external-to-Codex
+    // handoff may preserve unrestricted execution with a project association.
+    const fullAccess = !source && execution.execution === 'full-access'
+      && (defaults.execution === 'full-access' || args.creationOverrides?.execution === 'full-access')
+    if (fullAccess) {
+      fullAccessAuthority = async () =>
+        (!args.creationOverridesCurrent || args.creationOverridesCurrent())
+        && isDeepStrictEqual(await input.execution!.defaults(), defaultsSnapshot)
+        && (!args.creationOverridesCurrent || args.creationOverridesCurrent())
+    }
     creationAttempted = true
     const result = await bridge.prepareChannelSession(
       {
@@ -89,6 +109,7 @@ export async function prepareChannelRuntimeDestination(
         model: selection.model,
         projectId: selection.projectId,
         execution,
+        ...(fullAccess ? { fullAccessProject: true } : {}),
         ...(selection.fast === undefined ? {} : { serviceTier: selection.fast ? 'priority' : null }),
         ...(source ? { source } : {}),
       },
@@ -111,7 +132,7 @@ export async function prepareChannelRuntimeDestination(
       model: selection.model,
     })
     return await allowed()
-      ? result
+      ? { ...result, ...(fullAccessAuthority ? { authority: fullAccessAuthority } : {}) }
       : { state: 'unknown', code: 'RUNTIME_SWITCH_AUTHORITY_CHANGED', sessionId: result.sessionId }
   } catch {
     return creationAttempted

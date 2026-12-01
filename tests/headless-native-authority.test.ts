@@ -6,6 +6,8 @@ import path from 'node:path'
 const execution = vi.hoisted(() => ({
   prepare: vi.fn(async (_method: string, params: unknown) => ({ params, captureId: 'capture' })),
   complete: vi.fn(async () => {}),
+  abandon: vi.fn(async () => {}),
+  uncertain: vi.fn(async () => {}),
   observe: vi.fn(async () => {}),
   close: vi.fn(async () => {}),
   read: vi.fn(() => undefined),
@@ -155,6 +157,50 @@ describe('headless native authority', () => {
     expect(execution.prepare).toHaveBeenCalledWith('thread/start', { cwd: '/work' })
     expect(execution.complete).toHaveBeenCalledWith('capture', true, { thread: { id: 'thread' } })
     await native.close()
+  })
+  it('abandons a prepared resume when the confirmed selection changes before dispatch', async () => {
+    const root = await mkdtemp(path.join(os.tmpdir(), 'cx-headless-fence-'))
+    const record = {
+      hostId: 'local',
+      threadId: 'thread',
+      revision: 1,
+      appliedRevision: 1,
+      application: 'applied',
+      effective: { modelProvider: 'provider', model: 'model' },
+    }
+    execution.abandon.mockClear()
+    execution.uncertain.mockClear()
+    execution.read.mockReturnValueOnce(record as never).mockReturnValueOnce({
+      ...record,
+      effective: { modelProvider: 'provider', model: 'changed' },
+    } as never)
+    const native = await createHeadlessNativeAuthority({ ...input, homeDir: root })
+    const next = vi.fn(async () => ({}))
+    try {
+      await expect(native.authority.nativeRequest!('thread/resume', { threadId: 'thread' }, next))
+        .rejects.toThrow('RESUME_SELECTION_CHANGED')
+      expect(next).not.toHaveBeenCalled()
+      expect(execution.abandon).toHaveBeenCalledWith('capture')
+      expect(execution.uncertain).not.toHaveBeenCalled()
+    } finally {
+      execution.read.mockReturnValue(undefined)
+      await native.close()
+      await rm(root, { recursive: true, force: true })
+    }
+  })
+  it('records an uncertain native write after dispatch fails and releases its capture', async () => {
+    const native = await createHeadlessNativeAuthority(input)
+    execution.abandon.mockClear()
+    execution.uncertain.mockClear()
+    try {
+      await expect(native.authority.nativeRequest!('turn/start', { threadId: 'thread' }, async () => {
+        throw new Error('connection lost')
+      })).rejects.toThrow('connection lost')
+      expect(execution.uncertain).toHaveBeenCalledWith('capture')
+      expect(execution.abandon).not.toHaveBeenCalled()
+    } finally {
+      await native.close()
+    }
   })
   it('tracks only proven owned modes and invalidates uncertain or stale changes', async () => {
     const native = await createHeadlessNativeAuthority({ ...input, knownNewThreadDefault: true })

@@ -41,7 +41,7 @@ it('exposes idle target preparation through the headless Codex backend without a
     ).toEqual({ state: 'prepared', sessionId: 'target' })
     expect(request.mock.calls.filter(([method]) => method === 'thread/start')).toHaveLength(1)
     expect(request.mock.calls.filter(([method]) => method === 'turn/start')).toHaveLength(0)
-    expect(bind).toHaveBeenCalledWith('target', 'project')
+    expect(bind).toHaveBeenCalledWith('target', 'project', expect.any(Function))
   } finally {
     await backend.close()
   }
