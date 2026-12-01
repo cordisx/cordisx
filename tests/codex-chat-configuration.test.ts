@@ -472,6 +472,34 @@ test('does not associate a project after an unconfirmed native turn result', asy
   }
 })
 
+test('does not verify or hand off a project while a native effect is uncertain', async () => {
+  const f = await freshHeadlessFixture()
+  try {
+    expect(await f.service.bindCreatedProject('chat', 'p')).toBe(true)
+    const effective = f.preferences.read('local', 'chat')!.effective!
+    expect(await f.service.verifiedProjectSandbox('chat', effective)).toBe(true)
+    expect(await f.service.observedProjectForHandoff('chat')).toMatchObject({ projectId: 'p' })
+    const prepared = await f.preferences.prepare('turn/start', { threadId: 'chat' })
+    await f.preferences.uncertain(prepared.captureId!)
+    expect(await f.service.verifiedProjectSandbox('chat', effective)).toBe(false)
+    expect(await f.service.observedProjectForHandoff('chat')).toBeUndefined()
+    expect(
+      await f.service.verifyAgentCreatedProject(
+        'chat',
+        'p',
+        f.directory,
+        'source',
+        'turn',
+        { providerId: 'openai', model: 'official' },
+        async () => true,
+      ),
+    ).toBe(false)
+  } finally {
+    await f.service.close()
+    await f.preferences.close()
+  }
+})
+
 test('does not use the legacy project settings path after an uncertain native effect', async () => {
   const f = await fixture()
   try {
