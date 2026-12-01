@@ -321,6 +321,7 @@ it('accepts a natural-language switch only from the bound Agent and waits for th
 
 it.each([
   ['the agent provides the ID', { runtime: 'agy', model: 'Gemini Neon', projectId: 'headless-123' }],
+  ['the agent supplies the visible name', { runtime: 'agy', model: 'Gemini Neon', projectId: 'alpha-repo' }],
   ['the agent omits the ID', { runtime: 'agy', model: 'Gemini Neon' }],
   ['the agent supplies the source project', { runtime: 'agy', model: 'Gemini Neon', projectId: 'project' }],
 ])('switches to the uniquely named project when %s', async (_description, settings) => {
@@ -361,7 +362,10 @@ it.each([
   }
 })
 
-it('does not let a unique project name bypass the actor’s project grant', async () => {
+it.each([
+  ['without a project field', { runtime: 'agy', model: 'Gemini Neon' }],
+  ['with the display name', { runtime: 'agy', model: 'Gemini Neon', projectId: 'alpha-repo' }],
+])('does not let a unique project name bypass the actor’s project grant %s', async (_description, settings) => {
   const f = await setup()
   await f.store.mutate(state => {
     state.taskConfig = {
@@ -387,9 +391,7 @@ it('does not let a unique project name bypass the actor’s project grant', asyn
   const tools = new ChannelConversationTools(() => f.access, f.consumer)
   try {
     expect(
-      await tools.call('runtime-switch', {
-        settings: { runtime: 'agy', model: 'Gemini Neon' },
-      }, { 'cordisx/channelContext': 'current' }),
+      await tools.call('runtime-switch', { settings }, { 'cordisx/channelContext': 'current' }),
     ).toMatchObject({ status: 'rejected', code: 'RUNTIME_SWITCH_PERMISSION_DENIED' })
     expect(Object.values(f.store.snapshot().runtimeSwitches ?? {})).toHaveLength(0)
     expect(f.native.prepareRuntimeSwitch).not.toHaveBeenCalled()

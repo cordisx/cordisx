@@ -108,6 +108,45 @@ it('resolves a uniquely named project even if the agent omitted it or supplied t
   }
 })
 
+it('normalizes an explicitly requested display name submitted in the project ID field', async () => {
+  const runtime = native([{ projectId: 'headless-123', name: 'alpha-repo' }])
+  for (const submitted of ['alpha-repo', 'ALPHA-REPO']) {
+    const result = await resolveChannelRuntimeSwitch(
+      runtime as never,
+      'source',
+      { runtime: 'agy', model: 'Gemini Neon', projectId: submitted },
+      {},
+      request,
+    )
+    expect(result.selection.projectId).toBe('headless-123')
+  }
+  const explicitId = await resolveChannelRuntimeSwitch(
+    runtime as never,
+    'source',
+    { runtime: 'agy', model: 'Gemini Neon', projectId: 'alpha-repo' },
+    {},
+    '请切换到 agy 和 Gemini Neon，在 alpha-repo 项目中继续；项目 ID 是 headless-123',
+  )
+  expect(explicitId.selection.projectId).toBe('headless-123')
+  await expect(resolveChannelRuntimeSwitch(
+    native([
+      { projectId: 'headless-123', name: 'alpha-repo' },
+      { projectId: 'alpha-repo', name: 'different-project' },
+    ]) as never,
+    'source',
+    { runtime: 'agy', model: 'Gemini Neon', projectId: 'alpha-repo' },
+    {},
+    request,
+  )).rejects.toThrow('AMBIGUOUS_PROJECT_SELECTION')
+  await expect(resolveChannelRuntimeSwitch(
+    runtime as never,
+    'source',
+    { runtime: 'agy', model: 'Gemini Neon', projectId: 'different-project' },
+    {},
+    request,
+  )).rejects.toThrow('EXPLICIT_PROJECT_SELECTION_REQUIRED')
+})
+
 it('does not silently inherit when the specified project is unknown or negated', async () => {
   const runtime = native([{ projectId: 'headless-123', name: 'alpha-repo' }])
   const patch = { runtime: 'agy', model: 'Gemini Neon' }
