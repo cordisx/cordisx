@@ -57,6 +57,8 @@ export class CodexChatConfiguration {
   private observationGeneration = 0
   private readonly active = new Set<string>()
   private readonly confirmingProjects = new Set<string>()
+  private readonly nativeWriters = new Map<string, number>()
+  private readonly uncertainNativeWrites = new Set<string>()
   private readonly hydrating = new Set<string>()
   private tail: Promise<void> = Promise.resolve()
   private closed = false
@@ -139,12 +141,17 @@ export class CodexChatConfiguration {
     turn: string,
     beforeEffect: () => Promise<boolean>,
   ) {
-    if (this.confirmingProjects.has(threadId)) return false
+    if (
+      this.confirmingProjects.has(threadId) || this.active.has(threadId) || this.nativeWriters.has(threadId)
+      || this.uncertainNativeWrites.has(threadId)
+    ) return false
     this.confirmingProjects.add(threadId)
+    this.active.add(threadId)
     try {
       return await this.bindAgentCreatedProjectFenced(threadId, projectId, source, turn, beforeEffect)
     } finally {
       this.confirmingProjects.delete(threadId)
+      this.active.delete(threadId)
     }
   }
   private async bindAgentCreatedProjectFenced(
@@ -371,8 +378,33 @@ export class CodexChatConfiguration {
       (method, params) => service.prepare(method, params),
       (threadId, value) => service.observe(threadId, value),
       (method, params) => service.finalize(method, params),
+      (method, params) => service.reserveNativeWrite(method, params),
     )
     return service
+  }
+  private reserveNativeWrite(method: string, params: Record<string, unknown>) {
+    if (!['turn/start', 'thread/resume'].includes(method) || !identity(params.threadId)) return undefined
+    const id = params.threadId
+    // The owning configuration call may hydrate an idle thread. Count all
+    // resumes during hydration, including concurrent callers, so project
+    // association remains fenced until every native request finishes.
+    const hydrating = method === 'thread/resume' && this.hydrating.has(id)
+    if (
+      this.active.has(id) && !hydrating || this.confirmingProjects.has(id)
+      || this.records[id]?.projectAssociation === 'pending'
+    ) {
+      throw new Error('PROJECT_ASSOCIATION_UNCONFIRMED')
+    }
+    this.nativeWriters.set(id, (this.nativeWriters.get(id) ?? 0) + 1)
+    let released = false
+    return (outcome: 'accepted' | 'rejected' | 'abandoned') => {
+      if (released) return
+      released = true
+      const count = this.nativeWriters.get(id) ?? 0
+      if (count <= 1) this.nativeWriters.delete(id)
+      else this.nativeWriters.set(id, count - 1)
+      if (outcome === 'rejected') this.uncertainNativeWrites.add(id)
+    }
   }
   private async save(id: string, value: Configuration, guard?: () => boolean | Promise<boolean>) {
     const task = this.tail.then(async () => {
@@ -688,8 +720,11 @@ export class CodexChatConfiguration {
           validation: this.authority.catalog ? 'catalog' : 'deferred-until-creation',
         }
       }
+      if (this.active.has(id!) || this.nativeWriters.has(id!)) throw new Error('CHAT_SETTINGS_BUSY')
+      this.active.add(id!)
+      claimed = true
       let native = await this.nativeThread(id!)
-      const current = this.records[id!] ?? { revision: 0, application: 'unknown' as const }
+      const current = structuredClone(this.records[id!] ?? { revision: 0, application: 'unknown' as const })
       if (!operation.endsWith('-set')) {
         return {
           status: 'ok',
@@ -711,16 +746,18 @@ export class CodexChatConfiguration {
           },
         }
       }
-      if (this.active.has(id!)) throw new Error('CHAT_SETTINGS_BUSY')
       if (current.revision !== args.expectedRevision) throw new Error('REVISION_CONFLICT')
-      this.active.add(id!)
-      claimed = true
       // An unloaded thread cannot have an active turn in this backend. Resume it
       // through the existing configuration pipeline before changing its reviewer.
       if (operation === 'reviewer-set' && object(native.status).type === 'notLoaded') {
-        const resumed = object(await this.authority.request('thread/resume', { threadId: id, excludeTurns: true }))
-        if (object(resumed.thread).id !== id) throw new Error('SESSION_NOT_FOUND')
-        native = await this.nativeThread(id!)
+        this.hydrating.add(id!)
+        try {
+          const resumed = object(await this.authority.request('thread/resume', { threadId: id, excludeTurns: true }))
+          if (object(resumed.thread).id !== id) throw new Error('SESSION_NOT_FOUND')
+          native = await this.nativeThread(id!)
+        } finally {
+          this.hydrating.delete(id!)
+        }
       }
       if (object(native.status).type !== 'idle') throw new Error('THREAD_NOT_IDLE')
       let next: Configuration = { ...current, revision: current.revision + 1, application: 'saved' }
@@ -758,9 +795,17 @@ export class CodexChatConfiguration {
       if (object(latest.status).type !== 'idle') throw new Error('THREAD_NOT_IDLE')
       if (operation === 'fast-set' && args.fast === true) await this.fastSupported(latest)
       if (beforeEffect && !await beforeEffect()) throw new Error('CHANNEL_CHANGE_REVOKED')
-      await this.save(id!, next)
+      await this.save(
+        id!,
+        next,
+        async () =>
+          this.active.has(id!) && !this.confirmingProjects.has(id!) && !this.nativeWriters.has(id!)
+          && isDeepStrictEqual(this.records[id!] ?? { revision: 0, application: 'unknown' }, current)
+          && (!beforeEffect || await beforeEffect()),
+      )
       const before = this.observations.get(id!)?.revision ?? 0
       try {
+        if (beforeEffect && !await beforeEffect()) throw new Error('CHANNEL_CHANGE_REVOKED')
         if (operation === 'project-set' && !this.authority.headlessProjects) {
           toolResult(
             await this.authority.tool!({

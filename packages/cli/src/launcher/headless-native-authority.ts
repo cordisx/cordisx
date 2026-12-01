@@ -163,6 +163,7 @@ export async function createHeadlessNativeAuthority(input: {
           && (method === 'turn/start' || method === 'thread/settings/update' || method === 'thread/resume')
         ? workMode.begin(threadId)
         : undefined
+      let captureId: string | undefined, dispatched = false
       try {
         if (!['thread/start', 'thread/resume', 'turn/start', 'thread/settings/update'].includes(method)) {
           const result = await next(params)
@@ -173,6 +174,7 @@ export async function createHeadlessNativeAuthority(input: {
           return result
         }
         let prepared = await execution.prepare(method, params)
+        captureId = prepared.captureId
         if (
           prepared.contextRequired && ['thread/resume', 'turn/start', 'thread/settings/update'].includes(method)
           && typeof params.threadId === 'string'
@@ -183,6 +185,7 @@ export async function createHeadlessNativeAuthority(input: {
           )
           if (thread.id !== params.threadId) throw new Error('EXECUTION_CONTEXT_UNAVAILABLE')
           prepared = await execution.prepare(method, params, thread)
+          captureId = prepared.captureId
         }
         if (prepared.contextRequired) throw new Error('EXECUTION_CONTEXT_UNAVAILABLE')
         if (saved) {
@@ -195,6 +198,7 @@ export async function createHeadlessNativeAuthority(input: {
             throw new Error('RESUME_SELECTION_CHANGED')
           }
         }
+        dispatched = true
         const result = await next(prepared.params)
         if (method === 'thread/start') {
           const started = record(record(result).thread).id
@@ -212,9 +216,15 @@ export async function createHeadlessNativeAuthority(input: {
           await execution.complete(prepared.captureId, true, result).catch(() =>
             input.report('EXECUTION_PERSISTENCE_FAILED')
           )
+          captureId = undefined
         }
         return result
       } catch (error) {
+        if (captureId) {
+          await (dispatched ? execution.uncertain(captureId) : execution.abandon(captureId)).catch(() =>
+            input.report('EXECUTION_PERSISTENCE_FAILED')
+          )
+        }
         modeChange?.(false, undefined, false)
         throw error
       }

@@ -16,6 +16,7 @@ import { createNativeProviderContinuation, dispatchNativeSelectionMutation } fro
 import { inheritNativeFork } from './native-session-fork.mjs'
 import { readNativeLines } from './native-json-lines.mjs'
 import { createNativeChatControl } from './native-chat-control.mjs'
+import { createNativeExecutionForward } from './native-execution-forward.mjs'
 import { dispatchNativeSessionResponse } from './native-session-responses.mjs'
 import { createDesktopNativeContextCapture } from './desktop-native-context-capture.mjs'
 import { nativeLaunchConfiguration } from './native-launch-configuration.mjs'
@@ -56,6 +57,7 @@ const control = net.connect(socketPath)
 const controlCalls = new Map()
 const privateCalls = new Map()
 const desktopCalls = new Map()
+const controlCall = (type, input = {}) => call(control, controlCalls, { type, ...input })
 const resumeCalls = new NativeRequestTracker()
 const managedModelLists = createNativeManagedModelListRecovery({
   controlCall,
@@ -244,16 +246,14 @@ function call(stream, calls, request, timeout = 30_000, beforeSend, logicalLease
     void write(stream, { ...request, id }, logicalLease, logicalSourceThreadId).catch(error => settle(error))
   })
 }
-function controlCall(type, input = {}) {
-  return call(control, controlCalls, { type, ...input })
-}
 async function nativeCall(method, params, logicalLease, reserveDestination = false, logicalSourceThreadId) {
   const prepared = await chatControl.prepare(method, params)
-  params = prepared.params
-  if (object(params?.config)?.[optionsAuthority] !== undefined) {
-    params = { ...params, config: configuredOverrides(undefined, params.config) }
-  }
+  let dispatched = false
   try {
+    params = prepared.params
+    if (object(params?.config)?.[optionsAuthority] !== undefined) {
+      params = { ...params, config: configuredOverrides(undefined, params.config) }
+    }
     await contextCapture?.invalidate(method, params)
     const preflight = await contextCapture?.prepare(method, params)
     let requestId, handle, destinationReservation
@@ -269,6 +269,7 @@ async function nativeCall(method, params, logicalLease, reserveDestination = fal
         }
         requestId = id
         handle = contextCapture?.bind(preflight, id, params)
+        dispatched = true
       },
       logicalLease,
       reserveDestination ? logicalSourceThreadId : undefined,
@@ -280,13 +281,13 @@ async function nativeCall(method, params, logicalLease, reserveDestination = fal
     }
     return reserveDestination ? { result, destinationLease: destinationReservation.lease } : result
   } catch (error) {
-    await chatControl.complete(prepared.captureId, false, undefined).catch(() => undefined)
+    if (dispatched) await chatControl.uncertainCapture(prepared.captureId).catch(() => undefined)
+    else await chatControl.abandonCapture(prepared.captureId).catch(() => undefined)
     throw error
   }
 }
-function reconcileSwitch(message, expected, hostAdmitted = false) {
+const reconcileSwitch = (message, expected, hostAdmitted = false) =>
   reconcileNativeSwitch(message, expected, { uncertainSwitches, lifecycleUncertain, lifecycleCalls }, hostAdmitted)
-}
 function settle(calls, message, isControl) {
   const pending = calls.get(message.id)
   if (!pending) return false
@@ -356,13 +357,15 @@ child.on('exit', (code, signal) => {
 process.on('SIGTERM', stop)
 process.on('SIGINT', stop)
 
-async function forward(line) {
+const forward = createNativeExecutionForward(chatControl, nativeTransport.stdin, write, forwardPrepared)
+async function forwardPrepared(line, tracking) {
+  const forwardNative = tracking.send
   if (closed) return
   let message
   try {
     message = JSON.parse(line)
   } catch {
-    await write(nativeTransport.stdin, line)
+    await forwardNative(line)
     return
   }
   let params = object(message?.params)
@@ -374,7 +377,7 @@ async function forward(line) {
       message.params = prepared.params
       // Routing below must mutate the same object that is actually sent.
       params = prepared.params
-      chatControl.track(message.id, prepared.captureId)
+      await tracking.track(message.id, prepared.captureId)
       line = JSON.stringify(message)
     } catch {
       await write(process.stdout, {
@@ -550,7 +553,7 @@ async function forward(line) {
       if (prepared) {
         preparedResumes.set(message.id, { threadId: prepared.threadId, resumeToken: prepared.resumeToken })
         // A failed native write must not cause a second attempt with the original request.
-        await write(nativeTransport.stdin, prepared.message)
+        await forwardNative(prepared.message)
         return
       }
     }
@@ -578,13 +581,13 @@ async function forward(line) {
         })
         if (recovered !== params) {
           message.params = recovered
-          await write(nativeTransport.stdin, message)
+          await forwardNative(message)
           return
         }
       } catch {}
     }
     const forwarded = withStableComputerUseCli(message, nativeCliEntry, executable)
-    await write(nativeTransport.stdin, forwarded === message ? line : forwarded)
+    await forwardNative(forwarded === message ? line : forwarded)
     return
   }
   let admitted = false, logicalTurn = false
@@ -606,7 +609,7 @@ async function forward(line) {
       await forwardLogicalTurn(message, params, config, token, {
         controlCall,
         desktopCalls,
-        writeNative: value => write(nativeTransport.stdin, value),
+        writeNative: forwardNative,
         transform: value => withStableComputerUseCli(value, nativeCliEntry, executable),
       })
       return
@@ -643,8 +646,9 @@ async function forward(line) {
       agentFirstTurns.delete(params.threadId)
     }
     if (message.method === 'turn/start') continuation.dispatched(token, params.threadId)
-    await write(nativeTransport.stdin, JSON.stringify(message))
+    await forwardNative(JSON.stringify(message))
   } catch {
+    await tracking.uncertain()
     desktopCalls.delete(message?.id)
     if (admitted) {
       await controlCall('complete', { token, requestId: message?.id, succeeded: false }).catch(() => undefined)

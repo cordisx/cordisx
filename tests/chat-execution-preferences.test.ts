@@ -20,6 +20,15 @@ async function fixture() {
   return { service, root, file, configPath }
 }
 describe('user-owned chat execution preferences', () => {
+  it('persists an uncertain dispatched turn without representing it as a confirmed rejection', async () => {
+    const { service, file, configPath } = await fixture()
+    const prepared = await service.prepare('turn/start', { threadId: 'chat' })
+    await service.uncertain(prepared.captureId!)
+    expect(service.read('local', 'chat')).toMatchObject({ application: 'unknown', code: 'NATIVE_EFFECT_UNCERTAIN' })
+    const reopened = await ChatExecutionPreferences.open({ file, configPath, appId: 'codex', profileId: 'default' })
+    services.push(reopened)
+    expect(reopened.read('local', 'chat')).toMatchObject({ application: 'unknown', code: 'NATIVE_EFFECT_UNCERTAIN' })
+  })
   it('persists a confirmed model selection and its uncertain replacement per thread', async () => {
     const { service, file, configPath } = await fixture()
     await service.recordModelSelection('chat', { providerId: 'provider', model: 'model' })
