@@ -360,6 +360,118 @@ test('blocks concurrent reads and turns until a fresh project association is con
   }
 })
 
+test('does not start a fresh association while an earlier settings request is in progress', async () => {
+  const f = await freshHeadlessFixture(), original = f.request.getMockImplementation()!
+  f.setNative({
+    sandbox: {
+      type: 'workspaceWrite',
+      writableRoots: [f.directory],
+      networkAccess: false,
+      excludeTmpdirEnvVar: true,
+      excludeSlashTmp: true,
+    },
+  })
+  let release!: () => void, reached!: () => void
+  const paused = new Promise<void>(resolve => reached = resolve)
+  const proceed = new Promise<void>(resolve => release = resolve)
+  let first = true
+  f.request.mockImplementation(async (method, params) => {
+    if (method === 'thread/read' && first) {
+      first = false
+      reached()
+      await proceed
+    }
+    return await original(method, params)
+  })
+  try {
+    const setting = f.service.call('project-set', { sessionId: 'chat', projectId: 'p', expectedRevision: 0 })
+    await paused
+    expect(await f.service.bindCreatedProject('chat', 'p')).toBe(false)
+    await expect(readFile(f.file, 'utf8')).rejects.toThrow()
+    release()
+    const settled = await setting
+    expect(settled, JSON.stringify(settled)).toMatchObject({ status: 'applied' })
+    const saved = JSON.parse(await readFile(f.file, 'utf8'))
+    expect(saved.schema).toBe('cordisx.codex-chat-configuration/v1')
+    expect(saved.records.chat.projectAssociation).toBeUndefined()
+  } finally {
+    release()
+    await f.service.close()
+  }
+})
+
+test('holds a prepared native turn against project association until it is abandoned or acknowledged', async () => {
+  const f = await freshHeadlessFixture()
+  try {
+    const prepared = await f.preferences.prepare('turn/start', { threadId: 'chat' })
+    expect(prepared.captureId).toBeTruthy()
+    expect(await f.service.bindCreatedProject('chat', 'p')).toBe(false)
+    await expect(readFile(f.file, 'utf8')).rejects.toThrow()
+    await f.preferences.abandon(prepared.captureId!)
+    expect(await f.service.bindCreatedProject('chat', 'p')).toBe(true)
+  } finally {
+    await f.service.close()
+  }
+})
+
+test('does not replace the configuration owner while a native request lease is outstanding', async () => {
+  const f = await freshHeadlessFixture()
+  try {
+    const prepared = await f.preferences.prepare('turn/start', { threadId: 'chat' })
+    await expect(CodexChatConfiguration.open(f.authority)).rejects.toThrow('EXECUTION_CONFIGURATION_BUSY')
+    await f.preferences.abandon(prepared.captureId!)
+    const next = await CodexChatConfiguration.open(f.authority)
+    await next.close()
+  } finally {
+    await f.service.close()
+  }
+})
+
+test('does not replace the configuration owner while a native acknowledgement is being persisted', async () => {
+  const f = await freshHeadlessFixture()
+  try {
+    const prepared = await f.preferences.prepare('turn/start', { threadId: 'chat' })
+    const completion = f.preferences.complete(prepared.captureId!, true, { turn: { id: 'turn' } })
+    expect(() => f.preferences.bindConfiguration(async (_method, params) => params, async () => {})).toThrow(
+      'EXECUTION_CONFIGURATION_BUSY',
+    )
+    await completion
+    const next = await CodexChatConfiguration.open(f.authority)
+    await next.close()
+  } finally {
+    await f.service.close()
+    await f.preferences.close()
+  }
+})
+
+test('keeps project association fenced when persisting a native acknowledgement fails', async () => {
+  const f = await freshHeadlessFixture()
+  try {
+    const prepared = await f.preferences.prepare('turn/start', { threadId: 'chat' })
+    const file = path.join(f.root, 'execution.json')
+    await rename(file, `${file}.saved`)
+    await mkdir(file)
+    await expect(f.preferences.complete(prepared.captureId!, true, { turn: { id: 'turn' } })).rejects.toThrow()
+    expect(await f.service.bindCreatedProject('chat', 'p')).toBe(false)
+    await expect(readFile(f.file, 'utf8')).rejects.toThrow()
+  } finally {
+    await f.service.close()
+    await f.preferences.close()
+  }
+})
+
+test('does not associate a project after an unconfirmed native turn result', async () => {
+  const f = await freshHeadlessFixture()
+  try {
+    const prepared = await f.preferences.prepare('turn/start', { threadId: 'chat' })
+    await f.preferences.complete(prepared.captureId!, false, {})
+    expect(await f.service.bindCreatedProject('chat', 'p')).toBe(false)
+    await expect(readFile(f.file, 'utf8')).rejects.toThrow()
+  } finally {
+    await f.service.close()
+  }
+})
+
 test('preserves the pending record if revalidation fails before the final rename', async () => {
   const f = await freshHeadlessFixture(), original = f.projectRead.getMockImplementation()!
   let calls = 0
@@ -583,16 +695,17 @@ test('Fast resolves the actual caller, preserves false and confirms the native s
     fast: true,
     revision: 1,
   })
-  expect((await f.preferences.prepare('turn/start', { threadId: 'chat', serviceTier: null })).params.serviceTier).toBe(
-    'priority',
-  )
+  const first = await f.preferences.prepare('turn/start', { threadId: 'chat', serviceTier: null })
+  expect(first.params.serviceTier).toBe('priority')
+  await f.preferences.abandon(first.captureId!)
   expect(await f.service.call('fast-set', { fast: false, expectedRevision: 1 }, metadata)).toMatchObject({
     status: 'applied',
     fast: false,
     revision: 2,
   })
-  expect((await f.preferences.prepare('turn/start', { threadId: 'chat', serviceTier: 'priority' })).params.serviceTier)
-    .toBeNull()
+  const second = await f.preferences.prepare('turn/start', { threadId: 'chat', serviceTier: 'priority' })
+  expect(second.params.serviceTier).toBeNull()
+  await f.preferences.abandon(second.captureId!)
   f.setNative({ modelProvider: 'custom', model: 'custom-model' })
   await f.preferences.observe('chat', f.native())
   expect(await f.service.call('fast-set', { sessionId: 'chat', fast: true, expectedRevision: 2 })).toMatchObject({
@@ -623,6 +736,7 @@ test('project switching aligns membership, cwd and strict writable roots even ag
       excludeSlashTmp: true,
     },
   })
+  await f.preferences.abandon(turn.captureId!)
   const restored = await CodexChatConfiguration.open(f.authority)
   expect(await restored.call('project', { sessionId: 'chat' })).toMatchObject({
     project: { projectId: 'p' },
@@ -670,14 +784,16 @@ test('old loaded settings hydrate once through the real preference preparation c
     request: vi.fn(async (method: string, params: Record<string, unknown>) => {
       if (method === 'thread/read') return { thread: { id: 'chat', status: { type: 'idle' }, cwd: f.root } }
       if (method === 'thread/resume') {
-        await f.preferences.prepare(method, params)
-        return {
+        const prepared = await f.preferences.prepare(method, params)
+        const result = {
           thread: { id: 'chat' },
           model: 'official',
           modelProvider: 'openai',
           serviceTier: 'priority',
           sandbox: f.native().sandbox,
         }
+        await f.preferences.complete(prepared.captureId!, true, result)
+        return result
       }
       throw new Error('unexpected')
     }),
@@ -685,6 +801,43 @@ test('old loaded settings hydrate once through the real preference preparation c
   const restored = await CodexChatConfiguration.open(authority)
   expect(await restored.call('fast', { sessionId: 'chat' })).toMatchObject({ effective: { fast: true } })
   expect(authority.request.mock.calls.filter(([method]) => method === 'thread/resume')).toHaveLength(1)
+})
+
+test('keeps a concurrent resume fenced after settings hydration completes', async () => {
+  const f = await fixture()
+  let release!: () => void, reached!: () => void
+  const paused = new Promise<void>(resolve => reached = resolve)
+  const proceed = new Promise<void>(resolve => release = resolve)
+  const request = vi.fn(async (method: string, params: Record<string, unknown>) => {
+    if (method === 'thread/read') return { thread: { id: 'chat', status: { type: 'idle' }, cwd: f.root } }
+    if (method === 'thread/resume') {
+      const prepared = await f.preferences.prepare(method, params)
+      reached()
+      await proceed
+      const result = { thread: { id: 'chat' }, model: 'official', sandbox: f.native().sandbox }
+      await f.preferences.complete(prepared.captureId!, true, result)
+      return result
+    }
+    throw new Error('unexpected')
+  })
+  const service = await CodexChatConfiguration.open({ ...f.authority, request })
+  try {
+    const hydration = service.call('fast', { sessionId: 'chat' })
+    await paused
+    const concurrent = await f.preferences.prepare('thread/resume', { threadId: 'chat' })
+    release()
+    expect(await hydration).toMatchObject({ status: 'ok' })
+    expect(await service.bindCreatedProject('chat', 'p')).toBe(false)
+    expect(await service.call('fast', { sessionId: 'chat' })).toMatchObject({
+      code: 'CHAT_SETTINGS_BUSY',
+    })
+    await f.preferences.abandon(concurrent.captureId!)
+    expect(await service.call('fast', { sessionId: 'chat' })).toMatchObject({ status: 'ok' })
+  } finally {
+    release()
+    await service.close()
+    await f.preferences.close()
+  }
 })
 
 test('normalized native roots are confirmed but a missing project membership is never applied', async () => {

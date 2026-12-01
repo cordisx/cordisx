@@ -18,6 +18,16 @@ function fixture() {
   return { control, controlCall, events, writes }
 }
 describe('exact native approval and execution bridge', () => {
+  it('releases a prepared execution that was rejected before native dispatch', async () => {
+    const f = fixture()
+    const prepared = await f.control.prepare('turn/start', { threadId: 'chat' })
+    f.control.track(7, prepared.captureId)
+    await f.control.abandon(7)
+    expect(f.controlCall).toHaveBeenCalledWith('execution-abandon', { captureId: 'capture' })
+    f.control.received({ id: 7, result: {} })
+    expect(f.controlCall).not.toHaveBeenCalledWith('execution-complete', expect.anything())
+    f.control.dispose()
+  })
   it('carries project runtime roots and lets the Host replace old root grants while retaining private config', async () => {
     const f = fixture()
     f.controlCall.mockResolvedValueOnce({

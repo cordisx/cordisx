@@ -54,6 +54,13 @@ export class ChatExecutionPreferences {
   private preparation?: (method: string, params: Record<string, unknown>) => Promise<Record<string, unknown>>
   private configurationObservation?: (threadId: string, value: unknown) => Promise<void>
   private finalizeConfiguration?: (method: string, params: Record<string, unknown>) => Promise<Record<string, unknown>>
+  private configurationReservation?: (
+    method: string,
+    params: Record<string, unknown>,
+  ) => ((outcome: 'accepted' | 'rejected' | 'abandoned') => void) | undefined
+  private readonly configurationLeases = new Map<string, (outcome: 'accepted' | 'rejected' | 'abandoned') => void>()
+  private readonly settlingCaptures = new Set<string>()
+  private reservationPreparations = 0
   private readonly records: Document = { schema: 'cordisx.chat-execution-preferences/v1', records: {} }
   private tail: Promise<void> = Promise.resolve()
   private readonly pendingObservations = new Map<string, number>()
@@ -148,10 +155,15 @@ export class ChatExecutionPreferences {
     prepare: NonNullable<ChatExecutionPreferences['preparation']>,
     observe: NonNullable<ChatExecutionPreferences['configurationObservation']>,
     finalize?: NonNullable<ChatExecutionPreferences['finalizeConfiguration']>,
+    reserve?: NonNullable<ChatExecutionPreferences['configurationReservation']>,
   ) {
+    if (this.configurationLeases.size || this.reservationPreparations || this.settlingCaptures.size) {
+      throw new Error('EXECUTION_CONFIGURATION_BUSY')
+    }
     this.preparation = prepare
     this.configurationObservation = observe
     if (finalize) this.finalizeConfiguration = finalize
+    if (reserve) this.configurationReservation = reserve
   }
   async setDefaults(value: unknown, expectedRevision: number) {
     const settings = parseChatExecutionSettings(value)
@@ -245,6 +257,25 @@ export class ChatExecutionPreferences {
     })
   }
   async prepare(method: string, value: unknown, context?: Record<string, unknown>) {
+    const release = this.configurationReservation?.(method, object(value))
+    if (release) this.reservationPreparations++
+    let retained = false
+    try {
+      if (release && this.configurationLeases.size + this.reservationPreparations > 128) {
+        throw new Error('EXECUTION_CAPTURE_BUSY')
+      }
+      const prepared = await this.prepareOwned(method, value, context)
+      if (release && prepared.captureId) {
+        this.configurationLeases.set(prepared.captureId, release)
+        retained = true
+      }
+      return prepared
+    } finally {
+      if (release) this.reservationPreparations--
+      if (!retained) release?.('abandoned')
+    }
+  }
+  private async prepareOwned(method: string, value: unknown, context?: Record<string, unknown>) {
     const params = this.preparation ? await this.preparation(method, object(value)) : object(value)
     if (method === 'thread/settings/update' && this.reviewProvider) {
       const threadId = typeof params.threadId === 'string' ? params.threadId : undefined
@@ -358,7 +389,9 @@ export class ChatExecutionPreferences {
       }
       : settings
     const captureId = randomUUID()
-    for (const [id, item] of this.captures) if (Date.now() - item.createdAt > 120_000) this.captures.delete(id)
+    for (const [id, item] of this.captures) {
+      if (Date.now() - item.createdAt > 120_000 && !this.configurationLeases.has(id)) this.captures.delete(id)
+    }
     if (this.captures.size >= 128) throw new Error('EXECUTION_CAPTURE_BUSY')
     this.captures.set(captureId, {
       createdAt: Date.now(),
@@ -372,6 +405,41 @@ export class ChatExecutionPreferences {
     return { params: prepared, captureId }
   }
   async complete(captureId: string, accepted: boolean, value: unknown) {
+    if (this.settlingCaptures.has(captureId)) throw new Error('EXECUTION_CAPTURE_BUSY')
+    const release = this.configurationLeases.get(captureId)
+    this.settlingCaptures.add(captureId)
+    let outcome: 'accepted' | 'rejected' = accepted ? 'accepted' : 'rejected'
+    try {
+      await this.completeOwned(captureId, accepted, value)
+    } catch (error) {
+      outcome = 'rejected'
+      throw error
+    } finally {
+      this.configurationLeases.delete(captureId)
+      this.settlingCaptures.delete(captureId)
+      release?.(outcome)
+    }
+  }
+  async abandon(captureId: string) {
+    if (this.settlingCaptures.has(captureId)) throw new Error('EXECUTION_CAPTURE_BUSY')
+    this.captures.delete(captureId)
+    const release = this.configurationLeases.get(captureId)
+    this.configurationLeases.delete(captureId)
+    release?.('abandoned')
+  }
+  async uncertain(captureId: string) {
+    if (this.settlingCaptures.has(captureId)) throw new Error('EXECUTION_CAPTURE_BUSY')
+    const release = this.configurationLeases.get(captureId)
+    this.settlingCaptures.add(captureId)
+    try {
+      await this.completeOwned(captureId, false, {}, true)
+    } finally {
+      this.configurationLeases.delete(captureId)
+      this.settlingCaptures.delete(captureId)
+      release?.('rejected')
+    }
+  }
+  private async completeOwned(captureId: string, accepted: boolean, value: unknown, uncertain = false) {
     const capture = this.captures.get(captureId)
     if (!capture) return
     this.captures.delete(captureId)
@@ -393,8 +461,8 @@ export class ChatExecutionPreferences {
       // An old acknowledgement cannot apply a newer saved selection.
       if (current && current.revision !== capture.revision) return
       if (!accepted) {
-        record.application = 'restricted'
-        record.code = 'NATIVE_EXECUTION_REJECTED'
+        record.application = uncertain ? 'unknown' : 'restricted'
+        record.code = uncertain ? 'NATIVE_EFFECT_UNCERTAIN' : 'NATIVE_EXECUTION_REJECTED'
       } else {
         const effective = { ...record.effective }
         for (
@@ -512,7 +580,9 @@ export class ChatExecutionPreferences {
     }
   }
   async close() {
-    this.captures.clear()
     await this.tail
+    this.captures.clear()
+    for (const release of this.configurationLeases.values()) release('rejected')
+    this.configurationLeases.clear()
   }
 }

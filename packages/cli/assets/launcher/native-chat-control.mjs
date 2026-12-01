@@ -89,7 +89,38 @@ export function createNativeChatControl({ controlCall, readNative, writeNative, 
       }
     },
     track(id, captureId) {
-      if (typeof captureId === 'string') captures.set(key(id), captureId)
+      if (typeof captureId === 'string') {
+        if (captures.has(key(id))) throw new Error('Execution request id is already in use')
+        captures.set(key(id), captureId)
+      }
+    },
+    async abandonCapture(captureId) {
+      if (typeof captureId !== 'string') return
+      try {
+        await controlCall('execution-abandon', { captureId })
+      } catch (error) {
+        emitEvent({ type: 'execution-persistence-failed', captureId, accepted: false })
+        throw error
+      }
+    },
+    async uncertainCapture(captureId) {
+      if (typeof captureId !== 'string') return
+      try {
+        await controlCall('execution-uncertain', { captureId })
+      } catch (error) {
+        emitEvent({ type: 'execution-persistence-failed', captureId, accepted: false })
+        throw error
+      }
+    },
+    async uncertain(id) {
+      const captureId = captures.get(key(id))
+      captures.delete(key(id))
+      await this.uncertainCapture(captureId)
+    },
+    async abandon(id) {
+      const captureId = captures.get(key(id))
+      captures.delete(key(id))
+      await this.abandonCapture(captureId)
     },
     async complete(captureId, accepted, value) {
       if (typeof captureId !== 'string') return
