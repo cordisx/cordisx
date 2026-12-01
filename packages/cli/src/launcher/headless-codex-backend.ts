@@ -49,6 +49,7 @@ export async function startHeadlessCodexBackend(input: {
     threadId: string,
     projectId: string,
     beforeEffect?: () => Promise<boolean>,
+    fullAccess?: true,
   ) => Promise<boolean>
   readonly nativeRequest?: (
     method: NativeBridgeMethod,

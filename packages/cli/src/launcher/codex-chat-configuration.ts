@@ -6,50 +6,25 @@ import { constants } from 'node:fs'
 import path from 'node:path'
 import { parseCodexCreationSettings } from '../codex-creation-settings.js'
 import { callerThreadId, callerTurnId } from './agent-bridge-context.js'
-import type { ChatExecutionPreferences } from './chat-execution-preferences.js'
-import type { CodexChatSettingsGuard } from './codex-chat-settings.js'
 import { codexCreationSelection } from './codex-creation-selection.js'
-import type { NativeModelProviderCatalogEntry } from './native-model-provider-catalog.js'
-import type { NativeBridgeMethod } from './native-submission-control-server.js'
+import {
+  type CodexConfigurationAuthority,
+  type Configuration,
+  visibleConfiguration,
+} from './codex-chat-configuration-types.js'
+import {
+  projectMatches,
+  projectResume,
+  projectSandbox,
+  type ProjectSelection,
+  toolResult,
+} from './codex-project-policy.js'
 
 const object = (value: unknown): Record<string, unknown> =>
   value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : {}
 const identity = (value: unknown): value is string =>
   typeof value === 'string' && value.length > 0 && value.length <= 512 && !/[\0\r\n]/u.test(value)
-interface ProjectSelection {
-  projectId: string
-  cwd: string
-  roots: string[]
-}
-interface Configuration {
-  revision: number
-  fast?: boolean
-  reviewer?: 'user' | 'auto_review'
-  project?: ProjectSelection
-  application: 'saved' | 'submitted' | 'applied' | 'unknown'
-  projectAssociation?: 'pending'
-}
-function visibleConfiguration(value: Configuration, operation: string) {
-  if (operation.startsWith('reviewer')) return value
-  const { reviewer: _reviewer, ...otherSettings } = value
-  return otherSettings
-}
-interface NativeToolInput {
-  tool: string
-  sourceThreadId: string
-  sourceTurnId?: string | undefined
-  arguments: Record<string, unknown>
-}
-export interface CodexConfigurationAuthority {
-  preferences: ChatExecutionPreferences
-  file: string
-  catalog?(): Promise<readonly NativeModelProviderCatalogEntry[]>
-  request(method: NativeBridgeMethod, params: Record<string, unknown>): Promise<unknown>
-  tool?(input: NativeToolInput): Promise<unknown>
-  guard?: CodexChatSettingsGuard | undefined
-  headlessProjects?: import('./headless-project-catalog.js').HeadlessProjectCatalog | undefined
-  sandboxAuxiliaryRoot?: string | undefined
-}
+export type { CodexConfigurationAuthority } from './codex-chat-configuration-types.js'
 
 /** Supplemental settings share the production app-server; paths and secrets never become plugin contracts. */
 export class CodexChatConfiguration {
@@ -160,6 +135,7 @@ export class CodexChatConfiguration {
     source: string,
     turn: string,
     beforeEffect: () => Promise<boolean>,
+    fullAccess?: true,
   ) {
     if (
       this.confirmingProjects.has(threadId) || this.active.has(threadId) || this.nativeWriters.has(threadId)
@@ -168,7 +144,7 @@ export class CodexChatConfiguration {
     this.confirmingProjects.add(threadId)
     this.active.add(threadId)
     try {
-      return await this.bindAgentCreatedProjectFenced(threadId, projectId, source, turn, beforeEffect)
+      return await this.bindAgentCreatedProjectFenced(threadId, projectId, source, turn, beforeEffect, fullAccess)
     } finally {
       this.confirmingProjects.delete(threadId)
       this.active.delete(threadId)
@@ -180,6 +156,7 @@ export class CodexChatConfiguration {
     source: string,
     turn: string,
     beforeEffect: () => Promise<boolean>,
+    fullAccess?: true,
   ) {
     if (!this.records[threadId]) {
       const acceptObservation = this.captureObservation(threadId)
@@ -190,11 +167,22 @@ export class CodexChatConfiguration {
       if (
         !observed?.effective || observed.application !== 'applied' || thread.id !== threadId
         || object(thread.status).type !== 'idle' || thread.cwd !== project.cwd
-        || !projectMatches(project, observed.effective, this.authority.sandboxAuxiliaryRoot)
+        || !projectMatches(project, observed.effective, this.authority.sandboxAuxiliaryRoot, fullAccess)
         || !await beforeEffect()
       ) return false
-      const pending: Configuration = { revision: 1, project, application: 'submitted', projectAssociation: 'pending' }
-      const applied: Configuration = { revision: 1, project, application: 'applied' }
+      const pending: Configuration = {
+        revision: 1,
+        project,
+        application: 'submitted',
+        projectAssociation: 'pending',
+        ...(fullAccess ? { fullAccessProject: true } : {}),
+      }
+      const applied: Configuration = {
+        revision: 1,
+        project,
+        application: 'applied',
+        ...(fullAccess ? { fullAccessProject: true } : {}),
+      }
       const metadata = { 'openai/threadId': source, 'openai/turnId': turn }
       try {
         // Reserve before changing any native or desktop project membership.
@@ -258,7 +246,12 @@ export class CodexChatConfiguration {
     return isDeepStrictEqual(project.roots, saved.project.roots) && native.cwd === cwd
       && thread.id === threadId && (thread.modelProvider ?? observed.modelProvider) === selection.providerId
       && (thread.model ?? observed.model) === selection.model
-      && projectMatches(project, native, this.authority.sandboxAuxiliaryRoot)
+      && projectMatches(
+        project,
+        native,
+        this.authority.sandboxAuxiliaryRoot,
+        saved.fullAccessProject,
+      )
       && await this.membership(threadId, projectId, { 'openai/threadId': source, 'openai/turnId': turn })
       && !this.hasUncertainNativeWrite(threadId) && isDeepStrictEqual(this.records[threadId], saved)
   }
@@ -266,8 +259,14 @@ export class CodexChatConfiguration {
     threadId: string,
     projectId: string,
     beforeEffect: () => Promise<boolean> = async () => true,
+    fullAccess?: true,
   ) {
     if (this.hasUncertainNativeWrite(threadId)) return false
+    if (fullAccess) {
+      return await this.bindAgentCreatedProject(threadId, projectId, threadId, '', beforeEffect, true).catch(() =>
+        false
+      )
+    }
     // A newly created headless thread may not have a rollout until its first
     // turn. If thread/start already confirmed the exact project and sandbox,
     // adopt that observation instead of changing the still-empty thread.
@@ -297,7 +296,7 @@ export class CodexChatConfiguration {
     if (
       this.confirmingProjects.has(threadId) || this.hasUncertainNativeWrite(threadId)
       || saved?.projectAssociation === 'pending'
-      || !saved?.project || !this.authority.headlessProjects
+      || !saved?.project || saved.fullAccessProject || !this.authority.headlessProjects
       || !projectMatches(saved.project, effective, this.authority.sandboxAuxiliaryRoot)
     ) return false
     return await this.membership(threadId, saved.project.projectId)
@@ -314,6 +313,9 @@ export class CodexChatConfiguration {
     if (this.hasUncertainNativeWrite(source) || this.hasUncertainNativeWrite(destination)) return false
     const saved = this.records[source] && structuredClone(this.records[source])
     if (!saved?.project || !this.authority.headlessProjects) return true
+    // Full-access association is authorized for this target only. Do not
+    // silently transfer it to a different native session.
+    if (saved.fullAccessProject) return false
     const actual = this.authority.preferences.read('local', source)?.effective
     const target = this.authority.preferences.read('local', destination)
     if (
@@ -377,7 +379,13 @@ export class CodexChatConfiguration {
     const service = new CodexChatConfiguration(authority)
     try {
       const document = JSON.parse(await readFile(authority.file, 'utf8'))
-      if (!['cordisx.codex-chat-configuration/v1', 'cordisx.codex-chat-configuration/v2'].includes(document.schema)) {
+      if (
+        ![
+          'cordisx.codex-chat-configuration/v1',
+          'cordisx.codex-chat-configuration/v2',
+          'cordisx.codex-chat-configuration/v3',
+        ].includes(document.schema)
+      ) {
         throw new Error('INVALID_CHAT_CONFIGURATION')
       }
       for (const [id, record] of Object.entries(object(document.records))) {
@@ -387,8 +395,13 @@ export class CodexChatConfiguration {
           || row.fast !== undefined && typeof row.fast !== 'boolean'
           || row.reviewer !== undefined && !['user', 'auto_review'].includes(String(row.reviewer))
           || row.projectAssociation !== undefined
-            && (row.projectAssociation !== 'pending' || document.schema !== 'cordisx.codex-chat-configuration/v2'
+            && (row.projectAssociation !== 'pending'
+              || !['cordisx.codex-chat-configuration/v2', 'cordisx.codex-chat-configuration/v3'].includes(
+                document.schema,
+              )
               || row.project === undefined)
+          || row.fullAccessProject !== undefined && (row.fullAccessProject !== true
+              || document.schema !== 'cordisx.codex-chat-configuration/v3' || row.project === undefined)
           || row.project !== undefined && (!identity(project.projectId) || !path.isAbsolute(String(project.cwd))
               || !Array.isArray(project.roots) || !project.roots.length
               || project.roots.some(root => typeof root !== 'string' || !path.isAbsolute(root)))
@@ -441,7 +454,9 @@ export class CodexChatConfiguration {
       // must not rewrite their persisted reconciliation state.
       const persisted = { ...this.persistedRecords, [id]: structuredClone(value) }
       const temporary = `${this.authority.file}.${randomUUID()}.tmp`
-      const schema = Object.values(persisted).some(record => record.projectAssociation === 'pending')
+      const schema = Object.values(persisted).some(record => record.fullAccessProject)
+        ? 'cordisx.codex-chat-configuration/v3'
+        : Object.values(persisted).some(record => record.projectAssociation === 'pending')
         ? 'cordisx.codex-chat-configuration/v2'
         : 'cordisx.codex-chat-configuration/v1'
       await mkdir(path.dirname(temporary), { recursive: true, mode: 0o700 })
@@ -502,7 +517,9 @@ export class CodexChatConfiguration {
     if (thread.id !== id) throw new Error('SESSION_NOT_FOUND')
     let settings = this.observations.get(id)?.value ?? {}
     if (
-      !this.hydrating.has(id) && !this.hasUncertainNativeWrite(id) && object(thread.status).type === 'idle'
+      !this.hydrating.has(id) && !this.hasUncertainNativeWrite(id)
+      && (object(thread.status).type === 'idle'
+        || this.records[id]?.fullAccessProject && object(thread.status).type === 'notLoaded')
       && (!this.observations.has(id) && this.records[id] !== undefined
           && (thread.model === undefined || thread.sandbox === undefined)
         || settings.model === undefined && thread.model === undefined
@@ -515,7 +532,9 @@ export class CodexChatConfiguration {
       this.hydrating.add(id)
       try {
         if (beforeResume && !await beforeResume()) throw new Error('SESSION_AUTHORITY_CHANGED')
-        const resumed = object(await this.authority.request('thread/resume', { threadId: id, excludeTurns: true }))
+        const resumed = object(
+          await this.authority.request('thread/resume', { threadId: id, excludeTurns: true }),
+        )
         if (object(resumed.thread).id !== id) throw new Error('CHAT_SETTINGS_UNAVAILABLE')
         if (beforeResume && !await beforeResume()) throw new Error('SESSION_AUTHORITY_CHANGED')
         const fresh = this.observations.get(id)
@@ -562,6 +581,7 @@ export class CodexChatConfiguration {
     if (!record) return params
     let selected = { ...params }
     if (record.project) {
+      if (record.fullAccessProject && params.permissions != null) throw new Error('PROJECT_EXECUTION_UNCONFIRMED')
       const project = await this.project(record.project.projectId, record.project.cwd, params.threadId)
       if (JSON.stringify(project.roots) !== JSON.stringify(record.project.roots)) {
         throw new Error('PROJECT_ROOTS_CHANGED')
@@ -590,8 +610,37 @@ export class CodexChatConfiguration {
       throw new Error('PROJECT_ASSOCIATION_UNCONFIRMED')
     }
     if (this.hydrating.has(params.threadId)) return params
-    const project = this.records[params.threadId]?.project
+    const record = this.records[params.threadId]
+    const project = record?.project
     if (!project) return params
+    if (record.fullAccessProject) {
+      const threadId = params.threadId
+      if (this.hasUncertainNativeWrite(threadId)) throw new Error('NATIVE_EFFECT_UNCERTAIN')
+      if (this.persistedRecords[threadId]?.application !== 'applied') throw new Error('PROJECT_EXECUTION_UNCONFIRMED')
+      const current = () =>
+        !this.hasUncertainNativeWrite(threadId)
+        && this.records[threadId] === record
+      const beforeResume = async () =>
+        current()
+        && isDeepStrictEqual(await this.project(project.projectId, project.cwd, threadId), project)
+        && await this.membership(threadId, project.projectId) && current()
+      const native = await this.nativeThread(threadId, beforeResume)
+      const observation = this.observations.get(threadId)
+      const requestedPolicy = object(params.sandboxPolicy)
+      const checkedProject = await this.project(project.projectId, project.cwd, threadId)
+      if (
+        !observation || native.id !== threadId
+        || !projectMatches(project, observation.value, this.authority.sandboxAuxiliaryRoot, true)
+        || !isDeepStrictEqual(checkedProject, project)
+        || params.permissions != null || params.sandbox !== undefined && params.sandbox !== 'danger-full-access'
+        || params.sandboxPolicy !== undefined && requestedPolicy.type !== 'dangerFullAccess'
+        || !await this.membership(threadId, project.projectId)
+        || !current() || this.observations.get(threadId) !== observation
+      ) throw new Error('PROJECT_EXECUTION_UNCONFIRMED')
+      return method === 'thread/resume'
+        ? { ...params, cwd: project.cwd, permissions: null, sandbox: 'danger-full-access' }
+        : { ...params, cwd: project.cwd, permissions: null, sandboxPolicy: { type: 'dangerFullAccess' } }
+    }
     const native = await this.nativeThread(params.threadId)
     const currentSandbox = params.sandboxPolicy ?? native.sandboxPolicy ?? native.sandbox
     const currentPolicy = object(currentSandbox)
@@ -876,6 +925,7 @@ export class CodexChatConfiguration {
           : projectMatches(next.project!, effective, this.authority.sandboxAuxiliaryRoot)
             && await this.membership(id!, next.project!.projectId, metadata))
         next = { ...next, application: confirmed ? 'applied' : 'submitted' }
+        if (operation === 'project-set' && confirmed) delete next.fullAccessProject
         await this.save(id!, next)
         return {
           status: next.application === 'applied' ? 'applied' : 'pending',
@@ -939,60 +989,4 @@ export class CodexChatConfiguration {
     }
     return false
   }
-}
-function toolResult(value: unknown): Record<string, unknown> {
-  const raw = object(value)
-  if (raw.isError === true) throw new Error('NATIVE_TOOL_REJECTED')
-  const block = Array.isArray(raw.content) ? raw.content.map(object).find(row => row.type === 'text') : undefined
-  const result = raw.structuredContent
-    ? object(raw.structuredContent)
-    : typeof block?.text === 'string'
-    ? object(JSON.parse(block.text))
-    : undefined
-  if (result) {
-    if (result.error || ['rejected', 'failed', 'unavailable'].includes(String(result.status))) {
-      throw new Error('NATIVE_TOOL_REJECTED')
-    }
-    return result
-  }
-  throw new Error('NATIVE_TOOL_UNCONFIRMED')
-}
-function projectSandbox(project: ProjectSelection, value: unknown, auxiliaryRoot?: string) {
-  const sandbox = object(value)
-  if (sandbox.type === 'readOnly') return { ...sandbox, type: 'readOnly' }
-  // Selecting a repository establishes a write boundary even for an old full-access chat.
-  if (!['workspaceWrite', 'dangerFullAccess'].includes(String(sandbox.type))) {
-    throw new Error('SANDBOX_CONTEXT_UNAVAILABLE')
-  }
-  return {
-    type: 'workspaceWrite',
-    writableRoots: [...project.roots, ...(auxiliaryRoot ? [auxiliaryRoot] : [])],
-    networkAccess: sandbox.networkAccess === true,
-    excludeTmpdirEnvVar: true,
-    excludeSlashTmp: true,
-  }
-}
-function projectResume(project: ProjectSelection, sandbox: Record<string, unknown>) {
-  return {
-    cwd: project.cwd,
-    runtimeWorkspaceRoots: project.roots,
-    permissions: null,
-    sandbox: sandbox.type === 'readOnly' ? 'read-only' : 'workspace-write',
-    config: {
-      'sandbox_workspace_write.writable_roots': sandbox.writableRoots ?? project.roots,
-      'sandbox_workspace_write.network_access': sandbox.networkAccess === true,
-      'sandbox_workspace_write.exclude_tmpdir_env_var': true,
-      'sandbox_workspace_write.exclude_slash_tmp': true,
-    },
-  }
-}
-function projectMatches(project: ProjectSelection, effective: Record<string, unknown>, auxiliaryRoot?: string) {
-  const sandbox = object(effective.sandboxPolicy ?? effective.sandbox)
-  const actual = Array.isArray(sandbox.writableRoots)
-    ? [...new Set([effective.cwd, ...sandbox.writableRoots])].sort()
-    : []
-  const expected = [...new Set([project.cwd, ...project.roots, ...(auxiliaryRoot ? [auxiliaryRoot] : [])])].sort()
-  return effective.cwd === project.cwd && (sandbox.type === 'readOnly' || sandbox.type === 'workspaceWrite'
-      && JSON.stringify(actual) === JSON.stringify(expected)
-      && sandbox.excludeTmpdirEnvVar === true && sandbox.excludeSlashTmp === true)
 }

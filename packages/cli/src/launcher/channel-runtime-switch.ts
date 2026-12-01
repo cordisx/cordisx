@@ -272,6 +272,7 @@ export class ChannelRuntimeSwitch {
         await this.finish(id, 'failed', 'EXPLICIT_PROJECT_SELECTION_REQUIRED')
         return
       }
+      const creationOverrides = this.input.creationOverrides()
       const prepared = await native.prepareRuntimeSwitch({
         operationId: id,
         sourceSessionId: intent.sourceSessionId,
@@ -279,7 +280,8 @@ export class ChannelRuntimeSwitch {
         store: this.input.store,
         current,
         projectCurrent,
-        creationOverrides: this.input.creationOverrides(),
+        creationOverrides,
+        creationOverridesCurrent: () => isDeepStrictEqual(this.input.creationOverrides(), creationOverrides),
         signal: this.input.signal,
       })
       if (prepared.state !== 'prepared') {

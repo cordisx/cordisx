@@ -18,6 +18,7 @@ export interface ChannelRuntimeSwitchPreparation {
   readonly current: (state: ChannelConversationState) => boolean
   readonly projectCurrent?: (() => Promise<boolean>) | undefined
   readonly creationOverrides?: ChatExecutionSettings | undefined
+  readonly creationOverridesCurrent?: (() => boolean) | undefined
   readonly signal: AbortSignal
 }
 
@@ -35,6 +36,7 @@ export async function prepareChannelRuntimeDestination(
   }
   if (signal.aborted || !current(store.snapshot())) return { state: 'failed', code: 'RUNTIME_SWITCH_AUTHORITY_CHANGED' }
   let preparedSession: string | undefined, creationAttempted = false
+  let fullAccessAuthority: (() => Promise<boolean>) | undefined
   try {
     await native.validateTaskConfiguration(selection, args.sourceSessionId)
     const project = await channelExternalProject({ configuration: input.configuration, projectId: selection.projectId })
@@ -42,6 +44,7 @@ export async function prepareChannelRuntimeDestination(
     const allowed = async () => {
       if (signal.aborted || !current(store.snapshot())) return false
       if (args.projectCurrent && !await args.projectCurrent()) return false
+      if (fullAccessAuthority && !await fullAccessAuthority()) return false
       await native.validateTaskConfiguration(selection, args.sourceSessionId)
       const checked = await channelExternalProject({
         configuration: input.configuration,
@@ -83,6 +86,15 @@ export async function prepareChannelRuntimeDestination(
       mergeChatExecutionSettings(defaults, args.creationOverrides ?? {}),
       selection.effort === undefined ? {} : { effort: selection.effort },
     )
+    // Only a configured, explicit full-access choice for an external-to-Codex
+    // handoff may preserve unrestricted execution with a project association.
+    const fullAccess = !source && execution.execution === 'full-access'
+      && (defaults.execution === 'full-access' || args.creationOverrides?.execution === 'full-access')
+    if (fullAccess) {
+      fullAccessAuthority = async () =>
+        (!args.creationOverridesCurrent || args.creationOverridesCurrent())
+        && isDeepStrictEqual((await input.execution!.defaults()).settings, defaults)
+    }
     creationAttempted = true
     const result = await bridge.prepareChannelSession(
       {
@@ -91,6 +103,7 @@ export async function prepareChannelRuntimeDestination(
         model: selection.model,
         projectId: selection.projectId,
         execution,
+        ...(fullAccess ? { fullAccessProject: true } : {}),
         ...(selection.fast === undefined ? {} : { serviceTier: selection.fast ? 'priority' : null }),
         ...(source ? { source } : {}),
       },
