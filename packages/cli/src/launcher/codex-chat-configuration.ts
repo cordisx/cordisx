@@ -246,6 +246,7 @@ export class CodexChatConfiguration {
     projectId: string,
     beforeEffect: () => Promise<boolean> = async () => true,
   ) {
+    if (this.uncertainNativeWrites.has(threadId)) return false
     // A newly created headless thread may not have a rollout until its first
     // turn. If thread/start already confirmed the exact project and sandbox,
     // adopt that observation instead of changing the still-empty thread.
@@ -470,7 +471,7 @@ export class CodexChatConfiguration {
     if (thread.id !== id) throw new Error('SESSION_NOT_FOUND')
     let settings = this.observations.get(id)?.value ?? {}
     if (
-      !this.hydrating.has(id) && object(thread.status).type === 'idle'
+      !this.hydrating.has(id) && !this.uncertainNativeWrites.has(id) && object(thread.status).type === 'idle'
       && (!this.observations.has(id) && this.records[id] !== undefined
           && (thread.model === undefined || thread.sandbox === undefined)
         || settings.model === undefined && thread.model === undefined
@@ -695,6 +696,9 @@ export class CodexChatConfiguration {
         : await this.authority.guard?.(operation, { ...args, ...(id ? { sessionId: id } : {}) }, metadata)
       if (guard !== undefined) return guard
       if (id && this.confirmingProjects.has(id)) throw new Error('PROJECT_ASSOCIATION_UNCONFIRMED')
+      if (id && operation.endsWith('-set') && this.uncertainNativeWrites.has(id)) {
+        throw new Error('NATIVE_EFFECT_UNCERTAIN')
+      }
       if (id && this.records[id]?.projectAssociation === 'pending') {
         if (operation === 'project') {
           return { status: 'ok', sessionId: id, ...visibleConfiguration(this.records[id]!, operation), effective: {} }
@@ -800,12 +804,14 @@ export class CodexChatConfiguration {
         next,
         async () =>
           this.active.has(id!) && !this.confirmingProjects.has(id!) && !this.nativeWriters.has(id!)
+          && !this.uncertainNativeWrites.has(id!)
           && isDeepStrictEqual(this.records[id!] ?? { revision: 0, application: 'unknown' }, current)
           && (!beforeEffect || await beforeEffect()),
       )
       const before = this.observations.get(id!)?.revision ?? 0
       try {
         if (beforeEffect && !await beforeEffect()) throw new Error('CHANNEL_CHANGE_REVOKED')
+        if (this.uncertainNativeWrites.has(id!)) throw new Error('NATIVE_EFFECT_UNCERTAIN')
         if (operation === 'project-set' && !this.authority.headlessProjects) {
           toolResult(
             await this.authority.tool!({

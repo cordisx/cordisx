@@ -472,6 +472,22 @@ test('does not associate a project after an unconfirmed native turn result', asy
   }
 })
 
+test('does not use the legacy project settings path after an uncertain native effect', async () => {
+  const f = await fixture()
+  try {
+    const prepared = await f.preferences.prepare('turn/start', { threadId: 'chat' })
+    await f.preferences.uncertain(prepared.captureId!)
+    expect(await f.service.bindCreatedProject('chat', 'p')).toBe(false)
+    expect(await f.service.call('project-set', { sessionId: 'chat', projectId: 'p', expectedRevision: 0 }))
+      .toMatchObject({ status: 'rejected', code: 'NATIVE_EFFECT_UNCERTAIN' })
+    expect(f.request.mock.calls.map(([method]) => method)).not.toContain('thread/settings/update')
+    expect(f.tool.mock.calls.some(([input]) => input.tool === 'move_thread_to_project')).toBe(false)
+  } finally {
+    await f.service.close()
+    await f.preferences.close()
+  }
+})
+
 test('preserves the pending record if revalidation fails before the final rename', async () => {
   const f = await freshHeadlessFixture(), original = f.projectRead.getMockImplementation()!
   let calls = 0
@@ -833,6 +849,40 @@ test('keeps a concurrent resume fenced after settings hydration completes', asyn
     })
     await f.preferences.abandon(concurrent.captureId!)
     expect(await service.call('fast', { sessionId: 'chat' })).toMatchObject({ status: 'ok' })
+  } finally {
+    release()
+    await service.close()
+    await f.preferences.close()
+  }
+})
+
+test('does not persist or send settings when a concurrent hydration resume becomes uncertain', async () => {
+  const f = await fixture()
+  let release!: () => void, reached!: () => void
+  const paused = new Promise<void>(resolve => reached = resolve)
+  const proceed = new Promise<void>(resolve => release = resolve)
+  const request = vi.fn(async (method: string, params: Record<string, unknown>) => {
+    if (method === 'thread/read') return { thread: { id: 'chat', status: { type: 'idle' }, cwd: f.root } }
+    if (method === 'thread/resume') {
+      const prepared = await f.preferences.prepare(method, params)
+      reached()
+      await proceed
+      const result = { thread: { id: 'chat' }, model: 'official', sandbox: f.native().sandbox }
+      await f.preferences.complete(prepared.captureId!, true, result)
+      return result
+    }
+    throw new Error('unexpected')
+  })
+  const service = await CodexChatConfiguration.open({ ...f.authority, request })
+  try {
+    const setting = service.call('fast-set', { sessionId: 'chat', fast: false, expectedRevision: 0 })
+    await paused
+    const concurrent = await f.preferences.prepare('thread/resume', { threadId: 'chat' })
+    await f.preferences.uncertain(concurrent.captureId!)
+    release()
+    expect(await setting).toMatchObject({ status: 'rejected', code: 'CHAT_CONFIGURATION_CHANGED' })
+    expect(request.mock.calls.map(([method]) => method)).not.toContain('thread/settings/update')
+    await expect(readFile(path.join(f.root, 'configuration.json'), 'utf8')).rejects.toThrow()
   } finally {
     release()
     await service.close()
