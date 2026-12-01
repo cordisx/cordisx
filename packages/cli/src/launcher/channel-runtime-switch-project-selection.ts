@@ -7,7 +7,7 @@ const afterName = new RegExp(`^\\s*["'”’」』]?\\s*${projectWord}`, 'iu')
 const negated =
   /(?:不|没|无|非|别|勿|排除|避免|拒绝|忽略|跳过|\b(?:no|not|without|except|exclude|avoid|never|neither|nor|skip|ignore|omit|reject|decline|don['’]?t|isn['’]?t)\b|\b(?:instead|rather)\s+of\b)/iu
 const noFurtherQuestion =
-  /(?:不需要|不必|无需|不用|不要)(?:再)?(?:问我|询问(?:我)?|向我确认|确认(?:我)?)|\b(?:no\s+need\s+to|do\s+not|don['’]?t)\s+ask(?:\s+me)?\b/giu
+  /(?:(?:不需要|不必|无需|不用|不要)(?:再)?(?:问我|询问(?:我)?|向我确认|确认(?:我)?)|\b(?:no\s+need\s+to|do\s+not|don['’]?t)\s+ask(?:\s+me)?\b)(?=\s*(?:[，。；,.!?！？;:\n\r]|$))/giu
 const quotedExample =
   /(?:他说|她说|别人说|有人(?:说|提到)|消息(?:中|里)?(?:写|提|说|显示)|内容(?:中|里)?(?:写|提|说)|引用|例如|比如|示例|例子|举例|example|for\s+instance|e\.g\.|someone\s+said|the\s+message\s+said)/iu
 const quotedProject = new RegExp(`[“"'「『][^”"'」』\\r\\n]{0,256}${projectWord}[^”"'」』\\r\\n]*[”"'」』]`, 'iu')
