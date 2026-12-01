@@ -69,6 +69,13 @@ export const CHANNEL_COMMAND_DEFINITIONS = [
   { name: 'approvals', usage: '/approvals', summary: '查看当前频道会话的待处理请求。', readOnly: true },
   { name: 'models', usage: '/models', summary: '查看当前已认证的服务商、模型目录。', readOnly: true },
   {
+    name: 'runtime',
+    usage:
+      '/runtime <codex|claude-code|agy|dsh> [--model 模型] [--provider 服务商] [--project 项目] [--effort 强度] [--fast true|false] [--target 会话 ID] | /runtime status [操作 ID]',
+    summary: '在当前频道交接切换运行时和模型；保留原会话并按原有权限检查。',
+    readOnly: false,
+  },
+  {
     name: 'continue-provider',
     usage:
       '/continue-provider suggest <服务商> <模型> | /continue-provider linked|fork|preferred <服务商> <模型> <历史授权> --no-checkpoint|--checkpoint | /continue-provider auto-suggest <当前服务商> <当前模型> <后续服务商> <后续模型> | /continue-provider auto-suggest-list <当前服务商> <当前模型> | /continue-provider group-auto-suggest|group-linked-suggest <当前服务商> <当前模型> | /continue-provider auto-off|group-auto-off | /continue-provider preference linked|fork|inherit | /continue-provider status <操作 ID> | /continue-provider abandon <操作 ID> --confirm-orphan-possible',

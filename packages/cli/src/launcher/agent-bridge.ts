@@ -58,6 +58,12 @@ import {
 } from '../chat-execution-settings.js'
 import { agentBridgeBindingPath, codexLaunchRecordPath } from './agent-bridge-paths.js'
 import { createIntegrationStatus } from './integration-status.js'
+import { configuredSecret } from './agent-bridge-secret.js'
+import {
+  type ChannelCodexPrepare,
+  type ChannelPreparedCodexRequest,
+  prepareChannelCodexSession,
+} from './agent-bridge-channel-prepare.js'
 import {
   codexRecentEntries,
   codexThreadMetadata,
@@ -714,27 +720,12 @@ export interface AgentBridge {
   readonly binding: AgentBridgeBinding
   /** One operation on the named app: Codex directly, Claude through the launched profile. */
   call(app: BridgeApp, operation: BridgeOperation, args: unknown, signal?: AbortSignal): Promise<unknown>
+  /** Internal Channel handoff: create an idle target without starting a business turn. */
+  prepareChannelSession?: ChannelCodexPrepare
   /** The read-only integration report, as the `/status` route serves it. Never launches or writes. */
   status(args?: unknown): Promise<unknown>
   claudeLive(): boolean
   close(): Promise<void>
-}
-
-/** A model service key: the launch environment first, then the CordisX config's environment variables. */
-async function configuredSecret(
-  cordisxHomeDir: string,
-  environment: Readonly<Record<string, string | undefined>>,
-  name: string,
-): Promise<string | undefined> {
-  if (environment[name]) return environment[name]
-  try {
-    const config = object(JSON.parse(await readFile(path.join(cordisxHomeDir, 'config.json'), 'utf8')))
-    const entries = Array.isArray(config?.environmentVariables) ? config.environmentVariables : []
-    const entry = entries.map(object).find(item => item?.name === name && item.enabled !== false)
-    return text(entry?.value, 16_384)
-  } catch {
-    return undefined
-  }
 }
 
 async function readBody(request: IncomingMessage): Promise<unknown> {
@@ -968,6 +959,18 @@ export async function startAgentBridge(input: {
       binding,
       claudeLive,
       call,
+      prepareChannelSession: (
+        request: ChannelPreparedCodexRequest,
+        allowed: () => Promise<boolean>,
+        current: () => boolean,
+      ) =>
+        prepareChannelCodexSession({
+          authority: input.codex,
+          request,
+          allowed: async () => !closed && await allowed(),
+          current: () => !closed && current(),
+          keyAvailable: async providerId => !(await providerKeyCheck({ secret, providers: readProviders }, providerId)),
+        }),
       status: (args?: unknown) => integrationStatus(args),
       async close() {
         if (closed) return

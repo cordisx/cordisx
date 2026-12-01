@@ -29,6 +29,17 @@ the Host provides a Channel handler. Use `cordisx_skill_read` to read the bundle
 CordisX Skill and its Markdown references on demand. This does not install or
 replace native Skills, and tool availability remains subject to the current turn
 and Channel permissions.
+For an explicit current-user request to switch this Channel's runtime, use
+`channel_runtime_switch` with the requested runtime, any named model and a concise
+handoff. An accepted request is queued: end the current turn and use
+`channel_runtime_switch_status` to inspect its result. Never unbind or retry an
+uncertain effect to force the switch. See the
+[runtime handoff guide](https://raw.githubusercontent.com/cordisx/cordisx/main/.agents/docs/channel-runtime-switch.md)
+for authorization, reactions and recovery boundaries.
+After a handoff, `channel_runtime_switch_history` reads bounded, confirmed
+exchanges for the same sender and binding; use `nextBeforeSequence` to page
+older entries. It is not the complete native transcript. The configured Channel
+CLI provides `runtime-switch-history` with the active context when needed.
 Claude Channel sessions can request `low`, `medium`, `high`, `xhigh`, or `max`
 effort when the actual ACP session advertises and confirms the value. AGY and
 DSH do not currently expose an equivalent confirmed option. Storing a Claude

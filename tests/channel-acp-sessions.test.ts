@@ -10,6 +10,80 @@ import { channelExternalTaskRead } from '../packages/cli/src/launcher/channel-ex
 
 afterEach(() => vi.restoreAllMocks())
 
+it.each(['unchanged', 'credential', 'gateway'] as const)(
+  'reuses a prepared managed worker only when its %s connection is unchanged',
+  async change => {
+    const root = await mkdtemp(path.join(os.tmpdir(), 'cx-managed-reuse-'))
+    const store = await ChannelConversationStore.open(path.join(root, 'state.json'))
+    const releases: ReturnType<typeof vi.fn>[] = []
+    const workers: { close: ReturnType<typeof vi.fn>; resume: ReturnType<typeof vi.fn> }[] = []
+    const start = vi.spyOn(ChannelAcpWorker, 'start').mockImplementation(async () => {
+      const worker = { close: vi.fn(async () => {}), resume: vi.fn(async () => {}) }
+      workers.push(worker)
+      return {
+        ...worker,
+        create: async () => 'native-session',
+        transport: {
+          request: async () => ({ stopReason: 'end_turn' }),
+          notify: async () => {},
+          closed: new Promise<void>(() => {}),
+        },
+      } as unknown as ChannelAcpWorker
+    })
+    const connect = vi.fn(async () => {
+      const dispose = vi.fn()
+      releases.push(dispose)
+      return {
+        baseUrl: `http://127.0.0.1:${change === 'gateway' && releases.length > 1 ? 12346 : 12345}/v1`,
+        headers: {
+          authorization: `Bearer synthetic-${change === 'credential' && releases.length > 1 ? 'rotated' : 'original'}`,
+        },
+        protocols: ['openai-responses'],
+        dispose,
+      }
+    })
+    const sessions = new ChannelAcpSessions({
+      store,
+      config: async () => createDefaultHomeConfig(),
+      env: {},
+      managed: id => id === 'managed',
+      connect,
+      onDispatch: () => {},
+    })
+    try {
+      const prepared = await sessions.prepareSwitch({
+        operationId: 'handoff',
+        runtime: 'dsh',
+        providerId: 'managed',
+        model: 'model',
+        cwd: root,
+        projectId: 'project',
+        allowed: async () => true,
+        current: () => true,
+        signal: new AbortController().signal,
+      })
+      expect(prepared.state).toBe('prepared')
+      const sent = await sessions.start({
+        operationId: 'handoff',
+        sessionId: prepared.sessionId,
+        cwd: root,
+        prompt: 'hello',
+      })
+      expect(sent.state).toBe('running')
+      await vi.waitFor(() => expect(sessions.completion(sent.sessionId!, sent.turnId!, false).state).toBe('completed'))
+      expect(start).toHaveBeenCalledTimes(change === 'unchanged' ? 1 : 2)
+      expect(workers[0]!.close).toHaveBeenCalledTimes(change === 'unchanged' ? 0 : 1)
+      expect(releases[0]).toHaveBeenCalledTimes(change === 'unchanged' ? 0 : 1)
+      expect(releases[1]).toHaveBeenCalledTimes(change === 'unchanged' ? 1 : 0)
+    } finally {
+      await sessions.close()
+      await store.close()
+      await rm(root, { recursive: true, force: true })
+    }
+    expect(releases.every(dispose => dispose.mock.calls.length === 1)).toBe(true)
+  },
+)
+
 it('keeps an explicit Claude effort through selection and cold resume', async () => {
   const root = await mkdtemp(path.join(os.tmpdir(), 'cx-claude-effort-'))
   const file = path.join(root, 'state.json')
@@ -224,6 +298,68 @@ async function fixture() {
     },
   }
 }
+
+it('prepares an ACP destination without sending a prompt and reuses it for the handoff', async () => {
+  const f = await fixture()
+  try {
+    const prepared = await f.sessions.prepareSwitch({
+      operationId: 'handoff',
+      runtime: 'dsh',
+      providerId: 'fixture',
+      model: 'model',
+      cwd: f.root,
+      projectId: 'project',
+      allowed: async () => true,
+      current: () => true,
+      signal: new AbortController().signal,
+    })
+    expect(prepared.state).toBe('prepared')
+    expect(f.request).not.toHaveBeenCalled()
+    expect(f.store.snapshot().externalSessions?.[prepared.sessionId!]).toMatchObject({ state: 'ready' })
+    const started = await f.sessions.start({
+      operationId: 'handoff',
+      sessionId: prepared.sessionId,
+      cwd: f.root,
+      prompt: 'continue the task',
+    })
+    expect(started).toMatchObject({ state: 'running', sessionId: prepared.sessionId })
+    expect(f.request).toHaveBeenCalledOnce()
+    f.resolve({ stopReason: 'end_turn' })
+  } finally {
+    await f.sessions.close()
+    await f.store.close()
+    await rm(f.root, { recursive: true, force: true })
+  }
+})
+
+it('does not prompt or retry when authority changes during ACP session creation', async () => {
+  const f = await fixture()
+  let allowed = true
+  vi.mocked(f.worker.create).mockImplementationOnce(async () => {
+    allowed = false
+    return 'native-session'
+  })
+  try {
+    const prepared = await f.sessions.prepareSwitch({
+      operationId: 'revoked-handoff',
+      runtime: 'dsh',
+      providerId: 'fixture',
+      model: 'model',
+      cwd: f.root,
+      projectId: 'project',
+      allowed: async () => allowed,
+      current: () => allowed,
+      signal: new AbortController().signal,
+    })
+    expect(prepared.state).toBe('unknown')
+    expect(f.store.snapshot().externalSessions?.[prepared.sessionId!]?.state).toBe('unknown')
+    expect(f.request).not.toHaveBeenCalled()
+  } finally {
+    await f.sessions.close()
+    await f.store.close()
+    await rm(f.root, { recursive: true, force: true })
+  }
+})
 
 it('records a turn before dispatch, stores only its final segment, and refuses duplicate operations', async () => {
   const f = await fixture()

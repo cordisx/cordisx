@@ -8,6 +8,7 @@ import { channelReplyDefaults, channelReplyTarget } from './channel-reply-routin
 import { type ChannelFeedbackSettings } from './channel-feedback-settings.js'
 import { ChannelStoppedFeedback } from './channel-feedback-stopped.js'
 import type { ChannelProgressReminders } from './channel-progress-reminders.js'
+import { channelRuntimeSwitchOwnsFeedback } from './channel-runtime-switch-authority.js'
 
 export interface ChannelReactionReceipt {
   reactionId: string
@@ -241,7 +242,8 @@ export class ChannelFeedback {
       access = this.options.access()
     if (
       this.disposed || this.options.signal.aborted || !event || !access || !record.feedback?.receivedAttempted
-      || record.feedback.reactionAttempted || !this.permitted(snapshot, event)
+      || record.feedback.reactionAttempted || channelRuntimeSwitchOwnsFeedback(snapshot, recordId)
+      || !this.permitted(snapshot, event)
       || !this.jobs(snapshot, recordId).some(job => job.state === 'running' && job.sessionId && job.turnId)
     ) return
     const config = await this.options.settings()
@@ -251,7 +253,8 @@ export class ChannelFeedback {
     const claimed = await this.options.store.mutate(state => {
       const feedback = state.inputs[recordId]?.feedback
       if (
-        !feedback?.receivedAttempted || feedback.reactionAttempted || !this.permitted(state, event)
+        !feedback?.receivedAttempted || feedback.reactionAttempted || channelRuntimeSwitchOwnsFeedback(state, recordId)
+        || !this.permitted(state, event)
         || !this.jobs(state, recordId).some(job => job.state === 'running' && job.sessionId && job.turnId)
       ) return false
       feedback.reactionAttempted = true
@@ -264,6 +267,7 @@ export class ChannelFeedback {
     if (
       !claimed || shares || this.disposed || this.options.signal.aborted
       || this.options.access()?.generation !== access.generation
+      || channelRuntimeSwitchOwnsFeedback(this.options.store.snapshot(), recordId)
     ) return
     const request = access.feedbackReact?.(event, config.reaction.emojiType)
     if (!request) return
@@ -292,6 +296,7 @@ export class ChannelFeedback {
     if (
       this.disposed || this.options.signal.aborted || !record || !access || !owner || !feedback?.receivedReaction
       || !feedback.reaction || feedback.receivedRemovalAttempted
+      || channelRuntimeSwitchOwnsFeedback(state, recordId)
       || owner.generation !== access.generation || owner.reactionId !== feedback.receivedReaction.reactionId
       || feedback.reaction.reactionId === feedback.receivedReaction.reactionId
       || !this.permitted(state, record.input.source.event)
@@ -300,6 +305,7 @@ export class ChannelFeedback {
       const row = current.inputs[recordId]?.feedback
       if (
         !row?.receivedReaction || !row.reaction || row.receivedRemovalAttempted
+        || channelRuntimeSwitchOwnsFeedback(current, recordId)
         || row.receivedReaction.reactionId !== owner.reactionId || !this.permitted(current, record.input.source.event)
       ) {
         return false
@@ -336,13 +342,14 @@ export class ChannelFeedback {
     const jobs = Object.values(state.jobs).filter(job => job.recordId === recordId)
     if (
       !record?.feedback?.reaction || record.feedback.completionAttempted || !jobs.length
+      || channelRuntimeSwitchOwnsFeedback(state, recordId)
       || jobs.some(job => job.state !== 'completed') || !this.permitted(state, record.input.source.event)
     ) return
     const config = await this.options.settings(), emoji = config.reaction.completionEmojiType
     if (config.reaction.stoppedEnabled || !config.reaction.enabled || !emoji) return
     const reserved = await this.options.store.mutate(state => {
       const feedback = state.inputs[recordId]?.feedback
-      if (!feedback || feedback.completionAttempted) return false
+      if (!feedback || feedback.completionAttempted || channelRuntimeSwitchOwnsFeedback(state, recordId)) return false
       feedback.completionAttempted = true
       return true
     })

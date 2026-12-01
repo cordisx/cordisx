@@ -91,6 +91,10 @@ import type * as Conversation from './channel-conversation-store.js'
 import { ChannelConversationStore } from './channel-conversation-store.js'
 import { channelConsumerBusy, ChannelConsumerLifecycle } from './channel-consumer-lifecycle.js'
 import { channelBind, channelUnbind } from './channel-consumer-bindings.js'
+import { ChannelRuntimeSwitch } from './channel-runtime-switch.js'
+import { parseChannelRuntimeSwitchCommand } from './channel-runtime-switch-command.js'
+import { channelRuntimeSwitchBlocksJob } from './channel-runtime-switch-authority.js'
+import { requestAgentRuntimeSwitch } from './channel-runtime-switch-agent.js'
 
 export class ChannelConversationConsumer {
   private readonly deliveryClaims = new Set<string>()
@@ -121,6 +125,7 @@ export class ChannelConversationConsumer {
     () => channelExternalTaskAuthority(this.extraNative?.()),
   )
   readonly taskSettings: ChannelTaskSettings
+  private readonly runtimeSwitch: ChannelRuntimeSwitch
   private readonly creationDefaults: ChannelCreationDefaults
   readonly questions: ChannelQuestions
   readonly continuation: ChannelContinuationManager
@@ -171,6 +176,20 @@ export class ChannelConversationConsumer {
           },
         }
         : {}),
+    })
+    this.runtimeSwitch = new ChannelRuntimeSwitch({
+      store: this.store,
+      file: input.file,
+      native: () => this.extraNative?.(),
+      tasks: this.taskSettings,
+      access: this.input.access,
+      sessionClaims: this.sessionClaims,
+      sourceFence: this.sourceFence,
+      creationOverrides: () => this.creationDefaults.read().settings,
+      signal: this.lifetime.signal,
+      wake: () => void this.pump(),
+      notify: (event, text, id) => this.commandReply(id, event, text),
+      ...(input.report ? { report: input.report } : {}),
     })
     this.sessionCommands = new ChannelSessionCommands({
       bindings: () => this.bindings(),
@@ -244,6 +263,20 @@ export class ChannelConversationConsumer {
   }
   commandAllowed(event: ChannelEventRef, command: string): boolean {
     return channelPolicyAllows(this.store.snapshot().policy, 'command', event, command)
+  }
+  async requestRuntimeSwitch(event: ChannelEventRef, sessionId: string, value: unknown, metadata?: unknown) {
+    return requestAgentRuntimeSwitch({
+      store: this.store,
+      agent: this.agentAccess,
+      runtimeSwitch: this.runtimeSwitch,
+      event,
+      sessionId,
+      value,
+      metadata,
+    })
+  }
+  runtimeSwitchStatus(event: ChannelEventRef, operationId?: string) {
+    return this.runtimeSwitch.status(event, operationId)
   }
   setNativeExtras(native: () => ChannelNativeSessions | undefined) {
     if (this.personas) native()?.setPersonaRegistry?.(this.personas)
@@ -410,6 +443,7 @@ export class ChannelConversationConsumer {
       ) {
         await this.route(record)
       }
+      await this.runtimeSwitch.pump()
       const jobs = Object.values(this.store.snapshot().jobs).filter(job =>
         ['queued', 'running', 'replying', 'reconciliation-required'].includes(job.state)
         || job.state === 'failed' && job.failureNotice === 'pending'
@@ -456,10 +490,12 @@ export class ChannelConversationConsumer {
     if (
       received && addressed && policy.enabled && command
     ) {
-      // Consume a command before performing its effects. Replay never repeats a command reply.
-      await this.store.mutate(state => {
-        state.inputs[record.recordId]!.routed = true
-      })
+      // A runtime switch reserves its intent and consumes the input in one commit.
+      if (command[1] !== 'runtime' || /^status(?:\s+\S+)?$/u.test((command[2] ?? '').trim())) {
+        await this.store.mutate(state => {
+          state.inputs[record.recordId]!.routed = true
+        })
+      }
       try {
         if ((CHANNEL_COMMANDS as readonly string[]).includes(command[1]!)) {
           await this.command(record, command[1]!, command[2] ?? '')
@@ -470,6 +506,14 @@ export class ChannelConversationConsumer {
           )}
       } catch (error) {
         const code = error instanceof Error && /^[A-Z_]+$/u.test(error.message) ? error.message : 'COMMAND_FAILED'
+        if (command[1] === 'runtime') {
+          if (this.runtimeSwitch.owns(record.recordId)) return
+          await this.store.mutate(state => {
+            state.inputs[record.recordId]!.routed = true
+          })
+          void this.runtimeSwitch.reject(record.recordId)
+            .catch(() => this.input.report?.('CHANNEL_RUNTIME_SWITCH_REACTION_UNAVAILABLE'))
+        }
         await this.commandReply(
           record.recordId + ':command-error',
           event,
@@ -533,6 +577,7 @@ export class ChannelConversationConsumer {
         'choose',
         'permissions',
         'work-mode',
+        'runtime',
         ...CHANNEL_MODEL_COMMANDS,
       ].includes(command)
       && !channelPolicyAllows(this.store.snapshot().policy, 'command', event, command)
@@ -547,6 +592,21 @@ export class ChannelConversationConsumer {
     const handled = await this.sessionCommands.handle(event, command, argument)
     if (handled !== undefined) {
       await this.commandReply(record.recordId + ':command', event, handled)
+      return
+    }
+    if (command === 'runtime') {
+      const status = /^status(?:\s+(\S+))?$/u.exec(argument.trim())
+      if (status) {
+        await this.commandReply(
+          record.recordId + ':command',
+          event,
+          JSON.stringify(this.runtimeSwitch.status(event, status[1])),
+        )
+        return
+      }
+      const args = parseChannelRuntimeSwitchCommand(argument)
+      await this.runtimeSwitch.request({ recordId: record.recordId, kind: 'command', ...args })
+      await this.commandReply(record.recordId + ':command', event, '已接收切换请求；会在当前任务安全结束后交接。')
       return
     }
     if (command === 'continue-provider') {
@@ -688,6 +748,7 @@ export class ChannelConversationConsumer {
   private async advance(job: Conversation.ChannelConversationJob): Promise<void> {
     const state = this.store.snapshot(), record = state.inputs[job.recordId], native = this.input.native()
     if (!record || !native || this.lifetime.signal.aborted) return
+    if (state.runtimeSwitches?.[job.id]?.state === 'unknown') return
     const event = record.input.source.event
     if (job.state === 'reconciliation-required') {
       if (job.code === 'CHANNEL_TERMINAL_DELIVERY_UNRESOLVED') {
@@ -713,6 +774,7 @@ export class ChannelConversationConsumer {
       return await reconcileChannelJob(this.store, native, job, record, this.input.profileId)
     }
     if (job.state === 'queued') {
+      if (channelRuntimeSwitchBlocksJob(state, job)) return
       if (!state.policy.enabled || !channelDispatchAllowed(state, event)) return
       if (await recoverChannelIdlePriorityJob(this.store, job.id)) return
       if (job.sessionId && ChannelConversationStore.logicalSourceFenced(state, job.sessionId)) return

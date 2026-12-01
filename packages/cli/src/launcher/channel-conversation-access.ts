@@ -35,6 +35,7 @@ export interface ChannelConversationAccess {
     event: import('@cordisx/channel-runtime').ChannelEventRef,
     reactionId: string,
   ): Promise<import('./channel-feedback.js').ChannelReactionReceipt>
+  feedbackOwns?(event: import('@cordisx/channel-runtime').ChannelEventRef, reactionId: string): boolean
   feedbackWait?(
     event: import('@cordisx/channel-runtime').ChannelEventRef,
     target: import('@cordisx/channel-runtime').ChannelThreadRef,

@@ -114,6 +114,30 @@ export function deliverySnapshot(state: ChannelStoreState, id: string, caller: C
   }
 }
 
+export interface ConfirmedDeliveryTextRequest {
+  readonly id: string
+  readonly target: import('./types.js').ChannelThreadRef
+}
+
+/** Launcher-only, bounded readback of exact caller-owned, acknowledged text deliveries. */
+export function confirmedDeliveryTexts(
+  state: ChannelStoreState,
+  requests: readonly ConfirmedDeliveryTextRequest[],
+  caller: ChannelPluginIdentity,
+): readonly ({ readonly text: string; readonly truncated: boolean } | undefined)[] {
+  if (requests.length > 64) throw new Error('INVALID_REQUEST')
+  return requests.map(({ id, target }) => {
+    const receipt = deliverySnapshot(state, id, caller), record = state.outbox[id]
+    if (
+      !receipt || receipt.state !== 'sent' || !receipt.externalMessageId || !record
+      || !['direct', 'group'].includes(target.kind) || canonical(receipt.target) !== canonical(target)
+      || record.kind !== 'reply' || record.content && record.content.type !== 'text'
+      || typeof record.text !== 'string' || !record.text
+    ) return undefined
+    return { text: record.text.slice(0, 2048), truncated: record.text.length > 2048 }
+  })
+}
+
 /** Launcher-only lookup of one caller-owned, positively acknowledged group text delivery. */
 export function confirmedGroupDeliveryText(
   state: ChannelStoreState,

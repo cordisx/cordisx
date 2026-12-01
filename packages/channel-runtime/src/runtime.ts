@@ -2,7 +2,7 @@ import { appendAudit, auditRecord } from './runtime-audit.js'
 import { canApplyOutboxDecision, isEligibleOutbox } from './outbound-enqueue.js'
 import { cancelOutboundDelivery } from './outbound-cancel.js'
 import { ChannelDeliveryObservers } from './delivery-observers.js'
-import { type ActiveConnection, isEligibleInbox, RUNTIME_DEFAULTS } from './runtime-state.js'
+import { type ActiveConnection, isEligibleInbox, matchesSubscription, RUNTIME_DEFAULTS } from './runtime-state.js'
 export type { ChannelSentDelivery } from './delivery-observers.js'
 import { createHash, randomUUID } from 'node:crypto'
 import { runtimeSnapshot, visibleConnections } from './runtime-snapshot.js'
@@ -36,6 +36,8 @@ import type {
 import type { ChannelAdapterDefinitionV2 } from '@cordisx/protocol/channel-runtime/v2'
 import { type ChannelQuestionCard, validateQuestionCard } from './question-card.js'
 import {
+  type ConfirmedDeliveryTextRequest,
+  confirmedDeliveryTexts,
   confirmedGroupDeliveryText,
   deliverySnapshot,
   inputsSince,
@@ -50,7 +52,6 @@ import {
   digest,
   nonEmptyText,
   replayKey,
-  sameTenant,
   sanitizedDescriptor,
   sanitizedTenant,
   sanitizedThread,
@@ -482,6 +483,11 @@ export class ChannelRuntime {
 
   deliverySnapshot(id: string, caller: ChannelPluginIdentity) {
     return deliverySnapshot(this.#store.snapshot(), id, caller)
+  }
+  /** Launcher-only exact receipt lookup; one store snapshot serves the entire bounded page. */
+  confirmedDeliveryTexts(requests: readonly ConfirmedDeliveryTextRequest[], caller: ChannelPluginIdentity) {
+    this.#assertRuntimeActive()
+    return confirmedDeliveryTexts(this.#store.snapshot(), requests, caller)
   }
   /** Launcher-only exact receipt lookup, never exposed to plugins. */
   confirmedGroupDeliveryText(
@@ -933,13 +939,7 @@ export class ChannelRuntime {
     envelope: ChannelInboundEnvelope,
   ): Promise<void> {
     const event = envelope.input.source.event
-    const subscriptions = [...this.#subscriptions.entries()].filter(([, subscription]) => (
-      sameTenant(subscription.filter.account, event)
-      && (subscription.filter.conversationId === undefined
-        || subscription.filter.conversationId === event.conversationId)
-      && (subscription.filter.userId === undefined
-        || subscription.filter.userId === event.actor?.userId)
-    ))
+    const subscriptions = [...this.#subscriptions.entries()].filter(([, row]) => matchesSubscription(row.filter, event))
     await Promise.allSettled(subscriptions.map(async ([subscriptionId, subscription]) => {
       if (!this.#subscriptions.has(subscriptionId)) return
       const decision = await this.#permissions.authorize({

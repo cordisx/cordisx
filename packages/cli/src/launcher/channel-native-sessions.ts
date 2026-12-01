@@ -70,6 +70,10 @@ import {
 import { channelNativeCompletion, channelNativeReconciliation } from './channel-native-completion.js'
 import { channelExternalPromptFence, selectChannelExternalSession } from './channel-external-authority.js'
 import { channelExternalPriorityEvidence } from './channel-external-connectivity.js'
+import {
+  type ChannelRuntimeSwitchPreparation,
+  prepareChannelRuntimeDestination,
+} from './channel-runtime-switch-prepare.js'
 
 const object = (value: unknown): Record<string, unknown> =>
   value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : {}
@@ -277,6 +281,9 @@ export class ChannelNativeSessions {
   }
   executionPreferences() {
     return this.input.execution
+  }
+  prepareRuntimeSwitch(args: ChannelRuntimeSwitchPreparation) {
+    return prepareChannelRuntimeDestination(this, this.input, this.external, args)
   }
   contextObservations() {
     return this.input.contextObserver?.observations

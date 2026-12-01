@@ -8,6 +8,7 @@ import type {
 import type { ChannelReactionReceipt } from './channel-feedback.js'
 import { channelPolicyAllows } from './channel-conversation-policy.js'
 import { channelDispatchAllowed } from './channel-group-access.js'
+import { channelRuntimeSwitchOwnsFeedback } from './channel-runtime-switch-authority.js'
 
 type Candidate = {
   generation: string
@@ -48,6 +49,7 @@ export class ChannelStoppedFeedback {
   }
 
   private jobs(state: ChannelConversationState, recordId: string): ChannelConversationJob[] | undefined {
+    if (channelRuntimeSwitchOwnsFeedback(state, recordId)) return undefined
     const jobs = Object.values(state.jobs).filter(job => job.recordId === recordId)
     if (
       !jobs.length || jobs.some(job =>

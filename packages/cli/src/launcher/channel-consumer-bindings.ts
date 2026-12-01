@@ -6,6 +6,7 @@ import { type ChannelReplyMode, channelReplyMode } from './channel-reply-routing
 import { channelExact, channelRecord } from './channel-conversation-policy.js'
 import { type ChannelChatBinding, ChannelConversationStore } from './channel-conversation-store.js'
 import type { ProfileLogicalConversationOwner } from './profile-logical-conversation-owner.js'
+import { channelRuntimeSwitchPending } from './channel-runtime-switch-authority.js'
 
 type BindingContext = {
   readonly store: ChannelConversationStore
@@ -61,6 +62,7 @@ export async function channelBind(
       && sameConversation(binding.channel, channel)
     )?.id ?? bindingIdentity(input.profileId, channel, sessionId)
     const prior = state.bindings[id]
+    if (prior && channelRuntimeSwitchPending(state, id)) throw new Error('RUNTIME_SWITCH_PENDING')
     if (prior?.state === 'active') {
       const updated = {
         ...prior,
@@ -102,6 +104,13 @@ export async function channelUnbind(input: BindingContext, value: unknown, sessi
   const selected = args.channel === undefined ? undefined : thread(args.channel)
   return input.store.mutate(state => {
     let count = 0
+    if (
+      Object.entries(state.bindings).some(([id, binding]) =>
+        binding.sessionId === sessionId && (args.bindingId === undefined || id === args.bindingId)
+        && (selected === undefined || sameConversation(binding.channel, selected))
+        && channelRuntimeSwitchPending(state, id)
+      )
+    ) throw new Error('RUNTIME_SWITCH_PENDING')
     for (const [id, binding] of Object.entries(state.bindings)) {
       if (
         binding.sessionId !== sessionId || args.bindingId !== undefined && id !== args.bindingId

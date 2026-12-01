@@ -1,5 +1,6 @@
 import { headlessConfiguredProviders } from './headless-configured-providers.js'
 import { type AgentBridgeCodexAuthority, createCodexBridgeHandler } from './agent-bridge.js'
+import { type ChannelPreparedCodexRequest, prepareChannelCodexSession } from './agent-bridge-channel-prepare.js'
 import { type CodexAppServerRpc, startLocalCodexAppServer } from '../providers/codex-app-server.js'
 import { nativeResumeProviderMismatch } from './native-resume-provider-mismatch.js'
 import { parseModelReasoningCapabilities } from '../model-reasoning-capabilities.js'
@@ -281,6 +282,11 @@ export async function startHeadlessCodexBackend(input: {
         }
       },
       models,
+      prepareChannelSession: (
+        request: ChannelPreparedCodexRequest,
+        allowed: () => Promise<boolean>,
+        current: () => boolean,
+      ) => prepareChannelCodexSession({ authority, request, allowed, current, keyAvailable: async () => true }),
       call: (app: string, operation: unknown, args: unknown) => {
         if (app !== 'codex') throw new Error('Unsupported backend')
         return handler(operation, args)

@@ -18,6 +18,8 @@ export function channelFeedbackSdk(
     return channel.rawClient
   }
   return {
+    feedbackOwns: (event: ChannelEventRef, reactionId: string) =>
+      current() && owned.get(reactionId) === identity(event),
     feedbackReact: async (event: ChannelEventRef, emojiType: string) => {
       if (!event.messageId) throw new Error('CHANNEL_FEEDBACK_UNAVAILABLE')
       const result = await clientFor(event).im.v1.messageReaction.create({

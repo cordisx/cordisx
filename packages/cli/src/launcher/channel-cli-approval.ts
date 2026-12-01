@@ -38,6 +38,8 @@ const READS = new Set([
   'task-settings',
   'task-config',
   'task-requests',
+  'runtime-switch-status',
+  'runtime-switch-history',
   'continuation-checkpoint',
   'continuation-history',
 ])
@@ -79,7 +81,7 @@ const MEMORY_WRITES = new Set([
 export function channelCliOperationKind(operation: string): ChannelCliOperationKind | undefined {
   return READS.has(operation) ? 'read' : ['send', 'send-many', 'ask', 'media-prepare'].includes(operation)
     ? 'send'
-    : ['continuation-checkpoint-set', 'continuation-takeover-ready'].includes(operation)
+    : ['continuation-checkpoint-set', 'continuation-takeover-ready', 'runtime-switch'].includes(operation)
     ? 'checkpoint'
     : WRITES.has(operation)
     ? 'write'

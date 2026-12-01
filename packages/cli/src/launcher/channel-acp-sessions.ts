@@ -67,6 +67,78 @@ export class ChannelAcpSessions {
     return this.input.store.snapshot().externalSessions?.[id]
   }
 
+  /** Prepare a Channel handoff destination without delivering a prompt. */
+  async prepareSwitch(input: {
+    readonly operationId: string
+    readonly runtime: ChannelExternalRuntime
+    readonly providerId: string
+    readonly model: string
+    readonly effort?: ChannelClaudeEffort
+    readonly cwd: string
+    readonly projectId: string
+    readonly allowed: () => Promise<boolean>
+    readonly current: (state: import('./channel-conversation-store.js').ChannelConversationState) => boolean
+    readonly signal: AbortSignal
+  }): Promise<import('./agent-bridge-channel-prepare.js').ChannelPreparedCodexResult> {
+    if (this.closing || input.signal.aborted || !await input.allowed()) {
+      return { state: 'failed', code: 'RUNTIME_SWITCH_AUTHORITY_CHANGED' }
+    }
+    const id = `cx-acp-${randomUUID()}`
+    const session: ChannelExternalSession = {
+      id,
+      runtime: input.runtime,
+      providerId: input.providerId,
+      model: input.model,
+      ...(input.effort ? { effort: input.effort } : {}),
+      cwd: input.cwd,
+      projectId: input.projectId,
+      creationOperationId: input.operationId,
+      ...(input.runtime === 'agy' && this.input.agyAppDataDir ? { agyAppDataDir: this.input.agyAppDataDir } : {}),
+      state: 'creating',
+    }
+    this.claims.add(id)
+    let reserved = false, entry: ActiveSession | undefined
+    try {
+      await this.input.store.mutate(state => {
+        if (!input.current(state) || input.signal.aborted) throw new Error('EXTERNAL_AUTHORITY_CHANGED')
+        state.externalSessions ??= {}
+        state.externalTurns ??= {}
+        if (Object.values(state.externalSessions).some(item => item.creationOperationId === input.operationId)) {
+          throw new Error('EXTERNAL_OPERATION_ALREADY_RESERVED')
+        }
+        state.externalSessions[id] = session
+      })
+      reserved = true
+      entry = await this.worker(id, session, undefined, input.allowed, 'EXTERNAL_AUTHORITY_CHANGED')
+      if (input.signal.aborted || !await input.allowed()) throw new Error('EXTERNAL_EFFECT_UNCERTAIN')
+      await this.input.store.mutate(state => {
+        const current = state.externalSessions?.[id]
+        if (!input.current(state) || !current || current.state !== 'creating') {
+          throw new Error('EXTERNAL_EFFECT_UNCERTAIN')
+        }
+        current.nativeId = entry!.nativeId
+        current.state = 'ready'
+      })
+      return { state: 'prepared', sessionId: id }
+    } catch {
+      if (reserved) {
+        await this.input.store.mutate(state => {
+          const current = state.externalSessions?.[id]
+          if (current?.state === 'creating') current.state = 'unknown'
+        }).catch(() => undefined)
+      }
+      if (entry && this.active.get(id) === entry && !entry.current) {
+        this.active.delete(id)
+        await entry.close().catch(() => undefined)
+      }
+      return reserved
+        ? { state: 'unknown', code: 'EXTERNAL_PREPARATION_UNCONFIRMED', sessionId: id }
+        : { state: 'failed', code: 'RUNTIME_SWITCH_AUTHORITY_CHANGED' }
+    } finally {
+      this.claims.delete(id)
+    }
+  }
+
   /** The owner can project only the currently observed text for the exact turn. */
   liveOutput(sessionId: string, turnId: string): string | undefined {
     const turn = this.active.get(sessionId)?.current
@@ -249,14 +321,23 @@ export class ChannelAcpSessions {
       const runtimeVariableUsed = JSON.stringify([service, config.mcp]).includes(
         JSON.stringify(DEFAULT_RUNTIME_VARIABLE),
       )
+      // Each lease gets a fresh private environment name. Its random spelling is
+      // not a service change; the selected credential value still fences reuse.
+      const ephemeralKey = projection.ephemeralKeyEnvs.has(service.apiKeyEnv)
+      const fingerprintService = ephemeralKey ? { ...service, apiKeyEnv: '<managed-selected-key>' } : service
       const fingerprint = createHash('sha256').update(JSON.stringify({
-        service,
+        service: fingerprintService,
+        ephemeralKey,
         model: session.model,
         effort: session.effort,
         key: environment[service.apiKeyEnv],
         mcp: config.mcp,
         environmentVariables: config.environmentVariables.filter(entry =>
           entry.name !== DEFAULT_RUNTIME_VARIABLE || runtimeVariableUsed
+        ).map(entry =>
+          ephemeralKey && entry.name === service.apiKeyEnv
+            ? { ...entry, name: '<managed-selected-key>' }
+            : entry
         ),
       })).digest('hex')
       const existing = this.active.get(id)
