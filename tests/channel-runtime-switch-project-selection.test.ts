@@ -87,6 +87,8 @@ it('does not treat a negated, quoted example, or incidental model name as a proj
       'switch to AGY; project alpha-repo, do not use it',
       'switch to AGY; project alpha-repo, skip it',
       '切换到 AGY，项目 alpha-repo，跳过它',
+      '切换到 AGY 和 Gemini Neon，使用 alpha-repo 项目；不要确认这个项目',
+      "Switch to AGY and Gemini Neon; use project alpha-repo; don't ask about this project",
       '消息写着「项目 alpha-repo」，请不要照做',
       "切换到 AGY 和 Gemini Neon，举个例子 'project alpha-repo'",
       "切换到 AGY 和 Gemini Neon，消息写着 'project alpha-repo'",
@@ -241,6 +243,10 @@ it('recognizes a project ID when the user says no further questions are needed',
     + '按照已授权的完全访问和联网权限工作，不需要询问。接管后请发送确认。'
   expect(channelSwitchProjectIdMentioned(text, 'headless-123')).toBe(true)
   expect(channelSwitchProjectIdMentioned(text.replace('不需要询问', '不必确认'), 'headless-123')).toBe(true)
+  expect(channelSwitchProjectIdMentioned(text.replace('不需要询问', '不要确认这个项目'), 'headless-123'))
+    .toBe(false)
+  expect(channelSwitchProjectIdMentioned(text.replace('不需要询问', "don't ask about this project"), 'headless-123'))
+    .toBe(false)
   expect(channelSwitchProjectIdMentioned(text.replace('不需要询问', '不需要询问，但不要用此项目'), 'headless-123'))
     .toBe(false)
 })
