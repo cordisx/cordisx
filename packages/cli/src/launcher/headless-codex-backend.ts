@@ -45,7 +45,11 @@ export async function startHeadlessCodexBackend(input: {
   readonly onDispatch?: (operationId: string, threadId: string, turnId?: string) => void
   readonly preparationTools?: (operationId: string) => readonly unknown[] | undefined
   readonly prepareProject?: (projectId: string, readOnly?: boolean) => Promise<Record<string, unknown>>
-  readonly bindCreatedProject?: (threadId: string, projectId: string) => Promise<boolean>
+  readonly bindCreatedProject?: (
+    threadId: string,
+    projectId: string,
+    beforeEffect?: () => Promise<boolean>,
+  ) => Promise<boolean>
   readonly nativeRequest?: (
     method: NativeBridgeMethod,
     params: Readonly<Record<string, unknown>>,

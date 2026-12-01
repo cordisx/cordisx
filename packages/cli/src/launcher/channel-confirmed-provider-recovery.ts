@@ -12,6 +12,7 @@ import { captureChannelGroupHistory, channelGroupProjectionVersion } from './cha
 import { channelLogicalActor } from './channel-logical-actor.js'
 import { channelTaskIntentObserved } from './channel-task-selection.js'
 import { parseChatExecutionSettings } from '../chat-execution-settings.js'
+import { isChannelExternalSession } from './channel-external-records.js'
 
 /** Restore an already confirmed direct-chat selection before dispatch, without replaying a turn. */
 export async function recoverConfirmedChannelProvider(input: {
@@ -29,7 +30,7 @@ export async function recoverConfirmedChannelProvider(input: {
   const { store, native, fence, claims, event, job, appId, profileId } = input
   const source = job.sessionId
   if (
-    !source || !job.bindingId || job.autoCreate || claims.has(source)
+    !source || isChannelExternalSession(source) || !job.bindingId || job.autoCreate || claims.has(source)
     || !native.providerRecovery || typeof native.supportsCrossProviderFork !== 'function'
   ) return false
   const initial = store.snapshot()

@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, realpath, rm } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, realpath, rename, rm } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, expect, test, vi } from 'vitest'
@@ -207,6 +207,265 @@ test('project creation uses actual native context and confirms the same project 
   })
   expect(await f.service.bindCreatedProject('chat', 'p')).toBe(true)
   expect(await f.service.call('project', { sessionId: 'chat' })).toMatchObject({ effective: { projectId: 'p' } })
+})
+
+async function freshHeadlessFixture() {
+  const f = await fixture()
+  const project = { projectId: 'p', name: 'Repository', cwd: f.directory, roots: [f.directory] }
+  const sandbox = {
+    type: 'workspaceWrite',
+    writableRoots: [f.directory],
+    networkAccess: false,
+    excludeTmpdirEnvVar: true,
+    excludeSlashTmp: true,
+  }
+  f.setNative({ id: 'chat', cwd: f.directory, status: { type: 'idle' }, sandbox: undefined })
+  const capture = await f.preferences.prepare('thread/start', { cwd: f.directory, sandbox: 'workspace-write' })
+  await f.preferences.complete(capture.captureId!, true, {
+    thread: { id: 'chat', cwd: f.directory },
+    model: 'official',
+    modelProvider: 'openai',
+    sandbox,
+    activePermissionProfile: null,
+  })
+  const projectRead = vi.fn(async () => project)
+  const file = path.join(f.root, 'headless-configuration.json')
+  const service = await CodexChatConfiguration.open({
+    ...f.authority,
+    file,
+    headlessProjects: { project: projectRead } as never,
+  })
+  return { ...f, service, projectRead, file }
+}
+
+test('adopts the verified project of a fresh headless thread without resuming its missing rollout', async () => {
+  const f = await freshHeadlessFixture()
+  try {
+    f.request.mockClear()
+    expect(await f.service.bindCreatedProject('chat', 'p')).toBe(true)
+    expect(await f.service.call('project', { sessionId: 'chat' })).toMatchObject({
+      status: 'ok',
+      application: 'applied',
+      effective: { projectId: 'p' },
+    })
+    expect(f.request.mock.calls.map(([method]) => method)).not.toContain('thread/resume')
+    expect(f.request.mock.calls.map(([method]) => method)).not.toContain('thread/settings/update')
+  } finally {
+    await f.service.close()
+  }
+})
+
+test('does not adopt or submit a fresh headless project after authority is revoked', async () => {
+  const f = await freshHeadlessFixture()
+  try {
+    f.request.mockClear()
+    expect(await f.service.bindCreatedProject('chat', 'p', async () => false)).toBe(false)
+    expect(f.request.mock.calls.map(([method]) => method)).not.toContain('thread/settings/update')
+    await expect(readFile(f.file, 'utf8')).rejects.toThrow()
+  } finally {
+    await f.service.close()
+  }
+})
+
+test('keeps a submitted project unconfirmed if project membership changes during validation', async () => {
+  const f = await freshHeadlessFixture()
+  // The initial project read succeeds; a later membership read fails after the reservation.
+  const original = f.projectRead.getMockImplementation()!
+  f.projectRead.mockReset()
+  f.projectRead.mockImplementationOnce(original).mockRejectedValue(new Error('project removed'))
+  try {
+    expect(await f.service.bindCreatedProject('chat', 'p')).toBe(false)
+    const saved = JSON.parse(await readFile(f.file, 'utf8'))
+    expect(saved.schema).toBe('cordisx.codex-chat-configuration/v2')
+    expect(saved.records.chat.application).toBe('submitted')
+    expect(saved.records.chat.projectAssociation).toBe('pending')
+    expect(f.request.mock.calls.map(([method]) => method)).not.toContain('thread/settings/update')
+    await expect(f.preferences.prepare('turn/start', { threadId: 'chat' })).rejects.toThrow(
+      'PROJECT_ASSOCIATION_UNCONFIRMED',
+    )
+  } finally {
+    await f.service.close()
+  }
+})
+
+test('keeps an unconfirmed association blocked after authority changes and after restart', async () => {
+  const f = await freshHeadlessFixture()
+  const permitted = async () => {
+    try {
+      const saved = JSON.parse(await readFile(f.file, 'utf8'))
+      return saved.records.chat.projectAssociation !== 'pending'
+    } catch {
+      return true
+    }
+  }
+  try {
+    expect(await f.service.bindCreatedProject('chat', 'p', permitted)).toBe(false)
+    const saved = JSON.parse(await readFile(f.file, 'utf8'))
+    expect(saved.records.chat.application).toBe('submitted')
+    expect(saved.schema).toBe('cordisx.codex-chat-configuration/v2')
+    expect(f.request.mock.calls.map(([method]) => method)).not.toContain('thread/settings/update')
+    await f.service.close()
+    const restored = await CodexChatConfiguration.open({
+      ...f.authority,
+      file: f.file,
+      headlessProjects: { project: f.projectRead } as never,
+    })
+    try {
+      expect(await restored.call('project', { sessionId: 'chat' })).toMatchObject({
+        status: 'ok',
+        application: 'unknown',
+        projectAssociation: 'pending',
+      })
+      await expect(f.preferences.prepare('turn/start', { threadId: 'chat' })).rejects.toThrow(
+        'PROJECT_ASSOCIATION_UNCONFIRMED',
+      )
+    } finally {
+      await restored.close()
+    }
+  } finally {
+    await f.service.close()
+  }
+})
+
+test('blocks concurrent reads and turns until a fresh project association is confirmed', async () => {
+  const f = await freshHeadlessFixture(), original = f.projectRead.getMockImplementation()!
+  let release!: () => void, reached!: () => void, calls = 0
+  const paused = new Promise<void>(resolve => reached = resolve)
+  const proceed = new Promise<void>(resolve => release = resolve)
+  f.projectRead.mockImplementation(async () => {
+    if (++calls === 2) {
+      reached()
+      await proceed
+    }
+    return await original()
+  })
+  try {
+    const binding = f.service.bindCreatedProject('chat', 'p')
+    await paused
+    expect(await f.service.call('project', { sessionId: 'chat' })).toMatchObject({
+      status: 'rejected',
+      code: 'PROJECT_ASSOCIATION_UNCONFIRMED',
+    })
+    await expect(f.preferences.prepare('turn/start', { threadId: 'chat' })).rejects.toThrow(
+      'PROJECT_ASSOCIATION_UNCONFIRMED',
+    )
+    release()
+    expect(await binding).toBe(true)
+    const saved = JSON.parse(await readFile(f.file, 'utf8'))
+    expect(saved.schema).toBe('cordisx.codex-chat-configuration/v1')
+    expect(saved.records.chat.application).toBe('applied')
+  } finally {
+    release()
+    await f.service.close()
+  }
+})
+
+test('preserves the pending record if revalidation fails before the final rename', async () => {
+  const f = await freshHeadlessFixture(), original = f.projectRead.getMockImplementation()!
+  let calls = 0
+  f.projectRead.mockImplementation(async () => {
+    if (++calls === 4) throw new Error('project removed during save')
+    return await original()
+  })
+  try {
+    expect(await f.service.bindCreatedProject('chat', 'p')).toBe(false)
+    const saved = JSON.parse(await readFile(f.file, 'utf8'))
+    expect(saved.schema).toBe('cordisx.codex-chat-configuration/v2')
+    expect(saved.records.chat).toMatchObject({ application: 'submitted', projectAssociation: 'pending' })
+    await expect(f.preferences.prepare('thread/resume', { threadId: 'chat' })).rejects.toThrow(
+      'PROJECT_ASSOCIATION_UNCONFIRMED',
+    )
+  } finally {
+    await f.service.close()
+  }
+})
+
+test('does not fall back to project settings when the first pending reservation cannot be saved', async () => {
+  const f = await freshHeadlessFixture()
+  await mkdir(f.file)
+  try {
+    f.request.mockClear()
+    expect(await f.service.bindCreatedProject('chat', 'p')).toBe(false)
+    expect(f.request.mock.calls.map(([method]) => method)).not.toContain('thread/settings/update')
+  } finally {
+    await f.service.close()
+  }
+})
+
+test('reserves an uncertain project before asking Desktop to move a new thread', async () => {
+  const f = await fixture(), original = f.tool.getMockImplementation()!
+  const sandbox = {
+    type: 'workspaceWrite',
+    writableRoots: [f.directory],
+    networkAccess: false,
+    excludeTmpdirEnvVar: true,
+    excludeSlashTmp: true,
+  }
+  f.setNative({ id: 'chat', cwd: f.directory, status: { type: 'idle' }, sandbox: undefined })
+  const capture = await f.preferences.prepare('thread/start', { cwd: f.directory, sandbox: 'workspace-write' })
+  await f.preferences.complete(capture.captureId!, true, {
+    thread: { id: 'chat', cwd: f.directory },
+    model: 'official',
+    modelProvider: 'openai',
+    sandbox,
+    activePermissionProfile: null,
+  })
+  const file = path.join(f.root, 'configuration.json')
+  f.tool.mockImplementation(async input => {
+    if (input.tool === 'move_thread_to_project') {
+      const saved = JSON.parse(await readFile(file, 'utf8'))
+      expect(saved.schema).toBe('cordisx.codex-chat-configuration/v2')
+      expect(saved.records.chat).toMatchObject({ application: 'submitted', projectAssociation: 'pending' })
+      throw new Error('move outcome unavailable')
+    }
+    return await original(input)
+  })
+  try {
+    expect(await f.service.bindAgentCreatedProject('chat', 'p', 'source', 'turn', async () => true)).toBe(false)
+    expect(f.tool).toHaveBeenCalledWith(expect.objectContaining({ tool: 'move_thread_to_project' }))
+    const saved = JSON.parse(await readFile(file, 'utf8'))
+    expect(saved.records.chat.projectAssociation).toBe('pending')
+    await expect(f.preferences.prepare('turn/start', { threadId: 'chat' })).rejects.toThrow(
+      'PROJECT_ASSOCIATION_UNCONFIRMED',
+    )
+  } finally {
+    await f.service.close()
+  }
+})
+
+test('keeps a failed final write fenced instead of exposing an applied association', async () => {
+  const f = await freshHeadlessFixture(), original = f.projectRead.getMockImplementation()!
+  const backup = `${f.file}.fixture-pending`
+  let calls = 0, moved = false
+  f.projectRead.mockImplementation(async () => {
+    if (++calls === 3) {
+      await rename(f.file, backup)
+      await mkdir(f.file)
+      moved = true
+    }
+    return await original()
+  })
+  try {
+    expect(await f.service.bindCreatedProject('chat', 'p')).toBe(false)
+    expect(moved).toBe(true)
+    const saved = JSON.parse(await readFile(backup, 'utf8'))
+    expect(saved.schema).toBe('cordisx.codex-chat-configuration/v2')
+    expect(saved.records.chat).toMatchObject({ application: 'submitted', projectAssociation: 'pending' })
+    expect(await f.service.call('project', { sessionId: 'chat' })).toMatchObject({
+      status: 'ok',
+      application: 'submitted',
+      projectAssociation: 'pending',
+    })
+    await expect(f.preferences.prepare('turn/start', { threadId: 'chat' })).rejects.toThrow(
+      'PROJECT_ASSOCIATION_UNCONFIRMED',
+    )
+  } finally {
+    if (moved) {
+      await rm(f.file, { recursive: true })
+      await rename(backup, f.file)
+    }
+    await f.service.close()
+  }
 })
 
 test('handoff project observation never resumes a source chat', async () => {

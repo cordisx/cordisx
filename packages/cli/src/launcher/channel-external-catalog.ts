@@ -4,6 +4,9 @@ import { selectRuntimeServiceProtocol } from './model-service-runtime-protocol.j
 import type { ChannelExternalRuntime } from './channel-external-records.js'
 import type { ChannelNativeSessionsInput } from './channel-native-sessions-input.js'
 import { CHANNEL_CLAUDE_EFFORTS } from './channel-acp-effort.js'
+import { mergeHomeEnvironment } from '../config/home-config-environment.js'
+import { AGY_NATIVE_PROVIDER, cachedAgyNativeModels } from './channel-agy-native.js'
+import type { ChannelConversationStore } from './channel-conversation-store.js'
 
 const object = (value: unknown): Record<string, unknown> =>
   value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : {}
@@ -43,9 +46,31 @@ export async function channelExternalCatalog(
   input: ChannelNativeSessionsInput,
   runtime: ChannelExternalRuntime,
   beforeEffect?: () => Promise<boolean>,
+  store?: () => ChannelConversationStore | undefined,
 ) {
   if (!input.external) return { status: 'unavailable', code: 'EXTERNAL_RUNTIME_UNAVAILABLE' }
-  const providers = channelExternalServices(await input.external.config(), runtime)
+  const config = await input.external.config()
+  const providers = channelExternalServices(config, runtime)
+  if (runtime === 'agy') {
+    const consent = store?.()?.snapshot().taskConfig.externalRuntimePermissions === 'runtime-managed'
+    const allowed = async () =>
+      store?.()?.snapshot().taskConfig.externalRuntimePermissions === 'runtime-managed'
+      && (!beforeEffect || await beforeEffect())
+    const native = await allowed()
+      ? await cachedAgyNativeModels(
+        input.external,
+        mergeHomeEnvironment(input.external.env, config.environmentVariables),
+        allowed,
+      )
+      : undefined
+    return {
+      status: 'ok',
+      agyNativeStatus: native ? 'available' : consent ? 'unavailable' : 'permission-required',
+      providers: native
+        ? [...providers, { providerId: AGY_NATIVE_PROVIDER, title: 'Antigravity native account', ...native }]
+        : providers,
+    }
+  }
   if (runtime !== 'dsh' || !input.external.managed || !input.external.connect || !input.models) {
     return { status: 'ok', providers }
   }

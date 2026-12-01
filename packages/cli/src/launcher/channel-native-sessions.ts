@@ -298,7 +298,7 @@ export class ChannelNativeSessions {
       if (operation !== 'list' || !this.input.external) {
         return { status: 'unavailable', code: 'EXTERNAL_RUNTIME_UNAVAILABLE' }
       }
-      return await channelExternalCatalog(this.input, runtime, beforeEffect)
+      return await channelExternalCatalog(this.input, runtime, beforeEffect, () => this.externalStore)
     }
     if (runtime !== undefined && runtime !== 'codex') {
       return { status: 'unavailable', code: 'EXTERNAL_RUNTIME_UNAVAILABLE' }

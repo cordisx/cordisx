@@ -2,6 +2,7 @@ import { randomBytes } from 'node:crypto'
 import type { HomeConfig } from '../config/home-config.js'
 import type { ChannelExternalRuntime } from './channel-external-records.js'
 import type { ChannelMemoryModelConnection } from './channel-user-memory-model.js'
+import { AGY_NATIVE_PROVIDER } from './channel-agy-native.js'
 
 /** Project an already-admitted Responses gateway into DSH for this worker only. */
 export async function channelManagedExternalServices(input: {
@@ -17,6 +18,7 @@ export async function channelManagedExternalServices(input: {
   const acquired = new Map<string, { apiKeyEnv: string; models: string[]; baseUrl: string; bearer: string }>()
   try {
     for (const selection of input.selections) {
+      if (input.runtime === 'agy' && selection.providerId === AGY_NATIVE_PROVIDER) continue
       if (input.config.providers.some(item => item.id === selection.providerId)) continue
       if (input.runtime !== 'dsh' || !input.managed?.(selection.providerId) || !input.connect) {
         throw new Error('MODEL_SERVICE_UNAVAILABLE')

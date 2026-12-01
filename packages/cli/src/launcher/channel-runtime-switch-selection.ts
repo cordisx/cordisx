@@ -1,6 +1,7 @@
 import type { ChannelNativeSessions } from './channel-native-sessions.js'
 import { type ChannelTaskPatch, parseChannelTaskPatch } from './channel-task-config.js'
 import { channelTaskCatalog, validateChannelTaskSelection } from './channel-task-selection.js'
+import { AGY_NATIVE_PROVIDER } from './channel-agy-native.js'
 
 const normalize = (value: string) => value.toLocaleLowerCase().replace(/[^\p{L}\p{N}]+/gu, '')
 const mentioned = (request: string, value: string) => {
@@ -58,7 +59,19 @@ export async function resolveChannelRuntimeSwitch(
   const source = await native.taskSelection(sourceSessionId).catch(() => fallback)
   const listed = await native.modelOperation('list', { runtime: patch.runtime })
   const catalog = channelTaskCatalog(listed)
-  const raw = listed && typeof listed === 'object' ? listed as { providers?: unknown[] } : {}
+  const raw = listed && typeof listed === 'object'
+    ? listed as { providers?: unknown[]; agyNativeStatus?: unknown }
+    : {}
+  if (
+    patch.runtime === 'agy' && patch.providerId === AGY_NATIVE_PROVIDER
+    && !catalog.some(provider => provider.providerId === AGY_NATIVE_PROVIDER)
+  ) {
+    throw new Error(
+      raw.agyNativeStatus === 'permission-required'
+        ? 'EXTERNAL_RUNTIME_CONSENT_REQUIRED'
+        : 'AGY_NATIVE_UNAVAILABLE',
+    )
+  }
   const provider = Array.isArray(raw.providers)
     ? raw.providers.find(value =>
       !!value && typeof value === 'object' && (value as { providerId?: unknown }).providerId === patch.providerId

@@ -36,6 +36,8 @@ handoff. An accepted request is queued: end the current turn and use
 uncertain effect to force the switch. See the
 [runtime handoff guide](https://raw.githubusercontent.com/cordisx/cordisx/main/.agents/docs/channel-runtime-switch.md)
 for authorization, reactions and recovery boundaries.
+For AGY's signed-in native account, select `native:agy` from the actual Channel
+catalog; follow the linked guide for login and shared-system-user boundaries.
 After a handoff, `channel_runtime_switch_history` reads bounded, confirmed
 exchanges for the same sender and binding; use `nextBeforeSequence` to page
 older entries. It is not the complete native transcript. The configured Channel

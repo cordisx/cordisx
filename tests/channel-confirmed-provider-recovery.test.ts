@@ -5,7 +5,7 @@ import { recoverConfirmedChannelProvider } from '../packages/cli/src/launcher/ch
 import { ChannelNativeSourceFence } from '../packages/cli/src/launcher/channel-native-source-fence.js'
 import { ChannelNativeProviderRecovery } from '../packages/cli/src/launcher/channel-native-provider-recovery.js'
 
-async function setup() {
+async function setup(sessionId = a) {
   const f = await fixture(), store = f.consumer.profileLogicalOwner().store
   const ref = channel(), input = message('input', 'hello', ref)
   await store.mutate(state => {
@@ -16,7 +16,7 @@ async function setup() {
     state.bindings.b = {
       id: 'b',
       channel: ref,
-      sessionId: a,
+      sessionId,
       hostId: 'local',
       profileId: 'fixture',
       createdAt: '',
@@ -34,7 +34,7 @@ async function setup() {
       mentionedBot: false,
       sequence: 1,
     }
-    state.jobs.j = { id: 'j', recordId: 'r', bindingId: 'b', autoCreate: false, state: 'queued', sessionId: a }
+    state.jobs.j = { id: 'j', recordId: 'r', bindingId: 'b', autoCreate: false, state: 'queued', sessionId }
   })
   const target = { providerId: 'fixture-provider', model: 'fixture-model' }
   const native = {
@@ -62,6 +62,40 @@ async function setup() {
     })
   return { store, native, fence, run, report }
 }
+
+it.each(['agy', 'dsh', 'claude-code'] as const)(
+  'does not run Codex provider recovery for an existing %s ACP session',
+  async runtime => {
+    const sessionId = 'cx-acp-01234567-89ab-cdef-0123-456789abcdef'
+    const f = await setup(sessionId)
+    await f.store.mutate(state => {
+      state.externalSessions = {
+        [sessionId]: {
+          id: sessionId,
+          runtime,
+          providerId: 'provider',
+          model: 'model',
+          cwd: '/',
+          nativeId: 'native',
+          state: 'ready',
+        },
+      }
+      state.externalTurns = {
+        'cx-turn-01234567-89ab-cdef-0123-456789abcdef': {
+          id: 'cx-turn-01234567-89ab-cdef-0123-456789abcdef',
+          sessionId,
+          operationId: 'unknown-effect',
+          state: 'unknown',
+        },
+      }
+    })
+    expect(await f.run()).toBe(false)
+    expect(f.native.providerRecovery.target).not.toHaveBeenCalled()
+    expect(f.native.providerRecovery.probe).not.toHaveBeenCalled()
+    expect(f.store.snapshot().jobs.j?.state).toBe('queued')
+    expect(Object.values(f.store.snapshot().externalTurns ?? {})[0]?.state).toBe('unknown')
+  },
+)
 
 it('continues dispatch immediately when the confirmed provider resumes unchanged', async () => {
   const f = await setup()

@@ -57,6 +57,7 @@ export class AcpTransport {
     readonly env: NodeJS.ProcessEnv
     readonly handlers: AcpTransportHandlers
     readonly clientCapabilities?: Record<string, unknown>
+    readonly initializationTimeoutMs?: number
   }) {
     const child = spawn(options.executable, [...options.args], {
       cwd: options.cwd,
@@ -90,7 +91,7 @@ export class AcpTransport {
         protocolVersion: PROTOCOL_VERSION,
         clientCapabilities: options.clientCapabilities ?? {},
         clientInfo: { name: 'cordisx', version: '1' },
-      }, 15_000)
+      }, options.initializationTimeoutMs ?? 15_000)
       if (initialization.protocolVersion !== PROTOCOL_VERSION) throw new Error('ACP_VERSION_UNSUPPORTED')
       return { transport, initialization }
     } catch (error) {

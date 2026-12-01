@@ -85,7 +85,7 @@ export async function prepareChannelCodexSession(input: {
           serviceTier: request.serviceTier === undefined ? request.source.serviceTier : request.serviceTier,
         })
     ) return { state: 'unknown', code: 'NATIVE_CONFIGURATION_UNCONFIRMED', sessionId }
-    if (!await authority.bindCreatedProject(sessionId, request.projectId) || !await allowed()) {
+    if (!await authority.bindCreatedProject(sessionId, request.projectId, allowed) || !await allowed()) {
       return { state: 'unknown', code: 'PROJECT_ASSOCIATION_UNCONFIRMED', sessionId }
     }
     return { state: 'prepared', sessionId }

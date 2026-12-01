@@ -13,6 +13,7 @@ import type { ChannelNativeTurnResult } from './channel-native-result.js'
 import { channelManagedExternalServices } from './channel-managed-external-service.js'
 import type { ChannelMemoryModelConnection } from './channel-user-memory-model.js'
 import { startChannelAcpScopedMcp } from './channel-acp-scoped-mcp.js'
+import { AGY_NATIVE_PROVIDER, agyNativeEnvironment } from './channel-agy-native.js'
 export { channelAcpScopedToolAuthority } from './channel-acp-scoped-mcp.js'
 
 interface ActiveTurn {
@@ -195,6 +196,10 @@ export class ChannelAcpSessions {
       return { status: 'rejected' as const, reason: 'external-settings-unavailable' }
     }
     const selection = { providerId: target.providerId, model: target.model, ...(effort ? { effort } : {}) }
+    if (
+      session.runtime === 'agy'
+      && (session.providerId === AGY_NATIVE_PROVIDER) !== (target.providerId === AGY_NATIVE_PROVIDER)
+    ) return { status: 'rejected' as const, reason: 'external-provider-change-requires-new-session' }
     if (session.providerId === target.providerId && session.model === target.model && session.effort === effort) {
       return { status: 'selected' as const, application: 'applied' as const }
     }
@@ -204,7 +209,9 @@ export class ChannelAcpSessions {
     try {
       const config = await this.input.config()
       const declared = config.providers.some(provider => provider.id === target.providerId)
-      if (declared) {
+      if (session.runtime === 'agy' && target.providerId === AGY_NATIVE_PROVIDER) {
+        // The worker validates the model against the restored ACP session.
+      } else if (declared) {
         if (
           !prepareSharedTerminalService(config, session.runtime, target.providerId, target.model, this.input.env, 'acp')
         ) {
@@ -309,10 +316,11 @@ export class ChannelAcpSessions {
     let scoped: Awaited<ReturnType<typeof startChannelAcpScopedMcp>> | undefined
     try {
       const config = projection.config
+      const nativeAgy = session.runtime === 'agy' && session.providerId === AGY_NATIVE_PROVIDER
       const service = config.providers.find(provider =>
         provider.kind === 'model-service' && provider.id === session.providerId
       )
-      if (!service || service.kind !== 'model-service' || service.enabled === false) {
+      if (!nativeAgy && (!service || service.kind !== 'model-service' || service.enabled === false)) {
         throw new Error('MODEL_SERVICE_UNAVAILABLE')
       }
       const environment = mergeHomeEnvironment(this.input.env, config.environmentVariables)
@@ -323,19 +331,21 @@ export class ChannelAcpSessions {
       )
       // Each lease gets a fresh private environment name. Its random spelling is
       // not a service change; the selected credential value still fences reuse.
-      const ephemeralKey = projection.ephemeralKeyEnvs.has(service.apiKeyEnv)
+      const apiKeyEnv = service?.kind === 'model-service' ? service.apiKeyEnv : undefined
+      const ephemeralKey = apiKeyEnv !== undefined && projection.ephemeralKeyEnvs.has(apiKeyEnv)
       const fingerprintService = ephemeralKey ? { ...service, apiKeyEnv: '<managed-selected-key>' } : service
       const fingerprint = createHash('sha256').update(JSON.stringify({
         service: fingerprintService,
+        ...(nativeAgy ? { nativeAgy: agyNativeEnvironment(environment) } : {}),
         ephemeralKey,
         model: session.model,
         effort: session.effort,
-        key: environment[service.apiKeyEnv],
+        key: apiKeyEnv ? environment[apiKeyEnv] : undefined,
         mcp: config.mcp,
         environmentVariables: config.environmentVariables.filter(entry =>
           entry.name !== DEFAULT_RUNTIME_VARIABLE || runtimeVariableUsed
         ).map(entry =>
-          ephemeralKey && entry.name === service.apiKeyEnv
+          ephemeralKey && entry.name === apiKeyEnv
             ? { ...entry, name: '<managed-selected-key>' }
             : entry
         ),

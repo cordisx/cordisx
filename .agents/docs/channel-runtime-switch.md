@@ -26,6 +26,11 @@ runtime remain subject to the incoming user's Channel field and value grants.
 External runtimes also require the profile's existing `runtime-managed` choice
 and an authorized project.
 
+To use the Host user's signed-in AGY account rather than a configured gateway,
+select `--provider native:agy`. Models are read from the actual ACP session;
+if login or discovery is unavailable, that provider is not offered. See the
+[Channel CLI guide](channel-cli.md) for account sharing and failure boundaries.
+
 An Agent receiving an explicit request such as “switch to AGY and Gemini Neon”
 can call `channel_runtime_switch` with `settings` and an optional concise task
 `summary`. Omit a model the user did not specify. An accepted response means
@@ -81,3 +86,9 @@ the Host retains the source and any recorded destination, blocks affected
 queued inputs and does not replay the effect automatically. Inspect the status
 and actual destination before deciding how to recover. Do not overwrite newer
 messages or unresolved receipts with an older snapshot.
+
+During a new Codex target's project confirmation, its chat-configuration store
+uses schema version 2 until the association is verified. If confirmation is
+interrupted, the pending record remains visible, and resume and new turns for
+that target are blocked rather than replayed. Older Hosts reject that pending
+store; retain it and resolve the unknown association before a downgrade.

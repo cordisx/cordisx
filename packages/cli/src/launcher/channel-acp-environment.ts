@@ -53,9 +53,9 @@ const inherited = new Set([
 export function channelAcpEnvironment(
   source: NodeJS.ProcessEnv,
   runtime: ChannelExternalRuntime,
-  apiKeyEnv: string,
+  apiKeyEnv?: string,
 ): NodeJS.ProcessEnv {
-  if (inherited.has(apiKeyEnv)) throw new Error('MODEL_SERVICE_KEY_ENV_INVALID')
+  if (apiKeyEnv && inherited.has(apiKeyEnv)) throw new Error('MODEL_SERVICE_KEY_ENV_INVALID')
   if (runtime === 'agy' && apiKeyEnv === 'GEMINI_HOME' || runtime === 'dsh' && apiKeyEnv === 'DSH_HOME') {
     throw new Error('MODEL_SERVICE_KEY_ENV_INVALID')
   }

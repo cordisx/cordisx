@@ -26,6 +26,7 @@ interface Configuration {
   reviewer?: 'user' | 'auto_review'
   project?: ProjectSelection
   application: 'saved' | 'submitted' | 'applied' | 'unknown'
+  projectAssociation?: 'pending'
 }
 function visibleConfiguration(value: Configuration, operation: string) {
   if (operation.startsWith('reviewer')) return value
@@ -55,6 +56,7 @@ export class CodexChatConfiguration {
   private readonly observations = new Map<string, { revision: number; value: Record<string, unknown> }>()
   private observationGeneration = 0
   private readonly active = new Set<string>()
+  private readonly confirmingProjects = new Set<string>()
   private readonly hydrating = new Set<string>()
   private tail: Promise<void> = Promise.resolve()
   private closed = false
@@ -113,7 +115,7 @@ export class CodexChatConfiguration {
   }
   /** Read a completed source's project without resuming or otherwise changing its native session. */
   async observedProjectForHandoff(threadId: string) {
-    if (this.closed) return undefined
+    if (this.closed || this.confirmingProjects.has(threadId)) return undefined
     const saved = this.records[threadId] && structuredClone(this.records[threadId])
     if (saved && saved.application !== 'applied') return undefined
     const result = object(await this.authority.request('thread/read', { threadId, includeTurns: false }))
@@ -137,7 +139,23 @@ export class CodexChatConfiguration {
     turn: string,
     beforeEffect: () => Promise<boolean>,
   ) {
+    if (this.confirmingProjects.has(threadId)) return false
+    this.confirmingProjects.add(threadId)
+    try {
+      return await this.bindAgentCreatedProjectFenced(threadId, projectId, source, turn, beforeEffect)
+    } finally {
+      this.confirmingProjects.delete(threadId)
+    }
+  }
+  private async bindAgentCreatedProjectFenced(
+    threadId: string,
+    projectId: string,
+    source: string,
+    turn: string,
+    beforeEffect: () => Promise<boolean>,
+  ) {
     if (!this.records[threadId]) {
+      const acceptObservation = this.captureObservation(threadId)
       const project = await this.project(projectId, undefined, this.authority.headlessProjects ? '' : source, turn)
       const observed = this.authority.preferences.read('local', threadId)
       const native = object(await this.authority.request('thread/read', { threadId, includeTurns: false }))
@@ -148,7 +166,18 @@ export class CodexChatConfiguration {
         || !projectMatches(project, observed.effective, this.authority.sandboxAuxiliaryRoot)
         || !await beforeEffect()
       ) return false
+      const pending: Configuration = { revision: 1, project, application: 'submitted', projectAssociation: 'pending' }
+      const applied: Configuration = { revision: 1, project, application: 'applied' }
+      const metadata = { 'openai/threadId': source, 'openai/turnId': turn }
       try {
+        // Reserve before changing any native or desktop project membership.
+        await this.save(
+          threadId,
+          pending,
+          async () =>
+            !this.records[threadId] && isDeepStrictEqual(this.authority.preferences.read('local', threadId), observed)
+            && await beforeEffect(),
+        )
         if (!this.authority.headlessProjects) {
           if (!this.authority.tool || !await beforeEffect()) return false
           toolResult(
@@ -161,18 +190,18 @@ export class CodexChatConfiguration {
           )
           if (!await beforeEffect()) return false
         }
-        await this.save(
-          threadId,
-          { revision: 1, project, application: 'applied' },
-          async () =>
-            !this.records[threadId] && isDeepStrictEqual(this.authority.preferences.read('local', threadId), observed)
-            && await beforeEffect(),
-        )
-        await this.observe(threadId, observed.effective)
-        return await beforeEffect() && await this.membership(threadId, projectId, {
-          'openai/threadId': source,
-          'openai/turnId': turn,
-        })
+        if (!await acceptObservation(observed.effective)) return false
+        const observation = this.observations.get(threadId)
+        const same = () =>
+          isDeepStrictEqual(this.records[threadId], pending)
+          && this.observations.get(threadId) === observation
+          && isDeepStrictEqual(this.authority.preferences.read('local', threadId), observed)
+        const current = async () =>
+          same() && await beforeEffect() && await this.membership(threadId, projectId, metadata)
+          && await beforeEffect() && same()
+        if (!await current()) return false
+        await this.save(threadId, applied, current)
+        return true
       } catch {
         return false
       }
@@ -190,7 +219,8 @@ export class CodexChatConfiguration {
   ) {
     const saved = this.records[threadId]
     if (
-      !saved?.project || !['applied', 'unknown'].includes(saved.application) || saved.project.projectId !== projectId
+      this.confirmingProjects.has(threadId) || saved?.projectAssociation === 'pending'
+      || !saved?.project || !['applied', 'unknown'].includes(saved.application) || saved.project.projectId !== projectId
       || saved.project.cwd !== cwd
     ) return false
     const project = await this.project(projectId, cwd, this.authority.headlessProjects ? '' : source, turn)
@@ -204,7 +234,20 @@ export class CodexChatConfiguration {
       && await this.membership(threadId, projectId, { 'openai/threadId': source, 'openai/turnId': turn })
       && isDeepStrictEqual(this.records[threadId], saved)
   }
-  async bindCreatedProject(threadId: string, projectId: string) {
+  async bindCreatedProject(
+    threadId: string,
+    projectId: string,
+    beforeEffect: () => Promise<boolean> = async () => true,
+  ) {
+    // A newly created headless thread may not have a rollout until its first
+    // turn. If thread/start already confirmed the exact project and sandbox,
+    // adopt that observation instead of changing the still-empty thread.
+    if (
+      this.authority.headlessProjects && !this.records[threadId]
+      && this.authority.preferences.read('local', threadId)?.effective?.activePermissionProfile === null
+    ) {
+      return await this.bindAgentCreatedProject(threadId, projectId, threadId, '', beforeEffect).catch(() => false)
+    }
     const current = object(await this.call('project', { sessionId: threadId }))
     if (current.status !== 'ok') return false
     const result = object(
@@ -212,7 +255,7 @@ export class CodexChatConfiguration {
         sessionId: threadId,
         projectId,
         expectedRevision: current.revision,
-      }, async () => true),
+      }, beforeEffect),
     )
     return result.status === 'applied'
   }
@@ -223,7 +266,8 @@ export class CodexChatConfiguration {
   async verifiedProjectSandbox(threadId: string, effective: Record<string, unknown>) {
     const saved = this.records[threadId] && structuredClone(this.records[threadId])
     if (
-      !saved?.project || !this.authority.headlessProjects
+      this.confirmingProjects.has(threadId) || saved?.projectAssociation === 'pending'
+      || !saved?.project || !this.authority.headlessProjects
       || !projectMatches(saved.project, effective, this.authority.sandboxAuxiliaryRoot)
     ) return false
     return await this.membership(threadId, saved.project.projectId)
@@ -300,13 +344,18 @@ export class CodexChatConfiguration {
     const service = new CodexChatConfiguration(authority)
     try {
       const document = JSON.parse(await readFile(authority.file, 'utf8'))
-      if (document.schema !== 'cordisx.codex-chat-configuration/v1') throw new Error('INVALID_CHAT_CONFIGURATION')
+      if (!['cordisx.codex-chat-configuration/v1', 'cordisx.codex-chat-configuration/v2'].includes(document.schema)) {
+        throw new Error('INVALID_CHAT_CONFIGURATION')
+      }
       for (const [id, record] of Object.entries(object(document.records))) {
         const row = object(record), project = object(row.project)
         if (
           !identity(id) || !Number.isSafeInteger(row.revision) || Number(row.revision) < 0
           || row.fast !== undefined && typeof row.fast !== 'boolean'
           || row.reviewer !== undefined && !['user', 'auto_review'].includes(String(row.reviewer))
+          || row.projectAssociation !== undefined
+            && (row.projectAssociation !== 'pending' || document.schema !== 'cordisx.codex-chat-configuration/v2'
+              || row.project === undefined)
           || row.project !== undefined && (!identity(project.projectId) || !path.isAbsolute(String(project.cwd))
               || !Array.isArray(project.roots) || !project.roots.length
               || project.roots.some(root => typeof root !== 'string' || !path.isAbsolute(root)))
@@ -329,18 +378,27 @@ export class CodexChatConfiguration {
     const task = this.tail.then(async () => {
       if (guard && !await guard()) throw new Error('CHAT_CONFIGURATION_CHANGED')
       const next = { ...this.records, [id]: value }, temporary = `${this.authority.file}.${randomUUID()}.tmp`
+      const schema = Object.values(next).some(record => record.projectAssociation === 'pending')
+        ? 'cordisx.codex-chat-configuration/v2'
+        : 'cordisx.codex-chat-configuration/v1'
       await mkdir(path.dirname(temporary), { recursive: true, mode: 0o700 })
+      let committed = false
       try {
         await writeFile(
           temporary,
-          JSON.stringify({ schema: 'cordisx.codex-chat-configuration/v1', records: next }) + '\n',
+          JSON.stringify({ schema, records: next }) + '\n',
           { mode: 0o600, flag: 'wx' },
         )
         if (guard && !await guard()) throw new Error('CHAT_CONFIGURATION_CHANGED')
         await rename(temporary, this.authority.file)
         this.records = next
+        committed = true
       } finally {
-        await rm(temporary, { force: true })
+        // Once rename succeeded the association is committed; a temporary-file
+        // cleanup failure must not turn that success into a false rollback.
+        await rm(temporary, { force: true }).catch(error => {
+          if (!committed) throw error
+        })
       }
     })
     this.tail = task.catch(() => undefined)
@@ -430,6 +488,11 @@ export class CodexChatConfiguration {
       }
     }
     if (!['thread/resume', 'turn/start'].includes(method) || !identity(params.threadId)) return params
+    if (
+      this.confirmingProjects.has(params.threadId) || this.records[params.threadId]?.projectAssociation === 'pending'
+    ) {
+      throw new Error('PROJECT_ASSOCIATION_UNCONFIRMED')
+    }
     if (this.hydrating.has(params.threadId)) return params
     const record = this.records[params.threadId]
     if (!record) return params
@@ -457,6 +520,11 @@ export class CodexChatConfiguration {
   }
   private async finalize(method: string, params: Record<string, unknown>) {
     if (!['thread/resume', 'turn/start'].includes(method) || !identity(params.threadId)) return params
+    if (
+      this.confirmingProjects.has(params.threadId) || this.records[params.threadId]?.projectAssociation === 'pending'
+    ) {
+      throw new Error('PROJECT_ASSOCIATION_UNCONFIRMED')
+    }
     if (this.hydrating.has(params.threadId)) return params
     const project = this.records[params.threadId]?.project
     if (!project) return params
@@ -594,6 +662,13 @@ export class CodexChatConfiguration {
         ? undefined
         : await this.authority.guard?.(operation, { ...args, ...(id ? { sessionId: id } : {}) }, metadata)
       if (guard !== undefined) return guard
+      if (id && this.confirmingProjects.has(id)) throw new Error('PROJECT_ASSOCIATION_UNCONFIRMED')
+      if (id && this.records[id]?.projectAssociation === 'pending') {
+        if (operation === 'project') {
+          return { status: 'ok', sessionId: id, ...visibleConfiguration(this.records[id]!, operation), effective: {} }
+        }
+        throw new Error('PROJECT_ASSOCIATION_UNCONFIRMED')
+      }
       if (
         operation.endsWith('-set')
         && (!Number.isSafeInteger(args.expectedRevision) || Number(args.expectedRevision) < 0)

@@ -113,7 +113,7 @@ export interface AgentBridgeCodexAuthority {
   observedDispatch?(operationId: string, threadId: string, turnId?: string): void
   preparationTools?(operationId: string): readonly unknown[] | undefined
   prepareProject?(projectId: string, readOnly?: boolean): Promise<Record<string, unknown>>
-  bindCreatedProject?(threadId: string, projectId: string): Promise<boolean>
+  bindCreatedProject?(threadId: string, projectId: string, beforeEffect?: () => Promise<boolean>): Promise<boolean>
 }
 
 export interface AgentBridgeBinding {

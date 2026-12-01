@@ -31,7 +31,7 @@ it('creates an idle thread with the Channel tools and associates its project wit
   expect(result).toEqual({ state: 'prepared', sessionId: 'target' })
   expect(authority.nativeRequest).toHaveBeenCalledOnce()
   expect(authority.nativeRequest.mock.calls[0]![0]).toBe('thread/start')
-  expect(authority.bindCreatedProject).toHaveBeenCalledWith('target', 'project')
+  expect(authority.bindCreatedProject).toHaveBeenCalledWith('target', 'project', expect.any(Function))
 })
 
 it('retains a created target as uncertain if authorization changes before association', async () => {
