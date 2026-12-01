@@ -32,7 +32,7 @@ import { type CatalogReasoningLookup, ComposerModelReasoning, PendingModelReason
 import { stageEffortNextSend, stageModelNextSend, validateNextSendSelection } from './native-next-send-selection.js'
 import { isModelReasoningEffort } from '../model-reasoning-capabilities.js'
 import { NativeModelSelectionSynchronizer } from './native-model-selection-synchronizer.js'
-import { nativeReadControlSignature } from './native-provider-read-admission.js'
+import { nativeProviderSelectionAuthority } from './native-provider-selection-authority.js'
 import { applyNativeFastMode } from './native-model-fast-mode.js'
 import { NativeSessionDisplayCache, nativeSessionDisplayPrefix } from './native-session-display-cache.js'
 import { NativeSettingsReconciliation } from './native-settings-reconciliation.js'
@@ -154,23 +154,14 @@ export class CodexDesktopNativeModelProviderTransport implements ProviderSelecti
     this.visibleThreadId = currentThreadId(document, this.composer)
     this.selectionClient = new NativeProviderSelectionClient(
       commandChannel,
-      () => ({
-        scope: this.currentSubmissionScope(),
-        idle: this.state.available && !this.turnBusy,
-        serviceTier: nativeSubmissionServiceTier(this.state),
-        nativeControlSignature: nativeReadControlSignature(this.modelControl()),
-        ...(isModelReasoningEffort(this.state.reasoningEffort) ? { reasoningEffort: this.state.reasoningEffort } : {}),
-        ...(this.state.modelProvider === undefined || this.state.model === undefined
-          ? {}
-          : {
-            effective: {
-              providerId: this.state.modelProvider,
-              model: this.visibleTrigger?.isConnected
-                ? locateNativeModelSelectionControl(this.visibleTrigger)?.model ?? this.state.model
-                : this.state.model,
-            },
-          }),
-      }),
+      () =>
+        nativeProviderSelectionAuthority({
+          scope: this.currentSubmissionScope(),
+          state: this.state,
+          turnBusy: this.turnBusy,
+          control: this.modelControl(),
+          visibleTrigger: this.visibleTrigger,
+        }),
       reason => this.publishPatch({ submissionError: reason }),
       async (selection, submittedEffort) => {
         const navigation = this.navigationGeneration
@@ -395,6 +386,7 @@ export class CodexDesktopNativeModelProviderTransport implements ProviderSelecti
     this.listeners.add(listener)
     return () => this.listeners.delete(listener)
   }
+
   async selectProviderIntent(providerId: string): Promise<'accepted' | 'busy' | 'unavailable'> {
     this.selectionClient.cancelReadAdmission()
     if (this.disposed || this.modelControl() === undefined || this.state.providerSwitchAvailable === false) {
@@ -404,12 +396,14 @@ export class CodexDesktopNativeModelProviderTransport implements ProviderSelecti
     this.refreshGeneration++
     return this.selectionClient.selectProviderIntent(providerId)
   }
+
   async cancelProviderIntent(): Promise<'accepted' | 'busy' | 'unavailable'> {
     this.selectionClient.cancelReadAdmission()
     if (this.disposed) return 'unavailable'
     if (this.selectionClient.submissionActive() || this.selectionClient.selectionActive()) return 'busy'
     return this.selectionClient.cancelProviderIntent()
   }
+
   async select(target: {
     readonly providerId: string
     readonly model: string
@@ -514,6 +508,7 @@ export class CodexDesktopNativeModelProviderTransport implements ProviderSelecti
       if (this.isCurrent(navigation, threadId)) this.publishPatch()
     }
   }
+
   async selectReasoningEffort(reasoningEffort: string): Promise<'accepted' | 'busy' | 'unavailable'> {
     this.selectionClient.cancelReadAdmission()
     if (this.disposed || !this.nativeManagedModelRoutingAvailable || !this.state.available) return 'unavailable'
@@ -588,6 +583,7 @@ export class CodexDesktopNativeModelProviderTransport implements ProviderSelecti
       }
     }
   }
+
   async selectFastMode(enabled: boolean): Promise<'accepted' | 'busy' | 'unavailable'> {
     this.selectionClient.cancelReadAdmission()
     if (this.disposed || !this.nativeManagedModelRoutingAvailable || !this.state.available) return 'unavailable'
@@ -850,6 +846,7 @@ export class CodexDesktopNativeModelProviderTransport implements ProviderSelecti
     const seat = locateNativeModelProviderSeat(this.document, this.composer)
     return seat === undefined ? undefined : locateNativeModelSelectionControl(seat.trigger)
   }
+
   private clearControlDiscoveryRetry(): void {
     if (this.controlDiscoveryRetry === undefined) return
     clearTimeout(this.controlDiscoveryRetry)
