@@ -488,6 +488,78 @@ it('retains an uncertain prepared target if the named project changes before bin
   }
 })
 
+it.each(['before-prompt', 'after-dispatch'] as const)(
+  'keeps the target uncertain when named-project authority changes %s',
+  async phase => {
+    const f = await setup()
+    f.native.projects.mockResolvedValue([{ projectId: 'headless-123', name: 'alpha-repo' }])
+    f.native.completion.mockResolvedValue({ state: 'running' } as never)
+    const incoming = message('named-project-prompt', '切换到 agy 和 Gemini Neon，在 alpha-repo 项目中继续')
+    await f.consumer.receive('named-project-prompt', incoming)
+    await vi.waitFor(async () => {
+      await settle(f.consumer)
+      expect(Object.values(f.store.snapshot().jobs).some(job => job.sessionId === a && job.state === 'running'))
+        .toBe(true)
+    })
+    Object.assign(f.native, {
+      sourceFor: () => incoming.source.event,
+      contextFor: (token: string) =>
+        token === 'current' ? { source: incoming.source.event, threadId: a, turnId: 'turn-1' } : undefined,
+    })
+    f.native.prepareRuntimeSwitch.mockResolvedValueOnce({
+      state: 'prepared',
+      sessionId: target,
+      authority: async () => true,
+    } as never)
+    let dispatched = false
+    f.native.start.mockImplementationOnce(async (
+      _id,
+      _message,
+      sessionId,
+      _signal,
+      _reply,
+      _context,
+      _selection,
+      _overrides,
+      _continuation,
+      _history,
+      _handoff,
+      allowed,
+    ) => {
+      const makeAmbiguous = () =>
+        f.native.projects.mockResolvedValue([
+          { projectId: 'headless-123', name: 'alpha-repo' },
+          { projectId: 'headless-456', name: 'alpha-repo' },
+        ])
+      if (phase === 'before-prompt') makeAmbiguous()
+      if (!await allowed()) return { state: 'failed', code: 'RUNTIME_SWITCH_AUTHORITY_CHANGED' }
+      dispatched = true
+      makeAmbiguous()
+      return { state: 'running', sessionId, turnId: 'target-turn' }
+    })
+    const tools = new ChannelConversationTools(() => f.access, f.consumer)
+    try {
+      await tools.call('runtime-switch', {
+        settings: { runtime: 'agy', model: 'Gemini Neon', projectId: 'headless-123' },
+      }, { 'cordisx/channelContext': 'current' })
+      f.native.completion.mockResolvedValue({ state: 'completed', text: 'ready' } as never)
+      await vi.waitFor(async () => {
+        await settle(f.consumer)
+        expect(Object.values(f.store.snapshot().runtimeSwitches ?? {})[0]).toMatchObject({
+          state: 'unknown',
+          targetSessionId: target,
+          ...(phase === 'after-dispatch' ? { targetTurnId: 'target-turn' } : {}),
+        })
+      })
+      expect(dispatched).toBe(phase === 'after-dispatch')
+      expect(Object.values(f.store.snapshot().jobs).some(job => job.state === 'reconciliation-required')).toBe(true)
+      expect(f.native.prepareRuntimeSwitch).toHaveBeenCalledOnce()
+    } finally {
+      tools.dispose()
+    }
+  },
+)
+
 it('accepts a natural-language switch through the headless native dynamic-tool entry', async () => {
   const f = await setup()
   f.native.completion.mockResolvedValue({ state: 'running' } as never)
