@@ -89,17 +89,25 @@ export async function validateChannelSwitchProjectIntent(
   )
   if (matches.size > 1) throw new Error('AMBIGUOUS_PROJECT_SELECTION')
   const namedProject = [...matches][0]
+  const proposedName = projectId?.normalize('NFKC').trim().toLocaleLowerCase()
+  const nameMatches = proposedName
+    && projects.some(project =>
+      project.projectId === namedProject && project.name.normalize('NFKC').trim().toLocaleLowerCase() === proposedName
+    )
+  if (nameMatches && projects.some(project => project.projectId === projectId && project.projectId !== namedProject)) {
+    throw new Error('AMBIGUOUS_PROJECT_SELECTION')
+  }
   if (idHint) {
     if (namedProject && namedProject !== idHint) throw new Error('AMBIGUOUS_PROJECT_SELECTION')
     if (
       !channelSwitchProjectIdMentioned(request, idHint)
       || !projects.some(project => project.projectId === idHint)
-      || projectId && projectId !== sourceProjectId && projectId !== idHint
+      || projectId && projectId !== sourceProjectId && projectId !== idHint && !nameMatches
     ) throw new Error('EXPLICIT_PROJECT_SELECTION_REQUIRED')
     return idHint
   }
   if (namedProject) {
-    if (projectId && projectId !== sourceProjectId && projectId !== namedProject) {
+    if (projectId && projectId !== sourceProjectId && projectId !== namedProject && !nameMatches) {
       throw new Error('EXPLICIT_PROJECT_SELECTION_REQUIRED')
     }
     return namedProject

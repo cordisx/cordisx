@@ -31,8 +31,9 @@ replace native Skills, and tool availability remains subject to the current turn
 and Channel permissions.
 For an explicit current-user request to switch this Channel's runtime, use
 `channel_runtime_switch` with the requested runtime, any named model and a concise
-handoff. When the user names a project, pass its exact authorized ID if known;
-do not treat examples or negative mentions as a project selection. If the
+handoff. When the user names a project, pass its exact authorized ID if known,
+or its explicitly requested display name if the ID is unknown; the Host resolves
+a unique authorized match. Do not treat examples or negative mentions as a project selection. If the
 project is unclear, ask the user to clarify. An accepted request is queued: end the current turn and use
 `channel_runtime_switch_status` to inspect its result. Never unbind or retry an
 uncertain effect to force the switch. See the
