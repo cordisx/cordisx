@@ -1049,10 +1049,12 @@ operations and uncertain-effect handling.
 
 When the active Host provides managed-provider leases, DSH Channel sessions can
 also use already-admitted providers that expose an OpenAI Responses gateway with
-bearer authentication. The Host releases the temporary lease when the worker
-stops and does not copy its credential into saved configuration. Headless service
-mode currently uses declared model services instead. Other external runtimes still
-require compatible declared services.
+bearer authentication or an unauthenticated HTTP loopback gateway. For the
+loopback case, DSH receives a non-secret placeholder for its required provider
+key. An unauthenticated remote endpoint remains unavailable. The Host releases
+the temporary lease when the worker stops and does not copy its credential into
+saved configuration. Headless service mode currently uses declared model services
+instead. Other external runtimes still require compatible declared services.
 
 To use a Responses-only model with Claude Code or AGY Channel sessions, you can
 configure a separate [CLIProxyAPI](https://github.com/router-for-me/CLIProxyAPI)

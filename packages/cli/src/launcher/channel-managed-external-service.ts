@@ -42,16 +42,23 @@ export async function channelManagedExternalServices(input: {
       const auth = headers.length === 1 && headers[0]![0].toLowerCase() === 'authorization'
         ? /^Bearer ([^\r\n]+)$/u.exec(headers[0]![1])
         : undefined
-      if (!auth || connection.protocols && !connection.protocols.includes('openai-responses')) {
+      if (connection.protocols && !connection.protocols.includes('openai-responses')) {
         throw new Error('MODEL_SERVICE_UNAVAILABLE')
       }
       const url = new URL(connection.baseUrl)
       if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password || url.hash || url.search) {
         throw new Error('MODEL_SERVICE_UNAVAILABLE')
       }
+      // DSH requires a nonempty provider key. An owner-admitted, unauthenticated
+      // loopback gateway may receive this non-secret placeholder; never apply it
+      // to a remote or differently authenticated connection.
+      const localNoAuth = headers.length === 0 && url.protocol === 'http:'
+        && ['127.0.0.1', 'localhost', '[::1]'].includes(url.hostname)
+      if (!auth && !localNoAuth) throw new Error('MODEL_SERVICE_UNAVAILABLE')
+      const bearer = auth?.[1] ?? 'cordisx-local-gateway'
       const prior = acquired.get(selection.providerId)
       if (prior) {
-        if (prior.baseUrl !== connection.baseUrl || prior.bearer !== auth[1]) {
+        if (prior.baseUrl !== connection.baseUrl || prior.bearer !== bearer) {
           throw new Error('MODEL_SERVICE_UNAVAILABLE')
         }
         if (!prior.models.includes(selection.model)) prior.models.push(selection.model)
@@ -62,11 +69,11 @@ export async function channelManagedExternalServices(input: {
         apiKeyEnv,
         models: [selection.model],
         baseUrl: connection.baseUrl,
-        bearer: auth[1]!,
+        bearer,
       })
       config = {
         ...config,
-        environmentVariables: [...config.environmentVariables, { name: apiKeyEnv, value: auth[1]!, enabled: true }],
+        environmentVariables: [...config.environmentVariables, { name: apiKeyEnv, value: bearer, enabled: true }],
       }
     }
     if (acquired.size) {

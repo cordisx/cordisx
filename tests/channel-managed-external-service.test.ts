@@ -59,6 +59,28 @@ it('does not project unauthorized runtimes or arbitrary non-bearer connection he
   expect(dispose).toHaveBeenCalledOnce()
 })
 
+it('supports an admitted unauthenticated loopback gateway without permitting remote unauthenticated endpoints', async () => {
+  const dispose = vi.fn()
+  const input = {
+    config: createDefaultHomeConfig(),
+    runtime: 'dsh' as const,
+    selections: [{ providerId: 'managed', model: 'model' }],
+    managed: () => true,
+  }
+  const result = await channelManagedExternalServices({
+    ...input,
+    connect: async () => ({ baseUrl: 'http://127.0.0.1:12345/v1', headers: {}, dispose }),
+  })
+  expect(result.config.providers).toMatchObject([{ id: 'managed', protocols: ['openai-responses'] }])
+  expect(result.config.environmentVariables.some(entry => entry.value === 'cordisx-local-gateway')).toBe(true)
+  result.dispose()
+  await expect(channelManagedExternalServices({
+    ...input,
+    connect: async () => ({ baseUrl: 'https://example.test/v1', headers: {}, dispose }),
+  })).rejects.toThrow('MODEL_SERVICE_UNAVAILABLE')
+  expect(dispose).toHaveBeenCalledTimes(2)
+})
+
 it('releases a gateway lease when authorization is withdrawn during acquisition', async () => {
   const dispose = vi.fn()
   let checks = 0
