@@ -562,6 +562,68 @@ it.each(['before-prompt', 'after-dispatch'] as const)(
   },
 )
 
+it('accepts an external-to-Codex request with an explicit project ID and no further question', async () => {
+  const f = await setup()
+  const source = 'cx-acp-00000000-0000-4000-8000-000000000002', codexTarget = 'codex-target'
+  await f.store.mutate(state => {
+    Object.values(state.bindings)[0]!.sessionId = source
+  })
+  f.native.projects.mockResolvedValue([{ projectId: 'headless-123', name: 'alpha-repo' }])
+  f.native.completion.mockResolvedValue({ state: 'running' } as never)
+  const incoming = message(
+    'explicit-project-no-question',
+    '请切换回 Codex，使用 Gemini Neon，在项目 ID headless-123 继续；按照已授权的权限工作，不需要询问。',
+  )
+  await f.consumer.receive('explicit-project-no-question', incoming)
+  await vi.waitFor(async () => {
+    await settle(f.consumer)
+    expect(Object.values(f.store.snapshot().jobs).some(job => job.sessionId === source && job.state === 'running'))
+      .toBe(true)
+  })
+  Object.assign(f.native, {
+    sourceFor: () => incoming.source.event,
+    contextFor: (token: string) =>
+      token === 'current' ? { source: incoming.source.event, threadId: source, turnId: 'turn-1' } : undefined,
+  })
+  f.native.prepareRuntimeSwitch.mockResolvedValueOnce({ state: 'prepared', sessionId: codexTarget })
+  f.native.start.mockImplementationOnce(async (
+    _id,
+    _message,
+    sessionId,
+    _signal,
+    _reply,
+    _context,
+    _selection,
+    _overrides,
+    _continuation,
+    _history,
+    _handoff,
+    allowed,
+  ) => {
+    expect(await allowed()).toBe(true)
+    return { state: 'running', sessionId, turnId: 'target-turn' }
+  })
+  const tools = new ChannelConversationTools(() => f.access, f.consumer)
+  try {
+    expect(
+      await tools.call('runtime-switch', {
+        settings: { runtime: 'codex', model: 'Gemini Neon', projectId: 'headless-123' },
+      }, { 'cordisx/channelContext': 'current' }),
+    ).toMatchObject({ status: 'accepted' })
+    f.native.completion.mockResolvedValue({ state: 'completed', text: 'ready' } as never)
+    await vi.waitFor(async () => {
+      await settle(f.consumer)
+      expect(Object.values(f.store.snapshot().runtimeSwitches ?? {})[0]).toMatchObject({
+        state: 'applied',
+        selection: { projectId: 'headless-123' },
+        targetSessionId: codexTarget,
+      })
+    })
+  } finally {
+    tools.dispose()
+  }
+})
+
 it('accepts a natural-language switch through the headless native dynamic-tool entry', async () => {
   const f = await setup()
   f.native.completion.mockResolvedValue({ state: 'running' } as never)
