@@ -48,7 +48,10 @@ it.skipIf(!process.env.CORDISX_REAL_EMPTY_CODEX)(
       codexHome,
       enabled: true,
       timeoutMs: 15_000,
-    }, { environment: { ...process.env, HOME: root }, experimentalApi: true })
+    }, {
+      environment: { PATH: process.env.PATH, HOME: root, TMPDIR: process.env.TMPDIR, NO_PROXY: '127.0.0.1,localhost' },
+      experimentalApi: true,
+    })
     const methods: string[] = []
     const raw = async (method: NativeBridgeMethod, params: Record<string, unknown>) => {
       methods.push(method)

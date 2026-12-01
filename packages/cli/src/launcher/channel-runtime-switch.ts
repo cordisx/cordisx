@@ -38,7 +38,7 @@ export class ChannelRuntimeSwitch {
       access: () => ChannelConversationAccess | undefined
       sessionClaims: Set<string>
       sourceFence: ChannelNativeSourceFence
-      creationOverrides: () => ChatExecutionSettings
+      creationDefaults: () => { revision: number; settings: ChatExecutionSettings }
       signal: AbortSignal
       wake: () => void
       notify: (event: ChannelEventRef, text: string, id: string) => Promise<unknown>
@@ -272,7 +272,8 @@ export class ChannelRuntimeSwitch {
         await this.finish(id, 'failed', 'EXPLICIT_PROJECT_SELECTION_REQUIRED')
         return
       }
-      const creationOverrides = this.input.creationOverrides()
+      const creationSnapshot = this.input.creationDefaults()
+      const creationOverrides = creationSnapshot.settings
       const prepared = await native.prepareRuntimeSwitch({
         operationId: id,
         sourceSessionId: intent.sourceSessionId,
@@ -281,20 +282,31 @@ export class ChannelRuntimeSwitch {
         current,
         projectCurrent,
         creationOverrides,
-        creationOverridesCurrent: () => isDeepStrictEqual(this.input.creationOverrides(), creationOverrides),
+        creationOverridesCurrent: () => isDeepStrictEqual(this.input.creationDefaults(), creationSnapshot),
         signal: this.input.signal,
       })
       if (prepared.state !== 'prepared') {
         await this.finish(id, prepared.state === 'unknown' ? 'unknown' : 'failed', prepared.code, prepared.sessionId)
         return
       }
-      if (!await projectCurrent()) {
+      const authority = async () => {
+        try {
+          return !prepared.authority || await prepared.authority()
+        } catch {
+          return false
+        }
+      }
+      if (!await authority() || !await projectCurrent()) {
         await this.finish(id, 'unknown', 'RUNTIME_SWITCH_AUTHORITY_CHANGED', prepared.sessionId)
         return
       }
       const installed = await this.install(id, prepared.sessionId)
       if (!installed) return
-      await this.startTarget(id, prepared.sessionId, native, projectCurrent)
+      if (!await authority() || !await projectCurrent()) {
+        await this.finishBoundUnknown(id, 'RUNTIME_SWITCH_AUTHORITY_CHANGED')
+        return
+      }
+      await this.startTarget(id, prepared.sessionId, native, projectCurrent, authority, creationOverrides)
     } catch {
       await this.finish(id, 'unknown', 'RUNTIME_SWITCH_EFFECT_UNCERTAIN').catch(() => undefined)
     } finally {
@@ -379,6 +391,8 @@ export class ChannelRuntimeSwitch {
     target: string,
     native: ChannelNativeSessions,
     projectCurrent: () => Promise<boolean>,
+    authority: () => Promise<boolean>,
+    creationOverrides: ChatExecutionSettings,
   ) {
     const state = this.input.store.snapshot(), intent = state.runtimeSwitches?.[id], job = state.jobs[id]
     const record = intent && state.inputs[intent.recordId]
@@ -400,17 +414,29 @@ export class ChannelRuntimeSwitch {
             : 'No task summary was supplied; consult authorized Channel history.'),
       }],
     }
+    let authorityLost = false
     const allowed = async () => {
+      if (!await authority()) {
+        authorityLost = true
+        return false
+      }
       const latest = this.input.store.snapshot(), current = latest.runtimeSwitches?.[id]
       if (
         !current || current.state !== 'dispatching' || !current.bindingCommitted
         || current.targetSessionId !== target || latest.jobs[id]?.state !== 'dispatching'
         || !channelRuntimeSwitchAuthorized(latest, current)
       ) return false
-      if (!await projectCurrent()) return false
+      if (!await projectCurrent()) {
+        authorityLost = true
+        return false
+      }
       try {
         await native.validateTaskConfiguration(current.selection, current.sourceSessionId)
       } catch {
+        return false
+      }
+      if (!await authority()) {
+        authorityLost = true
         return false
       }
       const checked = this.input.store.snapshot(), again = checked.runtimeSwitches?.[id]
@@ -426,24 +452,25 @@ export class ChannelRuntimeSwitch {
       { ...job.replyDefaults, enabled: job.finalDeliveryEnabled === true },
       channelMessageContext(record.input, record.addressing),
       intent.selection,
-      this.input.creationOverrides(),
+      creationOverrides,
       undefined,
       undefined,
       undefined,
       allowed,
     )
+    if (!await authority() || !await projectCurrent()) authorityLost = true
     await this.input.store.mutate(state => {
       const current = state.runtimeSwitches?.[id], currentJob = state.jobs[id]
       if (!current || current.state !== 'dispatching' || !currentJob) return
       if (
-        result.state === 'running' && result.sessionId === target && result.turnId
+        !authorityLost && result.state === 'running' && result.sessionId === target && result.turnId
         && channelRuntimeSwitchAuthorized(state, current)
       ) {
         current.state = 'applied'
         current.targetTurnId = result.turnId
         currentJob.turnId = result.turnId
         currentJob.state = 'running'
-      } else if (result.state === 'failed' && !result.turnId && current.bindingCommitted) {
+      } else if (result.state === 'failed' && !result.turnId && current.bindingCommitted && !authorityLost) {
         const binding = state.bindings[current.sourceBindingId]
         if (
           binding?.sessionId === target
@@ -472,6 +499,21 @@ export class ChannelRuntimeSwitch {
         current.code = result.code ?? 'RUNTIME_SWITCH_EFFECT_UNCERTAIN'
         currentJob.state = 'reconciliation-required'
         currentJob.code = current.code
+      }
+    })
+    void this.feedback.update(id)
+    await this.notifyResult(id)
+  }
+
+  private async finishBoundUnknown(id: string, code: string) {
+    await this.input.store.mutate(state => {
+      const current = state.runtimeSwitches?.[id], job = state.jobs[id]
+      if (!current || current.state !== 'dispatching') return
+      current.state = 'unknown'
+      current.code = code
+      if (job) {
+        job.state = 'reconciliation-required'
+        job.code = code
       }
     })
     void this.feedback.update(id)

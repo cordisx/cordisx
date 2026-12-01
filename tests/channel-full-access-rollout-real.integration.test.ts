@@ -18,7 +18,9 @@ it.skipIf(!process.env.CORDISX_REAL_EMPTY_CODEX)(
     const project = path.join(root, 'project'), codexHome = path.join(root, 'codex-home')
     await mkdir(path.join(project, '.git'), { recursive: true })
     await mkdir(codexHome)
-    const fakeModel = createServer((_request, response) => {
+    let receivedAuthorization: string | undefined
+    const fakeModel = createServer((request, response) => {
+      receivedAuthorization = request.headers.authorization
       const item = {
         id: 'fixture-message',
         type: 'message',
@@ -87,7 +89,15 @@ it.skipIf(!process.env.CORDISX_REAL_EMPTY_CODEX)(
         codexHome,
         enabled: true,
         timeoutMs: 15_000,
-      }, { environment: { ...process.env, HOME: root }, experimentalApi: true })
+      }, {
+        environment: {
+          PATH: process.env.PATH,
+          HOME: root,
+          TMPDIR: process.env.TMPDIR,
+          NO_PROXY: '127.0.0.1,localhost',
+        },
+        experimentalApi: true,
+      })
     let server = await startServer()
     const methods: string[] = []
     const raw = async (method: NativeBridgeMethod, params: Record<string, unknown>) => {
@@ -157,6 +167,7 @@ it.skipIf(!process.env.CORDISX_REAL_EMPTY_CODEX)(
       } finally {
         unsubscribe()
       }
+      expect(receivedAuthorization).toBeUndefined()
       await configuration.close()
       await server.close()
       server = await startServer()
