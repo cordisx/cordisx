@@ -5,6 +5,7 @@ export const composerDiagnosticPhases = [
   'config/read',
   'model/list',
   'selection/read',
+  'submission/read-wait',
   'refresh',
   'control',
   'permissions',

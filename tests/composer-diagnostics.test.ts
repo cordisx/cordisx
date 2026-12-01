@@ -30,9 +30,16 @@ it('journals only allowlisted timing fields even when launcher stdout is discard
     state: 'timeout',
     elapsedMs: 2000,
   })
+  send({ phase: 'submission/read-wait', state: 'timeout', elapsedMs: 2000, model: 'private', threadId: 'private' })
+  expect(emit).toHaveBeenLastCalledWith({
+    event: 'composer-readiness',
+    phase: 'submission/read-wait',
+    state: 'timeout',
+    elapsedMs: 2000,
+  })
   send({ phase: 'secret', state: 'ready', elapsedMs: 5 })
   send({ phase: 'refresh', state: 'ready', elapsedMs: -1 })
-  expect(emit).toHaveBeenCalledTimes(2)
+  expect(emit).toHaveBeenCalledTimes(3)
   dispose()
   expect(close).toHaveBeenCalledOnce()
 })

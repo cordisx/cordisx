@@ -492,6 +492,125 @@ describe('native model provider transport', () => {
     dom.window.close()
   })
 
+  it('holds one native Send until an unchanged terminal refresh completes', async () => {
+    const { dom, transport, channel } = await harness(undefined, undefined, undefined, true)
+    try {
+      const current = await channel.selectionRead.mock.results.at(-1)!.value
+      let finish!: (value: typeof current) => void
+      const read = new Promise<typeof current>(resolve => {
+        finish = resolve
+      })
+      channel.selectionRead.mockReturnValueOnce(read)
+      channel.submissionPrepare.mockResolvedValueOnce({ status: 'pass-through' })
+      const previousReads = channel.selectionRead.mock.calls.length
+      message(dom.window, {
+        type: 'mcp-notification',
+        hostId: 'local',
+        message: { method: 'turn/completed', params: { threadId: 'thread-1' } },
+      })
+      await vi.waitFor(() => expect(channel.selectionRead).toHaveBeenCalledTimes(previousReads + 1))
+      const hook = (globalThis as any).__cordisxNativeSubmitHook
+      const action = {
+        target: 'local',
+        thread: 'thread-1',
+        response: false,
+        followUp: 'local',
+        followUpThread: 'thread-1',
+        defaultAction: 'steer',
+        promptOverride: false,
+      }
+      const first = hook(action)
+      expect(await hook(action)).toEqual({ allow: false })
+      expect(channel.submissionPrepare).not.toHaveBeenCalled()
+      finish(current)
+      expect(await first).toEqual({ allow: true })
+      expect(channel.submissionPrepare).toHaveBeenCalledTimes(1)
+    } finally {
+      transport.dispose()
+      dom.window.close()
+    }
+  })
+
+  it('cancels a waiting Send when the user attempts a different provider', async () => {
+    const { dom, transport, channel } = await harness(undefined, undefined, undefined, true)
+    try {
+      const current = await channel.selectionRead.mock.results.at(-1)!.value
+      let finish!: (value: typeof current) => void
+      channel.selectionRead.mockReturnValueOnce(
+        new Promise(resolve => {
+          finish = resolve
+        }),
+      )
+      const previousReads = channel.selectionRead.mock.calls.length
+      message(dom.window, {
+        type: 'mcp-notification',
+        hostId: 'local',
+        message: { method: 'turn/completed', params: { threadId: 'thread-1' } },
+      })
+      await vi.waitFor(() => expect(channel.selectionRead).toHaveBeenCalledTimes(previousReads + 1))
+      const hook = (globalThis as any).__cordisxNativeSubmitHook
+      const send = hook({
+        target: 'local',
+        thread: 'thread-1',
+        response: false,
+        followUp: 'local',
+        followUpThread: 'thread-1',
+        defaultAction: 'steer',
+        promptOverride: false,
+      })
+      expect(await transport.select({ providerId: 'provider-b', model: 'model-b' })).toBe('busy')
+      expect(await send).toEqual({ allow: false })
+      finish(current)
+      await settle()
+      expect(channel.submissionPrepare).not.toHaveBeenCalled()
+    } finally {
+      transport.dispose()
+      dom.window.close()
+    }
+  })
+
+  it.each(['effort', 'fast'] as const)(
+    'does not send after the native %s control changes during the wait',
+    async change => {
+      const { dom, transport, channel, trigger } = await harness(undefined, undefined, undefined, true)
+      try {
+        const current = await channel.selectionRead.mock.results.at(-1)!.value
+        let finish!: (value: typeof current) => void
+        channel.selectionRead.mockReturnValueOnce(
+          new Promise(resolve => {
+            finish = resolve
+          }),
+        )
+        const previousReads = channel.selectionRead.mock.calls.length
+        message(dom.window, {
+          type: 'mcp-notification',
+          hostId: 'local',
+          message: { method: 'turn/completed', params: { threadId: 'thread-1' } },
+        })
+        await vi.waitFor(() => expect(channel.selectionRead).toHaveBeenCalledTimes(previousReads + 1))
+        const hook = (globalThis as any).__cordisxNativeSubmitHook
+        const send = hook({
+          target: 'local',
+          thread: 'thread-1',
+          response: false,
+          followUp: 'local',
+          followUpThread: 'thread-1',
+          defaultAction: 'steer',
+          promptOverride: false,
+        })
+        const props = (trigger as any).__reactFiber$test.return.memoizedProps
+        if (change === 'effort') props.reasoningEffort = 'low'
+        else props.selectedServiceTier = 'priority'
+        finish(current)
+        expect(await send).toEqual({ allow: false })
+        expect(channel.submissionPrepare).not.toHaveBeenCalled()
+      } finally {
+        transport.dispose()
+        dom.window.close()
+      }
+    },
+  )
+
   it('commits an existing-thread provider immediately and synchronizes the native model control', async () => {
     const { dom, requests, selectModel, transport, channel } = await harness()
     expect(await transport.select({ providerId: 'provider-b', model: 'model-b' })).toBe('accepted')
