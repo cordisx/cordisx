@@ -266,13 +266,15 @@ export class ChannelRuntimeSwitch {
         return !!value && value.state === 'dispatching' && !value.bindingCommitted
           && channelRuntimeSwitchAuthorized(state, value)
       }
+      const creationOverrides = this.input.creationOverrides()
       const prepared = await native.prepareRuntimeSwitch({
         operationId: id,
         sourceSessionId: intent.sourceSessionId,
         selection: intent.selection,
         store: this.input.store,
         current,
-        creationOverrides: this.input.creationOverrides(),
+        creationOverrides,
+        creationOverridesCurrent: () => isDeepStrictEqual(this.input.creationOverrides(), creationOverrides),
         signal: this.input.signal,
       })
       if (prepared.state !== 'prepared') {

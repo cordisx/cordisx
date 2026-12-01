@@ -87,6 +87,15 @@ queued inputs and does not replay the effect automatically. Inspect the status
 and actual destination before deciding how to recover. Do not overwrite newer
 messages or unresolved receipts with an older snapshot.
 
+When local execution configuration explicitly selects full access for a new
+Codex target, the Host verifies the selected project and the actual native
+permissions before associating the session. Full access is unrestricted; the
+project directory identifies the task and is not a filesystem sandbox. The
+association uses chat-configuration schema version 3, which older Hosts reject.
+Preserve unresolved records and resolve them before downgrading or retrying.
+This authorization is scoped to the created target; it is not automatically
+copied to a separate continuation session.
+
 During a new Codex target's project confirmation, its chat-configuration store
 uses schema version 2 until the association is verified. If confirmation is
 interrupted, the pending record remains visible, and resume and new turns for
