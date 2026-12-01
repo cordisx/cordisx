@@ -36,6 +36,10 @@ handoff. An accepted request is queued: end the current turn and use
 uncertain effect to force the switch. See the
 [runtime handoff guide](https://raw.githubusercontent.com/cordisx/cordisx/main/.agents/docs/channel-runtime-switch.md)
 for authorization, reactions and recovery boundaries.
+After a handoff, `channel_runtime_switch_history` reads bounded, confirmed
+exchanges for the same sender and binding; use `nextBeforeSequence` to page
+older entries. It is not the complete native transcript. The configured Channel
+CLI provides `runtime-switch-history` with the active context when needed.
 Claude Channel sessions can request `low`, `medium`, `high`, `xhigh`, or `max`
 effort when the actual ACP session advertises and confirms the value. AGY and
 DSH do not currently expose an equivalent confirmed option. Storing a Claude

@@ -230,6 +230,29 @@ async function fixture(options: { sendFailures?: number } = {}) {
 }
 
 describe('launcher-side Channel runtime and simulator', () => {
+  it('reads a confirmed reply only after the actual simulator acknowledges the exact delivery', async () => {
+    const { handle, runtime } = await fixture()
+    const destination = target(simulatedInput('history-target', 'target'))
+    const request = [{ id: 'delivery:history', target: destination }]
+    await runtime.notifyOnce(
+      { target: destination, kind: 'reply', text: 'confirmed answer' },
+      SIMULATOR_CONSUMER_IDENTITY,
+      request[0]!.id,
+    )
+    expect(runtime.confirmedDeliveryTexts(request, SIMULATOR_CONSUMER_IDENTITY)).toEqual([undefined])
+    await handle.drainOutbound()
+    expect(runtime.confirmedDeliveryTexts(request, SIMULATOR_CONSUMER_IDENTITY)).toEqual([
+      { text: 'confirmed answer', truncated: false },
+    ])
+    expect(
+      runtime.confirmedDeliveryTexts(
+        [{ id: request[0]!.id, target: { ...destination, threadId: 'other' } }],
+        SIMULATOR_CONSUMER_IDENTITY,
+      ),
+    )
+      .toEqual([undefined])
+    await runtime.dispose()
+  })
   it('observes authorized replies and questions without letting feedback block delivery, and removes observers', async () => {
     const { runtime } = await fixture()
     const seen = vi.fn(() => {

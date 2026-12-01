@@ -95,6 +95,7 @@ export async function channelManagedExternalServices(input: {
     }
     return {
       config,
+      ephemeralKeyEnvs: new Set([...acquired.values()].map(item => item.apiKeyEnv)),
       dispose: () => {
         for (const lease of leases.splice(0)) lease.dispose()
       },

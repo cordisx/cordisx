@@ -50,6 +50,16 @@ An existing checkpoint is not sent implicitly. A reference does not grant access
 to the source's native transcript. If the source cannot be confirmed idle, the handoff waits
 instead of assuming its effects have stopped.
 
+The new session can call `channel_runtime_switch_history` with `{ "limit": 8 }`,
+or the configured Channel CLI operation `runtime-switch-history` with the active
+`--context`, to read confirmed exchanges from the immediately preceding session.
+Pass `nextBeforeSequence` back as `beforeSequence` for older pages. The result is
+limited to the same sender and binding and contains only text with a positively
+acknowledged reply; it reports clipping and does not include other senders,
+attachments, unconfirmed deliveries or native tool output. An empty page can
+still have a continuation. An unavailable account, changed policy or task
+configuration makes the read unavailable. This is not a complete native transcript.
+
 When configured reactions are enabled and the transport supports them, the
 initiating message shows received, switching, confirmed, failed or uncertain
 status. The usual received, processing and stopped emoji settings are honored;

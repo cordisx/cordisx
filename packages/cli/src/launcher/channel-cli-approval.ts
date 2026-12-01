@@ -39,6 +39,7 @@ const READS = new Set([
   'task-config',
   'task-requests',
   'runtime-switch-status',
+  'runtime-switch-history',
   'continuation-checkpoint',
   'continuation-history',
 ])

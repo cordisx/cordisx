@@ -11,6 +11,7 @@ import type { PluginManagementService } from '../packages/cli/src/management/ser
 import { ChannelConversationTools } from '../packages/cli/src/launcher/channel-conversation-tools.js'
 import { ChannelConversationStore } from '../packages/cli/src/launcher/channel-conversation-store.js'
 import { headlessSessionToolCall } from '../packages/cli/src/launcher/headless-session-dynamic-tools.js'
+import { identity as channelIdentity } from '../packages/cli/src/launcher/channel-conversation-refs.js'
 import { a, channel, fixture, message, settle } from './helpers/channel-conversation-fixture.js'
 
 const target = 'cx-acp-00000000-0000-4000-8000-000000000001'
@@ -126,6 +127,65 @@ it('does not silently send a saved checkpoint to the new model service', async (
   expect(prompt).not.toContain('private-checkpoint-marker')
   expect(prompt).toContain('No task summary was supplied')
   expect(prompt).toContain('authorized Channel history')
+})
+
+it('lets the target use the scoped headless tool to read the sender’s confirmed prior reply', async () => {
+  const f = await setup()
+  await f.consumer.policySet({ enabled: true, autoReply: true }, 1)
+  f.native.start.mockImplementationOnce(async (_id, _message, sessionId) => ({
+    state: 'running',
+    sessionId,
+    turnId: 'prior-turn',
+  }))
+  f.native.completion.mockResolvedValue({ state: 'completed', text: 'Confirmed earlier answer' } as never)
+  await f.consumer.receive('previous', message('previous', 'What was completed?'))
+  await vi.waitFor(async () => {
+    await settle(f.consumer)
+    expect(Object.values(f.store.snapshot().jobs).some(job => job.recordId === 'previous' && job.state === 'completed'))
+      .toBe(true)
+  })
+  const previous = Object.values(f.store.snapshot().jobs).find(job => job.recordId === 'previous')!
+  const previousEvent = f.store.snapshot().inputs.previous!.input.source.event
+  const expectedDelivery = `delivery:${channelIdentity([previous.id, previousEvent])}`
+  Object.assign(f.runtime, {
+    confirmedDeliveryTexts: vi.fn((requests: { id: string }[]) =>
+      requests.map(request =>
+        request.id === expectedDelivery ? { text: 'Confirmed earlier answer', truncated: false } : undefined
+      )
+    ),
+  })
+  f.native.completion.mockImplementation(async sessionId =>
+    sessionId === target
+      ? { state: 'running' } as never
+      : { state: 'completed', text: 'Confirmed earlier answer' } as never
+  )
+  const switching = message('history-switch', '/runtime agy --model "Gemini Neon"')
+  await f.consumer.receive('history-switch', switching)
+  await vi.waitFor(async () => {
+    await settle(f.consumer)
+    expect(Object.values(f.store.snapshot().runtimeSwitches ?? {})[0]?.state).toBe('applied')
+  })
+  Object.assign(f.native, { sourceFor: (session: string) => session === target ? switching.source.event : undefined })
+  const tools = new ChannelConversationTools(() => f.access, f.consumer)
+  try {
+    const result = await headlessSessionToolCall(
+      {
+        tool: 'channel_runtime_switch_history',
+        threadId: target,
+        turnId: 'target-turn',
+        arguments: { limit: 8 },
+      },
+      async () => ({ status: 'unavailable' }),
+      (operation, value, metadata) => tools.call(operation, value, metadata),
+    )
+    expect(result).toMatchObject({ success: true })
+    expect(JSON.stringify(result)).toContain('What was completed?')
+    expect(JSON.stringify(result)).toContain('Confirmed earlier answer')
+    expect(JSON.stringify(result)).toContain('confirmed-channel-exchanges')
+    expect(f.native.start.mock.calls.at(-1)?.[1].content[0].text).toContain('/runtime agy')
+  } finally {
+    tools.dispose()
+  }
 })
 
 it('reserves the switch and consumes its command in the same durable update', async () => {
@@ -348,6 +408,21 @@ it('accepts a scoped natural-language switch through the configured CLI and mana
     await run('runtime-switch-status', {}, token)
     expect(JSON.parse(lines.at(-1)!)).toMatchObject({ status: 'ok', state: 'queued', runtime: 'agy' })
     expect(f.native.prepareRuntimeSwitch).not.toHaveBeenCalled()
+    f.native.completion.mockResolvedValue({ state: 'completed', text: 'ready' } as never)
+    await vi.waitFor(async () => {
+      await settle(f.consumer)
+      expect(Object.values(f.store.snapshot().runtimeSwitches ?? {})[0]?.state).toBe('applied')
+    })
+    Object.assign(f.runtime, { confirmedDeliveryTexts: vi.fn(() => []) })
+    Object.assign(f.native, {
+      sourceFor: () => incoming.source.event,
+      contextFor: (value: string) =>
+        value === token ? { source: incoming.source.event, threadId: target, turnId: 'target-turn' } : undefined,
+    })
+    process.env.CODEX_THREAD_ID = target
+    await expect(run('runtime-switch-history', {})).rejects.toThrow('CHANNEL_OPERATION_REJECTED')
+    await run('runtime-switch-history', { limit: 8 }, token)
+    expect(JSON.parse(lines.at(-1)!)).toMatchObject({ status: 'ok', sourceSessionId: a, historyComplete: false })
   } finally {
     if (oldHome === undefined) delete process.env.CORDISX_HOME
     else process.env.CORDISX_HOME = oldHome

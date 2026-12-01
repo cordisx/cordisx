@@ -6,6 +6,8 @@ import type { ChannelConversationStore } from './channel-conversation-store.js'
 import type { ChannelAgentAccess } from './channel-agent-access.js'
 import type { ChannelRuntimeSwitch } from './channel-runtime-switch.js'
 import type { ChannelConversationConsumer } from './channel-conversation-consumer.js'
+import type { ChannelConversationAccess } from './channel-conversation-access.js'
+import { channelRuntimeSwitchHistory } from './channel-runtime-switch-history.js'
 
 /** Resolve the originating Channel input from the Host's active source, never Agent arguments. */
 export function requestAgentRuntimeSwitch(input: {
@@ -47,6 +49,7 @@ export async function channelRuntimeSwitchTool(
   sessionId: string | undefined,
   value: Record<string, unknown>,
   metadata: unknown,
+  access?: ChannelConversationAccess,
 ) {
   const row = metadata && typeof metadata === 'object' ? metadata as Record<string, unknown> : {}
   if (!source || !consumer || !row['cordisx/channelContext'] && !callerTurnId(metadata)) {
@@ -55,6 +58,16 @@ export async function channelRuntimeSwitchTool(
   if (operation === 'runtime-switch') {
     if (!sessionId) throw new Error('CHANNEL_CONTEXT_UNAVAILABLE')
     return await consumer.requestRuntimeSwitch(source, sessionId, value, metadata)
+  }
+  if (operation === 'runtime-switch-history') {
+    if (!sessionId) throw new Error('CHANNEL_CONTEXT_UNAVAILABLE')
+    return channelRuntimeSwitchHistory(
+      consumer.profileLogicalOwner().store.snapshot(),
+      access,
+      source,
+      sessionId,
+      value,
+    )
   }
   if (
     Object.keys(value).some(key => key !== 'operationId')

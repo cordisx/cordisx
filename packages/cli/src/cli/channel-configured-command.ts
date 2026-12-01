@@ -100,6 +100,7 @@ const OPERATIONS = [
   'task-settings-set',
   'runtime-switch',
   'runtime-switch-status',
+  'runtime-switch-history',
   'task-config',
   'task-config-set',
   'task-requests',

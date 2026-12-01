@@ -11,6 +11,7 @@ it('forwards only known headless tools using native thread and turn identity', a
   expect(names).toContain('cordisx_skill_read')
   expect(names).toContain('channel_runtime_switch')
   expect(names).toContain('channel_runtime_switch_status')
+  expect(names).toContain('channel_runtime_switch_history')
   const call = vi.fn(async () => ({ status: 'started', sessionId: 'fixture' }))
   const args = { runtime: 'dsh', kind: 'task', operationId: 'fixture', params: { prompt: 'task' } }
   const result = await headlessSessionToolCall({
@@ -56,4 +57,19 @@ it('routes only the Channel switch tools with the native turn identity', async (
     .toMatchObject({ success: false })
   expect(await headlessSessionToolCall(request, sessions)).toMatchObject({ success: false })
   expect(channel).toHaveBeenCalledOnce()
+  channel.mockResolvedValueOnce({ status: 'ok', entries: [] } as never)
+  expect(
+    await headlessSessionToolCall(
+      {
+        ...request,
+        tool: 'channel_runtime_switch_history',
+        arguments: { limit: 8 },
+      },
+      sessions,
+      channel,
+    ),
+  ).toMatchObject({ success: true })
+  expect(channel).toHaveBeenLastCalledWith('runtime-switch-history', { limit: 8 }, {
+    'x-codex-turn-metadata': JSON.stringify({ thread_id: 'source', turn_id: 'turn' }),
+  })
 })

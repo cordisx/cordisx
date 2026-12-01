@@ -17,6 +17,7 @@ export function continuationRoutine(
       'continuation-history',
       'continuation-takeover-ready',
       'runtime-switch',
+      'runtime-switch-history',
     ]
       .includes(operation.operation)
   ) {
@@ -26,6 +27,13 @@ export function continuationRoutine(
   const entry = native?.contextFor(operation.context)
   if (entry?.threadId !== threadId || entry.turnId !== turnId) return false
   const input = operation.input
+  if (operation.operation === 'runtime-switch-history') {
+    return Object.keys(input).every(key => ['limit', 'beforeSequence'].includes(key))
+      && (input.limit === undefined
+        || Number.isInteger(input.limit) && Number(input.limit) >= 1 && Number(input.limit) <= 20)
+      && (input.beforeSequence === undefined
+        || Number.isSafeInteger(input.beforeSequence) && Number(input.beforeSequence) >= 1)
+  }
   if (operation.operation === 'runtime-switch') {
     if (
       Object.keys(input).some(key => !['settings', 'summary'].includes(key))

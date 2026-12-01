@@ -20,6 +20,7 @@ import { headlessSessionToolCall } from '../packages/cli/src/launcher/headless-s
 import { configuredChannelManagementToolHandler } from '../packages/cli/src/cli/channel-consumer-composition.js'
 import { processStartIdentity } from '../packages/cli/src/cli/supervisor-state.js'
 import { startPluginManagementRpcServer } from '../packages/cli/src/launcher/management-rpc.js'
+import { identity as channelIdentity } from '../packages/cli/src/launcher/channel-conversation-refs.js'
 import type { PluginManagementService } from '../packages/cli/src/management/service.js'
 import { a, channel, fixture, message, settle } from './helpers/channel-conversation-fixture.js'
 
@@ -130,6 +131,7 @@ it.skipIf(!process.env.CORDISX_REAL_SWITCH_PROVIDER || !process.env.CORDISX_REAL
       const f = await fixture(undefined, false)
       const config = createDefaultHomeConfig()
       const channelTools = tools = new ChannelConversationTools(() => f.access, f.consumer)
+      const channelCalls = vi.spyOn(channelTools, 'call')
       const fixtureConfig = path.join(root, 'config.json')
       await ensureHomeConfig(fixtureConfig)
       const identity = await processStartIdentity(process.pid)
@@ -199,6 +201,26 @@ it.skipIf(!process.env.CORDISX_REAL_SWITCH_PROVIDER || !process.env.CORDISX_REAL
         },
         expectedRevision: 0,
       })
+      const historyMarker = 'SYNTHETIC_HANDOFF_HISTORY_OK'
+      f.native.completion.mockResolvedValue({ state: 'completed', text: historyMarker } as never)
+      await f.consumer.receive('prior-exchange', message('prior-exchange', 'What was the synthetic result?'))
+      await vi.waitFor(async () => {
+        await settle(f.consumer)
+        expect(
+          Object.values(store.snapshot().jobs).some(job =>
+            job.recordId === 'prior-exchange' && job.state === 'completed'
+          ),
+        )
+          .toBe(true)
+      })
+      const priorJob = Object.values(store.snapshot().jobs).find(job => job.recordId === 'prior-exchange')!
+      const priorEvent = store.snapshot().inputs['prior-exchange']!.input.source.event
+      const priorDelivery = `delivery:${channelIdentity([priorJob.id, priorEvent])}`
+      Object.assign(f.runtime, {
+        confirmedDeliveryTexts: (requests: { id: string }[]) =>
+          requests.map(request => request.id === priorDelivery ? { text: historyMarker, truncated: false } : undefined),
+      })
+      const priorNotifications = f.runtime.notifyOnce.mock.calls.length
       f.native.completion.mockResolvedValue({ state: 'running' } as never)
       const incoming = message('live-natural', `请切换到 dsh 和 ${model} 继续合成测试。`)
       await f.consumer.receive('live-natural', incoming)
@@ -218,7 +240,8 @@ it.skipIf(!process.env.CORDISX_REAL_SWITCH_PROVIDER || !process.env.CORDISX_REAL
           turnId,
           arguments: {
             settings: { runtime: 'dsh', model },
-            summary: 'Synthetic test task: send the text REAL_CHANNEL_HANDOFF_OK to this Channel as the final answer.',
+            summary:
+              'Synthetic test task: read the earlier confirmed exchange using channel_runtime_switch_history or the configured runtime-switch-history CLI. Reply to this Channel with exactly the assistant text returned by that history tool.',
           },
         },
         async () => ({ status: 'unavailable' }),
@@ -248,7 +271,9 @@ it.skipIf(!process.env.CORDISX_REAL_SWITCH_PROVIDER || !process.env.CORDISX_REAL
       const bound = f.consumer.bindings()[0]!.sessionId
       expect(bound).toMatch(/^cx-acp-/u)
       expect(store.snapshot().externalSessions?.[bound]).toMatchObject({ runtime: 'dsh', providerId, model })
-      expect(JSON.stringify(f.runtime.notifyOnce.mock.calls)).toContain('REAL_CHANNEL_HANDOFF_OK')
+      expect(workerStart).toHaveBeenCalledOnce()
+      expect(channelCalls.mock.calls.some(([operation]) => operation === 'runtime-switch-history')).toBe(true)
+      expect(JSON.stringify(f.runtime.notifyOnce.mock.calls.slice(priorNotifications))).toContain(historyMarker)
     } finally {
       tools?.dispose()
       await native?.close().catch(() => undefined)

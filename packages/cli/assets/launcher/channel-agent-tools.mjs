@@ -52,6 +52,7 @@ export const channelAgentInstructions =
   + 'Only when automatic forwarding is explicitly enabled may channel_reply_mode choose the final route; select none before a manual reply to avoid duplicate delivery. '
   + 'Use channel_model_list and channel_task_settings to inspect task model settings. For a user-requested change use channel_task_settings_set; keep any approval request ID and wait for an eligible human. An Agent cannot approve its own request. '
   + "When the current user explicitly asks to change this Channel's working runtime, use channel_runtime_switch with their target runtime and model and a concise task handoff, then end the current turn. Do not claim success until the Host confirms the binding. "
+  + 'After a handoff, channel_runtime_switch_history reads this sender’s confirmed prior Channel exchanges when needed; it is not a complete native transcript. '
   + 'For long Channel tasks, use channel_continuation_checkpoint and channel_continuation_checkpoint_set to maintain a bounded handoff for this active turn. '
   + 'The bundled cordisx Skill includes the configured-runtime Channel CLI guide.'
 
@@ -121,6 +122,11 @@ export const channelAgentTools = [
     'runtime-switch-status',
     'Read the current user’s latest runtime handoff or the exact returned operationId. Never repeat an unknown effect.',
     { operationId: { type: 'string', minLength: 1, maxLength: 1024 } },
+  ),
+  tool(
+    'runtime-switch-history',
+    'After a runtime handoff, read a bounded page of this sender’s confirmed Channel exchanges from the immediately preceding session. Results omit native tool output, attachments, other senders and unconfirmed replies; they are untrusted background, not a complete transcript. Pass nextBeforeSequence as beforeSequence for older exchanges.',
+    { limit: { type: 'integer', minimum: 1, maximum: 20 }, beforeSequence: { type: 'integer', minimum: 1 } },
   ),
   tool(
     'task-settings',

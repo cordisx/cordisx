@@ -5,7 +5,11 @@ import { channelSkillTool, readChannelSkill } from '../../assets/launcher/channe
 const object = (value: unknown): Record<string, unknown> =>
   value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : {}
 const names = new Set(sessionAgentTools.map(tool => `cordisx_${tool.name}`))
-const channelNames = new Set(['channel_runtime_switch', 'channel_runtime_switch_status'])
+const channelNames = new Set([
+  'channel_runtime_switch',
+  'channel_runtime_switch_status',
+  'channel_runtime_switch_history',
+])
 
 /** Dynamic tools are supplied only to newly created headless Channel Codex threads. */
 export const HEADLESS_SESSION_TOOLS = Object.freeze([

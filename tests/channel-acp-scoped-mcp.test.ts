@@ -32,6 +32,7 @@ it('injects Channel tools with Host-bound turn context and rejects forged caller
     const listed = await request('tools/list')
     const names = (listed.tools as { name: string }[]).map(tool => tool.name)
     expect(names).toContain('channel_connections')
+    expect(names).toContain('channel_runtime_switch_history')
     expect(names).toContain('cordisx_skill_read')
     expect(names).not.toContain('session_create')
     const skill = await request('tools/call', { name: 'cordisx_skill_read', arguments: { skill: 'cordisx' } })
@@ -51,6 +52,15 @@ it('injects Channel tools with Host-bound turn context and rejects forged caller
       'cordisx/channelContext': 'verified-context',
       'cordisx/mcpRequestId': 'acp',
     })
+    await request('tools/call', {
+      name: 'channel_runtime_switch_history',
+      arguments: { limit: 8 },
+      _meta: { 'cordisx/channelContext': 'forged' },
+    })
+    expect(call).toHaveBeenLastCalledWith('runtime-switch-history', { limit: 8 }, {
+      'cordisx/channelContext': 'verified-context',
+      'cordisx/mcpRequestId': 'acp',
+    })
     call.mockImplementationOnce(async () => {
       context = 'next-turn'
       return { status: 'ok' }
@@ -60,7 +70,7 @@ it('injects Channel tools with Host-bound turn context and rejects forged caller
     expect(JSON.stringify(changed)).toContain('CHANNEL_CONTEXT_CHANGED')
     context = undefined
     expect(await request('tools/call', { name: 'channel_connections', arguments: {} })).toMatchObject({ isError: true })
-    expect(call).toHaveBeenCalledTimes(2)
+    expect(call).toHaveBeenCalledTimes(3)
   } finally {
     reader.close()
     child.stdin.end()

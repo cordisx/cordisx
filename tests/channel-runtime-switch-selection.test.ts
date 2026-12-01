@@ -147,3 +147,54 @@ it('accepts a unique natural model name while rejecting ambiguous variants', asy
   )
     .rejects.toThrow('EXPLICIT_MODEL_SELECTION_REQUIRED')
 })
+
+it('does not interpret an explicitly different model version as a shorthand match', async () => {
+  const gemini = native([{ providerId: 'service', models: [{ id: 'gemini-4-neon', label: 'Gemini 4 Neon' }] }])
+  await expect(resolveChannelRuntimeSwitch(
+    gemini as never,
+    'source',
+    { runtime: 'agy', model: 'gemini-4-neon' },
+    {},
+    '我要切换到 agy 和 Gemini 5 Neon',
+  )).rejects.toThrow('EXPLICIT_MODEL_SELECTION_REQUIRED')
+  await expect(resolveChannelRuntimeSwitch(
+    gemini as never,
+    'source',
+    { runtime: 'agy' },
+    {},
+    '我要切换到 agy 和 Gemini 5 Neon',
+  )).rejects.toThrow('EXPLICIT_MODEL_SELECTION_REQUIRED')
+  await expect(resolveChannelRuntimeSwitch(
+    gemini as never,
+    'source',
+    { runtime: 'agy', model: 'gemini-4-neon' },
+    {},
+    '我要切换到 agy 和 Gemini Neon 5',
+  )).rejects.toThrow('EXPLICIT_MODEL_SELECTION_REQUIRED')
+  const gpt = native([{ providerId: 'service', models: [{ id: 'gpt-6.1', label: 'GPT-6.1' }] }])
+  await expect(resolveChannelRuntimeSwitch(
+    gpt as never,
+    'source',
+    { runtime: 'codex', model: 'gpt-6.1' },
+    {},
+    '请切换到 codex 和 GPT-6.10',
+  )).rejects.toThrow('EXPLICIT_MODEL_SELECTION_REQUIRED')
+  expect(
+    (await resolveChannelRuntimeSwitch(
+      gemini as never,
+      'source',
+      { runtime: 'agy', model: 'gemini-4-neon' },
+      {},
+      '5 分钟后切换到 agy 和 Gemini Neon',
+    )).selection.model,
+  ).toBe('gemini-4-neon')
+  expect(
+    (await resolveChannelRuntimeSwitch(
+      gemini as never,
+      'source',
+      { runtime: 'agy', model: 'gemini-4-neon' },
+      {},
+      '切换到 agy 和 Gemini Neon 5 分钟后继续',
+    )).selection.model,
+  ).toBe('gemini-4-neon')
+})

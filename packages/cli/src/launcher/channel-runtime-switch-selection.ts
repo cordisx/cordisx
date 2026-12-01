@@ -11,7 +11,33 @@ const mentioned = (request: string, value: string) => {
   }
   return normalize(request).includes(name)
 }
+
+/** Shorthand may omit a version, but an explicitly different version is not the same model. */
+function conflictingModelVersion(request: string, value: string): boolean {
+  const parts = value.toLocaleLowerCase().match(/[a-z]+|[0-9]+(?:\.[0-9]+)*/gu) ?? []
+  const versions = parts.filter(part => /^[0-9]/u.test(part))
+  if (!versions.length || !parts.some(part => /^[a-z]/u.test(part))) return false
+  const expression = parts.map(part => /^[0-9]/u.test(part) ? '([0-9]+(?:\\.[0-9]+)*)?' : part)
+    .join('[\\s._:/-]*')
+  const pattern = new RegExp(`(?<![a-z0-9])${expression}(?![a-z0-9])`, 'giu')
+  for (const match of request.matchAll(pattern)) {
+    if (versions.some((version, index) => match[index + 1] && normalize(match[index + 1]!) !== normalize(version))) {
+      return true
+    }
+    if (versions.length === 1 && match[1] === undefined) {
+      const suffix = request.slice((match.index ?? 0) + match[0].length)
+      const version = /^[\s._:/-]+([0-9]+(?:\.[0-9]+)*)(?![0-9.])(?!\s*(?:秒|分钟|分|小时|天|次|轮|条|字|tokens?))/iu
+        .exec(suffix)?.[1]
+      if (version && normalize(version) !== normalize(versions[0]!)) return true
+    }
+  }
+  return false
+}
+
 const modelMentioned = (request: string, model: Record<string, unknown>) => {
+  if ([model.id, model.label].some(value => typeof value === 'string' && conflictingModelVersion(request, value))) {
+    return false
+  }
   if (typeof model.id === 'string' && mentioned(request, model.id)) return true
   if (typeof model.label !== 'string') return false
   if (mentioned(request, model.label)) return true

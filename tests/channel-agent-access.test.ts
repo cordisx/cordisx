@@ -157,6 +157,11 @@ describe('configured Channel CLI routine approval', () => {
     expect(access.routine(argv('runtime-switch', { ...handoff, sessionId: 'other' }, 'current'), 'chat', 'turn'))
       .toBe(false)
     expect(access.routine(argv('runtime-switch-status', {}, 'current'), 'chat', 'turn')).toBe(true)
+    expect(access.routine(argv('runtime-switch-history', { limit: 8 }, 'current'), 'chat', 'turn')).toBe(true)
+    expect(access.routine(argv('runtime-switch-history', { limit: 8 }, 'old'), 'chat', 'turn')).toBe(false)
+    expect(access.routine(argv('runtime-switch-history', { sessionId: 'other' }, 'current'), 'chat', 'turn'))
+      .toBe(false)
+    expect(access.routine(argv('runtime-switch-history', {}, undefined), 'chat', 'turn')).toBe(false)
     const memory = (action: string, token?: string) => {
       const command = argv('memory', {}, token)
       command.splice(6, 0, action)

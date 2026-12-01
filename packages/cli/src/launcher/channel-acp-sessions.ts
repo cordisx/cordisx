@@ -321,14 +321,23 @@ export class ChannelAcpSessions {
       const runtimeVariableUsed = JSON.stringify([service, config.mcp]).includes(
         JSON.stringify(DEFAULT_RUNTIME_VARIABLE),
       )
+      // Each lease gets a fresh private environment name. Its random spelling is
+      // not a service change; the selected credential value still fences reuse.
+      const ephemeralKey = projection.ephemeralKeyEnvs.has(service.apiKeyEnv)
+      const fingerprintService = ephemeralKey ? { ...service, apiKeyEnv: '<managed-selected-key>' } : service
       const fingerprint = createHash('sha256').update(JSON.stringify({
-        service,
+        service: fingerprintService,
+        ephemeralKey,
         model: session.model,
         effort: session.effort,
         key: environment[service.apiKeyEnv],
         mcp: config.mcp,
         environmentVariables: config.environmentVariables.filter(entry =>
           entry.name !== DEFAULT_RUNTIME_VARIABLE || runtimeVariableUsed
+        ).map(entry =>
+          ephemeralKey && entry.name === service.apiKeyEnv
+            ? { ...entry, name: '<managed-selected-key>' }
+            : entry
         ),
       })).digest('hex')
       const existing = this.active.get(id)

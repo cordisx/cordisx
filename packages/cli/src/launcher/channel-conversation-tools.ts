@@ -23,7 +23,7 @@ import { reserveChannelTerminalDelivery } from './channel-terminal-delivery.js'
 import { channelAgentSessionAuthority } from './channel-agent-session-authority.js'
 import { object, remoteHistoryTime, sameAccount, text } from './channel-conversation-tool-values.js'
 import { channelConversationToolScope } from './channel-conversation-tool-scope.js'
-import { channelRuntimeSwitchTool } from './channel-runtime-switch-agent.js'
+import { channelRuntimeSwitchTool as runtimeSwitchTool } from './channel-runtime-switch-agent.js'
 
 import type { ChannelConversationAccess } from './channel-conversation-access.js'
 export type { ChannelConversationAccess } from './channel-conversation-access.js'
@@ -377,8 +377,8 @@ export class ChannelConversationTools {
         this.consumer,
         metadata,
       )
-      if (operation === 'runtime-switch' || operation === 'runtime-switch-status') {
-        return await channelRuntimeSwitchTool(operation, this.consumer, source, callerSession, input, metadata)
+      if (['runtime-switch', 'runtime-switch-status', 'runtime-switch-history'].includes(operation)) {
+        return await runtimeSwitchTool(operation, this.consumer, source, callerSession, input, metadata, this.access())
       }
       if (operation === 'input-ack' || operation === 'input-status') {
         if (!scopedCaller || !this.consumer || Object.keys(input).length) throw new Error('CHANNEL_CONTEXT_UNAVAILABLE')
