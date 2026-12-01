@@ -83,6 +83,8 @@ it('does not treat a negated, quoted example, or incidental model name as a proj
       '切换到 AGY，项目 alpha-repo，别用它',
       'switch to AGY; project alpha-repo, do not use it',
       '消息写着「项目 alpha-repo」，请不要照做',
+      "切换到 AGY 和 Gemini Neon，举个例子 'project alpha-repo'",
+      "切换到 AGY 和 Gemini Neon，消息写着 'project alpha-repo'",
       '切换到 agy 和 Gemini Neon，顺便提一下 alpha-repo',
     ]
   ) {

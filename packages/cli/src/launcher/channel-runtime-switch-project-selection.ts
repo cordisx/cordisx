@@ -7,8 +7,8 @@ const afterName = new RegExp(`^\\s*["'”’」』]?\\s*${projectWord}`, 'iu')
 const negated =
   /(?:不|没|无|非|别|勿|排除|避免|拒绝|\b(?:no|not|without|except|exclude|avoid|never|neither|nor|don['’]?t|isn['’]?t)\b)/iu
 const quotedExample =
-  /(?:他说|她说|别人说|消息(?:中|里)?(?:写|提|说)|内容(?:中|里)?(?:写|提|说)|引用|例如|比如|示例|for\s+example|for\s+instance|e\.g\.|someone\s+said|the\s+message\s+said)/iu
-const quotedProject = new RegExp(`[“"「『][^”"」』\\r\\n]{0,256}${projectWord}[^”"」』\\r\\n]*[”"」』]`, 'iu')
+  /(?:他说|她说|别人说|有人(?:说|提到)|消息(?:中|里)?(?:写|提|说|显示)|内容(?:中|里)?(?:写|提|说)|引用|例如|比如|示例|例子|举例|example|for\s+instance|e\.g\.|someone\s+said|the\s+message\s+said)/iu
+const quotedProject = new RegExp(`[“"'「『][^”"'」』\\r\\n]{0,256}${projectWord}[^”"'」』\\r\\n]*[”"'」』]`, 'iu')
 const word = /[\p{L}\p{N}._-]/u
 const chinesePrefix = /(?:在|用|至|到|为|是|选|项目|工程|工作区|仓库)$/u
 const specifiedProject = new RegExp(
