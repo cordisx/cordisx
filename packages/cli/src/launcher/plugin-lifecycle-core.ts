@@ -418,6 +418,9 @@ export class PluginLifecycleCoordinatorCore {
       throw new LifecycleFailure('stale-generation', safeError('stale-generation'), 'conflict')
     }
     const active = await this.store.loadActive()
+    if (active.runtimeGeneration !== this.options.runtimeGeneration) {
+      throw new LifecycleFailure('stale-generation', safeError('stale-generation'), 'conflict')
+    }
     if (request.expectedRevision !== active.revision) {
       throw new LifecycleFailure('stale-revision', safeError('stale-revision'), 'conflict')
     }
@@ -480,6 +483,9 @@ export class PluginLifecycleCoordinatorCore {
     active: CordisXPluginActivationRecordV1,
     staged: StagedPluginPackage,
   ): Promise<CordisXPluginLifecycleResultV1> {
+    if (active.runtimeGeneration !== this.options.runtimeGeneration) {
+      throw new LifecycleFailure('stale-generation', safeError('stale-generation'), 'conflict')
+    }
     if (this.reservedPluginIds.has(staged.manifest.id)) {
       throw new LifecycleFailure('operation-unavailable', 'A launcher-configured plugin already owns this id.')
     }

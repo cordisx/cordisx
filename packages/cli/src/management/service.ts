@@ -12,6 +12,7 @@ import {
 } from '../plugin-lifecycle-contracts.js'
 import { PluginActivationStore } from '../launcher/plugin-activation.js'
 import { PluginLifecycleCoordinator } from '../launcher/plugin-lifecycle.js'
+import { acquireProfileRuntimeOwner, ProfileRuntimeOwnerBusyError } from '../launcher/profile-runtime-owner.js'
 import {
   allowedDecision,
   allowedDecisionV2,
@@ -568,7 +569,7 @@ export async function openPluginManagementService(
     }
   }
 
-  const execute = async (
+  const executeUnfenced = async (
     request: PluginManagementRequest,
     expectedRevision?: number,
   ): Promise<PluginManagementResult> => {
@@ -748,6 +749,41 @@ export async function openPluginManagementService(
     const result = await lifecycleResult(planned.request, lifecycle)
     emitSnapshot(result.snapshot)
     return result
+  }
+
+  const execute = async (
+    request: PluginManagementRequest,
+    expectedRevision?: number,
+  ): Promise<PluginManagementResult> => {
+    if (
+      options.lifecycle !== undefined || request.kind !== 'plugin-execute-plan'
+      || process.platform !== 'darwin' && process.platform !== 'linux'
+    ) return await executeUnfenced(request, expectedRevision)
+
+    let release: () => Promise<void>
+    try {
+      // An offline manager must not rebind the activation record while a
+      // running owner is using it, including during that owner's startup.
+      release = await acquireProfileRuntimeOwner(homeDir, options.profileId)
+    } catch (error) {
+      if (!(error instanceof ProfileRuntimeOwnerBusyError)) throw error
+      const planned = executionPlans.get(request.executionToken)
+      executionPlans.delete(request.executionToken)
+      return {
+        status: 'rejected',
+        request: planned?.request ?? request,
+        snapshot: await query(),
+        error: {
+          code: 'operation-unavailable',
+          message: 'Another CordisX instance owns this profile. Use its Manager to change plugins.',
+        },
+      }
+    }
+    try {
+      return await executeUnfenced(request, expectedRevision)
+    } finally {
+      await release()
+    }
   }
 
   return {
