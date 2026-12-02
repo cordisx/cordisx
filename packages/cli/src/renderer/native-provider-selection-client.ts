@@ -541,7 +541,10 @@ export class NativeProviderSelectionClient {
       return { allow: false }
     }
     const revision = this.projection.revision
-    if (pending !== undefined) this.admission = sequence
+    const effectiveSend = pending === undefined && action.intent === 'ordinary-send' && before.idle
+      && before.scope.threadId !== undefined && action.threadId === before.scope.threadId
+    if (effectiveSend && this.admission !== undefined) return { allow: false }
+    if (pending !== undefined || effectiveSend) this.admission = sequence
     const rejected = (result: { reason: string; projection?: NativeProviderSelectionProjection }): void => {
       if (
         pending && (result.reason === 'provider-switch-unsupported'
@@ -583,6 +586,29 @@ export class NativeProviderSelectionClient {
       if (prepared.status === 'reject') {
         rejected(prepared)
         return { allow: false }
+      }
+      if (prepared.status === 'allow-original' && pending === undefined) {
+        cancelId = prepared.operationToken
+        const live = this.authority()
+        const effective = this.projection.effective
+        const valid = effectiveSend && this.admission === sequence && validToken(prepared.operationToken)
+          && prepared.projection === undefined && prepared.continuation === undefined
+          && this.scopeCurrent(before.scope, lifetime) && live.idle && action.threadId === live.scope.threadId
+          && projectionGeneration === this.projectionGeneration && this.projection.available
+          && this.projection.revision === revision && this.projection.pending === undefined
+          && this.projection.pendingProviderIntent === undefined && !this.intentUnacknowledged
+          && !this.selectionActive() && !this.unsynchronized.has(before.scope.threadId!)
+          && effective !== undefined && before.effective?.providerId === effective.providerId
+          && before.effective.model === effective.model && live.effective?.providerId === effective.providerId
+          && live.effective.model === effective.model && live.reasoningEffort === before.reasoningEffort
+          && live.serviceTier === before.serviceTier && live.nativeControlSignature === before.nativeControlSignature
+          && (before.scope.composerId === undefined || before.nativeControlSignature !== undefined)
+        if (!valid) {
+          this.notice('submission-rejected')
+          return { allow: false }
+        }
+        cancelId = undefined
+        return { allow: true, operationToken: prepared.operationToken }
       }
       if (prepared.status === 'allow-logical-turn') {
         const valid = validToken(prepared.operationToken) && pending === undefined && action.intent === 'ordinary-send'

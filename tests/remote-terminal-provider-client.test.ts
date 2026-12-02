@@ -1,10 +1,12 @@
 import {
   nativeRemoteProviderSource,
   nativeRemoteUnmarkedGuard,
+  nativeRoutedModelList,
 } from '../packages/cli/src/launcher/native-remote-provider-source.js'
 import { harness as channelHarness } from './fixtures/native-submission-channel-harness.js'
 import { harness as intermediaryHarness } from './fixtures/native-intermediary-harness.js'
 import { nativeModelProviderRegistry } from '../packages/cli/src/renderer/model-providers.js'
+import { NativeProviderSelectionClient } from '../packages/cli/src/renderer/native-provider-selection-client.js'
 import { catalogFixture, catalogView } from './helpers/catalog-management-fixture.js'
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import os from 'node:os'
@@ -53,7 +55,7 @@ const provider = {
     refresh_interval_ms: 200,
   },
 }
-async function fixture() {
+async function fixture(options: { reasoning?: boolean } = {}) {
   const root = await mkdtemp(path.join(os.tmpdir(), 'cx-remote-'))
   let models = ['model-b'], clock = 1000, seq = 0
   let gate: Promise<void> | undefined
@@ -71,7 +73,13 @@ async function fixture() {
           providerId: 'provider-b',
           title: 'Remote',
           managed: true,
-          models: models.map(id => ({ id, label: id })),
+          models: models.map(id => ({
+            id,
+            label: id,
+            ...(options.reasoning
+              ? { reasoningCapabilities: { efforts: ['low', 'high'], defaultEffort: 'high' } }
+              : {}),
+          })),
         }, { providerId: 'configured-only', title: 'Local', managed: false, models: [] }],
       }
     }
@@ -531,6 +539,85 @@ describe('remote native provider consumer over private management RPC', () => {
     expect(prepared.kind).toBe('allow-original')
     expect(f.calls.filter(call => call.kind === 'prepare')).toHaveLength(1)
     expect(h.prepare).not.toHaveBeenCalled()
+  })
+
+  it('recovers an existing remote model list and forwards one precisely authorized follow-up', async () => {
+    const f = await fixture({ reasoning: true })
+    const rows = await f.client.catalog()
+    const channel = await channelHarness({
+      realController: true,
+      catalog: () => rows.map(row => ({ ...row, label: row.title ?? row.providerId })),
+      controllerOptions: {
+        providerSource: () => 'remote',
+        prepareRemoteProvider: (selected, signal) => f.client.prepare(selected, signal),
+        validateSelection: selected => f.client.validateSelection(selected),
+      },
+    })
+    cleanups.push(async () => {
+      await channel.installed.dispose()
+      await channel.actual.dispose()
+    })
+    const scope = { ...channel.draft, threadId: 'thread-1' }
+    channel.setLive(scope)
+    await channel.channel.selectionRead({ scope, effective: selection })
+    const renderer = new NativeProviderSelectionClient(
+      channel.channel,
+      () => ({ scope, idle: true, effective: selection }),
+      vi.fn(),
+      async () => {},
+      () => 'synthetic-send',
+    )
+    await renderer.refresh()
+    cleanups.push(async () => renderer.dispose())
+    const intermediary = await intermediaryHarness(channel.actual, 'native-model-list-app-server.mjs')
+    cleanups.push(() => intermediary.close())
+    const source = nativeRemoteProviderSource({
+      remote: f.client,
+      localSource: () => undefined,
+      localCatalog: async () => [],
+      validateLocal: async () => false,
+    })
+    intermediary.server.bindManagedModelList(nativeRoutedModelList({
+      source: source.source,
+      catalog: source.catalog,
+      remote: f.client,
+    }))
+    intermediary.server.bindUnmarkedProviderGuard(nativeRemoteUnmarkedGuard({
+      localSource: () => undefined,
+      readThreadProvider: async () => selection.providerId,
+    }))
+    intermediary.send({ id: 'unmarked', method: 'turn/start', params: { threadId: scope.threadId } })
+    expect(JSON.parse(await intermediary.read()).error.message).toContain('exact Send authorization')
+    intermediary.send({ id: 'models', method: 'model/list', params: { modelProvider: selection.providerId } })
+    expect(JSON.parse(await intermediary.read())).toMatchObject({
+      id: 'models',
+      result: { data: [expect.objectContaining({ id: selection.model, defaultReasoningEffort: 'high' })] },
+    })
+    const admitted = await renderer.submitHook({
+      target: 'local',
+      thread: scope.threadId,
+      response: false,
+      followUp: 'local',
+      followUpThread: scope.threadId,
+      defaultAction: 'steer',
+      explicitAction: undefined,
+      edit: undefined,
+      promptOverride: false,
+    })
+    expect(admitted).toMatchObject({ allow: true, operationToken: expect.any(String) })
+    if (!admitted.allow || !admitted.operationToken) throw new Error('Expected exact Send authorization')
+    const params = {
+      threadId: scope.threadId,
+      input: [{ type: 'text', text: 'synthetic follow-up' }],
+      config: { 'cordisx.operation_token': admitted.operationToken },
+    }
+    intermediary.send({ id: 'authorized', method: 'turn/start', params })
+    expect(JSON.parse(await intermediary.read())).toMatchObject({
+      id: 'authorized',
+      result: { received: { threadId: scope.threadId, input: params.input } },
+    })
+    intermediary.send({ id: 'reused', method: 'turn/start', params })
+    expect(JSON.parse(await intermediary.read()).error).toBeDefined()
   })
 
   it('uses the actual intermediary consume/authorize path and refuses an unmarked remote send', async () => {
