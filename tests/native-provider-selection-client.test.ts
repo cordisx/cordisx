@@ -309,6 +309,71 @@ describe('native provider selection client', () => {
     expect(h.channel.submissionCancel).not.toHaveBeenCalled()
   })
 
+  it('carries the exact Host authorization for an unchanged remote-provider follow-up', async () => {
+    const h = await harness(false, true)
+    h.setAuthority({
+      scope: { ...scope, threadId: 'thread-1' },
+      idle: true,
+      effective: { providerId: 'a', model: 'a-model' },
+    })
+    h.channel.submissionPrepare.mockResolvedValueOnce({ status: 'allow-original', operationToken: token })
+    const send = { ...descriptor, target: 'local', thread: 'thread-1', followUp: 'local', followUpThread: 'thread-1' }
+    await expect(h.client.submitHook(send)).resolves.toEqual({ allow: true, operationToken: token })
+    expect(h.channel.submissionCancel).not.toHaveBeenCalled()
+    h.client.dispose()
+  })
+
+  it('admits only one unchanged remote-provider Send during preparation', async () => {
+    const h = await harness(false, true)
+    h.setAuthority({
+      scope: { ...scope, threadId: 'thread-1' },
+      idle: true,
+      effective: { providerId: 'a', model: 'a-model' },
+    })
+    const prepare = deferred<Awaited<ReturnType<NativeProviderSelectionCommandChannel['submissionPrepare']>>>()
+    h.channel.submissionPrepare.mockReturnValueOnce(prepare.promise)
+    const send = { ...descriptor, target: 'local', thread: 'thread-1', followUp: 'local', followUpThread: 'thread-1' }
+    const first = h.client.submitHook(send)
+    await vi.waitFor(() => expect(h.channel.submissionPrepare).toHaveBeenCalledTimes(1))
+    expect(await h.client.submitHook(send)).toEqual({ allow: false })
+    prepare.resolve({ status: 'allow-original', operationToken: token })
+    expect(await first).toEqual({ allow: true, operationToken: token })
+    h.client.dispose()
+  })
+
+  it.each(['navigation', 'busy', 'model', 'effort', 'tier', 'selection'] as const)(
+    'cancels an unchanged remote-provider authorization when %s changes',
+    async change => {
+      const h = await harness(false, true)
+      const initial: MutableNativeSubmitAuthority = {
+        scope: { ...scope, threadId: 'thread-1' },
+        idle: true,
+        effective: { providerId: 'a', model: 'a-model' },
+        reasoningEffort: 'high',
+        serviceTier: 'default',
+      }
+      h.setAuthority(initial)
+      const prepare = deferred<Awaited<ReturnType<NativeProviderSelectionCommandChannel['submissionPrepare']>>>()
+      h.channel.submissionPrepare.mockReturnValueOnce(prepare.promise)
+      const send = { ...descriptor, target: 'local', thread: 'thread-1', followUp: 'local', followUpThread: 'thread-1' }
+      const result = h.client.submitHook(send)
+      await vi.waitFor(() => expect(h.channel.submissionPrepare).toHaveBeenCalledTimes(1))
+      if (change === 'navigation') h.setAuthority({ ...initial, scope: { ...initial.scope, threadId: 'thread-2' } })
+      if (change === 'busy') h.setAuthority({ ...initial, idle: false })
+      if (change === 'model') h.setAuthority({ ...initial, effective: { providerId: 'a', model: 'other' } })
+      if (change === 'effort') h.setAuthority({ ...initial, reasoningEffort: 'low' })
+      if (change === 'tier') h.setAuthority({ ...initial, serviceTier: 'priority' })
+      if (change === 'selection') {
+        h.setProjection({ available: true, revision: 3, effective: { providerId: 'b', model: 'b-model' } })
+        await h.client.refresh()
+      }
+      prepare.resolve({ status: 'allow-original', operationToken: token })
+      expect(await result).toEqual({ allow: false })
+      expect(h.channel.submissionCancel).toHaveBeenCalledWith({ scope: initial.scope, id: token })
+      h.client.dispose()
+    },
+  )
+
   it.each([
     { response: true, defaultAction: 'steer' },
     { explicitAction: 'queue' },

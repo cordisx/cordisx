@@ -33,27 +33,39 @@ const projection: NativeProviderSelectionProjection = {
   effective: { providerId: 'provider-a', model: 'model-a' },
 }
 
-async function fixture(controlAvailable: boolean) {
+async function fixture(controlAvailable: boolean, connectedVisibleTrigger = false) {
   const dom = new JSDOM('<!doctype html><body></body>', { url: 'app://-/index.html' })
   const { trigger } = composer(dom.window.document, 'thread')
+  const composerRoot = trigger.closest<HTMLElement>('[data-codex-composer-root]')!
+  const footer = trigger.closest<HTMLElement>('[data-composer-footer-responsive]')!
+  const layout = dom.window.document.createElement('div')
+  layout.dataset.composerLayout = ''
+  layout.setAttribute('role', 'presentation')
+  footer.before(layout)
+  layout.append(footer)
   // The old visible trigger can be detached before the transport publishes new state.
   const staleVisibleTrigger = dom.window.document.createElement('button')
   const state = { available: true, busy: false, modelProvider: 'provider-a', model: 'model-a' }
-  const authority = () =>
+  const authority = (allowSubmitInertComposer = false) =>
     nativeProviderSelectionAuthority({
       scope,
       state,
       turnBusy: false,
-      control: controlAvailable ? locateNativeModelSelectionControl(trigger) : undefined,
-      visibleTrigger: staleVisibleTrigger,
+      control: controlAvailable && !layout.hasAttribute('inert')
+        ? locateNativeModelSelectionControl(trigger)
+        : undefined,
+      visibleTrigger: connectedVisibleTrigger ? trigger : staleVisibleTrigger,
+      composer: composerRoot,
+      allowSubmitInertComposer,
     })
   const channel = {
     selectionRead: vi.fn(async () => projection),
     submissionPrepare: vi.fn(async () => ({ status: 'pass-through' as const })),
+    submissionCancel: vi.fn(async () => undefined),
   } as unknown as NativeProviderSelectionCommandChannel
   const client = new NativeProviderSelectionClient(channel, authority, vi.fn(), vi.fn(async () => {}))
   await client.refresh()
-  return { dom, trigger, authority, channel, client }
+  return { dom, trigger, layout, authority, channel, client }
 }
 
 describe('native selection read admission', () => {
@@ -104,4 +116,59 @@ describe('native selection read admission', () => {
       h.dom.window.close()
     }
   })
+
+  it('reads the owned native control when only its layout becomes inert during Send', async () => {
+    const h = await fixture(true, true)
+    try {
+      h.layout.setAttribute('inert', '')
+      expect(h.authority().nativeControlSignature).toBeUndefined()
+      expect(h.authority(true).nativeControlSignature).toBeDefined()
+      vi.mocked(h.channel.submissionPrepare).mockResolvedValueOnce({
+        status: 'allow-original',
+        operationToken: 'exact-remote-operation-token',
+      })
+      expect(await h.client.submitHook(action)).toEqual({
+        allow: true,
+        operationToken: 'exact-remote-operation-token',
+      })
+    } finally {
+      h.client.dispose()
+      h.dom.window.close()
+    }
+  })
+
+  it.each(['model', 'modal', 'outer-inert'] as const)(
+    'cancels the Send if %s changes while its exact authorization is prepared',
+    async change => {
+      const h = await fixture(true, true)
+      try {
+        h.layout.setAttribute('inert', '')
+        let finish!: (value: Awaited<ReturnType<NativeProviderSelectionCommandChannel['submissionPrepare']>>) => void
+        vi.mocked(h.channel.submissionPrepare).mockReturnValueOnce(
+          new Promise(resolve => {
+            finish = resolve
+          }),
+        )
+        const send = h.client.submitHook(action)
+        await vi.waitFor(() => expect(h.channel.submissionPrepare).toHaveBeenCalledOnce())
+        if (change === 'model') (h.trigger as any).__reactFiber$test.return.memoizedProps.model = 'model-b'
+        if (change === 'outer-inert') h.dom.window.document.body.setAttribute('inert', '')
+        if (change === 'modal') {
+          const dialog = h.dom.window.document.createElement('div')
+          dialog.setAttribute('role', 'dialog')
+          dialog.setAttribute('aria-modal', 'true')
+          dialog.getClientRects = () => [{ width: 100, height: 100 }] as unknown as DOMRectList
+          h.dom.window.document.body.append(dialog)
+        }
+        finish({ status: 'allow-original', operationToken: 'exact-remote-operation-token' })
+        expect(await send).toEqual({ allow: false })
+        expect(h.channel.submissionCancel).toHaveBeenCalledWith(expect.objectContaining({
+          id: 'exact-remote-operation-token',
+        }))
+      } finally {
+        h.client.dispose()
+        h.dom.window.close()
+      }
+    },
+  )
 })

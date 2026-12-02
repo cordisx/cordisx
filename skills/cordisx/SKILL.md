@@ -12,6 +12,11 @@ prerequisite or create another task merely to invoke a specialist.
 The bundled revision and owning source for this entry are recorded in
 [version.json](version.json).
 
+When debugging the Codex App, use CordisX's authorized CDP/debug channel,
+not Codex Computer Use/CUA. This restriction is specific to Codex App
+debugging; it does not prohibit Computer Use for unrelated tasks. Follow the
+[native debugging workflow](../cordisx-plugin-development/references/live-plugin-development.md#choose-debugging-tools-before-accessing-the-host).
+
 ## Choose guidance
 
 - For installation, startup, configuration, Marketplace sources, installed

@@ -8,6 +8,7 @@ import { nativeSubmissionCredentialBroker } from './native-submission-credential
 import type { NativeProviderCredentialBroker } from './native-provider-credential-broker.js'
 import { nativeProviderConfig, type NativeProviderCredentialLease } from './native-submission-controller.js'
 import { type ModelProviderDisplay, modelProviderDisplays } from '../model-provider-display.js'
+import { type ModelReasoningCapabilities, parseModelReasoningCapabilities } from '../model-reasoning-capabilities.js'
 
 export type TerminalProviderRequest =
   | { readonly kind: 'list' }
@@ -32,7 +33,13 @@ export type TerminalProviderResult =
       readonly title: string
       readonly managed: boolean
       readonly display?: ModelProviderDisplay
-      readonly models: readonly { readonly id: string; readonly label: string }[]
+      readonly defaultModelId?: string
+      readonly models: readonly {
+        readonly id: string
+        readonly label: string
+        readonly reasoningCapabilities?: ModelReasoningCapabilities
+        readonly supportsFastMode?: boolean
+      }[]
     }[]
   }
   | {
@@ -238,16 +245,33 @@ export function createTerminalProviderAuthority(options: {
           kind: 'list',
           ...(options.startup?.snapshot === undefined ? {} : { startup: await options.startup.snapshot() }),
           providers: catalog.map(provider => {
-            const display = options.owns(provider.providerId)
+            const managed = options.owns(provider.providerId)
+            const display = managed
               ? displays.find(display => display.providerId === provider.providerId)
                 ?? modelProviderDisplays([provider.display]).find(display => display.providerId === provider.providerId)
               : undefined
             return {
               providerId: provider.providerId,
               title: display?.title ?? provider.title ?? provider.providerId,
-              managed: options.owns(provider.providerId),
+              managed,
               ...(display === undefined ? {} : { display }),
-              models: provider.models.map(model => ({ id: model.id, label: model.label })),
+              ...(managed && provider.defaultModelId !== undefined
+                  && provider.models.some(model => model.id === provider.defaultModelId)
+                ? { defaultModelId: provider.defaultModelId }
+                : {}),
+              models: provider.models.map(model => {
+                const reasoningCapabilities = managed
+                  ? parseModelReasoningCapabilities(model.reasoningCapabilities)
+                  : undefined
+                return {
+                  id: model.id,
+                  label: model.label,
+                  ...(reasoningCapabilities === undefined ? {} : { reasoningCapabilities }),
+                  ...(managed && typeof model.supportsFastMode === 'boolean'
+                    ? { supportsFastMode: model.supportsFastMode }
+                    : {}),
+                }
+              }),
             }
           }),
         }

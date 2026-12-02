@@ -5,6 +5,41 @@ checks that resolve the observed failure; this is not an additional delivery
 gate. The September 2026 incidents included experimental Shell and CLI
 candidates, so their fixes are not assertions about a published release.
 
+## Debug the Codex App with CordisX CDP
+
+When debugging the Codex App, use the authorized CordisX CDP/debug channel rather
+than Codex Computer Use (CUA). This restriction applies only to debugging the
+Codex App and does not prohibit Computer Use for unrelated applications or tasks.
+Before attaching,
+identify the intended CordisX launch, loaded build, data/profile mode and its
+launcher-owned loopback debug target; an open port alone does not identify the
+correct instance. The [tool selection boundary](../../skills/cordisx-plugin-development/references/live-plugin-development.md#choose-debugging-tools-before-accessing-the-host)
+also covers permissions: CDP cannot bypass a denial that applies to the target
+or action. A tool-specific limitation alone does not prohibit an independently
+authorized CordisX debug path. The repository's
+[live-smoke CDP client](../../packages/cli/scripts/live-smoke/cdp-client.mjs)
+provides `connectLiveSmokeCdp(port)` for the native page, input and evaluation;
+verify the launch and target independently before using it.
+
+For a realistic preview, reuse an appropriate authorized instance or make a
+private copy of the needed configuration, authentication and plugin state. Do
+not substitute an empty profile for a configured-provider failure. Keep the
+user's running instance and original data unchanged. In an independent preview
+that does not need Channel, disable the Channel plugin and its consumers before
+launch, and verify that no unwanted receivers or background jobs are active;
+disabling copied connections alone may leave the Channel consumer running. If
+Channel is under test, isolate its test account and consumers instead of
+duplicating a live receiver. Do not expose copied credentials or use actual
+pending user messages as test data.
+
+Exercise the reported sequence with synthetic inputs: a successful first send
+does not establish that a follow-up, queued message or retry works. A queue may
+be the result of an earlier failed send, so trace the sequence together and
+distinguish the initial failure from any subsequent retry failure. Preserve real
+pending or uncertain operations; do not replay them without authorization and
+evidence that doing so is safe. Record the actual build, target, interaction and
+result, then stop and clean up only the preview resources owned by the test.
+
 ## Identify the launch and the first failing stage
 
 The same installed App executable can serve multiple launches with distinct
@@ -41,10 +76,10 @@ not proof of the original failure's cause.
 
 A `renderer ready` log proves that startup stage only. Check that the expected
 route/contribution exists and its relevant interaction works before calling the
-result usable. For CordisX plugin debugging, follow the skill's
+result usable. For CordisX-launched Codex App debugging, follow the skill's
 [tool selection and permission boundary](../../skills/cordisx-plugin-development/references/live-plugin-development.md#choose-debugging-tools-before-accessing-the-host):
 use CordisX launch, injection, logs, permission diagnostics and authorized
-CDP/debug mechanisms; never use Computer Use/CUA. That workflow distinguishes
+CDP/debug mechanisms instead of Codex Computer Use/CUA. That workflow distinguishes
 a tool-specific limitation from a denial of the target action and does not
 permit bypassing an applicable restriction. A permitted headless integration
 harness has its own evidence scope.

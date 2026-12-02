@@ -3,7 +3,6 @@ import { generateKeyPairSync, randomBytes } from 'node:crypto'
 import { chmod, mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { promisify } from 'node:util'
-import { fileURLToPath } from 'node:url'
 import { expect, it } from 'vitest'
 import { createDefaultHomeConfig } from '../packages/cli/src/config/home-config.js'
 import { managerChildEnvironment } from '../packages/cli/src/cli/manager-supervisor.js'
@@ -83,8 +82,7 @@ it('connects the independent manager to a real service owner without Channel or 
       mode: 'service',
       webStatus: 'ready',
       webOrigin: expect.stringMatching(/^http:\/\/127\.0\.0\.1:\d+$/u),
-      webEntry: expect.stringMatching(/^file:\/\//u),
-      webEntryExpiresInSeconds: 60,
+      webEntry: expect.stringMatching(/^http:\/\/127\.0\.0\.1:\d+\/$/u),
     })
     const serviceGateway = await readSupervisorState(managerRendererGatewayPaths(home, 'default'))
     expect(serviceGateway).toMatchObject({
@@ -92,8 +90,10 @@ it('connects the independent manager to a real service owner without Channel or 
       pid: service.pid,
       managerOwnedByService: true,
       managerPublicOrigin: service.webOrigin,
+      managerDirectOpen: true,
     })
-    expect(await readFile(fileURLToPath(service.webEntry), 'utf8')).toContain('location.replace(')
+    expect(service.webEntry).toBe(`${service.webOrigin}/`)
+    expect(service.webEntryExpiresInSeconds).toBeUndefined()
     expect(
       await requestSupervisorStop(
         managerRendererGatewayPaths(home, 'default').socket,
@@ -151,7 +151,7 @@ it('connects the independent manager to a real service owner without Channel or 
     const exchange = await fetch(`${url.origin}/api/session`, {
       method: 'POST',
       headers: { origin: url.origin, 'content-type': 'application/json' },
-      body: JSON.stringify({ token: url.hash.slice(1) }),
+      body: JSON.stringify({ direct: true, resume: true }),
     })
     expect(exchange.status).toBe(200)
     let { token } = await exchange.json() as { token: string }
@@ -349,7 +349,7 @@ it('connects the independent manager to a real service owner without Channel or 
     const nextExchange = await fetch(`${nextUrl.origin}/api/session`, {
       method: 'POST',
       headers: { origin: nextUrl.origin, 'content-type': 'application/json' },
-      body: JSON.stringify({ token: nextUrl.hash.slice(1) }),
+      body: JSON.stringify({ direct: true, resume: true }),
     })
     expect(nextExchange.status).toBe(200)
     token = (await nextExchange.json() as { token: string }).token

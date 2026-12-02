@@ -86,3 +86,41 @@ it('keeps the local Web address and reconnects a browser after the service owner
     await rm(directory, { recursive: true, force: true })
   }
 })
+
+it('accepts a direct local page at the same address after the service owner restarts', async () => {
+  const directory = await mkdtemp(path.join(os.tmpdir(), 'cordisx-web-direct-restart-'))
+  const owner = {
+    appId: 'codex',
+    profileId: 'work',
+    generation: 'owner-1',
+    isCurrent: async () => true,
+    request: async () => ({ status: 'ok' }),
+  }
+  let web: Awaited<ReturnType<typeof startManagerWeb>> | undefined
+  try {
+    web = await startManagerWeb(owner as never, { recovery: new ManagerRecoveryStore(directory, 'codex') })
+    const origin = web.origin
+    await web.close({ preserveResume: true })
+    web = undefined
+
+    web = await startManagerWeb({ ...owner, generation: 'owner-2' } as never, {
+      recovery: new ManagerRecoveryStore(directory, 'codex'),
+    })
+    expect(web.origin).toBe(origin)
+    const opened = await fetch(`${origin}/api/session`, {
+      method: 'POST',
+      headers: { origin, connection: 'close', 'content-type': 'application/json' },
+      body: JSON.stringify({ direct: true, resume: true, attempt: 'e'.repeat(64) }),
+    })
+    expect(opened.status).toBe(200)
+    const session = await opened.json() as { token: string }
+    expect(
+      (await fetch(`${origin}/api/state`, {
+        headers: { authorization: `Bearer ${session.token}`, connection: 'close' },
+      })).status,
+    ).toBe(200)
+  } finally {
+    await web?.close()
+    await rm(directory, { recursive: true, force: true })
+  }
+})

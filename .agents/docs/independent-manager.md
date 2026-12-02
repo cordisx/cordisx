@@ -13,10 +13,10 @@ service configuration use its existing schema validation and transactional
 apply/rollback path. A renderer that cannot be identified is unavailable.
 
 In service mode, the owner starts the Web gateway in the same process by
-default. The startup result includes `webOrigin` and a one-time `webEntry` file
-URL; open this private entry within 60 seconds. Running the start command again
-reuses the existing service and issues a new entry. Status reports the origin
-without issuing a credential. The gateway stops when the service stops.
+default. For a local gateway, the startup result includes `webOrigin` and a direct
+`webEntry` URL. Open this address directly without a temporary entry; the local
+service retains it across owner restarts. Status reports the origin, and the
+gateway stops when the service stops.
 Set `CORDISX_WEB_ENABLED=0` on service startup to disable Web. Service status
 reports Web as `ready`, `disabled`, or `unavailable`. If a running Web listener
 fails, the service continues running and reports Web as `unavailable`; restart
@@ -25,15 +25,15 @@ the service to restore it.
 ```bash
 cordisx start --mode service
 cordisx web                             # open the running service's Web client
-cordisx web --print-url                 # private one-time link
+cordisx web --print-url                 # local direct address
 cordisx start --mode app                # start the configured App client
 cordisx status --mode service
 cordisx stop --mode service
 ```
 
 `cordisx web` opens the existing service-owned gateway; it does not start a
-service or a separate gateway. The one-time link must be handled as a credential.
-Opening it on another device requires the network deployment described below.
+service or a separate gateway. Opening it on another device requires the
+network deployment described below, which uses an authorized temporary entry.
 When the configured default App is Codex, its App client starts or reuses the
 matching profile service.
 The existing `manager` commands remain available. When targeting a service owner,
@@ -299,7 +299,8 @@ resource worker can receive the pre-compressed Brotli representation and check
 its decoded length, while older workers and browsers without Brotli support
 receive uncompressed bytes.
 
-Each browser opening obtains a 60-second bootstrap
+Opening the ordinary local address creates a separate browser session without
+an entry link. Explicitly deployed network gateways use a 60-second bootstrap
 in the URL fragment; it is exchanged for a separate session token and removed
 from the address bar. If that exchange is interrupted, the same tab may retry
 its temporary attempt until the session first makes an authenticated request;
@@ -330,7 +331,7 @@ unconfirmed result still prevents this recovery.
 The tab retries a safe transport interruption with bounded backoff. A
 service-owned Web grant is valid for up to eight hours and renews while the page
 is active; a Desktop-owned grant remains in memory for up to five minutes after
-retirement. A missing or expired grant or cookie requires a new entry.
+retirement. A missing or expired grant or cookie requires a new browser session.
 If the response to the one-time Marketplace startup migration is lost while a
 tab is leaving, that tab may request recovery without replaying the migration.
 The owner must still confirm that the previous renderer and any write have
@@ -350,16 +351,15 @@ remains current; concurrent lifecycle work or an uncertain health check instead
 retires the renderer. A session expires after eight hours of inactivity or when
 the manager exits. Browser origin
 checks and Host header checks fence management requests; no API key is placed in
-the URL. The command asks the OS to open the default browser without logging the
-URL. On macOS and Linux the opener receives a temporary HTML file path, not the
-token URL; the gateway maintains a mode-0700 directory and mode-0600 file until
-exchange, expiration or shutdown. This protects against other OS users, not
-malicious processes running as the same user. A successful opener command does
-not prove the file was opened in a browser or redeemed. On a trusted local
-terminal without a graphical launcher, an operator may run `cordisx web --print-url`
-for a service or `cordisx manager open --print-url` for a separate Desktop
-gateway. That URL is a temporary credential and should be transferred only to
-the device being authorized. Closing the tab clears its
+the URL. The command asks the OS to open the default browser. Explicit network
+deployments use a temporary private entry file and bootstrap URL. On macOS and
+Linux, the file is kept in a mode-0700 directory with mode-0600 permissions until
+exchange, expiry or shutdown; this separates OS users, not processes running as
+the same user. A successful opener command does not prove the page opened. On a terminal without a graphical
+launcher, use `cordisx web --print-url` or `cordisx manager open --print-url`.
+The local result is the ordinary direct address; a network deployment's temporary
+URL is a credential and should be shared only with the device being authorized.
+Closing the tab clears its
 browser storage but does not stop Web. Stop the service to retire its gateway, or
 use `manager stop` for a separate Desktop gateway.
 

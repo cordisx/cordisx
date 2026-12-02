@@ -118,7 +118,11 @@ it.skipIf(chrome === undefined)(
       startupRequested = true
       const service = JSON.parse((await run('start', '--mode', 'service', 'codex', 'default', '--json')).stdout)
       owners.push(await captureOwnedService(homeDir))
-      expect(service).toMatchObject({ status: 'ready', mode: 'service', webEntry: expect.stringMatching(/^file:/u) })
+      expect(service).toMatchObject({
+        status: 'ready',
+        mode: 'service',
+        webEntry: expect.stringMatching(/^http:\/\/127\.0\.0\.1:\d+\/$/u),
+      })
       const open = async () => {
         const link = new URL((await run('manager', 'open', '--print-url')).stdout.trim().split(' ').at(-1)!)
         expect(link.search).toBe('')
@@ -198,12 +202,12 @@ it.skipIf(chrome === undefined)(
           throw new Error(`Browser readiness checkpoint ${checkpoint} failed`, { cause: error })
         })
       }
-      // The server consumed the bootstrap, but the browser lost the first
-      // response. Reload must retry the same tab attempt before bootstrapping.
+      // The browser lost the first direct-session response. Reload opens a
+      // fresh local session without requiring a temporary entry link.
       await vi.waitFor(async () => {
         expect(await first!.evaluate("sessionStorage.getItem('fixture-exchange-issued')")).toBe('1')
       }, { timeout: 15_000 })
-      expect(await first.evaluate('location.hash.length > 1')).toBe(true)
+      expect(await first.evaluate('location.hash')).toBe('')
       await first.send('Page.reload')
       await ready(first)
       expect(await first.evaluate('location.hash')).toBe('')

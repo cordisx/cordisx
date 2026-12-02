@@ -3,6 +3,7 @@ import {
   locateNativeModelSelectionControl,
   type NativeModelSelectionControl,
 } from './adapter/native-model-provider-seat.js'
+import { nativeModelProviderInteractionAllowed } from './adapter/native-model-provider-interaction.js'
 import { nativeSubmissionServiceTier, type SelectionSnapshot } from './native-model-provider-state.js'
 import { nativeReadControlSignature } from './native-provider-read-admission.js'
 import type { MutableNativeSubmitAuthority, NativeSubmissionScope } from './native-provider-selection-contracts.js'
@@ -14,13 +15,23 @@ export function nativeProviderSelectionAuthority(input: {
   readonly turnBusy: boolean
   readonly control: NativeModelSelectionControl | undefined
   readonly visibleTrigger: HTMLElement | undefined
+  readonly composer?: HTMLElement | undefined
+  readonly allowSubmitInertComposer?: boolean | undefined
 }): MutableNativeSubmitAuthority {
-  const { scope, state, turnBusy, control, visibleTrigger } = input
+  const { scope, state, turnBusy, control, visibleTrigger, composer } = input
+  // Reading the native selection is safe while Codex temporarily marks only
+  // this composer's layout inert during an already-initiated Send. Never use
+  // this fallback for selection mutations or across modal isolation.
+  const readControl = control ?? (input.allowSubmitInertComposer && composer?.isConnected
+      && visibleTrigger?.isConnected && composer.contains(visibleTrigger)
+      && nativeModelProviderInteractionAllowed(visibleTrigger, { allowSubmitInertComposer: true })
+    ? locateNativeModelSelectionControl(visibleTrigger)
+    : undefined)
   return {
     scope,
     idle: state.available && !turnBusy,
     serviceTier: nativeSubmissionServiceTier(state),
-    nativeControlSignature: nativeReadControlSignature(control),
+    nativeControlSignature: nativeReadControlSignature(readControl),
     ...(isModelReasoningEffort(state.reasoningEffort) ? { reasoningEffort: state.reasoningEffort } : {}),
     ...(state.modelProvider === undefined || state.model === undefined
       ? {}

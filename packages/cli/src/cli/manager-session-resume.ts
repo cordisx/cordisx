@@ -105,6 +105,12 @@ export class ManagerSessionResumeGrants {
     return grant !== undefined && this.parked(grant)
   }
 
+  /** Distinguish an absent recovery credential from an unconfirmed retirement. */
+  hasRecovery(id: string, cookie: string | undefined): boolean {
+    this.prune()
+    return this.authenticate(id, cookie) !== undefined
+  }
+
   issue(session: string): { readonly id: string; readonly cookie: string } {
     if (!idPattern.test(session) || this.sessions.has(session)) throw new Error('manager-resume-invalid')
     this.prune()

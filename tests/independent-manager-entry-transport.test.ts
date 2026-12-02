@@ -17,10 +17,9 @@ it('retries a lost entry exchange once with the same tab attempt', async () => {
   }
 })
 
-it('does not retry a denial, malformed response, or an exchange without a stable tab attempt', async () => {
+it('does not retry a malformed response or an exchange without a stable tab attempt', async () => {
   for (
     const options of [
-      { entryUnauthorized: true },
       { entryMalformed: true },
       { entryTransportFailures: 1, resumeAttemptUnavailable: true },
     ]
@@ -34,6 +33,18 @@ it('does not retry a denial, malformed response, or an exchange without a stable
       await test.manager.close()
       test.dom.window.close()
     }
+  }
+})
+
+it('does not bypass denial when a gateway refuses both the entry and direct access', async () => {
+  const test = fixture({ entryUnauthorized: true })
+  try {
+    expect(await test.manager.ready).toBe(false)
+    expect(test.fetch.mock.calls.filter(call => call[0] === '/api/session')).toHaveLength(2)
+    expect(test.win.location.hash).toBe('#' + entryToken)
+  } finally {
+    await test.manager.close()
+    test.dom.window.close()
   }
 })
 

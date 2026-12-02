@@ -5,18 +5,20 @@ first: older releases may not have the independent Manager command. Consult the
 [Host documentation index](https://raw.githubusercontent.com/cordisx/cordisx/main/.agents/docs/README.md)
 and the matching release's guides when a command or capability is absent.
 
-To open the independent management page when the selected profile has a running
-owner, use `cordisx manager` or `cordisx manager open --profile <id>`. The
-command requests the default browser and reuses or starts the profile's local
-management process; a successful request does not prove the page opened. The
+Open the local management address shown as `webOrigin` in service status or
+`webEntry` on service startup directly in a browser; it needs no temporary entry.
+To open it through the CLI when the selected profile has a running owner, use
+`cordisx web`, `cordisx manager` or `cordisx manager open --profile <id>`. The
+command requests the default browser; a successful request does not prove the page opened. The
 independent Manager is currently unavailable on Windows. The commands
 `cordisx manager start`, `cordisx manager status`, and
 `cordisx manager stop` control only that management process, accept
 `--profile <id>`, and do not stop the profile owner. The management process
 ends when its owner goes away. For a terminal without a browser,
-`cordisx manager open --print-url` explicitly prints a
-temporary local URL. Do not guess a port, disclose a one-time URL or token in
-chat, or make the management service reachable on the network. An open page is
+`cordisx manager open --print-url` prints the direct local address; an explicitly
+deployed network gateway may instead issue a temporary URL. Do not guess a port,
+disclose a temporary URL or token in chat, or expose the service to the network
+without a requested deployment. An open page is
 not proof that every plugin, operation, or client adapter is available.
 
 The installed CLI also supports `cordisx start --mode service` and

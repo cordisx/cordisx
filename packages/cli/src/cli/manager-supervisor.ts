@@ -337,6 +337,7 @@ export async function startServiceManager(input: {
           effectiveConfig: fingerprint(owner, deployment),
           managerOwnerFingerprint: fingerprint(owner),
           managerPublicOrigin: web.origin,
+          ...(web.directLocal ? { managerDirectOpen: true as const } : {}),
           managerOwnedByService: true,
         }
         await writeSupervisorState(paths, state).catch(async error =>
@@ -439,6 +440,7 @@ export async function serveManager(profile: string, deploymentFile?: string): Pr
     effectiveConfig: fingerprint(owner, deployment),
     managerOwnerFingerprint: fingerprint(owner),
     managerPublicOrigin: web.origin,
+    ...(web.directLocal ? { managerDirectOpen: true as const } : {}),
   }
   const control = await startSupervisorControlServer({
     socketPath: paths.socket,
@@ -502,14 +504,16 @@ export async function managerStatus(profile?: string): Promise<{ status: 'runnin
 
 export async function managerLink(profile?: string, deploymentFile?: string): Promise<string> {
   const { paths, state } = await ensureManager(profile, deploymentFile)
+  if (state.managerDirectOpen && state.managerPublicOrigin) return `${state.managerPublicOrigin}/`
   const link = await requestManagerLink(paths.socket, state.instanceToken, state.managerPublicOrigin)
   if (!link) throw new Error('MANAGER_LINK_UNAVAILABLE')
   return link
 }
 
-/** Return a private HTML filename, whose content is retired on exchange or expiry. */
+/** Return the direct local URL or a private entry for an explicitly deployed gateway. */
 export async function managerEntry(profile?: string, deploymentFile?: string): Promise<string> {
   const { paths, state } = await ensureManager(profile, deploymentFile)
+  if (state.managerDirectOpen && state.managerPublicOrigin) return `${state.managerPublicOrigin}/`
   const entry = await requestManagerEntry(paths.socket, state.instanceToken)
   if (!entry || !await validateManagerEntry(entry, path.join(paths.directory, 'entries'))) {
     throw new Error('MANAGER_ENTRY_UNAVAILABLE')
@@ -529,6 +533,7 @@ async function runningServiceWeb(profile?: string): Promise<{ paths: SupervisorP
 
 export async function serviceWebLink(profile?: string): Promise<string> {
   const { paths, state } = await runningServiceWeb(profile)
+  if (state.managerDirectOpen && state.managerPublicOrigin) return `${state.managerPublicOrigin}/`
   const link = await requestManagerLink(paths.socket, state.instanceToken, state.managerPublicOrigin)
   if (!link) throw new Error('MANAGER_LINK_UNAVAILABLE')
   return link
@@ -536,6 +541,7 @@ export async function serviceWebLink(profile?: string): Promise<string> {
 
 export async function serviceWebEntry(profile?: string): Promise<string> {
   const { paths, state } = await runningServiceWeb(profile)
+  if (state.managerDirectOpen && state.managerPublicOrigin) return `${state.managerPublicOrigin}/`
   const entry = await requestManagerEntry(paths.socket, state.instanceToken)
   if (!entry || !await validateManagerEntry(entry, path.join(paths.directory, 'entries'))) {
     throw new Error('MANAGER_ENTRY_UNAVAILABLE')

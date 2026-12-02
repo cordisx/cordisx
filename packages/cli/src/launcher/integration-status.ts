@@ -2,7 +2,13 @@ import { readFile, stat } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { type HomeConfig, type HomeConfigProvider, loadHomeConfig } from '../config/home-config.js'
-import { processIdentityStatus, readSupervisorState, supervisorPaths } from '../cli/supervisor-state.js'
+import {
+  clientSupervisorPaths,
+  processIdentityStatus,
+  readSupervisorState,
+  supervisorPaths,
+  type SupervisorState,
+} from '../cli/supervisor-state.js'
 import { agentBridgeBindingPath, codexLaunchRecordPath } from './agent-bridge-paths.js'
 import { claudeProfilePidPath, claudeProfileRoot, runningClaudeProfile } from './claude-desktop-process.js'
 import { type ClaudeDesktopBinding, claudeDesktopBindingPath } from './claude-host-sessions.js'
@@ -228,10 +234,20 @@ async function boundedProbe(probe: () => boolean | Promise<boolean>): Promise<bo
 
 /** The Codex host's liveness, from the supervisor state its launch writes. */
 async function codexHostState(homeDir: string, profileId: string): Promise<'running' | 'stopped' | 'unknown'> {
-  const state = await readSupervisorState(supervisorPaths(homeDir, 'codex', profileId))
-  if (state === undefined) return 'unknown'
-  if (state.hostPid === undefined || state.hostProcessStartedAt === undefined) return 'stopped'
-  return (await processIdentityStatus(state.hostPid, state.hostProcessStartedAt)) === 'alive' ? 'running' : 'stopped'
+  const [legacy, client] = await Promise.all([
+    readSupervisorState(supervisorPaths(homeDir, 'codex', profileId)),
+    readSupervisorState(clientSupervisorPaths(homeDir, 'codex', profileId)),
+  ])
+  const states = [legacy, client].filter((state): state is SupervisorState =>
+    state !== undefined && state.appId === 'codex' && state.profileId === profileId
+  )
+  if (states.length === 0) return 'unknown'
+  const checks = await Promise.all(states.map(async state => {
+    if (state.hostPid === undefined || state.hostProcessStartedAt === undefined) return 'unknown' as const
+    return await processIdentityStatus(state.hostPid, state.hostProcessStartedAt)
+  }))
+  if (checks.includes('alive')) return 'running'
+  return checks.includes('unknown') ? 'unknown' : 'stopped'
 }
 
 const startCommand = (app: IntegrationApp, profileId: string | undefined): string =>
