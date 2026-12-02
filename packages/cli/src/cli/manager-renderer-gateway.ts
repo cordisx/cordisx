@@ -66,6 +66,19 @@ export function createManagerRendererGatewayAuthenticator(input: {
   const read = input.readState ?? readSupervisorStateResult
   const identify = input.identify ?? processIdentityStatus
   const ping = input.ping ?? requestSupervisorPing
+  let selfIdentity: { readonly startedAt: string; readonly check: Promise<boolean> } | undefined
+  const alive = async (proof: ManagerRendererGatewayProof): Promise<boolean> => {
+    if (proof.pid !== process.pid) return await identify(proof.pid, proof.processStartedAt) === 'alive'
+    // Cache only a successfully verified identity for this process. Its PID
+    // and start time cannot change while this authenticator is executing.
+    // The state, token and control socket are still checked for every call.
+    if (selfIdentity?.startedAt === proof.processStartedAt) return await selfIdentity.check
+    const check = identify(proof.pid, proof.processStartedAt).then(value => value === 'alive', () => false)
+    selfIdentity = { startedAt: proof.processStartedAt, check }
+    const result = await check
+    if (!result && selfIdentity?.check === check) selfIdentity = undefined
+    return result
+  }
   const matches = (state: SupervisorState, proof: ManagerRendererGatewayProof): boolean =>
     state.appId === 'manager' && state.profileId === input.profileId && state.phase === 'ready'
     && (state.managerOwnerFingerprint ?? state.effectiveConfig) === expectedConfig && state.pid === proof.pid
@@ -76,11 +89,11 @@ export function createManagerRendererGatewayAuthenticator(input: {
       if (!validProof(proof)) return false
       const initial = await read(paths)
       if (initial.status !== 'valid' || !matches(initial.state, proof)) return false
-      if (await identify(proof.pid, proof.processStartedAt) !== 'alive') return false
+      if (!await alive(proof)) return false
       if (!await ping(paths.socket, proof.instanceToken)) return false
       const current = await read(paths)
       if (current.status !== 'valid' || !matches(current.state, proof)) return false
-      return await identify(proof.pid, proof.processStartedAt) === 'alive'
+      return await alive(proof)
     } catch {
       return false
     }

@@ -10,6 +10,13 @@ export class StandaloneRuntimeBundleCache {
   private runtime: { readonly path: string; readonly value: Promise<string> } | undefined
   private closed = false
 
+  /** Start compiling immutable Host code without creating a renderer session. */
+  async prewarm(runtimeImport: string): Promise<void> {
+    if (!path.isAbsolute(runtimeImport)) throw new Error('standalone-runtime-bundle-unavailable')
+    await this.sharedRuntime(runtimeImport)
+    if (this.closed) throw new Error('standalone-runtime-bundle-unavailable')
+  }
+
   async compose(source: string, runtimeImport: string): Promise<string> {
     const header = 'import { installCordisX, installCordisXComposition } from ' + JSON.stringify(runtimeImport)
     if (this.closed || !path.isAbsolute(runtimeImport) || !source.startsWith(header + '\n')) {
