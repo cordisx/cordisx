@@ -119,4 +119,15 @@ describe('queued native request boundary', () => {
       ),
     ).toBe(false)
   })
+
+  it('offers only the one-newline native steer representation as an alternate payload', async () => {
+    const initial = message()
+    const steer = { ...initial, method: 'turn/steer', params: { ...initial.params, expectedTurnId: 'turn-a' } }
+    delete (steer.params as { model?: string }).model
+    steer.params.input[0]!.text = 'hello\n\n'
+    const parsed = inspectNativeQueueWire(steer)
+    expect(parsed.newlinePayloadDigest).toBe(await nativeQueuePayloadDigest('hello\n', { prompt: 'hello\n' }))
+    expect(parsed.newlinePayloadDigest).not.toBe(await nativeQueuePayloadDigest('hello', { prompt: 'hello' }))
+    expect(inspectNativeQueueWire({ ...steer, method: 'turn/start' }).newlinePayloadDigest).toBeUndefined()
+  })
 })

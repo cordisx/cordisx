@@ -107,6 +107,26 @@ describe('queued native dispatch', () => {
     expect(f.desktopCalls.get('request')).toEqual({ queue: true, method: 'turn/steer', expectedTurnId: 'turn-a' })
   })
 
+  it('forwards exactly the authorized text after the native builder adds a newline', async () => {
+    const f = fixture()
+    f.controlCall.mockImplementation(async (kind: string) =>
+      kind === 'queue-reserve'
+        ? {
+          selection: { threadId: 'thread', providerId: 'provider', model: 'model' },
+          abandonToken: 'b'.repeat(43),
+          stripFinalNewline: true,
+        }
+        : true
+    )
+    const initial = request()
+    initial.params.input[0]!.text = 'hello\n\n'
+    const steer = { ...initial, method: 'turn/steer', params: { ...initial.params, expectedTurnId: 'turn-a' } }
+    expect(await dispatchNativeQueue(steer, f)).toBe(true)
+    const forwarded = JSON.parse(f.forwardNative.mock.calls[0]![0] as unknown as string)
+    expect(forwarded.params.input[0].text).toBe('hello\n')
+    expect(f.controlCall.mock.calls[0]?.[1]).toHaveProperty('newlinePayloadDigest')
+  })
+
   it('reports an uncertain result if native steer did not acknowledge the authorized turn', () => {
     const operation = { queue: true, method: 'turn/steer', expectedTurnId: 'turn-a' }
     const good = { id: 'request', result: { turnId: 'turn-a' } }

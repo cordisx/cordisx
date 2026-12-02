@@ -108,10 +108,11 @@ export class NativeQueueAuthority<Scope, Lease extends { serviceFingerprint: str
     readonly queueId: string
     readonly payloadDigest: string
     readonly contextDigest?: string
+    readonly newlinePayloadDigest?: string
     readonly requestId: string | number
     readonly kind?: 'queue' | 'steer'
     readonly expectedTurnId?: string
-  }): Promise<{ selection: NativeQueueReplaySelection; abandonToken: string }>
+  }): Promise<{ selection: NativeQueueReplaySelection; abandonToken: string; stripFinalNewline?: true }>
   /** A true result is only valid for the immediate dispatch of this request. */
   authorize(requestId: string | number): Promise<boolean>
   /** Only the authenticated intermediary may attest that it attempted no native write. */

@@ -482,6 +482,7 @@ export class NativeQueueAuthority {
     threadId,
     queueId,
     payloadDigest,
+    newlinePayloadDigest,
     contextDigest = EMPTY_CONTEXT_DIGEST,
     requestId,
     kind = 'queue',
@@ -492,6 +493,8 @@ export class NativeQueueAuthority {
       typeof ticket !== 'string' || !TOKEN.test(ticket) || !opaque(threadId) || !opaque(queueId)
       || typeof payloadDigest !== 'string' || !HASH.test(payloadDigest) || !['queue', 'steer'].includes(kind)
       || typeof contextDigest !== 'string' || !HASH.test(contextDigest)
+      || newlinePayloadDigest !== undefined && (kind !== 'steer' || typeof newlinePayloadDigest !== 'string'
+          || !HASH.test(newlinePayloadDigest))
       || (kind === 'steer' ? !opaque(expectedTurnId) : expectedTurnId !== undefined)
     ) throw unavailable()
     const key = requestKey(requestId)
@@ -500,8 +503,11 @@ export class NativeQueueAuthority {
     let lease
     try {
       const record = await readRecord(this.directory, ticket)
+      const exactPayload = sameHash(record.payloadDigest, payloadDigest)
+      const stripFinalNewline = !exactPayload && kind === 'steer'
+        && sameHash(record.payloadDigest, newlinePayloadDigest)
       if (
-        !sameHash(record.rowHash, rowHash(threadId, queueId)) || !sameHash(record.payloadDigest, payloadDigest)
+        !sameHash(record.rowHash, rowHash(threadId, queueId)) || !exactPayload && !stripFinalNewline
         || !sameHash(record.contextDigest, contextDigest)
         || record.kind !== kind || kind === 'steer' && !sameHash(record.turnHash, sha(expectedTurnId))
         || Date.now() >= record.expiresAt
@@ -535,7 +541,7 @@ export class NativeQueueAuthority {
         ticket,
         threadId,
         queueId,
-        payloadDigest,
+        payloadDigest: record.payloadDigest,
         picked,
         owner: currentOwner,
         serviceFingerprint: record.serviceFingerprint,
@@ -557,7 +563,11 @@ export class NativeQueueAuthority {
       entry.timer.unref?.()
       this.#reservations.set(key, entry)
       lease = undefined
-      return { selection: entry.picked, abandonToken: entry.claimId }
+      return {
+        selection: entry.picked,
+        abandonToken: entry.claimId,
+        ...(stripFinalNewline ? { stripFinalNewline } : {}),
+      }
     } finally {
       this.#reserving.delete(key)
       if (lease != null) await this.#disposeTransient(lease)

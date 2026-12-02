@@ -45,6 +45,7 @@ export async function dispatchNativeQueue(message, ports) {
         !original.marked || source.id !== message.id || source.method !== message.method
         || original.token !== parsed.token || original.threadId !== parsed.threadId
         || original.queueId !== parsed.queueId || original.payloadDigest !== parsed.payloadDigest
+        || original.newlinePayloadDigest !== parsed.newlinePayloadDigest
         || original.contextDigest !== parsed.contextDigest
         || original.kind !== parsed.kind || original.expectedTurnId !== parsed.expectedTurnId
       ) throw new Error('Queued request changed during preparation')
@@ -65,6 +66,7 @@ export async function dispatchNativeQueue(message, ports) {
       queueId: parsed.queueId,
       payloadDigest: parsed.payloadDigest,
       contextDigest: parsed.contextDigest,
+      ...(parsed.newlinePayloadDigest === undefined ? {} : { newlinePayloadDigest: parsed.newlinePayloadDigest }),
       requestId: message.id,
       ...(parsed.kind === 'steer' ? { kind: 'steer', expectedTurnId: parsed.expectedTurnId } : {}),
     })
@@ -72,6 +74,8 @@ export async function dispatchNativeQueue(message, ports) {
     if (
       !prepared || prepared.selection?.threadId !== parsed.threadId
       || typeof prepared.abandonToken !== 'string' || !/^[A-Za-z0-9_-]{43}$/u.test(prepared.abandonToken)
+      || prepared.stripFinalNewline !== undefined
+        && (prepared.stripFinalNewline !== true || parsed.newlinePayloadDigest === undefined)
       || !validNativeQueueTurn(ports.originalMessage ?? message, prepared.selection.model)
       || message.params.model != null && message.params.model !== prepared.selection.model
     ) throw new Error('Queued request changed')
@@ -79,6 +83,7 @@ export async function dispatchNativeQueue(message, ports) {
     if (await ports.tracking.pinQueue() !== true) throw new Error('Queued execution settings changed')
     pinned = true
     const params = message.params
+    if (prepared.stripFinalNewline === true) params.input[0].text = params.input[0].text.slice(0, -1)
     if (Object.keys(parsed.cleanMetadata).length) params.responsesapiClientMetadata = parsed.cleanMetadata
     else delete params.responsesapiClientMetadata
     if (parsed.kind === 'queue') params.model = prepared.selection.model

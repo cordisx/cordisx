@@ -155,6 +155,28 @@ describe('native queue authority', () => {
     await authority.close()
   })
 
+  it('claims the authorized payload when the native steer adds exactly one final newline', async () => {
+    const { state, create } = fixture()
+    state.thread.idle = false
+    state.thread.activeTurnId = 'turn-a'
+    const authority = create()
+    const { admission } = await authority.prepare(scope, { kind: 'steer', threadId, textDigest, payloadDigest })
+    const { ticket } = await authority.bind(scope, admission, threadId, queueId, payloadDigest, textDigest)
+    const request = {
+      ...reservation(ticket),
+      kind: 'steer' as const,
+      expectedTurnId: 'turn-a',
+      payloadDigest: 'd'.repeat(64),
+      newlinePayloadDigest: payloadDigest,
+    }
+    await expect(authority.reserve({ ...request, newlinePayloadDigest: 'e'.repeat(64) })).rejects.toThrow('unavailable')
+    const reservationResult = await authority.reserve(request)
+    expect(reservationResult.stripFinalNewline).toBe(true)
+    expect(await authority.authorize(request.requestId)).toBe(true)
+    await authority.complete(request.requestId)
+    await authority.close()
+  })
+
   it.each(['queue', 'steer'] as const)(
     'requires the current native provider and model before admitting %s',
     async kind => {

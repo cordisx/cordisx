@@ -58,6 +58,7 @@ async function compose(input: {
   readonly browserPreview?: string
   readonly additionalContext?: Record<string, { kind: string; value: string }>
   readonly unsynchronized?: boolean
+  readonly wireAppendsNewline?: boolean
   readonly steer?: boolean
 }) {
   const root = await mkdtemp(path.join(os.tmpdir(), 'cordisx-queue-composition-'))
@@ -317,7 +318,11 @@ async function compose(input: {
       params: {
         threadId,
         clientUserMessageId: request.message.id,
-        input: [{ type: 'text', text: request.message.text, text_elements: [] }],
+        input: [{
+          type: 'text',
+          text: request.message.text + (input.wireAppendsNewline ? '\n' : ''),
+          text_elements: [],
+        }],
         responsesapiClientMetadata: wireMetadata,
         ...(input.steer ? { expectedTurnId: 'active-turn' } : {}),
         ...(input.additionalContext === undefined ? {} : { additionalContext: input.additionalContext }),
@@ -504,6 +509,29 @@ it('forwards a verified follow-up after a stale native synchronization', async (
     const first = JSON.parse(await fixture.read())
     expect(first.result?.received, JSON.stringify({ error: first.error, ...(await fixture.diagnostic()) }))
       .toMatchObject({ threadId, expectedTurnId: 'active-turn', additionalContext })
+  } finally {
+    await fixture.close()
+  }
+})
+
+it('forwards the original row when Desktop appends a newline to a verified follow-up', async () => {
+  const additionalContext = { selected_page: { kind: 'opaque', value: 'original page' } }
+  const fixture = await compose({
+    builderAddsClientType: true,
+    steer: true,
+    unsynchronized: true,
+    additionalContext,
+    wireAppendsNewline: true,
+  })
+  try {
+    const first = JSON.parse(await fixture.read())
+    expect(first.result?.received, JSON.stringify({ error: first.error, ...(await fixture.diagnostic()) }))
+      .toMatchObject({
+        threadId,
+        expectedTurnId: 'active-turn',
+        additionalContext,
+        input: [{ type: 'text', text: queuedText }],
+      })
   } finally {
     await fixture.close()
   }

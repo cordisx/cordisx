@@ -42,6 +42,12 @@ export function inspectNativeQueueWire(message) {
   const canonical = nativeQueueCanonicalPayload(item.text, cleanMetadata)
   const canonicalContext = nativeQueueCanonicalContext(params.additionalContext)
   if (canonical === undefined || canonicalContext === undefined) throw new Error('Invalid queued payload')
+  // Some Desktop steer builders append one LF after the queued row text. The
+  // authority may accept that representation only when removing precisely one
+  // LF yields the original authorized payload; the forwarded text is restored.
+  const withoutFinalNewline = kind === 'steer' && item.text.endsWith('\n')
+    ? nativeQueueCanonicalPayload(item.text.slice(0, -1), cleanMetadata)
+    : undefined
   return {
     marked: true,
     kind,
@@ -50,6 +56,9 @@ export function inspectNativeQueueWire(message) {
     threadId: params.threadId,
     queueId: params.clientUserMessageId,
     payloadDigest: createHash('sha256').update(canonical).digest('hex'),
+    ...(withoutFinalNewline === undefined ? {} : {
+      newlinePayloadDigest: createHash('sha256').update(withoutFinalNewline).digest('hex'),
+    }),
     contextDigest: createHash('sha256').update(canonicalContext).digest('hex'),
     cleanMetadata,
   }
