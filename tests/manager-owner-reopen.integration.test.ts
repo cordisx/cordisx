@@ -39,7 +39,7 @@ it.skipIf(process.platform === 'win32')(
       const response = await fetch(`${url.origin}/api/session`, {
         method: 'POST',
         headers: { origin: url.origin, 'content-type': 'application/json' },
-        body: JSON.stringify({ token: url.hash.slice(1) }),
+        body: JSON.stringify({ direct: true, resume: true }),
       })
       expect(response.status).toBe(200)
       return (await response.json() as { token: string }).token
@@ -65,6 +65,7 @@ it.skipIf(process.platform === 'win32')(
       rpc = await owner('old')
       managerAttempted = true
       const oldUrl = await link()
+      expect(oldUrl.hash).toBe('')
       const oldToken = await exchange(oldUrl)
       const paths = managerRendererGatewayPaths(homeDir, 'default')
       const oldManager = (await readSupervisorState(paths))!
@@ -85,7 +86,8 @@ it.skipIf(process.platform === 'win32')(
         false,
       )
       expect(secondUrl.origin).toBe(newUrl.origin)
-      expect(secondUrl.hash === newUrl.hash).toBe(false)
+      expect(newUrl.hash).toBe('')
+      expect(secondUrl.hash).toBe('')
       const oldSession = await fetch(`${newUrl.origin}/api/state`, {
         headers: { authorization: `Bearer ${oldToken}` },
       })
