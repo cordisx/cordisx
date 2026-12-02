@@ -70,7 +70,7 @@ export class NativeProviderSelectionClient {
 
   constructor(
     private readonly channel: NativeProviderSelectionCommandChannel,
-    private readonly authority: () => MutableNativeSubmitAuthority,
+    private readonly authority: (allowSubmitInertComposer?: boolean) => MutableNativeSubmitAuthority,
     private readonly rejected: (reason: NativeSubmissionRejection) => void,
     private readonly synchronizeEffective: (
       selection: NativeProviderSelection,
@@ -489,7 +489,7 @@ export class NativeProviderSelectionClient {
     descriptor: NativeSubmissionOrchestratorDescriptor,
   ): Promise<NativeSubmitHookResult> => {
     if (this.disposed) return { allow: false }
-    let before = this.authority()
+    let before = this.authority(true)
     const lifetime = this.lifetimeGeneration
     const projectionGeneration = this.projectionGeneration
     const actionIntent =
@@ -515,7 +515,7 @@ export class NativeProviderSelectionClient {
         this.notice('submission-rejected')
         return { allow: false }
       }
-      before = this.authority()
+      before = this.authority(true)
     }
     if (pending !== undefined && this.admission !== undefined) return { allow: false }
     const sequence = ++this.operationSequence
@@ -589,7 +589,7 @@ export class NativeProviderSelectionClient {
       }
       if (prepared.status === 'allow-original' && pending === undefined) {
         cancelId = prepared.operationToken
-        const live = this.authority()
+        const live = this.authority(true)
         const effective = this.projection.effective
         const valid = effectiveSend && this.admission === sequence && validToken(prepared.operationToken)
           && prepared.projection === undefined && prepared.continuation === undefined

@@ -154,13 +154,15 @@ export class CodexDesktopNativeModelProviderTransport implements ProviderSelecti
     this.visibleThreadId = currentThreadId(document, this.composer)
     this.selectionClient = new NativeProviderSelectionClient(
       commandChannel,
-      () =>
+      (allowSubmitInertComposer = false) =>
         nativeProviderSelectionAuthority({
           scope: this.currentSubmissionScope(),
           state: this.state,
           turnBusy: this.turnBusy,
           control: this.modelControl(),
           visibleTrigger: this.visibleTrigger,
+          composer: this.composer,
+          allowSubmitInertComposer,
         }),
       reason => this.publishPatch({ submissionError: reason }),
       async (selection, submittedEffort) => {

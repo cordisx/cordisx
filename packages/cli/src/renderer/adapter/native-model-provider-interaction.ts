@@ -1,5 +1,8 @@
 /** Native modal isolation affects interaction, not the lifetime of the Composer seat. */
-export function nativeModelProviderInteractionAllowed(element: HTMLElement | null): boolean {
+export function nativeModelProviderInteractionAllowed(
+  element: HTMLElement | null,
+  options: Readonly<{ allowSubmitInertComposer?: boolean }> = {},
+): boolean {
   function isCurrentStartupDialog(dialog: HTMLElement): boolean {
     const view = dialog.ownerDocument.defaultView as
       | (Window & {
@@ -15,8 +18,19 @@ export function nativeModelProviderInteractionAllowed(element: HTMLElement | nul
   }
 
   if (!element?.isConnected) return false
+  let ignoredComposerInert = false
+  const composer = element.closest('[data-codex-composer-root][data-composer-placement]')
   for (let ancestor: HTMLElement | null = element; ancestor; ancestor = ancestor.parentElement) {
-    if (ancestor.hasAttribute('inert')) return false
+    if (ancestor.hasAttribute('inert')) {
+      // Codex temporarily disables its own composer layout while an already
+      // initiated Send awaits admission. This exception is only for reading
+      // that same composer's control; visible modal isolation still applies.
+      const submitInert = options.allowSubmitInertComposer === true && !ignoredComposerInert && composer !== null
+        && ancestor.hasAttribute('data-composer-layout') && ancestor.getAttribute('role') === 'presentation'
+        && ancestor.closest('[data-codex-composer-root][data-composer-placement]') === composer
+      if (!submitInert) return false
+      ignoredComposerInert = true
+    }
     if (ancestor.getAttribute('aria-hidden') === 'true' && ancestor.dataset.cordisxModelProviderHidden !== 'true') {
       return false
     }
