@@ -49,6 +49,7 @@ it('runs the production CLI and installed backend without Desktop, then reaps bo
   const bindingPath = path.join(home, 'run', 'model-api', profile, 'server.json')
   const backends = new Map<number, string>()
   const owners = new Map<number, string>()
+  const buildHelpers = new Map<number, string>()
   let restrictedDirectory: string | undefined
   const rememberBackend = async (pid: number) => {
     const startedAt = await processStartIdentity(pid)
@@ -163,7 +164,13 @@ it('runs the production CLI and installed backend without Desktop, then reaps bo
     const ps = await run('/bin/ps', ['-axo', 'pid=,ppid=,comm='])
     const children = ps.stdout.trim().split('\n').map(line => line.trim().match(/^(\d+)\s+(\d+)\s+(.+)$/))
       .filter(row => row?.[2] === String(ready.pid))
-    expect(children.map(row => Number(row?.[1]))).toEqual([result.pid])
+    expect(children.map(row => Number(row?.[1]))).toContain(result.pid)
+    for (const child of children.filter(row => Number(row?.[1]) !== result.pid)) {
+      expect(path.basename(child?.[3] ?? '')).toBe('esbuild')
+      const pid = Number(child?.[1])
+      const startedAt = await processStartIdentity(pid)
+      if (startedAt !== undefined) buildHelpers.set(pid, startedAt)
+    }
     expect((await fetch(`http://127.0.0.1:${result.port}/health`, { headers })).status).toBe(401)
 
     const disabled = JSON.parse(
@@ -187,6 +194,9 @@ it('runs the production CLI and installed backend without Desktop, then reaps bo
     owners.set(restarted.pid, restartedOwner!.processStartedAt)
     expect(() => process.kill(ready.pid, 0)).toThrow(/ESRCH/)
     expect(() => process.kill(reenabled.pid, 0)).toThrow(/ESRCH/)
+    for (const [pid, startedAt] of buildHelpers) {
+      await expect.poll(async () => await processIdentityStatus(pid, startedAt), { timeout: 2_000 }).toBe('dead')
+    }
     const afterRestart = await response(restarted.modelApiUrl)
     expect(afterRestart.output_text).toBe('local fixture')
     await rememberBackend(afterRestart.pid)
