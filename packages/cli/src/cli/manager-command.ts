@@ -31,7 +31,7 @@ export async function runManagerCommand(args: readonly string[]): Promise<void> 
   if (args.includes('--help') || args.includes('-h')) {
     console.log('Usage: cordisx manager [open|start|status|stop] [--profile <id>] [--deployment <file>] [--print-url]')
     console.log('Open or control the independent manager for an existing running profile owner.')
-    console.log('--print-url prints a private one-time URL locally instead of opening the browser.')
+    console.log('--print-url prints the URL locally instead of opening the browser.')
     console.log('--deployment selects an explicit LAN or remote ingress configuration when starting the Manager.')
     return
   }
@@ -71,7 +71,7 @@ export async function runManagerCommand(args: readonly string[]): Promise<void> 
   }
   if (printUrl) {
     const link = await managerLink(profile, deployment)
-    console.log(`Private one-time manager URL (share only with the device being authorized): ${link}`)
+    console.log(new URL(link).hash ? `Private one-time manager URL: ${link}` : `CordisX manager URL: ${link}`)
     return
   }
   const entry = await managerEntry(profile, deployment)

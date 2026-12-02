@@ -24,9 +24,10 @@ instance that itself owns the selected scope must be stopped before switching
 that scope to an independent service.
 
 The service starts CordisX Web by default. When Web is ready, the
-`start --mode service` output includes a `webEntry`; open that local entry in a
-browser within 60 seconds. Run the same start command again to obtain a fresh
-entry. To disable Web, set `CORDISX_WEB_ENABLED=0` before service startup.
+`start --mode service` output includes `webOrigin` and `webEntry`; open the
+local address directly in a browser. It does not need a temporary entry link.
+`cordisx web` is an optional shortcut to open the same page. To disable Web,
+set `CORDISX_WEB_ENABLED=0` before service startup.
 For an HTTPS entry accessible from another device, use the
 [Web network deployment configuration](independent-manager.md#optional-network-deployment).
 

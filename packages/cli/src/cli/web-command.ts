@@ -5,7 +5,7 @@ import { serviceWebEntry, serviceWebLink } from './manager-supervisor.js'
 export async function runWebCommand(args: readonly string[]): Promise<void> {
   if (args.includes('--help') || args.includes('-h')) {
     console.log('Usage: cordisx web [open] [--profile <id>] [--print-url]')
-    console.log('Open CordisX Web for a running service; --print-url prints a private one-time link.')
+    console.log('Open CordisX Web for a running service; --print-url prints its URL.')
     return
   }
   let offset = 0
@@ -19,7 +19,7 @@ export async function runWebCommand(args: readonly string[]): Promise<void> {
   }
   if (printUrl) {
     const link = await serviceWebLink(profile)
-    console.log(`Private one-time CordisX Web URL (share only with the device being authorized): ${link}`)
+    console.log(new URL(link).hash ? `Private one-time CordisX Web URL: ${link}` : `CordisX Web URL: ${link}`)
     return
   }
   await openManagerBrowser(await serviceWebEntry(profile))

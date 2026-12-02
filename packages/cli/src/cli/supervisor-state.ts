@@ -33,6 +33,8 @@ export interface SupervisorState {
   readonly managerOwnerFingerprint?: string
   /** Browser-facing Manager origin, separate from its local owner listener. */
   readonly managerPublicOrigin?: string
+  /** The local gateway accepts a browser directly without a separate entry. */
+  readonly managerDirectOpen?: true
   /** The Manager gateway shares the service owner's process and lifetime. */
   readonly managerOwnedByService?: boolean
   /** Separate detached group launched by the supervisor, when Host startup reached spawn. */
@@ -177,6 +179,9 @@ function validState(value: unknown): value is SupervisorState {
       || typeof item.managerOwnerFingerprint === 'string' && /^[a-f0-9]{64}$/u.test(item.managerOwnerFingerprint))
     && (item.managerPublicOrigin === undefined
       || typeof item.managerPublicOrigin === 'string' && isManagerBrowserOrigin(item.managerPublicOrigin))
+    && (item.managerDirectOpen === undefined || item.managerDirectOpen === true
+        && typeof item.managerPublicOrigin === 'string'
+        && /^http:\/\/127\.0\.0\.1:\d+$/u.test(item.managerPublicOrigin))
     && (item.managerOwnedByService === undefined || item.managerOwnedByService === true)
     && (item.hostPid === undefined || (Number.isSafeInteger(item.hostPid) && (item.hostPid as number) > 0))
     && (item.hostProcessStartedAt === undefined || typeof item.hostProcessStartedAt === 'string')

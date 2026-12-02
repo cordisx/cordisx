@@ -33,7 +33,9 @@ const entryStorageKey = 'cordisx-manager-entry-attempt'
 class ManagerSessionTransportError extends Error {}
 class ManagerReconnectRequiredError extends Error {}
 class ManagerEntryTransportError extends Error {}
+class ManagerEntryDeniedError extends Error {}
 class ManagerResumeTransportError extends Error {}
+class ManagerResumeExpiredError extends Error {}
 class ManagerOpenUnavailableError extends Error {}
 class ManagerOpenTransportError extends Error {}
 class ManagerBootstrapTransportError extends Error {}
@@ -244,6 +246,14 @@ export function startStandaloneManager(input: {
       ) transportFailure(new Error('manager-upstream-unavailable'))
       const openUnavailable = path === '/api/renderer/open' && response.status === 503
       const reconnectRequired = path === '/api/renderer/session' && response.status === 409
+      if (path === '/api/session' && response.status === 401) throw new ManagerEntryDeniedError()
+      if (path.startsWith('/api/session/resume/') && response.status === 401) {
+        const detail: unknown = await response.clone().json().catch(() => undefined)
+        if (
+          detail && typeof detail === 'object' && !Array.isArray(detail)
+          && Object.keys(detail).length === 1 && (detail as Record<string, unknown>).error === 'RESUME_EXPIRED'
+        ) throw new ManagerResumeExpiredError()
+      }
       if (
         (!response.ok && !(allowPending && response.status === 409) && !openUnavailable && !reconnectRequired)
         || closed || timeout.signal.aborted
@@ -533,16 +543,43 @@ export function startStandaloneManager(input: {
       const attempt = isEntry ? entryAttempt() : undefined
       const recoveryAttempt = !isEntry && previousResume ? resumeAttempt(previousResume) : undefined
       resumeRetrySafe = recoveryAttempt !== undefined
-      const exchanged = isEntry
-        ? await exchangeEntry(entryToken, attempt)
-        : entryToken !== '' || previousResume === undefined
-        ? undefined
-        : await bounded(
-          resumeSession(previousResume, recoveryAttempt),
-          lifetime.signal,
-          resumeMilliseconds,
-          new ManagerResumeTransportError('manager-resume-timeout'),
-        )
+      let usedDirect = false
+      const direct = async () => {
+        usedDirect = true
+        const attempt = entryAttempt()
+        const payload = { direct: true, resume: true, ...(attempt ? { attempt } : {}) }
+        try {
+          return await post('/api/session', payload, undefined, true)
+        } catch (error) {
+          if (attempt === undefined || !(error instanceof ManagerEntryTransportError)) throw error
+          await bounded(new Promise(resolve => setTimeout(resolve, 100)), lifetime.signal, 1_000)
+          return await post('/api/session', payload, undefined, true)
+        }
+      }
+      let exchanged: Record<string, unknown>
+      if (isEntry) {
+        try {
+          exchanged = await exchangeEntry(entryToken, attempt)
+        } catch (error) {
+          if (!(error instanceof ManagerEntryDeniedError)) throw error
+          exchanged = await direct()
+        }
+      } else if (previousResume === undefined) {
+        exchanged = await direct()
+      } else {
+        try {
+          exchanged = await bounded(
+            resumeSession(previousResume, recoveryAttempt),
+            lifetime.signal,
+            resumeMilliseconds,
+            new ManagerResumeTransportError('manager-resume-timeout'),
+          )
+        } catch (error) {
+          if (!(error instanceof ManagerResumeExpiredError)) throw error
+          forgetResumeId()
+          exchanged = await direct()
+        }
+      }
       if (!exchanged || typeof exchanged.token !== 'string' || !tokenPattern.test(exchanged.token)) {
         throw new Error('manager-session-invalid')
       }
@@ -558,8 +595,8 @@ export function startStandaloneManager(input: {
         // Keep the bootstrap in the fragment until exchange succeeds, then
         // remove it before starting any owner operation.
         browser.history.replaceState(null, '', `${url.pathname}${url.search}`)
-        forgetEntryAttempt()
       }
+      if (isEntry || usedDirect) forgetEntryAttempt()
       // The server retires the prior recovery cookie on the first authorized
       // request. Accept that Set-Cookie without sending cookies to other APIs.
       const opened = record(await post('/api/renderer/open', {}, sessionToken, recoveryAttempt !== undefined), [

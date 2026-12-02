@@ -37,6 +37,7 @@ export function deferred<T>() {
 
 export function fixture(input: {
   readonly browserOrigin?: string
+  readonly direct?: boolean
   readonly secureContext?: boolean
   readonly noServiceWorker?: boolean
   readonly invalidSessionAt?: number
@@ -50,6 +51,7 @@ export function fixture(input: {
   readonly exchangeGate?: Promise<void>
   readonly entryTransportFailures?: number
   readonly entryUnauthorized?: boolean
+  readonly directFallback?: boolean
   readonly entryMalformed?: boolean
   readonly openFailure?: { readonly status: number; readonly body: unknown }
   readonly openTransportFailure?: 'fetch' | 'body'
@@ -67,6 +69,7 @@ export function fixture(input: {
   readonly resumePendingResponses?: number
   readonly resumePendingDelay?: number
   readonly resumeUnauthorized?: boolean
+  readonly resumeExpired?: boolean
   readonly resumeAttemptUnavailable?: boolean
   readonly issueResume?: boolean
   readonly controlledPoll?: boolean
@@ -79,10 +82,10 @@ export function fixture(input: {
   readonly credentialFailure?: boolean
 } = {}) {
   const dom = new JSDOM('<!doctype html><html><body></body></html>', {
-    url: `${origin}/?host=1${input.resume ? '' : `#${entryToken}`}`,
+    url: `${origin}/?host=1${input.resume || input.direct ? '' : `#${entryToken}`}`,
   })
   if (input.browserOrigin) {
-    dom.reconfigure({ url: input.browserOrigin + '/?host=1' + (input.resume ? '' : '#' + entryToken) })
+    dom.reconfigure({ url: input.browserOrigin + '/?host=1' + (input.resume || input.direct ? '' : '#' + entryToken) })
   }
   const win = dom.window
   if (input.secureContext !== undefined) {
@@ -141,7 +144,10 @@ export function fixture(input: {
         entryTransportFailures--
         return Promise.reject(new Error('interrupted entry exchange'))
       }
-      if (input.entryUnauthorized) return Promise.resolve(new Response('{}', { status: 401 }))
+      const requestBody = JSON.parse(String(options.body)) as { direct?: boolean }
+      if (input.entryUnauthorized && !(input.directFallback && requestBody.direct === true)) {
+        return Promise.resolve(new Response('{}', { status: 401 }))
+      }
       if (input.entryMalformed) return Promise.resolve(new Response('{}'))
       const result = response({ token: sessionToken, ...(input.issueResume ? { resumeId: 'f'.repeat(64) } : {}) })
       return input.exchangeGate
@@ -157,6 +163,7 @@ export function fixture(input: {
         return Promise.reject(new Error('interrupted recovery response'))
       }
       if (input.resumeUnauthorized) return Promise.resolve(new Response('{}', { status: 401 }))
+      if (input.resumeExpired) return Promise.resolve(new Response('{"error":"RESUME_EXPIRED"}', { status: 401 }))
       if (input.resumeGate) {
         return Promise.race([
           input.resumeGate.then(() => response({ token: sessionToken, resumeId: 'f'.repeat(64) })),

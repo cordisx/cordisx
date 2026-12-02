@@ -17,6 +17,8 @@ import type { ManagerRecoveryStore } from './manager-recovery-store.js'
 import { listenManagerWeb } from './manager-web-listener.js'
 import { makeManagerSessionRoom } from './manager-web-session-capacity.js'
 import { ManagerBootstrapEntries } from './manager-bootstrap-entries.js'
+import { ManagerDirectSessionAttempts } from './manager-direct-session-attempts.js'
+import { createManagerWebSession } from './manager-web-session-create.js'
 import { createManagerBrowserSessionIdIssuer } from './manager-browser-session-id.js'
 import { ManagerObservationPolls, observationRequestId } from './manager-observation-polls.js'
 import type { ManagerLifecyclePolls } from './manager-lifecycle-polls.js'
@@ -217,6 +219,7 @@ export async function startManagerWeb(owner: ManagerOwner, options: {
     return await retired
   }
   bootstraps = new ManagerBootstrapEntries(async token => await retireSession(token, false, true))
+  const directAttempts = new ManagerDirectSessionAttempts(bootstraps)
   const issueUrl = (onRetire?: () => Promise<void>) => `${managerOrigin}/#${bootstraps.issue(onRetire)}`
   const revokeUrl = async (url: string) => await bootstraps.revoke(new URL(url).hash.slice(1))
   const touchSession = (token: string, id: string, managedServicesUsed: boolean): BrowserSession => {
@@ -302,41 +305,22 @@ export async function startManagerWeb(owner: ManagerOwner, options: {
     }
     if (!url.pathname.startsWith('/api/')) return json(response, 404, { error: 'NOT_FOUND' })
     if (url.pathname === '/api/session') {
-      if (
-        request.method !== 'POST' || origin !== managerOrigin
-        || !request.headers['content-type']?.startsWith('application/json')
-      ) return json(response, 403, { error: 'INVALID_ORIGIN' })
-      try {
-        const offered = object(await body(request))
-        const bootstrap = typeof offered?.token === 'string' ? offered.token : ''
-        const attempt = offered?.attempt
-        if (
-          attempt !== undefined
-          && (offered?.resume !== true || typeof attempt !== 'string' || !/^[a-f0-9]{64}$/u.test(attempt))
-        ) return json(response, 400, { error: 'INVALID_REQUEST' })
-        const exchanged = await bootstraps.exchange(bootstrap, attempt as string | undefined, async () => {
-          const token = randomBytes(32).toString('hex')
-          await makeSessionRoom()
-          const resume = offered?.resume === true ? resumes.issue(token) : undefined
-          touchSession(token, browserSessionId(), false)
-          return { token, ...(resume ? { resumeId: resume.id, cookie: resume.cookie } : {}) }
-        })
-        if (!exchanged) {
-          return json(response, 401, { error: 'UNAUTHORIZED' })
-        }
-        if (exchanged.cookie) {
-          response.setHeader('set-cookie', [
-            ...(exchanged.previousResumeId === undefined ? [] : [resumes.deleteCookie(exchanged.previousResumeId)]),
-            exchanged.cookie,
-          ])
-        }
-        return json(response, 200, {
-          token: exchanged.token,
-          ...(exchanged.resumeId === undefined ? {} : { resumeId: exchanged.resumeId }),
-        })
-      } catch {
-        return json(response, 400, { error: 'INVALID_REQUEST' })
-      }
+      return await createManagerWebSession({
+        request,
+        response,
+        managerOrigin,
+        allowDirect: publicOrigin === undefined,
+        issueDirect: async attempt => await directAttempts.issue(attempt, issueResumedSession),
+        exchange: async (bootstrap, attempt, wantsResume) =>
+          await bootstraps.exchange(bootstrap, attempt, async () => {
+            const token = randomBytes(32).toString('hex')
+            await makeSessionRoom()
+            const resume = wantsResume ? resumes.issue(token) : undefined
+            touchSession(token, browserSessionId(), false)
+            return { token, ...(resume ? { resumeId: resume.id, cookie: resume.cookie } : {}) }
+          }),
+        deleteCookie: id => resumes.deleteCookie(id),
+      })
     }
     const resumeMatch = /^\/api\/session\/resume\/([a-f0-9]{64})$/u.exec(url.pathname)
     if (resumeMatch) {
@@ -347,6 +331,15 @@ export async function startManagerWeb(owner: ManagerOwner, options: {
       try {
         const input = object(await body(request))
         if (!input) return json(response, 400, { error: 'INVALID_REQUEST' })
+        const validResumeRequest = Object.keys(input).length === 0
+          || Object.keys(input).length === 1 && typeof input.attempt === 'string'
+            && /^[a-f0-9]{64}$/u.test(input.attempt)
+        if (
+          publicOrigin === undefined && validResumeRequest
+          && !resumes.hasRecovery(resumeMatch[1]!, request.headers.cookie)
+        ) {
+          return json(response, 401, { error: 'RESUME_EXPIRED' })
+        }
         const exchanged = await managerResume.exchangeManagerSessionResume({
           id: resumeMatch[1]!,
           cookie: request.headers.cookie,
@@ -393,6 +386,7 @@ export async function startManagerWeb(owner: ManagerOwner, options: {
       return json(response, 403, { error: 'INVALID_ORIGIN' })
     }
     bootstraps.finalizeSession(token)
+    directAttempts.finalizeSession(token)
     const finalizedResumes = resumes.finalizeSession(token)
     if (finalizedResumes.length > 0) {
       response.setHeader(
@@ -982,12 +976,14 @@ export async function startManagerWeb(owner: ManagerOwner, options: {
     url: issueUrl(),
     origin: managerOrigin,
     localOrigin,
+    directLocal: publicOrigin === undefined,
     consoleMapping: publicConsoles,
     issueUrl,
     revokeUrl,
     async close(input: { readonly preserveResume?: boolean } = {}) {
       publicConsoles?.close()
       await bootstraps.close()
+      directAttempts.close()
       const preserve = input.preserveResume === true && options.recovery !== undefined
       await Promise.allSettled([...sessions.keys()].map(token => retireSession(token, preserve)))
       resumes.close(preserve)

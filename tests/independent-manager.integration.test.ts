@@ -476,7 +476,8 @@ describe('independent manager production boundaries', () => {
       const first = (await run('open', '--print-url')).stdout.trim().split(' ').at(-1)!
       const second = (await run('open', '--print-url')).stdout.trim().split(' ').at(-1)!
       expect(new URL(first).origin).toEqual(new URL(second).origin)
-      expect(new URL(first).hash).not.toEqual(new URL(second).hash)
+      expect(first).toEqual(second)
+      expect(new URL(first).hash).toBe('')
       expect(JSON.parse((await run('stop')).stdout)).toEqual({ status: 'stopped' })
       expect(JSON.parse((await run('status')).stdout)).toEqual({ status: 'stopped', profile: 'default' })
       expect(await readFile(path.join(futureAdapterDir, 'state.json'), 'utf8')).toBe('future-adapter-state')

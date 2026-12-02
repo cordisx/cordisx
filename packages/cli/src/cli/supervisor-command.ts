@@ -430,19 +430,25 @@ async function finishReady(
     const paths = managerRendererGatewayPaths(path.dirname(ready.target.configPath), ready.target.selection.profileId)
     const gateway = await readSupervisorState(paths)
     let webEntry: string | undefined
+    let entryExpires = false
     if (
       gateway?.managerOwnedByService && gateway.phase === 'ready' && gateway.pid === ready.state.pid
       && gateway.processStartedAt === ready.state.processStartedAt
       && gateway.managerPublicOrigin === ready.state.managerPublicOrigin
     ) {
-      const entry = await requestManagerEntry(paths.socket, gateway.instanceToken)
-      if (entry && await validateManagerEntry(entry, path.join(paths.directory, 'entries'))) {
-        webEntry = pathToFileURL(entry).href
+      if (gateway.managerDirectOpen && gateway.managerPublicOrigin) {
+        webEntry = `${gateway.managerPublicOrigin}/`
+      } else {
+        const entry = await requestManagerEntry(paths.socket, gateway.instanceToken)
+        if (entry && await validateManagerEntry(entry, path.join(paths.directory, 'entries'))) {
+          webEntry = pathToFileURL(entry).href
+          entryExpires = true
+        }
       }
     }
     output(runtime, {
       ...display(ready.state),
-      ...(webEntry === undefined ? {} : { webEntry, webEntryExpiresInSeconds: 60 }),
+      ...(webEntry === undefined ? {} : { webEntry, ...(entryExpires ? { webEntryExpiresInSeconds: 60 } : {}) }),
     }, invocation.options.json)
     return ready
   }
