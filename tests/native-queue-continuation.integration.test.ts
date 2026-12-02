@@ -44,6 +44,7 @@ async function compose(input: {
   readonly mutateBeforeBindText?: string
   readonly mutateBeforeBindMetadata?: Record<string, unknown>
   readonly rawOverrides?: Record<string, unknown>
+  readonly workspaceKind?: string
 }) {
   const root = await mkdtemp(path.join(os.tmpdir(), 'cordisx-queue-composition-'))
   const configPath = path.join(root, 'config.json')
@@ -231,7 +232,11 @@ async function compose(input: {
       initialMetadata,
     )
     expect(request.message.context.requiresLocalPreparation).toBe(true)
-    const wireMetadata = { ...request.message.responsesapiClientMetadata, client_type: 'desktop_app' }
+    const wireMetadata = {
+      ...request.message.responsesapiClientMetadata,
+      client_type: 'desktop_app',
+      ...(input.workspaceKind === undefined ? {} : { workspace_kind: input.workspaceKind }),
+    }
     native.send({
       id: 'queue-first',
       method: 'turn/start',
@@ -347,6 +352,18 @@ it('preserves a queue association when the native builder adds its standard clie
         threadId,
         input: [{ type: 'text', text: queuedText }],
       })
+  } finally {
+    await fixture.close()
+  }
+})
+
+it('forwards an admitted queue when the native builder adds its current workspace kind', async () => {
+  const fixture = await compose({ builderAddsClientType: true, workspaceKind: 'projectless' })
+  try {
+    const first = JSON.parse(await fixture.read())
+    expect(first.result?.received, JSON.stringify({ error: first.error, ...(await fixture.diagnostic()) }))
+      .toMatchObject({ threadId, input: [{ type: 'text', text: queuedText }] })
+    expect(first.result.received.responsesapiClientMetadata).toEqual({ client_type: 'desktop_app' })
   } finally {
     await fixture.close()
   }

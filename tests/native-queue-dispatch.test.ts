@@ -75,6 +75,16 @@ describe('queued native dispatch', () => {
     expect(f.switching.has('thread')).toBe(false)
   })
 
+  it('does not pass unbound native workspace metadata on to the provider', async () => {
+    const f = fixture()
+    const originalMessage = request()
+    Object.assign(originalMessage.params.responsesapiClientMetadata, { workspace_kind: 'projectless' })
+    expect(await dispatchNativeQueue(structuredClone(originalMessage), { ...f, originalMessage })).toBe(true)
+    expect(f.forwardNative).toHaveBeenCalledOnce()
+    const forwarded = JSON.parse(f.forwardNative.mock.calls[0]![0] as unknown as string)
+    expect(forwarded.params.responsesapiClientMetadata).toEqual({ client_type: 'desktop_app' })
+  })
+
   it('rejects unsupported changes before claim and treats failed writes as unknown', async () => {
     const invalid = fixture()
     const changed = request()

@@ -27,6 +27,14 @@ export function inspectNativeQueueWire(message) {
   ) throw new Error('Unsupported queued input')
   const cleanMetadata = { ...metadata }
   delete cleanMetadata[queueMarker]
+  // Desktop adds its current workspace kind only while constructing the
+  // native request, after the queued row has been authorized. Do not forward
+  // a value that was not part of that authorization. Unknown forms still
+  // reject the request rather than silently hiding unexpected context.
+  if (Object.hasOwn(cleanMetadata, 'workspace_kind')) {
+    if (!['project', 'projectless'].includes(cleanMetadata.workspace_kind)) throw new Error('Invalid queued workspace')
+    delete cleanMetadata.workspace_kind
+  }
   const canonical = nativeQueueCanonicalPayload(item.text, cleanMetadata)
   if (canonical === undefined) throw new Error('Invalid queued payload')
   return {

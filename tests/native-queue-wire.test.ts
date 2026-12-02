@@ -27,6 +27,23 @@ describe('queued native request boundary', () => {
     expect(validNativeQueueTurn(request, 'model')).toBe(true)
   })
 
+  it.each(['project', 'projectless'])(
+    'does not forward native workspace metadata added at dispatch: %s',
+    async kind => {
+      const request = message()
+      Object.assign(request.params.responsesapiClientMetadata, { workspace_kind: kind })
+      const result = inspectNativeQueueWire(request)
+      expect(result.payloadDigest).toBe(await nativeQueuePayloadDigest('hello', { prompt: 'hello' }))
+      expect(result.cleanMetadata).toEqual({ client_type: 'desktop_app' })
+    },
+  )
+
+  it('rejects an unrecognized native workspace metadata value', () => {
+    const request = message()
+    Object.assign(request.params.responsesapiClientMetadata, { workspace_kind: 'unapproved context' })
+    expect(() => inspectNativeQueueWire(request)).toThrow()
+  })
+
   it.each([
     { cwd: '/different/project' },
     { sandboxPolicy: { type: 'dangerFullAccess' } },
