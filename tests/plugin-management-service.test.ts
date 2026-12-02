@@ -11,6 +11,8 @@ import { openPluginManagementService } from '../packages/cli/src/management/serv
 import { createPermissionPolicyRecord } from '../packages/cli/src/permissions.js'
 import { removeStagedPluginPackage } from '../packages/cli/src/launcher/plugin-package.js'
 import { PluginLifecycleCoordinator } from '../packages/cli/src/launcher/plugin-lifecycle.js'
+import { PluginActivationStore } from '../packages/cli/src/launcher/plugin-activation.js'
+import { acquireProfileRuntimeOwner } from '../packages/cli/src/launcher/profile-runtime-owner.js'
 import { LifecycleFailure } from '../packages/cli/src/launcher/plugin-lifecycle-model.js'
 import { CORDISX_PLUGIN_ACTIVATION_SCHEMA_V1 } from '../packages/cli/src/plugin-lifecycle-contracts.js'
 import {
@@ -71,6 +73,108 @@ async function listen(
 }
 
 describe('plugin management service', () => {
+  it.skipIf(process.platform !== 'darwin' && process.platform !== 'linux')(
+    'does not rebind or mutate a profile owned by a running runtime',
+    async () => {
+      const { homeDir, configPath, service } = await fixture()
+      const sourceDirectory = await localPackage({ root: homeDir, id: 'owned-plugin' })
+      expect(await executePlan(service, { kind: 'plugin-plan-local', sourceDirectory })).toMatchObject({
+        status: 'applied',
+      })
+      service.close()
+
+      const release = await acquireProfileRuntimeOwner(homeDir, 'default')
+      const liveStore = new PluginActivationStore(homeDir, 'default', 'runtime-live')
+      await liveStore.bindRuntimeGeneration()
+      const before = await liveStore.loadActive()
+      const offline = await openPluginManagementService({ configPath, homeDir, profileId: 'default', watch: false })
+      try {
+        expect(await executePlan(offline, { kind: 'plugin-disable', pluginId: 'owned-plugin' })).toMatchObject({
+          status: 'rejected',
+          error: { code: 'operation-unavailable' },
+        })
+        expect(await liveStore.loadActive()).toEqual(before)
+      } finally {
+        offline.close()
+        await release()
+      }
+
+      const afterStop = await openPluginManagementService({ configPath, homeDir, profileId: 'default', watch: false })
+      try {
+        expect(await executePlan(afterStop, { kind: 'plugin-disable', pluginId: 'owned-plugin' })).toMatchObject({
+          status: 'applied',
+          pendingActivation: true,
+        })
+      } finally {
+        afterStop.close()
+      }
+    },
+  )
+  it.skipIf(process.platform !== 'darwin' && process.platform !== 'linux')(
+    'holds the profile owner lock until an offline plugin change finishes',
+    async () => {
+      const { homeDir, service } = await fixture()
+      const sourceDirectory = await localPackage({ root: homeDir, id: 'offline-plugin' })
+      let signalBinding!: () => void
+      let continueBinding!: () => void
+      const bindingStarted = new Promise<void>(resolve => signalBinding = resolve)
+      const bindingMayContinue = new Promise<void>(resolve => continueBinding = resolve)
+      const bind = PluginActivationStore.prototype.bindRuntimeGeneration
+      vi.spyOn(PluginActivationStore.prototype, 'bindRuntimeGeneration').mockImplementation(async function() {
+        signalBinding()
+        await bindingMayContinue
+        return await bind.call(this)
+      })
+      const change = executePlan(service, { kind: 'plugin-plan-local', sourceDirectory })
+      try {
+        await bindingStarted
+        await expect(acquireProfileRuntimeOwner(homeDir, 'default')).rejects.toThrow('already has a runtime owner')
+      } finally {
+        continueBinding()
+      }
+      expect(await change).toMatchObject({ status: 'applied' })
+      const release = await acquireProfileRuntimeOwner(homeDir, 'default')
+      await release()
+      service.close()
+    },
+  )
+  it('reports a stale runtime generation when an active owner sees a mismatched activation record', async () => {
+    const { homeDir, configPath, service: offline } = await fixture()
+    const installed = await localPackage({ root: homeDir, id: 'installed-plugin' })
+    expect(await executePlan(offline, { kind: 'plugin-plan-local', sourceDirectory: installed })).toMatchObject({
+      status: 'applied',
+    })
+    offline.close()
+    const coordinator = new PluginLifecycleCoordinator({
+      homeDir,
+      profileId: 'default',
+      runtimeGeneration: 'runtime-live',
+      permissionPolicies: [],
+      runtime: new FakeRuntime(),
+    })
+    const before = await coordinator.store.loadActive()
+    const active = await openPluginManagementService({
+      configPath,
+      homeDir,
+      profileId: 'default',
+      watch: false,
+      lifecycle: { coordinator, runtimeGeneration: 'runtime-live' },
+    })
+    try {
+      const sourceDirectory = await localPackage({ root: homeDir, id: 'new-plugin' })
+      expect(await executePlan(active, { kind: 'plugin-plan-local', sourceDirectory })).toMatchObject({
+        status: 'conflict',
+        error: { code: 'stale-generation' },
+      })
+      expect(await executePlan(active, { kind: 'plugin-disable', pluginId: 'installed-plugin' })).toMatchObject({
+        status: 'conflict',
+        error: { code: 'stale-generation' },
+      })
+      expect(await coordinator.store.loadActive()).toEqual(before)
+    } finally {
+      active.close()
+    }
+  })
   it('defers undecided optional authority in a legacy v1 package', async () => {
     const { homeDir, configPath, service } = await fixture()
     const sourceDirectory = await localPackage({ root: homeDir, id: 'legacy-optional', requiredCapability: true })
