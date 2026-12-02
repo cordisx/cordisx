@@ -16,12 +16,12 @@ const queuedResource = {
   `,
 }
 
-function runtime(admit: boolean, bind?: (input: any) => Promise<unknown>) {
+function runtime(admit: boolean, bind?: (input: any) => Promise<unknown>, kind: 'queue' | 'steer' = 'queue') {
   const source = [...resources(), queuedResource]
   const world: Record<string, any> = {
     updateModel: async () => true,
     __cordisxNativeSubmitHook: async () =>
-      admit ? { allow: true, queueAdmission: 'temporary-admission-123' } : {
+      admit ? { allow: true, queueAdmission: 'temporary-admission-123', queueKind: kind } : {
         allow: true,
       },
     ...(bind ? { __cordisxNativeQueueBind: bind } : {}),
@@ -36,7 +36,7 @@ function runtime(admit: boolean, bind?: (input: any) => Promise<unknown>) {
       submitTarget: { type: 'local' },
       isResponseInProgress: true,
       conversationId: 'thread',
-      options: { input: 'message', followUpSubmitAction: 'queue' },
+      options: { input: 'message', followUpSubmitAction: kind },
     })
   return { world, send, submit }
 }
@@ -85,5 +85,16 @@ describe('native local queue carrier', () => {
     const run = runtime(true, async () => 'issued-queue-ticket-123456')
     run.world.__cordisxNativeQueueCarrierReady = false
     expect(await run.submit()).toBeUndefined()
+  })
+
+  it('carries an immediate follow-up without forcing it into the local queue', async () => {
+    const bind = vi.fn(async () => 'issued-steer-ticket-123456')
+    const run = runtime(true, bind, 'steer')
+    const context = await run.submit()
+    const request = await run.world.enqueue({ sendMessage: run.send }, 'thread', context, () => 'steer-row-id')
+    expect(bind).toHaveBeenCalledOnce()
+    expect(request.message.context).not.toHaveProperty('requiresLocalPreparation')
+    expect(request.message.context).not.toHaveProperty('__cordisxQueueKind')
+    expect(request.message.responsesapiClientMetadata['cordisx.queue_intent']).toBe('issued-steer-ticket-123456')
   })
 })

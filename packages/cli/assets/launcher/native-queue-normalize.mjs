@@ -15,11 +15,12 @@ export function nativeQueueCanonicalPayload(text, metadata) {
       if (value !== 'desktop_app') return undefined
       continue
     }
-    // Metadata is captured after the user clicks Send. Until the native
-    // composer exposes its original metadata at that point, only the fixed
-    // source marker is safe to accept; arbitrary fields could carry context
-    // that the user never authorized.
-    if (name !== 'source' || value !== 'codex') return undefined
+    // The audited Desktop row builder attaches this bounded browser-context
+    // setting while handling the user's Send. Bind the exact value to the row
+    // so it cannot be substituted in the later native request.
+    if (name === 'browser_preview_history_requested') {
+      if (!['true', 'thread_attachment'].includes(value)) return undefined
+    } else if (name !== 'source' || value !== 'codex') return undefined
     entries.push([name, value])
   }
   entries.push(['client_type', 'desktop_app'])

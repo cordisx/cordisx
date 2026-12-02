@@ -1,5 +1,9 @@
 import { describe, expect, it, vi } from 'vitest'
-import { createNativeQueueGate, dispatchNativeQueue } from '../packages/cli/assets/launcher/native-queue-dispatch.mjs'
+import {
+  createNativeQueueGate,
+  dispatchNativeQueue,
+  nativeQueueResponse,
+} from '../packages/cli/assets/launcher/native-queue-dispatch.mjs'
 import { NativeLogicalWriteFence } from '../packages/cli/assets/launcher/native-logical-write-fence.mjs'
 
 const ticket = 'a'.repeat(43)
@@ -24,7 +28,7 @@ function fixture() {
     recoveringTurns: new Set(),
     lifecyclePending: () => false,
   })
-  const controlCall = vi.fn(async (kind: string) =>
+  const controlCall = vi.fn(async (kind: string, _params?: unknown) =>
     kind === 'queue-reserve'
       ? { selection: { threadId: 'thread', providerId: 'provider', model: 'model' }, privateConfig: {} }
       : true
@@ -85,6 +89,51 @@ describe('queued native dispatch', () => {
     expect(forwarded.params.responsesapiClientMetadata).toEqual({ client_type: 'desktop_app' })
   })
 
+  it('forwards an immediate follow-up only for its expected active turn', async () => {
+    const f = fixture()
+    const initial = request()
+    const steer = { ...initial, method: 'turn/steer', params: { ...initial.params, expectedTurnId: 'turn-a' } }
+    expect(await dispatchNativeQueue(steer, f)).toBe(true)
+    expect(f.controlCall.mock.calls[0]?.[1]).toMatchObject({ kind: 'steer', expectedTurnId: 'turn-a' })
+    expect(f.forwardNative).toHaveBeenCalledOnce()
+    const forwarded = JSON.parse(f.forwardNative.mock.calls[0]![0] as unknown as string)
+    expect(forwarded.method).toBe('turn/steer')
+    expect(forwarded.params.expectedTurnId).toBe('turn-a')
+    expect(forwarded.params).not.toHaveProperty('model')
+    expect(f.desktopCalls.get('request')).toEqual({ queue: true, method: 'turn/steer', expectedTurnId: 'turn-a' })
+  })
+
+  it('reports an uncertain result if native steer did not acknowledge the authorized turn', () => {
+    const operation = { queue: true, method: 'turn/steer', expectedTurnId: 'turn-a' }
+    const good = { id: 'request', result: { turnId: 'turn-a' } }
+    expect(nativeQueueResponse(good, operation, 'original response')).toBe('original response')
+    const refused = { id: 'request', error: { code: -32600, message: 'not active' } }
+    expect(nativeQueueResponse(refused, operation, 'original error')).toBe('original error')
+    for (const result of [{}, { turnId: 'turn-b' }]) {
+      expect(nativeQueueResponse({ id: 'request', result }, operation, 'unsafe response'))
+        .toMatchObject({ id: 'request', error: { message: expect.stringContaining('unknown') } })
+    }
+    expect(nativeQueueResponse({ id: 'request', error: null }, operation, 'unsafe response'))
+      .toMatchObject({ error: { message: expect.stringContaining('unknown') } })
+    expect(nativeQueueResponse({ ...refused, result: { turnId: 'turn-a' } }, operation, 'ambiguous response'))
+      .toMatchObject({ error: { message: expect.stringContaining('unknown') } })
+  })
+
+  it('rejects an immediate follow-up whose active turn changed during preparation', async () => {
+    const f = fixture()
+    const initial = request()
+    const originalMessage = {
+      ...initial,
+      method: 'turn/steer',
+      params: { ...initial.params, expectedTurnId: 'turn-a' },
+    }
+    const changed = structuredClone(originalMessage)
+    changed.params.expectedTurnId = 'turn-b'
+    expect(await dispatchNativeQueue(changed, { ...f, originalMessage })).toBe(true)
+    expect(f.controlCall).not.toHaveBeenCalled()
+    expect(f.forwardNative).not.toHaveBeenCalled()
+  })
+
   it('rejects unsupported changes before claim and treats failed writes as unknown', async () => {
     const invalid = fixture()
     const changed = request()
@@ -124,5 +173,16 @@ describe('queued native dispatch', () => {
     expect(f.controlCall).not.toHaveBeenCalled()
     expect(f.forwardNative).not.toHaveBeenCalled()
     expect(f.reject).toHaveBeenCalledWith(expect.stringContaining('not sent'))
+  })
+
+  it('rejects a changed browser-context setting between request and preparation', async () => {
+    const f = fixture()
+    const originalMessage = request()
+    Object.assign(originalMessage.params.responsesapiClientMetadata, { browser_preview_history_requested: 'true' })
+    const changed = structuredClone(originalMessage)
+    Object.assign(changed.params.responsesapiClientMetadata, { browser_preview_history_requested: 'thread_attachment' })
+    expect(await dispatchNativeQueue(changed, { ...f, originalMessage })).toBe(true)
+    expect(f.controlCall).not.toHaveBeenCalled()
+    expect(f.forwardNative).not.toHaveBeenCalled()
   })
 })

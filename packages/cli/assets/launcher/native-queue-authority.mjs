@@ -51,6 +51,7 @@ function sign(ticket, record) {
     record.ownerGeneration,
     record.serviceFingerprint,
     record.expiresAt,
+    ...(record.version === 3 ? [record.kind, record.turnHash] : []),
   ])).digest('hex')
 }
 
@@ -157,17 +158,23 @@ async function readRecord(directory, ticket) {
     const { bytesRead } = await handle.read(buffer, 0, buffer.length, 0)
     if (bytesRead > 4_096) throw unavailable()
     const record = JSON.parse(buffer.subarray(0, bytesRead).toString('utf8'))
+    const legacy = record?.version === 2
+    const keys = legacy
+      ? 'expiresAt,mac,model,ownerGeneration,ownerId,payloadDigest,providerId,rowHash,serviceFingerprint,ticketHash,version'
+      : 'expiresAt,kind,mac,model,ownerGeneration,ownerId,payloadDigest,providerId,rowHash,serviceFingerprint,ticketHash,turnHash,version'
     if (
       record === null || typeof record !== 'object' || Array.isArray(record)
-      || Object.keys(record).sort().join(',')
-        !== 'expiresAt,mac,model,ownerGeneration,ownerId,payloadDigest,providerId,rowHash,serviceFingerprint,ticketHash,version'
-      || record.version !== 2 || !sameHash(record.ticketHash, ticketHash)
+      || Object.keys(record).sort().join(',') !== keys
+      || ![2, 3].includes(record.version) || !sameHash(record.ticketHash, ticketHash)
       || !HASH.test(record.rowHash) || !HASH.test(record.payloadDigest) || !HASH.test(record.mac)
       || !HASH.test(record.serviceFingerprint)
       || !opaque(record.providerId) || !opaque(record.model) || !opaque(record.ownerId)
       || !opaque(record.ownerGeneration) || !Number.isSafeInteger(record.expiresAt)
+      || (!legacy && !(record.kind === 'queue' && record.turnHash === null
+        || record.kind === 'steer' && typeof record.turnHash === 'string' && HASH.test(record.turnHash)))
       || !sameHash(record.mac, sign(ticket, record))
     ) throw unavailable()
+    if (legacy) return { ...record, kind: 'queue', turnHash: null }
     return record
   } catch {
     throw unavailable()
@@ -294,7 +301,7 @@ export class NativeQueueAuthority {
     }
   }
 
-  async #inspect(scope, threadId) {
+  async #inspect(scope, threadId, kind = 'queue') {
     this.#checkOpen()
     if (!opaque(threadId) || await this.#call(() => this.#deps.checkScope(scope)) !== true) throw unavailable()
     const scopeId = this.#deps.scopeIdentity(scope)
@@ -311,22 +318,30 @@ export class NativeQueueAuthority {
     const thread = await this.#call(() => this.#deps.readThread(threadId))
     if (
       thread?.threadId !== threadId || thread.exists !== true
+      || kind === 'steer' && (thread.idle !== false || !opaque(thread.activeTurnId)
+          || thread.providerId !== picked.providerId || thread.model !== picked.model)
       || await this.#call(() => this.#deps.checkScope(scope)) !== true
       || this.#deps.scopeIdentity(scope) !== scopeId
     ) throw unavailable()
     this.#checkOpen()
-    return { scopeId, picked, owner: currentOwner }
+    return {
+      scopeId,
+      picked,
+      owner: currentOwner,
+      kind,
+      turnHash: kind === 'steer' ? sha(thread.activeTurnId) : null,
+    }
   }
 
   async #checkIssued(scope, expected) {
-    const current = await this.#inspect(scope, expected.picked.threadId)
+    const current = await this.#inspect(scope, expected.picked.threadId, expected.kind)
     if (
       current.scopeId !== expected.scopeId || !sameSelection(current.picked, expected.picked)
-      || !sameOwner(current.owner, expected.owner)
+      || !sameOwner(current.owner, expected.owner) || current.turnHash !== expected.turnHash
     ) throw unavailable()
   }
 
-  async #checkReplay(threadId, picked, expectedOwner, expiresAt, serviceFingerprint) {
+  async #checkReplay(threadId, picked, expectedOwner, expiresAt, serviceFingerprint, kind, turnHash) {
     this.#checkOpen()
     if (
       Date.now() >= expiresAt
@@ -340,7 +355,10 @@ export class NativeQueueAuthority {
     const thread = await this.#call(() => this.#deps.readThread(threadId))
     if (
       !sameOwner(currentOwner, expectedOwner) || thread?.exists !== true || thread.threadId !== threadId
-      || thread.providerId !== picked.providerId || thread.model !== picked.model || thread.idle !== true
+      || thread.providerId !== picked.providerId || thread.model !== picked.model
+      || (kind === 'queue'
+        ? thread.idle !== true
+        : thread.idle !== false || !opaque(thread.activeTurnId) || !sameHash(sha(thread.activeTurnId), turnHash))
       || await this.#call(() =>
           this.#deps.canReplay({ threadId, selection: picked, owner: expectedOwner, serviceFingerprint })
         ) !== true
@@ -364,10 +382,10 @@ export class NativeQueueAuthority {
 
   async prepare(scope, action) {
     if (
-      action?.kind !== 'queue' || !opaque(action.threadId) || typeof action.textDigest !== 'string'
-      || !HASH.test(action.textDigest)
+      !['queue', 'steer'].includes(action?.kind) || !opaque(action.threadId) || typeof action.textDigest !== 'string'
+      || !HASH.test(action.textDigest) || typeof action.payloadDigest !== 'string' || !HASH.test(action.payloadDigest)
     ) throw unavailable()
-    const expected = await this.#inspect(scope, action.threadId)
+    const expected = await this.#inspect(scope, action.threadId, action.kind)
     let lease, serviceFingerprint
     try {
       lease = await this.#prepareLease(expected.picked, expected.owner)
@@ -383,7 +401,13 @@ export class NativeQueueAuthority {
     if (this.#admissions.size >= MAX_ADMISSIONS) throw unavailable()
     const admission = randomBytes(32).toString('base64url')
     const expiresAt = now + this.admissionLifetimeMs
-    this.#admissions.set(admission, { ...expected, serviceFingerprint, textDigest: action.textDigest, expiresAt })
+    this.#admissions.set(admission, {
+      ...expected,
+      serviceFingerprint,
+      textDigest: action.textDigest,
+      payloadDigest: action.payloadDigest,
+      expiresAt,
+    })
     return { admission, expiresAt }
   }
 
@@ -394,7 +418,7 @@ export class NativeQueueAuthority {
     if (
       expected === undefined || Date.now() >= expected.expiresAt || threadId !== expected.picked.threadId
       || !opaque(queueId) || typeof payloadDigest !== 'string' || !HASH.test(payloadDigest)
-      || !sameHash(expected.textDigest, textDigest)
+      || !sameHash(expected.textDigest, textDigest) || !sameHash(expected.payloadDigest, payloadDigest)
     ) throw unavailable()
     let lease
     let issued
@@ -416,7 +440,9 @@ export class NativeQueueAuthority {
         expiresAt,
       })
       await writeRecord(this.directory, ticket, {
-        version: 2,
+        version: 3,
+        kind: expected.kind,
+        turnHash: expected.turnHash,
         ticketHash: sha(ticket),
         rowHash: rowHash(threadId, queueId),
         payloadDigest,
@@ -439,11 +465,12 @@ export class NativeQueueAuthority {
     return issued
   }
 
-  async reserve({ ticket, threadId, queueId, payloadDigest, requestId }) {
+  async reserve({ ticket, threadId, queueId, payloadDigest, requestId, kind = 'queue', expectedTurnId }) {
     this.#checkOpen()
     if (
       typeof ticket !== 'string' || !TOKEN.test(ticket) || !opaque(threadId) || !opaque(queueId)
-      || typeof payloadDigest !== 'string' || !HASH.test(payloadDigest)
+      || typeof payloadDigest !== 'string' || !HASH.test(payloadDigest) || !['queue', 'steer'].includes(kind)
+      || (kind === 'steer' ? !opaque(expectedTurnId) : expectedTurnId !== undefined)
     ) throw unavailable()
     const key = requestKey(requestId)
     if (this.#reservations.has(key) || this.#reserving.has(key)) throw unavailable()
@@ -453,14 +480,31 @@ export class NativeQueueAuthority {
       const record = await readRecord(this.directory, ticket)
       if (
         !sameHash(record.rowHash, rowHash(threadId, queueId)) || !sameHash(record.payloadDigest, payloadDigest)
+        || record.kind !== kind || kind === 'steer' && !sameHash(record.turnHash, sha(expectedTurnId))
         || Date.now() >= record.expiresAt
       ) throw unavailable()
       const picked = Object.freeze({ threadId, providerId: record.providerId, model: record.model })
       const currentOwner = Object.freeze({ id: record.ownerId, generation: record.ownerGeneration })
-      await this.#checkReplay(threadId, picked, currentOwner, record.expiresAt, record.serviceFingerprint)
+      await this.#checkReplay(
+        threadId,
+        picked,
+        currentOwner,
+        record.expiresAt,
+        record.serviceFingerprint,
+        kind,
+        record.turnHash,
+      )
       lease = await this.#prepareLease(picked, currentOwner)
       await this.#validateLease(lease, picked, currentOwner, record.serviceFingerprint)
-      await this.#checkReplay(threadId, picked, currentOwner, record.expiresAt, record.serviceFingerprint)
+      await this.#checkReplay(
+        threadId,
+        picked,
+        currentOwner,
+        record.expiresAt,
+        record.serviceFingerprint,
+        kind,
+        record.turnHash,
+      )
       this.#checkOpen()
       const expiresAt = Math.min(record.expiresAt, Date.now() + this.reservationLifetimeMs)
       const entry = {
@@ -472,6 +516,8 @@ export class NativeQueueAuthority {
         picked,
         owner: currentOwner,
         serviceFingerprint: record.serviceFingerprint,
+        kind,
+        turnHash: record.turnHash,
         ticketExpiresAt: record.expiresAt,
         expiresAt,
         lease,
@@ -516,6 +562,8 @@ export class NativeQueueAuthority {
         entry.owner,
         entry.ticketExpiresAt,
         entry.serviceFingerprint,
+        entry.kind,
+        entry.turnHash,
       )
       this.#current(entry)
       await this.#validateLease(entry.lease, entry.picked, entry.owner, entry.serviceFingerprint)
@@ -526,6 +574,8 @@ export class NativeQueueAuthority {
         entry.owner,
         entry.ticketExpiresAt,
         entry.serviceFingerprint,
+        entry.kind,
+        entry.turnHash,
       )
       this.#current(entry)
       const claimed = await this.#ledger.claim({
@@ -549,6 +599,8 @@ export class NativeQueueAuthority {
         entry.owner,
         entry.ticketExpiresAt,
         entry.serviceFingerprint,
+        entry.kind,
+        entry.turnHash,
       )
       this.#current(entry)
       await this.#validateLease(entry.lease, entry.picked, entry.owner, entry.serviceFingerprint)
@@ -559,6 +611,8 @@ export class NativeQueueAuthority {
         entry.owner,
         entry.ticketExpiresAt,
         entry.serviceFingerprint,
+        entry.kind,
+        entry.turnHash,
       )
       this.#current(entry)
       entry.status = 'authorized'

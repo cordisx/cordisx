@@ -45,6 +45,7 @@ export async function dispatchNativeQueue(message, ports) {
         !original.marked || source.id !== message.id || source.method !== message.method
         || original.token !== parsed.token || original.threadId !== parsed.threadId
         || original.queueId !== parsed.queueId || original.payloadDigest !== parsed.payloadDigest
+        || original.kind !== parsed.kind || original.expectedTurnId !== parsed.expectedTurnId
       ) throw new Error('Queued request changed during preparation')
     }
   } catch {
@@ -62,6 +63,7 @@ export async function dispatchNativeQueue(message, ports) {
       queueId: parsed.queueId,
       payloadDigest: parsed.payloadDigest,
       requestId: message.id,
+      ...(parsed.kind === 'steer' ? { kind: 'steer', expectedTurnId: parsed.expectedTurnId } : {}),
     })
     reserved = true
     if (
@@ -74,14 +76,18 @@ export async function dispatchNativeQueue(message, ports) {
     const params = message.params
     if (Object.keys(parsed.cleanMetadata).length) params.responsesapiClientMetadata = parsed.cleanMetadata
     else delete params.responsesapiClientMetadata
-    params.model = prepared.selection.model
+    if (parsed.kind === 'queue') params.model = prepared.selection.model
     if (await ports.controlCall('queue-authorize', { requestId: message.id }) !== true) {
       throw new Error('Queued authorization unavailable')
     }
     // An observation may have arrived while authorization was in flight.
     // Recheck the held execution snapshot before attempting the native write.
     if (await ports.tracking.pinQueue() !== true) throw new Error('Queued execution settings changed')
-    ports.desktopCalls.set(message.id, { queue: true, method: 'turn/start' })
+    ports.desktopCalls.set(message.id, {
+      queue: true,
+      method: message.method,
+      ...(parsed.kind === 'steer' ? { expectedTurnId: parsed.expectedTurnId } : {}),
+    })
     attempted = true
     await ports.forwardNative(JSON.stringify(message), gate)
     return true
@@ -98,5 +104,22 @@ export async function dispatchNativeQueue(message, ports) {
   } finally {
     if (pinned) await ports.tracking.unpinQueue().catch(() => undefined)
     if (gate !== undefined) ports.gate.end(parsed.threadId, gate)
+  }
+}
+
+/** Never present an unmatched native steer receipt as a successful follow-up. */
+export function nativeQueueResponse(message, operation, line) {
+  if (operation.method !== 'turn/steer') return line
+  const error = message.error
+  if (
+    error && typeof error === 'object' && Number.isInteger(error.code) && typeof error.message === 'string'
+    && message.result === undefined
+  ) {
+    return line
+  }
+  if (error === undefined && message.result?.turnId === operation.expectedTurnId) return line
+  return {
+    id: message.id,
+    error: { code: -32000, message: 'Follow-up outcome is unknown. Check the conversation before retrying.' },
   }
 }

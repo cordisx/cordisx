@@ -57,6 +57,7 @@ export async function nativeQueuePayloadDigest(
   for (const [name, item] of Object.entries(context)) {
     if (name === 'prompt') continue
     if (name === '__cordisxQueueAdmission' && typeof item === 'string') continue
+    if (name === '__cordisxQueueKind' && (item === 'queue' || item === 'steer')) continue
     if (name === 'usedDictation' && (item === false || item == null)) continue
     if (emptyLists.has(name) && (item == null || Array.isArray(item) && item.length === 0)) continue
     if (absentFields.has(name) && item == null) continue

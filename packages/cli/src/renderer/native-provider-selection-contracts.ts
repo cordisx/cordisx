@@ -92,10 +92,11 @@ export interface NativeProviderSelectionCommandChannel extends Partial<CatalogMa
       scope: NativeSubmissionScope
       action: NormalizedNativeSubmissionAction
       queueTextDigest?: string
+      queuePayloadDigest?: string
     }>,
   ): Promise<
     | Readonly<{ status: 'pass-through' }>
-    | Readonly<{ status: 'allow-queue'; queueAdmission: string }>
+    | Readonly<{ status: 'allow-queue'; queueAdmission: string; kind: 'queue' | 'steer' }>
     | Readonly<{ status: 'allow-logical-turn'; operationToken: string }>
     | Readonly<
       {
@@ -185,6 +186,7 @@ export type NativeSubmitHookResult =
       allow: true
       operationToken?: string
       queueAdmission?: string
+      queueKind?: 'queue' | 'steer'
       reasoningEffort?: ModelReasoningEffort
       serviceTier?: 'priority' | 'default'
       continuation?: NativeProviderContinuation

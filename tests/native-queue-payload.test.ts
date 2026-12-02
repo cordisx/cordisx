@@ -44,7 +44,13 @@ describe('local queue payload association', () => {
     expect(await nativeQueuePayloadDigest('hello', context, { client_type: 'other' })).toBeUndefined()
     expect(await nativeQueuePayloadDigest('hello', context, { source: 'other' })).toBeUndefined()
     expect(await nativeQueuePayloadDigest('hello', context, { item: 'unapproved' })).toBeUndefined()
-    expect(await nativeQueuePayloadDigest('hello', context, { browser_preview_history_requested: 'true' }))
+    const browser = await nativeQueuePayloadDigest('hello', context, { browser_preview_history_requested: 'true' })
+    const attachment = await nativeQueuePayloadDigest('hello', context, {
+      browser_preview_history_requested: 'thread_attachment',
+    })
+    expect(browser).toMatch(/^[0-9a-f]{64}$/u)
+    expect(browser).not.toBe(attachment)
+    expect(await nativeQueuePayloadDigest('hello', context, { browser_preview_history_requested: 'other' }))
       .toBeUndefined()
     expect(await nativeQueuePayloadDigest('hello', context, { 'cordisx.queue_intent': 'forged' })).toBeUndefined()
     expect(await nativeQueuePayloadDigest('hello', context, { hidden: { data: 1 } })).toBeUndefined()

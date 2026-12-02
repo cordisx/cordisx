@@ -67,12 +67,22 @@ export function nativeRemoteQueueComposition(input: {
           thread?: { id?: string; modelProvider?: string; model?: string; status?: { type?: string } }
         }
         const thread = value?.thread
+        const page = thread?.id === threadId && thread.status?.type === 'active'
+          ? await control.nativeRequest('thread/turns/list', {
+            threadId,
+            limit: 1,
+            itemsView: 'notLoaded',
+            sortDirection: 'desc',
+          }) as { data?: readonly { id?: string; status?: string }[] }
+          : undefined
+        const latest = Array.isArray(page?.data) && page.data.length === 1 ? page.data[0] : undefined
         return {
           threadId,
           exists: thread?.id === threadId,
           ...(thread?.modelProvider === undefined ? {} : { providerId: thread.modelProvider }),
           ...(thread?.model === undefined ? {} : { model: thread.model }),
           idle: thread?.status?.type === 'idle',
+          ...(latest?.status === 'inProgress' && typeof latest.id === 'string' ? { activeTurnId: latest.id } : {}),
         }
       },
       async canReplay({ threadId, selection, owner, serviceFingerprint }) {

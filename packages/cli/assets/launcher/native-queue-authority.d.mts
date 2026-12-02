@@ -51,6 +51,7 @@ export interface NativeQueueAuthorityDependencies<Scope, Lease> {
       providerId?: string
       model?: string
       idle?: boolean
+      activeTurnId?: string
     } | null
   >
   /** Checks Host authority and any global pending state without an old renderer. */
@@ -79,7 +80,12 @@ export class NativeQueueAuthority<Scope, Lease extends { serviceFingerprint: str
   constructor(options: NativeQueueAuthorityOptions<Scope, Lease>)
   prepare(
     scope: Scope,
-    action: { readonly kind: 'queue'; readonly threadId: string; readonly textDigest: string },
+    action: {
+      readonly kind: 'queue' | 'steer'
+      readonly threadId: string
+      readonly textDigest: string
+      readonly payloadDigest: string
+    },
   ): Promise<{
     admission: string
     expiresAt: number
@@ -101,6 +107,8 @@ export class NativeQueueAuthority<Scope, Lease extends { serviceFingerprint: str
     readonly queueId: string
     readonly payloadDigest: string
     readonly requestId: string | number
+    readonly kind?: 'queue' | 'steer'
+    readonly expectedTurnId?: string
   }): Promise<{ selection: NativeQueueReplaySelection }>
   /** A true result is only valid for the immediate dispatch of this request. */
   authorize(requestId: string | number): Promise<boolean>

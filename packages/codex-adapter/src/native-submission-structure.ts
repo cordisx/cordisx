@@ -6,6 +6,7 @@ import { nativeLazyRequestSource, resolveNativeLazyWireRequest } from './native-
 import { nativeModuleFactories } from './native-chunk-structure.js'
 import { continuationComposerSend, continuationLocalSend } from './native-provider-continuation-structure.js'
 import { queueLocalSubmission } from './native-queue-submission-structure.js'
+import { nativeQueueMetadataFactory } from './native-queue-metadata-structure.js'
 import {
   applySourceEdits,
   literal,
@@ -66,6 +67,8 @@ class ResourcePlan {
   readonly functions: SyntaxNode[] = []
   readonly declarations = new Map<SyntaxNode, SyntaxNode[]>()
   readonly owners = new Map<SyntaxNode, string>()
+  readonly factoriesByFunction = new Map<SyntaxNode, SyntaxNode>()
+  readonly metadataReaders = new Map<SyntaxNode, string>()
   readonly capabilityOwners = new Map<string, string>()
   constructor(readonly resource: NativeScriptResource) {
     this.ast = parseNativeSource(resource.source)
@@ -74,7 +77,10 @@ class ResourcePlan {
       if (isFunction(node)) {
         this.functions.push(node)
         const factory = parents.find(parent => factories.has(parent))
-        if (factory) this.owners.set(node, factories.get(factory)!)
+        if (factory) {
+          this.owners.set(node, factories.get(factory)!)
+          this.factoriesByFunction.set(node, factory)
+        }
       }
       if (node.type !== 'VariableDeclarator') return
       const fn = parents.findLast(isFunction)
@@ -137,7 +143,11 @@ class ResourcePlan {
   }
 }
 
-function submitGuard(plan: ResourcePlan, fn: SyntaxNode): void {
+function submitGuard(
+  plan: ResourcePlan,
+  fn: SyntaxNode,
+  metadataHelper: ReturnType<typeof nativeQueueMetadataFactory>,
+): void {
   const input = inputPattern(plan, fn, ['submitTarget', 'isResponseInProgress', 'options'])!
   const bind = (name: string): string => plan.binding(input, name)
   const options = bind('options')
@@ -174,6 +184,28 @@ function submitGuard(plan: ResourcePlan, fn: SyntaxNode): void {
   const raw = plan.binding(declaration.id, 'promptRawOverride')
   const persisted = plan.binding(declaration.id, 'persistedPromptRawOverride')
   const composer = properties(input).has('composerController') ? plan.binding(input, 'composerController') : undefined
+  const followUpIntent = `${raw}==null&&${persisted}==null&&(['queue','steer'].includes(${options}.followUpSubmitAction)
+    ||${options}.followUpSubmitAction===void 0&&${bind('isResponseInProgress')}===true
+      &&['queue','steer'].includes(${bind('defaultFollowUpSubmitAction')}))`
+  const factory = plan.factoriesByFunction.get(fn)
+  const loader = factory?.params[2]?.type === 'Identifier' ? factory.params[2].name : undefined
+  let metadata = ''
+  if (metadataHelper && factory && loader && has(input, ['scope', 'threadReferenceHostId'])) {
+    let reader = plan.metadataReaders.get(factory)
+    if (!reader) {
+      reader = uniqueBinding(plan, factory, '__cordisxQueueMetadata')
+      plan.insert(
+        factory.body.start + 1,
+        `const ${reader}=(scope,host)=>${loader}(${JSON.stringify(metadataHelper.moduleId)})[${
+          JSON.stringify(metadataHelper.exportName)
+        }](scope,host,void 0);`,
+      )
+      plan.metadataReaders.set(factory, reader)
+    }
+    metadata = `,queueMetadata:(${followUpIntent}?(()=>{try{return ${reader}(${bind('scope')},${
+      bind('threadReferenceHostId')
+    })}catch{return null}})():void 0)`
+  }
   const continuationContext = continuationComposerSend(plan, fn, input, decision)
   plan.insert(
     optionsStatement.end,
@@ -188,10 +220,7 @@ function submitGuard(plan: ResourcePlan, fn: SyntaxNode): void {
       bind('editingQueuedMessagePosition')
     },promptOverride:${raw}!=null||${persisted}!=null${
       composer === undefined ? '' : `,queueText:(
-      ${raw}==null&&${persisted}==null&&(${options}.followUpSubmitAction==='queue'
-      ||${options}.followUpSubmitAction===void 0&&${bind('isResponseInProgress')}===true
-        &&${bind('defaultFollowUpSubmitAction')}==='queue')
-      &&typeof ${composer}?.getText==='function'?${composer}.getText():void 0)`
+      ${followUpIntent}&&typeof ${composer}?.getText==='function'?${composer}.getText():void 0)${metadata}`
     },continuationAvailable:${continuationContext !== undefined}
       &&globalThis.__cordisxNativeContinuationLocalSendReady===true
       &&typeof globalThis.__cordisxNativeContinuationComplete==='function'});
@@ -199,6 +228,7 @@ function submitGuard(plan: ResourcePlan, fn: SyntaxNode): void {
       valid(`${decision}.operationToken`)
     }===void 0)return;
     if(${decision}.queueAdmission!==void 0&&(${valid(`${decision}.queueAdmission`)}===void 0
+      ||!['queue','steer'].includes(${decision}.queueKind)
       ||globalThis.__cordisxNativeQueueCarrierReady!==true
       ||typeof globalThis.__cordisxNativeQueueBind!=='function'))return;
     if(${decision}.continuation!==void 0&&(${continuationContext === undefined}
@@ -219,7 +249,7 @@ function submitGuard(plan: ResourcePlan, fn: SyntaxNode): void {
       JSON.stringify(modelReasoningEfforts)
     }.includes(${decision}.reasoningEffort)?{${reasoningCarrier}:${decision}.reasoningEffort}:{})})${
       continuationContext ?? ''
-    },...(${decision}.queueAdmission===void 0?{}:{__cordisxQueueAdmission:${decision}.queueAdmission})`,
+    },...(${decision}.queueAdmission===void 0?{}:{__cordisxQueueAdmission:${decision}.queueAdmission,__cordisxQueueKind:${decision}.queueKind})`,
   )
   plan.capabilities.push('submit-guard')
 }
@@ -498,13 +528,16 @@ export function analyzeNativeSubmissionTransforms(
   resources: readonly NativeScriptResource[],
 ): NativeSubmissionTransformAnalysis {
   const plans = resources.map(resource => new ResourcePlan(resource))
+  const metadataHelper = nativeQueueMetadataFactory(
+    plans.map(plan => ({ source: plan.resource.source, ast: plan.ast })),
+  )
   for (const plan of plans) {
     continuationLocalSend(plan)
     queueLocalSubmission(plan)
     for (const fn of plan.functions) {
       const before = plan.capabilities.length
       if (inputPattern(plan, fn, ['submitTarget', 'isResponseInProgress', 'options'])) {
-        submitGuard(plan, fn)
+        submitGuard(plan, fn, metadataHelper)
       }
       if (inputPattern(plan, fn, ['context', 'prompt', 'serviceTier'])) {
         draftRequest(plan, fn)

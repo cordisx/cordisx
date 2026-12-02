@@ -16,6 +16,7 @@ it('binds a live remote selection through the real CDP queue composition', async
   const selection = { providerId: 'provider-b', model: 'model-b' }
   await cdp.channel.selectionRead({ scope, effective: selection })
   let nativeModel = selection.model
+  let activeTurnId: string | undefined
   let owner = { id: 'synthetic-owner', generation: 'synthetic-generation' }
   let released = 0
   const remote = {
@@ -30,14 +31,17 @@ it('binds a live remote selection through the real CDP queue composition', async
   } as unknown as RemoteTerminalProviderClient
   const control = {
     bindQueueAuthority: vi.fn(),
-    nativeRequest: async () => ({
-      thread: {
-        id: scope.threadId,
-        modelProvider: selection.providerId,
-        model: nativeModel,
-        status: { type: 'idle' },
-      },
-    }),
+    nativeRequest: async (method: string) =>
+      method === 'thread/turns/list'
+        ? { data: activeTurnId ? [{ id: activeTurnId, status: 'inProgress' }] : [] }
+        : {
+          thread: {
+            id: scope.threadId,
+            modelProvider: selection.providerId,
+            model: nativeModel,
+            status: { type: activeTurnId ? 'active' : 'idle' },
+          },
+        },
     remoteThreadRoute: async () => true,
   } as unknown as NativeSubmissionControlServer
   const controller = { validateRemoteBinding: async () => true } as unknown as NativeSubmissionController
@@ -55,6 +59,7 @@ it('binds a live remote selection through the real CDP queue composition', async
       scope,
       action: { operationId: 'synthetic-action', operationGeneration: 1, intent: 'queue', threadId: scope.threadId },
       queueTextDigest: 'a'.repeat(64),
+      queuePayloadDigest: 'b'.repeat(64),
     })
     expect(prepared.status).toBe('allow-queue')
     const ticket = await cdp.channel.queueBind({
@@ -82,6 +87,36 @@ it('binds a live remote selection through the real CDP queue composition', async
     await expect(authority.reserve(request)).resolves.toMatchObject({ selection })
     await expect(authority.authorize(request.requestId)).resolves.toBe(true)
     await authority.complete(request.requestId)
+    activeTurnId = 'active-turn'
+    const followUp = await cdp.channel.submissionPrepare({
+      scope,
+      action: { operationId: 'synthetic-steer', operationGeneration: 2, intent: 'steer', threadId: scope.threadId },
+      queueTextDigest: 'a'.repeat(64),
+      queuePayloadDigest: 'b'.repeat(64),
+    })
+    expect(followUp).toMatchObject({ status: 'allow-queue', kind: 'steer' })
+    if (followUp.status !== 'allow-queue') throw new Error('Steer admission unavailable')
+    const followUpTicket = await cdp.channel.queueBind({
+      scope,
+      threadId: scope.threadId,
+      queueId: 'synthetic-steer-row',
+      admission: followUp.queueAdmission,
+      payloadDigest: 'b'.repeat(64),
+      textDigest: 'a'.repeat(64),
+    })
+    if (!followUpTicket) throw new Error('Steer ticket unavailable')
+    const followUpRequest = {
+      ...request,
+      ticket: followUpTicket,
+      queueId: 'synthetic-steer-row',
+      requestId: 'steer-request',
+      kind: 'steer' as const,
+      expectedTurnId: 'active-turn',
+    }
+    await authority.reserve(followUpRequest)
+    activeTurnId = 'different-turn'
+    await expect(authority.authorize(followUpRequest.requestId)).rejects.toThrow('unavailable')
+    await authority.complete(followUpRequest.requestId)
     expect(released).toBeGreaterThanOrEqual(3)
   } finally {
     await authority.close()

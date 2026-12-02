@@ -11,12 +11,16 @@ export function inspectNativeQueueWire(message) {
     return { marked: false }
   }
   const token = metadata[queueMarker]
+  const kind = message.method === 'turn/steer' ? 'steer' : 'queue'
   if (
-    message.method !== 'turn/start' || typeof token !== 'string' || !/^[A-Za-z0-9_-]{43}$/u.test(token)
+    !['turn/start', 'turn/steer'].includes(message.method) || typeof token !== 'string'
+    || !/^[A-Za-z0-9_-]{43}$/u.test(token)
     || !['string', 'number'].includes(typeof message.id) || !params || typeof params !== 'object'
     || typeof params.threadId !== 'string' || !params.threadId || params.threadId.length > 512
     || typeof params.clientUserMessageId !== 'string' || !params.clientUserMessageId
     || params.clientUserMessageId.length > 512 || /[\0\r\n]/u.test(params.threadId + params.clientUserMessageId)
+    || kind === 'steer' && (typeof params.expectedTurnId !== 'string' || !params.expectedTurnId
+        || params.expectedTurnId.length > 512 || /[\0\r\n]/u.test(params.expectedTurnId))
     || !Array.isArray(params.input) || params.input.length !== 1
   ) throw new Error('Invalid queued turn')
   const item = params.input[0]
@@ -39,6 +43,8 @@ export function inspectNativeQueueWire(message) {
   if (canonical === undefined) throw new Error('Invalid queued payload')
   return {
     marked: true,
+    kind,
+    ...(kind === 'steer' ? { expectedTurnId: params.expectedTurnId } : {}),
     token,
     threadId: params.threadId,
     queueId: params.clientUserMessageId,
@@ -50,8 +56,14 @@ export function inspectNativeQueueWire(message) {
 /** Native overrides not established by the queued user action stay unavailable. */
 export function validNativeQueueTurn(message, providerModel) {
   const params = message?.params
-  if (!params || typeof params !== 'object' || Array.isArray(params) || typeof providerModel !== 'string') return false
+  if (
+    !params || typeof params !== 'object' || Array.isArray(params) || typeof providerModel !== 'string'
+    || !['turn/start', 'turn/steer'].includes(message?.method)
+  ) return false
+  const steer = message.method === 'turn/steer'
+  if (steer && (typeof params.expectedTurnId !== 'string' || !params.expectedTurnId)) return false
   const basic = new Set(['threadId', 'clientUserMessageId', 'input', 'responsesapiClientMetadata'])
+  if (steer) basic.add('expectedTurnId')
   const emptyArrays = new Set(['additionalContext', 'disabledPluginIds', 'environments', 'runtimeWorkspaceRoots'])
   const absent = new Set([
     'approvalPolicy',
@@ -77,7 +89,7 @@ export function validNativeQueueTurn(message, providerModel) {
   ])
   for (const [key, value] of Object.entries(params)) {
     if (basic.has(key)) continue
-    if (key === 'model' && (value == null || value === providerModel)) continue
+    if (!steer && key === 'model' && (value == null || value === providerModel)) continue
     if (emptyArrays.has(key) && (value == null || Array.isArray(value) && value.length === 0)) continue
     if (absent.has(key) && value == null) continue
     return false

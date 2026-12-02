@@ -27,12 +27,22 @@ const queueResource = {
     async function enqueue(manager,thread,context,newId,metadata) {
       return await ((fn)=>fn(context))(next=>manager.sendMessage({
         conversationId:thread,message:{id:newId(),text:next.input,
-          context:{prompt:next.input,__cordisxQueueAdmission:next.__cordisxQueueAdmission},
+          context:{prompt:next.input,__cordisxQueueAdmission:next.__cordisxQueueAdmission,__cordisxQueueKind:next.__cordisxQueueKind},
           responsesapiClientMetadata:metadata,threadAccess:'local',createdAt:1}
       }));
     }
     globalThis.enqueue=enqueue;
   `,
+}
+
+// Native Desktop constructs this metadata from the current composer scope.
+// The isolated fixture exposes the same structural factory for the adapter.
+const metadataResource = {
+  url: 'app://-/assets/queue-metadata-composition.js',
+  source: `export const __webpack_modules__={metadata:function(e,t,n){n.d(t,{},{V:function(scope,host,extra){
+    let value=host==='local'?(scope.get()?'thread_attachment':'true'):undefined;
+    return {source:'codex',client_type:'desktop_app',...extra,browser_preview_history_requested:value};
+  }})}};`,
 }
 
 async function compose(input: {
@@ -45,6 +55,8 @@ async function compose(input: {
   readonly mutateBeforeBindMetadata?: Record<string, unknown>
   readonly rawOverrides?: Record<string, unknown>
   readonly workspaceKind?: string
+  readonly browserPreview?: string
+  readonly steer?: boolean
 }) {
   const root = await mkdtemp(path.join(os.tmpdir(), 'cordisx-queue-composition-'))
   const configPath = path.join(root, 'config.json')
@@ -156,7 +168,13 @@ async function compose(input: {
       }),
       validateLease: () => true,
       disposeLease: () => {},
-      readThread: () => ({ threadId, exists: true, ...provider, idle: true }),
+      readThread: () => ({
+        threadId,
+        exists: true,
+        ...provider,
+        idle: !input.steer,
+        ...(input.steer ? { activeTurnId: 'active-turn' } : {}),
+      }),
       canReplay: () => true,
     }
     const authority = new NativeQueueAuthority({ directory: path.join(root, 'queue'), dependencies })
@@ -206,9 +224,38 @@ async function compose(input: {
       __cordisxNativeSubmitHook: client.submitHook,
       __cordisxNativeQueueBind: client.bindQueue,
     }
-    const source = [...resources(), queueResource]
+    const nativeResources = resources()
+    const source = input.browserPreview === undefined ? [...nativeResources, queueResource] : [
+      {
+        ...nativeResources[0]!,
+        source: `export const __webpack_modules__={composer:function(e,t,n){${
+          nativeResources[0]!.source.replace(
+            'async function submit({',
+            'async function submit({scope:scope,threadReferenceHostId:host,artifactFollowupAttributions:n,',
+          )
+        }}};globalThis.syntheticFactories=__webpack_modules__;`,
+      },
+      nativeResources[1]!,
+      metadataResource,
+      queueResource,
+    ]
     for (const transform of analyzeNativeSubmissionTransforms(source).transforms) {
-      runInNewContext(transform.transform(source.find(item => item.url === transform.url)!.source).source, world)
+      const transformed = transform.transform(source.find(item => item.url === transform.url)!.source).source
+      runInNewContext(transformed.replace('export const __webpack_modules__=', 'const __webpack_modules__='), world)
+    }
+    if (input.browserPreview !== undefined) {
+      world.syntheticFactories.composer({}, {}, (id: string) => {
+        if (id !== 'metadata') throw new Error('Unexpected native module')
+        return {
+          V: (scope: { get(): boolean }, host: string) => ({
+            source: 'codex',
+            client_type: 'desktop_app',
+            browser_preview_history_requested: host === 'local'
+              ? scope.get() ? 'thread_attachment' : 'true'
+              : undefined,
+          }),
+        }
+      })
     }
     const context = await world.submit({
       clearStopTurnConfirmation: () => undefined,
@@ -216,11 +263,22 @@ async function compose(input: {
       submitTarget: { type: 'local' },
       isResponseInProgress: true,
       conversationId: threadId,
-      options: { input: queuedText, followUpSubmitAction: 'queue' },
+      ...(input.browserPreview === undefined ? {} : {
+        scope: { get: () => input.browserPreview === 'thread_attachment' },
+        threadReferenceHostId: 'local',
+        artifactFollowupAttributions: [],
+      }),
+      options: { input: queuedText, followUpSubmitAction: input.steer ? 'steer' : 'queue' },
     })
     expect(context?.__cordisxQueueAdmission).toBeTypeOf('string')
     const initialMetadata = input.mutateBeforeBindMetadata
-      ?? (input.builderAddsClientType ? {} : { client_type: 'desktop_app' })
+      ?? {
+        ...(input.builderAddsClientType ? {} : { client_type: 'desktop_app' }),
+        ...(input.browserPreview === undefined ? {} : {
+          source: 'codex',
+          browser_preview_history_requested: input.browserPreview,
+        }),
+      }
     const finalContext = input.mutateBeforeBindText === undefined
       ? context
       : { ...context, input: input.mutateBeforeBindText }
@@ -231,7 +289,8 @@ async function compose(input: {
       () => queueId,
       initialMetadata,
     )
-    expect(request.message.context.requiresLocalPreparation).toBe(true)
+    if (input.steer) expect(request.message.context.requiresLocalPreparation).toBeUndefined()
+    else expect(request.message.context.requiresLocalPreparation).toBe(true)
     const wireMetadata = {
       ...request.message.responsesapiClientMetadata,
       client_type: 'desktop_app',
@@ -239,12 +298,13 @@ async function compose(input: {
     }
     native.send({
       id: 'queue-first',
-      method: 'turn/start',
+      method: input.steer ? 'turn/steer' : 'turn/start',
       params: {
         threadId,
         clientUserMessageId: request.message.id,
         input: [{ type: 'text', text: request.message.text, text_elements: [] }],
         responsesapiClientMetadata: wireMetadata,
+        ...(input.steer ? { expectedTurnId: 'active-turn' } : {}),
         ...input.rawOverrides,
       },
     })
@@ -369,6 +429,37 @@ it('forwards an admitted queue when the native builder adds its current workspac
   }
 })
 
+it('forwards an immediate follow-up through the admitted active native turn exactly once', async () => {
+  const fixture = await compose({
+    builderAddsClientType: true,
+    workspaceKind: 'projectless',
+    browserPreview: 'true',
+    steer: true,
+  })
+  try {
+    const first = JSON.parse(await fixture.read())
+    expect(first.result?.received, JSON.stringify({ error: first.error, ...(await fixture.diagnostic()) }))
+      .toMatchObject({ threadId, expectedTurnId: 'active-turn', input: [{ type: 'text', text: queuedText }] })
+    expect(first.result.method).toBe('turn/steer')
+    expect(first.result.received.responsesapiClientMetadata)
+      .toEqual({ source: 'codex', client_type: 'desktop_app', browser_preview_history_requested: 'true' })
+    fixture.send({
+      id: 'steer-repeat',
+      method: 'turn/steer',
+      params: {
+        threadId,
+        expectedTurnId: 'active-turn',
+        clientUserMessageId: queueId,
+        input: [{ type: 'text', text: queuedText, text_elements: [] }],
+        responsesapiClientMetadata: fixture.wireMetadata,
+      },
+    })
+    expect(JSON.parse(await fixture.read()).error).toBeDefined()
+  } finally {
+    await fixture.close()
+  }
+})
+
 it('forwards one admitted queue when the attached client has no local execution preferences', async () => {
   const fixture = await compose({ builderAddsClientType: true, bindExecution: false })
   try {
@@ -432,6 +523,29 @@ it('rejects unapproved metadata added after submit but before binding the queue 
     const nativeReply = fixture ? JSON.parse(await fixture.read()) : undefined
     expect(failure, `unapproved metadata was admitted; native fixture accepted: ${nativeReply?.result !== undefined}`)
       .toBeDefined()
+  } finally {
+    await fixture?.close()
+  }
+})
+
+it('rejects a browser-context change between the click and the native row binding', async () => {
+  let fixture: Awaited<ReturnType<typeof compose>> | undefined
+  let failure: unknown
+  try {
+    fixture = await compose({
+      builderAddsClientType: true,
+      browserPreview: 'true',
+      mutateBeforeBindMetadata: {
+        source: 'codex',
+        client_type: 'desktop_app',
+        browser_preview_history_requested: 'thread_attachment',
+      },
+    })
+  } catch (error) {
+    failure = error
+  }
+  try {
+    expect(failure).toBeDefined()
   } finally {
     await fixture?.close()
   }

@@ -44,6 +44,18 @@ describe('queued native request boundary', () => {
     expect(() => inspectNativeQueueWire(request)).toThrow()
   })
 
+  it.each(['true', 'thread_attachment'])('binds the native browser-context setting: %s', async value => {
+    const request = message()
+    Object.assign(request.params.responsesapiClientMetadata, { browser_preview_history_requested: value })
+    const parsed = inspectNativeQueueWire(request)
+    expect(parsed.payloadDigest).toBe(
+      await nativeQueuePayloadDigest('hello', { prompt: 'hello' }, {
+        browser_preview_history_requested: value,
+      }),
+    )
+    expect(parsed.cleanMetadata.browser_preview_history_requested).toBe(value)
+  })
+
   it.each([
     { cwd: '/different/project' },
     { sandboxPolicy: { type: 'dangerFullAccess' } },
@@ -70,5 +82,16 @@ describe('queued native request boundary', () => {
     const extra = message()
     Object.assign(extra.params.responsesapiClientMetadata, { 'cordisx.operation_token': 'other' })
     expect(() => inspectNativeQueueWire(extra)).toThrow()
+  })
+
+  it('recognizes an exact active turn for a plain-text immediate follow-up', () => {
+    const request = message()
+    const steer = { ...request, method: 'turn/steer', params: { ...request.params, expectedTurnId: 'turn-a' } }
+    delete (steer.params as { model?: string }).model
+    expect(inspectNativeQueueWire(steer)).toMatchObject({ kind: 'steer', expectedTurnId: 'turn-a' })
+    expect(validNativeQueueTurn(steer, 'model')).toBe(true)
+    expect(validNativeQueueTurn({ ...steer, params: { ...steer.params, expectedTurnId: '' } }, 'model')).toBe(false)
+    expect(validNativeQueueTurn({ ...steer, params: { ...steer.params, additionalContext: ['unexpected'] } }, 'model'))
+      .toBe(false)
   })
 })

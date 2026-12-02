@@ -45,7 +45,9 @@ export function queueLocalSubmission(plan: QueuePlan): void {
     `await (async __cxQueueRequest=>{
       const __cxMessage=__cxQueueRequest?.message;
       const __cxAdmission=__cxMessage?.context?.__cordisxQueueAdmission;
+      const __cxKind=__cxMessage?.context?.__cordisxQueueKind;
       if(__cxAdmission===void 0)return __cxQueueRequest;
+      if(!['queue','steer'].includes(__cxKind))throw new Error('Queue kind unavailable');
       if(typeof globalThis.__cordisxNativeQueueBind!=='function')throw new Error('Queue admission unavailable');
       const __cxTicket=await globalThis.__cordisxNativeQueueBind({
         threadId:__cxQueueRequest.conversationId,queueId:__cxMessage.id,
@@ -53,9 +55,9 @@ export function queueLocalSubmission(plan: QueuePlan): void {
       });
       if(typeof __cxTicket!=='string'||__cxTicket.length<16||__cxTicket.length>256||/[\\0\\r\\n]/u.test(__cxTicket))
         throw new Error('Queue admission rejected');
-      const {__cordisxQueueAdmission:__cxUnused,...__cxContext}=__cxMessage.context;
+      const {__cordisxQueueAdmission:__cxUnused,__cordisxQueueKind:__cxUnusedKind,...__cxContext}=__cxMessage.context;
       return {...__cxQueueRequest,message:{...__cxMessage,
-        context:{...__cxContext,requiresLocalPreparation:true},
+        context:{...__cxContext,...(__cxKind==='queue'?{requiresLocalPreparation:true}:{})},
         responsesapiClientMetadata:{...__cxMessage.responsesapiClientMetadata,'cordisx.queue_intent':__cxTicket}}};
     })(${plan.text(argument)})`,
   )

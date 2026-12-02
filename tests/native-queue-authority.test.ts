@@ -1,4 +1,5 @@
 import { mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises'
+import { createHmac } from 'node:crypto'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -18,7 +19,14 @@ function fixture() {
   const state = {
     selected: { threadId, providerId: 'provider-a', model: 'model-a', revision: '1', pending: false },
     owner: { id: 'stable-owner', generation: 'owner-generation-1' },
-    thread: { threadId, exists: true, providerId: 'provider-a', model: 'model-a', idle: true },
+    thread: {
+      threadId,
+      exists: true,
+      providerId: 'provider-a',
+      model: 'model-a',
+      idle: true,
+      activeTurnId: undefined as string | undefined,
+    },
     catalog: true,
     replay: true,
     validLease: true,
@@ -66,7 +74,7 @@ function fixture() {
 }
 
 async function issue(authority: ReturnType<ReturnType<typeof fixture>['create']>) {
-  const { admission } = await authority.prepare(scope, { kind: 'queue', threadId, textDigest })
+  const { admission } = await authority.prepare(scope, { kind: 'queue', threadId, textDigest, payloadDigest })
   return authority.bind(scope, admission, threadId, queueId, payloadDigest, textDigest)
 }
 
@@ -106,12 +114,58 @@ afterEach(async () => {
 })
 
 describe('native queue authority', () => {
+  it('binds an immediate follow-up to the active native turn and claims it once', async () => {
+    const { state, create } = fixture()
+    state.thread.idle = false
+    state.thread.activeTurnId = 'turn-a'
+    const authority = create()
+    const { admission } = await authority.prepare(scope, { kind: 'steer', threadId, textDigest, payloadDigest })
+    const { ticket } = await authority.bind(scope, admission, threadId, queueId, payloadDigest, textDigest)
+    const request = { ...reservation(ticket), kind: 'steer' as const, expectedTurnId: 'turn-a' }
+    await expect(authority.reserve({ ...request, expectedTurnId: 'turn-b' })).rejects.toThrow('unavailable')
+    await expect(authority.reserve(reservation(ticket))).rejects.toThrow('unavailable')
+    await expect(authority.reserve(request)).resolves.toHaveProperty('selection')
+    expect(await authority.authorize(request.requestId)).toBe(true)
+    await authority.complete(request.requestId)
+    await authority.reserve({ ...request, requestId: 'repeat' })
+    expect(await authority.authorize('repeat')).toBe(false)
+    await authority.close()
+  })
+
+  it('rejects an immediate follow-up if the active turn changes before binding or dispatch', async () => {
+    const { state, create } = fixture()
+    state.thread.idle = false
+    state.thread.activeTurnId = 'turn-a'
+    const authority = create()
+    const first = await authority.prepare(scope, { kind: 'steer', threadId, textDigest, payloadDigest })
+    state.thread.activeTurnId = 'turn-b'
+    await expect(authority.bind(scope, first.admission, threadId, queueId, payloadDigest, textDigest))
+      .rejects.toThrow('unavailable')
+    state.thread.activeTurnId = 'turn-a'
+    const second = await authority.prepare(scope, { kind: 'steer', threadId, textDigest, payloadDigest })
+    const { ticket } = await authority.bind(scope, second.admission, threadId, queueId, payloadDigest, textDigest)
+    const request = { ...reservation(ticket), kind: 'steer' as const, expectedTurnId: 'turn-a' }
+    await authority.reserve(request)
+    state.thread.activeTurnId = 'turn-b'
+    await expect(authority.authorize(request.requestId)).rejects.toThrow('unavailable')
+    await authority.complete(request.requestId)
+    await authority.close()
+  })
+
   it('rejects a row whose text differs from the original queue action', async () => {
     const authority = fixture().create()
-    const { admission } = await authority.prepare(scope, { kind: 'queue', threadId, textDigest })
+    const { admission } = await authority.prepare(scope, { kind: 'queue', threadId, textDigest, payloadDigest })
     await expect(authority.bind(scope, admission, threadId, queueId, payloadDigest, 'd'.repeat(64)))
       .rejects.toThrow('unavailable')
     await expect(authority.bind(scope, admission, threadId, queueId, payloadDigest, textDigest))
+      .rejects.toThrow('unavailable')
+    await authority.close()
+  })
+
+  it('rejects a row whose metadata differs from the original user action', async () => {
+    const authority = fixture().create()
+    const { admission } = await authority.prepare(scope, { kind: 'queue', threadId, textDigest, payloadDigest })
+    await expect(authority.bind(scope, admission, threadId, queueId, 'd'.repeat(64), textDigest))
       .rejects.toThrow('unavailable')
     await authority.close()
   })
@@ -159,11 +213,43 @@ describe('native queue authority', () => {
     await afterRestart.close()
   })
 
+  it('still validates a previously issued version 2 queue record', async () => {
+    const { create } = fixture()
+    const first = create()
+    const { ticket } = await issue(first)
+    await first.close()
+    const file = path.join(directory, 'authority', (await readdir(path.join(directory, 'authority')))[0]!)
+    const stored = JSON.parse(await readFile(file, 'utf8'))
+    delete stored.kind
+    delete stored.turnHash
+    stored.version = 2
+    stored.mac = createHmac('sha256', Buffer.from(ticket, 'base64url')).update(JSON.stringify([
+      'cordisx-queue-authority-record-v1',
+      stored.version,
+      stored.ticketHash,
+      stored.rowHash,
+      stored.payloadDigest,
+      stored.providerId,
+      stored.model,
+      stored.ownerId,
+      stored.ownerGeneration,
+      stored.serviceFingerprint,
+      stored.expiresAt,
+    ])).digest('hex')
+    await writeFile(file, JSON.stringify(stored))
+    const next = create()
+    await expect(next.reserve(reservation(ticket))).resolves.toHaveProperty('selection')
+    expect(await next.authorize('request-1')).toBe(true)
+    await next.complete('request-1')
+    await next.close()
+  })
+
   it('consumes an admission once and rejects changed scope, pending selection or selection revision', async () => {
     const { state, create } = fixture()
     const authority = create()
-    await expect(authority.prepare(scope, { kind: 'send' as 'queue', threadId })).rejects.toThrow('unavailable')
-    const first = await authority.prepare(scope, { kind: 'queue', threadId, textDigest })
+    await expect(authority.prepare(scope, { kind: 'send' as 'queue', threadId, textDigest, payloadDigest })).rejects
+      .toThrow('unavailable')
+    const first = await authority.prepare(scope, { kind: 'queue', threadId, textDigest, payloadDigest })
     state.selected.revision = '2'
     await expect(authority.bind(scope, first.admission, threadId, queueId, payloadDigest, textDigest)).rejects.toThrow(
       'unavailable',
@@ -172,20 +258,22 @@ describe('native queue authority', () => {
     await expect(authority.bind(scope, first.admission, threadId, queueId, payloadDigest, textDigest)).rejects.toThrow(
       'unavailable',
     )
-    const second = await authority.prepare(scope, { kind: 'queue', threadId, textDigest })
+    const second = await authority.prepare(scope, { kind: 'queue', threadId, textDigest, payloadDigest })
     scope.id = 'renderer-generation-2'
     await expect(authority.bind(scope, second.admission, threadId, queueId, payloadDigest, textDigest)).rejects.toThrow(
       'unavailable',
     )
     state.selected.pending = true
-    await expect(authority.prepare(scope, { kind: 'queue', threadId, textDigest })).rejects.toThrow('unavailable')
+    await expect(authority.prepare(scope, { kind: 'queue', threadId, textDigest, payloadDigest })).rejects.toThrow(
+      'unavailable',
+    )
     await authority.close()
   })
 
   it('allows only one concurrent bind of the same in-memory admission', async () => {
     const { create } = fixture()
     const authority = create()
-    const { admission } = await authority.prepare(scope, { kind: 'queue', threadId, textDigest })
+    const { admission } = await authority.prepare(scope, { kind: 'queue', threadId, textDigest, payloadDigest })
     const results = await Promise.allSettled([
       authority.bind(scope, admission, threadId, queueId, payloadDigest, textDigest),
       authority.bind(scope, admission, threadId, queueId, payloadDigest, textDigest),
@@ -238,13 +326,15 @@ describe('native queue authority', () => {
   it('requires the same attested service generation at bind and replay, including after reopening', async () => {
     const { state, create } = fixture()
     const first = create()
-    const { admission } = await first.prepare(scope, { kind: 'queue', threadId, textDigest })
+    const { admission } = await first.prepare(scope, { kind: 'queue', threadId, textDigest, payloadDigest })
     state.serviceFingerprint = 'd'.repeat(64)
     await expect(first.bind(scope, admission, threadId, queueId, payloadDigest, textDigest)).rejects.toThrow(
       'unavailable',
     )
     state.serviceFingerprint = ''
-    await expect(first.prepare(scope, { kind: 'queue', threadId, textDigest })).rejects.toThrow('unavailable')
+    await expect(first.prepare(scope, { kind: 'queue', threadId, textDigest, payloadDigest })).rejects.toThrow(
+      'unavailable',
+    )
     state.serviceFingerprint = 'c'.repeat(64)
     const { ticket } = await issue(first)
     await first.close()
@@ -475,7 +565,7 @@ describe('native queue authority', () => {
       if (++attempts === 1) throw new Error('transient cleanup failure')
       state.disposed.push(lease.id)
     })
-    await expect(authority.prepare(scope, { kind: 'queue', threadId, textDigest })).rejects.toThrow(
+    await expect(authority.prepare(scope, { kind: 'queue', threadId, textDigest, payloadDigest })).rejects.toThrow(
       'transient cleanup failure',
     )
     await authority.close()
@@ -487,7 +577,7 @@ describe('native queue authority', () => {
     const now = vi.spyOn(Date, 'now').mockReturnValue(base)
     const { state, create } = fixture()
     const authority = create({ admissionLifetimeMs: 10, ticketLifetimeMs: 100, reservationLifetimeMs: 20 })
-    const admission = await authority.prepare(scope, { kind: 'queue', threadId, textDigest })
+    const admission = await authority.prepare(scope, { kind: 'queue', threadId, textDigest, payloadDigest })
     now.mockReturnValue(base + 10)
     await expect(authority.bind(scope, admission.admission, threadId, queueId, payloadDigest, textDigest)).rejects
       .toThrow(

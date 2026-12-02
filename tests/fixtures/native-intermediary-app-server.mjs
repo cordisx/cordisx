@@ -286,6 +286,7 @@ reader.on('line', async line => {
           },
           received: message.params,
           method: message.method,
+          ...(message.method === 'turn/steer' ? { turnId: message.params.expectedTurnId } : {}),
           ...(message.method === 'thread/start'
             ? { modelProvider: message.params.modelProvider, model: message.params.model }
             : {}),

@@ -8,7 +8,10 @@ import { text } from './native-submission-cdp-validation.js'
 /** An optional authority is installed only for an authenticated remote owner. */
 export interface NativeQueueCdpAuthority {
   isRemote(selection: NativeProviderSelection): boolean
-  prepare(scope: NativeSubmissionScope, action: { kind: 'queue'; threadId: string; textDigest: string }): Promise<{
+  prepare(
+    scope: NativeSubmissionScope,
+    action: { kind: 'queue' | 'steer'; threadId: string; textDigest: string; payloadDigest: string },
+  ): Promise<{
     admission: string
   }>
   bind(
@@ -50,17 +53,20 @@ export async function queueCdpOperation(input: {
     return { handled: true, value: bound.ticket }
   }
   if (
-    operation !== 'submissionPrepare' || !authority || action?.intent !== 'queue' || !selection
+    operation !== 'submissionPrepare' || !authority || !action
+    || (action.intent !== 'queue' && action.intent !== 'steer') || !selection
     || !authority.isRemote(selection)
   ) return { handled: false }
   if (
     !scope.threadId || action.threadId !== scope.threadId || typeof params?.queueTextDigest !== 'string'
     || !/^[0-9a-f]{64}$/u.test(params.queueTextDigest)
+    || typeof params.queuePayloadDigest !== 'string' || !/^[0-9a-f]{64}$/u.test(params.queuePayloadDigest)
   ) throw new Error('Queue thread unavailable')
   const prepared = await authority.prepare(scope, {
-    kind: 'queue',
+    kind: action.intent,
     threadId: scope.threadId,
     textDigest: params.queueTextDigest,
+    payloadDigest: params.queuePayloadDigest,
   })
-  return { handled: true, value: { status: 'allow-queue', queueAdmission: prepared.admission } }
+  return { handled: true, value: { status: 'allow-queue', queueAdmission: prepared.admission, kind: action.intent } }
 }

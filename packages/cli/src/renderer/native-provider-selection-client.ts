@@ -545,7 +545,8 @@ export class NativeProviderSelectionClient {
     const effectiveSend = pending === undefined && action.intent === 'ordinary-send' && before.idle
       && before.scope.threadId !== undefined && action.threadId === before.scope.threadId
     if (effectiveSend && this.admission !== undefined) return { allow: false }
-    const effectiveQueue = pending === undefined && action.intent === 'queue' && before.scope.threadId !== undefined
+    const effectiveQueue = pending === undefined && ['queue', 'steer'].includes(action.intent)
+      && before.scope.threadId !== undefined
       && action.threadId === before.scope.threadId
     if (pending !== undefined || effectiveSend) this.admission = sequence
     const rejected = (result: { reason: string; projection?: NativeProviderSelectionProjection }): void => {
@@ -572,11 +573,21 @@ export class NativeProviderSelectionClient {
     let cancelId: string | undefined
     let logicalConfirmationInFlight = false
     try {
-      const queueTextDigest = action.intent === 'queue' ? await nativeQueueTextDigest(descriptor.queueText) : undefined
+      const queueTextDigest = ['queue', 'steer'].includes(action.intent)
+        ? await nativeQueueTextDigest(descriptor.queueText)
+        : undefined
+      const queuePayloadDigest = ['queue', 'steer'].includes(action.intent)
+        ? await nativeQueuePayloadDigest(
+          descriptor.queueText,
+          { prompt: descriptor.queueText },
+          descriptor.queueMetadata,
+        )
+        : undefined
       const prepared = await this.channel.submissionPrepare({
         scope: before.scope,
         action,
         ...(queueTextDigest === undefined ? {} : { queueTextDigest }),
+        ...(queuePayloadDigest === undefined ? {} : { queuePayloadDigest }),
       })
       if (prepared.status === 'pass-through') {
         // No idle restriction for unchanged-provider steer, queue or other native actions.
@@ -599,7 +610,8 @@ export class NativeProviderSelectionClient {
         cancelId = prepared.queueAdmission
         const live = this.authority(true)
         const effective = this.projection.effective
-        const valid = effectiveQueue && this.admission === undefined && validToken(prepared.queueAdmission)
+        const valid = effectiveQueue && prepared.kind === action.intent && this.admission === undefined
+          && validToken(prepared.queueAdmission)
           && this.scopeCurrent(before.scope, lifetime) && action.threadId === live.scope.threadId
           && projectionGeneration === this.projectionGeneration && this.projection.available
           && this.projection.revision === revision && this.projection.pending === undefined
@@ -615,7 +627,7 @@ export class NativeProviderSelectionClient {
           return { allow: false }
         }
         cancelId = undefined
-        return { allow: true, queueAdmission: prepared.queueAdmission }
+        return { allow: true, queueAdmission: prepared.queueAdmission, queueKind: prepared.kind }
       }
       if (prepared.status === 'allow-original' && pending === undefined) {
         cancelId = prepared.operationToken

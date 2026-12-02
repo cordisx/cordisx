@@ -27,7 +27,7 @@ import { NativeLogicalDestinationReservations } from './native-logical-destinati
 import { createLogicalTurnEvents } from './native-logical-turn-events.mjs'
 import { prepareManagedNativeDispatch } from './native-managed-dispatch.mjs'
 import { createNativeIntermediaryWriter } from './native-intermediary-writer.mjs'
-import { createNativeQueueGate, dispatchNativeQueue } from './native-queue-dispatch.mjs'
+import { createNativeQueueGate, dispatchNativeQueue, nativeQueueResponse } from './native-queue-dispatch.mjs'
 import { createNativePrivateCalls } from './native-private-calls.mjs'
 import {
   dispatchLogicalFence,
@@ -901,7 +901,8 @@ readLines(nativeTransport.stdout, line => {
   }
   desktopCalls.delete(message.id)
   if (operation.queue) {
-    void controlCall('queue-complete', { requestId: message.id }).then(() => write(process.stdout, line)).catch(stop)
+    const reply = nativeQueueResponse(message, operation, line)
+    void controlCall('queue-complete', { requestId: message.id }).then(() => write(process.stdout, reply)).catch(stop)
     return
   }
   if (
