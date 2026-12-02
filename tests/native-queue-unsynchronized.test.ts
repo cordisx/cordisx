@@ -20,6 +20,7 @@ const action = {
 
 async function fixture() {
   let idle = true
+  let nativeModel = 'model'
   const synchronize = vi.fn(async () => {})
   const channel = {
     selectionRead: vi.fn(async () => ({ available: true, revision: 1, effective })),
@@ -28,7 +29,7 @@ async function fixture() {
   } as unknown as NativeProviderSelectionCommandChannel
   const client = new NativeProviderSelectionClient(
     channel,
-    () => ({ scope, idle, effective, nativeControlSignature: 'same-control' }),
+    () => ({ scope, idle, effective: { ...effective, model: nativeModel }, nativeControlSignature: 'same-control' }),
     vi.fn(),
     synchronize,
   )
@@ -36,12 +37,19 @@ async function fixture() {
   await client.refresh()
   expect(client.synchronizationActive()).toBe(true)
   idle = false
-  return { client, channel, synchronize, setIdle: (value: boolean) => idle = value }
+  return {
+    client,
+    channel,
+    synchronize,
+    setIdle: (value: boolean) => idle = value,
+    setNativeModel: (value: string) => nativeModel = value,
+  }
 }
 
 describe('remote follow-up with outstanding native synchronization', () => {
   it('accepts an independently verified queue grant without clearing the ordinary-send fence', async () => {
     const h = await fixture()
+    h.setNativeModel('stale-renderer-model')
     vi.mocked(h.channel.submissionPrepare).mockResolvedValueOnce({
       status: 'allow-queue',
       kind: 'steer',
@@ -59,6 +67,18 @@ describe('remote follow-up with outstanding native synchronization', () => {
     }))
     expect(h.synchronize).toHaveBeenCalledOnce()
     expect(h.client.synchronizationActive()).toBe(true)
+    h.client.dispose()
+  })
+
+  it('rejects a native renderer model change while the verified grant is being prepared', async () => {
+    const h = await fixture()
+    h.setNativeModel('stale-renderer-model')
+    vi.mocked(h.channel.submissionPrepare).mockImplementationOnce(async () => {
+      h.setNativeModel('different-renderer-model')
+      return { status: 'allow-queue', kind: 'steer', queueAdmission: 'A'.repeat(43) }
+    })
+    expect(await h.client.submitHook(action)).toEqual({ allow: false })
+    expect(h.channel.submissionCancel).toHaveBeenCalledOnce()
     h.client.dispose()
   })
 

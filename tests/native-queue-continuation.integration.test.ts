@@ -212,9 +212,15 @@ async function compose(input: {
     })
     native.server.bindQueueAuthority(authority)
     let clientIdle = input.unsynchronized === true
+    let clientModel = provider.model
     const client = new NativeProviderSelectionClient(
       channel.channel,
-      () => ({ scope, idle: clientIdle, effective: provider, nativeControlSignature: 'same-control' }),
+      () => ({
+        scope,
+        idle: clientIdle,
+        effective: { ...provider, model: clientModel },
+        nativeControlSignature: 'same-control',
+      }),
       vi.fn(),
       async () => {
         if (input.unsynchronized) throw new Error('native control not ready')
@@ -222,6 +228,7 @@ async function compose(input: {
     )
     await client.refresh()
     clientIdle = false
+    if (input.unsynchronized) clientModel = 'stale-renderer-model'
     const world: Record<string, any> = {
       crypto,
       setTimeout,

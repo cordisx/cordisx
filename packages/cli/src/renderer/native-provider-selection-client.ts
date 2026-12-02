@@ -615,6 +615,12 @@ export class NativeProviderSelectionClient {
         cancelId = prepared.queueAdmission
         const live = this.authority(true)
         const effective = this.projection.effective
+        // A stale renderer model can lag the already-running native thread. A
+        // remote queue grant independently verifies the exact native provider,
+        // model and turn; retain the renderer control as a change fence.
+        const modelUnchanged = needsQueueProof
+          ? before.effective?.model !== undefined && live.effective?.model === before.effective.model
+          : before.effective?.model === effective?.model && live.effective?.model === effective?.model
         const valid = effectiveQueue && prepared.kind === action.intent && this.admission === undefined
           && validToken(prepared.queueAdmission)
           && this.scopeCurrent(before.scope, lifetime) && action.threadId === live.scope.threadId
@@ -623,8 +629,7 @@ export class NativeProviderSelectionClient {
           && this.projection.pendingProviderIntent === undefined && !this.intentUnacknowledged
           && !this.selectionActive() && this.unsynchronized.has(before.scope.threadId!) === needsQueueProof
           && effective !== undefined && before.effective?.providerId === effective.providerId
-          && before.effective.model === effective.model && live.effective?.providerId === effective.providerId
-          && live.effective.model === effective.model && live.idle === before.idle
+          && live.effective?.providerId === effective.providerId && modelUnchanged && live.idle === before.idle
           && live.reasoningEffort === before.reasoningEffort
           && live.serviceTier === before.serviceTier && live.nativeControlSignature === before.nativeControlSignature
           && (before.scope.composerId === undefined || before.nativeControlSignature !== undefined)
