@@ -155,6 +155,26 @@ describe('native queue authority', () => {
     await authority.close()
   })
 
+  it.each(['queue', 'steer'] as const)(
+    'requires the current native provider and model before admitting %s',
+    async kind => {
+      const { state, create } = fixture()
+      state.thread.idle = false
+      state.thread.activeTurnId = 'turn-a'
+      const authority = create()
+      state.thread.model = 'different-model'
+      await expect(authority.prepare(scope, { kind, threadId, textDigest, payloadDigest })).rejects.toThrow(
+        'unavailable',
+      )
+      state.thread.model = 'model-a'
+      state.thread.providerId = 'different-provider'
+      await expect(authority.prepare(scope, { kind, threadId, textDigest, payloadDigest })).rejects.toThrow(
+        'unavailable',
+      )
+      await authority.close()
+    },
+  )
+
   it('rejects an immediate follow-up if the active turn changes before binding or dispatch', async () => {
     const { state, create } = fixture()
     state.thread.idle = false

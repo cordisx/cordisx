@@ -327,8 +327,8 @@ export class NativeQueueAuthority {
     const thread = await this.#call(() => this.#deps.readThread(threadId))
     if (
       thread?.threadId !== threadId || thread.exists !== true
-      || kind === 'steer' && (thread.idle !== false || !opaque(thread.activeTurnId)
-          || thread.providerId !== picked.providerId || thread.model !== picked.model)
+      || thread.providerId !== picked.providerId || thread.model !== picked.model
+      || kind === 'steer' && (thread.idle !== false || !opaque(thread.activeTurnId))
       || await this.#call(() => this.#deps.checkScope(scope)) !== true
       || this.#deps.scopeIdentity(scope) !== scopeId
     ) throw unavailable()

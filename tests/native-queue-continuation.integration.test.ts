@@ -57,6 +57,7 @@ async function compose(input: {
   readonly workspaceKind?: string
   readonly browserPreview?: string
   readonly additionalContext?: Record<string, { kind: string; value: string }>
+  readonly unsynchronized?: boolean
   readonly steer?: boolean
 }) {
   const root = await mkdtemp(path.join(os.tmpdir(), 'cordisx-queue-composition-'))
@@ -210,13 +211,17 @@ async function compose(input: {
         authority.bind(value, admission, thread, row, digest, textDigest, contextDigest),
     })
     native.server.bindQueueAuthority(authority)
+    let clientIdle = input.unsynchronized === true
     const client = new NativeProviderSelectionClient(
       channel.channel,
-      () => ({ scope, idle: false, effective: provider, nativeControlSignature: 'same-control' }),
+      () => ({ scope, idle: clientIdle, effective: provider, nativeControlSignature: 'same-control' }),
       vi.fn(),
-      async () => {},
+      async () => {
+        if (input.unsynchronized) throw new Error('native control not ready')
+      },
     )
     await client.refresh()
+    clientIdle = false
     const world: Record<string, any> = {
       crypto,
       setTimeout,
@@ -476,6 +481,18 @@ it('forwards an immediate follow-up through the admitted active native turn exac
 it('binds and forwards an immediate follow-up with desktop app context', async () => {
   const additionalContext = { selected_page: { kind: 'opaque', value: 'original page' } }
   const fixture = await compose({ builderAddsClientType: true, steer: true, additionalContext })
+  try {
+    const first = JSON.parse(await fixture.read())
+    expect(first.result?.received, JSON.stringify({ error: first.error, ...(await fixture.diagnostic()) }))
+      .toMatchObject({ threadId, expectedTurnId: 'active-turn', additionalContext })
+  } finally {
+    await fixture.close()
+  }
+})
+
+it('forwards a verified follow-up after a stale native synchronization', async () => {
+  const additionalContext = { selected_page: { kind: 'opaque', value: 'original page' } }
+  const fixture = await compose({ builderAddsClientType: true, steer: true, unsynchronized: true, additionalContext })
   try {
     const first = JSON.parse(await fixture.read())
     expect(first.result?.received, JSON.stringify({ error: first.error, ...(await fixture.diagnostic()) }))

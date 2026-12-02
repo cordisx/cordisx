@@ -506,7 +506,12 @@ export class NativeProviderSelectionClient {
       this.notice('submission-rejected')
       return { allow: false }
     }
-    if (before.scope.threadId && this.unsynchronized.has(before.scope.threadId) && pending === undefined) {
+    const needsQueueProof = before.scope.threadId !== undefined && this.unsynchronized.has(before.scope.threadId)
+      && pending === undefined && !before.idle && ['queue', 'steer'].includes(actionIntent)
+    if (
+      before.scope.threadId && this.unsynchronized.has(before.scope.threadId) && pending === undefined
+      && !needsQueueProof
+    ) {
       if (
         actionIntent !== 'ordinary-send' || !before.idle || this.submissionActive()
         || !await this.retrySynchronization(before.scope)
@@ -594,7 +599,7 @@ export class NativeProviderSelectionClient {
         const synchronizationChanged = action.intent === 'ordinary-send' && before.scope.threadId !== undefined
           && (this.unsynchronized.has(before.scope.threadId) || projectionGeneration !== this.projectionGeneration)
         if (synchronizationChanged) this.notice('submission-rejected')
-        return !synchronizationChanged && this.projection.available && !this.intentUnacknowledged
+        return !synchronizationChanged && !needsQueueProof && this.projection.available && !this.intentUnacknowledged
             && this.projection.pendingProviderIntent === undefined && projectionGeneration === this.projectionGeneration
             && this.scopeCurrent(before.scope, lifetime)
             && (this.projection.pending === undefined
@@ -616,10 +621,11 @@ export class NativeProviderSelectionClient {
           && projectionGeneration === this.projectionGeneration && this.projection.available
           && this.projection.revision === revision && this.projection.pending === undefined
           && this.projection.pendingProviderIntent === undefined && !this.intentUnacknowledged
-          && !this.selectionActive() && !this.unsynchronized.has(before.scope.threadId!)
+          && !this.selectionActive() && this.unsynchronized.has(before.scope.threadId!) === needsQueueProof
           && effective !== undefined && before.effective?.providerId === effective.providerId
           && before.effective.model === effective.model && live.effective?.providerId === effective.providerId
-          && live.effective.model === effective.model && live.reasoningEffort === before.reasoningEffort
+          && live.effective.model === effective.model && live.idle === before.idle
+          && live.reasoningEffort === before.reasoningEffort
           && live.serviceTier === before.serviceTier && live.nativeControlSignature === before.nativeControlSignature
           && (before.scope.composerId === undefined || before.nativeControlSignature !== undefined)
         if (!valid) {
