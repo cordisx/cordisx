@@ -4,7 +4,7 @@ import { SharedProfilePermissionFence } from '../config/profile-permission-fence
 import { SharedProfilePluginConfigFence } from '../config/profile-plugin-config-fence.js'
 import { ServiceRendererLifecycle } from '../launcher/service-renderer-lifecycle.js'
 import { buildRendererBundle } from '../launcher/bundle.js'
-import { StandaloneRuntimeBundleCache } from '../launcher/standalone-runtime-bundle.js'
+import { ServiceRendererRuntime } from './service-renderer-runtime.js'
 import type { CordisXConfig, CordisXConfigPlugin } from '../launcher/config.js'
 import { loadServiceRendererConfig } from './service-renderer-config.js'
 import { PluginActivationStore } from '../launcher/plugin-activation.js'
@@ -85,11 +85,10 @@ const MANAGED_STARTUP_WAIT_MS = 45_000
  * mappings and builds from the same owner snapshot. No credentials or source
  * addresses are ever intended for the browser.
  */
-export class ServiceRendererBootstrap {
+export class ServiceRendererBootstrap extends ServiceRendererRuntime {
   readonly writeLifetimes = new ManagerRendererWriteLifetimes()
   readonly readLifetimes = new ManagerRendererReadLifetimes()
   private readonly entries = new Map<string, Entry>()
-  private readonly runtimeBundle = new StandaloneRuntimeBundleCache()
   private readonly retirements = new Map<string, Promise<boolean>>()
   private readonly unsubscribeFinalization: () => void
   private readonly permissionFence: SharedProfilePermissionFence | undefined
@@ -163,6 +162,7 @@ export class ServiceRendererBootstrap {
       readonly desktopPackageConfigEnabled?: () => boolean
     },
   ) {
+    super()
     if (
       (input.experimentalInstalledPermissionPolicy === true
         || input.experimentalConfiguredPluginPermissionPolicy === true)

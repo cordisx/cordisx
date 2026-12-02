@@ -54,6 +54,17 @@ export async function openManagerOwner(profile?: string, env: NodeJS.ProcessEnv 
   if (active.length === 0) throw new Error('MANAGER_OWNER_NOT_RUNNING')
   if (active.length !== 1) throw new Error('MANAGER_OWNER_AMBIGUOUS')
   const { appId, paths, endpoint } = active[0]!
+  // The initial local-owner check has already verified this process's start
+  // time. A running process cannot have its own PID reused, so repeating ps
+  // for the in-process service Manager adds latency without new evidence.
+  const sameProcess = endpoint.pid === process.pid
+  const alive = async () =>
+    sameProcess || await processIdentityStatus(endpoint.pid, endpoint.processStartedAt) === 'alive'
+  const matches = (current: PluginManagementRpcEndpoint | undefined) =>
+    current?.generation === endpoint.generation && current.token === endpoint.token
+    && current.pid === endpoint.pid && current.processStartedAt === endpoint.processStartedAt
+    && current.appId === appId && current.profileId === profileId
+    && path.resolve(current.configPath) === path.resolve(configPath)
   return {
     appId,
     profileId,
@@ -63,8 +74,7 @@ export async function openManagerOwner(profile?: string, env: NodeJS.ProcessEnv 
     ...(endpoint.managerConsoleOrigins === undefined ? {} : { managerConsoleOrigins: endpoint.managerConsoleOrigins }),
     async isCurrent(): Promise<boolean> {
       const current = await readPluginManagementRpcEndpoint(paths)
-      return current?.generation === endpoint.generation && current.token === endpoint.token
-        && await processIdentityStatus(endpoint.pid, endpoint.processStartedAt) === 'alive'
+      return matches(current) && await alive()
     },
     async request(
       operation: PluginManagementRpcOperation,
@@ -73,10 +83,10 @@ export async function openManagerOwner(profile?: string, env: NodeJS.ProcessEnv 
       if (options?.signal?.aborted) throw new Error('MANAGER_SESSION_REVOKED')
       const current = await readPluginManagementRpcEndpoint(paths)
       if (options?.signal?.aborted) throw new Error('MANAGER_SESSION_REVOKED')
-      if (!current || current.generation !== endpoint.generation || current.token !== endpoint.token) {
+      if (!matches(current)) {
         throw new Error('MANAGER_OWNER_CHANGED')
       }
-      if (await processIdentityStatus(endpoint.pid, endpoint.processStartedAt) !== 'alive') {
+      if (!await alive()) {
         throw new Error('MANAGER_OWNER_UNAVAILABLE')
       }
       if (options?.signal?.aborted) throw new Error('MANAGER_SESSION_REVOKED')

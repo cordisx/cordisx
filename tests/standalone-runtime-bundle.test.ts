@@ -1,7 +1,7 @@
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { expect, it, vi } from 'vitest'
-import { buildRendererBundle } from '../packages/cli/src/launcher/bundle.js'
+import { buildRendererBundle, rendererRuntimeImport } from '../packages/cli/src/launcher/bundle.js'
 import { StandaloneRuntimeBundleCache } from '../packages/cli/src/launcher/standalone-runtime-bundle.js'
 import { CORDISX_PLUGIN_ACTIVATION_SCHEMA_V1 } from '../packages/cli/src/plugin-lifecycle-contracts.js'
 import { createPermissionPolicyRecord } from '../packages/cli/src/permissions.js'
@@ -54,7 +54,8 @@ it('shares only Host code across concurrent sessions and rejects stale owners', 
   const firstSource = 'https://first.fixture.invalid'
   const secondSource = 'https://second.fixture.invalid'
   try {
-    const [first, second] = await Promise.all([
+    const [, first, second] = await Promise.all([
+      cache.prewarm(rendererRuntimeImport()),
       buildRendererBundle(config, options(firstId, firstSource), cache),
       buildRendererBundle(config, options(secondId, secondSource), cache),
     ])
@@ -76,6 +77,7 @@ it('shares only Host code across concurrent sessions and rejects stale owners', 
   }
   await expect(buildRendererBundle(config, options(firstId, firstSource), cache))
     .rejects.toThrow('standalone-runtime-bundle-unavailable')
+  await expect(cache.prewarm(rendererRuntimeImport())).rejects.toThrow('standalone-runtime-bundle-unavailable')
   await expect(buildRendererBundle(config, {}, cache)).rejects.toThrow('cache requires an owner')
 }, 30_000)
 
@@ -84,7 +86,11 @@ it('does not return a bundle when the owner closes during compilation', async ()
   const runtime = fileURLToPath(new URL('../packages/cli/src/renderer/runtime.ts', import.meta.url))
   const source = 'import { installCordisX, installCordisXComposition } from ' + JSON.stringify(runtime)
     + '\nexport const fixture = true\n'
+  const warming = cache.prewarm(runtime)
   const pending = cache.compose(source, runtime)
   cache.close()
-  await expect(pending).rejects.toThrow('standalone-runtime-bundle-unavailable')
+  await Promise.all([
+    expect(warming).rejects.toThrow('standalone-runtime-bundle-unavailable'),
+    expect(pending).rejects.toThrow('standalone-runtime-bundle-unavailable'),
+  ])
 }, 30_000)

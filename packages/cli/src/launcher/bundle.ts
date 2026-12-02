@@ -847,6 +847,12 @@ export function startStandaloneManagerComposition(signal, verifySession, onResul
   }
 }
 
+/** Resolve the same Host runtime for both prewarming and session composition. */
+export function rendererRuntimeImport(): string {
+  const runtimeExtension = import.meta.url.endsWith('.ts') ? 'ts' : 'js'
+  return fileURLToPath(new URL(`../renderer/runtime.${runtimeExtension}`, import.meta.url))
+}
+
 /** Bundle the renderer host and every enabled plugin into one Cordis generation. */
 export async function buildRendererBundle(
   config: CordisXConfig,
@@ -857,7 +863,7 @@ export async function buildRendererBundle(
   // launch tests). Keep the private Host runtime resolvable independently of
   // the configured plugin project; plugin source is already compiled above.
   const runtimeExtension = import.meta.url.endsWith('.ts') ? 'ts' : 'js'
-  const runtimeImport = fileURLToPath(new URL(`../renderer/runtime.${runtimeExtension}`, import.meta.url))
+  const runtimeImport = rendererRuntimeImport()
   const { source } = await buildRendererCompositionSource(config, options, { runtimeImport })
   if (standaloneRuntime !== undefined) {
     if (options.standaloneOwner === undefined) throw new Error('Standalone runtime cache requires an owner')

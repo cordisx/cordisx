@@ -897,6 +897,7 @@ export async function runServiceOwner(runtime: CordisXCliRuntime): Promise<void>
           ...(webStatus === 'ready' ? { origin: serviceManager!.origin } : {}),
         })
         serviceReady = true
+        if (webStatus === 'ready') rendererBootstrap?.prewarmRuntime()
         if (webUnavailable) retireUnavailableWeb()
         diagnostic({ event: 'service-ready' })
         await waitForAbort(lifetime.signal)
