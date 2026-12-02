@@ -1,6 +1,9 @@
 import vm from 'node:vm'
 import { vi } from 'vitest'
-import { createNativeSubmissionCdpAuthority } from '../../packages/cli/src/launcher/native-submission-cdp-channel.js'
+import {
+  createNativeSubmissionCdpAuthority,
+  type NativeSubmissionCdpAuthority,
+} from '../../packages/cli/src/launcher/native-submission-cdp-channel.js'
 import type { CdpSession } from '../../packages/cli/src/launcher/cdp-session.js'
 import type {
   NativeSubmissionController,
@@ -9,6 +12,7 @@ import type {
 
 import { createNativeSubmissionController } from '../../packages/cli/src/launcher/native-submission-controller.js'
 export async function harness(options: Readonly<{
+  authority?: NativeSubmissionCdpAuthority
   controllerOptions?: Pick<
     import('../../packages/cli/src/launcher/native-submission-controller.js').NativeSubmissionControllerOptions,
     'prepareRemoteProvider' | 'providerSource' | 'validateSelection' | 'operationTtlMs' | 'now'
@@ -36,7 +40,7 @@ export async function harness(options: Readonly<{
   let live: NativeSubmissionScope
   let receive: (params: Record<string, any>) => void
   const idle = vi.fn(async () => true)
-  const authority = createNativeSubmissionCdpAuthority({
+  const authority = options.authority ?? createNativeSubmissionCdpAuthority({
     ...(options.taskExecutionUrl === undefined ? {} : { taskExecutionUrl: options.taskExecutionUrl }),
     ...(options.submissionAvailable === undefined ? {} : { submissionAvailable: options.submissionAvailable }),
     ...(options.management ? { management: options.management } : {}),
@@ -132,7 +136,7 @@ export async function harness(options: Readonly<{
       ...options.controllerOptions,
     })
     : controller
-  authority.bindController(actual)
+  if (!options.authority) authority.bindController(actual)
   const installed = await authority.install(session as unknown as CdpSession, {
     id: 'target',
     url: 'app://-/index.html',

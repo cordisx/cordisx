@@ -1,6 +1,16 @@
 import type { NativeModelProviderCatalogEntry } from './native-model-provider-catalog.js'
 import type { RemoteTerminalProviderClient } from './remote-terminal-provider-client.js'
 import { nativeManagedModelList } from './native-managed-model-list.js'
+import type { NativeSubmissionControlServer } from './native-submission-control-server.js'
+
+export function nativeReadThreadProvider(control: Pick<NativeSubmissionControlServer, 'nativeRequest'>) {
+  return async (threadId: string) => {
+    const result = await control.nativeRequest('thread/read', { threadId, includeTurns: false }) as {
+      thread?: { modelProvider?: string }
+    }
+    return result.thread?.modelProvider
+  }
+}
 
 /** Local service owners precede the explicit remote service owner; native tables are projections, not ownership. */
 export function nativeRemoteProviderSource(options: {
