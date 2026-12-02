@@ -81,7 +81,7 @@ export {
   parseIconThemePreferenceDocumentReadyRequest,
   persistIconThemePreference,
 } from './icon-theme-rpc.js'
-export type { LauncherMarketplaceCertifiedAuthority } from './marketplace-certified-authority.js'
+export type { CertifiedPermissionSnapshotSource } from './marketplace-certified-authority.js'
 import { fetchMarketplaceFeed } from './marketplace.js'
 export { MARKETPLACE_ARTIFACT_BINDING, MARKETPLACE_ARTIFACT_RECEIVER } from './marketplace-artifact-cdp.js'
 export {

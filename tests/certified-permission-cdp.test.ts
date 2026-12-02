@@ -245,6 +245,33 @@ afterEach(() => {
 })
 
 describe('Launcher Certified permission CDP channel', () => {
+  it('does not deliver an asynchronously read owner snapshot to a destroyed document', async () => {
+    const session = new FakeSession()
+    let resolveSnapshot!: (value: LauncherMarketplaceCertifiedSnapshot) => void
+    const snapshot = vi.fn(() =>
+      new Promise<LauncherMarketplaceCertifiedSnapshot>(resolve => {
+        resolveSnapshot = resolve
+      })
+    )
+    const value = new CdpCertifiedPermissionChannel(session, {
+      authority: { snapshot, subscribe: () => () => {} },
+      token,
+      profileId,
+      runtimeGeneration,
+      targetId,
+    })
+    try {
+      contextCreated(session, 6, { documentEpoch: 'document_epoch_stale' })
+      await eventually(() => expect(snapshot).toHaveBeenCalledOnce())
+      session.emit('Runtime.executionContextDestroyed', { executionContextId: 6 })
+      resolveSnapshot({ revision: 1, projections: [] })
+      await eventually(() => expect(session.calls('Runtime.releaseObject')).toHaveLength(1))
+      expect(session.calls('Runtime.callFunctionOn', 'deliver')).toHaveLength(0)
+    } finally {
+      await value.dispose()
+    }
+  })
+
   it('adopts one top default context, polls the take key, describes the endpoint, and validates delivery', async () => {
     const session = new FakeSession()
     const authority = new FakeAuthority()

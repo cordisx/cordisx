@@ -1,5 +1,5 @@
 import type {
-  LauncherMarketplaceCertifiedAuthority,
+  CertifiedPermissionSnapshotSource,
   LauncherMarketplaceCertifiedSnapshot,
 } from './marketplace-certified-authority.js'
 import {
@@ -69,7 +69,7 @@ export class CdpCertifiedPermissionChannel {
   constructor(
     private readonly session: CertifiedPermissionCdpSession,
     private readonly options: Readonly<{
-      authority: LauncherMarketplaceCertifiedAuthority
+      authority: CertifiedPermissionSnapshotSource
       token: string
       profileId: string
       runtimeGeneration: string
@@ -231,7 +231,9 @@ export class CdpCertifiedPermissionChannel {
       objectId = undefined
       let adopted = false
       try {
-        await this.deliver(next, this.options.authority.snapshot(), false)
+        const snapshot = await this.options.authority.snapshot()
+        if (!this.liveContext(executionContextId, executionContextEpoch)) return
+        await this.deliver(next, snapshot, false)
         if (!this.liveContext(executionContextId, executionContextEpoch)) return
         const previous = this.current
         this.fence = next.fence
@@ -251,7 +253,7 @@ export class CdpCertifiedPermissionChannel {
     if (endpoint === undefined || this.disposed) return
     // Fresh read after every revision notification/heartbeat; no payload is
     // retained by this transport.
-    await this.deliver(endpoint, this.options.authority.snapshot(), true)
+    await this.deliver(endpoint, await this.options.authority.snapshot(), true)
   }
 
   private async deliver(

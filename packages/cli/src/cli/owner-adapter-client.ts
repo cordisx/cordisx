@@ -23,6 +23,7 @@ import { ownerDocumentBridgeError } from '../launcher/owner-document-rpc.js'
 import { ownerDocumentWriteResultUnknown } from '../durable-document-contracts.js'
 import { isNativeAgentSessionRequest, isNativeSessionBootstrapRead } from '../launcher/native-agent-session-rpc.js'
 import type { ModelServicesReadResult } from '../model-service-contracts.js'
+import type { LauncherMarketplaceCertifiedSnapshot } from '../launcher/marketplace-certified-authority.js'
 
 type Snapshot = Readonly<{
   active: ReturnType<typeof normalizePluginActivation>
@@ -323,6 +324,18 @@ export class OwnerAdapterClient {
     } catch {
       return unavailable
     }
+  }
+
+  /** Read from the authenticated service owner, not from plugin or renderer state. */
+  async certifiedSnapshot(): Promise<LauncherMarketplaceCertifiedSnapshot> {
+    if (this.closed) throw new Error('adapter-owner-unavailable')
+    const value = record(valueOf(await this.request(this.operation('certified-snapshot'), this.controller.signal)))
+    if (
+      this.closed || !Number.isSafeInteger(value.revision) || (value.revision as number) < 0
+      || !Array.isArray(value.projections) || value.projections.length > 1024
+      || Object.keys(value).sort().join(',') !== 'projections,revision'
+    ) throw new Error('adapter-owner-unavailable')
+    return structuredClone(value) as unknown as LauncherMarketplaceCertifiedSnapshot
   }
 
   async artifact(payload: unknown, signal: AbortSignal): Promise<unknown> {

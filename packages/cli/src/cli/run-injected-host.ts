@@ -6,7 +6,7 @@ import { CdpPluginLifecycleRuntime, watchAndInject, type WatchInjectionOptions }
 import type { ChannelActionsBridgeHandler } from '../launcher/channel-actions-rpc.js'
 import type { ChannelCredentialBridgeHandler } from '../launcher/channel-credential-rpc.js'
 import type { IconThemePreferencePersistenceContext } from '../launcher/icon-theme-rpc.js'
-import { LauncherMarketplaceCertifiedAuthority } from '../launcher/marketplace-certified-authority.js'
+import type { CertifiedPermissionSnapshotSource } from '../launcher/marketplace-certified-authority.js'
 import type { PluginLifecycleBridgeHandler } from '../launcher/plugin-lifecycle-rpc.js'
 import type { PluginManagementBridgeHandler } from '../launcher/management-rpc.js'
 import type { OwnerDocumentBridgeHandler } from '../launcher/owner-document-rpc.js'
@@ -109,7 +109,7 @@ export type InjectedHostInput = {
   readonly productionGraphBootstrap?: WatchInjectionOptions['productionGraphBootstrap']
   readonly publisherGrant?: PublisherGrantBridgeHandler
   readonly certifiedPermission?: Readonly<{
-    authority: LauncherMarketplaceCertifiedAuthority
+    authority: CertifiedPermissionSnapshotSource
     token: string
     profileId: string
     runtimeGeneration: string
@@ -154,6 +154,7 @@ export type OwnerReconnectionSession = {
     | 'remoteMarketplaceArtifact'
     | 'remotePluginLifecycle'
     | 'pluginManagement'
+    | 'certifiedPermission'
     | 'managedServiceUI'
     | 'agentContext'
     | 'onReady'
@@ -324,9 +325,15 @@ export async function runInjectedHost(input: InjectedHostInput): Promise<void> {
       launched = input.prelaunchedHost.child
       if (launched.pid === undefined) throw new Error('prelaunched Host exposed no PID')
     }
-    const { newDocumentSource: _oldDocumentSource, managedServiceUI: _oldManagedServiceUI, ...restartBase } = input
+    const {
+      newDocumentSource: _oldDocumentSource,
+      managedServiceUI: _oldManagedServiceUI,
+      certifiedPermission: _oldCertifiedPermission,
+      ...restartBase
+    } = input
     void _oldDocumentSource
     void _oldManagedServiceUI
+    void _oldCertifiedPermission
     watchLifetime = runOwnerConnectionLoop({
       initial: input,
       initialWatcher: watcher,

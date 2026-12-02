@@ -501,6 +501,7 @@ export async function runServiceOwner(runtime: CordisXCliRuntime): Promise<void>
             document: documents,
             platformTasks,
             modelServicesRead: async () => await readModelServices(configPath, environment),
+            ...(certified === undefined ? {} : { certifiedSnapshot: () => certified!.snapshot() }),
             artifact: async (value, signal) => {
               const request = parseMarketplaceArtifactBindingRequest(value)
               if (request.kind === 'cancel') throw new Error('adapter-artifact-request-invalid')

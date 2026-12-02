@@ -180,7 +180,7 @@ export interface WatchInjectionOptions {
   readonly developmentRuntime?: CdpPluginLifecycleRuntime
   readonly publisherGrant?: support.PublisherGrantBridgeHandler
   readonly certifiedPermission?: Readonly<{
-    authority: support.LauncherMarketplaceCertifiedAuthority
+    authority: support.CertifiedPermissionSnapshotSource
     token: string
     profileId: string
     runtimeGeneration: string
