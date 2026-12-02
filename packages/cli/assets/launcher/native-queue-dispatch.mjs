@@ -45,6 +45,7 @@ export async function dispatchNativeQueue(message, ports) {
         !original.marked || source.id !== message.id || source.method !== message.method
         || original.token !== parsed.token || original.threadId !== parsed.threadId
         || original.queueId !== parsed.queueId || original.payloadDigest !== parsed.payloadDigest
+        || original.contextDigest !== parsed.contextDigest
         || original.kind !== parsed.kind || original.expectedTurnId !== parsed.expectedTurnId
       ) throw new Error('Queued request changed during preparation')
     }
@@ -63,6 +64,7 @@ export async function dispatchNativeQueue(message, ports) {
       threadId: parsed.threadId,
       queueId: parsed.queueId,
       payloadDigest: parsed.payloadDigest,
+      contextDigest: parsed.contextDigest,
       requestId: message.id,
       ...(parsed.kind === 'steer' ? { kind: 'steer', expectedTurnId: parsed.expectedTurnId } : {}),
     })

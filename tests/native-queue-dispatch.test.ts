@@ -225,4 +225,23 @@ describe('queued native dispatch', () => {
     expect(f.controlCall).not.toHaveBeenCalled()
     expect(f.forwardNative).not.toHaveBeenCalled()
   })
+
+  it('rejects a changed app context between the original and prepared steer request', async () => {
+    const f = fixture()
+    const original = request()
+    const originalMessage = {
+      ...original,
+      method: 'turn/steer',
+      params: {
+        ...original.params,
+        expectedTurnId: 'turn-a',
+        additionalContext: { selected_page: { kind: 'opaque', value: 'original' } },
+      },
+    }
+    const changed = structuredClone(originalMessage)
+    changed.params.additionalContext.selected_page.value = 'changed'
+    expect(await dispatchNativeQueue(changed, { ...f, originalMessage })).toBe(true)
+    expect(f.controlCall).not.toHaveBeenCalled()
+    expect(f.forwardNative).not.toHaveBeenCalled()
+  })
 })

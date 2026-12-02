@@ -1,6 +1,9 @@
 import { describe, expect, it } from 'vitest'
 import { inspectNativeQueueWire, validNativeQueueTurn } from '../packages/cli/assets/launcher/native-queue-wire.mjs'
-import { nativeQueuePayloadDigest } from '../packages/cli/src/renderer/native-queue-payload.js'
+import {
+  nativeQueueContextDigest,
+  nativeQueuePayloadDigest,
+} from '../packages/cli/src/renderer/native-queue-payload.js'
 
 const ticket = 'a'.repeat(43)
 function message() {
@@ -93,5 +96,27 @@ describe('queued native request boundary', () => {
     expect(validNativeQueueTurn({ ...steer, params: { ...steer.params, expectedTurnId: '' } }, 'model')).toBe(false)
     expect(validNativeQueueTurn({ ...steer, params: { ...steer.params, additionalContext: ['unexpected'] } }, 'model'))
       .toBe(false)
+  })
+
+  it('binds the exact desktop app context on a steer request', async () => {
+    const initial = message()
+    const additionalContext = { selected_page: { kind: 'opaque', value: 'original' } }
+    const steer = {
+      ...initial,
+      method: 'turn/steer',
+      params: { ...initial.params, expectedTurnId: 'turn-a', additionalContext },
+    }
+    delete (steer.params as { model?: string }).model
+    expect(validNativeQueueTurn(steer, 'model')).toBe(true)
+    expect(inspectNativeQueueWire(steer).contextDigest).toBe(await nativeQueueContextDigest(additionalContext))
+    const altered = structuredClone(steer)
+    altered.params.additionalContext.selected_page.value = 'changed'
+    expect(inspectNativeQueueWire(altered).contextDigest).not.toBe(inspectNativeQueueWire(steer).contextDigest)
+    expect(
+      validNativeQueueTurn(
+        { ...steer, params: { ...steer.params, additionalContext: { unapproved: 'raw' } } },
+        'model',
+      ),
+    ).toBe(false)
   })
 })

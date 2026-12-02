@@ -161,6 +161,7 @@ export interface NativeProviderSelectionCommandChannel extends Partial<CatalogMa
       queueId: string
       payloadDigest: string
       textDigest: string
+      contextDigest: string
     }>,
   ): Promise<string | undefined>
 }

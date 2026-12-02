@@ -1,28 +1,52 @@
-import { nativeQueueCanonicalPayload } from '../../assets/launcher/native-queue-normalize.mjs'
+import {
+  nativeQueueCanonicalContext,
+  nativeQueueCanonicalPayload,
+} from '../../assets/launcher/native-queue-normalize.mjs'
 
 // Only a plain text row can currently be associated with a later native request.
 // A new native context key needs an explicit review before it is permitted here:
 // it could affect the eventual request even when the visible text is unchanged.
 const emptyLists = new Set([
   'addedFiles',
+  'appshotContexts',
+  'attachmentOrder',
   'artifactFollowupAttributions',
   'commentAttachments',
   'fileAttachments',
   'imageAttachments',
+  'imageCommentDrafts',
   'mcpAppModelContextAttachments',
   'pastedTextAttachments',
+  'pullRequestChecks',
+  'responseTextAnnotations',
+  'selectedTextAttachments',
   'sharedThreadAttributions',
+  'chatGptConversationContexts',
   'threadReferences',
+  'uploadedFileAttachments',
 ])
 const absentFields = new Set([
-  'additionalContext',
+  'additionalDeveloperInstructions',
+  'checkDiagnostics',
+  'cloudThreadPrototype',
+  'collaborationMode',
+  'disabledPluginIds',
+  'elicitationPluginIds',
+  'existingWorkspaceRoot',
   'executorSkillPick',
   'firstTurnReasoningEffort',
   'ideContext',
+  'inAppBrowserContext',
+  'latexEditorContext',
+  'libraryFileCreation',
+  'localProjectId',
   'messageSubmissionSource',
   'messageThreadId',
   'openingPromptForHistory',
-  'turnTrigger',
+  'priorConversation',
+  'pullRequestMergeConflict',
+  'remoteProjectId',
+  'threadGoalDraft',
   'workHomePolicyAcceptance',
   'worktreeEnvironmentConfigPath',
   'worktreePrompt',
@@ -37,6 +61,18 @@ export async function nativeQueueTextDigest(text: unknown): Promise<string | und
     const canonical = JSON.stringify(['cordisx-queue-text-v1', text])
     const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(canonical))
     return Array.from(new Uint8Array(digest), value => value.toString(16).padStart(2, '0')).join('')
+  } catch {
+    return undefined
+  }
+}
+
+/** Bind the exact additional context on the final native row to its dispatch. */
+export async function nativeQueueContextDigest(value: unknown): Promise<string | undefined> {
+  const canonical = nativeQueueCanonicalContext(value)
+  if (canonical === undefined) return undefined
+  try {
+    const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(canonical))
+    return Array.from(new Uint8Array(digest), item => item.toString(16).padStart(2, '0')).join('')
   } catch {
     return undefined
   }
@@ -58,6 +94,20 @@ export async function nativeQueuePayloadDigest(
     if (name === 'prompt') continue
     if (name === '__cordisxQueueAdmission' && typeof item === 'string') continue
     if (name === '__cordisxQueueKind' && (item === 'queue' || item === 'steer')) continue
+    if (
+      name === 'additionalContext' && (item == null
+        || context.__cordisxQueueKind === 'steer' && nativeQueueCanonicalContext(item) !== undefined)
+    ) continue
+    if (name === 'turnTrigger' && (item == null || context.__cordisxQueueKind === 'steer' && item === 'composer')) {
+      continue
+    }
+    if (name === 'inSpace' && (item == null || context.__cordisxQueueKind === 'steer' && item === false)) continue
+    if (name === '__cordisxServiceTier' && (item == null || item === 'default')) continue
+    if (
+      name === 'workspaceRoots' && (item == null || context.__cordisxQueueKind === 'steer'
+          && Array.isArray(item) && item.length <= 32
+          && item.every(root => typeof root === 'string' && root.length > 0 && root.length <= 4096))
+    ) continue
     if (name === 'usedDictation' && (item === false || item == null)) continue
     if (emptyLists.has(name) && (item == null || Array.isArray(item) && item.length === 0)) continue
     if (absentFields.has(name) && item == null) continue

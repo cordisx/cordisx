@@ -27,7 +27,7 @@ const queueResource = {
     async function enqueue(manager,thread,context,newId,metadata) {
       return await ((fn)=>fn(context))(next=>manager.sendMessage({
         conversationId:thread,message:{id:newId(),text:next.input,
-          context:{prompt:next.input,__cordisxQueueAdmission:next.__cordisxQueueAdmission,__cordisxQueueKind:next.__cordisxQueueKind},
+          context:{prompt:next.input,__cordisxQueueAdmission:next.__cordisxQueueAdmission,__cordisxQueueKind:next.__cordisxQueueKind,additionalContext:next.additionalContext},
           responsesapiClientMetadata:metadata,threadAccess:'local',createdAt:1}
       }));
     }
@@ -56,6 +56,7 @@ async function compose(input: {
   readonly rawOverrides?: Record<string, unknown>
   readonly workspaceKind?: string
   readonly browserPreview?: string
+  readonly additionalContext?: Record<string, { kind: string; value: string }>
   readonly steer?: boolean
 }) {
   const root = await mkdtemp(path.join(os.tmpdir(), 'cordisx-queue-composition-'))
@@ -205,8 +206,8 @@ async function compose(input: {
     channel.authority.bindQueueAuthority({
       isRemote: selection => selection.providerId === provider.providerId,
       prepare: (value, action) => authority.prepare(value, action),
-      bind: (value, admission, thread, row, digest, textDigest) =>
-        authority.bind(value, admission, thread, row, digest, textDigest),
+      bind: (value, admission, thread, row, digest, textDigest, contextDigest) =>
+        authority.bind(value, admission, thread, row, digest, textDigest, contextDigest),
     })
     native.server.bindQueueAuthority(authority)
     const client = new NativeProviderSelectionClient(
@@ -279,9 +280,11 @@ async function compose(input: {
           browser_preview_history_requested: input.browserPreview,
         }),
       }
-    const finalContext = input.mutateBeforeBindText === undefined
-      ? context
-      : { ...context, input: input.mutateBeforeBindText }
+    const finalContext = {
+      ...context,
+      ...(input.mutateBeforeBindText === undefined ? {} : { input: input.mutateBeforeBindText }),
+      ...(input.additionalContext === undefined ? {} : { additionalContext: input.additionalContext }),
+    }
     const request = await world.enqueue(
       { sendMessage: async (value: unknown) => value },
       threadId,
@@ -305,6 +308,7 @@ async function compose(input: {
         input: [{ type: 'text', text: request.message.text, text_elements: [] }],
         responsesapiClientMetadata: wireMetadata,
         ...(input.steer ? { expectedTurnId: 'active-turn' } : {}),
+        ...(input.additionalContext === undefined ? {} : { additionalContext: input.additionalContext }),
         ...input.rawOverrides,
       },
     })
@@ -463,6 +467,32 @@ it('forwards an immediate follow-up through the admitted active native turn exac
         responsesapiClientMetadata: fixture.wireMetadata,
       },
     })
+    expect(JSON.parse(await fixture.read()).error).toBeDefined()
+  } finally {
+    await fixture.close()
+  }
+})
+
+it('binds and forwards an immediate follow-up with desktop app context', async () => {
+  const additionalContext = { selected_page: { kind: 'opaque', value: 'original page' } }
+  const fixture = await compose({ builderAddsClientType: true, steer: true, additionalContext })
+  try {
+    const first = JSON.parse(await fixture.read())
+    expect(first.result?.received, JSON.stringify({ error: first.error, ...(await fixture.diagnostic()) }))
+      .toMatchObject({ threadId, expectedTurnId: 'active-turn', additionalContext })
+  } finally {
+    await fixture.close()
+  }
+})
+
+it('does not forward a follow-up if its app context changes after the row is bound', async () => {
+  const fixture = await compose({
+    builderAddsClientType: true,
+    steer: true,
+    additionalContext: { selected_page: { kind: 'opaque', value: 'original page' } },
+    rawOverrides: { additionalContext: { selected_page: { kind: 'opaque', value: 'different page' } } },
+  })
+  try {
     expect(JSON.parse(await fixture.read()).error).toBeDefined()
   } finally {
     await fixture.close()

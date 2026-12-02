@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto'
-import { nativeQueueCanonicalPayload } from './native-queue-normalize.mjs'
+import { nativeQueueCanonicalContext, nativeQueueCanonicalPayload } from './native-queue-normalize.mjs'
 
 export const queueMarker = 'cordisx.queue_intent'
 
@@ -40,7 +40,8 @@ export function inspectNativeQueueWire(message) {
     delete cleanMetadata.workspace_kind
   }
   const canonical = nativeQueueCanonicalPayload(item.text, cleanMetadata)
-  if (canonical === undefined) throw new Error('Invalid queued payload')
+  const canonicalContext = nativeQueueCanonicalContext(params.additionalContext)
+  if (canonical === undefined || canonicalContext === undefined) throw new Error('Invalid queued payload')
   return {
     marked: true,
     kind,
@@ -49,6 +50,7 @@ export function inspectNativeQueueWire(message) {
     threadId: params.threadId,
     queueId: params.clientUserMessageId,
     payloadDigest: createHash('sha256').update(canonical).digest('hex'),
+    contextDigest: createHash('sha256').update(canonicalContext).digest('hex'),
     cleanMetadata,
   }
 }
@@ -89,6 +91,7 @@ export function validNativeQueueTurn(message, providerModel) {
   ])
   for (const [key, value] of Object.entries(params)) {
     if (basic.has(key)) continue
+    if (steer && key === 'additionalContext' && nativeQueueCanonicalContext(value) !== undefined) continue
     if (!steer && key === 'model' && (value == null || value === providerModel)) continue
     if (emptyArrays.has(key) && (value == null || Array.isArray(value) && value.length === 0)) continue
     if (absent.has(key) && value == null) continue

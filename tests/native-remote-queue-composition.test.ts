@@ -3,6 +3,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { expect, it, vi } from 'vitest'
 import { nativeRemoteQueueComposition } from '../packages/cli/src/launcher/native-remote-queue-composition.js'
+import { nativeQueueContextDigest } from '../packages/cli/src/renderer/native-queue-payload.js'
 import type { RemoteTerminalProviderClient } from '../packages/cli/src/launcher/remote-terminal-provider-client.js'
 import type { NativeSubmissionControlServer } from '../packages/cli/src/launcher/native-submission-control-server.js'
 import type { NativeSubmissionController } from '../packages/cli/src/launcher/native-submission-controller.js'
@@ -55,6 +56,7 @@ it('binds a live remote selection through the real CDP queue composition', async
     validate: async value => value.providerId === selection.providerId && value.model === selection.model,
   })
   try {
+    const contextDigest = (await nativeQueueContextDigest(undefined))!
     const prepared = await cdp.channel.submissionPrepare({
       scope,
       action: { operationId: 'synthetic-action', operationGeneration: 1, intent: 'queue', threadId: scope.threadId },
@@ -69,6 +71,7 @@ it('binds a live remote selection through the real CDP queue composition', async
       admission: prepared.queueAdmission,
       payloadDigest: 'b'.repeat(64),
       textDigest: 'a'.repeat(64),
+      contextDigest,
     })
     expect(ticket).toMatch(/^[A-Za-z0-9_-]{43}$/u)
     const request = {
@@ -103,6 +106,7 @@ it('binds a live remote selection through the real CDP queue composition', async
       admission: followUp.queueAdmission,
       payloadDigest: 'b'.repeat(64),
       textDigest: 'a'.repeat(64),
+      contextDigest,
     })
     if (!followUpTicket) throw new Error('Steer ticket unavailable')
     const followUpRequest = {

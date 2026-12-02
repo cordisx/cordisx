@@ -21,6 +21,7 @@ export interface NativeQueueCdpAuthority {
     queueId: string,
     digest: string,
     textDigest: string,
+    contextDigest: string,
   ): Promise<{
     ticket: string
   }>
@@ -41,6 +42,7 @@ export async function queueCdpOperation(input: {
       || !text(params.queueId) || typeof params.payloadDigest !== 'string'
       || !/^[0-9a-f]{64}$/u.test(params.payloadDigest)
       || typeof params.textDigest !== 'string' || !/^[0-9a-f]{64}$/u.test(params.textDigest)
+      || typeof params.contextDigest !== 'string' || !/^[0-9a-f]{64}$/u.test(params.contextDigest)
     ) throw new Error('Queue binding unavailable')
     const bound = await authority.bind(
       scope,
@@ -49,6 +51,7 @@ export async function queueCdpOperation(input: {
       params.queueId,
       params.payloadDigest,
       params.textDigest,
+      params.contextDigest,
     )
     return { handled: true, value: bound.ticket }
   }

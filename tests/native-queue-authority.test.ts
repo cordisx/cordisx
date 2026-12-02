@@ -132,6 +132,29 @@ describe('native queue authority', () => {
     await authority.close()
   })
 
+  it('rejects a changed app context before reserving a follow-up', async () => {
+    const { state, create } = fixture()
+    state.thread.idle = false
+    state.thread.activeTurnId = 'turn-a'
+    const authority = create()
+    const { admission } = await authority.prepare(scope, { kind: 'steer', threadId, textDigest, payloadDigest })
+    const contextDigest = 'd'.repeat(64)
+    const { ticket } = await authority.bind(
+      scope,
+      admission,
+      threadId,
+      queueId,
+      payloadDigest,
+      textDigest,
+      contextDigest,
+    )
+    const request = { ...reservation(ticket), contextDigest, kind: 'steer' as const, expectedTurnId: 'turn-a' }
+    await expect(authority.reserve({ ...request, contextDigest: 'e'.repeat(64) })).rejects.toThrow('unavailable')
+    await expect(authority.reserve(request)).resolves.toHaveProperty('selection')
+    await authority.complete(request.requestId)
+    await authority.close()
+  })
+
   it('rejects an immediate follow-up if the active turn changes before binding or dispatch', async () => {
     const { state, create } = fixture()
     state.thread.idle = false
@@ -225,6 +248,7 @@ describe('native queue authority', () => {
     const stored = JSON.parse(await readFile(file, 'utf8'))
     delete stored.kind
     delete stored.turnHash
+    delete stored.contextDigest
     stored.version = 2
     stored.mac = createHmac('sha256', Buffer.from(ticket, 'base64url')).update(JSON.stringify([
       'cordisx-queue-authority-record-v1',

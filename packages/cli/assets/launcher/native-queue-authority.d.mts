@@ -97,6 +97,7 @@ export class NativeQueueAuthority<Scope, Lease extends { serviceFingerprint: str
     queueId: string,
     payloadDigest: string,
     textDigest: string,
+    contextDigest?: string,
   ): Promise<{
     ticket: string
     expiresAt: number
@@ -106,6 +107,7 @@ export class NativeQueueAuthority<Scope, Lease extends { serviceFingerprint: str
     readonly threadId: string
     readonly queueId: string
     readonly payloadDigest: string
+    readonly contextDigest?: string
     readonly requestId: string | number
     readonly kind?: 'queue' | 'steer'
     readonly expectedTurnId?: string

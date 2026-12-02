@@ -4,6 +4,7 @@ import { lstat, mkdir, open } from 'node:fs/promises'
 import path from 'node:path'
 
 import { NativeQueueSendGrants } from './native-queue-send-grants.mjs'
+import { nativeQueueCanonicalContext } from './native-queue-normalize.mjs'
 
 const HASH = /^[a-f0-9]{64}$/u
 const TOKEN = /^[A-Za-z0-9_-]{43}$/u
@@ -24,6 +25,8 @@ function opaque(value) {
 function sha(value) {
   return createHash('sha256').update(value).digest('hex')
 }
+
+const EMPTY_CONTEXT_DIGEST = sha(nativeQueueCanonicalContext(undefined))
 
 function sameHash(left, right) {
   return typeof left === 'string' && HASH.test(left) && typeof right === 'string' && HASH.test(right)
@@ -51,7 +54,8 @@ function sign(ticket, record) {
     record.ownerGeneration,
     record.serviceFingerprint,
     record.expiresAt,
-    ...(record.version === 3 ? [record.kind, record.turnHash] : []),
+    ...(record.version >= 3 ? [record.kind, record.turnHash] : []),
+    ...(record.version >= 4 ? [record.contextDigest] : []),
   ])).digest('hex')
 }
 
@@ -161,20 +165,25 @@ async function readRecord(directory, ticket) {
     const legacy = record?.version === 2
     const keys = legacy
       ? 'expiresAt,mac,model,ownerGeneration,ownerId,payloadDigest,providerId,rowHash,serviceFingerprint,ticketHash,version'
-      : 'expiresAt,kind,mac,model,ownerGeneration,ownerId,payloadDigest,providerId,rowHash,serviceFingerprint,ticketHash,turnHash,version'
+      : record?.version === 3
+      ? 'expiresAt,kind,mac,model,ownerGeneration,ownerId,payloadDigest,providerId,rowHash,serviceFingerprint,ticketHash,turnHash,version'
+      : 'contextDigest,expiresAt,kind,mac,model,ownerGeneration,ownerId,payloadDigest,providerId,rowHash,serviceFingerprint,ticketHash,turnHash,version'
     if (
       record === null || typeof record !== 'object' || Array.isArray(record)
       || Object.keys(record).sort().join(',') !== keys
-      || ![2, 3].includes(record.version) || !sameHash(record.ticketHash, ticketHash)
+      || ![2, 3, 4].includes(record.version) || !sameHash(record.ticketHash, ticketHash)
       || !HASH.test(record.rowHash) || !HASH.test(record.payloadDigest) || !HASH.test(record.mac)
       || !HASH.test(record.serviceFingerprint)
       || !opaque(record.providerId) || !opaque(record.model) || !opaque(record.ownerId)
       || !opaque(record.ownerGeneration) || !Number.isSafeInteger(record.expiresAt)
       || (!legacy && !(record.kind === 'queue' && record.turnHash === null
         || record.kind === 'steer' && typeof record.turnHash === 'string' && HASH.test(record.turnHash)))
+      || record.version === 4 && (!HASH.test(record.contextDigest)
+          || record.kind === 'queue' && !sameHash(record.contextDigest, EMPTY_CONTEXT_DIGEST))
       || !sameHash(record.mac, sign(ticket, record))
     ) throw unavailable()
-    if (legacy) return { ...record, kind: 'queue', turnHash: null }
+    if (legacy) return { ...record, kind: 'queue', turnHash: null, contextDigest: EMPTY_CONTEXT_DIGEST }
+    if (record.version === 3) return { ...record, contextDigest: EMPTY_CONTEXT_DIGEST }
     return record
   } catch {
     throw unavailable()
@@ -411,7 +420,7 @@ export class NativeQueueAuthority {
     return { admission, expiresAt }
   }
 
-  async bind(scope, admission, threadId, queueId, payloadDigest, textDigest) {
+  async bind(scope, admission, threadId, queueId, payloadDigest, textDigest, contextDigest = EMPTY_CONTEXT_DIGEST) {
     if (typeof admission !== 'string' || !TOKEN.test(admission)) throw unavailable()
     const expected = this.#admissions.get(admission)
     this.#admissions.delete(admission)
@@ -419,6 +428,8 @@ export class NativeQueueAuthority {
       expected === undefined || Date.now() >= expected.expiresAt || threadId !== expected.picked.threadId
       || !opaque(queueId) || typeof payloadDigest !== 'string' || !HASH.test(payloadDigest)
       || !sameHash(expected.textDigest, textDigest) || !sameHash(expected.payloadDigest, payloadDigest)
+      || typeof contextDigest !== 'string' || !HASH.test(contextDigest)
+      || expected.kind === 'queue' && !sameHash(contextDigest, EMPTY_CONTEXT_DIGEST)
     ) throw unavailable()
     let lease
     let issued
@@ -440,12 +451,13 @@ export class NativeQueueAuthority {
         expiresAt,
       })
       await writeRecord(this.directory, ticket, {
-        version: 3,
+        version: 4,
         kind: expected.kind,
         turnHash: expected.turnHash,
         ticketHash: sha(ticket),
         rowHash: rowHash(threadId, queueId),
         payloadDigest,
+        contextDigest,
         providerId: expected.picked.providerId,
         model: expected.picked.model,
         ownerId: expected.owner.id,
@@ -465,11 +477,21 @@ export class NativeQueueAuthority {
     return issued
   }
 
-  async reserve({ ticket, threadId, queueId, payloadDigest, requestId, kind = 'queue', expectedTurnId }) {
+  async reserve({
+    ticket,
+    threadId,
+    queueId,
+    payloadDigest,
+    contextDigest = EMPTY_CONTEXT_DIGEST,
+    requestId,
+    kind = 'queue',
+    expectedTurnId,
+  }) {
     this.#checkOpen()
     if (
       typeof ticket !== 'string' || !TOKEN.test(ticket) || !opaque(threadId) || !opaque(queueId)
       || typeof payloadDigest !== 'string' || !HASH.test(payloadDigest) || !['queue', 'steer'].includes(kind)
+      || typeof contextDigest !== 'string' || !HASH.test(contextDigest)
       || (kind === 'steer' ? !opaque(expectedTurnId) : expectedTurnId !== undefined)
     ) throw unavailable()
     const key = requestKey(requestId)
@@ -480,6 +502,7 @@ export class NativeQueueAuthority {
       const record = await readRecord(this.directory, ticket)
       if (
         !sameHash(record.rowHash, rowHash(threadId, queueId)) || !sameHash(record.payloadDigest, payloadDigest)
+        || !sameHash(record.contextDigest, contextDigest)
         || record.kind !== kind || kind === 'steer' && !sameHash(record.turnHash, sha(expectedTurnId))
         || Date.now() >= record.expiresAt
       ) throw unavailable()

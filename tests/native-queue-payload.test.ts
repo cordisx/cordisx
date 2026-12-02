@@ -1,5 +1,8 @@
 import { describe, expect, it } from 'vitest'
-import { nativeQueuePayloadDigest } from '../packages/cli/src/renderer/native-queue-payload.js'
+import {
+  nativeQueueContextDigest,
+  nativeQueuePayloadDigest,
+} from '../packages/cli/src/renderer/native-queue-payload.js'
 
 describe('local queue payload association', () => {
   it('binds a plain text row while accepting only inert known context', async () => {
@@ -54,5 +57,44 @@ describe('local queue payload association', () => {
       .toBeUndefined()
     expect(await nativeQueuePayloadDigest('hello', context, { 'cordisx.queue_intent': 'forged' })).toBeUndefined()
     expect(await nativeQueuePayloadDigest('hello', context, { hidden: { data: 1 } })).toBeUndefined()
+  })
+
+  it('associates a real desktop follow-up with its exact bounded app context', async () => {
+    const additionalContext = {
+      selected_page: { kind: 'opaque', value: 'page-a' },
+      open_page: { kind: 'opaque', value: 'page-b' },
+    }
+    const context = {
+      prompt: 'hello',
+      __cordisxQueueKind: 'steer',
+      additionalContext,
+      workspaceRoots: ['/project'],
+      turnTrigger: 'composer',
+      inSpace: false,
+      usedDictation: false,
+      __cordisxServiceTier: 'default',
+      imageCommentDrafts: [],
+      attachmentOrder: [],
+    }
+    const base = await nativeQueuePayloadDigest('hello', context, {
+      in_space: 'false',
+      codex_app_used_dictation: 'false',
+    })
+    expect(base).toBe(await nativeQueuePayloadDigest('hello', { prompt: 'hello' }))
+    const digest = await nativeQueueContextDigest(additionalContext)
+    expect(digest).toMatch(/^[0-9a-f]{64}$/u)
+    expect(digest).toBe(
+      await nativeQueueContextDigest({
+        open_page: additionalContext.open_page,
+        selected_page: additionalContext.selected_page,
+      }),
+    )
+    expect(digest).not.toBe(
+      await nativeQueueContextDigest({ ...additionalContext, open_page: { kind: 'opaque', value: 'changed' } }),
+    )
+    expect(await nativeQueueContextDigest({ open_page: { kind: 'opaque', value: 'x', extra: true } })).toBeUndefined()
+    expect(await nativeQueuePayloadDigest('hello', { ...context, __cordisxQueueKind: 'queue' })).toBeUndefined()
+    expect(await nativeQueuePayloadDigest('hello', { ...context, inSpace: true })).toBeUndefined()
+    expect(await nativeQueuePayloadDigest('hello', context, { in_space: 'true' })).toBeUndefined()
   })
 })

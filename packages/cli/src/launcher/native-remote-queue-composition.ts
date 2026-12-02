@@ -98,8 +98,8 @@ export function nativeRemoteQueueComposition(input: {
   cdp.bindQueueAuthority({
     isRemote: selection => input.source(selection.providerId) === 'remote',
     prepare: (scope, action) => authority.prepare(scope, action),
-    bind: (scope, admission, threadId, queueId, digest, textDigest) =>
-      authority.bind(scope, admission, threadId, queueId, digest, textDigest),
+    bind: (scope, admission, threadId, queueId, digest, textDigest, contextDigest) =>
+      authority.bind(scope, admission, threadId, queueId, digest, textDigest, contextDigest),
   })
   control.bindQueueAuthority(authority)
   return authority

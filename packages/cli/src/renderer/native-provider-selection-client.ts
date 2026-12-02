@@ -14,7 +14,7 @@ import {
   validNativeOperationToken as validToken,
 } from './native-provider-read-admission.js'
 import type { NativeProviderSubmitConfirmation } from './native-provider-confirmation-types.js'
-import { nativeQueuePayloadDigest, nativeQueueTextDigest } from './native-queue-payload.js'
+import { nativeQueueContextDigest, nativeQueuePayloadDigest, nativeQueueTextDigest } from './native-queue-payload.js'
 import type {
   MutableNativeSubmitAuthority,
   NativeProviderSelection,
@@ -855,11 +855,19 @@ export class NativeProviderSelectionClient {
       || !this.projection.available || this.projection.pending !== undefined
       || this.projection.pendingProviderIntent !== undefined || this.intentUnacknowledged
     ) return undefined
-    const [digest, textDigest] = await Promise.all([
+    const [digest, textDigest, contextDigest] = await Promise.all([
       nativeQueuePayloadDigest(input.text, input.context, input.metadata),
       nativeQueueTextDigest(input.text),
+      nativeQueueContextDigest(
+        input.context !== null && typeof input.context === 'object'
+          ? (input.context as Record<string, unknown>).additionalContext
+          : undefined,
+      ),
     ])
-    if (digest === undefined || textDigest === undefined || !this.scopeCurrent(before.scope, lifetime)) return undefined
+    if (
+      digest === undefined || textDigest === undefined || contextDigest === undefined
+      || !this.scopeCurrent(before.scope, lifetime)
+    ) return undefined
     const ticket = await this.channel.queueBind({
       scope: before.scope,
       admission: input.admission,
@@ -867,6 +875,7 @@ export class NativeProviderSelectionClient {
       queueId: input.queueId,
       payloadDigest: digest,
       textDigest,
+      contextDigest,
     })
     return validToken(ticket) && this.scopeCurrent(before.scope, lifetime) ? ticket : undefined
   }
