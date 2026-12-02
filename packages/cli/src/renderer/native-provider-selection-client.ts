@@ -14,6 +14,7 @@ import {
   validNativeOperationToken as validToken,
 } from './native-provider-read-admission.js'
 import type { NativeProviderSubmitConfirmation } from './native-provider-confirmation-types.js'
+import { nativeQueuePayloadDigest, nativeQueueTextDigest } from './native-queue-payload.js'
 import type {
   MutableNativeSubmitAuthority,
   NativeProviderSelection,
@@ -544,6 +545,8 @@ export class NativeProviderSelectionClient {
     const effectiveSend = pending === undefined && action.intent === 'ordinary-send' && before.idle
       && before.scope.threadId !== undefined && action.threadId === before.scope.threadId
     if (effectiveSend && this.admission !== undefined) return { allow: false }
+    const effectiveQueue = pending === undefined && action.intent === 'queue' && before.scope.threadId !== undefined
+      && action.threadId === before.scope.threadId
     if (pending !== undefined || effectiveSend) this.admission = sequence
     const rejected = (result: { reason: string; projection?: NativeProviderSelectionProjection }): void => {
       if (
@@ -569,7 +572,12 @@ export class NativeProviderSelectionClient {
     let cancelId: string | undefined
     let logicalConfirmationInFlight = false
     try {
-      const prepared = await this.channel.submissionPrepare({ scope: before.scope, action })
+      const queueTextDigest = action.intent === 'queue' ? await nativeQueueTextDigest(descriptor.queueText) : undefined
+      const prepared = await this.channel.submissionPrepare({
+        scope: before.scope,
+        action,
+        ...(queueTextDigest === undefined ? {} : { queueTextDigest }),
+      })
       if (prepared.status === 'pass-through') {
         // No idle restriction for unchanged-provider steer, queue or other native actions.
         const synchronizationChanged = action.intent === 'ordinary-send' && before.scope.threadId !== undefined
@@ -586,6 +594,28 @@ export class NativeProviderSelectionClient {
       if (prepared.status === 'reject') {
         rejected(prepared)
         return { allow: false }
+      }
+      if (prepared.status === 'allow-queue') {
+        cancelId = prepared.queueAdmission
+        const live = this.authority(true)
+        const effective = this.projection.effective
+        const valid = effectiveQueue && this.admission === undefined && validToken(prepared.queueAdmission)
+          && this.scopeCurrent(before.scope, lifetime) && action.threadId === live.scope.threadId
+          && projectionGeneration === this.projectionGeneration && this.projection.available
+          && this.projection.revision === revision && this.projection.pending === undefined
+          && this.projection.pendingProviderIntent === undefined && !this.intentUnacknowledged
+          && !this.selectionActive() && !this.unsynchronized.has(before.scope.threadId!)
+          && effective !== undefined && before.effective?.providerId === effective.providerId
+          && before.effective.model === effective.model && live.effective?.providerId === effective.providerId
+          && live.effective.model === effective.model && live.reasoningEffort === before.reasoningEffort
+          && live.serviceTier === before.serviceTier && live.nativeControlSignature === before.nativeControlSignature
+          && (before.scope.composerId === undefined || before.nativeControlSignature !== undefined)
+        if (!valid) {
+          this.notice('submission-rejected')
+          return { allow: false }
+        }
+        cancelId = undefined
+        return { allow: true, queueAdmission: prepared.queueAdmission }
       }
       if (prepared.status === 'allow-original' && pending === undefined) {
         cancelId = prepared.operationToken
@@ -793,6 +823,40 @@ export class NativeProviderSelectionClient {
         this.emit()
       }
     }
+  }
+
+  readonly bindQueue = async (
+    input: Readonly<{
+      threadId: string
+      queueId: string
+      text: unknown
+      context: unknown
+      metadata?: unknown
+      admission: string
+    }>,
+  ): Promise<string | undefined> => {
+    const before = this.authority(true)
+    const lifetime = this.lifetimeGeneration
+    if (
+      this.disposed || !this.channel.queueBind || input.threadId !== before.scope.threadId
+      || !validToken(input.admission) || !input.queueId || input.queueId.length > 512
+      || !this.projection.available || this.projection.pending !== undefined
+      || this.projection.pendingProviderIntent !== undefined || this.intentUnacknowledged
+    ) return undefined
+    const [digest, textDigest] = await Promise.all([
+      nativeQueuePayloadDigest(input.text, input.context, input.metadata),
+      nativeQueueTextDigest(input.text),
+    ])
+    if (digest === undefined || textDigest === undefined || !this.scopeCurrent(before.scope, lifetime)) return undefined
+    const ticket = await this.channel.queueBind({
+      scope: before.scope,
+      admission: input.admission,
+      threadId: input.threadId,
+      queueId: input.queueId,
+      payloadDigest: digest,
+      textDigest,
+    })
+    return validToken(ticket) && this.scopeCurrent(before.scope, lifetime) ? ticket : undefined
   }
 
   dispose(): void {

@@ -1,7 +1,7 @@
 import type { StartupSnapshotV1 } from '@cordisx/protocol/startup/v1'
 import type { StartupProviderAdmission } from './startup-provider-admission.js'
 import type { StartupRequirementsResult } from '../cli/startup-requirements.js'
-import { randomUUID } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import type { NativeModelProviderCatalogEntry } from './native-model-provider-catalog.js'
 import type { NativeManagedGatewayConnectionSession } from './managed-service-native-connection.js'
 import { nativeSubmissionCredentialBroker } from './native-submission-credentials.js'
@@ -48,6 +48,8 @@ export type TerminalProviderResult =
     readonly providerId: string
     readonly model: string
     readonly provider: Readonly<Record<string, unknown>>
+    /** Opaque identity of the verified service generation, not the lease ID. */
+    readonly serviceFingerprint?: string
     readonly anthropicBaseUrl?: string
   }
   | { readonly kind: 'renewed' | 'released' }
@@ -330,6 +332,12 @@ export function createTerminalProviderAuthority(options: {
               providerId: request.providerId,
               model: request.model,
               provider,
+              serviceFingerprint: createHash('sha256').update(JSON.stringify([
+                'cordisx-terminal-service-v1',
+                service.pluginId,
+                service.serviceId,
+                service.generation,
+              ])).digest('hex'),
               ...(request.client === 'claude-code'
                 ? { anthropicBaseUrl: String(provider.base_url).replace(/\/v1\/?$/u, '') }
                 : {}),

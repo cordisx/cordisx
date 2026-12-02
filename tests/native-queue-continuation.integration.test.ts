@@ -1,0 +1,484 @@
+import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import os from 'node:os'
+import path from 'node:path'
+import { runInNewContext } from 'node:vm'
+import { expect, it, vi } from 'vitest'
+
+import { NativeQueueAuthority } from '../packages/cli/assets/launcher/native-queue-authority.mjs'
+import { ensureHomeConfig } from '../packages/cli/src/config/home-config.js'
+import { ChatExecutionPreferences } from '../packages/cli/src/launcher/chat-execution-preferences.js'
+import { CodexChatConfiguration } from '../packages/cli/src/launcher/codex-chat-configuration.js'
+import { analyzeNativeSubmissionTransforms } from '../packages/cli/src/launcher/native-submission-structure.js'
+import { NativeProviderSelectionClient } from '../packages/cli/src/renderer/native-provider-selection-client.js'
+import { harness as intermediaryHarness } from './fixtures/native-intermediary-harness.js'
+import { harness as channelHarness } from './fixtures/native-submission-channel-harness.js'
+import { resources } from './fixtures/native-submission-structure.js'
+
+const provider = { providerId: 'provider-b', model: 'model-b' }
+const threadId = 'queue-composition-thread'
+const queueId = 'queue-composition-row'
+const queuedText = 'synthetic queued follow-up'
+
+// This synthetic native resource preserves the final row chosen by the native
+// queue owner, while the CordisX renderer transformations remain production code.
+const queueResource = {
+  url: 'app://-/assets/local-queue-composition.js',
+  source: `
+    async function enqueue(manager,thread,context,newId,metadata) {
+      return await ((fn)=>fn(context))(next=>manager.sendMessage({
+        conversationId:thread,message:{id:newId(),text:next.input,
+          context:{prompt:next.input,__cordisxQueueAdmission:next.__cordisxQueueAdmission},
+          responsesapiClientMetadata:metadata,threadAccess:'local',createdAt:1}
+      }));
+    }
+    globalThis.enqueue=enqueue;
+  `,
+}
+
+async function compose(input: {
+  readonly builderAddsClientType: boolean
+  readonly bindExecution?: boolean
+  readonly changeExecutionDuringReservation?: boolean
+  readonly changeExecutionDuringAuthorization?: boolean
+  readonly observeExecutionDuringAuthorization?: boolean
+  readonly mutateBeforeBindText?: string
+  readonly mutateBeforeBindMetadata?: Record<string, unknown>
+  readonly rawOverrides?: Record<string, unknown>
+}) {
+  const root = await mkdtemp(path.join(os.tmpdir(), 'cordisx-queue-composition-'))
+  const configPath = path.join(root, 'config.json')
+  await ensureHomeConfig(configPath)
+  const preferences = await ChatExecutionPreferences.open({
+    file: path.join(root, 'execution.json'),
+    configPath,
+    appId: 'codex',
+    profileId: 'default',
+  })
+  // These normal execution defaults must be prepared by the same native
+  // chatControl path as a real Desktop turn before the queue gate sees it.
+  await preferences.setDefaults({ execution: 'workspace-write', approval: 'never', effort: 'low' }, 0)
+  await preferences.set('local', threadId, { execution: 'workspace-write', approval: 'never', effort: 'low' }, 0)
+  await preferences.observe(threadId, {
+    cwd: root,
+    modelProvider: provider.providerId,
+    model: provider.model,
+    sandbox: { type: 'workspaceWrite', networkAccess: false, writableRoots: [root] },
+    approvalPolicy: 'never',
+  })
+  const configFile = path.join(root, 'chat-configuration.json')
+  await writeFile(
+    configFile,
+    JSON.stringify({
+      schema: 'cordisx.codex-chat-configuration/v1',
+      records: {
+        [threadId]: {
+          revision: 1,
+          application: 'applied',
+          project: { projectId: 'fixture-project', cwd: root, roots: [root] },
+        },
+      },
+    }),
+  )
+  const configuration = await CodexChatConfiguration.open({
+    preferences,
+    file: configFile,
+    catalog: async () => [{
+      ...provider,
+      pluginId: 'remote-terminal-provider',
+      models: [{ id: provider.model, label: provider.model, aliases: [] }],
+    }],
+    headlessProjects: {
+      project: async () => ({ projectId: 'fixture-project', cwd: root, roots: [root] }),
+    } as never,
+    request: async (method: string) => {
+      const thread = {
+        id: threadId,
+        cwd: root,
+        modelProvider: provider.providerId,
+        model: provider.model,
+        status: { type: 'idle' },
+      }
+      if (method === 'thread/read') return { thread }
+      if (method === 'thread/resume') {
+        return {
+          thread,
+          cwd: root,
+          model: provider.model,
+          modelProvider: provider.providerId,
+          sandbox: { type: 'workspaceWrite', networkAccess: false, writableRoots: [root] },
+          approvalPolicy: 'never',
+        }
+      }
+      throw new Error(`Unexpected native configuration request: ${method}`)
+    },
+  })
+  const executionPrepare = vi.spyOn(preferences, 'prepare')
+  const native = await intermediaryHarness()
+  if (input.bindExecution !== false) native.server.bindChatExecution(preferences)
+  native.server.bindUnmarkedProviderGuard(async () => false)
+  let channel: Awaited<ReturnType<typeof channelHarness>>
+  try {
+    channel = await channelHarness({
+      realController: true,
+      catalog: () => [{
+        ...provider,
+        pluginId: 'remote-terminal-provider',
+        label: 'Remote',
+        models: [{
+          id: provider.model,
+          label: provider.model,
+          aliases: [],
+        }],
+      }],
+    })
+  } catch (error) {
+    await native.close()
+    await configuration.close()
+    await preferences.close()
+    await rm(root, { recursive: true, force: true })
+    throw error
+  }
+  try {
+    const scope = { ...channel.draft, composerId: 'queue-composer', threadId }
+    channel.setLive(scope)
+    await channel.channel.selectionRead({ scope, effective: provider })
+    const dependencies = {
+      scopeIdentity: (value: typeof scope) => JSON.stringify(value),
+      checkScope: (value: typeof scope) => JSON.stringify(value) === JSON.stringify(scope),
+      selectionSnapshot: () => ({ ...provider, threadId, revision: '1', pending: false }),
+      resolveRemote: () => ({ id: 'fixture-owner', generation: 'owner-generation' }),
+      prepareLease: () => ({
+        serviceFingerprint: 'c'.repeat(64),
+        privateConfig: {
+          'model_providers.provider-b': { base_url: 'http://127.0.0.1:19999/v1', wire_api: 'responses' },
+        },
+      }),
+      validateLease: () => true,
+      disposeLease: () => {},
+      readThread: () => ({ threadId, exists: true, ...provider, idle: true }),
+      canReplay: () => true,
+    }
+    const authority = new NativeQueueAuthority({ directory: path.join(root, 'queue'), dependencies })
+    const bind = vi.spyOn(authority, 'bind')
+    const reserveOriginal = authority.reserve.bind(authority)
+    const reserve = vi.spyOn(authority, 'reserve')
+    if (input.changeExecutionDuringReservation) {
+      reserve.mockImplementation(async request => {
+        const result = await reserveOriginal(request)
+        await preferences.set('local', threadId, { execution: 'read-only' }, 1)
+        return result
+      })
+    }
+    const authorizeOriginal = authority.authorize.bind(authority)
+    const authorize = vi.spyOn(authority, 'authorize')
+    if (input.changeExecutionDuringAuthorization) {
+      authorize.mockImplementation(async requestId => {
+        await preferences.set('local', threadId, { execution: 'read-only' }, 1)
+        return await authorizeOriginal(requestId)
+      })
+    }
+    if (input.observeExecutionDuringAuthorization) {
+      authorize.mockImplementation(async requestId => {
+        await preferences.observe(threadId, { sandbox: { type: 'readOnly' } })
+        return await authorizeOriginal(requestId)
+      })
+    }
+    channel.authority.bindQueueAuthority({
+      isRemote: selection => selection.providerId === provider.providerId,
+      prepare: (value, action) => authority.prepare(value, action),
+      bind: (value, admission, thread, row, digest, textDigest) =>
+        authority.bind(value, admission, thread, row, digest, textDigest),
+    })
+    native.server.bindQueueAuthority(authority)
+    const client = new NativeProviderSelectionClient(
+      channel.channel,
+      () => ({ scope, idle: false, effective: provider, nativeControlSignature: 'same-control' }),
+      vi.fn(),
+      async () => {},
+    )
+    await client.refresh()
+    const world: Record<string, any> = {
+      crypto,
+      setTimeout,
+      clearTimeout,
+      updateModel: async () => true,
+      __cordisxNativeSubmitHook: client.submitHook,
+      __cordisxNativeQueueBind: client.bindQueue,
+    }
+    const source = [...resources(), queueResource]
+    for (const transform of analyzeNativeSubmissionTransforms(source).transforms) {
+      runInNewContext(transform.transform(source.find(item => item.url === transform.url)!.source).source, world)
+    }
+    const context = await world.submit({
+      clearStopTurnConfirmation: () => undefined,
+      composerController: { getText: () => queuedText },
+      submitTarget: { type: 'local' },
+      isResponseInProgress: true,
+      conversationId: threadId,
+      options: { input: queuedText, followUpSubmitAction: 'queue' },
+    })
+    expect(context?.__cordisxQueueAdmission).toBeTypeOf('string')
+    const initialMetadata = input.mutateBeforeBindMetadata
+      ?? (input.builderAddsClientType ? {} : { client_type: 'desktop_app' })
+    const finalContext = input.mutateBeforeBindText === undefined
+      ? context
+      : { ...context, input: input.mutateBeforeBindText }
+    const request = await world.enqueue(
+      { sendMessage: async (value: unknown) => value },
+      threadId,
+      finalContext,
+      () => queueId,
+      initialMetadata,
+    )
+    expect(request.message.context.requiresLocalPreparation).toBe(true)
+    const wireMetadata = { ...request.message.responsesapiClientMetadata, client_type: 'desktop_app' }
+    native.send({
+      id: 'queue-first',
+      method: 'turn/start',
+      params: {
+        threadId,
+        clientUserMessageId: request.message.id,
+        input: [{ type: 'text', text: request.message.text, text_elements: [] }],
+        responsesapiClientMetadata: wireMetadata,
+        ...input.rawOverrides,
+      },
+    })
+    return {
+      read: native.read,
+      send: native.send,
+      wireMetadata,
+      root,
+      async diagnostic() {
+        const prepared = executionPrepare.mock.results[0]?.value
+        const result = prepared ? await Promise.resolve(prepared).catch(() => undefined) : undefined
+        const preparationError = prepared
+          ? await Promise.resolve(prepared).then(
+            () => undefined,
+            error => error instanceof Error ? error.message : 'unknown',
+          )
+          : undefined
+        const fields = result?.params ?? {}
+        const reserveResult = reserve.mock.results[0]?.value
+        const reserved = reserveResult
+          ? await Promise.resolve(reserveResult).then(() => 'resolved', () => 'rejected')
+          : 'not-called'
+        const issued = bind.mock.results[0]?.value
+        const ticket = issued ? await Promise.resolve(issued).then(value => value.ticket, () => undefined) : undefined
+        const reservation = reserve.mock.calls[0]?.[0]
+        return {
+          executionPrepareCalls: executionPrepare.mock.calls.length,
+          preparationError,
+          preparedKeys: Object.keys(fields),
+          preparedConfigKeys: Object.keys(fields.config ?? {}),
+          preparedCwdMatches: fields.cwd === root,
+          preparedSandboxType: fields.sandboxPolicy?.type,
+          preparedApproval: fields.approvalPolicy,
+          preparedEffort: fields.effort,
+          reserveCalls: reserve.mock.calls.length,
+          reserveResult: reserved,
+          ticketMatches: ticket === reservation?.ticket,
+          digestMatches: bind.mock.calls[0]?.[4] === reservation?.payloadDigest,
+          threadMatches: bind.mock.calls[0]?.[2] === reservation?.threadId,
+          queueMatches: bind.mock.calls[0]?.[3] === reservation?.queueId,
+          authorizeCalls: authorize.mock.calls.length,
+        }
+      },
+      async close() {
+        client.dispose()
+        await channel.installed.dispose()
+        await channel.actual.dispose()
+        await native.close()
+        await configuration.close()
+        await preferences.close()
+        await rm(root, { recursive: true, force: true })
+      },
+    }
+  } catch (error) {
+    await channel.installed.dispose()
+    await channel.actual.dispose()
+    await native.close()
+    await configuration.close()
+    await preferences.close()
+    await rm(root, { recursive: true, force: true })
+    throw error
+  }
+}
+
+it('forwards an exactly admitted queue through production chat execution and native intermediary once', async () => {
+  const fixture = await compose({ builderAddsClientType: false })
+  try {
+    const first = JSON.parse(await fixture.read())
+    expect(first.result?.received, JSON.stringify({ error: first.error, ...(await fixture.diagnostic()) }))
+      .toMatchObject({
+        threadId,
+        clientUserMessageId: queueId,
+        model: provider.model,
+        cwd: fixture.root,
+        permissions: null,
+        sandboxPolicy: { type: 'workspaceWrite', networkAccess: false },
+        approvalPolicy: 'never',
+        effort: 'low',
+        input: [{ type: 'text', text: queuedText }],
+        responsesapiClientMetadata: { client_type: 'desktop_app' },
+      })
+    expect(first.result.received.responsesapiClientMetadata).not.toHaveProperty('cordisx.queue_intent')
+    fixture.send({
+      id: 'queue-second',
+      method: 'turn/start',
+      params: {
+        threadId,
+        clientUserMessageId: queueId,
+        input: [{ type: 'text', text: queuedText, text_elements: [] }],
+        responsesapiClientMetadata: fixture.wireMetadata,
+      },
+    })
+    expect(JSON.parse(await fixture.read()).error).toBeDefined()
+  } finally {
+    await fixture.close()
+  }
+})
+
+it('preserves a queue association when the native builder adds its standard client metadata', async () => {
+  const fixture = await compose({ builderAddsClientType: true })
+  try {
+    const first = JSON.parse(await fixture.read())
+    expect(first.result?.received, JSON.stringify({ error: first.error, ...(await fixture.diagnostic()) }))
+      .toMatchObject({
+        threadId,
+        input: [{ type: 'text', text: queuedText }],
+      })
+  } finally {
+    await fixture.close()
+  }
+})
+
+it('forwards one admitted queue when the attached client has no local execution preferences', async () => {
+  const fixture = await compose({ builderAddsClientType: true, bindExecution: false })
+  try {
+    const first = JSON.parse(await fixture.read())
+    expect(first.result?.received, JSON.stringify({ error: first.error, ...(await fixture.diagnostic()) }))
+      .toMatchObject({
+        threadId,
+        clientUserMessageId: queueId,
+        model: provider.model,
+        input: [{ type: 'text', text: queuedText }],
+      })
+    fixture.send({
+      id: 'queue-duplicate',
+      method: 'turn/start',
+      params: {
+        threadId,
+        clientUserMessageId: queueId,
+        input: [{ type: 'text', text: queuedText, text_elements: [] }],
+        responsesapiClientMetadata: fixture.wireMetadata,
+      },
+    })
+    expect(JSON.parse(await fixture.read()).error).toBeDefined()
+  } finally {
+    await fixture.close()
+  }
+})
+
+it('rejects a queue row changed after submit but before its admission is bound', async () => {
+  let fixture: Awaited<ReturnType<typeof compose>> | undefined
+  let failure: unknown
+  try {
+    fixture = await compose({
+      builderAddsClientType: false,
+      bindExecution: false,
+      mutateBeforeBindText: 'different text substituted before binding',
+    })
+  } catch (error) {
+    failure = error
+  }
+  try {
+    const nativeReply = fixture ? JSON.parse(await fixture.read()) : undefined
+    expect(failure, `changed row was admitted; native fixture accepted: ${nativeReply?.result !== undefined}`)
+      .toBeDefined()
+  } finally {
+    await fixture?.close()
+  }
+})
+
+it('rejects unapproved metadata added after submit but before binding the queue row', async () => {
+  let fixture: Awaited<ReturnType<typeof compose>> | undefined
+  let failure: unknown
+  try {
+    fixture = await compose({
+      builderAddsClientType: false,
+      mutateBeforeBindMetadata: { client_type: 'desktop_app', browser_preview_history_requested: 'true' },
+    })
+  } catch (error) {
+    failure = error
+  }
+  try {
+    const nativeReply = fixture ? JSON.parse(await fixture.read()) : undefined
+    expect(failure, `unapproved metadata was admitted; native fixture accepted: ${nativeReply?.result !== undefined}`)
+      .toBeDefined()
+  } finally {
+    await fixture?.close()
+  }
+})
+
+it('does not dispatch an old execution policy after the user changes it during queue reservation', async () => {
+  const fixture = await compose({ builderAddsClientType: false, changeExecutionDuringReservation: true })
+  try {
+    const result = JSON.parse(await fixture.read())
+    expect(result.error, 'queued request was sent with the previous policy').toBeDefined()
+    expect(result.result).toBeUndefined()
+  } finally {
+    await fixture.close()
+  }
+})
+
+it('does not dispatch when an execution-setting change races queue authorization', async () => {
+  const fixture = await compose({ builderAddsClientType: false, changeExecutionDuringAuthorization: true })
+  try {
+    const result = JSON.parse(await fixture.read())
+    expect(result.error).toBeDefined()
+    expect(result.result).toBeUndefined()
+  } finally {
+    await fixture.close()
+  }
+})
+
+it('does not dispatch when native execution changes while queue authorization is in flight', async () => {
+  const fixture = await compose({ builderAddsClientType: false, observeExecutionDuringAuthorization: true })
+  try {
+    const result = JSON.parse(await fixture.read())
+    expect(result.error).toBeDefined()
+    expect(result.result).toBeUndefined()
+  } finally {
+    await fixture.close()
+  }
+})
+
+it.each([true, false])('rejects a changed queued message (local execution bound: %s)', async bindExecution => {
+  const fixture = await compose({
+    builderAddsClientType: false,
+    bindExecution,
+    rawOverrides: { input: [{ type: 'text', text: 'different synthetic text', text_elements: [] }] },
+  })
+  try {
+    const first = JSON.parse(await fixture.read())
+    expect(first.error).toBeDefined()
+    expect(first.result).toBeUndefined()
+  } finally {
+    await fixture.close()
+  }
+})
+
+it.each([true, false])('rejects an unproved raw cwd (local execution bound: %s)', async bindExecution => {
+  const fixture = await compose({
+    builderAddsClientType: false,
+    bindExecution,
+    rawOverrides: { cwd: '/unapproved-synthetic-cwd' },
+  })
+  try {
+    const first = JSON.parse(await fixture.read())
+    expect(first.error).toBeDefined()
+    expect(first.result).toBeUndefined()
+  } finally {
+    await fixture.close()
+  }
+})

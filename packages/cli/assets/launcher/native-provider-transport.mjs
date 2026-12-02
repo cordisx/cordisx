@@ -335,6 +335,10 @@ export function createNativeProviderTransport(
     stdin,
     stdout,
     close,
+    hasRemoteThread(threadId, providerId) {
+      const owner = owners.get(threadId)
+      return !!owner && owner.providerId === providerId && owner.connection !== primary && !owner.connection.closed
+    },
     workers: () => [...workers.values()].map(w => ({ providerId: w.providerId, pid: w.child.pid })),
   }
 }

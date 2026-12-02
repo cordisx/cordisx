@@ -1,0 +1,96 @@
+import { createHash } from 'node:crypto'
+import { NativeQueueAuthority } from '../../assets/launcher/native-queue-authority.mjs'
+import type { NativeSubmissionCdpAuthority } from './native-submission-cdp-channel.js'
+import type { NativeSubmissionControlServer } from './native-submission-control-server.js'
+import type { NativeSubmissionScope } from './native-submission-controller.js'
+import type { NativeSubmissionController } from './native-submission-controller.js'
+import type { RemotePreparedProvider, RemoteTerminalProviderClient } from './remote-terminal-provider-client.js'
+import type { NativeProviderSelection } from '../renderer/native-provider-submission-policy.js'
+
+interface QueueLease {
+  readonly lease: RemotePreparedProvider
+  readonly serviceFingerprint: string
+}
+
+export function nativeRemoteQueueComposition(input: {
+  readonly directory: string
+  readonly remote: RemoteTerminalProviderClient
+  readonly cdp: NativeSubmissionCdpAuthority
+  readonly control: NativeSubmissionControlServer
+  readonly controller: NativeSubmissionController
+  readonly source: (id: string) => string | undefined
+  readonly validate: (selection: NativeProviderSelection) => Promise<boolean>
+}) {
+  const { remote, cdp, control } = input
+  const sameOwner = (left: { id: string; generation: string } | undefined, right: { id: string; generation: string }) =>
+    left?.id === right.id && left.generation === right.generation
+  const authority = new NativeQueueAuthority<NativeSubmissionScope, QueueLease>({
+    directory: input.directory,
+    dependencies: {
+      scopeIdentity: scope => createHash('sha256').update(JSON.stringify(scope)).digest('hex'),
+      checkScope: scope => cdp.runtime.revalidate(scope, false),
+      selectionSnapshot: scope => {
+        const state = cdp.selection.snapshot(scope)
+        return scope.threadId === undefined ? null : {
+          threadId: scope.threadId,
+          providerId: state.effective.providerId,
+          model: state.effective.model,
+          revision: String(state.revision),
+          pending: state.pending !== undefined || state.pendingProviderIntent !== undefined,
+        }
+      },
+      async resolveRemote(selection) {
+        if (input.source(selection.providerId) !== 'remote' || !await input.validate(selection)) return null
+        return remote.queueOwner(selection) ?? null
+      },
+      async prepareLease({ selection, owner }) {
+        if (!sameOwner(remote.queueOwner(selection), owner)) throw new Error('Queue owner changed')
+        const lease = await remote.prepare(selection)
+        try {
+          if (!lease.serviceFingerprint || !sameOwner(remote.queueOwner(selection), owner)) {
+            throw new Error('Queue service identity unavailable')
+          }
+          return {
+            lease,
+            serviceFingerprint: lease.serviceFingerprint,
+          }
+        } catch (error) {
+          await lease.dispose()
+          throw error
+        }
+      },
+      validateLease: ({ lease }, { selection, owner }) =>
+        sameOwner(remote.queueOwner(selection), owner) && lease.validate(),
+      disposeLease: ({ lease }) => lease.dispose(),
+      async readThread(threadId) {
+        const value = await control.nativeRequest('thread/read', { threadId, includeTurns: false }) as {
+          thread?: { id?: string; modelProvider?: string; model?: string; status?: { type?: string } }
+        }
+        const thread = value?.thread
+        return {
+          threadId,
+          exists: thread?.id === threadId,
+          ...(thread?.modelProvider === undefined ? {} : { providerId: thread.modelProvider }),
+          ...(thread?.model === undefined ? {} : { model: thread.model }),
+          idle: thread?.status?.type === 'idle',
+        }
+      },
+      async canReplay({ threadId, selection, owner, serviceFingerprint }) {
+        const bound = () => input.controller.validateRemoteBinding({ ...selection, serviceFingerprint })
+        return input.source(selection.providerId) === 'remote' && sameOwner(remote.queueOwner(selection), owner)
+          && cdp.queueReplayAllowed(threadId, selection) && await input.validate(selection)
+          && await control.remoteThreadRoute(threadId, selection.providerId) && await bound()
+          && sameOwner(remote.queueOwner(selection), owner) && cdp.queueReplayAllowed(threadId, selection)
+          && await control.remoteThreadRoute(threadId, selection.providerId)
+      },
+    },
+  })
+  cdp.bindQueueAuthority({
+    isRemote: selection => input.source(selection.providerId) === 'remote',
+    prepare: (scope, action) => authority.prepare(scope, action),
+    bind: (scope, admission, threadId, queueId, digest, textDigest) =>
+      authority.bind(scope, admission, threadId, queueId, digest, textDigest),
+  })
+  control.bindQueueAuthority(authority)
+  return authority
+}

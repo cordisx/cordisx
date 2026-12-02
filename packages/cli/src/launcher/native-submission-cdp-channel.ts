@@ -8,6 +8,8 @@ import { readNativeSourceConfiguration, reconcileNativeThreadSelection } from '.
 import { NativeDraftModelPreference } from './native-draft-model-preference.js'
 import { randomUUID } from 'node:crypto'
 import { nativeSubmissionChannelCleanup } from './native-submission-channel-cleanup.js'
+import { nativeDraftDocumentWitness } from './native-draft-document-witness.js'
+import { type NativeQueueCdpAuthority, queueCdpOperation } from './native-queue-cdp.js'
 import { type ModelProviderDisplay, modelProviderDisplays } from '../model-provider-display.js'
 import { modelProviderDisplayExpression } from '../renderer/adapter/model-provider-display.js'
 import type {
@@ -67,6 +69,8 @@ export interface NativeSubmissionCdpAuthority {
     release(threadId: string): void
   }
   bindController(controller: NativeSubmissionController): void
+  bindQueueAuthority(authority: NativeQueueCdpAuthority): void
+  queueReplayAllowed(threadId: string, selection: NativeProviderSelection): boolean
   sourceConfiguration(threadId: string): ReturnType<typeof readNativeSourceConfiguration>
   desktopIdentity(scope: NativeSubmissionScope): Promise<string | undefined>
   desktopOwnerIdentity(scope: NativeSubmissionScope): Promise<string | undefined>
@@ -121,6 +125,7 @@ export function createNativeSubmissionCdpAuthority(options: {
   }
   const draftPreference = new NativeDraftModelPreference(options)
   let controller: NativeSubmissionController | undefined
+  let queueAuthority: NativeQueueCdpAuthority | undefined
   const selection: NativeSubmissionSelectionAuthority = {
     adoptScope(source, target) {
       if (key(source) === key(target)) return states.has(key(source))
@@ -218,39 +223,7 @@ export function createNativeSubmissionCdpAuthority(options: {
       if (!text(threadId) || threadId === source.threadId || !await runtime.revalidate(source, false)) return false
       return (!requireIdle || await options.isThreadIdle(threadId)) && await runtime.revalidate(source, false)
     },
-    async captureDraftDocument(scope) {
-      if (scope.threadId !== undefined || scope.composerId === undefined) return undefined
-      const live = await liveScope(scope)
-      if (!live || key(live) !== key(scope)) return undefined
-      const owner = documents.get(scope.targetId)!
-      const response = await owner.session.send('Runtime.evaluate', {
-        expression: 'performance.timeOrigin',
-        returnByValue: true,
-      })
-      const timeOrigin = record(response.result)?.value
-      const after = await liveScope(scope)
-      return !response.exceptionDetails && typeof timeOrigin === 'number' && Number.isFinite(timeOrigin)
-          && timeOrigin > 0 && after !== undefined && key(after) === key(scope)
-        ? timeOrigin
-        : undefined
-    },
-    async revalidateDraftDocument(scope, timeOrigin, requireIdle) {
-      const check = async () => {
-        const owner = documents.get(scope.targetId)
-        if (!owner || owner.disposed || owner.generation !== scope.rendererGeneration || owner.session.isClosed()) {
-          return false
-        }
-        const response = await owner.session.send('Runtime.evaluate', {
-          expression: 'performance.timeOrigin',
-          returnByValue: true,
-        })
-        return !response.exceptionDetails && record(response.result)?.value === timeOrigin
-          && documents.get(scope.targetId) === owner && !owner.disposed && !owner.session.isClosed()
-      }
-      if (!await check()) return false
-      if (!requireIdle || scope.threadId === undefined) return true
-      return await options.isThreadIdle(scope.threadId) && await check()
-    },
+    ...nativeDraftDocumentWitness(documents, liveScope, options.isThreadIdle),
     async resolveCreatedScope(draft, threadId) {
       if (draft.threadId !== undefined || !text(threadId)) return undefined
       const live = await liveScope(draft)
@@ -391,6 +364,22 @@ export function createNativeSubmissionCdpAuthority(options: {
     bindController(value) {
       if (controller) throw new Error('Native controller already bound')
       controller = value
+    },
+    bindQueueAuthority(value) {
+      if (queueAuthority) throw new Error('Native queue authority already bound')
+      queueAuthority = value
+    },
+    queueReplayAllowed(threadId, selection) {
+      const selected = threadSelections.get(threadId)
+      if (
+        agentSelections.has(threadId)
+        || selected && (selected.providerId !== selection.providerId || selected.model !== selection.model)
+      ) return false
+      return [...states.values()].filter(state => state.scope.threadId === threadId).every(state =>
+        !state.pending && !state.pendingProviderIntent
+        && (!state.effective
+          || state.effective.providerId === selection.providerId && state.effective.model === selection.model)
+      )
     },
     async install(session, target) {
       if (
@@ -589,6 +578,18 @@ export function createNativeSubmissionCdpAuthority(options: {
             return
           }
           let state = states.get(key(scope))
+          const queued = await queueCdpOperation({
+            authority: queueAuthority,
+            operation: String(envelope.operation),
+            scope,
+            params: input,
+            selection: state?.effective,
+            ...(envelope.operation === 'submissionPrepare' ? { action: actionOf(input?.action) } : {}),
+          })
+          if (queued.handled) {
+            await respond(requestId, queued.value)
+            return
+          }
           if (envelope.operation === 'selectionRead') {
             const supplied = input?.effective === undefined ? undefined : selectionOf(input.effective)
             if (!state?.effective) {
@@ -933,7 +934,7 @@ export function createNativeSubmissionCdpAuthority(options: {
               : ''
           }`
           : ''
-      }catalogSnapshotRead:()=>call('catalogSnapshotRead',{}),catalogRead:()=>call('catalogRead',{}),selectionRead:input=>call('selectionRead',input),selectionSelect:input=>call('selectionSelect',input),selectionProviderIntent:input=>call('selectionProviderIntent',input),selectionCancelProviderIntent:input=>call('selectionCancelProviderIntent',input),selectionDiscard:input=>call('selectionDiscard',input),logicalPrevious:input=>call('logicalPrevious',input),logicalNext:input=>call('logicalNext',input),logicalSourceNavigation:input=>call('logicalSourceNavigation',input),submissionPrepare:input=>call('submissionPrepare',input),submissionConfirm:input=>call('submissionConfirm',input),submissionConfirmLogical:input=>call('submissionConfirmLogical',input),submissionCancel:input=>call('submissionCancel',input)});
+      }catalogSnapshotRead:()=>call('catalogSnapshotRead',{}),catalogRead:()=>call('catalogRead',{}),selectionRead:input=>call('selectionRead',input),selectionSelect:input=>call('selectionSelect',input),selectionProviderIntent:input=>call('selectionProviderIntent',input),selectionCancelProviderIntent:input=>call('selectionCancelProviderIntent',input),selectionDiscard:input=>call('selectionDiscard',input),logicalPrevious:input=>call('logicalPrevious',input),logicalNext:input=>call('logicalNext',input),logicalSourceNavigation:input=>call('logicalSourceNavigation',input),submissionPrepare:input=>call('submissionPrepare',input),queueBind:input=>call('queueBind',input),submissionConfirm:input=>call('submissionConfirm',input),submissionConfirmLogical:input=>call('submissionConfirmLogical',input),submissionCancel:input=>call('submissionCancel',input)});
         globalThis.__cordisxNativeSubmissionChannelDispose=()=>{disposed=true;globalThis.__cordisxNativeAgentTaskAdapter?.dispose();managementListeners.clear();delete globalThis.__cordisxCatalogManagementChanged;catalogListeners.clear();delete globalThis.__cordisxCatalogChanged;activate(false);for(const p of pending.values()){clearTimeout(p.timer);p.reject(new Error('Native channel disposed'))}pending.clear();delete globalThis.__cordisxNativeProviderOwner;delete globalThis.__cordisxNativeProviderCommandChannel;delete globalThis.${RECEIVER};delete globalThis.__cordisxNativeSubmissionReady;delete globalThis.__cordisxNativeSubmissionActivate;delete globalThis.__cordisxNativeSubmissionChannelDispose};
       })()`
       let identifier: string | undefined

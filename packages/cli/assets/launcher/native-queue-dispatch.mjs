@@ -1,0 +1,102 @@
+import { randomUUID } from 'node:crypto'
+import { inspectNativeQueueWire, validNativeQueueTurn } from './native-queue-wire.mjs'
+
+const reads = new Set(['thread/read', 'thread/items/list', 'thread/turns/list', 'thread/list', 'model/list'])
+
+/** Reserve one thread against concurrent Host and Desktop mutations through the final native write. */
+export function createNativeQueueGate({ logicalWriteFence, switching, recoveringTurns, lifecyclePending }) {
+  const active = new Map()
+  return {
+    begin(threadId) {
+      if (
+        active.size >= 128 || active.has(threadId) || switching.has(threadId) || recoveringTurns.has(threadId)
+        || lifecyclePending(threadId)
+      ) throw new Error('Queue thread unavailable')
+      const fence = logicalWriteFence.acquire(threadId)
+      if (!fence) throw new Error('Queue thread busy')
+      const token = randomUUID()
+      active.set(threadId, token)
+      if (!logicalWriteFence.release(threadId, fence)) throw new Error('Queue fence could not be verified')
+      switching.add(threadId)
+      return token
+    },
+    permits(message, token, sourceThreadId) {
+      const threadId = sourceThreadId ?? message?.params?.threadId
+      return typeof message?.method !== 'string' || reads.has(message.method) || typeof threadId !== 'string'
+        || !active.has(threadId) || active.get(threadId) === token
+    },
+    end(threadId, token) {
+      if (active.get(threadId) !== token) return
+      active.delete(threadId)
+      switching.delete(threadId)
+    },
+  }
+}
+
+/** Consume a durable row grant only for its exact native request, immediately before forwarding. */
+export async function dispatchNativeQueue(message, ports) {
+  let parsed, original
+  try {
+    parsed = inspectNativeQueueWire(message)
+    if (parsed.marked) {
+      const source = ports.originalMessage ?? message
+      original = inspectNativeQueueWire(source)
+      if (
+        !original.marked || source.id !== message.id || source.method !== message.method
+        || original.token !== parsed.token || original.threadId !== parsed.threadId
+        || original.queueId !== parsed.queueId || original.payloadDigest !== parsed.payloadDigest
+      ) throw new Error('Queued request changed during preparation')
+    }
+  } catch {
+    await ports.reject('Queued message could not be verified. Original request was not sent.')
+    return true
+  }
+  if (!parsed.marked) return false
+  let gate, reserved = false, attempted = false, pinned = false
+  try {
+    if (ports.desktopCalls.has(message.id) || ports.desktopCalls.size >= 128) throw new Error('Queue request busy')
+    gate = ports.gate.begin(parsed.threadId)
+    const prepared = await ports.controlCall('queue-reserve', {
+      ticket: parsed.token,
+      threadId: parsed.threadId,
+      queueId: parsed.queueId,
+      payloadDigest: parsed.payloadDigest,
+      requestId: message.id,
+    })
+    reserved = true
+    if (
+      !prepared || prepared.selection?.threadId !== parsed.threadId
+      || !validNativeQueueTurn(ports.originalMessage ?? message, prepared.selection.model)
+      || message.params.model != null && message.params.model !== prepared.selection.model
+    ) throw new Error('Queued request changed')
+    if (await ports.tracking.pinQueue() !== true) throw new Error('Queued execution settings changed')
+    pinned = true
+    const params = message.params
+    if (Object.keys(parsed.cleanMetadata).length) params.responsesapiClientMetadata = parsed.cleanMetadata
+    else delete params.responsesapiClientMetadata
+    params.model = prepared.selection.model
+    if (await ports.controlCall('queue-authorize', { requestId: message.id }) !== true) {
+      throw new Error('Queued authorization unavailable')
+    }
+    // An observation may have arrived while authorization was in flight.
+    // Recheck the held execution snapshot before attempting the native write.
+    if (await ports.tracking.pinQueue() !== true) throw new Error('Queued execution settings changed')
+    ports.desktopCalls.set(message.id, { queue: true, method: 'turn/start' })
+    attempted = true
+    await ports.forwardNative(JSON.stringify(message), gate)
+    return true
+  } catch {
+    if (attempted) await ports.tracking.uncertain()
+    ports.desktopCalls.delete(message.id)
+    if (reserved) await ports.controlCall('queue-complete', { requestId: message.id }).catch(() => undefined)
+    await ports.reject(
+      attempted
+        ? 'Queued message outcome is unknown. Check the conversation before retrying.'
+        : 'Queued message could not be verified. Original request was not sent.',
+    )
+    return true
+  } finally {
+    if (pinned) await ports.tracking.unpinQueue().catch(() => undefined)
+    if (gate !== undefined) ports.gate.end(parsed.threadId, gate)
+  }
+}

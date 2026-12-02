@@ -73,6 +73,26 @@ function fixture(
 }
 
 describe('terminal provider lifecycle', () => {
+  it('attests the service generation independently of individual leases', async () => {
+    const f = fixture()
+    try {
+      const request = { kind: 'prepare' as const, providerId: 'plugin-provider', model: 'model-one' }
+      const first = await f.authority.request(request)
+      const second = await f.authority.request(request)
+      if (first.kind !== 'prepared' || second.kind !== 'prepared') throw new Error('not prepared')
+      expect(first.leaseId).not.toBe(second.leaseId)
+      expect(first.serviceFingerprint).toMatch(/^[0-9a-f]{64}$/u)
+      expect(second.serviceFingerprint).toBe(first.serviceFingerprint)
+      f.change()
+      const next = await f.authority.request(request)
+      if (next.kind !== 'prepared') throw new Error('not prepared')
+      expect(next.serviceFingerprint).not.toBe(first.serviceFingerprint)
+      await expect(f.authority.request({ kind: 'renew', leaseId: first.leaseId })).rejects.toThrow()
+    } finally {
+      f.authority.close()
+    }
+  })
+
   it('uses a current Host-owned selection without plugin aliases and retires a stale lease', async () => {
     let current = true
     let invalidateDuringPreparation = false

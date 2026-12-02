@@ -1,0 +1,118 @@
+import { describe, expect, it, vi } from 'vitest'
+import { createNativeQueueGate, dispatchNativeQueue } from '../packages/cli/assets/launcher/native-queue-dispatch.mjs'
+import { NativeLogicalWriteFence } from '../packages/cli/assets/launcher/native-logical-write-fence.mjs'
+
+const ticket = 'a'.repeat(43)
+function request() {
+  return {
+    id: 'request',
+    method: 'turn/start',
+    params: {
+      threadId: 'thread',
+      clientUserMessageId: 'row',
+      input: [{ type: 'text', text: 'hello', text_elements: [] }],
+      responsesapiClientMetadata: { client_type: 'desktop_app', 'cordisx.queue_intent': ticket },
+    },
+  }
+}
+function fixture() {
+  const switching = new Set<string>()
+  const logicalWriteFence = new NativeLogicalWriteFence()
+  const gate = createNativeQueueGate({
+    logicalWriteFence,
+    switching,
+    recoveringTurns: new Set(),
+    lifecyclePending: () => false,
+  })
+  const controlCall = vi.fn(async (kind: string) =>
+    kind === 'queue-reserve'
+      ? { selection: { threadId: 'thread', providerId: 'provider', model: 'model' }, privateConfig: {} }
+      : true
+  )
+  const forwardNative = vi.fn(async () => undefined)
+  const reject = vi.fn(async () => undefined)
+  const tracking = {
+    uncertain: vi.fn(async () => undefined),
+    pinQueue: vi.fn(async () => true),
+    unpinQueue: vi.fn(async () => undefined),
+  }
+  const desktopCalls = new Map()
+  return { gate, logicalWriteFence, switching, controlCall, forwardNative, reject, tracking, desktopCalls }
+}
+
+describe('queued native dispatch', () => {
+  it('fences concurrent thread writes and allows only its reserved request through', () => {
+    const f = fixture()
+    const token = f.gate.begin('thread')
+    expect(f.switching.has('thread')).toBe(true)
+    expect(f.gate.permits({ method: 'thread/read', params: { threadId: 'thread' } })).toBe(true)
+    expect(f.gate.permits({ method: 'turn/start', params: { threadId: 'thread' } })).toBe(false)
+    expect(f.gate.permits({ method: 'thread/settings/update', params: { threadId: 'thread' } })).toBe(false)
+    expect(f.gate.permits({ method: 'turn/start', params: { threadId: 'thread' } }, token)).toBe(true)
+    expect(f.gate.permits({ method: 'turn/start', params: { threadId: 'other' } })).toBe(true)
+    expect(() => f.gate.begin('thread')).toThrow()
+    f.gate.end('thread', token)
+    expect(f.switching.has('thread')).toBe(false)
+  })
+
+  it('refuses admission when an earlier native mutation is still in flight', () => {
+    const f = fixture()
+    f.logicalWriteFence.enter({ id: 1, method: 'thread/settings/update', params: { threadId: 'thread' } })
+    expect(() => f.gate.begin('thread')).toThrow()
+    f.logicalWriteFence.complete({ id: 1, result: {} })
+    expect(f.gate.begin('thread')).toBeTypeOf('string')
+  })
+
+  it('reserves, validates and claims exactly once before forwarding without the private marker', async () => {
+    const f = fixture()
+    expect(await dispatchNativeQueue(request(), f)).toBe(true)
+    expect(f.controlCall.mock.calls.map(([kind]) => kind)).toEqual(['queue-reserve', 'queue-authorize'])
+    expect(f.forwardNative).toHaveBeenCalledOnce()
+    const forwarded = JSON.parse(f.forwardNative.mock.calls[0]![0] as unknown as string)
+    expect(forwarded.params.responsesapiClientMetadata).toEqual({ client_type: 'desktop_app' })
+    expect(forwarded.params.model).toBe('model')
+    expect(f.desktopCalls.get('request')).toEqual({ queue: true, method: 'turn/start' })
+    expect(f.switching.has('thread')).toBe(false)
+  })
+
+  it('rejects unsupported changes before claim and treats failed writes as unknown', async () => {
+    const invalid = fixture()
+    const changed = request()
+    Object.assign(changed.params, { cwd: '/unapproved' })
+    expect(await dispatchNativeQueue(changed, invalid)).toBe(true)
+    expect(invalid.controlCall.mock.calls.map(([kind]) => kind)).toEqual(['queue-reserve', 'queue-complete'])
+    expect(invalid.forwardNative).not.toHaveBeenCalled()
+    expect(invalid.reject).toHaveBeenCalledWith(expect.stringContaining('not sent'))
+
+    const uncertain = fixture()
+    uncertain.forwardNative.mockRejectedValueOnce(new Error('write interrupted'))
+    expect(await dispatchNativeQueue(request(), uncertain)).toBe(true)
+    expect(uncertain.tracking.uncertain).toHaveBeenCalledOnce()
+    expect(uncertain.reject).toHaveBeenCalledWith(expect.stringContaining('unknown'))
+    expect(uncertain.controlCall.mock.calls.map(([kind]) => kind)).toEqual([
+      'queue-reserve',
+      'queue-authorize',
+      'queue-complete',
+    ])
+  })
+
+  it('rejects stale execution settings before claiming the queued row', async () => {
+    const f = fixture()
+    f.tracking.pinQueue.mockResolvedValueOnce(false)
+    expect(await dispatchNativeQueue(request(), f)).toBe(true)
+    expect(f.controlCall.mock.calls.map(([kind]) => kind)).toEqual(['queue-reserve', 'queue-complete'])
+    expect(f.forwardNative).not.toHaveBeenCalled()
+    expect(f.tracking.unpinQueue).not.toHaveBeenCalled()
+  })
+
+  it('rejects payload changes between the raw request and execution preparation', async () => {
+    const f = fixture()
+    const originalMessage = request()
+    const changed = structuredClone(originalMessage)
+    changed.params.input[0]!.text = 'different'
+    expect(await dispatchNativeQueue(changed, { ...f, originalMessage })).toBe(true)
+    expect(f.controlCall).not.toHaveBeenCalled()
+    expect(f.forwardNative).not.toHaveBeenCalled()
+    expect(f.reject).toHaveBeenCalledWith(expect.stringContaining('not sent'))
+  })
+})

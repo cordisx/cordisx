@@ -7,6 +7,11 @@ export { nativeProviderConfig } from './native-provider-config.js'
 import { randomUUID } from 'node:crypto'
 import { nativeThreadSwitchReason } from './native-thread-switch-error.js'
 import { prepareNativeContinuation } from './native-submission-continuation.js'
+import {
+  revalidateNativeOperationRuntime,
+  validNativeSubmissionLease,
+  validNativeSubmissionSelection,
+} from './native-submission-runtime-validation.js'
 
 import {
   decideNativeProviderSubmission,
@@ -73,14 +78,7 @@ export function createNativeSubmissionController(
     throw new Error('native submission confirmation TTL is invalid')
   }
   const now = options.now ?? Date.now
-  const validSelection = async (selection: NativeProviderSelection): Promise<boolean> => {
-    try {
-      const available = () => options.startup?.availability(selection.providerId, selection.model)?.available !== false
-      return available() && (await options.validateSelection?.(selection) ?? true) && available()
-    } catch {
-      return false
-    }
-  }
+  const validSelection = (selection: NativeProviderSelection) => validNativeSubmissionSelection(options, selection)
   const createId = options.createId ?? randomUUID
   const confirmations = new Map<string, Confirmation>()
   const operations = new Map<string, PreparedOperation>()
@@ -88,13 +86,7 @@ export function createNativeSubmissionController(
   const threadResumes = new Map<string, PreparedThreadResume>()
   let disposed = false
   const preparations = new Map<AbortController, NativeSubmissionScope>()
-  const validateLease = async (lease: SubmissionLease): Promise<boolean> => {
-    try {
-      return await lease.validate?.() ?? true
-    } catch {
-      return false
-    }
-  }
+  const validateLease = (lease: SubmissionLease) => validNativeSubmissionLease(lease)
   const prepareRemote = async (
     selection: NativeProviderSelection,
     scope: NativeSubmissionScope,
@@ -170,13 +162,7 @@ export function createNativeSubmissionController(
     operation: PreparedOperation,
     scope: NativeSubmissionScope,
     requireIdle: boolean,
-  ): Promise<boolean> =>
-    operation.continuationThreadId !== undefined
-      ? await options.runtime.revalidateContinuation?.(operation.scope, operation.continuationThreadId, requireIdle)
-        ?? false
-      : operation.draftDocumentTimeOrigin !== undefined && options.runtime.revalidateDraftDocument !== undefined
-      ? await options.runtime.revalidateDraftDocument(scope, operation.draftDocumentTimeOrigin, requireIdle)
-      : await options.runtime.revalidate(scope, requireIdle, operation.boundScope ? operation.scope : undefined)
+  ): Promise<boolean> => await revalidateNativeOperationRuntime(options.runtime, operation, scope, requireIdle)
   const createdOperationScope = async (operation: PreparedOperation, threadId: string) =>
     !validText(threadId, 512) ? undefined : operation.draftDocumentTimeOrigin !== undefined
       ? { ...operation.scope, threadId }
@@ -932,6 +918,17 @@ export function createNativeSubmissionController(
       }
       await replaceBinding({ ...resume, threadId: input.createdThreadId ?? resume.threadId })
       return true
+    },
+    async validateRemoteBinding(input) {
+      const binding = bindings.get(input.threadId)
+      if (
+        disposed || options.providerSource?.(input.providerId) !== 'remote' || !binding
+        || binding.selection.providerId !== input.providerId || binding.selection.model !== input.model
+        || !/^[0-9a-f]{64}$/u.test(input.serviceFingerprint)
+        || binding.credential.serviceFingerprint !== input.serviceFingerprint
+      ) return false
+      return await validateLease(binding.credential) && !disposed && bindings.get(input.threadId) === binding
+        && binding.credential.serviceFingerprint === input.serviceFingerprint
     },
     async cancel(input) {
       if (options.logicalTurns?.cancel(input.scope, input.id)) return true

@@ -1,0 +1,78 @@
+import { createHash } from 'node:crypto'
+import { nativeQueueCanonicalPayload } from './native-queue-normalize.mjs'
+
+export const queueMarker = 'cordisx.queue_intent'
+
+/** A narrow plain-text first delivery; all unproved context stays fenced. */
+export function inspectNativeQueueWire(message) {
+  const params = message?.params
+  const metadata = params?.responsesapiClientMetadata
+  if (!metadata || typeof metadata !== 'object' || Array.isArray(metadata) || !Object.hasOwn(metadata, queueMarker)) {
+    return { marked: false }
+  }
+  const token = metadata[queueMarker]
+  if (
+    message.method !== 'turn/start' || typeof token !== 'string' || !/^[A-Za-z0-9_-]{43}$/u.test(token)
+    || !['string', 'number'].includes(typeof message.id) || !params || typeof params !== 'object'
+    || typeof params.threadId !== 'string' || !params.threadId || params.threadId.length > 512
+    || typeof params.clientUserMessageId !== 'string' || !params.clientUserMessageId
+    || params.clientUserMessageId.length > 512 || /[\0\r\n]/u.test(params.threadId + params.clientUserMessageId)
+    || !Array.isArray(params.input) || params.input.length !== 1
+  ) throw new Error('Invalid queued turn')
+  const item = params.input[0]
+  if (
+    !item || typeof item !== 'object' || Array.isArray(item) || item.type !== 'text'
+    || Object.keys(item).some(key => !['type', 'text', 'text_elements'].includes(key))
+    || item.text_elements != null && (!Array.isArray(item.text_elements) || item.text_elements.length > 0)
+  ) throw new Error('Unsupported queued input')
+  const cleanMetadata = { ...metadata }
+  delete cleanMetadata[queueMarker]
+  const canonical = nativeQueueCanonicalPayload(item.text, cleanMetadata)
+  if (canonical === undefined) throw new Error('Invalid queued payload')
+  return {
+    marked: true,
+    token,
+    threadId: params.threadId,
+    queueId: params.clientUserMessageId,
+    payloadDigest: createHash('sha256').update(canonical).digest('hex'),
+    cleanMetadata,
+  }
+}
+
+/** Native overrides not established by the queued user action stay unavailable. */
+export function validNativeQueueTurn(message, providerModel) {
+  const params = message?.params
+  if (!params || typeof params !== 'object' || Array.isArray(params) || typeof providerModel !== 'string') return false
+  const basic = new Set(['threadId', 'clientUserMessageId', 'input', 'responsesapiClientMetadata'])
+  const emptyArrays = new Set(['additionalContext', 'disabledPluginIds', 'environments', 'runtimeWorkspaceRoots'])
+  const absent = new Set([
+    'approvalPolicy',
+    'approvalsReviewer',
+    'collaborationMode',
+    'config',
+    'cwd',
+    'cyberAccessProgram',
+    'effort',
+    'multiAgentMode',
+    'outputSchema',
+    'parentTurnId',
+    'permissions',
+    'personality',
+    'responsesapiClientMetadataPatch',
+    'rootTurnId',
+    'sandboxPolicy',
+    'serviceTier',
+    'serviceTierForTurn',
+    'summary',
+    'toolOutput',
+    'turnTrigger',
+  ])
+  for (const [key, value] of Object.entries(params)) {
+    if (basic.has(key)) continue
+    if (key === 'model' && (value == null || value === providerModel)) continue
+    if (emptyArrays.has(key) && (value == null || Array.isArray(value) && value.length === 0)) continue
+    if (absent.has(key) && value == null) continue
+    return false
+  }
+  return true
+}

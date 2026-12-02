@@ -12,7 +12,7 @@ import type {
 
 export type SubmissionLease =
   & Pick<NativeProviderCredentialLease, 'serviceGeneration' | 'dispose'>
-  & Partial<Pick<RemotePreparedProvider, 'validate' | 'provider'>>
+  & Partial<Pick<RemotePreparedProvider, 'validate' | 'provider' | 'serviceFingerprint'>>
 
 export const remoteConfig = (selection: NativeProviderSelection, lease: SubmissionLease) =>
   Object.freeze({

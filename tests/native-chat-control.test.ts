@@ -18,6 +18,16 @@ function fixture() {
   return { control, controlCall, events, writes }
 }
 describe('exact native approval and execution bridge', () => {
+  it('does not treat a released execution capture as a queue pin', async () => {
+    const f = fixture()
+    f.control.track(7, 'capture')
+    f.controlCall.mockResolvedValueOnce(true as never)
+    expect(await f.control.pinQueue(7)).toBe(true)
+    f.control.received({ id: 7, result: {} })
+    expect(await f.control.pinQueue(7)).toBe(false)
+    f.control.dispose()
+  })
+
   it('releases a prepared execution that was rejected before native dispatch', async () => {
     const f = fixture()
     const prepared = await f.control.prepare('turn/start', { threadId: 'chat' })

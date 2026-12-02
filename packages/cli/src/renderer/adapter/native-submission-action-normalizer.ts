@@ -16,6 +16,7 @@ export interface NativeSubmissionOrchestratorDescriptor {
   readonly explicitAction: unknown
   readonly edit: unknown
   readonly promptOverride: unknown
+  readonly queueText?: unknown
   readonly continuationAvailable?: boolean
 }
 

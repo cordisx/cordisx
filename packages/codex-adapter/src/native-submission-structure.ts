@@ -5,6 +5,7 @@ import { resolveNativeVariable } from './native-source-bindings.js'
 import { nativeLazyRequestSource, resolveNativeLazyWireRequest } from './native-lazy-wire-request.js'
 import { nativeModuleFactories } from './native-chunk-structure.js'
 import { continuationComposerSend, continuationLocalSend } from './native-provider-continuation-structure.js'
+import { queueLocalSubmission } from './native-queue-submission-structure.js'
 import {
   applySourceEdits,
   literal,
@@ -172,6 +173,7 @@ function submitGuard(plan: ResourcePlan, fn: SyntaxNode): void {
   const follow = bind('followUp')
   const raw = plan.binding(declaration.id, 'promptRawOverride')
   const persisted = plan.binding(declaration.id, 'persistedPromptRawOverride')
+  const composer = properties(input).has('composerController') ? plan.binding(input, 'composerController') : undefined
   const continuationContext = continuationComposerSend(plan, fn, input, decision)
   plan.insert(
     optionsStatement.end,
@@ -184,12 +186,21 @@ function submitGuard(plan: ResourcePlan, fn: SyntaxNode): void {
       bind('defaultFollowUpSubmitAction')
     },explicitAction:${options}.followUpSubmitAction,edit:${
       bind('editingQueuedMessagePosition')
-    },promptOverride:${raw}!=null||${persisted}!=null,continuationAvailable:${continuationContext !== undefined}
+    },promptOverride:${raw}!=null||${persisted}!=null${
+      composer === undefined ? '' : `,queueText:(
+      ${raw}==null&&${persisted}==null&&(${options}.followUpSubmitAction==='queue'
+      ||${options}.followUpSubmitAction===void 0&&${bind('isResponseInProgress')}===true
+        &&${bind('defaultFollowUpSubmitAction')}==='queue')
+      &&typeof ${composer}?.getText==='function'?${composer}.getText():void 0)`
+    },continuationAvailable:${continuationContext !== undefined}
       &&globalThis.__cordisxNativeContinuationLocalSendReady===true
       &&typeof globalThis.__cordisxNativeContinuationComplete==='function'});
     if(${decision}?.allow!==true)return;if(${decision}.operationToken!==void 0&&${
       valid(`${decision}.operationToken`)
     }===void 0)return;
+    if(${decision}.queueAdmission!==void 0&&(${valid(`${decision}.queueAdmission`)}===void 0
+      ||globalThis.__cordisxNativeQueueCarrierReady!==true
+      ||typeof globalThis.__cordisxNativeQueueBind!=='function'))return;
     if(${decision}.continuation!==void 0&&(${continuationContext === undefined}
       ||${decision}.continuation.sourceThreadId!==${bind('conversationId')}
       ||typeof ${decision}.continuation.threadId!=='string'||!${decision}.continuation.threadId
@@ -208,7 +219,7 @@ function submitGuard(plan: ResourcePlan, fn: SyntaxNode): void {
       JSON.stringify(modelReasoningEfforts)
     }.includes(${decision}.reasoningEffort)?{${reasoningCarrier}:${decision}.reasoningEffort}:{})})${
       continuationContext ?? ''
-    }`,
+    },...(${decision}.queueAdmission===void 0?{}:{__cordisxQueueAdmission:${decision}.queueAdmission})`,
   )
   plan.capabilities.push('submit-guard')
 }
@@ -489,6 +500,7 @@ export function analyzeNativeSubmissionTransforms(
   const plans = resources.map(resource => new ResourcePlan(resource))
   for (const plan of plans) {
     continuationLocalSend(plan)
+    queueLocalSubmission(plan)
     for (const fn of plan.functions) {
       const before = plan.capabilities.length
       if (inputPattern(plan, fn, ['submitTarget', 'isResponseInProgress', 'options'])) {
@@ -574,6 +586,10 @@ export function analyzeNativeSubmissionTransforms(
         plan.capabilities.includes('continuation-local-send')
           ? 'globalThis.__cordisxNativeContinuationLocalSendReady=true;'
           : ''
+      }${
+        plan.capabilities.includes('queue-local-submission')
+          ? 'globalThis.__cordisxNativeQueueCarrierReady=true;'
+          : ''
       }`
     return Object.freeze({
       url: plan.resource.url,
@@ -589,7 +605,7 @@ export function analyzeNativeSubmissionTransforms(
           anchorMatches: 1,
           acknowledgementExpression: `globalThis.${marker}===true`,
           fenceExpression:
-            `(delete globalThis.${marker},delete globalThis.__cordisxNativeSubmitHook,delete globalThis.__cordisxNativeContinuationLocalSendReady,true)`,
+            `(delete globalThis.${marker},delete globalThis.__cordisxNativeSubmitHook,delete globalThis.__cordisxNativeContinuationLocalSendReady,delete globalThis.__cordisxNativeQueueCarrierReady,true)`,
         }
       },
     })
