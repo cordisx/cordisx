@@ -15,9 +15,28 @@ const queuedResource = {
     globalThis.enqueue=enqueue;
   `,
 }
+const preparedResource = {
+  url: 'app://-/assets/prepared-queue.js',
+  source: `
+    async function enqueue(manager,thread,context,newId) {
+      const prepared={id:newId(),text:context.input,context,
+        responsesapiClientMetadata:{client_type:'desktop_app'},threadAccess:'local',createdAt:1};
+      return await ((fn)=>fn(context))(async next=>manager.sendMessage({
+        conversationId:thread,message:{...prepared,requiresExistingOwner:false,text:next.input,context:{...next}},
+        acceptLocally:false,options:{}
+      }));
+    }
+    globalThis.enqueue=enqueue;
+  `,
+}
 
-function runtime(admit: boolean, bind?: (input: any) => Promise<unknown>, kind: 'queue' | 'steer' = 'queue') {
-  const source = [...resources(), queuedResource]
+function runtime(
+  admit: boolean,
+  bind?: (input: any) => Promise<unknown>,
+  kind: 'queue' | 'steer' = 'queue',
+  resource = queuedResource,
+) {
+  const source = [...resources(), resource]
   const world: Record<string, any> = {
     updateModel: async () => true,
     __cordisxNativeSubmitHook: async () =>
@@ -95,6 +114,18 @@ describe('native local queue carrier', () => {
     expect(bind).toHaveBeenCalledOnce()
     expect(request.message.context).not.toHaveProperty('requiresLocalPreparation')
     expect(request.message.context).not.toHaveProperty('__cordisxQueueKind')
+    expect(request.message.responsesapiClientMetadata['cordisx.queue_intent']).toBe('issued-steer-ticket-123456')
+  })
+
+  it('binds an immediate follow-up when Desktop spreads a prepared message into its coordinator', async () => {
+    const bind = vi.fn(async () => 'issued-steer-ticket-123456')
+    const run = runtime(true, bind, 'steer', preparedResource)
+    const context = await run.submit()
+    const request = await run.world.enqueue({ sendMessage: run.send }, 'thread', context, () => 'prepared-row-id')
+    expect(bind).toHaveBeenCalledOnce()
+    expect(bind.mock.calls[0]![0]).toMatchObject({ threadId: 'thread', queueId: 'prepared-row-id', text: 'message' })
+    expect(request.message.context).not.toHaveProperty('__cordisxQueueAdmission')
+    expect(request.message.context).not.toHaveProperty('requiresLocalPreparation')
     expect(request.message.responsesapiClientMetadata['cordisx.queue_intent']).toBe('issued-steer-ticket-123456')
   })
 })

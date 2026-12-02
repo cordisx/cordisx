@@ -23,11 +23,14 @@ export function queueLocalSubmission(plan: QueuePlan): void {
     const message = request.get('message')
     if (!request.has('conversationId') || message?.type !== 'ObjectExpression') return
     const fields = properties(message)
-    if (
-      !['id', 'text', 'context', 'responsesapiClientMetadata', 'threadAccess', 'createdAt'].every(key =>
-        fields.has(key)
-      )
-    ) return
+    const explicit = ['id', 'text', 'context', 'responsesapiClientMetadata', 'threadAccess', 'createdAt']
+      .every(key => fields.has(key))
+    // Newer Desktop prepares a complete message first, then spreads it into
+    // the coordinator request while replacing its context and text.
+    const prepared = ['requiresExistingOwner', 'text', 'context'].every(key => fields.has(key))
+      && message.properties.some((property: SyntaxNode) => property.type === 'SpreadElement')
+      && request.has('acceptLocally') && request.has('options')
+    if (!explicit && !prepared) return
     const callback = parents.findLast(parent =>
       /^(?:FunctionExpression|FunctionDeclaration|ArrowFunctionExpression)$/u.test(parent.type)
     )
