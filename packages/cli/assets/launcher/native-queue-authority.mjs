@@ -520,6 +520,7 @@ export class NativeQueueAuthority {
         turnHash: record.turnHash,
         ticketExpiresAt: record.expiresAt,
         expiresAt,
+        claimId: randomBytes(32).toString('base64url'),
         lease,
         status: 'reserved',
         timer: undefined,
@@ -533,7 +534,7 @@ export class NativeQueueAuthority {
       entry.timer.unref?.()
       this.#reservations.set(key, entry)
       lease = undefined
-      return { selection: entry.picked }
+      return { selection: entry.picked, abandonToken: entry.claimId }
     } finally {
       this.#reserving.delete(key)
       if (lease != null) await this.#disposeTransient(lease)
@@ -587,6 +588,7 @@ export class NativeQueueAuthority {
         model: entry.picked.model,
         serviceGeneration: ownerGeneration(entry.owner, entry.serviceFingerprint),
         expiresAt: entry.ticketExpiresAt,
+        claimId: entry.claimId,
       })
       if (!claimed) {
         await this.complete(requestId)
@@ -628,6 +630,28 @@ export class NativeQueueAuthority {
     const entry = this.#reservations.get(key)
     if (entry === undefined) return
     await this.#disposeEntry(entry)
+  }
+
+  /** The authenticated intermediary confirms that no native write was attempted. */
+  async abandonUnsent(requestId, abandonToken) {
+    const entry = this.#reservations.get(requestKey(requestId))
+    if (
+      entry === undefined || entry.status !== 'authorized'
+      || typeof abandonToken !== 'string' || !TOKEN.test(abandonToken)
+      || !timingSafeEqual(Buffer.from(abandonToken), Buffer.from(entry.claimId))
+    ) return false
+    entry.status = 'abandoning'
+    await this.#disposeEntry(entry)
+    return await this.#ledger.releaseUnsent({
+      ticket: entry.ticket,
+      claimId: entry.claimId,
+      threadId: entry.threadId,
+      queueId: entry.queueId,
+      payloadDigest: entry.payloadDigest,
+      providerId: entry.picked.providerId,
+      model: entry.picked.model,
+      serviceGeneration: ownerGeneration(entry.owner, entry.serviceFingerprint),
+    })
   }
 
   async #disposeEntry(entry) {

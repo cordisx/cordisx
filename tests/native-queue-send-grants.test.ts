@@ -62,6 +62,23 @@ describe('native queue send grants', () => {
     expect(await reopened.claim({ ...input, ticket: newTicket })).toBe(false)
   })
 
+  it('releases only the exact unsent claim and keeps legacy claims spent', async () => {
+    const input = binding()
+    const ledger = new NativeQueueSendGrants(directory)
+    const ticket = await ledger.issue(input)
+    const claimId = 'c'.repeat(43)
+    expect(await ledger.claim({ ...input, ticket, claimId })).toBe(true)
+    const claimPath = path.join(directory, 'claims', (await readdir(path.join(directory, 'claims')))[0]!)
+    expect(await readFile(claimPath, 'utf8')).not.toContain(claimId)
+    expect(await ledger.releaseUnsent({ ...input, ticket, claimId: 'd'.repeat(43) })).toBe(false)
+    expect(await ledger.releaseUnsent({ ...input, ticket, claimId, model: 'different' })).toBe(false)
+    expect(await ledger.releaseUnsent({ ...input, ticket, claimId })).toBe(true)
+    expect(await ledger.releaseUnsent({ ...input, ticket, claimId })).toBe(false)
+    expect(await ledger.claim({ ...input, ticket })).toBe(true)
+    expect(await ledger.releaseUnsent({ ...input, ticket, claimId })).toBe(false)
+    expect(await ledger.claim({ ...input, ticket, claimId })).toBe(false)
+  })
+
   it.each(['threadId', 'queueId', 'providerId', 'model', 'serviceGeneration', 'payloadDigest'] as const)(
     'rejects a mismatched %s without spending the valid grant',
     async field => {

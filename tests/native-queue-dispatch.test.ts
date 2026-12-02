@@ -30,7 +30,11 @@ function fixture() {
   })
   const controlCall = vi.fn(async (kind: string, _params?: unknown) =>
     kind === 'queue-reserve'
-      ? { selection: { threadId: 'thread', providerId: 'provider', model: 'model' }, privateConfig: {} }
+      ? {
+        selection: { threadId: 'thread', providerId: 'provider', model: 'model' },
+        abandonToken: 'b'.repeat(43),
+        privateConfig: {},
+      }
       : true
   )
   const forwardNative = vi.fn(async () => undefined)
@@ -162,6 +166,42 @@ describe('queued native dispatch', () => {
     expect(f.controlCall.mock.calls.map(([kind]) => kind)).toEqual(['queue-reserve', 'queue-complete'])
     expect(f.forwardNative).not.toHaveBeenCalled()
     expect(f.tracking.unpinQueue).not.toHaveBeenCalled()
+  })
+
+  it('releases the exact claim when execution changes after authorization and before the native write', async () => {
+    const f = fixture()
+    f.tracking.pinQueue.mockResolvedValueOnce(true).mockResolvedValueOnce(false)
+    expect(await dispatchNativeQueue(request(), f)).toBe(true)
+    expect(f.controlCall.mock.calls.map(([kind]) => kind)).toEqual([
+      'queue-reserve',
+      'queue-authorize',
+      'queue-abandon',
+    ])
+    expect(f.controlCall).toHaveBeenLastCalledWith('queue-abandon', {
+      requestId: 'request',
+      abandonToken: 'b'.repeat(43),
+    })
+    expect(f.forwardNative).not.toHaveBeenCalled()
+    expect(f.reject).toHaveBeenCalledWith(expect.stringContaining('not sent'))
+  })
+
+  it('reports an unavailable retry state when the release cannot be confirmed', async () => {
+    const f = fixture()
+    f.tracking.pinQueue.mockResolvedValueOnce(true).mockResolvedValueOnce(false)
+    f.controlCall.mockImplementation(async (kind: string) => {
+      if (kind === 'queue-reserve') {
+        return {
+          selection: { threadId: 'thread', providerId: 'provider', model: 'model' },
+          abandonToken: 'b'.repeat(43),
+        }
+      }
+      if (kind === 'queue-abandon') throw new Error('control disconnected')
+      return true
+    })
+    expect(await dispatchNativeQueue(request(), f)).toBe(true)
+    expect(f.forwardNative).not.toHaveBeenCalled()
+    expect(f.reject).toHaveBeenCalledWith(expect.stringContaining('retry state is unavailable'))
+    expect(f.controlCall.mock.calls.map(([kind]) => kind)).toContain('queue-complete')
   })
 
   it('rejects payload changes between the raw request and execution preparation', async () => {

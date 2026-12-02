@@ -2,7 +2,7 @@ import type { NativeQueueAuthority } from '../../assets/launcher/native-queue-au
 
 type Authority = Pick<
   NativeQueueAuthority<never, { serviceFingerprint: string }>,
-  'reserve' | 'authorize' | 'complete' | 'close'
+  'reserve' | 'authorize' | 'abandonUnsent' | 'complete' | 'close'
 >
 
 export interface NativeQueueControl {
@@ -22,6 +22,10 @@ export function nativeQueueControl(): NativeQueueControl {
       if (!authority || !['string', 'number'].includes(typeof value.requestId)) throw new Error('Queue unavailable')
       const requestId = value.requestId as string | number
       if (value.type === 'queue-authorize') return await authority.authorize(requestId)
+      if (value.type === 'queue-abandon') {
+        if (typeof value.abandonToken !== 'string') throw new Error('Invalid queue abandonment')
+        return await authority.abandonUnsent(requestId, value.abandonToken)
+      }
       if (value.type === 'queue-complete') {
         await authority.complete(requestId)
         return true

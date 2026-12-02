@@ -1,5 +1,5 @@
 import { constants } from 'node:fs'
-import { lstat, mkdir, open } from 'node:fs/promises'
+import { lstat, mkdir, open, unlink } from 'node:fs/promises'
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto'
 import path from 'node:path'
 
@@ -179,6 +179,8 @@ export class NativeQueueSendGrants {
     const ticket = input?.ticket
     const expiresAt = input?.expiresAt
     if (typeof ticket !== 'string' || !TICKET.test(ticket) || !Number.isSafeInteger(expiresAt)) return false
+    const claimId = input?.claimId
+    if (claimId !== undefined && (typeof claimId !== 'string' || !TICKET.test(claimId))) return false
     let binding
     try {
       binding = identity(input)
@@ -196,11 +198,12 @@ export class NativeQueueSendGrants {
     ) return false
     try {
       await writeExclusive(path.join(claims, binding.rowHash), {
-        version: 1,
+        version: claimId === undefined ? 1 : 2,
         rowHash: binding.rowHash,
         bindingHash: binding.bindingHash,
         ticketHash,
         claimedAt: now,
+        ...(claimId === undefined ? {} : { claimHash: digest(claimId) }),
       })
     } catch (error) {
       if (error?.code === 'EEXIST') return false
@@ -210,5 +213,53 @@ export class NativeQueueSendGrants {
     // Even if expiry occurs during a slow durable write, the row stays spent.
     const finishedAt = Date.now()
     return finishedAt >= record.issuedAt && finishedAt < record.expiresAt
+  }
+
+  /** Release only the exact, still-current claim proved not to have been forwarded. */
+  async releaseUnsent(input) {
+    const ticket = input?.ticket
+    const claimId = input?.claimId
+    if (
+      typeof ticket !== 'string' || !TICKET.test(ticket)
+      || typeof claimId !== 'string' || !TICKET.test(claimId)
+    ) return false
+    let binding
+    try {
+      binding = identity(input)
+    } catch {
+      return false
+    }
+    const { claims } = await this.#prepare()
+    const filename = path.join(claims, binding.rowHash)
+    let handle
+    try {
+      handle = await open(filename, constants.O_RDONLY | constants.O_NOFOLLOW)
+      const file = await handle.stat()
+      if (
+        !file.isFile() || file.nlink !== 1 || (file.mode & 0o7777) !== 0o600 || file.size > 2_048
+        || (typeof process.getuid === 'function' && file.uid !== process.getuid())
+      ) return false
+      const data = Buffer.alloc(2_049)
+      const { bytesRead } = await handle.read(data, 0, data.length, 0)
+      if (bytesRead > 2_048) return false
+      const record = JSON.parse(data.subarray(0, bytesRead).toString('utf8'))
+      if (
+        record === null || typeof record !== 'object' || Array.isArray(record)
+        || Object.keys(record).sort().join(',') !== 'bindingHash,claimHash,claimedAt,rowHash,ticketHash,version'
+        || record.version !== 2 || !equalHash(record.rowHash, binding.rowHash)
+        || !equalHash(record.bindingHash, binding.bindingHash) || !equalHash(record.ticketHash, digest(ticket))
+        || !equalHash(record.claimHash, digest(claimId)) || !Number.isSafeInteger(record.claimedAt)
+      ) return false
+      const current = await lstat(filename)
+      if (!current.isFile() || current.dev !== file.dev || current.ino !== file.ino || current.nlink !== 1) return false
+      await unlink(filename)
+      await syncDirectory(claims)
+      return true
+    } catch (error) {
+      if (error instanceof SyntaxError || error?.code === 'ENOENT' || error?.code === 'ELOOP') return false
+      throw error
+    } finally {
+      await handle?.close()
+    }
   }
 }

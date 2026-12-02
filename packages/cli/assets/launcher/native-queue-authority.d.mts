@@ -109,9 +109,11 @@ export class NativeQueueAuthority<Scope, Lease extends { serviceFingerprint: str
     readonly requestId: string | number
     readonly kind?: 'queue' | 'steer'
     readonly expectedTurnId?: string
-  }): Promise<{ selection: NativeQueueReplaySelection }>
+  }): Promise<{ selection: NativeQueueReplaySelection; abandonToken: string }>
   /** A true result is only valid for the immediate dispatch of this request. */
   authorize(requestId: string | number): Promise<boolean>
+  /** Only the authenticated intermediary may attest that it attempted no native write. */
+  abandonUnsent(requestId: string | number, abandonToken: string): Promise<boolean>
   complete(requestId: string | number): Promise<void>
   close(): Promise<void>
 }

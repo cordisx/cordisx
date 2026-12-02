@@ -197,7 +197,7 @@ async function compose(input: {
       })
     }
     if (input.observeExecutionDuringAuthorization) {
-      authorize.mockImplementation(async requestId => {
+      authorize.mockImplementationOnce(async requestId => {
         await preferences.observe(threadId, { sandbox: { type: 'readOnly' } })
         return await authorizeOriginal(requestId)
       })
@@ -313,6 +313,15 @@ async function compose(input: {
       send: native.send,
       wireMetadata,
       root,
+      async restoreExecution() {
+        await preferences.observe(threadId, {
+          cwd: root,
+          modelProvider: provider.providerId,
+          model: provider.model,
+          sandbox: { type: 'workspaceWrite', networkAccess: false, writableRoots: [root] },
+          approvalPolicy: 'never',
+        })
+      },
       async diagnostic() {
         const prepared = executionPrepare.mock.results[0]?.value
         const result = prepared ? await Promise.resolve(prepared).catch(() => undefined) : undefined
@@ -579,6 +588,31 @@ it('does not dispatch when native execution changes while queue authorization is
     const result = JSON.parse(await fixture.read())
     expect(result.error).toBeDefined()
     expect(result.result).toBeUndefined()
+  } finally {
+    await fixture.close()
+  }
+})
+
+it('retries an unforwarded queue row after execution changes during authorization', async () => {
+  const fixture = await compose({ builderAddsClientType: false, observeExecutionDuringAuthorization: true })
+  try {
+    const first = JSON.parse(await fixture.read())
+    expect(first.error?.message).toContain('not sent')
+    expect(first.result).toBeUndefined()
+    await fixture.restoreExecution()
+    fixture.send({
+      id: 'queue-retry',
+      method: 'turn/start',
+      params: {
+        threadId,
+        clientUserMessageId: queueId,
+        input: [{ type: 'text', text: queuedText, text_elements: [] }],
+        responsesapiClientMetadata: fixture.wireMetadata,
+      },
+    })
+    const retry = JSON.parse(await fixture.read())
+    expect(retry.result?.received, JSON.stringify({ error: retry.error, ...(await fixture.diagnostic()) }))
+      .toMatchObject({ threadId, clientUserMessageId: queueId, model: provider.model })
   } finally {
     await fixture.close()
   }

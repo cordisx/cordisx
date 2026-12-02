@@ -53,7 +53,8 @@ export async function dispatchNativeQueue(message, ports) {
     return true
   }
   if (!parsed.marked) return false
-  let gate, reserved = false, attempted = false, pinned = false
+  let gate, abandonToken, reserved = false, authorizationStarted = false, authorized = false, attempted = false
+  let pinned = false
   try {
     if (ports.desktopCalls.has(message.id) || ports.desktopCalls.size >= 128) throw new Error('Queue request busy')
     gate = ports.gate.begin(parsed.threadId)
@@ -68,18 +69,22 @@ export async function dispatchNativeQueue(message, ports) {
     reserved = true
     if (
       !prepared || prepared.selection?.threadId !== parsed.threadId
+      || typeof prepared.abandonToken !== 'string' || !/^[A-Za-z0-9_-]{43}$/u.test(prepared.abandonToken)
       || !validNativeQueueTurn(ports.originalMessage ?? message, prepared.selection.model)
       || message.params.model != null && message.params.model !== prepared.selection.model
     ) throw new Error('Queued request changed')
+    abandonToken = prepared.abandonToken
     if (await ports.tracking.pinQueue() !== true) throw new Error('Queued execution settings changed')
     pinned = true
     const params = message.params
     if (Object.keys(parsed.cleanMetadata).length) params.responsesapiClientMetadata = parsed.cleanMetadata
     else delete params.responsesapiClientMetadata
     if (parsed.kind === 'queue') params.model = prepared.selection.model
+    authorizationStarted = true
     if (await ports.controlCall('queue-authorize', { requestId: message.id }) !== true) {
       throw new Error('Queued authorization unavailable')
     }
+    authorized = true
     // An observation may have arrived while authorization was in flight.
     // Recheck the held execution snapshot before attempting the native write.
     if (await ports.tracking.pinQueue() !== true) throw new Error('Queued execution settings changed')
@@ -94,10 +99,19 @@ export async function dispatchNativeQueue(message, ports) {
   } catch {
     if (attempted) await ports.tracking.uncertain()
     ports.desktopCalls.delete(message.id)
-    if (reserved) await ports.controlCall('queue-complete', { requestId: message.id }).catch(() => undefined)
+    let releaseUncertain = false
+    if (reserved) {
+      const released = !attempted && authorized && abandonToken !== undefined
+        ? await ports.controlCall('queue-abandon', { requestId: message.id, abandonToken }).catch(() => false)
+        : false
+      releaseUncertain = !attempted && authorizationStarted && released !== true
+      if (released !== true) await ports.controlCall('queue-complete', { requestId: message.id }).catch(() => undefined)
+    }
     await ports.reject(
       attempted
         ? 'Queued message outcome is unknown. Check the conversation before retrying.'
+        : releaseUncertain
+        ? 'Queued message was not sent, but its retry state is unavailable. Check the conversation before retrying.'
         : 'Queued message could not be verified. Original request was not sent.',
     )
     return true

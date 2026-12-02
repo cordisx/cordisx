@@ -178,7 +178,10 @@ describe('native queue authority', () => {
     await expect(authority.reserve(reservation(ticket))).rejects.toThrow('unavailable')
     state.thread.idle = true
     const reserved = await authority.reserve(reservation(ticket))
-    expect(reserved).toEqual({ selection: { threadId, providerId: 'provider-a', model: 'model-a' } })
+    expect(reserved).toEqual({
+      selection: { threadId, providerId: 'provider-a', model: 'model-a' },
+      abandonToken: expect.stringMatching(/^[A-Za-z0-9_-]{43}$/u),
+    })
     expect(JSON.stringify(reserved)).not.toContain('private-credential')
     expect(await authority.authorize('request-1')).toBe(true)
     expect(await authority.authorize('request-1')).toBe(false)
@@ -374,6 +377,44 @@ describe('native queue authority', () => {
     await authority.reserve(reservation(ticket, 'manual-retry'))
     expect(await authority.authorize('manual-retry')).toBe(true)
     await authority.complete('manual-retry')
+    await authority.close()
+  })
+
+  it('releases only the authorized reservation that the intermediary proves was never forwarded', async () => {
+    const { create } = fixture()
+    const authority = create()
+    const { ticket } = await issue(authority)
+    const first = await authority.reserve(reservation(ticket))
+    expect(await authority.abandonUnsent('request-1', first.abandonToken)).toBe(false)
+    expect(await authority.authorize('request-1')).toBe(true)
+    expect(await authority.abandonUnsent('request-1', 'x'.repeat(43))).toBe(false)
+    expect(await readdir(path.join(directory, 'claims'))).toHaveLength(1)
+    expect(await authority.abandonUnsent('request-1', first.abandonToken)).toBe(true)
+    expect(await authority.abandonUnsent('request-1', first.abandonToken)).toBe(false)
+    expect(await readdir(path.join(directory, 'claims'))).toHaveLength(0)
+    const second = await authority.reserve(reservation(ticket, 'retry'))
+    expect(await authority.authorize('retry')).toBe(true)
+    expect(await authority.abandonUnsent('retry', first.abandonToken)).toBe(false)
+    await authority.complete('retry')
+    expect(await readdir(path.join(directory, 'claims'))).toHaveLength(1)
+    await authority.close()
+    expect(second.abandonToken).not.toBe(first.abandonToken)
+  })
+
+  it('retains the claim when the unsent reservation lease cannot be disposed', async () => {
+    const { dependencies, create } = fixture()
+    const authority = create()
+    const { ticket } = await issue(authority)
+    const reserved = await authority.reserve(reservation(ticket))
+    expect(await authority.authorize('request-1')).toBe(true)
+    const originalDispose = dependencies.disposeLease
+    vi.spyOn(dependencies, 'disposeLease').mockRejectedValueOnce(new Error('cleanup failed'))
+    await expect(authority.abandonUnsent('request-1', reserved.abandonToken)).rejects.toThrow('cleanup failed')
+    expect(await readdir(path.join(directory, 'claims'))).toHaveLength(1)
+    vi.mocked(dependencies.disposeLease).mockImplementation(originalDispose)
+    await authority.complete('request-1')
+    await authority.reserve(reservation(ticket, 'retry'))
+    expect(await authority.authorize('retry')).toBe(false)
     await authority.close()
   })
 
