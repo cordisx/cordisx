@@ -44,6 +44,12 @@ export interface LauncherMarketplaceCertifiedSnapshot {
   readonly projections: readonly MarketplaceCertifiedPermissionProjectionV1[]
 }
 
+/** Read-only projection supplied by the authority that owns the selected profile. */
+export interface CertifiedPermissionSnapshotSource {
+  snapshot(): LauncherMarketplaceCertifiedSnapshot | Promise<LauncherMarketplaceCertifiedSnapshot>
+  subscribe(listener: (revision: number) => void): () => void
+}
+
 export interface LauncherMarketplaceCertifiedLookup {
   readonly revision: number
   readonly projection?: MarketplaceCertifiedPermissionProjectionV1

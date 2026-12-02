@@ -37,6 +37,7 @@ export type OwnerAdapterSessionOperation =
   | { readonly action: 'open'; readonly pid: number; readonly processStartedAt: string }
   | { readonly action: 'admit' | 'close'; readonly sessionId: string; readonly grant: string }
   | { readonly action: 'model-services-read'; readonly sessionId: string; readonly grant: string }
+  | { readonly action: 'certified-snapshot'; readonly sessionId: string; readonly grant: string }
   | { readonly action: 'poll'; readonly sessionId: string; readonly grant: string; readonly timeoutMs: number }
   | { readonly action: 'acknowledge'; readonly sessionId: string; readonly grant: string; readonly receipt: unknown }
   | { readonly action: 'lifecycle'; readonly sessionId: string; readonly grant: string; readonly payload: unknown }
@@ -100,6 +101,8 @@ export class OwnerAdapterSessions {
       readonly document?: (payload: unknown, context: OwnerAdapterDocumentContext) => Promise<unknown>
       readonly platformTasks?: (payload: unknown, context: OwnerAdapterManagementContext) => Promise<unknown>
       readonly modelServicesRead?: () => Promise<unknown>
+      /** Owner-held Marketplace projection; never supplied by the renderer. */
+      readonly certifiedSnapshot?: () => Promise<unknown> | unknown
       readonly artifact?: (payload: unknown, signal: AbortSignal) => Promise<unknown>
       /** Owner-held profile fence, shared with the Web fleet. */
       readonly acquirePermissionFence?: () => Promise<() => Promise<void>>
@@ -359,6 +362,21 @@ export class OwnerAdapterSessions {
       undefined,
       async () => await this.input.modelServicesRead!(),
       false,
+      true,
+    )
+  }
+
+  /** The owner supplies its current projection, including during initial renderer admission. */
+  async requestCertifiedSnapshot(sessionId: string, grant: string): Promise<
+    { readonly available: true; readonly value: unknown } | { readonly available: false }
+  > {
+    if (!this.input.certifiedSnapshot) return { available: false }
+    return await this.invoke(
+      sessionId,
+      grant,
+      undefined,
+      async () => await this.input.certifiedSnapshot!(),
+      true,
       true,
     )
   }

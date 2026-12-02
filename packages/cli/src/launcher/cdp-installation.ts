@@ -47,7 +47,7 @@ export async function install(
   developmentRuntime?: support.CdpPluginLifecycleRuntime,
   publisherGrant?: support.PublisherGrantBridgeHandler,
   certifiedPermission?: Readonly<{
-    authority: support.LauncherMarketplaceCertifiedAuthority
+    authority: support.CertifiedPermissionSnapshotSource
     token: string
     profileId: string
     runtimeGeneration: string

@@ -3,6 +3,7 @@ import { pathToFileURL } from 'node:url'
 import { loadValidatedConfigDocument, parseHomeConfig } from '../config/home-config.js'
 import { loadServicePermissionPolicies } from '../launcher/permission-rpc.js'
 import { CdpPluginLifecycleRuntime } from '../launcher/cdp.js'
+import type { CertifiedPermissionSnapshotSource } from '../launcher/marketplace-certified-authority.js'
 import { loadConfig } from '../launcher/config.js'
 import { PluginActivationStore } from '../launcher/plugin-activation.js'
 import { loadPluginComposition } from '../launcher/plugin-composition.js'
@@ -159,6 +160,21 @@ export async function createOwnerAdapterNativeSession(input: {
     const lifecycleToken = randomBytes(32).toString('hex')
     const managementToken = randomBytes(32).toString('hex')
     const executionToken = randomBytes(32).toString('hex')
+    // The service is the sole Marketplace authority for this profile. The
+    // native client only reads its authenticated projection; it never opens
+    // a second authority or accepts certification from renderer code.
+    let certifiedPermission: { authority: CertifiedPermissionSnapshotSource; token: string } | undefined
+    try {
+      await owner.certifiedSnapshot()
+      input.ownerSignal.throwIfAborted()
+      certifiedPermission = {
+        authority: { snapshot: async () => await owner.certifiedSnapshot(), subscribe: () => () => {} },
+        token: randomBytes(32).toString('hex'),
+      }
+    } catch {
+      input.ownerSignal.throwIfAborted()
+      stdout('[cordisx] service-backed certified permissions are unavailable; explicit review remains required')
+    }
     let managedServiceCapabilities: ReturnType<typeof parseNativeManagedServiceCapabilities> | undefined
     try {
       managedServiceCapabilities = parseNativeManagedServiceCapabilities(
@@ -183,6 +199,7 @@ export async function createOwnerAdapterNativeSession(input: {
         nativeOwnerReview: true,
       },
       generation,
+      ...(certifiedPermission === undefined ? {} : { certifiedPermissionChannelToken: certifiedPermission.token }),
       ownerDocumentSecret: owner.documentSecret,
       pluginLifecycle: {
         token: lifecycleToken,
@@ -257,6 +274,13 @@ export async function createOwnerAdapterNativeSession(input: {
         agentTools,
       },
       remoteMarketplaceArtifact: { request: async (payload, signal) => await owner.artifact(payload, signal) },
+      ...(certifiedPermission === undefined ? {} : {
+        certifiedPermission: {
+          ...certifiedPermission,
+          profileId: selection.profileId,
+          runtimeGeneration: generation,
+        },
+      }),
       permissionPersistence: {
         configPath,
         profileId: selection.profileId,

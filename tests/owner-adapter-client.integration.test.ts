@@ -11,6 +11,7 @@ import {
   issueNativeSessionHostToken,
 } from '../packages/cli/src/launcher/native-agent-session-rpc.js'
 import type { CordisXConfigPlugin } from '../packages/cli/src/launcher/config.js'
+import { broker, certification, identity as certifiedIdentity } from './suites/permission-certified-dom.fixtures.js'
 import { requestSupervisorPing, startSupervisorControlServer } from '../packages/cli/src/cli/supervisor-control.js'
 import {
   effectiveConfigFingerprint,
@@ -47,6 +48,8 @@ it('connects two native sessions to one authenticated service and reports owner 
   const artifactStarted = vi.fn()
   const artifactCancelled = vi.fn()
   const documentWrites = vi.fn()
+  let certifiedRevision = 1
+  let certifiedProjections = [certification()]
   const identity = { source: 'https://example.test/plugin', pluginId: 'fixture' }
   const documents = createOwnerAdapterDocuments({
     homeDir,
@@ -77,6 +80,7 @@ it('connects two native sessions to one authenticated service and reports owner 
       return { status: 'loaded', snapshot: { revision: documentWrites.mock.calls.length } }
     },
     modelServicesRead: async () => ({ status: 'ok', revision: 'owner-revision', services: [] }),
+    certifiedSnapshot: () => ({ revision: certifiedRevision, projections: certifiedProjections }),
     artifact: async (value, signal) => {
       const request = value as { requestId: string }
       if (request.requestId === 'preview-one') return { readme: 'fixture' }
@@ -124,6 +128,15 @@ it('connects two native sessions to one authenticated service and reports owner 
     expect(first.snapshot).toEqual(snapshot)
     expect(second.snapshot).toEqual(snapshot)
     expect(first.rendererId).not.toBe(second.rendererId)
+    // The initial native document needs the owner's projection before the
+    // adapter joins the renderer fleet; no renderer-supplied trust is accepted.
+    const firstCertification = await first.certifiedSnapshot()
+    expect(firstCertification).toEqual({ revision: 1, projections: [certification()] })
+    const renderer = broker({})
+    renderer.value.replaceCertifiedPermissionSnapshot(firstCertification)
+    expect(await renderer.value.requestDomAccess(certifiedIdentity, 'manager.settings.navigation-items'))
+      .toMatchObject({ authorized: true, authorizationOrigin: 'certified-implicit' })
+    expect(renderer.domPrompts()).toBe(0)
     const nativeRequest = (client: OwnerAdapterClient, operation: string, input: Record<string, unknown> = {}) => ({
       version: 1,
       requestId: 'fixture',
@@ -147,6 +160,13 @@ it('connects two native sessions to one authenticated service and reports owner 
     expect(await first.modelServicesRead()).toEqual({ status: 'rejected', code: 'unavailable' })
     expect(await first.admit(handle)).toBe(true)
     expect(await second.admit(handle)).toBe(true)
+    certifiedRevision = 2
+    certifiedProjections = []
+    expect(await first.certifiedSnapshot()).toEqual({ revision: 2, projections: [] })
+    expect(await second.certifiedSnapshot()).toEqual({ revision: 2, projections: [] })
+    renderer.value.replaceCertifiedPermissionSnapshot(await first.certifiedSnapshot())
+    expect(renderer.value.domAccess(certifiedIdentity, 'manager.settings.navigation-items').authorized).toBe(false)
+    renderer.unregister()
     await first.documentBinding(nativeRequest(first, 'native-session-save-binding', {
       sessionId: 'agent',
       threadId: 'thread',
@@ -188,11 +208,13 @@ it('connects two native sessions to one authenticated service and reports owner 
     cancellation.abort()
     await expect(pendingArtifact).rejects.toThrow()
     await vi.waitFor(() => expect(artifactCancelled).toHaveBeenCalledOnce())
-    const reservation = sessions.reserve()
+    const reservation = await sessions.reserveForLifecycle()
     expect(reservation.peers).toHaveLength(2)
+    await expect(first.certifiedSnapshot()).rejects.toThrow('adapter-owner-unavailable')
     expect(reservation.release()).toBe(true)
 
     await first.close()
+    await expect(first.certifiedSnapshot()).rejects.toThrow('adapter-owner-unavailable')
     expect(await requestSupervisorPing(paths.socket, token)).toBe(true)
     const remaining = sessions.reserve()
     expect(remaining.peers).toHaveLength(1)

@@ -16,7 +16,7 @@ export function parseOwnerAdapterRpcOperation(value: unknown): OwnerAdapterRpcOp
     : action === 'lifecycle' || action === 'management' || action === 'document' || action === 'artifact'
         || action === 'platform-tasks'
     ? ['kind', 'action', 'sessionId', 'grant', 'payload']
-    : action === 'admit' || action === 'close' || action === 'model-services-read'
+    : action === 'admit' || action === 'close' || action === 'model-services-read' || action === 'certified-snapshot'
     ? ['kind', 'action', 'sessionId', 'grant']
     : []
   if (
@@ -68,6 +68,10 @@ export async function dispatchOwnerAdapterRpcOperation(
   }
   if (operation.action === 'model-services-read') {
     const result = await sessions.requestModelServicesRead(operation.sessionId, operation.grant)
+    return result.available ? { status: 'ok', value: result.value } : { status: 'unavailable' }
+  }
+  if (operation.action === 'certified-snapshot') {
+    const result = await sessions.requestCertifiedSnapshot(operation.sessionId, operation.grant)
     return result.available ? { status: 'ok', value: result.value } : { status: 'unavailable' }
   }
   if (operation.action === 'artifact') {
