@@ -153,10 +153,11 @@ it('applies scoped deferred reviews for V5 and V4 manifests through the real ser
     // review arriving over the owner socket. Closing it permits the review.
     const entry = (await manager('open', '--print-url')).stdout.trim().split(' ').at(-1)!
     const url = new URL(entry)
+    expect(url.hash).toBe('')
     const exchange = await fetch(`${url.origin}/api/session`, {
       method: 'POST',
       headers: { origin: url.origin, 'content-type': 'application/json' },
-      body: JSON.stringify({ token: url.hash.slice(1) }),
+      body: JSON.stringify({ direct: true, resume: true }),
     })
     expect(exchange.status).toBe(200)
     const { token } = await exchange.json() as { token: string }
