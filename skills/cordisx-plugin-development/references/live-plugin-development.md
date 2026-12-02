@@ -9,9 +9,11 @@ This boundary applies when work accesses a CordisX-launched Codex test instance,
 including startup failures, UI inspection, screenshots, interactions, HMR and
 permission failures. First read the active user, Host, and tool restrictions.
 Use CordisX-owned diagnostics and debugging mechanisms for CordisX runtime
-claims. Computer Use/CUA, desktop automation, or a generic browser must not be
-used as a workaround for an explicit restriction, and generic browser evidence
-does not prove behavior in the native `app://` Host.
+claims. For debugging the Codex App, use the CordisX CDP/debug channel instead
+of Codex Computer Use/CUA; this does not restrict unrelated applications or
+tasks. No tool, including desktop automation or a generic browser, may be used
+to bypass an applicable restriction. Generic browser evidence does not prove
+behavior in the native `app://` Host.
 
 1. Identify the authorized test instance from the CordisX launch/config and
    loaded plugin entry. Check the effective Host/CLI build, profile/data mode

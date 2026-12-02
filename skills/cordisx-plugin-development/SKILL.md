@@ -25,9 +25,10 @@ known pitfalls, or recording a Q&A entry, read
 
 ## Native plugin debugging boundary
 
-When a claim requires the CordisX-launched native Host, use the active
-environment's authorized CordisX development launch, Host injection, logs,
-permission diagnostics, and debugging mechanisms. Tool availability is not
+When debugging the Codex App, use the active environment's authorized CordisX
+CDP/debug channel, not Codex Computer Use/CUA. This restriction is specific to
+Codex App debugging. Use CordisX launch, Host injection, logs and permission
+diagnostics for native Host claims. Tool availability is not
 authorization: respect explicit user, Host, and tool restrictions, and never
 use another access path to bypass a denial. Read
 [the debugging workflow and permission boundary](references/live-plugin-development.md#choose-debugging-tools-before-accessing-the-host)
