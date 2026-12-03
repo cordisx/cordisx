@@ -6,6 +6,7 @@ import { nativeLazyRequestSource, resolveNativeLazyWireRequest } from './native-
 import { nativeModuleFactories } from './native-chunk-structure.js'
 import { continuationComposerSend, continuationLocalSend } from './native-provider-continuation-structure.js'
 import { queueLocalSubmission } from './native-queue-submission-structure.js'
+import { directAnnotationSubmission } from './native-direct-annotation-structure.js'
 import { nativeQueueMetadataFactory } from './native-queue-metadata-structure.js'
 import {
   applySourceEdits,
@@ -534,6 +535,7 @@ export function analyzeNativeSubmissionTransforms(
   for (const plan of plans) {
     continuationLocalSend(plan)
     queueLocalSubmission(plan)
+    directAnnotationSubmission(plan)
     for (const fn of plan.functions) {
       const before = plan.capabilities.length
       if (inputPattern(plan, fn, ['submitTarget', 'isResponseInProgress', 'options'])) {
