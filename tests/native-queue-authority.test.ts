@@ -322,6 +322,34 @@ describe('native queue authority', () => {
     await authority.close()
   })
 
+  it.each(['prepare', 'bind'] as const)(
+    'rejects an active-turn change during %s lease preparation',
+    async phase => {
+      const { state, create } = fixture()
+      state.thread.idle = false
+      state.thread.activeTurnId = 'turn-a'
+      const authority = create()
+      const admission = phase === 'bind'
+        ? (await authority.prepare(scope, { kind: 'steer', threadId, textDigest, payloadDigest })).admission
+        : undefined
+      const pendingLease = gate()
+      state.beforePrepare = pendingLease.wait
+      const pending = phase === 'prepare'
+        ? authority.prepare(scope, { kind: 'steer', threadId, textDigest, payloadDigest })
+        : authority.bind(scope, admission!, threadId, queueId, payloadDigest, textDigest)
+      void pending.catch(() => undefined)
+      try {
+        await pendingLease.started
+        state.thread.activeTurnId = 'turn-b'
+      } finally {
+        pendingLease.release()
+      }
+      await expect(pending).rejects.toThrow('unavailable')
+      await authority.close()
+      expect(state.disposed).toHaveLength(state.serial)
+    },
+  )
+
   it('rejects a row whose text differs from the original queue action', async () => {
     const authority = fixture().create()
     const { admission } = await authority.prepare(scope, { kind: 'queue', threadId, textDigest, payloadDigest })
@@ -620,9 +648,8 @@ describe('native queue authority', () => {
     const { state, create } = fixture()
     const authority = create()
     const { ticket } = await issue(authority)
-    let checks = 0
     state.beforeReplay = async () => {
-      if (++checks === 9) state.owner.generation = 'owner-generation-2'
+      if ((await readdir(path.join(directory, 'claims'))).length) state.owner.generation = 'owner-generation-2'
     }
     await authority.reserve(reservation(ticket))
     await expect(authority.authorize('request-1')).rejects.toThrow('unavailable')
