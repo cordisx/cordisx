@@ -33,9 +33,9 @@ export function continuationLocalSend(plan: ContinuationPlan): void {
         'managerHostId',
         'clientUserMessageId',
         'onMessageAdded',
-        'permissionSelection',
         'submissionLifecycle',
       ])
+      && (properties(node).has('permissionSelection') || has(node, ['onMessageSubmitted', 'prepareContext']))
       && properties(node).get('context')?.name === context
       && member(properties(node).get('targetConversationId'), 'localConversationId')
       && properties(node).get('targetConversationId')?.object.name === follow)

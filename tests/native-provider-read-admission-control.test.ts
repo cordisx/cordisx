@@ -137,6 +137,32 @@ describe('native selection read admission', () => {
     }
   })
 
+  it('waits for an existing selection read while the submitting composer is inert', async () => {
+    const h = await fixture(true, true)
+    try {
+      let finish!: (value: NativeProviderSelectionProjection) => void
+      vi.mocked(h.channel.selectionRead).mockReturnValueOnce(
+        new Promise(resolve => {
+          finish = resolve
+        }),
+      )
+      const refresh = h.client.refresh()
+      h.layout.setAttribute('inert', '')
+      vi.mocked(h.channel.submissionPrepare).mockResolvedValueOnce({
+        status: 'allow-original',
+        operationToken: 'exact-remote-operation-token',
+      })
+      const send = h.client.submitHook(action)
+      expect(h.channel.submissionPrepare).not.toHaveBeenCalled()
+      finish(projection)
+      await refresh
+      expect(await send).toEqual({ allow: true, operationToken: 'exact-remote-operation-token' })
+    } finally {
+      h.client.dispose()
+      h.dom.window.close()
+    }
+  })
+
   it.each(['model', 'modal', 'outer-inert'] as const)(
     'cancels the Send if %s changes while its exact authorization is prepared',
     async change => {

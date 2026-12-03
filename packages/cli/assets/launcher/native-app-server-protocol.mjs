@@ -6,7 +6,7 @@ import { NativeRequestTracker } from './native-request-tracker.mjs'
 import { createNativeManagedModelListRecovery } from './native-managed-model-list-recovery.mjs'
 import { prepareManagedResume } from './native-managed-resume.mjs'
 import { configuredOverrides, optionsAuthority } from './native-configured-overrides.mjs'
-import { prepareNativeResponsesRecovery } from './native-responses-recovery.mjs'
+import { createNativeContinuationRecovery, prepareNativeResponsesRecovery } from './native-responses-recovery.mjs'
 import { withStableComputerUseCli } from './native-computer-use-config.mjs'
 import { nativeInput } from './native-app-server-input.mjs'
 import { createNativeProviderTransport } from './native-provider-transport.mjs'
@@ -931,6 +931,7 @@ readLines(nativeTransport.stdout, line => {
 const switchRequests = new Map()
 const continuation = createNativeProviderContinuation({
   nativeCall,
+  prepareFork: createNativeContinuationRecovery(nativeCall, controlCall),
   lifecyclePending,
   current: threadId => !closed && !cancelledRecovery.has(threadId) && !lifecyclePending(threadId),
 })

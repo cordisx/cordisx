@@ -2,7 +2,7 @@ const valid = (value, max = 512) =>
   typeof value === 'string' && value.length > 0 && value.length <= max && !/[\0\r\n]/u.test(value)
 
 /** Owns only normal forks created for a Host-admitted Composer Send. */
-export function createNativeProviderContinuation({ nativeCall, lifecyclePending, current }) {
+export function createNativeProviderContinuation({ nativeCall, lifecyclePending, current, prepareFork }) {
   const forks = new Map()
   const discard = async (operationToken, threadId) => {
     const fork = forks.get(operationToken)
@@ -40,7 +40,7 @@ export function createNativeProviderContinuation({ nativeCall, lifecyclePending,
       ) return { ok: false }
       if (source.thread.ephemeral === true) return { ok: false, reason: 'provider-switch-unsupported' }
       try {
-        const result = await nativeCall('thread/fork', {
+        const fork = {
           threadId: message.threadId,
           modelProvider: message.providerId,
           model: message.model,
@@ -48,7 +48,10 @@ export function createNativeProviderContinuation({ nativeCall, lifecyclePending,
           ephemeral: false,
           excludeTurns: true,
           deferGoalContinuation: true,
-        })
+        }
+        const prepared = prepareFork ? await prepareFork(fork, source.thread.modelProvider) : fork
+        if (!current(message.threadId)) return { ok: false }
+        const result = await nativeCall('thread/fork', prepared)
         const thread = result?.thread
         if (
           !valid(thread?.id) || thread.id === message.threadId || thread.ephemeral === true

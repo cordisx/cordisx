@@ -7,6 +7,15 @@ import type { CordisXManagedInvocation } from './parse.js'
 import { resolveProfileSelection } from './profiles.js'
 import type { CordisXCliRuntime } from './run-support.js'
 
+export function sameClientSelection(
+  left: Awaited<ReturnType<typeof selectionFor>>,
+  right: Awaited<ReturnType<typeof selectionFor>>,
+): boolean {
+  return left.configPath === right.configPath && left.appId === right.appId
+    && left.selection.profileId === right.selection.profileId && left.selection.dataMode === right.selection.dataMode
+    && left.cwd === right.cwd
+}
+
 /** Resolve a launch and its owner under the same profile and configuration. */
 export async function selectionFor(invocation: CordisXManagedInvocation, runtime: CordisXCliRuntime) {
   const environment = runtime.env ?? process.env

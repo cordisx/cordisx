@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
 import {
   accountRouting,
+  prepareNativeContinuationRecovery,
   prepareResponsesRecoveryRequest,
 } from '../packages/cli/assets/launcher/native-responses-recovery.mjs'
 
@@ -78,5 +79,52 @@ describe('shared native Responses recovery preparation', () => {
     expect(JSON.stringify(prepare.mock.calls)).not.toContain('synthetic-account')
     expect(JSON.stringify(prepare.mock.calls)).not.toContain('private@example.test')
     expect(JSON.stringify(prepare.mock.calls)).not.toContain('do-not-transfer')
+  })
+})
+
+describe('admitted continuation recovery', () => {
+  it('prepares the account-bound route for a cross-provider fork to OpenAI', async () => {
+    const nativeCall = vi.fn(async () => ({ account: { type: 'apiKey' } }))
+    const controlCall = vi.fn(async () => ({ openai_base_url: 'http://127.0.0.1:1234/opaque' }))
+    const request = { threadId: 'source', modelProvider: 'openai', config: { unrelated: 'kept' } }
+    expect(await prepareNativeContinuationRecovery(request, 'aiden', { nativeCall, controlCall })).toEqual({
+      ...request,
+      config: { unrelated: 'kept', openai_base_url: 'http://127.0.0.1:1234/opaque' },
+    })
+    expect(nativeCall).toHaveBeenCalledOnce()
+    expect(nativeCall).toHaveBeenCalledWith('account/read', { refreshToken: false })
+    expect(controlCall).toHaveBeenCalledWith('configured-provider', {
+      providerId: 'openai',
+      nativeAccount: { type: 'apiKey' },
+    })
+    expect(request.config).toEqual({ unrelated: 'kept' })
+  })
+
+  it('leaves same-provider, unknown-source, other-provider and explicitly routed forks untouched', async () => {
+    const nativeCall = vi.fn(async () => ({ account: { type: 'apiKey' } }))
+    const controlCall = vi.fn(async () => ({ openai_base_url: 'http://127.0.0.1:1234/opaque' }))
+    for (
+      const [source, request] of [
+        ['openai', { modelProvider: 'openai' }],
+        [undefined, { modelProvider: 'openai' }],
+        ['', { modelProvider: 'openai' }],
+        ['aiden', { modelProvider: 'other' }],
+        ['aiden', { modelProvider: 'openai', config: { openai_base_url: 'https://explicit.test' } }],
+      ] as const
+    ) {
+      expect(await prepareNativeContinuationRecovery(request, source, { nativeCall, controlCall })).toBe(request)
+    }
+    expect(nativeCall).not.toHaveBeenCalled()
+    expect(controlCall).not.toHaveBeenCalled()
+  })
+
+  it('does not invent an account or override when account identity is unavailable', async () => {
+    const nativeCall = vi.fn(async () => {
+      throw new Error('unavailable')
+    })
+    const controlCall = vi.fn(async () => ({}))
+    const request = { threadId: 'source', modelProvider: 'openai' }
+    expect(await prepareNativeContinuationRecovery(request, 'aiden', { nativeCall, controlCall })).toBe(request)
+    expect(controlCall).toHaveBeenCalledWith('configured-provider', { providerId: 'openai' })
   })
 })

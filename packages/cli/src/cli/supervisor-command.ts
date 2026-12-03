@@ -4,7 +4,7 @@ import { LocalJournal, readJournal } from '../diagnostics/journal.js'
 import { type ExpectedService, selectServiceClient } from './client-supervisor-selection.js'
 import { ensureClientServiceScope } from './client-service-owner.js'
 import { waitForClientReconnection } from './client-service-reconnection.js'
-import { selectionFor } from './supervisor-selection.js'
+import { sameClientSelection, selectionFor } from './supervisor-selection.js'
 import { randomBytes } from 'node:crypto'
 import { open, readFile, realpath, writeFile } from 'node:fs/promises'
 import { spawn } from 'node:child_process'
@@ -572,11 +572,9 @@ async function runSelectedSupervisorCommand(
     // The service can materialize configuration while it starts. Use its
     // finished configuration when recording the new client's launch intent.
     const refreshed = await selectionFor(invocation, runtime)
-    if (
-      refreshed.configPath !== target.configPath || refreshed.appId !== target.appId
-      || refreshed.selection.profileId !== target.selection.profileId
-      || refreshed.selection.dataMode !== target.selection.dataMode || refreshed.cwd !== target.cwd
-    ) throw new Error('CordisX client selection changed while the service was starting')
+    if (!sameClientSelection(refreshed, target)) {
+      throw new Error('CordisX client selection changed while the service was starting')
+    }
     target = refreshed
   }
   const paths = clientOfService ? clientPaths : ownerPaths
@@ -691,11 +689,9 @@ async function runSelectedSupervisorCommand(
       // the exact service generation observed here.
       await releaseOperation()
       const refreshed = await selectionFor(invocation, runtime)
-      if (
-        refreshed.configPath !== target.configPath || refreshed.appId !== target.appId
-        || refreshed.selection.profileId !== target.selection.profileId
-        || refreshed.selection.dataMode !== target.selection.dataMode || refreshed.cwd !== target.cwd
-      ) throw new Error('CordisX client selection changed while the service was starting')
+      if (!sameClientSelection(refreshed, target)) {
+        throw new Error('CordisX client selection changed while the service was starting')
+      }
       return await runSelectedSupervisorCommand(invocation, runtime, refreshed, onState, launchId, {
         pid: state.pid,
         processStartedAt: state.processStartedAt,
@@ -740,6 +736,14 @@ async function runSelectedSupervisorCommand(
       if (invocation.action === 'stop') {
         output(runtime, { app: target.appId, profile: target.selection.profileId, status: 'stopped' }, json)
         return
+      }
+      if (clientOfService) {
+        await ensureClientServiceScope(target, runtime, 'restart')
+        const refreshed = await selectionFor(invocation, runtime)
+        if (!sameClientSelection(refreshed, target)) {
+          throw new Error('CordisX client selection changed while the service was restarting')
+        }
+        target = refreshed
       }
     }
     if (state?.phase === 'failed') {

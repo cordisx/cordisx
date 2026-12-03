@@ -11,9 +11,10 @@ export async function ensureClientService(prepared: PreparedRunCommand, runtime:
 export async function ensureClientServiceScope(
   prepared: Pick<PreparedRunCommand, 'appId' | 'configPath' | 'selection'>,
   runtime: CordisXCliRuntime,
+  action: 'start' | 'restart' = 'start',
 ): Promise<void> {
   const service: CordisXManagedInvocation = {
-    action: 'start',
+    action,
     mode: 'service',
     app: prepared.appId,
     profile: prepared.selection.profileId,
