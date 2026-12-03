@@ -87,9 +87,16 @@ export function nativeRemoteQueueComposition(input: {
       },
       async canReplay({ threadId, selection, owner, serviceFingerprint }) {
         const bound = () => input.controller.validateRemoteBinding({ ...selection, serviceFingerprint })
-        return input.source(selection.providerId) === 'remote' && sameOwner(remote.queueOwner(selection), owner)
-          && cdp.queueReplayAllowed(threadId, selection) && await input.validate(selection)
-          && await control.remoteThreadRoute(threadId, selection.providerId) && await bound()
+        if (
+          input.source(selection.providerId) !== 'remote' || !sameOwner(remote.queueOwner(selection), owner)
+          || !cdp.queueReplayAllowed(threadId, selection)
+        ) return false
+        const [validSelection, route, binding] = await Promise.all([
+          input.validate(selection).catch(() => false),
+          control.remoteThreadRoute(threadId, selection.providerId).catch(() => false),
+          bound().catch(() => false),
+        ])
+        return validSelection && route && binding && input.source(selection.providerId) === 'remote'
           && sameOwner(remote.queueOwner(selection), owner) && cdp.queueReplayAllowed(threadId, selection)
           && await control.remoteThreadRoute(threadId, selection.providerId)
       },

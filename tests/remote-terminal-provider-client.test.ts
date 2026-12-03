@@ -62,6 +62,7 @@ async function fixture(options: { reasoning?: boolean } = {}) {
   let loseAck = false, denyRenew = false
   let afterPrepare: (() => Promise<void>) | undefined
   const leases = new Map<string, string | undefined>()
+  const leaseModels = new Map<string, string>()
   const calls: TerminalProviderRequest[] = []
   const handler = async (request: TerminalProviderRequest): Promise<TerminalProviderResult> => {
     calls.push(request)
@@ -86,20 +87,29 @@ async function fixture(options: { reasoning?: boolean } = {}) {
     if (request.kind === 'prepare') {
       const leaseId = `lease-${++seq}`
       leases.set(leaseId, request.waiterId)
+      leaseModels.set(leaseId, request.model)
       await afterPrepare?.()
       if (loseAck) throw new Error('Lost preparation ACK')
       return { kind: 'prepared', leaseId, providerId: request.providerId, model: request.model, provider }
     }
     if (request.kind === 'cancel-wait') {
-      for (const [id, waiter] of leases) if (waiter === request.waiterId) leases.delete(id)
+      for (const [id, waiter] of leases) {
+        if (waiter === request.waiterId) {
+          leases.delete(id)
+          leaseModels.delete(id)
+        }
+      }
       return { kind: 'cancelled' }
     }
     if (request.kind === 'release') {
       leases.delete(request.leaseId)
+      leaseModels.delete(request.leaseId)
       return { kind: 'released' }
     }
     if (request.kind === 'renew') {
-      if (denyRenew || !leases.has(request.leaseId)) throw new Error('Retired')
+      if (denyRenew || !leases.has(request.leaseId) || !models.includes(leaseModels.get(request.leaseId) ?? '')) {
+        throw new Error('Retired')
+      }
       return { kind: 'renewed' }
     }
     throw new Error('Unexpected request')
@@ -304,6 +314,18 @@ describe('remote native provider consumer over private management RPC', () => {
     })
   }
 
+  it('validates a lease through the owner renewal without fetching the catalog again', async () => {
+    const f = await fixture()
+    const lease = await f.client.prepare(selection)
+    const lists = f.calls.filter(call => call.kind === 'list').length
+    const renewals = f.calls.filter(call => call.kind === 'renew').length
+    expect(await lease.validate()).toBe(true)
+    expect(f.calls.filter(call => call.kind === 'list')).toHaveLength(lists)
+    expect(f.calls.filter(call => call.kind === 'renew')).toHaveLength(renewals + 1)
+    f.removeModel()
+    expect(await lease.validate()).toBe(false)
+  })
+
   it('cancels before prepare, after prepare, and lost ACK using only its waiter/lease', async () => {
     const f = await fixture()
     const abort = new AbortController()
@@ -384,7 +406,9 @@ describe('remote native provider consumer over private management RPC', () => {
     expect(await h.controller.authorizeMarkedRequest(request)).toBe(true)
     await h.controller.completeMarkedRequest({ ...request, succeeded: true })
     expect(f.leases.size).toBe(1)
+    const renewals = f.calls.filter(call => call.kind === 'renew').length
     expect((await h.controller.prepareSubmission(threadScope, threadAction)).kind).toBe('allow-original')
+    expect(f.calls.filter(call => call.kind === 'renew')).toHaveLength(renewals + 1)
     expect(f.calls.filter(call => call.kind === 'prepare')).toHaveLength(1)
     await h.controller.dispose()
     expect(f.leases.size).toBe(0)

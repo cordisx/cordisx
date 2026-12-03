@@ -484,7 +484,7 @@ export function createNativeSubmissionController(
             borrowed = credential !== undefined
             credential ??= await traceNativeHostStep('provider-connect', prepareRemote(snapshot.effective, scope))
             if (
-              !await traceNativeHostStep('provider-lease', validateLease(credential)) || disposed
+              (!borrowed && !await traceNativeHostStep('provider-lease', validateLease(credential))) || disposed
               || options.selection.snapshot(scope).revision !== snapshot.revision
             ) {
               throw new Error('Remote effective selection changed')

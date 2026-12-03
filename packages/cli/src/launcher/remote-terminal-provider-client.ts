@@ -320,8 +320,10 @@ export class RemoteTerminalProviderClient {
           try {
             if (
               retired || this.#closed || this.#suspended || this.#epoch !== epoch || expires <= now()
-              || !await this.validateSelection(selection)
             ) return false
+            // The pinned owner's renew operation checks the current model and
+            // service generation itself. A separate catalog RPC here repeats
+            // that check and adds an extra round trip on every validation.
             const ack = await request({ kind: 'renew', leaseId: result.leaseId })
             if (
               retired || this.#closed || this.#suspended || this.#epoch !== epoch

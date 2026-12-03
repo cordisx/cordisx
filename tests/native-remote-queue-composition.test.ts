@@ -20,6 +20,16 @@ it('binds a live remote selection through the real CDP queue composition', async
   let activeTurnId: string | undefined
   let owner = { id: 'synthetic-owner', generation: 'synthetic-generation' }
   let released = 0
+  let gateReplay = false
+  const replayStarted = new Set<string>()
+  let releaseReplay!: () => void
+  const replayGate = new Promise<void>(resolve => releaseReplay = resolve)
+  const waitReplay = async (name: string) => {
+    if (gateReplay) {
+      replayStarted.add(name)
+      await replayGate
+    }
+  }
   const remote = {
     queueOwner: () => owner,
     prepare: async () => ({
@@ -43,9 +53,17 @@ it('binds a live remote selection through the real CDP queue composition', async
             status: { type: activeTurnId ? 'active' : 'idle' },
           },
         },
-    remoteThreadRoute: async () => true,
+    remoteThreadRoute: async () => {
+      await waitReplay('route')
+      return true
+    },
   } as unknown as NativeSubmissionControlServer
-  const controller = { validateRemoteBinding: async () => true } as unknown as NativeSubmissionController
+  const controller = {
+    validateRemoteBinding: async () => {
+      await waitReplay('binding')
+      return true
+    },
+  } as unknown as NativeSubmissionController
   const authority = nativeRemoteQueueComposition({
     directory: path.join(root, 'queue'),
     remote,
@@ -53,7 +71,10 @@ it('binds a live remote selection through the real CDP queue composition', async
     controller,
     cdp: cdp.authority,
     source: id => id === selection.providerId ? 'remote' : undefined,
-    validate: async value => value.providerId === selection.providerId && value.model === selection.model,
+    validate: async value => {
+      await waitReplay('selection')
+      return value.providerId === selection.providerId && value.model === selection.model
+    },
   })
   try {
     const contextDigest = (await nativeQueueContextDigest(undefined))!
@@ -86,6 +107,18 @@ it('binds a live remote selection through the real CDP queue composition', async
     nativeModel = selection.model
     owner = { ...owner, generation: 'changed-generation' }
     await expect(authority.reserve(request)).rejects.toThrow('Queue authority unavailable')
+    owner = { ...owner, generation: 'synthetic-generation' }
+    gateReplay = true
+    const pending = authority.reserve(request)
+    void pending.catch(() => undefined)
+    try {
+      await vi.waitFor(() => expect([...replayStarted].sort()).toEqual(['binding', 'route', 'selection']))
+      owner = { ...owner, generation: 'changed-during-check' }
+    } finally {
+      gateReplay = false
+      releaseReplay()
+    }
+    await expect(pending).rejects.toThrow('Queue authority unavailable')
     owner = { ...owner, generation: 'synthetic-generation' }
     await expect(authority.reserve(request)).resolves.toMatchObject({ selection })
     await expect(authority.authorize(request.requestId)).resolves.toBe(true)
