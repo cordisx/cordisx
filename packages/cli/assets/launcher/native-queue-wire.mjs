@@ -13,7 +13,8 @@ export const queueMarker = 'cordisx.queue_intent'
 function nativeEnrichedWire(value) {
   if (
     typeof value !== 'string' || !(value.startsWith('\n# Files mentioned by the user:\n')
-      || value.startsWith('\n## Referenced chats with Codex:\n') || value.startsWith('\n# Browser comments:\n'))
+      || value.startsWith('\n## Referenced chats with Codex:\n') || value.startsWith('\n# Browser comments:\n')
+      || value.startsWith('\n# Selected text:\n'))
   ) return undefined
   const marker = '## My request:\n'
   const end = value.indexOf(marker)

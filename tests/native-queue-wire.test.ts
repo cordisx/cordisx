@@ -237,6 +237,7 @@ describe('queued native request boundary', () => {
     expect(inspectNativeQueueWire(changed).contextDigest).not.toBe(binding!.contextDigest)
     const other = {
       ...comment,
+      position: { ...comment.position, line: 2 },
       content: [{ content_type: 'text', text: 'Second comment.' }],
       localBrowserContext: {
         ...comment.localBrowserContext,

@@ -566,3 +566,65 @@ it('retains a settings event that arrives while a background binding read is pen
     h.dom.window.close()
   }
 })
+
+it.each(['unchanged', 'failed', 'changed', 'submit-layout', 'other-inert'] as const)(
+  'waits for an entire focus read when sending and its baseline is %s',
+  async outcome => {
+    let fetching = false
+    let pending: Record<string, unknown> | undefined
+    const h = await harness(
+      request => {
+        if (fetching && request.method === 'thread/read') {
+          pending = request
+          return true
+        }
+      },
+      undefined,
+      undefined,
+      true,
+    )
+    try {
+      const current = await h.channel.selectionRead.mock.results.at(-1)!.value
+      h.channel.selectionRead.mockResolvedValue(
+        outcome === 'changed' ? { ...current, revision: current.revision + 1 } : current,
+      )
+      h.channel.submissionPrepare.mockResolvedValue({ status: 'pass-through' })
+      fetching = true
+      h.dom.window.dispatchEvent(new h.dom.window.Event('focus'))
+      await vi.waitFor(() => expect(pending).toBeDefined())
+      const submit = (globalThis as any).__cordisxNativeSubmitHook
+      const result = submit({
+        target: 'local',
+        thread: 'thread-1',
+        response: false,
+        followUp: 'local',
+        followUpThread: 'thread-1',
+        defaultAction: 'steer',
+        promptOverride: false,
+      })
+      expect(h.channel.submissionPrepare).not.toHaveBeenCalled()
+      if (outcome === 'submit-layout' || outcome === 'other-inert') {
+        const layout = h.trigger.closest('footer')!
+        layout.setAttribute('role', 'presentation')
+        layout.toggleAttribute('data-composer-layout', outcome === 'submit-layout')
+        layout.setAttribute('inert', '')
+        await settle()
+      }
+      fetching = false
+      const response = outcome === 'failed'
+        ? { error: { code: -1, message: 'fixture read failed' } }
+        : { result: { thread: { id: 'thread-1', status: { type: 'idle' }, modelProvider: 'provider-a' } } }
+      message(h.dom.window, {
+        type: 'mcp-response',
+        hostId: 'local',
+        message: { id: pending!.id, ...response },
+      })
+      const allowed = outcome === 'unchanged' || outcome === 'submit-layout'
+      expect(await result).toEqual({ allow: allowed })
+      expect(h.channel.submissionPrepare).toHaveBeenCalledTimes(allowed ? 1 : 0)
+    } finally {
+      h.transport.dispose()
+      h.dom.window.close()
+    }
+  },
+)

@@ -1,4 +1,4 @@
-import type { PendingNativeProviderSelection } from './native-provider-selection-client.js'
+import type { PendingNativeProviderSelection } from './native-provider-selection-contracts.js'
 
 export interface NativeProviderSubmitConfirmation {
   readonly confirmationId: string
@@ -20,4 +20,14 @@ export interface NativeProviderSubmitConfirmation {
 export interface LogicalChain {
   readonly links: readonly Readonly<{ source: string; destination: string; mode: 'linked' | 'fork' | 'fresh' }>[]
   readonly truncated: boolean
+}
+
+export type LogicalChoice = {
+  mode: 'linked' | 'fork'
+  remember?: 'conversation' | 'profile' | 'inherit'
+  channelCode?: string
+}
+export interface ConfirmationWaiter {
+  readonly confirmation: NativeProviderSubmitConfirmation
+  readonly resolve: (confirmed: boolean | LogicalChoice) => void
 }

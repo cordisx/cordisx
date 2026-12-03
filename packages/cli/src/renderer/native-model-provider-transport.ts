@@ -665,7 +665,11 @@ export class CodexDesktopNativeModelProviderTransport implements ProviderSelecti
     }
     // Keep the last confirmed labels during modal isolation, but never authorize interaction from this cache.
     if (threadId === this.visibleThreadId && mount && !nativeModelProviderInteractionAllowed(mount.trigger)) {
-      if (!this.hasActiveSubmission() && this.suspendedAvailability === undefined) {
+      // Desktop marks its own layout busy while the user's Send waits for a focus read.
+      // Keep the confirmed presentation through that wait. The controls remain inert.
+      const waitingOnOwnLayout = this.selectionClient.waitingForSubmitRead()
+        && nativeModelProviderInteractionAllowed(mount.trigger, { allowSubmitInertComposer: true })
+      if (!waitingOnOwnLayout && !this.hasActiveSubmission() && this.suspendedAvailability === undefined) {
         this.suspendedAvailability = this.state.available
         this.publishPatch()
       }
@@ -771,6 +775,8 @@ export class CodexDesktopNativeModelProviderTransport implements ProviderSelecti
     // Keep their generation valid until they settle; a different thread/trigger
     // still starts a new generation through observeComposer's earlier branches.
     this.pendingComposerRefresh = { generation, control: JSON.stringify(control) }
+    const focusRead = background ? this.selectionClient.beginBackgroundRead(this.currentSubmissionScope()) : undefined
+    let reconciled: SelectionSnapshot | undefined
     const configRead = refreshedConfig
       ? { config: Promise.resolve(refreshedConfig) }
       : this.configCache.read(
@@ -813,9 +819,9 @@ export class CodexDesktopNativeModelProviderTransport implements ProviderSelecti
       this.nativeModelAssignments.updateScope(threadId, catalogIdentity, control.models.map(option => option.id))
       this.confirmNativeModelAssignment(provider, model, nativeModelsScope, control.models)
       // Read the Host binding before exposing a native config default as the selected provider.
-      let reconciled: SelectionSnapshot | undefined
       if (background) this.suppressedRefresh = generation
-      await this.selectionClient.refresh({
+      const refresh = focusRead?.refresh ?? this.selectionClient.refresh
+      await refresh({
         scope: this.currentSubmissionScope(),
         idle: !busy,
         ...(model === undefined || provider === undefined ? {} : { effective: { providerId: provider, model } }),
@@ -855,6 +861,7 @@ export class CodexDesktopNativeModelProviderTransport implements ProviderSelecti
         this.replaceState({ ...this.state, available: false, busy: false })
       }
     } finally {
+      focusRead?.finish(refreshState === 'ready' && reconciled !== undefined)
       logComposerTiming('refresh', refreshState, startedAt)
       if (this.suppressedRefresh === generation) this.suppressedRefresh = undefined
       if (this.pendingComposerRefresh?.generation === generation) this.pendingComposerRefresh = undefined
