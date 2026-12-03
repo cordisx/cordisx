@@ -6,6 +6,19 @@ import {
 import { queuedAnnotation } from './fixtures/native-queue-annotation.js'
 
 describe('local queue payload association', () => {
+  it('binds only a structurally valid asynchronous question reply to its exact text', async () => {
+    const reply = '<send_user_message_question_reply>\n'
+      + JSON.stringify([{ questionItemId: '["request_user_input_async","call_1",0]', question: 'Pick?', answer: 'Yes' }])
+      + '\n</send_user_message_question_reply>'
+    const context = { prompt: reply, __cordisxQueueKind: 'steer', turnTrigger: 'send_user_message_async_question',
+      addedFiles: [], fileAttachments: [], ideContext: null, imageAttachments: [] }
+    expect(await nativeQueuePayloadDigest(reply, context)).toMatch(/^[0-9a-f]{64}$/u)
+    expect(await nativeQueuePayloadDigest(reply + 'x', context)).toBeUndefined()
+    expect(await nativeQueuePayloadDigest(reply, { ...context, __cordisxQueueKind: 'queue' })).toBeUndefined()
+    expect(await nativeQueuePayloadDigest(reply, { ...context, turnTrigger: 'other' })).toBeUndefined()
+    const malformed = '<send_user_message_question_reply>\n[]\n</send_user_message_question_reply>'
+    expect(await nativeQueuePayloadDigest(malformed, { ...context, prompt: malformed })).toBeUndefined()
+  })
   it('admits only the exact native direct-annotation steer and rejects altered context', async () => {
     const context = {
       prompt: '',

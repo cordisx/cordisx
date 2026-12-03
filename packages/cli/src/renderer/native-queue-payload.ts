@@ -54,6 +54,26 @@ const absentFields = new Set([
   'worktreeStartingState',
 ])
 
+/** The Desktop question card serializes its selected answers as one text item. */
+function nativeQuestionReply(text: string): boolean {
+  const open = '<send_user_message_question_reply>\n'
+  const close = '\n</send_user_message_question_reply>'
+  if (!text.startsWith(open) || !text.endsWith(close)) return false
+  try {
+    const parsed: unknown = JSON.parse(text.slice(open.length, -close.length))
+    const answers = Array.isArray(parsed) ? parsed : [parsed]
+    return answers.length > 0 && answers.length <= 128 && answers.every(answer => {
+      if (answer === null || typeof answer !== 'object' || Array.isArray(answer)) return false
+      const item = answer as Record<string, unknown>
+      return Object.keys(item).sort().join(',') === 'answer,question,questionItemId'
+        && typeof item.questionItemId === 'string' && item.questionItemId.length > 0
+        && typeof item.question === 'string' && typeof item.answer === 'string'
+    })
+  } catch {
+    return false
+  }
+}
+
 /** Bind a plain-text queue action before asynchronous native preparation. */
 export async function nativeQueueTextDigest(text: unknown): Promise<string | undefined> {
   if (typeof text !== 'string' || text.length === 0 || text.length > 100_000) return undefined
@@ -106,6 +126,8 @@ export async function nativeQueuePayloadDigest(
     })()
   if (context.prompt !== text && !directAnnotation) return undefined
   const nativeFollowUp = context.__cordisxQueueKind === 'queue' || context.__cordisxQueueKind === 'steer'
+  const questionReply = context.__cordisxQueueKind === 'steer'
+    && context.turnTrigger === 'send_user_message_async_question' && nativeQuestionReply(text)
   for (const [name, item] of Object.entries(context)) {
     if (name === 'prompt') continue
     if (name === 'responseTextAnnotations') {
@@ -126,13 +148,13 @@ export async function nativeQueuePayloadDigest(
     ) continue
     if (
       name === 'turnTrigger' && (item == null || nativeFollowUp && item === 'composer'
-        || directAnnotation && item === 'response_text_annotation')
+        || directAnnotation && item === 'response_text_annotation' || questionReply)
     ) {
       continue
     }
     if (name === 'preserveComposerDraft' && directAnnotation && item === true) continue
     if (
-      name === 'collaborationMode' && directAnnotation && item !== null && typeof item === 'object'
+      name === 'collaborationMode' && (directAnnotation || questionReply) && item !== null && typeof item === 'object'
       && !Array.isArray(item)
     ) {
       const mode = item as Record<string, unknown>

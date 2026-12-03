@@ -7,6 +7,7 @@ import { nativeModuleFactories } from './native-chunk-structure.js'
 import { continuationComposerSend, continuationLocalSend } from './native-provider-continuation-structure.js'
 import { queueLocalSubmission, queueSendNowSubmission } from './native-queue-submission-structure.js'
 import { directAnnotationSubmission } from './native-direct-annotation-structure.js'
+import { asyncQuestionSubmission } from './native-async-question-submission.js'
 import { nativeQueueMetadataFactory } from './native-queue-metadata-structure.js'
 import {
   applySourceEdits,
@@ -142,6 +143,28 @@ class ResourcePlan {
     if (value) this.replace(value, config(token, this.text(value)))
     else this.insert(object.end - 1, `,...(${token}===void 0?{}:{config:${config(token)}})`)
   }
+}
+
+function queueMetadataReader(
+  plan: ResourcePlan,
+  fn: SyntaxNode,
+  helper: ReturnType<typeof nativeQueueMetadataFactory>,
+): string | undefined {
+  const factory = plan.factoriesByFunction.get(fn)
+  const loader = factory?.params[2]?.type === 'Identifier' ? factory.params[2].name : undefined
+  if (!factory || !loader || !helper) return undefined
+  let reader = plan.metadataReaders.get(factory)
+  if (!reader) {
+    reader = uniqueBinding(plan, factory, '__cordisxQueueMetadata')
+    plan.insert(
+      factory.body.start + 1,
+      `const ${reader}=(scope,host)=>${loader}(${JSON.stringify(helper.moduleId)})[${
+        JSON.stringify(helper.exportName)
+      }](scope,host,void 0);`,
+    )
+    plan.metadataReaders.set(factory, reader)
+  }
+  return reader
 }
 
 function submitGuard(
@@ -536,22 +559,11 @@ export function analyzeNativeSubmissionTransforms(
     continuationLocalSend(plan)
     queueLocalSubmission(plan)
     queueSendNowSubmission(plan)
+    asyncQuestionSubmission(plan, fn => queueMetadataReader(plan, fn, metadataHelper))
     directAnnotationSubmission(plan, fn => {
       const input = inputPattern(plan, fn, ['scope'])
-      const factory = plan.factoriesByFunction.get(fn)
-      const loader = factory?.params[2]?.type === 'Identifier' ? factory.params[2].name : undefined
-      if (!input || !factory || !loader || !metadataHelper) return undefined
-      let reader = plan.metadataReaders.get(factory)
-      if (!reader) {
-        reader = uniqueBinding(plan, factory, '__cordisxQueueMetadata')
-        plan.insert(
-          factory.body.start + 1,
-          `const ${reader}=(scope,host)=>${loader}(${JSON.stringify(metadataHelper.moduleId)})[${
-            JSON.stringify(metadataHelper.exportName)
-          }](scope,host,void 0);`,
-        )
-        plan.metadataReaders.set(factory, reader)
-      }
+      const reader = queueMetadataReader(plan, fn, metadataHelper)
+      if (!input || !reader) return undefined
       return `${reader}(${plan.binding(input, 'scope')},'local')`
     })
     for (const fn of plan.functions) {
