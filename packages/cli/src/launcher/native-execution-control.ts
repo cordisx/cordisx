@@ -13,7 +13,9 @@ export async function nativeExecutionControl(value: Record<string, unknown>, exe
       : { fields: {} }
   }
   if (!valid(value.captureId)) throw new Error('Invalid execution capture')
-  if (value.type === 'execution-abandon') await execution?.abandon(value.captureId)
+  if (value.type === 'execution-queue-pin') return await execution?.pinQueueDispatch(value.captureId) ?? false
+  if (value.type === 'execution-queue-unpin') execution?.unpinQueueDispatch(value.captureId)
+  else if (value.type === 'execution-abandon') await execution?.abandon(value.captureId)
   else if (value.type === 'execution-uncertain') await execution?.uncertain(value.captureId)
   else {
     if (typeof value.accepted !== 'boolean') throw new Error('Invalid execution completion')

@@ -152,6 +152,11 @@ reader.on('line', async line => {
     process.stdin.destroy()
     return
   }
+  if (message.method === 'fixture/native-event') {
+    process.stdout.write(`${JSON.stringify(message.params.event)}\n`)
+    process.stdout.write(`${JSON.stringify({ id: message.id, result: {} })}\n`)
+    return
+  }
   if (message.method === 'echo/bytes') {
     process.stdout.write(`${line}\n`)
     return
@@ -286,6 +291,7 @@ reader.on('line', async line => {
           },
           received: message.params,
           method: message.method,
+          ...(message.method === 'turn/steer' ? { turnId: message.params.expectedTurnId } : {}),
           ...(message.method === 'thread/start'
             ? { modelProvider: message.params.modelProvider, model: message.params.model }
             : {}),

@@ -59,12 +59,14 @@ export class ChatExecutionPreferences {
     params: Record<string, unknown>,
   ) => ((outcome: 'accepted' | 'rejected' | 'abandoned') => void) | undefined
   private readonly configurationLeases = new Map<string, (outcome: 'accepted' | 'rejected' | 'abandoned') => void>()
+  private readonly queueDispatchPins = new Map<string, string>()
   private readonly settlingCaptures = new Set<string>()
   private reservationPreparations = 0
   private readonly records: Document = { schema: 'cordisx.chat-execution-preferences/v1', records: {} }
   private tail: Promise<void> = Promise.resolve()
   private readonly pendingObservations = new Map<string, number>()
   private readonly unconfirmedObservations = new Set<string>()
+  private readonly observationVersions = new Map<string, number>()
   private readonly captures = new Map<string, {
     createdAt: number
     method: string
@@ -72,6 +74,8 @@ export class ChatExecutionPreferences {
     settings: ChatExecutionSettings
     defaultsRevision: number
     revision: number
+    record?: ChatExecutionRecord
+    observationVersion: number
     params: Record<string, unknown>
   }>()
   private constructor(private readonly input: { file: string; configPath: string; appId: string; profileId: string }) {}
@@ -244,6 +248,7 @@ export class ChatExecutionPreferences {
     const override = value === null ? undefined : parseChatExecutionSettings(value)
     return this.mutate(() => {
       const id = key(hostId, threadId)
+      if (hostId === 'local' && this.queueDispatchPins.has(threadId)) throw new Error('EXECUTION_CAPTURE_BUSY')
       const current = this.records.records[id]
       if (current?.code === 'NATIVE_EFFECT_UNCERTAIN') throw new Error('NATIVE_EFFECT_UNCERTAIN')
       if ((current?.revision ?? 0) !== expectedRevision) throw new Error('REVISION_CONFLICT')
@@ -281,6 +286,10 @@ export class ChatExecutionPreferences {
     }
   }
   private async prepareOwned(method: string, value: unknown, context?: Record<string, unknown>) {
+    const originalThread = object(value).threadId
+    const observationVersion = typeof originalThread === 'string'
+      ? this.observationVersions.get(originalThread) ?? 0
+      : 0
     const params = this.preparation ? await this.preparation(method, object(value)) : object(value)
     if (method === 'thread/settings/update' && this.reviewProvider) {
       const threadId = typeof params.threadId === 'string' ? params.threadId : undefined
@@ -407,6 +416,8 @@ export class ChatExecutionPreferences {
       settings: capturedSettings,
       defaultsRevision: defaults.revision,
       revision: current?.revision ?? 0,
+      ...(current === undefined ? {} : { record: current }),
+      observationVersion,
       params: prepared,
     })
     return { params: prepared, captureId }
@@ -422,6 +433,7 @@ export class ChatExecutionPreferences {
       outcome = 'rejected'
       throw error
     } finally {
+      this.unpinQueueDispatch(captureId)
       this.configurationLeases.delete(captureId)
       this.settlingCaptures.delete(captureId)
       release?.(outcome)
@@ -430,6 +442,7 @@ export class ChatExecutionPreferences {
   async abandon(captureId: string) {
     if (this.settlingCaptures.has(captureId)) throw new Error('EXECUTION_CAPTURE_BUSY')
     this.captures.delete(captureId)
+    this.unpinQueueDispatch(captureId)
     const release = this.configurationLeases.get(captureId)
     this.configurationLeases.delete(captureId)
     release?.('abandoned')
@@ -441,9 +454,33 @@ export class ChatExecutionPreferences {
     try {
       await this.completeOwned(captureId, false, {}, true)
     } finally {
+      this.unpinQueueDispatch(captureId)
       this.configurationLeases.delete(captureId)
       this.settlingCaptures.delete(captureId)
       release?.('rejected')
+    }
+  }
+
+  /** Fence a queued dispatch against execution-setting changes through its native write. */
+  async pinQueueDispatch(captureId: string) {
+    await this.tail
+    const capture = this.captures.get(captureId)
+    const threadId = capture?.threadId
+    if (
+      capture?.method !== 'turn/start' || !threadId
+      || this.queueDispatchPins.has(threadId) && this.queueDispatchPins.get(threadId) !== captureId
+      || this.unconfirmedObservations.has(threadId)
+      || capture.record?.code === 'NATIVE_EFFECT_UNCERTAIN'
+      || (this.observationVersions.get(threadId) ?? 0) !== capture.observationVersion
+      || !isDeepStrictEqual(this.read('local', threadId), capture.record)
+    ) return false
+    this.queueDispatchPins.set(threadId, captureId)
+    return true
+  }
+
+  unpinQueueDispatch(captureId: string) {
+    for (const [threadId, owner] of this.queueDispatchPins) {
+      if (owner === captureId) this.queueDispatchPins.delete(threadId)
     }
   }
   private async completeOwned(captureId: string, accepted: boolean, value: unknown, uncertain = false) {
@@ -541,6 +578,7 @@ export class ChatExecutionPreferences {
   /** Native settings events are independent confirmation, including changes made in another window. */
   async observe(threadId: string, value: unknown) {
     if (!identity(threadId)) return
+    this.observationVersions.set(threadId, (this.observationVersions.get(threadId) ?? 0) + 1)
     await this.configurationObservation?.(threadId, value)
     const version = (this.pendingObservations.get(threadId) ?? 0) + 1
     this.pendingObservations.set(threadId, version)
@@ -601,6 +639,8 @@ export class ChatExecutionPreferences {
   }
   async close() {
     await this.tail
+    this.queueDispatchPins.clear()
+    this.observationVersions.clear()
     this.captures.clear()
     for (const release of this.configurationLeases.values()) release('rejected')
     this.configurationLeases.clear()

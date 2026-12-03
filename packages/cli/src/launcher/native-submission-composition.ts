@@ -1,6 +1,12 @@
 import { nativeSubmissionEnvironment } from './native-submission-environment.js'
-import { nativeRemoteProviderSource, nativeRemoteUnmarkedGuard } from './native-remote-provider-source.js'
-import { nativeRoutedModelList } from './native-remote-provider-source.js'
+import {
+  nativeReadThreadProvider,
+  nativeRemoteProviderSource,
+  nativeRemoteUnmarkedGuard,
+  nativeRoutedModelList,
+} from './native-remote-provider-source.js'
+import { nativeRemoteQueueComposition } from './native-remote-queue-composition.js'
+import { nativeSubmissionStageReporter } from './native-submission-stage.js'
 import { createDesktopLogicalServices } from './desktop-logical-composition.js'
 import { desktopLogicalDispatchIdentity } from './desktop-logical-identity.js'
 import { desktopLogicalTargetAdmission } from './desktop-logical-target.js'
@@ -20,7 +26,6 @@ import { adapterStoreRoot } from './codex-adapter/store.js'
 import { resolveHomeConfigPath } from '../config/home-config.js'
 import { defaultNativeSubmissionCacheDirectory, startNativeAdapterPreparation } from './native-adapter-analysis.js'
 import { selectNativeRecovery, startResponsesRecovery } from './responses-recovery-composition.js'
-import { diagnostic } from '../diagnostics/context.js'
 import { loadHomeConfig } from '../config/home-config.js'
 import { type CliModelExportResult, exportCliModelCatalog } from './model-catalog/cli-export.js'
 import type { ModelExportRequest } from '../cli/model-export-parse.js'
@@ -79,7 +84,7 @@ import { parseModelServicesSaveRequest, readModelServices, saveModelServices } f
 import { ManagedCatalogComposition } from './model-catalog/managed-catalog-composition.js'
 import { CompositeCatalogManagement, NativeCatalogManagement } from './model-catalog/native-catalog-management.js'
 import { NativeConfigCatalogDiscovery } from './model-catalog/native-config-catalog-discovery.js'
-import type { NativeSubmissionCatalogOptions, NativeSubmissionCompletionStage } from './native-submission-options.js'
+import type { NativeSubmissionCatalogOptions } from './native-submission-options.js'
 export type { NativeSubmissionCatalogOptions, NativeSubmissionCompletionStage } from './native-submission-options.js'
 import { providerSyncCredentialEnvironmentKey, syncCodexProviderProfile } from './provider-profile-sync-codex.js'
 import type { ProviderSyncBindingDefinition } from './provider-profile-sync-contracts.js'
@@ -177,16 +182,10 @@ export async function prepareNativeSubmissionBootstrap(
     await control.close()
     throw error
   })
-  const readThreadProvider = async (threadId: string) => {
-    const result = await control.nativeRequest('thread/read', { threadId, includeTurns: false }) as {
-      thread?: { modelProvider?: string }
-    }
-    return result.thread?.modelProvider
-  }
+  const readThreadProvider = nativeReadThreadProvider(control)
   if (options.remoteTerminalProvider) {
     control.bindUnmarkedProviderGuard(nativeRemoteUnmarkedGuard({ localSource: () => undefined, readThreadProvider }))
   }
-
   const agentModels = await startNativeAgentModelsServer().catch(async error => {
     try {
       await control.close()
@@ -207,6 +206,7 @@ export async function prepareNativeSubmissionBootstrap(
   )
   let encryptedReplay: Awaited<ReturnType<typeof startResponsesRecovery>> | undefined
   let remote: RemoteTerminalProviderClient | undefined
+  let remoteQueue: ReturnType<typeof nativeRemoteQueueComposition> | undefined
   let controller: NativeSubmissionController | undefined
   let taskRouting: NativeAgentTaskRouting | undefined
   let agentTasks: NativeAgentTasks | undefined
@@ -253,7 +253,11 @@ export async function prepareNativeSubmissionBootstrap(
       nativeDiscovery?.dispose()
       management?.close?.()
       try {
-        await controller?.dispose()
+        try {
+          await remoteQueue?.close()
+        } finally {
+          await controller?.dispose()
+        }
       } finally {
         try {
           await remote?.close()
@@ -286,20 +290,7 @@ export async function prepareNativeSubmissionBootstrap(
     complete(activation, codexHome, completeOptions = {}) {
       if (closePromise !== undefined) return Promise.reject(new Error('Native submission bootstrap was closed'))
       completion ??= (async () => {
-        let priorStageAt = performance.now()
-        let priorStage: string | undefined
-        const reportStage = (stage: NativeSubmissionCompletionStage): void => {
-          try {
-            const now = performance.now()
-            if (priorStage) {
-              diagnostic({ event: 'startup-stage-end', phase: priorStage, elapsedMs: Math.round(now - priorStageAt) })
-            }
-            diagnostic({ event: 'startup-stage-start', phase: stage })
-            priorStage = stage
-            priorStageAt = now
-            completeOptions.onStage?.(stage)
-          } catch { /* Diagnostics must not change native submission startup. */ }
-        }
+        const reportStage = nativeSubmissionStageReporter(completeOptions.onStage)
         reportStage('native-submission-completion-start')
         const clientScope = completeOptions.nativeClientScope ?? completeOptions.managedCatalog
         if (
@@ -767,6 +758,17 @@ export async function prepareNativeSubmissionBootstrap(
           invoke: input => control.invokeTask(input),
         })
         cdp.bindController(controller)
+        if (remote) {
+          remoteQueue = nativeRemoteQueueComposition({
+            directory: path.join(codexHome, '.cordisx-remote-queue'),
+            remote,
+            cdp,
+            control,
+            controller,
+            source: providerSources.source,
+            validate: providerSources.validate,
+          })
+        }
         terminalProviderDisplays = () => cdp.providerDisplays()
         if (completeOptions.managedCatalog !== undefined) {
           const managedHome = completeOptions.managedCatalog

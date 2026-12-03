@@ -155,6 +155,31 @@ async function fixture(options: { reasoning?: boolean } = {}) {
 }
 
 describe('remote native provider consumer over private management RPC', () => {
+  it('exposes a queue owner only for a current explicitly pinned owner and catalog', async () => {
+    const f = await fixture()
+    expect(f.client.queueOwner(selection)).toBeUndefined()
+    const owner = {
+      pid: process.pid,
+      processStartedAt: (await processStartIdentity(process.pid))!,
+      generation: 'original-generation',
+    }
+    const pinned = new RemoteTerminalProviderClient({ ...f.source, expectedOwner: owner })
+    cleanups.push(() => pinned.close())
+    await pinned.refresh()
+    const initial = pinned.queueOwner(selection)
+    expect(initial?.id).toMatch(/^[0-9a-f]{64}$/u)
+    expect(initial?.generation).toMatch(/^[0-9a-f]{64}$/u)
+    await pinned.refresh()
+    expect(pinned.queueOwner(selection)).toEqual(initial)
+    pinned.suspend()
+    expect(pinned.queueOwner(selection)).toBeUndefined()
+    await pinned.reconnect(owner)
+    expect(pinned.queueOwner(selection)).toEqual(initial)
+    f.removeModel()
+    await pinned.refresh()
+    expect(pinned.queueOwner(selection)).toBeUndefined()
+  })
+
   it('retires old leases and stale reads before binding to the verified replacement owner', async () => {
     const f = await fixture()
     const lease = await f.client.prepare(selection)

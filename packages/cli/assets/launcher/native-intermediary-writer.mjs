@@ -16,6 +16,7 @@ export function createNativeIntermediaryWriter(input) {
         } catch {}
         if (message?.method === 'initialize') input.initializing(message)
         if (message) {
+          if (input.queueGate && !input.queueGate.permits(message, logicalLease, logicalSourceThreadId)) throw blocked()
           input.fence.enter(message, logicalLease, logicalSourceThreadId)
           entered = true
         }

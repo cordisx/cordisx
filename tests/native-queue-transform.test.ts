@@ -1,0 +1,131 @@
+import { runInNewContext } from 'node:vm'
+import { describe, expect, it, vi } from 'vitest'
+import { analyzeNativeSubmissionTransforms } from '../packages/cli/src/launcher/native-submission-structure.js'
+import { resources } from './fixtures/native-submission-structure.js'
+
+const queuedResource = {
+  url: 'app://-/assets/local-queue.js',
+  source: `
+    async function enqueue(manager,thread,context,newId) {
+      return await ((fn)=>fn(context))(next=>manager.sendMessage({
+        conversationId:thread,message:{id:newId(),text:next.input,context:next,
+          responsesapiClientMetadata:{client_type:'desktop_app'},threadAccess:'local',createdAt:1}
+      }));
+    }
+    globalThis.enqueue=enqueue;
+  `,
+}
+const preparedResource = {
+  url: 'app://-/assets/prepared-queue.js',
+  source: `
+    async function enqueue(manager,thread,context,newId) {
+      const prepared={id:newId(),text:context.input,context,
+        responsesapiClientMetadata:{client_type:'desktop_app'},threadAccess:'local',createdAt:1};
+      return await ((fn)=>fn(context))(async next=>manager.sendMessage({
+        conversationId:thread,message:{...prepared,requiresExistingOwner:false,text:next.input,context:{...next}},
+        acceptLocally:false,options:{}
+      }));
+    }
+    globalThis.enqueue=enqueue;
+  `,
+}
+
+function runtime(
+  admit: boolean,
+  bind?: (input: any) => Promise<unknown>,
+  kind: 'queue' | 'steer' = 'queue',
+  resource = queuedResource,
+) {
+  const source = [...resources(), resource]
+  const world: Record<string, any> = {
+    updateModel: async () => true,
+    __cordisxNativeSubmitHook: async () =>
+      admit ? { allow: true, queueAdmission: 'temporary-admission-123', queueKind: kind } : {
+        allow: true,
+      },
+    ...(bind ? { __cordisxNativeQueueBind: bind } : {}),
+  }
+  for (const transform of analyzeNativeSubmissionTransforms(source).transforms) {
+    runInNewContext(transform.transform(source.find(item => item.url === transform.url)!.source).source, world)
+  }
+  const send = vi.fn(async (request: any) => request)
+  const submit = () =>
+    world.submit({
+      clearStopTurnConfirmation: () => undefined,
+      submitTarget: { type: 'local' },
+      isResponseInProgress: true,
+      conversationId: 'thread',
+      options: { input: 'message', followUpSubmitAction: kind },
+    })
+  return { world, send, submit }
+}
+
+describe('native local queue carrier', () => {
+  it('binds the final native queue identity before passing a forced-local row to its owner', async () => {
+    const bind = vi.fn(async () => 'issued-queue-ticket-123456')
+    const run = runtime(true, bind)
+    const context = await run.submit()
+    expect(context.__cordisxQueueAdmission).toBe('temporary-admission-123')
+    const request = await run.world.enqueue({ sendMessage: run.send }, 'thread', context, () => 'actual-row-id')
+    expect(bind).toHaveBeenCalledOnce()
+    expect(bind.mock.calls[0]![0]).toMatchObject({
+      threadId: 'thread',
+      queueId: 'actual-row-id',
+      text: 'message',
+      admission: 'temporary-admission-123',
+    })
+    expect(request.message).toMatchObject({
+      id: 'actual-row-id',
+      context: { requiresLocalPreparation: true },
+      responsesapiClientMetadata: {
+        client_type: 'desktop_app',
+        'cordisx.queue_intent': 'issued-queue-ticket-123456',
+      },
+    })
+    expect(request.message.context).not.toHaveProperty('__cordisxQueueAdmission')
+    expect(run.send).toHaveBeenCalledOnce()
+  })
+
+  it('leaves ordinary sends untouched and prevents an unbound queue from reaching the native owner', async () => {
+    const ordinary = runtime(false)
+    const context = await ordinary.submit()
+    await ordinary.world.enqueue({ sendMessage: ordinary.send }, 'thread', context, () => 'ordinary-row')
+    expect(ordinary.send).toHaveBeenCalledOnce()
+    expect(ordinary.send.mock.calls[0]![0].message.context).not.toHaveProperty('requiresLocalPreparation')
+
+    const invalid = runtime(true, async () => undefined)
+    const queued = await invalid.submit()
+    await expect(invalid.world.enqueue({ sendMessage: invalid.send }, 'thread', queued, () => 'row'))
+      .rejects.toThrow('Queue admission rejected')
+    expect(invalid.send).not.toHaveBeenCalled()
+  })
+
+  it('does not start a remote queue when the carrier is unavailable', async () => {
+    const run = runtime(true, async () => 'issued-queue-ticket-123456')
+    run.world.__cordisxNativeQueueCarrierReady = false
+    expect(await run.submit()).toBeUndefined()
+  })
+
+  it('carries an immediate follow-up without forcing it into the local queue', async () => {
+    const bind = vi.fn(async () => 'issued-steer-ticket-123456')
+    const run = runtime(true, bind, 'steer')
+    const context = await run.submit()
+    const request = await run.world.enqueue({ sendMessage: run.send }, 'thread', context, () => 'steer-row-id')
+    expect(bind).toHaveBeenCalledOnce()
+    expect(request.message.context).not.toHaveProperty('requiresLocalPreparation')
+    expect(request.message.context).not.toHaveProperty('__cordisxQueueKind')
+    expect(request.message.responsesapiClientMetadata['cordisx.queue_intent']).toBe('issued-steer-ticket-123456')
+  })
+
+  it('binds an immediate follow-up when Desktop spreads a prepared message into its coordinator', async () => {
+    const bind = vi.fn(async () => 'issued-steer-ticket-123456')
+    const run = runtime(true, bind, 'steer', preparedResource)
+    const context = await run.submit()
+    const request = await run.world.enqueue({ sendMessage: run.send }, 'thread', context, () => 'prepared-row-id')
+    expect(bind).toHaveBeenCalledOnce()
+    expect(bind.mock.calls[0]![0]).toMatchObject({ threadId: 'thread', queueId: 'prepared-row-id', text: 'message' })
+    expect(request.message.context).not.toHaveProperty('__cordisxQueueAdmission')
+    expect(request.message.context).not.toHaveProperty('requiresLocalPreparation')
+    expect(request.message.responsesapiClientMetadata['cordisx.queue_intent']).toBe('issued-steer-ticket-123456')
+  })
+})

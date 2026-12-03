@@ -91,9 +91,12 @@ export interface NativeProviderSelectionCommandChannel extends Partial<CatalogMa
     input: Readonly<{
       scope: NativeSubmissionScope
       action: NormalizedNativeSubmissionAction
+      queueTextDigest?: string
+      queuePayloadDigest?: string
     }>,
   ): Promise<
     | Readonly<{ status: 'pass-through' }>
+    | Readonly<{ status: 'allow-queue'; queueAdmission: string; kind: 'queue' | 'steer' }>
     | Readonly<{ status: 'allow-logical-turn'; operationToken: string }>
     | Readonly<
       {
@@ -150,6 +153,17 @@ export interface NativeProviderSelectionCommandChannel extends Partial<CatalogMa
     | Readonly<{ status: 'reject'; reason: string; projection?: NativeProviderSelectionProjection }>
   >
   submissionCancel(input: Readonly<{ scope: NativeSubmissionScope; id: string }>): Promise<unknown>
+  queueBind?(
+    input: Readonly<{
+      scope: NativeSubmissionScope
+      admission: string
+      threadId: string
+      queueId: string
+      payloadDigest: string
+      textDigest: string
+      contextDigest: string
+    }>,
+  ): Promise<string | undefined>
 }
 
 export interface NativeProviderSelectionOwner {
@@ -172,6 +186,8 @@ export type NativeSubmitHookResult =
     {
       allow: true
       operationToken?: string
+      queueAdmission?: string
+      queueKind?: 'queue' | 'steer'
       reasoningEffort?: ModelReasoningEffort
       serviceTier?: 'priority' | 'default'
       continuation?: NativeProviderContinuation

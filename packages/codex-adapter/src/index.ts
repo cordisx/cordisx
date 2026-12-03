@@ -41,6 +41,7 @@ export const bundle: AdapterBundle = {
     ['startWithoutFirstTurn', 'onBeforeWorktreeCreate'],
     ['browser-use-session-route-capture', 'addStreamRoleStateCallback'],
     ['sideConversationParentNavigationPath', 'attachToSource'],
+    ['sendQueuedMessageNow', 'responsesapiClientMetadata', 'editPosition'],
   ],
   modules: [
     {

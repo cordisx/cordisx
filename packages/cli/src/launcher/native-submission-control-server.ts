@@ -24,77 +24,10 @@ import { callConfiguredProvider, type ConfiguredProviderPreparation } from './na
 import { nativeAccountBridge } from '../../assets/launcher/native-owner-account.mjs'
 import { createNativeSessionListeners } from './native-session-listeners.js'
 import type { NativeBridgeMethod } from './native-bridge-methods.js'
+import { nativeQueueControl } from './native-queue-control.js'
+import type { NativeSubmissionControlServer } from './native-submission-control-contracts.js'
+export type { NativeSubmissionControlServer } from './native-submission-control-contracts.js'
 export type { NativeBridgeMethod } from './native-bridge-methods.js'
-
-// Requests stay small; authenticated native responses may contain history.
-export interface NativeSubmissionControlServer {
-  readonly socketPath: string
-  readonly nonce: string
-  readonly existingThread: NativeExistingThreadSwitch
-  switchAgentThread(
-    input: Readonly<{
-      threadId: string
-      providerId: string
-      model: string
-      configOverrides: Readonly<Record<string, unknown>>
-    }>,
-  ): Promise<void>
-  isThreadIdle(threadId: string): Promise<boolean>
-  acquireLogicalFence(threadId: string): Promise<string | undefined>
-  releaseLogicalFence(threadId: string, lease: string): Promise<boolean>
-  restoreLogicalFences(revision: number, sources: readonly string[]): Promise<boolean>
-  bindLogicalFenceOwner(owner: ProfileLogicalConversationOwner): void
-  bindLogicalHandoffPermits(permits: ChannelLogicalHandoffPermits): void
-  logicalHandoffReady(): boolean
-  createFencedLogicalDestination(
-    method: 'thread/start' | 'thread/fork',
-    params: Readonly<Record<string, unknown>>,
-    sourceThreadId: string,
-    logicalFenceLease: string,
-    configuredProviderOverrides?: Readonly<Record<string, unknown>>,
-  ): Promise<Readonly<{ result: unknown; destinationLease: string }>>
-  /** One allowlisted method on the desktop's own app-server; see `native-app-server-protocol.mjs`. */
-  nativeRequest(
-    method: NativeBridgeMethod,
-    params: Readonly<Record<string, unknown>>,
-    configuredProviderOverrides?: Readonly<Record<string, unknown>>,
-    logicalFenceLease?: string,
-  ): Promise<unknown>
-  /** An opaque digest only; native account records do not cross this bridge. */
-  nativeOwnerIdentity(): Promise<string | undefined>
-  /** Sanitized routing and identity digests only; no native credentials or profile details. */
-  nativeRecoveryAccount(): Promise<unknown>
-  bindSourceConfigurationReader(
-    read: (
-      threadId: string,
-    ) => Promise<import('./native-source-configuration.js').NativeSourceConfiguration | undefined>,
-  ): void
-  bindConfiguredProvider(prepare: ConfiguredProviderPreparation): void
-  bindManagedModelList(read: (input: NativeManagedModelListRequest) => Promise<unknown | undefined>): void
-  bindUnmarkedProviderGuard(guard: (input: { threadId?: string; providerId?: string }) => Promise<boolean>): void
-  bindController(controller: NativeSubmissionController): void
-  bindTaskRouting(routing: NativeAgentTaskRouting): void
-  bindChatExecution(preferences: ChatExecutionPreferences): void
-  bindLogicalHistory(handler: (params: unknown) => Promise<unknown>): void
-  bindLogicalTurns(authority: DesktopLogicalTurnAuthority): void
-  subscribeNativeApprovals(listener: (event: Record<string, unknown>) => void): () => void
-  subscribeSessionEvents(listener: (event: Record<string, unknown>) => void): () => void
-  respondSessionRequest(input: Record<string, unknown>): Promise<unknown>
-  subscribeContinuationEvents(listener: (method: string, params: unknown) => void): () => void
-  respondNativeApproval(input: Record<string, unknown>): Promise<unknown>
-  invokeCodexTool(
-    input: {
-      tool: string
-      sourceThreadId: string
-      sourceTurnId?: string | undefined
-      arguments: Record<string, unknown>
-    },
-  ): Promise<unknown>
-  invokeTask(
-    input: { callId: string; sourceThreadId: string; sourceTurnId: string; arguments: Record<string, unknown> },
-  ): Promise<unknown>
-  close(): Promise<void>
-}
 
 /** Private launch-scoped transport. No renderer-supplied scope crosses this boundary. */
 export async function startNativeSubmissionControlServer(
@@ -125,6 +58,7 @@ export async function startNativeSubmissionControlServer(
   let readManagedModelList: ((input: NativeManagedModelListRequest) => Promise<unknown | undefined>) | undefined
   let unmarkedGuard: ((input: { threadId?: string; providerId?: string }) => Promise<boolean>) | undefined
   let controller: NativeSubmissionController | undefined
+  const queueControl = nativeQueueControl()
   let taskRouting: NativeAgentTaskRouting | undefined
   let chatExecution: ChatExecutionPreferences | undefined
   let logicalHistory: ((params: unknown) => Promise<unknown>) | undefined
@@ -279,6 +213,7 @@ export async function startNativeSubmissionControlServer(
     socket.setEncoding('utf8')
     socket.on('error', () => socket.destroy())
     socket.on('close', () => {
+      if (authenticated) void queueControl.disconnected().catch(() => undefined)
       diagnostic({ event: 'native-control-peer-closed', requestRef: peerRef, verified: authenticated, aborted: closed })
       clearTimeout(authTimer)
       for (const [resumeToken, lease] of forkLeases) {
@@ -481,7 +416,8 @@ export async function startNativeSubmissionControlServer(
       }
       if (
         value.type === 'execution-prepare' || value.type === 'execution-complete' || value.type === 'execution-abandon'
-        || value.type === 'execution-uncertain'
+        || value.type === 'execution-uncertain' || value.type === 'execution-queue-pin'
+        || value.type === 'execution-queue-unpin'
       ) {
         if (!authenticated || active >= 32) throw new Error('Control unavailable')
         active++
@@ -511,6 +447,20 @@ export async function startNativeSubmissionControlServer(
           await write(socket, { id: value.id, ok: true, value: allowed })
         } catch {
           await write(socket, { id: value.id, ok: true, value: false })
+        } finally {
+          active--
+          activeIds.delete(value.id)
+        }
+        return
+      }
+      if (['queue-reserve', 'queue-authorize', 'queue-abandon', 'queue-complete'].includes(String(value.type))) {
+        if (!authenticated || !peerReady || active >= 32) throw new Error('Control unavailable')
+        active++
+        activeIds.add(value.id)
+        try {
+          await write(socket, { id: value.id, ok: true, value: await queueControl.handle(value) })
+        } catch {
+          await write(socket, { id: value.id, ok: false })
         } finally {
           active--
           activeIds.delete(value.id)
@@ -871,6 +821,10 @@ export async function startNativeSubmissionControlServer(
     async isThreadIdle(threadId: string) {
       return await callPeer({ type: 'idle', threadId }) === true
     },
+    async remoteThreadRoute(threadId: string, providerId: string) {
+      if (!valid(threadId) || !valid(providerId, 128)) return false
+      return await callPeer({ type: 'queue-route', threadId, providerId }) === true
+    },
     async acquireLogicalFence(threadId: string) {
       if (!valid(threadId)) throw new Error('Invalid native thread')
       const lease = await callPeer({ type: 'logical-fence-begin', threadId })
@@ -960,6 +914,7 @@ export async function startNativeSubmissionControlServer(
       if (controller) throw new Error('Native controller already bound')
       controller = value
     },
+    bindQueueAuthority: queueControl.bind,
     async close() {
       closePromise ??= (async () => {
         closed = true

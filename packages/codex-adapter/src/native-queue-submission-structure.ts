@@ -1,0 +1,69 @@
+import { member, properties, type SyntaxNode, visitSyntax } from './native-source-structure.js'
+
+interface QueuePlan {
+  readonly ast: SyntaxNode
+  readonly capabilities: string[]
+  text(node: SyntaxNode): string
+  insert(at: number, text: string): void
+  replace(node: SyntaxNode, text: string): void
+  claimCapability(capability: string, fn: SyntaxNode): void
+}
+
+/**
+ * Bind a queued Send only after the native composer has chosen its final row ID.
+ * The optional hook is used only when the composer already obtained a queued
+ * admission. Normal native sends and providers stay on their original path.
+ */
+export function queueLocalSubmission(plan: QueuePlan): void {
+  const matches: { call: SyntaxNode; argument: SyntaxNode; callback: SyntaxNode }[] = []
+  visitSyntax(plan.ast, (node, parents) => {
+    if (node.type !== 'CallExpression' || !member(node.callee, 'sendMessage')) return
+    const argument = node.arguments[0]
+    const request = properties(argument)
+    const message = request.get('message')
+    if (!request.has('conversationId') || message?.type !== 'ObjectExpression') return
+    const fields = properties(message)
+    const explicit = ['id', 'text', 'context', 'responsesapiClientMetadata', 'threadAccess', 'createdAt']
+      .every(key => fields.has(key))
+    // Newer Desktop prepares a complete message first, then spreads it into
+    // the coordinator request while replacing its context and text.
+    const prepared = ['requiresExistingOwner', 'text', 'context'].every(key => fields.has(key))
+      && message.properties.some((property: SyntaxNode) => property.type === 'SpreadElement')
+      && request.has('acceptLocally') && request.has('options')
+    if (!explicit && !prepared) return
+    const callback = parents.findLast(parent =>
+      /^(?:FunctionExpression|FunctionDeclaration|ArrowFunctionExpression)$/u.test(parent.type)
+    )
+    if (callback?.type !== 'ArrowFunctionExpression' || callback.generator || callback.params.length !== 1) return
+    matches.push({ call: node, argument, callback })
+  })
+  if (matches.length === 0) return
+  // This is an optional capability. An unsupported native build must retain
+  // ordinary Send while queued remote requests remain fenced.
+  if (matches.length !== 1) return
+  const { argument, callback } = matches[0]!
+  if (!callback.async) plan.insert(callback.start, 'async ')
+  plan.replace(
+    argument,
+    `await (async __cxQueueRequest=>{
+      const __cxMessage=__cxQueueRequest?.message;
+      const __cxAdmission=__cxMessage?.context?.__cordisxQueueAdmission;
+      const __cxKind=__cxMessage?.context?.__cordisxQueueKind;
+      if(__cxAdmission===void 0)return __cxQueueRequest;
+      if(!['queue','steer'].includes(__cxKind))throw new Error('Queue kind unavailable');
+      if(typeof globalThis.__cordisxNativeQueueBind!=='function')throw new Error('Queue admission unavailable');
+      const __cxTicket=await globalThis.__cordisxNativeQueueBind({
+        threadId:__cxQueueRequest.conversationId,queueId:__cxMessage.id,
+        text:__cxMessage.text,context:__cxMessage.context,metadata:__cxMessage.responsesapiClientMetadata,admission:__cxAdmission
+      });
+      if(typeof __cxTicket!=='string'||__cxTicket.length<16||__cxTicket.length>256||/[\\0\\r\\n]/u.test(__cxTicket))
+        throw new Error('Queue admission rejected');
+      const {__cordisxQueueAdmission:__cxUnused,__cordisxQueueKind:__cxUnusedKind,...__cxContext}=__cxMessage.context;
+      return {...__cxQueueRequest,message:{...__cxMessage,
+        context:{...__cxContext,...(__cxKind==='queue'?{requiresLocalPreparation:true}:{})},
+        responsesapiClientMetadata:{...__cxMessage.responsesapiClientMetadata,'cordisx.queue_intent':__cxTicket}}};
+    })(${plan.text(argument)})`,
+  )
+  plan.capabilities.push('queue-local-submission')
+  plan.claimCapability('queue-local-submission', callback)
+}

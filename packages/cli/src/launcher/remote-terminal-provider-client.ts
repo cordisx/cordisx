@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import {
   connectExistingTerminalProvider,
   type ExistingTerminalProviderSource,
@@ -12,6 +12,8 @@ import { nativeManagedModelList, type NativeManagedModelListRequest } from './na
 export interface RemotePreparedProvider {
   readonly provider: Readonly<Record<string, unknown>>
   readonly serviceGeneration: string
+  /** Absent for older owners; delayed queue dispatch cannot rely on it. */
+  readonly serviceFingerprint?: string
   validate(): Promise<boolean>
   dispose(): Promise<void>
 }
@@ -69,6 +71,7 @@ export class RemoteTerminalProviderClient {
   #epoch = 0
   #revision = 0
   #suspended = false
+  #verifiedOwner: ExistingTerminalProviderSource['expectedOwner']
 
   constructor(
     private readonly source: ExistingTerminalProviderSource,
@@ -77,6 +80,7 @@ export class RemoteTerminalProviderClient {
       readonly now?: () => number
     } = {},
   ) {
+    this.#verifiedOwner = source.expectedOwner
     this.#request = (options.connect ?? connectExistingTerminalProvider)(source)
     void this.refresh().catch(() => undefined)
     this.#poll = setInterval(() => {
@@ -94,6 +98,20 @@ export class RemoteTerminalProviderClient {
   }
   catalog = async () => this.#providers
   owns = (providerId: string) => this.#known.has(providerId)
+  /** A queue must be pinned to an attested owner and current catalog, not a lease ID. */
+  queueOwner = (selection: { providerId: string; model: string }) => {
+    const pinned = this.#verifiedOwner
+    const provider = this.#providers.find(entry => entry.providerId === selection.providerId)
+    if (
+      this.#closed || this.#suspended || this.#state !== 'available' || !pinned || !provider
+      || !provider.models.some(model => model.id === selection.model)
+    ) return undefined
+    const hash = (value: unknown) => createHash('sha256').update(JSON.stringify(value)).digest('hex')
+    return {
+      id: hash(['cordisx-queue-owner-id-v1', pinned.pid, pinned.processStartedAt]),
+      generation: hash(['cordisx-queue-owner-generation-v1', pinned.generation, provider]),
+    }
+  }
   subscribe = (listener: () => void) => {
     this.#listeners.add(listener)
     return () => {
@@ -209,6 +227,7 @@ export class RemoteTerminalProviderClient {
     if (this.#closed) return
     this.#epoch++
     this.#suspended = true
+    this.#verifiedOwner = undefined
     this.#providers = []
     this.#startup = undefined
     this.#state = 'unavailable'
@@ -234,6 +253,7 @@ export class RemoteTerminalProviderClient {
     try {
       await this.refresh()
       if (this.#closed || this.#epoch !== epoch) throw new Error('Remote provider reconnect superseded')
+      this.#verifiedOwner = expectedOwner
     } catch (error) {
       if (this.#epoch === epoch) this.suspend()
       throw error
@@ -328,6 +348,9 @@ export class RemoteTerminalProviderClient {
         provider,
         // The original authority checks its actual service generation on every renew.
         serviceGeneration: `remote-${result.leaseId}`,
+        ...(/^[0-9a-f]{64}$/u.test(result.serviceFingerprint ?? '')
+          ? { serviceFingerprint: result.serviceFingerprint }
+          : {}),
         validate: renew,
         dispose: async () => {
           if (retired) return

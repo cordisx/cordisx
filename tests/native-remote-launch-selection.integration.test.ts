@@ -5,10 +5,12 @@ import path from 'node:path'
 import { expect, it, vi } from 'vitest'
 import { processStartIdentity } from '../packages/cli/src/cli/supervisor-state.js'
 import { createDefaultHomeConfig } from '../packages/cli/src/config/home-config.js'
+import { NativeQueueAuthority } from '../packages/cli/assets/launcher/native-queue-authority.mjs'
 import { startPluginManagementRpcServer } from '../packages/cli/src/launcher/management-rpc.js'
 import { prepareNativeSubmissionBootstrap } from '../packages/cli/src/launcher/native-submission-composition.js'
 import type { PluginManagementService } from '../packages/cli/src/management/service.js'
 import { bundle } from './fixtures/native-app-bundle.js'
+import { harness as channelHarness } from './fixtures/native-submission-channel-harness.js'
 
 it.skipIf(process.platform !== 'darwin')(
   'waits for a service-owned model before accepting its launch selection',
@@ -84,6 +86,37 @@ it.skipIf(process.platform !== 'darwin')(
           kind: 'list',
           providers: [{ providerId: 'owner-provider', models: [{ id: 'owner-model' }] }],
         })
+        // Exercise the real bootstrap and remote catalog, while replacing only
+        // the native thread check (covered by the queue authority tests).
+        const prepare = vi.spyOn(NativeQueueAuthority.prototype, 'prepare').mockResolvedValue({
+          admission: 'a'.repeat(43),
+          expiresAt: Date.now() + 60_000,
+        })
+        const channel = await channelHarness({ authority: composition.installation.authority })
+        try {
+          const scope = { ...channel.draft, threadId: 'fixture-thread', composerId: 'fixture-composer' }
+          channel.setLive(scope)
+          await channel.channel.selectionRead({
+            scope,
+            effective: { providerId: 'owner-provider', model: 'owner-model' },
+          })
+          const queued = await channel.channel.submissionPrepare({
+            scope,
+            action: {
+              operationId: 'fixture-action',
+              operationGeneration: 1,
+              intent: 'steer',
+              threadId: scope.threadId,
+            },
+            queueTextDigest: 'a'.repeat(64),
+            queuePayloadDigest: 'b'.repeat(64),
+          })
+          expect(queued).toMatchObject({ status: 'allow-queue', kind: 'steer', queueAdmission: 'a'.repeat(43) })
+          expect(prepare).toHaveBeenCalledOnce()
+        } finally {
+          await channel.installed.dispose()
+          prepare.mockRestore()
+        }
         const status = await composition.codex!('integration_status', { app: 'codex' }) as {
           status: string
           value: { problems: { area: string }[] }

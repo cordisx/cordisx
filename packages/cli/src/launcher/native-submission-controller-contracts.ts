@@ -289,6 +289,14 @@ export interface NativeSubmissionController {
   completeThreadResume(
     input: Readonly<{ threadId: string; resumeToken: string; succeeded: boolean; createdThreadId?: string }>,
   ): Promise<boolean>
+  validateRemoteBinding(
+    input: Readonly<{
+      threadId: string
+      providerId: string
+      model: string
+      serviceFingerprint: string
+    }>,
+  ): Promise<boolean>
   cancel(input: Readonly<{ scope: NativeSubmissionScope; id: string }>): Promise<boolean>
   releaseScope(scope: NativeSubmissionScope): Promise<void>
   releaseThread(threadId: string): Promise<void>

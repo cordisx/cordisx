@@ -1,9 +1,11 @@
 import type { NativeSubmissionOrchestratorDescriptor } from './adapter/native-submission-action-normalizer.js'
 import type { NativeProviderSelectionClient, NativeSubmissionScope } from './native-provider-selection-client.js'
 import { createNativeContinuationCompletion, type NativeContinuationOwner } from './native-provider-continuation.js'
+import { sameNativeSubmissionScope } from './native-provider-read-admission.js'
 
 interface ComposerSubmission extends NativeContinuationOwner {
   submit: NativeProviderSelectionClient['submitHook']
+  bindQueue?: NativeProviderSelectionClient['bindQueue']
   serviceTier(): 'priority' | 'default' | undefined
   sourceConfiguration?():
     | Readonly<{ providerId: string; model: string; reasoningEffort: string; serviceTier: 'priority' | null }>
@@ -43,6 +45,7 @@ interface SubmissionAuthority {
 }
 type NativePage = typeof globalThis & {
   __cordisxNativeSubmitHook?: Hook
+  __cordisxNativeQueueBind?: NativeProviderSelectionClient['bindQueue']
   __cordisxNativeSubmissionAuthority?: SubmissionAuthority
   __cordisxNativeServiceTierOverride?: 'priority' | 'default'
 }
@@ -50,6 +53,10 @@ type NativePage = typeof globalThis & {
 /** Renderer-local dispatcher; each composer retains its own authoritative selection and lifetime. */
 const owners = new Set<ComposerSubmission>()
 const continuations = createNativeContinuationCompletion()
+const queueAdmissions = new Map<
+  string,
+  { owner: ComposerSubmission; scope: NativeSubmissionScope; expiresAt: number }
+>()
 let restore: (() => void) | undefined
 
 function liveOwners(): ComposerSubmission[] {
@@ -91,10 +98,30 @@ const submit: Hook = async descriptor => {
     ? { ...result, ...(serviceTier === undefined ? {} : { serviceTier }) }
     : result
   if (admitted.allow) {
+    if (admitted.queueAdmission !== undefined) {
+      const scope = owner.snapshot().scope
+      for (const [id, value] of queueAdmissions) if (value.expiresAt <= Date.now()) queueAdmissions.delete(id)
+      if (
+        !scope.threadId || !owner.bindQueue || queueAdmissions.size >= 64
+        || queueAdmissions.has(admitted.queueAdmission)
+      ) return { allow: false }
+      queueAdmissions.set(admitted.queueAdmission, { owner, scope, expiresAt: Date.now() + 120_000 })
+    }
     continuations.admitted(owner, admitted)
     owner.creationAdmitted?.(admitted, descriptor)
   }
   return admitted
+}
+
+const bindQueue: NonNullable<NativePage['__cordisxNativeQueueBind']> = async input => {
+  const admission = queueAdmissions.get(input.admission)
+  queueAdmissions.delete(input.admission)
+  if (
+    !admission || admission.expiresAt <= Date.now() || !owners.has(admission.owner)
+    || !admission.owner.composer()?.isConnected || input.threadId !== admission.scope.threadId
+    || !sameNativeSubmissionScope(admission.owner.snapshot().scope, admission.scope)
+  ) return undefined
+  return await admission.owner.bindQueue?.(input)
 }
 
 function sourceSnapshot(owner: ComposerSubmission | undefined) {
@@ -120,16 +147,22 @@ export function registerNativeComposerSubmission(owner: ComposerSubmission): () 
   const page = globalThis as NativePage
   if (owners.size === 0) {
     const previousHook = page.__cordisxNativeSubmitHook
+    const previousQueueBind = page.__cordisxNativeQueueBind
     const previousAuthority = page.__cordisxNativeSubmissionAuthority
     const previousTier = page.__cordisxNativeServiceTierOverride
     const restoreContinuations = continuations.install()
     page.__cordisxNativeSubmitHook = submit
+    page.__cordisxNativeQueueBind = bindQueue
     page.__cordisxNativeSubmissionAuthority = authority
     restore = () => {
       restoreContinuations()
       if (page.__cordisxNativeSubmitHook === submit) {
         if (previousHook) page.__cordisxNativeSubmitHook = previousHook
         else delete page.__cordisxNativeSubmitHook
+      }
+      if (page.__cordisxNativeQueueBind === bindQueue) {
+        if (previousQueueBind) page.__cordisxNativeQueueBind = previousQueueBind
+        else delete page.__cordisxNativeQueueBind
       }
       if (page.__cordisxNativeSubmissionAuthority === authority) {
         if (previousAuthority) page.__cordisxNativeSubmissionAuthority = previousAuthority
@@ -150,6 +183,7 @@ export function registerNativeComposerSubmission(owner: ComposerSubmission): () 
     if (disposed) return
     disposed = true
     continuations.release(owner)
+    for (const [id, admission] of queueAdmissions) if (admission.owner === owner) queueAdmissions.delete(id)
     owners.delete(owner)
     if (owners.size === 0) {
       restore?.()

@@ -14,7 +14,6 @@ import { missingManagedProvider, nativeProviderFailure } from './native-provider
 import { preparedSwitchResumeSucceeded, reconcileNativeSwitch, switchNativeThread } from './native-thread-switch.mjs'
 import { createNativeProviderContinuation, dispatchNativeSelectionMutation } from './native-provider-continuation.mjs'
 import { inheritNativeFork } from './native-session-fork.mjs'
-import { readNativeLines } from './native-json-lines.mjs'
 import { createNativeChatControl } from './native-chat-control.mjs'
 import { createNativeExecutionForward } from './native-execution-forward.mjs'
 import { dispatchNativeSessionResponse } from './native-session-responses.mjs'
@@ -28,6 +27,8 @@ import { NativeLogicalDestinationReservations } from './native-logical-destinati
 import { createLogicalTurnEvents } from './native-logical-turn-events.mjs'
 import { prepareManagedNativeDispatch } from './native-managed-dispatch.mjs'
 import { createNativeIntermediaryWriter } from './native-intermediary-writer.mjs'
+import { createNativeQueueGate, dispatchNativeQueue, nativeQueueResponse } from './native-queue-dispatch.mjs'
+import { createNativePrivateCalls } from './native-private-calls.mjs'
 import {
   dispatchLogicalFence,
   forwardWithLogicalFence,
@@ -76,6 +77,13 @@ const switchReconciliations = new NativeRequestTracker()
 let lifecycleUncertain = false
 const recoveringTurns = new Set()
 const cancelledRecovery = new Set()
+const switching = new Set()
+const queueGate = createNativeQueueGate({
+  logicalWriteFence,
+  switching,
+  recoveringTurns,
+  lifecyclePending: threadId => lifecyclePending(threadId),
+})
 const firstTurns = new Map()
 const agentFirstTurns = new Map()
 const privatePrefix = `cordisx-private-${nonce}-`
@@ -182,6 +190,7 @@ const lifecyclePending = threadId =>
   || [...lifecycleCalls.values()].includes(threadId)
 let logicalHandoffGuard = false
 const write = createNativeIntermediaryWriter({
+  queueGate,
   nativeStream: () => nativeTransport.stdin,
   fence: logicalWriteFence,
   initializing: message => {
@@ -193,13 +202,13 @@ const write = createNativeIntermediaryWriter({
   controlCall,
 })
 
-function rejectAll(calls) {
-  for (const call of calls.values()) {
-    clearTimeout(call.timer)
-    call.reject(new Error('Native transport closed'))
-  }
-  calls.clear()
-}
+const { call, readLines, rejectAll, settle } = createNativePrivateCalls({
+  closed: () => closed,
+  nextId: () => `${privatePrefix}${++sequence}`,
+  write,
+  stop,
+})
+
 function stop(reason = 'transport-closed') {
   if (closed) return
   turnDiagnostics.close()
@@ -228,23 +237,6 @@ function stop(reason = 'transport-closed') {
   nativeTransport.stdin.destroy()
   nativeTransport.close()
   if (child.exitCode === null) child.kill('SIGTERM')
-}
-function call(stream, calls, request, timeout = 30_000, beforeSend, logicalLease, logicalSourceThreadId) {
-  if (closed || calls.size >= 32) return Promise.reject(new Error('Native transport unavailable'))
-  const id = `${privatePrefix}${++sequence}`
-  beforeSend?.(id)
-  return new Promise((resolve, reject) => {
-    const settle = (error, value) => {
-      const current = calls.get(id)
-      if (!current) return
-      calls.delete(id)
-      clearTimeout(current.timer)
-      error ? reject(error) : resolve(value)
-    }
-    const timer = setTimeout(() => settle(new Error('Native transport timeout')), timeout)
-    calls.set(id, { resolve, reject, timer })
-    void write(stream, { ...request, id }, logicalLease, logicalSourceThreadId).catch(error => settle(error))
-  })
 }
 async function nativeCall(method, params, logicalLease, reserveDestination = false, logicalSourceThreadId) {
   const prepared = await chatControl.prepare(method, params)
@@ -288,25 +280,6 @@ async function nativeCall(method, params, logicalLease, reserveDestination = fal
 }
 const reconcileSwitch = (message, expected, hostAdmitted = false) =>
   reconcileNativeSwitch(message, expected, { uncertainSwitches, lifecycleUncertain, lifecycleCalls }, hostAdmitted)
-function settle(calls, message, isControl) {
-  const pending = calls.get(message.id)
-  if (!pending) return false
-  calls.delete(message.id)
-  clearTimeout(pending.timer)
-  const failed = isControl ? message.ok !== true : message.error !== undefined
-  failed
-    ? pending.reject(
-      Object.assign(new Error('Native request rejected'), isControl ? {} : { nativeError: message.error }),
-    )
-    : pending.resolve(isControl ? message.value : message.result)
-  return true
-}
-
-// Only framed messages are buffered. Many small lines in one chunk do not count as one large request.
-function readLines(stream, receive, maxLineBytes) {
-  readNativeLines(stream, receive, stop, maxLineBytes)
-}
-
 let authenticate
 const ready = new Promise((resolve, reject) => {
   authenticate = { resolve, reject }
@@ -369,6 +342,12 @@ async function forwardPrepared(line, tracking) {
     return
   }
   let params = object(message?.params)
+  // Retain the Desktop request before the authenticated execution owner adds
+  // project and permission fields. The queue gate validates that original
+  // request separately from fields supplied by the owner.
+  const originalQueueMessage = object(params?.responsesapiClientMetadata)?.['cordisx.queue_intent'] === undefined
+    ? undefined
+    : JSON.parse(line)
   await contextCapture?.invalidate(message.method, params)
   if (chatControl.desktopResponse(message)) return
   if (['thread/start', 'thread/resume', 'turn/start'].includes(message.method) && params && message.id !== undefined) {
@@ -425,15 +404,17 @@ async function forwardPrepared(line, tracking) {
     unmarkedTurns.retireThread(params.threadId)
     if (recoveringTurns.has(params.threadId) || switching.has(params.threadId)) cancelledRecovery.add(params.threadId)
   }
-  const mutatesThread = ['turn/start', 'turn/addUserMessage', 'turn/steer', 'thread/resume', 'thread/unsubscribe']
-    .includes(message?.method)
+  const queueWrite = ['thread/queue/add', 'thread/queue/update', 'thread/queue/start'].includes(message?.method)
+  const mutatesThread = queueWrite
+    || ['turn/start', 'turn/addUserMessage', 'turn/steer', 'thread/resume', 'thread/unsubscribe']
+      .includes(message?.method)
   if (
     uncertainSwitches.has(params?.threadId)
     && ['thread/resume', 'thread/unsubscribe', 'turn/interrupt'].includes(message?.method)
   ) uncertainSwitches.set(params.threadId, undefined)
   if (
     uncertainSwitches.has(params?.threadId)
-    && ['turn/start', 'turn/addUserMessage', 'turn/steer'].includes(message?.method)
+    && (queueWrite || ['turn/start', 'turn/addUserMessage', 'turn/steer'].includes(message?.method))
   ) {
     await write(process.stdout, {
       id: message.id,
@@ -450,6 +431,17 @@ async function forwardPrepared(line, tracking) {
     })
     return
   }
+  if (
+    await dispatchNativeQueue(message, {
+      originalMessage: originalQueueMessage,
+      gate: queueGate,
+      controlCall,
+      desktopCalls,
+      tracking,
+      forwardNative,
+      reject: text => write(process.stdout, { id: message.id, error: { code: -32000, message: text } }),
+    })
+  ) return
   if (!managed) {
     const fork = await inheritNativeFork(message, { nativeCall, controlCall, nativeOpenAiRecovery })
     if (fork.handled) {
@@ -459,7 +451,7 @@ async function forwardPrepared(line, tracking) {
       )
       return
     }
-    if (['thread/start', 'turn/start', 'turn/steer', 'turn/addUserMessage'].includes(message?.method)) {
+    if (queueWrite || ['thread/start', 'turn/start', 'turn/steer', 'turn/addUserMessage'].includes(message?.method)) {
       const allowed = await controlCall('unmarked-provider', {
         ...(typeof params?.threadId === 'string' ? { threadId: params.threadId } : {}),
         ...(typeof params?.modelProvider === 'string'
@@ -908,6 +900,11 @@ readLines(nativeTransport.stdout, line => {
     return
   }
   desktopCalls.delete(message.id)
+  if (operation.queue) {
+    const reply = nativeQueueResponse(message, operation, line)
+    void controlCall('queue-complete', { requestId: message.id }).then(() => write(process.stdout, reply)).catch(stop)
+    return
+  }
   if (
     operation.method === 'thread/start' && message.error === undefined && typeof message.result?.thread?.id === 'string'
   ) {
@@ -931,7 +928,6 @@ readLines(nativeTransport.stdout, line => {
   }).then(() => write(process.stdout, line)).catch(stop)
 })
 
-const switching = new Set()
 const switchRequests = new Map()
 const continuation = createNativeProviderContinuation({
   nativeCall,
@@ -948,6 +944,12 @@ readLines(control, line => {
   }
   if (settle(controlCalls, message, true)) return
   if (dispatchNativeSessionResponse(message, { chatControl, write, control, stop })) return
+  if (message.type === 'queue-route' && typeof message.id === 'string') {
+    const valid = typeof message.threadId === 'string' && typeof message.providerId === 'string'
+      && nativeTransport.hasRemoteThread(message.threadId, message.providerId)
+    void write(control, { id: message.id, ok: true, value: valid }).catch(stop)
+    return
+  }
   if (
     message.type === 'switch-cancel' && typeof message.switchId === 'string'
     && switchRequests.get(message.switchId) === message.threadId

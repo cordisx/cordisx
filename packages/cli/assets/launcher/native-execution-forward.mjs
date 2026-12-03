@@ -12,9 +12,15 @@ export async function forwardWithExecutionLease(chatControl, writeNative, run) {
       requestId = id
       tracked = typeof captureId === 'string'
     },
-    send(value) {
+    send(value, lease, sourceThreadId) {
       dispatched = true
-      return writeNative(value)
+      return writeNative(value, lease, sourceThreadId)
+    },
+    async pinQueue() {
+      return !tracked || await chatControl.pinQueue(requestId)
+    },
+    async unpinQueue() {
+      if (tracked) await chatControl.unpinQueue(requestId)
     },
     async uncertain() {
       if (tracked && dispatched) {
@@ -34,5 +40,10 @@ export async function forwardWithExecutionLease(chatControl, writeNative, run) {
 }
 
 export function createNativeExecutionForward(chatControl, stream, write, run) {
-  return line => forwardWithExecutionLease(chatControl, value => write(stream, value), tracking => run(line, tracking))
+  return line =>
+    forwardWithExecutionLease(
+      chatControl,
+      (value, lease, sourceThreadId) => write(stream, value, lease, sourceThreadId),
+      tracking => run(line, tracking),
+    )
 }

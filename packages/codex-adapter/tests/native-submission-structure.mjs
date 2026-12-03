@@ -1,6 +1,6 @@
 // Synthetic semantic shapes, not copies of a particular Desktop build.
 export const primary = `
-async function submit({clearStopTurnConfirmation:clear,submitTarget:target,isResponseInProgress:response,options:options={},followUp:follow,conversationId:thread,defaultFollowUpSubmitAction:action,editingQueuedMessagePosition:edit}) {
+async function submit({clearStopTurnConfirmation:clear,composerController:composer,submitTarget:target,isResponseInProgress:response,options:options={},followUp:follow,conversationId:thread,defaultFollowUpSubmitAction:action,editingQueuedMessagePosition:edit}) {
   let {skipGoalReplacementConfirmation:skip=false,skipGoalSubmit:skipSubmit=false,promptRawOverride:raw,persistedPromptRawOverride:persisted}=options;
   clear();let draft={input:options.input};let context={...draft,threadReferences:[],openingPromptForHistory:options.input};
   return context;

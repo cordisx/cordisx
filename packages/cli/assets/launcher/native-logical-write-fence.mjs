@@ -47,6 +47,14 @@ export class NativeLogicalWriteFence {
     this.#leases.set(threadId, lease)
     return lease
   }
+  /** A follow-up may target only the single active turn observed on this connection. */
+  canSteer(threadId, turnId) {
+    const turns = this.#turns.get(threadId)
+    return typeof turnId === 'string' && turnId.length > 0 && !this.#uncertain
+      && !this.#leases.has(threadId) && !this.#persisted.has(threadId)
+      && turns?.size === 1 && turns.has(turnId)
+      && ![...this.#writes.values()].some(write => write.threadId === threadId)
+  }
   canAbandon(sources) {
     return !this.#uncertain && Array.isArray(sources) && sources.length > 0 && sources.length <= 2
       && new Set(sources).size === sources.length

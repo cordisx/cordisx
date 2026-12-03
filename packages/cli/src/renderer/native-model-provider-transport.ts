@@ -232,6 +232,7 @@ export class CodexDesktopNativeModelProviderTransport implements ProviderSelecti
       snapshot: this.submissionAuthority.snapshot,
       composer: () => this.composer ?? this.visibleTrigger?.closest<HTMLElement>('[data-codex-composer-root]'),
       submit: this.selectionClient.submitHook,
+      bindQueue: this.selectionClient.bindQueue,
       serviceTier: () => nativeSubmissionServiceTier(this.state),
       sourceConfiguration: () =>
         nativeSourceComposerConfiguration(

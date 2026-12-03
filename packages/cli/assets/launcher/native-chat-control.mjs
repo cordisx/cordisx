@@ -94,6 +94,20 @@ export function createNativeChatControl({ controlCall, readNative, writeNative, 
         captures.set(key(id), captureId)
       }
     },
+    async pinQueue(id) {
+      const captureId = captures.get(key(id))
+      return typeof captureId === 'string' && await controlCall('execution-queue-pin', { captureId }) === true
+    },
+    async unpinQueue(id) {
+      const captureId = captures.get(key(id))
+      if (typeof captureId !== 'string') return
+      try {
+        await controlCall('execution-queue-unpin', { captureId })
+      } catch (error) {
+        emitEvent({ type: 'execution-persistence-failed', captureId, accepted: false })
+        throw error
+      }
+    },
     async abandonCapture(captureId) {
       if (typeof captureId !== 'string') return
       try {
