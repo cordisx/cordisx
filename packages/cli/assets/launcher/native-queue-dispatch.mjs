@@ -6,23 +6,26 @@ const reads = new Set(['thread/read', 'thread/items/list', 'thread/turns/list', 
 /** Reserve one thread against concurrent Host and Desktop mutations through the final native write. */
 export function createNativeQueueGate({ logicalWriteFence, switching, recoveringTurns, lifecyclePending }) {
   const active = new Map()
+  function available(threadId, expectedTurnId) {
+    if (expectedTurnId !== undefined) return logicalWriteFence.canSteer(threadId, expectedTurnId)
+    const fence = logicalWriteFence.acquire(threadId)
+    return fence !== undefined && logicalWriteFence.release(threadId, fence)
+  }
   return {
     begin(threadId, expectedTurnId) {
       if (
         active.size >= 128 || active.has(threadId) || switching.has(threadId) || recoveringTurns.has(threadId)
         || lifecyclePending(threadId)
       ) throw new Error('Queue thread unavailable')
-      if (expectedTurnId !== undefined) {
-        if (!logicalWriteFence.canSteer(threadId, expectedTurnId)) throw new Error('Queue thread busy')
-      } else {
-        const fence = logicalWriteFence.acquire(threadId)
-        if (!fence) throw new Error('Queue thread busy')
-        if (!logicalWriteFence.release(threadId, fence)) throw new Error('Queue fence could not be verified')
-      }
+      if (!available(threadId, expectedTurnId)) throw new Error('Queue thread busy')
       const token = randomUUID()
       active.set(threadId, token)
       switching.add(threadId)
       return token
+    },
+    current(threadId, token, expectedTurnId) {
+      return active.get(threadId) === token && switching.has(threadId) && !recoveringTurns.has(threadId)
+        && !lifecyclePending(threadId) && available(threadId, expectedTurnId)
     },
     permits(message, token, sourceThreadId) {
       const threadId = sourceThreadId ?? message?.params?.threadId
@@ -99,6 +102,9 @@ export async function dispatchNativeQueue(message, ports) {
     // An observation may have arrived while authorization was in flight.
     // Recheck the held execution snapshot before attempting the native write.
     if (await ports.tracking.pinQueue() !== true) throw new Error('Queued execution settings changed')
+    if (!ports.gate.current(parsed.threadId, gate, parsed.kind === 'steer' ? parsed.expectedTurnId : undefined)) {
+      throw new Error('Queue thread changed')
+    }
     ports.desktopCalls.set(message.id, {
       queue: true,
       method: message.method,

@@ -221,6 +221,28 @@ describe('queued native dispatch', () => {
     expect(f.reject).toHaveBeenCalledWith(expect.stringContaining('not sent'))
   })
 
+  it('does not forward after the active turn finishes during authorization', async () => {
+    const f = fixture()
+    f.logicalWriteFence.complete({ method: 'turn/started', params: { threadId: 'thread', turn: { id: 'turn-a' } } })
+    f.tracking.pinQueue.mockImplementationOnce(async () => true).mockImplementationOnce(async () => {
+      f.logicalWriteFence.complete({
+        method: 'turn/completed',
+        params: { threadId: 'thread', turn: { id: 'turn-a' } },
+      })
+      return true
+    })
+    const initial = request()
+    const steer = { ...initial, method: 'turn/steer', params: { ...initial.params, expectedTurnId: 'turn-a' } }
+    expect(await dispatchNativeQueue(steer, f)).toBe(true)
+    expect(f.forwardNative).not.toHaveBeenCalled()
+    expect(f.controlCall.mock.calls.map(([kind]) => kind)).toEqual([
+      'queue-reserve',
+      'queue-authorize',
+      'queue-abandon',
+    ])
+    expect(f.reject).toHaveBeenCalledWith(expect.stringContaining('not sent'))
+  })
+
   it('reports an unavailable retry state when the release cannot be confirmed', async () => {
     const f = fixture()
     f.tracking.pinQueue.mockResolvedValueOnce(true).mockResolvedValueOnce(false)
