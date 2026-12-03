@@ -28,7 +28,7 @@ const queueResource = {
     async function enqueue(manager,thread,context,newId,metadata,execution) {
       return await ((fn)=>fn(context))(next=>manager.sendMessage({
         conversationId:thread,message:{id:newId(),text:next.input,
-          context:{prompt:next.input,__cordisxQueueAdmission:next.__cordisxQueueAdmission,__cordisxQueueKind:next.__cordisxQueueKind,additionalContext:next.additionalContext,workspaceRoots:next.workspaceRoots,responseTextAnnotations:next.responseTextAnnotations},
+          context:{prompt:next.turnTrigger==='response_text_annotation'?'':next.input,__cordisxQueueAdmission:next.__cordisxQueueAdmission,__cordisxQueueKind:next.__cordisxQueueKind,additionalContext:next.additionalContext,workspaceRoots:next.workspaceRoots,responseTextAnnotations:next.responseTextAnnotations,...(next.turnTrigger===undefined?{}:{turnTrigger:next.turnTrigger,preserveComposerDraft:next.preserveComposerDraft,collaborationMode:next.collaborationMode})},
           responsesapiClientMetadata:metadata,threadAccess:'local',createdAt:1,cwd:execution?.cwd,submissionOptions:execution?.options},
         options:execution?.options
       }));
@@ -69,6 +69,7 @@ async function compose(input: {
     readonly wire: Record<string, unknown>
   }
   readonly annotations?: unknown[]
+  readonly directAnnotation?: boolean
 }) {
   const root = await mkdtemp(path.join(os.tmpdir(), 'cordisx-queue-composition-'))
   const configPath = path.join(root, 'config.json')
@@ -308,6 +309,16 @@ async function compose(input: {
       ...(input.additionalContext === undefined ? {} : { additionalContext: input.additionalContext }),
       ...(input.execution === undefined ? {} : { workspaceRoots: input.execution.roots }),
       ...(input.annotations === undefined ? {} : { responseTextAnnotations: input.annotations }),
+      ...(input.directAnnotation
+        ? {
+          turnTrigger: 'response_text_annotation',
+          preserveComposerDraft: true,
+          collaborationMode: input.execution?.options.collaborationMode ?? {
+            mode: 'default',
+            settings: { developer_instructions: null, model: provider.model, reasoning_effort: 'low' },
+          },
+        }
+        : {}),
     }
     const request = await world.enqueue(
       { sendMessage: async (value: unknown) => value },
@@ -643,6 +654,42 @@ it('rejects an annotated queued message if its comment changes after binding', a
     bindExecution: false,
     execution: queueExecutionFixture(),
     annotations: queuedAnnotation,
+    rawOverrides: { input: [{ type: 'text', text, text_elements: [] }] },
+  })
+  try {
+    expect(JSON.parse(await fixture.read()).error).toBeDefined()
+  } finally {
+    await fixture.close()
+  }
+})
+
+it('forwards a direct annotation steer with its quote and comment intact', async () => {
+  const text = queuedAnnotationWire.replace('my request\n', '\n').replace('my comment', queuedText)
+  const annotation = [{ ...queuedAnnotation[0], annotation: queuedText }]
+  const fixture = await compose({
+    builderAddsClientType: true,
+    steer: true,
+    directAnnotation: true,
+    annotations: annotation,
+    rawOverrides: { input: [{ type: 'text', text, text_elements: [] }] },
+  })
+  try {
+    const first = JSON.parse(await fixture.read())
+    expect(first.result?.received, JSON.stringify({ error: first.error, ...(await fixture.diagnostic()) }))
+      .toMatchObject({ threadId, expectedTurnId: 'active-turn', input: [{ type: 'text', text }] })
+  } finally {
+    await fixture.close()
+  }
+})
+
+it('rejects a direct annotation steer when its selected response changes after binding', async () => {
+  const text = queuedAnnotationWire.replace('my request\n', '\n').replace('my comment', queuedText)
+    .replace('selected response', 'different response')
+  const fixture = await compose({
+    builderAddsClientType: true,
+    steer: true,
+    directAnnotation: true,
+    annotations: [{ ...queuedAnnotation[0], annotation: queuedText }],
     rawOverrides: { input: [{ type: 'text', text, text_elements: [] }] },
   })
   try {

@@ -56,18 +56,29 @@ export function nativeQueueAnnotations(value, wire = false) {
   return canonical.length <= 100_000 ? canonical : null
 }
 
+export function nativeQueueAssociatedAnnotations(kind, context) {
+  return kind === 'queue' || kind === 'steer' && context?.turnTrigger === 'response_text_annotation'
+    ? nativeQueueAnnotations(context?.responseTextAnnotations)
+    : undefined
+}
+
 /** Recognize only the audited Desktop annotation wrapper and preserve it on dispatch. */
-export function nativeQueueAnnotatedText(value) {
+export function nativeQueueAnnotatedText(value, allowDirect = false) {
   if (typeof value !== 'string' || !value.startsWith(header)) return undefined
   const end = value.indexOf(separator, header.length)
   if (end < 0 || !value.endsWith('\n')) return null
-  let annotations
+  let annotations, items
   try {
-    annotations = nativeQueueAnnotations(JSON.parse(value.slice(header.length, end)), true)
+    items = JSON.parse(value.slice(header.length, end))
+    annotations = nativeQueueAnnotations(items, true)
   } catch {
     return null
   }
-  const text = value.slice(end + separator.length, -1)
+  let text = value.slice(end + separator.length, -1)
+  if (
+    !text && allowDirect && Array.isArray(items) && items.length === 1
+    && typeof items[0]?.annotation === 'string'
+  ) text = items[0].annotation
   if (typeof annotations !== 'string' || !text || text.length > 100_000) return null
   return { text, annotations }
 }

@@ -1,10 +1,12 @@
 import { describe, expect, it } from 'vitest'
 import { inspectNativeQueueWire, validNativeQueueTurn } from '../packages/cli/assets/launcher/native-queue-wire.mjs'
 import { nativeQueueExecutionFromRow } from '../packages/cli/assets/launcher/native-queue-normalize.mjs'
+import { nativeQueueAnnotations } from '../packages/cli/assets/launcher/native-queue-annotations.mjs'
 import {
   nativeQueueContextDigest,
   nativeQueuePayloadDigest,
 } from '../packages/cli/src/renderer/native-queue-payload.js'
+import { queuedAnnotation, queuedAnnotationWire } from './fixtures/native-queue-annotation.js'
 
 const ticket = 'a'.repeat(43)
 function message() {
@@ -22,6 +24,28 @@ function message() {
 }
 
 describe('queued native request boundary', () => {
+  it('binds a direct annotation steer to the comment and selected response', async () => {
+    const initial = message()
+    const direct = {
+      ...initial,
+      method: 'turn/steer',
+      params: {
+        ...initial.params,
+        expectedTurnId: 'turn-a',
+        input: [{ type: 'text', text: queuedAnnotationWire.replace('my request\n', '\n'), text_elements: [] }],
+      },
+    }
+    delete (direct.params as { model?: string }).model
+    const inspected = inspectNativeQueueWire(direct)
+    expect(inspected.payloadDigest).toBe(await nativeQueuePayloadDigest('my comment', { prompt: 'my comment' }))
+    expect(inspected.contextDigest)
+      .toBe(await nativeQueueContextDigest(undefined, 'steer', undefined, nativeQueueAnnotations(queuedAnnotation)!))
+    expect(validNativeQueueTurn(direct, 'model')).toBe(true)
+    const changed = structuredClone(direct)
+    changed.params.input[0]!.text = changed.params.input[0]!.text.replace('selected response', 'different response')
+    expect(inspectNativeQueueWire(changed).contextDigest).not.toBe(inspected.contextDigest)
+    expect(() => inspectNativeQueueWire({ ...direct, method: 'turn/start' })).toThrow('Invalid queued annotations')
+  })
   it('matches the initial plain-text row and removes the marker from forwarded metadata', async () => {
     const request = message()
     const result = inspectNativeQueueWire(request)

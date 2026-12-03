@@ -97,13 +97,23 @@ export async function nativeQueuePayloadDigest(
     || value === null || Array.isArray(value)
   ) return undefined
   const context = value as Record<string, unknown>
-  if (context.prompt !== text) return undefined
+  const annotations = nativeQueueAnnotations(context.responseTextAnnotations)
+  const directAnnotation = context.__cordisxQueueKind === 'steer' && context.prompt === ''
+    && context.turnTrigger === 'response_text_annotation' && context.preserveComposerDraft === true
+    && typeof annotations === 'string' && (() => {
+      const items: unknown = JSON.parse(annotations)
+      return Array.isArray(items) && items.length === 1 && items[0]?.annotation === text
+    })()
+  if (context.prompt !== text && !directAnnotation) return undefined
   const nativeFollowUp = context.__cordisxQueueKind === 'queue' || context.__cordisxQueueKind === 'steer'
   for (const [name, item] of Object.entries(context)) {
     if (name === 'prompt') continue
     if (name === 'responseTextAnnotations') {
-      const annotations = nativeQueueAnnotations(item)
-      if (annotations === undefined || context.__cordisxQueueKind === 'queue' && typeof annotations === 'string') {
+      const value = nativeQueueAnnotations(item)
+      if (
+        value === undefined || (context.__cordisxQueueKind === 'queue' || directAnnotation)
+          && typeof value === 'string'
+      ) {
         continue
       }
       return undefined
@@ -115,8 +125,31 @@ export async function nativeQueuePayloadDigest(
         || nativeFollowUp
           && nativeQueueCanonicalContext(item, context.__cordisxQueueKind as 'queue' | 'steer') !== undefined)
     ) continue
-    if (name === 'turnTrigger' && (item == null || nativeFollowUp && item === 'composer')) {
+    if (
+      name === 'turnTrigger' && (item == null || nativeFollowUp && item === 'composer'
+        || directAnnotation && item === 'response_text_annotation')
+    ) {
       continue
+    }
+    if (name === 'preserveComposerDraft' && directAnnotation && item === true) continue
+    if (
+      name === 'collaborationMode' && directAnnotation && item !== null && typeof item === 'object'
+      && !Array.isArray(item)
+    ) {
+      const mode = item as Record<string, unknown>
+      const settings = mode.settings
+      if (
+        Object.keys(mode).sort().join(',') === 'mode,settings' && mode.mode === 'default'
+        && settings !== null && typeof settings === 'object' && !Array.isArray(settings)
+      ) {
+        const fields = settings as Record<string, unknown>
+        if (
+          Object.keys(fields).sort().join(',') === 'developer_instructions,model,reasoning_effort'
+          && fields.developer_instructions == null && typeof fields.model === 'string' && fields.model.length > 0
+          && typeof fields.reasoning_effort === 'string' && fields.reasoning_effort.length > 0
+        ) continue
+      }
+      return undefined
     }
     if (name === 'inSpace' && (item == null || nativeFollowUp && item === false)) continue
     if (name === '__cordisxServiceTier' && (item == null || item === 'default')) continue

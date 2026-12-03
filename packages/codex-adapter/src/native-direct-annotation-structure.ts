@@ -13,7 +13,10 @@ const fields = (node: SyntaxNode | undefined, names: readonly string[]) =>
   names.every(name => properties(node).has(name))
 
 /** Admit direct response annotations through the same owned existing-thread Send. */
-export function directAnnotationSubmission(plan: DirectAnnotationPlan): void {
+export function directAnnotationSubmission(
+  plan: DirectAnnotationPlan,
+  metadataFor?: (fn: SyntaxNode) => string | undefined,
+): void {
   for (const fn of plan.functions) {
     const input = fn.params?.[0]
     if (
@@ -35,6 +38,7 @@ export function directAnnotationSubmission(plan: DirectAnnotationPlan): void {
     )
     if (requests.length !== 1) continue
     const request = requests[0]!
+    const metadata = metadataFor?.(fn)
     plan.replace(
       request,
       `await (async __cxDirect=>{
@@ -45,23 +49,35 @@ export function directAnnotationSubmission(plan: DirectAnnotationPlan): void {
       const __cxTarget=__cxScope?.targetId,__cxComposer=__cxScope?.composerId;
       const __cxRenderer=__cxScope?.rendererGeneration,__cxNavigation=__cxScope?.navigationGeneration;
       const __cxMessageId=${message!.name}?.annotation?.anchor?.messageId;
-      if(__cxSnapshot?.idle!==true||typeof __cxThread!=='string'||!__cxThread
+      const __cxBusy=__cxSnapshot?.idle===false;
+      if((__cxSnapshot?.idle!==true&&!__cxBusy)||typeof __cxThread!=='string'||!__cxThread
         ||typeof __cxMessageId!=='string'||!__cxMessageId
         ||!Array.from(document.querySelectorAll('[data-response-annotation-target]')).some(__cxElement=>
           __cxElement.getAttribute('data-response-annotation-conversation')===__cxThread
           &&__cxElement.getAttribute('data-response-annotation-target')===__cxMessageId))
         throw new Error('Direct response annotation unavailable');
+      if(__cxBusy&&${metadata === undefined})throw new Error('Direct response annotation unavailable');
       const __cxDecision=await globalThis.__cordisxNativeSubmitHook({target:'local',thread:__cxThread,
-        response:false,followUp:'local',followUpThread:__cxThread,defaultAction:'steer',edit:null,
-        promptOverride:false,continuationAvailable:false});
+        response:__cxBusy,followUp:'local',followUpThread:__cxThread,defaultAction:'steer',edit:null,
+        promptOverride:false,continuationAvailable:false,...(__cxBusy?{explicitAction:'steer',
+          queueText:__cxDirect.text,queueMetadata:${metadata ?? 'void 0'}}:{})});
       const __cxLive=globalThis.__cordisxNativeSubmissionAuthority?.snapshot?.();
       if(__cxDecision?.allow!==true||__cxDecision.continuation!==void 0
         ||__cxLive?.scope?.threadId!==__cxThread||__cxLive?.scope?.targetId!==__cxTarget
         ||__cxLive?.scope?.composerId!==__cxComposer
         ||__cxLive?.scope?.rendererGeneration!==__cxRenderer
         ||__cxLive?.scope?.navigationGeneration!==__cxNavigation
+        ||(__cxBusy&&__cxLive?.idle!==false)
         ||${current!.name}?.()===false||${message!.name}.isCurrent?.()!==true)
         throw new Error('Direct response annotation admission rejected');
+      if(__cxBusy){
+        const __cxAdmission=__cxDecision.queueAdmission;
+        if(__cxDecision.queueKind!=='steer'||typeof __cxAdmission!=='string'||__cxAdmission.length<16
+          ||__cxAdmission.length>256||/[\\0\\r\\n]/u.test(__cxAdmission))
+          throw new Error('Direct response annotation admission invalid');
+        return {...__cxDirect,localContext:{...__cxDirect.localContext,
+          __cordisxQueueAdmission:__cxAdmission,__cordisxQueueKind:'steer'}};
+      }
       const __cxToken=__cxDecision.operationToken;
       if(__cxToken!==void 0&&(typeof __cxToken!=='string'||__cxToken.length<16||__cxToken.length>256
         ||/[\\0\\r\\n]/u.test(__cxToken)))throw new Error('Direct response annotation admission invalid');
