@@ -178,8 +178,7 @@ async function readRecord(directory, ticket) {
       || !opaque(record.ownerGeneration) || !Number.isSafeInteger(record.expiresAt)
       || (!legacy && !(record.kind === 'queue' && record.turnHash === null
         || record.kind === 'steer' && typeof record.turnHash === 'string' && HASH.test(record.turnHash)))
-      || record.version === 4 && (!HASH.test(record.contextDigest)
-          || record.kind === 'queue' && !sameHash(record.contextDigest, EMPTY_CONTEXT_DIGEST))
+      || record.version === 4 && !HASH.test(record.contextDigest)
       || !sameHash(record.mac, sign(ticket, record))
     ) throw unavailable()
     if (legacy) return { ...record, kind: 'queue', turnHash: null, contextDigest: EMPTY_CONTEXT_DIGEST }
@@ -429,7 +428,6 @@ export class NativeQueueAuthority {
       || !opaque(queueId) || typeof payloadDigest !== 'string' || !HASH.test(payloadDigest)
       || !sameHash(expected.textDigest, textDigest) || !sameHash(expected.payloadDigest, payloadDigest)
       || typeof contextDigest !== 'string' || !HASH.test(contextDigest)
-      || expected.kind === 'queue' && !sameHash(contextDigest, EMPTY_CONTEXT_DIGEST)
     ) throw unavailable()
     let lease
     let issued
@@ -493,7 +491,7 @@ export class NativeQueueAuthority {
       typeof ticket !== 'string' || !TOKEN.test(ticket) || !opaque(threadId) || !opaque(queueId)
       || typeof payloadDigest !== 'string' || !HASH.test(payloadDigest) || !['queue', 'steer'].includes(kind)
       || typeof contextDigest !== 'string' || !HASH.test(contextDigest)
-      || newlinePayloadDigest !== undefined && (kind !== 'steer' || typeof newlinePayloadDigest !== 'string'
+      || newlinePayloadDigest !== undefined && (typeof newlinePayloadDigest !== 'string'
           || !HASH.test(newlinePayloadDigest))
       || (kind === 'steer' ? !opaque(expectedTurnId) : expectedTurnId !== undefined)
     ) throw unavailable()
@@ -504,8 +502,7 @@ export class NativeQueueAuthority {
     try {
       const record = await readRecord(this.directory, ticket)
       const exactPayload = sameHash(record.payloadDigest, payloadDigest)
-      const stripFinalNewline = !exactPayload && kind === 'steer'
-        && sameHash(record.payloadDigest, newlinePayloadDigest)
+      const stripFinalNewline = !exactPayload && sameHash(record.payloadDigest, newlinePayloadDigest)
       if (
         !sameHash(record.rowHash, rowHash(threadId, queueId)) || !exactPayload && !stripFinalNewline
         || !sameHash(record.contextDigest, contextDigest)

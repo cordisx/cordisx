@@ -54,7 +54,8 @@ export function queueLocalSubmission(plan: QueuePlan): void {
       if(typeof globalThis.__cordisxNativeQueueBind!=='function')throw new Error('Queue admission unavailable');
       const __cxTicket=await globalThis.__cordisxNativeQueueBind({
         threadId:__cxQueueRequest.conversationId,queueId:__cxMessage.id,
-        text:__cxMessage.text,context:__cxMessage.context,metadata:__cxMessage.responsesapiClientMetadata,admission:__cxAdmission
+        text:__cxMessage.text,context:__cxMessage.context,metadata:__cxMessage.responsesapiClientMetadata,admission:__cxAdmission,
+        cwd:__cxMessage.cwd,options:__cxQueueRequest.options,submissionOptions:__cxMessage.submissionOptions
       });
       if(typeof __cxTicket!=='string'||__cxTicket.length<16||__cxTicket.length>256||/[\\0\\r\\n]/u.test(__cxTicket))
         throw new Error('Queue admission rejected');

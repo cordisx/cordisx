@@ -15,6 +15,7 @@ import {
 } from './native-provider-read-admission.js'
 import type { NativeProviderSubmitConfirmation } from './native-provider-confirmation-types.js'
 import { nativeQueueContextDigest, nativeQueuePayloadDigest, nativeQueueTextDigest } from './native-queue-payload.js'
+import { nativeQueueExecutionFromRow } from '../../assets/launcher/native-queue-normalize.mjs'
 import type {
   MutableNativeSubmitAuthority,
   NativeProviderSelection,
@@ -862,6 +863,9 @@ export class NativeProviderSelectionClient {
       text: unknown
       context: unknown
       metadata?: unknown
+      cwd?: unknown
+      options?: unknown
+      submissionOptions?: unknown
       admission: string
     }>,
   ): Promise<string | undefined> => {
@@ -873,13 +877,25 @@ export class NativeProviderSelectionClient {
       || !this.projection.available || this.projection.pending !== undefined
       || this.projection.pendingProviderIntent !== undefined || this.intentUnacknowledged
     ) return undefined
+    const context = input.context !== null && typeof input.context === 'object'
+      ? input.context as Record<string, unknown>
+      : undefined
+    const kind = context?.__cordisxQueueKind === 'queue' || context?.__cordisxQueueKind === 'steer'
+      ? context.__cordisxQueueKind
+      : undefined
+    const hasExecution = kind === 'queue' && (input.cwd !== undefined || input.options !== undefined
+      || input.submissionOptions !== undefined)
+    const execution = hasExecution
+      ? nativeQueueExecutionFromRow(input.cwd, context, input.options, input.submissionOptions)
+      : undefined
+    if (hasExecution && execution === undefined) return undefined
     const [digest, textDigest, contextDigest] = await Promise.all([
       nativeQueuePayloadDigest(input.text, input.context, input.metadata),
       nativeQueueTextDigest(input.text),
       nativeQueueContextDigest(
-        input.context !== null && typeof input.context === 'object'
-          ? (input.context as Record<string, unknown>).additionalContext
-          : undefined,
+        context?.additionalContext,
+        kind,
+        execution,
       ),
     ])
     if (

@@ -155,6 +155,28 @@ describe('native queue authority', () => {
     await authority.close()
   })
 
+  it('binds queued app context and rejects later changes', async () => {
+    const { create } = fixture()
+    const authority = create()
+    const { admission } = await authority.prepare(scope, { kind: 'queue', threadId, textDigest, payloadDigest })
+    const contextDigest = 'd'.repeat(64)
+    const { ticket } = await authority.bind(
+      scope,
+      admission,
+      threadId,
+      queueId,
+      payloadDigest,
+      textDigest,
+      contextDigest,
+    )
+    const request = { ...reservation(ticket), contextDigest }
+    await expect(authority.reserve({ ...request, contextDigest: 'e'.repeat(64) })).rejects.toThrow('unavailable')
+    await expect(authority.reserve(request)).resolves.toHaveProperty('selection')
+    expect(await authority.authorize(request.requestId)).toBe(true)
+    await authority.complete(request.requestId)
+    await authority.close()
+  })
+
   it('claims the authorized payload when the native steer adds exactly one final newline', async () => {
     const { state, create } = fixture()
     state.thread.idle = false
@@ -172,6 +194,19 @@ describe('native queue authority', () => {
     await expect(authority.reserve({ ...request, newlinePayloadDigest: 'e'.repeat(64) })).rejects.toThrow('unavailable')
     const reservationResult = await authority.reserve(request)
     expect(reservationResult.stripFinalNewline).toBe(true)
+    expect(await authority.authorize(request.requestId)).toBe(true)
+    await authority.complete(request.requestId)
+    await authority.close()
+  })
+
+  it('claims a queued payload when the native builder adds exactly one final newline', async () => {
+    const { create } = fixture()
+    const authority = create()
+    const { ticket } = await issue(authority)
+    const request = { ...reservation(ticket), payloadDigest: 'd'.repeat(64), newlinePayloadDigest: payloadDigest }
+    await expect(authority.reserve({ ...request, newlinePayloadDigest: 'e'.repeat(64) })).rejects.toThrow('unavailable')
+    const result = await authority.reserve(request)
+    expect(result.stripFinalNewline).toBe(true)
     expect(await authority.authorize(request.requestId)).toBe(true)
     await authority.complete(request.requestId)
     await authority.close()

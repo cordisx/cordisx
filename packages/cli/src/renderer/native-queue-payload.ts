@@ -1,6 +1,7 @@
 import {
   nativeQueueCanonicalContext,
   nativeQueueCanonicalPayload,
+  nativeQueueCombinedContext,
 } from '../../assets/launcher/native-queue-normalize.mjs'
 
 // Only a plain text row can currently be associated with a later native request.
@@ -67,11 +68,18 @@ export async function nativeQueueTextDigest(text: unknown): Promise<string | und
 }
 
 /** Bind the exact additional context on the final native row to its dispatch. */
-export async function nativeQueueContextDigest(value: unknown): Promise<string | undefined> {
-  const canonical = nativeQueueCanonicalContext(value)
+export async function nativeQueueContextDigest(
+  value: unknown,
+  kind?: 'queue' | 'steer',
+  execution?: string,
+): Promise<string | undefined> {
+  const canonical = nativeQueueCanonicalContext(value, kind)
   if (canonical === undefined) return undefined
   try {
-    const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(canonical))
+    const digest = await crypto.subtle.digest(
+      'SHA-256',
+      new TextEncoder().encode(nativeQueueCombinedContext(canonical, execution)),
+    )
     return Array.from(new Uint8Array(digest), item => item.toString(16).padStart(2, '0')).join('')
   } catch {
     return undefined
@@ -90,21 +98,23 @@ export async function nativeQueuePayloadDigest(
   ) return undefined
   const context = value as Record<string, unknown>
   if (context.prompt !== text) return undefined
+  const nativeFollowUp = context.__cordisxQueueKind === 'queue' || context.__cordisxQueueKind === 'steer'
   for (const [name, item] of Object.entries(context)) {
     if (name === 'prompt') continue
     if (name === '__cordisxQueueAdmission' && typeof item === 'string') continue
     if (name === '__cordisxQueueKind' && (item === 'queue' || item === 'steer')) continue
     if (
       name === 'additionalContext' && (item == null
-        || context.__cordisxQueueKind === 'steer' && nativeQueueCanonicalContext(item) !== undefined)
+        || nativeFollowUp
+          && nativeQueueCanonicalContext(item, context.__cordisxQueueKind as 'queue' | 'steer') !== undefined)
     ) continue
-    if (name === 'turnTrigger' && (item == null || context.__cordisxQueueKind === 'steer' && item === 'composer')) {
+    if (name === 'turnTrigger' && (item == null || nativeFollowUp && item === 'composer')) {
       continue
     }
-    if (name === 'inSpace' && (item == null || context.__cordisxQueueKind === 'steer' && item === false)) continue
+    if (name === 'inSpace' && (item == null || nativeFollowUp && item === false)) continue
     if (name === '__cordisxServiceTier' && (item == null || item === 'default')) continue
     if (
-      name === 'workspaceRoots' && (item == null || context.__cordisxQueueKind === 'steer'
+      name === 'workspaceRoots' && (item == null || nativeFollowUp
           && Array.isArray(item) && item.length <= 32
           && item.every(root => typeof root === 'string' && root.length > 0 && root.length <= 4096))
     ) continue
