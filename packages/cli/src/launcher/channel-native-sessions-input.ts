@@ -8,6 +8,7 @@ export interface ChannelNativeSessionsInput {
   readonly bridge: () => AgentBridge | undefined
   readonly nativeRequest: (method: NativeBridgeMethod, params: Readonly<Record<string, unknown>>) => Promise<unknown>
   readonly cwd: string
+  readonly codexHome?: string
   readonly external?: {
     readonly config: () => Promise<import('../config/home-config.js').HomeConfig>
     readonly env: NodeJS.ProcessEnv

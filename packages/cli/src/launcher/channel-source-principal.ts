@@ -1,4 +1,5 @@
 import type { ChannelEventRef } from '@cordisx/channel-runtime'
+import type { ChannelNativeSourceContext } from './channel-native-start-continuation.js'
 
 /** Equality excludes the message ID but retains the sender and complete conversation scope. */
 export function sameChannelPrincipal(left: ChannelEventRef, right: ChannelEventRef): boolean {
@@ -35,4 +36,24 @@ export function signalChannelSource(waitersByThread: Map<string, Set<() => void>
   const waiters = waitersByThread.get(threadId)
   waitersByThread.delete(threadId)
   waiters?.forEach(resolve => resolve())
+}
+
+export async function channelLogicalTurnSource(
+  sources: Map<string, ChannelNativeSourceContext>,
+  active: Map<string, string>,
+  waiters: Map<string, Set<() => void>>,
+  threadId: string,
+  turnId: string,
+) {
+  const matching = () =>
+    [...sources.values()].filter(entry => entry.threadId === threadId && entry.confirmedTurn === turnId)
+  let entries = matching()
+  if (
+    !entries.length && active.get(threadId) === turnId
+    && [...sources.values()].some(entry => entry.threadId === threadId && !entry.confirmedTurn)
+  ) {
+    await waitForChannelSource(waiters, threadId)
+    entries = matching()
+  }
+  return channelPrincipalSource(entries)
 }

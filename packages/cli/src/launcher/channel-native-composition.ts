@@ -54,6 +54,7 @@ export function createChannelNativeSession(input: {
     subscribeApprovals: listener => control.subscribeNativeApprovals(listener),
     subscribeContinuationEvents: listener => control.subscribeContinuationEvents(listener),
     respondApproval: value => control.respondNativeApproval(value),
+    codexHome: input.codexHome,
     cwd: options.managedCatalog?.homeDir ?? path.dirname(input.codexHome),
     ...(options.managedCatalog
       ? {

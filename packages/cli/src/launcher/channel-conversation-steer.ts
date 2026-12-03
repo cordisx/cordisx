@@ -2,6 +2,7 @@ import { channelDispatchAllowed } from './channel-group-access.js'
 import { sameChannelPrincipal } from './channel-source-principal.js'
 import { channelMessageContext } from './channel-message-context.js'
 import { channelReplyDefaults } from './channel-reply-routing.js'
+import { channelRuntimeSwitchBlocksJob } from './channel-runtime-switch-authority.js'
 import { attachCreatedChannelBinding } from './channel-binding-action.js'
 import type { ChannelConversationConsumerInput } from './channel-conversation-consumer-contract.js'
 import {
@@ -82,6 +83,169 @@ export function channelJobBlocks(state: ChannelConversationState, job: ChannelCo
   return !(job.steeredInto && job.state === 'reconciliation-required' && parent
     && (['completed', 'failed', 'cancelled'].includes(parent.state)
       || parent.state === 'reconciliation-required' && parent.code === 'CHANNEL_STEER_FINAL_UNRESOLVED'))
+}
+
+/** Find the latest Channel owner without guessing from a display name or a different conversation. */
+export function channelGoalSource(state: ChannelConversationState, jobId: string) {
+  const job = state.jobs[jobId], record = job && state.inputs[job.recordId]
+  const event = record?.input.source.event
+  const binding = job?.bindingId && state.bindings[job.bindingId]
+  if (
+    !job || job.state !== 'queued' || !job.sessionId || !record?.accepted || !record.routed || !event?.actor?.userId
+    || !binding || binding.state !== 'active' || binding.mode !== 'deliver' || binding.sessionId !== job.sessionId
+    || !state.policy.enabled || !channelDispatchAllowed(state, event)
+    || channelRuntimeSwitchBlocksJob(state, job)
+    || ChannelConversationStore.logicalSourceFenced(state, job.sessionId)
+    || ['dispatching', 'unknown'].includes(state.continuations[job.sessionId]?.intent?.state ?? '')
+  ) return undefined
+  const takeover = state.liveTakeovers[job.sessionId]
+  if (takeover && !['finished', 'abandoned'].includes(takeover.state)) return undefined
+  const siblings = Object.values(state.jobs).filter(other => other.id !== jobId && other.sessionId === job.sessionId)
+  if (siblings.some(other => channelJobBlocks(state, other))) return undefined
+  if (
+    siblings.some(other =>
+      other.state === 'queued' && state.inputs[other.recordId]
+      && (state.inputs[other.recordId]!.sequence < record.sequence
+        || state.inputs[other.recordId]!.sequence === record.sequence && other.id < jobId)
+    )
+  ) return undefined
+  const prior = siblings.filter(other =>
+    !other.id.startsWith('goal-turn:')
+    && state.inputs[other.recordId] && state.inputs[other.recordId]!.sequence < record.sequence
+  )
+    .sort((a, b) => state.inputs[b.recordId]!.sequence - state.inputs[a.recordId]!.sequence)[0]
+  const previous = prior && state.inputs[prior.recordId]
+  return prior?.state === 'completed' && prior.turnId && prior.bindingId === job.bindingId
+      && previous?.accepted && previous.routed && sameChannelPrincipal(previous.input.source.event, event)
+    ? prior
+    : undefined
+}
+
+/** Reserve the existing native goal turn and the incoming input together before dispatch. */
+export function claimChannelGoalSteer(
+  state: ChannelConversationState,
+  jobId: string,
+  turnId: string,
+  priorId?: string,
+) {
+  const prior = channelGoalSource(state, jobId), job = state.jobs[jobId]
+  if (
+    !prior || priorId !== undefined && prior.id !== priorId || !job?.sessionId || !job.bindingId
+    || job.steerRejectedTurn === turnId
+  ) return undefined
+  const parentId = `goal-turn:${turnId}`
+  if (state.jobs[parentId]) return undefined
+  state.jobs[parentId] = {
+    id: parentId,
+    recordId: job.recordId,
+    bindingId: job.bindingId,
+    autoCreate: false,
+    sessionId: job.sessionId,
+    turnId,
+    state: 'running',
+    finalDeliveryEnabled: false,
+  }
+  const parent = claimChannelSteer(state, jobId)
+  if (!parent) delete state.jobs[parentId]
+  return parent
+}
+
+/** Steer a native goal turn without creating a second business turn. */
+export async function steerChannelGoalQueued(
+  owner: {
+    store: ChannelConversationStore
+    access: ChannelConversationConsumerInput['access']
+    signal: AbortSignal
+    claims: Set<string>
+    ready(sessionId: string): boolean
+    memoryContext?(
+      record: ChannelConversationInput,
+      sessionId: string,
+      context: ReturnType<typeof channelMessageContext>,
+    ): Promise<ReturnType<typeof channelMessageContext>>
+  },
+  job: ChannelConversationJob,
+  record: ChannelConversationInput,
+  native: Native,
+): Promise<boolean> {
+  const sessionId = job.sessionId
+  if (
+    !sessionId || !native.activeGoalTurn || !native.steerGoal || owner.claims.has(sessionId) || !owner.ready(sessionId)
+  ) {
+    return false
+  }
+  owner.claims.add(sessionId)
+  try {
+    const prior = channelGoalSource(owner.store.snapshot(), job.id)
+    if (!prior?.turnId) return false
+    const turn = await native.activeGoalTurn(sessionId, prior.turnId)
+    if (!turn) return false
+    const parent = await owner.store.mutate(state => claimChannelGoalSteer(state, job.id, turn, prior.id))
+    if (!parent) return false
+    const source = owner.store.snapshot().inputs[prior.recordId]?.input.source.event
+    if (!source) return true
+    const message = record.input, event = message.source.event
+    const base = await owner.access()?.messageContext?.(message, record.addressing)
+      .catch(() => undefined) ?? channelMessageContext(message, record.addressing)
+    const enriched = await owner.memoryContext?.(record, sessionId, base) ?? base
+    const context = { ...enriched, mentionedBot: record.mentionedBot === true }
+    const captured = owner.store.snapshot(), binding = job.bindingId ? captured.bindings[job.bindingId] : undefined
+    const defaults = channelReplyDefaults(captured.policy, event, binding)
+    const result = await native.steerGoal(
+      source,
+      prior.turnId,
+      async () => {
+        const state = owner.store.snapshot(), current = state.jobs[job.id]
+        const b = job.bindingId ? state.bindings[job.bindingId] : undefined
+        const input = current && state.inputs[current.recordId]
+        const takeover = state.liveTakeovers[sessionId]
+        const previous = state.jobs[prior.id]
+        const previousEvent = previous && state.inputs[previous.recordId]?.input.source.event
+        return current?.state === 'dispatching' && current.steeredInto === turn && current.steerParent === parent.id
+          && state.jobs[parent.id]?.state === 'running' && state.jobs[parent.id]?.turnId === turn
+          && previous?.state === 'completed' && previous.turnId === prior.turnId && previous.bindingId === job.bindingId
+          && !!previousEvent && previousEvent.messageId === source.messageId
+          && sameChannelPrincipal(previousEvent, source)
+          && b?.state === 'active' && b.mode === 'deliver' && b.sessionId === sessionId
+          && !!input?.accepted && !!input.routed && state.policy.enabled && channelDispatchAllowed(state, event)
+          && !channelRuntimeSwitchBlocksJob(state, current)
+          && (!takeover || ['finished', 'abandoned'].includes(takeover.state))
+          && !['dispatching', 'unknown'].includes(state.continuations[sessionId]?.intent?.state ?? '')
+          && !Object.values(state.jobs).some(other =>
+            other.sessionId === sessionId && other.id !== current.id
+            && other.id !== parent.id && channelJobBlocks(state, other)
+          )
+          && sameChannelPrincipal(source, event) && !ChannelConversationStore.logicalSourceFenced(state, sessionId)
+      },
+      job.id,
+      message,
+      sessionId,
+      turn,
+      owner.signal,
+      { ...defaults, enabled: false },
+      context,
+    )
+    await owner.store.mutate(state => {
+      const current = state.jobs[job.id]
+      if (!current || current.state !== 'dispatching' || current.steeredInto !== turn) return
+      if (result.state === 'rejected') {
+        current.state = 'queued'
+        current.steerRejectedTurn = turn
+        delete current.turnId
+        delete current.steeredInto
+        delete current.steerParent
+        delete current.finalDeliveryEnabled
+        delete state.jobs[parent.id]
+      } else {
+        current.state = result.state === 'accepted' ? 'running' : result.state
+        if (result.state === 'failed' || result.state === 'reconciliation-required') current.failureNotice ??= 'pending'
+        if (result.code) current.code = result.code
+      }
+    })
+    return true
+  } finally {
+    owner.claims.delete(sessionId)
+  }
 }
 
 export async function reconcileChannelJob(

@@ -13,6 +13,7 @@ export function channelNativeContextOperations(input: {
   request(method: NativeBridgeMethod, params: Readonly<Record<string, unknown>>): Promise<unknown>
   sourceFor(session: string, turn: string): ChannelEventRef | undefined
   observed(id: string, session: string, turn: string): void
+  beforeEffect?: () => Promise<boolean>
 }) {
   const steer: ChannelNativeSteer = (...args) =>
     channelNativeSteer({
@@ -29,6 +30,7 @@ export function channelNativeContextOperations(input: {
         input.sources.delete(id)
       },
       observe: input.observed,
+      ...(input.beforeEffect ? { beforeEffect: input.beforeEffect } : {}),
     }, ...args)
   const progress = (notice: ChannelProgressNotice, current: () => boolean) => {
     if (isChannelExternalSession(notice.sessionId)) return Promise.resolve('rejected' as const)

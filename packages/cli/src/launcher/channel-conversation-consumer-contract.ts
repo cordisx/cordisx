@@ -21,6 +21,8 @@ export interface ChannelConversationConsumerInput {
           ChannelNativeSessions,
           | 'liveTurnControl'
           | 'steer'
+          | 'steerGoal'
+          | 'activeGoalTurn'
           | 'steerObserved'
           | 'progressReminder'
           | 'analyzeUserMemory'

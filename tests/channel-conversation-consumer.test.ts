@@ -8,6 +8,51 @@ import { a, account, b, channel, fixture, message, settle } from './helpers/chan
 const commandGrant = { id: 'commands', action: 'command' as const, effect: 'allow' as const }
 
 describe('persistent Channel chat consumer', () => {
+  it('steers queued inputs in order into a verified native goal continuation', async () => {
+    const f = await fixture(undefined, false)
+    await f.consumer.policySet({ enabled: true }, 0)
+    await f.consumer.bind({ channel: channel(), mode: 'deliver' }, a)
+    await f.consumer.receive('prior', message('prior'))
+    await settle(f.consumer)
+    const store = (f.consumer as unknown as { store: ChannelConversationStore }).store
+    expect(Object.values(store.snapshot().jobs).find(job => job.recordId === 'prior')?.state).toBe('completed')
+    const goal = vi.fn(async () => 'goal-turn')
+    const steerGoal = vi.fn(async (_source, _previous, before: () => Promise<boolean>) => ({
+      state: await before() ? 'accepted' as const : 'rejected' as const,
+    }))
+    const steer = vi.fn(async () => ({ state: 'accepted' as const }))
+    Object.assign(f.native, { activeGoalTurn: goal, steerGoal, steer })
+    f.native.completion.mockResolvedValue({ state: 'running' } as never)
+    await f.consumer.receive('first-goal-input', message('first-goal-input'))
+    await settle(f.consumer)
+    await f.consumer.receive('second-goal-input', message('second-goal-input'))
+    await settle(f.consumer)
+    expect(steerGoal).toHaveBeenCalledOnce()
+    expect(steer).toHaveBeenCalledOnce()
+    expect(Object.values(store.snapshot().jobs).find(job => job.recordId === 'first-goal-input'))
+      .toMatchObject({ state: 'running', steeredInto: 'goal-turn' })
+    expect(Object.values(store.snapshot().jobs).find(job => job.recordId === 'second-goal-input'))
+      .toMatchObject({ state: 'running', steeredInto: 'goal-turn' })
+    expect(f.native.start).toHaveBeenCalledTimes(1)
+  })
+  it('does not submit a goal steer again when the native receipt is uncertain', async () => {
+    const f = await fixture(undefined, false)
+    await f.consumer.policySet({ enabled: true }, 0)
+    await f.consumer.bind({ channel: channel(), mode: 'deliver' }, a)
+    await f.consumer.receive('prior', message('prior'))
+    await settle(f.consumer)
+    const goal = vi.fn(async () => 'goal-turn')
+    const steerGoal = vi.fn(async () => ({ state: 'reconciliation-required' as const, code: 'NATIVE_STEER_UNCERTAIN' }))
+    Object.assign(f.native, { activeGoalTurn: goal, steerGoal, steerObserved: vi.fn(async () => false) })
+    f.native.completion.mockResolvedValue({ state: 'running' } as never)
+    await f.consumer.receive('uncertain', message('uncertain'))
+    await settle(f.consumer)
+    await settle(f.consumer)
+    const store = (f.consumer as unknown as { store: ChannelConversationStore }).store
+    expect(Object.values(store.snapshot().jobs).find(job => job.recordId === 'uncertain'))
+      .toMatchObject({ state: 'reconciliation-required', code: 'NATIVE_STEER_UNCERTAIN' })
+    expect(steerGoal).toHaveBeenCalledOnce()
+  })
   it('continues a legacy binding without consulting a changed global runtime', async () => {
     const globalRuntime = vi.fn(async () => 'dsh' as const)
     const f = await fixture(undefined, false, false, globalRuntime)
