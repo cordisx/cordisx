@@ -1,4 +1,5 @@
 import { createNativeTaskCreationReadiness } from './native-task-creation-readiness.js'
+import { traceNativeHostPrepare } from './native-send-host-diagnostics.js'
 import { desktopLogicalIdentity } from './desktop-logical-identity.js'
 import { desktopLogicalCdpNavigation } from './desktop-logical-navigation.js'
 import { readNativeHttpAccount } from './plugin-http-native-account.js'
@@ -786,7 +787,11 @@ export function createNativeSubmissionCdpAuthority(options: {
               return
             }
             const beforePending = state?.pending
-            const result = await controller!.prepareSubmission(scope, action)
+            const result = await traceNativeHostPrepare(
+              scope,
+              action.intent,
+              () => controller!.prepareSubmission(scope, action),
+            )
             let rejectedProjection
             if (
               result.kind === 'reject' && state?.pending && state.pending === beforePending
