@@ -315,15 +315,16 @@ export class NativeQueueAuthority {
     const scopeId = this.#deps.scopeIdentity(scope)
     if (!opaque(scopeId)) throw unavailable()
     const picked = selection(await this.#call(() => this.#deps.selectionSnapshot(scope)), threadId)
-    const currentOwner = owner(
-      await this.#call(() =>
+    const [resolvedOwner, thread] = await Promise.all([
+      this.#call(() =>
         this.#deps.resolveRemote({
           providerId: picked.providerId,
           model: picked.model,
         })
       ),
-    )
-    const thread = await this.#call(() => this.#deps.readThread(threadId))
+      this.#call(() => this.#deps.readThread(threadId)),
+    ])
+    const currentOwner = owner(resolvedOwner)
     if (
       thread?.threadId !== threadId || thread.exists !== true
       || thread.providerId !== picked.providerId || thread.model !== picked.model
@@ -352,16 +353,17 @@ export class NativeQueueAuthority {
   async #checkReplay(threadId, picked, expectedOwner, expiresAt, serviceFingerprint, kind, turnHash) {
     this.#checkOpen()
     if (Date.now() >= expiresAt) throw unavailable()
-    const thread = await this.#call(() => this.#deps.readThread(threadId))
+    const [thread, replayAllowed] = await Promise.all([
+      this.#call(() => this.#deps.readThread(threadId)),
+      this.#call(() => this.#deps.canReplay({ threadId, selection: picked, owner: expectedOwner, serviceFingerprint })),
+    ])
     if (
       thread?.exists !== true || thread.threadId !== threadId
       || thread.providerId !== picked.providerId || thread.model !== picked.model
       || (kind === 'queue'
         ? thread.idle !== true
         : thread.idle !== false || !opaque(thread.activeTurnId) || !sameHash(sha(thread.activeTurnId), turnHash))
-      || await this.#call(() =>
-          this.#deps.canReplay({ threadId, selection: picked, owner: expectedOwner, serviceFingerprint })
-        ) !== true
+      || replayAllowed !== true
       || Date.now() >= expiresAt
     ) throw unavailable()
     const finalOwner = owner(await this.#call(() => this.#deps.resolveRemote(picked)))

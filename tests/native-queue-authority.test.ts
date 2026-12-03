@@ -118,6 +118,67 @@ afterEach(async () => {
 })
 
 describe('native queue authority', () => {
+  it('checks the service and thread concurrently while retaining the final scope check', async () => {
+    const { state, dependencies, create } = fixture()
+    const ownerGate = gate()
+    const threadGate = gate()
+    const started = new Set<string>()
+    const resolveRemote = dependencies.resolveRemote
+    dependencies.resolveRemote = async picked => {
+      started.add('owner')
+      await ownerGate.wait()
+      return await resolveRemote(picked)
+    }
+    state.beforeRead = async () => {
+      started.add('thread')
+      await threadGate.wait()
+    }
+    const authority = create()
+    const preparation = authority.prepare(scope, { kind: 'queue', threadId, textDigest, payloadDigest })
+    try {
+      await vi.waitFor(() => expect([...started].sort()).toEqual(['owner', 'thread']))
+      scope.valid = false
+      ownerGate.release()
+      threadGate.release()
+      await expect(preparation).rejects.toThrow('unavailable')
+    } finally {
+      ownerGate.release()
+      threadGate.release()
+      await preparation.catch(() => undefined)
+      await authority.close()
+    }
+  })
+
+  it('checks the thread and replay concurrently and rejects an owner change', async () => {
+    const { state, create } = fixture()
+    const authority = create()
+    const issued = await issue(authority)
+    const threadGate = gate()
+    const replayGate = gate()
+    const started = new Set<string>()
+    state.beforeRead = async () => {
+      started.add('thread')
+      await threadGate.wait()
+    }
+    state.beforeReplay = async () => {
+      started.add('replay')
+      await replayGate.wait()
+    }
+    const pending = authority.reserve(reservation(issued.ticket))
+    try {
+      await vi.waitFor(() => expect([...started].sort()).toEqual(['replay', 'thread']))
+      state.owner.generation = 'different-generation'
+      threadGate.release()
+      replayGate.release()
+      await expect(pending).rejects.toThrow('unavailable')
+    } finally {
+      threadGate.release()
+      replayGate.release()
+      await pending.catch(() => undefined)
+      await authority.close()
+    }
+  })
+
   it('rebinds the same queued row to the active turn without allowing a second delivery', async () => {
     const { state, create } = fixture()
     const authority = create()
