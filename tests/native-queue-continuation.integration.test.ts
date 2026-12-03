@@ -13,6 +13,7 @@ import { NativeProviderSelectionClient } from '../packages/cli/src/renderer/nati
 import { harness as intermediaryHarness } from './fixtures/native-intermediary-harness.js'
 import { harness as channelHarness } from './fixtures/native-submission-channel-harness.js'
 import { resources } from './fixtures/native-submission-structure.js'
+import { queuedAnnotation, queuedAnnotationWire } from './fixtures/native-queue-annotation.js'
 
 const provider = { providerId: 'provider-b', model: 'model-b' }
 const threadId = 'queue-composition-thread'
@@ -27,7 +28,7 @@ const queueResource = {
     async function enqueue(manager,thread,context,newId,metadata,execution) {
       return await ((fn)=>fn(context))(next=>manager.sendMessage({
         conversationId:thread,message:{id:newId(),text:next.input,
-          context:{prompt:next.input,__cordisxQueueAdmission:next.__cordisxQueueAdmission,__cordisxQueueKind:next.__cordisxQueueKind,additionalContext:next.additionalContext,workspaceRoots:next.workspaceRoots},
+          context:{prompt:next.input,__cordisxQueueAdmission:next.__cordisxQueueAdmission,__cordisxQueueKind:next.__cordisxQueueKind,additionalContext:next.additionalContext,workspaceRoots:next.workspaceRoots,responseTextAnnotations:next.responseTextAnnotations},
           responsesapiClientMetadata:metadata,threadAccess:'local',createdAt:1,cwd:execution?.cwd,submissionOptions:execution?.options},
         options:execution?.options
       }));
@@ -67,6 +68,7 @@ async function compose(input: {
     readonly options: Record<string, unknown>
     readonly wire: Record<string, unknown>
   }
+  readonly annotations?: unknown[]
 }) {
   const root = await mkdtemp(path.join(os.tmpdir(), 'cordisx-queue-composition-'))
   const configPath = path.join(root, 'config.json')
@@ -305,6 +307,7 @@ async function compose(input: {
       ...(input.mutateBeforeBindText === undefined ? {} : { input: input.mutateBeforeBindText }),
       ...(input.additionalContext === undefined ? {} : { additionalContext: input.additionalContext }),
       ...(input.execution === undefined ? {} : { workspaceRoots: input.execution.roots }),
+      ...(input.annotations === undefined ? {} : { responseTextAnnotations: input.annotations }),
     }
     const request = await world.enqueue(
       { sendMessage: async (value: unknown) => value },
@@ -590,6 +593,57 @@ it('rejects a changed native environment after the queue row is bound', async ()
     rawOverrides: {
       environments: [{ environmentId: 'local', cwd: '/changed', runtimeWorkspaceRoots: execution.roots }],
     },
+  })
+  try {
+    expect(JSON.parse(await fixture.read()).error).toBeDefined()
+  } finally {
+    await fixture.close()
+  }
+})
+
+it('forwards the native annotated queued message without losing the quote or comment', async () => {
+  const text = queuedAnnotationWire.replace('my request\n', `${queuedText}\n`)
+  const execution = queueExecutionFixture()
+  const additionalContext = { selected_page: { kind: 'untrusted', value: 'original page' } }
+  const date = new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'UTC',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).format(new Date())
+  const finalContext = {
+    ...additionalContext,
+    codex_apps_client_time_context: {
+      kind: 'application',
+      value:
+        `<timezone>UTC</timezone>\n<current_date>${date}</current_date>\nUse this client time context for user-facing dates, times, and schedules instead of the execution host's timezone and current date.`,
+    },
+  }
+  const fixture = await compose({
+    builderAddsClientType: true,
+    bindExecution: false,
+    execution,
+    annotations: queuedAnnotation,
+    additionalContext,
+    rawOverrides: { input: [{ type: 'text', text, text_elements: [] }], additionalContext: finalContext },
+  })
+  try {
+    const first = JSON.parse(await fixture.read())
+    expect(first.result?.received, JSON.stringify({ error: first.error, ...(await fixture.diagnostic()) }))
+      .toMatchObject({ threadId, input: [{ type: 'text', text }], additionalContext: finalContext })
+  } finally {
+    await fixture.close()
+  }
+})
+
+it('rejects an annotated queued message if its comment changes after binding', async () => {
+  const text = queuedAnnotationWire.replace('my request\n', `${queuedText}\n`).replace('my comment', 'changed comment')
+  const fixture = await compose({
+    builderAddsClientType: true,
+    bindExecution: false,
+    execution: queueExecutionFixture(),
+    annotations: queuedAnnotation,
+    rawOverrides: { input: [{ type: 'text', text, text_elements: [] }] },
   })
   try {
     expect(JSON.parse(await fixture.read()).error).toBeDefined()

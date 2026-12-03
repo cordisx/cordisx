@@ -16,6 +16,7 @@ import {
 import type { NativeProviderSubmitConfirmation } from './native-provider-confirmation-types.js'
 import { nativeQueueContextDigest, nativeQueuePayloadDigest, nativeQueueTextDigest } from './native-queue-payload.js'
 import { nativeQueueExecutionFromRow } from '../../assets/launcher/native-queue-normalize.mjs'
+import { nativeQueueAnnotations } from '../../assets/launcher/native-queue-annotations.mjs'
 import type {
   MutableNativeSubmitAuthority,
   NativeProviderSelection,
@@ -889,6 +890,8 @@ export class NativeProviderSelectionClient {
       ? nativeQueueExecutionFromRow(input.cwd, context, input.options, input.submissionOptions)
       : undefined
     if (hasExecution && execution === undefined) return undefined
+    const annotations = kind === 'queue' ? nativeQueueAnnotations(context?.responseTextAnnotations) : undefined
+    if (annotations === null) return undefined
     const [digest, textDigest, contextDigest] = await Promise.all([
       nativeQueuePayloadDigest(input.text, input.context, input.metadata),
       nativeQueueTextDigest(input.text),
@@ -896,6 +899,7 @@ export class NativeProviderSelectionClient {
         context?.additionalContext,
         kind,
         execution,
+        annotations,
       ),
     ])
     if (

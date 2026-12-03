@@ -158,6 +158,9 @@ export function nativeQueueExecutionFromWire(params) {
   )
 }
 
-export function nativeQueueCombinedContext(context, execution) {
+export function nativeQueueCombinedContext(context, execution, annotations) {
+  if (annotations !== undefined) {
+    return JSON.stringify(['cordisx-queue-associated-context-v2', context, execution ?? null, annotations])
+  }
   return execution === undefined ? context : JSON.stringify(['cordisx-queue-associated-context-v1', context, execution])
 }
