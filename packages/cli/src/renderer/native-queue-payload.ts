@@ -116,11 +116,9 @@ export function nativeEnrichedText(
   if (references.length === 0 && files.length === 0 && images.length === 0 && visual === undefined) {
     return { text, imagePaths: [], visualInput: [] }
   }
-  if (
-    !['queue', 'steer'].includes(String(context.__cordisxQueueKind)) || context.turnTrigger !== 'composer'
-    || context.responseTextAnnotations != null
-      && (!Array.isArray(context.responseTextAnnotations) || context.responseTextAnnotations.length !== 0)
-  ) return undefined
+  if (!['queue', 'steer'].includes(String(context.__cordisxQueueKind)) || context.turnTrigger !== 'composer') {
+    return undefined
+  }
   const attachments = new Map<string, { line: string; imagePath?: string }>()
   for (const value of files) {
     if (value === null || typeof value !== 'object' || Array.isArray(value)) return undefined

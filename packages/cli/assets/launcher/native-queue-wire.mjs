@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto'
-import { nativeQueueAnnotatedText } from './native-queue-annotations.mjs'
+import { nativeQueueAnnotatedPrefix, nativeQueueAnnotatedText } from './native-queue-annotations.mjs'
 import {
   nativeQueueCanonicalContext,
   nativeQueueCanonicalPayload,
@@ -40,7 +40,7 @@ export function inspectNativeQueueWire(message) {
     || params.clientUserMessageId.length > 512 || /[\0\r\n]/u.test(params.threadId + params.clientUserMessageId)
     || kind === 'steer' && (typeof params.expectedTurnId !== 'string' || !params.expectedTurnId
         || params.expectedTurnId.length > 512 || /[\0\r\n]/u.test(params.expectedTurnId))
-    || !Array.isArray(params.input) || params.input.length < 1 || params.input.length > 35
+    || !Array.isArray(params.input) || params.input.length < 1 || params.input.length > 65
   ) throw new Error('Invalid queued turn')
   const item = params.input[0]
   if (
@@ -58,7 +58,9 @@ export function inspectNativeQueueWire(message) {
     if (!['project', 'projectless'].includes(cleanMetadata.workspace_kind)) throw new Error('Invalid queued workspace')
     delete cleanMetadata.workspace_kind
   }
-  const enriched = nativeEnrichedWire(item.text)
+  const annotationPrefix = nativeQueueAnnotatedPrefix(item.text)
+  if (annotationPrefix === null) throw new Error('Invalid queued annotations')
+  const enriched = nativeEnrichedWire(annotationPrefix?.rest ?? item.text)
   if (enriched === null) throw new Error('Invalid queued context header')
   const imagePaths = []
   const visualInput = []
@@ -73,14 +75,14 @@ export function inspectNativeQueueWire(message) {
       && !/[\u0000-\u001f\u007f]/u.test(image.path)
     ) imagePaths.push(image.path)
     else if (
-      image.type === 'text' && visualInput.length === 0
+      image.type === 'text' && visualInput.length < 32 && visualInput.length % 2 === 0
       && Object.keys(image).every(key => ['type', 'text', 'text_elements'].includes(key))
       && typeof image.text === 'string' && image.text.length <= 20_000
       && (image.text_elements == null || Array.isArray(image.text_elements) && image.text_elements.length === 0)
     ) {
       visualInput.push({ type: 'text', text: image.text })
     } else if (
-      image.type === 'image' && visualInput.length === 1
+      image.type === 'image' && visualInput.length < 32 && visualInput.length % 2 === 1
       && (Object.keys(image).sort().join(',') === 'image_url,type'
         || Object.keys(image).sort().join(',') === 'type,url')
       && typeof (image.url ?? image.image_url) === 'string' && (image.url ?? image.image_url).startsWith('data:image/')
@@ -88,7 +90,7 @@ export function inspectNativeQueueWire(message) {
     ) visualInput.push({ type: 'image', image_url: image.url ?? image.image_url })
     else throw new Error('Unsupported queued image')
   }
-  if (visualInput.length === 1) throw new Error('Incomplete queued visual comment')
+  if (visualInput.length % 2 !== 0) throw new Error('Incomplete queued visual comment')
   const enrichment = visualInput.length > 0
     ? JSON.stringify(['cordisx-queue-visual-v1', enriched.enrichment, imagePaths, visualInput])
     : imagePaths.length > 0
@@ -121,7 +123,12 @@ export function inspectNativeQueueWire(message) {
       newlinePayloadDigest: createHash('sha256').update(withoutFinalNewline).digest('hex'),
     }),
     contextDigest: createHash('sha256')
-      .update(nativeQueueCombinedContext(canonicalContext, execution, annotated?.annotations, enrichment))
+      .update(nativeQueueCombinedContext(
+        canonicalContext,
+        execution,
+        annotated?.annotations ?? annotationPrefix?.annotations,
+        enrichment,
+      ))
       .digest('hex'),
     cleanMetadata,
   }
