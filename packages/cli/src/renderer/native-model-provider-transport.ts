@@ -665,7 +665,11 @@ export class CodexDesktopNativeModelProviderTransport implements ProviderSelecti
     }
     // Keep the last confirmed labels during modal isolation, but never authorize interaction from this cache.
     if (threadId === this.visibleThreadId && mount && !nativeModelProviderInteractionAllowed(mount.trigger)) {
-      if (!this.hasActiveSubmission() && this.suspendedAvailability === undefined) {
+      // Desktop marks its own layout busy while the user's Send waits for a focus read.
+      // Keep the confirmed presentation through that wait. The controls remain inert.
+      const waitingOnOwnLayout = this.selectionClient.waitingForSubmitRead()
+        && nativeModelProviderInteractionAllowed(mount.trigger, { allowSubmitInertComposer: true })
+      if (!waitingOnOwnLayout && !this.hasActiveSubmission() && this.suspendedAvailability === undefined) {
         this.suspendedAvailability = this.state.available
         this.publishPatch()
       }

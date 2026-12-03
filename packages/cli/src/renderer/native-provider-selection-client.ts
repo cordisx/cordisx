@@ -113,6 +113,7 @@ export class NativeProviderSelectionClient {
     return true
   }
   submissionActive = (): boolean => this.admission !== undefined || this.nextSendActive || this.readAdmission.preparing
+  waitingForSubmitRead = (): boolean => this.readAdmission.active && !this.readAdmission.preparing
   synchronizationActive = (): boolean => {
     const threadId = this.authority().scope.threadId
     return threadId !== undefined && this.unsynchronized.has(threadId)

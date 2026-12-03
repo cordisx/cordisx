@@ -567,7 +567,7 @@ it('retains a settings event that arrives while a background binding read is pen
   }
 })
 
-it.each(['unchanged', 'failed', 'changed'] as const)(
+it.each(['unchanged', 'failed', 'changed', 'submit-layout', 'other-inert'] as const)(
   'waits for an entire focus read when sending and its baseline is %s',
   async outcome => {
     let fetching = false
@@ -603,6 +603,13 @@ it.each(['unchanged', 'failed', 'changed'] as const)(
         promptOverride: false,
       })
       expect(h.channel.submissionPrepare).not.toHaveBeenCalled()
+      if (outcome === 'submit-layout' || outcome === 'other-inert') {
+        const layout = h.trigger.closest('footer')!
+        layout.setAttribute('role', 'presentation')
+        layout.toggleAttribute('data-composer-layout', outcome === 'submit-layout')
+        layout.setAttribute('inert', '')
+        await settle()
+      }
       fetching = false
       const response = outcome === 'failed'
         ? { error: { code: -1, message: 'fixture read failed' } }
@@ -612,8 +619,9 @@ it.each(['unchanged', 'failed', 'changed'] as const)(
         hostId: 'local',
         message: { id: pending!.id, ...response },
       })
-      expect(await result).toEqual({ allow: outcome === 'unchanged' })
-      expect(h.channel.submissionPrepare).toHaveBeenCalledTimes(outcome === 'unchanged' ? 1 : 0)
+      const allowed = outcome === 'unchanged' || outcome === 'submit-layout'
+      expect(await result).toEqual({ allow: allowed })
+      expect(h.channel.submissionPrepare).toHaveBeenCalledTimes(allowed ? 1 : 0)
     } finally {
       h.transport.dispose()
       h.dom.window.close()
