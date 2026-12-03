@@ -2,6 +2,21 @@ import { describe, expect, it } from 'vitest'
 import { CordisXCliParseError, parseCordisXCli } from '../packages/cli/src/cli/parse.js'
 
 describe('parseCordisXCli', () => {
+  it('accepts a conversation filter only for non-following App logs', () => {
+    expect(parseCordisXCli(['logs', '--thread', 'thread-id', '--json'])).toMatchObject({
+      action: 'logs',
+      thread: 'thread-id',
+      options: { json: true },
+    })
+    expect(() => parseCordisXCli(['start', '--thread', 'thread-id'])).toThrow('--thread supports cordisx logs')
+    expect(() => parseCordisXCli(['logs', '--thread', 'thread-id', '--follow'])).toThrow(
+      '--thread supports cordisx logs',
+    )
+    expect(() => parseCordisXCli(['logs', '--mode', 'service', '--thread', 'thread-id'])).toThrow(
+      '--thread supports cordisx logs',
+    )
+    expect(() => parseCordisXCli(['logs', '--thread', 'bad\nthread'])).toThrow('requires a valid ID')
+  })
   it('treats -M as --mode while keeping lowercase -m for model selection', () => {
     const args = ['-s', 'aiden', '-m', 'gpt-6.1-sol']
     expect(parseCordisXCli(['start', '-M', 'cli', ...args])).toEqual(

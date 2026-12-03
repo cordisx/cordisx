@@ -2,6 +2,8 @@ import { spawn } from 'node:child_process'
 import net from 'node:net'
 import { randomUUID } from 'node:crypto'
 import { NativeTurnDiagnostics } from './native-turn-diagnostics.mjs'
+import { observeNativeInput } from './native-diagnostic-input.mjs'
+import { prepareObservedForward } from './native-observed-forward-prepare.mjs'
 import { NativeRequestTracker } from './native-request-tracker.mjs'
 import { createNativeManagedModelListRecovery } from './native-managed-model-list-recovery.mjs'
 import { prepareManagedResume } from './native-managed-resume.mjs'
@@ -89,7 +91,6 @@ const agentFirstTurns = new Map()
 const privatePrefix = `cordisx-private-${nonce}-`
 let sequence = 0
 let closed = false
-let inputQueue = Promise.resolve()
 const chatControl = createNativeChatControl({
   controlCall,
   readNative: (method, params) => call(nativeTransport.stdin, privateCalls, { method, params }),
@@ -190,6 +191,8 @@ const lifecyclePending = threadId =>
   || [...lifecycleCalls.values()].includes(threadId)
 let logicalHandoffGuard = false
 const write = createNativeIntermediaryWriter({
+  desktopStream: process.stdout,
+  rejected: message => turnDiagnostics.rejected(message),
   queueGate,
   nativeStream: () => nativeTransport.stdin,
   fence: logicalWriteFence,
@@ -334,38 +337,18 @@ const forward = createNativeExecutionForward(chatControl, nativeTransport.stdin,
 async function forwardPrepared(line, tracking) {
   const forwardNative = tracking.send
   if (closed) return
-  let message
-  try {
-    message = JSON.parse(line)
-  } catch {
-    await forwardNative(line)
-    return
-  }
-  let params = object(message?.params)
-  // Retain the Desktop request before the authenticated execution owner adds
-  // project and permission fields. The queue gate validates that original
-  // request separately from fields supplied by the owner.
-  const originalQueueMessage = object(params?.responsesapiClientMetadata)?.['cordisx.queue_intent'] === undefined
-    ? undefined
-    : JSON.parse(line)
-  await contextCapture?.invalidate(message.method, params)
-  if (chatControl.desktopResponse(message)) return
-  if (['thread/start', 'thread/resume', 'turn/start'].includes(message.method) && params && message.id !== undefined) {
-    try {
-      const prepared = await chatControl.prepare(message.method, params)
-      message.params = prepared.params
-      // Routing below must mutate the same object that is actually sent.
-      params = prepared.params
-      await tracking.track(message.id, prepared.captureId)
-      line = JSON.stringify(message)
-    } catch {
-      await write(process.stdout, {
-        id: message.id,
-        error: { code: -32000, message: 'CordisX chat execution settings could not be applied' },
-      })
-      return
-    }
-  }
+  const observed = await prepareObservedForward(line, {
+    forwardNative,
+    tracking,
+    chatControl,
+    contextCapture,
+    diagnostics: turnDiagnostics,
+    writeDesktop: value => write(process.stdout, value),
+  })
+  if (!observed) return
+  const { message, originalQueueMessage } = observed
+  let { params } = observed
+  line = observed.line
   const clientMetadata = object(params?.responsesapiClientMetadata)
   if (clientMetadata && Object.hasOwn(clientMetadata, marker)) {
     const carried = clientMetadata[marker]
@@ -432,15 +415,23 @@ async function forwardPrepared(line, tracking) {
     return
   }
   if (
-    await dispatchNativeQueue(message, {
-      originalMessage: originalQueueMessage,
-      gate: queueGate,
-      controlCall,
-      desktopCalls,
-      tracking,
-      forwardNative,
-      reject: text => write(process.stdout, { id: message.id, error: { code: -32000, message: text } }),
-    })
+    await turnDiagnostics.measure(
+      message,
+      'queue-dispatch',
+      () =>
+        dispatchNativeQueue(
+          message,
+          turnDiagnostics.queuePorts(message, {
+            originalMessage: originalQueueMessage,
+            gate: queueGate,
+            controlCall,
+            desktopCalls,
+            tracking,
+            forwardNative,
+            reject: text => write(process.stdout, { id: message.id, error: { code: -32000, message: text } }),
+          }),
+        ),
+    )
   ) return
   if (!managed) {
     const fork = await inheritNativeFork(message, { nativeCall, controlCall, nativeOpenAiRecovery })
@@ -452,14 +443,19 @@ async function forwardPrepared(line, tracking) {
       return
     }
     if (queueWrite || ['thread/start', 'turn/start', 'turn/steer', 'turn/addUserMessage'].includes(message?.method)) {
-      const allowed = await controlCall('unmarked-provider', {
-        ...(typeof params?.threadId === 'string' ? { threadId: params.threadId } : {}),
-        ...(typeof params?.modelProvider === 'string'
-          ? { providerId: params.modelProvider }
-          : typeof params?.config?.model_provider === 'string'
-          ? { providerId: params.config.model_provider }
-          : {}),
-      })
+      const allowed = await turnDiagnostics.measure(
+        message,
+        'unmarked-provider',
+        () =>
+          controlCall('unmarked-provider', {
+            ...(typeof params?.threadId === 'string' ? { threadId: params.threadId } : {}),
+            ...(typeof params?.modelProvider === 'string'
+              ? { providerId: params.modelProvider }
+              : typeof params?.config?.model_provider === 'string'
+              ? { providerId: params.config.model_provider }
+              : {}),
+          }),
+      )
       if (allowed !== true) {
         await write(process.stdout, {
           id: message.id,
@@ -589,12 +585,13 @@ async function forwardPrepared(line, tracking) {
       !validToken(token) || !['thread/start', 'turn/start'].includes(message.method)
       || !['string', 'number'].includes(typeof message.id) || desktopCalls.has(message.id)
     ) throw new Error('Invalid managed request')
-    const dispatch = await controlCall('consume', {
-      token,
-      method: message.method,
-      requestId: message.id,
-      ...(typeof params.threadId === 'string' ? { threadId: params.threadId } : {}),
-    })
+    const dispatch = await turnDiagnostics.measure(message, 'consume', () =>
+      controlCall('consume', {
+        token,
+        method: message.method,
+        requestId: message.id,
+        ...(typeof params.threadId === 'string' ? { threadId: params.threadId } : {}),
+      }))
     if (dispatch?.kind === 'logical-turn' && message.method === 'turn/start' && typeof params.threadId === 'string') {
       admitted = true
       logicalTurn = true
@@ -622,7 +619,11 @@ async function forwardPrepared(line, tracking) {
         if (recovered !== params) message.params = params = recovered
       } catch {}
     }
-    const authorized = await controlCall('authorize', { token, requestId: message.id })
+    const authorized = await turnDiagnostics.measure(
+      message,
+      'authorize',
+      () => controlCall('authorize', { token, requestId: message.id }),
+    )
     if (authorized !== true) throw new Error('Managed request authorization expired')
     if (message.method === 'turn/start' && dispatch.agentTask && dispatch.providerId !== 'openai') {
       normalizeNativeTaskFirstTurn(params)
@@ -814,18 +815,14 @@ async function recoverUnloadedTurn(id, params, failureLine, expectedProvider) {
   }
 }
 
-readLines(nativeInput, line => {
-  try {
-    turnDiagnostics.queued(JSON.parse(line))
-  } catch {}
-  inputQueue = inputQueue.then(async () => {
-    await ready
-    await forwardWithLogicalFence(line, forward, value => write(process.stdout, value))
-  }).catch(stop)
-})
-nativeInput.once('end', () => {
-  nativeLifecycle('desktop-input-ended')
-  void inputQueue.finally(() => nativeTransport.stdin.end())
+observeNativeInput({
+  input: nativeInput,
+  readLines,
+  diagnostics: turnDiagnostics,
+  ready,
+  stop,
+  forward: line => forwardWithLogicalFence(line, forward, value => write(process.stdout, value)),
+  ended: { observe: () => nativeLifecycle('desktop-input-ended'), close: () => nativeTransport.stdin.end() },
 })
 
 readLines(nativeTransport.stdout, line => {

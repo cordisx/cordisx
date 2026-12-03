@@ -34,6 +34,7 @@ Options:
   --online-devtools        Allow the official online DevTools frontend
   --dry-run                Resolve and print the plan without starting the host
   --recover-startup        Replace a legacy start lock after older CordisX starts have exited
+  --thread <id>            Show retained send diagnostics for a conversation with cordisx logs
   --write-config           Enable plugin saves to an explicit dev --config file
   --work-scope-guard <scope/epoch>  Require the original dev work ledger identity on admission
   dev without a path       Discover .cordisx/config.json (or cordisx.config.json) upwards

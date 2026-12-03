@@ -5,6 +5,7 @@ import {
 import type { NormalizedNativeSubmissionAction } from './native-provider-submission-policy.js'
 import type { ModelReasoningEffort } from '../model-reasoning-capabilities.js'
 import { logComposerTiming } from './native-composer-diagnostics.js'
+import { beginNativeProviderPrepareTrace } from './native-send-diagnostics.js'
 import {
   cancelNativeSubmissionQuietly,
   NativeProviderReadAdmission,
@@ -591,12 +592,20 @@ export class NativeProviderSelectionClient {
           descriptor.queueMetadata,
         )
         : undefined
-      const prepared = await this.channel.submissionPrepare({
-        scope: before.scope,
-        action,
-        ...(queueTextDigest === undefined ? {} : { queueTextDigest }),
-        ...(queuePayloadDigest === undefined ? {} : { queuePayloadDigest }),
-      })
+      const finishPrepareTrace = beginNativeProviderPrepareTrace(descriptor, before.scope.threadId, action.intent)
+      let prepared: Awaited<ReturnType<typeof this.channel.submissionPrepare>>
+      try {
+        prepared = await this.channel.submissionPrepare({
+          scope: before.scope,
+          action,
+          ...(queueTextDigest === undefined ? {} : { queueTextDigest }),
+          ...(queuePayloadDigest === undefined ? {} : { queuePayloadDigest }),
+        })
+        finishPrepareTrace(prepared.status === 'reject' ? 'failed' : 'ready')
+      } catch (error) {
+        finishPrepareTrace('failed')
+        throw error
+      }
       if (prepared.status === 'pass-through') {
         // No idle restriction for unchanged-provider steer, queue or other native actions.
         const synchronizationChanged = action.intent === 'ordinary-send' && before.scope.threadId !== undefined

@@ -1,6 +1,7 @@
 import { waitForStartupCaller } from './startup-caller-wait.js'
 import { diagnostic, diagnosticError, diagnosticId, diagnosticRef, withDiagnostics } from '../diagnostics/context.js'
 import { LocalJournal, readJournal } from '../diagnostics/journal.js'
+import { outputThreadSendLogs } from './thread-send-logs.js'
 import { type ExpectedService, selectServiceClient } from './client-supervisor-selection.js'
 import { ensureClientServiceScope } from './client-service-owner.js'
 import { waitForClientReconnection } from './client-service-reconnection.js'
@@ -622,6 +623,9 @@ async function runSelectedSupervisorCommand(
     return
   }
   if (invocation.action === 'logs') {
+    if (invocation.thread !== undefined) {
+      return await outputThreadSendLogs(target.journalDirectory, invocation.thread, runtime, json).then(() => undefined)
+    }
     if (invocation.follow === true) {
       if (json) throw new Error('--json and --follow cannot be combined')
       await followLog(

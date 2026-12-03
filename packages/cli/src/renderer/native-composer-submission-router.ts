@@ -2,6 +2,7 @@ import type { NativeSubmissionOrchestratorDescriptor } from './adapter/native-su
 import type { NativeProviderSelectionClient, NativeSubmissionScope } from './native-provider-selection-client.js'
 import { createNativeContinuationCompletion, type NativeContinuationOwner } from './native-provider-continuation.js'
 import { sameNativeSubmissionScope } from './native-provider-read-admission.js'
+import { linkNativeSendTrace, traceNativeQueueBind, traceNativeSubmit } from './native-send-diagnostics.js'
 
 interface ComposerSubmission extends NativeContinuationOwner {
   submit: NativeProviderSelectionClient['submitHook']
@@ -87,14 +88,16 @@ function forDescriptor(descriptor: NativeSubmissionOrchestratorDescriptor): Comp
   return focused && candidates.includes(focused) ? focused : undefined
 }
 
-const submit: Hook = async descriptor => {
+const submitOwned: Hook = async descriptor => {
   const owner = forDescriptor(descriptor)
   if (!owner) return { allow: false }
   const serviceTier = owner.serviceTier()
-  const result = await owner.submit({
+  const ownedDescriptor = {
     ...descriptor,
     continuationAvailable: descriptor.continuationAvailable === true && continuations.available(owner),
-  })
+  }
+  linkNativeSendTrace(descriptor, ownedDescriptor)
+  const result = await owner.submit(ownedDescriptor)
   const admitted = result.allow && owner.snapshot().scope.composerId !== undefined
     ? { ...result, ...(serviceTier === undefined ? {} : { serviceTier }) }
     : result
@@ -114,16 +117,19 @@ const submit: Hook = async descriptor => {
   return admitted
 }
 
-const bindQueue: NonNullable<NativePage['__cordisxNativeQueueBind']> = async input => {
-  const admission = queueAdmissions.get(input.admission)
-  queueAdmissions.delete(input.admission)
-  if (
-    !admission || admission.expiresAt <= Date.now() || !owners.has(admission.owner)
-    || !admission.owner.composer()?.isConnected || input.threadId !== admission.scope.threadId
-    || !sameNativeSubmissionScope(admission.owner.snapshot().scope, admission.scope)
-  ) return undefined
-  return await admission.owner.bindQueue?.(input)
-}
+const submit: Hook = descriptor => traceNativeSubmit(descriptor, () => submitOwned(descriptor))
+
+const bindQueue: NonNullable<NativePage['__cordisxNativeQueueBind']> = input =>
+  traceNativeQueueBind(input.threadId, input.context, async () => {
+    const admission = queueAdmissions.get(input.admission)
+    queueAdmissions.delete(input.admission)
+    if (
+      !admission || admission.expiresAt <= Date.now() || !owners.has(admission.owner)
+      || !admission.owner.composer()?.isConnected || input.threadId !== admission.scope.threadId
+      || !sameNativeSubmissionScope(admission.owner.snapshot().scope, admission.scope)
+    ) return undefined
+    return await admission.owner.bindQueue?.(input)
+  })
 
 /** A user-selected queued row must be reauthorized for the active turn. */
 async function promoteQueue(request: unknown, mode: unknown): Promise<unknown> {

@@ -1,5 +1,6 @@
 import { diagnostic, diagnosticError, diagnosticId, withDiagnostics } from '../diagnostics/context.js'
-import { journalDirectory, LocalJournal } from '../diagnostics/journal.js'
+import { journalDirectory } from '../diagnostics/journal.js'
+import { SendJournal } from '../diagnostics/send-journal.js'
 import { resolveOwningPackageVersion } from '../launcher/package-version.js'
 import { readCodexAppVersion } from '../launcher/process.js'
 import { executePreparedLaunch, prepareCliCommand, type PreparedRunCommand } from './run-command-dispatch.js'
@@ -13,7 +14,7 @@ export async function runWithLaunchDiagnostics(
 ): Promise<void> {
   const prepared = await prepareCliCommand(argv, runtime)
   if (prepared === undefined) return
-  const journal = new LocalJournal({
+  const journal = new SendJournal({
     directory: journalDirectory(rootFromConfigPath(prepared.configPath), prepared.appId, prepared.selection.profileId),
     version: await resolveOwningPackageVersion(import.meta.url, 'cordisx'),
     launchId: /^[a-f0-9-]{36}$/u.test(prepared.environment.CORDISX_DIAGNOSTIC_LAUNCH_ID ?? '')

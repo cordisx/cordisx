@@ -55,6 +55,10 @@ export function createNativeIntermediaryWriter(input) {
           }
         }
         if (message) input.issued(message)
+      } else if (stream === input.desktopStream && input.rejected) {
+        try {
+          if (value && typeof value === 'object' && value.error) input.rejected(value)
+        } catch { /* Diagnostic observation never changes the native write. */ }
       }
       await new Promise((resolve, reject) => {
         writing = true

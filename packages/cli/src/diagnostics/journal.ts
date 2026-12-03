@@ -96,7 +96,11 @@ async function privateDirectory(directory: string): Promise<void> {
 const FILE = /^(\d+)-(\d+)-([a-f0-9-]+)\.(active|sealed)\.jsonl(?:\.gz)?$/u
 
 /** Per-process active shards; other live writers are never renamed. Closed/crashed shards are immutable. */
-export async function maintainJournal(directory: string, now = Date.now()): Promise<number> {
+export async function maintainJournal(
+  directory: string,
+  now = Date.now(),
+  retentionMs = JOURNAL_RETENTION_MS,
+): Promise<number> {
   let diskBytes = 0
   for (const name of await readdir(directory)) {
     const match = FILE.exec(name)
@@ -106,7 +110,7 @@ export async function maintainJournal(directory: string, now = Date.now()): Prom
         const metadata = await lstat(auxiliary).catch(() => undefined)
         if (metadata?.isFile() && !metadata.isSymbolicLink()) {
           diskBytes += metadata.size
-          if (now - metadata.mtimeMs > JOURNAL_RETENTION_MS) {
+          if (now - metadata.mtimeMs > retentionMs) {
             await rm(auxiliary, { force: true })
             diskBytes -= metadata.size
           }
@@ -120,7 +124,7 @@ export async function maintainJournal(directory: string, now = Date.now()): Prom
     diskBytes += stat.size
     if (match[4] === 'active' && alive(Number(match[2]))) continue
     // mtime covers the final event, so no shard containing recent evidence expires early.
-    if (now - Math.max(Number(match[1]), stat.mtimeMs) > JOURNAL_RETENTION_MS) {
+    if (now - Math.max(Number(match[1]), stat.mtimeMs) > retentionMs) {
       await rm(file, { force: true })
       diskBytes -= stat.size
       continue
@@ -176,6 +180,7 @@ export class LocalJournal implements DiagnosticSink {
       now?: () => number
       segmentBytes?: number
       diskBytes?: number
+      retentionMs?: number
       warn?: (message: string) => void
     },
   ) {
@@ -212,7 +217,7 @@ export class LocalJournal implements DiagnosticSink {
       await privateDirectory(this.options.directory)
       this.directoryReady = true
       if (this.file && this.now() - this.openedAt >= HOUR) await this.seal()
-      this.diskBytes = await maintainJournal(this.options.directory, this.now())
+      this.diskBytes = await maintainJournal(this.options.directory, this.now(), this.options.retentionMs)
     })
   }
   emit(event: DiagnosticEvent): void {
@@ -288,7 +293,7 @@ export class LocalJournal implements DiagnosticSink {
     clearInterval(this.timer)
     this.append(async () => {
       await this.seal()
-      this.diskBytes = await maintainJournal(this.options.directory, this.now())
+      this.diskBytes = await maintainJournal(this.options.directory, this.now(), this.options.retentionMs)
     })
     await this.queue
   }
@@ -296,7 +301,15 @@ export class LocalJournal implements DiagnosticSink {
 
 export async function readJournal(
   directory: string,
-  input: { from: number; until: number; maxBytes: number; maxEvents?: number; launchId?: string },
+  input: {
+    from: number
+    until: number
+    maxBytes: number
+    maxEvents?: number
+    launchId?: string
+    threadRef?: string
+    events?: readonly string[]
+  },
 ): Promise<{ text: string; truncated: boolean }> {
   const lines: string[] = []
   let bytes = 0, truncated = false
@@ -333,6 +346,8 @@ export async function readJournal(
       if (
         typeof event.at !== 'number' || event.at < input.from || event.at > input.until
         || input.launchId && event.launchId !== input.launchId
+        || input.threadRef && event.threadRef !== input.threadRef
+        || input.events && !input.events.includes(String(event.event))
       ) continue
       if (bytes + Buffer.byteLength(line) + 1 > input.maxBytes || lines.length >= (input.maxEvents ?? 2000)) {
         truncated = true

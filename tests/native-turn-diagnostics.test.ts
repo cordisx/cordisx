@@ -31,12 +31,44 @@ it('correlates native queue, dispatch, first event and completion without retain
     'model-issued',
     'model-accepted',
     'model-first-event',
+    'model-first-content',
     'model-failed',
   ])
   expect(new Set(events.map(event => event.requestRef)).size).toBe(1)
   expect(events.at(-1)).toMatchObject({ elapsedMs: 30, provider: 'provider-test', model: 'model-test' })
   expect(JSON.stringify(events)).not.toMatch(/SECRET|thread-private|turn-private/u)
   expect(tracker.turns.size).toBe(0)
+})
+it('records send stages, steering acknowledgement and local rejections for the same conversation', async () => {
+  const events: Record<string, unknown>[] = []
+  let now = 0
+  const tracker = new NativeTurnDiagnostics((event: Record<string, unknown>) => events.push(event), () => now)
+  const steer = { id: 7, method: 'turn/steer', params: { threadId: 'thread-private', expectedTurnId: 'turn-private' } }
+  tracker.queued(steer)
+  now = 5
+  tracker.stage(steer, 'input-queue', 'ready')
+  await tracker.measure(steer, 'queue-authorize', async () => {
+    now = 17
+  })
+  tracker.issued(steer)
+  now = 20
+  tracker.received({ id: 7, result: { turnId: 'turn-private' } })
+  expect(events.map(event => [event.event, event.phase, event.state, event.elapsedMs])).toEqual([
+    ['model-queued', undefined, undefined, 0],
+    ['model-send-stage', 'input-queue', 'ready', 5],
+    ['model-send-stage', 'queue-authorize', 'pending', 5],
+    ['model-send-stage', 'queue-authorize', 'ready', 17],
+    ['model-issued', undefined, undefined, 17],
+    ['model-accepted', undefined, undefined, 20],
+  ])
+  expect(new Set(events.map(event => event.threadRef)).size).toBe(1)
+  expect(events.every(event => event.method === 'turn/steer')).toBe(true)
+  expect(tracker.turns.size).toBe(0)
+  const rejected = { id: 8, method: 'turn/start', params: { threadId: 'thread-private' } }
+  tracker.queued(rejected)
+  tracker.rejected({ id: 8, error: { message: 'PRIVATE_ERROR' } })
+  expect(events.at(-1)).toMatchObject({ event: 'model-failed', reason: 'pre-dispatch-rejected' })
+  expect(JSON.stringify(events)).not.toMatch(/PRIVATE_ERROR|thread-private|turn-private/u)
 })
 it('records cancellation and bounded correlation loss without affecting native pass-through', () => {
   const events: Record<string, unknown>[] = []

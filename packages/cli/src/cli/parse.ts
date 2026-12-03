@@ -72,6 +72,7 @@ export interface CordisXManagedInvocation {
   readonly options: CordisXLauncherOptions
   readonly hostArgs: readonly string[]
   readonly follow?: true
+  readonly thread?: string
   readonly recoverStartup?: true
   readonly createShortcut?: true
 }
@@ -159,6 +160,7 @@ type ValueOptionName =
   | 'provider'
   | 'service'
   | 'model'
+  | 'thread'
 type ParsedOptionName = BooleanOptionName | ValueOptionName
 
 interface ParsedOptions {
@@ -177,6 +179,7 @@ interface ParsedOptions {
   provider?: string
   service?: string
   model?: string
+  thread?: string
   profileDir?: string
   executable?: string
   debugPort?: number
@@ -209,6 +212,7 @@ const VALUE_OPTIONS = new Map<string, ValueOptionName>([
   ['-s', 'service'],
   ['--model', 'model'],
   ['-m', 'model'],
+  ['--thread', 'thread'],
   ['--config', 'configPath'],
   ['--work-scope-guard', 'workScopeGuard'],
   ['-c', 'configPath'],
@@ -237,7 +241,10 @@ function parseValue(option: string, name: ValueOptionName, raw: string): string 
   if (raw.length === 0) {
     throw new CordisXCliParseError('missing-option-value', `${option} requires a value`)
   }
-  if ((name === 'service' || name === 'model') && (raw.length > 512 || /[\u0000-\u001f\u007f]/u.test(raw))) {
+  if (
+    (name === 'service' || name === 'model' || name === 'thread')
+    && (raw.length > 512 || /[\u0000-\u001f\u007f]/u.test(raw))
+  ) {
     throw new CordisXCliParseError('invalid-option-value', `${option} requires a valid ID`)
   }
   if (name === 'dataMode') {
@@ -420,6 +427,7 @@ function assertNoOptions(options: ParsedOptions, action: 'app' | 'setup' | 'conf
     options.debugPort !== undefined && '--debug-port',
     options.configPath !== undefined && '--config',
     options.workScopeGuard !== undefined && '--work-scope-guard',
+    options.thread !== undefined && '--thread',
   ].find((value): value is string => typeof value === 'string')
   if (supplied !== undefined) {
     if (supplied === '--config') {
@@ -597,6 +605,12 @@ export function parseCordisXCli(argv: readonly string[]): CordisXCliInvocation {
   // The bare command (including its optional app/profile) is intentionally the
   // idempotent background default. `run` is the foreground escape hatch.
   const action: CordisXCliAction = hasCommandPrefix ? first as CordisXCliAction : 'start'
+  if (options.thread !== undefined && (action !== 'logs' || options.follow || mode.service || hostArgs.length > 0)) {
+    throw new CordisXCliParseError(
+      'unsupported-option',
+      '--thread supports cordisx logs without --follow or service mode',
+    )
+  }
   const selectedApp = positionals[hasCommandPrefix ? 1 : 0]
   if (options.service !== undefined || options.model !== undefined) {
     if (!['start', 'run', 'restart'].includes(action)) {
@@ -761,6 +775,7 @@ export function parseCordisXCli(argv: readonly string[]): CordisXCliInvocation {
     options: launcherOptions(options),
     hostArgs,
     ...(options.follow ? { follow: true as const } : {}),
+    ...(options.thread === undefined ? {} : { thread: options.thread }),
     ...(options.recoverStartup ? { recoverStartup: true as const } : {}),
     ...(options.createShortcut ? { createShortcut: true as const } : {}),
   }
