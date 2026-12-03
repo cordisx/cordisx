@@ -1,7 +1,23 @@
 import { describe, expect, it } from 'vitest'
+import { HELP } from '../packages/cli/src/cli/help.js'
 import { CordisXCliParseError, parseCordisXCli } from '../packages/cli/src/cli/parse.js'
 
 describe('parseCordisXCli', () => {
+  it('accepts a conversation filter only for non-following App logs', () => {
+    expect(parseCordisXCli(['logs', '--thread', 'thread-id', '--json'])).toMatchObject({
+      action: 'logs',
+      thread: 'thread-id',
+      options: { json: true },
+    })
+    expect(() => parseCordisXCli(['start', '--thread', 'thread-id'])).toThrow('--thread supports cordisx logs')
+    expect(() => parseCordisXCli(['logs', '--thread', 'thread-id', '--follow'])).toThrow(
+      '--thread supports cordisx logs',
+    )
+    expect(() => parseCordisXCli(['logs', '--mode', 'service', '--thread', 'thread-id'])).toThrow(
+      '--thread supports cordisx logs',
+    )
+    expect(() => parseCordisXCli(['logs', '--thread', 'bad\nthread'])).toThrow('requires a valid ID')
+  })
   it('treats -M as --mode while keeping lowercase -m for model selection', () => {
     const args = ['-s', 'aiden', '-m', 'gpt-6.1-sol']
     expect(parseCordisXCli(['start', '-M', 'cli', ...args])).toEqual(
@@ -25,6 +41,36 @@ describe('parseCordisXCli', () => {
     for (const args of [['--attach'], ['--debug-port', '9222'], ['--', '--version'], ['-s', 'test', '-m', 'test']]) {
       expect(() => parseCordisXCli(['start', '--mode=service', ...args])).toThrow('does not accept')
     }
+  })
+
+  it('selects a client-only restart without passing the mode to the Host', () => {
+    for (const option of [['--mode', 'app'], ['--mode=app'], ['-M', 'app'], ['-M=app']]) {
+      expect(parseCordisXCli(['restart', ...option, 'codex', 'work', '--json'])).toMatchObject({
+        action: 'restart',
+        clientOnly: true,
+        app: 'codex',
+        profile: 'work',
+        options: { json: true },
+        hostArgs: [],
+      })
+    }
+    expect(parseCordisXCli(['restart'])).not.toHaveProperty('clientOnly')
+    expect(parseCordisXCli(['start', '--mode', 'app'])).not.toHaveProperty('clientOnly')
+    expect(() => parseCordisXCli(['status', '--mode', 'app'])).toThrow('restart --mode app')
+  })
+
+  it('describes all three restart scopes in help', () => {
+    expect(HELP).toContain('cordisx restart                 Restart the Codex App and its service together')
+    expect(HELP).toContain('cordisx restart --mode app      Restart only the App')
+    expect(HELP).toContain('cordisx restart --mode service  Restart the service only')
+  })
+
+  it.each([
+    ['restart', '--dry-run'],
+    ['restart', '--mode', 'app', '--dry-run'],
+    ['stop', '--dry-run'],
+  ])('rejects dry-run for lifecycle mutations: %s', (...args) => {
+    expect(() => parseCordisXCli(args)).toThrow('--dry-run does not support restart or stop')
   })
 
   it('unifies app and terminal launch without passing mode to the native client', () => {

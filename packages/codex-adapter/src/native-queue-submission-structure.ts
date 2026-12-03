@@ -68,3 +68,34 @@ export function queueLocalSubmission(plan: QueuePlan): void {
   plan.capabilities.push('queue-local-submission')
   plan.claimCapability('queue-local-submission', callback)
 }
+
+/** Rebind an existing queue row when the user explicitly chooses Send now. */
+export function queueSendNowSubmission(plan: QueuePlan): void {
+  const matches: SyntaxNode[] = []
+  visitSyntax(plan.ast, node => {
+    if (node.type !== 'CallExpression' || !member(node.callee, 'sendQueuedMessageNow')) return
+    const callback = node.arguments[3]
+    if (
+      callback?.type !== 'ArrowFunctionExpression' || !callback.async || callback.body?.type !== 'BlockStatement'
+      || callback.params.length !== 2 || callback.params.some((param: SyntaxNode) => param.type !== 'Identifier')
+    ) {
+      return
+    }
+    const text = plan.text(callback.body)
+    if (!text.includes('message') || !text.includes('context') || !text.includes('queued')) return
+    matches.push(callback)
+  })
+  if (matches.length !== 1) return
+  const callback = matches[0]!
+  const request = callback.params[0].name
+  const mode = callback.params[1].name
+  plan.insert(
+    callback.body.start + 1,
+    `if(${mode}==='steer'&&${request}?.message?.responsesapiClientMetadata?.['cordisx.queue_intent']!==void 0){
+    if(typeof globalThis.__cordisxNativeQueuePromote!=='function')throw new Error('Queue promotion unavailable');
+    ${request}=await globalThis.__cordisxNativeQueuePromote(${request},${mode});
+  }`,
+  )
+  plan.capabilities.push('queue-send-now')
+  plan.claimCapability('queue-send-now', callback)
+}

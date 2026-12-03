@@ -1,0 +1,133 @@
+import {
+  type NativeSubmissionOrchestratorDescriptor,
+  normalizeNativeSubmissionAction,
+} from './adapter/native-submission-action-normalizer.js'
+
+export const SEND_DIAGNOSTIC_CHANNEL = 'cordisx-send-timing-v1'
+export const sendDiagnosticPhases = ['composer-submit', 'submission-prepare', 'queue-bind', 'question-status'] as const
+export const sendDiagnosticMethods = ['turn/start', 'turn/steer', 'thread/queue/add', 'unknown'] as const
+
+type SendMethod = typeof sendDiagnosticMethods[number]
+
+function methodFor(descriptor: NativeSubmissionOrchestratorDescriptor): SendMethod {
+  const intent =
+    normalizeNativeSubmissionAction({ operationId: 'diagnostic', operationGeneration: 0 }, descriptor).intent
+  return methodForIntent(intent)
+}
+
+function methodForIntent(intent: unknown): SendMethod {
+  return intent === 'ordinary-send' ? 'turn/start' : intent === 'steer' ? 'turn/steer' : intent === 'queue'
+    ? 'thread/queue/add'
+    : 'unknown'
+}
+
+/** Log only opaque correlation and timing; observation must never delay or alter submission. */
+function start(threadId: unknown, method: SendMethod) {
+  try {
+    if (typeof threadId !== 'string' || !threadId || threadId.length > 512 || /[\0\r\n]/u.test(threadId)) {
+      return undefined
+    }
+    const requestRef = crypto.randomUUID()
+    const started = performance.now()
+    const hashed = crypto.subtle.digest('SHA-256', new TextEncoder().encode(threadId)).then(bytes =>
+      [...new Uint8Array(bytes)].map(value => value.toString(16).padStart(2, '0')).join('').slice(0, 20)
+    )
+    return (phase: typeof sendDiagnosticPhases[number], state: 'pending' | 'ready' | 'failed') => {
+      try {
+        const elapsedMs = Math.min(86_400_000, Math.max(0, Math.round(performance.now() - started)))
+        void hashed.then(threadRef => {
+          try {
+            console.debug(
+              SEND_DIAGNOSTIC_CHANNEL,
+              JSON.stringify({ phase, state, method, threadRef, requestRef, elapsedMs }),
+            )
+          } catch { /* Ignore an unavailable console. */ }
+        }).catch(() => undefined)
+      } catch { /* Timing is never allowed to affect a submission. */ }
+    }
+  } catch {
+    return undefined
+  }
+}
+
+type Trace = NonNullable<ReturnType<typeof start>>
+const traces = new WeakMap<object, Trace>()
+
+/** Keep the same diagnostic identity when the native router makes its owned descriptor copy. */
+export function linkNativeSendTrace(source: object, target: object): void {
+  try {
+    const trace = traces.get(source)
+    if (trace) traces.set(target, trace)
+  } catch { /* Observation is optional. */ }
+}
+
+export function beginNativeProviderPrepareTrace(
+  descriptor: NativeSubmissionOrchestratorDescriptor,
+  threadId: unknown,
+  intent: unknown,
+): (state: 'ready' | 'failed') => void {
+  const trace = traces.get(descriptor) ?? start(threadId, methodForIntent(intent))
+  trace?.('submission-prepare', 'pending')
+  return state => trace?.('submission-prepare', state)
+}
+
+export async function traceNativeSubmit<T extends { allow: boolean }>(
+  descriptor: NativeSubmissionOrchestratorDescriptor,
+  operation: () => Promise<T>,
+): Promise<T> {
+  let trace: Trace | undefined
+  try {
+    const thread = typeof descriptor.thread === 'string' && descriptor.thread !== ''
+      ? descriptor.thread
+      : descriptor.followUpThread
+    trace = start(thread, methodFor(descriptor))
+    if (trace) traces.set(descriptor, trace)
+  } catch { /* Observation is optional. */ }
+  trace?.('composer-submit', 'pending')
+  try {
+    const result = await operation()
+    trace?.('composer-submit', result.allow ? 'ready' : 'failed')
+    return result
+  } catch (error) {
+    trace?.('composer-submit', 'failed')
+    throw error
+  }
+}
+
+export async function traceNativeQueueBind<T>(
+  threadId: string,
+  context: unknown,
+  operation: () => Promise<T>,
+): Promise<T> {
+  let method: SendMethod = 'unknown'
+  try {
+    const kind = context && typeof context === 'object'
+      ? (context as { __cordisxQueueKind?: unknown }).__cordisxQueueKind
+      : undefined
+    method = kind === 'steer' ? 'turn/steer' : kind === 'queue' ? 'thread/queue/add' : 'unknown'
+  } catch { /* Observation is optional. */ }
+  const trace = start(threadId, method)
+  trace?.('queue-bind', 'pending')
+  try {
+    const result = await operation()
+    trace?.('queue-bind', result === undefined ? 'failed' : 'ready')
+    return result
+  } catch (error) {
+    trace?.('queue-bind', 'failed')
+    throw error
+  }
+}
+
+/** Record question preflight without including the question, answer, or raw thread ID. */
+export async function traceNativeQuestionStatus<T>(threadId: string, operation: () => Promise<T | undefined>) {
+  const trace = start(threadId, 'unknown')
+  trace?.('question-status', 'pending')
+  try {
+    const result = await operation()
+    trace?.('question-status', result === undefined ? 'failed' : 'ready')
+    return result
+  } catch (error) {
+    trace?.('question-status', 'failed')
+    throw error
+  }
+}

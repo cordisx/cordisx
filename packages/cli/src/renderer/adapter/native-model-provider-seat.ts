@@ -159,12 +159,46 @@ export function locateNativeModelProviderMountSeat(
 /** One independently owned model seat per visible native composer; ambiguity within a composer stays closed. */
 export function nativeModelProviderComposers(document: Document): readonly HTMLElement[] {
   return [...document.querySelectorAll<HTMLElement>('[data-codex-composer-root][data-composer-placement]')]
-    .filter(composer => locateNativeModelProviderMountSeat(document, composer) !== undefined)
+    .filter(composer =>
+      locateNativeModelProviderMountSeat(document, composer) !== undefined
+      || locateNativeQuestionModelTrigger(document, composer) !== undefined
+    )
+}
+
+/** The question card can collapse the picker into an inert measurement copy. Read it only for that card. */
+export function locateNativeQuestionModelTrigger(document: Document, owner?: Element): HTMLElement | undefined {
+  const candidates = [...document.querySelectorAll<HTMLElement>(
+    '[data-codex-composer-root][data-composer-placement="thread"]',
+  )].flatMap(composer => {
+    if (
+      owner !== undefined && composer !== owner || !visible(composer)
+      || !nativeModelProviderInteractionAllowed(composer)
+    ) return []
+    const cards = [...composer.querySelectorAll<HTMLElement>('[data-codex-composer-request-navigation="true"]')]
+      .filter(card =>
+        card.closest('[data-codex-composer-root][data-composer-placement]') === composer
+        && visible(card) && card.querySelector('[role="radiogroup"], [contenteditable="true"]') !== null
+      )
+    if (cards.length !== 1) return []
+    return [...composer.querySelectorAll<HTMLElement>(
+      'button[data-codex-intelligence-trigger="true"][aria-haspopup="menu"],'
+        + 'button[data-composer-navigation-target="reasoning"][data-selected-reasoning-effort][aria-haspopup="menu"]',
+    )].filter(trigger => {
+      const footer = trigger.closest<HTMLElement>('[data-composer-footer-responsive]')
+      const hidden = trigger.closest<HTMLElement>('[inert][aria-hidden="true"]')
+      return trigger.closest('[data-codex-composer-root][data-composer-placement]') === composer
+        && footer !== null && hidden !== null && footer.contains(hidden) && hidden.classList.contains('invisible')
+        && locateNativeModelSelectionControl(trigger) !== undefined
+    })
+  })
+  return candidates.length === 1 ? candidates[0] : undefined
 }
 
 /** Retained background composers must not supply the foreground submission's thread. */
 export function currentNativeComposerThreadId(document: Document, owner?: Element): string | undefined {
-  const composer = locateNativeModelProviderMountSeat(document, owner)?.trigger.closest(
+  const trigger = locateNativeModelProviderMountSeat(document, owner)?.trigger
+    ?? locateNativeQuestionModelTrigger(document, owner)
+  const composer = trigger?.closest(
     '[data-codex-composer-root][data-composer-placement]',
   )
   if (!composer) return undefined

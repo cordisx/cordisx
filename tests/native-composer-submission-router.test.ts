@@ -15,6 +15,102 @@ const descriptor = (thread?: string): NativeSubmissionOrchestratorDescriptor => 
   promptOverride: false,
 })
 
+it('refreshes a question reply against its exact live composer and rejects a changed scope', async () => {
+  const dom = new JSDOM('<main></main>')
+  let currentThread = 'thread'
+  let busy = false
+  const refreshQuestionTurn = vi.fn(async () => {
+    busy = true
+    return true
+  })
+  const detach = registerNativeComposerSubmission({
+    snapshot: () => ({
+      scope: {
+        targetId: 'target',
+        rendererGeneration: 'renderer',
+        navigationGeneration: 1,
+        composerId: 'composer',
+        threadId: currentThread,
+      },
+      idle: !busy,
+    }),
+    composer: () => dom.window.document.querySelector('main'),
+    submit: vi.fn(async () => ({ allow: true as const })),
+    refreshQuestionTurn,
+    serviceTier: () => undefined,
+  })
+  try {
+    const api = (globalThis as any).__cordisxNativeSubmissionAuthority
+    expect(await api.snapshotQuestion('thread')).toMatchObject({ scope: { threadId: 'thread' }, idle: false })
+    expect(refreshQuestionTurn).toHaveBeenCalledWith('thread')
+    expect(await api.snapshotQuestion('other')).toBeUndefined()
+    refreshQuestionTurn.mockImplementationOnce(async () => {
+      currentThread = 'changed'
+      return true
+    })
+    expect(await api.snapshotQuestion('thread')).toBeUndefined()
+  } finally {
+    detach()
+    dom.window.close()
+  }
+})
+
+it('reauthorizes the exact queued row when the user sends it to the active turn', async () => {
+  const dom = new JSDOM('<main></main>')
+  const submit = vi.fn(async () => ({
+    allow: true as const,
+    queueAdmission: 'admission-token',
+    queueKind: 'steer' as const,
+  }))
+  const bind = vi.fn(async () => 'new-steer-ticket')
+  const detach = registerNativeComposerSubmission({
+    snapshot: () => ({
+      scope: { targetId: 't', rendererGeneration: 'r', navigationGeneration: 0, composerId: 'c', threadId: 'thread' },
+      idle: false,
+    }),
+    composer: () => dom.window.document.querySelector('main'),
+    submit,
+    bindQueue: bind,
+    serviceTier: () => undefined,
+  })
+  try {
+    const request = {
+      conversationId: 'thread',
+      queueModeOverride: 'send-now',
+      options: {},
+      message: {
+        id: 'row',
+        text: 'my message',
+        context: { prompt: 'my message', requiresLocalPreparation: true },
+        responsesapiClientMetadata: { source: 'codex', 'cordisx.queue_intent': 'old-queue-ticket' },
+      },
+    }
+    const result = await (globalThis as any).__cordisxNativeQueuePromote(request, 'steer')
+    expect(submit).toHaveBeenCalledWith(
+      expect.objectContaining({
+        response: true,
+        explicitAction: 'steer',
+        queueText: 'my message',
+        queueMetadata: { source: 'codex' },
+      }),
+    )
+    expect(bind).toHaveBeenCalledWith(
+      expect.objectContaining({
+        threadId: 'thread',
+        queueId: 'row',
+        previousTicket: 'old-queue-ticket',
+        context: expect.objectContaining({ __cordisxQueueKind: 'steer' }),
+      }),
+    )
+    expect(result.message.responsesapiClientMetadata['cordisx.queue_intent']).toBe('new-steer-ticket')
+    expect(request.message.responsesapiClientMetadata['cordisx.queue_intent']).toBe('old-queue-ticket')
+    expect(await (globalThis as any).__cordisxNativeQueuePromote(request, 'start')).toBe(request)
+  } finally {
+    detach()
+    dom.window.close()
+  }
+})
+
 it('routes by the native submission thread even when focus belongs to the other composer', async () => {
   const dom = new JSDOM('<main><input></main><aside><input></aside>')
   const main = dom.window.document.querySelector('main')!

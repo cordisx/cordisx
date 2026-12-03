@@ -5,11 +5,37 @@ import {
   locateNativeModelProviderMountSeat,
   locateNativeModelProviderSeat,
   locateNativeModelSelectionControl,
+  locateNativeQuestionModelTrigger,
   nativeModelProviderComposers,
 } from '../packages/cli/src/renderer/adapter/native-model-provider-seat.js'
 import { composer } from './fixtures/native-model-provider-composer.js'
 
 describe('native model provider seat', () => {
+  it('keeps the same thread identifiable when its question card collapses the model picker', () => {
+    const dom = new JSDOM('<!doctype html><body></body>')
+    const { trigger } = composer(dom.window.document, 'question-thread')
+    const root = trigger.closest<HTMLElement>('[data-codex-composer-root]')!
+    const hidden = trigger.parentElement!
+    hidden.setAttribute('inert', '')
+    hidden.setAttribute('aria-hidden', 'true')
+    hidden.classList.add('invisible')
+    hidden.style.visibility = 'hidden'
+    const card = dom.window.document.createElement('div')
+    card.setAttribute('data-codex-composer-request-navigation', 'true')
+    card.innerHTML = '<div role="radiogroup"></div>'
+    card.getBoundingClientRect = root.getBoundingClientRect
+    root.prepend(card)
+    expect(locateNativeModelProviderMountSeat(dom.window.document, root)).toBeUndefined()
+    expect(locateNativeQuestionModelTrigger(dom.window.document, root)).toBe(trigger)
+    expect(currentNativeComposerThreadId(dom.window.document, root)).toBe('question-thread')
+    expect(nativeModelProviderComposers(dom.window.document)).toEqual([root])
+    root.setAttribute('inert', '')
+    expect(locateNativeQuestionModelTrigger(dom.window.document, root)).toBeUndefined()
+    root.removeAttribute('inert')
+    card.remove()
+    expect(locateNativeQuestionModelTrigger(dom.window.document, root)).toBeUndefined()
+    dom.window.close()
+  })
   it('recognizes the disabled loading seat for cached display without enabling native interaction', () => {
     const dom = new JSDOM('<!doctype html><body></body>', { url: 'https://fixture.invalid' })
     const { trigger } = composer(dom.window.document, 'loading-thread', 'model-a', false)

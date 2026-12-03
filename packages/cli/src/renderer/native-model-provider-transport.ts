@@ -6,6 +6,7 @@ import {
   locateNativeModelProviderMountSeat,
   locateNativeModelProviderSeat,
   locateNativeModelSelectionControl,
+  locateNativeQuestionModelTrigger,
 } from './adapter/native-model-provider-seat.js'
 import {
   nativeModelProviderInteractionAllowed,
@@ -17,6 +18,7 @@ import { nativeComposerCreationPending } from './adapter/native-composer-creatio
 import { normalizeNativeSubmissionAction } from './adapter/native-submission-action-normalizer.js'
 import { registerNativeComposerSubmission } from './native-composer-submission-router.js'
 import { nativeComposerContinuation } from './native-composer-submission-router.js'
+import { NativeProviderTurnStatus } from './native-provider-turn-status.js'
 import { NativeModelSource } from './adapter/native-model-list.js'
 import type { ProviderSelectionSnapshot, ProviderSelectionTransport } from './model-provider-selector.js'
 import {
@@ -60,8 +62,6 @@ import {
   nativeSubmissionServiceTier,
   nativeThreadBusy as threadBusy,
   patchNativeSelection,
-  record,
-  refreshNativeTurnStatus,
   sameSnapshot,
   type SelectionPatch,
   type SelectionSnapshot,
@@ -83,10 +83,18 @@ export class CodexDesktopNativeModelProviderTransport implements ProviderSelecti
   private detachSubmission?: () => void
   private observer?: MutationObserver
   private controlDiscoveryRetry?: ReturnType<typeof setTimeout>
-  private turnStatusRetry?: ReturnType<typeof setTimeout>
   private disposed = false
   private selecting = false
-  private turnBusy = false
+  private readonly turn = new NativeProviderTurnStatus({
+    disposed: () => this.disposed,
+    composer: () => this.composer,
+    scope: () => this.currentSubmissionScope(),
+    navigation: () => this.navigationGeneration,
+    current: (navigation, thread) => this.isCurrent(navigation, thread),
+    read: threadId => this.requestClient.request('thread/read', { threadId, includeTurns: false }),
+    publish: () => this.publishPatch(),
+    refreshSelection: () => this.selectionClient.refresh(),
+  })
   private refreshGeneration = 0
   private suppressedRefresh: number | undefined
   private readonly settingsReconciliation = new NativeSettingsReconciliation({
@@ -109,7 +117,6 @@ export class CodexDesktopNativeModelProviderTransport implements ProviderSelecti
   private pendingComposerRefresh: { generation: number; control: string } | undefined
   private navigationGeneration = 0
   private selectionGeneration = 0
-  private turnGeneration = 0
   private visibleThreadId: string | undefined
   private visibleTrigger: HTMLElement | undefined
   private suspendedAvailability: boolean | undefined
@@ -127,7 +134,7 @@ export class CodexDesktopNativeModelProviderTransport implements ProviderSelecti
   private readonly submissionAuthority = {
     snapshot: () => ({
       scope: this.currentSubmissionScope(),
-      idle: this.state.available && !this.turnBusy && !this.selectionClient.synchronizationActive(),
+      idle: this.state.available && !this.turn.busy && !this.selectionClient.synchronizationActive(),
     }),
   }
 
@@ -154,15 +161,16 @@ export class CodexDesktopNativeModelProviderTransport implements ProviderSelecti
     this.visibleThreadId = currentThreadId(document, this.composer)
     this.selectionClient = new NativeProviderSelectionClient(
       commandChannel,
-      (allowSubmitInertComposer = false) =>
+      (allowSubmitInertComposer = false, allowQuestionControl = false) =>
         nativeProviderSelectionAuthority({
           scope: this.currentSubmissionScope(),
           state: this.state,
-          turnBusy: this.turnBusy,
+          turnBusy: this.turn.busy,
           control: this.modelControl(),
           visibleTrigger: this.visibleTrigger,
           composer: this.composer,
           allowSubmitInertComposer,
+          allowQuestionControl,
         }),
       reason => this.publishPatch({ submissionError: reason }),
       async (selection, submittedEffort) => {
@@ -233,6 +241,7 @@ export class CodexDesktopNativeModelProviderTransport implements ProviderSelecti
       composer: () => this.composer ?? this.visibleTrigger?.closest<HTMLElement>('[data-codex-composer-root]'),
       submit: this.selectionClient.submitHook,
       bindQueue: this.selectionClient.bindQueue,
+      refreshQuestionTurn: threadId => this.turn.refreshQuestion(threadId),
       serviceTier: () => nativeSubmissionServiceTier(this.state),
       sourceConfiguration: () =>
         nativeSourceComposerConfiguration(
@@ -270,15 +279,15 @@ export class CodexDesktopNativeModelProviderTransport implements ProviderSelecti
       threadId: () => currentThreadId(document, this.composer),
       navigationGeneration: () => this.navigationGeneration,
       snapshot: () => this.state,
-      busy: () => this.turnBusy,
+      busy: () => this.turn.busy,
       setBusy: busy => {
-        this.turnBusy = busy
+        this.turn.busy = busy
       },
       advanceTurn: () => {
-        this.turnGeneration += 1
+        this.turn.advance()
       },
-      clearTurnStatusRetry: () => this.clearTurnStatusRetry(),
-      scheduleTurnStatusRefresh: threadId => this.scheduleTurnStatusRefresh(threadId),
+      clearTurnStatusRetry: () => this.turn.clearRetry(),
+      scheduleTurnStatusRefresh: threadId => this.turn.schedule(threadId),
       publishPatch: patch => this.publishPatch(patch),
       refreshSelection: () => this.selectionClient.refresh(),
       settingsUpdated: patch => this.settingsReconciliation.update(patch),
@@ -424,7 +433,7 @@ export class CodexDesktopNativeModelProviderTransport implements ProviderSelecti
       if (options !== undefined) return 'unavailable'
       return this.selectionClient.select(target)
     }
-    if (options === undefined && (this.turnBusy || this.selectionClient.snapshot().nextSend !== undefined)) {
+    if (options === undefined && (this.turn.busy || this.selectionClient.snapshot().nextSend !== undefined)) {
       const navigation = this.navigationGeneration
       const threadId = this.state.threadId
       return stageModelNextSend(
@@ -518,7 +527,7 @@ export class CodexDesktopNativeModelProviderTransport implements ProviderSelecti
     if (this.selectionClient.submissionActive()) return 'busy'
     this.refreshGeneration++
     const draft = this.selectionClient.snapshot().nextSend
-    if (this.turnBusy || draft !== undefined) {
+    if (this.turn.busy || draft !== undefined) {
       return stageEffortNextSend(
         draft ?? { providerId: this.state.modelProvider!, model: this.state.model! },
         reasoningEffort,
@@ -630,7 +639,7 @@ export class CodexDesktopNativeModelProviderTransport implements ProviderSelecti
     this.selectionClient.dispose()
     this.refreshGeneration += 1
     this.clearControlDiscoveryRetry()
-    this.clearTurnStatusRetry()
+    this.turn.clearRetry()
     this.document.defaultView?.removeEventListener('focus', this.settingsReconciliation.focus)
     this.document.defaultView?.removeEventListener('storage', this.settingsReconciliation.storage)
     this.observer?.disconnect()
@@ -644,9 +653,14 @@ export class CodexDesktopNativeModelProviderTransport implements ProviderSelecti
     if (this.disposed) return
     const threadId = currentThreadId(this.document, this.composer)
     const mount = locateNativeModelProviderMountSeat(this.document, this.composer)
+    const questionTrigger = locateNativeQuestionModelTrigger(this.document, this.composer)
     const creation = nativeComposerCreationSelection(this.document, this.composer)
     if (threadId === this.visibleThreadId && JSON.stringify(creation) !== JSON.stringify(this.state.pendingCreation)) {
       void this.refreshComposer()
+      return
+    }
+    if (threadId === this.visibleThreadId && questionTrigger !== undefined) {
+      this.visibleTrigger = questionTrigger
       return
     }
     // Keep the last confirmed labels during modal isolation, but never authorize interaction from this cache.
@@ -673,8 +687,8 @@ export class CodexDesktopNativeModelProviderTransport implements ProviderSelecti
       this.state = Object.freeze({ available: false, busy: threadId !== undefined })
       this.selectionClient.invalidateScope()
       this.submissionError = undefined
-      this.clearTurnStatusRetry()
-      this.turnGeneration += 1
+      this.turn.clearRetry()
+      this.turn.advance()
       this.visibleThreadId = threadId
       this.visibleTrigger = trigger
       this.navigationGeneration += 1
@@ -707,16 +721,19 @@ export class CodexDesktopNativeModelProviderTransport implements ProviderSelecti
     const generation = ++this.refreshGeneration
     const threadId = currentThreadId(this.document, this.composer)
     const seat = locateNativeModelProviderMountSeat(this.document, this.composer)
-    const trigger = seat?.trigger
+    const questionTrigger = locateNativeQuestionModelTrigger(this.document, this.composer)
+    const trigger = seat?.trigger ?? questionTrigger
     const control = trigger === undefined ? undefined : locateNativeModelSelectionControl(trigger)
     const confirmed = this.state.threadId === threadId ? this.state : undefined
-    if (trigger && !nativeModelProviderInteractionAllowed(trigger)) this.suspendedAvailability = this.state.available
+    if (trigger && trigger !== questionTrigger && !nativeModelProviderInteractionAllowed(trigger)) {
+      this.suspendedAvailability = this.state.available
+    }
     this.visibleThreadId = threadId
     this.visibleTrigger = trigger
     const background = nativeComposerConfirmedControl(this.state, threadId, control)
       && !this.selecting && !this.selectionClient.configurationActive()
     if (!background) {
-      this.turnBusy = threadId !== undefined
+      this.turn.busy = threadId !== undefined
       this.replaceState({
         ...(this.state.threadId === threadId ? this.state : threadId === undefined ? {} : { threadId }),
         available: false,
@@ -771,9 +788,9 @@ export class CodexDesktopNativeModelProviderTransport implements ProviderSelecti
       const { config, thread } = baseline
       const busy = threadId === undefined ? false : thread === undefined ? undefined : threadBusy(thread)
       if (busy === undefined) return
-      this.turnBusy = busy
-      if (busy && threadId !== undefined) this.scheduleTurnStatusRefresh(threadId)
-      else this.clearTurnStatusRetry()
+      this.turn.busy = busy
+      if (busy && threadId !== undefined) this.turn.schedule(threadId)
+      else this.turn.clearRetry()
       const effective = threadId === undefined ? undefined : this.effectiveByThread.get(threadId)
       const { provider, model, catalogIdentity, nativeModelsScope, providerNames } = nativeComposerBaselineRouting(
         baseline,
@@ -856,35 +873,6 @@ export class CodexDesktopNativeModelProviderTransport implements ProviderSelecti
     delete this.controlDiscoveryRetry
   }
 
-  private clearTurnStatusRetry(): void {
-    if (this.turnStatusRetry === undefined) return
-    clearTimeout(this.turnStatusRetry)
-    delete this.turnStatusRetry
-  }
-
-  private scheduleTurnStatusRefresh(threadId: string): void {
-    if (this.disposed || !this.turnBusy || this.turnStatusRetry !== undefined) return
-    const navigationGeneration = this.navigationGeneration
-    const turnGeneration = this.turnGeneration
-    this.turnStatusRetry = setTimeout(() => {
-      delete this.turnStatusRetry
-      void this.refreshTurnStatus(navigationGeneration, turnGeneration, threadId)
-    }, nativeProviderTiming.turnRetryMs)
-  }
-
-  private async refreshTurnStatus(navigation: number, turn: number, threadId: string): Promise<void> {
-    await refreshNativeTurnStatus({
-      current: () => this.turnBusy && turn === this.turnGeneration && this.isCurrent(navigation, threadId),
-      read: () => this.requestClient.request('thread/read', { threadId, includeTurns: false }),
-      update: async busy => {
-        this.turnBusy = busy
-        this.publishPatch()
-        if (!busy) await this.selectionClient.refresh()
-      },
-      retry: () => this.scheduleTurnStatusRefresh(threadId),
-    })
-  }
-
   private syncControl(): void {
     const control = this.modelControl()
     if (control === undefined || !this.state.available) return
@@ -892,7 +880,7 @@ export class CodexDesktopNativeModelProviderTransport implements ProviderSelecti
     const effective = threadId === undefined ? undefined : this.effectiveByThread.get(threadId)
     if (
       effective?.model !== undefined && effective.model !== control.model
-      && !this.turnBusy && !this.selecting && !this.selectionClient.submissionActive()
+      && !this.turn.busy && !this.selecting && !this.selectionClient.submissionActive()
       && !this.selectionClient.synchronizationActive()
     ) {
       void this.selectionClient.refresh()
@@ -993,7 +981,7 @@ export class CodexDesktopNativeModelProviderTransport implements ProviderSelecti
   private publishPatch(next: SelectionPatch = {}): void {
     if (this.disposed) return
     if (Object.hasOwn(next, 'submissionError')) this.submissionError = next.submissionError ?? undefined
-    const patch = patchNativeSelection(this.state, next, this.selecting || this.turnBusy, this.suspendedAvailability)
+    const patch = patchNativeSelection(this.state, next, this.selecting || this.turn.busy, this.suspendedAvailability)
     this.replaceState(patch)
     this.settingsReconciliation.flush()
   }

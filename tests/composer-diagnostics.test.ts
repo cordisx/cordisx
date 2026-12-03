@@ -2,6 +2,7 @@ import { expect, it, vi } from 'vitest'
 import { observeComposerDiagnostics } from '../packages/cli/src/launcher/composer-diagnostics.js'
 import { withDiagnostics } from '../packages/cli/src/diagnostics/context.js'
 import { COMPOSER_DIAGNOSTIC_CHANNEL } from '../packages/cli/src/renderer/native-composer-diagnostics.js'
+import { SEND_DIAGNOSTIC_CHANNEL } from '../packages/cli/src/renderer/native-send-diagnostics.js'
 
 it('journals only allowlisted timing fields even when launcher stdout is discarded', () => {
   let receive!: (event: Record<string, unknown>) => void
@@ -40,6 +41,41 @@ it('journals only allowlisted timing fields even when launcher stdout is discard
   send({ phase: 'secret', state: 'ready', elapsedMs: 5 })
   send({ phase: 'refresh', state: 'ready', elapsedMs: -1 })
   expect(emit).toHaveBeenCalledTimes(3)
+  receive({
+    args: [{ value: SEND_DIAGNOSTIC_CHANNEL }, {
+      value: JSON.stringify({
+        phase: 'composer-submit',
+        state: 'ready',
+        elapsedMs: 400,
+        method: 'turn/steer',
+        threadRef: 'a'.repeat(20),
+        requestRef: 'a'.repeat(36),
+        text: 'PRIVATE_MESSAGE',
+      }),
+    }],
+  })
+  expect(emit).toHaveBeenLastCalledWith({
+    event: 'send-stage',
+    phase: 'composer-submit',
+    state: 'ready',
+    elapsedMs: 400,
+    method: 'turn/steer',
+    threadRef: 'a'.repeat(20),
+    requestRef: 'a'.repeat(36),
+  })
+  receive({
+    args: [{ value: SEND_DIAGNOSTIC_CHANNEL }, {
+      value: JSON.stringify({
+        phase: 'composer-submit',
+        state: 'ready',
+        elapsedMs: 400,
+        method: 'turn/steer',
+        threadRef: 'PRIVATE_THREAD',
+        requestRef: 'a'.repeat(36),
+      }),
+    }],
+  })
+  expect(emit).toHaveBeenCalledTimes(4)
   dispose()
   expect(close).toHaveBeenCalledOnce()
 })

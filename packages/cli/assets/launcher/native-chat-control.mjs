@@ -361,7 +361,12 @@ export function createNativeChatControl({ controlCall, readNative, writeNative, 
         !request || closed() || request.reference !== message.reference || request.threadId !== message.threadId
         || request.turnId !== message.turnId || request.itemId !== message.itemId
       ) return { status: 'expired' }
-      if (!['accept', 'acceptForSession', 'decline', 'cancel'].includes(message.decision)) return { status: 'rejected' }
+      if (
+        !APPROVALS.has(request.method)
+        || !validSessionRequestResult(request.method, request.nativeParams, { decision: message.decision })
+      ) {
+        return { status: 'rejected' }
+      }
       // Claim before write so desktop and external duplicates never respond twice.
       requests.delete(key(message.requestId))
       remember(request)

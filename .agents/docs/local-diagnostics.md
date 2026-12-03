@@ -19,9 +19,11 @@ for the user; a stale heartbeat or ordinary retry-progress heartbeat cannot rene
 before generation-fenced cancellation. Cancellation observations do not establish why a
 resource was originally late; use the preceding stage/resource events.
 
-Native turn diagnostics observe queue, dispatch, acceptance, first correlated native event,
-completion/failure and cancellation. Provider/model identifiers may be `unknown` when the
-native frames do not publish a selection. First native event is not first model token.
+Native send diagnostics record composer preparation, input-queue and transport readiness,
+authorization, dispatch, acceptance, first correlated native event and first agent-message
+content, completion/failure and cancellation. The observations cover ordinary sends and
+steering. Provider/model identifiers may be `unknown` when native frames do not publish a
+selection. A native event or message-content delta is not necessarily the first model token.
 Native upstream DNS/TLS, HTTP status and network queue timing are unsupported unless the
 existing Host path exposes them. HTTP authority requests record status and safe OS error
 codes, but cannot reliably identify the model inside an opaque request body. Logs do not
@@ -60,6 +62,14 @@ resume collection. Abandoned compression temporaries and gap markers expire afte
 records. Older installations' `host.log` remains a legacy fallback and is not extended by
 new detached launches, avoiding persistence of arbitrary stdout, application output or
 plugin text. The structured journal is the durable source for new launches.
+
+`cordisx logs --thread <conversation-id>` retrieves send-timing records for a single
+conversation; pass `--json` for structured output. A separate send-only journal retains
+these records for 30 days, subject to a 256 MiB soft budget per profile. The result reports truncation or known
+evidence gaps. Existing general-journal records are included when available, but stages
+that were not recorded by an older running version cannot be recovered. New stages appear
+after the application is next started with the instrumented version; no restart or retry
+is needed merely to inspect a previously recorded send.
 
 `cordisx feedback collect --since 3d` reads plain and compressed journal shards and applies
 the selected time range. `--launch <launchId>` filters structured records. Feedback export

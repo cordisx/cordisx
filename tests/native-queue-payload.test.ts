@@ -6,6 +6,30 @@ import {
 import { queuedAnnotation } from './fixtures/native-queue-annotation.js'
 
 describe('local queue payload association', () => {
+  it('binds only a structurally valid asynchronous question reply to its exact text', async () => {
+    const reply = '<send_user_message_question_reply>\n'
+      + JSON.stringify([{
+        questionItemId: '["request_user_input_async","call_1",0]',
+        question: 'Pick?',
+        answer: 'Yes',
+      }])
+      + '\n</send_user_message_question_reply>'
+    const context = {
+      prompt: reply,
+      __cordisxQueueKind: 'steer',
+      turnTrigger: 'send_user_message_async_question',
+      addedFiles: [],
+      fileAttachments: [],
+      ideContext: null,
+      imageAttachments: [],
+    }
+    expect(await nativeQueuePayloadDigest(reply, context)).toMatch(/^[0-9a-f]{64}$/u)
+    expect(await nativeQueuePayloadDigest(reply + 'x', context)).toBeUndefined()
+    expect(await nativeQueuePayloadDigest(reply, { ...context, __cordisxQueueKind: 'queue' })).toBeUndefined()
+    expect(await nativeQueuePayloadDigest(reply, { ...context, turnTrigger: 'other' })).toBeUndefined()
+    const malformed = '<send_user_message_question_reply>\n[]\n</send_user_message_question_reply>'
+    expect(await nativeQueuePayloadDigest(malformed, { ...context, prompt: malformed })).toBeUndefined()
+  })
   it('admits only the exact native direct-annotation steer and rejects altered context', async () => {
     const context = {
       prompt: '',
@@ -51,6 +75,36 @@ describe('local queue payload association', () => {
     expect(await nativeQueuePayloadDigest('other', context)).toBeUndefined()
     expect(await nativeQueuePayloadDigest('hello', { ...context, prompt: 'different' })).toBeUndefined()
   })
+
+  it.each(['queue', 'steer'])(
+    'admits %s conversation mentions only when the exact links are in the message',
+    async kind => {
+      const text = 'Read [first](thread://thread-a?hostId=local) and [second](thread://thread-b?hostId=host-2)'
+      const first = { hostId: 'local', threadId: 'thread-a' }
+      const second = { hostId: 'host-2', threadId: 'thread-b' }
+      const context = {
+        prompt: text,
+        __cordisxQueueKind: kind,
+        turnTrigger: 'composer',
+        threadReferences: [first, second],
+      }
+      expect(await nativeQueuePayloadDigest(text, context)).toMatch(/^[0-9a-f]{64}$/u)
+      expect(await nativeQueuePayloadDigest(text, { ...context, threadReferences: [{ ...first, hostId: 'other' }] }))
+        .toBeUndefined()
+      expect(await nativeQueuePayloadDigest(text, { ...context, threadReferences: [{ ...first, threadId: 'other' }] }))
+        .toBeUndefined()
+      expect(await nativeQueuePayloadDigest(text, { ...context, threadReferences: [{ ...first, hidden: 'extra' }] }))
+        .toBeUndefined()
+      expect(await nativeQueuePayloadDigest(text, { ...context, threadReferences: [null] })).toBeUndefined()
+      expect(await nativeQueuePayloadDigest(text, { ...context, threadReferences: [{ ...first, hostId: '\ud800' }] }))
+        .toBeUndefined()
+      expect(await nativeQueuePayloadDigest(text, { ...context, threadReferences: Array(129).fill(first) }))
+        .toBeUndefined()
+      expect(await nativeQueuePayloadDigest(text, { ...context, turnTrigger: 'other' })).toBeUndefined()
+      expect(await nativeQueuePayloadDigest(text, { ...context, __cordisxQueueKind: undefined })).toBeUndefined()
+      expect(await nativeQueuePayloadDigest(text + ' altered', context)).toBeUndefined()
+    },
+  )
 
   it.each([
     { unknownNativeField: undefined },
@@ -124,6 +178,10 @@ describe('local queue payload association', () => {
       await nativeQueueContextDigest({ ...additionalContext, open_page: { kind: 'opaque', value: 'changed' } }),
     )
     expect(await nativeQueueContextDigest({ open_page: { kind: 'opaque', value: 'x', extra: true } })).toBeUndefined()
+    expect(await nativeQueueContextDigest({ browser_tabs: { kind: 'untrusted', name: 'browser_tabs', value: 'tab' } }))
+      .toBe(await nativeQueueContextDigest({ browser_tabs: { kind: 'untrusted', value: 'tab' } }))
+    expect(await nativeQueueContextDigest({ browser_tabs: { kind: 'untrusted', name: 'other', value: 'tab' } }))
+      .toBeUndefined()
     expect(await nativeQueuePayloadDigest('hello', { ...context, __cordisxQueueKind: 'queue' })).toBe(base)
     expect(await nativeQueuePayloadDigest('hello', { ...context, inSpace: true })).toBeUndefined()
     expect(await nativeQueuePayloadDigest('hello', context, { in_space: 'true' })).toBeUndefined()

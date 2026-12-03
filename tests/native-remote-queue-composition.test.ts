@@ -19,16 +19,32 @@ it('binds a live remote selection through the real CDP queue composition', async
   let nativeModel = selection.model
   let activeTurnId: string | undefined
   let owner = { id: 'synthetic-owner', generation: 'synthetic-generation' }
+  let modelAvailable = true
   let released = 0
+  let borrowed = false
+  let preparedLeases = 0
+  let gateReplay = false
+  const replayStarted = new Set<string>()
+  let releaseReplay!: () => void
+  const replayGate = new Promise<void>(resolve => releaseReplay = resolve)
+  const waitReplay = async (name: string) => {
+    if (gateReplay) {
+      replayStarted.add(name)
+      await replayGate
+    }
+  }
   const remote = {
     queueOwner: () => owner,
-    prepare: async () => ({
-      serviceFingerprint: 'c'.repeat(64),
-      validate: async () => true,
-      dispose: async () => {
-        released++
-      },
-    }),
+    prepare: async () => {
+      preparedLeases++
+      return {
+        serviceFingerprint: 'c'.repeat(64),
+        validate: async () => true,
+        dispose: async () => {
+          released++
+        },
+      }
+    },
   } as unknown as RemoteTerminalProviderClient
   const control = {
     bindQueueAuthority: vi.fn(),
@@ -43,9 +59,21 @@ it('binds a live remote selection through the real CDP queue composition', async
             status: { type: activeTurnId ? 'active' : 'idle' },
           },
         },
-    remoteThreadRoute: async () => true,
+    remoteThreadRoute: async () => {
+      await waitReplay('route')
+      return true
+    },
   } as unknown as NativeSubmissionControlServer
-  const controller = { validateRemoteBinding: async () => true } as unknown as NativeSubmissionController
+  const controller = {
+    borrowRemoteQueueLease: () =>
+      borrowed
+        ? { serviceFingerprint: 'c'.repeat(64), validate: async () => true, dispose: async () => {} }
+        : undefined,
+    validateRemoteBinding: async () => {
+      await waitReplay('binding')
+      return true
+    },
+  } as unknown as NativeSubmissionController
   const authority = nativeRemoteQueueComposition({
     directory: path.join(root, 'queue'),
     remote,
@@ -53,7 +81,10 @@ it('binds a live remote selection through the real CDP queue composition', async
     controller,
     cdp: cdp.authority,
     source: id => id === selection.providerId ? 'remote' : undefined,
-    validate: async value => value.providerId === selection.providerId && value.model === selection.model,
+    validate: async value => {
+      await waitReplay('selection')
+      return modelAvailable && value.providerId === selection.providerId && value.model === selection.model
+    },
   })
   try {
     const contextDigest = (await nativeQueueContextDigest(undefined))!
@@ -87,10 +118,27 @@ it('binds a live remote selection through the real CDP queue composition', async
     owner = { ...owner, generation: 'changed-generation' }
     await expect(authority.reserve(request)).rejects.toThrow('Queue authority unavailable')
     owner = { ...owner, generation: 'synthetic-generation' }
+    gateReplay = true
+    const pending = authority.reserve(request)
+    void pending.catch(() => undefined)
+    try {
+      await vi.waitFor(() => expect([...replayStarted].sort()).toEqual(['binding', 'route']))
+      owner = { ...owner, generation: 'changed-during-check' }
+    } finally {
+      gateReplay = false
+      releaseReplay()
+    }
+    await expect(pending).rejects.toThrow('Queue authority unavailable')
+    owner = { ...owner, generation: 'synthetic-generation' }
+    modelAvailable = false
+    await expect(authority.reserve(request)).rejects.toThrow('Queue authority unavailable')
+    modelAvailable = true
     await expect(authority.reserve(request)).resolves.toMatchObject({ selection })
     await expect(authority.authorize(request.requestId)).resolves.toBe(true)
     await authority.complete(request.requestId)
     activeTurnId = 'active-turn'
+    borrowed = true
+    const beforeSteer = preparedLeases
     const followUp = await cdp.channel.submissionPrepare({
       scope,
       action: { operationId: 'synthetic-steer', operationGeneration: 2, intent: 'steer', threadId: scope.threadId },
@@ -121,6 +169,7 @@ it('binds a live remote selection through the real CDP queue composition', async
     activeTurnId = 'different-turn'
     await expect(authority.authorize(followUpRequest.requestId)).rejects.toThrow('unavailable')
     await authority.complete(followUpRequest.requestId)
+    expect(preparedLeases).toBe(beforeSteer)
     expect(released).toBeGreaterThanOrEqual(3)
   } finally {
     await authority.close()

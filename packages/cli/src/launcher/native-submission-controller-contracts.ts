@@ -297,6 +297,14 @@ export interface NativeSubmissionController {
       serviceFingerprint: string
     }>,
   ): Promise<boolean>
+  /** Borrow a thread's existing remote lease without taking ownership of its lifetime. */
+  borrowRemoteQueueLease(input: Readonly<{ threadId: string; providerId: string; model: string }>):
+    | Readonly<{
+      serviceFingerprint: string
+      validate(): Promise<boolean>
+      dispose(): Promise<void>
+    }>
+    | undefined
   cancel(input: Readonly<{ scope: NativeSubmissionScope; id: string }>): Promise<boolean>
   releaseScope(scope: NativeSubmissionScope): Promise<void>
   releaseThread(threadId: string): Promise<void>

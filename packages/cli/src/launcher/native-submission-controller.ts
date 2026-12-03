@@ -1,8 +1,9 @@
 import { logicalSubmissionConfirmation, prepareLogicalConfirmation } from './native-logical-submission-confirmation.js'
+import { traceNativeHostStep } from './native-send-host-diagnostics.js'
 import { desktopLogicalNavigation, desktopLogicalNeighbors } from './desktop-logical-navigation.js'
 import { nativeSubmissionConfirmation } from './native-submission-confirmation.js'
-import type { RemotePreparedProvider } from './remote-terminal-provider-client.js'
-import { borrowRemoteBinding } from './native-submission-remote-binding.js'
+import { createNativeRemotePrepare } from './native-submission-remote-prepare.js'
+import { borrowRemoteBinding, borrowRemoteQueueBinding } from './native-submission-remote-binding.js'
 import { nativeProviderConfig, nativeProviderRequestConfig } from './native-provider-config.js'
 export { nativeProviderConfig } from './native-provider-config.js'
 import { randomUUID } from 'node:crypto'
@@ -88,19 +89,7 @@ export function createNativeSubmissionController(
   let disposed = false
   const preparations = new Map<AbortController, NativeSubmissionScope>()
   const validateLease = (lease: SubmissionLease) => validNativeSubmissionLease(lease)
-  const prepareRemote = async (
-    selection: NativeProviderSelection,
-    scope: NativeSubmissionScope,
-  ): Promise<RemotePreparedProvider> => {
-    const abort = new AbortController()
-    preparations.set(abort, scope)
-    try {
-      if (disposed || !options.prepareRemoteProvider) throw new Error('Remote provider unavailable')
-      return await options.prepareRemoteProvider(selection, abort.signal)
-    } finally {
-      preparations.delete(abort)
-    }
-  }
+  const prepareRemote = createNativeRemotePrepare(preparations, () => disposed, options.prepareRemoteProvider)
   const releaseOperation = async (operation: PreparedOperation): Promise<void> => {
     if (operations.get(operation.token) !== operation) return
     operations.delete(operation.token)
@@ -449,7 +438,7 @@ export function createNativeSubmissionController(
       }
       const key = scopeKey(scope)
       if (scope.threadId !== action.threadId) return { kind: 'reject', reason: 'scope-mismatch' }
-      await expire()
+      await traceNativeHostStep('operation-cleanup', expire())
       const snapshot = options.selection.snapshot(scope)
       if (snapshot.pendingProviderIntent) return { kind: 'reject', reason: 'provider-preparation-failed' }
       clearMismatchedPending(scope, snapshot)
@@ -460,7 +449,7 @@ export function createNativeSubmissionController(
       const decision = decideNativeProviderSubmission(snapshot.pending, action)
       if (decision.kind === 'pass-through') {
         if (scope.threadId && action.intent === 'ordinary-send' && options.logicalTurns) {
-          const logical = await options.logicalTurns.prepare(scope)
+          const logical = await traceNativeHostStep('logical-prepare', options.logicalTurns.prepare(scope))
           if (logical.state === 'unavailable') return { kind: 'reject', reason: 'provider-preparation-failed' }
           if (logical.state === 'issued') {
             try {
@@ -479,31 +468,42 @@ export function createNativeSubmissionController(
           }
         }
         if (options.providerSource?.(snapshot.effective.providerId) === 'remote') {
-          if (!await validSelection(snapshot.effective) || !await options.runtime.revalidate(scope, true)) {
+          if (
+            !await traceNativeHostStep('provider-selection', validSelection(snapshot.effective))
+            || !await traceNativeHostStep('native-scope', options.runtime.revalidate(scope, true))
+          ) {
             return { kind: 'reject', reason: 'provider-preparation-failed' }
           }
           let credential: SubmissionLease | undefined
           let borrowed = false
           try {
-            credential = await borrowRemoteBinding(bindings, scope.threadId, snapshot.effective, () => disposed)
+            credential = await traceNativeHostStep(
+              'provider-binding',
+              borrowRemoteBinding(bindings, scope.threadId, snapshot.effective, () => disposed),
+            )
             borrowed = credential !== undefined
-            credential ??= await prepareRemote(snapshot.effective, scope)
+            credential ??= await traceNativeHostStep('provider-connect', prepareRemote(snapshot.effective, scope))
             if (
-              !await validateLease(credential) || disposed
+              (!borrowed && !await traceNativeHostStep('provider-lease', validateLease(credential))) || disposed
               || options.selection.snapshot(scope).revision !== snapshot.revision
             ) {
               throw new Error('Remote effective selection changed')
             }
             if (!borrowed && scope.threadId !== undefined) {
-              if (!await options.runtime.revalidate(scope, true)) throw new Error('Remote scope changed')
-              await options.existingThread.switch({
-                scope,
-                threadId: scope.threadId,
-                providerId: snapshot.effective.providerId,
-                model: snapshot.effective.model,
-                configOverrides: remoteConfig(snapshot.effective, credential),
-                serviceGeneration: credential.serviceGeneration,
-              })
+              if (!await traceNativeHostStep('native-scope', options.runtime.revalidate(scope, true))) {
+                throw new Error('Remote scope changed')
+              }
+              await traceNativeHostStep(
+                'thread-resume',
+                options.existingThread.switch({
+                  scope,
+                  threadId: scope.threadId,
+                  providerId: snapshot.effective.providerId,
+                  model: snapshot.effective.model,
+                  configOverrides: remoteConfig(snapshot.effective, credential),
+                  serviceGeneration: credential.serviceGeneration,
+                }),
+              )
               if (
                 disposed || options.selection.snapshot(scope).revision !== snapshot.revision
                 || !await validateLease(credential)
@@ -543,7 +543,7 @@ export function createNativeSubmissionController(
             return { kind: 'reject', reason: 'provider-preparation-failed' }
           }
         }
-        if (!await validSelection(snapshot.effective)) {
+        if (!await traceNativeHostStep('provider-selection', validSelection(snapshot.effective))) {
           return { kind: 'reject', reason: 'provider-preparation-failed' }
         }
         const current = options.selection.snapshot(scope)
@@ -920,6 +920,7 @@ export function createNativeSubmissionController(
       await replaceBinding({ ...resume, threadId: input.createdThreadId ?? resume.threadId })
       return true
     },
+    borrowRemoteQueueLease: input => borrowRemoteQueueBinding(bindings, input, () => disposed, options.providerSource),
     async validateRemoteBinding(input) {
       const binding = bindings.get(input.threadId)
       if (

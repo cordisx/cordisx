@@ -42,6 +42,7 @@ export const bundle: AdapterBundle = {
     ['browser-use-session-route-capture', 'addStreamRoleStateCallback'],
     ['sideConversationParentNavigationPath', 'attachToSource'],
     ['sendQueuedMessageNow', 'responsesapiClientMetadata', 'editPosition'],
+    ['send_user_message_async_question', 'isSubmissionCurrent', 'restoreMessage'],
   ],
   modules: [
     {

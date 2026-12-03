@@ -22,7 +22,9 @@ globalThis.direct = async function({message,isCurrent,submitTarget,onSubmitError
   finally { onAfterSubmit(); }
 };`
 
-function setup(options: { hook?: (value: unknown) => Promise<unknown>; thread?: string; idle?: boolean } = {}) {
+function setup(
+  options: { hook?: (value: unknown) => Promise<unknown>; thread?: string; idle?: boolean; metadata?: boolean } = {},
+) {
   const ast = parseNativeSource(source)
   const functions: SyntaxNode[] = []
   const edits: SourceEdit[] = []
@@ -45,7 +47,10 @@ function setup(options: { hook?: (value: unknown) => Promise<unknown>; thread?: 
     replace: (node: SyntaxNode, text: string) => edits.push({ start: node.start, end: node.end, text }),
     claimCapability: vi.fn(),
   }
-  directAnnotationSubmission(plan, () => `({source:'codex',client_type:'desktop_app'})`)
+  directAnnotationSubmission(
+    plan,
+    options.metadata === false ? undefined : () => `({source:'codex',client_type:'desktop_app'})`,
+  )
   expect(plan.capabilities).toEqual(['direct-annotation-submission'])
   const snapshot = {
     scope: {
@@ -131,6 +136,34 @@ describe('direct response annotation admission', () => {
       }),
       'my note',
     )
+  })
+
+  it('preserves an authorized native pass-through without requiring a remote queue grant', async () => {
+    const busy = setup({ idle: false, metadata: false, hook: async () => ({ allow: true }) })
+    await busy.submit()
+    expect(busy.send).toHaveBeenCalledWith(
+      expect.objectContaining({ prompt: '', responseTextAnnotations: [busy.annotation] }),
+      'my note',
+    )
+    expect(busy.send.mock.calls[0]?.[0]).not.toHaveProperty('__cordisxQueueAdmission')
+    expect(busy.error).not.toHaveBeenCalled()
+  })
+
+  it('does not dispatch incomplete or unprovable busy-turn grants', async () => {
+    for (
+      const decision of [
+        { allow: true, queueKind: 'steer' },
+        { allow: true, queueAdmission: 'owned-queue-admission' },
+        { allow: true, operationToken: 'owned-operation-token' },
+      ]
+    ) {
+      const busy = setup({ idle: false, hook: async () => decision })
+      expect(await busy.submit()).toBe('rejected')
+      expect(busy.send).not.toHaveBeenCalled()
+    }
+    const withoutMetadata = setup({ idle: false, metadata: false })
+    expect(await withoutMetadata.submit()).toBe('rejected')
+    expect(withoutMetadata.send).not.toHaveBeenCalled()
   })
 
   it('does not dispatch from a newly changed scope', async () => {

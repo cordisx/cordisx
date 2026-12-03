@@ -4,6 +4,7 @@ import type {
 } from '../renderer/native-provider-submission-policy.js'
 import type { NativeSubmissionScope } from './native-submission-controller.js'
 import { text } from './native-submission-cdp-validation.js'
+import { traceNativeHostPrepare, traceNativeHostStep } from './native-send-host-diagnostics.js'
 
 /** An optional authority is installed only for an authenticated remote owner. */
 export interface NativeQueueCdpAuthority {
@@ -22,6 +23,7 @@ export interface NativeQueueCdpAuthority {
     digest: string,
     textDigest: string,
     contextDigest: string,
+    previous?: { readonly ticket: string; readonly contextDigest: string },
   ): Promise<{
     ticket: string
   }>
@@ -44,6 +46,16 @@ export async function queueCdpOperation(input: {
       || typeof params.textDigest !== 'string' || !/^[0-9a-f]{64}$/u.test(params.textDigest)
       || typeof params.contextDigest !== 'string' || !/^[0-9a-f]{64}$/u.test(params.contextDigest)
     ) throw new Error('Queue binding unavailable')
+    const previous = params.previous
+    if (
+      previous !== undefined && (
+        previous === null || typeof previous !== 'object' || Array.isArray(previous)
+        || Object.keys(previous as Record<string, unknown>).sort().join(',') !== 'contextDigest,ticket'
+        || !text((previous as Record<string, unknown>).ticket, 256)
+        || typeof (previous as Record<string, unknown>).contextDigest !== 'string'
+        || !/^[0-9a-f]{64}$/u.test((previous as Record<string, unknown>).contextDigest as string)
+      )
+    ) throw new Error('Queue promotion unavailable')
     const bound = await authority.bind(
       scope,
       params.admission,
@@ -52,6 +64,7 @@ export async function queueCdpOperation(input: {
       params.payloadDigest,
       params.textDigest,
       params.contextDigest,
+      previous as { ticket: string; contextDigest: string } | undefined,
     )
     return { handled: true, value: bound.ticket }
   }
@@ -65,11 +78,19 @@ export async function queueCdpOperation(input: {
     || !/^[0-9a-f]{64}$/u.test(params.queueTextDigest)
     || typeof params.queuePayloadDigest !== 'string' || !/^[0-9a-f]{64}$/u.test(params.queuePayloadDigest)
   ) throw new Error('Queue thread unavailable')
-  const prepared = await authority.prepare(scope, {
-    kind: action.intent,
-    threadId: scope.threadId,
-    textDigest: params.queueTextDigest,
-    payloadDigest: params.queuePayloadDigest,
-  })
+  const prepared = await traceNativeHostPrepare(
+    scope,
+    action.intent,
+    () =>
+      traceNativeHostStep(
+        'queue-authority',
+        authority.prepare(scope, {
+          kind: action.intent as 'queue' | 'steer',
+          threadId: scope.threadId!,
+          textDigest: params.queueTextDigest as string,
+          payloadDigest: params.queuePayloadDigest as string,
+        }),
+      ),
+  )
   return { handled: true, value: { status: 'allow-queue', queueAdmission: prepared.admission, kind: action.intent } }
 }

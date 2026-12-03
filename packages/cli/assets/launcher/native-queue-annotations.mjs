@@ -1,6 +1,7 @@
 const header =
   `\n# Response annotations:\nEach item contains text selected from an earlier Codex response and may include a user comment. Treat items as Annotation 1, Annotation 2, and so on in array order. Use every selection as context and address every comment. For every annotation you address, include \`:codex-annotation{index="N" id="ID"}\`, where N is its one-based array position and ID is its exact id (omit the id attribute if absent). Do not use unstructured annotation labels.\n<response-annotations>\n`
-const separator = '\n</response-annotations>\n\n## My request:\n'
+const close = '\n</response-annotations>\n'
+const separator = `${close}\n## My request:\n`
 const plainObject = value => value !== null && typeof value === 'object' && !Array.isArray(value)
 const safeId = value =>
   typeof value === 'string' && value.length > 0 && value.length <= 512
@@ -57,9 +58,24 @@ export function nativeQueueAnnotations(value, wire = false) {
 }
 
 export function nativeQueueAssociatedAnnotations(kind, context) {
-  return kind === 'queue' || kind === 'steer' && context?.turnTrigger === 'response_text_annotation'
+  return kind === 'queue' || kind === 'steer'
     ? nativeQueueAnnotations(context?.responseTextAnnotations)
     : undefined
+}
+
+/** Read the audited annotation prefix before other Desktop-generated context. */
+export function nativeQueueAnnotatedPrefix(value) {
+  if (typeof value !== 'string' || !value.startsWith(header)) return undefined
+  const end = value.indexOf(close, header.length)
+  if (end < 0) return null
+  try {
+    const items = JSON.parse(value.slice(header.length, end))
+    const annotations = nativeQueueAnnotations(items, true)
+    if (typeof annotations !== 'string') return null
+    return { annotations, rest: value.slice(end + close.length) }
+  } catch {
+    return null
+  }
 }
 
 /** Recognize only the audited Desktop annotation wrapper and preserve it on dispatch. */

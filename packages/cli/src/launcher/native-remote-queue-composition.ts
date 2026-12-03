@@ -8,7 +8,7 @@ import type { RemotePreparedProvider, RemoteTerminalProviderClient } from './rem
 import type { NativeProviderSelection } from '../renderer/native-provider-submission-policy.js'
 
 interface QueueLease {
-  readonly lease: RemotePreparedProvider
+  readonly lease: Pick<RemotePreparedProvider, 'validate' | 'dispose' | 'serviceFingerprint'>
   readonly serviceFingerprint: string
 }
 
@@ -45,7 +45,7 @@ export function nativeRemoteQueueComposition(input: {
       },
       async prepareLease({ selection, owner }) {
         if (!sameOwner(remote.queueOwner(selection), owner)) throw new Error('Queue owner changed')
-        const lease = await remote.prepare(selection)
+        const lease = input.controller.borrowRemoteQueueLease(selection) ?? await remote.prepare(selection)
         try {
           if (!lease.serviceFingerprint || !sameOwner(remote.queueOwner(selection), owner)) {
             throw new Error('Queue service identity unavailable')
@@ -87,9 +87,17 @@ export function nativeRemoteQueueComposition(input: {
       },
       async canReplay({ threadId, selection, owner, serviceFingerprint }) {
         const bound = () => input.controller.validateRemoteBinding({ ...selection, serviceFingerprint })
-        return input.source(selection.providerId) === 'remote' && sameOwner(remote.queueOwner(selection), owner)
-          && cdp.queueReplayAllowed(threadId, selection) && await input.validate(selection)
-          && await control.remoteThreadRoute(threadId, selection.providerId) && await bound()
+        if (
+          input.source(selection.providerId) !== 'remote' || !sameOwner(remote.queueOwner(selection), owner)
+          || !cdp.queueReplayAllowed(threadId, selection)
+        ) return false
+        // Queue authority refreshes the selected owner after this replay check;
+        // the bound lease renewal already validates its model and service.
+        const [route, binding] = await Promise.all([
+          control.remoteThreadRoute(threadId, selection.providerId).catch(() => false),
+          bound().catch(() => false),
+        ])
+        return route && binding && input.source(selection.providerId) === 'remote'
           && sameOwner(remote.queueOwner(selection), owner) && cdp.queueReplayAllowed(threadId, selection)
           && await control.remoteThreadRoute(threadId, selection.providerId)
       },
@@ -98,8 +106,8 @@ export function nativeRemoteQueueComposition(input: {
   cdp.bindQueueAuthority({
     isRemote: selection => input.source(selection.providerId) === 'remote',
     prepare: (scope, action) => authority.prepare(scope, action),
-    bind: (scope, admission, threadId, queueId, digest, textDigest, contextDigest) =>
-      authority.bind(scope, admission, threadId, queueId, digest, textDigest, contextDigest),
+    bind: (scope, admission, threadId, queueId, digest, textDigest, contextDigest, previous) =>
+      authority.bind(scope, admission, threadId, queueId, digest, textDigest, contextDigest, previous),
   })
   control.bindQueueAuthority(authority)
   return authority

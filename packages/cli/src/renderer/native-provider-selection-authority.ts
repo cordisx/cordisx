@@ -1,6 +1,7 @@
 import { isModelReasoningEffort } from '../model-reasoning-capabilities.js'
 import {
   locateNativeModelSelectionControl,
+  locateNativeQuestionModelTrigger,
   type NativeModelSelectionControl,
 } from './adapter/native-model-provider-seat.js'
 import { nativeModelProviderInteractionAllowed } from './adapter/native-model-provider-interaction.js'
@@ -17,16 +18,22 @@ export function nativeProviderSelectionAuthority(input: {
   readonly visibleTrigger: HTMLElement | undefined
   readonly composer?: HTMLElement | undefined
   readonly allowSubmitInertComposer?: boolean | undefined
+  readonly allowQuestionControl?: boolean | undefined
 }): MutableNativeSubmitAuthority {
   const { scope, state, turnBusy, control, visibleTrigger, composer } = input
   // Reading the native selection is safe while Codex temporarily marks only
   // this composer's layout inert during an already-initiated Send. Never use
   // this fallback for selection mutations or across modal isolation.
-  const readControl = control ?? (input.allowSubmitInertComposer && composer?.isConnected
-      && visibleTrigger?.isConnected && composer.contains(visibleTrigger)
-      && nativeModelProviderInteractionAllowed(visibleTrigger, { allowSubmitInertComposer: true })
-    ? locateNativeModelSelectionControl(visibleTrigger)
-    : undefined)
+  const questionTrigger = input.allowQuestionControl && composer?.isConnected
+    ? locateNativeQuestionModelTrigger(composer.ownerDocument, composer)
+    : undefined
+  const readControl = control
+    ?? (questionTrigger === undefined ? undefined : locateNativeModelSelectionControl(questionTrigger))
+    ?? (input.allowSubmitInertComposer && composer?.isConnected
+        && visibleTrigger?.isConnected && composer.contains(visibleTrigger)
+        && nativeModelProviderInteractionAllowed(visibleTrigger, { allowSubmitInertComposer: true })
+      ? locateNativeModelSelectionControl(visibleTrigger)
+      : undefined)
   return {
     scope,
     idle: state.available && !turnBusy,

@@ -1,6 +1,20 @@
 import { createHash, randomUUID } from 'node:crypto'
 const ref = value => createHash('sha256').update(String(value)).digest('hex').slice(0, 20)
 const name = value => typeof value === 'string' && /^[a-zA-Z0-9_.:/-]{1,128}$/u.test(value) ? value : 'unknown'
+const phases = new Set([
+  'input-queue',
+  'transport-ready',
+  'context-invalidate',
+  'execution-prepare',
+  'queue-dispatch',
+  'queue-reserve',
+  'queue-pin',
+  'queue-authorize',
+  'queue-recheck',
+  'unmarked-provider',
+  'consume',
+  'authorize',
+])
 
 /** Observe only the existing intermediary frames. Never retain content, errors, config or headers. */
 export class NativeTurnDiagnostics {
@@ -20,6 +34,7 @@ export class NativeTurnDiagnostics {
         turnRef: entry.turnRef,
         provider: entry.provider,
         model: entry.model,
+        method: entry.method,
         elapsedMs: Math.round(this.now() - entry.started),
         ...extra,
       })
@@ -34,18 +49,52 @@ export class NativeTurnDiagnostics {
     map.set(key, value)
   }
   queued(message) {
-    if (message?.method !== 'turn/start' || message.id === undefined) return
+    if (!['turn/start', 'turn/steer'].includes(message?.method) || message.id === undefined) return
     const thread = ref(message.params?.threadId ?? 'unknown')
     const selected = this.selections.get(thread)
     const entry = {
       requestRef: randomUUID(),
       threadRef: thread,
+      method: message.method,
+      ...(message.method === 'turn/steer' && typeof message.params?.expectedTurnId === 'string'
+        ? { turnRef: ref(message.params.expectedTurnId) }
+        : {}),
       started: this.now(),
       provider: name(message.params?.modelProvider ?? selected?.provider),
       model: name(message.params?.model ?? selected?.model),
     }
     this.bounded(this.requests, message.id, entry)
     this.event(entry, 'model-queued', { support: 'upstream-http-timing-unsupported' })
+  }
+  stage(message, phase, state) {
+    const entry = this.requests.get(message?.id)
+    if (entry && phases.has(phase) && ['pending', 'ready', 'failed'].includes(state)) {
+      this.event(entry, 'model-send-stage', { phase, state })
+    }
+  }
+  async measure(message, phase, operation) {
+    this.stage(message, phase, 'pending')
+    try {
+      const value = await operation()
+      this.stage(message, phase, 'ready')
+      return value
+    } catch (error) {
+      this.stage(message, phase, 'failed')
+      throw error
+    }
+  }
+  queuePorts(message, ports) {
+    return {
+      ...ports,
+      controlCall: (type, input) =>
+        phases.has(type)
+          ? this.measure(message, type, () => ports.controlCall(type, input))
+          : ports.controlCall(type, input),
+      tracking: {
+        ...ports.tracking,
+        pinQueue: () => this.measure(message, 'queue-pin', () => ports.tracking.pinQueue()),
+      },
+    }
   }
   selected(requestId, selection) {
     const entry = this.requests.get(requestId)
@@ -62,11 +111,18 @@ export class NativeTurnDiagnostics {
       }
     }
     const entry = this.requests.get(message?.id)
-    if (entry && message.method === 'turn/start') {
+    if (entry && ['turn/start', 'turn/steer'].includes(message.method)) {
       if (message.params?.model) entry.model = name(message.params.model)
       if (message.params?.modelProvider) entry.provider = name(message.params.modelProvider)
+      entry.issued = true
       this.event(entry, 'model-issued')
     }
+  }
+  rejected(message) {
+    const entry = message?.method === undefined && message?.error ? this.requests.get(message.id) : undefined
+    if (!entry) return
+    this.requests.delete(message.id)
+    this.event(entry, 'model-failed', { reason: entry.issued ? 'local-response-error' : 'pre-dispatch-rejected' })
   }
   received(message) {
     const result = message?.result
@@ -86,6 +142,10 @@ export class NativeTurnDiagnostics {
           reason: 'native-rpc-rejected',
           errorCode: Number.isSafeInteger(message.error.code) ? String(message.error.code) : 'unknown',
         })
+      } else if (request.method === 'turn/steer') {
+        if (typeof result?.turnId === 'string' && ref(result.turnId) === request.turnRef) {
+          this.event(request, 'model-accepted')
+        } else this.event(request, 'model-evidence-gap', { reason: 'turn-association-unavailable' })
       } else if (result?.turn?.id) {
         request.turnRef = ref(result.turn.id)
         this.bounded(this.turns, request.turnRef, request)
@@ -100,6 +160,13 @@ export class NativeTurnDiagnostics {
     if (!entry.first) {
       entry.first = true
       this.event(entry, 'model-first-event')
+    }
+    if (
+      !entry.firstContent && message.method === 'item/agentMessage/delta' && typeof params?.delta === 'string'
+      && params.delta.length > 0
+    ) {
+      entry.firstContent = true
+      this.event(entry, 'model-first-content')
     }
     if (message.method === 'error') {
       this.event(entry, 'model-error', { reason: 'native-upstream-error', support: 'upstream-http-status-unsupported' })

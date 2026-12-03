@@ -315,15 +315,16 @@ export class NativeQueueAuthority {
     const scopeId = this.#deps.scopeIdentity(scope)
     if (!opaque(scopeId)) throw unavailable()
     const picked = selection(await this.#call(() => this.#deps.selectionSnapshot(scope)), threadId)
-    const currentOwner = owner(
-      await this.#call(() =>
+    const [resolvedOwner, thread] = await Promise.all([
+      this.#call(() =>
         this.#deps.resolveRemote({
           providerId: picked.providerId,
           model: picked.model,
         })
       ),
-    )
-    const thread = await this.#call(() => this.#deps.readThread(threadId))
+      this.#call(() => this.#deps.readThread(threadId)),
+    ])
+    const currentOwner = owner(resolvedOwner)
     if (
       thread?.threadId !== threadId || thread.exists !== true
       || thread.providerId !== picked.providerId || thread.model !== picked.model
@@ -351,25 +352,18 @@ export class NativeQueueAuthority {
 
   async #checkReplay(threadId, picked, expectedOwner, expiresAt, serviceFingerprint, kind, turnHash) {
     this.#checkOpen()
+    if (Date.now() >= expiresAt) throw unavailable()
+    const [thread, replayAllowed] = await Promise.all([
+      this.#call(() => this.#deps.readThread(threadId)),
+      this.#call(() => this.#deps.canReplay({ threadId, selection: picked, owner: expectedOwner, serviceFingerprint })),
+    ])
     if (
-      Date.now() >= expiresAt
-      || await this.#call(() =>
-          this.#deps.canReplay({ threadId, selection: picked, owner: expectedOwner, serviceFingerprint })
-        ) !== true
-    ) {
-      throw unavailable()
-    }
-    const currentOwner = owner(await this.#call(() => this.#deps.resolveRemote(picked)))
-    const thread = await this.#call(() => this.#deps.readThread(threadId))
-    if (
-      !sameOwner(currentOwner, expectedOwner) || thread?.exists !== true || thread.threadId !== threadId
+      thread?.exists !== true || thread.threadId !== threadId
       || thread.providerId !== picked.providerId || thread.model !== picked.model
       || (kind === 'queue'
         ? thread.idle !== true
         : thread.idle !== false || !opaque(thread.activeTurnId) || !sameHash(sha(thread.activeTurnId), turnHash))
-      || await this.#call(() =>
-          this.#deps.canReplay({ threadId, selection: picked, owner: expectedOwner, serviceFingerprint })
-        ) !== true
+      || replayAllowed !== true
       || Date.now() >= expiresAt
     ) throw unavailable()
     const finalOwner = owner(await this.#call(() => this.#deps.resolveRemote(picked)))
@@ -397,9 +391,7 @@ export class NativeQueueAuthority {
     let lease, serviceFingerprint
     try {
       lease = await this.#prepareLease(expected.picked, expected.owner)
-      await this.#checkIssued(scope, expected)
       serviceFingerprint = await this.#validateLease(lease, expected.picked, expected.owner)
-      await this.#checkIssued(scope, expected)
     } finally {
       if (lease != null) await this.#disposeTransient(lease)
     }
@@ -419,7 +411,16 @@ export class NativeQueueAuthority {
     return { admission, expiresAt }
   }
 
-  async bind(scope, admission, threadId, queueId, payloadDigest, textDigest, contextDigest = EMPTY_CONTEXT_DIGEST) {
+  async bind(
+    scope,
+    admission,
+    threadId,
+    queueId,
+    payloadDigest,
+    textDigest,
+    contextDigest = EMPTY_CONTEXT_DIGEST,
+    previous,
+  ) {
     if (typeof admission !== 'string' || !TOKEN.test(admission)) throw unavailable()
     const expected = this.#admissions.get(admission)
     this.#admissions.delete(admission)
@@ -429,12 +430,27 @@ export class NativeQueueAuthority {
       || !sameHash(expected.textDigest, textDigest) || !sameHash(expected.payloadDigest, payloadDigest)
       || typeof contextDigest !== 'string' || !HASH.test(contextDigest)
     ) throw unavailable()
+    if (previous !== undefined) {
+      if (
+        expected.kind !== 'steer' || typeof previous?.ticket !== 'string' || !TOKEN.test(previous.ticket)
+        || typeof previous.contextDigest !== 'string' || !HASH.test(previous.contextDigest)
+      ) throw unavailable()
+      const original = await readRecord(this.directory, previous.ticket)
+      if (
+        original.kind !== 'queue' || !sameHash(original.rowHash, rowHash(threadId, queueId))
+        || !sameHash(original.payloadDigest, payloadDigest) || !sameHash(original.contextDigest, previous.contextDigest)
+        || original.providerId !== expected.picked.providerId || original.model !== expected.picked.model
+        || original.ownerId !== expected.owner.id || original.ownerGeneration !== expected.owner.generation
+        || !sameHash(original.serviceFingerprint, expected.serviceFingerprint) || Date.now() >= original.expiresAt
+      ) {
+        throw unavailable()
+      }
+    }
     let lease
     let issued
     try {
       await this.#checkIssued(scope, expected)
       lease = await this.#prepareLease(expected.picked, expected.owner)
-      await this.#checkIssued(scope, expected)
       await this.#validateLease(lease, expected.picked, expected.owner, expected.serviceFingerprint)
       await this.#checkIssued(scope, expected)
       if (Date.now() >= expected.expiresAt) throw unavailable()
@@ -463,7 +479,6 @@ export class NativeQueueAuthority {
         serviceFingerprint: expected.serviceFingerprint,
         expiresAt,
       })
-      await this.#checkIssued(scope, expected)
       await this.#validateLease(lease, expected.picked, expected.owner, expected.serviceFingerprint)
       if (Date.now() >= expected.expiresAt || Date.now() >= expiresAt) throw unavailable()
       issued = { ticket, expiresAt }
@@ -587,16 +602,6 @@ export class NativeQueueAuthority {
     entry.status = 'authorizing'
     try {
       this.#current(entry)
-      await this.#checkReplay(
-        entry.threadId,
-        entry.picked,
-        entry.owner,
-        entry.ticketExpiresAt,
-        entry.serviceFingerprint,
-        entry.kind,
-        entry.turnHash,
-      )
-      this.#current(entry)
       await this.#validateLease(entry.lease, entry.picked, entry.owner, entry.serviceFingerprint)
       this.#current(entry)
       await this.#checkReplay(
@@ -624,16 +629,6 @@ export class NativeQueueAuthority {
         await this.complete(requestId)
         return false
       }
-      this.#current(entry)
-      await this.#checkReplay(
-        entry.threadId,
-        entry.picked,
-        entry.owner,
-        entry.ticketExpiresAt,
-        entry.serviceFingerprint,
-        entry.kind,
-        entry.turnHash,
-      )
       this.#current(entry)
       await this.#validateLease(entry.lease, entry.picked, entry.owner, entry.serviceFingerprint)
       this.#current(entry)

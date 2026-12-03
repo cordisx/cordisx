@@ -167,6 +167,9 @@ describe('exact native approval and execution bridge', () => {
     const event = f.events.find(value => value.type === 'native-session-request-event')!
     expect(JSON.stringify(event)).not.toContain('not-forwarded')
     const base = { requestId: 9, reference: event.reference, threadId: 'chat' }
+    expect(await f.control.respond({ ...base, turnId: params.turnId, itemId: params.itemId, decision: 'accept' }))
+      .toMatchObject({ status: 'rejected' })
+    expect(f.writes).toEqual([])
     expect(await f.control.respondSessionRequest({ ...base, result: { answers: { other: { answers: ['yes'] } } } }))
       .toMatchObject({ status: 'rejected' })
     expect(await f.control.respondSessionRequest({ ...base, result: { answers: { question: { answers: ['yes'] } } } }))
@@ -175,6 +178,22 @@ describe('exact native approval and execution bridge', () => {
       .toMatchObject({ status: 'expired' })
     expect(f.writes).toEqual([{ id: 9, result: { answers: { question: { answers: ['yes'] } } } }])
     expect(f.control.desktopResponse({ id: 9, result: {} })).toBe(true)
+    f.control.dispose()
+  })
+
+  it('accepts a legacy approval decision only when that exact request offered it', async () => {
+    const f = fixture()
+    f.control.received({
+      id: 22,
+      method: 'item/commandExecution/requestApproval',
+      params: { ...params, availableDecisions: ['decline'] },
+    })
+    const event = f.events.find(value => value.type === 'native-session-request-event')!
+    const base = { requestId: 22, reference: event.reference, ...params }
+    expect(await f.control.respond({ ...base, decision: 'accept' })).toEqual({ status: 'rejected' })
+    expect(f.writes).toEqual([])
+    expect(await f.control.respond({ ...base, decision: 'decline' })).toEqual({ status: 'submitted' })
+    expect(f.writes).toEqual([{ id: 22, result: { decision: 'decline' } }])
     f.control.dispose()
   })
 

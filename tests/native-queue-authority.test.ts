@@ -35,6 +35,7 @@ function fixture() {
     disposed: [] as number[],
     cleanupReports: 0,
     beforePrepare: undefined as undefined | (() => Promise<void>),
+    beforeValidate: undefined as undefined | (() => Promise<void>),
     beforeRead: undefined as undefined | (() => Promise<void>),
     beforeReplay: undefined as undefined | (() => Promise<void>),
   }
@@ -53,7 +54,10 @@ function fixture() {
         privateConfig: { apiKey: 'private-credential', endpoint: 'private-endpoint', leaseId: id },
       }
     },
-    validateLease: async () => state.validLease,
+    validateLease: async () => {
+      await state.beforeValidate?.()
+      return state.validLease
+    },
     disposeLease: async (lease: { id: number }) => {
       state.disposed.push(lease.id)
     },
@@ -114,6 +118,137 @@ afterEach(async () => {
 })
 
 describe('native queue authority', () => {
+  it('checks the service and thread concurrently while retaining the final scope check', async () => {
+    const { state, dependencies, create } = fixture()
+    const ownerGate = gate()
+    const threadGate = gate()
+    const started = new Set<string>()
+    const resolveRemote = dependencies.resolveRemote
+    dependencies.resolveRemote = async picked => {
+      started.add('owner')
+      await ownerGate.wait()
+      return await resolveRemote(picked)
+    }
+    state.beforeRead = async () => {
+      started.add('thread')
+      await threadGate.wait()
+    }
+    const authority = create()
+    const preparation = authority.prepare(scope, { kind: 'queue', threadId, textDigest, payloadDigest })
+    try {
+      await vi.waitFor(() => expect([...started].sort()).toEqual(['owner', 'thread']))
+      scope.valid = false
+      ownerGate.release()
+      threadGate.release()
+      await expect(preparation).rejects.toThrow('unavailable')
+    } finally {
+      ownerGate.release()
+      threadGate.release()
+      await preparation.catch(() => undefined)
+      await authority.close()
+    }
+  })
+
+  it('checks the thread and replay concurrently and rejects an owner change', async () => {
+    const { state, create } = fixture()
+    const authority = create()
+    const issued = await issue(authority)
+    const threadGate = gate()
+    const replayGate = gate()
+    const started = new Set<string>()
+    state.beforeRead = async () => {
+      started.add('thread')
+      await threadGate.wait()
+    }
+    state.beforeReplay = async () => {
+      started.add('replay')
+      await replayGate.wait()
+    }
+    const pending = authority.reserve(reservation(issued.ticket))
+    try {
+      await vi.waitFor(() => expect([...started].sort()).toEqual(['replay', 'thread']))
+      state.owner.generation = 'different-generation'
+      threadGate.release()
+      replayGate.release()
+      await expect(pending).rejects.toThrow('unavailable')
+    } finally {
+      threadGate.release()
+      replayGate.release()
+      await pending.catch(() => undefined)
+      await authority.close()
+    }
+  })
+
+  it('rebinds the same queued row to the active turn without allowing a second delivery', async () => {
+    const { state, create } = fixture()
+    const authority = create()
+    const queuedContext = 'd'.repeat(64)
+    const steerContext = 'e'.repeat(64)
+    const queued = await authority.prepare(scope, { kind: 'queue', threadId, textDigest, payloadDigest })
+    const old = await authority.bind(
+      scope,
+      queued.admission,
+      threadId,
+      queueId,
+      payloadDigest,
+      textDigest,
+      queuedContext,
+    )
+    state.thread.idle = false
+    state.thread.activeTurnId = 'turn-a'
+    const steer = await authority.prepare(scope, { kind: 'steer', threadId, textDigest, payloadDigest })
+    const promoted = await authority.bind(
+      scope,
+      steer.admission,
+      threadId,
+      queueId,
+      payloadDigest,
+      textDigest,
+      steerContext,
+      { ticket: old.ticket, contextDigest: queuedContext },
+    )
+    await authority.reserve({
+      ...reservation(promoted.ticket),
+      contextDigest: steerContext,
+      kind: 'steer',
+      expectedTurnId: 'turn-a',
+    })
+    expect(await authority.authorize('request-1')).toBe(true)
+    await authority.complete('request-1')
+    state.thread.idle = true
+    state.thread.activeTurnId = undefined
+    await authority.reserve({ ...reservation(old.ticket, 'old-row'), contextDigest: queuedContext })
+    expect(await authority.authorize('old-row')).toBe(false)
+    await authority.close()
+  })
+
+  it('rejects promotion when the original queue context or row has changed', async () => {
+    const { state, create } = fixture()
+    const authority = create()
+    const queuedContext = 'd'.repeat(64)
+    const queued = await authority.prepare(scope, { kind: 'queue', threadId, textDigest, payloadDigest })
+    const old = await authority.bind(
+      scope,
+      queued.admission,
+      threadId,
+      queueId,
+      payloadDigest,
+      textDigest,
+      queuedContext,
+    )
+    state.thread.idle = false
+    state.thread.activeTurnId = 'turn-a'
+    for (const [row, previousContext] of [[queueId, 'f'.repeat(64)], ['other-row', queuedContext]]) {
+      const steer = await authority.prepare(scope, { kind: 'steer', threadId, textDigest, payloadDigest })
+      await expect(
+        authority.bind(scope, steer.admission, threadId, row!, payloadDigest, textDigest, 'e'.repeat(64), {
+          ticket: old.ticket,
+          contextDigest: previousContext!,
+        }),
+      ).rejects.toThrow('unavailable')
+    }
+    await authority.close()
+  })
   it('binds an immediate follow-up to the active native turn and claims it once', async () => {
     const { state, create } = fixture()
     state.thread.idle = false
@@ -250,6 +385,58 @@ describe('native queue authority', () => {
     await expect(authority.authorize(request.requestId)).rejects.toThrow('unavailable')
     await authority.complete(request.requestId)
     await authority.close()
+  })
+
+  it.each(['prepare', 'bind'] as const)(
+    'rejects an active-turn change during %s lease preparation',
+    async phase => {
+      const { state, create } = fixture()
+      state.thread.idle = false
+      state.thread.activeTurnId = 'turn-a'
+      const authority = create()
+      const admission = phase === 'bind'
+        ? (await authority.prepare(scope, { kind: 'steer', threadId, textDigest, payloadDigest })).admission
+        : undefined
+      const pendingLease = gate()
+      state.beforePrepare = pendingLease.wait
+      const pending = phase === 'prepare'
+        ? authority.prepare(scope, { kind: 'steer', threadId, textDigest, payloadDigest })
+        : authority.bind(scope, admission!, threadId, queueId, payloadDigest, textDigest)
+      void pending.catch(() => undefined)
+      try {
+        await pendingLease.started
+        state.thread.activeTurnId = 'turn-b'
+      } finally {
+        pendingLease.release()
+      }
+      await expect(pending).rejects.toThrow('unavailable')
+      await authority.close()
+      expect(state.disposed).toHaveLength(state.serial)
+    },
+  )
+
+  it('rejects a turn change while the bound ticket is being finalized', async () => {
+    const { state, create } = fixture()
+    state.thread.idle = false
+    state.thread.activeTurnId = 'turn-a'
+    const authority = create()
+    const { admission } = await authority.prepare(scope, { kind: 'steer', threadId, textDigest, payloadDigest })
+    const pendingValidation = gate()
+    let validations = 0
+    state.beforeValidate = async () => {
+      if (++validations === 2) await pendingValidation.wait()
+    }
+    const binding = authority.bind(scope, admission, threadId, queueId, payloadDigest, textDigest)
+    void binding.catch(() => undefined)
+    try {
+      await pendingValidation.started
+      state.thread.activeTurnId = 'turn-b'
+    } finally {
+      pendingValidation.release()
+    }
+    await expect(binding).rejects.toThrow('unavailable')
+    await authority.close()
+    expect(state.disposed).toHaveLength(state.serial)
   })
 
   it('rejects a row whose text differs from the original queue action', async () => {
@@ -550,9 +737,8 @@ describe('native queue authority', () => {
     const { state, create } = fixture()
     const authority = create()
     const { ticket } = await issue(authority)
-    let checks = 0
     state.beforeReplay = async () => {
-      if (++checks === 9) state.owner.generation = 'owner-generation-2'
+      if ((await readdir(path.join(directory, 'claims'))).length) state.owner.generation = 'owner-generation-2'
     }
     await authority.reserve(reservation(ticket))
     await expect(authority.authorize('request-1')).rejects.toThrow('unavailable')

@@ -21,3 +21,25 @@ export async function borrowRemoteBinding(
   await binding.credential.dispose()
   return undefined
 }
+
+/** A queue borrows the existing thread binding; completing it must not release the thread's lease. */
+export function borrowRemoteQueueBinding(
+  bindings: Map<string, ActiveBinding>,
+  selection: Readonly<{ threadId: string; providerId: string; model: string }>,
+  disposed: () => boolean,
+  source: ((providerId: string) => string | undefined) | undefined,
+) {
+  const binding = bindings.get(selection.threadId)
+  const fingerprint = binding?.credential.serviceFingerprint
+  const current = () =>
+    !disposed() && source?.(selection.providerId) === 'remote'
+    && bindings.get(selection.threadId) === binding
+    && binding?.selection.providerId === selection.providerId && binding.selection.model === selection.model
+    && binding.credential.serviceFingerprint === fingerprint
+  if (!binding || !fingerprint || !/^[0-9a-f]{64}$/u.test(fingerprint) || !current()) return undefined
+  return Object.freeze({
+    serviceFingerprint: fingerprint,
+    validate: async () => current() && await validNativeSubmissionLease(binding.credential) && current(),
+    dispose: async () => {},
+  })
+}

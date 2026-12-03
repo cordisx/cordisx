@@ -7,4 +7,9 @@ export function nativeQueueExecutionFromRow(
   submissionOptions: unknown,
 ): string | undefined
 export function nativeQueueExecutionFromWire(params: unknown): string | undefined
-export function nativeQueueCombinedContext(context: string, execution?: string, annotations?: string): string
+export function nativeQueueCombinedContext(
+  context: string,
+  execution?: string,
+  annotations?: string,
+  enrichment?: string,
+): string

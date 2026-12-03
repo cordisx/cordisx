@@ -10,6 +10,7 @@ import {
   hideNativeModelProviderTrigger,
   locateNativeModelProviderMountSeat,
   locateNativeModelSelectionControl,
+  locateNativeQuestionModelTrigger,
   nativeModelProviderComposers,
   nativeModelProviderExecutionHost,
 } from './adapter/native-model-provider-seat.js'
@@ -51,7 +52,8 @@ export async function installModelProviderSelector(
     const composers = new Set(nativeModelProviderComposers(document))
     for (const [composer, entry] of entries) {
       const seat = locateNativeModelProviderMountSeat(document, composer)
-      const host = seat && nativeModelProviderExecutionHost(seat.trigger)
+      const trigger = seat?.trigger ?? locateNativeQuestionModelTrigger(document, composer)
+      const host = trigger && nativeModelProviderExecutionHost(trigger)
       if (composers.has(composer) && (host === undefined || host === 'local')) continue
       entry.disposed = true
       entry.cleanup?.()
@@ -60,7 +62,8 @@ export async function installModelProviderSelector(
     for (const composer of composers) {
       if (entries.has(composer)) continue
       const seat = locateNativeModelProviderMountSeat(document, composer)
-      const host = seat && nativeModelProviderExecutionHost(seat.trigger)
+      const trigger = seat?.trigger ?? locateNativeQuestionModelTrigger(document, composer)
+      const host = trigger && nativeModelProviderExecutionHost(trigger)
       // The Host selection channel and catalog belong to the local app-server.
       // Let Codex own remote selectors until routing is scoped to that host.
       if (host !== undefined && host !== 'local') continue

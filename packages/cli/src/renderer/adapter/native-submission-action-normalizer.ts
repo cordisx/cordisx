@@ -19,6 +19,7 @@ export interface NativeSubmissionOrchestratorDescriptor {
   readonly queueText?: unknown
   readonly queueMetadata?: unknown
   readonly continuationAvailable?: boolean
+  readonly questionReply?: boolean
 }
 
 function explicitIntent(action: unknown): NativeSubmissionIntent | undefined {

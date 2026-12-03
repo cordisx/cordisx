@@ -11,7 +11,7 @@ function fixture(
   startup?: Parameters<typeof createTerminalProviderAuthority>[0]['startup'],
   origin = 'http://127.0.0.1:54321',
 ) {
-  let generation = 'generation-one', clock = 1000
+  let generation = 'generation-one', clock = 1000, modelAvailable = true
   const dispose = vi.fn()
   const releaseCredential = vi.fn()
   const resolve = vi.fn((): NativeManagedGatewayConnectionSession => ({
@@ -48,9 +48,11 @@ function fixture(
     catalog: async () => [{
       providerId: 'plugin-provider',
       pluginId: 'test-plugin',
-      models: [
-        { id: 'model-one', label: 'One', aliases: ['alias'] },
-      ],
+      models: modelAvailable
+        ? [
+          { id: 'model-one', label: 'One', aliases: ['alias'] },
+        ]
+        : [],
     }],
     owns: id => id === 'plugin-provider',
     resolve,
@@ -65,6 +67,9 @@ function fixture(
     dispose,
     change: () => {
       generation = 'generation-two'
+    },
+    removeModel: () => {
+      modelAvailable = false
     },
     expire: () => {
       clock += 60_001
@@ -312,6 +317,19 @@ describe('terminal provider lifecycle', () => {
       if (result.kind !== 'prepared') throw new Error('not prepared')
       f.change()
       await expect(f.authority.request({ kind: 'renew', leaseId: result.leaseId })).rejects.toThrow('generation')
+      expect(f.releaseCredential).toHaveBeenCalledOnce()
+    } finally {
+      f.authority.close()
+    }
+  })
+
+  it('rejects lease renewal when the selected model was removed from the owner catalog', async () => {
+    const f = fixture()
+    try {
+      const result = await f.authority.request({ kind: 'prepare', providerId: 'plugin-provider', model: 'model-one' })
+      if (result.kind !== 'prepared') throw new Error('not prepared')
+      f.removeModel()
+      await expect(f.authority.request({ kind: 'renew', leaseId: result.leaseId })).rejects.toThrow('Unknown')
       expect(f.releaseCredential).toHaveBeenCalledOnce()
     } finally {
       f.authority.close()
