@@ -15,7 +15,7 @@ import {
 import { channelLogicalTurnSource, channelPrincipalSource, signalChannelSource } from './channel-source-principal.js'
 import { channelSteerObserved } from './channel-native-steer.js'
 import { channelNativeContextOperations } from './channel-native-context-operations.js'
-import { activeChannelGoalTurn, type GoalSource, steerChannelNativeGoal } from './channel-native-goal-turn.js'
+import { activeChannelGoalTurn, createGoalSteer, type GoalSource } from './channel-native-goal-turn.js'
 import { codexThreadMetadata, codexTurn } from './agent-bridge-codex-history.js'
 import { channelContinuationHistory } from './channel-continuation-history.js'
 import { ChannelLogicalHandoffPermits } from './channel-logical-handoff-permits.js'
@@ -221,7 +221,8 @@ export class ChannelNativeSessions {
       && object(thread.status).type === 'active'
   }
   /** Return an exact active goal turn only when native rollout evidence confirms its trigger. */
-  activeGoalTurn = (threadId: string, previousTurn: string) => activeChannelGoalTurn(this.input, threadId, previousTurn)
+  activeGoalTurn = (threadId: string, previousTurn: string) =>
+    activeChannelGoalTurn(this.input, threadId, previousTurn, () => this.activeLogicalTurns.get(threadId))
   /** Caller must also hold the owner-side source fence while this runs and until commit. */
   async logicalSourceVersion(source: LogicalSessionRef): Promise<string | undefined> {
     const snapshot = await channelLogicalSourceSnapshot(this.input, source, threadId => this.idle(threadId))
@@ -659,9 +660,11 @@ export class ChannelNativeSessions {
     isChannelExternalSession(args[2])
       ? Promise.resolve({ state: 'rejected', code: 'EXTERNAL_STEER_UNAVAILABLE' })
       : this.contextOperations().steer(...args)
-  steerGoal = (
-    ...args: Parameters<typeof steerChannelNativeGoal> extends [unknown, unknown, ...infer Rest] ? Rest : never
-  ) => steerChannelNativeGoal(this.input, source => this.contextOperations(source), ...args)
+  steerGoal = createGoalSteer(
+    () => this.input,
+    source => this.contextOperations(source),
+    id => this.activeLogicalTurns.get(id),
+  )
   progressReminder = (...args: Parameters<ReturnType<typeof channelNativeContextOperations>['progress']>) =>
     this.contextOperations().progress(...args)
   steerObserved(operationId: string, sessionId: string, turnId: string) {

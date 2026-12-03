@@ -54,6 +54,17 @@ it('rechecks the live thread and exact goal turn before allowing insertion', asy
     )
     const input = { codexHome: root, nativeRequest } as never
     expect(await activeChannelGoalTurn(input, thread, 'old')).toBe('goal')
+    const withoutPagination = {
+      codexHome: root,
+      nativeRequest: async (method: string) => {
+        if (method === 'thread/turns/list') throw new Error('unsupported')
+        return { thread: { id: thread, path: file, status: { type: 'active' } } }
+      },
+    } as never
+    expect(await activeChannelGoalTurn(withoutPagination, thread, 'old', () => 'goal')).toBe('goal')
+    let reads = 0
+    expect(await activeChannelGoalTurn(withoutPagination, thread, 'old', () => ++reads === 1 ? 'goal' : undefined))
+      .toBeUndefined()
     active = false
     expect(await activeChannelGoalTurn(input, thread, 'old')).toBeUndefined()
   } finally {

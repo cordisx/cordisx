@@ -71,28 +71,37 @@ export async function channelNativeGoalTurn(
   return false
 }
 
-export async function activeChannelGoalTurn(input: ChannelNativeSessionsInput, threadId: string, previousTurn: string) {
+export async function activeChannelGoalTurn(
+  input: ChannelNativeSessionsInput,
+  threadId: string,
+  previousTurn: string,
+  observedTurn?: () => string | undefined,
+) {
   if (!input.codexHome || isChannelExternalSession(threadId)) return undefined
   try {
     const thread = await codexThreadMetadata(input, threadId)
     if (thread?.id !== threadId || object(thread.status).type !== 'active') return undefined
-    const page = object(
-      await input.nativeRequest('thread/turns/list', {
-        threadId,
-        limit: 1,
-        itemsView: 'notLoaded',
-        sortDirection: 'desc',
-      }),
-    )
-    const turn = Array.isArray(page.data) && page.data.length === 1 ? object(page.data[0]) : undefined
-    if (!turn || typeof turn.id !== 'string' || !['inProgress', 'running'].includes(String(turn.status))) {
+    const pageResult = await input.nativeRequest('thread/turns/list', {
+      threadId,
+      limit: 1,
+      itemsView: 'notLoaded',
+      sortDirection: 'desc',
+    }).catch(() => undefined)
+    const page = pageResult === undefined ? undefined : object(pageResult)
+    const turn = page && Array.isArray(page.data) && page.data.length === 1 ? object(page.data[0]) : undefined
+    const turnId = page === undefined ? observedTurn?.() : turn?.id
+    if (
+      typeof turnId !== 'string'
+      || page !== undefined && (!turn || !['inProgress', 'running'].includes(String(turn.status)))
+    ) {
       return undefined
     }
-    if (!await channelNativeGoalTurn(input.codexHome, threadId, turn.id, previousTurn, thread.path)) return undefined
+    if (!await channelNativeGoalTurn(input.codexHome, threadId, turnId, previousTurn, thread.path)) return undefined
     const current = await codexThreadMetadata(input, threadId)
     if (current?.id !== threadId || object(current.status).type !== 'active') return undefined
-    const exact = await codexTurn(input, threadId, turn.id)
-    return exact?.id === turn.id && ['inProgress', 'running'].includes(String(exact.status)) ? turn.id : undefined
+    if (page === undefined) return observedTurn?.() === turnId ? turnId : undefined
+    const exact = await codexTurn(input, threadId, turnId)
+    return exact?.id === turnId && ['inProgress', 'running'].includes(String(exact.status)) ? turnId : undefined
   } catch {
     return undefined
   }
@@ -101,18 +110,34 @@ export async function activeChannelGoalTurn(input: ChannelNativeSessionsInput, t
 export async function steerChannelNativeGoal(
   input: ChannelNativeSessionsInput,
   operations: (source: GoalSource) => { steer: ChannelNativeSteer },
+  observedTurn: (threadId: string) => string | undefined,
   source: ChannelEventRef,
   previousTurn: string,
   beforeEffect: () => Promise<boolean>,
   ...args: Parameters<ChannelNativeSteer>
 ) {
   const [, , session, turn] = args
-  if (await activeChannelGoalTurn(input, session, previousTurn) !== turn) return { state: 'rejected' as const }
+  if (await activeChannelGoalTurn(input, session, previousTurn, () => observedTurn(session)) !== turn) {
+    return { state: 'rejected' as const }
+  }
   return await operations({
     session,
     turn,
     source,
     beforeEffect: async () =>
-      await activeChannelGoalTurn(input, session, previousTurn) === turn && await beforeEffect(),
+      await activeChannelGoalTurn(input, session, previousTurn, () => observedTurn(session)) === turn
+      && await beforeEffect(),
   }).steer(...args)
+}
+
+export type GoalSteerArgs = Parameters<typeof steerChannelNativeGoal> extends [unknown, unknown, unknown, ...infer Rest]
+  ? Rest
+  : never
+
+export function createGoalSteer(
+  input: () => ChannelNativeSessionsInput,
+  operations: (source: GoalSource) => { steer: ChannelNativeSteer },
+  observed: (threadId: string) => string | undefined,
+) {
+  return (...args: GoalSteerArgs) => steerChannelNativeGoal(input(), operations, observed, ...args)
 }
