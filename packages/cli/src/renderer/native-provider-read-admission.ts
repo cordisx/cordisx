@@ -94,9 +94,10 @@ export class NativeProviderReadAdmission {
     )
     if (reads.length === 0) return this.options.submit(descriptor)
     const intent = normalizeNativeSubmissionAction({ operationId: '', operationGeneration: 0 }, descriptor)
+    const supported = intent.intent === 'ordinary-send' && before.idle
+      || (intent.intent === 'queue' || intent.intent === 'steer') && !before.idle
     if (
-      reads.some(operation => !operation.read || !operation.settled) || intent.intent !== 'ordinary-send'
-      || !before.idle
+      reads.some(operation => !operation.read || !operation.settled) || !supported
       || !before.scope.threadId || intent.threadId !== before.scope.threadId
       || before.scope.composerId !== undefined && before.nativeControlSignature === undefined
       || !before.effective || !projection.effective || projection.pending !== undefined
@@ -119,7 +120,7 @@ export class NativeProviderReadAdmission {
       const after = this.options.authority()
       const current = this.options.projection()
       return this.current === admission && !admission.cancelled && this.options.scopeCurrent(before.scope, lifetime)
-        && this.options.generation() === generation && after.idle
+        && this.options.generation() === generation && after.idle === before.idle
         && ![...this.options.operations()].some(operation => sameNativeSubmissionScope(operation.scope, before.scope))
         && !this.options.unsynchronized(before.scope.threadId!) && current.available
         && current.revision === projection.revision && current.pending === undefined
@@ -158,7 +159,8 @@ export class NativeProviderReadAdmission {
       admission.preparing = true
       const result = await this.options.submit(descriptor)
       if (result.allow && !unchanged()) {
-        if (result.operationToken) await this.options.cancelToken(before.scope, result.operationToken)
+        const token = result.operationToken ?? result.queueAdmission
+        if (token) await this.options.cancelToken(before.scope, token)
         logComposerTiming('submission/read-wait', 'stale', startedAt)
         return reject()
       }

@@ -43,6 +43,66 @@ it.each([false, true])('rechecks an overlapping refresh before admitting a follo
   client.dispose()
 })
 
+it.each(
+  [
+    ['steer', 'unchanged'],
+    ['steer', 'revision'],
+    ['steer', 'turn-ended'],
+    ['queue', 'unchanged'],
+    ['queue', 'revision'],
+    ['queue', 'turn-ended'],
+  ] as const,
+)(
+  'waits for an existing read before a busy %s (%s)',
+  async (kind, outcome) => {
+    const scope = { targetId: 'target', rendererGeneration: 'renderer', navigationGeneration: 1, threadId: 'thread' }
+    const effective = { providerId: 'provider', model: 'model' }
+    const projection = { available: true, revision: 2, effective }
+    let resolve!: (value: typeof projection) => void
+    const read = new Promise<typeof projection>(done => resolve = done)
+    const channel = {
+      selectionRead: vi.fn(async () => projection),
+      selectionDiscard: vi.fn(),
+      selectionSelect: vi.fn(),
+      submissionPrepare: vi.fn(async () => ({
+        status: 'allow-queue' as const,
+        kind,
+        queueAdmission: 'a'.repeat(43),
+      })),
+      submissionConfirm: vi.fn(),
+      submissionCancel: vi.fn(async () => undefined),
+    }
+    let idle = false
+    const client = new NativeProviderSelectionClient(channel, () => ({ scope, idle, effective }), vi.fn(), vi.fn())
+    await client.refresh()
+    channel.selectionRead.mockReturnValueOnce(read)
+    const refresh = client.refresh()
+    const send = client.submitHook({
+      target: 'local',
+      thread: 'thread',
+      response: true,
+      followUp: 'local',
+      followUpThread: 'thread',
+      defaultAction: kind,
+      explicitAction: kind,
+      edit: undefined,
+      promptOverride: false,
+      queueText: 'hello',
+    })
+    expect(channel.submissionPrepare).not.toHaveBeenCalled()
+    if (outcome === 'turn-ended') idle = true
+    resolve(outcome === 'revision' ? { ...projection, revision: 3 } : projection)
+    await refresh
+    await expect(send).resolves.toEqual(
+      outcome === 'unchanged'
+        ? { allow: true, queueAdmission: 'a'.repeat(43), queueKind: kind }
+        : { allow: false },
+    )
+    if (outcome !== 'unchanged') expect(channel.submissionPrepare).not.toHaveBeenCalled()
+    client.dispose()
+  },
+)
+
 it.each(['unchanged', 'revision', 'unavailable'] as const)(
   'rechecks an overlapping refresh before ordinary Send (%s)',
   async outcome => {
