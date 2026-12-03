@@ -71,7 +71,9 @@ export interface ProviderConnection {
   readonly providerId: string
   readonly generation: string
   status(): ProviderConnectionStatus
-  reviewMcpCatalog?(): Promise<CordisXPlatformResult<readonly import('../platform-creation-settings.js').HostMcpReviewEntry[]>>
+  reviewMcpCatalog?(): Promise<
+    CordisXPlatformResult<readonly import('../platform-creation-settings.js').HostMcpReviewEntry[]>
+  >
   listModels(): Promise<CordisXPlatformResult<readonly CordisXModelDescriptor[]>>
   listSessions(input: Omit<CordisXTasksListInput, 'providerIds'>): Promise<
     CordisXPlatformResult<{
@@ -90,7 +92,10 @@ export interface ProviderConnection {
     /** Host-private AgentLoop policy; public Platform callers cannot set it. */
     readonly approvalPolicy?: 'never' | 'on-request'
   }, beforeEffect?: () => boolean): Promise<CordisXPlatformResult<CordisXSessionSummary>>
-  configureModel?(input: import('../platform-creation-settings.js').ConfigureIdleModelV1, beforeEffect?:()=>boolean):Promise<CordisXPlatformResult<CordisXTaskControlOutcome>>
+  configureModel?(
+    input: import('../platform-creation-settings.js').ConfigureIdleModelV1,
+    beforeEffect?: () => boolean,
+  ): Promise<CordisXPlatformResult<CordisXTaskControlOutcome>>
   controlSession(
     input: CordisXTaskControlInput,
     beforeEffect?: () => boolean,

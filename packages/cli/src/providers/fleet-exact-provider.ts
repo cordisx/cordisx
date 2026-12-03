@@ -24,9 +24,12 @@ export function exactProviderAdapter(
     },
     readTask: async input => await connection.readSession(input.session),
     createTask: async (input, fence) => await connection.createSession(input, fence?.isCurrent),
-    controlTask: async (input, fence) => input.action === 'configure-model-v1'
-      ? connection.configureModel ? await connection.configureModel(input,fence?.isCurrent) : {ok:false,error:{code:'invalid-request',message:'Unsupported model change'}}
-      : await connection.controlSession(input, fence?.isCurrent),
+    controlTask: async (input, fence) =>
+      input.action === 'configure-model-v1'
+        ? connection.configureModel
+          ? await connection.configureModel(input, fence?.isCurrent)
+          : { ok: false, error: { code: 'invalid-request', message: 'Unsupported model change' } }
+        : await connection.controlSession(input, fence?.isCurrent),
     submitTurn: async (input, fence) => await connection.submitTurn(input, fence?.isCurrent),
     controlTurn: async (input, fence) => await connection.controlTurn(input, fence?.isCurrent),
   }

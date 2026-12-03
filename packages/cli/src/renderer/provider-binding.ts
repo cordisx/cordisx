@@ -144,7 +144,7 @@ export class BindingPlatformAdapter implements CordisXPlatformAdapter {
     const result = async <T>(operation: string, input: unknown) => await this.result<T>(operation, input, generation)
     return await operate({
       listModels: input => result('models.list', input),
-      reviewMcpCatalog: input => result('mcp.review-catalog',input),
+      reviewMcpCatalog: input => result('mcp.review-catalog', input),
       readTask: input => result('tasks.read', input),
       createTask: input => result('tasks.create', input),
       controlTask: input => result('tasks.control', input),

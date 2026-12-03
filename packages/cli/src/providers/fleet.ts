@@ -633,9 +633,12 @@ export class ProviderFleet implements CordisXPlatformAdapter {
   }
 
   async controlTask(input: CordisXTaskControlInput): Promise<CordisXPlatformResult<CordisXTaskControlOutcome>> {
-    return await this.withSession(input.session, async adapter => input.action==='configure-model-v1'
-      ? adapter.configureModel ? await adapter.configureModel(input) : {ok:false,error:{code:'invalid-request',message:'Unsupported model change'}}
-      : await adapter.controlSession(input))
+    return await this.withSession(input.session, async adapter =>
+      input.action === 'configure-model-v1'
+        ? adapter.configureModel
+          ? await adapter.configureModel(input)
+          : { ok: false, error: { code: 'invalid-request', message: 'Unsupported model change' } }
+        : await adapter.controlSession(input))
   }
 
   async submitTurn(input: CordisXTurnSubmitInput): Promise<CordisXPlatformResult<CordisXTurnStart>> {

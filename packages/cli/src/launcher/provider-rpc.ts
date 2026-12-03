@@ -1,4 +1,4 @@
-import {validQuestionAnswer} from '../platform-question.js'
+import { validQuestionAnswer } from '../platform-question.js'
 import { isConfigureIdleModel, validCreationSettings } from '../platform-creation-settings.js'
 import type { ProviderFleet } from '../providers/fleet.js'
 
@@ -195,7 +195,7 @@ function validateInput(operation: ProviderRpcOperation, value: unknown): void {
   }
   if (operation === 'mcp.review-catalog') {
     const input = exact(value, ['providerId'], 'input')
-    text(input.providerId,'provider',128)
+    text(input.providerId, 'provider', 128)
     return
   }
   if (operation === 'models.list') {
@@ -222,7 +222,9 @@ function validateInput(operation: ProviderRpcOperation, value: unknown): void {
   }
   if (operation === 'tasks.create') {
     const input = exact(value, ['model', 'cwd', 'settings'], 'input')
-    if (input.settings !== undefined && !validCreationSettings(input.settings)) throw new Error('Invalid creation settings')
+    if (input.settings !== undefined && !validCreationSettings(input.settings)) {
+      throw new Error('Invalid creation settings')
+    }
     modelRef(input.model)
     text(input.cwd, 'input.cwd')
     return
@@ -349,7 +351,10 @@ function validateInput(operation: ProviderRpcOperation, value: unknown): void {
     return
   }
   if (operation === 'tasks.control') {
-    if (isConfigureIdleModel(value)) {sessionRef(value.session); return}
+    if (isConfigureIdleModel(value)) {
+      sessionRef(value.session)
+      return
+    }
     const input = exact(value, ['action', 'session'], 'input')
     if (!['continue', 'fork', 'archive', 'restore', 'delete'].includes(String(input.action))) {
       throw new Error('input.action is invalid')
@@ -363,7 +368,10 @@ function validateInput(operation: ProviderRpcOperation, value: unknown): void {
     text(input.message, 'input.message', 1_000_000)
     return
   }
-  if(validQuestionAnswer(value)){sessionRef(value.session);return}
+  if (validQuestionAnswer(value)) {
+    sessionRef(value.session)
+    return
+  }
   const input = exact(value, ['action', 'session', 'turnId', 'message'], 'input')
   if (input.action !== 'steer' && input.action !== 'interrupt') throw new Error('input.action is invalid')
   sessionRef(input.session)
@@ -382,7 +390,9 @@ export function parseProviderBindingRequest(value: unknown, expectedToken: strin
   }
   const operation = request.operation as ProviderRpcOperation
   validateInput(operation, request.input)
-  if (operation === 'mcp.review-catalog' && request.generation === undefined) throw new Error('Provider generation required for review')
+  if (operation === 'mcp.review-catalog' && request.generation === undefined) {
+    throw new Error('Provider generation required for review')
+  }
   if (request.generation !== undefined) {
     text(request.generation, 'provider generation', 256)
     scopedProvider(operation, request.input)
@@ -402,7 +412,7 @@ function scopedProvider(operation: ProviderRpcOperation, value: unknown): string
   if (operation === 'models.list' && Array.isArray(input.providerIds) && input.providerIds.length === 1) {
     return text(input.providerIds[0], 'provider', 128)
   }
-  if (operation === 'mcp.review-catalog') return text(input.providerId,'provider',128)
+  if (operation === 'mcp.review-catalog') return text(input.providerId, 'provider', 128)
   if (operation === 'tasks.create') return text(object(input.model, 'model').providerId, 'provider', 128)
   if (['tasks.read', 'tasks.control', 'turns.submit', 'turns.control'].includes(operation)) {
     return text(object(input.session, 'session').providerId, 'provider', 128)
@@ -421,7 +431,7 @@ export async function handleProviderBindingRequest(
       switch (request.operation) {
         case 'mcp.review-catalog':
           if (!adapter.reviewMcpCatalog) throw new Error('Tool review unavailable')
-          return await adapter.reviewMcpCatalog({providerId})
+          return await adapter.reviewMcpCatalog({ providerId })
         case 'models.list':
           return await adapter.listModels({ providerIds: [providerId] })
         case 'tasks.read':
