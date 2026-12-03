@@ -268,6 +268,55 @@ describe('AI-callable Channel permission operations', () => {
     expect(await f.call('user-access-set', { user: 'ou_a', effect: 'deny', expectedRevision: 1 }))
       .toMatchObject({ userId: 'ou_a', effect: 'deny' })
   })
+  it('accepts natural access requests and maps a native mention to its uniquely authenticated ID', async () => {
+    for (
+      const text of [
+        '给 @_user_2 开通使用权限',
+        '为 @_user_2 授予权限',
+        '让 @_user_2 在本群使用机器人',
+        '允许 @_user_2 使用',
+        '把 @_user_2 加入白名单',
+      ]
+    ) {
+      const f = await fixture(text)
+      await expect(f.call('user-access-set', { user: 'ou_other', effect: 'allow', expectedRevision: 0 }))
+        .rejects.toThrow('CHANNEL_PERMISSION_REQUEST_REQUIRED')
+      expect(await f.call('user-access-set', { user: 'ou_member', effect: 'allow', expectedRevision: 0 }))
+        .toMatchObject({ userId: 'ou_member', effect: 'allow' })
+    }
+  })
+  it('refuses an invented or ambiguous mention-to-ID association', async () => {
+    const f = await fixture('给 @Member 开通使用权限')
+    await f.store.mutate(state => {
+      state.inputs.current = {
+        ...state.inputs.current!,
+        addressing: {
+          mentions: [
+            { key: '@_user_2', userId: 'ou_member', name: 'Member' },
+            { key: '@_user_3', userId: 'ou_other', name: 'Member' },
+          ],
+        },
+      }
+    })
+    await expect(f.call('user-access-set', { user: 'ou_member', effect: 'allow', expectedRevision: 0 }))
+      .rejects.toThrow('CHANNEL_PERMISSION_REQUEST_REQUIRED')
+    await f.setSource('给 @Invented 开通使用权限')
+    await expect(f.call('user-access-set', { user: 'ou_member', effect: 'allow', expectedRevision: 0 }))
+      .rejects.toThrow('CHANNEL_PERMISSION_REQUEST_REQUIRED')
+    expect(f.store.snapshot().policyRevision).toBe(0)
+  })
+  it('rejects a change to authenticated addressing during target resolution', async () => {
+    const f = await fixture('给 Member 开通使用权限')
+    f.directory(async () => {
+      await f.store.mutate(state => {
+        state.inputs.current = { ...state.inputs.current!, addressing: { mentions: [] } }
+      })
+      return { complete: true, users: [{ id: 'ou_member', name: 'Member' }] }
+    })
+    await expect(f.call('user-access-set', { user: 'Member', effect: 'allow', expectedRevision: 0 }))
+      .rejects.toThrow('CHANNEL_PERMISSION_REQUEST_REQUIRED')
+    expect(f.store.snapshot().policyRevision).toBe(0)
+  })
   it('rechecks active source, generation, permission and revision at the durable effect', async () => {
     const f = await fixture()
     await expect(f.call('user-access-set', { user: 'ou_member', effect: 'allow', expectedRevision: 0 }, {}))
@@ -349,5 +398,15 @@ describe('AI-callable Channel permission operations', () => {
       user: 'ou_member',
       account: false,
     })
+    for (
+      const text of [
+        '不要给 @_user_2 开通使用权限',
+        '给 @_user_2 不要开通使用权限',
+        '给 @_user_2 和 @_user_3 开通使用权限',
+        '给 @_user_2 开通使用权限，但是别执行',
+        '他说给 @_user_2 开通使用权限',
+        '在其他群给 @_user_2 开通使用权限',
+      ]
+    ) expect(channelUserAccessIntent(text, 'allow')).toBeUndefined()
   })
 })

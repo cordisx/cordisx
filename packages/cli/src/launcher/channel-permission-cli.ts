@@ -1,6 +1,6 @@
 import { isDeepStrictEqual } from 'node:util'
 import type { ChannelAgentAccess } from './channel-agent-access.js'
-import type { ChannelCommandUsers } from './channel-command-users.js'
+import type { ChannelCommandAddressing, ChannelCommandUsers } from './channel-command-users.js'
 import type { ChannelConversationAccess } from './channel-conversation-tools.js'
 import type { ChannelConversationState, ChannelConversationStore } from './channel-conversation-store.js'
 import {
@@ -17,9 +17,9 @@ import { channelGroupSourceRecord } from './channel-group-access.js'
 import { channelTaskPolicyChange } from './channel-task-policy-change.js'
 import {
   channelGroupBlockIntent,
-  channelSameUserArgument,
   type ChannelUserAccessEffect,
   channelUserAccessIntent,
+  channelUserArgumentMatches,
 } from './channel-permission-intent.js'
 import { identity } from './channel-conversation-refs.js'
 
@@ -83,13 +83,18 @@ export async function channelPermissionOperation(input: {
     && (!account || channelGlobalCommandAllowed(state.policy, event, command))
   const command = userOperation ? commands[effect] : args.blocked ? 'messages-off' : 'messages-on'
   let userId: string | undefined
+  let targetArgument: string | undefined
+  let targetAddressing: ChannelCommandAddressing | undefined
   if (userOperation) {
     const user = channelText(args.user)
+    const record = channelGroupSourceRecord(input.store.snapshot(), event)
     if (write) {
       const intent = channelUserAccessIntent(input.agent.requestText(input.metadata), effect)
-      if (!intent || intent.account !== account || !channelSameUserArgument(intent.user, user)) {
+      if (!intent || intent.account !== account || !channelUserArgumentMatches(intent.user, user, record?.addressing)) {
         throw new Error('CHANNEL_PERMISSION_REQUEST_REQUIRED')
       }
+      targetArgument = intent.user
+      targetAddressing = record?.addressing
     }
     // Do not disclose directory candidates or begin lookup for an unauthorized mutation.
     if (
@@ -98,11 +103,10 @@ export async function channelPermissionOperation(input: {
     ) {
       throw new Error('CHANNEL_PERMISSION_DENIED')
     }
-    const record = channelGroupSourceRecord(input.store.snapshot(), event)
     const resolution = await input.users.resolve({
       event,
       command: write ? command : 'allow-user',
-      argument: user,
+      argument: targetArgument ?? user,
       global: account,
       ...(generation === undefined ? {} : { generation }),
       ...(record?.addressing === undefined ? {} : { addressing: record.addressing }),
@@ -157,7 +161,11 @@ export async function channelPermissionOperation(input: {
     }
     if (userOperation) {
       const intent = channelUserAccessIntent(input.agent.requestText(input.metadata), effect)
-      if (!intent || intent.account !== account || !channelSameUserArgument(intent.user, channelText(args.user))) {
+      if (
+        !intent || intent.account !== account || intent.user !== targetArgument
+        || !isDeepStrictEqual(record?.addressing, targetAddressing)
+        || !channelUserArgumentMatches(intent.user, channelText(args.user), record?.addressing)
+      ) {
         throw new Error('CHANNEL_PERMISSION_REQUEST_REQUIRED')
       }
     }
