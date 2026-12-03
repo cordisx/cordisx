@@ -146,6 +146,9 @@ async function fixture(options: { reasoning?: boolean } = {}) {
     denyRenew() {
       denyRenew = true
     },
+    allowRenew() {
+      denyRenew = false
+    },
     async changeOwner(fields: Record<string, unknown>) {
       const filename = pluginManagementRpcPaths(root, 'codex', 'default').state
       const original = JSON.parse(await readFile(filename, 'utf8'))
@@ -386,6 +389,106 @@ describe('remote native provider consumer over private management RPC', () => {
     await h.controller.dispose()
     expect(f.leases.size).toBe(0)
     expect(f.calls.filter(call => call.kind === 'release')).toHaveLength(1)
+  })
+
+  it.each(['expiry', 'reconnect'] as const)('reacquires a retired remote lease after %s', async retirement => {
+    const f = await fixture()
+    const h = harness({
+      now: () => 1000,
+      scope: threadScope,
+      providerSource: () => 'remote',
+      prepareRemoteProvider: (selected, signal) => f.client.prepare(selected, signal),
+      validateSelection: selected => f.client.validateSelection(selected),
+    })
+    cleanups.push(() => h.controller.dispose())
+    h.setSnapshot({ revision: 4, effective: selection })
+
+    const first = await h.controller.prepareSubmission(threadScope, threadAction)
+    if (first.kind !== 'allow-original') throw new Error('Expected prepared first send')
+    const request = { operationToken: first.operationToken, requestId: 42 }
+    expect((await h.controller.consumeMarkedRequest({ ...request, method: 'turn/start', threadId: 'thread-1' })).kind)
+      .toBe('dispatch')
+    expect(await h.controller.authorizeMarkedRequest(request)).toBe(true)
+    await h.controller.completeMarkedRequest({ ...request, succeeded: true })
+
+    if (retirement === 'expiry') f.expire()
+    else {
+      f.client.suspend()
+      await f.client.reconnect({
+        pid: process.pid,
+        processStartedAt: (await processStartIdentity(process.pid))!,
+        generation: 'original-generation',
+      })
+    }
+    const next = await h.controller.prepareSubmission(threadScope, threadAction)
+    expect(next.kind).toBe('allow-original')
+    if (next.kind !== 'allow-original') throw new Error('Expected a fresh send authorization')
+    expect(f.calls.filter(call => call.kind === 'prepare')).toHaveLength(2)
+    expect(h.switchThread).toHaveBeenCalledTimes(2)
+    const nextRequest = { operationToken: next.operationToken, requestId: 43 }
+    expect(
+      (await h.controller.consumeMarkedRequest({ ...nextRequest, method: 'turn/start', threadId: 'thread-1' })).kind,
+    )
+      .toBe('dispatch')
+    expect(await h.controller.authorizeMarkedRequest(nextRequest)).toBe(true)
+    await h.controller.completeMarkedRequest({ ...nextRequest, succeeded: true })
+    expect(f.leases.size).toBe(1)
+  })
+
+  it('rejects a failed lease replacement and permits a later retry', async () => {
+    const f = await fixture()
+    const h = harness({
+      now: () => 1000,
+      scope: threadScope,
+      providerSource: () => 'remote',
+      prepareRemoteProvider: (selected, signal) => f.client.prepare(selected, signal),
+      validateSelection: selected => f.client.validateSelection(selected),
+    })
+    cleanups.push(() => h.controller.dispose())
+    h.setSnapshot({ revision: 4, effective: selection })
+    const first = await h.controller.prepareSubmission(threadScope, threadAction)
+    if (first.kind !== 'allow-original') throw new Error('Expected prepared first send')
+    const request = { operationToken: first.operationToken, requestId: 42 }
+    await h.controller.consumeMarkedRequest({ ...request, method: 'turn/start', threadId: 'thread-1' })
+    expect(await h.controller.authorizeMarkedRequest(request)).toBe(true)
+    await h.controller.completeMarkedRequest({ ...request, succeeded: true })
+
+    f.expire()
+    f.denyRenew()
+    expect((await h.controller.prepareSubmission(threadScope, threadAction)).kind).toBe('reject')
+    expect(h.switchThread).toHaveBeenCalledOnce()
+    expect(f.leases.size).toBe(0)
+
+    f.allowRenew()
+    expect((await h.controller.prepareSubmission(threadScope, threadAction)).kind).toBe('allow-original')
+    expect(h.switchThread).toHaveBeenCalledTimes(2)
+  })
+
+  it('does not resume with a replacement lease after the selected model changes', async () => {
+    const f = await fixture()
+    const h = harness({
+      now: () => 1000,
+      scope: threadScope,
+      providerSource: () => 'remote',
+      prepareRemoteProvider: (selected, signal) => f.client.prepare(selected, signal),
+      validateSelection: selected => f.client.validateSelection(selected),
+    })
+    cleanups.push(() => h.controller.dispose())
+    h.setSnapshot({ revision: 4, effective: selection })
+    const first = await h.controller.prepareSubmission(threadScope, threadAction)
+    if (first.kind !== 'allow-original') throw new Error('Expected prepared first send')
+    const request = { operationToken: first.operationToken, requestId: 42 }
+    await h.controller.consumeMarkedRequest({ ...request, method: 'turn/start', threadId: 'thread-1' })
+    expect(await h.controller.authorizeMarkedRequest(request)).toBe(true)
+    await h.controller.completeMarkedRequest({ ...request, succeeded: true })
+
+    f.expire()
+    f.setAfterPrepare(async () => {
+      h.setSnapshot({ revision: 5, effective: { providerId: 'provider-b', model: 'other-model' } })
+    })
+    expect((await h.controller.prepareSubmission(threadScope, threadAction)).kind).toBe('reject')
+    expect(h.switchThread).toHaveBeenCalledOnce()
+    expect(f.leases.size).toBe(0)
   })
 
   it.each([false, true])(

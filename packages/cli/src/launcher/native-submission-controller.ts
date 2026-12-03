@@ -2,6 +2,7 @@ import { logicalSubmissionConfirmation, prepareLogicalConfirmation } from './nat
 import { desktopLogicalNavigation, desktopLogicalNeighbors } from './desktop-logical-navigation.js'
 import { nativeSubmissionConfirmation } from './native-submission-confirmation.js'
 import type { RemotePreparedProvider } from './remote-terminal-provider-client.js'
+import { borrowRemoteBinding } from './native-submission-remote-binding.js'
 import { nativeProviderConfig, nativeProviderRequestConfig } from './native-provider-config.js'
 export { nativeProviderConfig } from './native-provider-config.js'
 import { randomUUID } from 'node:crypto'
@@ -484,10 +485,9 @@ export function createNativeSubmissionController(
           let credential: SubmissionLease | undefined
           let borrowed = false
           try {
-            const binding = scope.threadId === undefined ? undefined : bindings.get(scope.threadId)
-            borrowed = binding?.selection.providerId === snapshot.effective.providerId
-              && binding?.selection.model === snapshot.effective.model
-            credential = borrowed ? binding!.credential : await prepareRemote(snapshot.effective, scope)
+            credential = await borrowRemoteBinding(bindings, scope.threadId, snapshot.effective, () => disposed)
+            borrowed = credential !== undefined
+            credential ??= await prepareRemote(snapshot.effective, scope)
             if (
               !await validateLease(credential) || disposed
               || options.selection.snapshot(scope).revision !== snapshot.revision
@@ -495,6 +495,7 @@ export function createNativeSubmissionController(
               throw new Error('Remote effective selection changed')
             }
             if (!borrowed && scope.threadId !== undefined) {
+              if (!await options.runtime.revalidate(scope, true)) throw new Error('Remote scope changed')
               await options.existingThread.switch({
                 scope,
                 threadId: scope.threadId,
