@@ -22,7 +22,6 @@ const emptyLists = new Set([
   'selectedTextAttachments',
   'sharedThreadAttributions',
   'chatGptConversationContexts',
-  'threadReferences',
   'uploadedFileAttachments',
 ])
 const absentFields = new Set([
@@ -72,6 +71,28 @@ function nativeQuestionReply(text: string): boolean {
   } catch {
     return false
   }
+}
+
+/** Desktop represents a conversation mention in the message text and context. */
+function nativeThreadReferences(text: string, value: unknown): boolean {
+  if (value == null) return true
+  if (!Array.isArray(value) || value.length > 128) return false
+  return value.every(reference => {
+    if (reference === null || typeof reference !== 'object' || Array.isArray(reference)) return false
+    const item = reference as Record<string, unknown>
+    if (Object.keys(item).sort().join(',') !== 'hostId,threadId') return false
+    if (
+      typeof item.hostId !== 'string' || item.hostId.length === 0 || item.hostId.length > 256
+      || typeof item.threadId !== 'string' || item.threadId.length === 0 || item.threadId.length > 256
+      || /[\u0000-\u001f\u007f]/u.test(item.hostId + item.threadId)
+    ) return false
+    try {
+      const link = `](thread://${encodeURIComponent(item.threadId)}?hostId=${encodeURIComponent(item.hostId)})`
+      return text.includes(link)
+    } catch {
+      return false
+    }
+  })
 }
 
 /** Bind a plain-text queue action before asynchronous native preparation. */
@@ -130,6 +151,13 @@ export async function nativeQueuePayloadDigest(
     && context.turnTrigger === 'send_user_message_async_question' && nativeQuestionReply(text)
   for (const [name, item] of Object.entries(context)) {
     if (name === 'prompt') continue
+    if (name === 'threadReferences') {
+      if (
+        (item == null || Array.isArray(item) && item.length === 0)
+        || nativeFollowUp && context.turnTrigger === 'composer' && nativeThreadReferences(text, item)
+      ) continue
+      return undefined
+    }
     if (name === 'responseTextAnnotations') {
       const value = nativeQueueAnnotations(item)
       if (
