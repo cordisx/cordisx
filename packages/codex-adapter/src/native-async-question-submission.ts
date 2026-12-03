@@ -49,7 +49,7 @@ export function asyncQuestionSubmission(
       throw new Error('Question reply unavailable');
     const __cxDecision=await globalThis.__cordisxNativeSubmitHook({target:'local',thread:__cxThread,
       response:__cxBusy,followUp:'local',followUpThread:__cxThread,defaultAction:'steer',edit:null,
-      promptOverride:false,continuationAvailable:false,...(__cxBusy?{explicitAction:'steer',
+      promptOverride:false,continuationAvailable:false,questionReply:true,...(__cxBusy?{explicitAction:'steer',
         queueText:__cxContext.prompt,queueMetadata:${reader ? `${reader}(__cxRequest.scope,__cxRequest.managerHostId)` : 'void 0'}}:{})});
     const __cxLive=globalThis.__cordisxNativeSubmissionAuthority?.snapshot?.();
     if(__cxDecision?.allow!==true||__cxDecision.continuation!==void 0||__cxCurrent()!==true

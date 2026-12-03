@@ -73,7 +73,7 @@ export class NativeProviderSelectionClient {
 
   constructor(
     private readonly channel: NativeProviderSelectionCommandChannel,
-    private readonly authority: (allowSubmitInertComposer?: boolean) => MutableNativeSubmitAuthority,
+    private readonly authority: (allowSubmitInertComposer?: boolean, allowQuestionControl?: boolean) => MutableNativeSubmitAuthority,
     private readonly rejected: (reason: NativeSubmissionRejection) => void,
     private readonly synchronizeEffective: (
       selection: NativeProviderSelection,
@@ -378,6 +378,7 @@ export class NativeProviderSelectionClient {
       this.nextSendActive || this.readAdmission.active || !this.projection.available || this.intentUnacknowledged
       || this.projection.pendingProviderIntent !== undefined
     ) return { allow: false }
+    if (descriptor.questionReply === true) return this.submitCurrent(descriptor)
     const draft = this.nextSend
     if (!draft) return this.readAdmission.run(descriptor)
     const before = this.authority()
@@ -494,7 +495,7 @@ export class NativeProviderSelectionClient {
     descriptor: NativeSubmissionOrchestratorDescriptor,
   ): Promise<NativeSubmitHookResult> => {
     if (this.disposed) return { allow: false }
-    let before = this.authority(true)
+    let before = this.authority(true, descriptor.questionReply === true)
     const lifetime = this.lifetimeGeneration
     const projectionGeneration = this.projectionGeneration
     const actionIntent =
@@ -525,7 +526,7 @@ export class NativeProviderSelectionClient {
         this.notice('submission-rejected')
         return { allow: false }
       }
-      before = this.authority(true)
+      before = this.authority(true, descriptor.questionReply === true)
     }
     if (pending !== undefined && this.admission !== undefined) return { allow: false }
     const sequence = ++this.operationSequence
@@ -625,7 +626,7 @@ export class NativeProviderSelectionClient {
       }
       if (prepared.status === 'allow-queue') {
         cancelId = prepared.queueAdmission
-        const live = this.authority(true)
+        const live = this.authority(true, descriptor.questionReply === true)
         const effective = this.projection.effective
         // A stale renderer model can lag the already-running native thread. A
         // remote queue grant independently verifies the exact native provider,
@@ -659,7 +660,7 @@ export class NativeProviderSelectionClient {
       }
       if (prepared.status === 'allow-original' && pending === undefined) {
         cancelId = prepared.operationToken
-        const live = this.authority(true)
+        const live = this.authority(true, descriptor.questionReply === true)
         const effective = this.projection.effective
         const valid = effectiveSend && this.admission === sequence && validToken(prepared.operationToken)
           && prepared.projection === undefined && prepared.continuation === undefined

@@ -5,6 +5,7 @@ import {
   currentNativeComposerThreadId as currentThreadId,
   locateNativeModelProviderMountSeat,
   locateNativeModelProviderSeat,
+  locateNativeQuestionModelTrigger,
   locateNativeModelSelectionControl,
 } from './adapter/native-model-provider-seat.js'
 import {
@@ -154,7 +155,7 @@ export class CodexDesktopNativeModelProviderTransport implements ProviderSelecti
     this.visibleThreadId = currentThreadId(document, this.composer)
     this.selectionClient = new NativeProviderSelectionClient(
       commandChannel,
-      (allowSubmitInertComposer = false) =>
+      (allowSubmitInertComposer = false, allowQuestionControl = false) =>
         nativeProviderSelectionAuthority({
           scope: this.currentSubmissionScope(),
           state: this.state,
@@ -163,6 +164,7 @@ export class CodexDesktopNativeModelProviderTransport implements ProviderSelecti
           visibleTrigger: this.visibleTrigger,
           composer: this.composer,
           allowSubmitInertComposer,
+          allowQuestionControl,
         }),
       reason => this.publishPatch({ submissionError: reason }),
       async (selection, submittedEffort) => {
@@ -644,9 +646,14 @@ export class CodexDesktopNativeModelProviderTransport implements ProviderSelecti
     if (this.disposed) return
     const threadId = currentThreadId(this.document, this.composer)
     const mount = locateNativeModelProviderMountSeat(this.document, this.composer)
+    const questionTrigger = locateNativeQuestionModelTrigger(this.document, this.composer)
     const creation = nativeComposerCreationSelection(this.document, this.composer)
     if (threadId === this.visibleThreadId && JSON.stringify(creation) !== JSON.stringify(this.state.pendingCreation)) {
       void this.refreshComposer()
+      return
+    }
+    if (threadId === this.visibleThreadId && questionTrigger !== undefined) {
+      this.visibleTrigger = questionTrigger
       return
     }
     // Keep the last confirmed labels during modal isolation, but never authorize interaction from this cache.
@@ -707,10 +714,13 @@ export class CodexDesktopNativeModelProviderTransport implements ProviderSelecti
     const generation = ++this.refreshGeneration
     const threadId = currentThreadId(this.document, this.composer)
     const seat = locateNativeModelProviderMountSeat(this.document, this.composer)
-    const trigger = seat?.trigger
+    const questionTrigger = locateNativeQuestionModelTrigger(this.document, this.composer)
+    const trigger = seat?.trigger ?? questionTrigger
     const control = trigger === undefined ? undefined : locateNativeModelSelectionControl(trigger)
     const confirmed = this.state.threadId === threadId ? this.state : undefined
-    if (trigger && !nativeModelProviderInteractionAllowed(trigger)) this.suspendedAvailability = this.state.available
+    if (trigger && trigger !== questionTrigger && !nativeModelProviderInteractionAllowed(trigger)) {
+      this.suspendedAvailability = this.state.available
+    }
     this.visibleThreadId = threadId
     this.visibleTrigger = trigger
     const background = nativeComposerConfirmedControl(this.state, threadId, control)
