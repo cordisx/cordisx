@@ -16,7 +16,7 @@ type Policy = {
   provider: string
   cwd: string
   settings: CordisXCreationSettingsV1
-  preexisting: string[]
+  preexisting?: string[]
   baseline: { name: string; tools: string[]; transport: HostMcpReviewEntry['transport'] }[]
 }
 type Metadata = { id?: unknown; threadSource?: unknown; modelProvider?: unknown; cwd?: unknown }
@@ -127,7 +127,6 @@ export class SessionMcpPolicies {
     const policy: Policy = {
       version: 1,
       marker,
-      preexisting,
       provider: this.provider,
       cwd,
       settings: {
@@ -143,8 +142,37 @@ export class SessionMcpPolicies {
       })),
     }
     if (!validCreationSettings(policy.settings)) throw unavailable()
-    await durableCreate(path.join(this.dir, marker + '.json'), policy)
+    await durableCreate(path.join(this.dir, 'policy-' + marker + '.json'), policy)
+    await durableCreate(this.pending(marker), { version: 1, marker, provider: this.provider, preexisting })
     return marker
+  }
+  private pending(marker: string) {
+    return path.join(this.dir, 'pending', marker + '.json')
+  }
+  private async removePending(marker: string) {
+    if (!markPattern.test(marker)) throw unavailable()
+    try {
+      await unlink(this.pending(marker))
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return
+      throw error
+    }
+    const fd = await open(path.join(this.dir, 'pending'), 'r')
+    try {
+      await fd.sync()
+    } finally {
+      await fd.close()
+    }
+  }
+  async cancelBeforeDispatch(marker: string) {
+    await this.removePending(marker)
+    await unlink(path.join(this.dir, 'policy-' + marker + '.json'))
+  }
+  private async pendingFiles() {
+    return await readdir(path.join(this.dir, 'pending')).catch(error => {
+      if (error.code === 'ENOENT') return []
+      throw error
+    })
   }
   private async assertRecord(file: string, record: Record<string, unknown>) {
     try {
@@ -164,17 +192,13 @@ export class SessionMcpPolicies {
     const record = { version: 1, provider: this.provider, threadId: thread.id, marker }
     await this.assertRecord(path.join(this.dir, 'claim-' + marker + '.json'), record)
     await this.assertRecord(this.binding(thread.id), record)
-    await this.assertRecord(path.join(this.dir, 'done-' + marker + '.json'), record)
+    await this.assertCompletion(thread.id, marker)
+    await this.removePending(marker)
   }
   async recordOrdinary(threadId: string) {
     // A successful unmarked native start is positive evidence for this exact ID.
     // Avoid creating policy storage in accounts that have never requested restrictions.
-    try {
-      await readdir(this.dir)
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return
-      throw error
-    }
+    if (!(await this.pendingFiles()).length) return
     await this.assertRecord(this.binding(threadId) + '.ordinary', { provider: this.provider, threadId })
   }
   private async checkUnresolved(threadId: string) {
@@ -183,6 +207,19 @@ export class SessionMcpPolicies {
       threadId?: string
     } | undefined
     if (ordinary && (ordinary.provider !== this.provider || ordinary.threadId !== threadId)) throw unavailable()
+    if (await readOptional(this.binding(threadId) + '.done') !== undefined) throw unavailable()
+    for (const file of await this.pendingFiles()) {
+      if (!file.endsWith('.json') || !markPattern.test(file.slice(0, -5))) continue
+      const pending = await readOptional(path.join(this.dir, 'pending', file)) as Policy | undefined
+      if (!pending) continue // a concurrent binding may have just removed it
+      if (pending.version !== 1 || pending.marker !== file.slice(0, -5) || typeof pending.provider !== 'string') {
+        throw unavailable()
+      }
+      if (pending.provider === this.provider && !ordinary && !pending.preexisting?.includes(hash(threadId))) {
+        throw unavailable()
+      }
+    }
+    // Earlier preview records co-located snapshots and policy. Honor them until their owner retires the session.
     const files = await readdir(this.dir).catch(error => {
       if (error.code === 'ENOENT') return []
       throw error
@@ -205,6 +242,11 @@ export class SessionMcpPolicies {
         }
       } else if (!ordinary && !intent.preexisting?.includes(hash(threadId))) throw unavailable()
     }
+    // A binding may have committed between the initial lookup and removal of its pending snapshot.
+    if (
+      await readOptional(this.binding(threadId)) !== undefined
+      || await readOptional(this.binding(threadId) + '.done') !== undefined
+    ) throw unavailable()
   }
   async read(
     threadId: string,
@@ -245,7 +287,8 @@ export class SessionMcpPolicies {
         || claim.marker !== marker
       ) throw unavailable()
     }
-    const policy = await readOptional(path.join(this.dir, marker + '.json')) as Policy | undefined
+    const policy = (await readOptional(path.join(this.dir, 'policy-' + marker + '.json'))
+      ?? await readOptional(path.join(this.dir, marker + '.json'))) as Policy | undefined
     if (
       !policy || policy.version !== 1 || policy.marker !== marker || policy.provider !== this.provider
       || policy.cwd !== thread.cwd
@@ -255,11 +298,14 @@ export class SessionMcpPolicies {
       )
     ) throw unavailable()
     if (recover && !bound) await this.bind(thread, marker, thread.cwd)
-    else if (bound) await this.assertCompletion(threadId, marker)
+    else if (bound) {
+      await this.assertCompletion(threadId, marker)
+      await this.removePending(marker)
+    }
     return policy
   }
   private async assertCompletion(threadId: string, marker: string) {
-    const file = path.join(this.dir, 'done-' + marker + '.json')
+    const file = this.binding(threadId) + '.done'
     const record = { version: 1, provider: this.provider, threadId, marker }
     const existing = await readOptional(file)
     if (existing === undefined) await this.assertRecord(file, record)

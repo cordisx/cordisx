@@ -63,6 +63,7 @@ export class ChannelAcpWorker {
     readonly cwd: string
     readonly env: NodeJS.ProcessEnv
     readonly handlers: AcpTransportHandlers
+    readonly isolatedPlatform?: boolean
     readonly agyAppDataDir?: string
     readonly previousSelection?: { readonly providerId: string; readonly model: string }
     readonly additionalMcp?: McpServer
@@ -205,7 +206,14 @@ export class ChannelAcpWorker {
         args: input.runtime === 'dsh'
           ? ['--profile', 'acp', '--patch', dsh!.file]
           : input.runtime === 'agy'
-          ? ['acp', '--stdio', ...(!nativeAgy && input.agyAppDataDir ? ['--app-data-dir', input.agyAppDataDir] : [])]
+          ? [
+            'acp',
+            '--stdio',
+            ...(input.isolatedPlatform
+              ? ['--sandbox', '--include-default-customizations=false', '--disable-telemetry']
+              : []),
+            ...(!nativeAgy && input.agyAppDataDir ? ['--app-data-dir', input.agyAppDataDir] : []),
+          ]
           : [],
         cwd: input.cwd,
         env,

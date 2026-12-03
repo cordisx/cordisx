@@ -47,6 +47,7 @@ import {
   type CordisXPersistedPermissionPolicyRecord,
   normalizePersistedPermissionPolicyRecord,
 } from '../permission-persistence.js'
+import { localPlatformRuntime } from '../providers/local-acp-provider.js'
 import { resolveLocalCodexProviderConfig } from '../providers/config.js'
 import type { CodexProviderConfig } from '../providers/contracts.js'
 import { ProviderFleet } from '../providers/fleet.js'
@@ -476,8 +477,11 @@ export async function createPlaygroundSession(
       : localProvider === undefined
       ? config.providers
       : [...config.providers, localProvider]
-    const providerFleet = providerConfigs.some(provider => provider.enabled)
-      ? await ProviderFleet.create(providerConfigs, { appServer: { environment: process.env } })
+    const runtimeProviders = !mockAgentLoop && config.platformAgyProfile
+      ? [...providerConfigs, localPlatformRuntime(config.platformAgyProfile, configPath, homeDir)]
+      : providerConfigs
+    const providerFleet = runtimeProviders.some(provider => provider.enabled)
+      ? await ProviderFleet.create(runtimeProviders, { appServer: { environment: process.env } })
       : undefined
     const providerToken = providerFleet === undefined ? undefined : randomBytes(32).toString('hex')
     const bridge = createLauncherConfigBridgeHandler({

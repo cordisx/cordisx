@@ -45,6 +45,7 @@ export class ChannelAcpSessions {
       readonly store: ChannelConversationStore
       readonly config: () => Promise<HomeConfig>
       readonly env: NodeJS.ProcessEnv
+      readonly platformToolPolicy?: 'deny-requests'
       readonly agyAppDataDir?: string
       readonly managed?: (id: string) => boolean
       readonly connect?: ChannelMemoryModelConnection
@@ -76,7 +77,7 @@ export class ChannelAcpSessions {
     readonly model: string
     readonly effort?: ChannelClaudeEffort
     readonly cwd: string
-    readonly projectId: string
+    readonly projectId?: string
     readonly allowed: () => Promise<boolean>
     readonly current: (state: import('./channel-conversation-store.js').ChannelConversationState) => boolean
     readonly signal: AbortSignal
@@ -92,7 +93,7 @@ export class ChannelAcpSessions {
       model: input.model,
       ...(input.effort ? { effort: input.effort } : {}),
       cwd: input.cwd,
-      projectId: input.projectId,
+      ...(input.projectId ? { projectId: input.projectId } : {}),
       creationOperationId: input.operationId,
       ...(input.runtime === 'agy' && this.input.agyAppDataDir ? { agyAppDataDir: this.input.agyAppDataDir } : {}),
       state: 'creating',
@@ -138,6 +139,10 @@ export class ChannelAcpSessions {
     } finally {
       this.claims.delete(id)
     }
+  }
+
+  running(sessionId: string, turnId: string) {
+    return !this.closing && this.active.get(sessionId)?.current?.id === turnId
   }
 
   /** The owner can project only the currently observed text for the exact turn. */
@@ -396,6 +401,7 @@ export class ChannelAcpSessions {
         ...(session.runtime === 'agy' && (session.agyAppDataDir ?? this.input.agyAppDataDir)
           ? { agyAppDataDir: session.agyAppDataDir ?? this.input.agyAppDataDir }
           : {}),
+        ...(this.input.platformToolPolicy ? { isolatedPlatform: true } : {}),
         handlers: {
           update: event => {
             const live = this.active.get(id)
@@ -418,6 +424,7 @@ export class ChannelAcpSessions {
             }
           },
           permission: async (request, signal) => {
+            if (this.input.platformToolPolicy === 'deny-requests') return { outcome: { outcome: 'cancelled' } }
             const live = this.active.get(id)
             if (!live?.current || request.sessionId !== live.nativeId) return { outcome: { outcome: 'cancelled' } }
             const observed = live.current.tools.get(request.toolCall.toolCallId)

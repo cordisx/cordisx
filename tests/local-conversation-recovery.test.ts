@@ -56,6 +56,19 @@ describe('durable creation policy', () => {
       await expect(existingSessions(invalid, 'native')).rejects.toThrow()
     }
   })
+  it('releases intent snapshots only after positively cancelled dispatch or durable binding', async () => {
+    const home = await createHome(), journal = new SessionMcpPolicies(home, 'provider')
+    const prepare = () => journal.prepare('/chosen', settings, ['toolbox'], [], ['older-hash'])
+    const cancelled = await prepare()
+    await expect(journal.read('later', rpc(false, metadata), 'native')).rejects.toThrow()
+    await journal.cancelBeforeDispatch(cancelled!)
+    expect(await journal.read('later', rpc(false, metadata), 'native')).toBeUndefined()
+    const marker = await prepare()
+    await journal.bind({ ...metadata, threadSource: marker }, marker!, '/chosen')
+    const dir = path.join(home, 'cordisx-session-mcp.v1')
+    expect(await readFile(path.join(dir, 'policy-' + marker + '.json'), 'utf8')).not.toContain('older-hash')
+    await expect(readFile(path.join(dir, 'pending', marker + '.json'))).rejects.toMatchObject({ code: 'ENOENT' })
+  })
   it('blocks an orphan across downgrade, permits prior sessions, and explicitly recovers only the original marker', async () => {
     const home = await createHome(), before = new SessionMcpPolicies(home, 'provider')
     const marker = await before.prepare(
@@ -105,7 +118,7 @@ describe('durable creation policy', () => {
     await expect(policy.prepare('/chosen', settings, ['toolbox'], [], [])).rejects.toThrow()
     await rm(dir)
     const marker = await policy.prepare('/chosen', settings, ['toolbox'], [], [])
-    const disk = await readFile(path.join(dir, marker + '.json'), 'utf8')
+    const disk = await readFile(path.join(dir, 'policy-' + marker + '.json'), 'utf8')
     expect(disk).not.toContain('endpoint')
     const file = createHash('sha256').update(JSON.stringify(['provider', 'new'])).digest('hex') + '.json'
     await mkdir(path.join(dir, file))

@@ -1,3 +1,4 @@
+import { localPlatformRuntime } from '../providers/local-acp-provider.js'
 import { installConfiguredSkills } from '../launcher/configured-skills.js'
 import { loadManagedSourceTrustNow } from '../launcher/managed-source-trust.js'
 import { resolveDevelopmentConfigIdentity } from '../launcher/development-source-identity.js'
@@ -195,7 +196,17 @@ export function localDevelopmentHostConfig(cwd: string): CordisXConfig {
 
 export function providerConfigs(config: CordisXConfig, environment: NodeJS.ProcessEnv): readonly CodexProviderConfig[] {
   const local = resolveLocalCodexProviderConfig(config.codex, environment)
-  return local === undefined ? config.providers : [...config.providers, local]
+  const providers = local === undefined ? [...config.providers] : [...config.providers, local]
+  return config.platformAgyProfile && config.configPath && config.codex.agentLoopBackend !== 'mock'
+    ? [
+      ...providers,
+      localPlatformRuntime(
+        config.platformAgyProfile,
+        config.configPath,
+        path.dirname(resolveHomeConfigPath({ env: environment })),
+      ),
+    ]
+    : providers
 }
 
 export function codexHome(environment: Readonly<Record<string, string>> | NodeJS.ProcessEnv): string {

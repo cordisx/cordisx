@@ -328,6 +328,7 @@ export class LocalCodexProviderAdapter implements ProviderConnection {
           await existingSessions(this.rpc, this.sourceProviderId()),
         )
         : undefined
+      let deniedBeforeDispatch = false
       const response = await this.rpc.request<{ thread?: unknown; model?: unknown; reasoningEffort?: unknown }>(
         'thread/start',
         {
@@ -343,8 +344,18 @@ export class LocalCodexProviderAdapter implements ProviderConnection {
           ...(applied ? { config: applied.config } : input.effort === undefined ? {} : { effort: input.effort }),
         },
         undefined,
-        beforeEffect,
-      )
+        beforeEffect
+          ? () => {
+            const allowed = beforeEffect()
+            deniedBeforeDispatch = !allowed
+            return allowed
+          }
+          : undefined,
+      ).catch(async error => {
+        // Only a failed check observed at the transport boundary proves no native write.
+        if (marker && deniedBeforeDispatch) await this.mcpPolicies.cancelBeforeDispatch(marker)
+        throw error
+      })
       const thread = response.thread as AppServerThread
       const id = string(thread?.id)
       if (id === undefined) throw new Error('invalid thread start response')

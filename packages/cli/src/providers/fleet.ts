@@ -33,6 +33,7 @@ import {
 import type { CordisXExactProviderAdapter, CordisXPlatformAdapter } from '../renderer/platform.js'
 import { withExactProviderGeneration } from './fleet-exact-provider.js'
 import { ProviderAdapterRegistry } from '../renderer/provider-registry.js'
+import { LocalAcpProvider } from './local-acp-provider.js'
 import { LocalCodexProviderAdapter } from './local-codex-adapter.js'
 import { type CodexAppServerOptions, type CodexAppServerRpc, startLocalCodexAppServer } from './codex-app-server.js'
 import type {
@@ -141,6 +142,25 @@ export class ProviderFleet implements CordisXPlatformAdapter {
         }
       }),
     )
+    for (const config of configs) {
+      if (config.kind !== 'local-acp') continue
+      fleet.names.set(config.id, config.displayName)
+      try {
+        const adapter = await LocalAcpProvider.open(config, { ...process.env, ...options.appServer?.environment })
+        fleet.registry.register({
+          providerId: config.id,
+          generation: adapter.generation,
+          adapter,
+          dispose: () => adapter.close(),
+        })
+      } catch {
+        fleet.failures.set(config.id, {
+          code: 'adapter-unavailable',
+          message: 'The AGY session store is unavailable',
+          retryable: true,
+        })
+      }
+    }
     return fleet
   }
 

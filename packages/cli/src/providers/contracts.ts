@@ -51,7 +51,14 @@ export interface LocalCodexProviderConfig {
   readonly modelMappings?: CliProxyProviderConfig['modelMappings']
 }
 
-export type CodexProviderConfig = CliProxyProviderConfig | LocalCodexProviderConfig
+export interface LocalPlatformRuntimeConfig {
+  readonly id: 'agy-local'
+  readonly displayName: 'AGY'
+  readonly kind: 'local-acp'
+  readonly enabled: true
+  readonly stateDirectory: string
+}
+export type CodexProviderConfig = CliProxyProviderConfig | LocalCodexProviderConfig | LocalPlatformRuntimeConfig
 
 export type ProviderConnectionState = 'idle' | 'starting' | 'ready' | 'draining' | 'unavailable' | 'closed'
 
