@@ -19,11 +19,19 @@ it('refreshes a question reply against its exact live composer and rejects a cha
   const dom = new JSDOM('<main></main>')
   let currentThread = 'thread'
   let busy = false
-  const refreshQuestionTurn = vi.fn(async () => { busy = true; return true })
+  const refreshQuestionTurn = vi.fn(async () => {
+    busy = true
+    return true
+  })
   const detach = registerNativeComposerSubmission({
     snapshot: () => ({
-      scope: { targetId: 'target', rendererGeneration: 'renderer', navigationGeneration: 1,
-        composerId: 'composer', threadId: currentThread },
+      scope: {
+        targetId: 'target',
+        rendererGeneration: 'renderer',
+        navigationGeneration: 1,
+        composerId: 'composer',
+        threadId: currentThread,
+      },
       idle: !busy,
     }),
     composer: () => dom.window.document.querySelector('main'),
@@ -36,7 +44,10 @@ it('refreshes a question reply against its exact live composer and rejects a cha
     expect(await api.snapshotQuestion('thread')).toMatchObject({ scope: { threadId: 'thread' }, idle: false })
     expect(refreshQuestionTurn).toHaveBeenCalledWith('thread')
     expect(await api.snapshotQuestion('other')).toBeUndefined()
-    refreshQuestionTurn.mockImplementationOnce(async () => { currentThread = 'changed'; return true })
+    refreshQuestionTurn.mockImplementationOnce(async () => {
+      currentThread = 'changed'
+      return true
+    })
     expect(await api.snapshotQuestion('thread')).toBeUndefined()
   } finally {
     detach()

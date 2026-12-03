@@ -1,0 +1,88 @@
+import { nativeModelProviderInteractionAllowed } from './adapter/native-model-provider-interaction.js'
+import { nativeProviderTiming, record, refreshNativeTurnStatus } from './native-model-provider-state.js'
+import { sameNativeSubmissionScope } from './native-provider-read-admission.js'
+import type { NativeSubmissionScope } from './native-provider-selection-contracts.js'
+
+interface TurnStatusOwner {
+  disposed(): boolean
+  composer(): HTMLElement | undefined
+  scope(): NativeSubmissionScope
+  navigation(): number
+  current(navigation: number, threadId: string): boolean
+  read(threadId: string): Promise<unknown>
+  publish(): void
+  refreshSelection(): Promise<unknown>
+}
+
+/** Track the visible turn and fence asynchronous status reads to its lifetime. */
+export class NativeProviderTurnStatus {
+  busy = false
+  private generation = 0
+  private timer?: ReturnType<typeof setTimeout>
+
+  constructor(private readonly owner: TurnStatusOwner) {}
+
+  advance(): void {
+    this.generation += 1
+  }
+
+  /** Question replies can arrive before the renderer receives the active-turn event. */
+  async refreshQuestion(threadId: string): Promise<boolean> {
+    const scope = this.owner.scope()
+    const generation = this.generation
+    const composer = this.owner.composer()
+    if (
+      this.owner.disposed() || !composer?.isConnected || scope.threadId !== threadId
+      || !nativeModelProviderInteractionAllowed(composer)
+      || !composer.querySelector('[data-codex-composer-request-navigation="true"]')
+    ) return false
+    try {
+      const result = record(await this.owner.read(threadId))
+      const thread = record(result?.thread)
+      const status = record(thread?.status)?.type
+      if (
+        this.owner.disposed() || !composer.isConnected || generation !== this.generation
+        || !sameNativeSubmissionScope(scope, this.owner.scope()) || thread?.id !== threadId
+        || status !== 'active' && status !== 'idle'
+        || !composer.querySelector('[data-codex-composer-request-navigation="true"]')
+      ) return false
+      this.clearRetry()
+      this.advance()
+      this.busy = status === 'active'
+      this.owner.publish()
+      if (this.busy) this.schedule(threadId)
+      return true
+    } catch {
+      return false
+    }
+  }
+
+  clearRetry(): void {
+    if (this.timer === undefined) return
+    clearTimeout(this.timer)
+    delete this.timer
+  }
+
+  schedule(threadId: string): void {
+    if (this.owner.disposed() || !this.busy || this.timer !== undefined) return
+    const navigationGeneration = this.owner.navigation()
+    const turnGeneration = this.generation
+    this.timer = setTimeout(() => {
+      delete this.timer
+      void this.refreshTurnStatus(navigationGeneration, turnGeneration, threadId)
+    }, nativeProviderTiming.turnRetryMs)
+  }
+
+  private async refreshTurnStatus(navigation: number, turn: number, threadId: string): Promise<void> {
+    await refreshNativeTurnStatus({
+      current: () => this.busy && turn === this.generation && this.owner.current(navigation, threadId),
+      read: () => this.owner.read(threadId),
+      update: async busy => {
+        this.busy = busy
+        this.owner.publish()
+        if (!busy) await this.owner.refreshSelection()
+      },
+      retry: () => this.schedule(threadId),
+    })
+  }
+}

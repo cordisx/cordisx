@@ -2,7 +2,12 @@ import type { NativeSubmissionOrchestratorDescriptor } from './adapter/native-su
 import type { NativeProviderSelectionClient, NativeSubmissionScope } from './native-provider-selection-client.js'
 import { createNativeContinuationCompletion, type NativeContinuationOwner } from './native-provider-continuation.js'
 import { sameNativeSubmissionScope } from './native-provider-read-admission.js'
-import { linkNativeSendTrace, traceNativeQuestionStatus, traceNativeQueueBind, traceNativeSubmit } from './native-send-diagnostics.js'
+import {
+  linkNativeSendTrace,
+  traceNativeQuestionStatus,
+  traceNativeQueueBind,
+  traceNativeSubmit,
+} from './native-send-diagnostics.js'
 
 interface ComposerSubmission extends NativeContinuationOwner {
   submit: NativeProviderSelectionClient['submitHook']
@@ -204,18 +209,19 @@ function sourceSnapshot(owner: ComposerSubmission | undefined) {
 
 const authority: SubmissionAuthority = {
   snapshot: () => sourceSnapshot(focusedOwner()),
-  snapshotQuestion: threadId => traceNativeQuestionStatus(threadId, async () => {
-    const candidates = liveOwners().filter(owner => owner.snapshot().scope.threadId === threadId)
-    if (candidates.length !== 1) return undefined
-    const owner = candidates[0]!
-    const before = sourceSnapshot(owner)
-    if (!before || !owner.refreshQuestionTurn || !await owner.refreshQuestionTurn(threadId)) return undefined
-    const after = sourceSnapshot(owner)
-    return owners.has(owner) && owner.composer()?.isConnected && after
-        && sameNativeSubmissionScope(before.scope, after.scope)
-      ? after
-      : undefined
-  }),
+  snapshotQuestion: threadId =>
+    traceNativeQuestionStatus(threadId, async () => {
+      const candidates = liveOwners().filter(owner => owner.snapshot().scope.threadId === threadId)
+      if (candidates.length !== 1) return undefined
+      const owner = candidates[0]!
+      const before = sourceSnapshot(owner)
+      if (!before || !owner.refreshQuestionTurn || !await owner.refreshQuestionTurn(threadId)) return undefined
+      const after = sourceSnapshot(owner)
+      return owners.has(owner) && owner.composer()?.isConnected && after
+          && sameNativeSubmissionScope(before.scope, after.scope)
+        ? after
+        : undefined
+    }),
   resolve(scope) {
     const candidates = liveOwners().filter(owner => {
       const live = owner.snapshot().scope

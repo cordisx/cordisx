@@ -21,8 +21,15 @@ export function asyncQuestionSubmission(
     if (
       request?.type !== 'ObjectExpression'
       || literal(fields.get('turnTrigger')) !== 'send_user_message_async_question'
-      || !['scope', 'hostId', 'managerHostId', 'targetConversationId', 'context', 'restoreMessage',
-        'isSubmissionCurrent'].every(name => fields.has(name))
+      || ![
+        'scope',
+        'hostId',
+        'managerHostId',
+        'targetConversationId',
+        'context',
+        'restoreMessage',
+        'isSubmissionCurrent',
+      ].every(name => fields.has(name))
       || literal(properties(node.arguments[1]).get('queueModeOverride')) !== 'send-now'
     ) return
     const callback = parents.findLast(parent =>
@@ -35,7 +42,9 @@ export function asyncQuestionSubmission(
   if (matches.length !== 1) return
   const { request, callback } = matches[0]!
   const reader = metadataReader(callback)
-  plan.replace(request, `await (async __cxRequest=>{
+  plan.replace(
+    request,
+    `await (async __cxRequest=>{
     if(typeof globalThis.__cordisxNativeSubmitHook!=='function')return __cxRequest;
     if(__cxRequest.hostId!=='local'||__cxRequest.managerHostId!=='local')return __cxRequest;
     const __cxThread=__cxRequest.targetConversationId;
@@ -51,7 +60,9 @@ export function asyncQuestionSubmission(
     const __cxDecision=await globalThis.__cordisxNativeSubmitHook({target:'local',thread:__cxThread,
       response:__cxBusy,followUp:'local',followUpThread:__cxThread,defaultAction:'steer',edit:null,
       promptOverride:false,continuationAvailable:false,questionReply:true,...(__cxBusy?{explicitAction:'steer',
-        queueText:__cxContext.prompt,queueMetadata:${reader ? `${reader}(__cxRequest.scope,__cxRequest.managerHostId)` : 'void 0'}}:{})});
+        queueText:__cxContext.prompt,queueMetadata:${
+      reader ? `${reader}(__cxRequest.scope,__cxRequest.managerHostId)` : 'void 0'
+    }}:{})});
     const __cxLive=globalThis.__cordisxNativeSubmissionAuthority?.snapshot?.();
     if(__cxDecision?.allow!==true||__cxDecision.continuation!==void 0||__cxCurrent()!==true
       ||__cxLive?.scope?.threadId!==__cxThread||__cxLive?.scope?.targetId!==__cxScope.targetId
@@ -77,7 +88,8 @@ export function asyncQuestionSubmission(
     }
     return {...__cxRequest,context:{...__cxContext,...__cxCarrier},
       restoreMessage:{...__cxRestore,context:{...__cxRestore.context,...__cxCarrier}}};
-  })(${plan.text(request)})`)
+  })(${plan.text(request)})`,
+  )
   plan.capabilities.push('async-question-submission')
   plan.claimCapability('async-question-submission', callback)
 }

@@ -4,8 +4,8 @@ import {
   currentNativeComposerThreadId,
   locateNativeModelProviderMountSeat,
   locateNativeModelProviderSeat,
-  locateNativeQuestionModelTrigger,
   locateNativeModelSelectionControl,
+  locateNativeQuestionModelTrigger,
   nativeModelProviderComposers,
 } from '../packages/cli/src/renderer/adapter/native-model-provider-seat.js'
 import { composer } from './fixtures/native-model-provider-composer.js'

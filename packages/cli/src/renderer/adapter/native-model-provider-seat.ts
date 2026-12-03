@@ -159,8 +159,10 @@ export function locateNativeModelProviderMountSeat(
 /** One independently owned model seat per visible native composer; ambiguity within a composer stays closed. */
 export function nativeModelProviderComposers(document: Document): readonly HTMLElement[] {
   return [...document.querySelectorAll<HTMLElement>('[data-codex-composer-root][data-composer-placement]')]
-    .filter(composer => locateNativeModelProviderMountSeat(document, composer) !== undefined
-      || locateNativeQuestionModelTrigger(document, composer) !== undefined)
+    .filter(composer =>
+      locateNativeModelProviderMountSeat(document, composer) !== undefined
+      || locateNativeQuestionModelTrigger(document, composer) !== undefined
+    )
 }
 
 /** The question card can collapse the picker into an inert measurement copy. Read it only for that card. */
@@ -168,11 +170,15 @@ export function locateNativeQuestionModelTrigger(document: Document, owner?: Ele
   const candidates = [...document.querySelectorAll<HTMLElement>(
     '[data-codex-composer-root][data-composer-placement="thread"]',
   )].flatMap(composer => {
-    if (owner !== undefined && composer !== owner || !visible(composer)
-      || !nativeModelProviderInteractionAllowed(composer)) return []
+    if (
+      owner !== undefined && composer !== owner || !visible(composer)
+      || !nativeModelProviderInteractionAllowed(composer)
+    ) return []
     const cards = [...composer.querySelectorAll<HTMLElement>('[data-codex-composer-request-navigation="true"]')]
-      .filter(card => card.closest('[data-codex-composer-root][data-composer-placement]') === composer
-        && visible(card) && card.querySelector('[role="radiogroup"], [contenteditable="true"]') !== null)
+      .filter(card =>
+        card.closest('[data-codex-composer-root][data-composer-placement]') === composer
+        && visible(card) && card.querySelector('[role="radiogroup"], [contenteditable="true"]') !== null
+      )
     if (cards.length !== 1) return []
     return [...composer.querySelectorAll<HTMLElement>(
       'button[data-codex-intelligence-trigger="true"][aria-haspopup="menu"],'

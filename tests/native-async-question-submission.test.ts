@@ -1,7 +1,11 @@
 import { runInNewContext } from 'node:vm'
 import { describe, expect, it, vi } from 'vitest'
 import { asyncQuestionSubmission } from '../packages/codex-adapter/src/native-async-question-submission.js'
-import { applySourceEdits, parseNativeSource, type SourceEdit } from '../packages/codex-adapter/src/native-source-structure.js'
+import {
+  applySourceEdits,
+  parseNativeSource,
+  type SourceEdit,
+} from '../packages/codex-adapter/src/native-source-structure.js'
 
 const source = `
 globalThis.answer = async function(prompt, current, host='local') {
@@ -25,15 +29,23 @@ function setup(options: { idle?: boolean; hook?: (value: any) => Promise<unknown
   asyncQuestionSubmission(plan, () => options.metadata === false ? undefined : 'metadata')
   expect(plan.capabilities).toEqual(['async-question-submission'])
   const snapshot = {
-    scope: { threadId: 'thread', targetId: 'target', composerId: 'composer', rendererGeneration: 'renderer',
-      navigationGeneration: 1 },
+    scope: {
+      threadId: 'thread',
+      targetId: 'target',
+      composerId: 'composer',
+      rendererGeneration: 'renderer',
+      navigationGeneration: 1,
+    },
     idle: options.idle ?? false,
   }
   const send = vi.fn(async (request: any) => request)
   const current = vi.fn(() => true)
-  const hook = vi.fn(options.hook ?? (async () => snapshot.idle
-    ? { allow: true, operationToken: 'owned-operation-token' }
-    : { allow: true, queueAdmission: 'owned-queue-admission', queueKind: 'steer' }))
+  const hook = vi.fn(
+    options.hook ?? (async () =>
+      snapshot.idle
+        ? { allow: true, operationToken: 'owned-operation-token' }
+        : { allow: true, queueAdmission: 'owned-queue-admission', queueKind: 'steer' }),
+  )
   const world = {
     nativeSend: send,
     metadata: () => ({ source: 'codex', client_type: 'desktop_app' }),
@@ -41,20 +53,40 @@ function setup(options: { idle?: boolean; hook?: (value: any) => Promise<unknown
     __cordisxNativeSubmitHook: hook,
   }
   runInNewContext(applySourceEdits(source, edits), world)
-  const prompt = '<send_user_message_question_reply>\n[{"questionItemId":"q","question":"Question?","answer":"Yes"}]\n</send_user_message_question_reply>'
-  return { snapshot, send, current, hook, answer: (host?: string) => (world as any).answer(prompt, current, host), prompt }
+  const prompt =
+    '<send_user_message_question_reply>\n[{"questionItemId":"q","question":"Question?","answer":"Yes"}]\n</send_user_message_question_reply>'
+  return {
+    snapshot,
+    send,
+    current,
+    hook,
+    answer: (host?: string) => (world as any).answer(prompt, current, host),
+    prompt,
+  }
 }
 
 describe('native asynchronous question reply', () => {
   it('authorizes the exact busy-thread answer before submitting it to the native queue owner', async () => {
     const h = setup()
     const request = await h.answer()
-    expect(h.hook).toHaveBeenCalledWith(expect.objectContaining({ thread: 'thread', response: true,
-      explicitAction: 'steer', queueText: h.prompt, queueMetadata: { source: 'codex', client_type: 'desktop_app' } }))
-    expect(request.context).toMatchObject({ prompt: h.prompt, __cordisxQueueAdmission: 'owned-queue-admission',
-      __cordisxQueueKind: 'steer' })
-    expect(request.restoreMessage.context).toMatchObject({ __cordisxQueueAdmission: 'owned-queue-admission',
-      __cordisxQueueKind: 'steer' })
+    expect(h.hook).toHaveBeenCalledWith(
+      expect.objectContaining({
+        thread: 'thread',
+        response: true,
+        explicitAction: 'steer',
+        queueText: h.prompt,
+        queueMetadata: { source: 'codex', client_type: 'desktop_app' },
+      }),
+    )
+    expect(request.context).toMatchObject({
+      prompt: h.prompt,
+      __cordisxQueueAdmission: 'owned-queue-admission',
+      __cordisxQueueKind: 'steer',
+    })
+    expect(request.restoreMessage.context).toMatchObject({
+      __cordisxQueueAdmission: 'owned-queue-admission',
+      __cordisxQueueKind: 'steer',
+    })
     expect(h.send).toHaveBeenCalledOnce()
   })
 
@@ -67,10 +99,20 @@ describe('native asynchronous question reply', () => {
   })
 
   it('rejects a stale question, a changed scope, and incomplete authorization without sending', async () => {
-    const stale = setup({ hook: async () => { stale.current.mockReturnValue(false); return { allow: true } } })
+    const stale = setup({
+      hook: async () => {
+        stale.current.mockReturnValue(false)
+        return { allow: true }
+      },
+    })
     await expect(stale.answer()).rejects.toThrow('admission rejected')
     expect(stale.send).not.toHaveBeenCalled()
-    const changed = setup({ hook: async () => { changed.snapshot.scope.threadId = 'other'; return { allow: true } } })
+    const changed = setup({
+      hook: async () => {
+        changed.snapshot.scope.threadId = 'other'
+        return { allow: true }
+      },
+    })
     await expect(changed.answer()).rejects.toThrow('admission rejected')
     expect(changed.send).not.toHaveBeenCalled()
     const invalid = setup({ hook: async () => ({ allow: true, queueKind: 'steer' }) })

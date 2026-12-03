@@ -27,12 +27,13 @@ export function nativeProviderSelectionAuthority(input: {
   const questionTrigger = input.allowQuestionControl && composer?.isConnected
     ? locateNativeQuestionModelTrigger(composer.ownerDocument, composer)
     : undefined
-  const readControl = control ?? (questionTrigger === undefined ? undefined : locateNativeModelSelectionControl(questionTrigger))
+  const readControl = control
+    ?? (questionTrigger === undefined ? undefined : locateNativeModelSelectionControl(questionTrigger))
     ?? (input.allowSubmitInertComposer && composer?.isConnected
-      && visibleTrigger?.isConnected && composer.contains(visibleTrigger)
-      && nativeModelProviderInteractionAllowed(visibleTrigger, { allowSubmitInertComposer: true })
-    ? locateNativeModelSelectionControl(visibleTrigger)
-    : undefined)
+        && visibleTrigger?.isConnected && composer.contains(visibleTrigger)
+        && nativeModelProviderInteractionAllowed(visibleTrigger, { allowSubmitInertComposer: true })
+      ? locateNativeModelSelectionControl(visibleTrigger)
+      : undefined)
   return {
     scope,
     idle: state.available && !turnBusy,

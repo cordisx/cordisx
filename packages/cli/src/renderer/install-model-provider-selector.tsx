@@ -9,8 +9,8 @@ import { nativeComposerCreationPending } from './adapter/native-composer-creatio
 import {
   hideNativeModelProviderTrigger,
   locateNativeModelProviderMountSeat,
-  locateNativeQuestionModelTrigger,
   locateNativeModelSelectionControl,
+  locateNativeQuestionModelTrigger,
   nativeModelProviderComposers,
   nativeModelProviderExecutionHost,
 } from './adapter/native-model-provider-seat.js'

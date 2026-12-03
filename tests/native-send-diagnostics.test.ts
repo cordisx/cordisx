@@ -4,8 +4,8 @@ import {
   beginNativeProviderPrepareTrace,
   linkNativeSendTrace,
   SEND_DIAGNOSTIC_CHANNEL,
-  traceNativeQueueBind,
   traceNativeQuestionStatus,
+  traceNativeQueueBind,
   traceNativeSubmit,
 } from '../packages/cli/src/renderer/native-send-diagnostics.js'
 
@@ -21,7 +21,8 @@ it('records a failed question preflight without exposing its thread or answer', 
   await vi.waitFor(() => expect(debug).toHaveBeenCalledTimes(2))
   const events = debug.mock.calls.map(([, value]) => JSON.parse(value as string))
   expect(events.map(event => [event.phase, event.state])).toEqual([
-    ['question-status', 'pending'], ['question-status', 'failed'],
+    ['question-status', 'pending'],
+    ['question-status', 'failed'],
   ])
   expect(JSON.stringify(events)).not.toContain('thread-private')
 })
