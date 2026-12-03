@@ -1,6 +1,6 @@
 /** Shared by the initial native row and the final app-server request. */
 export function nativeQueueCanonicalPayload(text, metadata) {
-  if (typeof text !== 'string' || text.length === 0 || text.length > 100_000) return undefined
+  if (typeof text !== 'string' || text.length > 100_000) return undefined
   if (metadata == null) metadata = {}
   if (typeof metadata !== 'object' || Array.isArray(metadata)) return undefined
   const entries = []
@@ -68,7 +68,8 @@ export function nativeQueueCanonicalContext(value, kind) {
     if (
       !name || name.length > 256 || /[\u0000-\u001f\u007f]/u.test(name)
       || entry === null || typeof entry !== 'object' || Array.isArray(entry)
-      || Object.keys(entry).sort().join(',') !== 'kind,value'
+      || !(Object.keys(entry).sort().join(',') === 'kind,value'
+        || Object.keys(entry).sort().join(',') === 'kind,name,value' && entry.name === name)
       || typeof entry.kind !== 'string' || typeof entry.value !== 'string'
     ) return undefined
     // Desktop adds this bounded clock context only when it dispatches a queued
@@ -158,7 +159,16 @@ export function nativeQueueExecutionFromWire(params) {
   )
 }
 
-export function nativeQueueCombinedContext(context, execution, annotations) {
+export function nativeQueueCombinedContext(context, execution, annotations, enrichment) {
+  if (enrichment !== undefined) {
+    return JSON.stringify([
+      'cordisx-queue-associated-context-v3',
+      context,
+      execution ?? null,
+      annotations ?? null,
+      enrichment,
+    ])
+  }
   if (annotations !== undefined) {
     return JSON.stringify(['cordisx-queue-associated-context-v2', context, execution ?? null, annotations])
   }

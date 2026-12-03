@@ -9,6 +9,19 @@ import {
 
 export const queueMarker = 'cordisx.queue_intent'
 
+/** Isolate the exact Desktop-generated prefix so it can be bound separately. */
+function nativeEnrichedWire(value) {
+  if (
+    typeof value !== 'string' || !(value.startsWith('\n# Files mentioned by the user:\n')
+      || value.startsWith('\n## Referenced chats with Codex:\n') || value.startsWith('\n# Browser comments:\n'))
+  ) return undefined
+  const marker = '## My request:\n'
+  const end = value.indexOf(marker)
+  if (end < 0 || !value.endsWith('\n') || value.length > 512_000) return null
+  const after = end + marker.length
+  return { enrichment: value.slice(0, after), text: value.slice(after, -1) }
+}
+
 /** A narrow first delivery; all unproved context stays fenced. */
 export function inspectNativeQueueWire(message) {
   const params = message?.params
@@ -27,7 +40,7 @@ export function inspectNativeQueueWire(message) {
     || params.clientUserMessageId.length > 512 || /[\0\r\n]/u.test(params.threadId + params.clientUserMessageId)
     || kind === 'steer' && (typeof params.expectedTurnId !== 'string' || !params.expectedTurnId
         || params.expectedTurnId.length > 512 || /[\0\r\n]/u.test(params.expectedTurnId))
-    || !Array.isArray(params.input) || params.input.length !== 1
+    || !Array.isArray(params.input) || params.input.length < 1 || params.input.length > 35
   ) throw new Error('Invalid queued turn')
   const item = params.input[0]
   if (
@@ -45,9 +58,45 @@ export function inspectNativeQueueWire(message) {
     if (!['project', 'projectless'].includes(cleanMetadata.workspace_kind)) throw new Error('Invalid queued workspace')
     delete cleanMetadata.workspace_kind
   }
-  const annotated = nativeQueueAnnotatedText(item.text, kind === 'steer')
+  const enriched = nativeEnrichedWire(item.text)
+  if (enriched === null) throw new Error('Invalid queued context header')
+  const imagePaths = []
+  const visualInput = []
+  for (const image of params.input.slice(1)) {
+    if (enriched === undefined || !image || typeof image !== 'object' || Array.isArray(image)) {
+      throw new Error('Unsupported queued image')
+    }
+    if (
+      (image.type === 'localImage' || image.type === 'local_image') && visualInput.length === 0
+      && Object.keys(image).sort().join(',') === 'path,type'
+      && typeof image.path === 'string' && image.path && image.path.length <= 4096
+      && !/[\u0000-\u001f\u007f]/u.test(image.path)
+    ) imagePaths.push(image.path)
+    else if (
+      image.type === 'text' && visualInput.length === 0
+      && Object.keys(image).every(key => ['type', 'text', 'text_elements'].includes(key))
+      && typeof image.text === 'string' && image.text.length <= 20_000
+      && (image.text_elements == null || Array.isArray(image.text_elements) && image.text_elements.length === 0)
+    ) {
+      visualInput.push({ type: 'text', text: image.text })
+    } else if (
+      image.type === 'image' && visualInput.length === 1
+      && (Object.keys(image).sort().join(',') === 'image_url,type'
+        || Object.keys(image).sort().join(',') === 'type,url')
+      && typeof (image.url ?? image.image_url) === 'string' && (image.url ?? image.image_url).startsWith('data:image/')
+      && (image.url ?? image.image_url).length <= 20_000_000
+    ) visualInput.push({ type: 'image', image_url: image.url ?? image.image_url })
+    else throw new Error('Unsupported queued image')
+  }
+  if (visualInput.length === 1) throw new Error('Incomplete queued visual comment')
+  const enrichment = visualInput.length > 0
+    ? JSON.stringify(['cordisx-queue-visual-v1', enriched.enrichment, imagePaths, visualInput])
+    : imagePaths.length > 0
+    ? JSON.stringify(['cordisx-queue-local-images-v1', enriched.enrichment, imagePaths])
+    : enriched?.enrichment
+  const annotated = enriched === undefined ? nativeQueueAnnotatedText(item.text, kind === 'steer') : undefined
   if (annotated === null) throw new Error('Invalid queued annotations')
-  const canonical = nativeQueueCanonicalPayload(annotated?.text ?? item.text, cleanMetadata)
+  const canonical = nativeQueueCanonicalPayload(enriched?.text ?? annotated?.text ?? item.text, cleanMetadata)
   const canonicalContext = nativeQueueCanonicalContext(params.additionalContext, kind)
   if (canonical === undefined || canonicalContext === undefined) throw new Error('Invalid queued payload')
   const execution = kind === 'queue' ? nativeQueueExecutionFromWire(params) : undefined
@@ -57,7 +106,7 @@ export function inspectNativeQueueWire(message) {
   // Some Desktop builders append one LF after the queued row text. The
   // authority may accept that representation only when removing precisely one
   // LF yields the original authorized payload; the forwarded text is restored.
-  const withoutFinalNewline = annotated === undefined && item.text.endsWith('\n')
+  const withoutFinalNewline = annotated === undefined && enriched === undefined && item.text.endsWith('\n')
     ? nativeQueueCanonicalPayload(item.text.slice(0, -1), cleanMetadata)
     : undefined
   return {
@@ -72,7 +121,8 @@ export function inspectNativeQueueWire(message) {
       newlinePayloadDigest: createHash('sha256').update(withoutFinalNewline).digest('hex'),
     }),
     contextDigest: createHash('sha256')
-      .update(nativeQueueCombinedContext(canonicalContext, execution, annotated?.annotations)).digest('hex'),
+      .update(nativeQueueCombinedContext(canonicalContext, execution, annotated?.annotations, enrichment))
+      .digest('hex'),
     cleanMetadata,
   }
 }

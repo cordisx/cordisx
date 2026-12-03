@@ -73,7 +73,10 @@ export class NativeProviderSelectionClient {
 
   constructor(
     private readonly channel: NativeProviderSelectionCommandChannel,
-    private readonly authority: (allowSubmitInertComposer?: boolean, allowQuestionControl?: boolean) => MutableNativeSubmitAuthority,
+    private readonly authority: (
+      allowSubmitInertComposer?: boolean,
+      allowQuestionControl?: boolean,
+    ) => MutableNativeSubmitAuthority,
     private readonly rejected: (reason: NativeSubmissionRejection) => void,
     private readonly synchronizeEffective: (
       selection: NativeProviderSelection,
@@ -580,6 +583,25 @@ export class NativeProviderSelectionClient {
       }
       this.notice(result.reason)
     }
+    const recheckReadOnlyRefresh = async (): Promise<number> => {
+      if (this.selectionActive() || !this.scopeCurrent(before.scope, lifetime)) return projectionGeneration
+      // Recheck the authoritative selection when a read-only refresh overlaps the grant.
+      const currentGeneration = this.projectionGeneration
+      try {
+        const observed = await this.channel.selectionRead({
+          scope: before.scope,
+          ...(before.effective === undefined ? {} : { effective: before.effective }),
+        })
+        return currentGeneration === this.projectionGeneration && observed.available && observed.revision === revision
+            && observed.pending === undefined && observed.pendingProviderIntent === undefined
+            && observed.effective?.providerId === this.projection.effective?.providerId
+            && observed.effective?.model === this.projection.effective?.model
+          ? currentGeneration
+          : projectionGeneration
+      } catch {
+        return projectionGeneration
+      }
+    }
     let cancelId: string | undefined
     let logicalConfirmationInFlight = false
     try {
@@ -626,6 +648,9 @@ export class NativeProviderSelectionClient {
       }
       if (prepared.status === 'allow-queue') {
         cancelId = prepared.queueAdmission
+        const verifiedGeneration = projectionGeneration === this.projectionGeneration
+          ? projectionGeneration
+          : await recheckReadOnlyRefresh()
         const live = this.authority(true, descriptor.questionReply === true)
         const effective = this.projection.effective
         // A stale renderer model can lag the already-running native thread. A
@@ -637,7 +662,7 @@ export class NativeProviderSelectionClient {
         const valid = effectiveQueue && prepared.kind === action.intent && this.admission === undefined
           && validToken(prepared.queueAdmission)
           && this.scopeCurrent(before.scope, lifetime) && action.threadId === live.scope.threadId
-          && projectionGeneration === this.projectionGeneration && this.projection.available
+          && verifiedGeneration === this.projectionGeneration && this.projection.available
           && this.projection.revision === revision && this.projection.pending === undefined
           && this.projection.pendingProviderIntent === undefined && !this.intentUnacknowledged
           && !this.selectionActive() && this.unsynchronized.has(before.scope.threadId!) === needsQueueProof
@@ -660,12 +685,15 @@ export class NativeProviderSelectionClient {
       }
       if (prepared.status === 'allow-original' && pending === undefined) {
         cancelId = prepared.operationToken
+        const verifiedGeneration = projectionGeneration === this.projectionGeneration
+          ? projectionGeneration
+          : await recheckReadOnlyRefresh()
         const live = this.authority(true, descriptor.questionReply === true)
         const effective = this.projection.effective
         const valid = effectiveSend && this.admission === sequence && validToken(prepared.operationToken)
           && prepared.projection === undefined && prepared.continuation === undefined
           && this.scopeCurrent(before.scope, lifetime) && live.idle && action.threadId === live.scope.threadId
-          && projectionGeneration === this.projectionGeneration && this.projection.available
+          && verifiedGeneration === this.projectionGeneration && this.projection.available
           && this.projection.revision === revision && this.projection.pending === undefined
           && this.projection.pendingProviderIntent === undefined && !this.intentUnacknowledged
           && !this.selectionActive() && !this.unsynchronized.has(before.scope.threadId!)

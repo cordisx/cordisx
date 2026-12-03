@@ -1,6 +1,11 @@
 import { nativeQueueAssociatedAnnotations } from '../../assets/launcher/native-queue-annotations.mjs'
 import { nativeQueueExecutionFromRow } from '../../assets/launcher/native-queue-normalize.mjs'
-import { nativeQueueContextDigest, nativeQueuePayloadDigest, nativeQueueTextDigest } from './native-queue-payload.js'
+import {
+  nativeEnrichedText,
+  nativeQueueContextDigest,
+  nativeQueuePayloadDigest,
+  nativeQueueTextDigest,
+} from './native-queue-payload.js'
 
 export interface NativeQueueBindInput {
   readonly threadId: string
@@ -31,10 +36,21 @@ export async function prepareNativeQueueBinding(input: NativeQueueBindInput) {
   if (hasExecution && execution === undefined) return undefined
   const annotations = nativeQueueAssociatedAnnotations(kind, context)
   if (annotations === null) return undefined
+  const text = typeof input.text === 'string' ? input.text : undefined
+  if (text === undefined || context === undefined) return undefined
+  const enriched = nativeEnrichedText(text, context)
+  if (enriched === undefined) return undefined
+  if (text.length === 0 && enriched.text === text) return undefined
+  const header = enriched.text === text ? undefined : enriched.text.slice(0, -text.length - 1)
+  const enrichment = enriched.visualInput.length > 0
+    ? JSON.stringify(['cordisx-queue-visual-v1', header, enriched.imagePaths, enriched.visualInput])
+    : enriched.imagePaths.length > 0
+    ? JSON.stringify(['cordisx-queue-local-images-v1', header, enriched.imagePaths])
+    : header
   const [payloadDigest, textDigest, contextDigest] = await Promise.all([
     nativeQueuePayloadDigest(input.text, input.context, input.metadata),
     nativeQueueTextDigest(input.text),
-    nativeQueueContextDigest(context?.additionalContext, kind, execution, annotations),
+    nativeQueueContextDigest(context?.additionalContext, kind, execution, annotations, enrichment),
   ])
   if (!payloadDigest || !textDigest || !contextDigest) return undefined
   if (input.previousTicket === undefined) return { payloadDigest, textDigest, contextDigest }
@@ -46,6 +62,7 @@ export async function prepareNativeQueueBinding(input: NativeQueueBindInput) {
     'queue',
     originalExecution,
     annotations,
+    enrichment,
   )
   if (!originalContextDigest) return undefined
   return {
