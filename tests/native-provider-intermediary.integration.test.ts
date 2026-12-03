@@ -69,6 +69,74 @@ it('composes experimental native-account recovery through the Desktop intermedia
   }
 })
 
+it('recovers an admitted remote-to-OpenAI continuation with ordinary OpenAI recovery disabled', async () => {
+  const home = await mkdtemp(path.join(tmpdir(), 'desktop-continuation-recovery-'))
+  const inputs: unknown[][] = []
+  const upstream = createServer(async (request, response) => {
+    let raw = ''
+    for await (const chunk of request) raw += chunk
+    inputs.push(JSON.parse(raw).input)
+    if (inputs.length === 1) {
+      response.writeHead(400, { 'content-type': 'application/json' })
+        .end(JSON.stringify({ error: { code: 'invalid_encrypted_content' } }))
+    } else response.writeHead(200).end('recovered')
+  })
+  await new Promise<void>(resolve => upstream.listen(0, '127.0.0.1', resolve))
+  const address = upstream.address()
+  if (!address || typeof address === 'string') throw new Error('missing test port')
+  await writeFile(path.join(home, 'config.toml'), `openai_base_url="http://127.0.0.1:${address.port}/v1"\n`)
+  const h = await harness(undefined, 'native-provider-process.mjs', undefined, {
+    CORDISX_EXPERIMENTAL_NATIVE_OPENAI_RECOVERY: undefined,
+    CORDISX_TEST_NATIVE_ACCOUNT: 'api-key',
+  })
+  const recovery = await startResponsesRecovery(home, [], () => h.server.nativeRecoveryAccount())
+  const preparations: { providerId?: string; account?: unknown; result: Readonly<Record<string, unknown>> }[] = []
+  try {
+    h.server.bindConfiguredProvider(async (providerId, account) => {
+      const result = await recovery.prepareConfigured(providerId, account)
+      preparations.push({ providerId, account, result })
+      return result
+    })
+    h.send({ id: 'init', method: 'initialize', params: { clientInfo: { name: 'fixture', version: '1' } } })
+    await h.read()
+    h.send({ method: 'initialized', params: {} })
+    h.send({ id: 'ordinary', method: 'thread/start', params: { modelProvider: 'openai', model: 'test-model' } })
+    const ordinary = JSON.parse(await h.read()).result
+    expect(ordinary.receivedConfig?.openai_base_url).toBeUndefined()
+    const source = 'remote-source'
+    const fork = await h.server.existingThread.continue!({
+      scope: { targetId: 'own', rendererGeneration: 'doc', navigationGeneration: 1, threadId: source },
+      threadId: source,
+      providerId: 'openai',
+      model: 'test-model',
+      configOverrides: {},
+      operationToken: 'owned-remote-continuation',
+    })
+    expect(fork.threadId).not.toBe(source)
+    const prepared = preparations.find(item => item.providerId === 'openai' && item.account)
+    expect(prepared?.account).toEqual({ type: 'apiKey' })
+    const route = prepared?.result.openai_base_url
+    expect(typeof route).toBe('string')
+    const original = [
+      { type: 'message', role: 'user', content: 'original' },
+      { type: 'reasoning', encrypted_content: 'foreign', summary: [] },
+    ]
+    const response = await fetch(`${route}/responses`, {
+      method: 'POST',
+      headers: { authorization: 'Bearer synthetic' },
+      body: JSON.stringify({ input: original }),
+    })
+    expect(await response.text()).toBe('recovered')
+    expect(inputs).toEqual([original, [original[0]]])
+  } finally {
+    await recovery.close()
+    await h.close()
+    upstream.closeAllConnections()
+    await new Promise<void>(resolve => upstream.close(() => resolve()))
+    await rm(home, { recursive: true, force: true })
+  }
+})
+
 it('preserves request auth for a marked configured start through the real submission controller', async () => {
   const configured = {
     'model_providers.configured': {

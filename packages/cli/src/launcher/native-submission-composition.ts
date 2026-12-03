@@ -697,7 +697,7 @@ export async function prepareNativeSubmissionBootstrap(
         encryptedReplay = await startResponsesRecovery(
           codexHome,
           completeOptions.declaredProviders,
-          recovery.readAccount,
+          () => control.nativeRecoveryAccount(),
         )
         const prepareConfiguredProvider = encryptedReplay.prepareConfigured
         control.bindConfiguredProvider(prepareConfiguredProvider)

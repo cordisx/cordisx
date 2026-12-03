@@ -18,7 +18,7 @@ const action = {
   queueText: 'continue',
 }
 
-async function fixture() {
+async function fixture(synchronized = false) {
   let idle = true
   let nativeModel = 'model'
   const synchronize = vi.fn(async () => {})
@@ -33,9 +33,9 @@ async function fixture() {
     vi.fn(),
     synchronize,
   )
-  synchronize.mockRejectedValueOnce(new Error('native model control was not ready'))
+  if (!synchronized) synchronize.mockRejectedValueOnce(new Error('native model control was not ready'))
   await client.refresh()
-  expect(client.synchronizationActive()).toBe(true)
+  expect(client.synchronizationActive()).toBe(!synchronized)
   idle = false
   return {
     client,
@@ -47,6 +47,25 @@ async function fixture() {
 }
 
 describe('remote follow-up with outstanding native synchronization', () => {
+  it.each(['steer', 'queue'] as const)(
+    'accepts an exact %s grant when the native busy observation catches up during preparation',
+    async intent => {
+      const h = await fixture(true)
+      h.setIdle(true)
+      vi.mocked(h.channel.submissionPrepare).mockImplementationOnce(async () => {
+        h.setIdle(false)
+        return { status: 'allow-queue', kind: intent, queueAdmission: 'A'.repeat(43) }
+      })
+      expect(await h.client.submitHook({ ...action, explicitAction: intent })).toEqual({
+        allow: true,
+        queueAdmission: 'A'.repeat(43),
+        queueKind: intent,
+      })
+      expect(h.channel.submissionCancel).not.toHaveBeenCalled()
+      h.client.dispose()
+    },
+  )
+
   it('accepts an independently verified queue grant without clearing the ordinary-send fence', async () => {
     const h = await fixture()
     h.setNativeModel('stale-renderer-model')

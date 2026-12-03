@@ -228,6 +228,35 @@ it('uses normal persistent fork with inherited history and no automatic goal or 
   ])
 })
 
+it('rechecks ownership after recovery preparation and does not fork a stale composer', async () => {
+  let current = true
+  const nativeCall = vi.fn(async () => ({
+    thread: { id: 'source', modelProvider: 'aiden', status: { type: 'idle' } },
+  }))
+  const prepareFork = vi.fn(async (fork: Record<string, unknown>) => {
+    current = false
+    return fork
+  })
+  const continuation = createNativeProviderContinuation({
+    nativeCall,
+    prepareFork,
+    lifecyclePending: () => false,
+    current: () => current,
+  })
+  expect(
+    await continuation.handle({
+      type: 'continuation-fork',
+      operationToken: 'owned-token',
+      threadId: 'source',
+      providerId: 'openai',
+      model: 'official',
+      config: {},
+    }),
+  ).toEqual({ ok: false })
+  expect(prepareFork).toHaveBeenCalledWith(expect.objectContaining({ threadId: 'source' }), 'aiden')
+  expect(nativeCall.mock.calls.map(call => call[0])).toEqual(['thread/read'])
+})
+
 it('wires private fork admission through the production intermediary before the original marked native Send', async () => {
   const h = await intermediaryHarness(undefined, 'native-provider-process.mjs')
   try {
@@ -367,15 +396,17 @@ it('does not archive an unknown or already dispatched branch', async () => {
   expect(nativeCall.mock.calls).toHaveLength(2)
 })
 
-it('retargets the native local owner, state, resume and request before Composer post-acceptance navigation', async () => {
-  const source = resources()
-  source[0]!.source = source[0]!.source.replace(
-    'return context;',
-    `
+it.each(['permission-selection', 'prepared-context'] as const)(
+  'retargets the %s native local owner before Composer post-acceptance navigation',
+  async layout => {
+    const source = resources()
+    source[0]!.source = source[0]!.source.replace(
+      'return context;',
+      `
     try { return await target.submit(context,'/workspace',undefined,{permissions:'user-selected'},undefined,'message',{},()=>{}); }
     finally { globalThis.events.push('composer-cleanup'); }
   `,
-  ) + `
+    ) + `
   async function local(context,follow,cwd,execution,restore,message,queue,onMessageAdded,prepare,submissionLifecycle) {
     globalThis.events.push('native:'+follow.localConversationId);
     const input={scope:{},context,targetConversationId:follow.localConversationId,managerHostId:'local',
@@ -387,55 +418,62 @@ it('retargets the native local owner, state, resume and request before Composer 
   }
   globalThis.local=local;
   `
-  const events: string[] = []
-  const complete = vi.fn(() => events.push('navigate'))
-  const world: Record<string, any> = {
-    events,
-    queueMicrotask,
-    updateModel: async () => true,
-    __cordisxNativeSubmitHook: async () => ({
-      allow: true,
-      operationToken: 'native-composer-token',
-      continuation: { sourceThreadId: 'source', threadId: 'branch' },
-    }),
-    __cordisxNativeContinuationComplete: complete,
-  }
-  const transforms = analyzeNativeSubmissionTransforms(source).transforms
-  for (const transform of transforms) {
-    runInNewContext(transform.transform(source.find(s => s.url === transform.url)!.source).source, world)
-  }
-  await world.submit({
-    clearStopTurnConfirmation: () => events.push('native-effect'),
-    submitTarget: {
-      type: 'local',
-      submit: (...args: unknown[]) =>
-        world.local(
-          args[0],
-          { localConversationId: 'source' },
-          args[1],
-          args[3],
-          args[4],
-          args[5],
-          args[6],
-          args[7],
-          undefined,
-          undefined,
-        ),
-    },
-    followUp: { type: 'local', localConversationId: 'source' },
-    conversationId: 'source',
-    isResponseInProgress: false,
-    options: { input: 'original-input' },
-    defaultFollowUpSubmitAction: 'steer',
-  })
-  await Promise.resolve()
-  expect(world.operation).toMatchObject({
-    conversationId: 'branch',
-    resume: { conversationId: 'branch' },
-    start: { request: { threadId: 'branch', input: 'original-input' } },
-  })
-  expect(events).toEqual(['native-effect', 'native:branch', 'composer-cleanup', 'navigate'])
-  expect(complete).toHaveBeenCalledWith(
-    expect.objectContaining({ accepted: true, continuation: { sourceThreadId: 'source', threadId: 'branch' } }),
-  )
-})
+    if (layout === 'prepared-context') {
+      source[0]!.source = source[0]!.source.replace(
+        'permissionSelection:execution.permissions,submissionLifecycle',
+        '...execution,onMessageSubmitted:()=>{},prepareContext:prepare,submissionLifecycle',
+      )
+    }
+    const events: string[] = []
+    const complete = vi.fn(() => events.push('navigate'))
+    const world: Record<string, any> = {
+      events,
+      queueMicrotask,
+      updateModel: async () => true,
+      __cordisxNativeSubmitHook: async () => ({
+        allow: true,
+        operationToken: 'native-composer-token',
+        continuation: { sourceThreadId: 'source', threadId: 'branch' },
+      }),
+      __cordisxNativeContinuationComplete: complete,
+    }
+    const transforms = analyzeNativeSubmissionTransforms(source).transforms
+    for (const transform of transforms) {
+      runInNewContext(transform.transform(source.find(s => s.url === transform.url)!.source).source, world)
+    }
+    await world.submit({
+      clearStopTurnConfirmation: () => events.push('native-effect'),
+      submitTarget: {
+        type: 'local',
+        submit: (...args: unknown[]) =>
+          world.local(
+            args[0],
+            { localConversationId: 'source' },
+            args[1],
+            args[3],
+            args[4],
+            args[5],
+            args[6],
+            args[7],
+            undefined,
+            undefined,
+          ),
+      },
+      followUp: { type: 'local', localConversationId: 'source' },
+      conversationId: 'source',
+      isResponseInProgress: false,
+      options: { input: 'original-input' },
+      defaultFollowUpSubmitAction: 'steer',
+    })
+    await Promise.resolve()
+    expect(world.operation).toMatchObject({
+      conversationId: 'branch',
+      resume: { conversationId: 'branch' },
+      start: { request: { threadId: 'branch', input: 'original-input' } },
+    })
+    expect(events).toEqual(['native-effect', 'native:branch', 'composer-cleanup', 'navigate'])
+    expect(complete).toHaveBeenCalledWith(
+      expect.objectContaining({ accepted: true, continuation: { sourceThreadId: 'source', threadId: 'branch' } }),
+    )
+  },
+)

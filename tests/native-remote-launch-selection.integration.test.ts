@@ -74,8 +74,14 @@ it.skipIf(process.platform !== 'darwin')(
         throw error
       })
       // Capture rejection while deliberately keeping the owner response pending.
-      void completed.catch(() => undefined)
-      await vi.waitFor(() => expect(list).toHaveBeenCalled())
+      let bootstrapFailure: unknown
+      void completed.catch(error => {
+        bootstrapFailure = error
+      })
+      await vi.waitFor(() => {
+        if (bootstrapFailure) throw bootstrapFailure
+        expect(list).toHaveBeenCalled()
+      }, { timeout: 5000 })
       await new Promise(resolve => setTimeout(resolve, 100))
       expect(settled).toBe(false)
       release()

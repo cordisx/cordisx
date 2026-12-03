@@ -74,3 +74,18 @@ export function prepareNativeResponsesRecovery(method, params, { nativeCall, con
       }),
   })
 }
+
+/** Recover incompatible encrypted history only for an admitted cross-provider fork to OpenAI. */
+export function prepareNativeContinuationRecovery(params, sourceProvider, { nativeCall, controlCall }) {
+  if (
+    params?.modelProvider !== 'openai' || typeof sourceProvider !== 'string' || !sourceProvider.trim()
+    || sourceProvider === 'openai'
+  ) {
+    return params
+  }
+  return prepareNativeResponsesRecovery('thread/fork', params, {
+    nativeCall,
+    controlCall,
+    nativeOpenAiRecovery: true,
+  })
+}

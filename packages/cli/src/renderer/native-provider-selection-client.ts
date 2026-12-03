@@ -85,7 +85,9 @@ export class NativeProviderSelectionClient {
     ) => Promise<boolean> = async () => true,
   ) {
     this.readAdmission = new NativeProviderReadAdmission({
-      authority: () => this.authority(),
+      // The native Composer may make its own layout inert while this Send waits.
+      // Read only that owned control, with the same modal and scope fences as submission.
+      authority: () => this.authority(true),
       projection: () => this.projection,
       operations: () => this.selectionOperations,
       generation: () => this.projectionGeneration,
@@ -629,7 +631,12 @@ export class NativeProviderSelectionClient {
           && this.projection.pendingProviderIntent === undefined && !this.intentUnacknowledged
           && !this.selectionActive() && this.unsynchronized.has(before.scope.threadId!) === needsQueueProof
           && effective !== undefined && before.effective?.providerId === effective.providerId
-          && live.effective?.providerId === effective.providerId && modelUnchanged && live.idle === before.idle
+          // The native busy observation can arrive after a follow-up has been
+          // admitted. The Host grant already binds queue/steer to the actual
+          // thread and turn; continue when it catches up to busy, but reject
+          // when a previously busy turn appears to have ended.
+          && live.effective?.providerId === effective.providerId && modelUnchanged
+          && (before.idle || !live.idle)
           && live.reasoningEffort === before.reasoningEffort
           && live.serviceTier === before.serviceTier && live.nativeControlSignature === before.nativeControlSignature
           && (before.scope.composerId === undefined || before.nativeControlSignature !== undefined)
