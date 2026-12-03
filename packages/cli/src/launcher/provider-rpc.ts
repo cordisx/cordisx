@@ -1,3 +1,5 @@
+import {validQuestionAnswer} from '../platform-question.js'
+import { isConfigureIdleModel, validCreationSettings } from '../platform-creation-settings.js'
 import type { ProviderFleet } from '../providers/fleet.js'
 
 export const PROVIDER_BINDING = '__cordisxProviderRequestV1'
@@ -10,6 +12,7 @@ export type ProviderRpcOperation =
   | 'status'
   | 'availability'
   | 'models.list'
+  | 'mcp.review-catalog'
   | 'tasks.list'
   | 'tasks.read'
   | 'tasks.create'
@@ -32,6 +35,7 @@ export interface ProviderBindingRequest {
   readonly token: string
   readonly operation: ProviderRpcOperation
   readonly input: unknown
+  readonly generation?: string
 }
 
 const OPERATIONS: readonly ProviderRpcOperation[] = [
@@ -39,6 +43,7 @@ const OPERATIONS: readonly ProviderRpcOperation[] = [
   'status',
   'availability',
   'models.list',
+  'mcp.review-catalog',
   'tasks.list',
   'tasks.read',
   'tasks.create',
@@ -188,6 +193,11 @@ function validateInput(operation: ProviderRpcOperation, value: unknown): void {
     exact(value, [], 'input')
     return
   }
+  if (operation === 'mcp.review-catalog') {
+    const input = exact(value, ['providerId'], 'input')
+    text(input.providerId,'provider',128)
+    return
+  }
   if (operation === 'models.list') {
     const input = exact(value, ['providerIds'], 'input')
     providerIds(input.providerIds)
@@ -211,7 +221,8 @@ function validateInput(operation: ProviderRpcOperation, value: unknown): void {
     return
   }
   if (operation === 'tasks.create') {
-    const input = exact(value, ['model', 'cwd'], 'input')
+    const input = exact(value, ['model', 'cwd', 'settings'], 'input')
+    if (input.settings !== undefined && !validCreationSettings(input.settings)) throw new Error('Invalid creation settings')
     modelRef(input.model)
     text(input.cwd, 'input.cwd')
     return
@@ -338,6 +349,7 @@ function validateInput(operation: ProviderRpcOperation, value: unknown): void {
     return
   }
   if (operation === 'tasks.control') {
+    if (isConfigureIdleModel(value)) {sessionRef(value.session); return}
     const input = exact(value, ['action', 'session'], 'input')
     if (!['continue', 'fork', 'archive', 'restore', 'delete'].includes(String(input.action))) {
       throw new Error('input.action is invalid')
@@ -351,6 +363,7 @@ function validateInput(operation: ProviderRpcOperation, value: unknown): void {
     text(input.message, 'input.message', 1_000_000)
     return
   }
+  if(validQuestionAnswer(value)){sessionRef(value.session);return}
   const input = exact(value, ['action', 'session', 'turnId', 'message'], 'input')
   if (input.action !== 'steer' && input.action !== 'interrupt') throw new Error('input.action is invalid')
   sessionRef(input.session)
@@ -360,7 +373,7 @@ function validateInput(operation: ProviderRpcOperation, value: unknown): void {
 }
 
 export function parseProviderBindingRequest(value: unknown, expectedToken: string): ProviderBindingRequest {
-  const request = exact(value, ['requestId', 'token', 'operation', 'input'], 'provider request')
+  const request = exact(value, ['requestId', 'token', 'operation', 'input', 'generation'], 'provider request')
   const requestId = text(request.requestId, 'provider request id', 96)
   if (!/^[a-zA-Z0-9-]+$/.test(requestId)) throw new Error('provider request id is invalid')
   if (request.token !== expectedToken) throw new Error('provider request is not authorized')
@@ -369,7 +382,32 @@ export function parseProviderBindingRequest(value: unknown, expectedToken: strin
   }
   const operation = request.operation as ProviderRpcOperation
   validateInput(operation, request.input)
-  return { requestId, token: expectedToken, operation, input: request.input }
+  if (operation === 'mcp.review-catalog' && request.generation === undefined) throw new Error('Provider generation required for review')
+  if (request.generation !== undefined) {
+    text(request.generation, 'provider generation', 256)
+    scopedProvider(operation, request.input)
+  }
+  return {
+    requestId,
+    token: expectedToken,
+    operation,
+    input: request.input,
+    ...(typeof request.generation === 'string' ? { generation: request.generation } : {}),
+  }
+}
+
+/** Extract one target from an already validated, closed Platform operation. */
+function scopedProvider(operation: ProviderRpcOperation, value: unknown): string {
+  const input = object(value, 'input')
+  if (operation === 'models.list' && Array.isArray(input.providerIds) && input.providerIds.length === 1) {
+    return text(input.providerIds[0], 'provider', 128)
+  }
+  if (operation === 'mcp.review-catalog') return text(input.providerId,'provider',128)
+  if (operation === 'tasks.create') return text(object(input.model, 'model').providerId, 'provider', 128)
+  if (['tasks.read', 'tasks.control', 'turns.submit', 'turns.control'].includes(operation)) {
+    return text(object(input.session, 'session').providerId, 'provider', 128)
+  }
+  throw new Error('Operation lacks an exact provider target')
 }
 
 /** Dispatch only public Platform operations. App-server methods and raw payloads are never accepted. */
@@ -377,6 +415,30 @@ export async function handleProviderBindingRequest(
   fleet: ProviderFleet,
   request: ProviderBindingRequest,
 ): Promise<unknown> {
+  if (request.generation !== undefined) {
+    const providerId = scopedProvider(request.operation, request.input)
+    return await fleet.withExactProviderGeneration<unknown>(providerId, async adapter => {
+      switch (request.operation) {
+        case 'mcp.review-catalog':
+          if (!adapter.reviewMcpCatalog) throw new Error('Tool review unavailable')
+          return await adapter.reviewMcpCatalog({providerId})
+        case 'models.list':
+          return await adapter.listModels({ providerIds: [providerId] })
+        case 'tasks.read':
+          return await adapter.readTask(request.input as Parameters<typeof adapter.readTask>[0])
+        case 'tasks.create':
+          return await adapter.createTask(request.input as Parameters<typeof adapter.createTask>[0])
+        case 'tasks.control':
+          return await adapter.controlTask(request.input as Parameters<typeof adapter.controlTask>[0])
+        case 'turns.submit':
+          return await adapter.submitTurn(request.input as Parameters<typeof adapter.submitTurn>[0])
+        case 'turns.control':
+          return await adapter.controlTurn(request.input as Parameters<typeof adapter.controlTurn>[0])
+        default:
+          throw new Error('Unsupported exact provider operation')
+      }
+    }, request.generation)
+  }
   switch (request.operation) {
     case 'agent-loop.control':
       return await fleet.controlAgentLoop(request.input as Parameters<ProviderFleet['controlAgentLoop']>[0])

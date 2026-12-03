@@ -1,3 +1,5 @@
+import type { CordisXCreationSettingsV1 } from './platform-creation-settings.js'
+export type { CordisXCreationSettingsV1 } from './platform-creation-settings.js'
 import type { Context } from '@deepseek-ai/cordis'
 import type { CordisXLocalizedText } from './contracts-extension-navigation.js'
 
@@ -212,10 +214,24 @@ export interface CordisXTurnProjection {
 }
 
 export interface CordisXSessionProjection extends CordisXSessionSummary {
+  readonly connectionState?: 'resume-required'
+  readonly pendingQuestions?: readonly import('./platform-question.js').PendingQuestionV1[]
   readonly turns: readonly CordisXTurnProjection[]
 }
 
+export interface CordisXPlatformInputReceiptV1 {
+  readonly contract: 'cordisx.platform-input-receipt/v1'
+  readonly schemaVersion: 1
+  readonly inputId: string
+  readonly session: CordisXPlatformSessionRef
+  readonly turnId: string
+  readonly action: 'submit' | 'steer'
+  readonly status: 'accepted'
+  readonly expectedItemId?: string
+}
+
 export interface CordisXTurnStart {
+  readonly inputReceipt?: CordisXPlatformInputReceiptV1
   readonly session: CordisXPlatformSessionRef
   readonly turnId: string
 }
@@ -224,6 +240,7 @@ export type CordisXSessionCreateOutcome =
   | {
     readonly status: 'created'
     readonly session: CordisXSessionSummary
+    readonly settingsStatus?: 'applied' | 'unconfirmed'
     readonly initialTurn?: CordisXTurnStart
   }
   | {
@@ -261,9 +278,11 @@ export interface CordisXTaskCreateInput {
   readonly model: CordisXPlatformModelRef
   readonly cwd: string
   readonly initialMessage?: string
+  readonly settings?: CordisXCreationSettingsV1
 }
 
 export type CordisXTaskControlInput =
+  | import('./platform-creation-settings.js').ConfigureIdleModelV1
   | { readonly action: 'continue'; readonly session: CordisXPlatformSessionRef }
   | { readonly action: 'fork'; readonly session: CordisXPlatformSessionRef }
   | { readonly action: 'archive'; readonly session: CordisXPlatformSessionRef }
@@ -271,6 +290,7 @@ export type CordisXTaskControlInput =
   | { readonly action: 'delete'; readonly session: CordisXPlatformSessionRef }
 
 export type CordisXTaskControlOutcome =
+  | { readonly action: 'configure-model-v1'; readonly session: CordisXSessionSummary; readonly effort?: string }
   | { readonly action: 'continue' | 'fork' | 'archive' | 'restore'; readonly session: CordisXSessionSummary }
   | { readonly action: 'delete'; readonly session: CordisXPlatformSessionRef; readonly deleted: true }
 
@@ -280,6 +300,7 @@ export interface CordisXTurnSubmitInput {
 }
 
 export type CordisXTurnControlInput =
+  | import('./platform-question.js').AnswerQuestionV1
   | {
     readonly action: 'steer'
     readonly session: CordisXPlatformSessionRef
@@ -289,7 +310,9 @@ export type CordisXTurnControlInput =
   | { readonly action: 'interrupt'; readonly session: CordisXPlatformSessionRef; readonly turnId?: string }
 
 export interface CordisXTurnControlOutcome {
-  readonly action: 'steer' | 'interrupt'
+  readonly inputReceipt?: CordisXPlatformInputReceiptV1
+  readonly action: 'steer' | 'interrupt' | 'answer-question-v1'
+  readonly requestKey?: string
   readonly session: CordisXPlatformSessionRef
   readonly turnId?: string
 }

@@ -117,7 +117,8 @@ export class ProviderFleet implements CordisXPlatformAdapter {
       )).map(async config => {
         fleet.names.set(config.id, config.displayName)
         try {
-          const server = await start(config, options.appServer)
+          // Local Fleet reads complete turn history and requests the corresponding native history mode.
+          const server = await start(config, { ...options.appServer, experimentalApi: true })
           const adapter = new LocalCodexProviderAdapter(config, server)
           fleet.registry.register({
             providerId: config.id,
@@ -632,7 +633,9 @@ export class ProviderFleet implements CordisXPlatformAdapter {
   }
 
   async controlTask(input: CordisXTaskControlInput): Promise<CordisXPlatformResult<CordisXTaskControlOutcome>> {
-    return await this.withSession(input.session, async adapter => await adapter.controlSession(input))
+    return await this.withSession(input.session, async adapter => input.action==='configure-model-v1'
+      ? adapter.configureModel ? await adapter.configureModel(input) : {ok:false,error:{code:'invalid-request',message:'Unsupported model change'}}
+      : await adapter.controlSession(input))
   }
 
   async submitTurn(input: CordisXTurnSubmitInput): Promise<CordisXPlatformResult<CordisXTurnStart>> {
@@ -784,8 +787,9 @@ export class ProviderFleet implements CordisXPlatformAdapter {
   async withExactProviderGeneration<Value>(
     providerId: string,
     operation: (adapter: CordisXExactProviderAdapter) => Promise<Value>,
+    expectedGeneration?: string,
   ): Promise<Value> {
-    return await withExactProviderGeneration(this.registry, providerId, operation)
+    return await withExactProviderGeneration(this.registry, providerId, operation, expectedGeneration)
   }
 
   /** Publish already-prepared plugin adapters into this Fleet without creating another registry. */

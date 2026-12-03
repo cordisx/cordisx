@@ -1,3 +1,5 @@
+import { validQuestionAnswer } from '../../platform-question.js'
+import { completedCreation, isConfigureIdleModel, supportsCreationSettings, validCreationSettings } from '../../platform-creation-settings.js'
 import { Context, Service } from '@deepseek-ai/cordis'
 import type {
   CordisXModelDescriptor,
@@ -43,6 +45,8 @@ export interface CordisXPlatformMutationFence {
 
 export interface CordisXPlatformAdapter {
   status(): CordisXPlatformAdapterStatus
+  /** Host review only; the plugin facade never returns this catalog. */
+  reviewMcpCatalog?(input: { readonly providerId: string }): Promise<CordisXPlatformResult<readonly import('../../platform-creation-settings.js').HostMcpReviewEntry[]>>
   listModels(input: CordisXModelsListInput): Promise<CordisXPlatformResult<CordisXModelPage>>
   listTasks(input: CordisXTasksListInput): Promise<CordisXPlatformResult<CordisXSessionPage>>
   readTask(input: CordisXTaskReadInput): Promise<CordisXPlatformResult<CordisXSessionProjection>>
@@ -71,7 +75,7 @@ export interface CordisXPlatformAdapter {
 
 export type CordisXExactProviderAdapter = Pick<
   CordisXPlatformAdapter,
-  'listModels' | 'readTask' | 'createTask' | 'controlTask' | 'submitTurn' | 'controlTurn'
+  'listModels' | 'readTask' | 'createTask' | 'controlTask' | 'submitTurn' | 'controlTurn' | 'reviewMcpCatalog'
 >
 
 const CURRENT_CONNECTION_UNAVAILABLE: CordisXPlatformDiagnostic = Object.freeze({
@@ -491,7 +495,8 @@ export class CordisXPlatformService extends Service implements CordisXPlatform {
       ok: true,
       value: {
         ...result.value,
-        models: result.value.models.filter(item => scopeAllows(grant.value.declaration.scope, { model: item.ref })),
+        models: result.value.models.filter(item => scopeAllows(grant.value.declaration.scope, { model: item.ref })).map(item=>
+          options.createOwnerTask && item.features?.includes('review-mcp/v1') ? {...item, features:item.features.filter(f=>f!=='review-mcp/v1')} : item),
       },
     }
   }
@@ -615,6 +620,9 @@ export class CordisXPlatformService extends Service implements CordisXPlatform {
     if (input.initialMessage !== undefined && !validText(input.initialMessage)) {
       return failure('invalid-request', 'initialMessage must be a non-empty string')
     }
+    if (input.settings !== undefined && (!validCreationSettings(input.settings) || input.initialMessage !== undefined)) {
+      return failure('invalid-request', 'Creation settings require a valid empty-session request')
+    }
     const owner = optionsFor(this).createOwnerTask
     const exact = this.runtimeExact('tasks.create', token)
     if (exact && !exactBound && !owner) {
@@ -624,6 +632,7 @@ export class CordisXPlatformService extends Service implements CordisXPlatform {
       )
       return bound === undefined ? safeAdapterFailure() : await this.guarded(async () => await bound)
     }
+    if (input.settings?.reviewMcp && (owner || !exact || !adapter.reviewMcpCatalog)) return failure('invalid-request','Tool review is unavailable on this connection')
     const normalizedCwd = exact
       ? normalizeAbsoluteCwd(input.cwd, optionsFor(this).executionPlatform ?? 'posix')
       : input.cwd
@@ -676,10 +685,34 @@ export class CordisXPlatformService extends Service implements CordisXPlatform {
         `Model ${input.model.modelId} is not currently available from provider ${input.model.providerId}`,
       )
     }
+    if (input.settings && !supportsCreationSettings(providerModels.find(m => m.ref.modelId === input.model.modelId)?.features, input.settings)) {
+      return failure('invalid-request', 'The provider does not support the selected settings')
+    }
+    if (input.settings?.reviewMcp) {
+      if (!ownerIdentity || !adapter.reviewMcpCatalog) return safeAdapterFailure()
+      const lifetime = new AbortController()
+      const dispose = this.ctx.effect(() => () => lifetime.abort(), 'platform task creation tool review')
+      try {
+        const catalog = await adapter.reviewMcpCatalog({providerId:input.model.providerId})
+        if (!catalog.ok) return catalog
+        const { reviewCreationMcp } = await import('./mcp-creation-review.js')
+        const choice = await reviewCreationMcp({ plugin:ownerIdentity.id, source:ownerIdentity.source,
+          target:input.model.providerId+' / '+input.model.modelId+' · '+normalizedCwd, servers:catalog.value },lifetime.signal)
+        if (!choice || lifetime.signal.aborted) return failure('permission-denied','Tool review cancelled')
+        const { reviewMcp: _review, ...other } = input.settings
+        const settings = { ...other, ...choice }
+        if (!validCreationSettings(settings)) return failure('invalid-request','Invalid tool selection')
+        // Re-enter through target validation and the broker. The second request carries only narrowing policy.
+        return await this.createTask({ ...input, settings }, token, undefined, adapter, true)
+      } finally {
+        dispose()
+      }
+    }
     const created = await this.guarded(async () =>
       await adapter.createTask({
         model: input.model,
         cwd: normalizedCwd,
+        ...(input.settings ? { settings: input.settings } : {}),
       })
     )
     if (!created.ok) return created
@@ -687,7 +720,7 @@ export class CordisXPlatformService extends Service implements CordisXPlatform {
       created.value.ref.providerId !== input.model.providerId
       || created.value.model.providerId !== input.model.providerId
     ) return safeAdapterFailure()
-    if (input.initialMessage === undefined) return { ok: true, value: { status: 'created', session: created.value } }
+    if (input.initialMessage === undefined) return { ok: true, value: completedCreation(created.value, input.settings) }
     const turn = await this.guarded(async () =>
       await adapter.submitTurn({ session: created.value.ref, message: input.initialMessage as string })
     )
@@ -715,12 +748,13 @@ export class CordisXPlatformService extends Service implements CordisXPlatform {
     exactBound = false,
   ): Promise<CordisXPlatformResult<CordisXTaskControlOutcome>> {
     if (
-      !validSessionRef(input.session) || !['continue', 'fork', 'archive', 'restore', 'delete'].includes(input.action)
+      !validSessionRef(input.session) || !['continue', 'fork', 'archive', 'restore', 'delete'].includes(input.action) && !isConfigureIdleModel(input)
     ) {
       return failure('invalid-request', 'task control input is invalid')
     }
     const owner = optionsFor(this).controlOwnerTask
     const exact = this.runtimeExact('tasks.control', token)
+    if (input.action==='configure-model-v1' && !exact) return failure('permission-undeclared','Model changes require exact-request task control')
     if (exact && !exactBound && !owner) {
       const bound = this.exactGeneration(
         input.session.providerId,
@@ -736,6 +770,7 @@ export class CordisXPlatformService extends Service implements CordisXPlatform {
     const grant = await this.authorize('tasks.control', {
       providerId: input.session.providerId,
       session: input.session,
+      ...(input.action==='configure-model-v1'?{model:{providerId:input.session.providerId,modelId:input.modelId}}:{}),
     }, token)
     if (!grant.ok) return grant
     invocation?.dispatch()
@@ -801,7 +836,7 @@ export class CordisXPlatformService extends Service implements CordisXPlatform {
     adapter: CordisXExactProviderAdapter | CordisXPlatformAdapter = optionsFor(this).adapter,
     exactBound = false,
   ): Promise<CordisXPlatformResult<CordisXTurnControlOutcome>> {
-    if (!validSessionRef(input.session) || !['steer', 'interrupt'].includes(input.action)) {
+    if (!validSessionRef(input.session) || !['steer', 'interrupt'].includes(input.action) && !validQuestionAnswer(input)) {
       return failure('invalid-request', 'turn control input is invalid')
     }
     if (input.action === 'steer' && !validText(input.message)) {
@@ -809,6 +844,7 @@ export class CordisXPlatformService extends Service implements CordisXPlatform {
     }
     const owner = optionsFor(this).controlOwnerTurn
     const exact = this.runtimeExact('turns.control', token)
+    if(input.action==='answer-question-v1'&&!exact)return failure('permission-undeclared','Question replies require exact-request turn control')
     if (exact && !exactBound && !owner) {
       const bound = this.exactGeneration(
         input.session.providerId,

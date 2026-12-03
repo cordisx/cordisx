@@ -1,9 +1,17 @@
+import { LocalUserQuestions } from './local-user-questions.js'
+import { validQuestionAnswer } from '../platform-question.js'
+import { SessionMcpPolicies } from './local-session-mcp-policy.js'
+import { configureIdleModel } from './configure-idle-model.js'
+import type { ConfigureIdleModelV1 } from '../platform-creation-settings.js'
+import { confirmedToolRestrictions, configuredServers, modelEfforts, prepareCreationSettings } from './local-creation-settings.js'
+import { validCreationSettings } from '../platform-creation-settings.js'
 import { randomUUID } from 'node:crypto'
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import type {
   CordisXModelDescriptor,
   CordisXPlatformDiagnostic,
+  CordisXPlatformInputReceiptV1,
   CordisXPlatformResult,
   CordisXPlatformSessionRef,
   CordisXSessionProjection,
@@ -36,11 +44,13 @@ interface AppServerModel {
   readonly description?: unknown
   readonly hidden?: unknown
   readonly isDefault?: unknown
+  readonly supportedReasoningEfforts?: unknown
   readonly inputModalities?: unknown
 }
 
 interface AppServerThread {
   readonly id?: unknown
+  readonly threadSource?: unknown
   readonly preview?: unknown
   readonly modelProvider?: unknown
   readonly model?: unknown
@@ -95,6 +105,16 @@ function diagnostic(error: unknown): CordisXPlatformResult<never> {
     return failure('task-not-found', 'The local Codex session was not found')
   }
   return failure('adapter-failure', 'Local Codex provider operation failed', true)
+}
+
+function acceptedInput(
+  session: CordisXPlatformSessionRef,
+  turnId: string,
+  action: 'submit' | 'steer',
+  inputId: string,
+): CordisXPlatformInputReceiptV1 {
+  // Legacy turn history assigns independent item IDs. The native RPC only proves acceptance.
+  return { contract: 'cordisx.platform-input-receipt/v1', schemaVersion: 1, session, turnId, action, inputId, status: 'accepted' }
 }
 
 function turnState(value: unknown): CordisXTurnProjection['state'] {
@@ -219,6 +239,8 @@ export class LocalCodexProviderAdapter implements ProviderConnection {
   readonly providerId: string
   readonly generation: string
   private readonly modelIndex: SessionModelIndex
+  private readonly questions=new LocalUserQuestions()
+  private readonly mcpPolicies: SessionMcpPolicies
   private state: ProviderConnectionStatus['state'] = 'ready'
   private readonly lifecycleListeners = new Set<(event: ProviderLifecycleSignal) => void>()
   private readonly unsubscribeNotifications: (() => void) | undefined
@@ -240,6 +262,7 @@ export class LocalCodexProviderAdapter implements ProviderConnection {
     this.providerId = config.id
     this.generation = rpc.generation
     this.modelIndex = new SessionModelIndex(config.codexHome)
+    this.mcpPolicies = new SessionMcpPolicies(config.codexHome,config.id)
     this.unsubscribeNotifications = rpc.subscribeNotifications?.((method, params) =>
       this.receiveNotification(method, params)
     )
@@ -258,9 +281,18 @@ export class LocalCodexProviderAdapter implements ProviderConnection {
     }
   }
 
+  async reviewMcpCatalog() {
+    try {
+      return { ok: true as const, value: await configuredServers(this.rpc) }
+    } catch (error) {
+      return diagnostic(error)
+    }
+  }
+
   async listModels(): Promise<CordisXPlatformResult<readonly CordisXModelDescriptor[]>> {
     try {
       const models: CordisXModelDescriptor[] = []
+      const mcpAvailable = this.rpc.persistedThreadSource === true && await configuredServers(this.rpc).then(list => list.length > 0, () => false)
       let cursor: string | undefined
       for (let page = 0; page < 20; page += 1) {
         const response = await this.rpc.request<{ data?: unknown; nextCursor?: unknown }>('model/list', {
@@ -279,6 +311,9 @@ export class LocalCodexProviderAdapter implements ProviderConnection {
           const modalities = Array.isArray(model.inputModalities)
             ? model.inputModalities.filter((item): item is string => typeof item === 'string')
             : []
+          const efforts = modelEfforts(model.supportedReasoningEfforts)
+          const features = [...modalities, ...(this.rpc.subscribeNotifications ? ['configure-idle-model/v1'] : []), ...(efforts.length || mcpAvailable ? ['creation-settings/v1'] : []),
+            ...efforts.map(e => 'reasoning-effort/' + e), ...(mcpAvailable ? ['restrict-configured-mcp/v1', 'restrict-mcp-tools/v1', 'review-mcp/v1'] : [])]
           models.push({
             contract: 'cordisx.platform-model/v1',
             schemaVersion: 1,
@@ -288,7 +323,7 @@ export class LocalCodexProviderAdapter implements ProviderConnection {
             ...(mapping?.isDefault === true || mapping === undefined && model.isDefault === true
               ? { isDefault: true }
               : {}),
-            ...(modalities.length === 0 ? {} : { features: modalities }),
+            ...(features.length === 0 ? {} : { features }),
           })
         }
         cursor = string(response.nextCursor)
@@ -331,14 +366,29 @@ export class LocalCodexProviderAdapter implements ProviderConnection {
     const invalid = this.checkRef(ref)
     if (invalid !== undefined) return invalid
     try {
+      const threadId = ref.remoteSessionId
       const response = await this.rpc.request<{ thread?: unknown }>('thread/read', {
-        threadId: ref.remoteSessionId,
+        threadId,
         includeTurns: true,
+      }).catch(async error => {
+        // The native legacy history reader explicitly identifies a new, empty
+        // thread. Other failures, including unsupported listing, are ambiguous.
+        if (
+          !(error instanceof JsonLineRpcError) || error.rpcCode !== -32600
+          || error.message
+            !== `thread/read failed: thread ${threadId} is not materialized yet; includeTurns is unavailable before first user message`
+        ) throw error
+        const metadata = await this.rpc.request<{ thread?: unknown }>('thread/read', { threadId, includeTurns: false })
+        const thread = object(metadata.thread)
+        if (thread?.id !== threadId || object(thread.status)?.type !== 'idle' || thread.preview) throw error
+        return { thread: { ...thread, turns: [] } }
       })
       const thread = response.thread as AppServerThread
+      if (thread?.id !== threadId) return failure('task-not-found', 'The requested session was not returned')
       const summary = await this.summary(thread)
       if (summary === undefined) return failure('task-not-found', 'The local Codex session was not found')
-      return { ok: true, value: { ...summary, turns: projectTurns(thread.turns) } }
+      const pendingQuestions=this.questions.forThread(threadId)
+      return { ok: true, value: { ...summary, turns: projectTurns(thread.turns), ...(pendingQuestions.length?{pendingQuestions}:{}), ...(object(thread.status)?.type === 'notLoaded' ? { connectionState:'resume-required' as const } : {}) } }
     } catch (error) {
       return diagnostic(error)
     }
@@ -357,16 +407,24 @@ export class LocalCodexProviderAdapter implements ProviderConnection {
       ).join('\n\n')
       : input.developerInstructions
     try {
-      const response = await this.rpc.request<{ thread?: unknown; model?: unknown }>(
+      if (input.settings && !validCreationSettings(input.settings)) return failure('invalid-request','Invalid creation settings')
+      const applied = input.settings ? await prepareCreationSettings(this.rpc, input.settings, sourceModelId, input.cwd) : undefined
+      if (input.settings && !applied) return failure('invalid-request','Selected settings are unavailable')
+      if ((input.settings?.disableMcp || input.settings?.disableTools) && !this.rpc.persistedThreadSource) return failure('adapter-read-only','Durable tool settings are unavailable')
+      const marker=input.settings && applied ? await this.mcpPolicies.prepare(input.cwd,input.settings,applied.disabled,applied.catalog) : undefined
+      const response = await this.rpc.request<{ thread?: unknown; model?: unknown; reasoningEffort?: unknown }>(
         'thread/start',
         {
           model: sourceModelId,
+          // This provider hydrates complete turns through thread/read.
+          historyMode: 'legacy',
+          ...(marker?{threadSource:marker}:{}),
           modelProvider: this.sourceProviderId(),
           cwd: input.cwd,
           approvalPolicy: input.approvalPolicy ?? 'never',
           sandbox: 'read-only',
           ...(developerInstructions === undefined ? {} : { developerInstructions }),
-          ...(input.effort === undefined ? {} : { effort: input.effort }),
+          ...(applied ? { config: applied.config } : input.effort === undefined ? {} : { effort: input.effort }),
         },
         undefined,
         beforeEffect,
@@ -377,16 +435,37 @@ export class LocalCodexProviderAdapter implements ProviderConnection {
       await this.modelIndex.set(id, input.model.modelId)
       const summary = await this.summary(thread)
       if (summary === undefined) throw new Error('invalid thread start response')
+      if (input.settings && applied) {
+        if (marker) await this.mcpPolicies.bind(thread, marker, input.cwd)
+        const servers = input.settings.disableMcp || input.settings.disableTools ? await configuredServers(this.rpc, id).catch(() => undefined) : []
+        const confirmed = response.model === sourceModelId && (!input.settings.reasoningEffort || response.reasoningEffort === input.settings.reasoningEffort)
+          && servers !== undefined && applied.disabled.every(name => servers.some(s => s.name === name && s.disabled))
+          && (input.settings.disableMcp !== 'configured' || servers.every(s => s.disabled))
+          && confirmedToolRestrictions(input.settings, applied.catalog, servers)
+        return { ok: true as const, value: { ...summary, creationSettingsStatus: confirmed ? 'applied' as const : 'unconfirmed' as const } }
+      }
       return { ok: true as const, value: summary }
     } catch (error) {
       return diagnostic(error)
     }
   }
 
+  async configureModel(input: ConfigureIdleModelV1, beforeEffect?: () => boolean) {
+    const invalid = this.checkRef(input.session)
+    if (invalid) return invalid
+    const mapping = this.config.modelMappings?.find(m=>m.modelId===input.modelId)
+    try {
+      return await configureIdleModel(input, {rpc:this.rpc,sourceModel:mapping?.sourceModelId??input.modelId,sourceProvider:this.sourceProviderId(),
+        models:()=>this.listModels(),read:()=>this.readSession(input.session),record:()=>this.modelIndex.set(input.session.remoteSessionId,input.modelId),
+        ...(beforeEffect ? {beforeEffect} : {})})
+    } catch (error) { return diagnostic(error) }
+  }
+
   async controlSession(input: Parameters<ProviderConnection['controlSession']>[0], beforeEffect?: () => boolean) {
     const invalid = this.checkRef(input.session)
     if (invalid !== undefined) return invalid
     try {
+      if (input.action==='configure-model-v1') return await this.configureModel(input,beforeEffect)
       if (input.action === 'delete') {
         await this.rpc.request('thread/delete', { threadId: input.session.remoteSessionId }, undefined, beforeEffect)
         return {
@@ -409,10 +488,21 @@ export class LocalCodexProviderAdapter implements ProviderConnection {
         : input.action === 'fork'
         ? 'thread/fork'
         : 'thread/unarchive'
+      const policy = await this.mcpPolicies.read(input.session.remoteSessionId,this.rpc,this.sourceProviderId())
+      let config: Record<string,string|boolean|string[]> | undefined
+      if (policy) {
+        if (input.action !== 'continue') return failure('adapter-read-only','This operation cannot preserve the session tool policy')
+        const before=await this.readSession(input.session)
+        if (!before.ok) return before
+        const settings=await prepareCreationSettings(this.rpc,policy.settings,'',before.value.cwd)
+        if (!settings) return failure('adapter-read-only','The session tool policy is unavailable')
+        config=settings.config
+      }
       const response = await this.rpc.request<{ thread?: unknown; model?: unknown }>(
         method,
         {
           threadId: input.session.remoteSessionId,
+          ...(config ? {config} : {}),
         },
         undefined,
         beforeEffect,
@@ -420,6 +510,7 @@ export class LocalCodexProviderAdapter implements ProviderConnection {
       const thread = response.thread as AppServerThread
       const id = string(thread?.id)
       if (id === undefined) throw new Error('invalid thread control response')
+      if (policy && (id !== input.session.remoteSessionId || !await this.mcpPolicies.enforced(this.rpc,id,policy))) return failure('adapter-read-only','The resumed session tool restrictions could not be confirmed')
       const model = string(response.model)
       if (model !== undefined) await this.modelIndex.set(id, this.publicModelId(model))
       const summary = await this.summary(thread)
@@ -439,15 +530,16 @@ export class LocalCodexProviderAdapter implements ProviderConnection {
   ): Promise<CordisXPlatformResult<CordisXTurnStart>> {
     const invalid = this.checkRef(input.session)
     if (invalid !== undefined) return invalid
+    const inputId = randomUUID()
     try {
+      const policy = await this.mcpPolicies.read(input.session.remoteSessionId,this.rpc,this.sourceProviderId())
+      if (policy && !await this.mcpPolicies.enforced(this.rpc,input.session.remoteSessionId,policy)) return failure('adapter-read-only','The current session tool restrictions could not be confirmed')
       const response = await this.rpc.request<{ turn?: unknown }>(
         'turn/start',
         {
           threadId: input.session.remoteSessionId,
           input: [{ type: 'text', text: input.message, text_elements: [] }],
-          ...(input.operationId === undefined ? {} : {
-            clientUserMessageId: input.operationId,
-          }),
+          clientUserMessageId: input.operationId ?? inputId,
         },
         undefined,
         beforeEffect,
@@ -455,7 +547,7 @@ export class LocalCodexProviderAdapter implements ProviderConnection {
       const turn = object(response.turn)
       const turnId = string(turn?.id)
       if (turnId === undefined) throw new Error('invalid turn start response')
-      return { ok: true, value: { session: input.session, turnId } }
+      return { ok: true, value: { session: input.session, turnId, inputReceipt: acceptedInput(input.session, turnId, 'submit', inputId) } }
     } catch (error) {
       return diagnostic(error)
     }
@@ -521,24 +613,33 @@ export class LocalCodexProviderAdapter implements ProviderConnection {
     const invalid = this.checkRef(input.session)
     if (invalid !== undefined) return invalid
     try {
+      if(input.action==='answer-question-v1') {
+        if(!validQuestionAnswer(input)||!this.questions.answer(input,beforeEffect))return failure('turn-not-found','The question is no longer available')
+        return {ok:true,value:{action:'answer-question-v1',session:input.session,turnId:input.turnId,requestKey:input.requestKey}}
+      }
       const turnId = input.turnId ?? await this.activeTurnId(input.session)
       if (turnId === undefined) {
         return failure('turn-not-found', 'No active turn was found for the local Codex session')
       }
       if (input.action === 'steer') {
+        const policy = await this.mcpPolicies.read(input.session.remoteSessionId,this.rpc,this.sourceProviderId())
+        if (policy && !await this.mcpPolicies.enforced(this.rpc,input.session.remoteSessionId,policy)) return failure('adapter-read-only','The current session tool restrictions could not be confirmed')
+        const inputId = randomUUID()
         const response = await this.rpc.request<{ turnId?: unknown }>(
           'turn/steer',
           {
             threadId: input.session.remoteSessionId,
             expectedTurnId: turnId,
+            clientUserMessageId: inputId,
             input: [{ type: 'text', text: input.message, text_elements: [] }],
           },
           undefined,
           beforeEffect,
         )
+        if (response.turnId !== turnId) return failure('adapter-failure', 'The steering acknowledgement could not be confirmed')
         return {
           ok: true,
-          value: { action: 'steer', session: input.session, turnId: string(response.turnId) ?? turnId },
+          value: { action: 'steer', session: input.session, turnId, inputReceipt: acceptedInput(input.session, turnId, 'steer', inputId) },
         }
       }
       await this.rpc.request(
@@ -561,6 +662,7 @@ export class LocalCodexProviderAdapter implements ProviderConnection {
       pending.resolve({ decision: 'cancel' })
     }
     this.pendingApprovals.clear()
+    this.questions.retire()
     this.unsubscribeNotifications?.()
     this.unsubscribeRequests?.()
     this.lifecycleListeners.clear()
@@ -620,6 +722,7 @@ export class LocalCodexProviderAdapter implements ProviderConnection {
       : undefined
     if (kind === undefined) return
     if (threadId === undefined || turnId === undefined) return
+    if(kind==='turn.failed'||kind==='turn.completed')this.questions.retire(threadId,turnId)
     const streamedText = [...(this.assistantText.get(this.turnKey(threadId, turnId))?.values() ?? [])]
       .filter(text => text.trim() !== '').join('\n\n')
     const outputText = typeof value?.text === 'string' && value.text.trim() !== ''
@@ -672,6 +775,7 @@ export class LocalCodexProviderAdapter implements ProviderConnection {
   }
 
   private receiveRequest(method: string, params: unknown): unknown {
+    if(method==='item/tool/requestUserInput')return this.questions.accept(params)
     if (method !== 'item/commandExecution/requestApproval' && method !== 'item/fileChange/requestApproval') {
       throw new Error(`Unsupported App Server request: ${method}`)
     }

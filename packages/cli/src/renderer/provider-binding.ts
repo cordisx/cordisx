@@ -16,7 +16,7 @@ import type {
   CordisXTurnStart,
   CordisXTurnSubmitInput,
 } from '../contracts.js'
-import type { CordisXPlatformAdapter } from './platform.js'
+import type { CordisXExactProviderAdapter, CordisXPlatformAdapter } from './platform.js'
 import type { CordisXExternalProviderAvailabilityStatus } from '../capability-availability-contracts.js'
 
 export interface CordisXAgentLoopLifecycleEvent {
@@ -132,6 +132,25 @@ export class BindingPlatformAdapter implements CordisXPlatformAdapter {
 
   capabilityProviderStatuses(): readonly CordisXExternalProviderAvailabilityStatus[] {
     return clone(this.externalProviders)
+  }
+
+  async withExactProviderGeneration<Value>(
+    providerId: string,
+    operate: (adapter: CordisXExactProviderAdapter) => Promise<Value>,
+  ): Promise<Value> {
+    const providers = await this.request<readonly CordisXExternalProviderAvailabilityStatus[]>('availability', {})
+    const generation = providers.find(item => item.providerId === providerId && item.state === 'ready')?.generation
+    if (!generation) throw new Error('Provider generation unavailable')
+    const result = async <T>(operation: string, input: unknown) => await this.result<T>(operation, input, generation)
+    return await operate({
+      listModels: input => result('models.list', input),
+      reviewMcpCatalog: input => result('mcp.review-catalog',input),
+      readTask: input => result('tasks.read', input),
+      createTask: input => result('tasks.create', input),
+      controlTask: input => result('tasks.control', input),
+      submitTurn: input => result('turns.submit', input),
+      controlTurn: input => result('turns.control', input),
+    })
   }
 
   async listModels(input: CordisXModelsListInput): Promise<CordisXPlatformResult<CordisXModelPage>> {
@@ -311,15 +330,19 @@ export class BindingPlatformAdapter implements CordisXPlatformAdapter {
     this.pending.clear()
   }
 
-  private async result<Value>(operation: string, input: unknown): Promise<CordisXPlatformResult<Value>> {
+  private async result<Value>(
+    operation: string,
+    input: unknown,
+    generation?: string,
+  ): Promise<CordisXPlatformResult<Value>> {
     try {
-      return clone(await this.request<CordisXPlatformResult<Value>>(operation, input))
+      return clone(await this.request<CordisXPlatformResult<Value>>(operation, input, generation))
     } catch {
       return unavailable('External provider bridge request failed')
     }
   }
 
-  private request<Value>(operation: string, input: unknown): Promise<Value> {
+  private request<Value>(operation: string, input: unknown, generation?: string): Promise<Value> {
     if (this.closed) return Promise.reject(new Error('External provider bridge is closed'))
     const requestId = typeof globalThis.crypto?.randomUUID === 'function'
       ? globalThis.crypto.randomUUID()
@@ -331,7 +354,9 @@ export class BindingPlatformAdapter implements CordisXPlatformAdapter {
       }, REQUEST_TIMEOUT_MS)
       this.pending.set(requestId, { resolve: value => resolve(value as Value), reject, timer })
       try {
-        this.binding(JSON.stringify({ requestId, token: this.token, operation, input }))
+        this.binding(
+          JSON.stringify({ requestId, token: this.token, operation, input, ...(generation ? { generation } : {}) }),
+        )
       } catch (error) {
         this.pending.delete(requestId)
         clearTimeout(timer)

@@ -152,6 +152,7 @@ export function providerConnection(input: {
       }
     },
     createSession: async (request, beforeEffect) => {
+      if (request.settings !== undefined) return unsupported('sessions.create')
       if (!supports('sessions.create')) return unsupported('sessions.create')
       if (
         request.developerInstructions !== undefined || request.effort !== undefined
@@ -179,6 +180,7 @@ export function providerConnection(input: {
       }
     },
     controlSession: async (request, beforeEffect) => {
+      if (request.action === 'configure-model-v1') return unsupported('sessions.control')
       if (!supports('sessions.control')) return unsupported('sessions.control')
       try {
         const session = projection.inputSession(request.session)
@@ -274,6 +276,7 @@ export function providerConnection(input: {
       }
     },
     controlTurn: async (request, beforeEffect) => {
+      if (request.action==='answer-question-v1')return unsupported('turns.control')
       if (!supports('turns.control')) return unsupported('turns.control')
       try {
         if (beforeEffect && !beforeEffect()) {
