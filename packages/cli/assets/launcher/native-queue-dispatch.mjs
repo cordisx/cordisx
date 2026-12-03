@@ -7,16 +7,20 @@ const reads = new Set(['thread/read', 'thread/items/list', 'thread/turns/list', 
 export function createNativeQueueGate({ logicalWriteFence, switching, recoveringTurns, lifecyclePending }) {
   const active = new Map()
   return {
-    begin(threadId) {
+    begin(threadId, expectedTurnId) {
       if (
         active.size >= 128 || active.has(threadId) || switching.has(threadId) || recoveringTurns.has(threadId)
         || lifecyclePending(threadId)
       ) throw new Error('Queue thread unavailable')
-      const fence = logicalWriteFence.acquire(threadId)
-      if (!fence) throw new Error('Queue thread busy')
+      if (expectedTurnId !== undefined) {
+        if (!logicalWriteFence.canSteer(threadId, expectedTurnId)) throw new Error('Queue thread busy')
+      } else {
+        const fence = logicalWriteFence.acquire(threadId)
+        if (!fence) throw new Error('Queue thread busy')
+        if (!logicalWriteFence.release(threadId, fence)) throw new Error('Queue fence could not be verified')
+      }
       const token = randomUUID()
       active.set(threadId, token)
-      if (!logicalWriteFence.release(threadId, fence)) throw new Error('Queue fence could not be verified')
       switching.add(threadId)
       return token
     },
@@ -59,7 +63,7 @@ export async function dispatchNativeQueue(message, ports) {
   let pinned = false
   try {
     if (ports.desktopCalls.has(message.id) || ports.desktopCalls.size >= 128) throw new Error('Queue request busy')
-    gate = ports.gate.begin(parsed.threadId)
+    gate = ports.gate.begin(parsed.threadId, parsed.kind === 'steer' ? parsed.expectedTurnId : undefined)
     const prepared = await ports.controlCall('queue-reserve', {
       ticket: parsed.token,
       threadId: parsed.threadId,

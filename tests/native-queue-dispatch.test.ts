@@ -71,6 +71,20 @@ describe('queued native dispatch', () => {
     expect(f.gate.begin('thread')).toBeTypeOf('string')
   })
 
+  it('fences an active thread while admitting only its exact observed follow-up', () => {
+    const f = fixture()
+    f.logicalWriteFence.complete({ method: 'turn/started', params: { threadId: 'thread', turn: { id: 'turn-a' } } })
+    expect(() => f.gate.begin('thread')).toThrow()
+    expect(() => f.gate.begin('thread', 'turn-b')).toThrow()
+    const token = f.gate.begin('thread', 'turn-a')
+    expect(f.gate.permits({ method: 'turn/steer', params: { threadId: 'thread' } })).toBe(false)
+    expect(f.gate.permits({ method: 'turn/steer', params: { threadId: 'thread' } }, token)).toBe(true)
+    expect(() => f.gate.begin('thread', 'turn-a')).toThrow()
+    f.gate.end('thread', token)
+    f.logicalWriteFence.complete({ method: 'turn/completed', params: { threadId: 'thread', turn: { id: 'turn-a' } } })
+    expect(() => f.gate.begin('thread', 'turn-a')).toThrow()
+  })
+
   it('reserves, validates and claims exactly once before forwarding without the private marker', async () => {
     const f = fixture()
     expect(await dispatchNativeQueue(request(), f)).toBe(true)
@@ -95,6 +109,7 @@ describe('queued native dispatch', () => {
 
   it('forwards an immediate follow-up only for its expected active turn', async () => {
     const f = fixture()
+    f.logicalWriteFence.complete({ method: 'turn/started', params: { threadId: 'thread', turn: { id: 'turn-a' } } })
     const initial = request()
     const steer = { ...initial, method: 'turn/steer', params: { ...initial.params, expectedTurnId: 'turn-a' } }
     expect(await dispatchNativeQueue(steer, f)).toBe(true)
@@ -109,6 +124,7 @@ describe('queued native dispatch', () => {
 
   it('forwards exactly the authorized text after the native builder adds a newline', async () => {
     const f = fixture()
+    f.logicalWriteFence.complete({ method: 'turn/started', params: { threadId: 'thread', turn: { id: 'turn-a' } } })
     f.controlCall.mockImplementation(async (kind: string) =>
       kind === 'queue-reserve'
         ? {

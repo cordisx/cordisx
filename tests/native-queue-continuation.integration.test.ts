@@ -312,6 +312,15 @@ async function compose(input: {
       client_type: 'desktop_app',
       ...(input.workspaceKind === undefined ? {} : { workspace_kind: input.workspaceKind }),
     }
+    if (input.steer) {
+      native.send({
+        id: 'fixture-active',
+        method: 'fixture/native-event',
+        params: { event: { method: 'turn/started', params: { threadId, turn: { id: 'active-turn' } } } },
+      })
+      expect(JSON.parse(await native.read())).toMatchObject({ method: 'turn/started', params: { threadId } })
+      expect(JSON.parse(await native.read())).toMatchObject({ id: 'fixture-active', result: {} })
+    }
     native.send({
       id: 'queue-first',
       method: input.steer ? 'turn/steer' : 'turn/start',
