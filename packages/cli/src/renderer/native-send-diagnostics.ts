@@ -4,7 +4,7 @@ import {
 } from './adapter/native-submission-action-normalizer.js'
 
 export const SEND_DIAGNOSTIC_CHANNEL = 'cordisx-send-timing-v1'
-export const sendDiagnosticPhases = ['composer-submit', 'submission-prepare', 'queue-bind'] as const
+export const sendDiagnosticPhases = ['composer-submit', 'submission-prepare', 'queue-bind', 'question-status'] as const
 export const sendDiagnosticMethods = ['turn/start', 'turn/steer', 'thread/queue/add', 'unknown'] as const
 
 type SendMethod = typeof sendDiagnosticMethods[number]
@@ -114,6 +114,20 @@ export async function traceNativeQueueBind<T>(
     return result
   } catch (error) {
     trace?.('queue-bind', 'failed')
+    throw error
+  }
+}
+
+/** Record question preflight without including the question, answer, or raw thread ID. */
+export async function traceNativeQuestionStatus<T>(threadId: string, operation: () => Promise<T | undefined>) {
+  const trace = start(threadId, 'unknown')
+  trace?.('question-status', 'pending')
+  try {
+    const result = await operation()
+    trace?.('question-status', result === undefined ? 'failed' : 'ready')
+    return result
+  } catch (error) {
+    trace?.('question-status', 'failed')
     throw error
   }
 }
