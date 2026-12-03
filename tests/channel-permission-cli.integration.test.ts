@@ -167,6 +167,10 @@ describe('personal access and group recovery through the compiled production CLI
         'record-' + ++sequence,
         message(event('om_' + sequence, sender, group, kind), text),
         mentioned,
+        true,
+        text.includes('@_user_2')
+          ? { mentions: [{ key: '@_user_2', userId: 'ou_member', name: 'Member' }] }
+          : undefined,
       )
       await settle()
     }
@@ -181,7 +185,7 @@ describe('personal access and group recovery through the compiled production CLI
       }, 0)
       await receive('old task', 'ou_member')
       expect(bridge).not.toHaveBeenCalled()
-      await receive('给 ou_member 授权')
+      await receive('给 @_user_2 开通使用权限')
       expect(bridge).toHaveBeenCalledOnce()
       await expect(command('user-access', { user: 'ou_member' }, adminContext)).rejects.toThrow(
         'CHANNEL_CONTEXT_UNAVAILABLE',

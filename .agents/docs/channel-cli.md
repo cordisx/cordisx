@@ -61,8 +61,9 @@ local-user-only for profile changes.
 
 ### Let an administrator change personal task access or block a group
 
-An authorized user can ask “给 @用户 授权”, “禁止 @用户 发起任务” or
-“恢复 @用户 权限”. The AI must copy the original target into these operations:
+An authorized user can request “给 @用户 授权”, “给 @用户 开通使用权限”,
+“禁止 @用户 发起任务”, or “恢复 @用户 权限”. The AI should copy the original
+target into these operations:
 
 ```bash
 cordisx channel user-access --context <incoming-context> --input '{"user":"@用户"}'
@@ -90,6 +91,8 @@ The Host resolves native mentions, explicit IDs or unique full names using the
 current source's addressing and directory. An ambiguous/incomplete name returns
 `choice-required` without changing the policy. Ask the user for a new explicit
 request using a native mention or ID; the AI must not select a person itself.
+If the original target is a native mention, the AI may instead pass the user's ID
+when the current message's trusted mention metadata uniquely identifies that user.
 The Host validates the target, scope and affirmative intent against the original
 message, not an AI-provided actor or paraphrase. For `user-access`,
 `dispatchAllowed` describes prospective task admission; a task-only grant still
