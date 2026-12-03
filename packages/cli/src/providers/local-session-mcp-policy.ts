@@ -66,20 +66,36 @@ const markPattern = /^cordisx_restricted_v1_[0-9a-f]{32}$/u
 // Only opaque ID hashes survive the scan. An incomplete scan cannot authorize creation.
 export async function existingSessions(rpc: CodexAppServerRpc, provider: string) {
   const ids = new Set<string>()
-  for (const archived of [false, true]) {
+  for (const catalog of ['active', 'archived', 'loaded'] as const) {
     const cursors = new Set<string>()
     let cursor: string | undefined
     do {
-      const page = await rpc.request<{ data?: Metadata[]; nextCursor?: unknown }>('thread/list', {
-        archived,
-        modelProviders: [provider],
-        limit: 100,
-        ...(cursor ? { cursor } : {}),
-      })
-      if (!Array.isArray(page.data) || page.data.some(t => typeof t.id !== 'string' || !t.id) || ids.size > 100_000) {
-        throw unavailable()
+      const loaded = catalog === 'loaded'
+      const page = await rpc.request<{ data?: unknown[]; nextCursor?: unknown }>(
+        loaded ? 'thread/loaded/list' : 'thread/list',
+        {
+          ...(!loaded ? { archived: catalog === 'archived', modelProviders: [provider] } : {}),
+          limit: 100,
+          ...(cursor ? { cursor } : {}),
+        },
+      )
+      if (
+        !Array.isArray(page.data) || page.data.length > 100 || ids.size + page.data.length > 100_000
+        || cursors.size >= 1000
+      ) throw unavailable()
+      for (const item of page.data) {
+        const id = loaded ? item : (item as Metadata | null)?.id
+        if (typeof id !== 'string' || !id) throw unavailable()
+        if (!ids.has(hash(id)) && loaded) {
+          const { thread } = await rpc.request<{ thread?: Metadata }>('thread/read', {
+            threadId: id,
+            includeTurns: false,
+          })
+          if (thread?.id !== id || typeof thread.modelProvider !== 'string') throw unavailable()
+          if (thread.modelProvider !== provider) continue
+        }
+        ids.add(hash(id))
       }
-      for (const thread of page.data) ids.add(hash(thread.id as string))
       if (page.nextCursor == null) break
       if (typeof page.nextCursor !== 'string' || !page.nextCursor || cursors.has(page.nextCursor)) throw unavailable()
       cursor = page.nextCursor

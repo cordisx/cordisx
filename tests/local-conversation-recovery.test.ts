@@ -35,6 +35,27 @@ const rpc = (
     method === 'thread/read' ? { thread } : method === 'thread/list' ? { data: [{ id: 'old' }] } : { data: servers },
 } as CodexAppServerRpc)
 describe('durable creation policy', () => {
+  it('includes loaded-only old sessions and rejects incomplete or cyclic catalog snapshots', async () => {
+    const list = {
+      request: async (method: string, p: { cursor?: string; threadId?: string }) =>
+        method === 'thread/read'
+          ? { thread: { id: p.threadId, modelProvider: 'native' } }
+          : method === 'thread/loaded/list'
+          ? p.cursor ? { data: ['empty'] } : { data: [], nextCursor: 'next' }
+          : { data: [] },
+    } as CodexAppServerRpc
+    const prior = await existingSessions(list, 'native')
+    const home = await createHome(), policies = new SessionMcpPolicies(home, 'provider')
+    await policies.prepare('/chosen', settings, ['toolbox'], [], prior)
+    expect(await policies.read('empty', rpc(false, metadata), 'native')).toBeUndefined()
+    await expect(policies.read('created-after-snapshot', rpc(false, metadata), 'native')).rejects.toThrow()
+    await policies.recordOrdinary('concurrent-confirmed-ordinary')
+    expect(await policies.read('concurrent-confirmed-ordinary', rpc(false, metadata), 'native')).toBeUndefined()
+    for (const bad of [{ data: [], nextCursor: 'cycle' }, { data: [{}] }, { data: null }]) {
+      const invalid = { request: async () => bad } as CodexAppServerRpc
+      await expect(existingSessions(invalid, 'native')).rejects.toThrow()
+    }
+  })
   it('blocks an orphan across downgrade, permits prior sessions, and explicitly recovers only the original marker', async () => {
     const home = await createHome(), before = new SessionMcpPolicies(home, 'provider')
     const marker = await before.prepare(
