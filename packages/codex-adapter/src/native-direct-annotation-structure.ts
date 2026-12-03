@@ -42,6 +42,8 @@ export function directAnnotationSubmission(plan: DirectAnnotationPlan): void {
         ||typeof globalThis.__cordisxNativeSubmitHook!=='function')return __cxDirect;
       const __cxSnapshot=globalThis.__cordisxNativeSubmissionAuthority?.snapshot?.();
       const __cxScope=__cxSnapshot?.scope,__cxThread=__cxScope?.threadId;
+      const __cxTarget=__cxScope?.targetId,__cxComposer=__cxScope?.composerId;
+      const __cxRenderer=__cxScope?.rendererGeneration,__cxNavigation=__cxScope?.navigationGeneration;
       const __cxMessageId=${message!.name}?.annotation?.anchor?.messageId;
       if(__cxSnapshot?.idle!==true||typeof __cxThread!=='string'||!__cxThread
         ||typeof __cxMessageId!=='string'||!__cxMessageId
@@ -54,9 +56,10 @@ export function directAnnotationSubmission(plan: DirectAnnotationPlan): void {
         promptOverride:false,continuationAvailable:false});
       const __cxLive=globalThis.__cordisxNativeSubmissionAuthority?.snapshot?.();
       if(__cxDecision?.allow!==true||__cxDecision.continuation!==void 0
-        ||__cxLive?.scope?.threadId!==__cxThread||__cxLive?.scope?.targetId!==__cxScope.targetId
-        ||__cxLive?.scope?.rendererGeneration!==__cxScope.rendererGeneration
-        ||__cxLive?.scope?.navigationGeneration!==__cxScope.navigationGeneration
+        ||__cxLive?.scope?.threadId!==__cxThread||__cxLive?.scope?.targetId!==__cxTarget
+        ||__cxLive?.scope?.composerId!==__cxComposer
+        ||__cxLive?.scope?.rendererGeneration!==__cxRenderer
+        ||__cxLive?.scope?.navigationGeneration!==__cxNavigation
         ||${current!.name}?.()===false||${message!.name}.isCurrent?.()!==true)
         throw new Error('Direct response annotation admission rejected');
       const __cxToken=__cxDecision.operationToken;

@@ -52,6 +52,7 @@ function setup(options: { hook?: (value: unknown) => Promise<unknown>; thread?: 
       targetId: 'own',
       rendererGeneration: 'doc',
       navigationGeneration: 1,
+      composerId: 'composer',
       threadId: options.thread ?? 'thread',
     },
     idle: options.idle ?? true,
@@ -121,5 +122,13 @@ describe('direct response annotation admission', () => {
     })
     expect(await h.submit()).toBe('rejected')
     expect(h.send).not.toHaveBeenCalled()
+    const changedComposer = setup({
+      hook: async () => {
+        changedComposer.snapshot.scope.composerId = 'replacement'
+        return { allow: true, operationToken: 'owned-operation-token' }
+      },
+    })
+    expect(await changedComposer.submit()).toBe('rejected')
+    expect(changedComposer.send).not.toHaveBeenCalled()
   })
 })
