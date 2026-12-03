@@ -48,6 +48,19 @@ function projectItem(value: unknown, fallback: number): CordisXTaskContentItem {
         .filter((entry): entry is string => typeof entry === 'string')
       return { id, kind: 'reasoning', ...(parts.length === 0 ? {} : { text: parts.join('\n') }) }
     }
+    case 'mcpToolCall':
+    case 'dynamicToolCall':
+    case 'fileChange':
+    case 'webSearch': {
+      const name =
+        [item.server, item.tool].filter(value => typeof value === 'string' && /^[a-zA-Z0-9_.:-]{1,128}$/u.test(value))
+          .join(' / ') || item.type
+      const state =
+        typeof item.status === 'string' && ['inProgress', 'completed', 'failed', 'declined'].includes(item.status)
+          ? item.status
+          : undefined
+      return { id, kind: 'tool', text: [name, state].filter(Boolean).join(' · ') }
+    }
     case 'commandExecution':
       return {
         id,

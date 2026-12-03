@@ -245,7 +245,10 @@ export async function install(
             }
             activeProviderRequests += 1
             try {
-              const value = await support.handleProviderBindingRequest(provider.fleet, request)
+              const value = await support.handleProviderBindingRequest(provider.fleet, request, {
+                source: 'codex',
+                isCurrent: () => !providerController?.signal.aborted,
+              })
               await support.sendProviderBindingResponse(session, { requestId, ok: true, value })
             } finally {
               activeProviderRequests -= 1

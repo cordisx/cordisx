@@ -90,6 +90,7 @@ export {
   UnavailablePlatformAdapter,
 } from './platform-projection-adapter.js'
 export interface CordisXPlatformServiceOptions {
+  readonly mutationSource?: CordisXPlatformMutationFence['source']
   readonly adapter: CordisXPlatformAdapter
   readonly broker: PermissionBroker
   readonly console?: PluginConsoleAspect
@@ -297,6 +298,12 @@ export class CordisXPlatformService extends Service implements CordisXPlatform {
     operation: (adapter: CordisXExactProviderAdapter) => Promise<Value>,
   ): Promise<Value> | undefined {
     return optionsFor(this).adapter.withExactProviderGeneration?.(providerId, operation)
+  }
+
+  private mutationFence(grant: AuthorizationGrant): CordisXPlatformMutationFence | undefined {
+    return grant.isCurrent
+      ? { isCurrent: grant.isCurrent, source: optionsFor(this).mutationSource ?? 'codex' }
+      : undefined
   }
 
   private async guarded<Value>(
@@ -587,7 +594,7 @@ export class CordisXPlatformService extends Service implements CordisXPlatform {
         model: input.model,
         cwd: normalizedCwd,
         ...(input.settings ? { settings: input.settings } : {}),
-      })
+      }, this.mutationFence(grant.value))
     )
     if (!created.ok) return created
     if (
@@ -596,7 +603,10 @@ export class CordisXPlatformService extends Service implements CordisXPlatform {
     ) return safeAdapterFailure()
     if (input.initialMessage === undefined) return { ok: true, value: completedCreation(created.value, input.settings) }
     const turn = await this.guarded(async () =>
-      await adapter.submitTurn({ session: created.value.ref, message: input.initialMessage as string })
+      await adapter.submitTurn(
+        { session: created.value.ref, message: input.initialMessage as string },
+        this.mutationFence(grant.value),
+      )
     )
     if (turn.ok) return { ok: true, value: { status: 'created', session: created.value, initialTurn: turn.value } }
     return {
@@ -662,7 +672,7 @@ export class CordisXPlatformService extends Service implements CordisXPlatform {
     }
     const scope = await this.ensureSessionScope(grant.value, input.session)
     if (!scope.ok) return scope
-    return await this.guarded(async () => await adapter.controlTask(input))
+    return await this.guarded(async () => await adapter.controlTask(input, this.mutationFence(grant.value)))
   }
 
   private async submitTurn(
@@ -705,7 +715,7 @@ export class CordisXPlatformService extends Service implements CordisXPlatform {
     }
     const scope = await this.ensureSessionScope(grant.value, input.session)
     if (!scope.ok) return scope
-    return await this.guarded(async () => await adapter.submitTurn(input))
+    return await this.guarded(async () => await adapter.submitTurn(input, this.mutationFence(grant.value)))
   }
 
   private async controlTurn(
@@ -755,6 +765,6 @@ export class CordisXPlatformService extends Service implements CordisXPlatform {
     }
     const scope = await this.ensureSessionScope(grant.value, input.session)
     if (!scope.ok) return scope
-    return await this.guarded(async () => await adapter.controlTurn(input))
+    return await this.guarded(async () => await adapter.controlTurn(input, this.mutationFence(grant.value)))
   }
 }

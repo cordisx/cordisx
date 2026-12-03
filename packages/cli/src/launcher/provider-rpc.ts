@@ -424,6 +424,7 @@ function scopedProvider(operation: ProviderRpcOperation, value: unknown): string
 export async function handleProviderBindingRequest(
   fleet: ProviderFleet,
   request: ProviderBindingRequest,
+  fence?: import('../renderer/platform/platform-service.js').CordisXPlatformMutationFence,
 ): Promise<unknown> {
   if (request.generation !== undefined) {
     const providerId = scopedProvider(request.operation, request.input)
@@ -437,13 +438,13 @@ export async function handleProviderBindingRequest(
         case 'tasks.read':
           return await adapter.readTask(request.input as Parameters<typeof adapter.readTask>[0])
         case 'tasks.create':
-          return await adapter.createTask(request.input as Parameters<typeof adapter.createTask>[0])
+          return await adapter.createTask(request.input as Parameters<typeof adapter.createTask>[0], fence)
         case 'tasks.control':
-          return await adapter.controlTask(request.input as Parameters<typeof adapter.controlTask>[0])
+          return await adapter.controlTask(request.input as Parameters<typeof adapter.controlTask>[0], fence)
         case 'turns.submit':
-          return await adapter.submitTurn(request.input as Parameters<typeof adapter.submitTurn>[0])
+          return await adapter.submitTurn(request.input as Parameters<typeof adapter.submitTurn>[0], fence)
         case 'turns.control':
-          return await adapter.controlTurn(request.input as Parameters<typeof adapter.controlTurn>[0])
+          return await adapter.controlTurn(request.input as Parameters<typeof adapter.controlTurn>[0], fence)
         default:
           throw new Error('Unsupported exact provider operation')
       }

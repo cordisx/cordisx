@@ -1,3 +1,4 @@
+import { projectTurns } from '../packages/cli/src/providers/local-turn-projection.js'
 import { describe, expect, it } from 'vitest'
 import { validCreationSettings } from '../packages/cli/src/platform-creation-settings.js'
 import {
@@ -123,4 +124,29 @@ it('confirms only a complete connected per-session catalog with the retained pos
       }]),
     ).toBe(false)
   }
+})
+
+it('shows actual tool events without projecting arguments, MCP results, or attachment paths', () => {
+  const turns = projectTurns([{
+    id: 't',
+    status: 'inProgress',
+    items: [
+      {
+        id: 'm',
+        type: 'mcpToolCall',
+        server: 'demo',
+        tool: 'echo',
+        status: 'failed',
+        arguments: { credential: 'hidden' },
+        result: 'secret',
+      },
+      { id: 'd', type: 'dynamicToolCall', tool: 'pending', status: 'inProgress' },
+      { id: 'u', type: 'userMessage', content: [{ type: 'localImage', path: '/private/file' }] },
+    ],
+  }])
+  expect(turns[0]?.items).toEqual([
+    { id: 'm', kind: 'tool', text: 'demo / echo · failed' },
+    { id: 'd', kind: 'tool', text: 'pending · inProgress' },
+    { id: 'u', kind: 'user-message' },
+  ])
 })

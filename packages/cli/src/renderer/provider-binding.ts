@@ -16,7 +16,11 @@ import type {
   CordisXTurnStart,
   CordisXTurnSubmitInput,
 } from '../contracts.js'
-import type { CordisXExactProviderAdapter, CordisXPlatformAdapter } from './platform.js'
+import type {
+  CordisXExactProviderAdapter,
+  CordisXPlatformAdapter,
+  CordisXPlatformMutationFence,
+} from './platform/platform-service.js'
 import type { CordisXExternalProviderAvailabilityStatus } from '../capability-availability-contracts.js'
 
 export interface CordisXAgentLoopLifecycleEvent {
@@ -141,15 +145,24 @@ export class BindingPlatformAdapter implements CordisXPlatformAdapter {
     const providers = await this.request<readonly CordisXExternalProviderAvailabilityStatus[]>('availability', {})
     const generation = providers.find(item => item.providerId === providerId && item.state === 'ready')?.generation
     if (!generation) throw new Error('Provider generation unavailable')
-    const result = async <T>(operation: string, input: unknown) => await this.result<T>(operation, input, generation)
+    const result = async <T>(
+      operation: string,
+      input: unknown,
+      fence?: CordisXPlatformMutationFence,
+    ): Promise<CordisXPlatformResult<T>> => {
+      if (fence && !fence.isCurrent()) {
+        return { ok: false, error: { code: 'permission-denied', message: 'Authorization expired before dispatch' } }
+      }
+      return await this.result<T>(operation, input, generation)
+    }
     return await operate({
       listModels: input => result('models.list', input),
       reviewMcpCatalog: input => result('mcp.review-catalog', input),
       readTask: input => result('tasks.read', input),
-      createTask: input => result('tasks.create', input),
-      controlTask: input => result('tasks.control', input),
-      submitTurn: input => result('turns.submit', input),
-      controlTurn: input => result('turns.control', input),
+      createTask: (input, fence) => result('tasks.create', input, fence),
+      controlTask: (input, fence) => result('tasks.control', input, fence),
+      submitTurn: (input, fence) => result('turns.submit', input, fence),
+      controlTurn: (input, fence) => result('turns.control', input, fence),
     })
   }
 

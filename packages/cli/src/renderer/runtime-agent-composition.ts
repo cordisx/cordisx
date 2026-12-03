@@ -574,6 +574,7 @@ export const runRuntimeStage4077 = async (runtimeScope: RuntimeClosureScope, sig
       runtimeScope.configuration()!.subscribe(runtimeScope.notifyFrom()!('configuration')),
     )
     runtimeScope.platformFiber = runtimeScope.ctx.plugin(CordisXPlatformService, {
+      mutationSource: runtimeScope.metadata()!.hostKind === 'standalone' ? 'web' : 'codex',
       adapter: runtimeScope.platformAdapter()!,
       broker: runtimeScope.broker()!,
       console: runtimeScope.pluginConsole()!,

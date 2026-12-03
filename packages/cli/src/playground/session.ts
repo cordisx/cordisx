@@ -782,7 +782,12 @@ export async function createPlaygroundSession(
         requestId = request.requestId
         activeProviderRequests += 1
         try {
-          return { requestId, ok: true, value: await handleProviderBindingRequest(active.providerFleet, request) }
+          const owner = active
+          const value = await handleProviderBindingRequest(active.providerFleet, request, {
+            source: 'web',
+            isCurrent: () => active === owner,
+          })
+          return { requestId, ok: true, value }
         } finally {
           activeProviderRequests -= 1
         }
