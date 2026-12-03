@@ -1,5 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto'
-import { mkdir } from 'node:fs/promises'
+import { channelClaudeEffort } from '../launcher/channel-acp-effort.js'
+import { acquireAcpOwner } from './local-acp-owner.js'
 import path from 'node:path'
 import type {
   CordisXModelDescriptor,
@@ -11,12 +12,10 @@ import type {
   CordisXTurnControlOutcome,
   CordisXTurnProjection,
 } from '../contracts.js'
-import { createDefaultHomeConfig } from '../config/home-config.js'
 import { ChannelAcpSessions } from '../launcher/channel-acp-sessions.js'
 import { AGY_NATIVE_PROVIDER, probeAgyNativeModels } from '../launcher/channel-agy-native.js'
 import { ChannelConversationStore } from '../launcher/channel-conversation-store.js'
 import type { ChannelExternalSession } from '../launcher/channel-external-records.js'
-import { acquireKernelOperationLock } from '../launcher/kernel-operation-lock.js'
 import type { ConfigureIdleModelV1 } from '../platform-creation-settings.js'
 import type { LocalPlatformRuntimeConfig, ProviderConnection } from './contracts.js'
 
@@ -40,34 +39,16 @@ export class LocalAcpProvider implements ProviderConnection {
   readonly providerId = 'agy-local'
   readonly generation = randomUUID()
   private readonly lifetime = new AbortController()
-  private readonly runtime: ChannelAcpSessions
   private discovery?: { expires: number; result: ReturnType<typeof probeAgyNativeModels> }
   private constructor(
     private readonly store: ChannelConversationStore,
+    private readonly runtime: ChannelAcpSessions,
     private readonly release: () => Promise<void>,
     private readonly env: NodeJS.ProcessEnv,
-  ) {
-    this.runtime = new ChannelAcpSessions({
-      store,
-      env,
-      config: async () => createDefaultHomeConfig(),
-      onDispatch: () => {},
-      platformToolPolicy: 'deny-requests',
-    })
-  }
+  ) {}
   static async open(config: LocalPlatformRuntimeConfig, env: NodeJS.ProcessEnv) {
-    await mkdir(config.stateDirectory, { recursive: true, mode: 0o700 })
-    const release = await acquireKernelOperationLock(path.join(config.stateDirectory, 'provider.mutex'))
-    try {
-      return new LocalAcpProvider(
-        await ChannelConversationStore.open(path.join(config.stateDirectory, 'sessions.json')),
-        release,
-        env,
-      )
-    } catch (error) {
-      await release()
-      throw error
-    }
+    const owner = await acquireAcpOwner(config.stateDirectory, env)
+    return new LocalAcpProvider(owner.store, owner.runtime, owner.release, env)
   }
   status() {
     return {
@@ -88,7 +69,11 @@ export class LocalAcpProvider implements ProviderConnection {
   }
   private async catalog() {
     if (this.discovery && this.discovery.expires > Date.now()) return await this.discovery.result
-    const result = probeAgyNativeModels({ env: this.env, beforeEffect: async () => this.current() })
+    const result = probeAgyNativeModels({
+      platformEfforts: true,
+      env: this.env,
+      beforeEffect: async () => this.current(),
+    })
     this.discovery = { expires: Date.now() + 60_000, result }
     try {
       return await result
@@ -109,15 +94,21 @@ export class LocalAcpProvider implements ProviderConnection {
           hostId: 'agy-local',
           label: m.label,
           isDefault: m.id === catalog.defaultModelId,
-          features: ['text', 'configure-idle-model/v1', 'interrupt-only/v1'],
+          features: [
+            'text',
+            'configure-idle-model/v1',
+            'interrupt-only/v1',
+            ...(catalog.efforts?.[m.id]?.length
+              ? ['creation-settings/v1', ...catalog.efforts[m.id]!.map(e => 'reasoning-effort/' + e)]
+              : []),
+          ],
         })),
       }
     } catch {
       return fail('adapter-unavailable', 'AGY did not return a usable model catalog')
     }
   }
-  private summary(s: ChannelExternalSession): CordisXSessionSummary {
-    const first = Object.values(this.store.snapshot().externalTurns ?? {}).find(t => t.sessionId === s.id)?.inputText
+  private summary(s: ChannelExternalSession, first?: string): CordisXSessionSummary {
     return {
       contract: 'cordisx.platform-session/v1',
       schemaVersion: 1,
@@ -130,11 +121,17 @@ export class LocalAcpProvider implements ProviderConnection {
     }
   }
   async listSessions(input: Parameters<ProviderConnection['listSessions']>[0]) {
-    const rows = Object.values(this.store.snapshot().externalSessions ?? {}).reverse().map(s => this.summary(s)).filter(
-      s =>
-        (!input.cwd || s.cwd === input.cwd)
-        && (!input.searchTerm || (s.title ?? '').toLowerCase().includes(input.searchTerm.toLowerCase())),
-    )
+    const snapshot = this.store.snapshot()
+    const titles = new Map<string, string>()
+    for (const turn of Object.values(snapshot.externalTurns ?? {})) {
+      if (turn.inputText && !titles.has(turn.sessionId)) titles.set(turn.sessionId, turn.inputText)
+    }
+    const rows = Object.values(snapshot.externalSessions ?? {}).reverse().map(s => this.summary(s, titles.get(s.id)))
+      .filter(
+        s =>
+          (!input.cwd || s.cwd === input.cwd)
+          && (!input.searchTerm || (s.title ?? '').toLowerCase().includes(input.searchTerm.toLowerCase())),
+      )
     const start = input.cursor ? rows.findIndex(s => s.ref.remoteSessionId === input.cursor) + 1 : 0
     if (input.cursor && !start) return fail('invalid-request', 'The catalog cursor expired')
     const page = rows.slice(start, start + (input.limit ?? 40))
@@ -151,7 +148,8 @@ export class LocalAcpProvider implements ProviderConnection {
   ): Promise<CordisXPlatformResult<CordisXSessionProjection>> {
     const s = ref.providerId === this.providerId ? this.runtime.record(ref.remoteSessionId) : undefined
     if (!s) return fail('task-not-found', 'This runtime does not own the session')
-    const turns = Object.values(this.store.snapshot().externalTurns ?? {}).filter(t => t.sessionId === s.id).map(
+    const records = Object.values(this.store.snapshot().externalTurns ?? {}).filter(t => t.sessionId === s.id)
+    const turns = records.map(
       (t): CordisXTurnProjection => {
         const text = t.text ?? this.runtime.liveOutput(s.id, t.id)
         const running = t.state === 'dispatching' || t.state === 'running'
@@ -173,11 +171,14 @@ export class LocalAcpProvider implements ProviderConnection {
         }
       },
     )
-    return { ok: true, value: { ...this.summary(s), turns } }
+    return { ok: true, value: { ...this.summary(s, records.find(t => t.inputText)?.inputText), turns } }
   }
   async createSession(input: Parameters<ProviderConnection['createSession']>[0], before?: () => boolean) {
     if (
-      input.model.providerId !== this.providerId || !path.isAbsolute(input.cwd) || input.settings
+      input.model.providerId !== this.providerId || !path.isAbsolute(input.cwd)
+      || input.settings
+        && (!input.settings.reasoningEffort || input.settings.disableMcp || input.settings.disableTools
+          || input.settings.reviewMcp)
       || input.developerInstructions || input.effort || input.approvalPolicy
     ) return unavailable()
     const catalog = await this.listModels()
@@ -185,11 +186,21 @@ export class LocalAcpProvider implements ProviderConnection {
     if (!catalog.value.some(m => m.ref.modelId === input.model.modelId)) {
       return fail('invalid-model', 'AGY no longer advertises the model')
     }
+    const effort = input.settings?.reasoningEffort
+    if (
+      effort
+      && (!channelClaudeEffort(effort)
+        || !catalog.value.find(m => m.ref.modelId === input.model.modelId)?.features?.includes(
+          'reasoning-effort/' + effort,
+        ))
+    ) return fail('invalid-request', 'The selected model does not offer that thought level')
     const current = () => this.current(before)
     const result = await this.runtime.prepareSwitch({
+      platformOwned: true,
       runtime: 'agy',
       providerId: AGY_NATIVE_PROVIDER,
       model: input.model.modelId,
+      ...(channelClaudeEffort(effort) ? { effort } : {}),
       cwd: input.cwd,
       operationId: randomUUID(),
       allowed: async () => current(),
@@ -198,7 +209,15 @@ export class LocalAcpProvider implements ProviderConnection {
     })
     const s = result.state === 'prepared' ? this.runtime.record(result.sessionId) : undefined
     return s
-      ? { ok: true as const, value: this.summary(s) }
+      ? {
+        ok: true as const,
+        value: {
+          ...this.summary(s),
+          ...(effort
+            ? { creationSettingsStatus: s.effort === effort ? 'applied' as const : 'unconfirmed' as const }
+            : {}),
+        },
+      }
       : fail('adapter-failure', 'AGY creation could not be confirmed')
   }
   async configureModel(
@@ -207,18 +226,32 @@ export class LocalAcpProvider implements ProviderConnection {
   ): Promise<CordisXPlatformResult<CordisXTaskControlOutcome>> {
     const c = await this.readSession(input.session)
     if (!c.ok) return c
-    if (input.effort || c.value.model.modelId !== input.expectedModelId || c.value.state !== 'active') {
+    if (
+      input.effort && !channelClaudeEffort(input.effort) || c.value.model.modelId !== input.expectedModelId
+      || c.value.state !== 'active'
+    ) {
       return fail('invalid-request', 'AGY cannot apply the requested settings')
     }
     const result = await this.runtime.select(
       input.session.remoteSessionId,
-      { providerId: AGY_NATIVE_PROVIDER, model: input.modelId },
+      {
+        providerId: AGY_NATIVE_PROVIDER,
+        model: input.modelId,
+        ...(channelClaudeEffort(input.effort) ? { effort: input.effort } : {}),
+      },
       async () => this.current(before),
       () => this.current(before),
     )
     const s = this.runtime.record(input.session.remoteSessionId)
-    return result.status === 'selected' && s?.model === input.modelId
-      ? { ok: true, value: { action: 'configure-model-v1', session: this.summary(s) } }
+    return result.status === 'selected' && s?.model === input.modelId && (!input.effort || s.effort === input.effort)
+      ? {
+        ok: true,
+        value: {
+          action: 'configure-model-v1',
+          session: this.summary(s),
+          ...(input.effort ? { effort: input.effort } : {}),
+        },
+      }
       : fail('adapter-failure', 'AGY model change could not be confirmed')
   }
   async controlSession(
@@ -297,10 +330,6 @@ export class LocalAcpProvider implements ProviderConnection {
   }
   async close() {
     this.lifetime.abort()
-    try {
-      await this.runtime.close()
-    } finally {
-      await this.release()
-    }
+    await this.release()
   }
 }

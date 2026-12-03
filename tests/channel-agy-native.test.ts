@@ -3,6 +3,8 @@ import { chmod, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { createDefaultHomeConfig } from '../packages/cli/src/config/home-config.js'
+import { acquireAcpOwner } from '../packages/cli/src/providers/local-acp-owner.js'
+import { LocalAcpProvider, localPlatformRuntime } from '../packages/cli/src/providers/local-acp-provider.js'
 import { ChannelAcpWorker } from '../packages/cli/src/launcher/channel-acp-worker.js'
 import {
   AGY_NATIVE_PROVIDER,
@@ -23,10 +25,11 @@ const trace = data => fs.appendFileSync(path.join(home, 'trace'), JSON.stringify
 trace({args:process.argv.slice(2), gateway:!!process.env.AGY_LLM_GATEWAY_API_KEY,
   geminiHome:!!process.env.GEMINI_HOME, otherKey:!!process.env.UNRELATED_KEY,
   proxy:process.env.HTTPS_PROXY, nodeProxy:process.env.NODE_USE_ENV_PROXY});
-let current = 'model-a';
+let current = 'model-a', effort = 'low';
 const options = () => [
   {id:'model',type:'select',currentValue:current,options:JSON.parse(fs.readFileSync(path.join(home,'models'),'utf8'))},
-  {id:'mode',type:'select',currentValue:'default',options:[{value:'default',name:'Default'}]}
+  {id:'mode',type:'select',currentValue:fs.existsSync(path.join(home,'wrong-mode')) && effort==='high'?'auto':'default',options:[{value:'default',name:'Default'}]},
+  {id:'thought_level',type:'select',currentValue:effort,options:(current==='model-a'?['low']:['low','high']).map(value=>({value}))}
 ];
 readline.createInterface({input:process.stdin}).on('line', line => {
   const request=JSON.parse(line); trace({method:request.method});
@@ -39,7 +42,9 @@ readline.createInterface({input:process.stdin}).on('line', line => {
     console.log(JSON.stringify({jsonrpc:'2.0',id:request.id,error:{code:-32000,message:'auth expired'}})); return;
   }
   if (request.method==='session/new' || request.method==='session/load') result={sessionId:'test-session',configOptions:options()};
-  if (request.method==='session/set_config_option') { current=request.params.value; result={configOptions:options()}; }
+  if (request.method==='session/set_config_option') { if(request.params.configId==='model') current=request.params.value;
+    if(request.params.configId==='thought_level' && !fs.existsSync(path.join(home,'ignore-effort'))) effort=request.params.value;
+    result={configOptions:options()}; }
   if (request.method==='session/prompt') {
     console.log(JSON.stringify({jsonrpc:'2.0',method:'session/update',params:{sessionId:'test-session',
       update:{sessionUpdate:'agent_message_chunk',content:{type:'text',text:'fixture reply'}}}}));
@@ -280,3 +285,82 @@ it('switches a Channel to native AGY and delivers a later message without Codex 
     await f.close()
   }
 }, 30_000)
+
+it('keeps Platform model effort, permissions and duplicate Fleet generations separate from Channel', async () => {
+  const f = await fixture()
+  const config = localPlatformRuntime('profile', path.join(f.root, 'composition'), f.root)
+  const first = await LocalAcpProvider.open(config, f.env)
+  const second = await LocalAcpProvider.open(config, f.env)
+  try {
+    expect(first.generation).not.toBe(second.generation)
+    const catalog = await first.listModels()
+    if (!catalog.ok) throw new Error('expected catalog')
+    expect(catalog.value[0]?.features).not.toContain('reasoning-effort/high')
+    expect(catalog.value[1]?.features).toContain('reasoning-effort/high')
+    const create = await first.createSession({
+      cwd: f.root,
+      model: { providerId: 'agy-local', modelId: 'model-b' },
+      settings: { contract: 'cordisx.platform-creation-settings/v1', schemaVersion: 1, reasoningEffort: 'high' },
+    })
+    if (!create.ok) throw new Error('expected session')
+    expect(create.value.creationSettingsStatus).toBe('applied')
+    expect((await second.readSession({ ...create.value.ref, providerId: 'channel' })).ok).toBe(false)
+    await expect(acquireAcpOwner(config.stateDirectory, { ...f.env, HTTPS_PROXY: 'http://localhost:1' })).rejects
+      .toThrow('identity changed')
+    await first.close()
+    const sent = await second.submitTurn({ session: create.value.ref, message: 'synthetic' })
+    if (!sent.ok) throw new Error('expected turn')
+    await vi.waitFor(async () => {
+      const read = await second.readSession(create.value.ref)
+      expect(read.ok && read.value.turns.at(-1)?.state).toBe('completed')
+    })
+    expect(
+      (await second.controlTurn({
+        session: { ...create.value.ref, providerId: 'channel' },
+        turnId: sent.value.turnId,
+        action: 'interrupt',
+      })).ok,
+    ).toBe(false)
+    await second.close()
+    const next = await LocalAcpProvider.open(config, f.env)
+    try {
+      expect((await next.readSession(create.value.ref)).ok).toBe(true)
+    } finally {
+      await next.close()
+    }
+  } finally {
+    await first.close()
+    await second.close()
+    await f.close()
+  }
+})
+
+it.each(['ignore-effort', 'wrong-mode'])(
+  'rejects an unconfirmed Platform effort or permission-mode change (%s)',
+  async flag => {
+    const f = await fixture()
+    try {
+      await writeFile(path.join(f.root, flag), '')
+      const worker = await ChannelAcpWorker.start({
+        runtime: 'agy',
+        providerId: AGY_NATIVE_PROVIDER,
+        model: 'model-b',
+        effort: 'high',
+        isolatedPlatform: true,
+        config: createDefaultHomeConfig(),
+        cwd: f.root,
+        env: f.env,
+        handlers: { update: () => {} },
+      })
+      try {
+        await expect(worker.create(f.root)).rejects.toThrow(
+          flag === 'ignore-effort' ? 'ACP_EFFORT_READBACK_MISMATCH' : 'ACP_PERMISSION_MODE_MISMATCH',
+        )
+      } finally {
+        await worker.close()
+      }
+    } finally {
+      await f.close()
+    }
+  },
+)

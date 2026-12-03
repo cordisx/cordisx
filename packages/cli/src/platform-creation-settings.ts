@@ -1,13 +1,6 @@
-/** A create-time restriction. Clients cannot add servers, change credentials or grant tool execution. */
-export interface CordisXCreationSettingsV1 {
-  readonly contract: 'cordisx.platform-creation-settings/v1'
-  readonly schemaVersion: 1
-  readonly reasoningEffort?: string
-  readonly reviewMcp?: true
-  readonly disableTools?: readonly { readonly server: string; readonly tools: readonly string[] }[]
-  readonly disableMcp?: 'configured' | readonly string[]
-}
-
+import type { PlatformCreationSettingsV1 as CordisXCreationSettingsV1 } from '@cordisx/protocol/platform-creation-settings/v1'
+import type { PlatformModelChangeV1 as ConfigureIdleModelV1 } from '@cordisx/protocol/platform-model-change/v1'
+export type { ConfigureIdleModelV1, CordisXCreationSettingsV1 }
 export interface HostMcpReviewEntry {
   readonly name: string
   readonly transport: 'stdio' | 'http' | 'unknown'
@@ -79,13 +72,6 @@ export function completedCreation<T extends object>(value: T, requested?: Cordis
   }
 }
 
-export interface ConfigureIdleModelV1 {
-  readonly action: 'configure-model-v1'
-  readonly session: { readonly providerId: string; readonly remoteSessionId: string }
-  readonly expectedModelId: string
-  readonly modelId: string
-  readonly effort?: string
-}
 export function isConfigureIdleModel(v: unknown): v is ConfigureIdleModelV1 {
   if (!v || typeof v !== 'object' || Array.isArray(v)) return false
   const row = v as Record<string, unknown>, session = row.session as Record<string, unknown> | undefined

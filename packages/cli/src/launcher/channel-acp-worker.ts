@@ -52,6 +52,7 @@ export class ChannelAcpWorker {
     private readonly capabilities: Record<string, unknown>,
     private readonly mcpServers: Awaited<ReturnType<typeof channelAcpMcp>>,
     private readonly cleanup: () => Promise<void>,
+    private readonly isolatedPlatform = false,
   ) {}
 
   static async start(input: {
@@ -270,6 +271,7 @@ export class ChannelAcpWorker {
           capabilities,
           mcpServers,
           cleanup,
+          input.isolatedPlatform === true,
         )
       } catch (error) {
         await transport.close()
@@ -331,11 +333,16 @@ export class ChannelAcpWorker {
       current = mode(options)
     }
     options = await applyChannelAcpEffort({
+      platformThoughtLevel: this.isolatedPlatform,
       runtime: this.runtime,
       effort: this.effort,
       options,
       set: value =>
-        this.transport.request('session/set_config_option', { sessionId, configId: 'effort', value }, 15_000),
+        this.transport.request('session/set_config_option', {
+          sessionId,
+          configId: this.isolatedPlatform ? 'thought_level' : 'effort',
+          value,
+        }, 15_000),
     })
     current = mode(options)
     if (

@@ -164,3 +164,24 @@ it('keeps Claude effort and unknown effects across restart and fences an older s
     await rm(root, { recursive: true, force: true })
   }
 })
+
+it('admits AGY thought levels only in the separate Platform store and preserves Channel v4/v5 semantics', () => {
+  const session = {
+    id: sessionId,
+    runtime: 'agy',
+    providerId: 'native:agy',
+    model: 'fixture',
+    cwd: '/demo',
+    nativeId: 'n',
+    state: 'ready',
+  }
+  const parse = (row: typeof session & { effort?: string }, version: number, platform = false) =>
+    parseChannelExternalRecords({ [sessionId]: row }, {}, version, platform)
+  for (const version of [4, 5]) expect(() => parse(session, version)).not.toThrow()
+  const restricted = { ...session, effort: 'low' }
+  expect(() => parse(restricted, 5, true)).not.toThrow()
+  expect(() => parse(restricted, 4, true)).toThrow()
+  expect(() => parse(restricted, 5)).toThrow()
+  expect(() => parse({ ...restricted, runtime: 'dsh' }, 5, true)).toThrow()
+  expect(() => parse({ ...restricted, runtime: 'claude-code' }, 5)).not.toThrow()
+})

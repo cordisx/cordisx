@@ -33,15 +33,9 @@ import {
 import type { CordisXExactProviderAdapter, CordisXPlatformAdapter } from '../renderer/platform.js'
 import { withExactProviderGeneration } from './fleet-exact-provider.js'
 import { ProviderAdapterRegistry } from '../renderer/provider-registry.js'
-import { LocalAcpProvider } from './local-acp-provider.js'
-import { LocalCodexProviderAdapter } from './local-codex-adapter.js'
+import { openNativeProviders } from './fleet-native-providers.js'
 import { type CodexAppServerOptions, type CodexAppServerRpc, startLocalCodexAppServer } from './codex-app-server.js'
-import type {
-  CodexProviderConfig,
-  LocalCodexProviderConfig,
-  ProviderConnection,
-  ProviderLifecycleSignal,
-} from './contracts.js'
+import type { CodexProviderConfig, ProviderConnection, ProviderLifecycleSignal } from './contracts.js'
 import { type AgentLoopInFlight, runFleetAgentLoopTransaction } from './fleet-agent-loop-transaction.js'
 import { CURRENT_CONNECTION_UNAVAILABLE, FLEET_CAPABILITIES } from './fleet-capabilities.js'
 import {
@@ -112,54 +106,26 @@ export class ProviderFleet implements CordisXPlatformAdapter {
     const fleet = new ProviderFleet(options)
     const start = fleet.startServer
     const sourceRegistry = fleet.registry
-    await Promise.all(
-      configs.filter((config): config is LocalCodexProviderConfig => (
-        config.enabled && config.kind === 'local-codex'
-      )).map(async config => {
-        fleet.names.set(config.id, config.displayName)
-        try {
-          // Local Fleet reads complete turn history and requests the corresponding native history mode.
-          const server = await start(config, { ...options.appServer, experimentalApi: true })
-          const adapter = new LocalCodexProviderAdapter(config, server)
-          fleet.registry.register({
-            providerId: config.id,
-            generation: adapter.generation,
-            adapter,
-            dispose: async () => await adapter.close(),
-          })
-          const disposeLifecycle = adapter.subscribeLifecycle?.(event =>
-            fleet.observeLifecycle(sourceRegistry, adapter.generation, event)
-          )
-          if (disposeLifecycle !== undefined) fleet.lifecycleDisposers.set(config.id, disposeLifecycle)
-        } catch {
-          fleet.failures.set(config.id, {
-            code: 'adapter-unavailable',
-            message: `${
-              config.kind === 'local-codex' ? 'Local Codex' : 'External provider'
-            } ${config.id} is unavailable`,
-            retryable: true,
-          })
-        }
-      }),
-    )
-    for (const config of configs) {
-      if (config.kind !== 'local-acp') continue
+    for (const { config, adapter } of await openNativeProviders(configs, start, options.appServer)) {
       fleet.names.set(config.id, config.displayName)
-      try {
-        const adapter = await LocalAcpProvider.open(config, { ...process.env, ...options.appServer?.environment })
-        fleet.registry.register({
-          providerId: config.id,
-          generation: adapter.generation,
-          adapter,
-          dispose: () => adapter.close(),
-        })
-      } catch {
+      if (!adapter) {
         fleet.failures.set(config.id, {
           code: 'adapter-unavailable',
-          message: 'The AGY session store is unavailable',
+          message: `Runtime ${config.id} is unavailable`,
           retryable: true,
         })
+        continue
       }
+      fleet.registry.register({
+        providerId: config.id,
+        generation: adapter.generation,
+        adapter,
+        dispose: () => adapter.close(),
+      })
+      const unsubscribe = adapter.subscribeLifecycle?.(event =>
+        fleet.observeLifecycle(sourceRegistry, adapter.generation, event)
+      )
+      if (unsubscribe) fleet.lifecycleDisposers.set(config.id, unsubscribe)
     }
     return fleet
   }
@@ -851,6 +817,11 @@ export class ProviderFleet implements CordisXPlatformAdapter {
     })
     let replacementLifecycleDisposers: Map<string, () => void> | undefined
     try {
+      const missing = configs.find(c =>
+        c.enabled && c.kind === 'local-acp'
+        && this.generationFor(c.id) !== 'retired' && replacement.generationFor(c.id) === 'retired'
+      )
+      if (missing) throw new Error('Active Platform runtime could not be staged')
       await prepare?.(replacement)
       replacementLifecycleDisposers = this.subscribeRegistryLifecycle(replacement.registry)
     } catch (error) {

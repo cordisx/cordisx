@@ -219,16 +219,7 @@ export interface CordisXSessionProjection extends CordisXSessionSummary {
   readonly turns: readonly CordisXTurnProjection[]
 }
 
-export interface CordisXPlatformInputReceiptV1 {
-  readonly contract: 'cordisx.platform-input-receipt/v1'
-  readonly schemaVersion: 1
-  readonly inputId: string
-  readonly session: CordisXPlatformSessionRef
-  readonly turnId: string
-  readonly action: 'submit' | 'steer'
-  readonly status: 'accepted'
-  readonly expectedItemId?: string
-}
+export type CordisXPlatformInputReceiptV1 = import('@cordisx/protocol/platform-input-receipt/v1').PlatformInputReceiptV1
 
 export interface CordisXTurnStart {
   readonly inputReceipt?: CordisXPlatformInputReceiptV1
