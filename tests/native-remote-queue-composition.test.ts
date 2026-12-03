@@ -19,6 +19,7 @@ it('binds a live remote selection through the real CDP queue composition', async
   let nativeModel = selection.model
   let activeTurnId: string | undefined
   let owner = { id: 'synthetic-owner', generation: 'synthetic-generation' }
+  let modelAvailable = true
   let released = 0
   let borrowed = false
   let preparedLeases = 0
@@ -82,7 +83,7 @@ it('binds a live remote selection through the real CDP queue composition', async
     source: id => id === selection.providerId ? 'remote' : undefined,
     validate: async value => {
       await waitReplay('selection')
-      return value.providerId === selection.providerId && value.model === selection.model
+      return modelAvailable && value.providerId === selection.providerId && value.model === selection.model
     },
   })
   try {
@@ -121,7 +122,7 @@ it('binds a live remote selection through the real CDP queue composition', async
     const pending = authority.reserve(request)
     void pending.catch(() => undefined)
     try {
-      await vi.waitFor(() => expect([...replayStarted].sort()).toEqual(['binding', 'route', 'selection']))
+      await vi.waitFor(() => expect([...replayStarted].sort()).toEqual(['binding', 'route']))
       owner = { ...owner, generation: 'changed-during-check' }
     } finally {
       gateReplay = false
@@ -129,6 +130,9 @@ it('binds a live remote selection through the real CDP queue composition', async
     }
     await expect(pending).rejects.toThrow('Queue authority unavailable')
     owner = { ...owner, generation: 'synthetic-generation' }
+    modelAvailable = false
+    await expect(authority.reserve(request)).rejects.toThrow('Queue authority unavailable')
+    modelAvailable = true
     await expect(authority.reserve(request)).resolves.toMatchObject({ selection })
     await expect(authority.authorize(request.requestId)).resolves.toBe(true)
     await authority.complete(request.requestId)

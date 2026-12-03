@@ -477,7 +477,6 @@ export class NativeQueueAuthority {
         serviceFingerprint: expected.serviceFingerprint,
         expiresAt,
       })
-      await this.#checkIssued(scope, expected)
       await this.#validateLease(lease, expected.picked, expected.owner, expected.serviceFingerprint)
       if (Date.now() >= expected.expiresAt || Date.now() >= expiresAt) throw unavailable()
       issued = { ticket, expiresAt }

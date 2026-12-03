@@ -35,6 +35,7 @@ function fixture() {
     disposed: [] as number[],
     cleanupReports: 0,
     beforePrepare: undefined as undefined | (() => Promise<void>),
+    beforeValidate: undefined as undefined | (() => Promise<void>),
     beforeRead: undefined as undefined | (() => Promise<void>),
     beforeReplay: undefined as undefined | (() => Promise<void>),
   }
@@ -53,7 +54,10 @@ function fixture() {
         privateConfig: { apiKey: 'private-credential', endpoint: 'private-endpoint', leaseId: id },
       }
     },
-    validateLease: async () => state.validLease,
+    validateLease: async () => {
+      await state.beforeValidate?.()
+      return state.validLease
+    },
     disposeLease: async (lease: { id: number }) => {
       state.disposed.push(lease.id)
     },
@@ -349,6 +353,30 @@ describe('native queue authority', () => {
       expect(state.disposed).toHaveLength(state.serial)
     },
   )
+
+  it('rejects a turn change while the bound ticket is being finalized', async () => {
+    const { state, create } = fixture()
+    state.thread.idle = false
+    state.thread.activeTurnId = 'turn-a'
+    const authority = create()
+    const { admission } = await authority.prepare(scope, { kind: 'steer', threadId, textDigest, payloadDigest })
+    const pendingValidation = gate()
+    let validations = 0
+    state.beforeValidate = async () => {
+      if (++validations === 2) await pendingValidation.wait()
+    }
+    const binding = authority.bind(scope, admission, threadId, queueId, payloadDigest, textDigest)
+    void binding.catch(() => undefined)
+    try {
+      await pendingValidation.started
+      state.thread.activeTurnId = 'turn-b'
+    } finally {
+      pendingValidation.release()
+    }
+    await expect(binding).rejects.toThrow('unavailable')
+    await authority.close()
+    expect(state.disposed).toHaveLength(state.serial)
+  })
 
   it('rejects a row whose text differs from the original queue action', async () => {
     const authority = fixture().create()

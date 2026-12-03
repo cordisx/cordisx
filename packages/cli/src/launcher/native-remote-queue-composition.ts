@@ -91,12 +91,13 @@ export function nativeRemoteQueueComposition(input: {
           input.source(selection.providerId) !== 'remote' || !sameOwner(remote.queueOwner(selection), owner)
           || !cdp.queueReplayAllowed(threadId, selection)
         ) return false
-        const [validSelection, route, binding] = await Promise.all([
-          input.validate(selection).catch(() => false),
+        // Queue authority refreshes the selected owner after this replay check;
+        // the bound lease renewal already validates its model and service.
+        const [route, binding] = await Promise.all([
           control.remoteThreadRoute(threadId, selection.providerId).catch(() => false),
           bound().catch(() => false),
         ])
-        return validSelection && route && binding && input.source(selection.providerId) === 'remote'
+        return route && binding && input.source(selection.providerId) === 'remote'
           && sameOwner(remote.queueOwner(selection), owner) && cdp.queueReplayAllowed(threadId, selection)
           && await control.remoteThreadRoute(threadId, selection.providerId)
       },
