@@ -3,6 +3,18 @@ import type { ChannelNativeSessions } from './channel-native-sessions.js'
 import { parseChannelConversationPolicy } from './channel-conversation-policy.js'
 import type { ChannelConversationStore } from './channel-conversation-store.js'
 import { isChannelExternalSession } from './channel-external-records.js'
+import type { ChannelEventRef } from '@cordisx/channel-runtime'
+import { sameConversation } from './channel-conversation-refs.js'
+import { channelDispatchAllowed } from './channel-group-access.js'
+
+export function channelCommandStatus(state: ChannelConversationState, event: ChannelEventRef) {
+  return JSON.stringify({
+    bindings: Object.values(state.bindings).filter(binding => sameConversation(binding.channel, event))
+      .map(({ sessionId, state, mode }) => ({ sessionId, state, mode })),
+    enabled: state.policy.enabled,
+    messagesAllowed: channelDispatchAllowed(state, event),
+  })
+}
 
 export async function channelPolicySet(store: ChannelConversationStore, value: unknown, expectedRevision: number) {
   const policy = parseChannelConversationPolicy(value)

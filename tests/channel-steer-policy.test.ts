@@ -3,7 +3,9 @@ import { mkdtemp, rm } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import {
+  channelGoalSource,
   channelSteerParent,
+  claimChannelGoalSteer,
   claimChannelSteer,
   reconcileChannelJob,
 } from '../packages/cli/src/launcher/channel-conversation-steer.js'
@@ -56,6 +58,29 @@ function fixture() {
   } as unknown as ChannelConversationState
   return { state, event }
 }
+it('claims an automatic goal turn using the preceding Channel sender, then steers later inputs in order', () => {
+  const { state } = fixture()
+  state.jobs.parent!.state = 'completed'
+  expect(channelGoalSource(state, 'first')?.id).toBe('parent')
+  expect(claimChannelGoalSteer(state, 'second', 'goal-turn')).toBeUndefined()
+  expect(claimChannelGoalSteer(state, 'first', 'goal-turn', 'parent')?.id).toBe('goal-turn:goal-turn')
+  expect(state.jobs.first).toMatchObject({ state: 'dispatching', steeredInto: 'goal-turn' })
+  expect(claimChannelGoalSteer(state, 'first', 'goal-turn')).toBeUndefined()
+  state.jobs.first!.state = 'running'
+  expect(claimChannelSteer(state, 'second')?.turnId).toBe('goal-turn')
+})
+it('does not adopt a goal from a different principal or past an unresolved sibling', () => {
+  const first = fixture().state
+  first.jobs.parent!.state = 'completed'
+  first.inputs.first!.input.source.event.actor = { userId: 'bob' } as never
+  expect(channelGoalSource(first, 'first')).toBeUndefined()
+  const second = fixture().state
+  second.jobs.parent!.state = 'reconciliation-required'
+  expect(channelGoalSource(second, 'first')).toBeUndefined()
+  const third = fixture().state
+  third.jobs.parent!.state = 'completed'
+  expect(claimChannelGoalSteer(third, 'first', 'goal-turn', 'other')).toBeUndefined()
+})
 it('claims multiple same-sender supplements in order and never resubmits a claimed job', () => {
   const { state } = fixture()
   expect(claimChannelSteer(state, 'second')).toBeUndefined()

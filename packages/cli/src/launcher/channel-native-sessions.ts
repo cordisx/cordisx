@@ -12,9 +12,10 @@ import {
   channelAttachmentTicket,
   consumeChannelAttachmentTicket,
 } from './channel-inbound-resources.js'
-import { channelPrincipalSource, signalChannelSource, waitForChannelSource } from './channel-source-principal.js'
+import { channelLogicalTurnSource, channelPrincipalSource, signalChannelSource } from './channel-source-principal.js'
 import { channelSteerObserved } from './channel-native-steer.js'
 import { channelNativeContextOperations } from './channel-native-context-operations.js'
+import { activeChannelGoalTurn, createGoalSteer, type GoalSource } from './channel-native-goal-turn.js'
 import { codexThreadMetadata, codexTurn } from './agent-bridge-codex-history.js'
 import { channelContinuationHistory } from './channel-continuation-history.js'
 import { ChannelLogicalHandoffPermits } from './channel-logical-handoff-permits.js'
@@ -219,6 +220,9 @@ export class ChannelNativeSessions {
     return this.activeLogicalTurns.get(threadId) === turnId && thread?.id === threadId
       && object(thread.status).type === 'active'
   }
+  /** Return an exact active goal turn only when native rollout evidence confirms its trigger. */
+  activeGoalTurn = (threadId: string, previousTurn: string) =>
+    activeChannelGoalTurn(this.input, threadId, previousTurn, () => this.activeLogicalTurns.get(threadId))
   /** Caller must also hold the owner-side source fence while this runs and until commit. */
   async logicalSourceVersion(source: LogicalSessionRef): Promise<string | undefined> {
     const snapshot = await channelLogicalSourceSnapshot(this.input, source, threadId => this.idle(threadId))
@@ -626,17 +630,7 @@ export class ChannelNativeSessions {
   }
   /** History access requires the turn id acknowledged for this exact Channel operation. */
   async sourceForLogicalTurn(threadId: string, turnId: string): Promise<ChannelEventRef | undefined> {
-    const matching = () =>
-      [...this.sources.values()].filter(entry => entry.threadId === threadId && entry.confirmedTurn === turnId)
-    let entries = matching()
-    if (
-      !entries.length && this.activeLogicalTurns.get(threadId) === turnId
-      && [...this.sources.values()].some(entry => entry.threadId === threadId && !entry.confirmedTurn)
-    ) {
-      await waitForChannelSource(this.logicalTurnWaiters, threadId)
-      entries = matching()
-    }
-    return channelPrincipalSource(entries)
+    return channelLogicalTurnSource(this.sources, this.activeLogicalTurns, this.logicalTurnWaiters, threadId, turnId)
   }
   contextFor(token: string) {
     return [...this.sources.values()].find(entry => entry.token === token)
@@ -649,19 +643,28 @@ export class ChannelNativeSessions {
     isChannelExternalSession(sessionId)
       ? this.external?.record(sessionId)?.state === 'ready'
       : await channelNativeExists(this.input, sessionId)
-  private contextOperations() {
+  private contextOperations(goalSource?: GoalSource) {
     return channelNativeContextOperations({
       sources: this.sources,
       cli: this.input.cli,
       request: this.input.nativeRequest,
-      sourceFor: (session, turn) => this.sourceFor(session, turn),
+      sourceFor: (session, turn) =>
+        goalSource && goalSource.session === session && goalSource.turn === turn
+          ? goalSource.source
+          : this.sourceFor(session, turn),
       observed: (id, session, turn) => this.observedDispatch(id, session, turn),
+      ...(goalSource ? { beforeEffect: goalSource.beforeEffect } : {}),
     })
   }
   steer: import('./channel-native-steer.js').ChannelNativeSteer = (...args) =>
     isChannelExternalSession(args[2])
       ? Promise.resolve({ state: 'rejected', code: 'EXTERNAL_STEER_UNAVAILABLE' })
       : this.contextOperations().steer(...args)
+  steerGoal = createGoalSteer(
+    () => this.input,
+    source => this.contextOperations(source),
+    id => this.activeLogicalTurns.get(id),
+  )
   progressReminder = (...args: Parameters<ReturnType<typeof channelNativeContextOperations>['progress']>) =>
     this.contextOperations().progress(...args)
   steerObserved(operationId: string, sessionId: string, turnId: string) {

@@ -34,7 +34,12 @@ import { channelExecutionDispatch } from './channel-execution-dispatch.js'
 import { ChannelCreationDefaults } from './channel-creation-defaults.js'
 import { channelMessageContext } from './channel-message-context.js'
 import { ChannelAgentAccess } from './channel-agent-access.js'
-import { channelJobBlocks, reconcileChannelJob, steerChannelQueued } from './channel-conversation-steer.js'
+import {
+  channelJobBlocks,
+  reconcileChannelJob,
+  steerChannelGoalQueued,
+  steerChannelQueued,
+} from './channel-conversation-steer.js'
 import { selectChannelReplyMode } from './channel-reply-selection.js'
 import {
   channelTerminalSchema,
@@ -57,6 +62,7 @@ import {
 } from './channel-logical-history.js'
 import {
   channelBindingNavigation,
+  channelCommandStatus,
   channelManagementReadback,
   channelPolicyReadback,
   channelPolicySet,
@@ -728,20 +734,11 @@ export class ChannelConversationConsumer {
       })
       if (!applied) return
     }
-    const bindings = this.bindings().filter(binding => sameConversation(binding.channel, event))
     await this.commandReply(
       record.recordId + ':command',
       event,
       command.endsWith('status')
-        ? JSON.stringify({
-          bindings: bindings.map(binding => ({
-            sessionId: binding.sessionId,
-            state: binding.state,
-            mode: binding.mode,
-          })),
-          enabled: this.store.snapshot().policy.enabled,
-          messagesAllowed: channelDispatchAllowed(this.store.snapshot(), event),
-        })
+        ? channelCommandStatus(this.store.snapshot(), event)
         : `/${command}: completed`,
     )
   }
@@ -784,6 +781,14 @@ export class ChannelConversationConsumer {
         })
         return
       }
+      const steerOwner = {
+        store: this.store,
+        access: this.input.access,
+        signal: this.lifetime.signal,
+        claims: this.sessionClaims,
+        ready: (sessionId: string) => this.taskSettings.ready(sessionId),
+        memoryContext: channelUserMemoryDispatch(this.userMemory.context, native, job.id),
+      }
       if (
         job.sessionId
         && Object.values(state.jobs).some(other =>
@@ -791,19 +796,7 @@ export class ChannelConversationConsumer {
           && channelJobBlocks(state, other)
         )
       ) {
-        await steerChannelQueued(
-          {
-            store: this.store,
-            access: this.input.access,
-            signal: this.lifetime.signal,
-            claims: this.sessionClaims,
-            ready: sessionId => this.taskSettings.ready(sessionId),
-            memoryContext: channelUserMemoryDispatch(this.userMemory.context, native, job.id),
-          },
-          job,
-          record,
-          native,
-        )
+        await steerChannelQueued(steerOwner, job, record, native)
         return
       }
       if (job.sessionId && (!this.taskSettings.ready(job.sessionId) || this.sessionClaims.has(job.sessionId))) return
@@ -811,6 +804,7 @@ export class ChannelConversationConsumer {
         job.sessionId && ['dispatching', 'unknown'].includes(state.continuations[job.sessionId]?.intent?.state ?? '')
       ) return
       if (await this.taskSettings.recover(job, event)) return
+      if (await steerChannelGoalQueued(steerOwner, job, record, native)) return
       if (
         this.input.logicalRuntime && this.store.hasCommitBarrier() && await attemptChannelGroupPriority({
           store: this.store,

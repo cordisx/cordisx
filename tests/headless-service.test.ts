@@ -75,7 +75,7 @@ const f = vi.hoisted(() => ({
     | ((target: { providerId: string; model: string }) => Promise<boolean>),
   external: undefined as undefined | { env: NodeJS.ProcessEnv; agyAppDataDir: string; config: () => Promise<unknown> },
   nativeModels: undefined as undefined | ((operation: string, input: unknown) => Promise<unknown>),
-  nativeInput: undefined as undefined | { readonly nativeVersion?: string },
+  nativeInput: undefined as undefined | { readonly nativeVersion?: string; readonly codexHome?: string },
   knownNewThreadDefault: false,
   nativeClosed: false,
   disconnect: undefined as undefined | (() => void),
@@ -260,6 +260,7 @@ vi.mock('../packages/cli/src/launcher/channel-native-sessions.js', () => ({
       external?: typeof f.external
       models?: typeof f.nativeModels
       nativeVersion?: string
+      codexHome?: string
     }) {
       f.crossProviderForkReady = input.crossProviderForkReady
       f.external = input.external
@@ -702,6 +703,7 @@ describe('headless service lifecycle', () => {
   })
   it('attaches the consumer before ingress and disposes in reverse order once', async () => {
     const service = await startHeadlessService(input)
+    expect(f.nativeInput?.codexHome).toBe(input.codexHome)
     expect(f.events).toEqual(['backend-start', 'consumer-attached', 'service-start'])
     await Promise.all([service!.close(), service!.close()])
     expect(f.events.slice(3)).toEqual(['consumer-close', 'service-close', 'backend-close', 'authority-close'])

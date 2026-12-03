@@ -18,6 +18,7 @@ type Owner = {
   reserve(operationId: string, event: ChannelEventRef, sessionId: string, turnId: string): string | undefined
   release(operationId: string): void
   observe(operationId: string, sessionId: string, turnId: string): void
+  beforeEffect?(): Promise<boolean>
 }
 type Result = { state: 'accepted' | 'rejected' | 'failed' | 'reconciliation-required'; code?: string }
 
@@ -58,6 +59,10 @@ export async function channelNativeSteer(
     return { state: 'failed', code: 'CHANNEL_ATTACHMENT_UNAVAILABLE' }
   }
   if (signal?.aborted) {
+    owner.release(operationId)
+    return { state: 'rejected' }
+  }
+  if (owner.beforeEffect && !await owner.beforeEffect().catch(() => false)) {
     owner.release(operationId)
     return { state: 'rejected' }
   }
