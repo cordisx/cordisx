@@ -199,6 +199,19 @@ describe('native queue authority', () => {
     await authority.close()
   })
 
+  it('claims a queued payload when the native builder adds exactly one final newline', async () => {
+    const { create } = fixture()
+    const authority = create()
+    const { ticket } = await issue(authority)
+    const request = { ...reservation(ticket), payloadDigest: 'd'.repeat(64), newlinePayloadDigest: payloadDigest }
+    await expect(authority.reserve({ ...request, newlinePayloadDigest: 'e'.repeat(64) })).rejects.toThrow('unavailable')
+    const result = await authority.reserve(request)
+    expect(result.stripFinalNewline).toBe(true)
+    expect(await authority.authorize(request.requestId)).toBe(true)
+    await authority.complete(request.requestId)
+    await authority.close()
+  })
+
   it.each(['queue', 'steer'] as const)(
     'requires the current native provider and model before admitting %s',
     async kind => {

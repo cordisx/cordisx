@@ -33,8 +33,30 @@ export function nativeQueueCanonicalPayload(text, metadata) {
   return JSON.stringify(['cordisx-queue-payload-v1', text, entries])
 }
 
-/** Canonicalize only the native app-context envelope; its contents stay opaque. */
-export function nativeQueueCanonicalContext(value) {
+const clientTimeName = 'codex_apps_client_time_context'
+const clientTimePattern =
+  /^<timezone>([A-Za-z0-9_+./-]{1,128})<\/timezone>\n<current_date>(\d{4}-\d{2}-\d{2})<\/current_date>\nUse this client time context for user-facing dates, times, and schedules instead of the execution host's timezone and current date\.$/u
+
+function validNativeClientTime(entry) {
+  if (entry.kind !== 'application') return false
+  const match = clientTimePattern.exec(entry.value)
+  if (!match) return false
+  try {
+    const format = new Intl.DateTimeFormat('en-CA', {
+      timeZone: match[1],
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+    })
+    const now = Date.now()
+    return [-86_400_000, 0, 86_400_000].some(offset => format.format(new Date(now + offset)) === match[2])
+  } catch {
+    return false
+  }
+}
+
+/** Canonicalize the native app-context envelope, keeping its contents opaque. */
+export function nativeQueueCanonicalContext(value, kind) {
   if (value == null || Array.isArray(value) && value.length === 0) value = {}
   if (typeof value !== 'object' || Array.isArray(value)) return undefined
   const names = Object.keys(value).sort()
@@ -49,9 +71,93 @@ export function nativeQueueCanonicalContext(value) {
       || Object.keys(entry).sort().join(',') !== 'kind,value'
       || typeof entry.kind !== 'string' || typeof entry.value !== 'string'
     ) return undefined
+    // Desktop adds this bounded clock context only when it dispatches a queued
+    // row. It is regenerated after the wait, so validate it rather than bind a
+    // stale date. Every other app-context entry remains exactly bound.
+    if (kind === 'queue' && name === clientTimeName) {
+      if (!validNativeClientTime(entry)) return undefined
+      continue
+    }
     size += name.length + entry.kind.length + entry.value.length
     if (size > 1_000_000) return undefined
     entries.push([name, entry.kind, entry.value])
   }
   return JSON.stringify(['cordisx-queue-context-v1', entries])
+}
+
+const isObject = value => value !== null && typeof value === 'object' && !Array.isArray(value)
+const boundedText = value =>
+  typeof value === 'string' && value.length > 0 && value.length <= 4096
+  && !/[\u0000-\u001f\u007f]/u.test(value)
+
+function nativeQueueExecution(host, cwd, roots, collaboration, profile) {
+  if (
+    host !== 'local' || !boundedText(cwd) || !Array.isArray(roots) || roots.length > 32
+    || !roots.every(boundedText) || profile !== ':danger-full-access' || !isObject(collaboration)
+    || Object.keys(collaboration).sort().join(',') !== 'mode,settings' || collaboration.mode !== 'default'
+    || !isObject(collaboration.settings)
+    || Object.keys(collaboration.settings).sort().join(',') !== 'developer_instructions,model,reasoning_effort'
+    || collaboration.settings.developer_instructions != null || !boundedText(collaboration.settings.model)
+    || !boundedText(collaboration.settings.reasoning_effort)
+  ) return undefined
+  return JSON.stringify([
+    'cordisx-queue-execution-v1',
+    host,
+    cwd,
+    roots,
+    profile,
+    collaboration.mode,
+    collaboration.settings.model,
+    collaboration.settings.reasoning_effort,
+  ])
+}
+
+/** Bind the execution fields which Desktop will materialize when the row runs. */
+export function nativeQueueExecutionFromRow(cwd, context, options, submissionOptions) {
+  if (!isObject(context) || !isObject(options) || !isObject(submissionOptions)) return undefined
+  if (
+    options.agentMode !== 'full-access' || options.shouldSendPermissionOverrides !== false
+    || options.usePermissionSelection !== false || options.permissionSelection != null || options.serviceTier != null
+    || submissionOptions.agentMode !== options.agentMode
+    || submissionOptions.shouldSendPermissionOverrides !== options.shouldSendPermissionOverrides
+    || submissionOptions.usePermissionSelection !== options.usePermissionSelection
+    || submissionOptions.permissionSelection != null || submissionOptions.serviceTier != null
+  ) return undefined
+  const execution = nativeQueueExecution(
+    options.executionHostId,
+    cwd,
+    context.workspaceRoots,
+    options.collaborationMode,
+    options.permissionProfileId,
+  )
+  const saved = nativeQueueExecution(
+    submissionOptions.executionHostId,
+    cwd,
+    context.workspaceRoots,
+    submissionOptions.collaborationMode,
+    submissionOptions.permissionProfileId,
+  )
+  return execution !== undefined && execution === saved ? execution : undefined
+}
+
+/** Read the same bounded execution fields from Desktop's final turn request. */
+export function nativeQueueExecutionFromWire(params) {
+  if (!isObject(params) || !Array.isArray(params.environments) || params.environments.length !== 1) return undefined
+  const environment = params.environments[0]
+  if (
+    !isObject(environment) || Object.keys(environment).sort().join(',') !== 'cwd,environmentId,runtimeWorkspaceRoots'
+  ) {
+    return undefined
+  }
+  return nativeQueueExecution(
+    environment.environmentId,
+    environment.cwd,
+    environment.runtimeWorkspaceRoots,
+    params.collaborationMode,
+    params.permissions,
+  )
+}
+
+export function nativeQueueCombinedContext(context, execution) {
+  return execution === undefined ? context : JSON.stringify(['cordisx-queue-associated-context-v1', context, execution])
 }

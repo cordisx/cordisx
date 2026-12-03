@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { inspectNativeQueueWire, validNativeQueueTurn } from '../packages/cli/assets/launcher/native-queue-wire.mjs'
+import { nativeQueueExecutionFromRow } from '../packages/cli/assets/launcher/native-queue-normalize.mjs'
 import {
   nativeQueueContextDigest,
   nativeQueuePayloadDigest,
@@ -131,7 +132,52 @@ describe('queued native request boundary', () => {
     expect(inspectNativeQueueWire(changed).contextDigest).not.toBe(inspectNativeQueueWire(request).contextDigest)
   })
 
-  it('offers only the one-newline native steer representation as an alternate payload', async () => {
+  it('binds a queued native execution to the original workspace, model, and permission profile', async () => {
+    const collaborationMode = {
+      mode: 'default',
+      settings: { developer_instructions: null, model: 'model', reasoning_effort: 'high' },
+    }
+    const options = {
+      agentMode: 'full-access',
+      executionHostId: 'local',
+      permissionProfileId: ':danger-full-access',
+      shouldSendPermissionOverrides: false,
+      usePermissionSelection: false,
+      permissionSelection: null,
+      serviceTier: null,
+      collaborationMode,
+    }
+    const context = { workspaceRoots: ['/project', '/other'] }
+    const execution = nativeQueueExecutionFromRow('/project', context, options, options)
+    expect(execution).toBeTypeOf('string')
+    const request = message()
+    Object.assign(request.params, {
+      environments: [{ environmentId: 'local', cwd: '/project', runtimeWorkspaceRoots: context.workspaceRoots }],
+      collaborationMode,
+      permissions: ':danger-full-access',
+      approvalPolicy: 'never',
+      approvalsReviewer: 'user',
+      multiAgentMode: 'explicitRequestOnly',
+      summary: 'detailed',
+      personality: 'pragmatic',
+      turnTrigger: 'composer',
+    })
+    expect(validNativeQueueTurn(request, 'model')).toBe(true)
+    expect(inspectNativeQueueWire(request).contextDigest)
+      .toBe(await nativeQueueContextDigest(undefined, 'queue', execution))
+    const changed = structuredClone(request)
+    Object.assign(changed.params, {
+      environments: [{ environmentId: 'local', cwd: '/different', runtimeWorkspaceRoots: context.workspaceRoots }],
+    })
+    expect(inspectNativeQueueWire(changed).contextDigest).not.toBe(inspectNativeQueueWire(request).contextDigest)
+    expect(validNativeQueueTurn({ ...request, params: { ...request.params, permissions: ':workspace' } }, 'model'))
+      .toBe(false)
+    expect(validNativeQueueTurn({ ...request, params: { ...request.params, approvalPolicy: 'on-request' } }, 'model'))
+      .toBe(false)
+    expect(validNativeQueueTurn(request, 'other-model')).toBe(false)
+  })
+
+  it('offers only a one-newline native representation as an alternate payload', async () => {
     const initial = message()
     const steer = { ...initial, method: 'turn/steer', params: { ...initial.params, expectedTurnId: 'turn-a' } }
     delete (steer.params as { model?: string }).model
@@ -139,6 +185,7 @@ describe('queued native request boundary', () => {
     const parsed = inspectNativeQueueWire(steer)
     expect(parsed.newlinePayloadDigest).toBe(await nativeQueuePayloadDigest('hello\n', { prompt: 'hello\n' }))
     expect(parsed.newlinePayloadDigest).not.toBe(await nativeQueuePayloadDigest('hello', { prompt: 'hello' }))
-    expect(inspectNativeQueueWire({ ...steer, method: 'turn/start' }).newlinePayloadDigest).toBeUndefined()
+    expect(inspectNativeQueueWire({ ...steer, method: 'turn/start' }).newlinePayloadDigest)
+      .toBe(parsed.newlinePayloadDigest)
   })
 })

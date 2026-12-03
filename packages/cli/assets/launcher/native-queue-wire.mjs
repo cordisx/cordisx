@@ -1,5 +1,10 @@
 import { createHash } from 'node:crypto'
-import { nativeQueueCanonicalContext, nativeQueueCanonicalPayload } from './native-queue-normalize.mjs'
+import {
+  nativeQueueCanonicalContext,
+  nativeQueueCanonicalPayload,
+  nativeQueueCombinedContext,
+  nativeQueueExecutionFromWire,
+} from './native-queue-normalize.mjs'
 
 export const queueMarker = 'cordisx.queue_intent'
 
@@ -40,12 +45,16 @@ export function inspectNativeQueueWire(message) {
     delete cleanMetadata.workspace_kind
   }
   const canonical = nativeQueueCanonicalPayload(item.text, cleanMetadata)
-  const canonicalContext = nativeQueueCanonicalContext(params.additionalContext)
+  const canonicalContext = nativeQueueCanonicalContext(params.additionalContext, kind)
   if (canonical === undefined || canonicalContext === undefined) throw new Error('Invalid queued payload')
-  // Some Desktop steer builders append one LF after the queued row text. The
+  const execution = kind === 'queue' ? nativeQueueExecutionFromWire(params) : undefined
+  if (kind === 'queue' && Array.isArray(params.environments) && params.environments.length > 0 && !execution) {
+    throw new Error('Unsupported queued execution')
+  }
+  // Some Desktop builders append one LF after the queued row text. The
   // authority may accept that representation only when removing precisely one
   // LF yields the original authorized payload; the forwarded text is restored.
-  const withoutFinalNewline = kind === 'steer' && item.text.endsWith('\n')
+  const withoutFinalNewline = item.text.endsWith('\n')
     ? nativeQueueCanonicalPayload(item.text.slice(0, -1), cleanMetadata)
     : undefined
   return {
@@ -59,7 +68,7 @@ export function inspectNativeQueueWire(message) {
     ...(withoutFinalNewline === undefined ? {} : {
       newlinePayloadDigest: createHash('sha256').update(withoutFinalNewline).digest('hex'),
     }),
-    contextDigest: createHash('sha256').update(canonicalContext).digest('hex'),
+    contextDigest: createHash('sha256').update(nativeQueueCombinedContext(canonicalContext, execution)).digest('hex'),
     cleanMetadata,
   }
 }
@@ -73,6 +82,8 @@ export function validNativeQueueTurn(message, providerModel) {
   ) return false
   const steer = message.method === 'turn/steer'
   if (steer && (typeof params.expectedTurnId !== 'string' || !params.expectedTurnId)) return false
+  const execution = !steer ? nativeQueueExecutionFromWire(params) : undefined
+  if (execution !== undefined && params.collaborationMode.settings.model !== providerModel) return false
   const basic = new Set(['threadId', 'clientUserMessageId', 'input', 'responsesapiClientMetadata'])
   if (steer) basic.add('expectedTurnId')
   const emptyArrays = new Set(['additionalContext', 'disabledPluginIds', 'environments', 'runtimeWorkspaceRoots'])
@@ -100,7 +111,18 @@ export function validNativeQueueTurn(message, providerModel) {
   ])
   for (const [key, value] of Object.entries(params)) {
     if (basic.has(key)) continue
-    if (key === 'additionalContext' && nativeQueueCanonicalContext(value) !== undefined) continue
+    if (key === 'additionalContext' && nativeQueueCanonicalContext(value, steer ? 'steer' : 'queue') !== undefined) {
+      continue
+    }
+    if (execution !== undefined) {
+      if (key === 'environments' || key === 'collaborationMode' || key === 'permissions') continue
+      if (key === 'turnTrigger' && value === 'composer') continue
+      if (key === 'approvalPolicy' && value === 'never') continue
+      if (key === 'approvalsReviewer' && value === 'user') continue
+      if (key === 'multiAgentMode' && value === 'explicitRequestOnly') continue
+      if (key === 'summary' && value === 'detailed') continue
+      if (key === 'personality' && value === 'pragmatic') continue
+    }
     if (!steer && key === 'model' && (value == null || value === providerModel)) continue
     if (emptyArrays.has(key) && (value == null || Array.isArray(value) && value.length === 0)) continue
     if (absent.has(key) && value == null) continue

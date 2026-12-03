@@ -24,11 +24,12 @@ const queuedText = 'synthetic queued follow-up'
 const queueResource = {
   url: 'app://-/assets/local-queue-composition.js',
   source: `
-    async function enqueue(manager,thread,context,newId,metadata) {
+    async function enqueue(manager,thread,context,newId,metadata,execution) {
       return await ((fn)=>fn(context))(next=>manager.sendMessage({
         conversationId:thread,message:{id:newId(),text:next.input,
-          context:{prompt:next.input,__cordisxQueueAdmission:next.__cordisxQueueAdmission,__cordisxQueueKind:next.__cordisxQueueKind,additionalContext:next.additionalContext},
-          responsesapiClientMetadata:metadata,threadAccess:'local',createdAt:1}
+          context:{prompt:next.input,__cordisxQueueAdmission:next.__cordisxQueueAdmission,__cordisxQueueKind:next.__cordisxQueueKind,additionalContext:next.additionalContext,workspaceRoots:next.workspaceRoots},
+          responsesapiClientMetadata:metadata,threadAccess:'local',createdAt:1,cwd:execution?.cwd,submissionOptions:execution?.options},
+        options:execution?.options
       }));
     }
     globalThis.enqueue=enqueue;
@@ -60,6 +61,12 @@ async function compose(input: {
   readonly unsynchronized?: boolean
   readonly wireAppendsNewline?: boolean
   readonly steer?: boolean
+  readonly execution?: {
+    readonly cwd: string
+    readonly roots: string[]
+    readonly options: Record<string, unknown>
+    readonly wire: Record<string, unknown>
+  }
 }) {
   const root = await mkdtemp(path.join(os.tmpdir(), 'cordisx-queue-composition-'))
   const configPath = path.join(root, 'config.json')
@@ -297,6 +304,7 @@ async function compose(input: {
       ...context,
       ...(input.mutateBeforeBindText === undefined ? {} : { input: input.mutateBeforeBindText }),
       ...(input.additionalContext === undefined ? {} : { additionalContext: input.additionalContext }),
+      ...(input.execution === undefined ? {} : { workspaceRoots: input.execution.roots }),
     }
     const request = await world.enqueue(
       { sendMessage: async (value: unknown) => value },
@@ -304,6 +312,7 @@ async function compose(input: {
       finalContext,
       () => queueId,
       initialMetadata,
+      input.execution,
     )
     if (input.steer) expect(request.message.context.requiresLocalPreparation).toBeUndefined()
     else expect(request.message.context.requiresLocalPreparation).toBe(true)
@@ -335,6 +344,7 @@ async function compose(input: {
         responsesapiClientMetadata: wireMetadata,
         ...(input.steer ? { expectedTurnId: 'active-turn' } : {}),
         ...(input.additionalContext === undefined ? {} : { additionalContext: input.additionalContext }),
+        ...input.execution?.wire,
         ...input.rawOverrides,
       },
     })
@@ -382,6 +392,7 @@ async function compose(input: {
           reserveResult: reserved,
           ticketMatches: ticket === reservation?.ticket,
           digestMatches: bind.mock.calls[0]?.[4] === reservation?.payloadDigest,
+          contextMatches: bind.mock.calls[0]?.[6] === reservation?.contextDigest,
           threadMatches: bind.mock.calls[0]?.[2] === reservation?.threadId,
           queueMatches: bind.mock.calls[0]?.[3] === reservation?.queueId,
           authorizeCalls: authorize.mock.calls.length,
@@ -518,6 +529,120 @@ it('binds and forwards a queued message with desktop app context', async () => {
     const first = JSON.parse(await fixture.read())
     expect(first.result?.received, JSON.stringify({ error: first.error, ...(await fixture.diagnostic()) }))
       .toMatchObject({ threadId, additionalContext })
+  } finally {
+    await fixture.close()
+  }
+})
+
+function queueExecutionFixture() {
+  const cwd = '/project'
+  const roots = [cwd, '/other']
+  const collaborationMode = {
+    mode: 'default',
+    settings: { developer_instructions: null, model: provider.model, reasoning_effort: 'high' },
+  }
+  const options = {
+    agentMode: 'full-access',
+    executionHostId: 'local',
+    permissionProfileId: ':danger-full-access',
+    shouldSendPermissionOverrides: false,
+    usePermissionSelection: false,
+    permissionSelection: null,
+    serviceTier: null,
+    collaborationMode,
+  }
+  return {
+    cwd,
+    roots,
+    options,
+    wire: {
+      environments: [{ environmentId: 'local', cwd, runtimeWorkspaceRoots: roots }],
+      collaborationMode,
+      permissions: ':danger-full-access',
+      approvalPolicy: 'never',
+      approvalsReviewer: 'user',
+      turnTrigger: 'composer',
+      multiAgentMode: 'explicitRequestOnly',
+      summary: 'detailed',
+      personality: 'pragmatic',
+    },
+  }
+}
+
+it('forwards a queued turn only with the native execution captured for its row', async () => {
+  const execution = queueExecutionFixture()
+  const fixture = await compose({ builderAddsClientType: true, bindExecution: false, execution })
+  try {
+    const first = JSON.parse(await fixture.read())
+    expect(first.result?.received, JSON.stringify({ error: first.error, ...(await fixture.diagnostic()) }))
+      .toMatchObject({ threadId, ...execution.wire })
+  } finally {
+    await fixture.close()
+  }
+})
+
+it('rejects a changed native environment after the queue row is bound', async () => {
+  const execution = queueExecutionFixture()
+  const fixture = await compose({
+    builderAddsClientType: true,
+    bindExecution: false,
+    execution,
+    rawOverrides: {
+      environments: [{ environmentId: 'local', cwd: '/changed', runtimeWorkspaceRoots: execution.roots }],
+    },
+  })
+  try {
+    expect(JSON.parse(await fixture.read()).error).toBeDefined()
+  } finally {
+    await fixture.close()
+  }
+})
+
+it('rejects a queued turn if Host execution preparation changes its captured model settings', async () => {
+  const fixture = await compose({ builderAddsClientType: true, execution: queueExecutionFixture() })
+  try {
+    expect(JSON.parse(await fixture.read()).error).toBeDefined()
+  } finally {
+    await fixture.close()
+  }
+})
+
+it('forwards the authorized queued text when Desktop appends one newline', async () => {
+  const fixture = await compose({ builderAddsClientType: true, wireAppendsNewline: true })
+  try {
+    const first = JSON.parse(await fixture.read())
+    expect(first.result?.received, JSON.stringify({ error: first.error, ...(await fixture.diagnostic()) }))
+      .toMatchObject({ threadId, input: [{ type: 'text', text: queuedText }] })
+  } finally {
+    await fixture.close()
+  }
+})
+
+it('accepts native clock context added only when a queued message is dispatched', async () => {
+  const date = new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'UTC',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).format(new Date())
+  const additionalContext = { selected_page: { kind: 'untrusted', value: 'original page' } }
+  const finalContext = {
+    ...additionalContext,
+    codex_apps_client_time_context: {
+      kind: 'application',
+      value:
+        `<timezone>UTC</timezone>\n<current_date>${date}</current_date>\nUse this client time context for user-facing dates, times, and schedules instead of the execution host's timezone and current date.`,
+    },
+  }
+  const fixture = await compose({
+    builderAddsClientType: true,
+    additionalContext,
+    rawOverrides: { additionalContext: finalContext },
+  })
+  try {
+    const first = JSON.parse(await fixture.read())
+    expect(first.result?.received, JSON.stringify({ error: first.error, ...(await fixture.diagnostic()) }))
+      .toMatchObject({ threadId, additionalContext: finalContext })
   } finally {
     await fixture.close()
   }

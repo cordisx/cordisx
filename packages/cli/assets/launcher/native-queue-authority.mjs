@@ -491,7 +491,7 @@ export class NativeQueueAuthority {
       typeof ticket !== 'string' || !TOKEN.test(ticket) || !opaque(threadId) || !opaque(queueId)
       || typeof payloadDigest !== 'string' || !HASH.test(payloadDigest) || !['queue', 'steer'].includes(kind)
       || typeof contextDigest !== 'string' || !HASH.test(contextDigest)
-      || newlinePayloadDigest !== undefined && (kind !== 'steer' || typeof newlinePayloadDigest !== 'string'
+      || newlinePayloadDigest !== undefined && (typeof newlinePayloadDigest !== 'string'
           || !HASH.test(newlinePayloadDigest))
       || (kind === 'steer' ? !opaque(expectedTurnId) : expectedTurnId !== undefined)
     ) throw unavailable()
@@ -502,8 +502,7 @@ export class NativeQueueAuthority {
     try {
       const record = await readRecord(this.directory, ticket)
       const exactPayload = sameHash(record.payloadDigest, payloadDigest)
-      const stripFinalNewline = !exactPayload && kind === 'steer'
-        && sameHash(record.payloadDigest, newlinePayloadDigest)
+      const stripFinalNewline = !exactPayload && sameHash(record.payloadDigest, newlinePayloadDigest)
       if (
         !sameHash(record.rowHash, rowHash(threadId, queueId)) || !exactPayload && !stripFinalNewline
         || !sameHash(record.contextDigest, contextDigest)
