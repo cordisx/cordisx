@@ -56,7 +56,6 @@ export function directAnnotationSubmission(
           __cxElement.getAttribute('data-response-annotation-conversation')===__cxThread
           &&__cxElement.getAttribute('data-response-annotation-target')===__cxMessageId))
         throw new Error('Direct response annotation unavailable');
-      if(__cxBusy&&${metadata === undefined})throw new Error('Direct response annotation unavailable');
       const __cxDecision=await globalThis.__cordisxNativeSubmitHook({target:'local',thread:__cxThread,
         response:__cxBusy,followUp:'local',followUpThread:__cxThread,defaultAction:'steer',edit:null,
         promptOverride:false,continuationAvailable:false,...(__cxBusy?{explicitAction:'steer',
@@ -72,7 +71,10 @@ export function directAnnotationSubmission(
         throw new Error('Direct response annotation admission rejected');
       if(__cxBusy){
         const __cxAdmission=__cxDecision.queueAdmission;
-        if(__cxDecision.queueKind!=='steer'||typeof __cxAdmission!=='string'||__cxAdmission.length<16
+        if(__cxAdmission===void 0&&__cxDecision.queueKind===void 0&&__cxDecision.operationToken===void 0)
+          return __cxDirect;
+        if(${metadata === undefined}||__cxDecision.operationToken!==void 0
+          ||__cxDecision.queueKind!=='steer'||typeof __cxAdmission!=='string'||__cxAdmission.length<16
           ||__cxAdmission.length>256||/[\\0\\r\\n]/u.test(__cxAdmission))
           throw new Error('Direct response annotation admission invalid');
         return {...__cxDirect,localContext:{...__cxDirect.localContext,
