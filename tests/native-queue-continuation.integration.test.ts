@@ -511,6 +511,31 @@ it('binds and forwards an immediate follow-up with desktop app context', async (
   }
 })
 
+it('binds and forwards a queued message with desktop app context', async () => {
+  const additionalContext = { selected_page: { kind: 'untrusted', value: 'original page' } }
+  const fixture = await compose({ builderAddsClientType: true, additionalContext })
+  try {
+    const first = JSON.parse(await fixture.read())
+    expect(first.result?.received, JSON.stringify({ error: first.error, ...(await fixture.diagnostic()) }))
+      .toMatchObject({ threadId, additionalContext })
+  } finally {
+    await fixture.close()
+  }
+})
+
+it('does not forward a queued message if its app context changes after binding', async () => {
+  const fixture = await compose({
+    builderAddsClientType: true,
+    additionalContext: { selected_page: { kind: 'untrusted', value: 'original page' } },
+    rawOverrides: { additionalContext: { selected_page: { kind: 'untrusted', value: 'different page' } } },
+  })
+  try {
+    expect(JSON.parse(await fixture.read()).error).toBeDefined()
+  } finally {
+    await fixture.close()
+  }
+})
+
 it('forwards a verified follow-up after a stale native synchronization', async () => {
   const additionalContext = { selected_page: { kind: 'opaque', value: 'original page' } }
   const fixture = await compose({ builderAddsClientType: true, steer: true, unsynchronized: true, additionalContext })

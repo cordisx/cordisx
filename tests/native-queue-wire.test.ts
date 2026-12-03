@@ -120,6 +120,17 @@ describe('queued native request boundary', () => {
     ).toBe(false)
   })
 
+  it('binds the exact desktop app context on a queued turn', async () => {
+    const request = message()
+    const additionalContext = { selected_page: { kind: 'untrusted', value: 'original' } }
+    Object.assign(request.params, { additionalContext })
+    expect(validNativeQueueTurn(request, 'model')).toBe(true)
+    expect(inspectNativeQueueWire(request).contextDigest).toBe(await nativeQueueContextDigest(additionalContext))
+    const changed = structuredClone(request)
+    Object.assign(changed.params, { additionalContext: { selected_page: { kind: 'untrusted', value: 'changed' } } })
+    expect(inspectNativeQueueWire(changed).contextDigest).not.toBe(inspectNativeQueueWire(request).contextDigest)
+  })
+
   it('offers only the one-newline native steer representation as an alternate payload', async () => {
     const initial = message()
     const steer = { ...initial, method: 'turn/steer', params: { ...initial.params, expectedTurnId: 'turn-a' } }

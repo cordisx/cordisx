@@ -90,21 +90,22 @@ export async function nativeQueuePayloadDigest(
   ) return undefined
   const context = value as Record<string, unknown>
   if (context.prompt !== text) return undefined
+  const nativeFollowUp = context.__cordisxQueueKind === 'queue' || context.__cordisxQueueKind === 'steer'
   for (const [name, item] of Object.entries(context)) {
     if (name === 'prompt') continue
     if (name === '__cordisxQueueAdmission' && typeof item === 'string') continue
     if (name === '__cordisxQueueKind' && (item === 'queue' || item === 'steer')) continue
     if (
       name === 'additionalContext' && (item == null
-        || context.__cordisxQueueKind === 'steer' && nativeQueueCanonicalContext(item) !== undefined)
+        || nativeFollowUp && nativeQueueCanonicalContext(item) !== undefined)
     ) continue
-    if (name === 'turnTrigger' && (item == null || context.__cordisxQueueKind === 'steer' && item === 'composer')) {
+    if (name === 'turnTrigger' && (item == null || nativeFollowUp && item === 'composer')) {
       continue
     }
-    if (name === 'inSpace' && (item == null || context.__cordisxQueueKind === 'steer' && item === false)) continue
+    if (name === 'inSpace' && (item == null || nativeFollowUp && item === false)) continue
     if (name === '__cordisxServiceTier' && (item == null || item === 'default')) continue
     if (
-      name === 'workspaceRoots' && (item == null || context.__cordisxQueueKind === 'steer'
+      name === 'workspaceRoots' && (item == null || nativeFollowUp
           && Array.isArray(item) && item.length <= 32
           && item.every(root => typeof root === 'string' && root.length > 0 && root.length <= 4096))
     ) continue

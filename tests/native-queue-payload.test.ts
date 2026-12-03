@@ -93,7 +93,7 @@ describe('local queue payload association', () => {
       await nativeQueueContextDigest({ ...additionalContext, open_page: { kind: 'opaque', value: 'changed' } }),
     )
     expect(await nativeQueueContextDigest({ open_page: { kind: 'opaque', value: 'x', extra: true } })).toBeUndefined()
-    expect(await nativeQueuePayloadDigest('hello', { ...context, __cordisxQueueKind: 'queue' })).toBeUndefined()
+    expect(await nativeQueuePayloadDigest('hello', { ...context, __cordisxQueueKind: 'queue' })).toBe(base)
     expect(await nativeQueuePayloadDigest('hello', { ...context, inSpace: true })).toBeUndefined()
     expect(await nativeQueuePayloadDigest('hello', context, { in_space: 'true' })).toBeUndefined()
   })

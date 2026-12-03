@@ -178,8 +178,7 @@ async function readRecord(directory, ticket) {
       || !opaque(record.ownerGeneration) || !Number.isSafeInteger(record.expiresAt)
       || (!legacy && !(record.kind === 'queue' && record.turnHash === null
         || record.kind === 'steer' && typeof record.turnHash === 'string' && HASH.test(record.turnHash)))
-      || record.version === 4 && (!HASH.test(record.contextDigest)
-          || record.kind === 'queue' && !sameHash(record.contextDigest, EMPTY_CONTEXT_DIGEST))
+      || record.version === 4 && !HASH.test(record.contextDigest)
       || !sameHash(record.mac, sign(ticket, record))
     ) throw unavailable()
     if (legacy) return { ...record, kind: 'queue', turnHash: null, contextDigest: EMPTY_CONTEXT_DIGEST }
@@ -429,7 +428,6 @@ export class NativeQueueAuthority {
       || !opaque(queueId) || typeof payloadDigest !== 'string' || !HASH.test(payloadDigest)
       || !sameHash(expected.textDigest, textDigest) || !sameHash(expected.payloadDigest, payloadDigest)
       || typeof contextDigest !== 'string' || !HASH.test(contextDigest)
-      || expected.kind === 'queue' && !sameHash(contextDigest, EMPTY_CONTEXT_DIGEST)
     ) throw unavailable()
     let lease
     let issued

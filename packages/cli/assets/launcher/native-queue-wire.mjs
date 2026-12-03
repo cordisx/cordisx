@@ -100,7 +100,7 @@ export function validNativeQueueTurn(message, providerModel) {
   ])
   for (const [key, value] of Object.entries(params)) {
     if (basic.has(key)) continue
-    if (steer && key === 'additionalContext' && nativeQueueCanonicalContext(value) !== undefined) continue
+    if (key === 'additionalContext' && nativeQueueCanonicalContext(value) !== undefined) continue
     if (!steer && key === 'model' && (value == null || value === providerModel)) continue
     if (emptyArrays.has(key) && (value == null || Array.isArray(value) && value.length === 0)) continue
     if (absent.has(key) && value == null) continue
