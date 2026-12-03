@@ -16,7 +16,7 @@ import type {
 export interface NativeSelectionOperation {
   readonly scope: NativeSubmissionScope
   readonly read?: true
-  readonly settled?: Promise<void>
+  readonly settled?: Promise<void | boolean>
 }
 
 export const sameNativeSubmissionScope = (left: NativeSubmissionScope, right: NativeSubmissionScope): boolean =>
@@ -69,7 +69,36 @@ interface ReadAdmissionOptions {
 export class NativeProviderReadAdmission {
   private current: { cancelled: boolean; preparing: boolean; cancel(): void } | undefined
 
+  private readonly backgroundReads = new Set<NativeSelectionOperation>()
+
   constructor(private readonly options: ReadAdmissionOptions) {}
+
+  private operations(): NativeSelectionOperation[] {
+    return [...this.options.operations(), ...this.backgroundReads]
+  }
+
+  /** One focus refresh spans the thread/config baseline, binding read and final composer update. */
+  trackBackground(
+    scope: NativeSubmissionScope,
+    read: (authority: MutableNativeSubmitAuthority, ready?: () => void) => Promise<void>,
+  ) {
+    let finish!: (complete: boolean) => void
+    const settled = new Promise<boolean>(resolve => {
+      finish = resolve
+    })
+    const operation = { scope, read: true as const, settled }
+    this.backgroundReads.add(operation)
+    return {
+      refresh: (authority: MutableNativeSubmitAuthority, ready?: () => void) =>
+        sameNativeSubmissionScope(scope, authority.scope) && this.backgroundReads.has(operation)
+          ? read(authority, ready)
+          : Promise.resolve(),
+      finish: (complete: boolean) => {
+        this.backgroundReads.delete(operation)
+        finish(complete)
+      },
+    }
+  }
 
   get active(): boolean {
     return this.current !== undefined
@@ -89,9 +118,7 @@ export class NativeProviderReadAdmission {
   async run(descriptor: NativeSubmissionOrchestratorDescriptor): Promise<NativeSubmitHookResult> {
     const before = this.options.authority()
     const projection = this.options.projection()
-    const reads = [...this.options.operations()].filter(operation =>
-      sameNativeSubmissionScope(operation.scope, before.scope)
-    )
+    const reads = this.operations().filter(operation => sameNativeSubmissionScope(operation.scope, before.scope))
     if (reads.length === 0) return this.options.submit(descriptor)
     const intent = normalizeNativeSubmissionAction({ operationId: '', operationGeneration: 0 }, descriptor)
     const supported = intent.intent === 'ordinary-send' && before.idle
@@ -121,7 +148,7 @@ export class NativeProviderReadAdmission {
       const current = this.options.projection()
       return this.current === admission && !admission.cancelled && this.options.scopeCurrent(before.scope, lifetime)
         && this.options.generation() === generation && after.idle === before.idle
-        && ![...this.options.operations()].some(operation => sameNativeSubmissionScope(operation.scope, before.scope))
+        && !this.operations().some(operation => sameNativeSubmissionScope(operation.scope, before.scope))
         && !this.options.unsynchronized(before.scope.threadId!) && current.available
         && current.revision === projection.revision && current.pending === undefined
         && current.pendingProviderIntent === undefined && !this.options.intentUnacknowledged()
@@ -138,7 +165,9 @@ export class NativeProviderReadAdmission {
     logComposerTiming('submission/read-wait', 'pending', startedAt)
     try {
       const outcome = await Promise.race([
-        Promise.all(reads.map(operation => operation.settled!)).then(() => 'ready' as const),
+        Promise.all(reads.map(operation => operation.settled!)).then(results =>
+          results.includes(false) ? 'failed' : 'ready'
+        ),
         new Promise<'timeout'>(resolve => {
           timer = setTimeout(() => resolve('timeout'), 2_000)
         }),
@@ -149,7 +178,8 @@ export class NativeProviderReadAdmission {
           ? 'timeout'
           : outcome === 'cancelled'
           ? 'stale'
-          : !this.options.projection().available || this.options.unsynchronized(before.scope.threadId!)
+          : outcome === 'failed' || !this.options.projection().available
+              || this.options.unsynchronized(before.scope.threadId!)
           ? 'failed'
           : 'stale'
         logComposerTiming('submission/read-wait', state, startedAt)

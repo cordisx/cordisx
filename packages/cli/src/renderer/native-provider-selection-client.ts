@@ -14,7 +14,11 @@ import {
   sameNativeSubmissionScope as sameScope,
   validNativeOperationToken as validToken,
 } from './native-provider-read-admission.js'
-import type { NativeProviderSubmitConfirmation } from './native-provider-confirmation-types.js'
+import type {
+  ConfirmationWaiter,
+  LogicalChoice,
+  NativeProviderSubmitConfirmation,
+} from './native-provider-confirmation-types.js'
 import { nativeQueuePayloadDigest, nativeQueueTextDigest } from './native-queue-payload.js'
 import { type NativeQueueBindInput, prepareNativeQueueBinding } from './native-queue-bind-prepare.js'
 import type {
@@ -28,28 +32,7 @@ import type {
   PendingNativeProviderSelection,
 } from './native-provider-selection-contracts.js'
 export type { LogicalChain, NativeProviderSubmitConfirmation } from './native-provider-confirmation-types.js'
-export type {
-  MutableNativeSubmitAuthority,
-  NativeProviderContinuation,
-  NativeProviderSelection,
-  NativeProviderSelectionCommandChannel,
-  NativeProviderSelectionOwner,
-  NativeProviderSelectionProjection,
-  NativeSubmissionRejection,
-  NativeSubmissionScope,
-  NativeSubmitHookResult,
-  PendingNativeProviderSelection,
-} from './native-provider-selection-contracts.js'
-
-type LogicalChoice = {
-  mode: 'linked' | 'fork'
-  remember?: 'conversation' | 'profile' | 'inherit'
-  channelCode?: string
-}
-interface ConfirmationWaiter {
-  readonly confirmation: NativeProviderSubmitConfirmation
-  readonly resolve: (confirmed: boolean | LogicalChoice) => void
-}
+export type * from './native-provider-selection-contracts.js'
 
 /** Mutable renderer projection only; all sensitive provider material remains in Node. */
 export class NativeProviderSelectionClient {
@@ -151,15 +134,29 @@ export class NativeProviderSelectionClient {
     this.notice('submission-rejected')
   }
 
-  async refresh(authority = this.authority(), ready?: () => void): Promise<void> {
-    if (this.disposed) return
+  beginBackgroundRead(scope: NativeSubmissionScope) {
+    const generation = ++this.projectionGeneration
+    return this.readAdmission.trackBackground(
+      scope,
+      (authority, ready) => this.refreshProjection(authority, generation, ready),
+    )
+  }
+
+  refresh = (authority = this.authority(), ready?: () => void): Promise<void> =>
+    this.refreshProjection(authority, ++this.projectionGeneration, ready)
+
+  private async refreshProjection(
+    authority: MutableNativeSubmitAuthority,
+    generation: number,
+    ready?: () => void,
+  ): Promise<void> {
+    if (this.disposed || generation !== this.projectionGeneration) return
     const scope = authority.scope
     let settleRead!: () => void
     const settled = new Promise<void>(resolve => {
       settleRead = resolve
     })
     const operation = { scope, read: true as const, settled }
-    const generation = ++this.projectionGeneration
     const synchronize = scope.threadId !== undefined && authority.idle && !this.submissionActive()
       && this.projection.pending === undefined
     if (synchronize) {
