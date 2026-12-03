@@ -14,9 +14,8 @@ import {
   validNativeOperationToken as validToken,
 } from './native-provider-read-admission.js'
 import type { NativeProviderSubmitConfirmation } from './native-provider-confirmation-types.js'
-import { nativeQueueContextDigest, nativeQueuePayloadDigest, nativeQueueTextDigest } from './native-queue-payload.js'
-import { nativeQueueExecutionFromRow } from '../../assets/launcher/native-queue-normalize.mjs'
-import { nativeQueueAssociatedAnnotations } from '../../assets/launcher/native-queue-annotations.mjs'
+import { nativeQueuePayloadDigest, nativeQueueTextDigest } from './native-queue-payload.js'
+import { type NativeQueueBindInput, prepareNativeQueueBinding } from './native-queue-bind-prepare.js'
 import type {
   MutableNativeSubmitAuthority,
   NativeProviderSelection,
@@ -858,17 +857,7 @@ export class NativeProviderSelectionClient {
   }
 
   readonly bindQueue = async (
-    input: Readonly<{
-      threadId: string
-      queueId: string
-      text: unknown
-      context: unknown
-      metadata?: unknown
-      cwd?: unknown
-      options?: unknown
-      submissionOptions?: unknown
-      admission: string
-    }>,
+    input: Readonly<NativeQueueBindInput>,
   ): Promise<string | undefined> => {
     const before = this.authority(true)
     const lifetime = this.lifetimeGeneration
@@ -878,42 +867,14 @@ export class NativeProviderSelectionClient {
       || !this.projection.available || this.projection.pending !== undefined
       || this.projection.pendingProviderIntent !== undefined || this.intentUnacknowledged
     ) return undefined
-    const context = input.context !== null && typeof input.context === 'object'
-      ? input.context as Record<string, unknown>
-      : undefined
-    const kind = context?.__cordisxQueueKind === 'queue' || context?.__cordisxQueueKind === 'steer'
-      ? context.__cordisxQueueKind
-      : undefined
-    const hasExecution = kind === 'queue' && (input.cwd !== undefined || input.options !== undefined
-      || input.submissionOptions !== undefined)
-    const execution = hasExecution
-      ? nativeQueueExecutionFromRow(input.cwd, context, input.options, input.submissionOptions)
-      : undefined
-    if (hasExecution && execution === undefined) return undefined
-    const annotations = nativeQueueAssociatedAnnotations(kind, context)
-    if (annotations === null) return undefined
-    const [digest, textDigest, contextDigest] = await Promise.all([
-      nativeQueuePayloadDigest(input.text, input.context, input.metadata),
-      nativeQueueTextDigest(input.text),
-      nativeQueueContextDigest(
-        context?.additionalContext,
-        kind,
-        execution,
-        annotations,
-      ),
-    ])
-    if (
-      digest === undefined || textDigest === undefined || contextDigest === undefined
-      || !this.scopeCurrent(before.scope, lifetime)
-    ) return undefined
+    const binding = await prepareNativeQueueBinding(input)
+    if (!binding || !this.scopeCurrent(before.scope, lifetime)) return undefined
     const ticket = await this.channel.queueBind({
       scope: before.scope,
       admission: input.admission,
       threadId: input.threadId,
       queueId: input.queueId,
-      payloadDigest: digest,
-      textDigest,
-      contextDigest,
+      ...binding,
     })
     return validToken(ticket) && this.scopeCurrent(before.scope, lifetime) ? ticket : undefined
   }

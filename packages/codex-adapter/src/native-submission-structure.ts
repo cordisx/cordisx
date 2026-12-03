@@ -5,7 +5,7 @@ import { resolveNativeVariable } from './native-source-bindings.js'
 import { nativeLazyRequestSource, resolveNativeLazyWireRequest } from './native-lazy-wire-request.js'
 import { nativeModuleFactories } from './native-chunk-structure.js'
 import { continuationComposerSend, continuationLocalSend } from './native-provider-continuation-structure.js'
-import { queueLocalSubmission } from './native-queue-submission-structure.js'
+import { queueLocalSubmission, queueSendNowSubmission } from './native-queue-submission-structure.js'
 import { directAnnotationSubmission } from './native-direct-annotation-structure.js'
 import { nativeQueueMetadataFactory } from './native-queue-metadata-structure.js'
 import {
@@ -535,6 +535,7 @@ export function analyzeNativeSubmissionTransforms(
   for (const plan of plans) {
     continuationLocalSend(plan)
     queueLocalSubmission(plan)
+    queueSendNowSubmission(plan)
     directAnnotationSubmission(plan, fn => {
       const input = inputPattern(plan, fn, ['scope'])
       const factory = plan.factoriesByFunction.get(fn)

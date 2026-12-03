@@ -22,6 +22,7 @@ export interface NativeQueueCdpAuthority {
     digest: string,
     textDigest: string,
     contextDigest: string,
+    previous?: { readonly ticket: string; readonly contextDigest: string },
   ): Promise<{
     ticket: string
   }>
@@ -44,6 +45,16 @@ export async function queueCdpOperation(input: {
       || typeof params.textDigest !== 'string' || !/^[0-9a-f]{64}$/u.test(params.textDigest)
       || typeof params.contextDigest !== 'string' || !/^[0-9a-f]{64}$/u.test(params.contextDigest)
     ) throw new Error('Queue binding unavailable')
+    const previous = params.previous
+    if (
+      previous !== undefined && (
+        previous === null || typeof previous !== 'object' || Array.isArray(previous)
+        || Object.keys(previous as Record<string, unknown>).sort().join(',') !== 'contextDigest,ticket'
+        || !text((previous as Record<string, unknown>).ticket, 256)
+        || typeof (previous as Record<string, unknown>).contextDigest !== 'string'
+        || !/^[0-9a-f]{64}$/u.test((previous as Record<string, unknown>).contextDigest as string)
+      )
+    ) throw new Error('Queue promotion unavailable')
     const bound = await authority.bind(
       scope,
       params.admission,
@@ -52,6 +63,7 @@ export async function queueCdpOperation(input: {
       params.payloadDigest,
       params.textDigest,
       params.contextDigest,
+      previous as { ticket: string; contextDigest: string } | undefined,
     )
     return { handled: true, value: bound.ticket }
   }

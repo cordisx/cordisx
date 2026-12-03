@@ -111,8 +111,7 @@ export async function nativeQueuePayloadDigest(
     if (name === 'responseTextAnnotations') {
       const value = nativeQueueAnnotations(item)
       if (
-        value === undefined || (context.__cordisxQueueKind === 'queue' || directAnnotation)
-          && typeof value === 'string'
+        value === undefined || nativeFollowUp && typeof value === 'string'
       ) {
         continue
       }

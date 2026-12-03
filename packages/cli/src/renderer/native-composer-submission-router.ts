@@ -46,6 +46,7 @@ interface SubmissionAuthority {
 type NativePage = typeof globalThis & {
   __cordisxNativeSubmitHook?: Hook
   __cordisxNativeQueueBind?: NativeProviderSelectionClient['bindQueue']
+  __cordisxNativeQueuePromote?: typeof promoteQueue
   __cordisxNativeSubmissionAuthority?: SubmissionAuthority
   __cordisxNativeServiceTierOverride?: 'priority' | 'default'
 }
@@ -124,6 +125,69 @@ const bindQueue: NonNullable<NativePage['__cordisxNativeQueueBind']> = async inp
   return await admission.owner.bindQueue?.(input)
 }
 
+/** A user-selected queued row must be reauthorized for the active turn. */
+async function promoteQueue(request: unknown, mode: unknown): Promise<unknown> {
+  if (mode !== 'steer' || request === null || typeof request !== 'object' || Array.isArray(request)) return request
+  const value = request as Record<string, unknown>
+  const message = value.message
+  if (
+    value.queueModeOverride !== 'send-now' || message === null || typeof message !== 'object'
+    || Array.isArray(message)
+  ) return request
+  const row = message as Record<string, unknown>
+  const metadata = row.responsesapiClientMetadata
+  if (
+    metadata === null || typeof metadata !== 'object' || Array.isArray(metadata)
+    || !Object.hasOwn(metadata, 'cordisx.queue_intent')
+  ) return request
+  const original = metadata as Record<string, unknown>
+  const previousTicket = original['cordisx.queue_intent']
+  const context = row.context
+  if (
+    typeof value.conversationId !== 'string' || typeof row.id !== 'string' || typeof row.text !== 'string'
+    || typeof previousTicket !== 'string' || context === null || typeof context !== 'object' || Array.isArray(context)
+  ) {
+    throw new Error('Queued message promotion unavailable')
+  }
+  const cleanMetadata = { ...original }
+  delete cleanMetadata['cordisx.queue_intent']
+  const { requiresLocalPreparation: _previousPreparation, ...cleanContext } = context as Record<string, unknown>
+  const decision = await submit({
+    target: 'local',
+    thread: value.conversationId,
+    response: true,
+    followUp: 'local',
+    followUpThread: value.conversationId,
+    defaultAction: 'steer',
+    explicitAction: 'steer',
+    edit: null,
+    promptOverride: false,
+    queueText: row.text,
+    queueMetadata: cleanMetadata,
+    continuationAvailable: false,
+  })
+  if (!decision.allow || decision.queueKind !== 'steer' || typeof decision.queueAdmission !== 'string') {
+    throw new Error('Queued message promotion unavailable')
+  }
+  const ticket = await bindQueue({
+    threadId: value.conversationId,
+    queueId: row.id,
+    text: row.text,
+    context: { ...cleanContext, __cordisxQueueAdmission: decision.queueAdmission, __cordisxQueueKind: 'steer' },
+    metadata: cleanMetadata,
+    cwd: row.cwd,
+    options: value.options,
+    submissionOptions: row.submissionOptions,
+    admission: decision.queueAdmission,
+    previousTicket,
+  })
+  if (!ticket) throw new Error('Queued message promotion unavailable')
+  return {
+    ...value,
+    message: { ...row, responsesapiClientMetadata: { ...cleanMetadata, 'cordisx.queue_intent': ticket } },
+  }
+}
+
 function sourceSnapshot(owner: ComposerSubmission | undefined) {
   if (!owner) return undefined
   const sourceConfiguration = owner.sourceConfiguration?.()
@@ -148,11 +212,13 @@ export function registerNativeComposerSubmission(owner: ComposerSubmission): () 
   if (owners.size === 0) {
     const previousHook = page.__cordisxNativeSubmitHook
     const previousQueueBind = page.__cordisxNativeQueueBind
+    const previousQueuePromote = page.__cordisxNativeQueuePromote
     const previousAuthority = page.__cordisxNativeSubmissionAuthority
     const previousTier = page.__cordisxNativeServiceTierOverride
     const restoreContinuations = continuations.install()
     page.__cordisxNativeSubmitHook = submit
     page.__cordisxNativeQueueBind = bindQueue
+    page.__cordisxNativeQueuePromote = promoteQueue
     page.__cordisxNativeSubmissionAuthority = authority
     restore = () => {
       restoreContinuations()
@@ -163,6 +229,10 @@ export function registerNativeComposerSubmission(owner: ComposerSubmission): () 
       if (page.__cordisxNativeQueueBind === bindQueue) {
         if (previousQueueBind) page.__cordisxNativeQueueBind = previousQueueBind
         else delete page.__cordisxNativeQueueBind
+      }
+      if (page.__cordisxNativeQueuePromote === promoteQueue) {
+        if (previousQueuePromote) page.__cordisxNativeQueuePromote = previousQueuePromote
+        else delete page.__cordisxNativeQueuePromote
       }
       if (page.__cordisxNativeSubmissionAuthority === authority) {
         if (previousAuthority) page.__cordisxNativeSubmissionAuthority = previousAuthority

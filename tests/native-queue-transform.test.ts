@@ -61,6 +61,46 @@ function runtime(
 }
 
 describe('native local queue carrier', () => {
+  it('reauthorizes a queued row only when the native Send now action chooses steer', async () => {
+    const resource = {
+      url: 'app://-/assets/queue-send-now.js',
+      source: `
+        globalThis.sendNow=async(manager,request,mode)=>manager.sendQueuedMessageNow('thread','row',{},
+          async(value,kind)=>{const context=value.message.context;return queued({...value,message:{...value.message,context}},kind)},
+          async()=>{});
+        globalThis.queued=(value,kind)=>({value,kind});
+      `,
+    }
+    const sources = [...resources(), resource]
+    const promote = vi.fn(async request => ({ ...request, promoted: true }))
+    const world: Record<string, any> = { updateModel: async () => true, __cordisxNativeQueuePromote: promote }
+    for (const transform of analyzeNativeSubmissionTransforms(sources).transforms) {
+      runInNewContext(transform.transform(sources.find(item => item.url === transform.url)!.source).source, world)
+    }
+    const manager = {
+      sendQueuedMessageNow: async (_t: unknown, _id: unknown, _opts: unknown, prepare: any) =>
+        prepare({
+          queueModeOverride: 'send-now',
+          message: {
+            context: {},
+            responsesapiClientMetadata: {
+              'cordisx.queue_intent': 'old-ticket',
+            },
+          },
+        }, 'steer'),
+    }
+    expect((await world.sendNow(manager, {}, 'steer')).value.promoted).toBe(true)
+    expect(promote).toHaveBeenCalledOnce()
+    const starting = {
+      sendQueuedMessageNow: async (_t: unknown, _id: unknown, _opts: unknown, prepare: any) =>
+        prepare(
+          { message: { context: {}, responsesapiClientMetadata: { 'cordisx.queue_intent': 'old-ticket' } } },
+          'start',
+        ),
+    }
+    expect((await world.sendNow(starting, {}, 'start')).value.promoted).toBeUndefined()
+    expect(promote).toHaveBeenCalledOnce()
+  })
   it('binds the final native queue identity before passing a forced-local row to its owner', async () => {
     const bind = vi.fn(async () => 'issued-queue-ticket-123456')
     const run = runtime(true, bind)

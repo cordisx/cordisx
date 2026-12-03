@@ -57,7 +57,7 @@ export function nativeQueueAnnotations(value, wire = false) {
 }
 
 export function nativeQueueAssociatedAnnotations(kind, context) {
-  return kind === 'queue' || kind === 'steer' && context?.turnTrigger === 'response_text_annotation'
+  return kind === 'queue' || kind === 'steer'
     ? nativeQueueAnnotations(context?.responseTextAnnotations)
     : undefined
 }

@@ -419,7 +419,16 @@ export class NativeQueueAuthority {
     return { admission, expiresAt }
   }
 
-  async bind(scope, admission, threadId, queueId, payloadDigest, textDigest, contextDigest = EMPTY_CONTEXT_DIGEST) {
+  async bind(
+    scope,
+    admission,
+    threadId,
+    queueId,
+    payloadDigest,
+    textDigest,
+    contextDigest = EMPTY_CONTEXT_DIGEST,
+    previous,
+  ) {
     if (typeof admission !== 'string' || !TOKEN.test(admission)) throw unavailable()
     const expected = this.#admissions.get(admission)
     this.#admissions.delete(admission)
@@ -429,6 +438,22 @@ export class NativeQueueAuthority {
       || !sameHash(expected.textDigest, textDigest) || !sameHash(expected.payloadDigest, payloadDigest)
       || typeof contextDigest !== 'string' || !HASH.test(contextDigest)
     ) throw unavailable()
+    if (previous !== undefined) {
+      if (
+        expected.kind !== 'steer' || typeof previous?.ticket !== 'string' || !TOKEN.test(previous.ticket)
+        || typeof previous.contextDigest !== 'string' || !HASH.test(previous.contextDigest)
+      ) throw unavailable()
+      const original = await readRecord(this.directory, previous.ticket)
+      if (
+        original.kind !== 'queue' || !sameHash(original.rowHash, rowHash(threadId, queueId))
+        || !sameHash(original.payloadDigest, payloadDigest) || !sameHash(original.contextDigest, previous.contextDigest)
+        || original.providerId !== expected.picked.providerId || original.model !== expected.picked.model
+        || original.ownerId !== expected.owner.id || original.ownerGeneration !== expected.owner.generation
+        || !sameHash(original.serviceFingerprint, expected.serviceFingerprint) || Date.now() >= original.expiresAt
+      ) {
+        throw unavailable()
+      }
+    }
     let lease
     let issued
     try {

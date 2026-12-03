@@ -114,6 +114,76 @@ afterEach(async () => {
 })
 
 describe('native queue authority', () => {
+  it('rebinds the same queued row to the active turn without allowing a second delivery', async () => {
+    const { state, create } = fixture()
+    const authority = create()
+    const queuedContext = 'd'.repeat(64)
+    const steerContext = 'e'.repeat(64)
+    const queued = await authority.prepare(scope, { kind: 'queue', threadId, textDigest, payloadDigest })
+    const old = await authority.bind(
+      scope,
+      queued.admission,
+      threadId,
+      queueId,
+      payloadDigest,
+      textDigest,
+      queuedContext,
+    )
+    state.thread.idle = false
+    state.thread.activeTurnId = 'turn-a'
+    const steer = await authority.prepare(scope, { kind: 'steer', threadId, textDigest, payloadDigest })
+    const promoted = await authority.bind(
+      scope,
+      steer.admission,
+      threadId,
+      queueId,
+      payloadDigest,
+      textDigest,
+      steerContext,
+      { ticket: old.ticket, contextDigest: queuedContext },
+    )
+    await authority.reserve({
+      ...reservation(promoted.ticket),
+      contextDigest: steerContext,
+      kind: 'steer',
+      expectedTurnId: 'turn-a',
+    })
+    expect(await authority.authorize('request-1')).toBe(true)
+    await authority.complete('request-1')
+    state.thread.idle = true
+    state.thread.activeTurnId = undefined
+    await authority.reserve({ ...reservation(old.ticket, 'old-row'), contextDigest: queuedContext })
+    expect(await authority.authorize('old-row')).toBe(false)
+    await authority.close()
+  })
+
+  it('rejects promotion when the original queue context or row has changed', async () => {
+    const { state, create } = fixture()
+    const authority = create()
+    const queuedContext = 'd'.repeat(64)
+    const queued = await authority.prepare(scope, { kind: 'queue', threadId, textDigest, payloadDigest })
+    const old = await authority.bind(
+      scope,
+      queued.admission,
+      threadId,
+      queueId,
+      payloadDigest,
+      textDigest,
+      queuedContext,
+    )
+    state.thread.idle = false
+    state.thread.activeTurnId = 'turn-a'
+    for (const [row, previousContext] of [[queueId, 'f'.repeat(64)], ['other-row', queuedContext]]) {
+      const steer = await authority.prepare(scope, { kind: 'steer', threadId, textDigest, payloadDigest })
+      await expect(
+        authority.bind(scope, steer.admission, threadId, row!, payloadDigest, textDigest, 'e'.repeat(64), {
+          ticket: old.ticket,
+          contextDigest: previousContext!,
+        }),
+      ).rejects.toThrow('unavailable')
+    }
+    await authority.close()
+  })
   it('binds an immediate follow-up to the active native turn and claims it once', async () => {
     const { state, create } = fixture()
     state.thread.idle = false

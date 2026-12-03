@@ -162,6 +162,7 @@ export interface NativeProviderSelectionCommandChannel extends Partial<CatalogMa
       payloadDigest: string
       textDigest: string
       contextDigest: string
+      previous?: { ticket: string; contextDigest: string }
     }>,
   ): Promise<string | undefined>
 }
