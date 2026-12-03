@@ -7,6 +7,7 @@ import { linkNativeSendTrace, traceNativeQueueBind, traceNativeSubmit } from './
 interface ComposerSubmission extends NativeContinuationOwner {
   submit: NativeProviderSelectionClient['submitHook']
   bindQueue?: NativeProviderSelectionClient['bindQueue']
+  refreshQuestionTurn?(threadId: string): Promise<boolean>
   serviceTier(): 'priority' | 'default' | undefined
   sourceConfiguration?():
     | Readonly<{ providerId: string; model: string; reasoningEffort: string; serviceTier: 'priority' | null }>
@@ -43,6 +44,7 @@ interface SubmissionAuthority {
       sourceConfiguration?: ReturnType<NonNullable<ComposerSubmission['sourceConfiguration']>>
     }
     | undefined
+  snapshotQuestion(threadId: string): Promise<ReturnType<SubmissionAuthority['snapshot']>>
 }
 type NativePage = typeof globalThis & {
   __cordisxNativeSubmitHook?: Hook
@@ -202,6 +204,18 @@ function sourceSnapshot(owner: ComposerSubmission | undefined) {
 
 const authority: SubmissionAuthority = {
   snapshot: () => sourceSnapshot(focusedOwner()),
+  async snapshotQuestion(threadId) {
+    const candidates = liveOwners().filter(owner => owner.snapshot().scope.threadId === threadId)
+    if (candidates.length !== 1) return undefined
+    const owner = candidates[0]!
+    const before = sourceSnapshot(owner)
+    if (!before || !owner.refreshQuestionTurn || !await owner.refreshQuestionTurn(threadId)) return undefined
+    const after = sourceSnapshot(owner)
+    return owners.has(owner) && owner.composer()?.isConnected && after
+        && sameNativeSubmissionScope(before.scope, after.scope)
+      ? after
+      : undefined
+  },
   resolve(scope) {
     const candidates = liveOwners().filter(owner => {
       const live = owner.snapshot().scope

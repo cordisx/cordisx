@@ -37,7 +37,7 @@ function setup(options: { idle?: boolean; hook?: (value: any) => Promise<unknown
   const world = {
     nativeSend: send,
     metadata: () => ({ source: 'codex', client_type: 'desktop_app' }),
-    __cordisxNativeSubmissionAuthority: { snapshot: () => snapshot },
+    __cordisxNativeSubmissionAuthority: { snapshot: () => snapshot, snapshotQuestion: async () => snapshot },
     __cordisxNativeSubmitHook: hook,
   }
   runInNewContext(applySourceEdits(source, edits), world)

@@ -38,8 +38,9 @@ export function asyncQuestionSubmission(
   plan.replace(request, `await (async __cxRequest=>{
     if(typeof globalThis.__cordisxNativeSubmitHook!=='function')return __cxRequest;
     if(__cxRequest.hostId!=='local'||__cxRequest.managerHostId!=='local')return __cxRequest;
-    const __cxSnapshot=globalThis.__cordisxNativeSubmissionAuthority?.snapshot?.();
-    const __cxScope=__cxSnapshot?.scope,__cxThread=__cxRequest.targetConversationId;
+    const __cxThread=__cxRequest.targetConversationId;
+    const __cxSnapshot=await globalThis.__cordisxNativeSubmissionAuthority?.snapshotQuestion?.(__cxThread);
+    const __cxScope=__cxSnapshot?.scope;
     const __cxCurrent=__cxRequest.isSubmissionCurrent;
     const __cxContext=__cxRequest.context,__cxRestore=__cxRequest.restoreMessage;
     const __cxBusy=__cxSnapshot?.idle===false;

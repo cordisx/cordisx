@@ -18,6 +18,7 @@ import { nativeComposerCreationPending } from './adapter/native-composer-creatio
 import { normalizeNativeSubmissionAction } from './adapter/native-submission-action-normalizer.js'
 import { registerNativeComposerSubmission } from './native-composer-submission-router.js'
 import { nativeComposerContinuation } from './native-composer-submission-router.js'
+import { sameNativeSubmissionScope } from './native-provider-read-admission.js'
 import { NativeModelSource } from './adapter/native-model-list.js'
 import type { ProviderSelectionSnapshot, ProviderSelectionTransport } from './model-provider-selector.js'
 import {
@@ -235,6 +236,7 @@ export class CodexDesktopNativeModelProviderTransport implements ProviderSelecti
       composer: () => this.composer ?? this.visibleTrigger?.closest<HTMLElement>('[data-codex-composer-root]'),
       submit: this.selectionClient.submitHook,
       bindQueue: this.selectionClient.bindQueue,
+      refreshQuestionTurn: threadId => this.refreshQuestionTurn(threadId),
       serviceTier: () => nativeSubmissionServiceTier(this.state),
       sourceConfiguration: () =>
         nativeSourceComposerConfiguration(
@@ -385,6 +387,37 @@ export class CodexDesktopNativeModelProviderTransport implements ProviderSelecti
       this.composerId,
       currentThreadId(this.document, this.composer),
     )
+  }
+
+  /** Question replies can arrive before the renderer receives the active-turn event. */
+  private async refreshQuestionTurn(threadId: string): Promise<boolean> {
+    const scope = this.currentSubmissionScope()
+    const generation = this.turnGeneration
+    const composer = this.composer
+    if (
+      this.disposed || !composer?.isConnected || scope.threadId !== threadId
+      || !nativeModelProviderInteractionAllowed(composer)
+      || !composer.querySelector('[data-codex-composer-request-navigation="true"]')
+    ) return false
+    try {
+      const result = record(await this.requestClient.request('thread/read', { threadId, includeTurns: false }))
+      const thread = record(result?.thread)
+      const status = record(thread?.status)?.type
+      if (
+        this.disposed || !composer.isConnected || generation !== this.turnGeneration
+        || !sameNativeSubmissionScope(scope, this.currentSubmissionScope()) || thread?.id !== threadId
+        || status !== 'active' && status !== 'idle'
+        || !composer.querySelector('[data-codex-composer-request-navigation="true"]')
+      ) return false
+      this.clearTurnStatusRetry()
+      this.turnGeneration += 1
+      this.turnBusy = status === 'active'
+      this.publishPatch()
+      if (this.turnBusy) this.scheduleTurnStatusRefresh(threadId)
+      return true
+    } catch {
+      return false
+    }
   }
 
   subscribe = (listener: () => void): () => void => {
