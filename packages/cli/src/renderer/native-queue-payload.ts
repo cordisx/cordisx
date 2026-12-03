@@ -3,8 +3,8 @@ import {
   nativeQueueCanonicalPayload,
   nativeQueueCombinedContext,
 } from '../../assets/launcher/native-queue-normalize.mjs'
+import { nativeQueueAnnotations } from '../../assets/launcher/native-queue-annotations.mjs'
 
-// Only a plain text row can currently be associated with a later native request.
 // A new native context key needs an explicit review before it is permitted here:
 // it could affect the eventual request even when the visible text is unchanged.
 const emptyLists = new Set([
@@ -19,7 +19,6 @@ const emptyLists = new Set([
   'mcpAppModelContextAttachments',
   'pastedTextAttachments',
   'pullRequestChecks',
-  'responseTextAnnotations',
   'selectedTextAttachments',
   'sharedThreadAttributions',
   'chatGptConversationContexts',
@@ -72,13 +71,14 @@ export async function nativeQueueContextDigest(
   value: unknown,
   kind?: 'queue' | 'steer',
   execution?: string,
+  annotations?: string,
 ): Promise<string | undefined> {
   const canonical = nativeQueueCanonicalContext(value, kind)
   if (canonical === undefined) return undefined
   try {
     const digest = await crypto.subtle.digest(
       'SHA-256',
-      new TextEncoder().encode(nativeQueueCombinedContext(canonical, execution)),
+      new TextEncoder().encode(nativeQueueCombinedContext(canonical, execution, annotations)),
     )
     return Array.from(new Uint8Array(digest), item => item.toString(16).padStart(2, '0')).join('')
   } catch {
@@ -86,7 +86,7 @@ export async function nativeQueueContextDigest(
   }
 }
 
-/** Return a digest only when no other context can change the model request. */
+/** Bind the user text while separately authorizing supported annotation context. */
 export async function nativeQueuePayloadDigest(
   text: unknown,
   value: unknown,
@@ -101,6 +101,13 @@ export async function nativeQueuePayloadDigest(
   const nativeFollowUp = context.__cordisxQueueKind === 'queue' || context.__cordisxQueueKind === 'steer'
   for (const [name, item] of Object.entries(context)) {
     if (name === 'prompt') continue
+    if (name === 'responseTextAnnotations') {
+      const annotations = nativeQueueAnnotations(item)
+      if (annotations === undefined || context.__cordisxQueueKind === 'queue' && typeof annotations === 'string') {
+        continue
+      }
+      return undefined
+    }
     if (name === '__cordisxQueueAdmission' && typeof item === 'string') continue
     if (name === '__cordisxQueueKind' && (item === 'queue' || item === 'steer')) continue
     if (

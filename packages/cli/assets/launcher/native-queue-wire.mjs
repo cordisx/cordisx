@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto'
+import { nativeQueueAnnotatedText } from './native-queue-annotations.mjs'
 import {
   nativeQueueCanonicalContext,
   nativeQueueCanonicalPayload,
@@ -8,7 +9,7 @@ import {
 
 export const queueMarker = 'cordisx.queue_intent'
 
-/** A narrow plain-text first delivery; all unproved context stays fenced. */
+/** A narrow first delivery; all unproved context stays fenced. */
 export function inspectNativeQueueWire(message) {
   const params = message?.params
   const metadata = params?.responsesapiClientMetadata
@@ -44,7 +45,9 @@ export function inspectNativeQueueWire(message) {
     if (!['project', 'projectless'].includes(cleanMetadata.workspace_kind)) throw new Error('Invalid queued workspace')
     delete cleanMetadata.workspace_kind
   }
-  const canonical = nativeQueueCanonicalPayload(item.text, cleanMetadata)
+  const annotated = kind === 'queue' ? nativeQueueAnnotatedText(item.text) : undefined
+  if (annotated === null) throw new Error('Invalid queued annotations')
+  const canonical = nativeQueueCanonicalPayload(annotated?.text ?? item.text, cleanMetadata)
   const canonicalContext = nativeQueueCanonicalContext(params.additionalContext, kind)
   if (canonical === undefined || canonicalContext === undefined) throw new Error('Invalid queued payload')
   const execution = kind === 'queue' ? nativeQueueExecutionFromWire(params) : undefined
@@ -54,7 +57,7 @@ export function inspectNativeQueueWire(message) {
   // Some Desktop builders append one LF after the queued row text. The
   // authority may accept that representation only when removing precisely one
   // LF yields the original authorized payload; the forwarded text is restored.
-  const withoutFinalNewline = item.text.endsWith('\n')
+  const withoutFinalNewline = annotated === undefined && item.text.endsWith('\n')
     ? nativeQueueCanonicalPayload(item.text.slice(0, -1), cleanMetadata)
     : undefined
   return {
@@ -68,7 +71,8 @@ export function inspectNativeQueueWire(message) {
     ...(withoutFinalNewline === undefined ? {} : {
       newlinePayloadDigest: createHash('sha256').update(withoutFinalNewline).digest('hex'),
     }),
-    contextDigest: createHash('sha256').update(nativeQueueCombinedContext(canonicalContext, execution)).digest('hex'),
+    contextDigest: createHash('sha256')
+      .update(nativeQueueCombinedContext(canonicalContext, execution, annotated?.annotations)).digest('hex'),
     cleanMetadata,
   }
 }
