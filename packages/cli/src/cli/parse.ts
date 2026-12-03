@@ -607,6 +607,9 @@ export function parseCordisXCli(argv: readonly string[]): CordisXCliInvocation {
   // The bare command (including its optional app/profile) is intentionally the
   // idempotent background default. `run` is the foreground escape hatch.
   const action: CordisXCliAction = hasCommandPrefix ? first as CordisXCliAction : 'start'
+  if (options.dryRun && (action === 'restart' || action === 'stop')) {
+    throw new CordisXCliParseError('unsupported-option', '--dry-run does not support restart or stop')
+  }
   if (options.thread !== undefined && (action !== 'logs' || options.follow || mode.service || hostArgs.length > 0)) {
     throw new CordisXCliParseError(
       'unsupported-option',

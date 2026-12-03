@@ -65,6 +65,14 @@ describe('parseCordisXCli', () => {
     expect(HELP).toContain('cordisx restart --mode service  Restart the service only')
   })
 
+  it.each([
+    ['restart', '--dry-run'],
+    ['restart', '--mode', 'app', '--dry-run'],
+    ['stop', '--dry-run'],
+  ])('rejects dry-run for lifecycle mutations: %s', (...args) => {
+    expect(() => parseCordisXCli(args)).toThrow('--dry-run does not support restart or stop')
+  })
+
   it('unifies app and terminal launch without passing mode to the native client', () => {
     expect(parseCordisXCli(['start', '-s', 'aiden', '-m', 'gpt-6.1-sol'])).toMatchObject({
       action: 'start',

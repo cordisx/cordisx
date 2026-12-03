@@ -37,7 +37,7 @@ Options:
   --executable <path>      Override the host executable
   --debug-port <port>      Override the loopback CDP port
   --online-devtools        Allow the official online DevTools frontend
-  --dry-run                Resolve and print the plan without starting the host
+  --dry-run                Preview start without starting the host; not supported for restart or stop
   --recover-startup        Replace a legacy start lock after older CordisX starts have exited
   --thread <id>            Show retained send diagnostics for a conversation with cordisx logs
   --write-config           Enable plugin saves to an explicit dev --config file
