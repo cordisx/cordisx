@@ -89,3 +89,8 @@ export function prepareNativeContinuationRecovery(params, sourceProvider, { nati
     nativeOpenAiRecovery: true,
   })
 }
+
+export function createNativeContinuationRecovery(nativeCall, controlCall) {
+  return (params, sourceProvider) =>
+    prepareNativeContinuationRecovery(params, sourceProvider, { nativeCall, controlCall })
+}
