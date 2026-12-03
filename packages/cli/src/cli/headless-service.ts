@@ -716,6 +716,7 @@ export async function startHeadlessService(input: {
     const externalHome = channelExternalRuntimeHome(input.homeDir, input.profileId)
     native = new ChannelNativeSessions({
       memoryConnect: channelMemoryServiceConnection(homeConfig, backendEnvironment),
+      codexHome: input.codexHome,
       bridge: () => bridge,
       nativeRequest,
       logicalOwnerIdentity: async () => await (await ensureBackend()).nativeOwnerIdentity(),
