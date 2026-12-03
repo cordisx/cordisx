@@ -45,7 +45,7 @@ export function inspectNativeQueueWire(message) {
     if (!['project', 'projectless'].includes(cleanMetadata.workspace_kind)) throw new Error('Invalid queued workspace')
     delete cleanMetadata.workspace_kind
   }
-  const annotated = kind === 'queue' ? nativeQueueAnnotatedText(item.text) : undefined
+  const annotated = nativeQueueAnnotatedText(item.text, kind === 'steer')
   if (annotated === null) throw new Error('Invalid queued annotations')
   const canonical = nativeQueueCanonicalPayload(annotated?.text ?? item.text, cleanMetadata)
   const canonicalContext = nativeQueueCanonicalContext(params.additionalContext, kind)

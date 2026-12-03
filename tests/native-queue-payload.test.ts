@@ -3,8 +3,39 @@ import {
   nativeQueueContextDigest,
   nativeQueuePayloadDigest,
 } from '../packages/cli/src/renderer/native-queue-payload.js'
+import { queuedAnnotation } from './fixtures/native-queue-annotation.js'
 
 describe('local queue payload association', () => {
+  it('admits only the exact native direct-annotation steer and rejects altered context', async () => {
+    const context = {
+      prompt: '',
+      __cordisxQueueKind: 'steer',
+      __cordisxQueueAdmission: 'admission',
+      turnTrigger: 'response_text_annotation',
+      preserveComposerDraft: true,
+      responseTextAnnotations: queuedAnnotation,
+      workspaceRoots: ['/project'],
+      collaborationMode: {
+        mode: 'default',
+        settings: { developer_instructions: null, model: 'gpt-6.1-terra', reasoning_effort: 'xhigh' },
+      },
+    }
+    expect(await nativeQueuePayloadDigest('my comment', context)).toMatch(/^[0-9a-f]{64}$/u)
+    expect(await nativeQueuePayloadDigest('other', context)).toBeUndefined()
+    expect(await nativeQueuePayloadDigest('my comment', { ...context, preserveComposerDraft: false })).toBeUndefined()
+    expect(
+      await nativeQueuePayloadDigest('my comment', {
+        ...context,
+        responseTextAnnotations: [queuedAnnotation[0], queuedAnnotation[0]],
+      }),
+    ).toBeUndefined()
+    expect(
+      await nativeQueuePayloadDigest('my comment', {
+        ...context,
+        collaborationMode: { ...context.collaborationMode, hidden: 'context' },
+      }),
+    ).toBeUndefined()
+  })
   it('binds a plain text row while accepting only inert known context', async () => {
     const context = {
       prompt: 'hello',

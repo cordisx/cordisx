@@ -11,6 +11,14 @@ describe('native queued response annotations', () => {
     expect(parsed).toEqual({ text: 'my request', annotations: nativeQueueAnnotations(row) })
   })
 
+  it('associates an empty direct-steer request with its one explicit annotation comment', () => {
+    const direct = wire.replace('my request\n', '\n')
+    expect(nativeQueueAnnotatedText(direct)).toBeNull()
+    expect(nativeQueueAnnotatedText(direct, true))
+      .toEqual({ text: 'my comment', annotations: nativeQueueAnnotations(row) })
+    expect(nativeQueueAnnotatedText(direct.replace('my comment', ''), true)).toBeNull()
+  })
+
   it('preserves changes in the annotation association and rejects unproved wire fields', () => {
     const changed = wire.replace('my comment', 'changed comment')
     expect(nativeQueueAnnotatedText(changed)?.annotations).not.toBe(nativeQueueAnnotations(row))

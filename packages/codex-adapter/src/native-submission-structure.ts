@@ -535,7 +535,24 @@ export function analyzeNativeSubmissionTransforms(
   for (const plan of plans) {
     continuationLocalSend(plan)
     queueLocalSubmission(plan)
-    directAnnotationSubmission(plan)
+    directAnnotationSubmission(plan, fn => {
+      const input = inputPattern(plan, fn, ['scope'])
+      const factory = plan.factoriesByFunction.get(fn)
+      const loader = factory?.params[2]?.type === 'Identifier' ? factory.params[2].name : undefined
+      if (!input || !factory || !loader || !metadataHelper) return undefined
+      let reader = plan.metadataReaders.get(factory)
+      if (!reader) {
+        reader = uniqueBinding(plan, factory, '__cordisxQueueMetadata')
+        plan.insert(
+          factory.body.start + 1,
+          `const ${reader}=(scope,host)=>${loader}(${JSON.stringify(metadataHelper.moduleId)})[${
+            JSON.stringify(metadataHelper.exportName)
+          }](scope,host,void 0);`,
+        )
+        plan.metadataReaders.set(factory, reader)
+      }
+      return `${reader}(${plan.binding(input, 'scope')},'local')`
+    })
     for (const fn of plan.functions) {
       const before = plan.capabilities.length
       if (inputPattern(plan, fn, ['submitTarget', 'isResponseInProgress', 'options'])) {

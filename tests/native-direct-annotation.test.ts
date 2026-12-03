@@ -45,7 +45,7 @@ function setup(options: { hook?: (value: unknown) => Promise<unknown>; thread?: 
     replace: (node: SyntaxNode, text: string) => edits.push({ start: node.start, end: node.end, text }),
     claimCapability: vi.fn(),
   }
-  directAnnotationSubmission(plan)
+  directAnnotationSubmission(plan, () => `({source:'codex',client_type:'desktop_app'})`)
   expect(plan.capabilities).toEqual(['direct-annotation-submission'])
   const snapshot = {
     scope: {
@@ -62,7 +62,12 @@ function setup(options: { hook?: (value: unknown) => Promise<unknown>; thread?: 
   }
   const send = vi.fn(async (context: unknown, text: unknown) => ({ context, text }))
   const error = vi.fn()
-  const hook = vi.fn(options.hook ?? (async () => ({ allow: true, operationToken: 'owned-operation-token' })))
+  const hook = vi.fn(
+    options.hook ?? (async () =>
+      options.idle === false
+        ? { allow: true, queueAdmission: 'owned-queue-admission', queueKind: 'steer' }
+        : { allow: true, operationToken: 'owned-operation-token' }),
+  )
   const world = {
     document: { querySelectorAll: () => [target] },
     __cordisxNativeSubmissionAuthority: { snapshot: () => snapshot },
@@ -110,10 +115,25 @@ describe('direct response annotation admission', () => {
     expect(h.send).not.toHaveBeenCalled()
   })
 
-  it('does not dispatch from a busy or newly changed scope', async () => {
+  it('binds a direct annotation to the active turn when the thread is busy', async () => {
     const busy = setup({ idle: false })
-    expect(await busy.submit()).toBe('rejected')
-    expect(busy.send).not.toHaveBeenCalled()
+    await busy.submit()
+    expect(busy.hook).toHaveBeenCalledWith(expect.objectContaining({
+      response: true,
+      explicitAction: 'steer',
+      queueText: 'my note',
+      queueMetadata: { source: 'codex', client_type: 'desktop_app' },
+    }))
+    expect(busy.send).toHaveBeenCalledWith(
+      expect.objectContaining({
+        __cordisxQueueAdmission: 'owned-queue-admission',
+        __cordisxQueueKind: 'steer',
+      }),
+      'my note',
+    )
+  })
+
+  it('does not dispatch from a newly changed scope', async () => {
     const h = setup({
       hook: async () => {
         h.snapshot.scope.threadId = 'changed'
@@ -130,5 +150,14 @@ describe('direct response annotation admission', () => {
     })
     expect(await changedComposer.submit()).toBe('rejected')
     expect(changedComposer.send).not.toHaveBeenCalled()
+    const turnFinished = setup({
+      idle: false,
+      hook: async () => {
+        turnFinished.snapshot.idle = true
+        return { allow: true, queueAdmission: 'owned-queue-admission', queueKind: 'steer' }
+      },
+    })
+    expect(await turnFinished.submit()).toBe('rejected')
+    expect(turnFinished.send).not.toHaveBeenCalled()
   })
 })
