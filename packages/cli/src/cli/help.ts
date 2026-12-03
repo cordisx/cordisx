@@ -21,9 +21,14 @@ export const HELP = `Usage:
   cordisx source <command> [options]
   cordisx adapter [status|install|use|pin|unpin|revoke|prune]
 
+Restart scope (selected App and profile):
+  cordisx restart                 Restart the Codex App and its service together
+  cordisx restart --mode app      Restart only the App; start a missing service if needed
+  cordisx restart --mode service  Restart the service only; keep the App open
+
 Options:
   -M, --mode app|cli|service  start: desktop App, original terminal client, or standalone services
-                             service also supports status, logs, stop, and restart
+                             restart: app or service only; omit --mode for both in Codex
   -s, --service <id>       Select model service (AGY App does not require --model)
   -m, --model <id>         Select exact service model for this launch
   --attach                 Attach to an existing loopback CDP endpoint

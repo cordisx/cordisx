@@ -66,6 +66,8 @@ export interface CordisXRunInvocation extends Omit<CordisXLaunchInvocation, 'act
 export interface CordisXManagedInvocation {
   readonly action: 'start' | 'status' | 'logs' | 'stop' | 'restart'
   readonly mode?: 'service'
+  /** Restart the client without restarting an existing service owner. */
+  readonly clientOnly?: true
   readonly app?: string
   readonly profile?: string
   readonly dataMode?: CordisXDataMode
@@ -769,6 +771,7 @@ export function parseCordisXCli(argv: readonly string[]): CordisXCliInvocation {
   return {
     action: action as 'launch' | 'run' | 'start' | 'status' | 'logs' | 'stop' | 'restart',
     ...(mode.service ? { mode: 'service' as const } : {}),
+    ...(mode.clientOnly ? { clientOnly: true as const } : {}),
     ...(app === undefined ? {} : { app }),
     ...(profile === undefined ? {} : { profile }),
     ...(options.dataMode === undefined ? {} : { dataMode: options.dataMode }),

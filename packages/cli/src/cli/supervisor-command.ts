@@ -3,7 +3,7 @@ import { diagnostic, diagnosticError, diagnosticId, diagnosticRef, withDiagnosti
 import { LocalJournal, readJournal } from '../diagnostics/journal.js'
 import { outputThreadSendLogs } from './thread-send-logs.js'
 import { type ExpectedService, selectServiceClient } from './client-supervisor-selection.js'
-import { ensureClientServiceScope } from './client-service-owner.js'
+import { ensureClientServiceScope, prepareClientOnlyRestart, restartClientService } from './client-service-owner.js'
 import { waitForClientReconnection } from './client-service-reconnection.js'
 import { sameClientSelection, selectionFor } from './supervisor-selection.js'
 import { randomBytes } from 'node:crypto'
@@ -717,6 +717,12 @@ async function runSelectedSupervisorCommand(
         )
       }
     }
+    if (invocation.action === 'restart' && invocation.clientOnly) {
+      target = await prepareClientOnlyRestart(invocation, target, runtime, {
+        clientOfService,
+        legacyOwnerPresent: state !== undefined && state.mode === undefined,
+      })
+    }
     if (invocation.action === 'stop' || invocation.action === 'restart') {
       let stateRemoved = false
       if (state !== undefined) {
@@ -741,13 +747,8 @@ async function runSelectedSupervisorCommand(
         output(runtime, { app: target.appId, profile: target.selection.profileId, status: 'stopped' }, json)
         return
       }
-      if (clientOfService) {
-        await ensureClientServiceScope(target, runtime, 'restart')
-        const refreshed = await selectionFor(invocation, runtime)
-        if (!sameClientSelection(refreshed, target)) {
-          throw new Error('CordisX client selection changed while the service was restarting')
-        }
-        target = refreshed
+      if (clientOfService && !invocation.clientOnly) {
+        target = await restartClientService(invocation, target, runtime)
       }
     }
     if (state?.phase === 'failed') {

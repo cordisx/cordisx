@@ -1,7 +1,9 @@
 import { CordisXCliParseError } from './parse-error.js'
 
-/** Mode is a launch choice, never an app-server or supervisor action. */
-export function normalizeStartMode(argv: readonly string[]): { argv: readonly string[]; service?: true } {
+/** Normalize launch modes and the explicit client-only restart scope. */
+export function normalizeStartMode(
+  argv: readonly string[],
+): { argv: readonly string[]; service?: true; clientOnly?: true } {
   const boundary = argv.indexOf('--')
   const head = [...(boundary < 0 ? argv : argv.slice(0, boundary))]
   const tail = boundary < 0 ? [] : argv.slice(boundary)
@@ -22,10 +24,11 @@ export function normalizeStartMode(argv: readonly string[]): { argv: readonly st
   if (mode === 'service' && ['start', 'status', 'logs', 'stop', 'restart'].includes(head[0] ?? '')) {
     return { argv: [...head, ...tail], service: true }
   }
+  if (mode === 'app' && head[0] === 'restart') return { argv: [...head, ...tail], clientOnly: true }
   if (head[0] !== 'start' || mode === 'service') {
     throw new CordisXCliParseError(
       'unsupported-option',
-      '--mode requires start, or a service lifecycle command with --mode service',
+      '--mode requires start, restart --mode app, or a service lifecycle command with --mode service',
     )
   }
   return { argv: [...(mode === 'cli' ? ['cli', ...head.slice(1)] : head), ...tail] }

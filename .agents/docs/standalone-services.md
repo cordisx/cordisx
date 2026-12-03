@@ -33,7 +33,14 @@ For an HTTPS entry accessible from another device, use the
 
 Start the Codex client with `cordisx start codex`. It starts the matching
 service when necessary and otherwise reuses it. Stopping the client leaves the
-service running. If the service stops, the native App stays open in a
+service running. `cordisx restart` restarts the selected Codex client and its
+matching service. Use `cordisx restart --mode app` to restart only the client
+while reusing a running service; if no service is running, it starts one. Use
+`cordisx restart --mode service` to restart only the service. An incompatible
+service prevents a client-only restart before the current client is stopped.
+If a legacy App still owns the service within its own process, a client-only
+restart is unavailable; use `cordisx restart` to restart both together.
+If the service stops, the native App stays open in a
 disconnected state. When a matching service returns, the client revalidates its
 owner and reconnects the existing App; a change to other launch configuration
 may require a client restart. Operations whose result was lost are not replayed.
