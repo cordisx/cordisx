@@ -90,7 +90,14 @@ async function fixture(options: { reasoning?: boolean } = {}) {
       leaseModels.set(leaseId, request.model)
       await afterPrepare?.()
       if (loseAck) throw new Error('Lost preparation ACK')
-      return { kind: 'prepared', leaseId, providerId: request.providerId, model: request.model, provider }
+      return {
+        kind: 'prepared',
+        leaseId,
+        providerId: request.providerId,
+        model: request.model,
+        provider,
+        serviceFingerprint: 'c'.repeat(64),
+      }
     }
     if (request.kind === 'cancel-wait') {
       for (const [id, waiter] of leases) {
@@ -413,6 +420,35 @@ describe('remote native provider consumer over private management RPC', () => {
     await h.controller.dispose()
     expect(f.leases.size).toBe(0)
     expect(f.calls.filter(call => call.kind === 'release')).toHaveLength(1)
+  })
+
+  it('borrows the active thread lease for a queue without owning or outliving it', async () => {
+    const f = await fixture()
+    const h = harness({
+      now: () => 1000,
+      scope: threadScope,
+      providerSource: () => 'remote',
+      prepareRemoteProvider: (selected, signal) => f.client.prepare(selected, signal),
+      validateSelection: selected => f.client.validateSelection(selected),
+    })
+    cleanups.push(() => h.controller.dispose())
+    h.setSnapshot({ revision: 4, effective: selection })
+    const prepared = await h.controller.prepareSubmission(threadScope, threadAction)
+    if (prepared.kind !== 'allow-original') throw new Error('Expected prepared send')
+    const request = { operationToken: prepared.operationToken, requestId: 42 }
+    expect((await h.controller.consumeMarkedRequest({ ...request, method: 'turn/start', threadId: 'thread-1' })).kind)
+      .toBe('dispatch')
+    expect(await h.controller.authorizeMarkedRequest(request)).toBe(true)
+    await h.controller.completeMarkedRequest({ ...request, succeeded: true })
+    const borrowed = h.controller.borrowRemoteQueueLease({ ...selection, threadId: 'thread-1' })
+    expect(borrowed?.serviceFingerprint).toBe('c'.repeat(64))
+    expect(await borrowed?.validate()).toBe(true)
+    await borrowed?.dispose()
+    expect(f.leases.size).toBe(1)
+    expect(f.calls.filter(call => call.kind === 'prepare')).toHaveLength(1)
+    await h.controller.releaseThread('thread-1')
+    expect(await borrowed?.validate()).toBe(false)
+    expect(f.leases.size).toBe(0)
   })
 
   it.each(['expiry', 'reconnect'] as const)('reacquires a retired remote lease after %s', async retirement => {

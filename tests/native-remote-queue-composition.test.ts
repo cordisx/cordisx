@@ -20,6 +20,8 @@ it('binds a live remote selection through the real CDP queue composition', async
   let activeTurnId: string | undefined
   let owner = { id: 'synthetic-owner', generation: 'synthetic-generation' }
   let released = 0
+  let borrowed = false
+  let preparedLeases = 0
   let gateReplay = false
   const replayStarted = new Set<string>()
   let releaseReplay!: () => void
@@ -32,13 +34,16 @@ it('binds a live remote selection through the real CDP queue composition', async
   }
   const remote = {
     queueOwner: () => owner,
-    prepare: async () => ({
-      serviceFingerprint: 'c'.repeat(64),
-      validate: async () => true,
-      dispose: async () => {
-        released++
-      },
-    }),
+    prepare: async () => {
+      preparedLeases++
+      return {
+        serviceFingerprint: 'c'.repeat(64),
+        validate: async () => true,
+        dispose: async () => {
+          released++
+        },
+      }
+    },
   } as unknown as RemoteTerminalProviderClient
   const control = {
     bindQueueAuthority: vi.fn(),
@@ -59,6 +64,10 @@ it('binds a live remote selection through the real CDP queue composition', async
     },
   } as unknown as NativeSubmissionControlServer
   const controller = {
+    borrowRemoteQueueLease: () =>
+      borrowed
+        ? { serviceFingerprint: 'c'.repeat(64), validate: async () => true, dispose: async () => {} }
+        : undefined,
     validateRemoteBinding: async () => {
       await waitReplay('binding')
       return true
@@ -124,6 +133,8 @@ it('binds a live remote selection through the real CDP queue composition', async
     await expect(authority.authorize(request.requestId)).resolves.toBe(true)
     await authority.complete(request.requestId)
     activeTurnId = 'active-turn'
+    borrowed = true
+    const beforeSteer = preparedLeases
     const followUp = await cdp.channel.submissionPrepare({
       scope,
       action: { operationId: 'synthetic-steer', operationGeneration: 2, intent: 'steer', threadId: scope.threadId },
@@ -154,6 +165,7 @@ it('binds a live remote selection through the real CDP queue composition', async
     activeTurnId = 'different-turn'
     await expect(authority.authorize(followUpRequest.requestId)).rejects.toThrow('unavailable')
     await authority.complete(followUpRequest.requestId)
+    expect(preparedLeases).toBe(beforeSteer)
     expect(released).toBeGreaterThanOrEqual(3)
   } finally {
     await authority.close()

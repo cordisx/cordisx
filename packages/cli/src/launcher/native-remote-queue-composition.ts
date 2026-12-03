@@ -8,7 +8,7 @@ import type { RemotePreparedProvider, RemoteTerminalProviderClient } from './rem
 import type { NativeProviderSelection } from '../renderer/native-provider-submission-policy.js'
 
 interface QueueLease {
-  readonly lease: RemotePreparedProvider
+  readonly lease: Pick<RemotePreparedProvider, 'validate' | 'dispose' | 'serviceFingerprint'>
   readonly serviceFingerprint: string
 }
 
@@ -45,7 +45,7 @@ export function nativeRemoteQueueComposition(input: {
       },
       async prepareLease({ selection, owner }) {
         if (!sameOwner(remote.queueOwner(selection), owner)) throw new Error('Queue owner changed')
-        const lease = await remote.prepare(selection)
+        const lease = input.controller.borrowRemoteQueueLease(selection) ?? await remote.prepare(selection)
         try {
           if (!lease.serviceFingerprint || !sameOwner(remote.queueOwner(selection), owner)) {
             throw new Error('Queue service identity unavailable')

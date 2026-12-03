@@ -3,7 +3,7 @@ import { traceNativeHostStep } from './native-send-host-diagnostics.js'
 import { desktopLogicalNavigation, desktopLogicalNeighbors } from './desktop-logical-navigation.js'
 import { nativeSubmissionConfirmation } from './native-submission-confirmation.js'
 import { createNativeRemotePrepare } from './native-submission-remote-prepare.js'
-import { borrowRemoteBinding } from './native-submission-remote-binding.js'
+import { borrowRemoteBinding, borrowRemoteQueueBinding } from './native-submission-remote-binding.js'
 import { nativeProviderConfig, nativeProviderRequestConfig } from './native-provider-config.js'
 export { nativeProviderConfig } from './native-provider-config.js'
 import { randomUUID } from 'node:crypto'
@@ -920,6 +920,7 @@ export function createNativeSubmissionController(
       await replaceBinding({ ...resume, threadId: input.createdThreadId ?? resume.threadId })
       return true
     },
+    borrowRemoteQueueLease: input => borrowRemoteQueueBinding(bindings, input, () => disposed, options.providerSource),
     async validateRemoteBinding(input) {
       const binding = bindings.get(input.threadId)
       if (
