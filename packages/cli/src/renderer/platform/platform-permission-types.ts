@@ -243,6 +243,8 @@ function permissionPlanDeclarations(
 }
 
 export interface AuthorizationGrant {
+  /** Kept inside the Host; a delayed dispatch must still belong to this grant. */
+  readonly isCurrent?: () => boolean
   readonly declaration: CordisXCapabilityDeclaration
   /** Host-private binding for an owner-side capability invocation. */
   readonly ownerRequestId?: string

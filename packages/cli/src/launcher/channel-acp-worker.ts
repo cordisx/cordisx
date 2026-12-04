@@ -52,6 +52,7 @@ export class ChannelAcpWorker {
     private readonly capabilities: Record<string, unknown>,
     private readonly mcpServers: Awaited<ReturnType<typeof channelAcpMcp>>,
     private readonly cleanup: () => Promise<void>,
+    private readonly isolatedPlatform = false,
   ) {}
 
   static async start(input: {
@@ -63,6 +64,7 @@ export class ChannelAcpWorker {
     readonly cwd: string
     readonly env: NodeJS.ProcessEnv
     readonly handlers: AcpTransportHandlers
+    readonly isolatedPlatform?: boolean
     readonly agyAppDataDir?: string
     readonly previousSelection?: { readonly providerId: string; readonly model: string }
     readonly additionalMcp?: McpServer
@@ -205,7 +207,14 @@ export class ChannelAcpWorker {
         args: input.runtime === 'dsh'
           ? ['--profile', 'acp', '--patch', dsh!.file]
           : input.runtime === 'agy'
-          ? ['acp', '--stdio', ...(!nativeAgy && input.agyAppDataDir ? ['--app-data-dir', input.agyAppDataDir] : [])]
+          ? [
+            'acp',
+            '--stdio',
+            ...(input.isolatedPlatform
+              ? ['--sandbox', '--include-default-customizations=false', '--disable-telemetry']
+              : []),
+            ...(!nativeAgy && input.agyAppDataDir ? ['--app-data-dir', input.agyAppDataDir] : []),
+          ]
           : [],
         cwd: input.cwd,
         env,
@@ -262,6 +271,7 @@ export class ChannelAcpWorker {
           capabilities,
           mcpServers,
           cleanup,
+          input.isolatedPlatform === true,
         )
       } catch (error) {
         await transport.close()
@@ -323,11 +333,16 @@ export class ChannelAcpWorker {
       current = mode(options)
     }
     options = await applyChannelAcpEffort({
+      platformThoughtLevel: this.isolatedPlatform,
       runtime: this.runtime,
       effort: this.effort,
       options,
       set: value =>
-        this.transport.request('session/set_config_option', { sessionId, configId: 'effort', value }, 15_000),
+        this.transport.request('session/set_config_option', {
+          sessionId,
+          configId: this.isolatedPlatform ? 'thought_level' : 'effort',
+          value,
+        }, 15_000),
     })
     current = mode(options)
     if (

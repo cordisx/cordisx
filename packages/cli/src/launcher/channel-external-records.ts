@@ -39,7 +39,7 @@ const TURN_ID = /^cx-turn-[a-f0-9-]{36}$/u
 export const isChannelExternalSession = (id: string) => SESSION_ID.test(id)
 
 /** Parse the durable ownership mapping without accepting a caller-supplied native session id. */
-export function parseChannelExternalRecords(sessions: unknown, turns: unknown, schemaVersion = 5) {
+export function parseChannelExternalRecords(sessions: unknown, turns: unknown, schemaVersion = 5, platformAgy = false) {
   const sessionRows = channelRecord(sessions ?? {})
   const turnRows = channelRecord(turns ?? {})
   if (Object.keys(sessionRows).length > 10_000 || Object.keys(turnRows).length > 100_000) {
@@ -74,7 +74,8 @@ export function parseChannelExternalRecords(sessions: unknown, turns: unknown, s
     const nativeId = row.nativeId === undefined ? undefined : channelText(row.nativeId, 512)
     if (
       row.effort !== undefined
-      && (schemaVersion < 5 || row.runtime !== 'claude-code' || !channelClaudeEffort(row.effort))
+      && (schemaVersion < 5 || (row.runtime !== 'claude-code' && !(platformAgy && row.runtime === 'agy'))
+        || !channelClaudeEffort(row.effort))
     ) {
       throw new Error('INVALID_EXTERNAL_RUNTIME_STORE')
     }
@@ -94,7 +95,8 @@ export function parseChannelExternalRecords(sessions: unknown, turns: unknown, s
       channelExact(pending, ['providerId', 'model', 'effort'])
       if (
         pending.effort !== undefined
-        && (schemaVersion < 5 || row.runtime !== 'claude-code' || !channelClaudeEffort(pending.effort))
+        && (schemaVersion < 5 || (row.runtime !== 'claude-code' && !(platformAgy && row.runtime === 'agy'))
+          || !channelClaudeEffort(pending.effort))
       ) {
         throw new Error('INVALID_EXTERNAL_RUNTIME_STORE')
       }

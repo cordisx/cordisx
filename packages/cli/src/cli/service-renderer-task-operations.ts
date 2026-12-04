@@ -1,3 +1,10 @@
+import { validQuestionAnswer } from '../platform-question.js'
+import {
+  completedCreation,
+  isConfigureIdleModel,
+  supportsCreationSettings,
+  validCreationSettings,
+} from '../platform-creation-settings.js'
 import type {
   CordisXModelsListInput,
   CordisXPlatformCapability,
@@ -141,7 +148,10 @@ export function parseServiceTaskRequest(kind: unknown, value: unknown): ServiceT
     }
   }
   if (kind === 'create') {
-    only(input, ['model', 'cwd', 'initialMessage'])
+    only(input, ['model', 'cwd', 'initialMessage', 'settings'])
+    if (
+      input.settings !== undefined && (!validCreationSettings(input.settings) || input.initialMessage !== undefined)
+    ) return invalid()
     const model = object(input.model)
     only(model, ['providerId', 'modelId'])
     const cwd = normalizeAbsoluteCwd(input.cwd, process.platform === 'win32' ? 'win32' : 'posix')
@@ -156,6 +166,7 @@ export function parseServiceTaskRequest(kind: unknown, value: unknown): ServiceT
       input: {
         model: modelRef,
         cwd,
+        ...(input.settings ? { settings: input.settings } : {}),
         ...(input.initialMessage === undefined ? {} : { initialMessage: input.initialMessage as string }),
       },
       requested: { providerId: modelRef.providerId, model: modelRef, cwd },
@@ -169,22 +180,39 @@ export function parseServiceTaskRequest(kind: unknown, value: unknown): ServiceT
         : kind === 'submit'
         ? ['session', 'message']
         : kind === 'control-task'
-        ? ['session', 'action']
+        ? input.action === 'configure-model-v1'
+          ? ['session', 'action', 'expectedModelId', 'modelId', 'effort']
+          : ['session', 'action']
+        : input.action === 'answer-question-v1'
+        ? ['session', 'action', 'turnId', 'requestKey', 'answers']
         : ['session', 'action', 'turnId', 'message'],
     )
     const ref = session(input.session)
     const requested = { providerId: ref.providerId, session: ref }
     if (kind === 'read') return { kind, capability: 'tasks.content.read', input: { session: ref }, requested }
     if (kind === 'control-task') {
+      if (input.action === 'configure-model-v1') {
+        if (!isConfigureIdleModel(input)) return invalid()
+        return {
+          kind,
+          capability: 'tasks.control',
+          input: { ...input, session: ref },
+          requested: { ...requested, model: { providerId: ref.providerId, modelId: input.modelId } },
+        }
+      }
       if (!['continue', 'fork', 'archive', 'restore', 'delete'].includes(String(input.action))) return invalid()
       return {
         kind,
         capability: 'tasks.control',
-        input: { session: ref, action: input.action as CordisXTaskControlInput['action'] },
+        input: { session: ref, action: input.action as 'continue' | 'archive' | 'fork' | 'restore' | 'delete' },
         requested,
       }
     }
     if (kind === 'control-turn') {
+      if (input.action === 'answer-question-v1') {
+        if (!validQuestionAnswer(input)) return invalid()
+        return { kind, capability: 'turns.control', input: { ...input, session: ref }, requested }
+      }
       if (
         !['steer', 'interrupt'].includes(String(input.action))
         || input.turnId !== undefined && !text(input.turnId, 256)
@@ -285,16 +313,30 @@ export async function executeServiceTaskRequest(input: {
         && item.ref.modelId === request.input.model.modelId
       )
     ) return unavailable
+    if (
+      request.input.settings && !supportsCreationSettings(
+        models.value.models.find(m =>
+          m.ref.providerId === request.input.model.providerId && m.ref.modelId === request.input.model.modelId
+        )?.features,
+        request.input.settings,
+      )
+    ) return unavailable
     input.markEffect()
     const fence = input.source === undefined ? undefined : { isCurrent: current, source: input.source }
-    const created = await platform.createTask({ model: request.input.model, cwd: request.input.cwd }, fence)
+    const created = await platform.createTask({
+      model: request.input.model,
+      cwd: request.input.cwd,
+      ...(request.input.settings ? { settings: request.input.settings } : {}),
+    }, fence)
     if (!created.ok) return uncertain
     if (
       created.value.ref.providerId !== request.input.model.providerId
       || created.value.model.providerId !== request.input.model.providerId
       || !scopeAllows(scope, { ...request.requested, cwd: created.value.cwd })
     ) return uncertain
-    if (!request.input.initialMessage) return { ok: true, value: { status: 'created', session: created.value } }
+    if (!request.input.initialMessage) {
+      return { ok: true, value: completedCreation(created.value, request.input.settings) }
+    }
     if (!current()) {
       return {
         ok: true,
@@ -368,6 +410,12 @@ export function ownerTaskPolicy(input: {
   const capability: CordisXPlatformCapability = input.request.capability
   const staticRecords = withDeclaredRuntimeAskPolicies([], input.profileId, input.identity, input.manifest)
     .filter(record => isPermissionPolicyRecordV2(record) && record.key.capability === capability)
+  if (
+    input.request.kind === 'control-turn' && input.request.input.action === 'answer-question-v1' && staticRecords.length
+  ) return invalid()
+  if (
+    input.request.kind === 'control-task' && input.request.input.action === 'configure-model-v1' && staticRecords.length
+  ) return invalid()
   if (staticRecords.length === 1 && isPermissionPolicyRecordV2(staticRecords[0]!)) return staticRecords[0]!
   if (staticRecords.length !== 0) return invalid()
   const manifest = normalizePluginManifest(input.manifest, input.identity.id)

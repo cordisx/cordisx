@@ -51,7 +51,14 @@ export interface LocalCodexProviderConfig {
   readonly modelMappings?: CliProxyProviderConfig['modelMappings']
 }
 
-export type CodexProviderConfig = CliProxyProviderConfig | LocalCodexProviderConfig
+export interface LocalPlatformRuntimeConfig {
+  readonly id: 'agy-local'
+  readonly displayName: 'AGY'
+  readonly kind: 'local-acp'
+  readonly enabled: true
+  readonly stateDirectory: string
+}
+export type CodexProviderConfig = CliProxyProviderConfig | LocalCodexProviderConfig | LocalPlatformRuntimeConfig
 
 export type ProviderConnectionState = 'idle' | 'starting' | 'ready' | 'draining' | 'unavailable' | 'closed'
 
@@ -71,6 +78,9 @@ export interface ProviderConnection {
   readonly providerId: string
   readonly generation: string
   status(): ProviderConnectionStatus
+  reviewMcpCatalog?(): Promise<
+    CordisXPlatformResult<readonly import('../platform-creation-settings.js').HostMcpReviewEntry[]>
+  >
   listModels(): Promise<CordisXPlatformResult<readonly CordisXModelDescriptor[]>>
   listSessions(input: Omit<CordisXTasksListInput, 'providerIds'>): Promise<
     CordisXPlatformResult<{
@@ -82,12 +92,17 @@ export interface ProviderConnection {
   createSession(input: {
     readonly model: CordisXPlatformModelRef
     readonly cwd: string
+    readonly settings?: import('../platform-creation-settings.js').CordisXCreationSettingsV1
     /** Host-private AgentLoop projection; never accepted by ctx.platform. */
     readonly developerInstructions?: string
     readonly effort?: 'low' | 'medium' | 'high' | 'xhigh'
     /** Host-private AgentLoop policy; public Platform callers cannot set it. */
     readonly approvalPolicy?: 'never' | 'on-request'
   }, beforeEffect?: () => boolean): Promise<CordisXPlatformResult<CordisXSessionSummary>>
+  configureModel?(
+    input: import('../platform-creation-settings.js').ConfigureIdleModelV1,
+    beforeEffect?: () => boolean,
+  ): Promise<CordisXPlatformResult<CordisXTaskControlOutcome>>
   controlSession(
     input: CordisXTaskControlInput,
     beforeEffect?: () => boolean,

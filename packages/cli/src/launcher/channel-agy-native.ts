@@ -60,6 +60,7 @@ export function agyNativeModels(response: unknown) {
 export async function probeAgyNativeModels(input: {
   env: NodeJS.ProcessEnv
   beforeEffect?: () => Promise<boolean>
+  platformEfforts?: boolean
 }) {
   const allowed = async () => {
     if (input.beforeEffect && !await input.beforeEffect()) throw new Error('AGY_NATIVE_DISCOVERY_CANCELLED')
@@ -84,7 +85,13 @@ export async function probeAgyNativeModels(input: {
     await allowed()
     ;({ transport } = await AcpTransport.start({
       executable,
-      args: ['acp', '--stdio'],
+      args: [
+        'acp',
+        '--stdio',
+        ...(input.platformEfforts
+          ? ['--sandbox', '--include-default-customizations=false', '--disable-telemetry']
+          : []),
+      ],
       cwd,
       env,
       handlers: { update: () => {} },
@@ -93,7 +100,32 @@ export async function probeAgyNativeModels(input: {
     await allowed()
     const response = await transport.request('session/new', { cwd, mcpServers: [] }, remaining())
     await allowed()
-    return agyNativeModels(response)
+    const catalog = agyNativeModels(response)
+    const efforts: Record<string, string[]> = Object.create(null)
+    if (input.platformEfforts) {
+      const id = object(response).sessionId
+      for (const model of catalog.models) {
+        await allowed()
+        const current = model.id === catalog.defaultModelId
+          ? response
+          : await transport.request(
+            'session/set_config_option',
+            { sessionId: id, configId: 'model', value: model.id },
+            remaining(),
+          )
+        const options = object(current).configOptions
+        if (!Array.isArray(options) || options.map(object).find(o => o.id === 'model')?.currentValue !== model.id) {
+          continue
+        }
+        const selection = options.map(object).find(o => o.id === 'thought_level' && o.type === 'select')
+        if (selection && Array.isArray(selection.options)) {
+          efforts[model.id] = selection.options.map(object).map(o => o.value).filter((e): e is string =>
+            typeof e === 'string' && ['low', 'medium', 'high', 'xhigh', 'max'].includes(e)
+          )
+        }
+      }
+    }
+    return { ...catalog, ...(input.platformEfforts ? { efforts } : {}) }
   } finally {
     await transport?.close().catch(() => {})
     await rm(cwd, { recursive: true, force: true }).catch(() => {})

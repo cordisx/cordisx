@@ -217,7 +217,7 @@ describe('Platform capability runtime', () => {
       expect(adapter.submitTurn).toHaveBeenCalledWith({
         session: { providerId: 'codex', remoteSessionId: 'task-1' },
         message: 'Start here',
-      })
+      }, { source: 'codex', isCurrent: expect.any(Function) })
     } finally {
       await fiber.dispose()
       broker.dispose()
@@ -338,7 +338,7 @@ describe('Platform capability runtime', () => {
         source: other.source,
       }
       await expect(ctx.platform.turns.submit(spoofed)).resolves.toMatchObject({ ok: true })
-      expect(adapter.submitTurn).toHaveBeenCalledWith(spoofed)
+      expect(adapter.submitTurn).toHaveBeenCalledWith(spoofed, { source: 'codex', isCurrent: expect.any(Function) })
       expect((ctx.platform as unknown as { options?: unknown }).options).toBeUndefined()
       expect(Object.keys(ctx.platform)).not.toEqual(expect.arrayContaining(['adapter', 'broker', 'options']))
       const otherPermission = broker.snapshots().find(item => item.identity.id === 'other')

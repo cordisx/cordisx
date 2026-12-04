@@ -45,6 +45,7 @@ export class ChannelAcpSessions {
       readonly store: ChannelConversationStore
       readonly config: () => Promise<HomeConfig>
       readonly env: NodeJS.ProcessEnv
+      readonly platformToolPolicy?: 'deny-requests'
       readonly agyAppDataDir?: string
       readonly managed?: (id: string) => boolean
       readonly connect?: ChannelMemoryModelConnection
@@ -69,18 +70,31 @@ export class ChannelAcpSessions {
   }
 
   /** Prepare a Channel handoff destination without delivering a prompt. */
-  async prepareSwitch(input: {
-    readonly operationId: string
-    readonly runtime: ChannelExternalRuntime
-    readonly providerId: string
-    readonly model: string
-    readonly effort?: ChannelClaudeEffort
-    readonly cwd: string
-    readonly projectId: string
-    readonly allowed: () => Promise<boolean>
-    readonly current: (state: import('./channel-conversation-store.js').ChannelConversationState) => boolean
-    readonly signal: AbortSignal
-  }): Promise<import('./agent-bridge-channel-prepare.js').ChannelPreparedCodexResult> {
+  async prepareSwitch(
+    input:
+      & {
+        readonly operationId: string
+        readonly runtime: ChannelExternalRuntime
+        readonly providerId: string
+        readonly model: string
+        readonly effort?: ChannelClaudeEffort
+        readonly cwd: string
+        readonly allowed: () => Promise<boolean>
+        readonly current: (state: import('./channel-conversation-store.js').ChannelConversationState) => boolean
+        readonly signal: AbortSignal
+      }
+      & ({ readonly projectId: string; readonly platformOwned?: never } | {
+        readonly platformOwned: true
+        readonly projectId?: never
+      }),
+  ): Promise<import('./agent-bridge-channel-prepare.js').ChannelPreparedCodexResult> {
+    const platform = this.input.platformToolPolicy === 'deny-requests'
+    if (
+      platform !== (input.platformOwned === true)
+      || (platform ? input.runtime !== 'agy' || input.providerId !== AGY_NATIVE_PROVIDER : !input.projectId)
+    ) {
+      return { state: 'failed', code: 'RUNTIME_SWITCH_AUTHORITY_CHANGED' }
+    }
     if (this.closing || input.signal.aborted || !await input.allowed()) {
       return { state: 'failed', code: 'RUNTIME_SWITCH_AUTHORITY_CHANGED' }
     }
@@ -92,7 +106,7 @@ export class ChannelAcpSessions {
       model: input.model,
       ...(input.effort ? { effort: input.effort } : {}),
       cwd: input.cwd,
-      projectId: input.projectId,
+      ...(input.projectId ? { projectId: input.projectId } : {}),
       creationOperationId: input.operationId,
       ...(input.runtime === 'agy' && this.input.agyAppDataDir ? { agyAppDataDir: this.input.agyAppDataDir } : {}),
       state: 'creating',
@@ -138,6 +152,10 @@ export class ChannelAcpSessions {
     } finally {
       this.claims.delete(id)
     }
+  }
+
+  running(sessionId: string, turnId: string) {
+    return !this.closing && this.active.get(sessionId)?.current?.id === turnId
   }
 
   /** The owner can project only the currently observed text for the exact turn. */
@@ -192,7 +210,11 @@ export class ChannelAcpSessions {
       return { status: 'rejected' as const, reason: 'thread-not-idle' }
     }
     const effort = target.effort ?? session.effort
-    if (effort !== undefined && (session.runtime !== 'claude-code' || !channelClaudeEffort(effort))) {
+    if (
+      effort !== undefined
+      && ((session.runtime !== 'claude-code' && !(session.runtime === 'agy' && this.input.platformToolPolicy))
+        || !channelClaudeEffort(effort))
+    ) {
       return { status: 'rejected' as const, reason: 'external-settings-unavailable' }
     }
     const selection = { providerId: target.providerId, model: target.model, ...(effort ? { effort } : {}) }
@@ -396,6 +418,7 @@ export class ChannelAcpSessions {
         ...(session.runtime === 'agy' && (session.agyAppDataDir ?? this.input.agyAppDataDir)
           ? { agyAppDataDir: session.agyAppDataDir ?? this.input.agyAppDataDir }
           : {}),
+        ...(this.input.platformToolPolicy ? { isolatedPlatform: true } : {}),
         handlers: {
           update: event => {
             const live = this.active.get(id)
@@ -418,6 +441,7 @@ export class ChannelAcpSessions {
             }
           },
           permission: async (request, signal) => {
+            if (this.input.platformToolPolicy === 'deny-requests') return { outcome: { outcome: 'cancelled' } }
             const live = this.active.get(id)
             if (!live?.current || request.sessionId !== live.nativeId) return { outcome: { outcome: 'cancelled' } }
             const observed = live.current.tools.get(request.toolCall.toolCallId)

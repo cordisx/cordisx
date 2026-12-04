@@ -133,6 +133,7 @@ export interface CordisXConfig {
     /** Explicit opt-in independent App Server used only by the brokered AgentLoop/Platform boundary. */
     readonly agentLoopBackend?: 'local-cli' | 'mock'
   }
+  readonly platformAgyProfile?: string
   readonly providers: readonly CliProxyProviderConfig[]
   readonly plugins: readonly CordisXConfigPlugin[]
 }
@@ -332,6 +333,10 @@ export function parseConfigDocument(
   })
 
   const profileId = options.profileId ?? 'default'
+  const runtimes = raw.platformRuntimes
+  if (runtimes !== undefined && (!Array.isArray(runtimes) || runtimes.length > 1 || runtimes.some(r => r !== 'agy'))) {
+    throw Error('config.platformRuntimes accepts the optional local agy runtime')
+  }
   const cliProxyPlugin = rawPlugins.find(plugin => plugin.id === 'cli-proxy-api' && plugin.enabled !== false)
   const runtimeValue = cliProxyPlugin === undefined
     ? undefined
@@ -350,8 +355,12 @@ export function parseConfigDocument(
     throw new Error('config.providers id codex-local is reserved by config.codex.agentLoopBackend')
   }
 
+  if (Array.isArray(runtimes) && runtimes.includes('agy') && providers.some(p => p.id === 'agy-local')) {
+    throw Error('The enabled local runtime owns the agy-local provider id')
+  }
   return {
     version: 1,
+    ...(Array.isArray(runtimes) && runtimes.includes('agy') ? { platformAgyProfile: profileId } : {}),
     rootDir: projectRoot,
     projectRoot,
     configRoot,

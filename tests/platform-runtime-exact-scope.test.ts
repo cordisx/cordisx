@@ -279,7 +279,7 @@ describe('Platform runtime exact-request scope', () => {
       expect(createTask).toHaveBeenCalledWith({
         model: { providerId: 'provider-a', modelId: 'model-a' },
         cwd: '/workspace/target',
-      })
+      }, { source: 'codex', isCurrent: expect.any(Function) })
     } finally {
       await fiber.dispose()
       broker.dispose()

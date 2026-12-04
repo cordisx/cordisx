@@ -27,6 +27,7 @@ export interface CodexAppServerOptions {
 }
 
 export interface CodexAppServerRpc {
+  readonly creationSourceEcho?: boolean
   readonly generation: string
   /** Resolves when this connection is no longer usable, including an unexpected transport failure. */
   readonly disconnected?: Promise<void>
@@ -115,6 +116,7 @@ export function localCodexAppServerArguments(
 }
 
 class SpawnedCodexAppServer implements CodexAppServerRpc {
+  creationSourceEcho = false
   readonly generation = randomUUID()
   private resolveDisconnected!: () => void
   readonly disconnected = new Promise<void>(resolve => this.resolveDisconnected = resolve)
@@ -183,10 +185,12 @@ class SpawnedCodexAppServer implements CodexAppServerRpc {
   }
 
   async initialize(experimentalApi = false): Promise<void> {
-    await this.request('initialize', {
+    const handshake = await this.request<{ userAgent?: string }>('initialize', {
       clientInfo: { name: 'cordisx', title: 'CordisX Provider Fleet', version: '0.1.0' },
       capabilities: { experimentalApi, requestAttestation: false },
     })
+    // Only advertise restricted creation on the native ABI whose creation response echoes the requested source.
+    this.creationSourceEcho = experimentalApi && /^Codex Desktop\/0\.173\.0(?: |$)/u.test(handshake.userAgent ?? '')
     await this.rpc.notify('initialized')
   }
 

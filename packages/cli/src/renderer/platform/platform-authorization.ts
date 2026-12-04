@@ -574,7 +574,7 @@ export abstract class PlatformAuthorizationBroker extends PlatformAuthorizationV
       this.denied(identityKey, capability, requested)
       return failure('permission-denied', `${capability} authorization was invalidated`)
     }
-    return { ok: true, value: { declaration } }
+    return { ok: true, value: { declaration, isCurrent: () => this.isAuthorizationCurrent(registration, revision) } }
   }
 
   protected async authorizeCallV2(
@@ -611,6 +611,7 @@ export abstract class PlatformAuthorizationBroker extends PlatformAuthorizationV
         ok: true,
         value: {
           declaration: legacyDeclaration,
+          isCurrent: () => this.isAuthorizationCurrent(registration, result.value.revision),
           ownerRequestId: result.value.requestId,
           ...(registration.generation.moduleGeneration === undefined
             ? {}

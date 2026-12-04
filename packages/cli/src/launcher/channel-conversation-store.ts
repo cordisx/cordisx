@@ -244,7 +244,7 @@ export class ChannelConversationStore {
       && (intent.request.source.sessionId === sessionId || intent.destination?.sessionId === sessionId)
     )
   }
-  static async open(file: string): Promise<ChannelConversationStore> {
+  static async open(file: string, platformAgy = false): Promise<ChannelConversationStore> {
     await mkdir(path.dirname(file), { recursive: true, mode: 0o700 })
     let value = initial()
     try {
@@ -281,7 +281,10 @@ export class ChannelConversationStore {
       parsed.continuations ??= {}
       parsed.liveTakeovers ??= {}
       if (parsed.externalSessions !== undefined || parsed.externalTurns !== undefined) {
-        Object.assign(parsed, parseChannelExternalRecords(parsed.externalSessions, parsed.externalTurns, storedVersion))
+        Object.assign(
+          parsed,
+          parseChannelExternalRecords(parsed.externalSessions, parsed.externalTurns, storedVersion, platformAgy),
+        )
       }
       if (!parsed.liveTakeovers || typeof parsed.liveTakeovers !== 'object' || Array.isArray(parsed.liveTakeovers)) {
         throw new Error('INVALID_LIVE_TAKEOVER_STORE')

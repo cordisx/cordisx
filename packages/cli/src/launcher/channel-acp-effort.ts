@@ -17,14 +17,20 @@ export async function applyChannelAcpEffort(input: {
   runtime: ChannelExternalRuntime
   effort: ChannelClaudeEffort | undefined
   options: unknown
+  platformThoughtLevel?: boolean
   set(value: string): Promise<unknown>
 }): Promise<unknown> {
   if (input.effort === undefined || input.runtime !== 'claude-code' && input.effort === 'inherit') return input.options
-  if (input.runtime !== 'claude-code' || !channelClaudeEffort(input.effort)) throw new Error('ACP_EFFORT_UNAVAILABLE')
+  if (
+    (input.runtime !== 'claude-code' && !(input.runtime === 'agy' && input.platformThoughtLevel))
+    || !channelClaudeEffort(input.effort)
+  ) throw new Error('ACP_EFFORT_UNAVAILABLE')
   const desired = input.effort === 'inherit' ? 'default' : input.effort
   const read = (options: unknown) => {
     if (!Array.isArray(options)) return undefined
-    const matches = options.map(object).filter(option => option.id === 'effort' && option.type === 'select')
+    const matches = options.map(object).filter(option =>
+      option.id === (input.platformThoughtLevel ? 'thought_level' : 'effort') && option.type === 'select'
+    )
     const selected = matches.length === 1 ? matches[0] : undefined
     if (!selected || typeof selected.currentValue !== 'string' || !Array.isArray(selected.options)) return undefined
     const offered = selected.options.map(object).filter(option => option.value === desired)
