@@ -177,6 +177,7 @@ it('connects the independent manager to a real service owner without Channel or 
         'owner-document',
         'platform-models',
         'platform-tasks',
+        'certified-trust',
         'managed-service-ui',
         'model-services',
         'native-catalog',
