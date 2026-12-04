@@ -519,7 +519,7 @@ export function registerAdmissionTests() {
     }))
   })
 
-  it('queries certification only for catalog DOM capabilities and falls back to explicit review on lookup failure', async () => {
+  it('falls back to explicit review for DOM and non-DOM capabilities when certification lookup fails', async () => {
     const { root, home } = await workspace()
     const lookup = vi.fn(async () => {
       throw new Error('trust source offline')
@@ -553,7 +553,7 @@ export function registerAdmissionTests() {
       authorizationMode: 'explicit-user',
       decisionRequired: true,
     })
-    expect(lookup).not.toHaveBeenCalled()
+    expect(lookup).toHaveBeenCalledTimes(1)
 
     const hostDom = await coordinator.inspectStagedPackage(
       await stageVerifiedArchive(
@@ -574,7 +574,7 @@ export function registerAdmissionTests() {
       authorizationMode: 'explicit-user',
       decisionRequired: true,
     })
-    expect(lookup).toHaveBeenCalledTimes(1)
+    expect(lookup).toHaveBeenCalledTimes(2)
   })
 
   it('rejects a reviewed activation after a persistent policy changes without changing the decision set', async () => {

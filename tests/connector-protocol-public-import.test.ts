@@ -28,12 +28,12 @@ import type { ChannelMessageSendV3 } from '@cordisx/protocol/channel-outbound/v3
 import type { ChannelRuntimeContextV4 } from '@cordisx/protocol/channel-runtime/v4'
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
-const protocolVersion = '0.1.0-beta.23'
+const protocolVersion = '0.1.0-beta.24'
 const protocolSpec = 'github:cordisx/cordisx-protocol#214e775cf5cf6fb2a0fad37ff99f85513367917f'
 const protocolResolvedSource =
   'git+ssh://git@github.com/cordisx/cordisx-protocol.git#214e775cf5cf6fb2a0fad37ff99f85513367917f'
 const protocolIntegrity =
-  'sha512-sC68tWh4U4r3lEN2095FgChJtklenHh2zg/wOj1ZrkvFtg1yY2JlwBbVTkAXKSP+jENWkuT80svAzexbFZKcIQ=='
+  'sha512-xdKFiWHkYSF/VvY2zrNNDoA0oZP3kocFzSY5R7TGkVGSReztd2bYSaOxPdMDxjNpsmG2AeHxZL/PvwJX+E1zjw=='
 const staleProtocolVersion = '0.1.0-beta.2'
 
 interface PackageManifest {
