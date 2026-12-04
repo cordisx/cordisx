@@ -534,6 +534,23 @@ describe('owner-scoped lifecycle identity observations', () => {
     ).toThrow('renderer-identity-lifecycle-unavailable')
     const accepted = modern.projection.project('stage', { ...payload, authorizationDecision: decision })
     expect(accepted.receipt!(modern.stagedReceipt)).toMatchObject({ observation: candidate })
+
+    const certified = setup()
+    certified.offer()
+    certified.prepare()
+    const decisionV8 = {
+      ...decision,
+      schemaVersion: 8,
+      $schema: decision.$schema.replace('.v7.', '.v8.'),
+    }
+    expect(() =>
+      certified.projection.project('stage', {
+        ...payload,
+        authorizationDecision: { ...decisionV8, $schema: decision.$schema },
+      })
+    ).toThrow('renderer-identity-lifecycle-unavailable')
+    const acceptedV8 = certified.projection.project('stage', { ...payload, authorizationDecision: decisionV8 })
+    expect(acceptedV8.receipt!(certified.stagedReceipt)).toMatchObject({ observation: candidate })
   })
 
   it('rejects stale, unissued and incomplete candidates before any command is dispatched', () => {

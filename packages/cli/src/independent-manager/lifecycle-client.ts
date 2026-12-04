@@ -172,6 +172,8 @@ export function createManagerRendererLifecycleClient(input: {
   readonly runtime: Runtime
   readonly scope: Scope
   readonly loader?: ManagerRendererStageLoader
+  /** Refresh owner-signed candidate trust before any v8 lifecycle effect. */
+  readonly onCertifiedCandidate?: () => boolean | Promise<boolean>
   readonly signal?: AbortSignal
   readonly onDisconnected?: () => void | Promise<void>
   /** Disable owner bindings and confirm local resource revocation before disposal. */
@@ -511,6 +513,12 @@ export function createManagerRendererLifecycleClient(input: {
         || !equalJson(mutation.previous, previous) || !equalJson(mutation.candidate, candidate)
         || mutation.isolatedArtifactSource !== undefined
       ) throw new Error('renderer-lifecycle-loader-disagrees')
+      if (
+        mutation.authorizationDecision?.schemaVersion === 8
+        && (!input.onCertifiedCandidate || !await input.onCertifiedCandidate())
+      ) {
+        throw new Error('renderer-certification-unavailable')
+      }
       const receipt = await runtime.stagePluginMutation(mutation, loaded.module, undefined, loaded.modules)
       assertLive()
       if (

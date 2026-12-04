@@ -1,15 +1,19 @@
 import type { AgentTaskScopeSource } from '../agent-task-permission-scope.js'
 import { PlatformPermissionBrokerBase } from './platform-permission-broker-base.js'
 import type { AgentRuntimeCapability } from '@cordisx/protocol/agents/v1'
-import type {
-  CordisXCapabilityDeclaration,
-  CordisXPermissionDecision,
-  CordisXPlatformCapability,
-  CordisXPluginIdentity,
-} from '../../contracts.js'
+import type { CordisXPermissionDecision, CordisXPluginIdentity } from '../../contracts.js'
 import type { PluginGenerationView } from '../generation-visibility.js'
 import type { CordisXPermissionPolicyRecordV4, CordisXPermissionPolicyV2 } from '../../permission-contracts.js'
 import { permissionRecordKeyV4 } from '../../permission-model-v4.js'
+import {
+  agentOwnerScope,
+  agentPromptDeclaration,
+  agentTaskPolicyRecord,
+  certifiedAgentFence,
+  confirmCertifiedAgentOwner,
+  type OwnerAgentOnce,
+  retireCertifiedAgentLeases,
+} from './platform-certified-agent.js'
 import {
   isAgentCreatePolicy,
   isPermissionPolicyRecordV4,
@@ -45,14 +49,7 @@ import {
 
 export abstract class PlatformAgentRuntimeBroker extends PlatformPermissionBrokerBase {
   private readonly observedAgentRoutes = new Map<string, Set<string>>()
-  private ownerAgentOnce?: (input: {
-    readonly moduleGeneration: string
-    readonly artifact: { readonly version: string; readonly integrity: `sha256:${string}` }
-    readonly record: CordisXPermissionPolicyRecordV4
-    readonly taskScope?: AgentTaskScopeSource
-    readonly createScope?: Extract<AgentRuntimeScopeSource, { readonly kind: 'host-create' }>
-    readonly persistentCreateFingerprint?: `sha256:${string}`
-  }) => Promise<boolean>
+  private ownerAgentOnce?: OwnerAgentOnce
   /** Installed by the native Host before plugin code executes. */
   bindOwnerAgentRuntimeOnce(review: NonNullable<PlatformAgentRuntimeBroker['ownerAgentOnce']>): boolean {
     if (this.ownerAgentOnce) return false
@@ -457,33 +454,44 @@ export abstract class PlatformAgentRuntimeBroker extends PlatformPermissionBroke
       ) return Object.freeze({ authorized: false })
     }
     const development = this.developmentPermission(registration, input.capability)
-    if (
-      !development && !persistentCreate && (!isPermissionPolicyRecordV4(policy) || policy.policy !== 'allow-persistent')
-    ) {
-      const task = input.scopeSource.kind === 'host-agent-task'
-        ? input.scopeSource
-        : input.scopeSource.kind === 'host-agent-task-authority'
-        ? input.scopeSource.lease.taskSource
-        : undefined
-      const display = (value: string): string => value.replace(/[\u0000-\u001f\u007f]/gu, ' ').slice(0, 512)
-      const taskReason = task === undefined ? undefined : Object.freeze({
-        namespace: 'permission',
-        key: 'agent-runtime.task-approval',
-        fallback: `${input.capability} for command ${display(task.commandId)}; operation ${
-          display(task.operationId)
-        }; requester Session ${display(task.sessionId)}${
-          input.capability === 'approvals.answer' ? `; authority Session ${display(input.sessionId)}` : ''
-        }`,
+    const certifiedCurrent = !development && !persistentCreate
+        && (!isPermissionPolicyRecordV4(policy) || policy.policy === 'ask')
+      ? certifiedAgentFence({
+        registration,
+        active: () => this.registration(input.identity, input.view),
+        available: () => this.certifiedProjectionAvailable,
+        revision: () => this.certifiedProjectionRevision,
+        now: this.now,
+        web: current => this.activeWebCertification(current),
       })
-      const promptDeclaration: CordisXCapabilityDeclaration = Object.freeze({
-        name: input.capability as CordisXPlatformCapability,
+      : undefined
+    if (
+      certifiedCurrent && this.ownerAgentOnce && !await confirmCertifiedAgentOwner({
+        registration,
+        capability: input.capability,
+        sessionId: input.sessionId,
+        scopeSource: input.scopeSource,
+        declaredSessionIds,
+        declarationScope: declaration.scope as Record<string, unknown>,
+        owner: this.ownerAgentOnce,
+        record: task => this.agentRuntimePolicyRecord(registration, input.capability, input.sessionId, 'ask', task),
+        current: async () =>
+          certifiedCurrent() && this.isAuthorizationCurrent(registration, revision)
+          && sameAgentRuntimeConnection(this.agentRuntimeConnection, input.connection)
+          && await this.agentRuntimeScopeCurrent(registration, input, declaredSessionIds, authorityRequester)
+          && this.isAuthorizationCurrent(registration, revision) && certifiedCurrent(),
+      })
+    ) return Object.freeze({ authorized: false })
+    if (
+      !development && !persistentCreate && !certifiedCurrent
+      && (!isPermissionPolicyRecordV4(policy) || policy.policy !== 'allow-persistent')
+    ) {
+      const promptDeclaration = agentPromptDeclaration({
+        capability: input.capability,
+        sessionId: input.sessionId,
+        scopeSource: input.scopeSource,
         required: declaration.required,
-        reason: taskReason ?? rationale?.description ?? Object.freeze({
-          namespace: 'permission',
-          key: `agent-runtime.${input.capability}`,
-          fallback: `${input.capability} for one exact Agent Session`,
-        }),
-        scope: Object.freeze({ sessionIds: Object.freeze([input.sessionId]) }),
+        ...(rationale?.description === undefined ? {} : { reason: rationale.description }),
       })
       let decision: Exclude<CordisXPermissionDecision, 'ask'> | 'timeout' | 'cancelled'
       let timer: ReturnType<typeof setTimeout> | undefined
@@ -522,17 +530,13 @@ export abstract class PlatformAgentRuntimeBroker extends PlatformPermissionBroke
       ) {
         return Object.freeze({ authorized: false })
       }
-      const scope = declaration.scope as Record<string, unknown>
-      const ownerEligible = Array.isArray(declaredSessionIds) && declaredSessionIds.includes(input.sessionId)
-          && scope.task === undefined && scope.taskRequester === undefined && scope.authorityRequester === undefined
-        || input.scopeSource.kind === 'host-route' && agentPolicySessionRoute(input.capability, scope) !== undefined
-        || declaredSessionIds === undefined && input.scopeSource.kind === 'host-exact'
-          && agentPolicySessionRoute(input.capability, scope)?.startsWith('unbound:') === true
-      const taskScope = input.scopeSource.kind === 'host-agent-task'
-          || input.scopeSource.kind === 'host-agent-task-authority'
-        ? input.scopeSource
-        : undefined
-      const createScope = input.scopeSource.kind === 'host-create' ? input.scopeSource : undefined
+      const { eligible: ownerEligible, taskScope, createScope } = agentOwnerScope({
+        scopeSource: input.scopeSource,
+        declarationScope: declaration.scope as Record<string, unknown>,
+        declaredSessionIds,
+        sessionId: input.sessionId,
+        capability: input.capability,
+      })
       if (
         decision === 'allow-once' && this.ownerAgentOnce
         && (ownerEligible || taskScope !== undefined || createScope !== undefined)
@@ -585,6 +589,7 @@ export abstract class PlatformAgentRuntimeBroker extends PlatformPermissionBroke
     if (
       !this.isAuthorizationCurrent(registration, revision)
       || !sameAgentRuntimeConnection(this.agentRuntimeConnection, input.connection)
+      || certifiedCurrent !== undefined && !certifiedCurrent()
     ) return Object.freeze({ authorized: false })
     const taskSource =
       input.scopeSource.kind === 'host-agent-task' || input.scopeSource.kind === 'host-agent-task-authority'
@@ -598,6 +603,7 @@ export abstract class PlatformAgentRuntimeBroker extends PlatformPermissionBroke
       && item.routeInstanceId
         === (input.scopeSource.kind === 'host-route' ? input.scopeSource.routeInstanceId : undefined)
       && item.moduleGeneration === registration.generation.moduleGeneration
+      && (item.certifiedCurrent?.() ?? true)
     ))
     if (existing !== undefined) return Object.freeze({ authorized: true, lease: existing.lease })
     const lease = Object.freeze({ leaseId: crypto.randomUUID(), sessionId: input.sessionId })
@@ -609,6 +615,7 @@ export abstract class PlatformAgentRuntimeBroker extends PlatformPermissionBroke
         capability: input.capability,
         ...(taskSource === undefined ? {} : { taskSource }),
         connection: Object.freeze({ ...input.connection }),
+        ...(certifiedCurrent === undefined ? {} : { certifiedCurrent }),
         ...(input.scopeSource.kind === 'host-route'
           ? { routeInstanceId: input.scopeSource.routeInstanceId, routeSessionId: input.scopeSource.params.sessionId }
           : {}),
@@ -627,6 +634,7 @@ export abstract class PlatformAgentRuntimeBroker extends PlatformPermissionBroke
       && lease.identity.source === identity.source && lease.identity.id === identity.id
       && lease.moduleGeneration === registration.generation.moduleGeneration
       && sameAgentRuntimeConnection(lease.connection, this.agentRuntimeConnection)
+      && (lease.certifiedCurrent?.() ?? true)
       && (lease.taskSource === undefined
         || this.taskScopeValidator?.(identity, lease.capability, lease.lease.sessionId, lease.taskSource) === true)
       && (lease.routeInstanceId === undefined || this.agentRuntimeRouteValues().some(route => (
@@ -898,18 +906,7 @@ export abstract class PlatformAgentRuntimeBroker extends PlatformPermissionBroke
     sessionId: string,
     policy: CordisXPermissionPolicyV2,
   ): CordisXPermissionPolicyRecordV4 {
-    const declaration = registration.manifest.capabilities.find(item => item.name === capability)
-    const taskPolicy = declaration && agentPolicyTaskCommand(capability, declaration.scope as Record<string, unknown>)
-    if (!declaration || !taskPolicy) throw new Error('Agent task permission is unavailable')
-    return agentRuntimePolicyRecord({
-      profileId: this.profileId,
-      identity: { source: registration.identity.source, pluginId: registration.identity.id },
-      capability,
-      sessionId,
-      policy,
-      taskPolicy,
-      manifestScope: { declaration },
-    })
+    return agentTaskPolicyRecord(this.profileId, registration, capability, sessionId, policy)
   }
 
   protected agentRuntimePolicyKey(
@@ -965,6 +962,10 @@ export abstract class PlatformAgentRuntimeBroker extends PlatformPermissionBroke
         } catch { /* fences are authoritative; observers are isolated */ }
       }
     }
+  }
+
+  protected retireCertifiedAgentRuntimeLeases(registration: Registration): void {
+    retireCertifiedAgentLeases(registration, this.agentRuntimeLeases, this.agentRuntimeFenceListeners)
   }
 
   protected agentRuntimeRouteValues(): readonly AgentRuntimeRouteScope[] {

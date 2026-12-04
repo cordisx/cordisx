@@ -1,4 +1,5 @@
-import { PlatformAgentRuntimeBroker } from './platform-agent-runtime.js'
+import { PlatformCertifiedWebBroker } from './platform-certified-web.js'
+import { clearCertifiedAudit } from './platform-certification-audit.js'
 import type { CordisXPluginIdentity } from '../../contracts.js'
 import type { PluginGenerationView } from '../generation-visibility.js'
 import {
@@ -34,7 +35,7 @@ import {
   Registration,
 } from './platform-permission-types.js'
 
-export abstract class PlatformDomPermissionBroker extends PlatformAgentRuntimeBroker {
+export abstract class PlatformDomPermissionBroker extends PlatformCertifiedWebBroker {
   protected abstract clearCertifiedHostDomLeases(registration: Registration): void
 
   /** Refreshes only the Host-owned trust projection for the already bound exact artifact. */
@@ -71,17 +72,11 @@ export abstract class PlatformDomPermissionBroker extends PlatformAgentRuntimeBr
     this.scheduleDomCertificationExpiry(key, next)
     this.clearCertifiedDomLeases(registration)
     this.clearCertifiedHostDomLeases(registration)
-    const auditPrefix = this.domAuditPrefix(
-      platformIdentityKey(registration.identity),
-      registration.generation.moduleGeneration,
+    this.retireCertifiedAgentRuntimeLeases(registration)
+    clearCertifiedAudit(
+      this.audit,
+      this.domAuditPrefix(platformIdentityKey(registration.identity), registration.generation.moduleGeneration),
     )
-    for (const [key, audit] of this.audit) {
-      if (!key.startsWith(auditPrefix)) continue
-      if (audit.authorizationOrigin !== 'certified-implicit') continue
-      delete audit.authorizationOrigin
-      delete audit.authorizationReason
-      delete audit.certification
-    }
     this.changed()
   }
 
@@ -129,6 +124,9 @@ export abstract class PlatformDomPermissionBroker extends PlatformAgentRuntimeBr
       snapshot.revision === this.certifiedProjectionRevision
       && digest === this.certifiedProjectionDigest && this.certifiedProjectionAvailable
     ) return
+    if (snapshot.revision !== this.certifiedProjectionRevision) {
+      for (const registration of this.registrations.values()) this.retireCertifiedAgentRuntimeLeases(registration)
+    }
     this.certifiedProjectionRevision = snapshot.revision
     this.certifiedProjectionDigest = digest
     this.certifiedProjectionAvailable = true
@@ -206,32 +204,13 @@ export abstract class PlatformDomPermissionBroker extends PlatformAgentRuntimeBr
     this.registrations.set(key, next)
     this.clearCertifiedDomLeases(registration)
     this.clearCertifiedHostDomLeases(registration)
-    const auditPrefix = this.domAuditPrefix(
-      platformIdentityKey(registration.identity),
-      registration.generation.moduleGeneration,
+    this.retireCertifiedAgentRuntimeLeases(registration)
+    clearCertifiedAudit(
+      this.audit,
+      this.domAuditPrefix(platformIdentityKey(registration.identity), registration.generation.moduleGeneration),
     )
-    for (const [auditKey, audit] of this.audit) {
-      if (!auditKey.startsWith(auditPrefix)) continue
-      if (audit.authorizationOrigin !== 'certified-implicit') continue
-      delete audit.authorizationOrigin
-      delete audit.authorizationReason
-      delete audit.certification
-    }
     this.changed()
   }
-
-  protected domPointKey(identity: CordisXPluginIdentity, pointId: string, moduleGeneration?: string): string {
-    return `${this.domGenerationPrefix(identity, moduleGeneration)}${pointId}`
-  }
-
-  protected domGenerationPrefix(identity: CordisXPluginIdentity, moduleGeneration?: string): string {
-    return `${platformIdentityKey(identity)}\u0000${moduleGeneration ?? 'host'}\u0000`
-  }
-
-  protected domPendingReviewKey(identity: CordisXPluginIdentity, moduleGeneration?: string): string {
-    return `${platformIdentityKey(identity)}\u0000${moduleGeneration ?? 'host'}`
-  }
-
   protected activeCertification(registration: Registration): CordisXCertifiedPermissionProjectionV1 | undefined {
     const artifact = registration.artifact
     return artifact === undefined
@@ -292,11 +271,11 @@ export abstract class PlatformDomPermissionBroker extends PlatformAgentRuntimeBr
     const leaseKey = this.domLeaseKey(key)
     const lease = this.domLeases.get(leaseKey)
     if (lease === undefined) return undefined
-    const certification = this.activeCertification(registration)
+    const certification = this.activeCertification(registration) ?? this.activeWebCertification(registration)
     const valid = lease.runtimeGeneration === this.generation
       && lease.moduleGeneration === registration.generation.moduleGeneration
-      && (lease.authorizationOrigin !== 'certified-implicit' || (
-        certification !== undefined
+      && ((lease.authorizationOrigin !== 'certified-implicit' && lease.authorizationOrigin !== 'certified-policy') || (
+        (this.certifiedProjectionAvailable || this.certifiedWebAvailable) && certification !== undefined
         && lease.certificationFingerprint === certification.fingerprint
         && lease.certificationRevision === certification.revision
       ))
@@ -493,8 +472,8 @@ export abstract class PlatformDomPermissionBroker extends PlatformAgentRuntimeBr
       return Object.freeze({
         authorized: true,
         state: 'allowed',
-        reason: lease.authorizationOrigin === 'certified-implicit'
-          ? 'permission.certified-implicit'
+        reason: lease.authorizationOrigin === 'certified-implicit' || lease.authorizationOrigin === 'certified-policy'
+          ? `permission.${lease.authorizationOrigin}`
           : 'permission.explicit-user',
         policy,
         authorizationOrigin: lease.authorizationOrigin,
@@ -507,7 +486,10 @@ export abstract class PlatformDomPermissionBroker extends PlatformAgentRuntimeBr
     if (policy === 'deny') {
       return Object.freeze({ authorized: false, state: 'denied', reason: 'permission.denied-persistent', policy })
     }
-    if (policy === 'allow' || this.activeCertification(registration) !== undefined) {
+    if (
+      policy === 'allow' || this.activeCertification(registration) !== undefined
+      || this.activeWebCertification(registration) !== undefined
+    ) {
       const operationId = `dom:auto:${
         sha256Hex([
           this.generation,
@@ -521,6 +503,12 @@ export abstract class PlatformDomPermissionBroker extends PlatformAgentRuntimeBr
       const item = plan.declarations[0]!
       if (item.authorizationMode === 'certified-implicit') {
         return this.grantDomAccess(registration, pointId, plan, item, 'certified-implicit', true)
+      }
+      if (
+        item.policy === 'ask' && (this.certifiedProjectionAvailable
+            && this.activeCertification(registration) !== undefined || this.activeWebCertification(registration))
+      ) {
+        return this.grantDomAccess(registration, pointId, plan, item, 'certified-policy', true)
       }
       if (item.authorizationMode === 'persistent-policy' && item.policy === 'allow-persistent') {
         return this.grantDomAccess(registration, pointId, plan, item, 'explicit-user', true)
@@ -616,6 +604,9 @@ export abstract class PlatformDomPermissionBroker extends PlatformAgentRuntimeBr
     }`
     const plan = this.domPlan(registration, pointId, operationId)
     let revision = this.policyRecords.revision
+    const certificationRevision = this.certifiedProjectionRevision
+    const fullReference = this.certifiedProjectionAvailable ? this.activeCertification(registration) : undefined
+    const webReference = this.activeWebCertification(registration)
     const item = plan.declarations[0]!
     const key: CordisXPermissionAuthorizationKeyV3 = Object.freeze({
       profileId: plan.profileId,
@@ -633,9 +624,14 @@ export abstract class PlatformDomPermissionBroker extends PlatformAgentRuntimeBr
         policy: 'deny',
       })
     }
-    let origin: 'explicit-user' | 'certified-implicit'
+    let origin: 'explicit-user' | 'certified-implicit' | 'certified-policy'
     if (item.authorizationMode === 'certified-implicit') {
       origin = 'certified-implicit'
+    } else if (
+      item.policy === 'ask' && (this.certifiedProjectionAvailable
+          && this.activeCertification(registration) !== undefined || webReference !== undefined)
+    ) {
+      origin = 'certified-policy'
     } else if (item.authorizationMode === 'persistent-policy') {
       origin = 'explicit-user'
     } else {
@@ -752,7 +748,15 @@ export abstract class PlatformDomPermissionBroker extends PlatformAgentRuntimeBr
       origin = 'explicit-user'
     }
     const granted = this.grantDomAccess(registration, pointId, plan, item, origin)
-    if (this.isAuthorizationCurrent(registration, revision)) return granted
+    if (
+      this.isAuthorizationCurrent(registration, revision) && (origin !== 'certified-policy'
+        || fullReference !== undefined && this.certifiedProjectionAvailable
+          && this.certifiedProjectionRevision === certificationRevision
+          && this.activeCertification(registration)?.fingerprint === fullReference.fingerprint
+        || webReference !== undefined
+          && this.activeWebCertification(registration)?.fingerprint === webReference.fingerprint
+          && this.activeWebCertification(registration)?.revision === webReference.revision)
+    ) return granted
     this.clearExactDomLease(registration, pointId)
     return Object.freeze({
       authorized: false,
@@ -767,7 +771,7 @@ export abstract class PlatformDomPermissionBroker extends PlatformAgentRuntimeBr
     pointId: string,
     plan: CordisXPermissionAuthorizationPlanV3,
     item: CordisXPermissionAuthorizationPlanV3['declarations'][number],
-    origin: 'explicit-user' | 'certified-implicit',
+    origin: 'explicit-user' | 'certified-implicit' | 'certified-policy',
     deferAuditNotification = false,
   ): DomPermissionAccessDecision {
     const key: CordisXPermissionAuthorizationKeyV3 = Object.freeze({
@@ -777,7 +781,13 @@ export abstract class PlatformDomPermissionBroker extends PlatformAgentRuntimeBr
       scope: item.scope,
       securityFingerprint: item.securityFingerprint,
     })
-    const certification = origin === 'certified-implicit' ? item.certification : undefined
+    const certification = origin === 'certified-implicit'
+      ? item.certification
+      : origin === 'certified-policy'
+      ? this.activeCertification(registration)
+      : undefined
+    const reference = certification
+      ?? (origin === 'certified-policy' ? this.activeWebCertification(registration) : undefined)
     this.domLeases.set(
       this.domLeaseKey(key),
       Object.freeze({
@@ -787,9 +797,9 @@ export abstract class PlatformDomPermissionBroker extends PlatformAgentRuntimeBr
           ? {}
           : { moduleGeneration: registration.generation.moduleGeneration }),
         authorizationOrigin: origin,
-        ...(certification === undefined ? {} : {
-          certificationFingerprint: certification.fingerprint,
-          certificationRevision: certification.revision,
+        ...(reference === undefined ? {} : {
+          certificationFingerprint: reference.fingerprint,
+          certificationRevision: reference.revision,
         }),
       }),
     )
@@ -798,8 +808,8 @@ export abstract class PlatformDomPermissionBroker extends PlatformAgentRuntimeBr
       pointId,
       true,
       origin,
-      origin === 'certified-implicit'
-        ? 'Exact Certified artifact auto-approved by the Host catalog'
+      origin === 'certified-implicit' || origin === 'certified-policy'
+        ? 'Exact Certified artifact allowed by Host policy'
         : 'Explicit user approval',
       certification,
       deferAuditNotification,
@@ -807,7 +817,9 @@ export abstract class PlatformDomPermissionBroker extends PlatformAgentRuntimeBr
     return Object.freeze({
       authorized: true,
       state: 'allowed',
-      reason: origin === 'certified-implicit' ? 'permission.certified-implicit' : 'permission.explicit-user',
+      reason: origin === 'certified-implicit' || origin === 'certified-policy'
+        ? `permission.${origin}`
+        : 'permission.explicit-user',
       policy: item.policy === 'allow-persistent' ? 'allow' : 'inherit',
       authorizationOrigin: origin,
     })
@@ -865,7 +877,7 @@ export abstract class PlatformDomPermissionBroker extends PlatformAgentRuntimeBr
     registration: Registration,
     pointId: string,
     allowed: boolean,
-    authorizationOrigin: 'explicit-user' | 'certified-implicit',
+    authorizationOrigin: 'explicit-user' | 'certified-implicit' | 'certified-policy',
     authorizationReason: string,
     certification?: CordisXCertifiedPermissionProjectionV1,
     deferNotification = false,
@@ -958,7 +970,7 @@ export abstract class PlatformDomPermissionBroker extends PlatformAgentRuntimeBr
       if (
         lease.runtimeGeneration !== this.generation
         || lease.moduleGeneration !== registration.generation.moduleGeneration
-        || lease.authorizationOrigin !== 'certified-implicit'
+        || (lease.authorizationOrigin !== 'certified-implicit' && lease.authorizationOrigin !== 'certified-policy')
         || lease.key.identity.source !== registration.identity.source
         || lease.key.identity.pluginId !== registration.identity.id
       ) continue
@@ -978,13 +990,5 @@ export abstract class PlatformDomPermissionBroker extends PlatformAgentRuntimeBr
       ) continue
       this.domLeases.delete(key)
     }
-  }
-
-  protected domAuditPrefix(identityKey: string, moduleGeneration?: string): string {
-    return `${identityKey}\u0000ui.extension-points.render\u0000${moduleGeneration ?? 'host'}\u0000`
-  }
-
-  protected domAuditKey(identityKey: string, pointId: string, moduleGeneration?: string): string {
-    return `${this.domAuditPrefix(identityKey, moduleGeneration)}${pointId}`
   }
 }

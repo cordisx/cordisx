@@ -231,14 +231,7 @@ export class PluginLifecycleCoordinatorCore {
     staged: StagedPluginPackage,
   ): Promise<CordisXCertifiedPermissionProjectionV1 | undefined> {
     const lookup = this.options.certifiedPermissionForArtifact
-    if (
-      lookup === undefined || staged.artifactIntegrity === undefined
-      || !staged.manifest.runtimeManifest.capabilities.some(declaration => {
-        if (declaration === null || typeof declaration !== 'object' || Array.isArray(declaration)) return false
-        const name = (declaration as { readonly name?: unknown }).name
-        return name === 'ui.extension-points.render' || name === 'ui.host-dom.read' || name === 'ui.host-dom.modify'
-      })
-    ) return undefined
+    if (lookup === undefined || staged.artifactIntegrity === undefined) return undefined
     const artifact = {
       version: staged.manifest.version,
       integrity: staged.artifactIntegrity,

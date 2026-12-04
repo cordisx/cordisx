@@ -347,7 +347,7 @@ export class ServiceRendererLifecycleProjection {
     if (payload.authorizationDecision !== undefined) {
       const decision = record(payload.authorizationDecision)
       const identity = record(decision.identity)
-      const v7 = decision.schemaVersion === 7
+      const v7 = decision.schemaVersion === 7 || decision.schemaVersion === 8
       const v4Managed = decision.schemaVersion === 4 && this.input.dynamicManagedServiceUI === true
       const bound = v7 || v4Managed
       const binding = bound ? record(decision.binding) : undefined
@@ -363,7 +363,7 @@ export class ServiceRendererLifecycleProjection {
           payload.package === undefined
           || decision.$schema
             !== `https://raw.githubusercontent.com/cordisx/cordisx-protocol/main/schemas/permission-authorization-decision.v${
-              v7 ? '7' : '4'
+              decision.schemaVersion === 8 ? '8' : v7 ? '7' : '4'
             }.schema.json`
           || Object.keys(decision).some(key =>
             ![

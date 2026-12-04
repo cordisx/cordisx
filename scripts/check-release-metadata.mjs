@@ -6,7 +6,7 @@ import { releaseFromTag } from './release-version.mjs'
 const repositoryRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 const allowPendingLicense = process.argv.includes('--allow-pending-license')
 const expectedVersion = '0.1.0-beta.100'
-const expectedProtocolVersion = 'github:cordisx/cordisx-protocol#2fa3f7495a6b4f97d3c66f67b95109b4b9a1bab0'
+const expectedProtocolVersion = 'github:cordisx/cordisx-protocol#d87c26e47be1aa311862348774f3585fa2e2f9ef'
 const expectedCliProxySource = 'github:cordisx/plugin-cli-proxy-api#25ff53db12e51e66b304f9f2139c706af0b0c761'
 const expectedRepository = 'git+https://github.com/cordisx/cordisx.git'
 

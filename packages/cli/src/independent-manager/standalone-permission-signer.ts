@@ -491,6 +491,7 @@ export async function createStandalonePermissionSigner(
       taskScope?: unknown,
       createScope?: { readonly kind: 'host-create'; readonly reservedSessionId: string },
       persistentCreateFingerprint?: `sha256:${string}`,
+      authorizationOrigin?: 'certified-policy',
     ): Promise<
       { readonly record: CordisXPermissionPolicyRecordV4; readonly decision: typeof decision; readonly proof: unknown }
     > {
@@ -513,6 +514,7 @@ export async function createStandalonePermissionSigner(
         ...(taskScope === undefined ? {} : { taskScope }),
         ...(createScope === undefined ? {} : { createScope }),
         ...(persistentCreateFingerprint === undefined ? {} : { persistentCreateFingerprint }),
+        ...(authorizationOrigin === undefined ? {} : { authorizationOrigin }),
       }
       const signature = await provider.subtle.sign(
         { name: 'ECDSA', hash: 'SHA-256' },

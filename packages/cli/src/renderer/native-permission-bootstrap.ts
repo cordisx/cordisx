@@ -99,6 +99,7 @@ export async function prepareNativePermissionBootstrap(
           taskScope,
           createScope,
           persistentCreateFingerprint,
+          authorizationOrigin,
         ) => {
           const result = await signer.signAgentRuntimeOnce(
             id,
@@ -109,6 +110,7 @@ export async function prepareNativePermissionBootstrap(
             taskScope,
             createScope,
             persistentCreateFingerprint,
+            authorizationOrigin,
           )
           return { ...result, proof: { keyId, proof: result.proof } }
         },

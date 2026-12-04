@@ -78,7 +78,10 @@ export function createOwnerAdapterLifecycleReview(input: {
       throw new Error('adapter-review-unavailable')
     }
     entries.delete(key(review.plan))
-    if (review.plan.schemaVersion === 7 && decision.schemaVersion === 7) {
+    if (
+      (review.plan.schemaVersion === 7 || review.plan.schemaVersion === 8)
+      && review.plan.schemaVersion === decision.schemaVersion
+    ) {
       assertDeferredPermissionDecision(review.plan, decision)
     } else if (review.plan.schemaVersion === 4 && decision.schemaVersion === 4) {
       assertPermissionAuthorizationDecisionV4(review.plan, decision)
@@ -93,7 +96,8 @@ export function createOwnerAdapterLifecycleReview(input: {
     if (decision.decisions.some(item => item.decision === 'allow-persistent' || item.decision === 'deny-persistent')) {
       if (
         !input.commitPolicy || request.kind !== 'permission-review-apply-v7'
-        || review.plan.schemaVersion !== 7 || decision.schemaVersion !== 7
+        || (review.plan.schemaVersion !== 7 && review.plan.schemaVersion !== 8)
+        || review.plan.schemaVersion !== decision.schemaVersion
       ) throw new Error('adapter-review-unavailable')
       const prepared = await reviewedRuntimePolicy({
         homeDir: input.homeDir,

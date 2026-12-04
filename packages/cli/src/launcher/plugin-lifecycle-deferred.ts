@@ -1,4 +1,5 @@
 import type { CordisXPermissionPolicyRecordV1 } from '../platform-contracts.js'
+import { certifiedPolicyPlanV8 } from '../certified-policy-v8.js'
 import type {
   CordisXCertifiedPermissionProjectionV1,
   CordisXPermissionPolicyRecordV2,
@@ -20,6 +21,29 @@ import {
 import type { PluginLifecycleCoordinator } from './plugin-lifecycle.js'
 import type { StagedPluginPackage } from './plugin-package.js'
 
+/** Apply Host-owned exact certification to a freshly rebuilt lifecycle plan. */
+export function certifiedLifecycleProjection(
+  staged: StagedPluginPackage,
+  plan: DeferredPermissionPlan,
+  certification?: CordisXCertifiedPermissionProjectionV1,
+): DeferredPermissionPlan {
+  if (certification === undefined || staged.artifactIntegrity === undefined) return plan
+  const candidate = certifiedPolicyPlanV8(plan, certification, {
+    version: staged.manifest.version,
+    integrity: staged.artifactIntegrity,
+  }, new Date())
+  if (!candidate.declarations.some(item => item.authorizationMode === 'certified-policy')) return plan
+  const operationId = permissionReviewOperationId(candidate)
+  return Object.freeze({
+    ...candidate,
+    planId: operationId,
+    binding: Object.freeze({
+      ...candidate.binding,
+      operationId,
+    }),
+  })
+}
+
 /** Project the complete, normalized lifecycle plan; callers must fence it to the candidate again on apply. */
 export function lifecycleDeferredPermissionPlan(
   staged: StagedPluginPackage,
@@ -33,6 +57,7 @@ export function lifecycleDeferredPermissionPlan(
   certification?: CordisXCertifiedPermissionProjectionV1,
   policiesV1: readonly CordisXPermissionPolicyRecordV1[] = [],
 ): DeferredPermissionPlan {
+  const project = (plan: DeferredPermissionPlan) => certifiedLifecycleProjection(staged, plan, certification)
   if (staged.manifest.runtimeManifest.schemaVersion === 1) {
     const legacy = authorizationPlan(staged, operation, profileId, generation, policiesV1)
     const binding = {
@@ -42,10 +67,13 @@ export function lifecycleDeferredPermissionPlan(
       requestId,
     }
     const projected = deferValidatedV1PermissionPlan(legacy, binding)
-    return deferValidatedV1PermissionPlan(legacy, { ...binding, operationId: permissionReviewOperationId(projected) })
+    return project(deferValidatedV1PermissionPlan(legacy, {
+      ...binding,
+      operationId: permissionReviewOperationId(projected),
+    }))
   }
   if (staged.manifest.runtimeManifest.schemaVersion === 4) {
-    return deferValidatedV2PermissionPlan(authorizationPlanV2(
+    return project(deferValidatedV2PermissionPlan(authorizationPlanV2(
       staged,
       operation,
       profileId,
@@ -53,9 +81,9 @@ export function lifecycleDeferredPermissionPlan(
       moduleGeneration,
       requestId,
       policiesV2,
-    ))
+    )))
   }
-  return deferValidatedPermissionPlan(authorizationPlanV4(
+  return project(deferValidatedPermissionPlan(authorizationPlanV4(
     staged,
     operation,
     profileId,
@@ -65,7 +93,7 @@ export function lifecycleDeferredPermissionPlan(
     policiesV2,
     policiesV4,
     certification,
-  ))
+  )))
 }
 
 /** Resolve a staged candidate through the existing lifecycle revision and generation fences. */

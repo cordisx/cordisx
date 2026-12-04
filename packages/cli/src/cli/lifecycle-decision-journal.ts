@@ -37,7 +37,7 @@ export async function beginLifecycleDecisionJournal(input: {
   readonly current: () => boolean
 }): Promise<readonly { commit(): Promise<void> }[]> {
   const { plan, decision } = input
-  if (decision.schemaVersion === 7 && decision.origin !== 'explicit-user') return []
+  if ((decision.schemaVersion === 7 || decision.schemaVersion === 8) && decision.origin !== 'explicit-user') return []
   const selected = decision.decisions.filter(choice =>
     plan.declarations.some(item => item.capability === choice.capability && item.decisionRequired)
   )

@@ -4,6 +4,7 @@ import {
   type DeferredPermissionPlan,
   withBundlePolicyIntent,
 } from '../permission-deferral.js'
+import { CERTIFIED_POLICY_DECISION_SCHEMA_V8 } from '../certified-policy-v8.js'
 import type { CordisXPluginBundlePolicy } from '../plugin-bundle-contracts.js'
 
 /** Bind only explicit, exact bundle choices; an unresolved optional policy stays deferred. */
@@ -28,9 +29,11 @@ export function bundleDeferredDecision(
     return { capability: item.capability, scope: item.scope, securityFingerprint: item.securityFingerprint, decision }
   })
   const decision: DeferredPermissionDecision = {
-    $schema:
-      'https://raw.githubusercontent.com/cordisx/cordisx-protocol/main/schemas/permission-authorization-decision.v7.schema.json',
-    schemaVersion: 7,
+    ...(plan.schemaVersion === 8 ? { $schema: CERTIFIED_POLICY_DECISION_SCHEMA_V8, schemaVersion: 8 as const } : {
+      $schema:
+        'https://raw.githubusercontent.com/cordisx/cordisx-protocol/main/schemas/permission-authorization-decision.v7.schema.json',
+      schemaVersion: 7 as const,
+    }),
     origin: decisions.length === 0 ? 'host-no-decision' : 'bundle-policy',
     planId: plan.planId,
     operation: plan.operation,

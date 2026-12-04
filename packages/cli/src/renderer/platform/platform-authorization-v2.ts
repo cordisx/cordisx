@@ -51,10 +51,12 @@ import {
   assertBundlePolicyDecision,
   assertDeferredPermissionDecision,
   type DeferredPermissionDecision,
+  type DeferredPermissionPlan,
   deferValidatedPermissionPlan,
   deferValidatedV2PermissionPlan,
   withBundlePolicyIntent,
 } from '../../permission-deferral.js'
+import { certifiedPolicyPlanFromReferenceV8, certifiedPolicyPlanV8 } from '../../certified-policy-v8.js'
 
 import { permissionPlanDeclarations, Registration } from './platform-permission-types.js'
 import { prepareStandaloneRuntimePolicyAdoption } from '../standalone-runtime-policy-adoption.js'
@@ -62,6 +64,46 @@ import type { StandaloneDomPolicyAdoption } from '../../standalone-permission-co
 import { exactPolicyDeclaration } from '../../runtime-exact-policy.js'
 
 export abstract class PlatformAuthorizationV2Broker extends PlatformHostDomPermissionBroker {
+  /** Reconstruct an owner-reviewed v8 decision from the live registered artifact. */
+  protected certifiedActivationPlan(
+    registration: Registration,
+    plan: DeferredPermissionPlan,
+    authorization: DeferredPermissionDecision,
+  ): { plan: DeferredPermissionPlan; current: () => boolean } | undefined {
+    if (authorization.schemaVersion !== 8) return undefined
+    const certification = this.certifiedProjectionAvailable ? this.activeCertification(registration) : undefined
+    const webReference = this.activeWebCertification(registration)
+    const reference = certification ?? webReference
+    const artifact = registration.artifact
+    if (
+      reference === undefined || artifact === undefined
+      || authorization.planId !== authorization.binding.operationId || !authorization.planId.startsWith('review:')
+    ) throw new Error('certified lifecycle authorization is unavailable')
+    const revision = this.certifiedProjectionRevision
+    const projected = certification === undefined
+      ? certifiedPolicyPlanFromReferenceV8(
+        { ...plan, planId: authorization.planId },
+        webReference,
+        artifact,
+        this.now(),
+      )
+      : certifiedPolicyPlanV8({ ...plan, planId: authorization.planId }, certification, artifact, this.now())
+    if (!projected.declarations.some(item => item.authorizationMode === 'certified-policy')) {
+      throw new Error('certified lifecycle authorization has no eligible declarations')
+    }
+    return {
+      plan: projected,
+      current: () => {
+        const active = [...this.registrations.values()].find(item => item.token === registration.token)
+        const current = active && (certification === undefined
+          ? this.activeWebCertification(active)
+          : this.certifiedProjectionAvailable && this.certifiedProjectionRevision === revision
+          ? this.activeCertification(active)
+          : undefined)
+        return current?.fingerprint === reference.fingerprint && current.revision === reference.revision
+      },
+    }
+  }
   private readonly localV2Reviews = new Map<string, {
     registration: Registration
     revision: bigint
@@ -534,7 +576,9 @@ export abstract class PlatformAuthorizationV2Broker extends PlatformHostDomPermi
     if (registration === undefined) throw new Error(`plugin ${identity.id} is not registered`)
     if (registration.manifest.schemaVersion === 4) {
       const planV2 = this.planV2(registration, operation, authorization.binding)
-      const projected = deferValidatedV2PermissionPlan(planV2)
+      const projectedV7 = deferValidatedV2PermissionPlan(planV2)
+      const certified = this.certifiedActivationPlan(registration, projectedV7, authorization)
+      const projected = certified?.plan ?? projectedV7
       if (bundlePolicySelections === undefined) assertDeferredPermissionDecision(projected, authorization)
       else {assertBundlePolicyDecision(
           withBundlePolicyIntent(projected, new Set(Object.keys(bundlePolicySelections))),
@@ -556,11 +600,14 @@ export abstract class PlatformAuthorizationV2Broker extends PlatformHostDomPermi
         binding: planV2.binding,
         decisions,
       }, this.binding(registration, `${this.generation}:${identity.id}`))
+      if (certified !== undefined && !certified.current()) throw new Error('certified lifecycle authorization changed')
       return
     }
     const plan = this.authorizationPlanV4(identity, operation, view, authorization.binding)
     if (plan === undefined) throw new Error(`plugin ${identity.id} does not support permission v7`)
-    const original = deferValidatedPermissionPlan(plan)
+    const originalV7 = deferValidatedPermissionPlan(plan)
+    const certified = this.certifiedActivationPlan(registration, originalV7, authorization)
+    const original = certified?.plan ?? originalV7
     const deferred = bundlePolicySelections === undefined
       ? original
       : withBundlePolicyIntent(original, new Set(Object.keys(bundlePolicySelections)))
@@ -572,6 +619,7 @@ export abstract class PlatformAuthorizationV2Broker extends PlatformHostDomPermi
       authorization.decisions,
       new Set(deferred.declarations.filter(item => item.authorizationMode === 'deferred').map(item => item.capability)),
     )
+    if (certified !== undefined && !certified.current()) throw new Error('certified lifecycle authorization changed')
   }
 
   private async commitActivationV4(

@@ -15,7 +15,7 @@ import {
   deferValidatedV2PermissionPlan,
   withBundlePolicyIntent,
 } from '../permission-deferral.js'
-import { lifecycleDeferredPermissionPlan } from './plugin-lifecycle-deferred.js'
+import { certifiedLifecycleProjection, lifecycleDeferredPermissionPlan } from './plugin-lifecycle-deferred.js'
 import { loadStagedPluginPackage } from './plugin-package.js'
 import {
   authorizationPlanV4,
@@ -44,10 +44,19 @@ export abstract class PluginLifecycleCoordinatorDeferred extends PluginLifecycle
   async permissionReviewPlanV7(
     input: HostPermissionLifecycleReviewV4Request,
   ): Promise<DeferredPermissionPlan | undefined> {
+    const certify = async (plan: DeferredPermissionPlan) => {
+      const candidateId = plan.binding.requestId
+      if (candidateId === undefined) return plan
+      const candidate = await this.store.loadCandidate(candidateId)
+      const item = candidate.plugins.find(plugin => plugin.id === plan.identity.pluginId)
+      if (item === undefined || item.moduleGeneration !== plan.binding.moduleGeneration) return plan
+      const staged = await loadStagedPluginPackage(this.options.homeDir, item.digest)
+      return certifiedLifecycleProjection(staged, plan, await this.certifiedPermission(staged))
+    }
     const current = await this.permissionReviewPlanV4(input)
-    if (current !== undefined) return deferValidatedPermissionPlan(current)
+    if (current !== undefined) return await certify(deferValidatedPermissionPlan(current))
     const v2 = await this.permissionReviewPlanV2(input)
-    if (v2 !== undefined) return deferValidatedV2PermissionPlan(v2)
+    if (v2 !== undefined) return await certify(deferValidatedV2PermissionPlan(v2))
     const active = await this.store.loadActive()
     if (input.expectedRevision !== active.revision) {
       throw new LifecycleFailure('stale-revision', safeError('stale-revision'), 'conflict')
@@ -81,7 +90,7 @@ export abstract class PluginLifecycleCoordinatorDeferred extends PluginLifecycle
       candidate.transactionId!,
       await this.permissionPoliciesV2(),
       await this.permissionPoliciesV4(),
-      undefined,
+      await this.certifiedPermission(staged),
       await this.permissionPoliciesV1(),
     )
   }
@@ -171,7 +180,7 @@ export abstract class PluginLifecycleCoordinatorDeferred extends PluginLifecycle
     const staged = await loadStagedPluginPackage(this.options.homeDir, after.digest).catch(error => {
       throw classify(error)
     })
-    const plan = decision.schemaVersion === 7
+    const plan = decision.schemaVersion === 7 || decision.schemaVersion === 8
       ? lifecycleDeferredPermissionPlan(
         staged,
         'enable',
@@ -195,11 +204,12 @@ export abstract class PluginLifecycleCoordinatorDeferred extends PluginLifecycle
         await this.permissionPoliciesV4(),
         await this.certifiedPermission(staged),
       )
-    const reviewedPlan = decision.schemaVersion === 7 && bundlePolicySelections !== undefined
+    const reviewedPlan = (decision.schemaVersion === 7 || decision.schemaVersion === 8)
+        && bundlePolicySelections !== undefined
       ? withBundlePolicyIntent(plan as DeferredPermissionPlan, new Set(Object.keys(bundlePolicySelections)))
       : plan
-    if (decision.schemaVersion === 7) {
-      if (plan.schemaVersion !== 7) throw new Error('permission plan version mismatch')
+    if (decision.schemaVersion === 7 || decision.schemaVersion === 8) {
+      if (plan.schemaVersion !== decision.schemaVersion) throw new Error('permission plan version mismatch')
       validateDecisionV7(reviewedPlan as DeferredPermissionPlan, decision, bundlePolicySelections)
     } else {
       if (plan.schemaVersion !== 4) throw new Error('permission plan version mismatch')
@@ -226,6 +236,7 @@ export abstract class PluginLifecycleCoordinatorDeferred extends PluginLifecycle
       }
     }
     try {
+      await this.assertCertifiedLifecycleCurrent(staged, reviewedPlan, bundlePolicySelections)
       await this.options.runtime.stage({
         transactionId: candidateId,
         operation: 'enable',
@@ -237,7 +248,9 @@ export abstract class PluginLifecycleCoordinatorDeferred extends PluginLifecycle
         authorizationDecision: decision,
         ...(bundlePolicySelections === undefined ? {} : { bundlePolicySelections }),
       })
+      await this.assertCertifiedLifecycleCurrent(staged, reviewedPlan, bundlePolicySelections)
     } catch {
+      await this.options.runtime.abort(candidateId).catch(() => undefined)
       await this.store.abortCandidate(candidateId)
       throw new LifecycleFailure('readiness-failed', safeError('readiness-failed'), 'rolled-back')
     }

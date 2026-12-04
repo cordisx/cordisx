@@ -15,6 +15,8 @@ import { isAgentRuntimePermission } from './platform/platform-permission-types.j
 import type { CordisXPermissionPolicyRecordV4 } from '../permission-contracts.js'
 
 type PolicyBroker = {
+  replaceCertifiedWebSnapshot(snapshot: import('../certified-web-snapshot.js').CertifiedWebSnapshot): void
+  clearCertifiedWebSnapshot(): void
   bindOwnerAgentRuntimeOnce(
     review: (input: {
       readonly moduleGeneration: string
@@ -23,6 +25,7 @@ type PolicyBroker = {
       readonly taskScope?: unknown
       readonly createScope?: { readonly kind: 'host-create'; readonly reservedSessionId: string }
       readonly persistentCreateFingerprint?: `sha256:${string}`
+      readonly certifiedPolicy?: true
     }) => Promise<boolean>,
   ): boolean
   adoptStandaloneDomPolicies(
@@ -41,9 +44,10 @@ type PolicyBroker = {
 
 /** Keep the owner-issued adopter out of metadata retained by the runtime. */
 export function prepareStandalonePolicyRuntime(metadata: CordisXRuntimeMetadata) {
-  const { standalonePolicyAdopter, standalonePermissionSigner, ...safeMetadata } = metadata
+  const { standalonePolicyAdopter, standalonePermissionSigner, standaloneCertifiedAdopter, ...safeMetadata } = metadata
   if (
-    (standalonePolicyAdopter !== undefined || standalonePermissionSigner !== undefined)
+    (standalonePolicyAdopter !== undefined || standalonePermissionSigner !== undefined
+      || standaloneCertifiedAdopter !== undefined)
     && metadata.hostKind !== 'standalone' && metadata.nativeOwnerPermissionReview !== true
   ) {
     throw new Error('Standalone policy adoption is unavailable')
@@ -64,6 +68,12 @@ export function prepareStandalonePolicyRuntime(metadata: CordisXRuntimeMetadata)
       standalonePermissionSigner?.close()
     },
     register(broker: PolicyBroker, signal?: AbortSignal, onUnknown?: () => void): void {
+      if (standaloneCertifiedAdopter) {
+        standaloneCertifiedAdopter({
+          replace: snapshot => broker.replaceCertifiedWebSnapshot(snapshot),
+          clear: () => broker.clearCertifiedWebSnapshot(),
+        })
+      }
       if (standalonePermissionSigner) {
         if (metadata.hostKind === 'standalone' && metadata.standaloneReviewSession) {
           unbindLifecycle = bindStandaloneLifecycleReview(
@@ -114,7 +124,15 @@ export function prepareStandalonePolicyRuntime(metadata: CordisXRuntimeMetadata)
         if (
           metadata.nativeOwnerPermissionReview === true
           && !broker.bindOwnerAgentRuntimeOnce(async (
-            { moduleGeneration, artifact, record, taskScope, createScope, persistentCreateFingerprint },
+            {
+              moduleGeneration,
+              artifact,
+              record,
+              taskScope,
+              createScope,
+              persistentCreateFingerprint,
+              certifiedPolicy,
+            },
           ) =>
             once
               ? await once.authorizeAgentRuntime(
@@ -125,6 +143,7 @@ export function prepareStandalonePolicyRuntime(metadata: CordisXRuntimeMetadata)
                 taskScope,
                 createScope,
                 persistentCreateFingerprint,
+                certifiedPolicy ? 'certified-policy' : undefined,
               )
               : false
           )

@@ -172,45 +172,50 @@ describe('React Manager permission detail', () => {
       await fixture.dispose()
     }
   })
-  it('presents certified ask as automatic authorization without changing policy actions or fallback', async () => {
-    const fixture = reactManagerFixture()
-    const { PermissionDetailPage } = await import('../packages/cli/src/renderer/manager/pages/PermissionDetailPage.js')
-    const { PluginDetailPage } = await import('../packages/cli/src/renderer/manager/pages/PluginDetailPage.js')
-    const certified = permission('ui.extension-points.render', { authorizationOrigin: 'certified-implicit' })
-    const state = managerSnapshot({ plugins: [plugin], permissions: [certified] })
-    const model = managerModel(state)
-    try {
-      await fixture.render(
-        <PluginDetailPage
-          model={model}
-          snapshot={state}
-          router={managerRouter({ kind: 'plugin', pluginId: plugin.id, page: 'permissions' })}
-        />,
+  it.each(['certified-implicit', 'certified-policy'] as const)(
+    'presents %s as automatic authorization without changing policy actions or fallback',
+    async origin => {
+      const fixture = reactManagerFixture()
+      const { PermissionDetailPage } = await import(
+        '../packages/cli/src/renderer/manager/pages/PermissionDetailPage.js'
       )
-      expect(fixture.document.body.textContent).toContain('Certified automatic authorization')
+      const { PluginDetailPage } = await import('../packages/cli/src/renderer/manager/pages/PluginDetailPage.js')
+      const certified = permission('ui.extension-points.render', { authorizationOrigin: origin })
+      const state = managerSnapshot({ plugins: [plugin], permissions: [certified] })
+      const model = managerModel(state)
+      try {
+        await fixture.render(
+          <PluginDetailPage
+            model={model}
+            snapshot={state}
+            router={managerRouter({ kind: 'plugin', pluginId: plugin.id, page: 'permissions' })}
+          />,
+        )
+        expect(fixture.document.body.textContent).toContain('Certified automatic authorization')
 
-      const detailRouter = managerRouter({
-        kind: 'permission',
-        pluginId: plugin.id,
-        capability: certified.capability,
-        fingerprint: certified.fingerprint,
-      })
-      await fixture.render(<PermissionDetailPage model={model} snapshot={state} router={detailRouter} />)
-      await fixture.choose('.t-select input', '始终允许')
-      expect(model.setPermissionPolicy).toHaveBeenCalledExactlyOnceWith(
-        plugin.id,
-        certified.capability,
-        'allow',
-        certified.scope,
-      )
+        const detailRouter = managerRouter({
+          kind: 'permission',
+          pluginId: plugin.id,
+          capability: certified.capability,
+          fingerprint: certified.fingerprint,
+        })
+        await fixture.render(<PermissionDetailPage model={model} snapshot={state} router={detailRouter} />)
+        await fixture.choose('.t-select input', '始终允许')
+        expect(model.setPermissionPolicy).toHaveBeenCalledExactlyOnceWith(
+          plugin.id,
+          certified.capability,
+          'allow',
+          certified.scope,
+        )
 
-      const uncertifiedState = managerSnapshot({ plugins: [plugin], permissions: [permission(certified.capability)] })
-      await fixture.render(
-        <PermissionDetailPage model={model} snapshot={uncertifiedState} router={detailRouter} />,
-      )
-      expect(fixture.element('.t-select input')).toHaveProperty('value', '每次询问')
-    } finally {
-      await fixture.dispose()
-    }
-  })
+        const uncertifiedState = managerSnapshot({ plugins: [plugin], permissions: [permission(certified.capability)] })
+        await fixture.render(
+          <PermissionDetailPage model={model} snapshot={uncertifiedState} router={detailRouter} />,
+        )
+        expect(fixture.element('.t-select input')).toHaveProperty('value', '每次询问')
+      } finally {
+        await fixture.dispose()
+      }
+    },
+  )
 })

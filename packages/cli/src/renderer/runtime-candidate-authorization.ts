@@ -13,13 +13,13 @@ export async function authorizeCandidateMutation(
     || (mutation.operation !== 'install' && mutation.operation !== 'update' && mutation.operation !== 'enable')
   ) return
   const operation = mutation.operation
-  if (authorization.schemaVersion === 4 || authorization.schemaVersion === 7) {
+  if (authorization.schemaVersion === 4 || authorization.schemaVersion === 7 || authorization.schemaVersion === 8) {
     const version = controller.manifest.schemaVersion
     if (
-      !(authorization.schemaVersion === 7 && (version === 1 || version === 4))
+      !((authorization.schemaVersion === 7 || authorization.schemaVersion === 8) && (version === 1 || version === 4))
       && ![5, 6, 7, 8, 9, 10, 11, 12, 13, 16].includes(version)
     ) throw new Error('permission decision is incompatible with this manifest')
-    if (authorization.schemaVersion === 7) {
+    if (authorization.schemaVersion === 7 || authorization.schemaVersion === 8) {
       await scope.broker()!.authorizeActivationV7(
         controller.identity,
         authorization,

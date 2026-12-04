@@ -146,7 +146,7 @@ export function registerCertificationTests() {
       ['official-only', undefined],
       ['official-and-certified', certification()],
     ] as const,
-  )('never lets the %s state bypass a non-DOM prompt', async (_state, certified) => {
+  )('uses the v8 Host trust policy for %s non-DOM access', async (_state, certified) => {
     const context = broker({
       ...(certified === undefined ? {} : { certified }),
       capabilities: [{ name: 'models.read', required: false, scope: { providers: ['codex'] } }],
@@ -154,9 +154,10 @@ export function registerCertificationTests() {
     await expect(context.value.authorize(identity, 'models.read', { providerId: 'codex' })).resolves.toMatchObject({
       ok: true,
     })
-    expect(context.nonDomPrompts()).toBe(1)
+    expect(context.nonDomPrompts()).toBe(certified === undefined ? 1 : 0)
     const snapshot = context.value.snapshots().find(item => item.capability === 'models.read')
-    expect(snapshot).not.toHaveProperty('certification')
+    if (certified === undefined) expect(snapshot).not.toHaveProperty('certification')
+    else expect(snapshot).toMatchObject({ authorizationOrigin: 'certified-policy', certification: certified })
   })
 
   it('binds auto approval to exact artifact evidence and rejects malicious self-claims', async () => {
@@ -221,16 +222,16 @@ export function registerCertificationTests() {
     unregisterInjected()
   })
 
-  it('keeps task and message side effects outside Certified implicit approval', async () => {
+  it('uses the explicit v8 Host policy for Certified task access', async () => {
     const context = broker({
       certified: certification(),
       capabilities: [{ name: 'tasks.create', required: false, scope: { providers: ['codex'] } }],
     })
     await context.value.authorize(identity, 'tasks.create', { providerId: 'codex' })
-    expect(context.nonDomPrompts()).toBe(1)
-    expect(context.value.snapshots().find(item => item.capability === 'tasks.create')).not.toHaveProperty(
-      'certification',
-    )
+    expect(context.nonDomPrompts()).toBe(0)
+    expect(context.value.snapshots().find(item => item.capability === 'tasks.create')).toMatchObject({
+      authorizationOrigin: 'certified-policy',
+    })
   })
 
   it('atomically replaces exact Certified projections and rejects revision replay or equivocation', () => {

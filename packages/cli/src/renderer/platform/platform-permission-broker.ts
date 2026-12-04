@@ -24,9 +24,25 @@ import {
 import { exactPolicyDeclaration } from '../../runtime-exact-policy.js'
 
 import { declarationFingerprint, object, platformIdentityKey } from './platform-manifest.js'
-import { isAgentRuntimePermission, PlatformPermissionSnapshot, Registration } from './platform-permission-types.js'
+import {
+  AuditRecord,
+  isAgentRuntimePermission,
+  PlatformPermissionSnapshot,
+  Registration,
+} from './platform-permission-types.js'
 
 export class PermissionBroker extends PlatformUsagePermissionBroker {
+  private currentAudit(registration: Registration, audit: AuditRecord): AuditRecord {
+    if (audit.authorizationOrigin !== 'certified-policy') return audit
+    if (audit.certification === undefined && this.activeWebCertification(registration) !== undefined) return audit
+    const certification = this.certifiedProjectionAvailable ? this.activeCertification(registration) : undefined
+    if (
+      certification?.fingerprint === audit.certification?.fingerprint
+      && certification?.revision === audit.certification?.revision && certification !== undefined
+    ) return audit
+    const { authorizationOrigin: _origin, authorizationReason: _reason, certification: _certification, ...rest } = audit
+    return rest
+  }
   runtimeExactExplanations(): readonly {
     readonly identity: Registration['identity']
     readonly capability: CordisXPermissionCapabilityV2
@@ -49,7 +65,10 @@ export class PermissionBroker extends PlatformUsagePermissionBroker {
         const identityKey = platformIdentityKey(registration.identity)
         if (registration.manifest.schemaVersion === 1) {
           return [...registration.declarations.values()].map(declaration => {
-            const audit = this.audit.get(this.auditKey(identityKey, declaration.name)) ?? { denialCount: 0 }
+            const audit = this.currentAudit(
+              registration,
+              this.audit.get(this.auditKey(identityKey, declaration.name)) ?? { denialCount: 0 },
+            )
             return {
               identity: registration.identity,
               capability: declaration.name,
@@ -61,6 +80,9 @@ export class PermissionBroker extends PlatformUsagePermissionBroker {
               ...(audit.lastRequested === undefined ? {} : { lastRequested: audit.lastRequested }),
               ...(audit.lastUsedAt === undefined ? {} : { lastUsedAt: audit.lastUsedAt }),
               ...(audit.lastDeniedAt === undefined ? {} : { lastDeniedAt: audit.lastDeniedAt }),
+              ...(audit.authorizationOrigin === undefined ? {} : { authorizationOrigin: audit.authorizationOrigin }),
+              ...(audit.authorizationReason === undefined ? {} : { authorizationReason: audit.authorizationReason }),
+              ...(audit.certification === undefined ? {} : { certification: audit.certification }),
               denialCount: audit.denialCount,
               ...(this.requiredDenied(registration.identity).includes(declaration.name)
                 ? { blockedReason: `Required capability ${declaration.name} is denied` }
@@ -74,8 +96,11 @@ export class PermissionBroker extends PlatformUsagePermissionBroker {
         const denied = new Set(this.requiredDenied(registration.identity))
         return plan.declarations.map(item => {
           const declaration = registration.declarationsV2.get(item.capability)!
-          const audit = this.audit.get(this.auditKey(identityKey, item.capability as CordisXPlatformCapability))
-            ?? { denialCount: 0 }
+          const audit = this.currentAudit(
+            registration,
+            this.audit.get(this.auditKey(identityKey, item.capability as CordisXPlatformCapability))
+              ?? { denialCount: 0 },
+          )
           return {
             identity: registration.identity,
             capability: item.capability,
@@ -91,6 +116,9 @@ export class PermissionBroker extends PlatformUsagePermissionBroker {
             ...(audit.lastRequested === undefined ? {} : { lastRequested: audit.lastRequested }),
             ...(audit.lastUsedAt === undefined ? {} : { lastUsedAt: audit.lastUsedAt }),
             ...(audit.lastDeniedAt === undefined ? {} : { lastDeniedAt: audit.lastDeniedAt }),
+            ...(audit.authorizationOrigin === undefined ? {} : { authorizationOrigin: audit.authorizationOrigin }),
+            ...(audit.authorizationReason === undefined ? {} : { authorizationReason: audit.authorizationReason }),
+            ...(audit.certification === undefined ? {} : { certification: audit.certification }),
             denialCount: audit.denialCount,
             ...(denied.has(item.capability)
               ? { blockedReason: `Required capability ${item.capability} is not authorized` }

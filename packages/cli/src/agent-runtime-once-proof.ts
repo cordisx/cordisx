@@ -21,6 +21,7 @@ export interface AgentRuntimeOnceProof {
   readonly taskScope?: unknown
   readonly createScope?: { readonly kind: 'host-create'; readonly reservedSessionId: string }
   readonly persistentCreateFingerprint?: `sha256:${string}`
+  readonly authorizationOrigin?: 'certified-policy'
 }
 
 export function normalizeAgentRuntimeOnceProof(value: unknown): AgentRuntimeOnceProof {
@@ -46,6 +47,7 @@ export function normalizeAgentRuntimeOnceProof(value: unknown): AgentRuntimeOnce
     ...(Object.hasOwn(item, 'taskScope') ? ['taskScope'] : []),
     ...(Object.hasOwn(item, 'createScope') ? ['createScope'] : []),
     ...(Object.hasOwn(item, 'persistentCreateFingerprint') ? ['persistentCreateFingerprint'] : []),
+    ...(Object.hasOwn(item, 'authorizationOrigin') ? ['authorizationOrigin'] : []),
   ]
   if (
     Object.keys(item).length !== keys.length || Object.keys(item).some(key => !keys.includes(key))
@@ -58,6 +60,8 @@ export function normalizeAgentRuntimeOnceProof(value: unknown): AgentRuntimeOnce
     || typeof item.decisionId !== 'string' || !/^[a-f0-9]{64}$/u.test(item.decisionId)
     || !Number.isSafeInteger(item.issuedAt) || Number(item.issuedAt) < 0
     || item.decision !== 'allow-once' && item.decision !== 'deny-once'
+    || item.authorizationOrigin !== undefined && (item.authorizationOrigin !== 'certified-policy'
+        || item.decision !== 'allow-once' || item.persistentCreateFingerprint !== undefined)
     || !item.artifact || typeof item.artifact !== 'object' || Array.isArray(item.artifact)
   ) return invalid()
   const artifact = item.artifact as Record<string, unknown>
@@ -126,6 +130,7 @@ export function normalizeAgentRuntimeOnceProof(value: unknown): AgentRuntimeOnce
     ...(item.persistentCreateFingerprint === undefined
       ? {}
       : { persistentCreateFingerprint: item.persistentCreateFingerprint as `sha256:${string}` }),
+    ...(item.authorizationOrigin === undefined ? {} : { authorizationOrigin: 'certified-policy' as const }),
   }
 }
 

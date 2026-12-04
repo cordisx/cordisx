@@ -32,12 +32,15 @@ import { createManagerManagedServiceUIBridge } from './manager-managed-service-u
 import { startServiceModelApi } from '../launcher/service-model-api.js'
 import { createServiceRendererModels } from './service-renderer-models.js'
 import { createServiceRendererTasks } from './service-renderer-tasks.js'
+import { createServiceRendererCertified } from './service-renderer-certified.js'
+import { createCertifiedWebSigner } from './certified-web-signer.js'
 import { createOwnerAdapterPlatformTasks } from './owner-adapter-platform-tasks.js'
 import { createServiceTerminalProvider } from '../launcher/service-terminal-provider.js'
 import { reserveManagedServiceClients } from '../launcher/managed-service-client-reservation.js'
 import { createHeadlessCodexOperations } from '../launcher/headless-codex-operations.js'
 import { LauncherMarketplaceCertifiedAuthority } from '../launcher/marketplace-certified-authority.js'
 import type { CordisXCertifiedPermissionProjectionV1 } from '../permission-contracts.js'
+import type { CoordinatorOptions } from '../launcher/plugin-lifecycle-model.js'
 import { createProductionManagedServiceLifecycle } from './production-managed-services.js'
 import { openProductionPluginManagementComposition } from './production-plugin-management.js'
 import { createManagerChannelCredentials } from './manager-channel-credentials-composition.js'
@@ -116,6 +119,11 @@ export async function runServiceOwner(runtime: CordisXCliRuntime): Promise<void>
       let serviceManager: Awaited<ReturnType<typeof startServiceManager>> | undefined
       let releaseRuntimeOwner: (() => Promise<void>) | undefined
       let certified: LauncherMarketplaceCertifiedAuthority | undefined
+      const certifiedPermissionForArtifact: NonNullable<CoordinatorOptions['certifiedPermissionForArtifact']> =
+        async artifact =>
+          (await certified?.lookup(artifact).catch(() => undefined))?.projection as
+            | CordisXCertifiedPermissionProjectionV1
+            | undefined
       let rendererLifecycle: ServiceRendererLifecycle | undefined
       let rendererParticipants: ServiceRendererParticipants | undefined
       let nativeAdapters: OwnerAdapterSessions | undefined
@@ -367,10 +375,7 @@ export async function runServiceOwner(runtime: CordisXCliRuntime): Promise<void>
           // in the same profile, including when the configured entry is disabled.
           reservedPluginIds: config.plugins.map(plugin => plugin.id),
           ...(certified === undefined ? {} : {
-            certifiedPermissionForArtifact: async artifact =>
-              (await certified?.lookup(artifact).catch(() => undefined))?.projection as
-                | CordisXCertifiedPermissionProjectionV1
-                | undefined,
+            certifiedPermissionForArtifact,
           }),
         })
         await coordinator.recover()
@@ -441,6 +446,9 @@ export async function runServiceOwner(runtime: CordisXCliRuntime): Promise<void>
             loadPolicies,
             journal: decisionJournal,
             proof: nativePermissionProof,
+            ...(certified === undefined ? {} : {
+              certifiedPermissionForArtifact,
+            }),
             configured: () =>
               ownerConfigured === undefined ? undefined : { config: ownerConfigured, signal: lifetime.signal },
             runtime: () => {
@@ -465,6 +473,9 @@ export async function runServiceOwner(runtime: CordisXCliRuntime): Promise<void>
             generation,
             lifecycle: rendererLifecycle,
             loadPolicies,
+            ...(certified === undefined ? {} : {
+              certifiedPermissionForArtifact,
+            }),
             configured: () =>
               ownerConfigured === undefined ? undefined : { config: ownerConfigured, signal: lifetime.signal },
             runtime: () =>
@@ -659,12 +670,14 @@ export async function runServiceOwner(runtime: CordisXCliRuntime): Promise<void>
             ...(nativeAdapters === undefined ? {} : { nativeAdapters }),
           })
         }
+        const certifiedWebSigner = certified === undefined ? undefined : createCertifiedWebSigner()
         rendererBootstrap = new ServiceRendererBootstrap({
           homeDir,
           configPath,
           appId,
           profileId,
           generation,
+          ...(certifiedWebSigner === undefined ? {} : { certifiedWebSigner }),
           ownerStartupConfig: config.apps[appId]?.profiles[profileId]?.managedServiceStartupConfig,
           lifecycle: rendererLifecycle,
           participants: rendererParticipants,
@@ -740,6 +753,9 @@ export async function runServiceOwner(runtime: CordisXCliRuntime): Promise<void>
             documents: documentAuthority,
             bootstrap: rendererBootstrap,
             catalog: api.catalog,
+            ...(certified === undefined ? {} : {
+              certifiedPermissionForArtifact,
+            }),
           })
           : undefined
         const rendererTasks = documentAuthority && rendererPermissionProof && channel?.platform
@@ -749,6 +765,16 @@ export async function runServiceOwner(runtime: CordisXCliRuntime): Promise<void>
             documents: documentAuthority,
             bootstrap: rendererBootstrap,
             platform: channel.platform,
+            ...(certified === undefined ? {} : {
+              certifiedPermissionForArtifact,
+            }),
+          })
+          : undefined
+        const rendererCertified = certifiedWebSigner && certified
+          ? createServiceRendererCertified({
+            bootstrap: rendererBootstrap,
+            signer: certifiedWebSigner,
+            lookup: certifiedPermissionForArtifact,
           })
           : undefined
         management = await openProductionPluginManagementComposition({
@@ -770,6 +796,7 @@ export async function runServiceOwner(runtime: CordisXCliRuntime): Promise<void>
             : { rendererDocuments: rendererBootstrap.documentChannel()! }),
           ...(rendererModels === undefined ? {} : { rendererModels }),
           ...(rendererTasks === undefined ? {} : { rendererTasks }),
+          ...(rendererCertified === undefined ? {} : { rendererCertified }),
           rendererManagementAuthority: rendererBootstrap,
           rendererRetirement: rendererId => rendererBootstrap!.waitForRetirement(rendererId),
           rendererWriteLifetimes: rendererBootstrap.writeLifetimes,

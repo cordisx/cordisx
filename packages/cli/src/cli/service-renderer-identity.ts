@@ -370,6 +370,36 @@ export class ServiceRendererIdentityProjection {
     return alias
   }
 
+  /** Re-read the exact owner-selected candidate before exporting any trust reference. */
+  async candidateCertification(context: ManagerRendererChannelContext, transactionId: string, pluginId: string) {
+    const candidate = this.current(context) ? this.candidate : undefined
+    const alias = candidate?.transactionId === transactionId ? candidate.aliases.get(pluginId) : undefined
+    const binding = alias && candidate?.bindings.get(alias)
+    const item = candidate?.candidate.plugins.find(value => value.id === pluginId)
+    if (!candidate || !alias || !binding || !item || !item.enabled || binding.unavailable) {
+      throw new Error('renderer-identity-unavailable')
+    }
+    const staged = this.input.dynamicManagedServiceUI
+      ? await loadServiceRendererInitialPackage(this.input.homeDir, item)
+      : await loadServiceRendererPackage(this.input.homeDir, item)
+    const current = () =>
+      this.current(context) && this.candidate === candidate
+      && candidate.aliases.get(pluginId) === alias && candidate.bindings.get(alias) === binding
+    if (!current() || staged.identitySource !== binding.source || staged.digest !== binding.digest) {
+      throw new Error('renderer-identity-unavailable')
+    }
+    return {
+      alias,
+      target: {
+        source: binding.source,
+        pluginId,
+        version: item.version,
+        integrity: staged.artifactIntegrity ?? staged.digest,
+      },
+      current,
+    }
+  }
+
   currentAlias(context: ManagerRendererChannelContext, pluginId: string): string {
     const alias = this.current(context) ? this.plugins.get(pluginId) : undefined
     if (!alias) throw new Error('renderer-identity-unavailable')

@@ -44,7 +44,12 @@ export interface AuditRecord {
   lastDeniedAt?: string
   lastRequested?: RequestedScope
   denialCount: number
-  authorizationOrigin?: 'explicit-user' | 'certified-implicit' | 'local-development' | 'service-owner'
+  authorizationOrigin?:
+    | 'explicit-user'
+    | 'certified-implicit'
+    | 'certified-policy'
+    | 'local-development'
+    | 'service-owner'
   authorizationReason?: string
   certification?: CordisXCertifiedPermissionProjectionV1
 }
@@ -66,7 +71,12 @@ export interface PlatformPermissionSnapshot {
   readonly lastDeniedAt?: string
   readonly denialCount: number
   readonly blockedReason?: string
-  readonly authorizationOrigin?: 'explicit-user' | 'certified-implicit' | 'local-development' | 'service-owner'
+  readonly authorizationOrigin?:
+    | 'explicit-user'
+    | 'certified-implicit'
+    | 'certified-policy'
+    | 'local-development'
+    | 'service-owner'
   readonly authorizationReason?: string
   readonly certification?: CordisXCertifiedPermissionProjectionV1
 }
@@ -85,7 +95,7 @@ export interface DomPermissionAccessDecision {
   readonly state: 'allowed' | 'denied' | 'pending'
   readonly reason: string
   readonly policy: 'inherit' | 'allow' | 'deny'
-  readonly authorizationOrigin?: 'explicit-user' | 'certified-implicit' | 'local-development'
+  readonly authorizationOrigin?: 'explicit-user' | 'certified-implicit' | 'certified-policy' | 'local-development'
 }
 
 export interface DomPermissionPolicyEntry {
@@ -127,7 +137,7 @@ export interface DomPermissionLease {
   readonly key: CordisXPermissionAuthorizationKeyV3
   readonly runtimeGeneration: string
   readonly moduleGeneration?: string
-  readonly authorizationOrigin: 'explicit-user' | 'certified-implicit' | 'local-development'
+  readonly authorizationOrigin: 'explicit-user' | 'certified-implicit' | 'certified-policy' | 'local-development'
   readonly certificationFingerprint?: `sha256:${string}`
   readonly certificationRevision?: string
 }
@@ -137,7 +147,7 @@ export interface HostDomPermissionLease {
   readonly key: CordisXPermissionAuthorizationKeyV4
   readonly runtimeGeneration: string
   readonly moduleGeneration?: string
-  readonly authorizationOrigin: 'explicit-user' | 'certified-implicit' | 'local-development'
+  readonly authorizationOrigin: 'explicit-user' | 'certified-implicit' | 'certified-policy' | 'local-development'
   readonly certificationFingerprint?: `sha256:${string}`
   readonly certificationRevision?: string
 }
@@ -417,6 +427,7 @@ export interface AgentRuntimeLeaseRecord {
   readonly routeSessionId?: string
   readonly taskSource?: AgentTaskScopeSource
   readonly moduleGeneration?: string
+  readonly certifiedCurrent?: () => boolean
 }
 
 export function validAgentRuntimeOpaqueId(value: unknown): value is string {

@@ -18,6 +18,9 @@ import {
   parseServiceTaskRequest,
 } from './service-renderer-task-operations.js'
 import { runtimeGrantPolicyRevision, type ServiceRendererRuntimeGrants } from './service-renderer-runtime-grants.js'
+import { captureServiceCertifiedRuntime } from './service-certified-runtime.js'
+import { attachmentEqual } from '../launcher/renderer-lifecycle-peer.js'
+import type { CoordinatorOptions } from '../launcher/plugin-lifecycle-model.js'
 
 /** Native plugins use the same service policies, task runtime and one-use receipts as Web. */
 export function createOwnerAdapterPlatformTasks(input: {
@@ -26,6 +29,7 @@ export function createOwnerAdapterPlatformTasks(input: {
   readonly generation: string
   readonly lifecycle: OwnerRendererLifecycle
   readonly loadPackage?: typeof loadStagedPluginPackage
+  readonly certifiedPermissionForArtifact?: CoordinatorOptions['certifiedPermissionForArtifact']
   readonly loadPolicies: () => Promise<readonly CordisXPersistedPermissionPolicyRecord[]>
   readonly configured: () => { readonly config: CordisXConfig; readonly signal: AbortSignal } | undefined
   readonly runtime: () =>
@@ -106,9 +110,12 @@ export function createOwnerAdapterPlatformTasks(input: {
       ) throw new Error()
       const runtime = input.runtime()
       if (!runtime) throw new Error()
+      const certifiedCurrent = policy?.policy === 'ask' || policy === undefined
+        ? await captureServiceCertifiedRuntime(staged, input.certifiedPermissionForArtifact)
+        : undefined
       if (
         policy?.policy !== 'allow-persistent' && (policy?.policy !== 'ask' && policy !== undefined
-          || !(runtime.grants.consume({
+          || !(certifiedCurrent || runtime.grants.consume({
             rendererId: context.rendererId,
             profileId: input.profileId,
             ownerGeneration: input.generation,
@@ -127,9 +134,13 @@ export function createOwnerAdapterPlatformTasks(input: {
             policyRevision: runtimeGrantPolicyRevision(snapshot),
           })))
       ) throw new Error()
-      if (!await verifyCurrent()) throw new Error()
-      const execute = async (platform: Parameters<typeof executeServiceTaskRequest>[0]['platform']) =>
-        await executeServiceTaskRequest({
+      const certifiedAndPoliciesCurrent = async () =>
+        certifiedCurrent === undefined
+        || await certifiedCurrent() && attachmentEqual(snapshot, await input.loadPolicies())
+      if (!await verifyCurrent() || !await certifiedAndPoliciesCurrent()) throw new Error()
+      const execute = async (platform: Parameters<typeof executeServiceTaskRequest>[0]['platform']) => {
+        if (!await verifyCurrent() || !await certifiedAndPoliciesCurrent()) throw new Error()
+        return await executeServiceTaskRequest({
           request,
           scope: record.key.scope,
           platform,
@@ -139,6 +150,7 @@ export function createOwnerAdapterPlatformTasks(input: {
             effectDispatched = true
           },
         })
+      }
       let result: unknown
       if (request.kind === 'list' || request.kind === 'models') result = await execute(runtime.platform)
       else {

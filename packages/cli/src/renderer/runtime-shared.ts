@@ -318,6 +318,10 @@ export interface CordisXRuntimeMetadata {
   readonly standaloneWriteUncertain?: (source?: 'permission-policy') => void
   /** One-shot Host registration; removed before metadata reaches runtime or plugins. */
   readonly standalonePolicyAdopter?: (adopt: StandaloneDomPolicyAdopter) => void
+  readonly standaloneCertifiedAdopter?: (sink: {
+    replace(snapshot: import('../certified-web-snapshot.js').CertifiedWebSnapshot): void
+    clear(): void
+  }) => void
   /** Service-attached native clients must not fall back to browser-local policy storage. */
   readonly ownerPermissionSnapshot?: true
   /** The service has enabled its authenticated native permission bridge. */

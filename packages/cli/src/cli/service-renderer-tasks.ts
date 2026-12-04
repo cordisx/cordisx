@@ -12,6 +12,8 @@ import type { ManagerRendererChannel } from './manager-renderer-sessions.js'
 import type { ServiceRendererBootstrap } from './service-renderer-bootstrap.js'
 import type { ServiceRendererDocuments } from './service-renderer-documents.js'
 import { runtimeGrantPolicyRevision } from './service-renderer-runtime-grants.js'
+import { captureServiceCertifiedRuntime } from './service-certified-runtime.js'
+import type { CoordinatorOptions } from '../launcher/plugin-lifecycle-model.js'
 
 /** Route task operations under the current service-owned plugin policy or one-use grant. */
 export function createServiceRendererTasks(input: {
@@ -21,6 +23,7 @@ export function createServiceRendererTasks(input: {
   readonly bootstrap: ServiceRendererBootstrap
   readonly platform: CordisXPlatformAdapter
   readonly loadPackage?: typeof loadStagedPluginPackage
+  readonly certifiedPermissionForArtifact?: CoordinatorOptions['certifiedPermissionForArtifact']
 }): ManagerRendererChannel {
   return {
     prepare(payload, context) {
@@ -103,16 +106,18 @@ export function createServiceRendererTasks(input: {
             ) {
               throw new Error('renderer-tasks-unavailable')
             }
+            let certifiedCurrent: (() => Promise<boolean>) | undefined
             if (policy?.policy !== 'allow-persistent') {
               if (policy !== undefined && policy.policy !== 'ask') throw new Error('renderer-tasks-unavailable')
-              const runtimeGrant = principal.kind !== 'candidate'
+              certifiedCurrent = await captureServiceCertifiedRuntime(staged, input.certifiedPermissionForArtifact)
+              const runtimeGrant = certifiedCurrent === undefined && principal.kind !== 'candidate'
                 && input.bootstrap.permissionAccess.runtimeOnceGrants.consume(context, {
                   requestId: authorizationRequestId,
                   record,
                   moduleGeneration: principal.moduleGeneration,
                   ...(initial ? { initial: true as const } : {}),
                 })
-              const activationGrant = runtimeGrant
+              const activationGrant = certifiedCurrent !== undefined || runtimeGrant
                 || input.bootstrap.permissionAccess.runtimeOnceGrants.consumeActivation({
                   ...(principal.kind === 'candidate' ? { transactionId: principal.transactionId } : {}),
                   record,
@@ -123,8 +128,14 @@ export function createServiceRendererTasks(input: {
                 })
               if (!activationGrant) throw new Error('renderer-tasks-unavailable')
             }
-            const execute = async (platform: Parameters<typeof executeServiceTaskRequest>[0]['platform']) =>
-              await executeServiceTaskRequest({
+            if (!current() || certifiedCurrent && !await certifiedCurrent()) {
+              throw new Error('renderer-tasks-unavailable')
+            }
+            const execute = async (platform: Parameters<typeof executeServiceTaskRequest>[0]['platform']) => {
+              if (!current() || certifiedCurrent && !await certifiedCurrent()) {
+                throw new Error('renderer-tasks-unavailable')
+              }
+              return await executeServiceTaskRequest({
                 request,
                 scope: record.key.scope,
                 platform,
@@ -134,6 +145,7 @@ export function createServiceRendererTasks(input: {
                   effectDispatched = true
                 },
               })
+            }
             let result: unknown
             if (request.kind === 'list' || request.kind === 'models') {
               result = await execute(input.platform)

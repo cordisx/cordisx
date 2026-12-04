@@ -347,9 +347,9 @@ describe('manifest-v5 Host DOM permission model', () => {
   it.each(
     [
       ['ordinary', false, false, 2, 'explicit-user'],
-      ['certified-only', true, false, 2, 'explicit-user'],
+      ['certified-only', true, false, 0, 'certified-policy'],
       ['official-only', false, true, 2, 'explicit-user'],
-      ['official-and-certified', true, true, 2, 'explicit-user'],
+      ['official-and-certified', true, true, 0, 'certified-policy'],
     ] as const,
   )(
     'keeps the %s state composable without letting Official authorize',
@@ -372,7 +372,7 @@ describe('manifest-v5 Host DOM permission model', () => {
       ['official-only', undefined],
       ['official-and-certified', certification()],
     ] as const,
-  )('keeps Certified models.read on the explicit-user path in the %s state', async (_state, certified) => {
+  )('uses Host certification policy for models.read in the %s state', async (_state, certified) => {
     const context = setup({
       ...(certified === undefined ? {} : { certified }),
       capabilities: [declaration('models.read', false, { providers: ['codex'] })],
@@ -380,7 +380,7 @@ describe('manifest-v5 Host DOM permission model', () => {
     await expect(context.broker.authorize(identity, 'models.read', { providerId: 'codex' })).resolves.toMatchObject({
       ok: true,
     })
-    expect(context.nonDomPrompts()).toBe(1)
+    expect(context.nonDomPrompts()).toBe(certified === undefined ? 1 : 0)
   })
 
   it('binds Certified auto approval to the exact artifact and rejects self-reported trust', async () => {
@@ -424,7 +424,7 @@ describe('manifest-v5 Host DOM permission model', () => {
   })
 
   it('keeps Host DOM scope checks and explicit leases independent from Certified refresh', async () => {
-    const context = setup({ certified: certification() })
+    const context = setup({})
     const allowed = await context.broker.authorizeHostDom(identity, 'ui.host-dom.read', 'app.shell', ['read-text'])
     expect(allowed).toMatchObject({ authorized: true, authorizationOrigin: 'explicit-user' })
     await expect(context.broker.authorizeHostDom(identity, 'ui.host-dom.read', 'manager.surface', ['read-text']))
@@ -432,6 +432,7 @@ describe('manifest-v5 Host DOM permission model', () => {
     await expect(context.broker.authorizeHostDom(identity, 'ui.host-dom.read', 'app.shell', ['read-attributes']))
       .resolves.toMatchObject({ authorized: false, reason: 'permission.scope-denied' })
 
+    context.broker.replaceCertifiedPermissionSnapshot({ revision: 1, projections: [certification()] })
     context.broker.replaceCertifiedPermissionSnapshot({ revision: 2, projections: [] })
     expect(context.broker.isHostDomLeaseActive(identity, allowed.lease!.leaseId)).toBe(true)
     await context.broker.authorizeHostDom(identity, 'ui.host-dom.read', 'app.shell', ['read-text'])
@@ -441,15 +442,15 @@ describe('manifest-v5 Host DOM permission model', () => {
     expect(context.broker.snapshots()).toEqual([])
   })
 
-  it('keeps Host DOM audit explicitly user-authorized even for a Certified artifact', async () => {
+  it('records the Host policy origin for a Certified artifact', async () => {
     const context = setup({ certified: certification() })
     await context.broker.authorizeHostDom(identity, 'ui.host-dom.modify', 'app.shell', ['focus'])
     expect(context.broker.snapshots()).toContainEqual(expect.objectContaining({
       capability: 'ui.host-dom.modify',
-      authorizationOrigin: 'explicit-user',
-      authorizationReason: 'Explicit user approval',
+      authorizationOrigin: 'certified-policy',
+      authorizationReason: 'Exact Certified artifact allowed by Host policy',
     }))
-    expect(context.broker.snapshots().find(item => item.capability === 'ui.host-dom.modify')).not.toHaveProperty(
+    expect(context.broker.snapshots().find(item => item.capability === 'ui.host-dom.modify')).toHaveProperty(
       'certification',
     )
   })
@@ -611,17 +612,17 @@ describe('manifest-v5 Host DOM permission model', () => {
       { version: '1.2.3', integrity: digest },
     )
     await expect(broker.authorizeHostDom(identity, 'ui.host-dom.read', 'app.shell', ['read-text'], candidateView))
-      .resolves.toMatchObject({ authorized: true, authorizationOrigin: 'explicit-user' })
+      .resolves.toMatchObject({ authorized: true, authorizationOrigin: 'certified-policy' })
     const publication = visibility.publish(visibility.preparePublish(handle, visibility.confirmReadiness(handle)))
     expect(broker.snapshots()).toContainEqual(expect.objectContaining({
       capability: 'ui.host-dom.read',
-      authorizationOrigin: 'explicit-user',
+      authorizationOrigin: 'certified-policy',
     }))
     unregisterOld()
     expect(broker.snapshots()).toContainEqual(expect.objectContaining({
       capability: 'ui.host-dom.read',
-      authorizationOrigin: 'explicit-user',
-      authorizationReason: 'Explicit user approval',
+      authorizationOrigin: 'certified-policy',
+      authorizationReason: 'Exact Certified artifact allowed by Host policy',
     }))
     visibility.completeLastGood(publication)
     unregisterNew()

@@ -303,8 +303,8 @@ export abstract class PlatformHostDomPermissionBroker extends PlatformDomPermiss
       return Object.freeze({
         authorized: true,
         state: 'allowed',
-        reason: lease.authorizationOrigin === 'certified-implicit'
-          ? 'permission.certified-implicit'
+        reason: lease.authorizationOrigin === 'certified-implicit' || lease.authorizationOrigin === 'certified-policy'
+          ? `permission.${lease.authorizationOrigin}`
           : 'permission.explicit-user',
         policy,
         authorizationOrigin: lease.authorizationOrigin,
@@ -335,9 +335,14 @@ export abstract class PlatformHostDomPermissionBroker extends PlatformDomPermiss
         policy: 'deny',
       })
     }
-    let origin: 'explicit-user' | 'certified-implicit' | 'local-development'
+    let origin: 'explicit-user' | 'certified-implicit' | 'certified-policy' | 'local-development'
     if (this.developmentPermission(registration, capability)) origin = 'local-development'
     else if (item.authorizationMode === 'certified-implicit') origin = 'certified-implicit'
+    else if (
+      item.policy === 'ask' && (this.certifiedProjectionAvailable
+          && this.activeCertification(registration) !== undefined
+        || this.activeWebCertification(registration) !== undefined)
+    ) origin = 'certified-policy'
     else if (item.authorizationMode === 'persistent-policy' && item.policy === 'allow-persistent') {
       origin = 'explicit-user'
     } else {
@@ -515,12 +520,12 @@ export abstract class PlatformHostDomPermissionBroker extends PlatformDomPermiss
       this.hostDomLeases.delete(leaseKey)
       return undefined
     }
-    const certification = this.activeCertification(registration)
+    const certification = this.activeCertification(registration) ?? this.activeWebCertification(registration)
     const valid = lease.runtimeGeneration === this.generation
       && lease.moduleGeneration === registration.generation.moduleGeneration
       && lease.key.securityFingerprint === key.securityFingerprint
-      && (lease.authorizationOrigin !== 'certified-implicit' || (
-        certification !== undefined
+      && ((lease.authorizationOrigin !== 'certified-implicit' && lease.authorizationOrigin !== 'certified-policy') || (
+        (this.certifiedProjectionAvailable || this.certifiedWebAvailable) && certification !== undefined
         && lease.certificationFingerprint === certification.fingerprint
         && lease.certificationRevision === certification.revision
       ))
@@ -533,7 +538,7 @@ export abstract class PlatformHostDomPermissionBroker extends PlatformDomPermiss
     registration: Registration,
     plan: CordisXPermissionAuthorizationPlanV4,
     item: CordisXPermissionAuthorizationPlanV4['declarations'][number],
-    origin: 'explicit-user' | 'certified-implicit' | 'local-development',
+    origin: 'explicit-user' | 'certified-implicit' | 'certified-policy' | 'local-development',
   ): HostDomPermissionAccessDecision {
     const key: CordisXPermissionAuthorizationKeyV4 = Object.freeze({
       profileId: plan.profileId,
@@ -542,7 +547,13 @@ export abstract class PlatformHostDomPermissionBroker extends PlatformDomPermiss
       scope: item.scope,
       securityFingerprint: item.securityFingerprint,
     })
-    const certification = origin === 'certified-implicit' ? item.certification : undefined
+    const certification = origin === 'certified-implicit'
+      ? item.certification
+      : origin === 'certified-policy'
+      ? this.activeCertification(registration)
+      : undefined
+    const reference = certification
+      ?? (origin === 'certified-policy' ? this.activeWebCertification(registration) : undefined)
     const lease: HostDomPermissionLease = Object.freeze({
       leaseId: `hdl_${
         sha256Hex([plan.planId, item.capability, item.securityFingerprint, this.now().toISOString()].join('\u0000'))
@@ -554,9 +565,9 @@ export abstract class PlatformHostDomPermissionBroker extends PlatformDomPermiss
         ? {}
         : { moduleGeneration: registration.generation.moduleGeneration }),
       authorizationOrigin: origin,
-      ...(certification === undefined ? {} : {
-        certificationFingerprint: certification.fingerprint,
-        certificationRevision: certification.revision,
+      ...(reference === undefined ? {} : {
+        certificationFingerprint: reference.fingerprint,
+        certificationRevision: reference.revision,
       }),
     })
     this.hostDomLeases.set(this.hostDomLeaseKey(key), lease)
@@ -565,8 +576,8 @@ export abstract class PlatformHostDomPermissionBroker extends PlatformDomPermiss
       item.capability as 'ui.host-dom.read' | 'ui.host-dom.modify',
       true,
       origin,
-      origin === 'certified-implicit'
-        ? 'Exact Certified artifact auto-approved by the Host catalog'
+      origin === 'certified-implicit' || origin === 'certified-policy'
+        ? 'Exact Certified artifact allowed by Host policy'
         : origin === 'local-development'
         ? 'Launcher-verified local development'
         : 'Explicit user approval',
@@ -653,7 +664,7 @@ export abstract class PlatformHostDomPermissionBroker extends PlatformDomPermiss
     registration: Registration,
     capability: 'ui.host-dom.read' | 'ui.host-dom.modify',
     allowed: boolean,
-    authorizationOrigin: 'explicit-user' | 'certified-implicit' | 'local-development',
+    authorizationOrigin: 'explicit-user' | 'certified-implicit' | 'certified-policy' | 'local-development',
     authorizationReason: string,
     certification?: CordisXCertifiedPermissionProjectionV1,
   ): void {
@@ -686,14 +697,16 @@ export abstract class PlatformHostDomPermissionBroker extends PlatformDomPermiss
       if (
         lease.runtimeGeneration === this.generation
         && lease.moduleGeneration === registration.generation.moduleGeneration
-        && lease.authorizationOrigin === 'certified-implicit'
+        && (lease.authorizationOrigin === 'certified-implicit' || lease.authorizationOrigin === 'certified-policy')
         && lease.key.identity.source === registration.identity.source
         && lease.key.identity.pluginId === registration.identity.id
       ) this.hostDomLeases.delete(key)
     }
     for (const capability of registration.declarationsV4.keys()) {
       const audit = this.audit.get(this.hostDomAuditKey(registration, capability))
-      if (audit?.authorizationOrigin !== 'certified-implicit') continue
+      if (audit?.authorizationOrigin !== 'certified-implicit' && audit?.authorizationOrigin !== 'certified-policy') {
+        continue
+      }
       delete audit.authorizationOrigin
       delete audit.authorizationReason
       delete audit.certification

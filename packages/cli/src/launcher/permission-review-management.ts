@@ -9,6 +9,7 @@ import type { PluginLifecycleCoordinator } from './plugin-lifecycle.js'
 import { LifecycleFailure } from './plugin-lifecycle-model.js'
 import { PermissionReviewBusyError } from './permission-review-gate.js'
 import type { DeferredPermissionDecision } from '../permission-deferral.js'
+import { CERTIFIED_POLICY_DECISION_SCHEMA_V8 } from '../certified-policy-v8.js'
 
 const DEFERRED_DECISION_SCHEMA =
   'https://raw.githubusercontent.com/cordisx/cordisx-protocol/main/schemas/permission-authorization-decision.v7.schema.json'
@@ -40,7 +41,9 @@ export function parsePermissionReviewOperation(value: unknown, profileId: string
   }
   const decision = record(operation.decision)
   const allowed = ['$schema', 'schemaVersion', 'planId', 'operation', 'profileId', 'identity', 'binding', 'decisions']
-  if (decision.schemaVersion === 4 || decision.schemaVersion === 7) allowed.push('origin')
+  if (decision.schemaVersion === 4 || decision.schemaVersion === 7 || decision.schemaVersion === 8) {
+    allowed.push('origin')
+  }
   if (
     Object.keys(decision).some(key => !allowed.includes(key))
     || decision.profileId !== profileId
@@ -52,7 +55,10 @@ export function parsePermissionReviewOperation(value: unknown, profileId: string
       || decision.origin !== 'explicit-user'))
     || (decision.schemaVersion === 7 && (decision.$schema !== DEFERRED_DECISION_SCHEMA
       || decision.origin !== 'explicit-user'))
-    || (decision.schemaVersion !== 2 && decision.schemaVersion !== 4 && decision.schemaVersion !== 7)
+    || (decision.schemaVersion === 8 && (decision.$schema !== CERTIFIED_POLICY_DECISION_SCHEMA_V8
+      || decision.origin !== 'explicit-user'))
+    || (decision.schemaVersion !== 2 && decision.schemaVersion !== 4 && decision.schemaVersion !== 7
+      && decision.schemaVersion !== 8)
   ) {
     throw new Error('invalid permission review')
   }
@@ -82,7 +88,7 @@ export async function applyManagementPermissionReview(input: {
     expectedRevision,
   }
   try {
-    const result = decision.schemaVersion === 7
+    const result = decision.schemaVersion === 7 || decision.schemaVersion === 8
       ? await input.coordinator.applyPermissionReviewV7({ ...request, decision })
       : decision.schemaVersion === 4
       ? await input.coordinator.applyPermissionReviewV4({ ...request, decision })

@@ -473,6 +473,29 @@ it('uses actual runtime readbacks and existing lifecycle methods for a complete 
   expect(events.slice(-2)).toEqual(['dispose-runtime', 'dispose-loader'])
 })
 
+it.each([true, false])('refreshes owner certification before staging a v8 candidate: %s', async allowed => {
+  const { runtime, loader, loaded } = fixture()
+  const decision = { schemaVersion: 8 } as never
+  loader.load.mockResolvedValue({ ...loaded, mutation: { ...mutation, authorizationDecision: decision } })
+  const refresh = vi.fn(async () => allowed)
+  const client = createManagerRendererLifecycleClient({
+    runtime: runtime as never,
+    scope,
+    loader,
+    onCertifiedCandidate: refresh,
+  })
+  try {
+    await client.handle(command(1, 'synchronize', { active: base, registryEpoch: 0 }))
+    await client.handle(command(2, 'prepare', prepare))
+    const result = await client.handle(command(3, 'stage', { ...projection, authorizationDecision: decision }))
+    expect(result.ok).toBe(allowed)
+    expect(refresh).toHaveBeenCalledOnce()
+    expect(runtime.stagePluginMutation).toHaveBeenCalledTimes(allowed ? 1 : 0)
+  } finally {
+    await client.close()
+  }
+})
+
 it('confirms rollback against the runtime before accepting a durable activation revision', async () => {
   const { runtime, loader, loaded } = fixture()
   const client = createManagerRendererLifecycleClient({ runtime: runtime as never, scope, loader })

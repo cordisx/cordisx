@@ -81,6 +81,7 @@ export class BrowserPermissionOnceBinding {
     taskScope?: unknown,
     createScope?: Parameters<StandalonePermissionSigner['signAgentRuntimeOnce']>[6],
     persistentCreateFingerprint?: Parameters<StandalonePermissionSigner['signAgentRuntimeOnce']>[7],
+    authorizationOrigin?: Parameters<StandalonePermissionSigner['signAgentRuntimeOnce']>[8],
   ): Promise<boolean> {
     if (this.closed) return false
     const requestId = globalThis.crypto.randomUUID()
@@ -93,6 +94,7 @@ export class BrowserPermissionOnceBinding {
       taskScope,
       createScope,
       persistentCreateFingerprint,
+      authorizationOrigin,
     )
     return await this.submit(requestId, signed)
   }

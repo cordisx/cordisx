@@ -38,6 +38,7 @@ function supportedDeclaration(
 
 interface InteractionLease {
   state: 'pending' | 'allow' | 'deny'
+  certifiedCurrent?: () => boolean
   cancel(): void
 }
 /** Generation-scoped interaction leases; persistent policy is intentionally not offered yet. */
@@ -108,9 +109,15 @@ export abstract class PlatformVisualPermissionBroker extends PlatformAuthorizati
         || !supportedDeclaration(declaration).scope.events.includes(event)
       ) return false
       let lease = this.visualInteractionLeases.get(current.token)
+      if (lease?.certifiedCurrent && !lease.certifiedCurrent()) {
+        this.visualInteractionLeases.delete(current.token)
+        lease = undefined
+      }
       if (lease === undefined) {
+        const certified = this.certifiedPolicyGrant(current)
         lease = {
-          state: this.developmentPermission(current, 'ui.extension-points.interact') ? 'allow' : 'pending',
+          state: this.developmentPermission(current, 'ui.extension-points.interact') || certified ? 'allow' : 'pending',
+          ...(certified === undefined ? {} : { certifiedCurrent: certified.current }),
           cancel() {},
         }
         this.visualInteractionLeases.set(current.token, lease)
@@ -249,8 +256,10 @@ export abstract class PlatformVisualPermissionBroker extends PlatformAuthorizati
           ? 'deny' as const
           : 'ask' as const,
         denialCount: lease?.state === 'deny' ? 1 : 0,
-        authorizationOrigin: 'explicit-user' as const,
-        authorizationReason: 'Generation-scoped explicit interaction permission',
+        authorizationOrigin: lease?.certifiedCurrent ? 'certified-policy' as const : 'explicit-user' as const,
+        authorizationReason: lease?.certifiedCurrent
+          ? 'Exact Certified artifact allowed by Host policy'
+          : 'Generation-scoped explicit interaction permission',
       }]
     })
   }
