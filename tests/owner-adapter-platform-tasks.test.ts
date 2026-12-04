@@ -19,6 +19,7 @@ import { createStandalonePermissionSigner } from '../packages/cli/src/independen
 import { issueOwnerDocumentPrincipalToken } from '../packages/cli/src/launcher/owner-document-rpc.js'
 import { PermissionAuthorizationViewModel } from '../packages/cli/src/permission-authorization-view-model.js'
 import { CORDISX_PLUGIN_MANIFEST_SCHEMA_V13 } from '../packages/cli/src/runtime-exact-request-permissions.js'
+import { exactCertification } from './suites/plugin-lifecycle.fixtures.js'
 
 it('consumes a signed native task authorization in the service for the approved plugin and target', async () => {
   const homeDir = await mkdtemp(path.join(os.tmpdir(), 'cx-native-task-owner-'))
@@ -283,7 +284,25 @@ it('consumes a signed native task authorization in the service for the approved 
     expect(await tasks(controlPayload, context)).toMatchObject({ ok: true, value: { action: 'archive' } })
     expect(await tasks(controlPayload, context)).toMatchObject({ ok: false })
     expect(control).toHaveBeenCalledOnce()
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(new Date('2026-09-01T00:00:00Z'))
+    let certified = true
+    const certifiedTasks = createOwnerAdapterPlatformTasks({
+      homeDir,
+      profileId,
+      generation,
+      lifecycle: lifecycle as never,
+      loadPolicies: async () => [],
+      configured: () => undefined,
+      loadPackage,
+      runtime: () => ({ platform: platform as never, grants }),
+      certifiedPermissionForArtifact: async artifact => certified ? exactCertification(artifact) : undefined,
+    })
+    expect(await certifiedTasks(payload, context)).toMatchObject({ ok: true, value: { status: 'created' } })
+    certified = false
+    expect(await certifiedTasks(payload, context)).toMatchObject({ ok: false })
   } finally {
+    vi.useRealTimers()
     controller.abort()
     signer.close()
     proof.close()

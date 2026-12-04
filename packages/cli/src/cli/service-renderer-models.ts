@@ -8,6 +8,8 @@ import type { ServiceRendererBootstrap } from './service-renderer-bootstrap.js'
 import type { ServiceRendererDocuments } from './service-renderer-documents.js'
 import type { startServiceModelApi } from '../launcher/service-model-api.js'
 import { runtimeGrantPolicyRevision } from './service-renderer-runtime-grants.js'
+import { captureServiceCertifiedRuntime } from './service-certified-runtime.js'
+import type { CoordinatorOptions } from '../launcher/plugin-lifecycle-model.js'
 
 /** A plugin may read only the core catalog covered by its current owner policy or one-use receipt. */
 export function createServiceRendererModels(input: {
@@ -17,6 +19,7 @@ export function createServiceRendererModels(input: {
   readonly bootstrap: ServiceRendererBootstrap
   readonly catalog: Awaited<ReturnType<typeof startServiceModelApi>>['catalog']
   readonly loadPackage?: typeof loadStagedPluginPackage
+  readonly certifiedPermissionForArtifact?: CoordinatorOptions['certifiedPermissionForArtifact']
 }): ManagerRendererChannel {
   return {
     prepare(payload, context) {
@@ -115,18 +118,20 @@ export function createServiceRendererModels(input: {
             ) {
               throw new Error('renderer-models-unavailable')
             }
+            let certifiedCurrent: (() => Promise<boolean>) | undefined
             if (policy?.policy !== 'allow-persistent') {
               if (policy !== undefined && policy.policy !== 'ask') {
                 throw new Error('renderer-models-unavailable')
               }
-              const runtimeGrant = principal.kind !== 'candidate'
+              certifiedCurrent = await captureServiceCertifiedRuntime(staged, input.certifiedPermissionForArtifact)
+              const runtimeGrant = certifiedCurrent === undefined && principal.kind !== 'candidate'
                 && input.bootstrap.permissionAccess.runtimeOnceGrants.consume(context, {
                   requestId: authorizationRequestId,
                   record,
                   moduleGeneration: principal.moduleGeneration,
                   ...(initial ? { initial: true as const } : {}),
                 })
-              const activationGrant = runtimeGrant
+              const activationGrant = certifiedCurrent !== undefined || runtimeGrant
                 || input.bootstrap.permissionAccess.runtimeOnceGrants.consumeActivation({
                   ...(principal.kind === 'candidate' ? { transactionId: principal.transactionId } : {}),
                   record,
@@ -137,8 +142,14 @@ export function createServiceRendererModels(input: {
                 })
               if (!activationGrant) throw new Error('renderer-models-unavailable')
             }
+            if (!current() || certifiedCurrent && !await certifiedCurrent()) {
+              throw new Error('renderer-models-unavailable')
+            }
             const providers = await input.catalog()
-            if (!current() || initialModel && !await initialModel.verifyCurrent()) {
+            if (
+              !current() || certifiedCurrent && !await certifiedCurrent()
+              || initialModel && !await initialModel.verifyCurrent()
+            ) {
               throw new Error('renderer-models-unavailable')
             }
             const models = providers.filter(provider =>

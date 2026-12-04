@@ -112,6 +112,7 @@ export async function openProductionPluginManagementComposition(input: {
   readonly rendererDocuments?: ManagerRendererChannel
   readonly rendererModels?: ManagerRendererChannel
   readonly rendererTasks?: ManagerRendererChannel
+  readonly rendererCertified?: ManagerRendererChannel
   readonly rendererManagementAuthority?: Pick<ServiceRendererBootstrap, 'managementRequest' | 'allowsManagementWrite'>
   /** Owner resource retirement must finish before a renderer revocation is acknowledged. */
   readonly rendererRetirement?: (rendererId: string) => Promise<boolean>
@@ -439,6 +440,7 @@ export async function openProductionPluginManagementComposition(input: {
       ...(input.rendererDocuments === undefined ? [] : [['owner-document', input.rendererDocuments] as const]),
       ...(input.rendererModels === undefined ? [] : [['platform-models', input.rendererModels] as const]),
       ...(input.rendererTasks === undefined ? [] : [['platform-tasks', input.rendererTasks] as const]),
+      ...(input.rendererCertified === undefined ? [] : [['certified-trust', input.rendererCertified] as const]),
       ...(rendererManagedServiceUI === undefined
         ? []
         : [['managed-service-ui', rendererManagedServiceUI] as const]),

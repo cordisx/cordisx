@@ -24,6 +24,8 @@ import { ownerAgentSessionAuthorization } from './owner-agent-session-authorizat
 import { isAgentRuntimePermission } from '../renderer/platform/platform-permission-types.js'
 import { ownerAgentTaskOnce } from './owner-agent-task-once.js'
 import { ownerAgentCreateOnce } from './owner-agent-create-once.js'
+import { captureServiceCertifiedRuntime } from './service-certified-runtime.js'
+import type { CoordinatorOptions } from '../launcher/plugin-lifecycle-model.js'
 
 /** Owner-only native permission writes use the same profile and renderer barrier as Web. */
 export function createOwnerAdapterPermissionPolicy(input: {
@@ -36,6 +38,7 @@ export function createOwnerAdapterPermissionPolicy(input: {
   readonly journal: PermissionDecisionJournal
   readonly proof: OwnerAdapterPermissionProof
   readonly loadPackage?: typeof loadStagedPluginPackage
+  readonly certifiedPermissionForArtifact?: CoordinatorOptions['certifiedPermissionForArtifact']
   readonly configured?: () => { readonly config: CordisXConfig; readonly signal: AbortSignal } | undefined
   readonly runtime: () => {
     readonly bootstrap: ServiceRendererBootstrap
@@ -118,6 +121,7 @@ export function createOwnerAdapterPermissionPolicy(input: {
     const persistentCreateFingerprint = payload?.kind === 'agent-runtime-v4'
       ? payload.persistentCreateFingerprint
       : undefined
+    const certifiedPolicy = payload?.kind === 'agent-runtime-v4' && payload.authorizationOrigin === 'certified-policy'
     const taskOnce = agentOnce && taskScope !== undefined
     const createOnce = agentOnce && createScope !== undefined
     if (taskOnce && createOnce) throw new Error('adapter-permission-unavailable')
@@ -147,6 +151,15 @@ export function createOwnerAdapterPermissionPolicy(input: {
       if (!attachmentEqual(target.project(updates).policies, request.records)) {
         throw new Error('adapter-permission-unavailable')
       }
+    }
+    let certifiedCurrent: (() => Promise<boolean>) | undefined
+    if (certifiedPolicy) {
+      const staged = await (input.loadPackage ?? loadStagedPluginPackage)(input.homeDir, target.digest)
+      if (!await targetCurrent() || staged.identitySource !== target.identity.source) {
+        throw new Error('adapter-permission-unavailable')
+      }
+      certifiedCurrent = await captureServiceCertifiedRuntime(staged, input.certifiedPermissionForArtifact)
+      if (!certifiedCurrent) throw new Error('adapter-permission-unavailable')
     }
     const agentSessionCurrent = async () =>
       createOnce && isPermissionPolicyRecordV4(first)
@@ -212,7 +225,7 @@ export function createOwnerAdapterPermissionPolicy(input: {
         decision: operation.decision as 'allow-once' | 'deny-once',
       })
       : input.proof.authorize({ ...common, records: updates })
-    if (!authorized) throw new Error('adapter-permission-unavailable')
+    if (!authorized || certifiedCurrent && !await certifiedCurrent()) throw new Error('adapter-permission-unavailable')
     const creationPolicy = persistentCreateFingerprint === undefined
       ? undefined
       : expected.find(record =>
@@ -223,7 +236,7 @@ export function createOwnerAdapterPermissionPolicy(input: {
       )
     if (persistentCreateFingerprint !== undefined && !creationPolicy) throw new Error('adapter-permission-unavailable')
     const beginTrace = async () =>
-      await input.journal.begin({
+      certifiedPolicy ? { commit: async () => {} } : await input.journal.begin({
         client: 'codex',
         requestId: request.requestId,
         records: creationPolicy ? [creationPolicy] : updates,
@@ -258,7 +271,7 @@ export function createOwnerAdapterPermissionPolicy(input: {
         }
         if (
           !attachmentEqual(expected, await input.loadPolicies()) || !context.current(false)
-          || agentOnce && !await agentSessionCurrent()
+          || agentOnce && !await agentSessionCurrent() || certifiedCurrent && !await certifiedCurrent()
         ) {
           throw new Error('adapter-permission-unavailable')
         }
@@ -270,7 +283,7 @@ export function createOwnerAdapterPermissionPolicy(input: {
         if (
           !context.current(false) || !await targetCurrent() || !attachmentEqual(expected, await input.loadPolicies())
           || agentOnce && !await agentSessionCurrent()
-          || origin && !origin.isCurrent()
+          || origin && !origin.isCurrent() || certifiedCurrent && !await certifiedCurrent()
         ) throw new Error('adapter-permission-unavailable')
         if (genericOnce && operation.decision === 'allow-once' && isPermissionPolicyRecordV2(updates[0]!)) {
           runtime.bootstrap.permissionAccess.runtimeOnceGrants.issue({

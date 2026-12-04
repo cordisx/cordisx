@@ -65,6 +65,28 @@ import { materializeValidatedRuntimeExactScope } from './platform-runtime-exact-
 import { materializeChannelExactScope } from './channel-exact-scope.js'
 
 export abstract class PlatformAuthorizationBroker extends PlatformAuthorizationV2Broker {
+  /** Capture the current Host-owned exact certification, not a plugin claim. */
+  protected certifiedPolicyGrant(registration: Registration) {
+    const certification = this.certifiedProjectionAvailable ? this.activeCertification(registration) : undefined
+    const reference = certification ?? this.activeWebCertification(registration)
+    if (reference === undefined) return undefined
+    const trustRevision = this.certifiedProjectionRevision
+    return Object.freeze({
+      certification,
+      current: () => {
+        const active = [...this.registrations.values()].find(item => item.token === registration.token)
+        if (!active) return false
+        const current = certification === undefined
+          ? this.activeWebCertification(active)
+          : this.certifiedProjectionAvailable && this.certifiedProjectionRevision === trustRevision
+          ? this.activeCertification(active)
+          : undefined
+        return current !== undefined && current.fingerprint === reference.fingerprint
+          && current.revision === reference.revision
+      },
+    })
+  }
+
   override async authorizeActivationV7(
     identity: CordisXPluginIdentity,
     authorization: DeferredPermissionDecision,
@@ -76,10 +98,12 @@ export abstract class PlatformAuthorizationBroker extends PlatformAuthorizationV
     if (registration === undefined || registration.manifest.schemaVersion !== 1) {
       return await super.authorizeActivationV7(identity, authorization, operation, view, bundlePolicySelections)
     }
-    const plan = deferValidatedV1PermissionPlan(
+    const planV7 = deferValidatedV1PermissionPlan(
       this.authorizationPlan(identity, operation, view),
       authorization.binding,
     )
+    const certified = this.certifiedActivationPlan(registration, planV7, authorization)
+    const plan = certified?.plan ?? planV7
     if (bundlePolicySelections === undefined) assertDeferredPermissionDecision(plan, authorization)
     else {assertBundlePolicyDecision(
         withBundlePolicyIntent(plan, new Set(Object.keys(bundlePolicySelections))),
@@ -111,6 +135,7 @@ export abstract class PlatformAuthorizationBroker extends PlatformAuthorizationV
       if (declaration === undefined) throw new Error('legacy permission decision is undeclared')
       this.onceV2.issue(this.legacyAuthorizationKey(registration, declaration), binding)
     }
+    if (certified !== undefined && !certified.current()) throw new Error('certified lifecycle authorization changed')
     this.changed()
   }
 
@@ -133,6 +158,7 @@ export abstract class PlatformAuthorizationBroker extends PlatformAuthorizationV
     // Shared v2 logic uses the legacy-shaped return only for existing platform callers.
     const result = await this.authorizeDeclarationV2(registration, declaration, requested)
     return result.ok && this.isAuthorizationCurrent(registration, result.value.revision)
+      && (result.value.certifiedCurrent?.() ?? true)
   }
   policy(
     identity: CordisXPluginIdentity,
@@ -503,7 +529,13 @@ export abstract class PlatformAuthorizationBroker extends PlatformAuthorizationV
       this.denied(identityKey, capability, requested)
       return failure('permission-denied', `${capability} is denied for plugin ${identity.id}`)
     }
-    if (policy === 'ask' && !activationTicket && !this.developmentPermission(registration, capability)) {
+    const automatic = policy === 'ask' && !activationTicket && !this.developmentPermission(registration, capability)
+      ? this.certifiedPolicyGrant(registration)
+      : undefined
+    if (
+      policy === 'ask' && !activationTicket && !this.developmentPermission(registration, capability)
+      && automatic === undefined
+    ) {
       this.consoleObserver?.permission(identity, capability, 'ask', `${capability} requires a decision`)
       let decision: Exclude<CordisXPermissionDecision, 'ask'> | 'timeout'
       let timer: ReturnType<typeof setTimeout> | undefined
@@ -567,14 +599,30 @@ export abstract class PlatformAuthorizationBroker extends PlatformAuthorizationV
     const audit = this.audit.get(auditKey) ?? { denialCount: 0 }
     audit.lastUsedAt = isoNow(this.now)
     audit.lastRequested = requestedSnapshot(requested)
+    if (automatic !== undefined) {
+      audit.authorizationOrigin = 'certified-policy'
+      audit.authorizationReason = 'The Host policy trusts the currently certified exact artifact.'
+      if (automatic.certification) audit.certification = automatic.certification
+      else delete audit.certification
+    } else if (audit.authorizationOrigin === 'certified-policy') {
+      delete audit.authorizationOrigin
+      delete audit.authorizationReason
+      delete audit.certification
+    }
     this.audit.set(auditKey, audit)
     this.consoleObserver?.permission(identity, capability, 'allow', `${capability} allowed`)
     this.changed()
-    if (!this.isAuthorizationCurrent(registration, revision)) {
+    if (!this.isAuthorizationCurrent(registration, revision) || automatic !== undefined && !automatic.current()) {
       this.denied(identityKey, capability, requested)
       return failure('permission-denied', `${capability} authorization was invalidated`)
     }
-    return { ok: true, value: { declaration, isCurrent: () => this.isAuthorizationCurrent(registration, revision) } }
+    return {
+      ok: true,
+      value: {
+        declaration,
+        isCurrent: () => this.isAuthorizationCurrent(registration, revision) && (automatic?.current() ?? true),
+      },
+    }
   }
 
   protected async authorizeCallV2(
@@ -607,11 +655,14 @@ export abstract class PlatformAuthorizationBroker extends PlatformAuthorizationV
     const result = await this.authorizeDeclarationV2(registration, declaration, requested)
     if (!result.ok) return result
     return this.isAuthorizationCurrent(registration, result.value.revision)
+        && (result.value.certifiedCurrent?.() ?? true)
       ? {
         ok: true,
         value: {
           declaration: legacyDeclaration,
-          isCurrent: () => this.isAuthorizationCurrent(registration, result.value.revision),
+          isCurrent: () =>
+            this.isAuthorizationCurrent(registration, result.value.revision)
+            && (result.value.certifiedCurrent?.() ?? true),
           ownerRequestId: result.value.requestId,
           ...(registration.generation.moduleGeneration === undefined
             ? {}
@@ -626,7 +677,13 @@ export abstract class PlatformAuthorizationBroker extends PlatformAuthorizationV
     registration: Registration,
     declaration: CordisXCapabilityDeclarationV2,
     requested: RequestedScope,
-  ): Promise<CordisXPlatformResult<{ readonly revision: bigint; readonly requestId: string }>> {
+  ): Promise<
+    CordisXPlatformResult<{
+      readonly revision: bigint
+      readonly requestId: string
+      readonly certifiedCurrent?: () => boolean
+    }>
+  > {
     const identity = registration.identity, identityKey = platformIdentityKey(identity), capability = declaration.name
     if (!scopeAllows(declaration.scope, requested)) {
       this.consoleObserver?.permission(identity, capability, 'deny', `${capability} is outside the declared scope`)
@@ -656,6 +713,10 @@ export abstract class PlatformAuthorizationBroker extends PlatformAuthorizationV
     }
     let allowed = this.developmentPermission(registration, capability)
       || activationTicket || (item.policy === 'allow-persistent' && item.sensitivity !== 'high-risk')
+    const automatic = !allowed && item.policy !== 'deny-persistent'
+      ? this.certifiedPolicyGrant(registration)
+      : undefined
+    if (automatic !== undefined) allowed = true
     if (!allowed) {
       this.consoleObserver?.permission(identity, capability, 'ask', `${capability} requires a decision`)
       let decision: CordisXPermissionAuthorizationDecisionV2 | undefined
@@ -740,14 +801,33 @@ export abstract class PlatformAuthorizationBroker extends PlatformAuthorizationV
     const audit = this.audit.get(auditKey) ?? { denialCount: 0 }
     audit.lastUsedAt = isoNow(this.now)
     audit.lastRequested = requestedSnapshot(requested)
+    if (automatic !== undefined) {
+      audit.authorizationOrigin = 'certified-policy'
+      audit.authorizationReason = 'The Host policy trusts the currently certified exact artifact.'
+      if (automatic.certification) audit.certification = automatic.certification
+      else delete audit.certification
+    } else if (audit.authorizationOrigin === 'certified-policy') {
+      delete audit.authorizationOrigin
+      delete audit.authorizationReason
+      delete audit.certification
+    }
     this.audit.set(auditKey, audit)
     this.consoleObserver?.permission(identity, capability, 'allow', `${capability} allowed`)
     this.changed()
-    if (!this.isAuthorizationCurrent(registration, revision)) {
+    if (!this.isAuthorizationCurrent(registration, revision) || automatic !== undefined && !automatic.current()) {
       this.denied(identityKey, capability, requested)
       return failure('permission-denied', `${capability} authorization was invalidated`)
     }
-    return { ok: true, value: { revision, requestId } }
+    return {
+      ok: true,
+      value: {
+        revision,
+        requestId,
+        ...(automatic === undefined ? {} : {
+          certifiedCurrent: automatic.current,
+        }),
+      },
+    }
   }
 
   requiredDenied(
@@ -769,7 +849,8 @@ export abstract class PlatformAuthorizationBroker extends PlatformAuthorizationV
     const denied: CordisXPermissionCapabilityV4[] = plan.declarations.filter(item =>
       item.required
       && item.policy !== 'allow-persistent'
-      && (item.policy === 'deny-persistent' || !this.developmentPermission(registration, item.capability))
+      && (item.policy === 'deny-persistent' || (!this.developmentPermission(registration, item.capability)
+        && this.certifiedPolicyGrant(registration) === undefined))
       && !this.onceV2.has(this.authorizationKey(plan, item.capability), plan.binding)
     )
       .map(item => item.capability)

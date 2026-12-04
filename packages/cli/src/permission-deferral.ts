@@ -13,17 +13,25 @@ import type {
 } from './permission-contracts.js'
 import type { CordisXPermissionAuthorizationPlanV1 } from './platform-contracts.js'
 import type { CordisXLocalizedText } from './contracts-extension-navigation.js'
+import { CERTIFIED_POLICY_DECISION_SCHEMA_V8, CERTIFIED_POLICY_PLAN_SCHEMA_V8 } from './certified-policy-v8.js'
+import type { HostCertifiedArtifactReferenceV1 } from './certified-policy-v8.js'
 
 const PLAN_SCHEMA =
   'https://raw.githubusercontent.com/cordisx/cordisx-protocol/main/schemas/permission-authorization-plan.v7.schema.json'
 const DECISION_SCHEMA =
   'https://raw.githubusercontent.com/cordisx/cordisx-protocol/main/schemas/permission-authorization-decision.v7.schema.json'
 
-export type DeferredPermissionItem = Omit<CordisXPermissionAuthorizationItemV4, 'authorizationMode'> & {
-  readonly authorizationMode: CordisXPermissionAuthorizationItemV4['authorizationMode'] | 'deferred'
-  readonly legacyReason?: CordisXLocalizedText
-  readonly reviewIntent?: 'bundle-policy'
-}
+export type DeferredPermissionItem =
+  & Omit<CordisXPermissionAuthorizationItemV4, 'authorizationMode' | 'certification'>
+  & {
+    readonly authorizationMode:
+      | CordisXPermissionAuthorizationItemV4['authorizationMode']
+      | 'deferred'
+      | 'certified-policy'
+    readonly certification?: CordisXPermissionAuthorizationItemV4['certification'] | HostCertifiedArtifactReferenceV1
+    readonly legacyReason?: CordisXLocalizedText
+    readonly reviewIntent?: 'bundle-policy'
+  }
 
 /** Retain exact v1 policy semantics while using a generation-bound v7 review envelope. */
 export function deferValidatedV1PermissionPlan(
@@ -94,22 +102,26 @@ export function deferValidatedV2PermissionPlan(plan: CordisXPermissionAuthorizat
   return Object.freeze({ ...plan, $schema: PLAN_SCHEMA, schemaVersion: 7, declarations: Object.freeze(declarations) })
 }
 
-export interface DeferredPermissionPlan
-  extends Omit<CordisXPermissionAuthorizationPlanV4, '$schema' | 'schemaVersion' | 'declarations'>
-{
-  readonly $schema: typeof PLAN_SCHEMA
-  readonly schemaVersion: 7
-  readonly declarations: readonly DeferredPermissionItem[]
-}
+export type DeferredPermissionPlan =
+  & Omit<CordisXPermissionAuthorizationPlanV4, '$schema' | 'schemaVersion' | 'declarations'>
+  & ({ readonly $schema: typeof PLAN_SCHEMA; readonly schemaVersion: 7 } | {
+    readonly $schema: typeof CERTIFIED_POLICY_PLAN_SCHEMA_V8
+    readonly schemaVersion: 8
+  })
+  & {
+    readonly declarations: readonly DeferredPermissionItem[]
+  }
 
-export interface DeferredPermissionDecision
-  extends Pick<DeferredPermissionPlan, 'planId' | 'operation' | 'profileId' | 'identity' | 'binding'>
-{
-  readonly $schema: typeof DECISION_SCHEMA
-  readonly schemaVersion: 7
-  readonly origin: 'explicit-user' | 'host-no-decision' | 'bundle-policy'
-  readonly decisions: readonly CordisXPermissionAuthorizationDecisionItemV4[]
-}
+export type DeferredPermissionDecision =
+  & Pick<DeferredPermissionPlan, 'planId' | 'operation' | 'profileId' | 'identity' | 'binding'>
+  & ({ readonly $schema: typeof DECISION_SCHEMA; readonly schemaVersion: 7 } | {
+    readonly $schema: typeof CERTIFIED_POLICY_DECISION_SCHEMA_V8
+    readonly schemaVersion: 8
+  })
+  & {
+    readonly origin: 'explicit-user' | 'host-no-decision' | 'bundle-policy'
+    readonly decisions: readonly CordisXPermissionAuthorizationDecisionItemV4[]
+  }
 
 /** Build from the complete validated v4 projection; runtime plans remain unchanged. */
 export function buildDeferredPermissionPlan(input: PermissionAuthorizationPlanInputV4): DeferredPermissionPlan {
@@ -140,13 +152,15 @@ export function withBundlePolicyIntent(
     ...plan,
     declarations: Object.freeze(
       plan.declarations.map(item =>
-        capabilities.has(item.capability) && item.authorizationMode === 'deferred'
+        capabilities.has(item.capability)
+          && (item.authorizationMode === 'deferred' || item.authorizationMode === 'certified-policy'
+            || item.authorizationMode === 'certified-implicit')
           ? Object.freeze({
-            ...item,
+            ...Object.fromEntries(Object.entries(item).filter(([key]) => key !== 'certification')),
             authorizationMode: 'explicit-user' as const,
             decisionRequired: true,
             reviewIntent: 'bundle-policy' as const,
-          })
+          } as DeferredPermissionItem)
           : item
       ),
     ),
@@ -186,12 +200,17 @@ export function assertDeferredPermissionDecision(
   trustedBundlePolicy = false,
 ): void {
   if (
-    decision === null || typeof decision !== 'object' || decision.$schema !== DECISION_SCHEMA
+    decision === null || typeof decision !== 'object'
+    || (plan.schemaVersion === 7
+      ? plan.$schema !== PLAN_SCHEMA || decision.$schema !== DECISION_SCHEMA
+      : plan.schemaVersion !== 8 || plan.$schema !== CERTIFIED_POLICY_PLAN_SCHEMA_V8
+        || decision.$schema !== CERTIFIED_POLICY_DECISION_SCHEMA_V8)
     || Object.keys(decision).some(key =>
       !['$schema', 'schemaVersion', 'origin', 'planId', 'operation', 'profileId', 'identity', 'binding', 'decisions']
         .includes(key)
     )
-    || decision.schemaVersion !== 7 || decision.planId !== plan.planId || decision.operation !== plan.operation
+    || decision.schemaVersion !== plan.schemaVersion || decision.planId !== plan.planId
+    || decision.operation !== plan.operation
     || decision.profileId !== plan.profileId || JSON.stringify(decision.identity) !== JSON.stringify(plan.identity)
     || JSON.stringify(decision.binding) !== JSON.stringify(plan.binding) || !Array.isArray(decision.decisions)
     || (decision.origin !== 'explicit-user' && decision.origin !== 'host-no-decision'
@@ -201,6 +220,18 @@ export function assertDeferredPermissionDecision(
     || (decision.origin === 'bundle-policy' && !trustedBundlePolicy)
     || (plan.declarations.some(item => item.reviewIntent === 'bundle-policy') && !trustedBundlePolicy)
   ) throw new Error('permission v7 decision does not match the exact plan')
+  if (
+    plan.declarations.some(item =>
+      item.authorizationMode === 'certified-policy'
+      && (plan.schemaVersion !== 8 || item.policy !== 'ask' || item.decisionRequired
+        || item.certification?.kind !== 'host-verified-certified-artifact'
+        || item.certification.pluginId !== plan.identity.pluginId
+        || !/^sha256:[a-f0-9]{64}$/u.test(item.certification.integrity)
+        || !/^sha256:[a-f0-9]{64}$/u.test(item.certification.fingerprint))
+    )
+  ) {
+    throw new Error('certified policy requires exact Host-owned certification evidence')
+  }
   const expected = new Map(plan.declarations.filter(item => item.decisionRequired).map(item => [item.capability, item]))
   const seen = new Set<string>()
   for (const selected of decision.decisions) {
@@ -227,8 +258,9 @@ export function assertDeferredPermissionDecision(
 
 export function noDeferredPermissionDecision(plan: DeferredPermissionPlan): DeferredPermissionDecision {
   const decision: DeferredPermissionDecision = {
-    $schema: DECISION_SCHEMA,
-    schemaVersion: 7,
+    ...(plan.schemaVersion === 8
+      ? { $schema: CERTIFIED_POLICY_DECISION_SCHEMA_V8, schemaVersion: 8 as const }
+      : { $schema: DECISION_SCHEMA, schemaVersion: 7 as const }),
     origin: 'host-no-decision',
     planId: plan.planId,
     operation: plan.operation,

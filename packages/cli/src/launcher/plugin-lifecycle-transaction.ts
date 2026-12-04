@@ -176,6 +176,41 @@ function readinessFailureDiagnostic(error: unknown): { readonly failureCode: str
 }
 
 export class PluginLifecycleCoordinatorTransaction extends PluginLifecycleCoordinatorCore {
+  /** Rebuild a certified decision immediately before each lifecycle effect. */
+  protected async assertCertifiedLifecycleCurrent(
+    staged: StagedPluginPackage | undefined,
+    plan:
+      | CordisXPermissionAuthorizationPlanV1
+      | CordisXPermissionAuthorizationPlanV2
+      | CordisXPermissionAuthorizationPlanV4
+      | DeferredPermissionPlan,
+    selections?: Readonly<Record<string, 'allow' | 'deny'>>,
+  ): Promise<void> {
+    if (plan.schemaVersion !== 8) return
+    const binding = plan.binding
+    if (
+      staged === undefined || binding.moduleGeneration === undefined || binding.requestId === undefined
+      || (plan.operation !== 'install' && plan.operation !== 'update' && plan.operation !== 'enable')
+    ) {
+      throw new Error('certified lifecycle authority is unavailable')
+    }
+    const rebuilt = lifecycleDeferredPermissionPlan(
+      staged,
+      plan.operation,
+      this.options.profileId,
+      this.options.runtimeGeneration,
+      binding.moduleGeneration,
+      binding.requestId,
+      await this.permissionPoliciesV2(),
+      await this.permissionPoliciesV4(),
+      await this.certifiedPermission(staged),
+      await this.permissionPoliciesV1(),
+    )
+    const current = selections === undefined
+      ? rebuilt
+      : withBundlePolicyIntent(rebuilt, new Set(Object.keys(selections)))
+    if (JSON.stringify(current) !== JSON.stringify(plan)) throw new Error('certified lifecycle authority changed')
+  }
   protected async applyPackage(
     request: Pick<CordisXPluginLifecycleRequestV1, 'requestId' | 'profileId' | 'runtimeGeneration'> & {
       readonly operation: { readonly kind: CordisXPluginLifecycleResultV1['operation'] }
@@ -205,7 +240,7 @@ export class PluginLifecycleCoordinatorTransaction extends PluginLifecycleCoordi
     const staged = await loadStagedPluginPackage(this.options.homeDir, target.digest).catch(error => {
       throw classify(error)
     })
-    const plan = decision.schemaVersion === 7
+    const plan = decision.schemaVersion === 7 || decision.schemaVersion === 8
       ? lifecycleDeferredPermissionPlan(
         staged,
         operation,
@@ -247,10 +282,11 @@ export class PluginLifecycleCoordinatorTransaction extends PluginLifecycleCoordi
         this.options.runtimeGeneration,
         await this.permissionPoliciesV1(),
       )
-    const reviewedPlan = decision.schemaVersion === 7 && bundlePolicySelections !== undefined
+    const reviewedPlan = (decision.schemaVersion === 7 || decision.schemaVersion === 8)
+        && bundlePolicySelections !== undefined
       ? withBundlePolicyIntent(plan as DeferredPermissionPlan, new Set(Object.keys(bundlePolicySelections)))
       : plan
-    if (decision.schemaVersion === 7) {
+    if (decision.schemaVersion === 7 || decision.schemaVersion === 8) {
       validateDecisionV7(reviewedPlan as DeferredPermissionPlan, decision, bundlePolicySelections)
     } else if (decision.schemaVersion === 4) validateDecisionV4(plan as CordisXPermissionAuthorizationPlanV4, decision)
     else if (decision.schemaVersion === 2) validateDecisionV2(plan as CordisXPermissionAuthorizationPlanV2, decision)
@@ -292,8 +328,11 @@ export class PluginLifecycleCoordinatorTransaction extends PluginLifecycleCoordi
       }
     }
     try {
+      await this.assertCertifiedLifecycleCurrent(staged, reviewedPlan, bundlePolicySelections)
       await this.options.runtime.stage(mutation)
+      await this.assertCertifiedLifecycleCurrent(staged, reviewedPlan, bundlePolicySelections)
     } catch {
+      await this.options.runtime.abort(candidateId).catch(() => undefined)
       await this.store.abortCandidate(candidateId)
       throw new LifecycleFailure('readiness-failed', safeError('readiness-failed'), 'rolled-back')
     }
@@ -497,6 +536,7 @@ export class PluginLifecycleCoordinatorTransaction extends PluginLifecycleCoordi
       if (stageResolutionFailure !== undefined && input.staged !== undefined) {
         runtimeArtifactSource = 'throw new Error("Host runtime module resolution failed")'
       }
+      await this.assertCertifiedLifecycleCurrent(input.staged, input.authorizationPlan, input.bundlePolicySelections)
       const readiness = await runtime.stage({
         transactionId,
         transactionEpoch: resolvedStage.transactionEpoch,
@@ -541,6 +581,7 @@ export class PluginLifecycleCoordinatorTransaction extends PluginLifecycleCoordi
         profileId: access.profileId,
         impactToken: prepared.impactToken,
       }, 'publish')
+      await this.assertCertifiedLifecycleCurrent(input.staged, input.authorizationPlan, input.bundlePolicySelections)
       const publication = await runtime.publish(transactionId)
       published = true
       if (
@@ -550,6 +591,7 @@ export class PluginLifecycleCoordinatorTransaction extends PluginLifecycleCoordi
       ) {
         throw new Error('shared registry publication observation is stale')
       }
+      await this.assertCertifiedLifecycleCurrent(input.staged, input.authorizationPlan, input.bundlePolicySelections)
       const committed = await authority.commit(access)
       const cleanup = await runtime.complete(transactionId)
       if (

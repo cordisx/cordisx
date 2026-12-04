@@ -1,4 +1,5 @@
 import type { CordisXPluginManifestV11 } from '../../usage-permissions.js'
+import type { HostCertifiedArtifactReferenceV1 } from '../../certified-policy-v8.js'
 import { channelExactCapabilities, type CordisXPluginManifestV16 } from '../../channel-exact-request-permissions.js'
 import type { CordisXPluginManifestV12, CordisXPluginManifestV13 } from '../../runtime-exact-request-permissions.js'
 import { runtimeExactCapabilities } from '../../runtime-exact-request-permissions.js'
@@ -121,6 +122,19 @@ export abstract class PlatformPermissionBrokerBase {
   protected certifiedProjectionDigest = ''
 
   protected certifiedProjectionAvailable = false
+
+  /** Signed Web projection is populated only by the owner-bound runtime closure. */
+  protected readonly certifiedWebReferences = new Map<string, HostCertifiedArtifactReferenceV1>()
+  protected certifiedWebAvailable = false
+
+  protected activeWebCertification(registration: Registration): HostCertifiedArtifactReferenceV1 | undefined {
+    if (!this.certifiedWebAvailable || !registration.artifact) return undefined
+    const reference = this.certifiedWebReferences.get(certifiedArtifactKey(
+      { source: registration.identity.source, pluginId: registration.identity.id },
+      registration.artifact,
+    ))
+    return reference && Date.parse(reference.expiresAt) > this.now().getTime() ? reference : undefined
+  }
 
   /** One profile ledger index for both the retiring v1 records and authoritative v2 records. */
   protected readonly policyRecords = new PermissionPolicyRevisionMap()

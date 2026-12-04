@@ -2,6 +2,7 @@ import { webcrypto } from 'node:crypto'
 import { JSDOM } from 'jsdom'
 import { vi } from 'vitest'
 import { startStandaloneManager } from '../../packages/cli/src/independent-manager/standalone-client.js'
+import type { CertifiedWebSnapshot } from '../../packages/cli/src/certified-web-snapshot.js'
 
 export const entryToken = 'a'.repeat(64)
 export const sessionToken = 'b'.repeat(64)
@@ -80,6 +81,12 @@ export function fixture(input: {
   readonly modelServices?: boolean
   readonly admissionGate?: Promise<void>
   readonly credentialFailure?: boolean
+  readonly certified?: {
+    readonly publicKey: JsonWebKey
+    readonly response: () => unknown
+    readonly replace: (value: CertifiedWebSnapshot) => void
+    readonly clear: () => void
+  }
 } = {}) {
   const dom = new JSDOM('<!doctype html><html><body></body></html>', {
     url: `${origin}/?host=1${input.resume || input.direct ? '' : `#${entryToken}`}`,
@@ -91,7 +98,9 @@ export function fixture(input: {
   if (input.secureContext !== undefined) {
     Object.defineProperty(win, 'isSecureContext', { value: input.secureContext })
   }
-  if (input.permissionPolicy) Object.defineProperty(win.crypto, 'subtle', { value: webcrypto.subtle })
+  if (input.permissionPolicy || input.certified) {
+    Object.defineProperty(win.crypto, 'subtle', { value: webcrypto.subtle })
+  }
   if (input.resumeAttemptUnavailable) {
     Object.defineProperty(win.crypto, 'getRandomValues', {
       value: () => {
@@ -200,6 +209,7 @@ export function fixture(input: {
           ...(input.pluginManagement ? ['plugin-management'] : []),
           ...(input.permissionPolicy ? ['permission-policy'] : []),
           ...(input.modelServices ? ['model-services'] : []),
+          ...(input.certified ? ['certified-trust'] : []),
           ...(input.credentialFailure ? ['channel-credentials'] : []),
         ],
         commands: true,
@@ -282,6 +292,13 @@ export function fixture(input: {
       return Promise.resolve(response({ accepted: true }))
     }
     if (path === '/api/renderer/close') return Promise.resolve(response({ closed: true }))
+    if (path === '/api/renderer/binding' && input.certified) {
+      const body = JSON.parse(String(options.body)) as { channel: string; payload: string }
+      if (body.channel === 'certified-trust') {
+        const { requestId } = JSON.parse(body.payload) as { requestId: string }
+        return Promise.resolve(response({ requestId, ok: true, value: input.certified.response() }))
+      }
+    }
     if (path === '/api/renderer/binding' && input.credentialFailure) {
       return Promise.resolve(new Response('{}', { status: 503 }))
     }
@@ -308,12 +325,16 @@ export function fixture(input: {
   const start = vi.fn(async (...args: unknown[]) => {
     reportResultUnknown = args[2] as (source?: 'permission-policy') => void
     await input.startGate
+    if (input.certified) {
+      const register = args[5] as (sink: { replace(value: CertifiedWebSnapshot): void; clear(): void }) => void
+      register({ replace: input.certified.replace, clear: input.certified.clear })
+    }
     Object.assign(win, { __cordisxRuntime: runtime, __cordisxPluginGenerationResourcesV1: registry })
     return runtime
   })
   const importBundle = vi.fn(async () => {
     await input.importGate
-    return { startStandaloneManagerComposition: start }
+    return { startStandaloneManagerComposition: start, certifiedWebPublicKey: input.certified?.publicKey }
   })
   const manager = startStandaloneManager({
     window: win as unknown as Window,

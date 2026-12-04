@@ -321,7 +321,9 @@ export function PluginDetailPage(
                   ? managerCopy(snapshot.localization.locale, 'permission.service-owner')
                   : item.authorizationOrigin === 'local-development'
                   ? managerCopy(snapshot.localization.locale, 'permission.development-authorized')
-                  : item.authorizationOrigin === 'certified-implicit' && item.policy === 'ask'
+                  : (item.authorizationOrigin === 'certified-implicit'
+                      || item.authorizationOrigin === 'certified-policy')
+                      && item.policy === 'ask'
                   ? managerCopy(snapshot.localization.locale, 'permission.certified-automatic-authorization')
                   : item.policy}
               </span>

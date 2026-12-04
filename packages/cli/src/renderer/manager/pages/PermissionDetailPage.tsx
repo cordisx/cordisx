@@ -177,7 +177,8 @@ export function PermissionDetailPage(
   if (permission === undefined) {
     return <EmptyState icon="permissions" family="plugins" presentation="compact" title={'权限记录已不存在'} />
   }
-  const certifiedAutomatic = permission.authorizationOrigin === 'certified-implicit' && permission.policy === 'ask'
+  const certifiedAutomatic = (permission.authorizationOrigin === 'certified-implicit'
+    || permission.authorizationOrigin === 'certified-policy') && permission.policy === 'ask'
   const ownService = permission.authorizationOrigin === 'service-owner'
   const point = permission.capability === 'ui.extension-points.render' && permission.scope.extensionPoints?.length === 1
     ? permission.scope.extensionPoints[0]
@@ -281,15 +282,15 @@ export function PermissionDetailPage(
         : (
           <section className="cxr-section" data-permission-authorization-origin={permission.authorizationOrigin}>
             <h3>
-              {permission.authorizationOrigin === 'certified-implicit' ? '认证自动批准的 DOM 权限' : '最近授权来源'}
+              {certifiedAutomatic ? '认证插件自动授权' : '最近授权来源'}
             </h3>
             <p>
               {ownService
                 ? managerCopy(snapshot.localization.locale, 'permission.service-owner-reason')
                 : permission.authorizationOrigin === 'local-development'
                 ? managerCopy(snapshot.localization.locale, 'permission.development-reason')
-                : permission.authorizationReason ?? (permission.authorizationOrigin === 'certified-implicit'
-                  ? 'Host 根据精确制品认证投影自动批准。'
+                : permission.authorizationReason ?? (certifiedAutomatic
+                  ? 'Host 根据精确制品的当前认证自动授权。'
                   : '由用户显式确认。')}
             </p>
             {permission.certification === undefined ? null : (

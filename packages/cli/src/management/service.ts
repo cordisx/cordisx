@@ -677,7 +677,7 @@ export async function openPluginManagementService(
         const active = await (await coordinator()).store.loadActive()
         const requestId = `management-apply-${randomUUID()}`
         try {
-          if (permission.schemaVersion === 7) {
+          if (permission.schemaVersion === 7 || permission.schemaVersion === 8) {
             if (permission.declarations.some(item => item.required && item.policy === 'deny-persistent')) {
               return {
                 status: 'rejected',

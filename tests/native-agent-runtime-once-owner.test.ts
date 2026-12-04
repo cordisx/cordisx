@@ -25,6 +25,7 @@ import {
   issueNativeSessionHostToken,
   NativeAgentSessionBridge,
 } from '../packages/cli/src/launcher/native-agent-session-rpc.js'
+import { exactCertification } from './suites/plugin-lifecycle.fixtures.js'
 
 it.each(['literal', 'route', 'unbound', 'authority', 'task-route', 'task-authority', 'create'] as const)(
   'uses the service for a native %s Session decision',
@@ -92,6 +93,8 @@ it.each(['literal', 'route', 'unbound', 'authority', 'task-route', 'task-authori
     const proof = new OwnerAdapterPermissionProof({ profileId, generation })
     const journal = new PermissionDecisionJournal({ homeDir, profileId })
     let policies: any[] = []
+    let certified = false
+    let revokeDuringLookup = false, certificationReads = 0
     const handler = createOwnerAdapterPermissionPolicy({
       homeDir,
       configPath: path.join(homeDir, 'config.json'),
@@ -101,6 +104,10 @@ it.each(['literal', 'route', 'unbound', 'authority', 'task-route', 'task-authori
       loadPolicies: async () => policies,
       journal,
       proof,
+      certifiedPermissionForArtifact: async input => {
+        if (revokeDuringLookup && ++certificationReads > 1) certified = false
+        return certified ? exactCertification(input) : undefined
+      },
       loadPackage: (async () => ({
         digest,
         identitySource: identity.source,
@@ -156,7 +163,8 @@ it.each(['literal', 'route', 'unbound', 'authority', 'task-route', 'task-authori
       pluginConsole: () => undefined,
     } as never)
     // Simulate the user's trusted choice; the rest is the actual runtime/owner binding.
-    Object.assign(broker, { prompt: { request: async () => 'allow-once' } })
+    const prompt = vi.fn(async () => 'allow-once' as const)
+    Object.assign(broker, { prompt: { request: prompt } })
     runtime.register(broker)
     broker.register(
       identity,
@@ -217,6 +225,44 @@ it.each(['literal', 'route', 'unbound', 'authority', 'task-route', 'task-authori
           threadId: 'thread-a',
           completedTurns: 0,
         })
+      }
+      if (scope === 'create') {
+        vi.useFakeTimers({ toFake: ['Date'] })
+        vi.setSystemTime(new Date('2026-09-01T00:00:00Z'))
+        broker.replaceCertifiedPermissionSnapshot({
+          revision: 1,
+          projections: [exactCertification({
+            source: identity.source,
+            pluginId: identity.id,
+            ...artifact,
+          })],
+        })
+        const automatic = (sessionId: string) => ({
+          ...request,
+          sessionId,
+          scopeSource: { kind: 'host-create' as const, reservedSessionId: sessionId },
+        })
+        const noOwnerCert = await broker.authorizeAgentRuntime(automatic('uncertified-owner'))
+        expect(prompt).not.toHaveBeenCalled()
+        expect(lastRequest?.proof?.proof?.payload?.authorizationOrigin).toBe('certified-policy')
+        expect(noOwnerCert.authorized).toBe(false)
+        const downgraded = structuredClone(lastRequest)
+        delete downgraded.proof.proof.payload.authorizationOrigin
+        await expect(handler(downgraded, context)).rejects.toThrow()
+        certified = true
+        revokeDuringLookup = true
+        expect((await broker.authorizeAgentRuntime(automatic('revoked-owner'))).authorized).toBe(false)
+        revokeDuringLookup = false
+        certified = true
+        const automaticResult = await broker.authorizeAgentRuntime(automatic('certified-owner'))
+        expect(automaticResult.authorized).toBe(true)
+        expect(prompt).not.toHaveBeenCalled()
+        expect(lastRequest.proof.proof.payload.authorizationOrigin).toBe('certified-policy')
+        expect(await journal.recent([lastRequest.record])).toEqual([])
+        certified = false
+        broker.replaceCertifiedPermissionSnapshot({ revision: 2, projections: [] })
+        expect(broker.isAgentRuntimeLeaseActive(identity, automaticResult.lease!.leaseId)).toBe(false)
+        vi.useRealTimers()
       }
       const result = await broker.authorizeAgentRuntime(request)
       expect(result.authorized).toBe(true)
@@ -378,6 +424,7 @@ it.each(['literal', 'route', 'unbound', 'authority', 'task-route', 'task-authori
           .rejects.toThrow()
       }
     } finally {
+      vi.useRealTimers()
       broker.dispose()
       runtime.dispose()
       proof.close()

@@ -7,6 +7,7 @@ interface UsageLease {
   registration: Registration
   state: 'pending' | 'allow' | 'deny'
   result: Promise<boolean>
+  certifiedCurrent?: () => boolean
   cancel(): void
 }
 function usageManifest(registration: Registration): boolean {
@@ -44,7 +45,9 @@ export abstract class PlatformUsagePermissionBroker extends PlatformVisualPermis
   }
   usageAllowed(identity: CordisXPluginIdentity): boolean {
     const current = this.registration(identity)
-    return current !== undefined && this.isRegistered(current) && this.usageLeases.get(current.token)?.state === 'allow'
+    const lease = current && this.usageLeases.get(current.token)
+    return current !== undefined && this.isRegistered(current) && lease?.state === 'allow'
+      && (lease.certifiedCurrent?.() ?? true)
   }
   /** Capture the exact granted lease; replacement or denial never revives an old operation. */
   usageOperationFence(identity: CordisXPluginIdentity, generation: string): () => boolean {
@@ -53,14 +56,18 @@ export abstract class PlatformUsagePermissionBroker extends PlatformVisualPermis
     const generationLive = this.usageFence(identity, generation)
     return () =>
       generationLive() && lease?.state === 'allow'
-      && this.usageLeases.get(current!.token) === lease
+      && this.usageLeases.get(current!.token) === lease && (lease.certifiedCurrent?.() ?? true)
   }
   async authorizeUsage(identity: CordisXPluginIdentity): Promise<boolean> {
     const current = this.registration(identity)
     if (current === undefined || !usageManifest(current) || !this.isRegistered(current)) return false
     const declaration = current.manifest.capabilities.find(item => item.name === 'usage.read')
     if (!declaration) return false
-    const old = this.usageLeases.get(current.token)
+    let old = this.usageLeases.get(current.token)
+    if (old?.certifiedCurrent && !old.certifiedCurrent()) {
+      this.usageLeases.delete(current.token)
+      old = undefined
+    }
     if (old) return old.state === 'pending' ? old.result : this.usageAllowed(identity)
     if (!this.usageListening) {
       this.listeners.add(this.retireUsage)
@@ -68,11 +75,13 @@ export abstract class PlatformUsagePermissionBroker extends PlatformVisualPermis
     }
     // Local development is trusted renderer code. Keep the lease generation-scoped,
     // retain explicit denial above, and never infer development from a file URL.
-    if (this.developmentPermission(current, 'usage.read')) {
+    const certified = this.certifiedPolicyGrant(current)
+    if (this.developmentPermission(current, 'usage.read') || certified) {
       this.usageLeases.set(current.token, {
         registration: current,
         state: 'allow',
         result: Promise.resolve(true),
+        ...(certified === undefined ? {} : { certifiedCurrent: certified.current }),
         cancel() {},
       })
       this.changed()
@@ -179,6 +188,12 @@ export abstract class PlatformUsagePermissionBroker extends PlatformVisualPermis
         fingerprint: item.securityFingerprint,
         policy: lease?.state === 'allow' ? 'allow' : lease?.state === 'deny' ? 'deny' : 'ask',
         denialCount: lease?.state === 'deny' ? 1 : 0,
+        ...(lease?.certifiedCurrent
+          ? {
+            authorizationOrigin: 'certified-policy' as const,
+            authorizationReason: 'Exact Certified artifact allowed by Host policy',
+          }
+          : {}),
       }]
     })
   }

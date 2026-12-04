@@ -90,6 +90,7 @@ const rendererChannelAllowlist = new Set([
   'owner-document',
   'platform-models',
   'platform-tasks',
+  'certified-trust',
 ])
 
 /** A browser-only adapter over the existing local owner; it has no profile authority of its own. */

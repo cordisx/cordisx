@@ -28,7 +28,10 @@ export async function issueReviewedActivationGrants(input: {
   readonly current: () => boolean
 }) {
   const { decision } = input
-  if (!input.grants || decision.schemaVersion === 7 && decision.origin !== 'explicit-user') return undefined
+  if (
+    !input.grants || (decision.schemaVersion === 7 || decision.schemaVersion === 8)
+      && decision.origin !== 'explicit-user'
+  ) return undefined
   const selected = decision.decisions.filter(item =>
     serviceRendererReviewedInstallCapabilities.has(item.capability) && item.decision === 'allow-once'
   )

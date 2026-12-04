@@ -96,6 +96,18 @@ it(
       ])
       const firstNew = first.candidateAlias(firstContext, 'install', afterItem.id)
       const secondNew = second.candidateAlias(secondContext, 'install', afterItem.id)
+      const trust = await first.candidateCertification(firstContext, 'install', afterItem.id)
+      expect(trust).toMatchObject({
+        alias: firstNew,
+        target: {
+          source: added!.identitySource,
+          pluginId: afterItem.id,
+          version: afterItem.version,
+          integrity: added!.artifactIntegrity ?? added!.digest,
+        },
+      })
+      expect(trust.current()).toBe(true)
+      await expect(second.candidateCertification(secondContext, 'other', afterItem.id)).rejects.toThrow()
       expect(new Set([firstOld, secondOld, firstNew, secondNew]).size).toBe(4)
       expect(firstView.previous.plugins[0]!.canonicalSource).toBe(firstOld)
       expect(firstView.candidate.plugins.map(value => value.canonicalSource)).toEqual([firstOld, firstNew])
@@ -113,6 +125,7 @@ it(
       const active = { ...candidateRecord, recordKind: 'active' as const, lastGoodRevision: 2 }
       expect(() => first.commitCandidate(firstContext, 'install', { ...active, revision: 3 })).toThrow()
       first.commitCandidate(firstContext, 'install', active)
+      expect(trust.current()).toBe(false)
       expect(first.resolve(firstContext, firstNew, afterItem.id).source).toBe(afterItem.canonicalSource)
       expect(first.projectActivation(firstContext, active).plugins[1]!.canonicalSource).toBe(firstNew)
 

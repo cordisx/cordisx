@@ -77,6 +77,44 @@ export class ServiceRendererPermissionAccess {
     return structuredClone(this.entry(context).policies!)
   }
 
+  /** IDs only; exact aliases and artifacts are resolved through owner evidence. */
+  certifiedCandidateIds(context: ManagerRendererChannelContext): readonly string[] {
+    const entry = this.entry(context)
+    return [
+      ...new Set([
+        ...(entry.identityAliases?.keys() ?? []),
+        ...(entry.configuredPlugins?.map(plugin => plugin.pluginId) ?? []),
+        ...(entry.configuredChannel ? ['channel'] : []),
+      ]),
+    ].sort()
+  }
+
+  async candidateCertification(context: ManagerRendererChannelContext) {
+    const entry = this.entry(context)
+    const pending = entry.pendingIdentity
+    const identity = entry.identity
+    if (!pending || !identity || !entry.identityContext || entry.identityContext.signal !== context.signal) {
+      return undefined
+    }
+    const changed = pending.candidate.plugins.filter(item => {
+      const before = pending.previous.plugins.find(value => value.id === item.id)
+      return item.enabled && !attachmentEqual(before, item)
+    })
+    const result = []
+    for (const item of changed) {
+      try {
+        const evidence = await identity.candidateCertification(context, pending.transactionId, item.id)
+        if (entry.pendingIdentity !== pending || entry.identity !== identity || !evidence.current()) {
+          throw new Error('renderer-permission-handoff-unavailable')
+        }
+        result.push(evidence)
+      } catch {
+        throw new Error('renderer-permission-handoff-unavailable')
+      }
+    }
+    return result
+  }
+
   /** A bootstrap may resolve an owner-verified read policy without writing persistent policy. */
   initialModel(context: ManagerRendererChannelContext, pluginId: string) {
     const entry = this.input.entries.get(context.rendererId)

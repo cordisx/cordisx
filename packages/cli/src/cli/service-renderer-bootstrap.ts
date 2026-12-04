@@ -58,6 +58,7 @@ import { createServiceRendererBootstrapChannel } from './service-renderer-bootst
 import { projectAgentSessions, projectManagementWithSessions } from './service-renderer-agent-policy-sessions.js'
 import { projectInitialManagedServiceUI } from './service-renderer-managed-initial.js'
 import { ServiceRendererDocuments } from './service-renderer-documents.js'
+import type { createCertifiedWebSigner } from './certified-web-signer.js'
 import {
   type ConfiguredChannelHandoffResult,
   mutateServiceRendererConfiguredChannel,
@@ -111,6 +112,7 @@ export class ServiceRendererBootstrap extends ServiceRendererRuntime {
       readonly appId: string
       readonly profileId: string
       readonly generation: string
+      readonly certifiedWebSigner?: ReturnType<typeof createCertifiedWebSigner>
       /** Exact Host-only startup input selected by this owner before launching managed services. */
       readonly ownerStartupConfig?: HomeConfigProfile['managedServiceStartupConfig']
       readonly lifecycle: OwnerRendererLifecycle
@@ -131,11 +133,8 @@ export class ServiceRendererBootstrap extends ServiceRendererRuntime {
       readonly detachedChannelSwitch?: (active: Snapshot['active']) => boolean
       /** The production owner also supplied the coordinated Channel configuration bridge. */
       readonly experimentalChannelServiceConfig?: boolean
-      /** The owner also supplied the coordinated connection-control bridge. */
       readonly experimentalChannelControl?: boolean
-      /** The coordinated Channel bridge also supports reconnect. */
       readonly experimentalChannelReconnect?: boolean
-      /** The owner also supplied the private, coordinated credential bridge. */
       readonly experimentalChannelCredentials?: boolean
       /** Owner-created verifier, enabled only with an independently coordinated policy channel. */
       readonly permissionProof?:
@@ -812,6 +811,8 @@ export class ServiceRendererBootstrap extends ServiceRendererRuntime {
         ) throw new Error('renderer-bootstrap-plugin-unsupported')
         const bundle = await buildRendererBundle(config, {
           managerPresentationMode: 'standalone',
+          ...(this.input.certifiedWebSigner
+            && { standaloneCertifiedPublicKey: this.input.certifiedWebSigner.publicKey }),
           standaloneOwner: {
             rendererId,
             profileId: this.input.profileId,

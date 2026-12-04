@@ -20,6 +20,7 @@ export const INDEPENDENT_HOST_CHANNELS = {
   'owner-document': ['__cordisxOwnerDocumentRequestV1', '__cordisxOwnerDocumentReceiveV1'],
   'platform-models': ['__cordisxPlatformModelsRequestV1', '__cordisxPlatformModelsReceiveV1'],
   'platform-tasks': ['__cordisxPlatformTasksRequestV1', '__cordisxPlatformTasksReceiveV1'],
+  'certified-trust': ['__cordisxCertifiedTrustRequestV1', '__cordisxCertifiedTrustReceiveV1'],
   provider: ['__cordisxProviderRequestV1', '__cordisxProviderReceiveV1'],
 } as const
 
@@ -206,6 +207,7 @@ export function installIndependentHostBindings(input: {
           if (channel === 'model-services') return envelope.operation === 'read'
           if (channel === 'native-catalog') return envelope.operation === 'read'
           if (channel === 'permission-history') return true
+          if (channel === 'certified-trust') return true
           if (channel === 'service-config') return envelope.operation === 'list'
           if (channel === 'marketplace') return true
           if (channel === 'owner-document') return envelope.operation === 'load'
@@ -253,6 +255,7 @@ export function installIndependentHostBindings(input: {
           || channel === 'native-catalog'
           || channel === 'permission-policy'
           || channel === 'permission-history'
+          || channel === 'certified-trust'
           || channel === 'owner-document' && !request.readOnly
           || channel === 'managed-service-ui' && operation === 'readAccounts'
           || (channel === 'model-services' || channel === 'plugin-management' || channel === 'managed-service-ui')

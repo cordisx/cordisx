@@ -62,6 +62,8 @@ export interface BuildRendererBundleOptions {
   readonly managerPresentationMode?: 'workspace' | 'standalone'
   /** Only a live profile owner may supply this private assembly capability. */
   readonly standaloneOwner?: StandaloneOwnerAttachment
+  /** Public half of this owner's short-lived Web certification channel. */
+  readonly standaloneCertifiedPublicKey?: JsonWebKey
   readonly nativeAppVersion?: string
   readonly providerBridgeToken?: string
   readonly agentHistoryBridgeToken?: string
@@ -762,7 +764,7 @@ export async function buildRendererCompositionSource(
   const graphRetireSource = runtimeGraphs.map(graph => `try { ${graph.retireSource}; } catch {}`).join('\n')
   const standaloneSignal = attachedStandalone ? ', undefined, signal' : ''
   const bootMetadata = attachedStandalone
-    ? `{ ...${metadata}, standaloneReviewSession: verifySession, standaloneWriteUncertain: onResultUnknown, standalonePolicyAdopter: registerPolicyAdopter, standalonePermissionSigner: permissionSigner }`
+    ? `{ ...${metadata}, standaloneReviewSession: verifySession, standaloneWriteUncertain: onResultUnknown, standalonePolicyAdopter: registerPolicyAdopter, standalonePermissionSigner: permissionSigner, standaloneCertifiedAdopter: registerCertifiedAdopter }`
     : metadata
   const boot = runtimeGraphs.length === 0
     ? `installCordisX(${composition}, ${bootMetadata}${standaloneSignal})`
@@ -778,7 +780,7 @@ ${graphRetireSource}
 globalThis.__cordisxCompositionBoot = __cordisxCompositionBoot`
   const registryBootstrap = attachedStandalone ? resourceRegistryInstallSource() : ''
   const hostGraphLaunchSource =
-    `export async function bootCordisXComposition(installCordisX, installCordisXComposition, signal, verifySession, onResultUnknown, registerPolicyAdopter, permissionSigner) {
+    `export async function bootCordisXComposition(installCordisX, installCordisXComposition, signal, verifySession, onResultUnknown, registerPolicyAdopter, permissionSigner, registerCertifiedAdopter) {
 ${registryBootstrap}
 return await ${boot}
 }
@@ -799,6 +801,7 @@ return await ${boot}
       playground: options.playground === true,
       attachedStandalone,
       managerPresentationMode: options.managerPresentationMode,
+      standaloneCertifiedPublicKey: options.standaloneCertifiedPublicKey,
       agentLoopBackend: config.codex.agentLoopBackend,
       appId: options.appId,
       iconThemePreference: options.iconThemePreference,
@@ -806,8 +809,9 @@ return await ${boot}
     .digest('hex')
   const source = attachedStandalone
     ? `${imports.join('\n')}
+export const certifiedWebPublicKey = ${JSON.stringify(options.standaloneCertifiedPublicKey ?? null)};
 let __cordisxStandaloneStarted = false;
-export function startStandaloneManagerComposition(signal, verifySession, onResultUnknown, registerPolicyAdopter, permissionSigner) {
+export function startStandaloneManagerComposition(signal, verifySession, onResultUnknown, registerPolicyAdopter, permissionSigner, registerCertifiedAdopter) {
   if (__cordisxStandaloneStarted || !signal || signal.aborted || typeof signal.addEventListener !== 'function') {
     throw new Error('Standalone Manager session is unavailable');
   }
