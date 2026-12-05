@@ -9,6 +9,7 @@ import type {
 } from '../packages/cli/src/cli/service-renderer-bootstrap-state.js'
 import type { ManagerRendererChannelContext } from '../packages/cli/src/cli/manager-renderer-sessions.js'
 import type { PluginRuntimeMutation } from '../packages/cli/src/launcher/plugin-lifecycle-model.js'
+import { isSettledDocumentReplacement } from '../packages/cli/src/cli/manager-document-write-settlement.js'
 import { OwnerDocumentStore } from '../packages/cli/src/launcher/owner-document-store.js'
 
 const roots: string[] = []
@@ -106,6 +107,8 @@ it('keeps document grants scoped to the admitted renderer and the owner identity
   expect((await test.call(binding!.token, 'replace', starting)).result.value.status).toBe('unavailable')
   expect((await test.call(binding!.token, 'load')).result.value.status).toBe('missing')
   const write = await test.call(binding!.token, 'replace')
+  expect(isSettledDocumentReplacement(write.result)).toBe(true)
+  expect(isSettledDocumentReplacement(JSON.parse(JSON.stringify(write.result)))).toBe(false)
   expect(write.mode).toBe('write')
   expect(write.result.value.status).toBe('accepted')
   const stored = await new OwnerDocumentStore(test.homeDir).load(

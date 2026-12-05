@@ -1,5 +1,5 @@
 import type { ManagerPermissionProofAuthority } from './manager-permission-proof-authority.js'
-import { normalizeRuntimeApprovalAction } from '../runtime-approval-proof.js'
+import { normalizeRuntimeApprovalAction, runtimeReviewWrite } from '../runtime-approval-proof.js'
 import { rejectedUndispatchedRendererWrite } from './manager-renderer-sessions.js'
 import type { ManagerRendererChannel, ManagerRendererChannelContext } from './manager-renderer-sessions.js'
 import type { ServiceApprovalRegistry } from '../launcher/service-approval-registry.js'
@@ -11,6 +11,12 @@ export function createManagerRendererRuntimeApprovals(input: {
   readonly isCurrent: (context: ManagerRendererChannelContext) => boolean
   readonly proof: ManagerPermissionProofAuthority
   readonly registry: () => ServiceApprovalRegistry | undefined
+  readonly reviewedExecution?: import('../session-execution-review.js').SessionExecutionReviewer
+  readonly reviewedContinuation?: (
+    action: import('../platform-continuation-review.js').PlatformContinuationReviewAction,
+    context: ManagerRendererChannelContext,
+    current: () => boolean,
+  ) => Promise<unknown>
   readonly other?: ManagerRendererChannel
 }): ManagerRendererChannel {
   const current = (context: ManagerRendererChannelContext) => {
@@ -39,7 +45,7 @@ export function createManagerRendererRuntimeApprovals(input: {
         || !/^[A-Za-z0-9-]{1,96}$/u.test(request.requestId)
       ) throw new Error('RUNTIME_APPROVAL_INVALID')
       const requestId = request.requestId, operation = normalizeRuntimeApprovalAction(request.operation)
-      const write = operation.kind === 'answer'
+      const write = runtimeReviewWrite(operation)
       return {
         mode: write ? 'write' : 'read',
         channelConfigurationIndependent: true,
@@ -55,7 +61,14 @@ export function createManagerRendererRuntimeApprovals(input: {
             if (write) return rejectedUndispatchedRendererWrite(requestId, 'unavailable')
             throw new Error('RUNTIME_APPROVAL_UNAVAILABLE')
           }
+          if (operation.kind === 'start-session-continuation-v1') {
+            if (!input.reviewedContinuation) return rejectedUndispatchedRendererWrite(requestId, 'unavailable')
+            const value = await input.reviewedContinuation(operation, context, () => current(context))
+            return { requestId, ok: true, value }
+          }
           const value = await serviceRuntimeApprovalOperation({
+            actor: context.signal,
+            reviewedExecution: input.reviewedExecution,
             registry: input.registry(),
             operation,
             source: 'web',

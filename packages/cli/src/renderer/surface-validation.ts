@@ -117,6 +117,7 @@ export const CORDISX_HOST_ICON_TOKENS = [
   'host:refresh',
   'host:review',
   'host:restore',
+  'host:search',
   'host:settings',
   'host:success',
   'host:warning',

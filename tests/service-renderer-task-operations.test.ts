@@ -8,6 +8,74 @@ import {
 import { ServiceRendererRuntimeGrants } from '../packages/cli/src/cli/service-renderer-runtime-grants.js'
 import { CORDISX_PLUGIN_MANIFEST_SCHEMA_V13 } from '../packages/cli/src/runtime-exact-request-permissions.js'
 
+it('filters runtime targets by the existing models.read provider scope', async () => {
+  const target = (providerId: string) => ({
+    runtimeId: 'codex',
+    runtimeLabel: 'Codex',
+    serviceId: providerId,
+    serviceLabel: providerId,
+    model: {
+      contract: 'cordisx.platform-model/v1',
+      schemaVersion: 1,
+      hostId: 'local',
+      label: 'Model',
+      ref: { providerId, modelId: 'model' },
+    },
+  })
+  const markEffect = vi.fn()
+  const request = parseServiceTaskRequest('runtime-targets', {})
+  expect(request.capability).toBe('models.read')
+  expect(() => parseServiceTaskRequest('runtime-targets', { providerId: 'other' })).toThrow()
+  const result = await executeServiceTaskRequest({
+    request,
+    scope: { providers: ['allowed'] },
+    platform: {
+      listRuntimeTargets: async () => ({
+        ok: true,
+        value: {
+          contract: 'cordisx.platform-runtime-catalog/v1',
+          schemaVersion: 1,
+          targets: [target('allowed'), target('denied')],
+        },
+      }),
+    } as never,
+    current: () => true,
+    markEffect,
+  })
+  expect(result).toMatchObject({ ok: true, value: { targets: [{ serviceId: 'allowed' }] } })
+  expect(markEffect).not.toHaveBeenCalled()
+})
+
+it('rejects ambiguous catalogs and revoked authority rather than exposing a result', async () => {
+  const target = {
+    runtimeId: 'codex',
+    runtimeLabel: 'Codex',
+    serviceId: 'allowed',
+    serviceLabel: 'Allowed',
+    model: {
+      contract: 'cordisx.platform-model/v1',
+      schemaVersion: 1,
+      hostId: 'local',
+      label: 'Model',
+      ref: { providerId: 'allowed', modelId: 'model' },
+    },
+  }
+  const request = parseServiceTaskRequest('runtime-targets', {})
+  const catalog = { contract: 'cordisx.platform-runtime-catalog/v1', schemaVersion: 1, targets: [target] }
+  const run = (value: unknown, current: () => boolean) =>
+    executeServiceTaskRequest({
+      request,
+      scope: {},
+      platform: { listRuntimeTargets: async () => ({ ok: true, value }) } as never,
+      current,
+      markEffect: vi.fn(),
+    })
+  expect(await run({ ...catalog, targets: [target, { ...target, runtimeId: 'agy' }] }, () => true))
+    .toMatchObject({ ok: false })
+  let checks = 0
+  expect(await run(catalog, () => ++checks === 1)).toMatchObject({ ok: false })
+})
+
 it('binds task reads and dispatches to the exact approved target and does not replay writes', async () => {
   const token = 'd'.repeat(64)
   const digest = `sha256:${'c'.repeat(64)}` as const

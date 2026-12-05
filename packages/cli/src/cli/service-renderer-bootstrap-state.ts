@@ -67,6 +67,7 @@ export type ServiceRendererBootstrapEntry = {
   lifecycleTransition?: { readonly isCurrent: () => boolean }
   preparing?: Promise<unknown>
   completing?: Promise<unknown>
+  knownRuntimeDigest?: string
   permissionKey?: string
 }
 

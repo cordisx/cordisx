@@ -13,6 +13,69 @@ import {
 } from '../packages/cli/src/launcher/management-rpc.js'
 
 describe('plugin management RPC', () => {
+  it('carries bounded file submissions through authenticated Web and Desktop owner channels', async () => {
+    const homeDir = await mkdtemp(path.join(os.tmpdir(), 'cx-file-rpc-'))
+    const receiver = vi.fn(async () => ({ status: 'delivered-to-owner' }))
+    const server = await startPluginManagementRpcServer({
+      homeDir,
+      appId: 'codex',
+      profileId: 'test',
+      processStartedAt: (await processStartIdentity(process.pid))!,
+      configPath: path.join(homeDir, 'config.json'),
+      generation: 'test-generation',
+      service: {} as PluginManagementService,
+      managerRenderer: receiver,
+      ownerAdapter: receiver,
+    })
+    try {
+      const paths = pluginManagementRpcPaths(homeDir, 'codex', 'test')
+      const endpoint = (await readPluginManagementRpcEndpoint(paths))!
+      const call = (operation: Parameters<typeof requestPluginManagementRpc>[2]) =>
+        requestPluginManagementRpc(paths, endpoint, operation)
+      const secret = 'a'.repeat(64)
+      const files = {
+        contract: 'cordisx.platform-turn-files/v1',
+        schemaVersion: 1,
+        expectedModelId: 'model',
+        items: [131072, 65536].map(size => ({
+          name: size + '.txt',
+          mediaType: 'text/plain',
+          data: Buffer.alloc(size, 65).toString('base64'),
+        })),
+      }
+      const input = { session: { providerId: 'provider', remoteSessionId: 'target' }, message: '', files }
+      const payload = JSON.stringify({ operation: 'submit', input })
+      expect(Buffer.byteLength(payload)).toBeGreaterThan(256 * 1024)
+      const web = {
+        kind: 'manager-renderer',
+        action: 'call',
+        channel: 'platform-tasks',
+        payload,
+        gateway: { pid: process.pid, processStartedAt: 'test', instanceToken: secret },
+        browserSessionId: secret,
+        handle: { rendererId: secret, grant: secret, ownerGeneration: 'test-generation' },
+      } as const
+      const native = {
+        kind: 'owner-adapter',
+        action: 'platform-tasks',
+        sessionId: secret,
+        grant: secret,
+        payload,
+      } as const
+      await expect(call(web)).resolves.toEqual({ status: 'delivered-to-owner' })
+      await expect(call(native)).resolves.toEqual({ status: 'delivered-to-owner' })
+      await expect(call({ ...web, channel: 'owner-document' })).rejects.toThrow('exceeds maximum size')
+      await expect(call({ ...native, payload: JSON.stringify({ operation: 'read', input }) }))
+        .rejects.toThrow('exceeds maximum size')
+      await expect(requestPluginManagementRpc(paths, { ...endpoint, token: 'invalid' }, web))
+        .rejects.toThrow('scope is invalid')
+      expect(receiver).toHaveBeenCalledTimes(2)
+    } finally {
+      await server.close()
+      await rm(homeDir, { recursive: true, force: true })
+    }
+  })
+
   it('still times out a stalled installation request', async () => {
     const homeDir = await mkdtemp(path.join(os.tmpdir(), 'cx-timeout-rpc-'))
     let started!: () => void

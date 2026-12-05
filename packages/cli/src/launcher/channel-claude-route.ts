@@ -1,6 +1,13 @@
 import { randomBytes } from 'node:crypto'
-import { createServer, type IncomingHttpHeaders, request as httpRequest, validateHeaderValue } from 'node:http'
+import {
+  createServer,
+  type IncomingHttpHeaders,
+  request as httpRequest,
+  validateHeaderName,
+  validateHeaderValue,
+} from 'node:http'
 import { request as httpsRequest } from 'node:https'
+import { type ClaudeModelRecipient, reviewedClaudeModelRequest } from './reviewed-claude-model-request.js'
 
 const hopHeaders = [
   'connection',
@@ -23,24 +30,45 @@ function forwardedHeaders(headers: IncomingHttpHeaders): IncomingHttpHeaders {
   return output
 }
 
+export function validateChannelServiceHeaders(extraHeaders: Readonly<Record<string, string>>) {
+  const names = new Set<string>()
+  for (const [name, value] of Object.entries(extraHeaders)) {
+    const normalized = name.toLowerCase()
+    validateHeaderName(name)
+    validateHeaderValue(name, value)
+    if (
+      names.has(normalized)
+      || ['authorization', 'host', 'cookie', 'content-length', 'x-api-key', ...hopHeaders].includes(normalized)
+    ) throw new Error('Invalid service headers')
+    names.add(normalized)
+  }
+}
+
 /**
  * The Claude ACP adapter uses a placeholder bearer token for gateways. Keep the
  * actual credential here, on a random loopback-only path, and set the same bearer
  * header used by CordisX's other Anthropic clients. Never follow redirects.
  */
-export async function startChannelClaudeRoute(baseUrl: string, key: string) {
+export async function startChannelClaudeRoute(
+  baseUrl: string,
+  key: string,
+  extraHeaders: Readonly<Record<string, string>> = {},
+  recipient?: ClaudeModelRecipient,
+) {
   const base = new URL(baseUrl)
   if (!['http:', 'https:'].includes(base.protocol) || base.username || base.password || base.hash) {
     throw new Error('CLAUDE_ROUTE_URL_INVALID')
   }
   try {
     validateHeaderValue('authorization', `Bearer ${key}`)
+    validateChannelServiceHeaders(extraHeaders)
   } catch {
     throw new Error('CLAUDE_ROUTE_CREDENTIAL_INVALID')
   }
   const prefix = `/${randomBytes(32).toString('hex')}`
   const requests = new Set<ReturnType<typeof httpRequest>>()
-  const server = createServer((req, res) => {
+  let closed = false
+  const server = createServer(async (req, res) => {
     if (!req.url?.startsWith('/') || req.url.startsWith('//')) {
       res.writeHead(400).end()
       return
@@ -66,7 +94,18 @@ export async function startChannelClaudeRoute(baseUrl: string, key: string) {
     delete headers.authorization
     delete headers['x-api-key']
     delete headers.cookie
+    for (const [name, value] of Object.entries(extraHeaders)) headers[name.toLowerCase()] = value
     headers.authorization = `Bearer ${key}`
+    let verifiedBody: Buffer | undefined
+    if (recipient) {
+      verifiedBody = await reviewedClaudeModelRequest(req, incoming.pathname.slice(prefix.length), recipient)
+        .catch(() => undefined)
+      if (!verifiedBody || res.destroyed || closed) {
+        res.writeHead(403).end()
+        return
+      }
+      headers['content-length'] = String(verifiedBody.length)
+    }
     const upstream = (target.protocol === 'https:' ? httpsRequest : httpRequest)(target, {
       method: req.method,
       headers,
@@ -90,7 +129,8 @@ export async function startChannelClaudeRoute(baseUrl: string, key: string) {
     req.once('aborted', () => upstream.destroy())
     req.once('error', () => upstream.destroy())
     res.once('close', () => upstream.destroy())
-    req.pipe(upstream)
+    if (verifiedBody) upstream.end(verifiedBody)
+    else req.pipe(upstream)
   })
   await new Promise<void>((resolve, reject) => {
     server.once('error', reject)
@@ -107,6 +147,7 @@ export async function startChannelClaudeRoute(baseUrl: string, key: string) {
   return {
     baseUrl: `http://127.0.0.1:${address.port}${prefix}`,
     async close() {
+      closed = true
       for (const request of requests) request.destroy()
       server.closeAllConnections()
       await new Promise<void>(resolve => server.close(() => resolve()))

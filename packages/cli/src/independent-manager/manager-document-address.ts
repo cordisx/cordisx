@@ -1,0 +1,75 @@
+import type { CordisXJsonScalar, CordisXRouteReference } from '../contracts.js'
+import type { ManagerRoute } from '../renderer/manager/model/routes.js'
+
+export const managerPathPrefix = '/manager/'
+const unavailable = { kind: 'unavailable' } as const
+const primary = ['plugins', 'model-services', 'marketplace', 'about', 'extension-points', 'routes'] as const
+const single = [
+  'notification-rules',
+  'chat-execution',
+  'model-connection-create',
+  'marketplace-sources',
+  'about-acknowledgements',
+] as const
+const pluginPages = ['readme', 'config', 'permissions', 'runtime', 'logs', 'extension-points', 'routes'] as const
+const bundlePages = ['readme', 'members', 'permissions', 'relations', 'records'] as const
+const includes = <T extends string>(list: readonly T[], value: string | undefined): value is T =>
+  list.some(item => item === value)
+const safeId = (value: string) => /^[\w@][\w@.:/-]{0,255}$/u.test(value)
+export const scalar = (value: unknown): value is Exclude<CordisXJsonScalar, null> =>
+  typeof value === 'string' && value.length > 0 && value.length <= 1024 && !/[\p{Cc}]/u.test(value)
+  || typeof value === 'number' && Number.isFinite(value) || typeof value === 'boolean'
+export const field = /^[a-zA-Z][a-zA-Z\d_]{0,63}$/u
+
+export function readManagerAddress(address: string): ManagerRoute | undefined {
+  if (!address || address === '/' || address === '/?host=1') return undefined
+  if (!address.startsWith(managerPathPrefix) || address.length > 8192) return unavailable
+  try {
+    const rest = address.slice(managerPathPrefix.length)
+    const mark = rest.indexOf('?')
+    const parts = (mark < 0 ? rest : rest.slice(0, mark)).split('/').map(decodeURIComponent)
+    const [kind, id, leaf] = parts
+    if (kind === 'app') {
+      if (parts.length !== 3 || !id || !safeId(id) || !leaf || !safeId(leaf) || mark < 0) return unavailable
+      const values = new URLSearchParams(rest.slice(mark + 1))
+      const sourceKey = values.get('source')
+      if (!sourceKey || !/^[a-f0-9]{64}$/u.test(sourceKey) || values.getAll('source').length !== 1) return unavailable
+      const params: Record<string, CordisXJsonScalar> = Object.create(null)
+      for (const [key, raw] of values) {
+        if (key === 'source') continue
+        const name = key.slice(2)
+        if (!key.startsWith('p.') || !field.test(name) || Object.hasOwn(params, name)) return unavailable
+        const value: unknown = JSON.parse(raw)
+        if (!scalar(value)) return unavailable
+        params[name] = value
+      }
+      if (Object.keys(params).length > 20) return unavailable
+      const reference: CordisXRouteReference = Object.keys(params).length ? { id: leaf, params } : { id: leaf }
+      return { kind: 'manager-content', id, sourceKey, reference }
+    }
+    if (mark >= 0) return unavailable
+    if (parts.length === 1) {
+      if (includes(primary, kind)) return { kind: 'primary', page: kind }
+      if (includes(single, kind)) return { kind }
+      if (kind === 'add-source') return { kind: 'marketplace-source-edit' }
+    }
+    if (!id || id.length > 1024 || /[\p{Cc}]/u.test(id)) return unavailable
+    if (parts.length === 2) {
+      if (kind === 'point' && safeId(id)) return { kind: 'extension-point', pointId: id }
+      if ((kind === 'route' || kind === 'page') && safeId(id)) return { kind, qualifiedId: id }
+      if (kind === 'catalog') return { kind: 'marketplace-plugin', identity: id }
+    }
+    if (parts.length === 3 && safeId(id)) {
+      if (kind === 'plugin' && includes(pluginPages, leaf)) return { kind, pluginId: id, page: leaf }
+      if (kind === 'bundle' && includes(bundlePages, leaf)) return { kind: 'plugin-bundle', bundleId: id, page: leaf }
+    }
+  } catch { /* Malformed escape, parameter or locator. */ }
+  return unavailable
+}
+
+/** A closed GET/HEAD document namespace; API and static files use their own handlers. */
+export function isManagerDocumentAddress(address: string): boolean {
+  if (address === '/' || address === '/?host=1' || address === '/manager/unavailable') return true
+  const route = readManagerAddress(address)
+  return route !== undefined && route.kind !== 'unavailable'
+}

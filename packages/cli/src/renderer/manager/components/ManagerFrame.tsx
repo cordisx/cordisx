@@ -4,6 +4,8 @@ import { managerCopy } from '../../ui-copy.js'
 /** The Host-owned Manager chrome, shared by the live and starting surfaces. */
 export function ManagerFrame({
   standaloneMode,
+  standaloneApplication = false,
+  standaloneNavigationCollapsed = false,
   workspaceMode,
   open,
   surface,
@@ -15,6 +17,8 @@ export function ManagerFrame({
   onClose,
 }: {
   readonly standaloneMode: boolean
+  readonly standaloneApplication?: boolean
+  readonly standaloneNavigationCollapsed?: boolean
   readonly workspaceMode: boolean
   readonly open: boolean
   readonly surface: 'pane' | 'modal'
@@ -40,12 +44,23 @@ export function ManagerFrame({
     >
       <section
         className={surface === 'pane' ? 'cxr-pane-shell' : 'cxr-dialog'}
+        data-standalone-application={standaloneMode && standaloneApplication ? 'true' : undefined}
+        data-standalone-nav-collapsed={standaloneMode && !standaloneApplication && standaloneNavigationCollapsed
+          ? 'true'
+          : undefined}
         role={surface === 'modal' && !standaloneMode ? 'dialog' : undefined}
         aria-modal={surface === 'modal' && !standaloneMode ? 'true' : undefined}
         aria-label={managerCopy(locale, 'manager.dialog')}
       >
         {surface === 'modal' ? <aside className="cxr-sidebar">{sidebar}</aside> : null}
-        <main ref={mainRef} className="cxr-main" tabIndex={-1}>
+        <main
+          ref={mainRef}
+          className="cxr-main"
+          data-cordisx-standalone-has-header={standaloneMode && surface === 'modal' && header != null
+            ? 'true'
+            : undefined}
+          tabIndex={-1}
+        >
           {surface === 'modal' ? header : null}
           {children}
         </main>

@@ -3,6 +3,7 @@ import type { HomeConfig } from '../config/home-config.js'
 import type { ChannelExternalRuntime } from './channel-external-records.js'
 import type { ChannelMemoryModelConnection } from './channel-user-memory-model.js'
 import { AGY_NATIVE_PROVIDER } from './channel-agy-native.js'
+import { validateChannelServiceHeaders } from './channel-claude-route.js'
 
 /** Project an already-admitted Responses gateway into DSH for this worker only. */
 export async function channelManagedExternalServices(input: {
@@ -15,7 +16,13 @@ export async function channelManagedExternalServices(input: {
 }) {
   let config = input.config
   const leases: { dispose(): void }[] = []
-  const acquired = new Map<string, { apiKeyEnv: string; models: string[]; baseUrl: string; bearer: string }>()
+  const acquired = new Map<string, {
+    apiKeyEnv: string
+    models: string[]
+    baseUrl: string
+    bearer: string
+    extraHeaders: Readonly<Record<string, string>>
+  }>()
   try {
     for (const selection of input.selections) {
       if (input.runtime === 'agy' && selection.providerId === AGY_NATIVE_PROVIDER) continue
@@ -41,9 +48,16 @@ export async function channelManagedExternalServices(input: {
       leases.push(connection)
       if (input.beforeConnect && !await input.beforeConnect()) throw new Error('EXTERNAL_AUTHORITY_CHANGED')
       const headers = Object.entries(connection.headers)
-      const auth = headers.length === 1 && headers[0]![0].toLowerCase() === 'authorization'
-        ? /^Bearer ([^\r\n]+)$/u.exec(headers[0]![1])
+      const authHeaders = headers.filter(([name]) => name.toLowerCase() === 'authorization')
+      const auth = authHeaders.length === 1
+        ? /^Bearer ([^\r\n]+)$/u.exec(authHeaders[0]![1])
         : undefined
+      const extraHeaders = Object.fromEntries(headers.filter(([name]) => name.toLowerCase() !== 'authorization'))
+      try {
+        validateChannelServiceHeaders(extraHeaders)
+      } catch {
+        throw new Error('MODEL_SERVICE_UNAVAILABLE')
+      }
       if (connection.protocols && !connection.protocols.includes('openai-responses')) {
         throw new Error('MODEL_SERVICE_UNAVAILABLE')
       }
@@ -60,7 +74,10 @@ export async function channelManagedExternalServices(input: {
       const bearer = auth?.[1] ?? 'cordisx-local-gateway'
       const prior = acquired.get(selection.providerId)
       if (prior) {
-        if (prior.baseUrl !== connection.baseUrl || prior.bearer !== bearer) {
+        if (
+          prior.baseUrl !== connection.baseUrl || prior.bearer !== bearer
+          || JSON.stringify(prior.extraHeaders) !== JSON.stringify(extraHeaders)
+        ) {
           throw new Error('MODEL_SERVICE_UNAVAILABLE')
         }
         if (!prior.models.includes(selection.model)) prior.models.push(selection.model)
@@ -72,6 +89,7 @@ export async function channelManagedExternalServices(input: {
         models: [selection.model],
         baseUrl: connection.baseUrl,
         bearer,
+        extraHeaders,
       })
       config = {
         ...config,
@@ -91,6 +109,9 @@ export async function channelManagedExternalServices(input: {
             apiKeyEnv: item.apiKeyEnv,
             protocols: ['openai-responses' as const],
             models: { dsh: item.models },
+            ...(Object.keys(item.extraHeaders).length
+              ? { runtimeOptions: { codex: { http_headers: item.extraHeaders } } }
+              : {}),
           })),
         ],
       }

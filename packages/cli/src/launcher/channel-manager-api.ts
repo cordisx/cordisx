@@ -65,6 +65,10 @@ export interface ChannelManagerLogsExport {
 }
 
 export interface ChannelManagerActionResult {
+  readonly sessionExecutionReview?: import('../session-execution-review.js').SessionExecutionReviewResult
+  readonly continuationResult?: import('../platform-contracts.js').CordisXPlatformResult<
+    import('../platform-continuation.js').CordisXPlatformContinuationResultV1
+  >
   readonly runtimeApprovals?: ReturnType<import('./service-approval-registry.js').ServiceApprovalRegistry['listAll']>
   readonly runtimeApprovalResult?:
     | import('./service-approval-registry.js').ServiceApprovalState

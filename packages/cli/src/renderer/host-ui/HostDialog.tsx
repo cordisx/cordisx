@@ -4,16 +4,19 @@ import type { HostDialogProps } from '../../ui.js'
 import { HostThemeProjection } from '../host-theme.js'
 
 export const HOST_DIALOG_STYLES = `
-.cxhd-backdrop{position:fixed;z-index:2147483605;inset:0;display:grid;place-items:center;padding:16px;background:rgb(0 0 0 / 46%)}
-.cxhd-dialog{width:min(460px,calc(100vw - 32px));max-height:min(680px,calc(100vh - 32px));overflow:auto;border:1px solid var(--cx-border);border-radius:10px;padding:18px;background:var(--cx-surface-raised,var(--cx-surface));color:var(--cx-text);box-shadow:0 18px 54px var(--cx-shadow,rgb(0 0 0 / 36%));outline:0}
-.cxhd-dialog[data-width="small"]{width:min(380px,calc(100vw - 32px))}.cxhd-dialog[data-width="medium"]{width:min(520px,calc(100vw - 32px))}
+.cxhd-backdrop,.cxhd-backdrop *,.cxhd-backdrop *::before,.cxhd-backdrop *::after{box-sizing:border-box}
+.cxhd-backdrop{position:fixed;z-index:2147483605;inset:0;display:grid;grid-template-columns:minmax(0,1fr);grid-template-rows:minmax(0,1fr);place-items:center;padding:16px;overflow:hidden;background:rgb(0 0 0 / 46%)}
+.cxhd-dialog{display:flex;flex-direction:column;width:min(460px,100%,calc(100vw - 32px));max-width:100%;min-width:0;min-height:0;max-height:min(680px,100%,calc(100vh - 32px));max-height:min(680px,100%,calc(100dvh - 32px));overflow:hidden;border:1px solid var(--cx-border);border-radius:10px;padding:0;background:var(--cx-surface-raised,var(--cx-surface));color:var(--cx-text);box-shadow:0 18px 54px var(--cx-shadow,rgb(0 0 0 / 36%));outline:0}
+.cxhd-dialog[data-width="small"]{width:min(380px,100%,calc(100vw - 32px))}.cxhd-dialog[data-width="medium"]{width:min(520px,100%,calc(100vw - 32px))}
 .cxhd-dialog[data-tone="danger"]{border-color:color-mix(in srgb,var(--cx-danger) 45%,var(--cx-border))}
+.cxhd-header{flex:none;padding:18px 18px 12px}.cxhd-header:last-child{padding-bottom:18px}
 .cxhd-title{margin:0;color:var(--cx-text);font:inherit;font-size:16px;font-weight:650;line-height:1.35;overflow-wrap:anywhere}
 .cxhd-description{margin:8px 0 0;color:var(--cx-muted);font-size:13px;line-height:1.5;overflow-wrap:anywhere}
-.cxhd-body{margin-top:16px;min-width:0;overflow-wrap:anywhere}.cxhd-actions{display:flex;flex-wrap:wrap;justify-content:flex-end;gap:8px;margin-top:18px}
-.cxhd-button{appearance:none;display:inline-flex;min-height:34px;align-items:center;justify-content:center;border:1px solid var(--cx-border);border-radius:8px;padding:6px 13px;background:var(--cx-surface);color:var(--cx-text);font:inherit;font-weight:600;cursor:pointer}
+.cxhd-body{flex:1 1 auto;min-width:0;min-height:0;overflow:auto;overscroll-behavior:contain;padding:4px 18px 18px;overflow-wrap:anywhere}
+.cxhd-actions{display:flex;flex-wrap:wrap;justify-content:flex-end;gap:8px;flex:none;margin-top:0;padding:12px 18px 18px;border-top:1px solid var(--cx-border);background:var(--cx-surface-raised,var(--cx-surface))}
+.cxhd-button{appearance:none;display:inline-flex;max-width:100%;min-height:34px;align-items:center;justify-content:center;border:1px solid var(--cx-border);border-radius:8px;padding:6px 13px;background:var(--cx-surface);color:var(--cx-text);font:inherit;font-weight:600;cursor:pointer}
 .cxhd-button[data-variant="primary"]{border-color:transparent;background:var(--cx-primary);color:var(--cx-primary-text)}.cxhd-button:focus-visible{outline:2px solid var(--cx-focus);outline-offset:2px}.cxhd-button:disabled{cursor:not-allowed;opacity:var(--cx-disabled,.5)}
-@media(max-width:480px){.cxhd-backdrop{align-items:end;padding:12px}.cxhd-dialog{width:100%;max-height:calc(100vh - 24px);padding:16px}}
+@media(max-width:480px){.cxhd-backdrop{align-items:end;padding:12px}.cxhd-dialog,.cxhd-dialog[data-width]{width:100%;max-width:100%;max-height:calc(100vh - 24px);max-height:min(100%,calc(100dvh - 24px))}.cxhd-header{padding:16px 16px 10px}.cxhd-header:last-child{padding-bottom:16px}.cxhd-body{padding:4px 16px 16px}.cxhd-actions{padding:12px 16px 16px}}
 `
 
 function focusable(root: HTMLElement): HTMLElement[] {
@@ -119,8 +122,10 @@ export function HostDialog({
           next?.focus()
         }}
       >
-        <h2 className="cxhd-title" id={titleId}>{title}</h2>
-        {description === undefined ? null : <p className="cxhd-description" id={descriptionId}>{description}</p>}
+        <div className="cxhd-header">
+          <h2 className="cxhd-title" id={titleId}>{title}</h2>
+          {description === undefined ? null : <p className="cxhd-description" id={descriptionId}>{description}</p>}
+        </div>
         {children === undefined ? null : <div className="cxhd-body">{children}</div>}
         {actions === undefined ? null : <div className="cxhd-actions">{actions}</div>}
       </div>

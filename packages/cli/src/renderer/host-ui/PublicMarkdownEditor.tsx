@@ -4,7 +4,7 @@ import type { MarkdownEditorHandle, MarkdownEditorProps, MarkdownEditorSelection
 import { usePublicMarkdownEditor } from './usePublicMarkdownEditor.js'
 
 /** Controlled public editor; it knows nothing about rooms, commands or attachment actions. */
-export function PublicMarkdownEditor({ ref, className, style, ...props }: MarkdownEditorProps) {
+export function PublicMarkdownEditor({ ref, className, style, embedded, ...props }: MarkdownEditorProps) {
   const latest = React.useRef(props)
   latest.current = props
   const selection = React.useRef<MarkdownEditorSelection>({ start: 0, end: 0 })
@@ -33,13 +33,18 @@ export function PublicMarkdownEditor({ ref, className, style, ...props }: Markdo
     },
   }), [inputRef, publishSelection])
   return (
-    <div className={['cxr-markdown-editor', className].filter(Boolean).join(' ')} style={style}>
+    <div
+      className={['cxr-markdown-editor', className].filter(Boolean).join(' ')}
+      data-embedded={embedded ? 'true' : undefined}
+      style={style}
+    >
       <textarea
         ref={inputRef}
         className="cxr-markdown-editor__input"
         value={props.value}
         rows={1}
         disabled={props.disabled}
+        maxLength={props.maxLength}
         placeholder={props.placeholder}
         aria-label={props['aria-label']}
         aria-describedby={props['aria-describedby']}

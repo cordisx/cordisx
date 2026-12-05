@@ -374,6 +374,68 @@ describe('React Manager Marketplace', () => {
     }
   })
 
+  it('keeps the standalone store navigation and marketplace filters in sync', async () => {
+    const fixture = reactManagerFixture()
+    const { MarketplacePage } = await import('../packages/cli/src/renderer/manager/pages/MarketplacePage.js')
+    const { StandaloneUtilityNavigation } = await import(
+      '../packages/cli/src/renderer/manager/components/StandaloneUtilityNavigation.js'
+    )
+    fixture.dom.window.localStorage.setItem(MARKETPLACE_SOURCES_KEY, JSON.stringify([OFFICIAL_MARKETPLACE_SOURCE]))
+    const marketplace = new BrowserMarketplaceModel(
+      fixture.dom.window.localStorage,
+      async () => ({ ok: true, status: 200, text: async () => JSON.stringify(trustedFeed) }),
+    )
+    await marketplace.reload()
+    const state = managerSnapshot()
+    const model = managerModel(state, {
+      marketplaceEligibility: plugin => plugin.id === 'blocked' ? { policyBlocked: true } : {},
+    })
+    const router = managerRouter({ kind: 'primary', page: 'marketplace' })
+    const titles = () =>
+      [...fixture.document.querySelectorAll('.cxr-marketplace .cxr-card-title')].map(item => item.textContent)
+    function Harness() {
+      const [filters, setFilters] = React.useState({ officialOnly: false, certifiedOnly: false })
+      return (
+        <>
+          <StandaloneUtilityNavigation
+            section="marketplace"
+            locale="en"
+            route={router.route}
+            filters={filters}
+            onFiltersChange={setFilters}
+            onSelect={router.navigate}
+          />
+          <MarketplacePage
+            marketplace={marketplace}
+            manager={model}
+            snapshot={state}
+            router={router}
+            standaloneFilters={{ value: filters, onChange: setFilters }}
+          />
+        </>
+      )
+    }
+    try {
+      await fixture.render(<Harness />)
+      await fixture.click('nav[aria-label="Plugin Store"] button:nth-of-type(2)')
+      expect(titles()).toEqual(['Official Only', 'Trusted Booster'])
+      expect(fixture.document.querySelector('[aria-label="Official only"]')?.getAttribute('aria-pressed')).toBe('true')
+      await fixture.click('[aria-label="Certified only"]')
+      expect(titles()).toEqual(['Trusted Booster'])
+      expect(
+        fixture.document.querySelector('nav[aria-label="Plugin Store"] button:nth-of-type(3)')
+          ?.getAttribute('aria-pressed'),
+      ).toBe('true')
+      await fixture.click('nav[aria-label="Plugin Store"] button:nth-of-type(1)')
+      expect(titles()).toEqual(['Official Only', 'Trusted Booster', 'Community Certified', 'Exact Match'])
+      await fixture.click('nav[aria-label="Plugin Store"] button:nth-of-type(4)')
+      expect(router.navigate).toHaveBeenLastCalledWith({ kind: 'marketplace-sources' })
+    } finally {
+      await fixture.dispose()
+      marketplace.dispose()
+    }
+  })
+
   it('projects localized feed metadata and persists favorites without enabling unavailable install', async () => {
     const fixture = reactManagerFixture()
     const { MarketplacePage } = await import('../packages/cli/src/renderer/manager/pages/MarketplacePage.js')

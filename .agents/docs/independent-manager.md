@@ -510,3 +510,86 @@ consumer of that environment variable.
 The caller must inspect an `unknown` outcome before retrying any change. A page
 refresh does not authorize blind retries. Running status and backend data do not
 prove the Codex Desktop or Claude Code client's current connection or model.
+
+### Browser routes and recovery across updates
+
+The Web Manager uses standard paths under `/manager/`. Use the mounted Host navigation handle to resolve links for registered routes. A conversation link includes the provider and session identifiers along with a source locator. Opening it performs the normal session exchange and authorization checks. Do not include plugin titles, drafts, messages, authorization grants, or startup tokens in a link.
+
+Even a healthy listener can serve an error screen to a single disconnected tab. First check the owner process and generation. Then inspect the affected document's readiness, its renderer open/admission result, and whether the expected model list or conversation actually loaded. Record request types, status codes, and worker scopes, but omit tokens, cookies, request bodies, and message text.
+
+For an authenticated `/api/renderer/open` response with HTTP 503, capture the
+`x-cordisx-renderer-open-reason` header. Clients still receive the
+`RENDERER_UNAVAILABLE` error in the body. An older owner can return
+`owner-refused`, and an older gateway may omit the header entirely. Record
+only the request type, status, and fixed reason.
+
+| Open reason                                                                           | Interpretation and recovery                                                                                                                      |
+| ------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `renderer-capacity` / `pending-open-capacity`                                         | All renderer slots or all slots waiting for retirement are occupied, respectively. Open again after a slot is released.                          |
+| `legacy-tombstone-capacity` / `timed-tombstone-capacity` / `revocation-window-fenced` | Replay protection is at its limit or within a reserved revocation window. Retrying the page does not erase these records.                        |
+| `mutation-reserved` / `retirement-pending`                                            | A temporary owner operation is in progress. Try opening once it finishes.                                                                        |
+| `write-unconfirmed` / `retirement-unconfirmed` / `mutation-fenced`                    | The owner has fenced admissions. Reconcile the write, resource release, or lifecycle transition with its owner before recovering the generation. |
+| `owner-result-unknown` / `owner-reply-invalid`                                        | The gateway received no trustworthy open result. It keeps the attempt until that same browser session retires.                                   |
+
+Older root-scoped workers can remain active while another tab is open. They accept messages from a root document but ignore documents opened directly at Manager paths. A new worker in the same scope then waits for the older tabs. On direct navigation, the Host now prepares a dedicated `/manager/` worker before requesting a renderer session, and the document can reload once to adopt that worker. Existing tabs retain their own controllers. A tab already showing a terminal error in the older client needs one reload to obtain the repaired startup code.
+
+During a development update, keep both a model-services page and a test conversation open. Verify that after each update, each tab returns to the same path, the actual data reappears, and an existing exact grant still applies. A pending or uncertain write must be reconciled through its owner. A reload never replays a task submission or settles an unknown result.
+
+### Measure standalone Manager first content
+
+Measure HTML response start, renderer open, authenticated bootstrap, the resource worker bundle fetch, renderer ready, and the appearance of a real record or an owner-confirmed empty state. Use the same route, browser, viewport, and isolated profile for cold navigation, reload, and a second tab. A fast HTML shell can still precede several seconds of setup. A two-session list test distinguishes reopening the entire plugin page from refreshing its data.
+
+To diagnose a slow fifth or sixth tab, leave the existing Manager pages open in
+one browser profile on the same HTTP/1.1 origin. Compare when the browser issues
+`/api/renderer/admit` with when it reaches the gateway. Check how many
+`/api/renderer/poll` requests are still open. A step close to 15 seconds can
+indicate that long polls occupy the origin's HTTP connections.
+
+For managed-service observations, inspect `next`, `pull`, `closed` and `startupNext` in the browser network trace. With `Prefer: respond-async`, the gateway can return HTTP 202 while the original observation is pending. Follow-up reads must carry the same renderer session, channel, request ID and payload. The owner subscribes once. Fresh requests for the same observation can occupy HTTP/1.1 connections and delay unrelated page admission. Measure time to the first real row across repeated reloads and multiple tabs.
+
+The first poll has a 350 ms server wait so admission can receive its synchronize
+command. Once admitted, one visible page at a time can hold a 15 s poll under
+an origin-scoped Web Lock. Other pages, including hidden pages, take turns
+polling with 350 ms server waits. If Web Locks are unavailable, the lock request
+is rejected, or the short-poll lock stays occupied for 2 s, the page polls
+independently with a 750 ms server wait. Each tab keeps its own renderer,
+credentials, sequence and receipts. Transport failure after dispatch still
+requires owner confirmation before the tab can poll again.
+
+For a regression check, keep six test renderers open, open another page, and
+issue an ordinary read. Deliver a lifecycle command to each test renderer and
+verify one acknowledgement per command. Repeat with Web Locks unavailable and
+with both scheduling locks held by another test page. Record timings and
+counts only.
+
+A loopback sidecar and its authenticated owner can negotiate reuse of one immutable Host runtime. Each tab receives a newly composed launch tied to its own renderer and current plugin generation. The first connection transfers the verified Host code; subsequent matches transfer only the private launch. A different digest requires fresh Host code. Older peers retain the full bundle exchange. Never cache renderer grants, graph leases, service lists, or user content across tabs. After a package update, check a model-services page and a conversation in separate tabs, including the current grants and their exact scopes.
+
+To investigate memory growth, open seven tabs against an isolated owner, refresh
+three of them, and then retire every renderer. After each phase, record RSS,
+V8 `heapUsed` and `arrayBuffers` for the same owner generation. RSS includes
+memory outside the JavaScript heap. Keep traffic and page data synthetic when
+sampling allocations. For Host-code negotiation, verify that each tab receives
+the same immutable core and a distinct launch, and that `GET` and `HEAD` agree
+on the complete byte length. Cover concurrent cold opens, a changed runtime
+digest and a peer using the full-envelope format. Keep cookies, tokens, source
+strings, message text and heap dumps out of shared diagnostics.
+
+Compare memory before and after a major garbage collection in a disposable test
+process to distinguish allocation spikes from objects retained by live
+references. In Node 22, byte-length and prefix checks on a composed multilingual
+Host bundle can each flatten a full two-byte string. Measure and encode the
+immutable Host code and private launch separately, enforcing their combined
+byte limit.
+
+For slow renderer bootstrap, time the owner's configuration, profile inputs,
+permission policies and installed package composition independently. Count
+each read from preparation through completion. Use disposable package copies
+if the version under test repairs file modes during a read.
+
+A warm owner reads and hashes current package files and checks the complete
+browser graph. It reuses semantic validation after a successful package read
+with matching byte evidence. Requests that arrive after a read starts wait
+for a fresh check. To test for regressions, replace same-length bytes outside
+the Host, add an undeclared file, change package permissions and open multiple
+tabs while a read is pending. Keep paths, contents and permission records out
+of shared timing reports.

@@ -95,14 +95,14 @@ it('keeps an owner source out of the standalone bundle even when Host trust code
   const source = /const INTERNAL_SOURCE = '([^']+)'/u.exec(trustCode)?.[1]
   if (!source) throw new Error('test trust source unavailable')
   const f = await fixture({ managedUiVersion: 15, managedUiSource: source, protectProfileInputs: true })
-  const build = vi.spyOn(rendererBundle, 'buildRendererBundle')
+  const build = vi.spyOn(rendererBundle, 'buildStandaloneRendererParts')
   try {
     const prepared = await f.call({ action: 'prepare' }) as any
     expect(prepared.status).toBe('ok')
     const graphs = prepared.value.privateGraphs.map(project)
     const completed = await f.call({ action: 'complete', managerOrigin: origin, graphs }) as any
     const built = await build.mock.results[0]?.value
-    if (typeof built !== 'string') throw new Error('renderer bundle unavailable')
+    if (!built) throw new Error('renderer bundle unavailable')
     expect(built.includes(source)).toBe(false)
     expect(completed.status).toBe('ok')
     const bytes = await decodeManagerRendererBundle(completed.value.bundle)

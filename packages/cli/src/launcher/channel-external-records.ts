@@ -4,6 +4,10 @@ import { type ChannelClaudeEffort, channelClaudeEffort } from './channel-acp-eff
 
 export type ChannelExternalRuntime = 'agy' | 'dsh' | 'claude-code'
 
+export function channelExternalRuntimeLabel(runtime: ChannelExternalRuntime): string {
+  return runtime === 'agy' ? 'AGY' : runtime === 'dsh' ? 'DSH' : 'Claude Code'
+}
+
 export interface ChannelExternalSession {
   readonly id: string
   readonly runtime: ChannelExternalRuntime
@@ -13,6 +17,8 @@ export interface ChannelExternalSession {
   readonly cwd: string
   readonly projectId?: string
   readonly creationOperationId?: string
+  /** A restricted Platform destination must reopen under the same tool policy. */
+  readonly continuationPolicy?: 'claude-history-only/v1'
   /** Present only in the separate agent-session store, never in a Channel binding. */
   readonly agentOwner?: string
   readonly agentChannel?: true
@@ -58,6 +64,7 @@ export function parseChannelExternalRecords(sessions: unknown, turns: unknown, s
       'cwd',
       'projectId',
       'creationOperationId',
+      'continuationPolicy',
       'agentOwner',
       'agentChannel',
       'agyAppDataDir',
@@ -68,6 +75,13 @@ export function parseChannelExternalRecords(sessions: unknown, turns: unknown, s
     if (
       !SESSION_ID.test(id) || row.id !== id || !['agy', 'dsh', 'claude-code'].includes(String(row.runtime))
       || !['creating', 'ready', 'changing', 'unknown'].includes(String(row.state))
+    ) throw new Error('INVALID_EXTERNAL_RUNTIME_STORE')
+    if (
+      row.continuationPolicy !== undefined && (
+        row.continuationPolicy !== 'claude-history-only/v1' || !platformAgy || schemaVersion < 7
+        || row.runtime !== 'claude-code' || row.projectId !== undefined || row.agentOwner !== undefined
+        || row.creationOperationId === undefined || row.pendingSelection !== undefined || row.state === 'changing'
+      )
     ) throw new Error('INVALID_EXTERNAL_RUNTIME_STORE')
     const cwd = channelText(row.cwd, 4096)
     if (!path.isAbsolute(cwd)) throw new Error('INVALID_EXTERNAL_RUNTIME_STORE')
@@ -120,6 +134,7 @@ export function parseChannelExternalRecords(sessions: unknown, turns: unknown, s
       ...(row.creationOperationId === undefined
         ? {}
         : { creationOperationId: channelText(row.creationOperationId, 512) }),
+      ...(row.continuationPolicy === 'claude-history-only/v1' ? { continuationPolicy: row.continuationPolicy } : {}),
       ...(row.agentOwner === undefined ? {} : { agentOwner: channelText(row.agentOwner, 512) }),
       ...(row.agentChannel === true ? { agentChannel: true as const } : {}),
       ...(typeof row.agyAppDataDir === 'string' ? { agyAppDataDir: row.agyAppDataDir } : {}),

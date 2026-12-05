@@ -1,5 +1,25 @@
-import type { CordisXCreationSettingsV1 } from './platform-creation-settings.js'
-export type { CordisXCreationSettingsV1 } from './platform-creation-settings.js'
+import type { CordisXCreationSettings } from './platform-creation-settings.js'
+export type {
+  CordisXCreationSettings,
+  CordisXCreationSettingsV1,
+  PlatformCreationSettingsV2,
+  PlatformFastModeChangeV1,
+} from './platform-creation-settings.js'
+import type { CordisXPlatformConversationContinuationV1 } from './platform-continuation.js'
+export type {
+  CordisXContinuationHistoryCategoryV1,
+  CordisXPlatformContinuationDestinationInfoV1,
+  CordisXPlatformContinuationDisclosureV1,
+  CordisXPlatformContinuationModelRefV1,
+  CordisXPlatformContinuationModeV1,
+  CordisXPlatformContinuationOmissionV1,
+  CordisXPlatformContinuationPreviewRequestV1,
+  CordisXPlatformContinuationReconcileInputV1,
+  CordisXPlatformContinuationRequestV1,
+  CordisXPlatformContinuationResultV1,
+  CordisXPlatformContinuationSessionRefV1,
+  CordisXPlatformConversationContinuationV1,
+} from './platform-continuation.js'
 import type { Context } from '@deepseek-ai/cordis'
 import type { CordisXLocalizedText } from './contracts-extension-navigation.js'
 
@@ -185,13 +205,37 @@ export interface CordisXModelPage {
   readonly models: readonly CordisXModelDescriptor[]
 }
 
+/** Explicit runtime and service metadata for a Host-issued model reference. */
+export interface CordisXRuntimeModelTarget {
+  readonly workspace?: { readonly kind: 'ssh'; readonly cwd: string }
+  readonly runtimeId: string
+  readonly runtimeLabel: string
+  readonly serviceId: string
+  readonly serviceLabel: string
+  readonly model: CordisXModelDescriptor
+}
+
+export interface CordisXRuntimeModelCatalog {
+  readonly contract: 'cordisx.platform-runtime-catalog/v1'
+  readonly schemaVersion: 1
+  readonly targets: readonly CordisXRuntimeModelTarget[]
+}
+
 export type CordisXSessionState = 'active' | 'archived' | 'deleted' | 'unknown'
 
 export interface CordisXSessionSummary {
+  /** Current runtime-projected setting, when known for this model and session. */
+  readonly reasoningEffort?: string
+  readonly fastMode?: boolean
+  /** Optional Host SDK projection. Absence means action support was not established. */
+  readonly supportedControlActions?: readonly import('./platform-session-actions.js').PlatformSessionAction[]
   readonly contract: 'cordisx.platform-session/v1'
   readonly schemaVersion: 1
   readonly ref: CordisXPlatformSessionRef
   readonly hostId: string
+  /** Runtime identity remains available even when its model service is offline or removed. */
+  readonly runtimeId?: string
+  readonly runtimeLabel?: string
   readonly accountId?: string
   readonly model: CordisXPlatformModelRef
   readonly cwd: string
@@ -202,6 +246,8 @@ export interface CordisXSessionSummary {
 }
 
 export interface CordisXTaskContentItem {
+  readonly activity?: import('@cordisx/protocol/platform-history-activity/v1').PlatformHistoryActivityV1
+  readonly attachmentSummary?: import('@cordisx/protocol/platform-history-activity/v1').PlatformImageAttachmentSummaryV1
   readonly id: string
   readonly kind: 'user-message' | 'assistant-message' | 'reasoning' | 'tool' | 'unknown'
   readonly text?: string
@@ -214,6 +260,10 @@ export interface CordisXTurnProjection {
 }
 
 export interface CordisXSessionProjection extends CordisXSessionSummary {
+  readonly continuationEvents?: import('./platform-continuation.js').CordisXPlatformContinuationEventsV1
+  readonly executionPolicy?: import('@cordisx/protocol/platform-execution-policy/v1').PlatformExecutionPolicyV1
+  readonly executionPolicyRecovery?:
+    import('@cordisx/protocol/platform-execution-policy/v1').PlatformExecutionPolicyRecoveryV1
   readonly connectionState?: 'resume-required'
   readonly pendingQuestions?: readonly import('./platform-question.js').PendingQuestionV1[]
   readonly turns: readonly CordisXTurnProjection[]
@@ -269,11 +319,13 @@ export interface CordisXTaskCreateInput {
   readonly model: CordisXPlatformModelRef
   readonly cwd: string
   readonly initialMessage?: string
-  readonly settings?: CordisXCreationSettingsV1
+  readonly settings?: CordisXCreationSettings
 }
 
 export type CordisXTaskControlInput =
+  | import('./platform-session-actions.js').RenameSessionV1
   | import('./platform-creation-settings.js').ConfigureIdleModelV1
+  | import('./platform-creation-settings.js').PlatformFastModeChangeV1
   | { readonly action: 'continue'; readonly session: CordisXPlatformSessionRef }
   | { readonly action: 'fork'; readonly session: CordisXPlatformSessionRef }
   | { readonly action: 'archive'; readonly session: CordisXPlatformSessionRef }
@@ -282,10 +334,14 @@ export type CordisXTaskControlInput =
 
 export type CordisXTaskControlOutcome =
   | { readonly action: 'configure-model-v1'; readonly session: CordisXSessionSummary; readonly effort?: string }
-  | { readonly action: 'continue' | 'fork' | 'archive' | 'restore'; readonly session: CordisXSessionSummary }
+  | {
+    readonly action: 'continue' | 'fork' | 'archive' | 'restore' | 'rename-v1' | 'configure-fast-mode-v1'
+    readonly session: CordisXSessionSummary
+  }
   | { readonly action: 'delete'; readonly session: CordisXPlatformSessionRef; readonly deleted: true }
 
 export interface CordisXTurnSubmitInput {
+  readonly files?: import('@cordisx/protocol/platform-turn-files/v1').PlatformTurnFilesV1
   readonly session: CordisXPlatformSessionRef
   readonly message: string
 }
@@ -312,15 +368,23 @@ export interface CordisXPlatform {
   status(): CordisXPlatformAdapterStatus
   readonly models: {
     list(input?: CordisXModelsListInput): Promise<CordisXPlatformResult<CordisXModelPage>>
+    /** Omitted by Hosts without explicit runtime/service identity. */
+    listRuntimeTargets?(): Promise<CordisXPlatformResult<CordisXRuntimeModelCatalog>>
   }
   readonly tasks: {
     list(input?: CordisXTasksListInput): Promise<CordisXPlatformResult<CordisXSessionPage>>
     read(input: CordisXTaskReadInput): Promise<CordisXPlatformResult<CordisXSessionProjection>>
+    /** Read only when the exact scope is already authorized, without prompting. */
+    readIfAuthorized?(input: CordisXTaskReadInput): Promise<CordisXPlatformResult<CordisXSessionProjection>>
     create(input: CordisXTaskCreateInput): Promise<CordisXPlatformResult<CordisXSessionCreateOutcome>>
     control(input: CordisXTaskControlInput): Promise<CordisXPlatformResult<CordisXTaskControlOutcome>>
+    readonly continuation?: CordisXPlatformConversationContinuationV1
   }
   readonly turns: {
-    submit(input: CordisXTurnSubmitInput): Promise<CordisXPlatformResult<CordisXTurnStart>>
+    submitWithFiles?(
+      input: CordisXTurnSubmitInput & Required<Pick<CordisXTurnSubmitInput, 'files'>>,
+    ): Promise<CordisXPlatformResult<CordisXTurnStart>>
+    submit(input: Omit<CordisXTurnSubmitInput, 'files'>): Promise<CordisXPlatformResult<CordisXTurnStart>>
     control(input: CordisXTurnControlInput): Promise<CordisXPlatformResult<CordisXTurnControlOutcome>>
   }
 }

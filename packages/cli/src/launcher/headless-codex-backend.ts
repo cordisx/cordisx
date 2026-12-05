@@ -1,3 +1,7 @@
+import { HeadlessSessionPolicyFence } from './headless-session-policy-fence.js'
+import { readNativeExecutionChoices } from '../providers/local-execution-choices.js'
+import { nativeModelHasFast } from '../providers/native-account-speed.js'
+import { platformNativeSpeedCatalog } from './platform-native-speed-catalog.js'
 import { headlessConfiguredProviders } from './headless-configured-providers.js'
 import { type AgentBridgeCodexAuthority, createCodexBridgeHandler } from './agent-bridge.js'
 import { type ChannelPreparedCodexRequest, prepareChannelCodexSession } from './agent-bridge-channel-prepare.js'
@@ -19,6 +23,11 @@ function providerSwitchRefused(error: unknown, current: unknown, requested: stri
   return typeof current === 'string' && nativeResumeProviderMismatch(error, requested) === current
 }
 
+export type NativePlatformCatalog = (
+  effective: Readonly<Record<string, { readonly wire_api?: string; readonly base_url?: string }>>,
+  environment: NodeJS.ProcessEnv,
+) => Promise<readonly NativeModelProviderCatalogEntry[]>
+
 /** A launch-owned CLI app-server; it never attaches to a Desktop process. */
 export async function startHeadlessCodexBackend(input: {
   readonly codexExecutable: string
@@ -27,6 +36,7 @@ export async function startHeadlessCodexBackend(input: {
   readonly timeoutMs?: number
   readonly environment?: NodeJS.ProcessEnv
   readonly declaredProviders?: readonly NativeModelProviderCatalogEntry[]
+  readonly nativePlatformCatalog?: NativePlatformCatalog | undefined
   readonly modelCatalogPath?: string
   readonly modelCatalogPreserveProvider?: boolean
   readonly forceNativeOpenAiForRecovery?: boolean
@@ -56,6 +66,12 @@ export async function startHeadlessCodexBackend(input: {
     params: Readonly<Record<string, unknown>>,
     next: (params: Readonly<Record<string, unknown>>) => Promise<unknown>,
   ) => Promise<unknown>
+  readonly reviewSessionExecution?: true
+  readonly sourceFence?: <T>(
+    method: string,
+    params: Readonly<Record<string, unknown>>,
+    send: (markDispatched: () => void) => Promise<T>,
+  ) => Promise<T>
   readonly startServer?: typeof startLocalCodexAppServer
 }) {
   const server = await (input.startServer ?? startLocalCodexAppServer)({
@@ -99,6 +115,13 @@ export async function startHeadlessCodexBackend(input: {
     if (!server.subscribeRequests) throw new Error('App-server request handling is unavailable')
     const unsubscribeRequests = server.subscribeRequests(input.onRequest)
     const settingsObserver = new HeadlessSettingsObserver(server)
+    const policyFence = input.reviewSessionExecution && new HeadlessSessionPolicyFence(async threadId => {
+      const { thread } = await server.request<{ thread?: { id?: string; status?: { type?: string } } }>(
+        'thread/read',
+        { threadId, includeTurns: false },
+      )
+      return thread?.id === threadId && thread.status?.type === 'idle'
+    })
     const unsubscribeNotifications = input.onNotification === undefined
       ? undefined
       : server.subscribeNotifications?.(input.onNotification)
@@ -127,11 +150,19 @@ export async function startHeadlessCodexBackend(input: {
               }
             }
           }
-          const send = (params: Readonly<Record<string, unknown>>) => {
-            if (beforeEffect && !beforeEffect()) throw new Error('PROVIDER_AUTHORIZATION_CHANGED')
-            return server.request(method, params)
+          const run = (markDispatched: () => void) => {
+            const send = (params: Readonly<Record<string, unknown>>) => {
+              const write = (markSent: () => void) => {
+                if (beforeEffect && !beforeEffect()) throw new Error('PROVIDER_AUTHORIZATION_CHANGED')
+                markDispatched()
+                markSent()
+                return server.request(method, params)
+              }
+              return policyFence ? policyFence.run(method, params, write) : write(() => {})
+            }
+            return contextCapture ? contextCapture.dispatch(method, selected, send) : send(selected)
           }
-          return contextCapture ? contextCapture.dispatch(method, selected, send) : send(selected)
+          return input.sourceFence ? await input.sourceFence(method, selected, run) : await run(() => {})
         }
         return input.nativeRequest ? input.nativeRequest(method, params, dispatch) : dispatch(params)
       },
@@ -180,9 +211,7 @@ export async function startHeadlessCodexBackend(input: {
           id: row.model as string,
           label: typeof row.displayName === 'string' ? row.displayName : row.model as string,
           aliases: [] as string[],
-          supportsFastMode: Array.isArray(row.additionalSpeedTiers) && row.additionalSpeedTiers.includes('fast')
-            || Array.isArray(row.serviceTiers)
-              && row.serviceTiers.some(tier => ['priority', 'fast'].includes(String((tier as { id?: string }).id))),
+          supportsFastMode: nativeModelHasFast(row),
           ...(reasoningCapabilities ? { reasoningCapabilities } : {}),
         }
       })
@@ -269,8 +298,12 @@ export async function startHeadlessCodexBackend(input: {
     const handler = createCodexBridgeHandler(authority, input.home)
     let closed: Promise<void> | undefined
     return {
+      executionChoices: (cwd: string) => readNativeExecutionChoices(server, cwd),
+      sessionActions: server.sessionActions ?? [],
+      exactArchiveLookup: server.exactArchiveLookup === true,
       ...(catalogReceipt ? { catalogReceipt } : {}),
       ...(server.disconnected ? { disconnected: server.disconnected } : {}),
+      ...(server.subscribeNotifications ? { subscribeNotifications: server.subscribeNotifications.bind(server) } : {}),
       nativeRequest: authority.nativeRequest,
       readRecoveryAccount: () => server.request('account/read', { refreshToken: false }),
       async nativeOwnerIdentity() {
@@ -287,6 +320,30 @@ export async function startHeadlessCodexBackend(input: {
         }
       },
       models,
+      async listPlatformModels(includeSpeed = false) {
+        const listed = await models('list', {})
+        const base = includeSpeed
+          ? { ...listed, providers: await platformNativeSpeedCatalog(listed.providers ?? [], server) }
+          : listed
+        if (!input.nativePlatformCatalog || input.staticCatalog || input.modelCatalogPath) return base
+        try {
+          const result = await server.request<{ config?: { model_providers?: Parameters<NativePlatformCatalog>[0] } }>(
+            'config/read',
+            { includeLayers: false, cwd: input.codexHome },
+          )
+          if (!result.config?.model_providers) return base
+          const configured = await input.nativePlatformCatalog(
+            result.config.model_providers,
+            input.environment ?? process.env,
+          )
+          const existing = new Set(base.providers?.map(provider => provider.providerId))
+          return {
+            providers: [...base.providers ?? [], ...configured.filter(provider => !existing.has(provider.providerId))],
+          }
+        } catch {
+          return base
+        }
+      },
       prepareChannelSession: (
         request: ChannelPreparedCodexRequest,
         allowed: () => Promise<boolean>,

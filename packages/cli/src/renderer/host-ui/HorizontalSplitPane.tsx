@@ -15,7 +15,18 @@ function constrainedSize(value: number, minimum: number, maximum: number): numbe
   return Math.round(Math.min(Math.max(value, minimum), maximum))
 }
 
-export function HorizontalSplitPane({
+export interface ControlledHorizontalSplitPaneProps extends HorizontalSplitPaneProps {
+  readonly onLeftSizeChange?: (size: number) => void
+  readonly singlePane?: 'left' | 'right'
+  readonly mountLeft?: boolean
+  readonly separatorSize?: number
+}
+
+export function HorizontalSplitPane(props: HorizontalSplitPaneProps): React.ReactElement {
+  return <ControlledHorizontalSplitPane {...props} />
+}
+
+export function ControlledHorizontalSplitPane({
   left,
   right,
   initialLeftSize,
@@ -24,10 +35,15 @@ export function HorizontalSplitPane({
   separatorLabel,
   className,
   style,
+  onLeftSizeChange,
+  singlePane,
+  mountLeft = true,
+  separatorSize = SEPARATOR_SIZE,
   ...props
-}: HorizontalSplitPaneProps): React.ReactElement {
+}: ControlledHorizontalSplitPaneProps): React.ReactElement {
   assertSize('initialLeftSize', initialLeftSize)
   assertSize('minLeftSize', minLeftSize)
+  assertSize('separatorSize', separatorSize)
   if (maxLeftSize !== undefined) {
     assertSize('maxLeftSize', maxLeftSize)
     if (maxLeftSize < minLeftSize) throw new RangeError('maxLeftSize must be greater than or equal to minLeftSize')
@@ -51,12 +67,15 @@ export function HorizontalSplitPane({
     setLeftSizeState(value)
   }, [effectiveMaximum, minLeftSize])
 
+  const single = singlePane !== undefined || !mountLeft
+
   React.useLayoutEffect(() => {
+    if (single) return
     const element = root.current
     if (element === null) return
     const measure = () => {
       const width = element.getBoundingClientRect().width
-      const nextMaximum = Math.max(minLeftSize, width - SEPARATOR_SIZE)
+      const nextMaximum = Math.max(minLeftSize, width - separatorSize)
       setAvailableMaximum(nextMaximum)
     }
     measure()
@@ -69,11 +88,17 @@ export function HorizontalSplitPane({
       observer?.disconnect()
       view?.removeEventListener('resize', measure)
     }
-  }, [minLeftSize])
+  }, [minLeftSize, separatorSize, single])
 
   React.useLayoutEffect(() => {
+    if (single) return
     setLeftSize(leftSizeRef.current)
-  }, [setLeftSize])
+  }, [setLeftSize, single])
+
+  React.useLayoutEffect(() => {
+    if (single) return
+    onLeftSizeChange?.(leftSize)
+  }, [leftSize, onLeftSizeChange, single])
 
   const handlePointerDown = (event: React.PointerEvent<HTMLDivElement>): void => {
     if (event.button !== 0) return
@@ -105,31 +130,60 @@ export function HorizontalSplitPane({
     setLeftSize(next)
   }
 
+  const hideLeft = singlePane === 'right'
+  const hideRight = singlePane === 'left'
+
   return (
     <div
       {...props}
       ref={root}
       className={['cxr-ui-horizontal-split-pane', className].filter(Boolean).join(' ')}
-      style={{ ...style, gridTemplateColumns: `${leftSize}px ${SEPARATOR_SIZE}px minmax(0,1fr)` }}
+      style={{
+        ...style,
+        gridTemplateColumns: single ? 'minmax(0,1fr)' : `${leftSize}px ${separatorSize}px minmax(0,1fr)`,
+      }}
     >
-      <div className="cxr-ui-horizontal-split-pane__pane" data-pane="left">{left}</div>
+      {mountLeft
+        ? (
+          <div
+            className="cxr-ui-horizontal-split-pane__pane"
+            data-pane="left"
+            hidden={hideLeft || undefined}
+            aria-hidden={hideLeft ? true : undefined}
+          >
+            {left}
+          </div>
+        )
+        : null}
+      {!single
+        ? (
+          <div
+            className="cxr-ui-horizontal-split-pane__separator"
+            data-separator={separatorSize <= 1 ? 'hairline' : undefined}
+            role="separator"
+            aria-label={separatorLabel}
+            aria-orientation="vertical"
+            aria-valuemin={minLeftSize}
+            aria-valuemax={effectiveMaximum}
+            aria-valuenow={leftSize}
+            tabIndex={0}
+            onKeyDown={handleKeyDown}
+            onPointerDown={handlePointerDown}
+            onPointerMove={handlePointerMove}
+            onPointerUp={finishPointer}
+            onPointerCancel={finishPointer}
+            onLostPointerCapture={finishPointer}
+          />
+        )
+        : null}
       <div
-        className="cxr-ui-horizontal-split-pane__separator"
-        role="separator"
-        aria-label={separatorLabel}
-        aria-orientation="vertical"
-        aria-valuemin={minLeftSize}
-        aria-valuemax={effectiveMaximum}
-        aria-valuenow={leftSize}
-        tabIndex={0}
-        onKeyDown={handleKeyDown}
-        onPointerDown={handlePointerDown}
-        onPointerMove={handlePointerMove}
-        onPointerUp={finishPointer}
-        onPointerCancel={finishPointer}
-        onLostPointerCapture={finishPointer}
-      />
-      <div className="cxr-ui-horizontal-split-pane__pane" data-pane="right">{right}</div>
+        className="cxr-ui-horizontal-split-pane__pane"
+        data-pane="right"
+        hidden={hideRight || undefined}
+        aria-hidden={hideRight ? true : undefined}
+      >
+        {right}
+      </div>
     </div>
   )
 }

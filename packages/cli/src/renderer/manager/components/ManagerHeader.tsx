@@ -1,3 +1,4 @@
+import type { ReactNode } from 'react'
 import { Button } from 'tdesign-react'
 import { projectPermissionCapabilityName } from '../../../permission-locales.js'
 import type { ManagerModel, ManagerSnapshot } from '../../manager.js'
@@ -49,6 +50,7 @@ function title(route: ManagerRoute, snapshot: ManagerSnapshot, unresolvedTitle?:
       ? '执行配置与审批'
       : 'Execution settings and approvals'
   }
+  if (route.kind === 'unavailable') return managerCopy(locale, 'manager.content.failed')
   if (route.kind === 'manager-content') {
     return snapshot.settingsNavigationItems?.find(item => item.id === route.id)?.pageTitle ?? unresolvedTitle
       ?? route.id
@@ -235,6 +237,29 @@ function ManagerBreadcrumbs({ route, navigate, heading, model, snapshot }: {
   )
 }
 
+/** Shared Host column header used by Manager views and standalone navigation rails. */
+export function ManagerColumnHeader({
+  surface = 'modal',
+  leading,
+  leadingGroup = false,
+  heading,
+  actions,
+}: {
+  readonly surface?: 'pane' | 'modal'
+  readonly leading: ReactNode
+  readonly leadingGroup?: boolean
+  readonly heading: ReactNode
+  readonly actions?: ReactNode
+}) {
+  return (
+    <header className="cxr-header" data-manager-surface={surface}>
+      <span className="cxr-header-seat" data-leading-group={leadingGroup ? 'true' : undefined}>{leading}</span>
+      <div className="cxr-heading">{heading}</div>
+      {actions === undefined ? null : <div className="cxr-titlebar-actions">{actions}</div>}
+    </header>
+  )
+}
+
 /** Shared Host titlebar for the connected Manager and its starting surface. */
 export function ManagerHeader({
   router,
@@ -248,6 +273,8 @@ export function ManagerHeader({
   onClose,
   actionsEnabled = true,
   unresolvedTitle,
+  navigationCollapsed = false,
+  onExpandNavigation,
 }: {
   readonly router: ReturnType<typeof useManagerRouter>
   readonly snapshot: ManagerSnapshot
@@ -260,6 +287,8 @@ export function ManagerHeader({
   readonly onClose?: () => void
   readonly actionsEnabled?: boolean
   readonly unresolvedTitle?: string
+  readonly navigationCollapsed?: boolean
+  readonly onExpandNavigation?: () => void
 }) {
   const heading = modelServicesSecondaryPage?.title ?? title(router.route, snapshot, unresolvedTitle)
   const contributionId = router.route.kind === 'manager-content' ? router.route.id : undefined
@@ -278,82 +307,113 @@ export function ManagerHeader({
     if (previous !== undefined && JSON.stringify(previous) === JSON.stringify(backRoute)) router.back()
     else router.replace(backRoute)
   }
+  const hasBackButton = modelServicesSecondaryPage !== undefined || backRoute !== undefined
+  const baseLeading = modelServicesSecondaryPage !== undefined
+    ? (
+      <Button
+        className="cxr-header-back"
+        shape="square"
+        variant="text"
+        aria-label={managerCopy(snapshot.localization.locale, 'manager.back')}
+        icon={<HostIcon token="back" />}
+        onClick={modelServicesSecondaryPage.back}
+      />
+    )
+    : backRoute !== undefined
+    ? (
+      <Button
+        className="cxr-header-back"
+        shape="square"
+        variant="text"
+        aria-label={managerCopy(snapshot.localization.locale, 'manager.back')}
+        icon={<HostIcon token="back" />}
+        onClick={onBack}
+      />
+    )
+    : router.route.kind === 'notification-rules'
+    ? <HostIcon token="host:bell" surfaceToken="host:bell" />
+    : router.route.kind === 'primary'
+    ? router.route.page === 'about'
+      ? <BrandMark />
+      : <HostIcon token={primaryIcon(router.route)!} />
+    : contributionIcon !== undefined
+    ? <HostBrandIcon icon={contributionIcon} />
+    : <BrandMark />
+  const expandLabel = managerCopy(snapshot.localization.locale, 'manager.nav.expand')
+  const showExpandNavigation = standaloneMode && navigationCollapsed && onExpandNavigation !== undefined
+  const expandButton = showExpandNavigation
+    ? (
+      <button
+        type="button"
+        className="cxr-ui-icon-action cxr-column-expand"
+        aria-label={expandLabel}
+        title={expandLabel}
+        aria-expanded="false"
+        onClick={onExpandNavigation}
+      >
+        <HostIcon token="host:sidebar-expand" surfaceToken="host:sidebar-expand" size={16} />
+      </button>
+    )
+    : null
+  const leading = showExpandNavigation
+    ? hasBackButton
+      ? (
+        <>
+          {expandButton}
+          {baseLeading}
+        </>
+      )
+      : expandButton
+    : baseLeading
   return (
-    <header className="cxr-header" data-manager-surface={surface}>
-      <span className="cxr-header-seat">
-        {modelServicesSecondaryPage !== undefined
-          ? (
-            <Button
-              className="cxr-header-back"
-              shape="square"
-              variant="text"
-              aria-label={managerCopy(snapshot.localization.locale, 'manager.back')}
-              icon={<HostIcon token="back" />}
-              onClick={modelServicesSecondaryPage.back}
-            />
-          )
-          : backRoute !== undefined
-          ? (
-            <Button
-              className="cxr-header-back"
-              shape="square"
-              variant="text"
-              aria-label={managerCopy(snapshot.localization.locale, 'manager.back')}
-              icon={<HostIcon token="back" />}
-              onClick={onBack}
-            />
-          )
-          : router.route.kind === 'primary'
-          ? router.route.page === 'about'
-            ? <BrandMark />
-            : <HostIcon token={primaryIcon(router.route)!} />
-          : contributionIcon !== undefined
-          ? <HostBrandIcon icon={contributionIcon} />
-          : <BrandMark />}
-      </span>
-      <div className="cxr-heading">
-        {modelServicesSecondaryPage === undefined
-          ? (
-            <ManagerBreadcrumbs
-              route={router.route}
-              navigate={router.navigate}
-              heading={heading}
-              model={model}
-              snapshot={snapshot}
-            />
-          )
-          : (
-            <HostBreadcrumbs
-              segments={[
-                {
-                  key: 'model-services',
-                  label: title({ kind: 'primary', page: 'model-services' }, snapshot),
-                  onActivate: modelServicesSecondaryPage.back,
-                },
-                { key: modelServicesSecondaryPage.id, label: modelServicesSecondaryPage.title },
-              ]}
-            />
-          )}
-      </div>
-      <div className="cxr-titlebar-actions">
-        <div className="cxr-titlebar-actions" ref={setHeaderActionsSeat} data-manager-page-header-actions="true" />
-        {actionsEnabled && router.route.kind === 'primary' && router.route.page === 'model-services'
-            && modelServicesSecondaryPage === undefined
-          ? <ChatCreationDefaultsAction router={router} locale={snapshot.localization.locale} />
-          : null}
-        {!standaloneMode && !workspaceMode && surface === 'modal'
-          ? (
-            <Button
-              className="cxr-titlebar-action"
-              shape="square"
-              variant="text"
-              aria-label={managerCopy(snapshot.localization.locale, 'manager.close')}
-              icon={<HostIcon token="close" />}
-              onClick={() => onClose?.()}
-            />
-          )
-          : null}
-      </div>
-    </header>
+    <ManagerColumnHeader
+      surface={surface}
+      leading={leading}
+      leadingGroup={showExpandNavigation && hasBackButton}
+      heading={modelServicesSecondaryPage === undefined
+        ? (
+          <ManagerBreadcrumbs
+            route={router.route}
+            navigate={router.navigate}
+            heading={heading}
+            model={model}
+            snapshot={snapshot}
+          />
+        )
+        : (
+          <HostBreadcrumbs
+            segments={[
+              {
+                key: 'model-services',
+                label: title({ kind: 'primary', page: 'model-services' }, snapshot),
+                onActivate: modelServicesSecondaryPage.back,
+              },
+              { key: modelServicesSecondaryPage.id, label: modelServicesSecondaryPage.title },
+            ]}
+          />
+        )}
+      actions={
+        <>
+          <div className="cxr-titlebar-actions" ref={setHeaderActionsSeat} data-manager-page-header-actions="true" />
+          <div className="cxr-titlebar-actions" data-manager-workspace-collapse="true" />
+          {actionsEnabled && router.route.kind === 'primary' && router.route.page === 'model-services'
+              && modelServicesSecondaryPage === undefined
+            ? <ChatCreationDefaultsAction router={router} locale={snapshot.localization.locale} />
+            : null}
+          {!standaloneMode && !workspaceMode && surface === 'modal'
+            ? (
+              <Button
+                className="cxr-titlebar-action"
+                shape="square"
+                variant="text"
+                aria-label={managerCopy(snapshot.localization.locale, 'manager.close')}
+                icon={<HostIcon token="close" />}
+                onClick={() => onClose?.()}
+              />
+            )
+            : null}
+        </>
+      }
+    />
   )
 }

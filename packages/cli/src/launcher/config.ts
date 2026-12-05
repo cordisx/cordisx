@@ -45,6 +45,8 @@ import { configuredPluginArchive } from './configured-plugin-archive.js'
 import { configuredBundledChannelArchive } from './configured-bundled-channel.js'
 
 export interface CordisXConfigPlugin {
+  /** Host-issued opaque locator for deep links across fresh standalone renderers. */
+  readonly navigationSourceKey?: string
   readonly id: string
   readonly entry: string
   /** Explicit dev-only owner continuity across worktrees of the same plugin repository. */

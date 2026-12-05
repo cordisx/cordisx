@@ -107,6 +107,12 @@ compatibility. After a controlled restart, recheck the intended profile,
 connection, model and an authorized message; do not treat a merged commit or a
 successful isolated test as an installed release or production acceptance.
 
+When a Manager tab stops loading, compare the affected service profile’s status and PID with the browser request that failed. A live service can refuse renderer admission. A refused TCP connection and a matching OS crash report identify a different case. Collect the process identity, termination signal and runtime error class. Capture anonymous memory totals during a synthetic reproduction; avoid recording request bodies, credentials or heap snapshots from an active profile.
+
+After an unexpected service exit, the dead owner cannot confirm cleanup. Check the listeners and process ancestry of its managed children against that exact service generation. Retire only verified orphaned processes. Run the supported stop command for the affected service profile, inspect its recorded status, and start that profile again after reconciling its children. A missing cleanup receipt must not be presented as a successful graceful stop. Confirm recovery by opening the same route in a browser, completing renderer admission and reading real data. Keep active desktop profiles and unrelated services running.
+
+For browser timing and admission diagnostics, see the [independent Manager guide](independent-manager.md#measure-standalone-manager-first-content).
+
 ## Linux deployment and Channel credentials
 
 Service mode does not require a desktop application or macOS Keychain. Install

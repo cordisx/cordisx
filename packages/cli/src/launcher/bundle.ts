@@ -560,6 +560,9 @@ export async function buildRendererCompositionSource(
       const documentsField = documentSets[pluginIndex]?.documents.length
         ? `, documents: ${JSON.stringify(documentSets[pluginIndex]!.documents)}`
         : ''
+      const routeSourceField = plugin.navigationSourceKey === undefined
+        ? ''
+        : `, navigationSourceKey: ${JSON.stringify(plugin.navigationSourceKey)}`
       const manifestField = plugin.manifest === undefined ? '' : `, manifest: ${JSON.stringify(plugin.manifest)}`
       const packageField = plugin.package === undefined ? '' : `, package: ${JSON.stringify(plugin.package)}`
       const distributionField = plugin.distributionArtifact === undefined
@@ -572,7 +575,7 @@ export async function buildRendererCompositionSource(
         JSON.stringify(plugin.source ?? pathToFileURL(plugin.entry).href)
       }, enabled: ${plugin.enabled}, config: ${JSON.stringify(plugin.config)}, revision: ${
         plugin.revision ?? 0
-      }${readmeField}${readmesField}${documentsField}${manifestField}${packageField}${distributionField}${developmentField}${artifactGenerationField}${configuredGraphField}${unavailableField}${unavailablePermissionField}${policySessionsField}${installedGraphField}${moduleField}${isolatedArtifactField} }`
+      }${routeSourceField}${readmeField}${readmesField}${documentsField}${manifestField}${packageField}${distributionField}${developmentField}${artifactGenerationField}${configuredGraphField}${unavailableField}${unavailablePermissionField}${policySessionsField}${installedGraphField}${moduleField}${isolatedArtifactField} }`
     }).join(',')
   }]`
   const providers = [
@@ -857,6 +860,20 @@ export function rendererRuntimeImport(): string {
   return fileURLToPath(new URL(`../renderer/runtime.${runtimeExtension}`, import.meta.url))
 }
 
+/** Build the private launch against the exact immutable runtime and owner checks for this request. */
+export async function buildStandaloneRendererParts(
+  config: CordisXConfig,
+  options: BuildRendererBundleOptions,
+  standaloneRuntime: StandaloneRuntimeBundleCache,
+) {
+  if (options.standaloneOwner === undefined) throw new Error('Standalone runtime cache requires an owner')
+  const runtimeImport = rendererRuntimeImport()
+  const { source } = await buildRendererCompositionSource(config, options, { runtimeImport })
+  const parts = await standaloneRuntime.composeParts(source, runtimeImport)
+  await assertStandaloneOwner(config, options)
+  return parts
+}
+
 /** Bundle the renderer host and every enabled plugin into one Cordis generation. */
 export async function buildRendererBundle(
   config: CordisXConfig,
@@ -866,15 +883,12 @@ export async function buildRendererBundle(
   // Config roots can be outside this checkout (for example shared-profile
   // launch tests). Keep the private Host runtime resolvable independently of
   // the configured plugin project; plugin source is already compiled above.
+  if (standaloneRuntime !== undefined) {
+    return (await buildStandaloneRendererParts(config, options, standaloneRuntime)).combined()
+  }
   const runtimeExtension = import.meta.url.endsWith('.ts') ? 'ts' : 'js'
   const runtimeImport = rendererRuntimeImport()
   const { source } = await buildRendererCompositionSource(config, options, { runtimeImport })
-  if (standaloneRuntime !== undefined) {
-    if (options.standaloneOwner === undefined) throw new Error('Standalone runtime cache requires an owner')
-    const bundle = await standaloneRuntime.compose(source, runtimeImport)
-    await assertStandaloneOwner(config, options)
-    return bundle
-  }
   const trustFilter = options.standaloneOwner === undefined ? undefined : createStandaloneMarketplaceTrustFilter([
     fileURLToPath(new URL('../renderer/marketplace-trust.' + runtimeExtension, import.meta.url)),
     fileURLToPath(new URL('../permission-model-v4.' + runtimeExtension, import.meta.url)),

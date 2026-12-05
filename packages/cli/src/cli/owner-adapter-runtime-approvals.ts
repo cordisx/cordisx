@@ -5,6 +5,7 @@ import type { OwnerAdapterPermissionProof } from './owner-adapter-permission-pro
 import { serviceRuntimeApprovalOperation } from './service-runtime-approval-operation.js'
 
 export function createOwnerAdapterRuntimeApprovals(input: {
+  readonly reviewedExecution?: import('../session-execution-review.js').SessionExecutionReviewer
   readonly proof: OwnerAdapterPermissionProof
   readonly registry: () => ServiceApprovalRegistry | undefined
 }) {
@@ -34,6 +35,8 @@ export function createOwnerAdapterRuntimeApprovals(input: {
       })
     ) return { status: 'unavailable' as const, code: 'RUNTIME_APPROVAL_UNAVAILABLE' }
     return await serviceRuntimeApprovalOperation({
+      actor: context.signal,
+      reviewedExecution: input.reviewedExecution,
       registry: input.registry(),
       operation,
       source: 'codex',

@@ -1,7 +1,14 @@
-import type { RuntimeApprovalAction } from '../runtime-approval-proof.js'
+import type { RuntimeApprovalAction, RuntimeReviewWrite } from '../runtime-approval-proof.js'
 
-type Answer = Extract<RuntimeApprovalAction, { kind: 'answer' }>
-const panels = new WeakMap<object, { readonly root: HTMLElement; readonly signal: AbortSignal }>()
+type Answer = RuntimeReviewWrite
+const panels = new WeakMap<
+  object,
+  {
+    readonly root: HTMLElement
+    readonly signal: AbortSignal
+    readonly accepts: (action: RuntimeApprovalAction) => boolean
+  }
+>()
 const buttons = new WeakMap<
   EventTarget,
   { readonly handle: object; readonly button: HTMLButtonElement; readonly action: Answer }
@@ -13,8 +20,17 @@ export function registerRuntimeApprovalPanel(
   root: HTMLElement,
   signal: AbortSignal,
 ): { handle: object; close(): void } {
+  return registerSessionReviewPanel(root, signal, action => action.kind === 'list' || action.kind === 'answer')
+}
+
+/** Only first-party dialogs register review handles. The predicate pins the displayed target and purpose. */
+export function registerSessionReviewPanel(
+  root: HTMLElement,
+  signal: AbortSignal,
+  accepts: (action: RuntimeApprovalAction) => boolean,
+) {
   const handle = Object.freeze({})
-  panels.set(handle, { root, signal })
+  panels.set(handle, { root, signal, accepts })
   return {
     handle,
     close: () => {
@@ -33,9 +49,9 @@ export function registerRuntimeApprovalButton(handle: object, button: HTMLElemen
   }
 }
 
-export function runtimeApprovalPanelCurrent(handle: object): boolean {
+export function runtimeApprovalPanelCurrent(handle: object, action?: RuntimeApprovalAction): boolean {
   const entry = panels.get(handle)
-  return entry !== undefined && entry.root.isConnected && !entry.signal.aborted
+  return entry !== undefined && entry.root.isConnected && !entry.signal.aborted && (!action || entry.accepts(action))
 }
 
 /** A decision must be the real click on the exact still-mounted Host control. */
@@ -43,7 +59,7 @@ export function consumeRuntimeApprovalClick(handle: object, event: Event | undef
   try {
     const panel = panels.get(handle)
     if (
-      !panel || !runtimeApprovalPanelCurrent(handle) || !event || event.type !== 'click' || !event.isTrusted
+      !panel || !runtimeApprovalPanelCurrent(handle, action) || !event || event.type !== 'click' || !event.isTrusted
       || used.has(event)
     ) {
       return false

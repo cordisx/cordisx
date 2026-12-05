@@ -31,7 +31,7 @@ import {
   type AgentLoopTaskLocator,
 } from '../launcher/agent-loop-authority.js'
 import type { CordisXExactProviderAdapter, CordisXPlatformAdapter } from '../renderer/platform.js'
-import { withExactProviderGeneration } from './fleet-exact-provider.js'
+import { dispatchProviderTurn, withExactProviderGeneration } from './fleet-exact-provider.js'
 import { ProviderAdapterRegistry } from '../renderer/provider-registry.js'
 import { openNativeProviders } from './fleet-native-providers.js'
 import { type CodexAppServerOptions, type CodexAppServerRpc, startLocalCodexAppServer } from './codex-app-server.js'
@@ -628,7 +628,7 @@ export class ProviderFleet implements CordisXPlatformAdapter {
   }
 
   async submitTurn(input: CordisXTurnSubmitInput): Promise<CordisXPlatformResult<CordisXTurnStart>> {
-    return await this.withSession(input.session, async adapter => await adapter.submitTurn(input))
+    return await this.withSession(input.session, async adapter => await dispatchProviderTurn(adapter, input))
   }
 
   /** Launcher-private Channel create primitive; no renderer bridge uses this path. */

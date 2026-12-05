@@ -1,3 +1,4 @@
+import { withLifecyclePollWindow } from './lifecycle-poll-window.js'
 import type { ManagerRendererLifecycleReceipt } from './lifecycle-client.js'
 
 interface Client {
@@ -12,7 +13,7 @@ class PollReconnectRequiredError extends PollTransportError {}
 
 /** A failure retires this renderer; the owner decides whether reconciliation is required. */
 export function startManagerRendererLifecyclePump(input: {
-  readonly window: Pick<Window, 'fetch'>
+  readonly window: Pick<Window, 'fetch'> & Partial<Pick<Window, 'navigator' | 'document'>>
   readonly sessionToken: string
   readonly resumeId?: string
   readonly client: Client
@@ -126,7 +127,13 @@ export function startManagerRendererLifecyclePump(input: {
       throw new Error('renderer-poll-sequence-unavailable')
     }
     const sequence = nextSequence++
-    return { sequence, result: post('/api/renderer/poll', { timeoutMs: 15_000, pollSequence: sequence }) }
+    const result = withLifecyclePollWindow(
+      input.window,
+      hasAdmitted,
+      controller.signal,
+      async timeoutMs => await post('/api/renderer/poll', { timeoutMs, pollSequence: sequence }),
+    )
+    return { sequence, result }
   }
   const canRecover = () => {
     try {
