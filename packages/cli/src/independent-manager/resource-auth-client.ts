@@ -1,3 +1,4 @@
+import { managerDocumentWorker } from './manager-document-worker.js'
 import { isManagerBrowserOrigin } from './manager-browser-origin.js'
 
 const workerScript = '/manager-resource-worker.js'
@@ -107,8 +108,11 @@ export function createManagerResourceAuthClient(input: {
   if (!isManagerBrowserOrigin(origin.origin)) {
     throw new Error('manager-resource-origin-invalid')
   }
-  const expectedUrl = new URL(workerScript, origin.origin).href
   const container = input.window.navigator.serviceWorker
+  const useDocumentWorker = container?.controller?.scriptURL === new URL(managerDocumentWorker, origin.origin).href
+  const script = useDocumentWorker ? managerDocumentWorker : workerScript
+  const scope = useDocumentWorker ? '/manager/' : '/'
+  const expectedUrl = new URL(script, origin.origin).href
   let token: string | undefined = input.sessionToken
   let disposed = false
   const nextSequence = () => {
@@ -131,14 +135,14 @@ export function createManagerResourceAuthClient(input: {
     async start(): Promise<boolean> {
       if (disposed || !container) return false
       try {
-        await withTimeout(container.register(workerScript, { scope: '/', updateViaCache: 'none' }), 5_000)
+        await withTimeout(container.register(script, { scope, updateViaCache: 'none' }), 5_000)
         const registration = await withTimeout(container.ready, 5_000)
         // A hard reload may deliberately bypass the active worker for this
         // document. Ask only the fixed same-origin worker to claim its scope;
         // binding below still requires a current authenticated server session.
         if (!container.controller) {
           const active = registration.active
-          if (!active || active.scriptURL !== expectedUrl || registration.scope !== new URL('/', origin).href) {
+          if (!active || active.scriptURL !== expectedUrl || registration.scope !== new URL(scope, origin).href) {
             return false
           }
           active.postMessage({ version: 1, kind: 'claim' })

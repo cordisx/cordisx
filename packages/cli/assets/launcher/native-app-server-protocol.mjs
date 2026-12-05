@@ -12,7 +12,12 @@ import { createNativeContinuationRecovery, prepareNativeResponsesRecovery } from
 import { withStableComputerUseCli } from './native-computer-use-config.mjs'
 import { nativeInput } from './native-app-server-input.mjs'
 import { createNativeProviderTransport } from './native-provider-transport.mjs'
-import { missingManagedProvider, nativeProviderFailure } from './native-provider-errors.mjs'
+import {
+  missingManagedProvider,
+  nativeAdmissionError,
+  nativeProviderFailure,
+  unmarkedAdmissionError,
+} from './native-provider-errors.mjs'
 import { preparedSwitchResumeSucceeded, reconcileNativeSwitch, switchNativeThread } from './native-thread-switch.mjs'
 import { createNativeProviderContinuation, dispatchNativeSelectionMutation } from './native-provider-continuation.mjs'
 import { inheritNativeFork } from './native-session-fork.mjs'
@@ -455,22 +460,17 @@ async function forwardPrepared(line, tracking) {
               ? { providerId: params.config.model_provider }
               : {}),
           }),
-      )
-      if (allowed !== true) {
-        await write(process.stdout, {
-          id: message.id,
-          error: { code: -32000, message: 'Remote provider requires a current, exact Send authorization.' },
-        })
+      ).catch(() => 'provider-unavailable')
+      const admissionError = unmarkedAdmissionError(allowed)
+      if (admissionError) {
+        await write(process.stdout, { id: message.id, error: nativeAdmissionError(admissionError) })
         return
       }
     }
     if (message?.method === 'turn/start' && firstTurns.has(params?.threadId)) {
       await write(process.stdout, {
         id: message.id,
-        error: {
-          code: -32000,
-          message: 'Managed first turn is missing its Send association. Original request was not sent.',
-        },
+        error: nativeAdmissionError('CX-SEND-ADMISSION'),
       })
       return
     }
@@ -965,6 +965,7 @@ readLines(control, line => {
   if (dispatchNativeRecoveryAccount(message, { nativeCall, write, control, stop })) return
   if (
     dispatchNativeBridgeRequest(message, {
+      controlCall,
       object,
       logicalWriteFence,
       uncertainSwitches,

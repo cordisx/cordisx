@@ -658,7 +658,10 @@ it('authenticates once and admits the existing runtime after synchronizing its a
     for (const [path, options] of test.fetch.mock.calls) {
       expect(path).not.toContain(sessionToken)
       expect(String(options.body)).not.toContain(sessionToken)
-      if (path !== '/api/session') {
+      if (path === '/api/dev/revision') {
+        expect(options.credentials).toBe('omit')
+        expect(options.headers).toBeUndefined()
+      } else if (path !== '/api/session') {
         expect(options.headers).toMatchObject({ authorization: `Bearer ${sessionToken}` })
       }
     }

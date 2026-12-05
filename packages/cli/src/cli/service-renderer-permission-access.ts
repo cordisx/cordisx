@@ -337,7 +337,7 @@ export class ServiceRendererPermissionAccess {
       ...handoff,
       run: async <T>(action: () => Promise<T>): Promise<T> =>
         await handoff.run(async () => {
-          this.runtimeOnceGrants.invalidateForPolicyMutation()
+          this.runtimeOnceGrants.invalidateForPolicyMutation(updates)
           return await action()
         }),
     }

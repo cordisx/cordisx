@@ -53,6 +53,7 @@ import {
   type ActiveBinding,
   bindingKey,
   type Confirmation,
+  nativeOperationLifetimes,
   type PreparedBase,
   type PreparedOperation,
   type PreparedThreadResume,
@@ -64,21 +65,11 @@ import {
   validText,
 } from './native-submission-records.js'
 
-const DEFAULT_OPERATION_TTL_MS = 120_000
-const DEFAULT_CONFIRMATION_TTL_MS = 300_000
-
 /** Host-only, target-scoped, non-persistent native submission authority. */
 export function createNativeSubmissionController(
   options: NativeSubmissionControllerOptions,
 ): NativeSubmissionController {
-  const operationTtlMs = options.operationTtlMs ?? DEFAULT_OPERATION_TTL_MS
-  const confirmationTtlMs = options.confirmationTtlMs ?? DEFAULT_CONFIRMATION_TTL_MS
-  if (!Number.isSafeInteger(operationTtlMs) || operationTtlMs < 1 || operationTtlMs > 600_000) {
-    throw new Error('native submission operation TTL is invalid')
-  }
-  if (!Number.isSafeInteger(confirmationTtlMs) || confirmationTtlMs < 1 || confirmationTtlMs > 3_600_000) {
-    throw new Error('native submission confirmation TTL is invalid')
-  }
+  const { operationTtlMs, confirmationTtlMs } = nativeOperationLifetimes(options)
   const now = options.now ?? Date.now
   const validSelection = (selection: NativeProviderSelection) => validNativeSubmissionSelection(options, selection)
   const createId = options.createId ?? randomUUID
@@ -468,6 +459,13 @@ export function createNativeSubmissionController(
           }
         }
         if (options.providerSource?.(snapshot.effective.providerId) === 'remote') {
+          // An unclassified composer action cannot consume a credential for an ordinary turn.
+          if (
+            action.intent === 'unknown-submission' || action.intent === 'edit-retry'
+            || action.intent === 'non-submission'
+          ) {
+            return { kind: 'reject', reason: 'unsupported-submission-intent' }
+          }
           if (
             !await traceNativeHostStep('provider-selection', validSelection(snapshot.effective))
             || !await traceNativeHostStep('native-scope', options.runtime.revalidate(scope, true))

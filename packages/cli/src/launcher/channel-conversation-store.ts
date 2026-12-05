@@ -1,5 +1,6 @@
 import { parseChannelTaskRecords } from './channel-task-records.js'
 import { isChannelExternalSession, parseChannelExternalRecords } from './channel-external-records.js'
+import { type PlatformAcpSourceFence, validatePlatformAcpSourceFences } from './platform-acp-source-fence.js'
 import { channelRuntimeStoreVersion } from './channel-runtime-store-version.js'
 import { parseChannelRuntimeSwitches } from './channel-runtime-switch-records.js'
 import { taskProviderDestination } from './channel-task-provider-reference.js'
@@ -158,7 +159,7 @@ export interface ChannelConversationJob {
 }
 export interface ChannelConversationState {
   readonly contract: 'cordisx.channel-conversation-store/v1'
-  schemaVersion: 1 | 2 | 3 | 4 | 5 | 6
+  schemaVersion: 1 | 2 | 3 | 4 | 5 | 6 | 7
   revision: number
   policyRevision: number
   policy: ChannelConversationPolicy
@@ -182,6 +183,7 @@ export interface ChannelConversationState {
   liveTakeovers: Record<string, import('./channel-live-takeover.js').LiveTakeoverIntent>
   externalSessions?: Record<string, import('./channel-external-records.js').ChannelExternalSession>
   externalTurns?: Record<string, import('./channel-external-records.js').ChannelExternalTurn>
+  platformContinuationSourceFencesV1?: Record<string, PlatformAcpSourceFence>
   runtimeSwitches?: Record<string, import('./channel-runtime-switch-records.js').ChannelRuntimeSwitchRecord>
   logicalContinuations?: LogicalContinuationState
 }
@@ -250,7 +252,7 @@ export class ChannelConversationStore {
     try {
       const parsed = JSON.parse(await readFile(file, 'utf8')) as ChannelConversationState
       if (
-        parsed.contract !== value.contract || ![1, 2, 3, 4, 5, 6].includes(parsed.schemaVersion)
+        parsed.contract !== value.contract || !([1, 2, 3, 4, 5, 6].includes(parsed.schemaVersion) || platformAgy && parsed.schemaVersion === 7)
         || !Number.isSafeInteger(parsed.revision)
         || !Number.isSafeInteger(parsed.nextSequence) || typeof parsed.inputCursor !== 'string'
         || !parsed.bindings || !parsed.inputs || !parsed.jobs
@@ -286,6 +288,7 @@ export class ChannelConversationStore {
           parseChannelExternalRecords(parsed.externalSessions, parsed.externalTurns, storedVersion, platformAgy),
         )
       }
+      validatePlatformAcpSourceFences(parsed, platformAgy)
       if (!parsed.liveTakeovers || typeof parsed.liveTakeovers !== 'object' || Array.isArray(parsed.liveTakeovers)) {
         throw new Error('INVALID_LIVE_TAKEOVER_STORE')
       }

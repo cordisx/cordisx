@@ -2,7 +2,7 @@ import { type CSSProperties, useEffect, useRef, useState } from 'react'
 
 const clamp = (value: number) => Math.max(0, Math.min(1, value))
 
-export function ProviderReasoningSlider({ efforts, value, disabled, pending, fast, label, labelFor, commit }: {
+export function ProviderReasoningSlider({ efforts, value, disabled, pending, fast, label, labelFor, commit, className }: {
   readonly efforts: readonly string[]
   readonly value: string | undefined
   readonly disabled: boolean
@@ -10,7 +10,8 @@ export function ProviderReasoningSlider({ efforts, value, disabled, pending, fas
   readonly fast: boolean
   readonly label: string
   readonly labelFor: (effort?: string) => string
-  readonly commit: (effort: string) => Promise<void>
+  readonly commit: (effort: string) => void | Promise<void>
+  readonly className?: string
 }) {
   const [draft, setDraft] = useState<string>()
   const [dragProgress, setDragProgress] = useState<number>()
@@ -35,7 +36,10 @@ export function ProviderReasoningSlider({ efforts, value, disabled, pending, fas
   const activeMark = maximum === 0 ? 0 : Math.round(visualProgress * maximum)
   const unavailable = disabled || efforts.length < 2
   const hot = !unavailable && !pending && fast
-  const particlesEnabled = !unavailable && !pending && (fast || activeMark >= efforts.length - 2)
+  const activeEffort = efforts[activeMark]
+  const particleThreshold = efforts.length <= 2 ? 1 : efforts.length - 2
+  const particlesEnabled = !unavailable && !pending
+    && (fast || (activeEffort !== '' && activeMark >= particleThreshold))
   const peak = visualProgress === 1
   const effortsKey = efforts.join('\0')
   particleFlowEnabled.current = particlesEnabled
@@ -165,7 +169,7 @@ export function ProviderReasoningSlider({ efforts, value, disabled, pending, fas
     draftRef.current = undefined
     if (!disabled && !pending && !committing.current && next !== undefined && next !== value) {
       committing.current = true
-      void commit(next).finally(() => {
+      void Promise.resolve(commit(next)).finally(() => {
         committing.current = false
         setDraft(undefined)
       })
@@ -173,7 +177,7 @@ export function ProviderReasoningSlider({ efforts, value, disabled, pending, fas
   }
   return (
     <div
-      className="cxmp-reasoning"
+      className={className ? `cxmp-reasoning ${className}` : 'cxmp-reasoning'}
       data-dragging={dragProgress === undefined ? undefined : 'true'}
       data-disabled={unavailable || undefined}
       data-hot={hot || undefined}

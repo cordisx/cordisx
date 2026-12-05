@@ -3,6 +3,226 @@ import os from 'node:os'
 import path from 'node:path'
 import { expect, it, vi } from 'vitest'
 import { createServiceCodexPlatform } from '../packages/cli/src/cli/service-codex-platform.js'
+import { LocalAcpProvider } from '../packages/cli/src/providers/local-acp-provider.js'
+
+it('routes platform-owned ACP sessions independently of Channel sessions with the same ID format', async () => {
+  const directory = await mkdtemp(path.join(os.tmpdir(), 'cx-service-acp-routing-'))
+  const localRef = { providerId: 'agy-local', remoteSessionId: 'cx-acp-00000000-0000-0000-0000-000000000001' }
+  const channelRef = { providerId: 'agy-local', remoteSessionId: 'cx-acp-00000000-0000-0000-0000-000000000002' }
+  const summary = (ref: typeof localRef) => ({
+    contract: 'cordisx.platform-session/v1' as const,
+    schemaVersion: 1 as const,
+    ref,
+    hostId: 'agy-local',
+    model: { providerId: ref.providerId, modelId: 'gemini' },
+    cwd: directory,
+    state: 'active' as const,
+  })
+  const localRead = vi.fn(async () => ({ ok: true as const, value: { ...summary(localRef), turns: [] } }))
+  const localSubmit = vi.fn(async () => ({ ok: true as const, value: { turnId: 'local-turn' } }))
+  const local = {
+    providerId: 'agy-local',
+    generation: 'local-generation',
+    listModels: async () => ({
+      ok: true as const,
+      value: [{
+        contract: 'cordisx.platform-model/v1' as const,
+        schemaVersion: 1 as const,
+        ref: { providerId: 'agy-local', modelId: 'gemini' },
+        hostId: 'agy-local',
+        label: 'Gemini',
+      }],
+    }),
+    listSessions: async () => ({ ok: true as const, value: { sessions: [summary(localRef)] } }),
+    readSession: localRead,
+    createSession: async () => ({ ok: true as const, value: summary(localRef) }),
+    submitTurn: localSubmit,
+    close: async () => {},
+  }
+  const opened = vi.spyOn(LocalAcpProvider, 'open').mockResolvedValue(local as never)
+  const channelSubmit = vi.fn(async () => ({ ok: true as const, value: { turnId: 'channel-turn' } }))
+  const owner = {
+    externalTaskSummaries: () => [summary(channelRef)],
+    externalTaskRead: async () => ({ ...summary(channelRef), turns: [] }),
+    externalTaskSubmit: channelSubmit,
+  }
+  const platform = createServiceCodexPlatform({
+    backend: {
+      models: async () => ({ providers: [{ providerId: 'codex', models: [{ id: 'gpt', label: 'GPT' }] }] }),
+      nativeRequest: vi.fn(async () => ({ data: [], nextCursor: null })) as never,
+    },
+    stateDirectory: directory,
+    generation: 'owner',
+    localRuntime: {
+      kind: 'local-acp',
+      id: 'agy-local',
+      displayName: 'AGY',
+      enabled: true,
+      stateDirectory: directory,
+    },
+    externalTasks: () => owner,
+  })
+  const fence = { source: 'web' as const, isCurrent: () => true }
+  try {
+    expect(await platform.listModels({})).toMatchObject({
+      ok: true,
+      value: { providerIds: ['codex'] },
+    })
+    expect(await platform.listRuntimeTargets!()).toMatchObject({
+      ok: true,
+      value: { targets: expect.arrayContaining([
+        expect.objectContaining({ runtimeId: 'codex', serviceId: 'codex' }),
+        expect.objectContaining({ runtimeId: 'agy', serviceId: 'native:agy' }),
+      ]) },
+    })
+    expect(await platform.listTasks({})).toMatchObject({
+      ok: true,
+      value: {
+        sessions: expect.arrayContaining([
+          expect.objectContaining({ ref: localRef }),
+          expect.objectContaining({ ref: channelRef }),
+        ]),
+      },
+    })
+    expect(await platform.readTask({ session: localRef })).toMatchObject({ ok: true, value: { ref: localRef } })
+    expect(await platform.submitTurn({ session: localRef, message: 'local' }, fence)).toMatchObject({
+      ok: true,
+      value: { turnId: 'local-turn' },
+    })
+    expect(await platform.submitTurn({ session: channelRef, message: 'channel' }, fence)).toMatchObject({
+      ok: true,
+      value: { turnId: 'channel-turn' },
+    })
+    expect(
+      await platform.withExactProviderGeneration!(
+        'agy-local',
+        async adapter => await adapter.submitTurn({ session: localRef, message: 'exact' }, fence),
+      ),
+    ).toMatchObject({ ok: true, value: { turnId: 'local-turn' } })
+    expect(localRead).toHaveBeenCalledTimes(1)
+    expect(localSubmit).toHaveBeenCalledTimes(2)
+    expect(channelSubmit).toHaveBeenCalledTimes(1)
+  } finally {
+    await platform.close()
+    opened.mockRestore()
+    await rm(directory, { recursive: true, force: true })
+  }
+})
+
+it('does not hide Codex models when optional AGY discovery fails', async () => {
+  const directory = await mkdtemp(path.join(os.tmpdir(), 'cx-service-acp-unavailable-'))
+  const opened = vi.spyOn(LocalAcpProvider, 'open').mockResolvedValue({
+    providerId: 'agy-local',
+    generation: 'local-generation',
+    listModels: async () => ({ ok: false, error: { code: 'adapter-unavailable', message: 'unavailable' } }),
+    close: async () => {},
+  } as never)
+  const platform = createServiceCodexPlatform({
+    backend: {
+      models: async () => ({ providers: [{ providerId: 'codex', models: [{ id: 'gpt', label: 'GPT' }] }] }),
+      nativeRequest: vi.fn() as never,
+    },
+    stateDirectory: directory,
+    generation: 'owner',
+    localRuntime: {
+      kind: 'local-acp',
+      id: 'agy-local',
+      displayName: 'AGY',
+      enabled: true,
+      stateDirectory: directory,
+    },
+  })
+  try {
+    expect(await platform.listModels({})).toMatchObject({
+      ok: true,
+      value: { providerIds: ['codex'], models: [{ ref: { providerId: 'codex', modelId: 'gpt' } }] },
+    })
+    expect(await platform.listModels({ providerIds: ['agy-local'] })).toMatchObject({ ok: false })
+    expect(await platform.listRuntimeTargets!()).toMatchObject({
+      ok: true, value: { targets: [expect.objectContaining({ runtimeId: 'codex' })] },
+    })
+  } finally {
+    await platform.close()
+    opened.mockRestore()
+    await rm(directory, { recursive: true, force: true })
+  }
+})
+
+it('keeps Codex available if the optional AGY owner cannot start', async () => {
+  const directory = await mkdtemp(path.join(os.tmpdir(), 'cx-service-acp-open-failed-'))
+  const opened = vi.spyOn(LocalAcpProvider, 'open').mockRejectedValue(new Error('runtime unavailable'))
+  const platform = createServiceCodexPlatform({
+    backend: {
+      models: async () => ({ providers: [{ providerId: 'codex', models: [{ id: 'gpt', label: 'GPT' }] }] }),
+      nativeRequest: vi.fn(async () => ({ data: [], nextCursor: null })) as never,
+    },
+    stateDirectory: directory,
+    generation: 'owner',
+    localRuntime: {
+      kind: 'local-acp',
+      id: 'agy-local',
+      displayName: 'AGY',
+      enabled: true,
+      stateDirectory: directory,
+    },
+  })
+  try {
+    expect(await platform.listModels({})).toMatchObject({ ok: true, value: { providerIds: ['codex'] } })
+    expect(await platform.listTasks({})).toMatchObject({ ok: true, value: { sessions: [] } })
+  } finally {
+    await platform.close()
+    opened.mockRestore()
+    await rm(directory, { recursive: true, force: true })
+  }
+})
+
+it('keeps an existing Channel task readable when the Codex backend is unavailable', async () => {
+  const directory = await mkdtemp(path.join(os.tmpdir(), 'cx-service-acp-offline-'))
+  const ref = { providerId: 'agy-local', remoteSessionId: 'cx-acp-00000000-0000-0000-0000-000000000003' }
+  const summary = {
+    contract: 'cordisx.platform-session/v1' as const,
+    schemaVersion: 1 as const,
+    ref,
+    hostId: 'channel-agy',
+    model: { providerId: 'agy-local', modelId: 'gemini' },
+    cwd: directory,
+    state: 'active' as const,
+  }
+  const owner = {
+    externalTaskSummaries: () => [summary],
+    externalTaskRead: async () => ({ ...summary, turns: [] }),
+  }
+  const platform = createServiceCodexPlatform({
+    backend: {
+      models: async () => {
+        throw new Error('offline')
+      },
+      nativeRequest: vi.fn() as never,
+    },
+    stateDirectory: directory,
+    generation: 'owner',
+    localRuntime: {
+      kind: 'local-acp',
+      id: 'agy-local',
+      displayName: 'AGY',
+      enabled: true,
+      stateDirectory: directory,
+    },
+    externalTasks: () => owner,
+  })
+  try {
+    expect(await platform.readTask({ session: ref })).toMatchObject({ ok: true, value: { ref } })
+    expect(
+      await platform.withExactProviderGeneration!(
+        'agy-local',
+        async adapter => await adapter.readTask({ session: ref }),
+      ),
+    ).toMatchObject({ ok: true, value: { ref } })
+  } finally {
+    await platform.close()
+    await rm(directory, { recursive: true, force: true })
+  }
+})
 
 it('routes task operations through the Channel-owned backend without starting another runtime', async () => {
   const directory = await mkdtemp(path.join(os.tmpdir(), 'cx-service-platform-'))

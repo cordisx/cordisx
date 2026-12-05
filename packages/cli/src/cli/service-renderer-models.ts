@@ -68,8 +68,8 @@ export function createServiceRendererModels(input: {
       const digest = principal.kind === 'candidate' ? principal.digest : evidence!.digest
       const version = principal.kind === 'candidate' ? principal.version : evidence!.artifact.version
       return {
-        // Candidate reads run inside the lifecycle fence; the HTTP transport never retries either mode.
-        mode: principal.kind === 'candidate' ? 'read' : 'write',
+        mode: 'read',
+        ...(principal.kind === 'candidate' ? {} : { requiresIdleMutationFence: true as const }),
         channelConfigurationIndependent: true,
         dispatch: async () => {
           try {

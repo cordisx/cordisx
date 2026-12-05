@@ -64,6 +64,7 @@ export const BRIDGE_REASONS = [
   'claude-plugin-unavailable',
   'timeout',
   'turn-failed',
+  'turn-delivery-unknown',
   'session-not-started',
   'claude-code-missing',
   'claude-did-not-start',
@@ -184,6 +185,10 @@ const BRIDGE_REASON_GUIDE: Readonly<
   'timeout': {
     retryable: true,
     howToContinue: 'Claude did not answer in time; call check_operation with the operationId, or call again.',
+  },
+  'turn-delivery-unknown': {
+    retryable: false,
+    howToContinue: 'Inspect the target session history and the recorded operation before starting another turn.',
   },
   'turn-failed': {
     retryable: true,

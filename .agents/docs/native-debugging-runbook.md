@@ -5,6 +5,32 @@ checks that resolve the observed failure; this is not an additional delivery
 gate. The September 2026 incidents included experimental Shell and CLI
 candidates, so their fixes are not assertions about a published release.
 
+## Diagnose an interrupted native Send
+
+Check the running desktop's version and PID with `cordisx status codex default --json`. The CLI version on `PATH` may differ. Inspect the affected conversation with `cordisx logs codex default --thread <thread-id> --json`. Compare the renderer's `composer-submit` and `submission-prepare` against the intermediary's `model-issued`, acceptance, and completion. Host preparation establishes a precondition, while the intermediary records dispatch separately. Check for journal truncation and evidence gaps before deciding whether another send is safe.
+
+Candidates with structured send diagnostics record a `submission-refusal` on the same renderer request reference, and the notification and journal share a common code. `CX-SEND-INTENT` can also carry a fixed structural outcome, such as `prompt-override`, `queue-edit`, or `thread-identity-mismatch`. No prompt, replacement text, or credential belongs in that field. Older builds may report only `method=unknown`, which covers multiple input shapes and cannot identify a specific one retrospectively.
+
+| Code | What to check |
+| --- | --- |
+| `CX-SEND-BUSY`, `CX-SEND-READ-TIMEOUT` | Let the active operation or catalog read settle before another attempt. |
+| `CX-SEND-PROJECTION`, `CX-SEND-SYNC` | Check whether the current thread and its model selection have finished loading and synchronizing. |
+| `CX-SEND-SCOPE`, `CX-SEND-MODEL` | Recheck the active thread, input, and selected model or effort. |
+| `CX-SEND-ADMISSION`, `CX-SEND-INTENT` | Confirm that the current input uses a supported submit action. Each send requires its own current grant. |
+| `CX-SEND-PROVIDER`, `CX-SEND-SWITCH` | Inspect provider preparation or the requested switch, and preserve the draft when the target cannot be used. |
+| `CX-SEND-CONFIRM`, `CX-SEND-UNKNOWN` | Reconcile the native history and current selection before retrying. Do not replay automatically. |
+| `CX-SEND-EXACT-AUTH` | The Host could not associate this submission with the active provider’s send context. Check the operation and connection before involving the user. |
+
+For a cross-chat tool, inspect the existing `integration_status` operation. A missing bridge binding, an unmarked RPC refusal, and a renderer preflight failure occur at distinct boundaries. Starting another provider or changing a stored grant cannot supply a missing per-request authorization. A service-attached desktop may expose model selection without owning the legacy agent bridge.
+
+Preserve the draft and original operation ID on a pre-dispatch refusal. Check the caller, target, active provider owner and connection using bounded diagnostics. Treat a missing per-request association as a Host integration failure. Ask for a permission decision only when the permission owner explicitly reports an absent, expired or insufficient grant.
+
+If the connection fails after dispatch without an acknowledgement, inspect the same target, operation receipt and native turn. Keep the outcome uncertain until readback identifies the operation. Never generate a new operation ID automatically. Record the code and request reference, and exclude input text and credentials.
+
+Use a disposable native conversation to test the first turn, a second turn after completion, focus-refresh overlap, and edits to queued or sent messages. Check user and assistant items, as well as delivery evidence, separately. Preserve production drafts and avoid resending any uncertain operation. If an edited input disappears, verify both the native history and dispatch evidence before recording success.
+
+When a desktop button appears to time out, inspect both the renderer and the actual native window, as a connected debug socket and a mounted editor can coexist with a hidden document or a locked desktop. Before submitting, verify the target session, a visible foreground composer, an idle turn, and the exact draft. Record timestamps before and after each native input step without logging its text, and keep in mind that a pointer or transport acknowledgment establishes only an input event, not delivery. Compare the operation against a new native turn and its matching user item; if dispatch is uncertain, preserve the draft and receipt rather than clicking again automatically. During a screen lock, wait for a normal unlock before interacting with the desktop.
+
 ## Debug the Codex App with CordisX CDP
 
 When debugging the Codex App, use the authorized CordisX CDP/debug channel rather

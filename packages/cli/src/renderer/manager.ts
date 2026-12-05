@@ -84,6 +84,8 @@ export type ManagerPluginStatus =
   | 'rollback-failed'
 
 export interface ManagerPluginSnapshot {
+  /** Host-issued opaque locator for deep links across fresh standalone renderers. */
+  readonly navigationSourceKey?: string
   readonly id: string
   readonly source: string
   readonly name: string
@@ -392,6 +394,8 @@ export interface ManagerModel {
     container: HTMLElement,
     navigation: {
       readonly navigate: (reference: CordisXRouteReference) => Promise<void>
+      readonly sourceKey?: string
+      readonly link?: (reference: CordisXRouteReference) => string | undefined
       readonly back: () => Promise<void>
       readonly headerActions?: HTMLElement
     },

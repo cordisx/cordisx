@@ -1,3 +1,4 @@
+import { platformObservation } from '../platform-observation.js'
 import { isRendererManagementRead } from '../management/renderer-operation-mode.js'
 import { MANAGER_DOCUMENT_REQUEST_BYTES, MANAGER_RENDERER_BINDING_WIRE_BYTES } from './owner-document-limits.js'
 
@@ -43,14 +44,14 @@ const MAX_BUSY_READ_WAIT_MS = 3_000
 // in bytes, before dispatching to the owner.
 const MAX_WIRE_BYTES = 1_048_576
 
-async function yieldObservation(signal: AbortSignal): Promise<void> {
+async function yieldObservation(signal: AbortSignal, milliseconds = 100): Promise<void> {
   if (signal.aborted) throw new Error('independent-host-session-revoked')
   await new Promise<void>((resolve, reject) => {
     const finish = () => {
       signal.removeEventListener('abort', abort)
       resolve()
     }
-    const timer = setTimeout(finish, 100)
+    const timer = setTimeout(finish, milliseconds)
     const abort = () => {
       clearTimeout(timer)
       signal.removeEventListener('abort', abort)
@@ -110,6 +111,7 @@ export function installIndependentHostBindings(input: {
   canResume(): boolean
   canQuiesce(): boolean
   canRecoverAfterTransport(): boolean
+  canReloadForDevelopment(): boolean
   hasUncertainWrite(): boolean
 } {
   if (!/^[a-f0-9]{64}$/u.test(input.sessionToken)) throw new Error('independent-host-session-invalid')
@@ -203,6 +205,7 @@ export function installIndependentHostBindings(input: {
             && (operation as { kind?: unknown }).kind === 'migrate-legacy-sources',
         readOnly: (() => {
           const envelope = JSON.parse(payload) as { operation?: unknown }
+          if (platformObservation(channel, envelope.operation)) return true
           if (channel === 'model-services') return envelope.operation === 'read'
           if (channel === 'native-catalog') return envelope.operation === 'read'
           if (channel === 'permission-history') return true
@@ -263,10 +266,15 @@ export function installIndependentHostBindings(input: {
         if (controller.signal.aborted) throw new Error('independent-host-session-revoked')
         request.dispatched = true
         const retryDeadline = Date.now() + MAX_BUSY_READ_WAIT_MS
+        let observationDelay = 75
         for (;;) {
           const response = await input.window.fetch('/api/renderer/binding', {
             method: 'POST',
-            headers: { 'content-type': 'application/json', authorization: `Bearer ${input.sessionToken}` },
+            headers: {
+              'content-type': 'application/json',
+              authorization: `Bearer ${input.sessionToken}`,
+              ...(observationWait ? { prefer: 'respond-async' } : {}),
+            },
             body,
             cache: 'no-store',
             credentials: 'omit',
@@ -311,7 +319,12 @@ export function installIndependentHostBindings(input: {
           if (status?.status !== 'pending' || Object.keys(status).length !== 1) {
             throw new Error('independent-host-response-invalid')
           }
-          await yieldObservation(controller.signal)
+          if (response.headers.get('preference-applied') === 'respond-async') {
+            await yieldObservation(controller.signal, observationDelay)
+            observationDelay = Math.min(observationDelay * 2, 750)
+          } else {
+            await yieldObservation(controller.signal)
+          }
         }
       }).then(async response => {
         if (response.status === 401 && !closed) {
@@ -350,6 +363,8 @@ export function installIndependentHostBindings(input: {
     canQuiesce: () => safe(false),
     canRecoverAfterTransport: () =>
       !closed && !uncertainNavigationWrite && [...pending.values()].every(item => item.readOnly || !item.dispatched),
+    canReloadForDevelopment: () =>
+      !closed && !uncertainNavigationWrite && [...pending.values()].every(item => item.readOnly),
     hasUncertainWrite: () => uncertainNavigationWrite,
   })
 }

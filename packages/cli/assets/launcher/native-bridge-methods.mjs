@@ -1,3 +1,5 @@
+import { unmarkedAdmissionError } from './native-provider-errors.mjs'
+
 /** Only these native methods are available to the authenticated Host bridge. */
 export const BRIDGE_NATIVE_METHODS = new Set([
   'model/list',
@@ -57,7 +59,10 @@ export function dispatchNativeIdle(message, { nativeCall, write, control, stop }
 
 /** Only authenticated Host requests enter this bridge; validate their native scope again. */
 export function dispatchNativeBridgeRequest(message, ports) {
-  if (!['native-request', 'native-create-fenced'].includes(message.type) || typeof message.id !== 'string') return false
+  if (
+    !['native-request', 'native-create-fenced', 'native-delegated-turn'].includes(message.type)
+    || typeof message.id !== 'string'
+  ) return false
   const {
     object,
     logicalWriteFence,
@@ -73,6 +78,9 @@ export function dispatchNativeBridgeRequest(message, ports) {
   const params = object(message.params)
   if (
     !BRIDGE_NATIVE_METHODS.has(message.method) || params === undefined
+    || message.type === 'native-delegated-turn' && (!['turn/start', 'turn/steer'].includes(message.method)
+        || typeof params.threadId !== 'string' || !params.threadId
+        || message.configuredProviderOverrides !== undefined || message.logicalFenceLease !== undefined)
     || message.type === 'native-create-fenced' && !['thread/start', 'thread/fork'].includes(message.method)
     || message.type === 'native-create-fenced'
       && (!logicalWriteFence.owns(message.logicalSourceThreadId, message.logicalFenceLease)
@@ -80,6 +88,13 @@ export function dispatchNativeBridgeRequest(message, ports) {
   ) {
     void write(control, { id: message.id, ok: false }).catch(stop)
     return true
+  }
+  if (message.type === 'native-delegated-turn') {
+    const blocked = delegatedSwitchRefusal(params.threadId, ports)
+    if (blocked) {
+      void write(control, { id: message.id, ok: true, value: blocked }).catch(stop)
+      return true
+    }
   }
   if (uncertainSwitches.has(params.threadId) && ['turn/start', 'turn/steer'].includes(message.method)) {
     void write(control, { id: message.id, ok: false, reason: 'provider-switch-reconciliation-required' }).catch(stop)
@@ -94,14 +109,18 @@ export function dispatchNativeBridgeRequest(message, ports) {
   }
   const overrides = object(message.configuredProviderOverrides)
   const request = overrides ? { ...params, config: configuredOverrides(object(params.config), overrides) } : params
-  void nativeCall(
-    message.method,
-    request,
-    message.logicalFenceLease,
-    message.type === 'native-create-fenced',
-    message.logicalSourceThreadId,
-  )
-    .then(value => write(control, { id: message.id, ok: true, value }))
+  const dispatch = () =>
+    nativeCall(
+      message.method,
+      request,
+      message.logicalFenceLease,
+      message.type === 'native-create-fenced',
+      message.logicalSourceThreadId,
+    )
+  const result = message.type === 'native-delegated-turn'
+    ? authorizeDelegatedTurn(message, ports, dispatch)
+    : dispatch()
+  void result.then(value => write(control, { id: message.id, ok: true, value }))
     .catch(error => {
       const native = error?.nativeError
       const expected = params.expectedTurnId
@@ -122,4 +141,25 @@ export function dispatchNativeBridgeRequest(message, ports) {
       ).catch(stop)
     })
   return true
+}
+
+/** A source label is attribution. Admission comes from the same Host policy as the native composer. */
+async function authorizeDelegatedTurn(message, ports, dispatch) {
+  const p = message.params
+  const providerId = typeof p.modelProvider === 'string' ? p.modelProvider : p.config?.model_provider
+  const allowed = await ports.controlCall('unmarked-provider', {
+    threadId: p.threadId,
+    ...(typeof providerId === 'string' ? { providerId } : {}),
+  }).catch(() => 'provider-unavailable')
+  const error = unmarkedAdmissionError(allowed)
+  if (error) return { cordisxSendRejected: error }
+  const blocked = delegatedSwitchRefusal(p.threadId, ports)
+  return blocked ?? await dispatch()
+}
+
+function delegatedSwitchRefusal(threadId, ports) {
+  if (ports.uncertainSwitches.has(threadId)) return { cordisxSendRejected: 'CX-SEND-CONFIRM' }
+  if (ports.switching?.has(threadId) || ports.recoveringTurns?.has(threadId)) {
+    return { cordisxSendRejected: 'CX-SEND-BUSY' }
+  }
 }

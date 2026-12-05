@@ -1,3 +1,4 @@
+import type { PluginPackageReadbackProof } from './plugin-package-readback-proof.js'
 import { readPluginDocuments } from './plugin-documents.js'
 import {
   parsePluginDocumentPayload,
@@ -313,6 +314,7 @@ async function buildArtifact(root: string, entry: string): Promise<{
       ...common,
     }),
     build({
+      absWorkingDir: root,
       stdin: {
         contents: `import * as pluginModule from ${
           JSON.stringify(specifier)
@@ -321,11 +323,9 @@ async function buildArtifact(root: string, entry: string): Promise<{
         sourcefile: 'cordisx-plugin-generation.ts',
       },
       format: 'iife',
-      // esbuild's readable IIFE output annotates bundled modules with paths that
-      // are relative to the process cwd, so the same package staged in two
-      // directories would otherwise acquire different bytes and digests. Let
-      // esbuild remove only syntactic whitespace/comments; unlike a text
-      // post-processor this cannot rewrite strings, regexes, or source content.
+      // Use the package root as esbuild's working directory above so generated
+      // module identifiers do not contain the temporary staging path. Remove
+      // syntactic whitespace/comments without rewriting source content.
       minifyWhitespace: true,
       ...common,
     }),
@@ -770,6 +770,7 @@ export async function stageLocalPluginPackage(homeDir: string, sourceDirectory: 
 export async function loadStagedPluginPackage(
   homeDir: string,
   digest: `sha256:${string}`,
+  proof?: PluginPackageReadbackProof,
 ): Promise<StagedPluginPackage> {
   const directory = packageDirectory(homeDir, digest)
   const serviceModules = await readStoredServiceModules(directory)
@@ -793,24 +794,23 @@ export async function loadStagedPluginPackage(
     }),
     readStoredManagedServicePackageResources(directory, serviceModules),
     readOptionalFile(path.join(directory, 'entity-templates.json')),
-    readStoredBrowserArtifact(path.join(directory, 'browser')),
+    readStoredBrowserArtifact(path.join(directory, 'browser'), proof),
     readStoredPluginDocumentText(directory),
     readOptionalFile(path.join(directory, 'agent-tools.json')),
   ])
-  if (
-    artifactDigest(
-      manifestText,
-      moduleSource,
-      artifactSource,
-      serviceModules,
-      managedServiceResources,
-      entityTemplatesText,
-      browserArtifact,
-      documentsText,
-      agentToolsText,
-    )
-      !== digest
-  ) {
+  const inputs: Parameters<typeof artifactDigest> = [
+    manifestText,
+    moduleSource,
+    artifactSource,
+    serviceModules,
+    managedServiceResources,
+    entityTemplatesText,
+    browserArtifact,
+    documentsText,
+    agentToolsText,
+  ]
+  const acceptProof = proof?.verify(digest, inputs)
+  if (proof ? !acceptProof : artifactDigest(...inputs) !== digest) {
     throw new Error('plugin package failed integrity readback')
   }
   await repairManagedServiceResourceModes(directory, managedServiceResources)
@@ -879,7 +879,7 @@ export async function loadStagedPluginPackage(
     artifactIntegrity = integrity as `sha256:${string}`
   }
   const hex = digest.slice('sha256:'.length)
-  return {
+  const staged: StagedPluginPackage = {
     manifest,
     digest,
     ...(artifactIntegrity === undefined ? {} : { artifactIntegrity }),
@@ -894,6 +894,8 @@ export async function loadStagedPluginPackage(
     ...(readme === undefined ? {} : { readme }),
     identitySource: manifest.canonicalSource ?? `file:///cordisx-store/sha256/${hex}/entry.js`,
   }
+  acceptProof?.()
+  return staged
 }
 
 function immutableEntityTemplates(value: readonly EntityTemplatePayload[]): readonly EntityTemplatePayload[] {

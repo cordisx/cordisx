@@ -1,4 +1,5 @@
-import type { CordisXCreationSettingsV1, HostMcpReviewEntry } from '../platform-creation-settings.js'
+import type { CordisXCreationSettings, HostMcpReviewEntry } from '../platform-creation-settings.js'
+import { nativeModelHasFast } from './native-account-speed.js'
 import type { CodexAppServerRpc } from './codex-app-server.js'
 
 /** Retain only names and the disabled bit inside Host. Never return configuration or endpoints to clients. */
@@ -66,23 +67,31 @@ export function modelEfforts(raw: unknown): string[] {
 
 export async function prepareCreationSettings(
   rpc: CodexAppServerRpc,
-  settings: CordisXCreationSettingsV1,
+  settings: CordisXCreationSettings,
   sourceModel: string,
   cwd: string,
 ) {
-  if (settings.reasoningEffort) {
+  const fast = settings.schemaVersion === 2
+  const nativeFast = fast && !rpc.providerBoundModelCatalog && await rpc.nativeFastModels?.()
+  if (
+    fast
+    && (!rpc.subscribeNotifications || !rpc.providerBoundModelCatalog && (!nativeFast || !nativeFast.has(sourceModel)))
+  ) return undefined
+  if (settings.reasoningEffort || fast) {
     // Revalidate the selected native model at dispatch, independently of the renderer's catalog.
     let cursor: string | undefined, supported = false
     for (let i = 0; i < 20; i++) {
       const page = await rpc.request<
         {
-          data: { model?: string; id?: string; hidden?: boolean; supportedReasoningEfforts?: unknown }[]
+          data: { model?: string; id?: string; hidden?: boolean; supportedReasoningEfforts?: unknown; serviceTiers?: unknown; additionalSpeedTiers?: unknown }[]
           nextCursor?: string
         }
       >('model/list', { limit: 100, includeHidden: false, ...(cursor ? { cursor } : {}) })
       supported = page.data.some(m =>
         !m.hidden && (m.model ?? m.id) === sourceModel
-        && modelEfforts(m.supportedReasoningEfforts).includes(settings.reasoningEffort!)
+        && (!fast
+          || (rpc.providerBoundModelCatalog ? nativeModelHasFast(m) : !!nativeFast && nativeFast.has(sourceModel)))
+        && (!settings.reasoningEffort || modelEfforts(m.supportedReasoningEfforts).includes(settings.reasoningEffort))
       )
       if (supported || !page.nextCursor) break
       cursor = page.nextCursor
@@ -118,7 +127,7 @@ export async function prepareCreationSettings(
 
 /** Only a connected, complete per-thread catalog with a retained positive witness can confirm a tool restriction. */
 export function confirmedToolRestrictions(
-  requested: CordisXCreationSettingsV1,
+  requested: CordisXCreationSettings,
   baseline: readonly HostMcpReviewEntry[],
   observed: readonly HostMcpReviewEntry[],
 ) {

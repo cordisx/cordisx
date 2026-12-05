@@ -63,9 +63,10 @@ async function fixture(controlAvailable: boolean, connectedVisibleTrigger = fals
     submissionPrepare: vi.fn(async () => ({ status: 'pass-through' as const })),
     submissionCancel: vi.fn(async () => undefined),
   } as unknown as NativeProviderSelectionCommandChannel
-  const client = new NativeProviderSelectionClient(channel, authority, vi.fn(), vi.fn(async () => {}))
+  const notice = vi.fn()
+  const client = new NativeProviderSelectionClient(channel, authority, notice, vi.fn(async () => {}))
   await client.refresh()
-  return { dom, trigger, layout, authority, channel, client }
+  return { dom, trigger, layout, authority, channel, client, notice }
 }
 
 describe('native selection read admission', () => {
@@ -89,6 +90,7 @@ describe('native selection read admission', () => {
       finish(projection)
       await refresh
       expect(await send).toEqual({ allow: false })
+      expect(h.notice).toHaveBeenCalledExactlyOnceWith('CX-SEND-MODEL')
       expect(h.channel.submissionPrepare).not.toHaveBeenCalled()
     } finally {
       h.client.dispose()

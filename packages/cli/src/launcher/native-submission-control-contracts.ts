@@ -1,3 +1,4 @@
+import type { NativeUnmarkedProviderGuard } from './native-remote-provider-source.js'
 import type { NativeExistingThreadSwitch, NativeSubmissionController } from './native-submission-controller.js'
 import type { NativeAgentTaskRouting } from './native-agent-task-routing.js'
 import type { ProfileLogicalConversationOwner } from './profile-logical-conversation-owner.js'
@@ -44,6 +45,8 @@ export interface NativeSubmissionControlServer {
     configuredProviderOverrides?: Readonly<Record<string, unknown>>,
     logicalFenceLease?: string,
   ): Promise<unknown>
+  /** Agent-delegated calls carry no native composer grant. Turn writes use the current provider policy. */
+  readonly delegatedSessionRequest: NativeSubmissionControlServer['nativeRequest']
   /** An opaque digest only; native account records do not cross this bridge. */
   nativeOwnerIdentity(): Promise<string | undefined>
   /** Sanitized routing and identity digests only; no native credentials or profile details. */
@@ -55,7 +58,7 @@ export interface NativeSubmissionControlServer {
   ): void
   bindConfiguredProvider(prepare: ConfiguredProviderPreparation): void
   bindManagedModelList(read: (input: NativeManagedModelListRequest) => Promise<unknown | undefined>): void
-  bindUnmarkedProviderGuard(guard: (input: { threadId?: string; providerId?: string }) => Promise<boolean>): void
+  bindUnmarkedProviderGuard(guard: NativeUnmarkedProviderGuard): void
   bindController(controller: NativeSubmissionController): void
   bindQueueAuthority: NativeQueueControl['bind']
   bindTaskRouting(routing: NativeAgentTaskRouting): void

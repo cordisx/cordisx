@@ -1,6 +1,16 @@
+import { diagnostic, failure } from './local-provider-diagnostic.js'
+import { LocalHistoryActivity } from './local-history-activity.js'
+import { prepareFileTurn } from './local-turn-files.js'
+import { LocalSessionExecutionReview } from './local-session-execution-review.js'
+import type { SessionExecutionReviewAction } from '../session-execution-review.js'
+import { type AppServerThread, localSessionSummary, nativeActiveSession, readNativeArchiveState } from './local-session-summary.js'
+import { isRenameSession } from '../platform-session-actions.js'
+import { LocalExecutionPolicy } from './local-execution-policy.js'
 import { LocalUserQuestions } from './local-user-questions.js'
 import { validQuestionAnswer } from '../platform-question.js'
 import { existingSessions, SessionMcpPolicies } from './local-session-mcp-policy.js'
+import { configureFastMode, readFastMode, SessionSpeedObservations } from './local-fast-mode.js'
+import { nativeModelHasFast } from './native-account-speed.js'
 import { configureIdleModel } from './configure-idle-model.js'
 import type { ConfigureIdleModelV1 } from '../platform-creation-settings.js'
 import {
@@ -15,7 +25,6 @@ import { SessionModelIndex } from './session-model-index.js'
 import { projectTurns } from './local-turn-projection.js'
 import type {
   CordisXModelDescriptor,
-  CordisXPlatformDiagnostic,
   CordisXPlatformInputReceiptV1,
   CordisXPlatformResult,
   CordisXPlatformSessionRef,
@@ -47,34 +56,15 @@ interface AppServerModel {
   readonly description?: unknown
   readonly hidden?: unknown
   readonly isDefault?: unknown
+  readonly serviceTiers?: unknown
+  readonly additionalSpeedTiers?: unknown
   readonly supportedReasoningEfforts?: unknown
   readonly inputModalities?: unknown
 }
 
-interface AppServerThread {
-  readonly id?: unknown
-  readonly threadSource?: unknown
-  readonly preview?: unknown
-  readonly modelProvider?: unknown
-  readonly model?: unknown
-  readonly createdAt?: unknown
-  readonly updatedAt?: unknown
-  readonly status?: unknown
-  readonly cwd?: unknown
-  readonly name?: unknown
-  readonly turns?: unknown
-}
 
 const MAX_ASSISTANT_ITEMS_PER_TURN = 64
 const MAX_ASSISTANT_TEXT_LENGTH = 1_000_000
-
-function failure(
-  code: CordisXPlatformDiagnostic['code'],
-  message: string,
-  retryable = false,
-): CordisXPlatformResult<never> {
-  return { ok: false, error: { code, message, ...(retryable ? { retryable: true } : {}) } }
-}
 
 function string(value: unknown): string | undefined {
   return typeof value === 'string' && value.length > 0 ? value : undefined
@@ -86,24 +76,6 @@ function object(value: unknown): Record<string, unknown> | undefined {
     : undefined
 }
 
-function iso(seconds: unknown): string | undefined {
-  return typeof seconds === 'number' && Number.isFinite(seconds) && seconds >= 0
-    ? new Date(seconds * 1_000).toISOString()
-    : undefined
-}
-
-function diagnostic(error: unknown): CordisXPlatformResult<never> {
-  if (error instanceof Error && error.message === 'SERVICE_RUNTIME_RESULT_UNKNOWN') {
-    return failure('adapter-failure', 'The service could not confirm whether the task operation completed.')
-  }
-  if (error instanceof JsonLineRpcError && error.message.includes('timed out')) {
-    return failure('timeout', 'Local Codex provider request timed out', true)
-  }
-  if (error instanceof JsonLineRpcError && /not found|unknown thread/i.test(error.message)) {
-    return failure('task-not-found', 'The local Codex session was not found')
-  }
-  return failure('adapter-failure', 'Local Codex provider operation failed', true)
-}
 
 function acceptedInput(
   session: CordisXPlatformSessionRef,
@@ -124,9 +96,14 @@ function acceptedInput(
 }
 
 export class LocalCodexProviderAdapter implements ProviderConnection {
+  readonly acceptsTurnFiles = true
   readonly providerId: string
   readonly generation: string
+  private readonly speed = new SessionSpeedObservations()
+  private readonly history: LocalHistoryActivity
   private readonly modelIndex: SessionModelIndex
+  private readonly sessionPolicyReview: LocalSessionExecutionReview
+  private readonly executionPolicy: LocalExecutionPolicy
   private readonly questions = new LocalUserQuestions()
   private readonly mcpPolicies: SessionMcpPolicies
   private state: ProviderConnectionStatus['state'] = 'ready'
@@ -147,8 +124,11 @@ export class LocalCodexProviderAdapter implements ProviderConnection {
     private readonly config: LocalCodexProviderConfig,
     private readonly rpc: CodexAppServerRpc,
   ) {
+    this.executionPolicy = new LocalExecutionPolicy(this.sourceProviderId())
+    this.sessionPolicyReview = new LocalSessionExecutionReview(rpc, this.executionPolicy)
     this.providerId = config.id
     this.generation = rpc.generation
+    this.history = new LocalHistoryActivity(config.codexHome, config.id)
     this.modelIndex = new SessionModelIndex(config.codexHome)
     this.mcpPolicies = new SessionMcpPolicies(config.codexHome, config.id)
     this.unsubscribeNotifications = rpc.subscribeNotifications?.((method, params) =>
@@ -163,7 +143,7 @@ export class LocalCodexProviderAdapter implements ProviderConnection {
       displayName: this.config.displayName,
       generation: this.generation,
       state: this.state,
-      external: false,
+      external: this.config.remoteWorkspace !== undefined,
       nativeCurrentConnection: false,
       rawBridgeExposed: false,
     }
@@ -180,6 +160,7 @@ export class LocalCodexProviderAdapter implements ProviderConnection {
   async listModels(): Promise<CordisXPlatformResult<readonly CordisXModelDescriptor[]>> {
     try {
       const models: CordisXModelDescriptor[] = []
+      const nativeFast = await this.rpc.nativeFastModels?.()
       const mcpAvailable = this.rpc.creationSourceEcho === true
         && await configuredServers(this.rpc).then(list => list.length > 0, () => false)
       let cursor: string | undefined
@@ -201,10 +182,17 @@ export class LocalCodexProviderAdapter implements ProviderConnection {
             ? model.inputModalities.filter((item): item is string => typeof item === 'string')
             : []
           const efforts = modelEfforts(model.supportedReasoningEfforts)
+          const fast = !!this.rpc.subscribeNotifications
+            && (this.rpc.providerBoundModelCatalog
+              ? nativeModelHasFast(model)
+              : nativeFast?.has(sourceModelId) === true)
           const features = [
+            ...(fast ? ['fast-mode/v1'] : []),
             ...modalities,
+            'turn-input-files/v1',
+            ...(modalities.includes('image') ? ['turn-input-images/v1'] : []),
             ...(this.rpc.subscribeNotifications ? ['configure-idle-model/v1'] : []),
-            ...(efforts.length || mcpAvailable ? ['creation-settings/v1'] : []),
+            ...(efforts.length || mcpAvailable || fast ? ['creation-settings/v1'] : []),
             ...efforts.map(e => 'reasoning-effort/' + e),
             ...(mcpAvailable ? ['restrict-configured-mcp/v1', 'restrict-mcp-tools/v1', 'review-mcp/v1'] : []),
           ]
@@ -212,7 +200,7 @@ export class LocalCodexProviderAdapter implements ProviderConnection {
             contract: 'cordisx.platform-model/v1',
             schemaVersion: 1,
             ref: { providerId: this.providerId, modelId },
-            hostId: `codex-local:${this.providerId}`,
+            hostId: this.config.remoteWorkspace ? this.providerId : `codex-local:${this.providerId}`,
             label: mapping?.displayName ?? string(model.displayName) ?? modelId,
             ...(mapping?.isDefault === true || mapping === undefined && model.isDefault === true
               ? { isDefault: true }
@@ -260,6 +248,7 @@ export class LocalCodexProviderAdapter implements ProviderConnection {
     const invalid = this.checkRef(ref)
     if (invalid !== undefined) return invalid
     try {
+      const policyReadStarted = this.executionPolicy.revision()
       const threadId = ref.remoteSessionId
       const response = await this.rpc.request<{ thread?: unknown }>('thread/read', {
         threadId,
@@ -282,11 +271,23 @@ export class LocalCodexProviderAdapter implements ProviderConnection {
       const summary = await this.summary(thread)
       if (summary === undefined) return failure('task-not-found', 'The local Codex session was not found')
       const pendingQuestions = this.questions.forThread(threadId)
+      const state = await readNativeArchiveState(this.rpc, summary)
+      const observed = this.executionPolicy.read(thread)
+      const nativeState = object(thread.status)?.type
+      const dormant = nativeState === 'notLoaded' && !this.config.remoteWorkspace && !observed.executionPolicy
+      const reviewable = nativeState === 'idle' && observed.executionPolicy !== undefined
+      const available = state === 'active' && (reviewable || dormant)
+        && await this.sessionPolicyReview.available(summary.cwd, threadId)
+      const recoverable = available && dormant && (this.rpc.exactArchiveLookup === true
+        || await nativeActiveSession(this.rpc, summary, this.sourceProviderId()))
       return {
         ok: true,
         value: {
           ...summary,
-          turns: projectTurns(thread.turns, id => this.assistantText.get(this.turnKey(threadId, id))),
+          ...this.executionPolicy.read(thread, reviewable && available, policyReadStarted),
+          ...(recoverable ? { executionPolicyRecovery: 'resume-to-observe-v1' as const } : {}),
+          state,
+          turns: this.history.merge(threadId, projectTurns(thread.turns, id => this.assistantText.get(this.turnKey(threadId, id)))),
           ...(pendingQuestions.length ? { pendingQuestions } : {}),
           ...(object(thread.status)?.type === 'notLoaded' ? { connectionState: 'resume-required' as const } : {}),
         },
@@ -328,11 +329,16 @@ export class LocalCodexProviderAdapter implements ProviderConnection {
           await existingSessions(this.rpc, this.sourceProviderId()),
         )
         : undefined
+      const policyRevision = this.executionPolicy.revision()
+      const priorSpeed = this.speed.revision()
       let deniedBeforeDispatch = false
-      const response = await this.rpc.request<{ thread?: unknown; model?: unknown; reasoningEffort?: unknown }>(
+      const response = await this.rpc.request<
+        { thread?: unknown; model?: unknown; modelProvider?: unknown; serviceTier?: unknown; reasoningEffort?: unknown }
+      >(
         'thread/start',
         {
           model: sourceModelId,
+          ...(input.settings?.schemaVersion === 2 ? { serviceTier: input.settings.fastMode ? 'priority' : null } : {}),
           // This provider hydrates complete turns through thread/read.
           historyMode: 'legacy',
           ...(marker ? { threadSource: marker } : {}),
@@ -359,10 +365,18 @@ export class LocalCodexProviderAdapter implements ProviderConnection {
       const thread = response.thread as AppServerThread
       const id = string(thread?.id)
       if (id === undefined) throw new Error('invalid thread start response')
+      if (thread.modelProvider === this.sourceProviderId()) this.history.watch(id)
+      this.executionPolicy.response(response, policyRevision)
       if (marker) {
         if (thread.modelProvider !== this.sourceProviderId()) throw Error('Unexpected session provider')
         await this.mcpPolicies.bind(thread, marker, input.cwd)
       } else await this.mcpPolicies.recordOrdinary(id)
+      if (
+        (this.rpc.providerBoundModelCatalog || this.rpc.nativeFastModels) && this.rpc.subscribeNotifications
+        && thread.modelProvider === this.sourceProviderId()
+      ) {
+        this.speed.remember(id, response, priorSpeed)
+      }
       await this.modelIndex.set(id, input.model.modelId)
       const summary = await this.summary(thread)
       if (summary === undefined) throw new Error('invalid thread start response')
@@ -371,6 +385,8 @@ export class LocalCodexProviderAdapter implements ProviderConnection {
           ? await configuredServers(this.rpc, id).catch(() => undefined)
           : []
         const confirmed = response.model === sourceModelId
+          && (input.settings.schemaVersion !== 2 || (summary.fastMode === input.settings.fastMode
+            && readFastMode(response, this.sourceProviderId(), sourceModelId) === input.settings.fastMode))
           && (!input.settings.reasoningEffort || response.reasoningEffort === input.settings.reasoningEffort)
           && servers !== undefined && applied.disabled.every(name => servers.some(s => s.name === name && s.disabled))
           && (input.settings.disableMcp !== 'configured' || servers.every(s => s.disabled))
@@ -391,6 +407,25 @@ export class LocalCodexProviderAdapter implements ProviderConnection {
     if (policy && !await this.mcpPolicies.enforced(this.rpc, session.remoteSessionId, policy)) {
       throw Error('The session MCP policy cannot be verified')
     }
+  }
+
+  async reviewedExecution(action: SessionExecutionReviewAction, current: () => boolean, actor: AbortSignal) {
+    if (this.checkRef(action.session) || !this.rpc.executionChoices) return { status: 'unavailable' as const }
+    return await this.sessionPolicyReview.run(
+      action,
+      () => this.state === 'ready' && current(),
+      actor,
+      async () => {
+        if (action.kind === 'set-session-execution-v1') {
+          try {
+            await this.verifyToolPolicy(action.session)
+          } catch (error) {
+            return diagnostic(error)
+          }
+        }
+        return await this.readSession(action.session)
+      },
+    )
   }
 
   async configureModel(input: ConfigureIdleModelV1, beforeEffect?: () => boolean) {
@@ -417,9 +452,43 @@ export class LocalCodexProviderAdapter implements ProviderConnection {
     const invalid = this.checkRef(input.session)
     if (invalid !== undefined) return invalid
     try {
+      if (input.action === 'configure-fast-mode-v1') {
+        await this.verifyToolPolicy(input.session)
+        const sourceModel = this.config.modelMappings?.find(m => m.modelId === input.expectedModelId)?.sourceModelId
+          ?? input.expectedModelId
+        return await configureFastMode(input, {
+          rpc: this.rpc,
+          provider: this.sourceProviderId(),
+          model: sourceModel,
+          observations: this.speed,
+          models: () => this.listModels(),
+          read: () => this.readSession(input.session),
+          ...(beforeEffect ? { beforeEffect } : {}),
+        })
+      }
       if (input.action === 'configure-model-v1') return await this.configureModel(input, beforeEffect)
+      if (input.action === 'rename-v1') {
+        if (!isRenameSession(input) || !this.rpc.sessionActions?.includes('rename-v1')) {
+          return failure('invalid-request', 'Native title editing is unavailable')
+        }
+        const inspect = async () => {
+          const { thread } = await this.rpc.request<{ thread?: AppServerThread }>('thread/read', {
+            threadId: input.session.remoteSessionId, includeTurns: false,
+          })
+          return thread?.id === input.session.remoteSessionId && thread.modelProvider === this.sourceProviderId()
+            ? thread : undefined
+        }
+        if (!await inspect()) return failure('task-not-found', 'The requested session was not found')
+        await this.rpc.request('thread/name/set', { threadId: input.session.remoteSessionId, name: input.title }, undefined, beforeEffect)
+        const observed = await inspect()
+        const session = observed?.name === input.title ? await this.summary(observed) : undefined
+        return session
+          ? { ok: true as const, value: { action: 'rename-v1' as const, session } }
+          : failure('adapter-failure', 'The native session title could not be confirmed')
+      }
       if (input.action === 'delete') {
         await this.rpc.request('thread/delete', { threadId: input.session.remoteSessionId }, undefined, beforeEffect)
+        this.history.forget(input.session.remoteSessionId)
         return {
           ok: true as const,
           value: { action: 'delete' as const, session: input.session, deleted: true as const },
@@ -457,7 +526,11 @@ export class LocalCodexProviderAdapter implements ProviderConnection {
         if (!settings) return failure('adapter-read-only', 'The session tool policy is unavailable')
         config = settings.config
       }
-      const response = await this.rpc.request<{ thread?: unknown; model?: unknown }>(
+      const policyRevision = this.executionPolicy.revision()
+      const priorSpeed = this.speed.revision()
+      const response = await this.rpc.request<
+        { thread?: unknown; model?: unknown; modelProvider?: unknown; serviceTier?: unknown }
+      >(
         method,
         {
           threadId: input.session.remoteSessionId,
@@ -469,8 +542,15 @@ export class LocalCodexProviderAdapter implements ProviderConnection {
       const thread = response.thread as AppServerThread
       const id = string(thread?.id)
       if (id === undefined) throw new Error('invalid thread control response')
+      if (input.action === 'continue' || input.action === 'fork') this.executionPolicy.response(response, policyRevision)
       if (policy && (id !== input.session.remoteSessionId || !await this.mcpPolicies.enforced(this.rpc, id, policy))) {
         return failure('adapter-read-only', 'The resumed session tool restrictions could not be confirmed')
+      }
+      if (
+        (this.rpc.providerBoundModelCatalog || this.rpc.nativeFastModels) && this.rpc.subscribeNotifications
+        && thread.modelProvider === this.sourceProviderId()
+      ) {
+        this.speed.remember(id, response, priorSpeed)
       }
       const model = string(response.model)
       if (model !== undefined) await this.modelIndex.set(id, this.publicModelId(model))
@@ -497,11 +577,13 @@ export class LocalCodexProviderAdapter implements ProviderConnection {
       if (policy && !await this.mcpPolicies.enforced(this.rpc, input.session.remoteSessionId, policy)) {
         return failure('adapter-read-only', 'The current session tool restrictions could not be confirmed')
       }
+      const prepared = input.files && await prepareFileTurn(this, input.session, input.message, input.files, this.config.modelMappings)
+      if (prepared && !prepared.ok) return prepared
       const response = await this.rpc.request<{ turn?: unknown }>(
         'turn/start',
         {
           threadId: input.session.remoteSessionId,
-          input: [{ type: 'text', text: input.message, text_elements: [] }],
+          ...(prepared ? prepared.value : { input: [{ type: 'text', text: input.message, text_elements: [] }] }),
           clientUserMessageId: input.operationId ?? inputId,
         },
         undefined,
@@ -657,6 +739,9 @@ export class LocalCodexProviderAdapter implements ProviderConnection {
     this.unsubscribeNotifications?.()
     this.unsubscribeRequests?.()
     this.lifecycleListeners.clear()
+    this.sessionPolicyReview.clear()
+    this.executionPolicy.clear()
+    this.history.close()
     this.assistantText.clear()
     await this.rpc.close()
     this.state = 'closed'
@@ -669,9 +754,21 @@ export class LocalCodexProviderAdapter implements ProviderConnection {
 
   /** Normalize known id-less App Server notifications inside the provider adapter. */
   private receiveNotification(method: string, params: unknown): void {
+    this.executionPolicy.notification(method, params)
     const value = object(params)
     const threadId = string(value?.threadId) ?? string(object(value?.thread)?.id)
+    if (threadId && (this.rpc.providerBoundModelCatalog || this.rpc.nativeFastModels)) {
+      if (method === 'thread/settings/updated') {
+        const settings = object(value?.threadSettings)
+        this.speed.remember(threadId, settings?.modelProvider === this.sourceProviderId() ? settings : {})
+      }
+      if (
+        method === 'thread/closed' || method === 'thread/archived'
+        || method === 'thread/status/changed' && object(value?.status)?.type === 'notLoaded'
+      ) this.speed.forget(threadId)
+    }
     const turnId = string(value?.turnId) ?? string(object(value?.turn)?.id)
+    this.history.observe(method, threadId, turnId, value?.item)
     if (method === 'serverRequest/resolved' && threadId !== undefined) {
       this.questions.resolved(threadId, value?.requestId)
       return
@@ -841,29 +938,24 @@ export class LocalCodexProviderAdapter implements ProviderConnection {
     return mapping?.enabled === false ? 'unknown' : mapping?.modelId ?? sourceModelId
   }
 
-  private async summary(thread: AppServerThread): Promise<CordisXSessionSummary | undefined> {
-    const id = string(thread?.id)
-    const cwd = string(thread?.cwd)
-    if (id === undefined || cwd === undefined || thread.modelProvider !== this.sourceProviderId()) return undefined
-    const nativeModel = string(thread.model)
-    const modelId = nativeModel === undefined
-      ? await this.modelIndex.get(id) ?? 'unknown'
-      : this.publicModelId(nativeModel)
-    const title = string(thread.name) ?? string(thread.preview)
-    const createdAt = iso(thread.createdAt)
-    const updatedAt = iso(thread.updatedAt)
-    return {
-      contract: 'cordisx.platform-session/v1',
-      schemaVersion: 1,
-      ref: { providerId: this.providerId, remoteSessionId: id },
-      hostId: `codex-local:${this.providerId}`,
-      model: { providerId: this.providerId, modelId },
-      cwd,
-      ...(title === undefined ? {} : { title }),
-      state: 'active',
-      ...(createdAt === undefined ? {} : { createdAt }),
-      ...(updatedAt === undefined ? {} : { updatedAt }),
-    }
+  private async summary(thread: AppServerThread) {
+    const summary = await localSessionSummary(
+      thread,
+      this.config,
+      this.rpc,
+      this.modelIndex,
+      this.mcpPolicies,
+      this.sourceProviderId(),
+      model => this.publicModelId(model),
+    )
+    if (
+      !summary || (!this.rpc.providerBoundModelCatalog && !this.rpc.nativeFastModels)
+      || object(thread.status)?.type === 'notLoaded'
+    ) return summary
+    const native = this.config.modelMappings?.find(m => m.modelId === summary.model.modelId)?.sourceModelId
+      ?? summary.model.modelId
+    const fastMode = this.speed.read(summary.ref.remoteSessionId, this.sourceProviderId(), native)
+    return fastMode === undefined ? summary : { ...summary, fastMode }
   }
 
   private async activeTurnId(ref: CordisXPlatformSessionRef): Promise<string | undefined> {

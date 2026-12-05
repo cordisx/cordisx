@@ -290,7 +290,10 @@ it.each(['snapshot', 'readCatalog', 'readAccounts'] as const)(
 it('reuses one observation request while the sidecar yields browser connections', async () => {
   const receive = vi.fn()
   const fetch = vi.fn()
-    .mockResolvedValueOnce(new Response(JSON.stringify({ status: 'pending' }), { status: 202 }))
+    .mockResolvedValueOnce(new Response(JSON.stringify({ status: 'pending' }), {
+      status: 202,
+      headers: { 'preference-applied': 'respond-async' },
+    }))
     .mockResolvedValueOnce(new Response(JSON.stringify({ status: 'pending' }), { status: 202 }))
     .mockResolvedValueOnce(
       new Response(JSON.stringify({ requestId: 'watch', ok: true, value: 'event' }), { status: 200 }),
@@ -306,6 +309,7 @@ it('reuses one observation request while the sidecar yields browser connections'
     await vi.waitFor(() => expect(receive).toHaveBeenCalledOnce())
     expect(fetch).toHaveBeenCalledTimes(3)
     expect(new Set(fetch.mock.calls.map(([, options]) => options.body)).size).toBe(1)
+    expect(fetch.mock.calls.every(([, options]) => options.headers.prefer === 'respond-async')).toBe(true)
     expect(JSON.parse(receive.mock.calls[0]![0])).toEqual({ requestId: 'watch', ok: true, value: 'event' })
     expect(dispose.canResume()).toBe(true)
   } finally {

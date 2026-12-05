@@ -1,4 +1,4 @@
-import { useLayoutEffect } from 'react'
+import { useLayoutEffect, useState } from 'react'
 import { flushSync } from 'react-dom'
 import { createRoot } from 'react-dom/client'
 import { HostThemeProjection } from '../renderer/host-theme.js'
@@ -10,7 +10,7 @@ import {
   ManagerBrowseSearch,
   type ManagerBrowseSearchKind,
 } from '../renderer/manager/components/ManagerBrowseSearch.js'
-import { Navigation } from '../renderer/manager/components/Navigation.js'
+import { StandaloneNavigation, standaloneRailOnly } from '../renderer/manager/components/StandaloneNavigation.js'
 import { useManagerRouter } from '../renderer/manager/hooks/useManagerRouter.js'
 import type { ManagerRoute } from '../renderer/manager/model/routes.js'
 import {
@@ -70,8 +70,9 @@ function StartingManager({ document, state, reportRoute }: {
       return undefined
     }
   })()
-  const router = useManagerRouter(undefined, storage)
+  const [filters, setFilters] = useState({ officialOnly: false, certifiedOnly: false })
   const snapshot = startupSnapshot(document)
+  const router = useManagerRouter(undefined, storage, document.defaultView ?? undefined, snapshot)
   const locale = snapshot.localization.locale
   const zh = locale.toLowerCase().startsWith('zh')
   useLayoutEffect(() => reportRoute(router.route), [reportRoute, router.route])
@@ -120,14 +121,17 @@ function StartingManager({ document, state, reportRoute }: {
   return (
     <ManagerFrame
       standaloneMode
+      standaloneApplication={standaloneRailOnly(snapshot, router.route)}
       workspaceMode={false}
       open
       surface="modal"
       locale={locale}
       sidebar={
-        <Navigation
+        <StandaloneNavigation
           snapshot={snapshot}
           router={router}
+          filters={filters}
+          onFiltersChange={setFilters}
           onSelect={route => flushSync(() => router.navigate(route))}
         />
       }

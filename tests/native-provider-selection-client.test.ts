@@ -195,7 +195,7 @@ describe('native provider selection client', () => {
     expect(await h.client.submitHook(action)).toEqual({ allow: false })
     expect(h.channel.submissionConfirmLogical).toHaveBeenCalledOnce()
     expect(h.channel.submissionPrepare).toHaveBeenCalledOnce()
-    expect(h.notice).toHaveBeenLastCalledWith('provider-switch-reconciliation-required')
+    expect(h.notice).toHaveBeenLastCalledWith('CX-SEND-CONFIRM')
     h.client.dispose()
   })
   it('retains a native rejection of the next Send when an older channel returns no projection', async () => {
@@ -221,7 +221,7 @@ describe('native provider selection client', () => {
     expect(h.channel.selectionSelect).toHaveBeenCalledTimes(1)
     expect(h.channel.submissionPrepare).toHaveBeenCalledTimes(1)
     expect(h.channel.selectionDiscard).not.toHaveBeenCalled()
-    expect(h.notice).toHaveBeenLastCalledWith('provider-switch-unsupported')
+    expect(h.notice).toHaveBeenLastCalledWith('CX-SEND-SWITCH')
     h.client.dispose()
   })
 
@@ -239,7 +239,7 @@ describe('native provider selection client', () => {
     expect(await h.client.select({ providerId: 'b', model: 'b-model' })).toBe('unavailable')
     expect(h.client.snapshot()).toMatchObject({ effective: { providerId: 'a' }, pending: { providerId: 'b' } })
     expect(await h.client.submitHook({ ...descriptor, thread: 'thread-1' })).toEqual({ allow: false })
-    expect(h.notice).toHaveBeenLastCalledWith('provider-switch-unsupported')
+    expect(h.notice).toHaveBeenLastCalledWith('CX-SEND-SWITCH')
     expect(h.channel.submissionPrepare).not.toHaveBeenCalled()
     expect(h.synchronizeEffective).not.toHaveBeenCalled()
     expect(await h.client.select({ providerId: 'a', model: 'a-model' })).toBe('accepted')
@@ -383,7 +383,7 @@ describe('native provider selection client', () => {
   ])('notifies and rejects unsupported pending-provider submission %j without side effects', async changes => {
     const h = await harness()
     await expect(h.client.submitHook({ ...descriptor, ...changes })).resolves.toEqual({ allow: false })
-    expect(h.notice).toHaveBeenCalledWith('unsupported-submission-intent')
+    expect(h.notice).toHaveBeenCalledWith('CX-SEND-INTENT')
     expect(h.client.snapshot().pending).toEqual(pending)
     expect(h.channel.submissionPrepare).not.toHaveBeenCalled()
     expect(h.channel.submissionConfirm).not.toHaveBeenCalled()
@@ -960,7 +960,7 @@ describe('native provider selection client', () => {
     })
     await expect(h.client.submitHook(descriptor)).resolves.toEqual({ allow: false })
     expect(h.channel.submissionPrepare).not.toHaveBeenCalled()
-    expect(h.notice).toHaveBeenCalledWith('submission-rejected')
+    expect(h.notice).toHaveBeenCalledWith('CX-SEND-MODEL')
     expect(h.channel.selectionRead).toHaveBeenCalledTimes(2)
   })
 
@@ -972,6 +972,6 @@ describe('native provider selection client', () => {
     await h.client.refresh()
     prepare.resolve({ status: 'pass-through' })
     await expect(send).resolves.toEqual({ allow: false })
-    expect(h.notice).toHaveBeenCalledWith('submission-rejected')
+    expect(h.notice).toHaveBeenCalledWith('CX-SEND-SYNC')
   })
 })

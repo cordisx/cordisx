@@ -76,6 +76,25 @@ it('journals only allowlisted timing fields even when launcher stdout is discard
     }],
   })
   expect(emit).toHaveBeenCalledTimes(4)
+  for (const reason of ['CX-SEND-INTENT', 'private body']) {
+    receive({
+      args: [{ value: SEND_DIAGNOSTIC_CHANNEL }, {
+        value: JSON.stringify({
+          phase: 'submission-refusal',
+          state: 'failed',
+          elapsedMs: 8,
+          method: 'unknown',
+          threadRef: 'b'.repeat(20),
+          requestRef: 'b'.repeat(36),
+          reason,
+          outcome: reason === 'CX-SEND-INTENT' ? 'prompt-override' : 'private source',
+        }),
+      }],
+    })
+    const event = emit.mock.lastCall?.[0]
+    expect(event.outcome).toBe(reason === 'CX-SEND-INTENT' ? 'prompt-override' : undefined)
+    expect(event.reason).toBe(reason === 'CX-SEND-INTENT' ? reason : undefined)
+  }
   dispose()
   expect(close).toHaveBeenCalledOnce()
 })

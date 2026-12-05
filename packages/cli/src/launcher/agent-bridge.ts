@@ -527,7 +527,7 @@ export function createCodexBridgeHandler(
             },
             args.channelAttachmentTicket,
           )
-          codex.observedDispatch?.(String(args.operationId), threadId, turnId)
+          if (turnId !== undefined) codex.observedDispatch?.(turn.operationId, threadId, turnId)
           const base = {
             sessionId: threadId,
             link,
@@ -577,17 +577,9 @@ export function createCodexBridgeHandler(
           const link = codexThreadLink(threadId)
           turn.effected(threadId, link)
           const turnId = await startTurn(codex, threadId, prompt, signal, {}, args.channelAttachmentTicket)
-          codex.observedDispatch?.(String(args.operationId), threadId, turnId)
+          if (turnId !== undefined) codex.observedDispatch?.(turn.operationId, threadId, turnId)
           if (turnId === undefined) {
-            return turn.failed({
-              status: 'failed',
-              sessionId: threadId,
-              link,
-              reason: 'turn-failed',
-              retryable: true,
-              howToContinue: 'The message did not start a turn; call send_message again with a new operationId.',
-              message: 'The message did not start a turn in that thread.',
-            })
+            return turn.failed({ sessionId: threadId, link, ...turnDeliveryUnknown() })
           }
           return turn.started({ status: 'sent', sessionId: threadId, link, turnId }, turnId)
         })
@@ -660,6 +652,13 @@ function validationKeyFor(selection: {
   }
 }
 
+function turnDeliveryUnknown() {
+  return bridgeFailure('turn-delivery-unknown', {
+    status: 'unavailable',
+    message: 'The native runtime did not return a confirmed turn receipt.',
+  })
+}
+
 async function startTurn(
   codex: AgentBridgeCodexAuthority,
   threadId: string,
@@ -669,14 +668,14 @@ async function startTurn(
   attachmentTicket?: unknown,
 ): Promise<string | undefined> {
   signal?.throwIfAborted()
-  const started = object(
-    await codex.nativeRequest('turn/start', {
-      ...settings,
-      threadId,
-      input: channelNativeResourceInput(prompt, attachmentTicket),
-    }),
-  )
-  return text(object(started?.turn)?.id)
+  const input = channelNativeResourceInput(prompt, attachmentTicket)
+  try {
+    const started = object(await codex.nativeRequest('turn/start', { ...settings, threadId, input }))
+    return text(object(started?.turn)?.id)
+  } catch {
+    // The transport may have lost its reply after dispatch. Keep the operation claimed.
+    return undefined
+  }
 }
 
 /** The model service the CordisX config declares under this id, if any. */

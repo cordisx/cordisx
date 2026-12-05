@@ -185,3 +185,20 @@ it('admits AGY thought levels only in the separate Platform store and preserves 
   expect(() => parse({ ...restricted, runtime: 'dsh' }, 5, true)).toThrow()
   expect(() => parse({ ...restricted, runtime: 'claude-code' }, 5)).not.toThrow()
 })
+
+it('replays the restricted Claude policy only from an owned Platform v7 record', () => {
+  const session = {
+    id: sessionId, runtime: 'claude-code', providerId: 'service', model: 'fixture', cwd: '/demo',
+    state: 'ready', nativeId: 'native', creationOperationId: 'operation',
+    continuationPolicy: 'claude-history-only/v1',
+  }
+  const parse = (row: unknown, version: number, platform: boolean) =>
+    parseChannelExternalRecords({ [sessionId]: row }, {}, version, platform)
+  expect(() => parse(session, 7, true)).not.toThrow()
+  expect(() => parse(session, 6, true)).toThrow()
+  expect(() => parse(session, 7, false)).toThrow()
+  for (const change of [
+    { runtime: 'agy' }, { creationOperationId: undefined }, { projectId: 'channel-project' },
+    { continuationPolicy: 'other' }, { pendingSelection: { providerId: 'other', model: 'fixture' } },
+  ]) expect(() => parse({ ...session, ...change }, 7, true)).toThrow()
+})

@@ -1,3 +1,4 @@
+import { resolveRouteLink } from './route-link-resolution.js'
 import { registerManagedConsoleSeat } from './managed-console-seats.js'
 import { pageChromeButton } from './navigation-pages.js'
 import { mountPageHeaderActions } from './page-header-actions.js'
@@ -114,6 +115,7 @@ import type {
 import { buildPath, matchPath, routeParameters, sameRouteParams } from './navigation-model.js'
 import { assertKeys, MANAGER_COLLECTION_HOST_COPY } from './navigation-pages.js'
 
+import { getReactPageRouteUpdates } from './react-page-route-updates.js'
 import { NavigationRegistryRouting } from './navigation-registry-routing.js'
 
 export class NavigationRegistry extends NavigationRegistryRouting {
@@ -124,13 +126,15 @@ export class NavigationRegistry extends NavigationRegistryRouting {
     container: HTMLElement,
     managerNavigation?: CordisXPageNavigation,
     headerActions?: HTMLElement,
+    link?: (reference: CordisXRouteReference) => string | undefined,
+    expectedSource?: string,
   ): Promise<ManagedManagerPageMount> {
     let result: ManagedManagerPageMount | undefined
     return this.enqueue(async () => {
       assertKeys(reference, ['id', 'params'], 'manager content route reference')
       assertLocalId(reference.id, 'manager content route reference')
       const record = this.findRecord(requestingOwner, reference.id)
-      if (record === undefined || record.owner !== requestingOwner) {
+      if (record === undefined || record.owner !== requestingOwner || (expectedSource !== undefined && record.source !== expectedSource)) {
         throw new Error(`route ${reference.id} is not available to plugin ${requestingOwner}`)
       }
       const resolution = this.managerContentRoute(requestingOwner, reference)
@@ -168,6 +172,25 @@ export class NavigationRegistry extends NavigationRegistryRouting {
       }
       const params = immutableSnapshot(reference.params ?? {})
       buildPath(record, params)
+      const current = this.managerContentMount
+      const update = getReactPageRouteUpdates(current?.pageDispose)
+      if (current?.ready && update && current.retainsRoute && !managerDeclaration && !current.signal.aborted
+        && current.page === page && current.owner === requestingOwner && current.contributionId === contributionId
+        && current.content.parentElement === container && current.headerActions === headerActions
+        && this.findRecord(current.owner, current.route.definition.id) === current.route
+        && current.route.source === record.source
+        && current.route.generation.moduleGeneration === record.generation.moduleGeneration
+        && current.route.generation.transactionId === record.generation.transactionId
+        && current.route.generation.transactionEpoch === record.generation.transactionEpoch) {
+        current.updateNavigation?.(managerNavigation, link)
+        current.route = record
+        current.reference = structuredClone(reference)
+        current.content.dataset.cordisxRoute = record.qualifiedId
+        update({ routeId: record.qualifiedId, routeDefinitionId: record.definition.id, params })
+        result = current
+        this.notify()
+        return
+      }
       await this.unmountManagerContent()
 
       const content = container.ownerDocument.createElement('div')
@@ -181,6 +204,7 @@ export class NavigationRegistry extends NavigationRegistryRouting {
       content.style.setProperty('-webkit-app-region', 'no-drag')
       container.append(content)
       const abortController = new AbortController()
+      const mount = { route: record } as ManagedManagerPageMountRecord
       const effects: Disposable<void>[] = []
       const own: LocalizationEffectOwner = (setup) => {
         const cleanup = setup()
@@ -234,7 +258,7 @@ export class NavigationRegistry extends NavigationRegistryRouting {
             const decision = this.access?.authorizeOutletPageCommand(
               page.owner,
               'manager.content',
-              record.qualifiedId,
+              mount.route.qualifiedId,
               page.qualifiedId,
               actionId,
               qualifyOwnedId(page.owner, action.command.id),
@@ -255,88 +279,80 @@ export class NavigationRegistry extends NavigationRegistryRouting {
       content.append(collectionRoot, pageBody)
       const controls = new HostPageControls(content.ownerDocument, pageBody, undefined, undefined, updateHeaderLabel)
       effects.push(() => controls.dispose())
+      const active = () => !this.disposed && !abortController.signal.aborted
+        && (this.pages.visibility?.visible(mount.route.generation) ?? true)
+      const authorize = (next: CordisXRouteReference) => {
+        if (!active()) throw new Error('inactive page')
+        assertKeys(next, ['id', 'params'], 'manager collection route reference')
+        assertLocalId(next.id, 'manager collection route reference')
+        const target = this.findRecord(page.owner, next.id)
+        if (target === undefined || target.owner !== page.owner) {
+          throw new Error(`route ${next.id} is not available to plugin ${page.owner}`)
+        }
+        const targetResolution = this.managerContentRoute(page.owner, next)
+        if (targetResolution.state !== 'available' || targetResolution.resolved === undefined) {
+          throw new Error(targetResolution.detail ?? `route ${target.qualifiedId} is not available`)
+        }
+        const routeDecision = this.access?.authorizeOutletRoute(
+          page.owner,
+          'manager.content',
+          target.qualifiedId,
+          targetResolution.resolved.page.qualifiedId,
+        )
+        const pageDecision = this.access?.authorizeOutletPage(
+          page.owner,
+          'manager.content',
+          target.qualifiedId,
+          targetResolution.resolved.page.qualifiedId,
+        )
+        if (routeDecision !== undefined && !routeDecision.authorized) {
+          throw new Error(routeDecision.reason ?? `route ${target.qualifiedId} is denied`)
+        }
+        if (pageDecision !== undefined && !pageDecision.authorized) {
+          throw new Error(pageDecision.reason ?? `page ${targetResolution.resolved.page.qualifiedId} is denied`)
+        }
+        const surface = this.access?.authorizeSurfaceRoute(page.owner, 'manager.settings.navigation-items', contributionId, target.qualifiedId)
+        if (surface && !surface.authorized) throw new Error('route no longer available')
+        buildPath(target, next.params ?? {})
+        return target
+      }
+      const defaultNavigation: CordisXPageNavigation = {
+        navigate: (next: CordisXRouteReference) => this.navigate(page.owner, next),
+        back: (outlet?: CordisXOutletName) => this.back(page.owner, outlet),
+        close: (outlet?: CordisXOutletName) => this.close(page.owner, outlet),
+      }
+      let navigation = managerNavigation ?? defaultNavigation
+      let resolveLink = link
+      const navigate = async (next: CordisXRouteReference) => {
+        authorize(next)
+        await navigation.navigate(next)
+      }
+      const deepLink = (next: CordisXRouteReference) => {
+        const target = authorize(next)
+        if (resolveLink) {
+          const url = resolveLink(next)
+          if (url === undefined) throw new Error('route unavailable')
+          return url
+        }
+        return new URL(buildPath(target, next.params ?? {}), content.ownerDocument.location.href).href
+      }
       const collection = mountManagerCollectionHost(collectionRoot, {
         document: content.ownerDocument,
         owner: page.owner,
-        routeId: record.qualifiedId,
+        get routeId() { return mount.route.qualifiedId },
         pageId: page.qualifiedId,
         resolveText: (value, site) => this.i18n.resolveFor(page.owner, value, site).text,
         clearTextSite: site => this.i18n.clearDiagnosticSite(page.owner, site),
-        navigate: async next => {
-          assertKeys(next, ['id', 'params'], 'manager collection route reference')
-          assertLocalId(next.id, 'manager collection route reference')
-          const target = this.findRecord(page.owner, next.id)
-          if (target === undefined || target.owner !== page.owner) {
-            throw new Error(`route ${next.id} is not available to plugin ${page.owner}`)
-          }
-          const targetResolution = this.managerContentRoute(page.owner, next)
-          if (targetResolution.state !== 'available' || targetResolution.resolved === undefined) {
-            throw new Error(targetResolution.detail ?? `route ${target.qualifiedId} is not available`)
-          }
-          const routeDecision = this.access?.authorizeOutletRoute(
-            page.owner,
-            'manager.content',
-            target.qualifiedId,
-            targetResolution.resolved.page.qualifiedId,
-          )
-          const pageDecision = this.access?.authorizeOutletPage(
-            page.owner,
-            'manager.content',
-            target.qualifiedId,
-            targetResolution.resolved.page.qualifiedId,
-          )
-          if (routeDecision !== undefined && !routeDecision.authorized) {
-            throw new Error(routeDecision.reason ?? `route ${target.qualifiedId} is denied`)
-          }
-          if (pageDecision !== undefined && !pageDecision.authorized) {
-            throw new Error(pageDecision.reason ?? `page ${targetResolution.resolved.page.qualifiedId} is denied`)
-          }
-          await (managerNavigation ?? {
-            navigate: candidate => this.navigate(page.owner, candidate),
-            back: outlet => this.back(page.owner, outlet),
-            close: outlet => this.close(page.owner, outlet),
-          }).navigate(next)
-        },
-        deepLink: next => {
-          assertKeys(next, ['id', 'params'], 'manager collection route reference')
-          assertLocalId(next.id, 'manager collection route reference')
-          const target = this.findRecord(page.owner, next.id)
-          if (target === undefined || target.owner !== page.owner) {
-            throw new Error(`route ${next.id} is not available to plugin ${page.owner}`)
-          }
-          const targetResolution = this.managerContentRoute(page.owner, next)
-          if (targetResolution.state !== 'available' || targetResolution.resolved === undefined) {
-            throw new Error(targetResolution.detail ?? `route ${target.qualifiedId} is not available`)
-          }
-          const routeDecision = this.access?.authorizeOutletRoute(
-            page.owner,
-            'manager.content',
-            target.qualifiedId,
-            targetResolution.resolved.page.qualifiedId,
-          )
-          const pageDecision = this.access?.authorizeOutletPage(
-            page.owner,
-            'manager.content',
-            target.qualifiedId,
-            targetResolution.resolved.page.qualifiedId,
-          )
-          if (routeDecision !== undefined && !routeDecision.authorized) {
-            throw new Error(routeDecision.reason ?? `route ${target.qualifiedId} is denied`)
-          }
-          if (pageDecision !== undefined && !pageDecision.authorized) {
-            throw new Error(pageDecision.reason ?? `page ${targetResolution.resolved.page.qualifiedId} is denied`)
-          }
-          const path = buildPath(target, next.params ?? {})
-          return new URL(path, content.ownerDocument.location.href).href
-        },
+        navigate,
+        deepLink,
         executeCommand: async (actionId, command, invocationKey) => {
-          if (this.commands === undefined || !this.commands.hasFor(page.owner, command, record.candidateView)) {
+          if (this.commands === undefined || !this.commands.hasFor(page.owner, command, mount.route.candidateView)) {
             throw new Error(`manager collection command ${command.id} is unavailable`)
           }
           const decision = this.access?.authorizeOutletPageCommand(
             page.owner,
             'manager.content',
-            record.qualifiedId,
+            mount.route.qualifiedId,
             page.qualifiedId,
             actionId,
             qualifyOwnedId(page.owner, command.id),
@@ -358,13 +374,17 @@ export class NavigationRegistry extends NavigationRegistryRouting {
       })
       effects.push(() => collection.dispose())
       effects.push(this.i18n.subscribeInternal(() => collection.registry.localeChanged()))
-      const mount = {} as ManagedManagerPageMountRecord
       Object.assign(mount, {
         reference: structuredClone(reference),
+        headerActions,
+        retainsRoute: !managerDeclaration,
+        updateNavigation: (next: typeof managerNavigation, nextLink: typeof link) => {
+          navigation = next ?? defaultNavigation
+          resolveLink = nextLink
+        },
         ready: false,
         owner: page.owner,
         contributionId,
-        routeId: record.qualifiedId,
         pageId: page.qualifiedId,
         signal: abortController.signal,
         route: record,
@@ -376,6 +396,7 @@ export class NavigationRegistry extends NavigationRegistryRouting {
         abort: () => abortController.abort(),
         dispose: () => this.disposeManagedManagerMount(mount),
       })
+      Object.defineProperty(mount, 'routeId', { get: () => mount.route.qualifiedId })
       this.managerContentMount = mount
       try {
         const pageDispose = managerDeclaration?.config === undefined
@@ -384,12 +405,15 @@ export class NavigationRegistry extends NavigationRegistryRouting {
             document: content.ownerDocument,
             signal: abortController.signal,
             routeId: record.qualifiedId,
+            routeDefinitionId: record.definition.id,
             outlet: 'manager.content',
             params,
-            navigation: managerNavigation ?? {
-              navigate: next => this.navigate(page.owner, next),
-              back: outlet => this.back(page.owner, outlet),
-              close: outlet => this.close(page.owner, outlet),
+            navigation: {
+              navigate,
+              back: async outlet => { if (active()) await navigation.back(outlet) },
+              close: async outlet => { if (active()) await navigation.close(outlet) },
+              ...(link ? { resolveLink: async (next: CordisXRouteReference) =>
+                resolveRouteLink(next, { disposed: this.disposed, active, deepLink: () => deepLink(next) }) } : {}),
             },
             controls,
             managerCollection: collection.registry,

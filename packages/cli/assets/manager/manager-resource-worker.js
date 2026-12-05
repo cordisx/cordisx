@@ -13,7 +13,10 @@ let reservedBytes = 0
 
 // An updated worker waits for old clients to leave. Replacing their controller
 // during a lifecycle transaction would silently revoke their resource session.
-self.addEventListener('activate', event => event.waitUntil(self.clients.claim()))
+const pathScoped = new URL(self.registration.scope).pathname === '/manager/'
+self.addEventListener('activate', event => {
+  if (!pathScoped) event.waitUntil(self.clients.claim())
+})
 
 function cancelRequests(state) {
   for (const controller of state.controllers) controller.abort()
@@ -35,11 +38,21 @@ self.addEventListener('message', event => {
     const port = event.ports[0]
     if (!client || client.type !== 'window' || client.frameType !== 'top-level') return
     const location = new URL(client.url)
-    if (location.origin !== self.location.origin || location.pathname !== '/') return
+    if (location.origin !== self.location.origin) return
+    const documentAddress = location.pathname + location.search
+    if (location.pathname !== '/' && clientsState.get(client.id)?.documentAddress !== documentAddress) {
+      // Only the Host document handler can attest to a direct Manager page. Other
+      // same-origin pages, including resource and error responses, cannot bind.
+      if (!location.pathname.startsWith('/manager/')) return
+      const shell = await fetch(documentAddress, {
+        method: 'HEAD', credentials: 'omit', cache: 'no-store', redirect: 'error', referrerPolicy: 'no-referrer',
+      }).catch(() => undefined)
+      if (!shell?.ok || shell.headers.get('x-cordisx-manager-document') !== '1') return
+    }
     const value = event.data
     if (!value || typeof value !== 'object' || Array.isArray(value) || value.version !== 1) return
     if (value.kind === 'claim' && Object.keys(value).length === 2) {
-      await self.clients.claim()
+      if (!pathScoped) await self.clients.claim()
       return
     }
     if (!port) return
@@ -68,6 +81,7 @@ self.addEventListener('message', event => {
       clientsState.set(client.id, state)
     }
     cancelRequests(state)
+    state.documentAddress = documentAddress
     state.sequence = value.sequence
     state.token = bind ? value.token : undefined
     port.postMessage({ version: 1, ok: true })

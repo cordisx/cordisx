@@ -33,14 +33,14 @@ import {
   parseManagerChannelCredentialOperation,
 } from './manager-channel-credentials.js'
 import { type ManagerRendererOperation, parseManagerRendererOperation } from '../cli/manager-renderer-rpc.js'
+import { permittedTaskBindingSize } from '../platform-turn-files.js'
 import { canonicalManagedConsoleBrowserOrigins } from './managed-console-browser-gateway.js'
 import { type OwnerAdapterRpcOperation, parseOwnerAdapterRpcOperation } from '../cli/owner-adapter-rpc.js'
 
 export const MANAGEMENT_BINDING = '__cordisxPluginManagementRequestV1'
 export const MANAGEMENT_RECEIVER = '__cordisxPluginManagementReceiveV1'
 export const MAX_MANAGEMENT_REQUEST_BYTES = 256 * 1024
-// A native adapter can relay a bounded owner document, whose JSON envelope
-// may contain escaped data. All other operations retain the smaller limit.
+// The largest supported operation is an escaped owner document. Task files have a lower, validated limit.
 const MAX_ADAPTER_DOCUMENT_REQUEST_BYTES = 2 * 1024 * 1024
 const MAX_MANAGEMENT_RESPONSE_BYTES = 8 * 1024 * 1024
 
@@ -428,8 +428,20 @@ export async function startPluginManagementRpcServer(input: {
     await socketDirHandle.close()
   }
   await rm(paths.socket, { force: true })
-  const dispatch = async (parsed: unknown): Promise<unknown> => {
+  const dispatch = async (parsed: unknown, wireBytes = 0): Promise<unknown> => {
     const request = parsePluginManagementRpcRequest(parsed, { token, profileId: input.profileId })
+    if (wireBytes > MAX_MANAGEMENT_REQUEST_BYTES) {
+      const op = request.operation
+      const document = op.kind === 'owner-adapter' && op.action === 'document'
+      const tasks = (op.kind === 'manager-renderer' && op.action === 'call' && op.channel === 'platform-tasks')
+        || (op.kind === 'owner-adapter' && op.action === 'platform-tasks')
+      if (
+        !document && !(tasks && typeof op.payload === 'string'
+          && permittedTaskBindingSize(op.payload, wireBytes, MAX_MANAGEMENT_REQUEST_BYTES))
+      ) {
+        throw new Error('plugin management request exceeds maximum size')
+      }
+    }
     return request.operation.kind === 'manager-renderer'
       ? await (input.managerRenderer?.(request.operation)
         ?? Promise.resolve({ status: 'unavailable' }))
@@ -498,13 +510,7 @@ export async function startPluginManagementRpcServer(input: {
         try {
           const parsed = JSON.parse(line) as { requestId?: unknown }
           if (typeof parsed.requestId === 'string') requestId = parsed.requestId
-          if (Buffer.byteLength(line) > MAX_MANAGEMENT_REQUEST_BYTES) {
-            const operation = (parsed as { operation?: { kind?: unknown; action?: unknown } }).operation
-            if (operation?.kind !== 'owner-adapter' || operation.action !== 'document') {
-              throw new Error('plugin management request exceeds maximum size')
-            }
-          }
-          respond(socket, { requestId, ok: true, value: await dispatch(parsed) })
+          respond(socket, { requestId, ok: true, value: await dispatch(parsed, Buffer.byteLength(line)) })
         } catch (error) {
           respond(socket, {
             requestId,

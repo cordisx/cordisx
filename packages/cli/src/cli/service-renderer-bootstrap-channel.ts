@@ -12,6 +12,7 @@ export function createServiceRendererBootstrapChannel(input: {
     origin: string,
     graphs: unknown,
     key?: unknown,
+    knownDigest?: string,
   ) => Promise<unknown>
 }): ManagerRendererChannel {
   return {
@@ -28,15 +29,26 @@ export function createServiceRendererBootstrapChannel(input: {
         return { mode: 'read', dispatch: async () => await input.status(context) }
       }
       if (
-        item.action === 'complete' && Object.keys(item).length === (input.permissionProof ? 4 : 3)
+        item.action === 'complete'
+        && (item.knownDigest === undefined || item.knownDigest === ''
+          || typeof item.knownDigest === 'string' && /^[a-f0-9]{64}$/u.test(item.knownDigest))
+        && Object.keys(item).length === (input.permissionProof ? 4 : 3) + (item.knownDigest === undefined ? 0 : 1)
         && typeof item.managerOrigin === 'string' && Array.isArray(item.graphs)
-        && Object.keys(item).every(key => ['action', 'managerOrigin', 'graphs', 'permissionPublicKey'].includes(key))
+        && Object.keys(item).every(key =>
+          ['action', 'managerOrigin', 'graphs', 'permissionPublicKey', 'knownDigest'].includes(key)
+        )
         && (!input.permissionProof || Object.hasOwn(item, 'permissionPublicKey'))
       ) {
         return {
           mode: 'read',
           dispatch: async () =>
-            await input.complete(context, item.managerOrigin as string, item.graphs, item.permissionPublicKey),
+            await input.complete(
+              context,
+              item.managerOrigin as string,
+              item.graphs,
+              item.permissionPublicKey,
+              item.knownDigest as string | undefined,
+            ),
         }
       }
       throw new Error('renderer-bootstrap-unavailable')

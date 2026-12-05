@@ -1,3 +1,4 @@
+import { settledDocumentReplacement } from './manager-document-write-settlement.js'
 import { randomBytes } from 'node:crypto'
 import { attachmentEqual } from '../launcher/renderer-lifecycle-peer.js'
 import {
@@ -241,7 +242,10 @@ export class ServiceRendererDocuments {
           mode: request.operation === 'load' ? 'read' : 'write',
           channelConfigurationIndependent: true,
           dispatch: async () => {
-            if (!current()) return { requestId: request.requestId, ok: true, value: ownerDocumentBridgeError() }
+            if (!current()) {
+              const reply = { requestId: request.requestId, ok: true, value: ownerDocumentBridgeError() }
+              return request.operation === 'replace' ? settledDocumentReplacement(reply) : reply
+            }
             const scope = {
               profileId: context.profileId,
               identity: { pluginId: grant!.pluginId, source: grant!.source },
@@ -258,13 +262,16 @@ export class ServiceRendererDocuments {
               })
             // An accepted replacement may already be durable when the renderer
             // retires; never turn that receipt into a definite failure.
-            return {
+            const reply = {
               requestId: request.requestId,
               ok: true,
               value: request.operation === 'replace' && value.status === 'accepted' || current()
                 ? value
                 : ownerDocumentBridgeError(),
             }
+            const settled = value.status === 'accepted' || value.status === 'conflict'
+              || (value.status === 'unavailable' && value.code === 'stale-generation')
+            return request.operation === 'replace' && settled ? settledDocumentReplacement(reply) : reply
           },
         }
       },

@@ -144,7 +144,7 @@ describe('model menus use the notification boundary', () => {
     await update({ submissionError: 'provider-switch-unsupported' })
     await click(modelTrigger)
     assertSelectionOnly()
-    expect(viewport().querySelector('[role="alert"]')?.textContent).toContain('cannot change the model service')
+    expect(viewport().querySelector('[role="alert"]')?.textContent).toContain('CX-SEND-SWITCH')
     await update({ busy: true })
     expect(center().visible()[0]?.count).toBe(1)
     await act(async () => center().mute(center().visible()[0]!, 'kind'))

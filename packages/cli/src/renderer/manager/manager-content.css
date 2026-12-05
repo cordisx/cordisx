@@ -8,14 +8,24 @@
   grid-template-rows: minmax(0, 1fr);
 }
 .cxr-header {
+  --cordisx-page-chrome-action-size: var(--cx-header-control-size, 32px);
   display: grid;
+  min-height: var(--cx-header-height, 53px);
   grid-template-columns:
-    32px calc(var(--cx-control-text-inset) - 32px) minmax(0, 1fr) var(
-      --cx-control-gap
-    ) 32px;
+    var(--cx-header-control-size, 32px)
+    calc(var(--cx-control-text-inset) - var(--cx-header-control-size, 32px))
+    minmax(0, 1fr)
+    var(--cx-control-gap)
+    var(--cx-header-control-size, 32px);
   align-items: center;
-  padding: 10px var(--cx-page-inset);
+  padding: var(--cx-header-padding-block, 10px) var(--cx-page-inset);
   border-bottom: 1px solid var(--cx-border, #353a42);
+}
+.cxr-header:not(:has(> .cxr-titlebar-actions, > .t-button)) {
+  grid-template-columns:
+    var(--cx-header-control-size, 32px)
+    calc(var(--cx-control-text-inset) - var(--cx-header-control-size, 32px))
+    minmax(0, 1fr);
 }
 /* Keep the 32px icon/back hit target; the shared text inset owns the title origin. */
 .cxr-header > .cxr-header-seat {
@@ -29,13 +39,23 @@
 }
 .cxr-header-seat {
   display: grid;
-  width: 32px;
-  height: 32px;
+  width: var(--cx-header-control-size, 32px);
+  height: var(--cx-header-control-size, 32px);
   place-items: center;
+  line-height: 0;
+}
+.cxr-header-seat[data-leading-group="true"] {
+  display: inline-flex;
+  width: auto;
+  align-items: center;
+  gap: 2px;
+}
+.cxr-header:has(> .cxr-header-seat[data-leading-group="true"]) {
+  grid-template-columns: auto 8px minmax(0, 1fr) var(--cx-control-gap) auto;
 }
 .cxr-header > .t-button, .cxr-header-seat > .t-button {
-  width: 32px;
-  height: 32px;
+  width: var(--cx-header-control-size, 32px);
+  height: var(--cx-header-control-size, 32px);
   padding: 0;
 }
 .cxr-header-seat > :is(.t-icon, .cordisx-host-icon),
@@ -52,6 +72,35 @@
   align-items: center;
   justify-content: flex-end;
   gap: 6px;
+}
+.cxr-titlebar-actions:empty {
+  display: none;
+}
+.cxr-header-seat .cxr-column-expand,
+.cxr-titlebar-actions .cxr-column-collapse,
+.cxr-titlebar-actions .cxr-ui-workspace-columns__collapse,
+.cxr-titlebar-actions .cxr-ui-icon-action {
+  width: var(--cx-header-control-size, 32px);
+  height: var(--cx-header-control-size, 32px);
+  flex: none;
+  border: 0;
+  border-radius: 8px;
+  padding: 0;
+}
+.cxr-titlebar-actions
+  .cordisx-page-chrome-action:not(
+    [data-presentation="primary"],
+    [data-presentation="text"]
+  ) {
+  color: var(--cx-muted, #aab2c0);
+}
+.cxr-titlebar-actions .cordisx-page-chrome-action:hover:not(:disabled) {
+  background: var(--cx-hover);
+  color: var(--cx-text);
+}
+.cxr-titlebar-actions .cordisx-page-chrome-action:focus-visible {
+  outline: 2px solid var(--cx-focus);
+  outline-offset: -2px;
 }
 /* The portaled titlebar shares the native pane gutter and search geometry. */
 .cxr-titlebar-root {
@@ -72,6 +121,7 @@
   content: "";
 }
 .cxr-titlebar-root .cxr-header {
+  --cordisx-page-chrome-action-size: var(--cx-titlebar-control-size, 28px);
   width: 100%;
   min-width: 0;
   min-height: 44px;
@@ -160,9 +210,11 @@
   height: 18px;
 }
 .cxr-heading {
+  display: flex;
+  align-items: center;
   min-width: 0;
 }
-.cxr-heading h2 {
+.cxr-heading :is(h1, h2) {
   margin: 0;
   overflow: hidden;
   color: var(--cx-text, #edf0f4);
@@ -234,8 +286,9 @@
   display: flex;
   overflow: hidden;
 }
-.cxr-content:has(> .cxmp-management) {
+.cxr-content:has(> .cxmp-management, > .cxms-transfer-page-host) {
   overflow: hidden;
+  scrollbar-gutter: auto;
 }
 .cxr-content:has(.cxm-console-panel) > * {
   min-height: 0;
@@ -412,9 +465,11 @@
 }
 .cxr-header:has([data-manager-page-header-actions]) {
   grid-template-columns:
-    32px calc(var(--cx-control-text-inset) - 32px) minmax(0, 1fr) var(
-      --cx-control-gap
-    ) auto;
+    var(--cx-header-control-size, 32px)
+    calc(var(--cx-control-text-inset) - var(--cx-header-control-size, 32px))
+    minmax(0, 1fr)
+    var(--cx-control-gap)
+    auto;
 }
 .cxr-titlebar-root .cxr-header:has([data-manager-page-header-actions]) {
   grid-template-columns: var(--cx-titlebar-control-size) minmax(0, 1fr) auto;

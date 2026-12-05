@@ -22,42 +22,63 @@ export interface NativeSubmissionOrchestratorDescriptor {
   readonly questionReply?: boolean
 }
 
-function explicitIntent(action: unknown): NativeSubmissionIntent | undefined {
-  if (action === undefined) return undefined
-  if (action === 'queue') return 'queue'
-  if (action === 'steer') return 'steer'
-  return 'unknown-submission'
-}
+// Only structural categories may reach the retained send journal.
+export const nativeSubmitIssues = [
+  'queue-edit',
+  'invalid-edit-state',
+  'unknown-explicit-action',
+  'unknown-running-action',
+  'unknown-response-state',
+  'prompt-override',
+  'worktree-target-conflict',
+  'unsupported-target',
+  'followup-target-missing',
+  'thread-identity-mismatch',
+] as const
+export type NativeSubmitIssue = typeof nativeSubmitIssues[number]
 
 function absent(value: unknown): boolean {
   return value === undefined || value === null || value === false
 }
 
-function normalizedIntent(descriptor: NativeSubmissionOrchestratorDescriptor): NativeSubmissionIntent {
-  if (typeof descriptor.edit === 'number') return 'edit-retry'
-  if (descriptor.edit !== null && descriptor.edit !== undefined) return 'unknown-submission'
-
-  const explicit = explicitIntent(descriptor.explicitAction)
-  if (explicit !== undefined) return explicit
-  if (descriptor.response === true) return explicitIntent(descriptor.defaultAction) ?? 'unknown-submission'
-  if (descriptor.response !== false || descriptor.promptOverride !== false) return 'unknown-submission'
-
+function classify(descriptor: NativeSubmissionOrchestratorDescriptor): NativeSubmissionIntent | NativeSubmitIssue {
+  if (typeof descriptor.edit === 'number') return 'queue-edit'
+  if (descriptor.edit !== null && descriptor.edit !== undefined) return 'invalid-edit-state'
+  if (descriptor.explicitAction !== undefined) {
+    const action = descriptor.explicitAction
+    return action === 'queue' || action === 'steer' ? action : 'unknown-explicit-action'
+  }
+  if (descriptor.response === true) {
+    const action = descriptor.defaultAction
+    return action === 'queue' || action === 'steer' ? action : 'unknown-running-action'
+  }
+  if (descriptor.response !== false) return 'unknown-response-state'
+  if (descriptor.promptOverride !== false) return 'prompt-override'
   if (descriptor.target === 'worktree') {
     return absent(descriptor.thread) && absent(descriptor.followUp) && absent(descriptor.followUpThread)
       ? 'ordinary-send'
-      : 'unknown-submission'
+      : 'worktree-target-conflict'
   }
-  if (descriptor.target !== 'local') return 'unknown-submission'
-
+  if (descriptor.target !== 'local') return 'unsupported-target'
   if (absent(descriptor.followUp)) {
-    return absent(descriptor.thread) && absent(descriptor.followUpThread) ? 'ordinary-send' : 'unknown-submission'
+    return absent(descriptor.thread) && absent(descriptor.followUpThread) ? 'ordinary-send' : 'followup-target-missing'
   }
-  return descriptor.followUp === 'local'
-      && typeof descriptor.thread === 'string'
-      && descriptor.thread !== ''
+  return descriptor.followUp === 'local' && typeof descriptor.thread === 'string' && descriptor.thread !== ''
       && descriptor.followUpThread === descriptor.thread
     ? 'ordinary-send'
-    : 'unknown-submission'
+    : 'thread-identity-mismatch'
+}
+
+export function nativeSubmitIssue(descriptor: NativeSubmissionOrchestratorDescriptor): NativeSubmitIssue | undefined {
+  const meaning = classify(descriptor)
+  return nativeSubmitIssues.find(issue => issue === meaning)
+}
+
+function normalizedIntent(descriptor: NativeSubmissionOrchestratorDescriptor): NativeSubmissionIntent {
+  const meaning = classify(descriptor)
+  if (meaning === 'queue-edit') return 'edit-retry'
+  if (meaning === 'ordinary-send' || meaning === 'queue' || meaning === 'steer') return meaning
+  return 'unknown-submission'
 }
 
 /**

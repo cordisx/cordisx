@@ -7,7 +7,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { PublicMarkdownViewer } from '../packages/cli/src/renderer/host-ui/PublicMarkdownViewer.js'
 import { HorizontalSplitPane } from '../packages/cli/src/renderer/host-ui/HorizontalSplitPane.js'
 import { PublicSelectionRail } from '../packages/cli/src/renderer/host-ui/PublicSelectionRail.js'
-import { AgentAvatar, AttachmentPlaceholder, Icon } from '../packages/cli/src/renderer/react-runtime.js'
+import { AgentAvatar, AttachmentPlaceholder, Icon, SHARED_REACT_STYLES } from '../packages/cli/src/renderer/react-runtime.js'
 import { AgentAvatar as UnavailableAgentAvatar } from '../packages/cli/src/ui.js'
 
 interface TestGlobals {
@@ -103,6 +103,16 @@ describe('public Host UI primitives', () => {
       expect(
         dom.window.document.querySelector('[data-host-icon="host:file"] svg')?.getAttribute('data-host-icon-provider'),
       ).toBe('builtin:reicon')
+      expect(dom.window.document.querySelector('.cxr-ui-icon')).not.toBeNull()
+      expect(SHARED_REACT_STYLES).toContain(
+        '.cxr-ui-icon{display:inline-flex;flex:0 0 auto;inline-size:1em;block-size:1em;align-items:center;justify-content:center;line-height:0;vertical-align:middle}',
+      )
+      expect(SHARED_REACT_STYLES).toContain(
+        '.cxr-ui-icon>.cordisx-host-icon{display:inline-flex;flex:0 0 100%;inline-size:100%;block-size:100%;align-items:center;justify-content:center;line-height:0}',
+      )
+      expect(SHARED_REACT_STYLES).toContain(
+        '.cxr-ui-icon>svg,.cxr-ui-icon>.cordisx-host-icon>:is(svg,img){display:block;inline-size:100%;block-size:100%}',
+      )
     } finally {
       await act(async () => root.unmount())
       dom.window.close()

@@ -1,3 +1,4 @@
+import { permittedTaskBindingSize } from "../platform-turn-files.js"
 import type { CordisXConfig } from '../launcher/config.js'
 import { verifyOwnerDocumentPrincipalToken } from '../launcher/owner-document-rpc.js'
 import { loadStagedPluginPackage } from '../launcher/plugin-package.js'
@@ -35,7 +36,7 @@ export function createOwnerAdapterPlatformTasks(input: {
   return async (value: unknown, context: OwnerAdapterManagementContext): Promise<unknown> => {
     let effectDispatched = false
     try {
-      if (typeof value !== 'string' || Buffer.byteLength(value) > 256 * 1024 || !context.current(true)) {
+      if (typeof value !== 'string' || !permittedTaskBindingSize(value, Buffer.byteLength(value), 256 * 1024) || !context.current(true)) {
         throw new Error()
       }
       const parsed: unknown = JSON.parse(value)
@@ -140,7 +141,9 @@ export function createOwnerAdapterPlatformTasks(input: {
           },
         })
       let result: unknown
-      if (request.kind === 'list' || request.kind === 'models') result = await execute(runtime.platform)
+      if (request.kind === 'list' || request.kind === 'models' || request.kind === 'runtime-targets') {
+        result = await execute(runtime.platform)
+      }
       else {
         if (!runtime.platform.withExactProviderGeneration) throw new Error()
         const providerId = request.kind === 'create' ? request.input.model.providerId : request.input.session.providerId

@@ -34,6 +34,7 @@ import { createServiceRendererModels } from './service-renderer-models.js'
 import { createServiceRendererTasks } from './service-renderer-tasks.js'
 import { createOwnerAdapterPlatformTasks } from './owner-adapter-platform-tasks.js'
 import { createServiceTerminalProvider } from '../launcher/service-terminal-provider.js'
+import { serviceRuntimeSources } from './service-runtime-sources.js'
 import { reserveManagedServiceClients } from '../launcher/managed-service-client-reservation.js'
 import { createHeadlessCodexOperations } from '../launcher/headless-codex-operations.js'
 import { LauncherMarketplaceCertifiedAuthority } from '../launcher/marketplace-certified-authority.js'
@@ -427,6 +428,7 @@ export async function runServiceOwner(runtime: CordisXCliRuntime): Promise<void>
           const nativeRuntimeApprovals = createOwnerAdapterRuntimeApprovals({
             proof: nativePermissionProof,
             registry: () => channel?.approvals,
+            reviewedExecution: (action,current,actor)=>channel?.platform.reviewedExecution?.(action,current,actor) ?? Promise.resolve({status:'unavailable'}),
           })
           const nativeChannelTasks = createOwnerAdapterChannelTaskDefaults({
             proof: nativePermissionProof,
@@ -576,6 +578,14 @@ export async function runServiceOwner(runtime: CordisXCliRuntime): Promise<void>
             appId,
             profileId,
             generation,
+            managedRuntime: serviceRuntimeSources({
+              managed: api.managedRuntime,
+              configPath,
+              codexHome: environment.CODEX_HOME || path.join(userHome, '.codex'),
+              profileId,
+              environment,
+              ...(managed ? { preferences: managed.preferenceStore } : {}),
+            }),
             profileOwnerVerified: releaseRuntimeOwner !== undefined,
             serviceOwnerBundledChannel,
             userHome,
@@ -784,6 +794,19 @@ export async function runServiceOwner(runtime: CordisXCliRuntime): Promise<void>
                 && rendererParticipants?.peer(context.rendererId)?.closed === false,
               call: codex,
               approvals: () => channel?.approvals,
+              reviewedExecution: (action, current, actor) =>
+                channel?.platform.reviewedExecution?.(action, current, actor)
+                  ?? Promise.resolve({ status: 'unavailable' }),
+              reviewedContinuation: async (action, context, current) => {
+                if (!channel || !rendererBootstrap || !current()) throw Error('SESSION_CONTINUATION_REVIEW_UNAVAILABLE')
+                const { createReviewedWebContinuation } = await import('./service-reviewed-continuation.js')
+                return await createReviewedWebContinuation({
+                  homeDir,
+                  profileId,
+                  bootstrap: rendererBootstrap,
+                  platform: channel.platform,
+                })(action, context, current)
+              },
               channelTasks: () => channel?.channelTasks,
             },
           }),

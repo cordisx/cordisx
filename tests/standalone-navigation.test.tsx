@@ -1,0 +1,470 @@
+import { readFileSync } from 'node:fs'
+import { JSDOM } from 'jsdom'
+import React, { act } from 'react'
+import { createRoot } from 'react-dom/client'
+import { afterEach, expect, it, vi } from 'vitest'
+import type { ManagerSettingsNavigationItemSnapshot, ManagerSnapshot } from '../packages/cli/src/renderer/manager.js'
+import {
+  standaloneApplication,
+  StandaloneNavigation,
+  standaloneNavigationSection,
+  standaloneRailOnly,
+} from '../packages/cli/src/renderer/manager/components/StandaloneNavigation.js'
+import { ManagerFrame } from '../packages/cli/src/renderer/manager/components/ManagerFrame.js'
+import { ManagerHeader } from '../packages/cli/src/renderer/manager/components/ManagerHeader.js'
+import type { ManagerModel } from '../packages/cli/src/renderer/manager.js'
+import type { ManagerRouter } from '../packages/cli/src/renderer/manager/model/routes.js'
+
+vi.mock('../packages/cli/src/renderer/host-ui/BrandMark.js', () => ({ BrandMark: () => <span /> }))
+vi.mock('../packages/cli/src/renderer/host-ui/HostIcon.js', () => ({
+  HostIcon: ({ token, surfaceToken }: { readonly token: string; readonly surfaceToken?: string }) => (
+    <span data-host-icon-key={token} {...(surfaceToken ? { 'data-host-icon': surfaceToken } : {})} />
+  ),
+}))
+vi.mock('../packages/cli/src/renderer/host-ui/HostBrandIcon.js', () => ({ HostBrandIcon: () => <span /> }))
+
+const globals = {
+  window: globalThis.window,
+  document: globalThis.document,
+  HTMLElement: globalThis.HTMLElement,
+  Element: globalThis.Element,
+  Node: globalThis.Node,
+  MutationObserver: globalThis.MutationObserver,
+  IS_REACT_ACT_ENVIRONMENT: globalThis.IS_REACT_ACT_ENVIRONMENT,
+}
+afterEach(() => Object.assign(globalThis, globals))
+
+const item = (id: string, owner: string): ManagerSettingsNavigationItemSnapshot => ({
+  id,
+  owner,
+  group: 'after-settings',
+  navigationGroup: 'collaboration',
+  order: 10,
+  disabled: false,
+  title: id,
+  description: '',
+  pageTitle: id,
+  pageDescription: '',
+  icon: 'host:chat',
+  route: { id: 'page' },
+})
+const one = item('first:page', 'first')
+const two = {
+  ...item('second:page', 'second'),
+  permissionReview: { capability: 'ui.extension-points.render' as const, fingerprint: 'review-2' },
+}
+const snapshot = {
+  localization: { locale: 'zh-CN' },
+  settingsNavigationItems: [one, two],
+} as unknown as ManagerSnapshot
+
+it('consolidates bottom rail utilities into one Settings entry while preserving all four destinations and top apps', async () => {
+  const dom = new JSDOM('<!doctype html><html><body><div id="root"></div></body></html>', {
+    url: 'https://example.test/',
+  })
+  Object.defineProperty(dom.window, 'matchMedia', {
+    value: () => ({ matches: true, addEventListener: vi.fn(), removeEventListener: vi.fn() }),
+  })
+  Object.assign(globalThis, {
+    window: dom.window,
+    document: dom.window.document,
+    HTMLElement: dom.window.HTMLElement,
+    Element: dom.window.Element,
+    Node: dom.window.Node,
+    MutationObserver: dom.window.MutationObserver,
+    IS_REACT_ACT_ENVIRONMENT: true,
+  })
+  const navigate = vi.fn()
+  const router: ManagerRouter = {
+    route: { kind: 'primary', page: 'plugins' },
+    navigate,
+    replace: vi.fn(),
+    openDetail: vi.fn(),
+    back: vi.fn(),
+  }
+  const filters = { officialOnly: false, certifiedOnly: false }
+  const onFiltersChange = vi.fn()
+  const root = createRoot(dom.window.document.getElementById('root')!)
+  try {
+    await act(async () =>
+      root.render(
+        <StandaloneNavigation
+          snapshot={snapshot}
+          router={router}
+          filters={filters}
+          onFiltersChange={onFiltersChange}
+        />,
+      )
+    )
+    await vi.waitFor(() =>
+      expect(dom.window.document.querySelector('[data-application-id="first:page"]')).not.toBeNull()
+    )
+
+    // Bottom rail utility area has exactly ONE Settings trigger (consolidating all 4 utility entries).
+    const utilityButtons = [...dom.window.document.querySelectorAll<HTMLButtonElement>(
+      '.cxr-application-utilities button',
+    )]
+    expect(utilityButtons).toHaveLength(1)
+    const settingsBtn = utilityButtons[0]!
+    expect(settingsBtn.getAttribute('aria-label')).toBe('设置')
+    expect(settingsBtn.getAttribute('aria-current')).toBe('page')
+    expect(settingsBtn.querySelector('[data-host-icon-key="settings"]')).not.toBeNull()
+
+    // Unified Settings nav keeps Model Services and Plugin Store as single entries, groups Plugins + Store together,
+    // and excludes app/about leakage.
+    const settingsPanel = dom.window.document.querySelector('.cxr-standalone-settings')!
+    expect(settingsPanel).not.toBeNull()
+    expect(settingsPanel.querySelector('.cxr-nav-title')?.textContent).toBe('设置')
+    expect(settingsPanel.textContent).toContain('模型服务')
+    expect(settingsPanel.textContent).not.toContain('全部模型服务')
+    expect(settingsPanel.textContent).not.toContain('执行配置与审批')
+    expect(settingsPanel.textContent).toContain('插件管理')
+    expect(settingsPanel.textContent).toContain('插件商店')
+    expect(settingsPanel.textContent).not.toContain('全部插件')
+    expect(settingsPanel.textContent).not.toContain('商店来源')
+    expect(settingsPanel.textContent).toContain('通知规则')
+    expect(settingsPanel.textContent).toContain('管理')
+    expect(settingsPanel.textContent).not.toContain('first:page')
+    expect(settingsPanel.textContent).not.toContain('关于 CordisX')
+
+    const pluginGroup = settingsPanel.querySelector('[role="group"][aria-label="插件"]')!
+    expect(pluginGroup).not.toBeNull()
+    expect([...pluginGroup.querySelectorAll<HTMLButtonElement>('.cxr-nav-destination')].map(b =>
+      b.getAttribute('data-tab')
+    )).toEqual(['plugins', 'marketplace'])
+
+    const navTabs = [...settingsPanel.querySelectorAll<HTMLButtonElement>('.cxr-nav-destination')]
+    expect(navTabs.map(b => b.getAttribute('data-tab')).filter(Boolean)).toEqual([
+      'model-services',
+      'plugins',
+      'marketplace',
+      'notification-rules',
+      'extension-points',
+      'routes',
+    ])
+    const pluginsTab = settingsPanel.querySelector<HTMLButtonElement>('[data-tab="plugins"]')!
+    expect(pluginsTab.getAttribute('aria-current')).toBe('page')
+
+    // Keyboard roving inside unified Settings navigation.
+    navTabs[0]?.focus()
+    navTabs[0]?.dispatchEvent(
+      new dom.window.KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true, cancelable: true }),
+    )
+    expect(dom.window.document.activeElement).toBe(navTabs[1])
+
+    // Compact mobile drawer toggles on Settings click and closes cleanly on Escape returning focus.
+    expect(settingsBtn.getAttribute('aria-expanded')).toBe('false')
+    await act(async () => settingsBtn.click())
+    expect(settingsBtn.getAttribute('aria-expanded')).toBe('true')
+    await act(async () => {
+      dom.window.document.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+    })
+    expect(settingsBtn.getAttribute('aria-expanded')).toBe('false')
+    expect(dom.window.document.activeElement).toBe(settingsBtn)
+
+    // Clicking destinations inside Settings routes directly to the original Host routes.
+    await act(async () => settingsPanel.querySelector<HTMLButtonElement>('[data-tab="model-services"]')!.click())
+    expect(navigate).toHaveBeenLastCalledWith({ kind: 'primary', page: 'model-services' })
+    await act(async () => settingsPanel.querySelector<HTMLButtonElement>('[data-tab="marketplace"]')!.click())
+    expect(navigate).toHaveBeenLastCalledWith({ kind: 'primary', page: 'marketplace' })
+    await act(async () => settingsPanel.querySelector<HTMLButtonElement>('[data-tab="notification-rules"]')!.click())
+    expect(navigate).toHaveBeenLastCalledWith({ kind: 'notification-rules' })
+
+    // Top contributed application rail entries remain intact and keyboard-navigable.
+    const first = dom.window.document.querySelector<HTMLButtonElement>('[data-application-id="first:page"]')!
+    const second = dom.window.document.querySelector<HTMLButtonElement>('[data-application-id="second:page"]')!
+    expect(second.getAttribute('aria-label')).toContain('权限')
+    first.focus()
+    first.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true, cancelable: true }))
+    expect(dom.window.document.activeElement).toBe(second)
+    await act(async () => second.click())
+    expect(navigate).toHaveBeenCalledWith({
+      kind: 'permission',
+      pluginId: 'second',
+      capability: 'ui.extension-points.render',
+      fingerprint: 'review-2',
+    })
+    await act(async () => first.click())
+    expect(navigate).toHaveBeenCalledWith({ kind: 'manager-content', id: one.id, reference: one.route })
+
+    // On an application page, Settings panel hides and Settings rail button returns to the last settings route.
+    const appRouter = { ...router, route: { kind: 'manager-content', id: one.id, reference: one.route } as const }
+    await act(async () =>
+      root.render(
+        <StandaloneNavigation
+          snapshot={snapshot}
+          router={appRouter}
+          filters={filters}
+          onFiltersChange={onFiltersChange}
+        />,
+      )
+    )
+    await vi.waitFor(() => expect(dom.window.document.querySelector('.cxr-standalone-settings')).toBeNull())
+    expect(dom.window.document.querySelector('[data-application-id="first:page"]')?.getAttribute('aria-current'))
+      .toBe('page')
+    await act(async () => dom.window.document.querySelector<HTMLButtonElement>('[aria-label="设置"]')!.click())
+    expect(navigate).toHaveBeenLastCalledWith({ kind: 'primary', page: 'plugins' })
+
+    // On notification-rules, Settings stays active and keeps its unified middle nav accessible.
+    const notificationsRouter = { ...router, route: { kind: 'notification-rules' } as const }
+    await act(async () =>
+      root.render(
+        <StandaloneNavigation
+          snapshot={snapshot}
+          router={notificationsRouter}
+          filters={filters}
+          onFiltersChange={onFiltersChange}
+        />,
+      )
+    )
+    expect(dom.window.document.querySelector('.cxr-standalone-settings')).not.toBeNull()
+    expect(standaloneRailOnly(snapshot, notificationsRouter.route)).toBe(false)
+    expect(dom.window.document.querySelector('[aria-label="设置"]')?.getAttribute('aria-current')).toBe('page')
+    expect(dom.window.document.querySelector('[data-tab="notification-rules"]')?.getAttribute('aria-current'))
+      .toBe('page')
+
+    // About remains rail-only.
+    const aboutRouter = { ...router, route: { kind: 'primary', page: 'about' } as const }
+    await act(async () =>
+      root.render(
+        <StandaloneNavigation
+          snapshot={snapshot}
+          router={aboutRouter}
+          filters={filters}
+          onFiltersChange={onFiltersChange}
+        />,
+      )
+    )
+    expect(dom.window.document.querySelector('.cxr-standalone-settings')).toBeNull()
+    expect(dom.window.document.querySelector('[aria-label="关于 CordisX"]')?.getAttribute('aria-current')).toBe('page')
+    expect(standaloneRailOnly(snapshot, aboutRouter.route)).toBe(true)
+    expect(standaloneRailOnly(snapshot, { kind: 'about-acknowledgements' })).toBe(true)
+  } finally {
+    await act(async () => root.unmount())
+    dom.window.close()
+  }
+})
+
+it('keeps a contributed application associated with its Host permission review', () => {
+  const review = { ...one, permissionReview: { capability: 'ui.extension-points.render' as const, fingerprint: 'r1' } }
+  const withReview = { ...snapshot, settingsNavigationItems: [review] }
+  expect(standaloneApplication(withReview, {
+    kind: 'permission',
+    pluginId: one.owner,
+    capability: 'ui.extension-points.render',
+    fingerprint: 'r1',
+  })).toBe(review)
+  expect(standaloneApplication(withReview, { kind: 'primary', page: 'plugins' })).toBeUndefined()
+})
+
+it('classifies all consolidated Settings destinations under settings and excludes rail-only pages', () => {
+  expect(standaloneNavigationSection(snapshot, { kind: 'primary', page: 'model-services' })).toBe('settings')
+  expect(standaloneNavigationSection(snapshot, { kind: 'chat-execution' })).toBe('settings')
+  expect(standaloneNavigationSection(snapshot, { kind: 'model-connection-create' })).toBe('settings')
+  expect(standaloneNavigationSection(snapshot, { kind: 'primary', page: 'marketplace' })).toBe('settings')
+  expect(standaloneNavigationSection(snapshot, { kind: 'marketplace-sources' })).toBe('settings')
+  expect(standaloneNavigationSection(snapshot, { kind: 'notification-rules' })).toBe('settings')
+  expect(standaloneNavigationSection(snapshot, { kind: 'primary', page: 'plugins' })).toBe('settings')
+  expect(standaloneNavigationSection(snapshot, { kind: 'plugin', pluginId: 'demo', page: 'readme' })).toBe('settings')
+  expect(standaloneNavigationSection(snapshot, { kind: 'primary', page: 'about' })).toBeUndefined()
+  expect(standaloneNavigationSection(snapshot, { kind: 'about-acknowledgements' })).toBeUndefined()
+  expect(standaloneNavigationSection(snapshot, { kind: 'manager-content', id: one.id, reference: one.route }))
+    .toBeUndefined()
+})
+
+it('supports unified middle-column collapse and expand across Settings without leaking to About or narrow viewports', async () => {
+  const dom = new JSDOM('<!doctype html><html><body><div id="root"></div></body></html>', {
+    url: 'https://example.test/',
+  })
+  let compact = false
+  const listeners = new Set<() => void>()
+  Object.defineProperty(dom.window, 'matchMedia', {
+    value: () => ({
+      get matches() {
+        return compact
+      },
+      addEventListener: (_type: string, listener: () => void) => listeners.add(listener),
+      removeEventListener: (_type: string, listener: () => void) => listeners.delete(listener),
+    }),
+  })
+  Object.assign(globalThis, {
+    window: dom.window,
+    document: dom.window.document,
+    HTMLElement: dom.window.HTMLElement,
+    Element: dom.window.Element,
+    Node: dom.window.Node,
+    MutationObserver: dom.window.MutationObserver,
+    IS_REACT_ACT_ENVIRONMENT: true,
+  })
+  const model = { managerContentPresentation: () => undefined } as unknown as Pick<
+    ManagerModel,
+    'managerContentPresentation'
+  >
+
+  function Harness({ initialRoute }: { readonly initialRoute: ManagerRoute }) {
+    const [route, setRoute] = React.useState<ManagerRoute>(initialRoute)
+    const [isCompact, setIsCompact] = React.useState(compact)
+    const [collapsedSections, setCollapsedSections] = React.useState({ settings: false })
+    React.useEffect(() => {
+      const listener = () => setIsCompact(compact)
+      listeners.add(listener)
+      return () => {
+        listeners.delete(listener)
+      }
+    }, [])
+    const section = standaloneNavigationSection(snapshot, route)
+    const collapsed = section !== undefined && !isCompact && collapsedSections[section]
+    const router = {
+      route,
+      navigate: setRoute,
+      replace: setRoute,
+      openDetail: (_root: ManagerRoute, detail: ManagerRoute) => setRoute(detail),
+      back: () => setRoute({ kind: 'primary', page: 'model-services' }),
+      capture: () => [route],
+      restore: (history: readonly ManagerRoute[]) => setRoute(history.at(-1) ?? { kind: 'primary', page: 'plugins' }),
+    }
+    const collapse = section === undefined
+      ? undefined
+      : () => {
+        setCollapsedSections(current => ({ ...current, [section]: true }))
+        queueMicrotask(() => {
+          dom.window.document.querySelector<HTMLElement>('.cxr-main > .cxr-header .cxr-column-expand')?.focus()
+        })
+      }
+    const expand = section === undefined
+      ? undefined
+      : () => {
+        setCollapsedSections(current => ({ ...current, [section]: false }))
+        queueMicrotask(() => {
+          dom.window.document.querySelector<HTMLElement>(
+            '.cxr-standalone-settings .cxr-header .cxr-column-collapse',
+          )?.focus()
+        })
+      }
+    return (
+      <ManagerFrame
+        standaloneMode
+        standaloneApplication={standaloneRailOnly(snapshot, route)}
+        standaloneNavigationCollapsed={collapsed}
+        workspaceMode={false}
+        open
+        surface="modal"
+        locale={snapshot.localization.locale}
+        sidebar={
+          <StandaloneNavigation
+            snapshot={snapshot}
+            router={router}
+            navigationCollapsed={collapsed}
+            {...(collapse === undefined ? {} : { onCollapseNavigation: collapse })}
+            {...(expand === undefined ? {} : { onExpandNavigation: expand })}
+          />
+        }
+        header={
+          <ManagerHeader
+            router={router}
+            snapshot={snapshot}
+            model={model}
+            surface="modal"
+            standaloneMode
+            workspaceMode={false}
+            navigationCollapsed={collapsed}
+            {...(expand === undefined ? {} : { onExpandNavigation: expand })}
+          />
+        }
+      >
+        <div className="cxr-content">
+          <button
+            type="button"
+            data-open-subpage
+            onClick={() => setRoute({ kind: 'model-connection-create' })}
+          >
+            Add connection
+          </button>
+        </div>
+      </ManagerFrame>
+    )
+  }
+
+  const root = createRoot(dom.window.document.getElementById('root')!)
+  try {
+    await act(async () => root.render(<Harness initialRoute={{ kind: 'primary', page: 'model-services' }} />))
+
+    const collapseBtn = dom.window.document.querySelector<HTMLButtonElement>(
+      '.cxr-standalone-settings .cxr-header .cxr-column-collapse',
+    )
+    expect(collapseBtn).not.toBeNull()
+    expect(collapseBtn?.getAttribute('aria-label')).toBe('收起导航栏')
+    expect(dom.window.document.querySelector('.cxr-main > .cxr-header .cxr-column-expand')).toBeNull()
+
+    // Collapse Settings -> middle column hidden, expand button appears in main header & gets focus.
+    await act(async () => collapseBtn!.click())
+    expect(dom.window.document.querySelector('.cxr-dialog')?.getAttribute('data-standalone-nav-collapsed')).toBe('true')
+    expect(dom.window.document.querySelector('.cxr-standalone-settings')?.hasAttribute('hidden')).toBe(true)
+    const expandBtn = dom.window.document.querySelector<HTMLButtonElement>(
+      '.cxr-main > .cxr-header .cxr-column-expand',
+    )
+    expect(expandBtn).not.toBeNull()
+    expect(expandBtn?.getAttribute('aria-expanded')).toBe('false')
+    expect(dom.window.document.activeElement).toBe(expandBtn)
+
+    // Subpage inside collapsed Settings preserves both Expand and Back controls.
+    await act(async () => dom.window.document.querySelector<HTMLButtonElement>('[data-open-subpage]')!.click())
+    const leadingSeat = dom.window.document.querySelector<HTMLElement>('.cxr-main > .cxr-header .cxr-header-seat')!
+    expect(leadingSeat.getAttribute('data-leading-group')).toBe('true')
+    expect(leadingSeat.querySelector('.cxr-column-expand')).not.toBeNull()
+    expect(leadingSeat.querySelector('[aria-label="返回"]')).not.toBeNull()
+
+    // Clicking active Settings rail icon while collapsed expands it cleanly.
+    await act(async () => dom.window.document.querySelector<HTMLButtonElement>('[aria-label="设置"]')!.click())
+    expect(dom.window.document.querySelector('.cxr-dialog')?.getAttribute('data-standalone-nav-collapsed')).toBeNull()
+
+    // Notification rules participates in Settings collapse/expand too.
+    await act(async () =>
+      dom.window.document.querySelector<HTMLButtonElement>('[data-tab="notification-rules"]')!.click()
+    )
+    expect(dom.window.document.querySelector('.cxr-standalone-settings .cxr-column-collapse')).not.toBeNull()
+
+    // Rail-only pages (About) never render collapse/expand buttons.
+    await act(async () => dom.window.document.querySelector<HTMLButtonElement>('[aria-label="关于 CordisX"]')!.click())
+    expect(dom.window.document.querySelector('.cxr-column-collapse')).toBeNull()
+    expect(dom.window.document.querySelector('.cxr-column-expand')).toBeNull()
+
+    // Narrow viewport disables desktop collapse/expand controls on Settings.
+    await act(async () => dom.window.document.querySelector<HTMLButtonElement>('[aria-label="设置"]')!.click())
+    compact = true
+    await act(async () => {
+      for (const listener of listeners) listener()
+    })
+    expect(dom.window.document.querySelector('.cxr-column-collapse')).toBeNull()
+    expect(dom.window.document.querySelector('.cxr-column-expand')).toBeNull()
+  } finally {
+    await act(async () => root.unmount())
+    dom.window.close()
+  }
+})
+
+it('unifies standalone header inset, static icon seat, and action sizing across Settings and right main headers', () => {
+  const standaloneCss = readFileSync(
+    new URL('../packages/cli/src/renderer/manager/manager-standalone.css', import.meta.url),
+    'utf8',
+  )
+  const contentCss = readFileSync(
+    new URL('../packages/cli/src/renderer/manager/manager-content.css', import.meta.url),
+    'utf8',
+  )
+  const detailsCss = readFileSync(
+    new URL('../packages/cli/src/renderer/manager/manager-details.css', import.meta.url),
+    'utf8',
+  )
+  expect(standaloneCss).toContain('--cx-page-inset: var(--cx-column-inset, 12px);')
+  expect(standaloneCss).toContain('--cx-content-inset: var(--cx-page-inset);')
+  expect(standaloneCss).toContain('.cxr-standalone-layer .cxr-content {\n  scrollbar-gutter: auto;\n}')
+  expect(standaloneCss).toContain('.cxr-standalone-layer .cxr-header')
+  expect(standaloneCss).toContain('.cxr-header:has(> .cxr-header-seat[data-leading-group="true"])')
+  expect(standaloneCss).toContain('padding: var(--cx-header-padding-block, 10px) var(--cx-column-inset, 12px);')
+  expect(standaloneCss).toContain('.cxr-standalone-layer\n  .cxr-header\n  > .cxr-header-seat:not(:has(> button, > .t-button))')
+  expect(contentCss).toContain('.cxr-content:has(> .cxmp-management, > .cxms-transfer-page-host)')
+  expect(contentCss).toContain('.cxr-titlebar-actions .cxr-ui-icon-action')
+  expect(contentCss).toContain('line-height: 0;')
+  expect(detailsCss).not.toContain('width: min(680px, 100%);')
+})

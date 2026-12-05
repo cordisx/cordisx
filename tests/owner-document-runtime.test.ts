@@ -300,6 +300,35 @@ describe('owner document renderer client', () => {
     broker.dispose()
   })
 
+  it('uses the task provider catalog when available and falls back for model-only renderers', async () => {
+    const taskCatalog = { ok: true, value: { models: [{ ref: { providerId: 'openai', modelId: 'test' } }] } }
+    const modelCatalog = { ok: true, value: { models: [{ ref: { providerId: 'gateway', modelId: 'test' } }] } }
+    const tasks = { run: vi.fn().mockResolvedValue(taskCatalog), dispose: vi.fn() }
+    const models = { list: vi.fn().mockResolvedValue(modelCatalog), dispose: vi.fn() }
+    const broker = new CordisXOwnerDocumentBroker(
+      undefined,
+      [{
+        source: identity.source,
+        pluginId: identity.id,
+        moduleGeneration: 'module-one',
+        token: 'fixture-token',
+      }],
+      models as never,
+      tasks as never,
+    )
+    expect(await broker.listModels(identity, 'module-one', 'request', {})).toEqual(taskCatalog)
+    expect(models.list).not.toHaveBeenCalled()
+    tasks.run.mockResolvedValueOnce({ ok: false, error: { code: 'adapter-unavailable' } })
+    expect(await broker.listModels(identity, 'module-one', 'request', {})).toEqual(modelCatalog)
+    tasks.run.mockResolvedValueOnce({ ok: false, error: { code: 'permission-denied' } })
+    expect(await broker.listModels(identity, 'module-one', 'request', {})).toMatchObject({
+      ok: false,
+      error: { code: 'permission-denied' },
+    })
+    expect(models.list).toHaveBeenCalledTimes(1)
+    broker.dispose()
+  })
+
   it('keeps a slow shared watch single-flight', async () => {
     let requests = 0
     globalThis.__cordisxOwnerDocumentRequestV1 = () => {

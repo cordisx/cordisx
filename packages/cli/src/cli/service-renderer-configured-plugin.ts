@@ -1,3 +1,4 @@
+import { managerRouteSource } from './manager-route-source.js'
 import { randomBytes } from 'node:crypto'
 import path from 'node:path'
 import type { CordisXPersistedPermissionPolicyRecord } from '../permission-persistence.js'
@@ -173,6 +174,7 @@ export class ServiceRendererConfiguredPlugin {
           id: this.input.plugin.id,
           entry: this.input.plugin.entry,
           source,
+          navigationSourceKey: managerRouteSource(context.profileId, this.input.plugin.id, identity.resolve(context, source, this.input.plugin.id).source),
           enabled: true,
           config: structuredClone(this.input.projectedConfig),
           revision: this.input.plugin.revision ?? 0,
@@ -221,7 +223,7 @@ export function unavailableConfiguredPlugin(plugin: CordisXConfigPlugin): Cordis
 
 /** Configured source identities stay private even when a graph is unavailable. */
 export function assertConfiguredSourcesHidden(
-  bundle: string,
+  bundle: Pick<string, 'includes'>,
   plugins: readonly CordisXConfigPlugin[],
   ids: ReadonlySet<string>,
 ): void {

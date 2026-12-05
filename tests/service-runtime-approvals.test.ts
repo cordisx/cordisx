@@ -114,3 +114,75 @@ it('shares exact approvals across admitted clients, rejects forgery, and records
     nativeSigner.close()
   }
 })
+
+it('binds an execution change to a signed first-party decision, exact scope and renderer generation', async () => {
+  const scope = { rendererId: 'd'.repeat(64), profileId: 'default', generation: 'owner-2' }
+  const signer = await createStandalonePermissionSigner(scope, { crypto: webcrypto as unknown as Crypto })
+  const controller = new AbortController()
+  const context = {
+    rendererId: scope.rendererId,
+    profileId: scope.profileId,
+    ownerGeneration: scope.generation,
+    signal: controller.signal,
+    admitted: true,
+  }
+  const authority = new ManagerPermissionProofAuthority({
+    profileId: scope.profileId,
+    generation: scope.generation,
+    isCurrent: () => !controller.signal.aborted,
+  })
+  authority.register({ ...context, admitted: false }, signer.publicKey)
+  const reviewedExecution = vi.fn(async () => ({ status: 'applied-for-next-turn' as const }))
+  const web = createManagerRendererRuntimeApprovals({
+    profileId: scope.profileId,
+    generation: scope.generation,
+    proof: authority,
+    registry: () => undefined,
+    isCurrent: () => true,
+    reviewedExecution,
+  })
+  const write = {
+    kind: 'set-session-execution-v1' as const,
+    session: { providerId: 'codex-a', remoteSessionId: 'test' },
+    observationId: '11111111-1111-4111-8111-111111111111',
+    choice: '22222222-2222-4222-8222-222222222222',
+  }
+  const id = 'execute-once'
+  try {
+    const proof = await signer.signRuntimeApproval(id, write)
+    const request = (operation: unknown) =>
+      web.prepare(
+        JSON.stringify({
+          version: 1,
+          token: 'renderer-binding-placeholder',
+          requestId: id,
+          action: 'runtime-approvals',
+          operation,
+          proof,
+        }),
+        context,
+      )
+    expect(request(write).mode).toBe('write')
+    for (
+      const invalid of [{ ...write, session: { ...write.session, providerId: 'codex-b' } }, {
+        ...write,
+        choice: write.observationId,
+      }, { kind: 'answer', id: write.choice, threadId: 'test', decision: 'accept' }]
+    ) {
+      const result = await request(invalid).dispatch()
+      expect(result).toMatchObject({ value: { status: 'rejected' } })
+    }
+    expect(reviewedExecution).not.toHaveBeenCalled()
+    expect(await request(write).dispatch()).toMatchObject({
+      ok: true,
+      value: { sessionExecutionReview: { status: 'applied-for-next-turn' } },
+    })
+    expect(reviewedExecution).toHaveBeenCalledOnce()
+    expect(reviewedExecution.mock.calls[0]).toEqual([write, expect.any(Function), context.signal])
+    expect(await request(write).dispatch()).toMatchObject({ value: { status: 'rejected' } })
+    expect(reviewedExecution).toHaveBeenCalledOnce()
+  } finally {
+    controller.abort()
+    signer.close()
+  }
+})

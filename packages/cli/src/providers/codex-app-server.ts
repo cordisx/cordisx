@@ -1,4 +1,5 @@
 import { type ChildProcessWithoutNullStreams, spawn } from 'node:child_process'
+import { nativeAccountFastModels } from './native-account-speed.js'
 import { randomUUID } from 'node:crypto'
 import { mkdir } from 'node:fs/promises'
 import type { CliProxyProviderConfig, LocalCodexProviderConfig } from './contracts.js'
@@ -27,6 +28,13 @@ export interface CodexAppServerOptions {
 }
 
 export interface CodexAppServerRpc {
+  /** Present exclusively on connections offering first-party, signed execution review. */
+  readonly executionChoices?: (cwd:string)=>Promise<readonly import('./local-execution-choices.js').NativeExecutionChoice[]>
+  /** model/list rows are scoped to this connection's exact model service. */
+  readonly providerBoundModelCatalog?: boolean
+  readonly nativeFastModels?: () => Promise<ReadonlySet<string>>
+  readonly sessionActions?: readonly import('../platform-session-actions.js').PlatformSessionAction[]
+  readonly exactArchiveLookup?: boolean
   readonly creationSourceEcho?: boolean
   readonly generation: string
   /** Resolves when this connection is no longer usable, including an unexpected transport failure. */
@@ -115,7 +123,10 @@ export function localCodexAppServerArguments(
   ])
 }
 
-class SpawnedCodexAppServer implements CodexAppServerRpc {
+export class SpawnedCodexAppServer implements CodexAppServerRpc {
+  sessionActions: readonly import('../platform-session-actions.js').PlatformSessionAction[] = []
+  nativeFastModels?: () => Promise<ReadonlySet<string>>
+  exactArchiveLookup = false
   creationSourceEcho = false
   readonly generation = randomUUID()
   private resolveDisconnected!: () => void
@@ -191,6 +202,12 @@ class SpawnedCodexAppServer implements CodexAppServerRpc {
     })
     // Only advertise restricted creation on the native ABI whose creation response echoes the requested source.
     this.creationSourceEcho = experimentalApi && /^Codex Desktop\/0\.173\.0(?: |$)/u.test(handshake.userAgent ?? '')
+    // App Server prefixes the native version with the initialize client name.
+    // Both observed forms use the same tested session-control ABI.
+    if (/^(?:cordisx|Codex Desktop)\/0\.173\.0(?: |$)/u.test(handshake.userAgent ?? '')) {
+      this.exactArchiveLookup = true
+      this.sessionActions = ['fork', 'archive', 'restore', 'rename-v1', 'delete']
+    }
     await this.rpc.notify('initialized')
   }
 
@@ -219,6 +236,7 @@ export async function startLocalCodexAppServer(
   config: LocalCodexProviderConfig,
   options: CodexAppServerOptions = {},
 ): Promise<CodexAppServerRpc> {
+  if (config.remoteWorkspace) throw new Error('Remote workspaces require the SSH transport')
   const environment = options.environment ?? process.env
   await mkdir(config.codexHome, { recursive: true, mode: 0o700 })
   const launch = options.spawnProcess ?? spawn
@@ -240,6 +258,9 @@ export async function startLocalCodexAppServer(
   const server = new SpawnedCodexAppServer(child, config.timeoutMs)
   try {
     await server.initialize(options.experimentalApi === true)
+    if (config.sourceProviderId === 'openai' && options.experimentalApi === true && !options.modelCatalogPath) {
+      server.nativeFastModels = () => nativeAccountFastModels(server)
+    }
     return server
   } catch (error) {
     await server.close().catch(() => undefined)

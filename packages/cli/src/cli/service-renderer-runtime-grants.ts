@@ -40,8 +40,23 @@ export class ServiceRendererRuntimeGrants {
   private readonly activations = new Map<string, ActivationGrant>()
   private policyEpoch = 0
 
+  private readonly policyScopes = new Map<string, object>()
+
+  /** Pin an exact Host policy key while a reviewed transfer is active. */
+  observePolicyKey(key: string): () => boolean {
+    let version = this.policyScopes.get(key)
+    if (!version) {
+      if (this.policyScopes.size >= 4096) this.policyScopes.clear()
+      version = {}
+      this.policyScopes.set(key, version)
+    }
+    return () => this.policyScopes.get(key) === version
+  }
+
   /** A later policy mutation invalidates every previously issued one-use grant. */
-  invalidateForPolicyMutation(): void {
+  invalidateForPolicyMutation(updates?: readonly CordisXPersistedPermissionPolicyRecord[]): void {
+    if (updates) { for (const record of updates) this.policyScopes.delete(persistedPermissionRecordKey(record)) }
+    else this.policyScopes.clear()
     this.policyEpoch++
   }
 

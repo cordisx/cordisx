@@ -195,6 +195,7 @@ export type NativeSubmitHookResult =
     }
   >
 export type NativeSubmissionRejection =
+  | import('./native-send-failure.js').NativeSendFailureCode
   | 'unsupported-submission-intent'
   | 'submission-rejected'
   | import('../launcher/native-thread-switch-error.js').NativeThreadSwitchReason

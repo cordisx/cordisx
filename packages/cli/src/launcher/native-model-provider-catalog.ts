@@ -28,6 +28,7 @@ export interface NativeModelProviderCatalogEntry {
     readonly reasoningCapabilities?: ModelReasoningCapabilities
     /** Declared context limit, not proof of the upstream's actual limit. */
     readonly contextWindow?: number
+    readonly supportsImageInput?: boolean
     readonly supportsFastMode?: boolean
   }[]
   readonly defaultModelId?: string

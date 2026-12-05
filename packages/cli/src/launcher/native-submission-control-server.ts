@@ -1,3 +1,4 @@
+import type { NativeUnmarkedProviderGuard } from './native-remote-provider-source.js'
 import { bindDiagnostic, diagnosticError } from '../diagnostics/context.js'
 import { projectDiagnostic } from '../diagnostics/journal.js'
 import { randomBytes, randomUUID } from 'node:crypto'
@@ -23,7 +24,6 @@ import { MAX_LINE, processId, record, rejectionReason, requestId, TIMEOUT, valid
 import { callConfiguredProvider, type ConfiguredProviderPreparation } from './native-configured-recovery.js'
 import { nativeAccountBridge } from '../../assets/launcher/native-owner-account.mjs'
 import { createNativeSessionListeners } from './native-session-listeners.js'
-import type { NativeBridgeMethod } from './native-bridge-methods.js'
 import { nativeQueueControl } from './native-queue-control.js'
 import type { NativeSubmissionControlServer } from './native-submission-control-contracts.js'
 export type { NativeSubmissionControlServer } from './native-submission-control-contracts.js'
@@ -56,7 +56,7 @@ export async function startNativeSubmissionControlServer(
     | undefined
   let prepareConfigured: ConfiguredProviderPreparation | undefined
   let readManagedModelList: ((input: NativeManagedModelListRequest) => Promise<unknown | undefined>) | undefined
-  let unmarkedGuard: ((input: { threadId?: string; providerId?: string }) => Promise<boolean>) | undefined
+  let unmarkedGuard: NativeUnmarkedProviderGuard | undefined
   let controller: NativeSubmissionController | undefined
   const queueControl = nativeQueueControl()
   let taskRouting: NativeAgentTaskRouting | undefined
@@ -446,7 +446,7 @@ export async function startNativeSubmissionControlServer(
           }) ?? true
           await write(socket, { id: value.id, ok: true, value: allowed })
         } catch {
-          await write(socket, { id: value.id, ok: true, value: false })
+          await write(socket, { id: value.id, ok: true, value: 'provider-unavailable' })
         } finally {
           active--
           activeIds.delete(value.id)
@@ -752,6 +752,15 @@ export async function startNativeSubmissionControlServer(
     await rm(directory, { recursive: true, force: true })
     throw error
   }
+  const nativeRequest: NativeSubmissionControlServer['nativeRequest'] = async (
+    method,
+    params,
+    configuredProviderOverrides,
+    logicalFenceLease,
+  ) => {
+    if (logicalFenceLease !== undefined && !valid(logicalFenceLease, 256)) throw new Error('Invalid native lease')
+    return await callPeer({ type: 'native-request', method, params, configuredProviderOverrides, logicalFenceLease })
+  }
   return Object.freeze({
     socketPath,
     nonce,
@@ -865,14 +874,14 @@ export async function startNativeSubmissionControlServer(
       if (!value || !valid(value.destinationLease, 256)) throw new Error('Native destination unavailable')
       return { result: value.result, destinationLease: value.destinationLease as string }
     },
-    async nativeRequest(
-      method: NativeBridgeMethod,
-      params: Readonly<Record<string, unknown>>,
-      configuredProviderOverrides?: Readonly<Record<string, unknown>>,
-      logicalFenceLease?: string,
-    ) {
-      if (logicalFenceLease !== undefined && !valid(logicalFenceLease, 256)) throw new Error('Invalid native lease')
-      return await callPeer({ type: 'native-request', method, params, configuredProviderOverrides, logicalFenceLease })
+    nativeRequest,
+    delegatedSessionRequest: async (...args: Parameters<NativeSubmissionControlServer['nativeRequest']>) => {
+      const [method, params, configuredProviderOverrides, logicalFenceLease] = args
+      if (method !== 'turn/start' && method !== 'turn/steer') return await nativeRequest(...args)
+      if (configuredProviderOverrides !== undefined || logicalFenceLease !== undefined) {
+        throw new Error('Delegated turn requires the current provider admission path')
+      }
+      return await callPeer({ type: 'native-delegated-turn', method, params })
     },
     ...nativeAccountBridge(callPeer),
     bindChatExecution(value: ChatExecutionPreferences) {
@@ -895,7 +904,7 @@ export async function startNativeSubmissionControlServer(
     respondNativeApproval(input: Record<string, unknown>) {
       return callPeer({ ...input, type: 'native-approval-response' })
     },
-    bindUnmarkedProviderGuard(value: (input: { threadId?: string; providerId?: string }) => Promise<boolean>) {
+    bindUnmarkedProviderGuard(value: NativeUnmarkedProviderGuard) {
       unmarkedGuard = value
     },
     bindSourceConfigurationReader(value: NonNullable<typeof sourceConfiguration>) {

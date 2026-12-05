@@ -366,9 +366,21 @@ exact profile, source, plugin id, runtime generation, and module activation
 generation; the wire never accepts a caller-selected owner. Package reload,
 disable, rollback, and replacement update the launcher lease registry and
 renderer binding in the same lifecycle transaction. The authority repeats its
-principal lease fence under the owner lock immediately before atomic rename,
-after temporary bytes are written and synced: retirement before that point has
-no side effect, while a completed rename always returns its accepted snapshot.
+principal lease check under the owner lock immediately before atomic rename,
+after writing and syncing the temporary file. Retiring the writing generation
+before this check leaves the previous revision intact. After rename, the new
+revision is readable even if the renderer disconnects before receiving its
+receipt.
+
+For draft autosave, a matching `accepted` response to `ctx.documents.replace`
+confirms the saved revision and value. If the page closes before the response
+arrives, load the same document through the current client and compare the
+snapshot before offering another write. During in-app navigation, a plugin can
+track a pending save by document identity within the same live client and await
+it when reopening that document. Test this by holding one replacement in
+flight while switching sessions and back. Release the replacement and check
+both drafts. Test reload separately by refreshing immediately after receiving
+the matching `accepted` response.
 
 Each snapshot carries a monotonic revision plus a consumer-owned schema
 version; consumer migration is an explicit CAS replacement. Invalid JSON,

@@ -127,7 +127,7 @@ it('keeps an idle page connected after the sidecar confirms a lost poll had no c
     }
     if (path === '/api/renderer/poll') {
       polls++
-      expect(JSON.parse(String(options.body))).toEqual({ timeoutMs: 15_000, pollSequence: polls })
+      expect(JSON.parse(String(options.body))).toEqual({ timeoutMs: polls === 1 ? 350 : 750, pollSequence: polls })
       if (polls === 1) return Promise.resolve(response({ command: null }))
       if (polls === 2) {
         return new Promise<Response>((_, reject) => {

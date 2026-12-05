@@ -1,6 +1,15 @@
+import { prepareManagerDocumentWorker } from './manager-document-worker.js'
+import { isManagerDocumentAddress } from './manager-document-address.js'
 import { startStandaloneManager } from './standalone-client.js'
 import { createStandaloneStartup } from './standalone-startup.js'
 import type { StandaloneStartupFailure } from '../renderer/manager/standalone-startup-contract.js'
+
+const openedOnManagerPath = location.pathname.startsWith('/manager/')
+
+// Migrate locators issued by the earlier preview before React selects its first page.
+const legacy = location.pathname === '/' && !location.search && location.hash.startsWith('#/manager/')
+  ? location.hash.slice(1) : undefined
+if (legacy && isManagerDocumentAddress(legacy)) history.replaceState(null, '', legacy)
 
 // Show Host chrome immediately; the owner still controls every business operation.
 let startup = createStandaloneStartup(document)
@@ -125,8 +134,15 @@ function start(): void {
   })
 }
 
-if (location.pathname !== '/' || (location.search !== '' && location.search !== '?host=1')) {
+if (!isManagerDocumentAddress(location.pathname + location.search)) {
   showUnavailable()
+} else if (openedOnManagerPath && navigator.serviceWorker) {
+  void prepareManagerDocumentWorker(window).then(state => {
+    if (state === 'ready' && !stopped) start()
+  }).catch(() => {
+    document.documentElement.dataset.cordisxManagerFailure = 'document-worker'
+    showUnavailable()
+  })
 } else {
   start()
 }

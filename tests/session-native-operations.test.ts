@@ -131,6 +131,31 @@ describe('unified native session operations', () => {
     f.events.close()
   })
 
+  it.each([
+    ['CX-SEND-EXACT-AUTH', 'send-association-unavailable'],
+    ['CX-SEND-PROVIDER', 'provider-state-unavailable'],
+    ['CX-SEND-CONFIRM', 'provider-switch-unconfirmed'],
+    ['CX-SEND-BUSY', 'provider-switch-in-progress'],
+  ])('preserves the specific pre-dispatch refusal %s instead of reporting uncertain delivery', async (code, reason) => {
+    const f = fixture()
+    const native = f.nativeRequest.getMockImplementation()!
+    f.nativeRequest.mockImplementation(async (method, params, overrides) =>
+      method === 'turn/start' ? { cordisxSendRejected: code } : await native(method, params, overrides)
+    )
+    const args = {
+      mode: 'start',
+      runtime: 'codex',
+      sessionId: 'target',
+      operationId: 'op1',
+      params: { input: [{ type: 'text', text: 'synthetic' }] },
+    }
+    const expected = { status: 'rejected', reason, code }
+    expect(await f.suite.send(args, 'source', async () => true)).toEqual(expected)
+    expect(await f.suite.send(args, 'source', async () => true)).toEqual({ ...expected, repeated: true })
+    expect(f.nativeRequest.mock.calls.filter(([method]) => method === 'turn/start')).toHaveLength(1)
+    f.events.close()
+  })
+
   it('prepares the configured provider and binds the native creation to its returned session', async () => {
     const f = fixture()
     const args = {

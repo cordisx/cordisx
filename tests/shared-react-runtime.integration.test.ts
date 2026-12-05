@@ -12,6 +12,7 @@ interface SharedRuntime {
   readonly React: unknown
   readonly ui: Readonly<{
     readonly HorizontalSplitPane?: unknown
+    readonly WorkspaceColumns?: unknown
     readonly HoverCard?: unknown
     readonly PanZoomCanvas?: unknown
     readonly FilterToolbar?: unknown
@@ -77,6 +78,7 @@ describe('shared React plugin runtime', () => {
     const window = dom.window as unknown as TestWindow
     expect(window.__sharedReactPluginReact).toBe(window.__cordisxSharedReactRuntime?.React)
     expect(typeof window.__cordisxSharedReactRuntime?.ui.HorizontalSplitPane).toBe('function')
+    expect(typeof window.__cordisxSharedReactRuntime?.ui.WorkspaceColumns).toBe('function')
     expect(typeof window.__cordisxSharedReactRuntime?.ui.HoverCard).toBe('function')
     expect(typeof window.__cordisxSharedReactRuntime?.ui.PanZoomCanvas).toBe('function')
     expect(typeof window.__cordisxSharedReactRuntime?.ui.FilterToolbar).toBe('function')
@@ -87,6 +89,9 @@ describe('shared React plugin runtime', () => {
     expect(typeof window.__cordisxSharedReactRuntime?.ui.StatusBadge).toBe('function')
     expect(cordisXSharedModuleSource(CORDISX_UI_MODULE)).toContain(
       'export const HorizontalSplitPane = runtime.ui.HorizontalSplitPane;',
+    )
+    expect(cordisXSharedModuleSource(CORDISX_UI_MODULE)).toContain(
+      'export const WorkspaceColumns = runtime.ui.WorkspaceColumns;',
     )
     expect(cordisXSharedModuleSource(CORDISX_UI_MODULE)).toContain(
       'export const HoverCard = runtime.ui.HoverCard;',

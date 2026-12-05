@@ -13,8 +13,17 @@ import { notificationCenterForDocument } from '../notifications/host.js'
 import type { NotificationCenter } from '../notifications/model.js'
 import { managerCopy, productLocale } from '../ui-copy.js'
 import { Navigation } from './components/Navigation.js'
+import {
+  StandaloneNavigation,
+  type StandaloneNavigationSection,
+  standaloneNavigationSection,
+  standaloneRailOnly,
+} from './components/StandaloneNavigation.js'
+import type { StandaloneMarketplaceFilters } from './components/StandaloneUtilityNavigation.js'
 import { ManagerFrame } from './components/ManagerFrame.js'
 import { ManagerHeader } from './components/ManagerHeader.js'
+import { SessionReviewSurfaces } from './components/SessionReviewSurfaces.js'
+import { managerAddress } from './model/browser-route.js'
 import { useManagerRouter } from './hooks/useManagerRouter.js'
 import { useManagerSnapshot } from './model/store.js'
 import { MarketplaceInstallerProvider, useMarketplaceInstaller } from './model/use-marketplace-installer.js'
@@ -46,14 +55,143 @@ import { ModelConnectionCreatePage } from './pages/ModelConnectionCreatePage.js'
 import { ModelServicesPage } from './pages/ModelServicesPage.js'
 import type { ModelServicesSecondaryPage } from './pages/model-catalog/ModelTransferPages.js'
 
+export const LOCAL_DEV_CONTENT_SETTLE_GRACE_MS = 2_000
+export const DEV_PERMISSION_REVIEW_GRACE_MS = 8_000
+export const PLUGIN_TRANSITION_WAIT_MAX_MS = 15_000
+const STANDALONE_DEV_AUTHORIZED_CONTENT_KEY = 'cordisx.standalone.dev.authorized-content.v1'
+
+const TERMINAL_PLUGIN_STATUSES = new Set([
+  'blocked',
+  'permission-blocked',
+  'configured-disabled',
+  'failed',
+  'disabling',
+  'uninstalling',
+  'rollback-failed',
+])
+
+const TRANSITIONING_PLUGIN_STATUSES = new Set([
+  'installing',
+  'updating',
+  'reloading',
+  'enabling',
+  'rolling-back',
+  'pending-activation',
+])
+
+export interface ManagerContentRouteReconcileContext {
+  readonly snapshot?: Pick<ManagerSnapshot, 'plugins' | 'localDevelopment'> | undefined
+  readonly managementSnapshot?:
+    | Pick<import('../../management/contracts.js').PluginManagementSnapshot, 'plugins'>
+    | undefined
+  readonly knownOwner?: string | undefined
+  readonly previouslyAuthorized?: boolean | undefined
+  readonly recentlyTransitioned?: boolean | undefined
+  readonly developmentReloadSessionActive?: boolean | undefined
+  readonly standaloneDevProbePending?: boolean | undefined
+  readonly allowSettlingGrace?: boolean | undefined
+  readonly allowPermissionGrace?: boolean | undefined
+  readonly allowTransitionWait?: boolean | undefined
+}
+
+function resolveManagerContentOwner(
+  routeId: string,
+  context: ManagerContentRouteReconcileContext,
+): string | undefined {
+  if (context.knownOwner !== undefined) return context.knownOwner
+  const matchedPlugin = context.snapshot?.plugins.find(plugin => routeId.startsWith(`${plugin.id}:`))
+  if (matchedPlugin !== undefined) return matchedPlugin.id
+  const matchedLocalDev = context.snapshot?.localDevelopment?.find(entry => routeId.startsWith(`${entry.pluginId}:`))
+  if (matchedLocalDev !== undefined) return matchedLocalDev.pluginId
+  const matchedManagement = context.managementSnapshot?.plugins.find(plugin => routeId.startsWith(`${plugin.id}:`))
+  if (matchedManagement !== undefined) return matchedManagement.id
+  const separator = routeId.indexOf(':')
+  return separator > 0 ? routeId.slice(0, separator) : undefined
+}
+
+function isOwnerTransitioning(
+  owner: string,
+  snapshot: Pick<ManagerSnapshot, 'plugins' | 'localDevelopment'> | undefined,
+  managementSnapshot: Pick<import('../../management/contracts.js').PluginManagementSnapshot, 'plugins'> | undefined,
+): boolean {
+  const plugin = snapshot?.plugins.find(candidate => candidate.id === owner)
+  const managementPlugin = managementSnapshot?.plugins.find(candidate => candidate.id === owner)
+  const localDev = snapshot?.localDevelopment?.find(candidate => candidate.pluginId === owner)
+    ?? plugin?.development
+  return localDev?.state === 'building'
+    || (plugin !== undefined && TRANSITIONING_PLUGIN_STATUSES.has(plugin.status))
+    || (managementPlugin !== undefined && TRANSITIONING_PLUGIN_STATUSES.has(managementPlugin.status))
+}
+
+export function classifyTransientLocalDevelopmentContentGap(
+  routeId: string,
+  context: ManagerContentRouteReconcileContext | undefined,
+): 'active-transition' | 'settling-grace' | undefined {
+  if (context === undefined) return undefined
+  const owner = resolveManagerContentOwner(routeId, context)
+  if (owner === undefined) return undefined
+  const plugin = context.snapshot?.plugins.find(candidate => candidate.id === owner)
+  const managementPlugin = context.managementSnapshot?.plugins.find(candidate => candidate.id === owner)
+  const localDev = context.snapshot?.localDevelopment?.find(candidate => candidate.pluginId === owner)
+    ?? plugin?.development
+  if (localDev?.state === 'failed') return undefined
+  if (plugin !== undefined && TERMINAL_PLUGIN_STATUSES.has(plugin.status)) return undefined
+  if (managementPlugin !== undefined && TERMINAL_PLUGIN_STATUSES.has(managementPlugin.status)) return undefined
+  const isLocalDev = localDev?.origin === 'local-dev' || plugin?.developmentReloadAvailable === true
+  const hasDevRecoverySignal = isLocalDev
+    || context.recentlyTransitioned === true
+    || context.developmentReloadSessionActive === true
+    || context.standaloneDevProbePending === true
+  if (plugin === undefined && localDev === undefined && managementPlugin === undefined) {
+    return hasDevRecoverySignal && context.allowSettlingGrace === true ? 'settling-grace' : undefined
+  }
+  if (isOwnerTransitioning(owner, context.snapshot, context.managementSnapshot)) {
+    return context.allowTransitionWait === false ? undefined : 'active-transition'
+  }
+  if (!hasDevRecoverySignal) return undefined
+  return context.allowSettlingGrace === true ? 'settling-grace' : undefined
+}
+
+export function classifyTransientPermissionReviewHold(
+  context: ManagerContentRouteReconcileContext | undefined,
+  owner: string,
+): 'active-transition' | 'permission-settling-grace' | undefined {
+  if (context === undefined) return undefined
+  const plugin = context.snapshot?.plugins.find(candidate => candidate.id === owner)
+  const managementPlugin = context.managementSnapshot?.plugins.find(candidate => candidate.id === owner)
+  const localDev = context.snapshot?.localDevelopment?.find(candidate => candidate.pluginId === owner)
+    ?? plugin?.development
+  if (localDev?.state === 'failed') return undefined
+  if (plugin !== undefined && TERMINAL_PLUGIN_STATUSES.has(plugin.status)) return undefined
+  if (managementPlugin !== undefined && TERMINAL_PLUGIN_STATUSES.has(managementPlugin.status)) return undefined
+  if (isOwnerTransitioning(owner, context.snapshot, context.managementSnapshot)) {
+    return context.allowTransitionWait === false ? undefined : 'active-transition'
+  }
+  const isLocalDev = localDev?.origin === 'local-dev' || plugin?.developmentReloadAvailable === true
+  const hasTransientDevPermissionSignal = context.recentlyTransitioned === true
+    || context.standaloneDevProbePending === true
+    || ((context.developmentReloadSessionActive === true || isLocalDev) && context.previouslyAuthorized === true)
+  if (!hasTransientDevPermissionSignal) return undefined
+  const allowPermissionGrace = context.allowPermissionGrace ?? context.allowSettlingGrace
+  return allowPermissionGrace === true ? 'permission-settling-grace' : undefined
+}
+
 export function reconcileManagerContentRoute(
   route: ManagerRoute,
   items: ManagerSnapshot['settingsNavigationItems'],
+  context?: ManagerContentRouteReconcileContext,
 ): ManagerRoute | undefined {
-  if (route.kind !== 'manager-content') return undefined
+  if (route.kind !== 'manager-content' || route.sourceKey !== undefined) return undefined
   const item = items?.find(candidate => candidate.id === route.id)
-  if (item === undefined) return { kind: 'primary', page: 'plugins' }
+  if (item === undefined) {
+    return classifyTransientLocalDevelopmentContentGap(route.id, context) === undefined
+      ? { kind: 'primary', page: 'plugins' }
+      : undefined
+  }
   if (item.permissionReview === undefined) return undefined
+  if (classifyTransientPermissionReviewHold(context, item.owner) !== undefined) {
+    return undefined
+  }
   return {
     kind: 'permission',
     pluginId: item.owner,
@@ -74,6 +212,7 @@ function Content(
     pluginManagementError,
     onModelServicesSecondaryPageChange,
     headerActionsSeat,
+    standaloneFilters,
   }: {
     readonly model: ManagerModel
     readonly marketplace: MarketplaceModel
@@ -85,9 +224,17 @@ function Content(
     readonly pluginManagementError: string | undefined
     readonly headerActionsSeat: HTMLElement | null
     readonly onModelServicesSecondaryPageChange: (page: ModelServicesSecondaryPage | undefined) => void
+    readonly standaloneFilters?: {
+      readonly value: StandaloneMarketplaceFilters
+      readonly onChange: (filters: StandaloneMarketplaceFilters) => void
+    } | undefined
   },
 ) {
   const current = route.route
+  if (current.kind === 'unavailable' || (current.kind === 'manager-content' && current.sourceKey !== undefined
+    && !managerAddress(current, snapshot))) {
+    return <div className="cxr-notice" role="status" data-manager-route-unavailable="true">{managerCopy(snapshot.localization.locale, 'manager.route.unavailable')}</div>
+  }
   if (current.kind === 'plugin') return <PluginDetailPage model={model} snapshot={snapshot} router={route} />
   if (current.kind === 'plugin-bundle') {
     return <PluginBundleDetailPage model={model} snapshot={snapshot} router={route} />
@@ -164,10 +311,18 @@ function Content(
     )
   }
   if (current.kind === 'manager-content') {
-    if (snapshot.settingsNavigationItems?.find(item => item.id === current.id)?.permissionReview !== undefined) {
+    const item = snapshot.settingsNavigationItems?.find(candidate => candidate.id === current.id)
+    if (item?.permissionReview !== undefined) {
       return (
         <div className="cxr-notice" role="status" data-manager-permission-review-redirect="true">
           {managerCopy(snapshot.localization.locale, 'permission.review')}
+        </div>
+      )
+    }
+    if (item === undefined) {
+      return (
+        <div className="cxr-notice" role="status" data-manager-content-restoring="true">
+          {managerCopy(snapshot.localization.locale, 'manager.content.loading')}
         </div>
       )
     }
@@ -192,6 +347,7 @@ function Content(
         router={route}
         pluginManagement={pluginManagement}
         pluginManagementSnapshot={pluginManagementSnapshot}
+        standaloneFilters={standaloneFilters}
       />
     )
   }
@@ -201,6 +357,7 @@ function Content(
         registry={model.modelProviders}
         locale={snapshot.localization.locale}
         onCreate={() => route.navigate({ kind: 'model-connection-create' })}
+        onOpenExecution={() => route.navigate({ kind: 'chat-execution' })}
         onSecondaryPageChange={onModelServicesSecondaryPageChange}
       />
     )
@@ -316,7 +473,7 @@ export function ManagerApp(
       return undefined
     }
   }, [standaloneMode, triggerSeat])
-  const router = useManagerRouter(playgroundStorage, standaloneStorage)
+  const router = useManagerRouter(playgroundStorage, standaloneStorage, standaloneMode ? triggerSeat.ownerDocument.defaultView ?? undefined : undefined, snapshot)
   const workspaceMode = presentationMode === 'workspace' && playgroundStorage === undefined
     && activatePane !== undefined
   const [open, setOpen] = useState(() =>
@@ -327,6 +484,51 @@ export function ManagerApp(
   const [seatUnavailable, setSeatUnavailable] = useState(false)
   const [headerActionsSeat, setHeaderActionsSeat] = useState<HTMLElement | null>(null)
   const [modelServicesSecondaryPage, setModelServicesSecondaryPage] = useState<ModelServicesSecondaryPage>()
+  const [standaloneFilters, setStandaloneFilters] = useState<StandaloneMarketplaceFilters>({
+    officialOnly: false,
+    certifiedOnly: false,
+  })
+  const [standaloneCompact, setStandaloneCompact] = useState(() => {
+    if (!standaloneMode) return false
+    const view = triggerSeat.ownerDocument.defaultView
+    return view?.matchMedia?.('(max-width: 760px)').matches ?? false
+  })
+  const [collapsedNavSections, setCollapsedNavSections] = useState<
+    Readonly<Record<StandaloneNavigationSection, boolean>>
+  >({ settings: false })
+  useEffect(() => {
+    if (!standaloneMode) return
+    const media = triggerSeat.ownerDocument.defaultView?.matchMedia?.('(max-width: 760px)')
+    if (media === undefined) return
+    const update = () => setStandaloneCompact(media.matches)
+    update()
+    media.addEventListener('change', update)
+    return () => media.removeEventListener('change', update)
+  }, [standaloneMode, triggerSeat])
+  const activeStandaloneNavSection = standaloneMode ? standaloneNavigationSection(snapshot, router.route) : undefined
+  const standaloneNavCollapsed = activeStandaloneNavSection !== undefined
+    && !standaloneCompact
+    && collapsedNavSections[activeStandaloneNavSection]
+  const collapseStandaloneNav = activeStandaloneNavSection === undefined
+    ? undefined
+    : () => {
+      setCollapsedNavSections(current => ({ ...current, [activeStandaloneNavSection]: true }))
+      queueMicrotask(() => {
+        managerMain.current?.querySelector<HTMLElement>('.cxr-header .cxr-column-expand')?.focus({
+          preventScroll: true,
+        })
+      })
+    }
+  const expandStandaloneNav = activeStandaloneNavSection === undefined
+    ? undefined
+    : () => {
+      setCollapsedNavSections(current => ({ ...current, [activeStandaloneNavSection]: false }))
+      queueMicrotask(() => {
+        triggerSeat.ownerDocument.querySelector<HTMLElement>(
+          '.cxr-standalone-settings .cxr-header .cxr-column-collapse',
+        )?.focus({ preventScroll: true })
+      })
+    }
   const restoreTriggerFocus = useRef(true)
   const showSeatUnavailable = () => {
     deactivatePane?.()
@@ -477,11 +679,169 @@ export function ManagerApp(
     }
     previousOpen.current = open
   }, [open, triggerSeat])
+  const knownContentOwners = useRef(new Map<string, string>())
+  const knownAuthorizedContent = useRef(
+    (() => {
+      const initial = new Set<string>()
+      try {
+        const storedId = standaloneStorage?.getItem(STANDALONE_DEV_AUTHORIZED_CONTENT_KEY)
+        if (typeof storedId === 'string' && storedId.length > 0) initial.add(storedId)
+      } catch { /* ignore unavailable sessionStorage */ }
+      return initial
+    })(),
+  )
+  const transitioningOwners = useRef(new Set<string>())
+  const [settlingGraceExpired, setSettlingGraceExpired] = useState(false)
+  const [permissionGraceExpired, setPermissionGraceExpired] = useState(false)
+  const [transitionWaitExpired, setTransitionWaitExpired] = useState(false)
+  const [standaloneDevReloadMarker, setStandaloneDevReloadMarker] = useState<string | undefined>(() =>
+    triggerSeat.ownerDocument.documentElement.dataset.cordisxStandaloneDevReload
+  )
+  useEffect(() => {
+    const readMarker = () => {
+      setStandaloneDevReloadMarker(triggerSeat.ownerDocument.documentElement.dataset.cordisxStandaloneDevReload)
+    }
+    readMarker()
+    const view = triggerSeat.ownerDocument.defaultView
+    if (view === null) return
+    view.addEventListener('cordisx:standalone-dev-reload-changed', readMarker)
+    return () => view.removeEventListener('cordisx:standalone-dev-reload-changed', readMarker)
+  }, [triggerSeat])
+  const contentRouteId = router.route.kind === 'manager-content' ? router.route.id : undefined
+  const currentContentItem = contentRouteId === undefined
+    ? undefined
+    : snapshot.settingsNavigationItems?.find(candidate => candidate.id === contentRouteId)
+  if (contentRouteId !== undefined && currentContentItem !== undefined) {
+    knownContentOwners.current.set(contentRouteId, currentContentItem.owner)
+    transitioningOwners.current.delete(currentContentItem.owner)
+    if (currentContentItem.permissionReview === undefined) {
+      knownAuthorizedContent.current.add(contentRouteId)
+    }
+  }
+  useEffect(() => {
+    if (!standaloneMode) return
+    try {
+      if (contentRouteId === undefined) {
+        standaloneStorage?.removeItem(STANDALONE_DEV_AUTHORIZED_CONTENT_KEY)
+        return
+      }
+      if (
+        currentContentItem !== undefined
+        && currentContentItem.permissionReview === undefined
+        && standaloneDevReloadMarker === 'true'
+      ) {
+        standaloneStorage?.setItem(STANDALONE_DEV_AUTHORIZED_CONTENT_KEY, contentRouteId)
+      }
+    } catch { /* ignore unavailable sessionStorage */ }
+  }, [contentRouteId, currentContentItem, standaloneDevReloadMarker, standaloneMode, standaloneStorage])
+  const contentOwner = contentRouteId === undefined
+    ? undefined
+    : resolveManagerContentOwner(contentRouteId, {
+      snapshot,
+      managementSnapshot: management.snapshot,
+      knownOwner: knownContentOwners.current.get(contentRouteId),
+    })
+  if (
+    contentOwner !== undefined
+    && isOwnerTransitioning(contentOwner, snapshot, management.snapshot)
+  ) {
+    transitioningOwners.current.add(contentOwner)
+  }
+  const developmentReloadSessionActive = standaloneMode && standaloneDevReloadMarker === 'true'
+  const standaloneDevProbePending = standaloneMode && standaloneDevReloadMarker === undefined
+  const recentlyTransitioned = contentOwner !== undefined && transitioningOwners.current.has(contentOwner)
+  const previouslyAuthorized = contentRouteId !== undefined && knownAuthorizedContent.current.has(contentRouteId)
+  const reconcileContext: ManagerContentRouteReconcileContext = {
+    snapshot,
+    managementSnapshot: management.snapshot,
+    knownOwner: contentRouteId === undefined ? undefined : knownContentOwners.current.get(contentRouteId),
+    previouslyAuthorized,
+    recentlyTransitioned,
+    developmentReloadSessionActive,
+    standaloneDevProbePending,
+    allowSettlingGrace: true,
+    allowPermissionGrace: true,
+    allowTransitionWait: true,
+  }
+  const contentGapState = contentRouteId === undefined
+    ? undefined
+    : currentContentItem === undefined
+    ? classifyTransientLocalDevelopmentContentGap(contentRouteId, reconcileContext)
+    : currentContentItem.permissionReview !== undefined
+    ? classifyTransientPermissionReviewHold(reconcileContext, currentContentItem.owner)
+    : undefined
+  useEffect(() => {
+    if (contentGapState !== 'settling-grace') {
+      setSettlingGraceExpired(false)
+      return
+    }
+    const view = triggerSeat.ownerDocument.defaultView
+    const timer = view !== null
+      ? view.setTimeout(() => setSettlingGraceExpired(true), LOCAL_DEV_CONTENT_SETTLE_GRACE_MS)
+      : setTimeout(() => setSettlingGraceExpired(true), LOCAL_DEV_CONTENT_SETTLE_GRACE_MS)
+    return () => {
+      if (view !== null) view.clearTimeout(timer)
+      else clearTimeout(timer)
+    }
+  }, [contentGapState, router.route, triggerSeat])
+  useEffect(() => {
+    if (contentGapState !== 'permission-settling-grace') {
+      setPermissionGraceExpired(false)
+      return
+    }
+    const view = triggerSeat.ownerDocument.defaultView
+    const timer = view !== null
+      ? view.setTimeout(() => setPermissionGraceExpired(true), DEV_PERMISSION_REVIEW_GRACE_MS)
+      : setTimeout(() => setPermissionGraceExpired(true), DEV_PERMISSION_REVIEW_GRACE_MS)
+    return () => {
+      if (view !== null) view.clearTimeout(timer)
+      else clearTimeout(timer)
+    }
+  }, [contentGapState, router.route, triggerSeat])
+  useEffect(() => {
+    if (contentGapState !== 'active-transition') {
+      setTransitionWaitExpired(false)
+      return
+    }
+    const view = triggerSeat.ownerDocument.defaultView
+    const timer = view !== null
+      ? view.setTimeout(() => setTransitionWaitExpired(true), PLUGIN_TRANSITION_WAIT_MAX_MS)
+      : setTimeout(() => setTransitionWaitExpired(true), PLUGIN_TRANSITION_WAIT_MAX_MS)
+    return () => {
+      if (view !== null) view.clearTimeout(timer)
+      else clearTimeout(timer)
+    }
+  }, [contentGapState, router.route, triggerSeat])
   useEffect(() => {
     if (!open) return
-    const replacement = reconcileManagerContentRoute(router.route, snapshot.settingsNavigationItems)
+    const replacement = reconcileManagerContentRoute(router.route, snapshot.settingsNavigationItems, {
+      snapshot,
+      managementSnapshot: management.snapshot,
+      knownOwner: contentRouteId === undefined ? undefined : knownContentOwners.current.get(contentRouteId),
+      previouslyAuthorized,
+      recentlyTransitioned,
+      developmentReloadSessionActive,
+      standaloneDevProbePending,
+      allowSettlingGrace: !settlingGraceExpired,
+      allowPermissionGrace: !permissionGraceExpired,
+      allowTransitionWait: !transitionWaitExpired,
+    })
     if (replacement !== undefined) router.replace(replacement)
-  }, [open, router.replace, router.route, snapshot.settingsNavigationItems])
+  }, [
+    contentRouteId,
+    developmentReloadSessionActive,
+    management.snapshot,
+    open,
+    permissionGraceExpired,
+    previouslyAuthorized,
+    recentlyTransitioned,
+    router.replace,
+    router.route,
+    settlingGraceExpired,
+    snapshot,
+    standaloneDevProbePending,
+    transitionWaitExpired,
+  ])
   const attach = useMemo(
     () => () =>
       triggerSeat.ownerDocument.querySelector<HTMLElement>('[data-cordisx-react-manager]')
@@ -499,6 +859,8 @@ export function ManagerApp(
       workspaceMode={workspaceMode}
       setHeaderActionsSeat={setHeaderActionsSeat}
       onClose={closeManager}
+      navigationCollapsed={standaloneNavCollapsed}
+      {...(expandStandaloneNav === undefined ? {} : { onExpandNavigation: expandStandaloneNav })}
     />
   )
   return (
@@ -551,11 +913,25 @@ export function ManagerApp(
         ? (
           <ManagerFrame
             standaloneMode={standaloneMode}
+            standaloneApplication={standaloneMode && standaloneRailOnly(snapshot, router.route)}
+            standaloneNavigationCollapsed={standaloneNavCollapsed}
             workspaceMode={workspaceMode}
             open={open}
             surface={surface}
             locale={snapshot.localization.locale}
-            sidebar={<Navigation snapshot={snapshot} router={router} />}
+            sidebar={standaloneMode
+              ? (
+                <StandaloneNavigation
+                  snapshot={snapshot}
+                  router={router}
+                  filters={standaloneFilters}
+                  onFiltersChange={setStandaloneFilters}
+                  navigationCollapsed={standaloneNavCollapsed}
+                  {...(collapseStandaloneNav === undefined ? {} : { onCollapseNavigation: collapseStandaloneNav })}
+                  {...(expandStandaloneNav === undefined ? {} : { onExpandNavigation: expandStandaloneNav })}
+                />
+              )
+              : <Navigation snapshot={snapshot} router={router} />}
             header={header}
             mainRef={managerMain}
             onClose={closeManager}
@@ -589,6 +965,9 @@ export function ManagerApp(
                     pluginManagementError={management.error}
                     headerActionsSeat={headerActionsSeat}
                     onModelServicesSecondaryPageChange={setModelServicesSecondaryPage}
+                    standaloneFilters={standaloneMode
+                      ? { value: standaloneFilters, onChange: setStandaloneFilters }
+                      : undefined}
                   />
                 </StandalonePluginLifecycleContext.Provider>
               </MarketplaceInstallerProvider>
@@ -596,6 +975,7 @@ export function ManagerApp(
           </ManagerFrame>
         )
         : null}
+      <SessionReviewSurfaces model={model} locale={snapshot.localization.locale} document={triggerSeat.ownerDocument} />
     </ConfigProvider>
   )
 }

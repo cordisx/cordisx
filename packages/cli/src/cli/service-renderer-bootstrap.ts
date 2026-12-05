@@ -3,12 +3,12 @@ import { loadServicePermissionPolicies } from '../launcher/permission-rpc.js'
 import { SharedProfilePermissionFence } from '../config/profile-permission-fence.js'
 import { SharedProfilePluginConfigFence } from '../config/profile-plugin-config-fence.js'
 import { ServiceRendererLifecycle } from '../launcher/service-renderer-lifecycle.js'
-import { buildRendererBundle } from '../launcher/bundle.js'
+import { buildStandaloneRendererParts } from '../launcher/bundle.js'
 import { ServiceRendererRuntime } from './service-renderer-runtime.js'
 import type { CordisXConfig, CordisXConfigPlugin } from '../launcher/config.js'
 import { loadServiceRendererConfig } from './service-renderer-config.js'
 import { PluginActivationStore } from '../launcher/plugin-activation.js'
-import { loadPluginComposition } from '../launcher/plugin-composition.js'
+import { ServiceRendererCompositionReads } from './service-renderer-composition-reads.js'
 import type { PluginGenerationGraphLease } from '../launcher/plugin-generation-artifact-server.js'
 import { attachmentEqual, type RendererAttachmentIdentity } from '../launcher/renderer-lifecycle-peer.js'
 import type { PluginRuntimeMutation } from '../launcher/plugin-lifecycle-model.js'
@@ -19,7 +19,7 @@ import { STANDALONE_PERMISSION_BINDING_MARKER } from '../standalone-permission-c
 import type { ManagerRendererChannel, ManagerRendererChannelContext } from './manager-renderer-sessions.js'
 import type { ManagerRendererCommandPeer } from './manager-renderer-peer.js'
 import type { createManagerManagedServiceUIBridge } from './manager-managed-service-ui.js'
-import { encodeManagerRendererBundle, MANAGER_BUNDLE_RPC_LIMIT } from './manager-renderer-bundle-codec.js'
+import { MANAGER_BUNDLE_RPC_LIMIT } from './manager-renderer-bundle-codec.js'
 import { ServiceRendererParticipants } from './service-renderer-participant.js'
 import { ManagerRendererWriteLifetimes } from './manager-renderer-write-lifetimes.js'
 import { ManagerRendererReadLifetimes } from './manager-renderer-read-lifetimes.js'
@@ -89,6 +89,7 @@ export class ServiceRendererBootstrap extends ServiceRendererRuntime {
   readonly writeLifetimes = new ManagerRendererWriteLifetimes()
   readonly readLifetimes = new ManagerRendererReadLifetimes()
   private readonly entries = new Map<string, Entry>()
+  private readonly composition: ServiceRendererCompositionReads
   private readonly retirements = new Map<string, Promise<boolean>>()
   private readonly unsubscribeFinalization: () => void
   private readonly permissionFence: SharedProfilePermissionFence | undefined
@@ -163,6 +164,7 @@ export class ServiceRendererBootstrap extends ServiceRendererRuntime {
     },
   ) {
     super()
+    this.composition = new ServiceRendererCompositionReads(input.store)
     if (
       (input.experimentalInstalledPermissionPolicy === true
         || input.experimentalConfiguredPluginPermissionPolicy === true)
@@ -317,7 +319,7 @@ export class ServiceRendererBootstrap extends ServiceRendererRuntime {
         if (!attachmentEqual(this.input.lifecycle.snapshot(), entry.snapshot)) return false
         const [configRead, pluginsRead, policiesRead, inputsRead] = await Promise.allSettled([
           loadServiceRendererConfig(this.input),
-          loadPluginComposition(this.input.store, entry.snapshot.active),
+          this.composition.read(entry.snapshot.active),
           this.policies(),
           this.profileInputs(entry.snapshot),
         ])
@@ -530,7 +532,7 @@ export class ServiceRendererBootstrap extends ServiceRendererRuntime {
         const snapshot = this.input.lifecycle.snapshot()
         const [configRead, pluginsRead, policiesRead, inputsRead] = await Promise.allSettled([
           loadServiceRendererConfig(this.input),
-          loadPluginComposition(this.input.store, snapshot.active),
+          this.composition.read(snapshot.active),
           this.policies(),
           this.profileInputs(snapshot),
         ])
@@ -659,6 +661,7 @@ export class ServiceRendererBootstrap extends ServiceRendererRuntime {
         return {
           status: 'ok',
           snapshot,
+          sharedHostCode: 1,
           // Never send this object to the browser; the sidecar rewrites it.
           privateGraphs: leases.map(serviceRendererPrivateGraph),
         }
@@ -675,6 +678,7 @@ export class ServiceRendererBootstrap extends ServiceRendererRuntime {
     managerOrigin: string,
     rawGraphs: unknown,
     permissionPublicKey?: unknown,
+    knownDigest?: string,
   ): Promise<unknown> {
     const rendererId = context.rendererId
     const entry = this.entries.get(rendererId)
@@ -693,11 +697,12 @@ export class ServiceRendererBootstrap extends ServiceRendererRuntime {
     }
     await entry.preparing
     if (entry.completing) {
-      if (entry.permissionKey !== permissionKey) throw new Error('renderer-bootstrap-unavailable')
+      if (entry.permissionKey !== permissionKey || entry.knownRuntimeDigest !== knownDigest) throw new Error('renderer-bootstrap-unavailable')
       const result = await entry.completing
       if (!await this.unchanged(rendererId, entry)) throw new Error('renderer-bootstrap-stale')
       return result
     }
+    if (knownDigest !== undefined) entry.knownRuntimeDigest = knownDigest
     if (permissionKey !== undefined) entry.permissionKey = permissionKey
     entry.completing = (async () => {
       try {
@@ -810,7 +815,7 @@ export class ServiceRendererBootstrap extends ServiceRendererRuntime {
             entry.managedOwners!.get(capability.pluginId) !== capability.pluginGeneration
           )
         ) throw new Error('renderer-bootstrap-plugin-unsupported')
-        const bundle = await buildRendererBundle(config, {
+        const bundle = await buildStandaloneRendererParts(config, {
           managerPresentationMode: 'standalone',
           standaloneOwner: {
             rendererId,
@@ -872,13 +877,7 @@ export class ServiceRendererBootstrap extends ServiceRendererRuntime {
         if (entry.leases.some(lease => bundle.includes(lease.baseUrl)) || !await this.unchanged(rendererId, entry)) {
           throw new Error('renderer-bootstrap-unavailable')
         }
-        const bytes = Buffer.from(bundle)
-        let encoded: Awaited<ReturnType<typeof encodeManagerRendererBundle>>
-        try {
-          encoded = await encodeManagerRendererBundle(bytes)
-        } finally {
-          bytes.fill(0)
-        }
+        const encoded = await this.encodeComposition(bundle, knownDigest)
         if (entry.managedContext) this.managedServiceUI?.assertBundleSafe(context, bundle)
         // Check the largest permitted request ID and complete RPC envelope.
         const result = { status: 'ok', bundle: encoded, initialGraphs: graphs }
@@ -962,7 +961,7 @@ export class ServiceRendererBootstrap extends ServiceRendererRuntime {
       generation: this.input.generation,
       permissionProof: this.input.permissionProof !== undefined,
       prepare: async rendererId => await this.prepare(rendererId),
-      complete: async (context, origin, graphs, key) => await this.complete(context, origin, graphs, key),
+      complete: async (context, origin, graphs, key, digest) => await this.complete(context, origin, graphs, key, digest),
       status: async context =>
         await serviceRendererBootstrapStatus({
           entry: this.entries.get(context.rendererId),

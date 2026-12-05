@@ -17,7 +17,7 @@ import {
 } from './native-bundled-runtime-paths.js'
 export { resolveBundledCodexCliPath, resolveBundledCodexNodePath } from './native-bundled-runtime-paths.js'
 import type { ModelProviderDisplay } from '../model-provider-display.js'
-import { createNativeCliEntry } from './native-cli-entry.js'
+import { createNativeCliEntry, nativeAppServerIntermediaryPath } from './native-cli-entry.js'
 import { RemoteTerminalProviderClient } from './remote-terminal-provider-client.js'
 import type { ExistingTerminalProviderSource } from './existing-terminal-provider-rpc.js'
 import { StartupRequirementsCoordinator } from '../cli/startup-requirements.js'
@@ -39,7 +39,6 @@ import { access, realpath } from 'node:fs/promises'
 import { createHash, randomUUID } from 'node:crypto'
 import os from 'node:os'
 import path from 'node:path'
-import { fileURLToPath } from 'node:url'
 import type { ManagedServiceNodeActivation } from './managed-service-node-host.js'
 import { nativeModelProviderCatalog, type NativeModelProviderCatalogEntry } from './native-model-provider-catalog.js'
 import { createNativeProviderCredentialBroker } from './native-provider-credential-broker.js'
@@ -143,9 +142,7 @@ export class NativeSubmissionCompatibilityError extends Error {
     this.name = 'NativeSubmissionCompatibilityError'
   }
 }
-export function nativeAppServerIntermediaryPath(): string {
-  return fileURLToPath(new URL('../../assets/launcher/native-app-server-intermediary.mjs', import.meta.url))
-}
+export { nativeAppServerIntermediaryPath } from './native-cli-entry.js'
 
 export { createNativeSubmissionComposition } from './native-submission-convenience.js'
 
@@ -178,6 +175,7 @@ export async function prepareNativeSubmissionBootstrap(
     options.requireLogicalFences ? { requireLogicalFences: true } : {},
   )
   const sessionEvents = new SessionEventLog(control)
+  const delegated = { nativeRequest: control.delegatedSessionRequest }
   const nativeEntry = await createNativeCliEntry(node, nativeAppServerIntermediaryPath()).catch(async error => {
     await control.close()
     throw error
@@ -912,14 +910,14 @@ export async function prepareNativeSubmissionBootstrap(
           channelModelSelection: (input, metadata) =>
             completeOptions.channel?.('task-model-select', input, metadata) ?? Promise.resolve(undefined),
           sessionExecutionGuard: async (a, m) => completeOptions.chatSettingsGuard?.('session-start-execution', a, m),
-          ...sessionTurnAuthority(control, completeOptions),
-          ...sessionNativeAuthority(control, controller, catalog, sessionEvents, chatConfiguration),
+          ...sessionTurnAuthority(delegated, completeOptions),
+          ...sessionNativeAuthority(delegated, controller, catalog, sessionEvents, chatConfiguration),
           channelCodexSessionTools: channelAgentCodexComposition({
             home: completeOptions.managedCatalog,
             configuration: () => closePromise === undefined ? chatConfiguration : undefined,
             execution: () => chatExecution,
-            suite:
-              sessionNativeAuthority(control, controller, catalog, sessionEvents, chatConfiguration, true).sessionTools,
+            suite: sessionNativeAuthority(delegated, controller, catalog, sessionEvents, chatConfiguration, true)
+              .sessionTools,
             catalog,
           }),
           externalSessionTools: () => externalAgentSessions!.sessions(),

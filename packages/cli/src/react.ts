@@ -116,7 +116,8 @@ export default React
  */
 export function defineReactPage<
   Messages extends CordisXMessageDefinition<Messages> = CordisXMessageSchema,
->(component: CordisXReactPageComponent<Messages>): CordisXPageMount<Messages> {
+>(component: CordisXReactPageComponent<Messages>, options?: { readonly routeUpdates: 'same-page/v1' }): CordisXPageMount<Messages> {
+  void options
   void component
   return () => {
     throw new Error('defineReactPage is available only inside the CordisX renderer Host')

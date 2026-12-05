@@ -16,11 +16,13 @@ import type { MoreMenuItem } from '../../host-ui/MoreMenu.js'
 import { readMarketplaceFavorites, writeMarketplaceFavorites } from '../model/marketplace-favorites.js'
 import { useManagerMarketplaceInstaller } from '../model/use-marketplace-installer.js'
 import { MarketplaceTrustBadges, marketplaceTrustLabels } from '../components/MarketplaceTrustBadges.js'
+import { MarketplaceIcon } from '../components/MarketplaceIcon.js'
 import { productLocale } from '../../ui-copy.js'
 import { usePluginLifecycleActions } from '../model/use-plugin-lifecycle-actions.js'
 import type { ManagerPluginManagementBinding } from '../model/plugin-management.js'
 import { usePluginManagementActions } from '../model/use-plugin-management-actions.js'
 import { useMarketplaceInstalled } from '../model/use-marketplace-installed.js'
+import type { StandaloneMarketplaceFilters } from '../components/StandaloneUtilityNavigation.js'
 
 const COPY = {
   'zh-CN': {
@@ -86,21 +88,30 @@ const COPY = {
 } as const
 
 export function MarketplacePage(
-  { marketplace, manager, snapshot, router, pluginManagement, pluginManagementSnapshot }: {
+  { marketplace, manager, snapshot, router, pluginManagement, pluginManagementSnapshot, standaloneFilters }: {
     readonly marketplace: MarketplaceModel
     readonly manager: ManagerModel
     readonly snapshot: ManagerSnapshot
     readonly router: ManagerRouter
     readonly pluginManagement?: ManagerPluginManagementBinding | undefined
     readonly pluginManagementSnapshot?: PluginManagementSnapshot | undefined
+    readonly standaloneFilters?: {
+      readonly value: StandaloneMarketplaceFilters
+      readonly onChange: (filters: StandaloneMarketplaceFilters) => void
+    } | undefined
   },
 ) {
   const copy = COPY[productLocale(snapshot.localization.locale)]
   const catalog = useMarketplaceSnapshot(marketplace)
   const t = (key: Parameters<typeof managerCopy>[1]) => managerCopy(snapshot.localization.locale, key)
   const [query, setQuery] = useState('')
-  const [officialOnly, setOfficialOnly] = useState(false)
-  const [certifiedOnly, setCertifiedOnly] = useState(false)
+  const [localFilters, setLocalFilters] = useState<StandaloneMarketplaceFilters>({
+    officialOnly: false,
+    certifiedOnly: false,
+  })
+  const filters = standaloneFilters?.value ?? localFilters
+  const setFilters = standaloneFilters?.onChange ?? setLocalFilters
+  const { officialOnly, certifiedOnly } = filters
   const failedSources = catalog.sourceStates.some(source => source.status === 'failed')
   const searching = Boolean(query.trim() || officialOnly || certifiedOnly)
   const [favorites, setFavorites] = useState(readMarketplaceFavorites)
@@ -169,7 +180,7 @@ export function MarketplacePage(
               label={copy.officialOnly}
               description={officialOnly ? copy.officialOn : copy.officialOff}
               aria-pressed={officialOnly}
-              onClick={() => setOfficialOnly(value => !value)}
+              onClick={() => setFilters({ ...filters, officialOnly: !officialOnly })}
             />
             <IconButton
               className="cxr-marketplace-filter"
@@ -177,13 +188,21 @@ export function MarketplacePage(
               label={copy.certifiedOnly}
               description={certifiedOnly ? copy.certifiedOn : copy.certifiedOff}
               aria-pressed={certifiedOnly}
-              onClick={() => setCertifiedOnly(value => !value)}
+              onClick={() => setFilters({ ...filters, certifiedOnly: !certifiedOnly })}
             />
             <IconButton
               icon="marketplace-source-edit"
               label={copy.sources}
               description={copy.sourcesDescription}
               onClick={() => router.navigate({ kind: 'marketplace-sources' })}
+            />
+            <IconButton
+              icon="plugins"
+              label={productLocale(snapshot.localization.locale) === 'zh-CN' ? '插件管理' : 'Installed plugins'}
+              description={productLocale(snapshot.localization.locale) === 'zh-CN'
+                ? '管理已安装插件'
+                : 'Manage installed plugins'}
+              onClick={() => router.navigate({ kind: 'primary', page: 'plugins' })}
             />
           </>
         }
@@ -270,11 +289,7 @@ export function MarketplacePage(
                 aria-label={[copy.open, result.projection.name, ...trustLabels].join(' · ')}
                 onClick={() => router.navigate({ kind: 'marketplace-plugin', identity: result.plugin.identity })}
               >
-                <span className="cxr-card-icon">
-                  {result.plugin.icon === undefined
-                    ? result.projection.name.slice(0, 2).toLocaleUpperCase()
-                    : <img src={result.plugin.icon} alt="" referrerPolicy="no-referrer" />}
-                </span>
+                <MarketplaceIcon icon={result.plugin.icon} name={result.projection.name} />
                 <span className="cxr-card-body">
                   <span className="cxr-marketplace-title-row">
                     <span className="cxr-card-title">{result.projection.name}</span>
@@ -371,8 +386,7 @@ export function MarketplacePage(
                   label: t('empty.clearFilters'),
                   onClick: () => {
                     setQuery('')
-                    setOfficialOnly(false)
-                    setCertifiedOnly(false)
+                    setFilters({ officialOnly: false, certifiedOnly: false })
                   },
                 }
                 : { label: copy.sources, onClick: () => router.navigate({ kind: 'marketplace-sources' }) }}

@@ -1,14 +1,18 @@
+import { ManagerHostCodeReader } from './manager-shared-renderer-code.js'
+import { isManagerDocumentAddress } from '../independent-manager/manager-document-address.js'
+import { platformObservation } from '../platform-observation.js'
+import { type ManagerWebOpenResult, openManagerWebRenderer } from './manager-web-renderer-open.js'
 import { randomBytes } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
 import { createServer, type ServerResponse } from 'node:http'
 import type { PluginManagementRpcOperation } from '../launcher/management-rpc.js'
 import type { ManagerOwner } from './manager-owner.js'
 import type { ManagerRendererGatewayProof } from './manager-renderer-gateway.js'
-import type { ManagerRendererHandle } from './manager-renderer-sessions.js'
 import { createManagerRendererGraphSession } from './manager-renderer-graph-session.js'
 import { createManagerRendererBootstrap } from './manager-renderer-bootstrap.js'
 import { sendManagerBundle } from './manager-bundle-encoding.js'
 import { managerDocumentWrite } from './manager-document-write.js'
+import { permittedTaskBindingSize } from '../platform-turn-files.js'
 import { MANAGER_RENDERER_BINDING_WIRE_BYTES } from '../independent-manager/owner-document-limits.js'
 import { MODEL_SERVICE_SAFE_WRITE_CONTRACT } from '../model-service-contracts.js'
 import { rendererManagementWrite } from '../management/renderer-operation-mode.js'
@@ -26,6 +30,7 @@ import { handleManagerRendererLifecycleHttp } from './manager-renderer-lifecycle
 import { canonicalManagedConsoleBrowserOrigins } from '../launcher/managed-console-browser-gateway.js'
 import { canonicalManagerBrowserOrigin } from '../independent-manager/manager-browser-origin.js'
 import { managerWebBody as body, managerWebJson as json, managerWebObject as object } from './manager-web-http.js'
+import * as development from './manager-web-development.js'
 import {
   createManagerPublicConsoleMapping,
   parseManagerPublicConsoleRequest,
@@ -43,6 +48,7 @@ const files: Readonly<Record<string, string>> = {
   '/manager-channel-ui.js': 'manager-channel-ui.js',
   '/manager.css': 'manager.css',
   '/manager-resource-worker.js': 'manager-resource-worker.js',
+  '/manager/manager-resource-worker.js': 'manager-resource-worker.js',
   '/manager-standalone.js': 'manager-standalone.js',
 }
 // Serve the same Host-owned styles used by the embedded Manager, never a copy.
@@ -74,23 +80,7 @@ const managementKinds = new Set([
   'plugin-uninstall',
   'plugin-execute-plan',
 ])
-const rendererChannelAllowlist = new Set([
-  'plugin-management',
-  'managed-service-ui',
-  'channel-actions',
-  'channel-credentials',
-  'desktop-package-config',
-  'model-services',
-  'native-catalog',
-  'service-config',
-  'marketplace',
-  'permission-policy',
-  'permission-once',
-  'permission-history',
-  'owner-document',
-  'platform-models',
-  'platform-tasks',
-])
+
 
 /** A browser-only adapter over the existing local owner; it has no profile authority of its own. */
 export async function startManagerWeb(owner: ManagerOwner, options: {
@@ -105,7 +95,7 @@ export async function startManagerWeb(owner: ManagerOwner, options: {
   /** A service-owned gateway reports a failed listener to its owner. */
   readonly onUnavailable?: () => void
 } = {}) {
-  type BrowserSession = {
+  type BrowserSession = development.ManagerWebDevelopmentSession & {
     id: string
     deadline: number
     timer: NodeJS.Timeout
@@ -114,7 +104,8 @@ export async function startManagerWeb(owner: ManagerOwner, options: {
     channelCredentialsUsed: boolean
     managedServicesStateful: boolean
     channelCredentialsStateful: boolean
-    rendererOpen?: Promise<ManagerRendererHandle | undefined>
+    rendererOpenAttempted?: boolean
+    rendererOpen?: Promise<ManagerWebOpenResult>
     rendererCommands: boolean
     rendererChannels: readonly string[]
     graphs?: ReturnType<typeof createManagerRendererGraphSession>
@@ -128,6 +119,7 @@ export async function startManagerWeb(owner: ManagerOwner, options: {
   const publicOrigin = options.publicOrigin === undefined
     ? undefined
     : canonicalManagerBrowserOrigin(options.publicOrigin)
+  const hostCode = options.publicOrigin === undefined ? new ManagerHostCodeReader() : undefined
   const sessions = new Map<string, BrowserSession>()
   const browserSessionId = createManagerBrowserSessionIdIssuer(options.rendererGateway)
   const resumes = new managerResume.ManagerSessionResumeGrants(
@@ -199,7 +191,7 @@ export async function startManagerWeb(owner: ManagerOwner, options: {
     })
     // Revoke even if opening is still in flight: the owner tombstones the
     // browser session before admitting a late result.
-    if (session.rendererOpen !== undefined && options.rendererGateway !== undefined) {
+    if (session.rendererOpenAttempted && options.rendererGateway !== undefined) {
       retireOperations.push(
         owner.request({
           kind: 'manager-renderer',
@@ -283,9 +275,11 @@ export async function startManagerWeb(owner: ManagerOwner, options: {
     } catch {
       return json(response, 400, { error: 'INVALID_REQUEST' })
     }
-    const file = files[url.pathname]
+    if (await development.managerDevelopmentRead(request, response, url, publicOrigin, sessions)) return
+    const document = isManagerDocumentAddress(url.pathname + url.search)
+    const file = document ? files['/'] : url.pathname === '/' ? undefined : files[url.pathname]
     const shared = sharedStyles[url.pathname]
-    if (request.method === 'GET' && (file !== undefined || shared !== undefined)) {
+    if ((request.method === 'GET' || request.method === 'HEAD') && (file !== undefined || shared !== undefined)) {
       try {
         const contents = await readFile(shared ?? new URL(file!, assets)).catch(async error => {
           // Generated assets live in dist during source-mode development;
@@ -295,9 +289,10 @@ export async function startManagerWeb(owner: ManagerOwner, options: {
           }
           return await readFile(new URL(`../../dist/assets/manager/${file}`, import.meta.url))
         })
-        const extension = url.pathname === '/' ? '.html' : url.pathname.slice(url.pathname.lastIndexOf('.'))
+        const extension = document ? '.html' : url.pathname.slice(url.pathname.lastIndexOf('.'))
+        if (document) response.setHeader('x-cordisx-manager-document', '1')
         response.writeHead(200, { 'content-type': mime[extension] ?? 'application/octet-stream' })
-        response.end(contents)
+        response.end(request.method === 'HEAD' ? undefined : contents)
       } catch {
         json(response, 503, { error: 'MANAGER_ASSETS_UNAVAILABLE' })
       }
@@ -385,6 +380,7 @@ export async function startManagerWeb(owner: ManagerOwner, options: {
     if (request.method === 'POST' && origin !== managerOrigin) {
       return json(response, 403, { error: 'INVALID_ORIGIN' })
     }
+    if (await development.managerDevelopmentWrite(request, response, url, publicOrigin, session)) return
     bootstraps.finalizeSession(token)
     directAttempts.finalizeSession(token)
     const finalizedResumes = resumes.finalizeSession(token)
@@ -479,88 +475,33 @@ export async function startManagerWeb(owner: ManagerOwner, options: {
       if (!activeSession()) return json(response, 401, { error: 'UNAUTHORIZED' })
       if (!input) return json(response, 400, { error: 'INVALID_REQUEST' })
       if (url.pathname === '/api/renderer/open') {
-        if (Object.keys(input).length !== 0 || options.rendererGateway === undefined) {
+        const handle = Object.keys(input).length !== 0
+          ? 'invalid-open-request'
+          : options.rendererGateway === undefined
+          ? 'gateway-unavailable'
+          : await openManagerWebRenderer(
+            owner,
+            options.rendererGateway,
+            session,
+            managerOrigin,
+            token,
+            activeSession,
+            hostCode,
+          )
+        if (!activeSession()) return revoked()
+        if (typeof handle === 'string') {
+          response.setHeader('x-cordisx-renderer-open-reason', handle)
           return json(response, 503, { error: 'RENDERER_UNAVAILABLE' })
         }
-        const gateway = options.rendererGateway
-        session.rendererOpen ??= (async () => {
-          try {
-            const result = object(
-              await owner.request({
-                kind: 'manager-renderer',
-                action: 'open',
-                gateway,
-                browserSessionId: session.id,
-              }, { signal: session.controller.signal }),
-            )
-            const handle = object(result?.handle)
-            if (
-              result?.status !== 'ok' || !handle
-              || !Array.isArray(result.channels) || !result.channels.includes('plugin-management')
-              || result.channels.length > rendererChannelAllowlist.size
-              || new Set(result.channels).size !== result.channels.length
-              || result.channels.some(channel => typeof channel !== 'string' || !rendererChannelAllowlist.has(channel))
-              || result.commands !== undefined && typeof result.commands !== 'boolean'
-              || typeof handle.rendererId !== 'string' || !/^[a-f0-9]{64}$/u.test(handle.rendererId)
-              || typeof handle.grant !== 'string' || !/^[a-f0-9]{64}$/u.test(handle.grant)
-              || handle.ownerGeneration !== owner.generation
-            ) return undefined
-            const privateHandle = {
-              rendererId: handle.rendererId,
-              grant: handle.grant,
-              ownerGeneration: handle.ownerGeneration,
-            }
-            if (!activeSession()) {
-              // The normal revocation is already in flight. If a transport
-              // still delivers a late handle, retire that exact handle too.
-              void owner.request({
-                kind: 'manager-renderer',
-                action: 'close',
-                gateway,
-                browserSessionId: session.id,
-                handle: privateHandle,
-              }, { timeoutMs: 1_000 }).catch(() => undefined)
-              return undefined
-            }
-            session.rendererCommands = result.commands === true
-            session.rendererChannels = [...result.channels] as string[]
-            if (session.rendererCommands) {
-              session.graphs = createManagerRendererGraphSession({
-                managerOrigin,
-                profileId: owner.profileId,
-                generation: owner.generation,
-                rendererId: privateHandle.rendererId,
-                isCurrent: activeSession,
-                forbiddenSecrets: [token, gateway.instanceToken, privateHandle.grant],
-              })
-              session.rendererBootstrap = createManagerRendererBootstrap({
-                owner,
-                invocation: { gateway, browserSessionId: session.id, handle: privateHandle },
-                managerOrigin,
-                projection: session.graphs,
-                isCurrent: async () => activeSession() && await owner.isCurrent().catch(() => false) && activeSession(),
-                signal: session.controller.signal,
-                forbiddenSecrets: [token, gateway.instanceToken, privateHandle.grant],
-              })
-            }
-            return privateHandle
-          } catch {
-            return undefined
-          }
-        })()
-        const handle = await session.rendererOpen
-        if (!activeSession()) return revoked()
-        return handle === undefined
-          ? json(response, 503, { error: 'RENDERER_UNAVAILABLE' })
-          : json(response, 200, {
-            status: 'ok',
-            profileId: owner.profileId,
-            channels: session.rendererChannels,
-            // Public opaque identity is distinct from the private owner grant.
-            ...(session.rendererCommands
-              ? { commands: true, rendererId: handle.rendererId, generation: handle.ownerGeneration }
-              : {}),
-          })
+        return json(response, 200, {
+          status: 'ok',
+          profileId: owner.profileId,
+          channels: session.rendererChannels,
+          // Public opaque identity is distinct from the private owner grant.
+          ...(session.rendererCommands
+            ? { commands: true, rendererId: handle.rendererId, generation: handle.ownerGeneration }
+            : {}),
+        })
       }
       if (['/api/renderer/session', '/api/renderer/bootstrap', '/api/renderer/close'].includes(url.pathname)) {
         if (url.pathname === '/api/renderer/close') {
@@ -582,7 +523,7 @@ export async function startManagerWeb(owner: ManagerOwner, options: {
           return json(response, 503, { error: 'RENDERER_UNAVAILABLE' })
         }
         const handle = await session.rendererOpen
-        if (!handle || !activeSession()) return revoked()
+        if (typeof handle === 'string' || !activeSession()) return revoked()
         if (url.pathname === '/api/renderer/session') {
           if (!await session.rendererBootstrap.isSessionCurrent() || !activeSession()) {
             await retireSession(token)
@@ -635,15 +576,22 @@ export async function startManagerWeb(owner: ManagerOwner, options: {
         if (
           Object.keys(input).length !== 2 || typeof input.channel !== 'string'
           || !session.rendererChannels.includes(input.channel) || typeof input.payload !== 'string'
-          || Buffer.byteLength(JSON.stringify(input)) > MANAGER_RENDERER_BINDING_WIRE_BYTES
+          || !(input.channel === 'platform-tasks'
+            ? permittedTaskBindingSize(input.payload, Buffer.byteLength(JSON.stringify(input)), MANAGER_RENDERER_BINDING_WIRE_BYTES)
+            : Buffer.byteLength(JSON.stringify(input)) <= MANAGER_RENDERER_BINDING_WIRE_BYTES)
           || session.rendererOpen === undefined || options.rendererGateway === undefined
         ) return json(response, 400, { error: 'RENDERER_BINDING_UNAVAILABLE' })
         const handle = await session.rendererOpen
         if (!activeSession()) return revoked()
-        if (handle === undefined) return json(response, 503, { error: 'RENDERER_UNAVAILABLE' })
+        if (typeof handle === 'string') return json(response, 503, { error: 'RENDERER_UNAVAILABLE' })
         let rendererWrite = input.channel === 'channel-credentials' || input.channel === 'desktop-package-config'
           || input.channel === 'permission-policy' || input.channel === 'permission-once'
           || input.channel === 'platform-models' || input.channel === 'platform-tasks'
+        if (input.channel === 'platform-tasks' || input.channel === 'platform-models') {
+          const envelope = object(JSON.parse(input.payload))
+          if (!envelope) return json(response, 400, { error: 'RENDERER_BINDING_UNAVAILABLE' })
+          rendererWrite = !platformObservation(input.channel, envelope.operation)
+        }
         if (input.channel === 'plugin-management') {
           const write = rendererManagementWrite(input.payload)
           if (write === undefined) return json(response, 400, { error: 'RENDERER_BINDING_UNAVAILABLE' })
@@ -701,13 +649,18 @@ export async function startManagerWeb(owner: ManagerOwner, options: {
         let result: Record<string, unknown> | undefined
         if (observationId !== undefined) {
           session.observations ??= new ManagerObservationPolls()
+          const respondAsync = request.headers.prefer === 'respond-async'
           const polled = await session.observations.poll(
             observationId,
             input.payload,
             async () => await scopedRequest(operation),
+            respondAsync,
           )
           if (!activeSession()) return revoked()
-          if (polled.status === 'pending') return json(response, 202, { status: 'pending' })
+          if (polled.status === 'pending') {
+            if (respondAsync) response.setHeader('preference-applied', 'respond-async')
+            return json(response, 202, { status: 'pending' })
+          }
           result = object(polled.value)
         } else {
           result = object(await scopedRequest(operation, rendererWrite))

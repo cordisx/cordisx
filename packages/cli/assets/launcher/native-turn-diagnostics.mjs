@@ -1,3 +1,4 @@
+import { nativeAdmissionErrorCode } from './native-provider-errors.mjs'
 import { createHash, randomUUID } from 'node:crypto'
 const ref = value => createHash('sha256').update(String(value)).digest('hex').slice(0, 20)
 const name = value => typeof value === 'string' && /^[a-zA-Z0-9_.:/-]{1,128}$/u.test(value) ? value : 'unknown'
@@ -122,7 +123,11 @@ export class NativeTurnDiagnostics {
     const entry = message?.method === undefined && message?.error ? this.requests.get(message.id) : undefined
     if (!entry) return
     this.requests.delete(message.id)
-    this.event(entry, 'model-failed', { reason: entry.issued ? 'local-response-error' : 'pre-dispatch-rejected' })
+    const code = !entry.issued && nativeAdmissionErrorCode(message.error)
+    this.event(entry, 'model-failed', {
+      reason: entry.issued ? 'local-response-error' : 'pre-dispatch-rejected',
+      ...(code ? { errorCode: code } : {}),
+    })
   }
   received(message) {
     const result = message?.result

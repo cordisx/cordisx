@@ -2,6 +2,7 @@ import { createHash, randomUUID } from 'node:crypto'
 import { link, mkdir, open, readdir, readFile, unlink } from 'node:fs/promises'
 import path from 'node:path'
 import {
+  type CordisXCreationSettings,
   type CordisXCreationSettingsV1,
   type HostMcpReviewEntry,
   validCreationSettings,
@@ -117,7 +118,7 @@ export class SessionMcpPolicies {
   }
   async prepare(
     cwd: string,
-    settings: CordisXCreationSettingsV1,
+    settings: CordisXCreationSettings,
     disabled: readonly string[],
     catalog: readonly HostMcpReviewEntry[],
     preexisting: string[],
@@ -247,6 +248,17 @@ export class SessionMcpPolicies {
       await readOptional(this.binding(threadId)) !== undefined
       || await readOptional(this.binding(threadId) + '.done') !== undefined
     ) throw unavailable()
+  }
+  /** Read-only discovery. Control dispatch verifies the policy against fresh native metadata again. */
+  async permitsDerivedSession(thread: Metadata): Promise<boolean> {
+    if (typeof thread.id !== 'string' || !thread.id || typeof thread.threadSource === 'string' && thread.threadSource.startsWith(prefix)) return false
+    try {
+      if (await readOptional(this.binding(thread.id)) !== undefined) return false
+      await this.checkUnresolved(thread.id)
+      return true
+    } catch {
+      return false
+    }
   }
   async read(
     threadId: string,
