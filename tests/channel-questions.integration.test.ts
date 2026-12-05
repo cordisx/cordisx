@@ -177,9 +177,9 @@ describe('Channel question delivery and real consumer routing', () => {
   )
 
   it.each([
-    { name: 'a different topic', threadId: 'om_other', userId: 'ou_alice' },
-    { name: 'a different sender', threadId: 'om_topic', userId: 'ou_bob' },
-  ])('does not steer a card answer with $name', async ({ threadId, userId }) => {
+    { name: 'a different topic', threadId: 'om_other', userId: 'ou_alice', shouldSteer: true },
+    { name: 'a different sender', threadId: 'om_topic', userId: 'ou_bob', shouldSteer: false },
+  ])('routes a card answer with $name', async ({ threadId, userId, shouldSteer }) => {
     const f = await fixture('feishu', 1)
     const steer = vi.fn(async (..._args: unknown[]) => ({ state: 'accepted' as const }))
     Object.assign(f.native, { steer })
@@ -219,10 +219,10 @@ describe('Channel question delivery and real consumer routing', () => {
     await vi.waitFor(() => {
       const snapshot = store.snapshot()
       const job = Object.values(snapshot.jobs).find(item => item.recordId === 'inbox:other')
-      expect(job?.state).toBe('queued')
-      expect(channelSteerParent(snapshot, job!.id)).toBeUndefined()
+      expect(job?.state).toBe(shouldSteer ? 'running' : 'queued')
+      if (!shouldSteer) expect(channelSteerParent(snapshot, job!.id)).toBeUndefined()
     })
-    expect(steer).not.toHaveBeenCalled()
+    expect(steer).toHaveBeenCalledTimes(shouldSteer ? 1 : 0)
   })
 
   it('keeps an already-sent card routable after a bound task moves to a fresh continuation', async () => {
