@@ -10,6 +10,24 @@ interface WaitingRead {
   readonly result: Promise<readonly CordisXConfigPlugin[]>
 }
 
+// Persisted configuration dictionaries have null prototypes. Lifecycle preflight
+// compares the snapshot with an independent, strictly verified disk read.
+function copyConfig(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(copyConfig)
+  if (value === null || typeof value !== 'object') return value
+  const copy = Object.fromEntries(Object.entries(value).map(([key, child]) => [key, copyConfig(child)]))
+  if (Object.getPrototypeOf(value) === null) Object.setPrototypeOf(copy, null)
+  return copy
+}
+
+function copyComposition(plugins: readonly CordisXConfigPlugin[]): readonly CordisXConfigPlugin[] {
+  return plugins.map(plugin => {
+    if (!Object.hasOwn(plugin, 'config')) return structuredClone(plugin)
+    const { config, ...metadata } = plugin
+    return { ...structuredClone(metadata), config: copyConfig(config) }
+  })
+}
+
 /** Owner-local. Only callers already waiting when verification starts share its observation. */
 export class ServiceRendererCompositionReads {
   private proofs = new Map<string, PluginPackageReadbackProof>()
@@ -20,7 +38,7 @@ export class ServiceRendererCompositionReads {
 
   async read(active: CordisXPluginActivationRecordV1): Promise<readonly CordisXConfigPlugin[]> {
     const waiting = [...this.waiting].find(item => attachmentEqual(active, item.active))
-    if (waiting) return structuredClone(await waiting.result)
+    if (waiting) return copyComposition(await waiting.result)
     const result = this.tail.then(async () => {
       this.waiting.delete(item)
       this.proofs = new Map(active.plugins.map(({ digest }) => [
@@ -32,6 +50,6 @@ export class ServiceRendererCompositionReads {
     const item = { active, result }
     this.waiting.add(item)
     this.tail = result.then(() => undefined, () => undefined)
-    return structuredClone(await result)
+    return copyComposition(await result)
   }
 }
