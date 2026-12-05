@@ -2,9 +2,18 @@ import { createServer, type ServerResponse } from 'node:http'
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
+import { execFile } from 'node:child_process'
+import { promisify } from 'node:util'
 import { expect, it, vi } from 'vitest'
 import { startHeadlessCodexBackend } from '../packages/cli/src/launcher/headless-codex-backend.js'
 import { SessionTurnControl } from '../packages/cli/src/launcher/session-turn-control.js'
+import { ensureHomeConfig } from '../packages/cli/src/config/home-config.js'
+import { processStartIdentity } from '../packages/cli/src/cli/supervisor-state.js'
+import { startPluginManagementRpcServer } from '../packages/cli/src/launcher/management-rpc.js'
+import { createNativeAgentModelsHandler } from '../packages/cli/src/launcher/native-agent-models.js'
+import { SessionNativeOperations } from '../packages/cli/src/launcher/session-native-operations.js'
+import { SessionEventLog } from '../packages/cli/src/launcher/session-event-log.js'
+import type { PluginManagementService } from '../packages/cli/src/management/service.js'
 
 const executable = process.env.CORDISX_SESSION_TURN_NATIVE_TEST_EXECUTABLE
 
@@ -64,6 +73,8 @@ it.skipIf(!executable)('steers and interrupts exact turns through a real isolate
     })
   })
   let backend: Awaited<ReturnType<typeof startHeadlessCodexBackend>> | undefined
+  let management: Awaited<ReturnType<typeof startPluginManagementRpcServer>> | undefined
+  let events: SessionEventLog | undefined
   try {
     await new Promise<void>(resolve => model.listen(0, '127.0.0.1', resolve))
     const address = model.address()
@@ -107,19 +118,57 @@ it.skipIf(!executable)('steers and interrupts exact turns through a real isolate
     const control = new SessionTurnControl(backend, async () => {}, 20)
     const target = { runtime: 'codex', sessionId }
     expect(await control.status(target)).toMatchObject({ status: 'active', turnId: first.turn.id })
-    expect(
-      await control.control(
-        {
-          ...target,
-          turnId: first.turn.id,
-          action: 'steer',
-          operationId: 'synthetic-steer',
-          message: 'SYNTHETIC_ADJUSTMENT',
-        },
-        'synthetic-source',
-        async () => true,
-      ),
-    ).toMatchObject({ status: 'accepted', origin: 'agent-delegated' })
+    const cordisHome = path.join(root, 'cordisx')
+    await ensureHomeConfig(path.join(cordisHome, 'config.json'))
+    events = new SessionEventLog({ subscribeSessionEvents: () => () => {}, respondSessionRequest: async () => ({}) })
+    const controller = { prepareThreadResume: async () => ({}), completeThreadResume: async () => {} }
+    const suite = new SessionNativeOperations(backend, controller as never, async () => [], events)
+    const handler = createNativeAgentModelsHandler({
+      sessionTools: suite,
+      controller: controller as never,
+      catalog: async () => [],
+      switchThread: async () => {},
+      reserve: () => true,
+      commit: () => {},
+      release: () => {},
+      sessionTurnGuard: async () => undefined,
+    })
+    management = await startPluginManagementRpcServer({
+      homeDir: cordisHome,
+      appId: 'codex',
+      profileId: 'default',
+      configPath: path.join(cordisHome, 'config.json'),
+      generation: 'synthetic',
+      processStartedAt: (await processStartIdentity(process.pid))!,
+      service: {} as PluginManagementService,
+      codex: handler,
+    })
+    const cli = async (args: string[]) => {
+      const result = await promisify(execFile)(process.execPath, [
+        '--import',
+        'tsx',
+        path.resolve('packages/cli/src/cli.ts'),
+        'codex',
+        ...args,
+      ], { env: { ...process.env, CORDISX_HOME: cordisHome, CODEX_THREAD_ID: 'synthetic-source' } })
+      return JSON.parse(result.stdout)
+    }
+    expect(await cli(['chats', 'turn-status', '--session', sessionId]))
+      .toMatchObject({ status: 'active', turnId: first.turn.id })
+    const steerArgs = [
+      'chats',
+      'steer',
+      '--session',
+      sessionId,
+      '--turn',
+      first.turn.id,
+      '--operation',
+      'synthetic-steer',
+      '--message',
+      'SYNTHETIC_ADJUSTMENT',
+    ]
+    expect(await cli(steerArgs)).toMatchObject({ status: 'accepted', origin: 'agent-delegated' })
+    expect(await cli(steerArgs)).toMatchObject({ status: 'accepted', repeated: true })
     finish(held[0]!, 1, {
       type: 'function_call',
       id: 'call-item',
@@ -139,12 +188,43 @@ it.skipIf(!executable)('steers and interrupts exact turns through a real isolate
     await vi.waitFor(async () => expect(await control.status(target)).toMatchObject({ status: 'idle' }), {
       timeout: 20_000,
     })
+    await expect(
+      cli([
+        'chats',
+        'steer',
+        '--session',
+        sessionId,
+        '--turn',
+        first.turn.id,
+        '--operation',
+        'finished-turn',
+        '--message',
+        'must not send',
+      ]),
+    ).rejects.toMatchObject({
+      stdout: expect.stringContaining('session-state-changed'),
+    })
+    await expect(cli(['chats', 'turn-status', '--session', 'synthetic-missing-session'])).rejects.toMatchObject({
+      stdout: expect.stringContaining('unavailable'),
+    })
     holdNext = true
     const second = await backend.nativeRequest('turn/start', {
       threadId: sessionId,
       input: [{ type: 'text', text: 'Begin the next synthetic turn.', text_elements: [] }],
     }) as { turn: { id: string } }
     await vi.waitFor(() => expect(held).toHaveLength(2), { timeout: 20_000 })
+    await expect(cli([
+      'chats',
+      'steer',
+      '--session',
+      sessionId,
+      '--turn',
+      first.turn.id,
+      '--operation',
+      'changed-turn',
+      '--message',
+      'must not send',
+    ])).rejects.toMatchObject({ stdout: expect.stringContaining('session-state-changed') })
     expect(
       await control.control(
         {
@@ -161,6 +241,8 @@ it.skipIf(!executable)('steers and interrupts exact turns through a real isolate
       .toMatchObject({ status: 'observed', turnStatus: 'interrupted' })
   } finally {
     for (const response of held) response.destroy()
+    await management?.close()
+    events?.close()
     await backend?.close()
     model.closeAllConnections()
     await new Promise<void>(resolve => model.close(() => resolve()))

@@ -19,6 +19,8 @@ cordisx codex chats provider set [--session <id>] --provider <id> --model <id>
 cordisx codex chats settings get [--session <id>]
 cordisx codex chats settings set [--session <id>] --revision <n> [--effort <value>] [--work-mode <default|plan|inherit>] [--execution <mode>] [--approval <mode>] [--network <true|false>]
 cordisx codex chats settings reset [--session <id>] --revision <n>
+cordisx codex chats turn-status --session <id> [--turn <id>] [--source-session <id>]
+cordisx codex chats steer --session <id> --turn <id> --message <text> --operation <id> [--source-session <id>]
 cordisx codex defaults get
 cordisx codex defaults set --revision <n> [settings flags or --input-file <JSON-file|->]
 cordisx codex chats create [--provider <id>] [--model <id>] [--fast <true|false>] [--effort <value>] --message <text> --operation <id> [--project <project-id>] [--title <text>]
@@ -26,6 +28,8 @@ cordisx codex chats create [--provider <id>] [--model <id>] [--fast <true|false>
 cordisx models services list
 cordisx models services save --input-file <JSON-file|->
 All commands accept --profile <id>. Chat targets use --session or CODEX_THREAD_ID; no target never changes global defaults.
+Turn status and steer require an explicit target session and a distinct source session (--source-session or CODEX_THREAD_ID). Steer requires the exact active turn and never queues or starts another turn.
+Accepted means native acknowledgement only. Reuse an operation ID only for the identical request while the Host remains running; inspect the target before retrying an uncertain result or after a Host restart.
 Settings set replaces the saved override; read its revision first. Defaults affect future chats, settings affect the next turn.
 Provider-aware create uses the existing native create_thread path and requires an actual source session/turn (--source-session, --source-turn or CODEX_THREAD_ID, CODEX_TURN_ID). No fabricated source or fallback creation.
 Creation effort must be supported by the selected model. Worktree options require an explicit project; --branch requires --starting-state branch. Directory name applies to projectless tasks only.
@@ -114,7 +118,12 @@ export async function runCodexCommand(
   }
   stdout(JSON.stringify(result))
   const status = (result as { status?: string })?.status
-  if (!['ok', 'selected', 'created', 'pending', 'applied'].includes(status ?? '')) throw new CodexCommandRejected()
+  const success = command.operation === 'session-cli:read'
+    ? ['active', 'idle', 'observed']
+    : command.operation === 'session-cli:send'
+    ? ['accepted']
+    : ['ok', 'selected', 'created', 'pending', 'applied']
+  if (!success.includes(status ?? '')) throw new CodexCommandRejected()
 }
 
 export function codexCommandError(error: unknown) {
@@ -125,7 +134,7 @@ export function codexCommandError(error: unknown) {
     code,
     automaticRetry: false,
     message: code === 'CODEX_RPC_RESULT_UNKNOWN'
-      ? 'The request may have reached the Host. Inspect the target/settings or reuse the exact creation operationId; do not retry blindly.'
+      ? 'The request may have reached the Host. Inspect the target before retrying; exact operation IDs deduplicate only while the same Host is running.'
       : code === 'CODEX_RUNTIME_INCOMPATIBLE'
       ? 'The running CordisX Host does not support this capability query; a compatible Host is required.'
       : code === 'CODEX_RUNTIME_NOT_RUNNING'

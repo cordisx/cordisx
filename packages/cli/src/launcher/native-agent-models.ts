@@ -117,6 +117,49 @@ export function createNativeAgentModelsHandler(authority: NativeAgentModelsAutho
         return { status: 'unavailable', reason: 'session-turn-control-unavailable' }
       }
     }
+    if (operation === 'session-cli:read' || operation === 'session-cli:send') {
+      const args = object(input)
+      if (
+        !args || !callerThreadId(metadata) || callerThreadId(metadata) === args.sessionId
+        || object(metadata)?.['cordisx/channelContext'] !== undefined
+      ) {
+        return { status: 'rejected', reason: 'session-turn-source-unavailable' }
+      }
+      const params = object(args.params)
+      const read = operation === 'session-cli:read'
+      const message = Array.isArray(params?.input) && params.input.length === 1 ? object(params.input[0]) : undefined
+      if (
+        args.runtime !== 'codex' || !text(args.sessionId)
+        || Object.keys(args).some(key =>
+          !(read
+            ? ['runtime', 'sessionId', 'view', 'params']
+            : ['runtime', 'sessionId', 'turnId', 'mode', 'operationId', 'params']).includes(key)
+        )
+        || (read
+          ? args.view !== 'turn-status' || args.params !== undefined
+              && (!params || Object.keys(params).some(key => key !== 'turnId') || !text(params.turnId))
+          : args.mode !== 'steer' || !text(args.turnId)
+            || typeof args.operationId !== 'string' || !/^[a-zA-Z0-9._:-]{1,128}$/u.test(args.operationId)
+            || !params || Object.keys(params).some(key => key !== 'input') || !message
+            || Object.keys(message).some(key => !['type', 'text'].includes(key)) || message.type !== 'text'
+            || typeof message.text !== 'string' || !message.text.trim() || message.text.length > 100_000
+            || message.text.includes('\0'))
+      ) return { status: 'rejected', reason: 'invalid-session-turn-request' }
+      try {
+        const denied = await authority.sessionTurnGuard?.(args, metadata)
+        if (denied !== undefined) return denied
+        return await dispatchUnifiedSession(
+          authority,
+          operation.slice('session-cli:'.length),
+          args,
+          metadata,
+          beforeEffect,
+          selection => createNativeAgentModelsHandler(authority)('select', selection, metadata, beforeEffect),
+        )
+      } catch {
+        return { status: 'unavailable', reason: 'session-operations-unavailable' }
+      }
+    }
     if (typeof operation === 'string' && operation.startsWith('unified-session:')) {
       return await dispatchUnifiedSession(
         authority,

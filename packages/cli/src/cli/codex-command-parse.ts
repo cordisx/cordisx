@@ -25,6 +25,7 @@ export async function parseCodexCommand(args: readonly string[], models = false)
     '--profile',
     '--context',
     '--session',
+    '--turn',
     '--host',
     '--source-session',
     '--source-turn',
@@ -65,7 +66,32 @@ export async function parseCodexCommand(args: readonly string[], models = false)
   const route = command.join(' ')
   let operation: string, accepted: string[], input: Record<string, unknown> = {}
   const id = () => ({ ...(options['--session'] === undefined ? {} : { sessionId: options['--session'] }) })
-  if (!models && route === 'capabilities') {
+  if (!models && ['chats turn-status', 'chats steer'].includes(route)) {
+    const steer = route === 'chats steer'
+    operation = `session-cli:${steer ? 'send' : 'read'}`
+    accepted = ['--session', ...(steer ? ['--turn', '--message', '--operation'] : ['--turn'])]
+    if (
+      !options['--session'] || (steer && (!options['--turn'] || !options['--message']?.trim()
+        || !/^[a-zA-Z0-9._:-]{1,128}$/u.test(options['--operation'] ?? '')))
+    ) failure()
+    if (steer && (options['--message']!.length > 100_000 || options['--message']!.includes('\0'))) failure()
+    if (options['--turn'] !== undefined && !options['--turn']) failure()
+    input = steer
+      ? {
+        runtime: 'codex',
+        sessionId: options['--session'],
+        turnId: options['--turn'],
+        mode: 'steer',
+        operationId: options['--operation'],
+        params: { input: [{ type: 'text', text: options['--message'] }] },
+      }
+      : {
+        runtime: 'codex',
+        sessionId: options['--session'],
+        view: 'turn-status',
+        ...(options['--turn'] ? { params: { turnId: options['--turn'] } } : {}),
+      }
+  } else if (!models && route === 'capabilities') {
     operation = 'capabilities'
     accepted = []
   } else if (!models && ['defaults review get', 'defaults review set', 'defaults review reset'].includes(route)) {
