@@ -65,3 +65,27 @@ describe('native submit orchestrator normalization', () => {
     expect(action({ edit: 'unknown' }).intent).toBe('unknown-submission')
   })
 })
+
+it('distinguishes explicit stopped-turn resumes from ordinary sends and rejects ambiguous resumes', () => {
+  const resume = {
+    thread: 'thread',
+    followUp: 'local',
+    followUpThread: 'thread',
+    resumeInterrupted: true,
+    resumeTurnId: 'turn',
+  }
+  expect(action(resume)).toMatchObject({ intent: 'resume-interrupted', resumeTurnId: 'turn' })
+  for (
+    const invalid of [
+      { response: true },
+      { promptOverride: true },
+      { edit: 0 },
+      { explicitAction: 'steer' },
+      { followUpThread: 'other' },
+      { resumeTurnId: '' },
+      { target: 'worktree' },
+    ]
+  ) {
+    expect(action({ ...resume, ...invalid }).intent).toBe('unknown-submission')
+  }
+})

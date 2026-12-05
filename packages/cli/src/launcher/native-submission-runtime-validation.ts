@@ -32,6 +32,19 @@ export async function revalidateNativeOperationRuntime(
   scope: NativeSubmissionScope,
   requireIdle: boolean,
 ): Promise<boolean> {
+  if (requireIdle && operation.action.intent === 'resume-interrupted') {
+    if (
+      operation.continuationThreadId !== undefined || operation.boundScope !== undefined || !scope.threadId
+      || operation.action.resumeTurnId === undefined || !runtime.readInterruptedTurn
+    ) return false
+    try {
+      return await runtime.revalidate(scope, true)
+        && await runtime.readInterruptedTurn(scope) === operation.action.resumeTurnId
+        && await runtime.revalidate(scope, true)
+    } catch {
+      return false
+    }
+  }
   return operation.continuationThreadId !== undefined
     ? await runtime.revalidateContinuation?.(operation.scope, operation.continuationThreadId, requireIdle) ?? false
     : operation.draftDocumentTimeOrigin !== undefined && runtime.revalidateDraftDocument !== undefined

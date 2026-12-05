@@ -45,6 +45,7 @@ import { nativeModelProviderCatalog, type NativeModelProviderCatalogEntry } from
 import { createNativeProviderCredentialBroker } from './native-provider-credential-broker.js'
 import { nativeSubmissionCredentialBroker } from './native-submission-credentials.js'
 import { createNativeSubmissionController, type NativeSubmissionController } from './native-submission-controller.js'
+import { nativeInterruptedTurnReader } from './native-interrupted-turn.js'
 import {
   createNativeSubmissionCdpAuthority,
   type NativeSubmissionCdpAuthority,
@@ -78,7 +79,7 @@ import {
   openNativeCodexExecution,
 } from './native-codex-settings-composition.js'
 import { nativeApiProviderRequest } from './native-api-provider-request.js'
-import { codexCreationSelection } from './codex-creation-selection.js'
+import { readCodexDraftDefaults } from './codex-creation-selection.js'
 import { createIntegrationStatus } from './integration-status.js'
 import { parseModelServicesSaveRequest, readModelServices, saveModelServices } from './model-service-store.js'
 import { ManagedCatalogComposition } from './model-catalog/managed-catalog-composition.js'
@@ -662,15 +663,14 @@ export async function prepareNativeSubmissionBootstrap(
           catalog,
           isStartupProvider: id => startupAuthority?.hasProvider(id) === true,
           isThreadIdle: id => control.isThreadIdle(id),
-          defaults: async () => {
-            const defaults = (await chatExecution?.creationDefaults())?.settings ?? {}
-            if (!Object.keys(defaults).length) return completeOptions.launchSelection ?? {}
-            return codexCreationSelection(
-              defaults,
+          readInterruptedTurn: nativeInterruptedTurnReader(control),
+          defaults: () =>
+            readCodexDraftDefaults(
+              chatExecution,
               completeOptions.launchSelection ?? {},
-              await chatConfiguration?.catalog() ?? await catalog(),
-            )
-          },
+              async () => await chatConfiguration?.catalog() ?? await catalog(),
+              clientScope,
+            ),
           ...(completeOptions.defaultProviderId === undefined
             ? {}
             : { defaultProviderId: completeOptions.defaultProviderId }),

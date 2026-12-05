@@ -43,6 +43,9 @@ export const bundle: AdapterBundle = {
     ['sideConversationParentNavigationPath', 'attachToSource'],
     ['sendQueuedMessageNow', 'responsesapiClientMetadata', 'editPosition'],
     ['send_user_message_async_question', 'isSubmissionCurrent', 'restoreMessage'],
+    ['resume_interrupted_task', 'collaborationMode', 'turnTrigger'],
+    ['startEmptyTurn', 'continuationInput', 'writingBlockContextPrepared'],
+    ['startEmptyTurn', 'getFollowUpContext', 'writingBlockContextPrepared'],
   ],
   modules: [
     {

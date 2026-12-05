@@ -5,7 +5,7 @@ import {
 } from './existing-terminal-provider-rpc.js'
 import type { TerminalProviderRequest, TerminalProviderResult } from './terminal-provider.js'
 import type { NativeModelProviderCatalogEntry } from './native-model-provider-catalog.js'
-import { modelProviderDisplays } from '../model-provider-display.js'
+import { modelProviderDisplays, modelProviderPresentationPluginId } from '../model-provider-display.js'
 import { parseModelReasoningCapabilities } from '../model-reasoning-capabilities.js'
 import { nativeManagedModelList, type NativeManagedModelListRequest } from './native-managed-model-list.js'
 
@@ -147,6 +147,10 @@ export class RemoteTerminalProviderClient {
             // Explicit catalog provenance; this is not a local plugin/service identity.
             pluginId: 'remote-terminal-provider',
             managementOwner: 'remote' as const,
+            ...(() => {
+              const pluginId = modelProviderPresentationPluginId(provider.presentationPluginId)
+              return pluginId === undefined ? {} : { presentationPluginId: pluginId }
+            })(),
             title: provider.title,
             ...(display === undefined ? {} : { display }),
             ...(provider.defaultModelId !== undefined

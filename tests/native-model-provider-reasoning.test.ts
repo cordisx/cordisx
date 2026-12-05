@@ -101,8 +101,14 @@ describe('catalog-backed reasoning selection', () => {
       await h.transport.select(target)
       await h.transport.selectReasoningEffort('max')
       if (change === 'cancel') {
-        await h.transport.select({ providerId: 'provider-a', model: 'model-a' })
+        expect(await h.transport.select({ providerId: 'provider-a', model: 'model-a' })).toBe('accepted')
         expect(h.transport.getSnapshot().pendingReasoningEffort).toBeUndefined()
+        expect(h.transport.getSnapshot().pendingProviderId).toBeUndefined()
+        expect(h.transport.getSnapshot().nextSend).toBeUndefined()
+        expect(h.channel.selectionSelect).toHaveBeenLastCalledWith(expect.objectContaining({
+          providerId: 'provider-a',
+          model: 'model-a',
+        }))
         await h.transport.select(target)
       } else if (change === 'navigation') {
         composer(h.dom.window.document, 'thread-2')

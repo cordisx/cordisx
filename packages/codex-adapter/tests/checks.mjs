@@ -4,6 +4,7 @@ import { runInNewContext } from 'node:vm'
 import { bundle, nativeAgentTaskTransforms } from '../dist/adapter.mjs'
 import { resources, sharedResources } from './native-submission-structure.mjs'
 import { taskExecutionSource, taskInitialSource } from './native-agent-task-source.mjs'
+import './native-model-completion.mjs'
 
 const context = resources => ({ appVersion: 'future/unknown', buildNumber: 'unbounded', resources, transforms: [] })
 const submission = resources => bundle.modules.find(m => m.id === 'submission').analyze(context(resources)).transforms

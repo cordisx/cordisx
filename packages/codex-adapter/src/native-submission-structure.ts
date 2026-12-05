@@ -8,6 +8,11 @@ import { continuationComposerSend, continuationLocalSend } from './native-provid
 import { queueLocalSubmission, queueSendNowSubmission } from './native-queue-submission-structure.js'
 import { directAnnotationSubmission } from './native-direct-annotation-structure.js'
 import { asyncQuestionSubmission } from './native-async-question-submission.js'
+import {
+  interruptedResumeCarrier,
+  interruptedResumeRpcDispatch,
+  interruptedResumeSubmission,
+} from './native-interrupted-resume-structure.js'
 import { nativeQueueMetadataFactory } from './native-queue-metadata-structure.js'
 import {
   applySourceEdits,
@@ -355,6 +360,22 @@ function normalizedRequest(plan: ResourcePlan, fn: SyntaxNode): void {
   const metadata = properties(request).get('responsesapiClientMetadata')
   if (metadata) plan.replace(metadata, config(token, plan.text(metadata)))
   else plan.insert(request.end - 1, `,...(${token}===void 0?{}:{responsesapiClientMetadata:${config(token)}})`)
+  // Desktop may construct metadata after the request initializer. Preserve that
+  // native metadata, but do not let its later assignment erase the Send carrier.
+  const owner = plan.nodes(fn.body, n => n.type === 'VariableDeclarator' && n.init === request)[0]
+  for (
+    const assignment of plan.nodes(
+      fn.body,
+      (node, parents) =>
+        node.type === 'AssignmentExpression' && node.operator === '='
+        && member(node.left, 'responsesapiClientMetadata')
+        && node.left.object.type === 'Identifier' && owner?.id.type === 'Identifier'
+        && node.left.object.name === owner.id.name
+        && !parents.some(parent => parent !== fn && isFunction(parent)),
+    )
+  ) {
+    plan.replace(assignment.right, config(token, plan.text(assignment.right)))
+  }
   plan.serviceTier(request, `(${operation}.context??{})`)
   const params = plan.require(fn.body, n =>
     n.type === 'ObjectExpression' && n !== request
@@ -500,6 +521,7 @@ function firstTurn(plan: ResourcePlan, fn: SyntaxNode): void {
 
 function modelCompletion(plan: ResourcePlan): void {
   const menus: Array<{ binding: string; owner: SyntaxNode | undefined }> = []
+  const inlineCallbacks: SyntaxNode[] = []
   visitSyntax(plan.ast, (node, parents) => {
     if (
       node.type === 'ObjectExpression'
@@ -509,9 +531,12 @@ function modelCompletion(plan: ResourcePlan): void {
     ) {
       const binding = properties(node).get('onSelectModel')
       if (binding?.type === 'Identifier') menus.push({ binding: binding.name, owner: parents.findLast(isFunction) })
+      // Newer native composers pass the forwarding callback directly in menu props.
+      // Its completion contract is the same as the owner-local binding below.
+      else if (isFunction(binding)) inlineCallbacks.push(binding!)
     }
   })
-  if (menus.length === 0) return
+  if (menus.length === 0 && inlineCallbacks.length === 0) return
   // Minified names are local bindings, not unique identifiers across the asset.
   const callbacks = plan.nodes(
     plan.ast,
@@ -522,8 +547,10 @@ function modelCompletion(plan: ResourcePlan): void {
         menu.binding === (node.left ?? node.id)?.name && menu.owner === parents.findLast(isFunction)
       ),
   )
-  const callback = one(callbacks, 'model-completion')
-  const fn = callback.right ?? callback.init
+  const fn = one([
+    ...inlineCallbacks,
+    ...callbacks.map(callback => callback.right ?? callback.init),
+  ], 'model-completion')
   const body = fn.body
   if (fn.params.length !== 2 || body.type !== 'BlockStatement' || body.body.length !== 1) {
     throw new Error('Native capability model-completion: unsupported callback shape')
@@ -560,6 +587,9 @@ export function analyzeNativeSubmissionTransforms(
     queueLocalSubmission(plan)
     queueSendNowSubmission(plan)
     asyncQuestionSubmission(plan, fn => queueMetadataReader(plan, fn, metadataHelper))
+    interruptedResumeSubmission(plan)
+    interruptedResumeCarrier(plan)
+    interruptedResumeRpcDispatch(plan)
     directAnnotationSubmission(plan, fn => {
       const input = inputPattern(plan, fn, ['scope'])
       const reader = queueMetadataReader(plan, fn, metadataHelper)
@@ -655,6 +685,10 @@ export function analyzeNativeSubmissionTransforms(
         plan.capabilities.includes('queue-local-submission')
           ? 'globalThis.__cordisxNativeQueueCarrierReady=true;'
           : ''
+      }${
+        plan.capabilities.includes('interrupted-resume-rpc-dispatch')
+          ? 'globalThis.__cordisxNativeInterruptedResumeCarrierReady=true;'
+          : ''
       }`
     return Object.freeze({
       url: plan.resource.url,
@@ -670,7 +704,7 @@ export function analyzeNativeSubmissionTransforms(
           anchorMatches: 1,
           acknowledgementExpression: `globalThis.${marker}===true`,
           fenceExpression:
-            `(delete globalThis.${marker},delete globalThis.__cordisxNativeSubmitHook,delete globalThis.__cordisxNativeContinuationLocalSendReady,delete globalThis.__cordisxNativeQueueCarrierReady,true)`,
+            `(delete globalThis.${marker},delete globalThis.__cordisxNativeSubmitHook,delete globalThis.__cordisxNativeContinuationLocalSendReady,delete globalThis.__cordisxNativeQueueCarrierReady,delete globalThis.__cordisxNativeInterruptedResumeCarrierReady,true)`,
         }
       },
     })
