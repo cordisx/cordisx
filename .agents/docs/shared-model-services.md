@@ -365,6 +365,18 @@ A missing association produces `CX-SEND-EXACT-AUTH` before dispatch. This
 indicates a caller integration gap. For a lost transport acknowledgment,
 retain the operation ID and inspect the target history before considering a retry.
 
+Query `codex_capabilities` with the exact `sessionId` before starting a turn in
+another chat. In version 1 of `capabilities.messageSend`, intersect
+`registeredTools` with the caller's visible tools. For an `ordinary` target,
+choose `preferredTool` (`session_send`), or choose `plainTextTool`
+(`send_message`) for plain text when it is the only visible option.
+For `exact-native-decision`, `conditionalTool` and `conditionalPlainTextTool`
+each require a current native decision for that same invocation. The query
+observes routing and issues no decision. A busy or unavailable target, an
+absent version 1 descriptor, or no matching tool leaves this route unavailable.
+Keep the selected tool and explicit `operationId`. Read the target history
+after an uncertain result. Switching tools could deliver a duplicate.
+
 The external Codex Desktop `send_message_to_thread` tool uses a separate
 contract. The CordisX MCP receipt applies to the registered `cordisx_models`
 tools. A native subprocess integration can exercise MCP traffic, provider

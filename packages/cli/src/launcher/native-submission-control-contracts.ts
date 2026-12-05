@@ -58,6 +58,9 @@ export interface NativeSubmissionControlServer {
   ): void
   bindConfiguredProvider(prepare: ConfiguredProviderPreparation): void
   bindManagedModelList(read: (input: NativeManagedModelListRequest) => Promise<unknown | undefined>): void
+  inspectMessageRoute(
+    scope: import('./attached-codex-messages.js').NativeMessageScope,
+  ): Promise<import('./native-message-discovery.js').NativeDeliveryRoute>
   bindDelegatedScope(
     check: (
       input: { threadId: string; providerId: string; model?: string; source: string; turn: string },

@@ -37,7 +37,9 @@ const reads: Record<string, NativeBridgeMethod> = {
 }
 
 export function sessionNativeAuthority(
-  native: Pick<NativeSubmissionControlServer, 'nativeRequest'>,
+  native:
+    & Pick<NativeSubmissionControlServer, 'nativeRequest'>
+    & Partial<Pick<NativeSubmissionControlServer, 'inspectMessageRoute'>>,
   controller: Pick<NativeSubmissionController, 'prepareThreadResume' | 'completeThreadResume'>,
   catalog: () => Promise<readonly NativeModelProviderCatalogEntry[]>,
   events: SessionEventLog,
@@ -45,6 +47,7 @@ export function sessionNativeAuthority(
   allowObservedTurns = false,
 ) {
   return {
+    inspectMessageRoute: native.inspectMessageRoute,
     sessionTools: new SessionNativeOperations(
       native,
       controller,

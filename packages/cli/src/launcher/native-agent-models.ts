@@ -4,6 +4,7 @@ import { parseModelReasoningCapabilities } from '../model-reasoning-capabilities
 import { callerThreadId } from './agent-bridge-context.js'
 import { dispatchCodexSettings } from './codex-settings-dispatch.js'
 import { withNativeToolCall } from './native-delegated-tool-call.js'
+import { discoverNativeMessageSend } from './native-message-discovery.js'
 import { AttachedCodexMessages } from './attached-codex-messages.js'
 import { dispatchUnifiedSession } from './unified-session-dispatch.js'
 import type { SessionNativeOperations } from './session-native-operations.js'
@@ -54,6 +55,9 @@ export interface NativeAgentModelsAuthority {
     status(input: unknown): Promise<unknown>
     control(input: unknown, sourceSessionId: string, beforeEffect: () => Promise<boolean>): Promise<unknown>
   }
+  inspectMessageRoute?:
+    | import('./native-submission-control-contracts.js').NativeSubmissionControlServer['inspectMessageRoute']
+    | undefined
   sessionTools?: SessionNativeOperations
   externalSessionOnce?: import('./session-operation-ledger.js').SessionOperationLedger
   externalSessionTools?: () => Promise<import('./session-acp-operations.js').SessionAcpOperations | undefined>
@@ -140,10 +144,21 @@ export function createNativeAgentModelsHandler(authority: NativeAgentModelsAutho
     const supplemental = await dispatchCodexSettings(authority, operation, input, metadata)
     if (supplemental !== undefined) return supplemental
     if (operation === 'capabilities') {
+      const args = input === undefined ? {} : object(input)
+      if (
+        !args || Object.keys(args).some(key => key !== 'sessionId')
+        || args.sessionId !== undefined && !text(args.sessionId)
+      ) return bridgeFailure('invalid-arguments')
       const externalSessions = authority.externalSessionToolsAvailable?.() === true
       return {
         status: 'ok',
         capabilities: {
+          messageSend: await discoverNativeMessageSend(
+            authority,
+            args.sessionId as string | undefined,
+            metadata,
+            beforeEffect,
+          ),
           providerCatalog: true,
           providerSelection: true,
           providerCreation: await authority.taskCreationAvailable?.() === true,

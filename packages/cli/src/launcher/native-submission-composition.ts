@@ -175,7 +175,7 @@ export async function prepareNativeSubmissionBootstrap(
     options.requireLogicalFences ? { requireLogicalFences: true } : {},
   )
   const sessionEvents = new SessionEventLog(control)
-  const delegated = { nativeRequest: control.delegatedSessionRequest }
+  const delegated = { nativeRequest: control.delegatedSessionRequest, inspectMessageRoute: control.inspectMessageRoute }
   const nativeEntry = await createNativeCliEntry(node, nativeAppServerIntermediaryPath()).catch(async error => {
     await control.close()
     throw error

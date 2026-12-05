@@ -1,3 +1,4 @@
+import { inspectNativeMessageRoute } from './native-message-discovery.js'
 import { NativeDelegatedCalls } from './native-delegated-tool-call.js'
 import type { NativeUnmarkedProviderGuard } from './native-remote-provider-source.js'
 import { bindDiagnostic, diagnosticError } from '../diagnostics/context.js'
@@ -893,6 +894,13 @@ export async function startNativeSubmissionControlServer(
       return { result: value.result, destinationLease: value.destinationLease as string }
     },
     nativeRequest,
+    inspectMessageRoute: (scope: Parameters<NativeSubmissionControlServer['inspectMessageRoute']>[0]) =>
+      inspectNativeMessageRoute(scope, {
+        read: target => nativeRequest('thread/read', { threadId: target, includeTurns: false }),
+        ordinary: (threadId, providerId) => unmarkedGuard?.({ threadId, providerId }),
+        route: async (threadId, providerId) => await callPeer({ type: 'queue-route', threadId, providerId }) === true,
+        binding: input => delegatedScope?.(input),
+      }),
     delegatedSessionRequest: async (...args: Parameters<NativeSubmissionControlServer['nativeRequest']>) => {
       const [method, params, configuredProviderOverrides, logicalFenceLease] = args
       if (method !== 'turn/start' && method !== 'turn/steer') return await nativeRequest(...args)

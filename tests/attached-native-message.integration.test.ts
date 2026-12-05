@@ -31,7 +31,8 @@ it.skipIf(!executable).each(
   const home = path.join(root, 'codex')
   const mcp = await startNativeAgentModelsServer()
   const responses: Record<string, Row> = {}
-  const issued = new Set<string>()
+  const issued = new Set<string>(), discovery = new Set<string>()
+  const selectedOperations = new Map<string, string>()
   let serial = 0, destination = '', remoteOnly = ''
   const model = createServer(async (req, res) => {
     if (req.method !== 'POST') return void res.end('{"data":[{"id":"fixture-model"}]}')
@@ -40,7 +41,7 @@ it.skipIf(!executable).each(
     const request = JSON.parse(body) as Row
     const messages = request.input as Row[]
     const marker = JSON.stringify(messages.filter(m => m.role === 'user').at(-1)).match(
-      /PROBE_(FIRST|REPEAT|REMOTE(?:_REPEAT)?)/u,
+      /PROBE_(FIRST|REPEAT|REMOTE(?:_REPEAT)?|PRECHECK)/u,
     )
       ?.[0]
     const id = 'reply-' + ++serial
@@ -53,7 +54,7 @@ it.skipIf(!executable).each(
     }
     const last = messages.at(-1)
     if (last?.type === 'function_call_output') {
-      const output = typeof last.output === 'string' ? last.output : last.output?.[0]?.text
+      const output = typeof last.output === 'string' ? last.output : last.output?.at(-1)?.text
       if (typeof output === 'string') {
         try {
           responses[String(last.call_id)] = JSON.parse(output)
@@ -61,31 +62,61 @@ it.skipIf(!executable).each(
       }
     }
     if (marker && !issued.has(marker)) {
-      issued.add(marker)
       const server = (request.tools as Row[]).find(tool => tool.name === 'mcp__cordisx_models')
       if (!server?.tools?.some((tool: Row) => tool.name === toolName)) {
         res.writeHead(422)
         res.end()
         return
       }
+      const lookupId = 'ROUTE_' + marker
       const operationId = marker.startsWith('PROBE_REMOTE') ? 'remote-operation' : 'one-operation'
-      const args = toolName === 'send_message'
-        ? { app: 'codex', sessionId: destination, operationId, prompt: 'TARGET_SYNTHETIC_MARKER' }
-        : {
-          runtime: 'codex',
-          sessionId: destination,
-          operationId,
-          mode: 'start',
-          params: { input: [{ type: 'text', text: 'TARGET_SYNTHETIC_MARKER', text_elements: [] }] },
+      // Replaying a recorded operation uses the original tool and ID. Only an initial selection queries routing.
+      const previous = marker === 'PROBE_PRECHECK' ? undefined : selectedOperations.get(operationId)
+      if (!previous && !discovery.has(marker)) {
+        discovery.add(marker)
+        item = {
+          type: 'function_call',
+          id: id + '-route',
+          call_id: lookupId,
+          name: 'codex_capabilities',
+          namespace: server.name,
+          arguments: JSON.stringify({ sessionId: destination }),
+          status: 'completed',
         }
-      item = {
-        type: 'function_call',
-        id: id + '-call',
-        call_id: marker,
-        name: toolName,
-        namespace: server.name,
-        arguments: JSON.stringify(args),
-        status: 'completed',
+      } else {
+        const route = responses[lookupId]?.capabilities?.messageSend
+        const visible = route?.registeredTools?.filter((name: string) => server.tools.some((v: Row) => v.name === name))
+        let selected = previous
+        if (!selected && route?.automaticFallback === false && route.target?.sessionId === destination) {
+          const target = route.target
+          if (target.state === 'ordinary' || target.state === 'exact-native-decision' && marker !== 'PROBE_PRECHECK') {
+            const preferred = target.preferredTool ?? target.conditionalTool
+            const plainText = target.plainTextTool ?? target.conditionalPlainTextTool
+            selected = visible?.includes(preferred) ? preferred : visible?.includes(plainText) ? plainText : undefined
+          }
+        }
+        if (selected) {
+          selectedOperations.set(operationId, selected)
+          issued.add(marker)
+          const args = selected === 'send_message'
+            ? { app: 'codex', sessionId: destination, operationId, prompt: 'TARGET_SYNTHETIC_MARKER' }
+            : {
+              runtime: 'codex',
+              sessionId: destination,
+              operationId,
+              mode: 'start',
+              params: { input: [{ type: 'text', text: 'TARGET_SYNTHETIC_MARKER', text_elements: [] }] },
+            }
+          item = {
+            type: 'function_call',
+            id: id + '-call',
+            call_id: marker,
+            name: selected,
+            namespace: server.name,
+            arguments: JSON.stringify(args),
+            status: 'completed',
+          }
+        }
       }
     }
     res.writeHead(200, { 'content-type': 'text/event-stream' })
@@ -125,7 +156,7 @@ it.skipIf(!executable).each(
         'approval_policy="on-request"',
         'sandbox_mode="read-only"',
         '[mcp_servers.cordisx_models]',
-        'enabled_tools=' + JSON.stringify([toolName]),
+        'enabled_tools=' + JSON.stringify(['codex_capabilities', toolName]),
         '[mcp_servers.cordisx_models.tools.' + toolName + ']',
         'approval_mode=' + JSON.stringify(approval === 'default' ? 'approve' : 'prompt'),
         ...['fixture', 'remote-fixture'].flatMap(
@@ -210,7 +241,12 @@ it.skipIf(!executable).each(
         scopes.push(scope)
         return scope.target === destination && await owner!.check(scope)
       },
-      ...sessionNativeAuthority({ nativeRequest: server.delegatedSessionRequest }, app, async () => [], events),
+      ...sessionNativeAuthority(
+        { nativeRequest: server.delegatedSessionRequest, inspectMessageRoute: server.inspectMessageRoute },
+        app,
+        async () => [],
+        events,
+      ),
     })
     app.send({
       id: 1,
@@ -281,6 +317,7 @@ it.skipIf(!executable).each(
     await run(source, 'PROBE_REPEAT')
     remoteOnly = remote
     destination = remote
+    await run(source, 'PROBE_PRECHECK')
     await run(source, 'PROBE_REMOTE')
     await run(source, 'PROBE_REMOTE_REPEAT')
     expect(issued.size).toBe(4)
@@ -300,6 +337,23 @@ it.skipIf(!executable).each(
     function responseFor(call: string) {
       const tool = tools.find(i => i.id === call)
       return JSON.parse(tool?.result?.content?.[0]?.text ?? JSON.stringify(responses[call] ?? null))
+    }
+    expect(discovery.size).toBe(3)
+    expect(issued.has('PROBE_PRECHECK')).toBe(false)
+    expect(selectedOperations).toEqual(new Map([['one-operation', toolName], ['remote-operation', toolName]]))
+    for (const call of ['PROBE_FIRST', 'PROBE_PRECHECK', 'PROBE_REMOTE']) {
+      expect(responseFor('ROUTE_' + call)).toMatchObject({
+        capabilities: {
+          messageSend: {
+            automaticFallback: false,
+            decisionBinding: 'same-native-mcp-invocation-only',
+            target: {
+              sessionId: call === 'PROBE_FIRST' ? local : remote,
+              state: call === 'PROBE_FIRST' ? 'ordinary' : 'exact-native-decision',
+            },
+          },
+        },
+      })
     }
     const accepted = toolName === 'send_message' ? 'sent' : 'accepted'
     expect(responseFor('PROBE_FIRST')).toMatchObject({ status: accepted, turnId: localMatches[0] })
