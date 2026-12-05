@@ -109,6 +109,17 @@ describe('forwarded message ingress', () => {
     expect(JSON.stringify(await feishuForwardedContent(await message(), event, new ChannelInboundResources(), { get })))
       .toContain('unavailable')
   })
+  it('does not download a referenced resource for a different incoming actor', async () => {
+    const get = vi.fn()
+    const resourceGet = vi.fn()
+    const other = { ...event, actor: { ...event.actor, userId: 'other' } }
+    const result = await feishuForwardedContent(await message(), event, new ChannelInboundResources(), { get }, {
+      get: resourceGet,
+    }, other)
+    expect(JSON.stringify(result)).toContain('unavailable')
+    expect(get).not.toHaveBeenCalled()
+    expect(resourceGet).not.toHaveBeenCalled()
+  })
   it('accepts connected cross-chat children but rejects disconnected or deleted descendants', async () => {
     const get = vi.fn().mockResolvedValue({
       code: 0,

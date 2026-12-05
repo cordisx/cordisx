@@ -123,6 +123,11 @@ permission grants. Nested forwards are traversed locally without arbitrary
 message lookups. Child attachments use the existing resource ingestion path
 with the child message ID and the incoming event's resource scope.
 
+A reply that quotes a merged forward can also pass its connected image and file
+attachments to the current input. Images use the existing native image path,
+while other files use the existing scoped local attachment mechanism. Download
+failures and limits are reported explicitly.
+
 Only forward containers can parent descendants. Deleted containers, cycles,
 duplicate IDs and disconnected items cannot introduce content. When forwarded
 across chats, connected children may retain their original chat ID; only the

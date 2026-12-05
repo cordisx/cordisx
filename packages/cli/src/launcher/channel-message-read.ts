@@ -1,9 +1,10 @@
-import type { ChannelEventRef } from '@cordisx/channel-runtime'
+import type { ChannelContentBlock, ChannelEventRef } from '@cordisx/channel-runtime'
 import type { ChannelMessageReadResultV1, ChannelReferencedMessageV1 } from '@cordisx/protocol/channel-message-read/v1'
 import type { FeishuSdkChannel } from './feishu-adapter.js'
 import { channelParticipantName } from './channel-message-context.js'
 import { channelPublicCardContent } from './channel-public-card-content.js'
 import { feishuForwardedContent } from './feishu-forwarded-content.js'
+import type { ChannelInboundResources } from './channel-inbound-resources.js'
 
 export type ChannelReferencedMessage = ChannelReferencedMessageV1
 export type ChannelMessageReadResult = ChannelMessageReadResultV1
@@ -13,6 +14,11 @@ const MAX_ACTIVE = 8
 const MAX_CONTENT = 12_000
 const validId = (value: unknown): value is string =>
   typeof value === 'string' && /^om_[A-Za-z0-9_]{1,200}$/u.test(value)
+type ReferenceResources = {
+  resources: ChannelInboundResources
+  source: ChannelEventRef
+  capture(blocks: readonly Extract<ChannelContentBlock, { type: 'attachment' }>[]): void
+}
 
 /** Read one message with the live account, never accept another conversation's data. */
 export async function channelMessageRead(
@@ -20,6 +26,7 @@ export async function channelMessageRead(
   messageId: string,
   channel: FeishuSdkChannel | undefined,
   timeoutMs = 2_500,
+  reference?: ReferenceResources,
 ): Promise<ChannelMessageReadResult> {
   const client = channel?.rawClient
   const get = client?.im.v1.message?.get
@@ -51,10 +58,18 @@ export async function channelMessageRead(
       const blocks = await feishuForwardedContent(
         { messageId, chatId: event.conversationId, chatType: event.kind === 'direct' ? 'p2p' : 'group' },
         { ...event, messageId },
-        undefined,
+        reference?.resources,
         { get: async () => response },
+        reference ? client.im.v1.messageResource : undefined,
+        reference?.source,
       )
-      body = blocks.map(block => block.type === 'text' ? block.text : '[Forwarded attachment unavailable]').join('\n')
+      reference?.capture(
+        blocks.filter((block): block is Extract<ChannelContentBlock, { type: 'attachment' }> =>
+          block.type === 'attachment'
+        ),
+      )
+      body = blocks.map(block => block.type === 'text' ? block.text : '[Forwarded attachment supplied with this input]')
+        .join('\n')
     }
     const name = channelParticipantName(item.sender?.sender_name)
       ?? channelParticipantName(item.sender?.sender_i18n_names?.zh_cn)
@@ -91,10 +106,17 @@ export async function channelMessageRead(
 export async function channelDirectReply(
   event: ChannelEventRef,
   channel: FeishuSdkChannel | undefined,
+  reference?: Omit<ReferenceResources, 'source'>,
 ): Promise<ChannelMessageReadResult | undefined> {
   if (event.semantics === 'conversation' || !event.messageId) return undefined
   const current = await channelMessageRead(event, event.messageId, channel)
   if (current.status !== 'ok') return current
   if (!current.message.parentId) return { status: 'unavailable', code: 'CHANNEL_PARENT_NOT_AVAILABLE' }
-  return await channelMessageRead(event, current.message.parentId, channel)
+  return await channelMessageRead(
+    event,
+    current.message.parentId,
+    channel,
+    2_500,
+    reference && { ...reference, source: event },
+  )
 }

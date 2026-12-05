@@ -13,6 +13,7 @@ import { ChannelConversationDisplayStore, conversationDisplayName } from './chan
 import { ChannelSenderDirectory } from './channel-sender-directory.js'
 import { channelMessageContext } from './channel-message-context.js'
 import { channelDirectReply } from './channel-message-read.js'
+import { ChannelInboundResources, channelRegisterReferencedAttachments } from './channel-inbound-resources.js'
 import {
   feishuDirectoryFailureCode,
   type FeishuFailureDiagnostic,
@@ -48,6 +49,7 @@ export class ChannelLiveDirectory {
     abort: (() => void) | undefined
   }>()
   private disposed = false
+  private referencedResources?: ChannelInboundResources
 
   constructor(
     private readonly display = new ChannelConversationDisplayStore(),
@@ -158,12 +160,26 @@ export class ChannelLiveDirectory {
   }
   async messageContext(message: ChannelUserInput, addressing?: ChannelCommandAddressing) {
     const event = message.source.event
+    channelRegisterReferencedAttachments(message, [])
     const channel = this.channels.get(key(event)), version = this.channelVersions.get(key(event))
     if (addressing?.senderName) this.senders.observe(event, addressing.senderName)
+    let attachments: Parameters<typeof channelRegisterReferencedAttachments>[1] = []
+    if (event.semantics !== 'conversation' && event.messageId) {
+      this.referencedResources ??= new ChannelInboundResources()
+    }
     const [sender, conversation, referencedMessage] = await Promise.all([
       this.senders.name(event, channel),
       boundedIdentityName(this.name(event)),
-      channelDirectReply(event, channel),
+      channelDirectReply(
+        event,
+        channel,
+        this.referencedResources && {
+          resources: this.referencedResources,
+          capture: blocks => {
+            attachments = blocks
+          },
+        },
+      ),
     ])
     const context = channelMessageContext(message, addressing, {
       ...(sender ? { sender } : {}),
@@ -184,6 +200,7 @@ export class ChannelLiveDirectory {
     }
     const live = !this.disposed && this.channels.get(key(event)) === channel
       && this.channelVersions.get(key(event)) === version
+    if (live && reference?.status === 'ok') channelRegisterReferencedAttachments(message, attachments)
     return { ...context, ...(live && reference ? { referencedMessage: reference } : {}) }
   }
   conversationIdentity(event: ChannelEventRef) {
@@ -369,6 +386,7 @@ export class ChannelLiveDirectory {
     this.senders.clear()
     this.disposed = true
     this.identities.dispose()
+    void this.referencedResources?.dispose()
     this.channels.clear()
     this.channelVersions.clear()
     this.observed.clear()

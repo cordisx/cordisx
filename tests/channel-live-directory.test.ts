@@ -1,8 +1,14 @@
 import { describe, expect, it, vi } from 'vitest'
+import { Readable } from 'node:stream'
+import { readFile } from 'node:fs/promises'
 import type { ChannelEventRef, ChannelUserInput } from '@cordisx/channel-runtime'
 import { ChannelLiveDirectory } from '../packages/cli/src/launcher/channel-live-directory.js'
 import { ChannelConversationTools } from '../packages/cli/src/launcher/channel-conversation-tools.js'
 import { ChannelConversationDisplayStore } from '../packages/cli/src/launcher/channel-conversation-display-store.js'
+import {
+  channelAttachmentTicket,
+  channelNativeResourceInput,
+} from '../packages/cli/src/launcher/channel-inbound-resources.js'
 
 const account = { adapterId: 'feishu', accountId: 'cli_test', tenantId: 'test' }
 const observed = {
@@ -10,6 +16,120 @@ const observed = {
 } as ChannelUserInput
 
 describe('configured live Channel directory', () => {
+  it('supplies referenced cross-chat forwarded images and files to the exact incoming native input', async () => {
+    const directory = new ChannelLiveDirectory()
+    const event = {
+      ...account,
+      kind: 'group',
+      conversationId: 'oc_group',
+      semantics: 'reply-chain',
+      threadId: 'om_forward',
+      eventId: 'om_reply',
+      messageId: 'om_reply',
+      actor: { ...account, userId: 'ou_user' },
+    } as ChannelEventRef
+    const message = { source: { event }, content: [{ type: 'text', text: 'read this' }] } as ChannelUserInput
+    const png = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10, 1, 2, 3])
+    const file = Buffer.from('forwarded file fixture')
+    const get = vi.fn(async ({ path }: { path: { message_id: string } }) => ({
+      code: 0,
+      data: {
+        items: path.message_id === 'om_reply'
+          ? [
+            { message_id: 'om_reply', chat_id: 'oc_group', parent_id: 'om_forward' },
+          ]
+          : [
+            { message_id: 'om_forward', chat_id: 'oc_group', msg_type: 'merge_forward' },
+            {
+              message_id: 'om_image',
+              upper_message_id: 'om_forward',
+              chat_id: 'oc_original',
+              msg_type: 'image',
+              body: { content: '{"image_key":"img_one"}' },
+            },
+            {
+              message_id: 'om_file',
+              upper_message_id: 'om_forward',
+              chat_id: 'oc_original',
+              msg_type: 'file',
+              body: { content: '{"file_key":"file_one","file_name":"note.txt"}' },
+            },
+          ],
+      },
+    }))
+    const resourceGet = vi.fn(async ({ path }: { path: { message_id: string } }) => ({
+      getReadableStream: () => Readable.from([path.message_id === 'om_image' ? png : file]),
+    }))
+    directory.connected(
+      account,
+      { rawClient: { im: { v1: { message: { get }, messageResource: { get: resourceGet } } } } } as never,
+    )
+    try {
+      const context = await directory.messageContext(message)
+      expect(context.referencedMessage).toMatchObject({ status: 'ok', message: { type: 'merge_forward' } })
+      const input = channelNativeResourceInput('prompt', await channelAttachmentTicket(message))
+      const image = input.find(part => part.type === 'localImage')
+      expect(image?.type).toBe('localImage')
+      if (!image || image.type !== 'localImage') throw new Error('missing image')
+      expect(await readFile(image.path)).toEqual(png)
+      const text = input.find(part => part.type === 'text')
+      if (!text || text.type !== 'text') throw new Error('missing attachment description')
+      const description = JSON.parse(text.text.split('\n').find(line => line.startsWith('{'))!)
+      expect(description.attachment).toBe('note.txt')
+      expect(await readFile(description.localFile)).toEqual(file)
+      expect(resourceGet.mock.calls.map(call => call[0].path.message_id)).toEqual(['om_image', 'om_file'])
+      expect(await channelAttachmentTicket({ ...message, source: { event: { ...event, messageId: 'om_other' } } }))
+        .toBeUndefined()
+    } finally {
+      directory.clear()
+    }
+  })
+  it('reports a failed referenced attachment download without supplying an invented file', async () => {
+    const directory = new ChannelLiveDirectory()
+    const event = {
+      ...account,
+      kind: 'group',
+      conversationId: 'oc_group',
+      semantics: 'reply-chain',
+      threadId: 'om_forward',
+      eventId: 'om_reply',
+      messageId: 'om_reply',
+    } as ChannelEventRef
+    const message = { source: { event }, content: [{ type: 'text', text: 'read this' }] } as ChannelUserInput
+    const get = vi.fn(async ({ path }: { path: { message_id: string } }) => ({
+      code: 0,
+      data: {
+        items: path.message_id === 'om_reply'
+          ? [
+            { message_id: 'om_reply', chat_id: 'oc_group', parent_id: 'om_forward' },
+          ]
+          : [
+            { message_id: 'om_forward', chat_id: 'oc_group', msg_type: 'merge_forward' },
+            {
+              message_id: 'om_file',
+              upper_message_id: 'om_forward',
+              msg_type: 'file',
+              body: { content: '{"file_key":"file_one","file_name":"note.txt"}' },
+            },
+          ],
+      },
+    }))
+    const resourceGet = vi.fn(async () => {
+      throw new Error('private failure')
+    })
+    directory.connected(
+      account,
+      { rawClient: { im: { v1: { message: { get }, messageResource: { get: resourceGet } } } } } as never,
+    )
+    try {
+      const context = await directory.messageContext(message)
+      expect(JSON.stringify(context.referencedMessage)).toContain('attachment unavailable')
+      expect(JSON.stringify(context)).not.toContain('private failure')
+      expect(await channelAttachmentTicket(message)).toBeUndefined()
+    } finally {
+      directory.clear()
+    }
+  })
   it('returns saved display rows without waiting for the SDK, coalesces refresh and keeps CLI lookup fresh', async () => {
     vi.useFakeTimers()
     const store = new ChannelConversationDisplayStore()
