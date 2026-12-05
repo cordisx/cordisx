@@ -94,13 +94,13 @@ it.skipIf(chrome === undefined)(
           '--workspace',
           'cordisx',
           '--ignore-scripts',
-          '--json',
+          '--silent',
           '--pack-destination',
           root,
           '--cache',
           path.join(root, 'npm-cache'),
         ], { env, cwd: process.cwd(), timeout: 30_000 })
-        const name = (JSON.parse(packed.stdout) as Array<{ filename: string }>)[0]!.filename
+        const name = packed.stdout.trim()
         expect(name).toBe(path.basename(name))
         await exec('tar', ['-xzf', path.join(root, name), '-C', root], { env, timeout: 30_000 })
         const modules = path.join(root, 'package', 'node_modules')

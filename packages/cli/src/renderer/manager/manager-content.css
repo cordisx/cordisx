@@ -285,7 +285,6 @@
 }
 .cxr-content:has(> .cxmp-management, > .cxms-transfer-page-host) {
   overflow: hidden;
-  scrollbar-gutter: auto;
 }
 .cxr-content:has(.cxm-console-panel) > * {
   min-height: 0;

@@ -523,6 +523,15 @@ For an authenticated `/api/renderer/open` response with HTTP 503, capture the
 `owner-refused`, and an older gateway may omit the header entirely. Record
 only the request type, status, and fixed reason.
 
+Run the production browser tests against the freshly built CLI when the packaged
+Manager returns HTTP 503 during renderer open. Compare the renderer's static
+imports with the assets in both `dist` and the npm tarball. A source-linked
+preview can resolve a stylesheet missing from the installed CLI. If plugin
+lifecycle operations are refused after the renderer opens, compare the owner
+snapshot with an independent disk read in an isolated fixture. Check that
+cloning preserves dictionary prototypes and property presence. Record the
+comparison result without logging configuration values.
+
 | Open reason                                                                           | Interpretation and recovery                                                                                                                      |
 | ------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
 | `renderer-capacity` / `pending-open-capacity`                                         | All renderer slots or all slots waiting for retirement are occupied, respectively. Open again after a slot is released.                          |

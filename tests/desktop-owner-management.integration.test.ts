@@ -142,7 +142,7 @@ it('attaches the real management composition to one existing Desktop owner and r
         gateway,
         browserSessionId,
       }) as any
-    expect(await open(secret())).toEqual({ status: 'unavailable' })
+    expect(await open(secret())).toEqual({ status: 'unavailable', reason: 'peer-unavailable' })
     const bundle = await buildRendererBundle({
       version: 1,
       rootDir: process.cwd(),
@@ -289,7 +289,7 @@ it('attaches the real management composition to one existing Desktop owner and r
     expect(await call({ action: 'status' })).toEqual({ status: 'unavailable' })
     expect(await requestPluginManagementRpc(rpcPaths, endpoint, { ...common, action: 'poll', timeoutMs: 100 }))
       .toEqual({ status: 'unavailable' })
-    expect(await open(secret())).toEqual({ status: 'unavailable' })
+    expect(await open(secret())).toEqual({ status: 'unavailable', reason: 'peer-unavailable' })
     expect(
       await requestPluginManagementRpc(rpcPaths, endpoint, {
         kind: 'manager-renderer',
