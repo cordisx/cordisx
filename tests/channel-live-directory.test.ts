@@ -57,8 +57,8 @@ describe('configured live Channel directory', () => {
           ],
       },
     }))
-    const resourceGet = vi.fn(async ({ path }: { path: { message_id: string } }) => ({
-      getReadableStream: () => Readable.from([path.message_id === 'om_image' ? png : file]),
+    const resourceGet = vi.fn(async ({ path }: { path: { message_id: string; file_key: string } }) => ({
+      getReadableStream: () => Readable.from([path.file_key === 'img_one' ? png : file]),
     }))
     directory.connected(
       account,
@@ -77,7 +77,7 @@ describe('configured live Channel directory', () => {
       const description = JSON.parse(text.text.split('\n').find(line => line.startsWith('{'))!)
       expect(description.attachment).toBe('note.txt')
       expect(await readFile(description.localFile)).toEqual(file)
-      expect(resourceGet.mock.calls.map(call => call[0].path.message_id)).toEqual(['om_image', 'om_file'])
+      expect(resourceGet.mock.calls.map(call => call[0].path.message_id)).toEqual(['om_forward', 'om_forward'])
       expect(await channelAttachmentTicket({ ...message, source: { event: { ...event, messageId: 'om_other' } } }))
         .toBeUndefined()
     } finally {

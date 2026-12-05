@@ -86,6 +86,7 @@ export async function feishuInboundContent(
   resources: ChannelInboundResources | undefined,
   client?: FeishuMessageResourceClient,
   rawContent?: string,
+  resourceMessageId = message.messageId,
 ): Promise<[ChannelContentBlock, ...ChannelContentBlock[]]> {
   message = feishuStructuredContent(message, rawContent)
   let text = typeof message.content === 'string' ? message.content : '[Message content unavailable: invalid text]'
@@ -113,7 +114,7 @@ export async function feishuInboundContent(
       }
       const response = await Promise.race([
         client.get({
-          path: { message_id: message.messageId, file_key: resource.fileKey },
+          path: { message_id: resourceMessageId, file_key: resource.fileKey },
           params: { type: resource.type === 'image' ? 'image' : 'file' },
         }),
         new Promise<never>((_resolve, reject) => {

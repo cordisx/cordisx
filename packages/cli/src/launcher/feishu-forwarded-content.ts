@@ -137,6 +137,8 @@ export async function feishuForwardedContent(
               resourceEvent,
               resources,
               resourceClient,
+              undefined,
+              message.messageId,
             ),
           )
           if (descriptors.length > remaining) {
