@@ -9,6 +9,8 @@ import {
   OFFICIAL_MARKETPLACE_SOURCE,
 } from '../packages/cli/src/renderer/marketplace.js'
 import { managerModel, managerRouter, managerSnapshot, reactManagerFixture } from './helpers/react-manager.js'
+
+vi.mock('../packages/cli/src/renderer/host-ui/BrandMark.js', () => ({ BrandMark: () => <span /> }))
 const SOURCE = 'https://marketplace.example/feed.json'
 const PLUGIN_SCHEMA_V2 =
   'https://raw.githubusercontent.com/cordisx/cordisx-protocol/main/schemas/marketplace-plugin.v2.schema.json'
@@ -374,11 +376,11 @@ describe('React Manager Marketplace', () => {
     }
   })
 
-  it('keeps the standalone store navigation and marketplace filters in sync', async () => {
+  it('keeps one store entry in settings navigation while filters and sources operate in the store page', async () => {
     const fixture = reactManagerFixture()
     const { MarketplacePage } = await import('../packages/cli/src/renderer/manager/pages/MarketplacePage.js')
-    const { StandaloneUtilityNavigation } = await import(
-      '../packages/cli/src/renderer/manager/components/StandaloneUtilityNavigation.js'
+    const { StandaloneSettingsNavigation } = await import(
+      '../packages/cli/src/renderer/manager/components/StandaloneSettingsNavigation.js'
     )
     fixture.dom.window.localStorage.setItem(MARKETPLACE_SOURCES_KEY, JSON.stringify([OFFICIAL_MARKETPLACE_SOURCE]))
     const marketplace = new BrowserMarketplaceModel(
@@ -393,23 +395,43 @@ describe('React Manager Marketplace', () => {
     const router = managerRouter({ kind: 'primary', page: 'marketplace' })
     const titles = () =>
       [...fixture.document.querySelectorAll('.cxr-marketplace .cxr-card-title')].map(item => item.textContent)
+    const groupTabs = (group: string) =>
+      [
+        ...fixture.document.querySelectorAll(
+          `nav[aria-label="Settings"] [role="group"][aria-label="${group}"] [data-tab]`,
+        ),
+      ].map(item => item.getAttribute('data-tab'))
+    const navItem = (group: string, tab: string) =>
+      `nav[aria-label="Settings"] [role="group"][aria-label="${group}"] [data-tab="${tab}"]`
+    const storeAction = (label: string) => `.cxr-marketplace [aria-label="${label}"]`
     function Harness() {
+      const [route, setRoute] = React.useState(router.route)
       const [filters, setFilters] = React.useState({ officialOnly: false, certifiedOnly: false })
+      const activeRouter = React.useMemo(
+        () => ({
+          ...router,
+          route,
+          navigate: (next: typeof router.route) => {
+            router.navigate(next)
+            setRoute(next)
+          },
+        }),
+        [route],
+      )
       return (
         <>
-          <StandaloneUtilityNavigation
-            section="marketplace"
+          <StandaloneSettingsNavigation
             locale="en"
-            route={router.route}
+            route={route}
             filters={filters}
             onFiltersChange={setFilters}
-            onSelect={router.navigate}
+            onSelect={activeRouter.navigate}
           />
           <MarketplacePage
             marketplace={marketplace}
             manager={model}
             snapshot={state}
-            router={router}
+            router={activeRouter}
             standaloneFilters={{ value: filters, onChange: setFilters }}
           />
         </>
@@ -417,19 +439,66 @@ describe('React Manager Marketplace', () => {
     }
     try {
       await fixture.render(<Harness />)
-      await fixture.click('nav[aria-label="Plugin Store"] button:nth-of-type(2)')
-      expect(titles()).toEqual(['Official Only', 'Trusted Booster'])
-      expect(fixture.document.querySelector('[aria-label="Official only"]')?.getAttribute('aria-pressed')).toBe('true')
-      await fixture.click('[aria-label="Certified only"]')
-      expect(titles()).toEqual(['Trusted Booster'])
-      expect(
-        fixture.document.querySelector('nav[aria-label="Plugin Store"] button:nth-of-type(3)')
-          ?.getAttribute('aria-pressed'),
-      ).toBe('true')
-      await fixture.click('nav[aria-label="Plugin Store"] button:nth-of-type(1)')
+      const settingsNav = fixture.element('nav[aria-label="Settings"]')
+      expect(fixture.document.querySelector('nav[aria-label="Plugin Store"]')).toBeNull()
+      expect(groupTabs('Models')).toEqual(['model-services'])
+      expect(groupTabs('Plugins')).toEqual(['plugins', 'marketplace'])
+      expect(groupTabs('Notifications')).toEqual(['notification-rules'])
+      expect(groupTabs('Manage')).toEqual(['extension-points', 'routes'])
+      expect(settingsNav.querySelectorAll('[data-tab="marketplace"]')).toHaveLength(1)
+      expect(settingsNav.querySelector('[data-tab="marketplace"]')?.getAttribute('aria-current')).toBe('page')
+      expect(settingsNav.querySelector('[aria-label="Official only"]')).toBeNull()
+      expect(settingsNav.querySelector('[aria-label="Certified only"]')).toBeNull()
+      expect(settingsNav.querySelector('[aria-label="Manage sources"]')).toBeNull()
+
+      await fixture.click(navItem('Manage', 'extension-points'))
+      expect(router.navigate).toHaveBeenLastCalledWith({ kind: 'primary', page: 'extension-points' })
+      expect(settingsNav.querySelector('[data-tab="extension-points"]')?.getAttribute('aria-current')).toBe('page')
+      expect(settingsNav.querySelector('[data-tab="marketplace"]')?.getAttribute('aria-current')).toBeNull()
+
+      await fixture.click(navItem('Manage', 'routes'))
+      expect(router.navigate).toHaveBeenLastCalledWith({ kind: 'primary', page: 'routes' })
+      expect(settingsNav.querySelector('[data-tab="routes"]')?.getAttribute('aria-current')).toBe('page')
+
+      await fixture.click(navItem('Models', 'model-services'))
+      expect(router.navigate).toHaveBeenLastCalledWith({ kind: 'primary', page: 'model-services' })
+      expect(settingsNav.querySelector('[data-tab="model-services"]')?.getAttribute('aria-current')).toBe('page')
+
+      await fixture.click(navItem('Notifications', 'notification-rules'))
+      expect(router.navigate).toHaveBeenLastCalledWith({ kind: 'notification-rules' })
+      expect(settingsNav.querySelector('[data-tab="notification-rules"]')?.getAttribute('aria-current')).toBe('page')
+
+      await fixture.click(navItem('Plugins', 'plugins'))
+      expect(router.navigate).toHaveBeenLastCalledWith({ kind: 'primary', page: 'plugins' })
+      expect(settingsNav.querySelector('[data-tab="plugins"]')?.getAttribute('aria-current')).toBe('page')
+
+      await fixture.click(navItem('Plugins', 'marketplace'))
+      expect(router.navigate).toHaveBeenLastCalledWith({ kind: 'primary', page: 'marketplace' })
+      expect(settingsNav.querySelector('[data-tab="marketplace"]')?.getAttribute('aria-current')).toBe('page')
+
       expect(titles()).toEqual(['Official Only', 'Trusted Booster', 'Community Certified', 'Exact Match'])
-      await fixture.click('nav[aria-label="Plugin Store"] button:nth-of-type(4)')
+      expect(fixture.element(storeAction('Official only')).getAttribute('aria-pressed')).toBe('false')
+      expect(fixture.element(storeAction('Certified only')).getAttribute('aria-pressed')).toBe('false')
+
+      await fixture.click(storeAction('Official only'))
+      expect(fixture.element(storeAction('Official only')).getAttribute('aria-pressed')).toBe('true')
+      expect(titles()).toEqual(['Official Only', 'Trusted Booster'])
+
+      await fixture.click(storeAction('Certified only'))
+      expect(fixture.element(storeAction('Certified only')).getAttribute('aria-pressed')).toBe('true')
+      expect(titles()).toEqual(['Trusted Booster'])
+
+      await fixture.click(storeAction('Official only'))
+      expect(fixture.element(storeAction('Official only')).getAttribute('aria-pressed')).toBe('false')
+      expect(titles()).toEqual(['Trusted Booster', 'Community Certified'])
+
+      await fixture.click(storeAction('Certified only'))
+      expect(fixture.element(storeAction('Certified only')).getAttribute('aria-pressed')).toBe('false')
+      expect(titles()).toEqual(['Official Only', 'Trusted Booster', 'Community Certified', 'Exact Match'])
+
+      await fixture.click(storeAction('Manage sources'))
       expect(router.navigate).toHaveBeenLastCalledWith({ kind: 'marketplace-sources' })
+      expect(settingsNav.querySelector('[data-tab="marketplace"]')?.getAttribute('aria-current')).toBe('page')
     } finally {
       await fixture.dispose()
       marketplace.dispose()
