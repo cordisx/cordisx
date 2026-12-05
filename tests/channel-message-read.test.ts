@@ -63,13 +63,14 @@ describe('referenced Channel messages', () => {
           {
             message_id: 'om_child',
             upper_message_id: 'om_nested',
+            chat_id: 'oc_original',
             msg_type: 'text',
             body: { content: '{"text":"青色纸鹤"}' },
           },
           { message_id: 'om_nested', upper_message_id: 'om_parent', msg_type: 'merge_forward' },
           {
             message_id: 'om_other',
-            upper_message_id: 'om_parent',
+            upper_message_id: 'om_unrelated',
             chat_id: 'oc_other',
             msg_type: 'text',
             body: { content: '{"text":"private"}' },

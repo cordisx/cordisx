@@ -109,7 +109,7 @@ describe('forwarded message ingress', () => {
     expect(JSON.stringify(await feishuForwardedContent(await message(), event, new ChannelInboundResources(), { get })))
       .toContain('unavailable')
   })
-  it('rejects descendants of ordinary messages, foreign children and deleted containers', async () => {
+  it('accepts connected cross-chat children but rejects disconnected or deleted descendants', async () => {
     const get = vi.fn().mockResolvedValue({
       code: 0,
       data: {
@@ -121,7 +121,13 @@ describe('forwarded message ingress', () => {
             message_id: 'foreign',
             upper_message_id: 'root',
             chat_id: 'other',
-            body: { content: '{"text":"foreign-secret"}' },
+            msg_type: 'text',
+            body: { content: '{"text":"forwarded original"}' },
+          },
+          {
+            message_id: 'disconnected',
+            upper_message_id: 'other',
+            body: { content: '{"text":"disconnected-secret"}' },
           },
           { message_id: 'deleted', upper_message_id: 'root', deleted: true, msg_type: 'merge_forward' },
           { message_id: 'deleted-child', upper_message_id: 'deleted', body: { content: '{"text":"deleted-secret"}' } },
@@ -132,6 +138,7 @@ describe('forwarded message ingress', () => {
       await feishuForwardedContent(await message(), event, new ChannelInboundResources(), { get }),
     )
     expect(output).toContain('valid')
+    expect(output).toContain('forwarded original')
     expect(output).not.toContain('secret')
   })
   it('traverses unordered nested cards and preserves sender ID kind', async () => {
