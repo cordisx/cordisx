@@ -20,7 +20,7 @@ try {
   const output = execFileSync(
     'npm',
     ['pack', '--json', '--workspace=cordisx', '--ignore-scripts', '--pack-destination', packRoot],
-    { cwd: repositoryRoot, encoding: 'utf8' },
+    { cwd: repositoryRoot, encoding: 'utf8', maxBuffer: 20 * 1024 * 1024 },
   )
   const report = JSON.parse(output)
   const packItem = npmPackItem(report, 'cordisx')
