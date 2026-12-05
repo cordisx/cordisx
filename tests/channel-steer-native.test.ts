@@ -47,6 +47,8 @@ describe('Channel native insertion', () => {
       },
     })
     const first = message('one', 'initial'), second = message('two', 'adjustment')
+    Object.assign(first.source.event, { kind: 'group' })
+    Object.assign(second.source.event, { kind: 'group' })
     Object.assign(second.source.event, { threadId: 'quote-chain', semantics: 'reply-chain' })
     expect((await sessions.start('job-one', first, 'session')).state).toBe('running')
     expect((await sessions.steer('job-two', second, 'session', 'turn')).state).toBe('accepted')
@@ -62,10 +64,11 @@ describe('Channel native insertion', () => {
     expect(access.caller({ 'cordisx/channelContext': contextToken })?.source).toEqual(second.source.event)
     expect(access.requestText({ 'cordisx/channelContext': contextToken })).toBe('adjustment')
     const third = message('three', 'quoted again')
-    Object.assign(third.source.event, { threadId: 'different-chain', semantics: 'reply-chain' })
+    Object.assign(third.source.event, { kind: 'group', threadId: 'different-chain', semantics: 'reply-chain' })
     expect((await sessions.steer('job-third', third, 'session', 'turn')).state).toBe('accepted')
     expect(access.caller({ 'cordisx/channelContext': contextToken, 'openai/threadId': 'another' })).toBeUndefined()
     const bob = message('four', 'different sender')
+    Object.assign(bob.source.event, { kind: 'group' })
     const other = {
       ...bob,
       source: {

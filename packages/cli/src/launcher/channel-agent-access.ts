@@ -4,7 +4,7 @@ import type { ChannelNativeSessions } from './channel-native-sessions.js'
 import { channelPolicyAllows } from './channel-conversation-policy.js'
 import { callerThreadId, callerTurnId } from './agent-bridge-context.js'
 import { continuationRoutine } from './channel-continuation-approval.js'
-import { sameChannelPrincipal } from './channel-source-principal.js'
+import { sameChannelConversationSender, sameChannelPrincipal } from './channel-source-principal.js'
 import { channelMemoryAdministrator } from './channel-memory-recall.js'
 import { channelDispatchAllowed } from './channel-group-access.js'
 
@@ -57,7 +57,7 @@ export class ChannelAgentAccess {
     const verified = this.source(entry.threadId, entry.turnId)
     const source = entry.source === undefined
       ? verified
-      : verified && (verified === entry.source || sameChannelPrincipal(verified, entry.source))
+      : verified && (verified === entry.source || sameChannelConversationSender(verified, entry.source))
       ? entry.source
       : undefined
     return source ? { source, threadId: entry.threadId, ...(entry.turnId ? { turnId: entry.turnId } : {}) } : undefined
@@ -110,7 +110,7 @@ export class ChannelAgentAccess {
       const entry = this.native()?.contextFor(operation.context)
       if (entry?.threadId !== threadId || entry.turnId !== undefined && entry.turnId !== turnId) return false
       if (entry.source) {
-        if (!source || source !== entry.source && !sameChannelPrincipal(source, entry.source)) return false
+        if (!source || source !== entry.source && !sameChannelConversationSender(source, entry.source)) return false
         source = entry.source
       }
     }

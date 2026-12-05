@@ -14,6 +14,7 @@ import { configuredChannelManagementToolHandler } from '../packages/cli/src/cli/
 import { ensureHomeConfig } from '../packages/cli/src/config/home-config.js'
 import { processStartIdentity } from '../packages/cli/src/cli/supervisor-state.js'
 import { startPluginManagementRpcServer } from '../packages/cli/src/launcher/management-rpc.js'
+import type { ChannelEventRef } from '@cordisx/channel-runtime'
 
 const account = { adapterId: 'feishu', accountId: 'fixture', tenantId: 'fixture' }
 const session = '01a10000-0000-7000-8000-000000000001'
@@ -36,7 +37,7 @@ afterEach(async () => {
   for (const cleanup of cleanups.splice(0).reverse()) await cleanup()
 })
 
-async function fixture() {
+async function fixture(group = false) {
   const root = await mkdtemp(path.join(os.tmpdir(), 'channel-steer-reply-'))
   const runtime = await ChannelRuntime.open({
     storePath: path.join(root, 'outbox.json'),
@@ -66,7 +67,8 @@ async function fixture() {
       await adapter.drainOutbound(10)
     },
   }
-  let activeEvent = event('first')
+  const incoming = (id: string): ChannelEventRef => ({ ...event(id), kind: group ? 'group' : 'direct' })
+  let activeEvent = incoming('first')
   let activeTurn = 'turn'
   const completion = vi.fn(async (_sessionId?: string, _turnId?: string) => ({ state: 'running' as const }))
   const native = {
@@ -78,7 +80,7 @@ async function fixture() {
     steer: vi.fn(async () => ({ state: 'accepted' as const })),
     steerObserved: vi.fn(async () => false),
     completion,
-    sourceFor: () => event('first'),
+    sourceFor: () => incoming('first'),
     contextFor: () => ({ threadId: session, turnId: activeTurn, source: activeEvent }),
     reconcile: async () => ({ state: 'reconciliation-required' as const }),
   }
@@ -105,7 +107,7 @@ async function fixture() {
       ...account,
       conversationId: 'oc_fixture',
       threadId: 'oc_fixture',
-      kind: 'direct',
+      kind: group ? 'group' : 'direct',
       semantics: 'conversation',
     },
     mode: 'deliver',
@@ -115,8 +117,8 @@ async function fixture() {
     await consumer.pump()
     await consumer.pump()
   }
-  const receive = async (id: string, mentionedBot = true) => {
-    activeEvent = event(id)
+  const receive = async (id: string, mentionedBot = true, source?: Partial<ChannelEventRef>) => {
+    activeEvent = { ...incoming(id), ...source }
     await consumer.receive(id, {
       contract: 'cordisx.channel-user-input/v1',
       schemaVersion: 1,
@@ -158,7 +160,7 @@ async function fixture() {
       activeTurn = turn
     },
     setActiveEvent: (id: string) => {
-      activeEvent = event(id)
+      activeEvent = incoming(id)
     },
     root,
     drain: () => adapter.drainOutbound(10),
@@ -178,6 +180,16 @@ async function fixture() {
 }
 
 describe('steered replies with a real outbox', () => {
+  it('steers a group reply into the running group turn and keeps the reply source', async () => {
+    const f = await fixture(true)
+    await f.receive('first')
+    const reply = await f.receive('second', true, { threadId: 'quoted-message', semantics: 'reply-chain' })
+    expect(reply).toMatchObject({ state: 'running', steeredInto: 'turn' })
+    expect(f.native.steer).toHaveBeenCalledOnce()
+    expect((f.native.steer.mock.calls[0] as unknown as unknown[])[1]).toMatchObject({
+      source: { event: { messageId: 'second', threadId: 'quoted-message', semantics: 'reply-chain' } },
+    })
+  })
   it('passes each incoming mention flag to the model when steering an active turn', async () => {
     const f = await fixture()
     await f.receive('first')

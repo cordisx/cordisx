@@ -2,7 +2,7 @@ import { JsonLineRpcError } from '../providers/json-line-rpc.js'
 import type { ChannelEventRef, ChannelUserInput } from '@cordisx/channel-runtime'
 import { channelAttachmentTicket, channelNativeResourceInput } from './channel-inbound-resources.js'
 import { channelSteerNotActive } from './channel-native-steer-error.js'
-import { sameChannelPrincipal } from './channel-source-principal.js'
+import { sameChannelConversationSender } from './channel-source-principal.js'
 import { channelNativeMessagePrompt } from './channel-native-message-prompt.js'
 import type { ChannelNativeCliContext } from './channel-cli-context.js'
 import type { ChannelMessageContext } from './channel-message-context.js'
@@ -35,7 +35,7 @@ export async function channelNativeSteer(
 ): Promise<Result> {
   if (signal?.aborted) return { state: 'rejected' }
   const original = owner.sourceFor(sessionId, turnId)
-  if (!original || !sameChannelPrincipal(original, message.source.event)) return { state: 'rejected' }
+  if (!original || !sameChannelConversationSender(original, message.source.event)) return { state: 'rejected' }
   const contextToken = owner.reserve(operationId, message.source.event, sessionId, turnId)
   if (!contextToken) return { state: 'failed', code: 'CHANNEL_DISPATCH_CONTEXT_BUSY' }
   const prompt = channelNativeMessagePrompt({

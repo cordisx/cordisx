@@ -1,5 +1,5 @@
 import { channelDispatchAllowed } from './channel-group-access.js'
-import { sameChannelPrincipal } from './channel-source-principal.js'
+import { sameChannelConversationSender, sameChannelPrincipal } from './channel-source-principal.js'
 import { channelMessageContext } from './channel-message-context.js'
 import { channelReplyDefaults } from './channel-reply-routing.js'
 import { channelRuntimeSwitchBlocksJob } from './channel-runtime-switch-authority.js'
@@ -14,7 +14,7 @@ import {
 
 type Native = NonNullable<ReturnType<ChannelConversationConsumerInput['native']>>
 
-/** Select only the next input from the same sender and exact Channel conversation. */
+/** Select the next input from the same sender and bound Channel conversation. */
 export function channelSteerParent(state: ChannelConversationState, jobId: string) {
   const job = state.jobs[jobId], sessionId = job?.sessionId
   const record = job && state.inputs[job.recordId]
@@ -50,7 +50,7 @@ export function channelSteerParent(state: ChannelConversationState, jobId: strin
   // Once the turn has reserved its final reply, later inputs belong to a new turn.
   if (parent.terminalDelivery || job.steerRejectedTurn === parent.turnId) return undefined
   if (
-    !original || !sameChannelPrincipal(original, event)
+    !original || parent.bindingId !== job.bindingId || !sameChannelConversationSender(original, event)
   ) return undefined
   return parent
 }
@@ -116,7 +116,7 @@ export function channelGoalSource(state: ChannelConversationState, jobId: string
     .sort((a, b) => state.inputs[b.recordId]!.sequence - state.inputs[a.recordId]!.sequence)[0]
   const previous = prior && state.inputs[prior.recordId]
   return prior?.state === 'completed' && prior.turnId && prior.bindingId === job.bindingId
-      && previous?.accepted && previous.routed && sameChannelPrincipal(previous.input.source.event, event)
+      && previous?.accepted && previous.routed && sameChannelConversationSender(previous.input.source.event, event)
     ? prior
     : undefined
 }
@@ -215,7 +215,8 @@ export async function steerChannelGoalQueued(
             other.sessionId === sessionId && other.id !== current.id
             && other.id !== parent.id && channelJobBlocks(state, other)
           )
-          && sameChannelPrincipal(source, event) && !ChannelConversationStore.logicalSourceFenced(state, sessionId)
+          && sameChannelConversationSender(source, event)
+          && !ChannelConversationStore.logicalSourceFenced(state, sessionId)
       },
       job.id,
       message,
