@@ -205,11 +205,13 @@ its downstream model input, confirms receipt; it does not show that the agent
 acted on it. If history or events are incomplete, the absence of a record does
 not prove non-delivery. Turn status alone indicates state, not receipt.
 
-For troubleshooting, `CODEX_RUNTIME_NOT_RUNNING` means the selected profile has
-no running Host; start the intended profile separately. `session-state-changed`
-or `turn-changed` means the target is no longer the specified active turn;
-read its status again. `operation-id-conflict` means the ID was used for a
-different request. Source and Channel rejections require resolving the caller
+For troubleshooting, `CODEX_RUNTIME_NOT_RUNNING` means no management endpoint
+was found for the selected profile; check the intended Host and profile.
+`CODEX_RPC_RESULT_UNKNOWN` after a steer leaves its effect uncertain.
+`session-state-changed` can mean the turn changed or its state was unavailable;
+`turn-changed` means the specified turn is no longer active. Read the target
+status again. `operation-id-conflict` means the ID was used for a different
+request or source. Source and Channel rejections require resolving the caller
 or target authority; changing a source label does not grant permission. An
 unavailable session or turn does not prove the target exists or was loaded.
 
