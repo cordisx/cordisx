@@ -92,6 +92,13 @@ export function nativeModelDraftSelection(
   current: () => boolean,
 ): Promise<'accepted' | 'busy' | 'unavailable'> | undefined {
   const projection = client.snapshot()
+  // An explicit return to the effective model cancels the Host's pending choice.
+  // Do not turn that cancellation into another draft while retaining its staged effort.
+  if (
+    options === undefined && !busy && projection.pending !== undefined
+    && target.providerId === state.modelProvider && target.providerId === projection.effective?.providerId
+    && target.model === projection.effective.model
+  ) return undefined
   const home = nativeHomeModelStage(state.threadId, state.modelProvider, target, control, projection, options)
   if (home === false) return Promise.resolve('unavailable')
   if (!home && (options !== undefined || !busy && projection.nextSend === undefined)) return undefined
