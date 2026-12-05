@@ -26,7 +26,8 @@ cordisx codex defaults set --revision 0 --execution workspace-write --approval o
 
 All commands accept `--profile ID`; this selects a Codex profile even when the
 home's default App is Claude. Only `--host local` is supported. Chat commands
-accept an explicit `--session` or the current `CODEX_THREAD_ID`. If neither is
+accept an explicit `--session` or the current `CODEX_THREAD_ID`, except exact
+turn commands, which require an explicit target. If neither is
 available, the request fails; it never changes defaults. `defaults` commands
 explicitly address future chats in that profile and do not modify existing chats.
 
@@ -162,6 +163,65 @@ settings event. Older backends without that event retain the existing resume
 readback path; missing confirmation is reported as uncertain.
 
 ## Exact active-turn control
+
+The CLI exposes turn status and exact-turn steering on a compatible running
+Desktop Host. Specify the target explicitly and supply a distinct source chat
+with `--source-session` or `CODEX_THREAD_ID`. The source is the caller's actual
+conversation, not a newly invented identity. Select a profile with `--profile`
+when necessary.
+
+```sh
+cordisx codex chats turn-status --session TARGET_SESSION --source-session SOURCE_SESSION
+cordisx codex chats steer --session TARGET_SESSION --turn ACTIVE_TURN --source-session SOURCE_SESSION --operation UNIQUE_ID --message 'Revised instruction'
+cordisx codex chats turn-status --session TARGET_SESSION --turn ACTIVE_TURN --source-session SOURCE_SESSION
+```
+
+The first command returns `active` and its exact `turnId`, `idle`, or an
+unavailable/rejected result. A missing or unloaded target can be unavailable;
+an idle or changed turn rejects steering. The Host checks the target again
+before dispatch and uses the native expected-turn guard, so a race never falls
+back to a queue or a new turn. Inspect the resulting JSON and exit status.
+`accepted` means the native request was acknowledged; inspect the target's
+conversation or downstream input to confirm receipt and action separately.
+`reconciliation-required` or a lost RPC result leaves the effect uncertain:
+inspect the target before deciding whether to retry. Never retry blindly.
+
+To verify receipt, inspect the target conversation and exact turn. If the MCP
+session tools are available, call `session_read` with the following arguments,
+following pagination if necessary:
+
+```json
+{
+  "runtime": "codex",
+  "sessionId": "TARGET_SESSION",
+  "view": "turns",
+  "params": { "limit": 10, "itemsView": "full", "sortDirection": "desc" }
+}
+```
+
+Locate `ACTIVE_TURN` and, if the backend exposes them, the delegated source
+marker and message. Observing both in that turn, or observing the message in
+its downstream model input, confirms receipt; it does not show that the agent
+acted on it. If history or events are incomplete, the absence of a record does
+not prove non-delivery. Turn status alone indicates state, not receipt.
+
+For troubleshooting, `CODEX_RUNTIME_NOT_RUNNING` means no management endpoint
+was found for the selected profile; check the intended Host and profile.
+`CODEX_RPC_RESULT_UNKNOWN` after a steer leaves its effect uncertain.
+`session-state-changed` can mean the turn changed or its state was unavailable;
+`turn-changed` means the specified turn is no longer active. Read the target
+status again. `operation-id-conflict` means the ID was used for a different
+request or source. Source and Channel rejections require resolving the caller
+or target authority; changing a source label does not grant permission. An
+unavailable session or turn does not prove the target exists or was loaded.
+
+The CLI and unified MCP `send` share the Host's in-memory operation ledger. You
+may reuse an operation ID within the same Host process only if the request and
+source are identical; any different request using that ID is rejected. Receipts
+do not survive a Host restart. Status and steer preserve the local source and
+Channel guards, and neither creates nor resumes a session. Message arguments
+may be visible in shell history and process listings. An older running Host may
+not support these CLI operations even if a newer CLI is installed.
 
 Use `session_read` with `view: turn-status` to inspect the current native turn or a known turn ID. Live control requires a loaded local Codex Desktop session; Claude, AGY, DSH, Channel-managed targets, and headless service mode are unavailable. When the native backend can read an unloaded session, a known turn ID can be inspected without loading it.
 

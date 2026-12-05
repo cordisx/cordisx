@@ -5,6 +5,41 @@ import { expect, test } from 'vitest'
 import { codexCommandError, codexRpcError } from '../packages/cli/src/cli/codex-command.js'
 import { parseCodexCommand } from '../packages/cli/src/cli/codex-command-parse.js'
 
+test('exact turn commands require an explicit target and preserve steer identity', async () => {
+  expect(await parseCodexCommand(['chats', 'turn-status', '--session', 'target', '--turn', 'turn']))
+    .toEqual({
+      operation: 'session-cli:read',
+      input: {
+        runtime: 'codex',
+        sessionId: 'target',
+        view: 'turn-status',
+        params: { turnId: 'turn' },
+      },
+    })
+  const args = ['chats', 'steer', '--session', 'target', '--turn', 'turn', '--message', 'adjust', '--operation', 'op']
+  expect(await parseCodexCommand([...args, '--source-session', 'source'])).toEqual({
+    operation: 'session-cli:send',
+    sourceSession: 'source',
+    input: {
+      runtime: 'codex',
+      sessionId: 'target',
+      turnId: 'turn',
+      mode: 'steer',
+      operationId: 'op',
+      params: { input: [{ type: 'text', text: 'adjust' }] },
+    },
+  })
+  for (
+    const invalid of [
+      ['chats', 'turn-status'],
+      ['chats', 'steer', '--session', 'target', '--message', 'adjust', '--operation', 'op'],
+      [...args, '--turn', 'other'],
+      ['chats', 'steer', '--session', 'target', '--turn', 'turn', '--message', ' ', '--operation', 'op'],
+      ['chats', 'steer', '--session', 'target', '--turn', 'turn', '--message', 'x', '--operation', 'bad id'],
+    ]
+  ) await expect(parseCodexCommand(invalid)).rejects.toThrow()
+})
+
 test('CLI distinguishes chat/current targets from explicit defaults and rejects unsupported scopes', async () => {
   expect(
     await parseCodexCommand([

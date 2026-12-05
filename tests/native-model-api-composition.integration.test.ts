@@ -1,11 +1,18 @@
 import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises'
 import { connect } from 'node:net'
+import { execFile } from 'node:child_process'
+import { promisify } from 'node:util'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { createNativeSubmissionComposition } from '../packages/cli/src/launcher/native-submission-composition.js'
 import { ManagedProviderOwner } from '../packages/cli/src/launcher/model-catalog/managed-provider-owner.js'
 import { portableConnection } from '../packages/cli/src/launcher/model-catalog/portable-transfer-codec.js'
+import { ChannelConversationTools } from '../packages/cli/src/launcher/channel-conversation-tools.js'
+import { configuredChannelToolHandler } from '../packages/cli/src/cli/channel-consumer-composition.js'
+import { startPluginManagementRpcServer } from '../packages/cli/src/launcher/management-rpc.js'
+import { processStartIdentity } from '../packages/cli/src/cli/supervisor-state.js'
+import type { PluginManagementService } from '../packages/cli/src/management/service.js'
 import { bundle, pluginActivation, writeManagedProfile } from './fixtures/native-app-bundle.js'
 
 const roots: string[] = []
@@ -54,9 +61,21 @@ it.skipIf(process.platform !== 'darwin')(
         }
       },
     }
+    let targetBecomesBound = false
+    let bindAfterRead = false
+    const channelTools = new ChannelConversationTools(() => undefined, {
+      taskSettings: {
+        isBound: (id: string) =>
+          id === 'channel-source' || id === 'channel-target'
+          || targetBecomesBound && id === 'api-task',
+      },
+      isNativeSourceMigrating: () => false,
+      agentAccess: { preparation: () => false },
+    } as never)
     const composition = await createNativeSubmissionComposition(activation, f.executable, home, {
       managedCatalog: { homeDir: home, profileId: 'api-fixture' },
       nativeModelDiscovery: false,
+      ...configuredChannelToolHandler(channelTools),
     })
     const dispatched: Array<{ method: string; params: Record<string, any> }> = []
     const peer = connect(composition.environment.CORDISX_NATIVE_CONTROL_SOCKET!)
@@ -84,6 +103,7 @@ it.skipIf(process.platform !== 'darwin')(
             continue
           }
           dispatched.push(input)
+          if (input.method === 'thread/turns/list' && bindAfterRead) targetBecomesBound = true
           const value = input.method === 'thread/start'
             ? { thread: { id: 'api-task', modelProvider: 'fixture' } }
             : input.method === 'turn/start'
@@ -99,6 +119,76 @@ it.skipIf(process.platform !== 'darwin')(
     })
     try {
       await authenticated
+      const management = await startPluginManagementRpcServer({
+        homeDir: home,
+        appId: 'codex',
+        profileId: 'api-fixture',
+        configPath: path.join(home, 'config.json'),
+        generation: 'synthetic',
+        processStartedAt: (await processStartIdentity(process.pid))!,
+        service: {} as PluginManagementService,
+        codex: composition.codex,
+      })
+      try {
+        const cli = async (args: string[], source?: string) => {
+          const env = { ...process.env, CORDISX_HOME: home, CODEX_THREAD_ID: source ?? '' }
+          const result = await promisify(execFile)(process.execPath, [
+            '--import',
+            'tsx',
+            path.resolve('packages/cli/src/cli.ts'),
+            'codex',
+            ...args,
+          ], { env })
+          return JSON.parse(result.stdout)
+        }
+        const status = ['chats', 'turn-status', '--session', 'api-task']
+        const steer = [
+          'chats',
+          'steer',
+          '--session',
+          'api-task',
+          '--turn',
+          'api-turn',
+          '--operation',
+          'cli-composition',
+          '--message',
+          'SYNTHETIC_COMPOSITION_INPUT',
+        ]
+        await expect(cli(status)).rejects.toMatchObject({
+          stdout: expect.stringContaining('session-turn-source-unavailable'),
+        })
+        await expect(cli(steer, 'channel-source')).rejects.toMatchObject({
+          stdout: expect.stringContaining('CHANNEL_SESSION_TURN_CONTROL_UNAVAILABLE'),
+        })
+        await expect(cli(['chats', 'turn-status', '--session', 'channel-target'], 'source')).rejects.toMatchObject({
+          stdout: expect.stringContaining('CHANNEL_SESSION_TURN_CONTROL_UNAVAILABLE'),
+        })
+        expect(await cli(status, 'source')).toMatchObject({ status: 'active', turnId: 'api-turn' })
+        bindAfterRead = true
+        await expect(cli([
+          'chats',
+          'steer',
+          '--session',
+          'api-task',
+          '--turn',
+          'api-turn',
+          '--operation',
+          'guard-race',
+          '--message',
+          'must not send',
+        ], 'source')).rejects.toMatchObject({ stdout: expect.stringContaining('session-authority-changed') })
+        expect(dispatched.some(call => call.method === 'turn/steer')).toBe(false)
+        bindAfterRead = false
+        targetBecomesBound = false
+        expect(await cli(steer, 'source')).toMatchObject({ status: 'accepted', turnId: 'api-turn' })
+        expect(dispatched.find(call => call.method === 'turn/steer')?.params).toMatchObject({
+          threadId: 'api-task',
+          expectedTurnId: 'api-turn',
+          clientUserMessageId: 'cli-composition',
+        })
+      } finally {
+        await management.close()
+      }
       expect(
         await composition.codex?.('session-turn:status', {
           runtime: 'codex',
@@ -115,7 +205,12 @@ it.skipIf(process.platform !== 'darwin')(
           message: 'Change direction.',
         }, { 'openai/threadId': 'source' }),
       ).toMatchObject({ status: 'accepted', origin: 'agent-delegated' })
-      expect(dispatched.find(call => call.method === 'turn/steer')?.params).toMatchObject({
+      expect(
+        dispatched.find(call =>
+          call.method === 'turn/steer'
+          && call.params.clientUserMessageId === 'api-steer'
+        )?.params,
+      ).toMatchObject({
         threadId: 'api-task',
         expectedTurnId: 'api-turn',
         clientUserMessageId: 'api-steer',
@@ -151,6 +246,7 @@ it.skipIf(process.platform !== 'darwin')(
     } finally {
       peer.destroy()
       await composition.close()
+      channelTools.dispose()
       upstream.closeAllConnections()
       await new Promise<void>(resolve => upstream.close(() => resolve()))
     }

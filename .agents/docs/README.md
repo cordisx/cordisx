@@ -29,7 +29,7 @@ implementation of those contracts, not a second public specification.
 
 - [Export model services from the CLI](model-service-cli-export.md): portable service/model selection, private output, and target Manager import.
 - [Use native runtimes with CordisX model services](terminal-model-services.md): supported native clients, installation, launch-time service selection, and per-run instructions.
-- [Supplemental Codex CLI and tools](codex-cli.md): session execution settings, explicit creation defaults, provider-aware operations and shared service management.
+- [Supplemental Codex CLI and tools](codex-cli.md): exact-turn status and steering, session execution settings, explicit creation defaults, provider-aware operations and shared service management.
 - [Independent manager](independent-manager.md): local browser management, owner scope, lifecycle, and candidate limitations.
 - [Automatic approval review models](approval-review-models.md): profile startup routes, same-provider review and native limitations.
 

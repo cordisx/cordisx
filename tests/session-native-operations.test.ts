@@ -62,6 +62,84 @@ function fixture() {
 }
 
 describe('unified native session operations', () => {
+  it('fences the CLI route and shares the unified send receipt with MCP', async () => {
+    const f = fixture()
+    f.setState('active')
+    const handler = createNativeAgentModelsHandler({
+      catalog: async () => [],
+      controller: f.controller,
+      sessionTools: f.suite,
+      switchThread: async () => {},
+      reserve: () => true,
+      commit: () => {},
+      release: () => {},
+      sessionTurnGuard: async args =>
+        args.sessionId === 'protected'
+          ? { status: 'rejected', code: 'CHANNEL_SESSION_TURN_CONTROL_UNAVAILABLE' }
+          : undefined,
+    })
+    const args = {
+      runtime: 'codex',
+      sessionId: 'target',
+      turnId: 'turn',
+      mode: 'steer',
+      operationId: 'cli-op',
+      params: { input: [{ type: 'text', text: 'adjust' }] },
+    }
+    const meta = { 'openai/threadId': 'source' }
+    expect(await handler('session-cli:send', args)).toMatchObject({ status: 'rejected' })
+    expect(await handler('session-cli:send', args, { 'openai/threadId': 'target' }))
+      .toMatchObject({ reason: 'session-turn-source-unavailable' })
+    expect(await handler('session-cli:send', args, { ...meta, 'cordisx/channelContext': 'token' }))
+      .toMatchObject({ status: 'rejected' })
+    expect(await handler('session-cli:send', { ...args, sessionId: 'protected' }, meta))
+      .toMatchObject({ code: 'CHANNEL_SESSION_TURN_CONTROL_UNAVAILABLE' })
+    expect(await handler('session-cli:send', { ...args, mode: 'start' }, meta))
+      .toMatchObject({ reason: 'invalid-session-turn-request' })
+    expect(await handler('session-cli:send', args, meta)).toMatchObject({ status: 'accepted' })
+    expect(await handler('unified-session:send', args, meta)).toMatchObject({ status: 'accepted', repeated: true })
+    expect(await handler('session-cli:send', { ...args, params: { input: [{ type: 'text', text: 'changed' }] } }, meta))
+      .toMatchObject({ reason: 'operation-id-conflict' })
+    expect(f.nativeRequest.mock.calls.filter(([method]) => method === 'turn/steer')).toHaveLength(1)
+    expect(f.nativeRequest.mock.calls.filter(([method]) => method === 'turn/start')).toHaveLength(0)
+    f.events.close()
+  })
+
+  it('retains an uncertain CLI steer without replaying its native effect', async () => {
+    const f = fixture()
+    f.setState('active')
+    const original = f.nativeRequest.getMockImplementation()!
+    f.nativeRequest.mockImplementation(async (method, params, overrides) => {
+      if (method === 'turn/steer') throw new Error('connection lost after dispatch')
+      return await original(method, params, overrides)
+    })
+    const handler = createNativeAgentModelsHandler({
+      catalog: async () => [],
+      controller: f.controller,
+      sessionTools: f.suite,
+      switchThread: async () => {},
+      reserve: () => true,
+      commit: () => {},
+      release: () => {},
+    })
+    const args = {
+      runtime: 'codex',
+      sessionId: 'target',
+      turnId: 'turn',
+      mode: 'steer',
+      operationId: 'uncertain',
+      params: { input: [{ type: 'text', text: 'adjust' }] },
+    }
+    const meta = { 'openai/threadId': 'source' }
+    expect(await handler('session-cli:send', args, meta)).toMatchObject({ status: 'reconciliation-required' })
+    expect(await handler('session-cli:send', args, meta)).toMatchObject({
+      status: 'reconciliation-required',
+      repeated: true,
+    })
+    expect(f.nativeRequest.mock.calls.filter(([method]) => method === 'turn/steer')).toHaveLength(1)
+    f.events.close()
+  })
+
   it('forwards list filters and removes inaccessible data and read states', async () => {
     const f = fixture()
     const response = await f.suite.list({
