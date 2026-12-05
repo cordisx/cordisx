@@ -23,6 +23,10 @@ const entries = new Map<
   { scope: string; file: string; mediaType: string; expires: number; size: number; name?: string }
 >()
 const tickets = new Map<string, { expires: number; images: string[]; text: string; handles: string[] }>()
+const referencedAttachments = new WeakMap<
+  ChannelUserInput,
+  readonly Extract<ChannelContentBlock, { type: 'attachment' }>[]
+>()
 let root: Promise<string> | undefined
 const lifetime = 60 * 60 * 1000
 const resourceHandle = (event: ChannelEventRef, resourceKey: string) =>
@@ -335,7 +339,10 @@ async function boundedResourceBytes(file: string, maximum: number): Promise<Buff
 }
 
 export async function channelAttachmentTicket(message: ChannelUserInput): Promise<string | undefined> {
-  const attachments = message.content.filter(block => block.type === 'attachment')
+  const attachments = [
+    ...message.content.filter(block => block.type === 'attachment'),
+    ...referencedAttachments.get(message) ?? [],
+  ]
   if (!attachments.length) return undefined
   const images: string[] = [], descriptions: string[] = [], handles: string[] = []
   for (const block of attachments) {
@@ -365,6 +372,14 @@ export async function channelAttachmentTicket(message: ChannelUserInput): Promis
   const ticket = randomUUID()
   tickets.set(ticket, { images, text: descriptions.join('\n'), handles, expires: Date.now() + 60_000 })
   return ticket
+}
+
+/** Keep referenced resources private to the exact inbound input and its source scope. */
+export function channelRegisterReferencedAttachments(
+  message: ChannelUserInput,
+  blocks: readonly Extract<ChannelContentBlock, { type: 'attachment' }>[],
+): void {
+  referencedAttachments.set(message, blocks)
 }
 
 export function consumeChannelAttachmentTicket(value: unknown): { images: string[]; text: string } {

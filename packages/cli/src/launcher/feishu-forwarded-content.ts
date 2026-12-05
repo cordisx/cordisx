@@ -18,12 +18,20 @@ export async function feishuForwardedContent(
   resources: ChannelInboundResources | undefined,
   client?: FeishuForwardClient,
   resourceClient?: FeishuMessageResourceClient,
+  resourceEvent: ChannelEventRef = event,
 ): Promise<[ChannelContentBlock, ...ChannelContentBlock[]]> {
   const unavailable: [ChannelContentBlock] = [{
     type: 'text',
     text: '[Forwarded messages unavailable: permission denied, unsupported response, or read limit]',
   }]
-  if (!client || message.messageId !== event.messageId || message.chatId !== event.conversationId) return unavailable
+  if (
+    !client || message.messageId !== event.messageId || message.chatId !== event.conversationId
+    || resourceEvent.adapterId !== event.adapterId || resourceEvent.accountId !== event.accountId
+    || resourceEvent.tenantId !== event.tenantId || resourceEvent.conversationId !== event.conversationId
+    || resourceEvent.kind !== event.kind || resourceEvent.threadId !== event.threadId
+    || resourceEvent.semantics !== event.semantics || resourceEvent.eventId !== event.eventId
+    || resourceEvent.actor?.userId !== event.actor?.userId
+  ) return unavailable
   let timer: ReturnType<typeof setTimeout> | undefined
   try {
     const response = await Promise.race([
@@ -126,9 +134,11 @@ export async function feishuForwardedContent(
           blocks.push(
             ...await feishuInboundContent(
               { ...child, resources: descriptors.slice(0, remaining) },
-              event,
+              resourceEvent,
               resources,
               resourceClient,
+              undefined,
+              message.messageId,
             ),
           )
           if (descriptors.length > remaining) {

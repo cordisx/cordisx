@@ -120,8 +120,14 @@ client. The returned root must match the incoming message and conversation;
 only descendants connected through `upper_message_id` are consumed. Sender
 identifiers and timestamps are quoted provenance, never inferred names or
 permission grants. Nested forwards are traversed locally without arbitrary
-message lookups. Child attachments use the existing resource ingestion path
-with the child message ID and the incoming event's resource scope.
+message lookups. Child attachments are downloaded using the containing
+merged-forward message ID, whereas local resource handles retain the child
+message ID and the incoming event scope.
+
+A reply that quotes a merged forward can also pass its connected image and file
+attachments to the current input. Images use the existing native image path,
+while other files use the existing scoped local attachment mechanism. Download
+failures and limits are reported explicitly.
 
 Only forward containers can parent descendants. Deleted containers, cycles,
 duplicate IDs and disconnected items cannot introduce content. When forwarded

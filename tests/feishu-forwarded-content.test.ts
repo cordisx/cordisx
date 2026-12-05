@@ -30,7 +30,7 @@ const message = () =>
   }, { botIdentity: { openId: 'bot', name: 'Bot' } })
 
 describe('forwarded message ingress', () => {
-  it('downloads child attachments with the child ID and original resource scope', async () => {
+  it('downloads forwarded attachments with the container ID and original resource scope', async () => {
     const get = vi.fn().mockResolvedValue({
       code: 0,
       data: {
@@ -55,7 +55,7 @@ describe('forwarded message ingress', () => {
         get: resourceGet,
       })
       expect(resourceGet).toHaveBeenCalledWith({
-        path: { message_id: 'audio-child', file_key: 'audio_key' },
+        path: { message_id: 'root', file_key: 'audio_key' },
         params: { type: 'file' },
       })
       expect(ingest.mock.calls[0][0]).toEqual(event)
@@ -108,6 +108,17 @@ describe('forwarded message ingress', () => {
     const get = vi.fn().mockRejectedValue(new Error('denied'))
     expect(JSON.stringify(await feishuForwardedContent(await message(), event, new ChannelInboundResources(), { get })))
       .toContain('unavailable')
+  })
+  it('does not download a referenced resource for a different incoming actor', async () => {
+    const get = vi.fn()
+    const resourceGet = vi.fn()
+    const other = { ...event, actor: { ...event.actor, userId: 'other' } }
+    const result = await feishuForwardedContent(await message(), event, new ChannelInboundResources(), { get }, {
+      get: resourceGet,
+    }, other)
+    expect(JSON.stringify(result)).toContain('unavailable')
+    expect(get).not.toHaveBeenCalled()
+    expect(resourceGet).not.toHaveBeenCalled()
   })
   it('accepts connected cross-chat children but rejects disconnected or deleted descendants', async () => {
     const get = vi.fn().mockResolvedValue({
