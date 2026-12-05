@@ -186,6 +186,33 @@ conversation or downstream input to confirm receipt and action separately.
 `reconciliation-required` or a lost RPC result leaves the effect uncertain:
 inspect the target before deciding whether to retry. Never retry blindly.
 
+To verify receipt, inspect the target conversation and exact turn. If the MCP
+session tools are available, call `session_read` with the following arguments,
+following pagination if necessary:
+
+```json
+{
+  "runtime": "codex",
+  "sessionId": "TARGET_SESSION",
+  "view": "turns",
+  "params": { "limit": 10, "itemsView": "full", "sortDirection": "desc" }
+}
+```
+
+Locate `ACTIVE_TURN` and, if the backend exposes them, the delegated source
+marker and message. Observing both in that turn, or observing the message in
+its downstream model input, confirms receipt; it does not show that the agent
+acted on it. If history or events are incomplete, the absence of a record does
+not prove non-delivery. Turn status alone indicates state, not receipt.
+
+For troubleshooting, `CODEX_RUNTIME_NOT_RUNNING` means the selected profile has
+no running Host; start the intended profile separately. `session-state-changed`
+or `turn-changed` means the target is no longer the specified active turn;
+read its status again. `operation-id-conflict` means the ID was used for a
+different request. Source and Channel rejections require resolving the caller
+or target authority; changing a source label does not grant permission. An
+unavailable session or turn does not prove the target exists or was loaded.
+
 The CLI and unified MCP `send` share the Host's in-memory operation ledger. You
 may reuse an operation ID within the same Host process only if the request and
 source are identical; any different request using that ID is rejected. Receipts
