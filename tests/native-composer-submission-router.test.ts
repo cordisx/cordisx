@@ -245,3 +245,86 @@ it('leaves an unknown Fast value to native handling instead of inventing a defau
     dom.window.close()
   }
 })
+
+it('authorizes only the latest stopped turn of the exact live owner and disposes the resume helper', async () => {
+  const dom = new JSDOM('<main></main>')
+  let thread = 'thread'
+  const submit = vi.fn(async () => ({ allow: true as const, operationToken: 'exact-resume-token' }))
+  const refreshInterruptedTurn = vi.fn(async () => 'stopped-turn')
+  const cancelSubmission = vi.fn(async () => {})
+  const detach = registerNativeComposerSubmission({
+    snapshot: () => ({
+      scope: {
+        targetId: 'target',
+        rendererGeneration: 'renderer',
+        navigationGeneration: 1,
+        composerId: 'composer',
+        threadId: thread,
+      },
+      idle: true,
+    }),
+    composer: () => dom.window.document.querySelector('main'),
+    submit,
+    refreshInterruptedTurn,
+    cancelSubmission,
+    serviceTier: () => 'default',
+  })
+  const resume = (globalThis as any).__cordisxNativeResumeInterrupted
+  try {
+    expect(await resume('thread', 'remote')).toEqual({ allow: false })
+    expect(await resume('other', 'local')).toEqual({ allow: false })
+    expect(await resume('thread', 'local')).toMatchObject({ allow: true, operationToken: 'exact-resume-token' })
+    expect(submit).toHaveBeenCalledWith(
+      expect.objectContaining({
+        resumeInterrupted: true,
+        resumeTurnId: 'stopped-turn',
+        continuationAvailable: false,
+        response: false,
+      }),
+    )
+    refreshInterruptedTurn.mockImplementationOnce(async () => {
+      thread = 'other'
+      return 'stopped-turn'
+    })
+    expect(await resume('thread', 'local')).toEqual({ allow: false })
+    expect(submit).toHaveBeenCalledOnce()
+    thread = 'thread'
+    submit.mockImplementationOnce(async () => {
+      thread = 'changed'
+      return { allow: true, operationToken: 'exact-resume-token' }
+    })
+    expect(await resume('thread', 'local')).toEqual({ allow: false })
+    expect(cancelSubmission).toHaveBeenCalledWith(expect.objectContaining({ threadId: 'thread' }), 'exact-resume-token')
+  } finally {
+    detach()
+    dom.window.close()
+  }
+  expect((globalThis as any).__cordisxNativeResumeInterrupted).toBeUndefined()
+})
+
+it('lets the client reconcile a stopped thread before the final idle admission check', async () => {
+  const dom = new JSDOM('<main></main>')
+  let synchronized = false
+  const submit = vi.fn(async () => {
+    synchronized = true
+    return { allow: true as const, operationToken: 'resume-reconciled-token' }
+  })
+  const detach = registerNativeComposerSubmission({
+    snapshot: () => ({
+      scope: { targetId: 't', rendererGeneration: 'r', navigationGeneration: 0, composerId: 'c', threadId: 'thread' },
+      idle: synchronized,
+    }),
+    composer: () => dom.window.document.querySelector('main'),
+    submit,
+    refreshInterruptedTurn: async () => 'stopped-turn',
+    serviceTier: () => undefined,
+  })
+  try {
+    expect(await (globalThis as any).__cordisxNativeResumeInterrupted('thread', 'local'))
+      .toMatchObject({ allow: true, operationToken: 'resume-reconciled-token' })
+    expect(submit).toHaveBeenCalledOnce()
+  } finally {
+    detach()
+    dom.window.close()
+  }
+})

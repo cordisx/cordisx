@@ -34,6 +34,7 @@ export function harness(input: {
   pending?: PendingNativeProviderChange
   now?: () => number
   runtimeValid?: () => boolean
+  readInterruptedTurn?: (scope: NativeSubmissionScope) => Promise<string | undefined>
   createdNavigation?: () => number
   prepareConfiguredProvider?: (providerId: string) => Promise<Readonly<Record<string, unknown>>>
   prepareRemoteProvider?:
@@ -132,6 +133,7 @@ export function harness(input: {
     credentials: { prepare },
     runtime: {
       revalidate: runtimeRevalidate,
+      ...(input.readInterruptedTurn ? { readInterruptedTurn: input.readInterruptedTurn } : {}),
       ...(input.enableContinuation ? { revalidateContinuation: async () => true } : {}),
       resolveCreatedScope: async (draft, threadId) => ({
         ...draft,

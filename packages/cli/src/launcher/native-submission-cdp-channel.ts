@@ -10,6 +10,7 @@ import { NativeDraftModelPreference } from './native-draft-model-preference.js'
 import { randomUUID } from 'node:crypto'
 import { nativeSubmissionChannelCleanup } from './native-submission-channel-cleanup.js'
 import { nativeDraftDocumentWitness } from './native-draft-document-witness.js'
+import { scopedNativeInterruptedTurnReader } from './native-interrupted-turn.js'
 import { type NativeQueueCdpAuthority, queueCdpOperation } from './native-queue-cdp.js'
 import { type ModelProviderDisplay, modelProviderDisplays } from '../model-provider-display.js'
 import { modelProviderDisplayExpression } from '../renderer/adapter/model-provider-display.js'
@@ -91,6 +92,7 @@ export function createNativeSubmissionCdpAuthority(options: {
   catalogSubscribe?(listener: () => void): () => void
   isStartupProvider?(providerId: string): boolean
   isThreadIdle(threadId: string): Promise<boolean>
+  readInterruptedTurn?(threadId: string): Promise<string | undefined>
   readonly defaultProviderId?: string
   readonly defaultModelId?: string
   readonly defaults?: () => Promise<{ providerId?: string; model?: string; reasoningEffort?: string; pinned?: boolean }>
@@ -220,6 +222,7 @@ export function createNativeSubmissionCdpAuthority(options: {
     }
   }
   const runtime: NativeSubmissionRuntimeAuthority = {
+    readInterruptedTurn: scope => scopedNativeInterruptedTurnReader(runtime, options.readInterruptedTurn)(scope),
     async revalidateContinuation(source, threadId, requireIdle) {
       if (!text(threadId) || threadId === source.threadId || !await runtime.revalidate(source, false)) return false
       return (!requireIdle || await options.isThreadIdle(threadId)) && await runtime.revalidate(source, false)

@@ -45,6 +45,7 @@ import { nativeModelProviderCatalog, type NativeModelProviderCatalogEntry } from
 import { createNativeProviderCredentialBroker } from './native-provider-credential-broker.js'
 import { nativeSubmissionCredentialBroker } from './native-submission-credentials.js'
 import { createNativeSubmissionController, type NativeSubmissionController } from './native-submission-controller.js'
+import { nativeInterruptedTurnReader } from './native-interrupted-turn.js'
 import {
   createNativeSubmissionCdpAuthority,
   type NativeSubmissionCdpAuthority,
@@ -662,6 +663,7 @@ export async function prepareNativeSubmissionBootstrap(
           catalog,
           isStartupProvider: id => startupAuthority?.hasProvider(id) === true,
           isThreadIdle: id => control.isThreadIdle(id),
+          readInterruptedTurn: nativeInterruptedTurnReader(control),
           defaults: () =>
             readCodexDraftDefaults(
               chatExecution,

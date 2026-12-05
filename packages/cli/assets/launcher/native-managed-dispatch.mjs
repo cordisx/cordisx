@@ -37,3 +37,11 @@ export function prepareManagedNativeDispatch(
     }
   }
 }
+/** Authorization witness derived from the actual native wire request, never renderer assertions. */
+export function nativeResumeWitness(message, params) {
+  return message.method === 'turn/start' && params.turnTrigger === 'resume_interrupted_task'
+      && Array.isArray(params.input) && params.input.length === 0
+      && params.toolOutput == null && params.responseItems == null
+    ? { resumeInterrupted: true }
+    : {}
+}

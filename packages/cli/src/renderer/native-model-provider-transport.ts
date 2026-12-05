@@ -24,7 +24,7 @@ import { nativeComposerCreationPending } from './adapter/native-composer-creatio
 import { normalizeNativeSubmissionAction } from './adapter/native-submission-action-normalizer.js'
 import { registerNativeComposerSubmission } from './native-composer-submission-router.js'
 import { nativeComposerContinuation } from './native-composer-submission-router.js'
-import { NativeProviderTurnStatus } from './native-provider-turn-status.js'
+import { nativeLatestTurnParameters, NativeProviderTurnStatus } from './native-provider-turn-status.js'
 import { NativeModelSource } from './adapter/native-model-list.js'
 import type { ProviderSelectionSnapshot, ProviderSelectionTransport } from './model-provider-selector.js'
 import {
@@ -73,7 +73,6 @@ import {
   type SelectionSnapshot,
   string,
 } from './native-model-provider-state.js'
-
 /** Host-private selection control using the launcher's verified native capability. */
 export class CodexDesktopNativeModelProviderTransport implements ProviderSelectionTransport {
   private readonly listeners = new Set<() => void>()
@@ -98,6 +97,7 @@ export class CodexDesktopNativeModelProviderTransport implements ProviderSelecti
     navigation: () => this.navigationGeneration,
     current: (navigation, thread) => this.isCurrent(navigation, thread),
     read: threadId => this.requestClient.request('thread/read', { threadId, includeTurns: false }),
+    readLatestTurn: threadId => this.requestClient.request('thread/turns/list', nativeLatestTurnParameters(threadId)),
     publish: () => this.publishPatch(),
     refreshSelection: () => this.selectionClient.refresh(),
   })
@@ -143,7 +143,6 @@ export class CodexDesktopNativeModelProviderTransport implements ProviderSelecti
       idle: this.state.available && !this.turn.busy && !this.selectionClient.synchronizationActive(),
     }),
   }
-
   private constructor(
     bridge: Required<NativeMcpBridge>,
     private readonly hostId: string,
@@ -252,6 +251,8 @@ export class CodexDesktopNativeModelProviderTransport implements ProviderSelecti
       submit: this.selectionClient.submitHook,
       bindQueue: this.selectionClient.bindQueue,
       refreshQuestionTurn: threadId => this.turn.refreshQuestion(threadId),
+      refreshInterruptedTurn: threadId => this.turn.refreshInterrupted(threadId),
+      cancelSubmission: (scope, token) => commandChannel.submissionCancel({ scope, id: token }),
       serviceTier: () => nativeSubmissionServiceTier(this.state),
       sourceConfiguration: () =>
         nativeSourceComposerConfiguration(
@@ -333,7 +334,6 @@ export class CodexDesktopNativeModelProviderTransport implements ProviderSelecti
       })
     }
   }
-
   static async connect(
     nativeManagedModelRoutingAvailable = false,
     rendererOwner?: NativeProviderSelectionOwner,
@@ -379,7 +379,6 @@ export class CodexDesktopNativeModelProviderTransport implements ProviderSelecti
       return undefined
     }
   }
-
   getSnapshot = (): ProviderSelectionSnapshot => this.state
   hasActiveSubmission = (): boolean => this.selectionClient.submissionActive()
   confirmSubmission = (confirmed: boolean): void => this.selectionClient.confirmSubmission(confirmed)
@@ -394,7 +393,6 @@ export class CodexDesktopNativeModelProviderTransport implements ProviderSelecti
   logicalPrevious = (threadId: string) => this.logicalNavigation.previous(threadId)
   logicalNext = (threadId: string) => this.logicalNavigation.next(threadId)
   openLogicalSource = (sessionId: string) => this.logicalNavigation.open(sessionId)
-
   private currentSubmissionScope(): NativeSubmissionScope {
     return nativeSubmissionScope(
       this.rendererOwner,
@@ -403,12 +401,10 @@ export class CodexDesktopNativeModelProviderTransport implements ProviderSelecti
       currentThreadId(this.document, this.composer),
     )
   }
-
   subscribe = (listener: () => void): () => void => {
     this.listeners.add(listener)
     return () => this.listeners.delete(listener)
   }
-
   async selectProviderIntent(providerId: string): Promise<'accepted' | 'busy' | 'unavailable'> {
     this.selectionClient.cancelReadAdmission()
     if (this.disposed || this.modelControl() === undefined || this.state.providerSwitchAvailable === false) {
