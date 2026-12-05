@@ -26,6 +26,7 @@ export interface NativeSubmissionCatalogOptions {
   readonly managedCatalog?: Omit<Parameters<typeof ManagedCatalogComposition.open>[0], 'responsesAvailable'>
   /** Profile location for adapter-specific state, without claiming service ownership. */
   readonly nativeClientScope?: Readonly<{ homeDir: string; profileId: string }>
+  readonly attachedCodexMessages?: import('./attached-codex-messages.js').NativeMessageScopeCheck
   /** The attached service supplies a redacted read-only snapshot. */
   readonly ownerModelServicesRead?: () => Promise<ModelServicesReadResult>
   readonly nativeDiscoveryEnvironment?: Readonly<Record<string, string | undefined>>

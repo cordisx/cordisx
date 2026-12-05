@@ -775,7 +775,10 @@ describe('remote native provider consumer over private management RPC', () => {
       readThreadProvider: async () => selection.providerId,
     }))
     intermediary.send({ id: 'unmarked', method: 'turn/start', params: { threadId: scope.threadId } })
-    expect(JSON.parse(await intermediary.read()).error.message).toContain('exact Send authorization')
+    expect(JSON.parse(await intermediary.read()).error).toMatchObject({
+      code: -32000,
+      data: { code: 'CX-SEND-EXACT-AUTH' },
+    })
     intermediary.send({ id: 'models', method: 'model/list', params: { modelProvider: selection.providerId } })
     expect(JSON.parse(await intermediary.read())).toMatchObject({
       id: 'models',
@@ -824,7 +827,10 @@ describe('remote native provider consumer over private management RPC', () => {
       nativeRemoteUnmarkedGuard({ localSource: () => undefined, readThreadProvider: async () => 'provider-b' }),
     )
     intermediary.send({ id: 'unmarked', method: 'turn/start', params: { threadId: 'thread-1', input: [] } })
-    expect(JSON.parse(await intermediary.read()).error.message).toContain('exact Send authorization')
+    expect(JSON.parse(await intermediary.read()).error).toMatchObject({
+      code: -32000,
+      data: { code: 'CX-SEND-EXACT-AUTH' },
+    })
     expect(f.calls.filter(call => call.kind === 'prepare')).toHaveLength(0)
     const prepared = await h.controller.prepareSubmission(draftScope, draftAction)
     if (prepared.kind !== 'allow-original') throw new Error('Expected token')

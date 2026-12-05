@@ -43,6 +43,12 @@ export type OwnerAdapterSessionOperation =
   | { readonly action: 'lifecycle'; readonly sessionId: string; readonly grant: string; readonly payload: unknown }
   | { readonly action: 'management'; readonly sessionId: string; readonly grant: string; readonly payload: unknown }
   | { readonly action: 'document'; readonly sessionId: string; readonly grant: string; readonly payload: unknown }
+  | {
+    readonly action: 'native-message-scope'
+    readonly sessionId: string
+    readonly grant: string
+    readonly payload: unknown
+  }
   | { readonly action: 'platform-tasks'; readonly sessionId: string; readonly grant: string; readonly payload: unknown }
   | { readonly action: 'artifact'; readonly sessionId: string; readonly grant: string; readonly payload: unknown }
 
@@ -100,6 +106,7 @@ export class OwnerAdapterSessions {
       readonly isTransitionRead?: (payload: unknown, rendererId: string, signal: AbortSignal) => boolean
       readonly document?: (payload: unknown, context: OwnerAdapterDocumentContext) => Promise<unknown>
       readonly platformTasks?: (payload: unknown, context: OwnerAdapterManagementContext) => Promise<unknown>
+      readonly nativeMessageScope?: (payload: unknown, context: OwnerAdapterManagementContext) => Promise<boolean>
       readonly modelServicesRead?: () => Promise<unknown>
       /** Owner-held Marketplace projection; never supplied by the renderer. */
       readonly certifiedSnapshot?: () => Promise<unknown> | unknown
@@ -349,6 +356,10 @@ export class OwnerAdapterSessions {
     { readonly available: true; readonly value: unknown } | { readonly available: false }
   > {
     return await this.invoke(sessionId, grant, payload, this.input.platformTasks)
+  }
+
+  async requestNativeMessageScope(sessionId: string, grant: string, payload: unknown) {
+    return await this.invoke(sessionId, grant, payload, this.input.nativeMessageScope)
   }
 
   /** Read only the owner's redacted shared model-service snapshot. */

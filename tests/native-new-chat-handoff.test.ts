@@ -143,6 +143,12 @@ it('retains a remote new-draft operation for the returned thread and rejects ano
   h.setLive(scope)
   try {
     await h.channel.selectionRead({ scope, effective: { providerId: 'provider-b', model: 'model-b' } })
+    for (const intent of ['unknown-submission', 'edit-retry'] as const) {
+      await expect(h.channel.submissionPrepare({
+        scope,
+        action: { operationId: 'unclassified', operationGeneration: 1, intent },
+      })).resolves.toMatchObject({ status: 'reject', reason: 'unsupported-submission-intent' })
+    }
     const grant = await h.channel.submissionPrepare({
       scope,
       action: { operationId: 'draft-operation', operationGeneration: 1, intent: 'ordinary-send' },

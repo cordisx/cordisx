@@ -5,7 +5,7 @@ const blocked = () => Object.assign(new Error('Native continuation pending'), { 
 
 /** Serialize a checkpoint authorization with the owning profile until its native write completes. */
 export function createNativeIntermediaryWriter(input) {
-  return async (stream, value, logicalLease, logicalSourceThreadId) => {
+  return async (stream, value, logicalLease, logicalSourceThreadId, beforeWrite) => {
     if (stream.destroyed) throw new Error('Native transport is closed')
     const native = stream === input.nativeStream()
     let message, handoffLease, entered = false, writing = false
@@ -53,6 +53,11 @@ export function createNativeIntermediaryWriter(input) {
             }
             if (approval?.state !== 'authorized' || approval.lease !== handoffLease) throw blocked()
           }
+        }
+        if (beforeWrite && !await beforeWrite()) {
+          throw Object.assign(new Error('Delegated Send admission expired before dispatch'), {
+            code: 'DELEGATED_SEND_NOT_WRITTEN',
+          })
         }
         if (message) input.issued(message)
       } else if (stream === input.desktopStream && input.rejected) {

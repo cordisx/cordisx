@@ -1,3 +1,64 @@
+import {
+  isNativeSendFailureCode,
+  type NativeSendFailureCode,
+  nativeSendFailureCode,
+  nativeSendFailureCodes,
+} from './native-send-failure.js'
+
+export { isNativeSendFailureCode, type NativeSendFailureCode, nativeSendFailureCode, nativeSendFailureCodes }
+
+const ZH_NATIVE_SEND_FAILURES: Readonly<Record<NativeSendFailureCode, string>> = {
+  'CX-SEND-INTENT':
+    '未发出：无法识别或暂不支持当前入口的提交方式。请核对当前输入内容，改用常规发送入口。（CX-SEND-INTENT）',
+  'CX-SEND-BUSY': '已有发送或切换正在进行，请稍候，无需重复点击。（CX-SEND-BUSY）',
+  'CX-SEND-READ-TIMEOUT': '读取模型状态超时，请检查当前会话与模型服务状态后再试。（CX-SEND-READ-TIMEOUT）',
+  'CX-SEND-PROJECTION': '路由或模型状态尚未就绪，请检查或刷新模型服务状态后再试。（CX-SEND-PROJECTION）',
+  'CX-SEND-CONTROLS': '消息未发送，输入框当前的模型设置已不匹配或无法读取，请核对后重试。（CX-SEND-CONTROLS）',
+  'CX-SEND-SCOPE': '当前会话或输入框已改变，请确认所在对话后再提交。（CX-SEND-SCOPE）',
+  'CX-SEND-MODEL':
+    '未发出：当前有效模型、推理强度或控件状态与本次提交不一致。请核对模型与推理强度设置后再提交。（CX-SEND-MODEL）',
+  'CX-SEND-SYNC': '本地显示与运行时状态尚未同步一致，请核对当前模型选择或刷新状态后再试。（CX-SEND-SYNC）',
+  'CX-SEND-ADMISSION':
+    '未发出：本次发送凭证已过期，或与当前会话或模型上下文不再一致。请核对当前状态后再提交。（CX-SEND-ADMISSION）',
+  'CX-SEND-EXACT-AUTH':
+    '未发出：Host 未能将本次提交关联到当前会话的发送上下文。请按此错误码查看 Host 日志，或先检查当前会话与连接状态。（CX-SEND-EXACT-AUTH）',
+  'CX-SEND-CONFIRM': '运行时切换待核对，结果尚未确认，请先检查会话状态，不要自动重发。（CX-SEND-CONFIRM）',
+  'CX-SEND-SWITCH': '未发出：当前会话不支持所选切换。请选回原服务，或另开新对话使用目标服务。（CX-SEND-SWITCH）',
+  'CX-SEND-UNKNOWN': '根据当前记录无法确认本次操作结果，请先核对当前会话状态，不要自动重试。（CX-SEND-UNKNOWN）',
+  'CX-SEND-PROVIDER':
+    '未发出：目标运行时或模型服务准备失败，当前输入未派发。请检查服务与运行时状态后再试。（CX-SEND-PROVIDER）',
+}
+
+const EN_NATIVE_SEND_FAILURES: Readonly<Record<NativeSendFailureCode, string>> = {
+  'CX-SEND-INTENT':
+    'Not sent: the submission mode for this entry point could not be identified or is not supported. Check your current text and use the standard send entry. (CX-SEND-INTENT)',
+  'CX-SEND-BUSY': 'Another send or switch is already in progress. Please wait without clicking again. (CX-SEND-BUSY)',
+  'CX-SEND-READ-TIMEOUT':
+    'Timed out reading model status. Check the current conversation and model service status before trying again. (CX-SEND-READ-TIMEOUT)',
+  'CX-SEND-PROJECTION':
+    'Routing or model state is not ready. Check or refresh model service status before trying again. (CX-SEND-PROJECTION)',
+  'CX-SEND-CONTROLS':
+    "Message not sent because the composer's current model settings no longer match or could not be read. Check the current settings and try again. (CX-SEND-CONTROLS)",
+  'CX-SEND-SCOPE':
+    'The active conversation or composer changed. Confirm you are in the intended chat before submitting. (CX-SEND-SCOPE)',
+  'CX-SEND-MODEL':
+    'Not sent: the effective model, reasoning effort, or control state did not match this submission. Verify the model and reasoning effort settings before submitting. (CX-SEND-MODEL)',
+  'CX-SEND-SYNC':
+    'Local selection is not in sync with the runtime state. Check the selected model or refresh status before trying again. (CX-SEND-SYNC)',
+  'CX-SEND-ADMISSION':
+    'Not sent: this send ticket expired or no longer matches the current conversation or model context. Check the current state before submitting. (CX-SEND-ADMISSION)',
+  'CX-SEND-EXACT-AUTH':
+    'Not sent: the Host could not correlate this submission with the current conversation send context. Check the Host log with this code or inspect the current conversation and connection status. (CX-SEND-EXACT-AUTH)',
+  'CX-SEND-CONFIRM':
+    'Runtime switch needs verification and its outcome is unconfirmed. Check the conversation state first and do not resend automatically. (CX-SEND-CONFIRM)',
+  'CX-SEND-SWITCH':
+    'Not sent: this conversation does not support the selected switch. Reselect the current service, or start a separate conversation for the target service. (CX-SEND-SWITCH)',
+  'CX-SEND-UNKNOWN':
+    'The outcome could not be confirmed from current records. Check the conversation state first and do not retry automatically. (CX-SEND-UNKNOWN)',
+  'CX-SEND-PROVIDER':
+    'Not sent: failed to prepare the target runtime or model service; your input was not dispatched. Check the service and runtime status before trying again. (CX-SEND-PROVIDER)',
+}
+
 export function modelProviderCopy(locale: string) {
   return locale.startsWith('zh')
     ? {
@@ -34,12 +95,11 @@ export function modelProviderCopy(locale: string) {
       choose: '选择模型',
       back: '返回服务列表',
       actions: '服务操作',
-      unsupportedIntent: '当前操作暂不支持切换模型服务。请使用普通发送，或选回当前服务。',
-      submitRejected: '此次发送未执行，模型服务状态已变化，请重试。',
-      switchUnsupported:
-        '当前 Codex 无法在这个对话中切换模型服务。原对话和草稿已保留，请选回当前服务继续，或在新对话使用目标服务。',
-      switchReconciliation:
-        '模型服务切换结果尚未确认，草稿已保留。请先检查原对话和可能出现的新对话，也可通过本地管理命令查看切换状态；确认结果前不要重复切换。',
+      unsupportedIntent: ZH_NATIVE_SEND_FAILURES['CX-SEND-INTENT'],
+      submitRejected: ZH_NATIVE_SEND_FAILURES['CX-SEND-UNKNOWN'],
+      switchUnsupported: ZH_NATIVE_SEND_FAILURES['CX-SEND-SWITCH'],
+      switchReconciliation: ZH_NATIVE_SEND_FAILURES['CX-SEND-CONFIRM'],
+      nativeSendFailures: ZH_NATIVE_SEND_FAILURES,
       switching: '正在切换模型服务…',
       accepted: '正在同步模型服务…',
       switched: '模型服务已切换',
@@ -85,13 +145,11 @@ export function modelProviderCopy(locale: string) {
       choose: 'Choose model',
       back: 'Back to providers',
       actions: 'Service actions',
-      unsupportedIntent:
-        'This action does not support switching model services yet. Use Send or select the current service.',
-      submitRejected: 'Send was not run because the model service state changed. Try again.',
-      switchUnsupported:
-        'This Codex cannot change the model service for this conversation. The conversation and draft are preserved. Select the current service to continue, or use the target service in a new conversation.',
-      switchReconciliation:
-        'The model service switch outcome is unconfirmed. Your draft is preserved. Check the original and any new conversation, or inspect the switch with the local management command, before trying again.',
+      unsupportedIntent: EN_NATIVE_SEND_FAILURES['CX-SEND-INTENT'],
+      submitRejected: EN_NATIVE_SEND_FAILURES['CX-SEND-UNKNOWN'],
+      switchUnsupported: EN_NATIVE_SEND_FAILURES['CX-SEND-SWITCH'],
+      switchReconciliation: EN_NATIVE_SEND_FAILURES['CX-SEND-CONFIRM'],
+      nativeSendFailures: EN_NATIVE_SEND_FAILURES,
       switching: 'Switching model service…',
       accepted: 'Synchronizing model service…',
       switched: 'Model service switched',
@@ -105,23 +163,21 @@ export function modelProviderCopy(locale: string) {
     }
 }
 
-export function nativeSubmissionFeedback(copy: ReturnType<typeof modelProviderCopy>, reason?: string): string {
-  return reason === 'unsupported-submission-intent'
-    ? copy.unsupportedIntent
-    : reason === 'provider-switch-unsupported'
-    ? copy.switchUnsupported
-    : reason === 'provider-switch-reconciliation-required'
-    ? copy.switchReconciliation
-    : copy.submitRejected
+export function nativeSubmissionFeedback(copy: ReturnType<typeof modelProviderCopy>, reason?: unknown): string {
+  return copy.nativeSendFailures[nativeSendFailureCode(reason)]
 }
 
 export function clearNativeSubmissionFeedback(
   copy: ReturnType<typeof modelProviderCopy>,
-  current?: string,
+  current?: string | undefined,
 ): string | undefined {
-  return [copy.unsupportedIntent, copy.submitRejected, copy.switchUnsupported, copy.switchReconciliation].includes(
-      current ?? '',
-    )
-    ? undefined
-    : current
+  if (!current) return current
+  const known = new Set<string>([
+    ...Object.values(copy.nativeSendFailures),
+    copy.unsupportedIntent,
+    copy.submitRejected,
+    copy.switchUnsupported,
+    copy.switchReconciliation,
+  ])
+  return known.has(current) ? undefined : current
 }

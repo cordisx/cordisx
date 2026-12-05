@@ -1,3 +1,5 @@
+import { NativeDelegatedCalls } from './native-delegated-tool-call.js'
+import type { NativeUnmarkedProviderGuard } from './native-remote-provider-source.js'
 import { bindDiagnostic, diagnosticError } from '../diagnostics/context.js'
 import { projectDiagnostic } from '../diagnostics/journal.js'
 import { randomBytes, randomUUID } from 'node:crypto'
@@ -23,7 +25,6 @@ import { MAX_LINE, processId, record, rejectionReason, requestId, TIMEOUT, valid
 import { callConfiguredProvider, type ConfiguredProviderPreparation } from './native-configured-recovery.js'
 import { nativeAccountBridge } from '../../assets/launcher/native-owner-account.mjs'
 import { createNativeSessionListeners } from './native-session-listeners.js'
-import type { NativeBridgeMethod } from './native-bridge-methods.js'
 import { nativeQueueControl } from './native-queue-control.js'
 import type { NativeSubmissionControlServer } from './native-submission-control-contracts.js'
 export type { NativeSubmissionControlServer } from './native-submission-control-contracts.js'
@@ -56,7 +57,9 @@ export async function startNativeSubmissionControlServer(
     | undefined
   let prepareConfigured: ConfiguredProviderPreparation | undefined
   let readManagedModelList: ((input: NativeManagedModelListRequest) => Promise<unknown | undefined>) | undefined
-  let unmarkedGuard: ((input: { threadId?: string; providerId?: string }) => Promise<boolean>) | undefined
+  const delegatedCalls = new NativeDelegatedCalls()
+  let delegatedScope: Parameters<NativeSubmissionControlServer['bindDelegatedScope']>[0] | undefined
+  let unmarkedGuard: NativeUnmarkedProviderGuard | undefined
   let controller: NativeSubmissionController | undefined
   const queueControl = nativeQueueControl()
   let taskRouting: NativeAgentTaskRouting | undefined
@@ -432,21 +435,36 @@ export async function startNativeSubmissionControlServer(
         }
         return
       }
-      if (value.type === 'unmarked-provider') {
+      if (value.type === 'unmarked-provider' || value.type === 'delegated-scope') {
         if (
-          !authenticated || active >= 32 || (value.threadId !== undefined && !valid(value.threadId))
+          !authenticated || value.type === 'delegated-scope' && !peerReady || active >= 32
+          || (value.threadId !== undefined && !valid(value.threadId))
           || (value.providerId !== undefined && !valid(value.providerId, 128))
         ) throw new Error('Control unavailable')
         active++
         activeIds.add(value.id)
         try {
-          const allowed = await unmarkedGuard?.({
-            ...(typeof value.threadId === 'string' ? { threadId: value.threadId } : {}),
-            ...(typeof value.providerId === 'string' ? { providerId: value.providerId } : {}),
-          }) ?? true
-          await write(socket, { id: value.id, ok: true, value: allowed })
+          const allowed = value.type === 'delegated-scope'
+            ? valid(value.threadId, 512) && valid(value.providerId, 128)
+              && valid(value.source, 512) && valid(value.turn, 512)
+              && (value.checkRef === undefined || delegatedCalls.current(value))
+              && (value.model === undefined || valid(value.model, 512))
+              && await delegatedScope?.({
+                threadId: String(value.threadId),
+                providerId: String(value.providerId),
+                source: String(value.source),
+                turn: String(value.turn),
+                ...(value.model === undefined ? {} : { model: String(value.model) }),
+              })
+            : await unmarkedGuard?.({
+              ...(typeof value.threadId === 'string' ? { threadId: value.threadId } : {}),
+              ...(typeof value.providerId === 'string' ? { providerId: value.providerId } : {}),
+            }) ?? true
+          const current = value.type !== 'delegated-scope' || value.checkRef === undefined
+            || delegatedCalls.current(value)
+          await write(socket, { id: value.id, ok: true, value: current && allowed })
         } catch {
-          await write(socket, { id: value.id, ok: true, value: false })
+          await write(socket, { id: value.id, ok: true, value: 'provider-unavailable' })
         } finally {
           active--
           activeIds.delete(value.id)
@@ -752,6 +770,15 @@ export async function startNativeSubmissionControlServer(
     await rm(directory, { recursive: true, force: true })
     throw error
   }
+  const nativeRequest: NativeSubmissionControlServer['nativeRequest'] = async (
+    method,
+    params,
+    configuredProviderOverrides,
+    logicalFenceLease,
+  ) => {
+    if (logicalFenceLease !== undefined && !valid(logicalFenceLease, 256)) throw new Error('Invalid native lease')
+    return await callPeer({ type: 'native-request', method, params, configuredProviderOverrides, logicalFenceLease })
+  }
   return Object.freeze({
     socketPath,
     nonce,
@@ -865,14 +892,18 @@ export async function startNativeSubmissionControlServer(
       if (!value || !valid(value.destinationLease, 256)) throw new Error('Native destination unavailable')
       return { result: value.result, destinationLease: value.destinationLease as string }
     },
-    async nativeRequest(
-      method: NativeBridgeMethod,
-      params: Readonly<Record<string, unknown>>,
-      configuredProviderOverrides?: Readonly<Record<string, unknown>>,
-      logicalFenceLease?: string,
-    ) {
-      if (logicalFenceLease !== undefined && !valid(logicalFenceLease, 256)) throw new Error('Invalid native lease')
-      return await callPeer({ type: 'native-request', method, params, configuredProviderOverrides, logicalFenceLease })
+    nativeRequest,
+    delegatedSessionRequest: async (...args: Parameters<NativeSubmissionControlServer['nativeRequest']>) => {
+      const [method, params, configuredProviderOverrides, logicalFenceLease] = args
+      if (method !== 'turn/start' && method !== 'turn/steer') return await nativeRequest(...args)
+      if (configuredProviderOverrides !== undefined || logicalFenceLease !== undefined) {
+        throw new Error('Delegated turn requires the current provider admission path')
+      }
+      return await delegatedCalls.send(
+        method,
+        params,
+        witness => callPeer({ type: 'native-delegated-turn', method, params, witness }),
+      )
     },
     ...nativeAccountBridge(callPeer),
     bindChatExecution(value: ChatExecutionPreferences) {
@@ -895,7 +926,11 @@ export async function startNativeSubmissionControlServer(
     respondNativeApproval(input: Record<string, unknown>) {
       return callPeer({ ...input, type: 'native-approval-response' })
     },
-    bindUnmarkedProviderGuard(value: (input: { threadId?: string; providerId?: string }) => Promise<boolean>) {
+    bindDelegatedScope(check: Parameters<NativeSubmissionControlServer['bindDelegatedScope']>[0]) {
+      if (delegatedScope) throw new Error('Delegated scope already bound')
+      delegatedScope = check
+    },
+    bindUnmarkedProviderGuard(value: NativeUnmarkedProviderGuard) {
       unmarkedGuard = value
     },
     bindSourceConfigurationReader(value: NonNullable<typeof sourceConfiguration>) {

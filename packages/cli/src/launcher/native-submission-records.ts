@@ -102,3 +102,18 @@ export function bindingKey(threadId: string): string {
   if (!validText(threadId, 512)) throw new Error('native thread binding is invalid')
   return threadId
 }
+
+/** Exact send grants and user-facing confirmations expire independently. */
+export function nativeOperationLifetimes(
+  options: { readonly operationTtlMs?: number; readonly confirmationTtlMs?: number },
+) {
+  const operationTtlMs = options.operationTtlMs ?? 120_000
+  const confirmationTtlMs = options.confirmationTtlMs ?? 300_000
+  if (!Number.isSafeInteger(operationTtlMs) || operationTtlMs < 1 || operationTtlMs > 600_000) {
+    throw new Error('native submission operation TTL is invalid')
+  }
+  if (!Number.isSafeInteger(confirmationTtlMs) || confirmationTtlMs < 1 || confirmationTtlMs > 3_600_000) {
+    throw new Error('native submission confirmation TTL is invalid')
+  }
+  return { operationTtlMs, confirmationTtlMs }
+}

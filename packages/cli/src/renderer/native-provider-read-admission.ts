@@ -2,6 +2,7 @@ import {
   type NativeSubmissionOrchestratorDescriptor,
   normalizeNativeSubmissionAction,
 } from './adapter/native-submission-action-normalizer.js'
+import type { NativeSendFailureCode } from './native-send-failure.js'
 import { logComposerTiming } from './native-composer-diagnostics.js'
 import type { NativeModelSelectionControl } from './adapter/native-model-provider-seat.js'
 import type {
@@ -62,12 +63,23 @@ interface ReadAdmissionOptions {
   hasNextSend(): boolean
   submit(descriptor: NativeSubmissionOrchestratorDescriptor): Promise<NativeSubmitHookResult>
   cancelToken(scope: NativeSubmissionScope, token: string): Promise<void>
-  notice(): void
+  refuse(
+    reason: NativeSendFailureCode,
+    descriptor: NativeSubmissionOrchestratorDescriptor,
+    visible: boolean,
+  ): NativeSubmitHookResult
 }
 
-/** Wait for an already-running read only; never repeat a submission or provider mutation. */
+interface WaitingAdmission {
+  cancelled: boolean
+  preparing: boolean
+  verifiedGeneration?: number
+  cancel(): void
+}
+
+/** Wait only for existing reads. Preparation and native submission remain single-use. */
 export class NativeProviderReadAdmission {
-  private current: { cancelled: boolean; preparing: boolean; cancel(): void } | undefined
+  private current: WaitingAdmission | undefined
 
   private readonly backgroundReads = new Set<NativeSelectionOperation>()
 
@@ -97,6 +109,57 @@ export class NativeProviderReadAdmission {
         this.backgroundReads.delete(operation)
         finish(complete)
       },
+    }
+  }
+
+  /** A focus read can start after Host prepare. Recheck the same selection before using its grant. */
+  async recheckPrepared(
+    before: MutableNativeSubmitAuthority,
+    lifetime: number,
+    revision: number,
+    originalGeneration: number,
+    read: () => Promise<NativeProviderSelectionProjection>,
+  ): Promise<number | NativeSendFailureCode> {
+    const generation = this.options.generation()
+    if (generation === originalGeneration) return generation
+    const owner = this.current
+    const inScope = () => this.options.scopeCurrent(before.scope, lifetime)
+    const operations = () => this.operations().filter(op => sameNativeSubmissionScope(op.scope, before.scope))
+    const reads = operations()
+    if (reads.some(op => !op.read || !op.settled)) return 'CX-SEND-BUSY'
+    let timedOut = false
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const verify = async (): Promise<number | NativeSendFailureCode> => {
+      const settled = await Promise.all(reads.map(op => op.settled))
+      if (timedOut) return 'CX-SEND-READ-TIMEOUT'
+      if (!inScope()) return 'CX-SEND-SCOPE'
+      if (settled.includes(false) || generation !== this.options.generation()) return 'CX-SEND-PROJECTION'
+      if (operations().length) return 'CX-SEND-BUSY'
+      const observed = await read()
+      if (!inScope()) return 'CX-SEND-SCOPE'
+      const current = this.options.projection()
+      return !timedOut && generation === this.options.generation() && observed.available && current.available
+          && observed.revision === revision && current.revision === revision && observed.pending === undefined
+          && observed.pendingProviderIntent === undefined && observed.effective !== undefined
+          && observed.effective.providerId === current.effective?.providerId
+          && observed.effective.model === current.effective.model
+        ? generation
+        : 'CX-SEND-PROJECTION'
+    }
+    try {
+      const result = await Promise.race([
+        verify().catch(() => 'CX-SEND-PROJECTION' as const),
+        new Promise<'CX-SEND-READ-TIMEOUT'>(resolve => {
+          timer = setTimeout(() => {
+            timedOut = true
+            resolve('CX-SEND-READ-TIMEOUT')
+          }, 2_000)
+        }),
+      ])
+      if (typeof result === 'number' && owner?.preparing && this.current === owner) owner.verifiedGeneration = result
+      return result
+    } finally {
+      if (timer !== undefined) clearTimeout(timer)
     }
   }
 
@@ -140,28 +203,37 @@ export class NativeProviderReadAdmission {
     const cancelled = new Promise<'cancelled'>(resolve => {
       cancel = () => resolve('cancelled')
     })
-    const admission = { cancel, cancelled: false, preparing: false }
+    const admission: WaitingAdmission = { cancel, cancelled: false, preparing: false }
     this.current = admission
     let timer: ReturnType<typeof setTimeout> | undefined
-    const unchanged = (): boolean => {
+    const changed = (): NativeSendFailureCode | undefined => {
       const after = this.options.authority()
       const current = this.options.projection()
-      return this.current === admission && !admission.cancelled && this.options.scopeCurrent(before.scope, lifetime)
-        && this.options.generation() === generation && after.idle === before.idle
-        && !this.operations().some(operation => sameNativeSubmissionScope(operation.scope, before.scope))
-        && !this.options.unsynchronized(before.scope.threadId!) && current.available
-        && current.revision === projection.revision && current.pending === undefined
-        && current.pendingProviderIntent === undefined && !this.options.intentUnacknowledged()
-        && !this.options.hasNextSend()
-        && after.reasoningEffort === before.reasoningEffort && after.serviceTier === before.serviceTier
-        && after.nativeControlSignature === before.nativeControlSignature
-        && current.effective?.providerId === target.providerId && current.effective.model === target.model
-        && after.effective?.providerId === target.providerId && after.effective.model === target.model
+      if (this.current !== admission || admission.cancelled || !this.options.scopeCurrent(before.scope, lifetime)) {
+        return 'CX-SEND-SCOPE'
+      }
+      if (this.options.unsynchronized(before.scope.threadId!)) return 'CX-SEND-SYNC'
+      if (
+        after.idle !== before.idle || this.operations().some(op => sameNativeSubmissionScope(op.scope, before.scope))
+      ) {
+        return 'CX-SEND-BUSY'
+      }
+      if (
+        this.options.generation() !== (admission.verifiedGeneration ?? generation) || !current.available
+        || current.revision !== projection.revision
+        || current.pending !== undefined || current.pendingProviderIntent !== undefined
+        || this.options.intentUnacknowledged() || this.options.hasNextSend()
+      ) return 'CX-SEND-PROJECTION'
+      if (after.nativeControlSignature !== before.nativeControlSignature) return 'CX-SEND-CONTROLS'
+      if (
+        after.reasoningEffort !== before.reasoningEffort || after.serviceTier !== before.serviceTier
+        || current.effective?.providerId !== target.providerId || current.effective.model !== target.model
+        || after.effective?.providerId !== target.providerId || after.effective.model !== target.model
+      ) return 'CX-SEND-MODEL'
+      return undefined
     }
-    const reject = (): NativeSubmitHookResult => {
-      if (this.options.scopeCurrent(before.scope, lifetime)) this.options.notice()
-      return { allow: false }
-    }
+    const reject = (reason: NativeSendFailureCode) =>
+      this.options.refuse(reason, descriptor, this.options.scopeCurrent(before.scope, lifetime))
     logComposerTiming('submission/read-wait', 'pending', startedAt)
     try {
       const outcome = await Promise.race([
@@ -173,26 +245,29 @@ export class NativeProviderReadAdmission {
         }),
         cancelled,
       ])
-      if (outcome !== 'ready' || !unchanged()) {
+      const failure = outcome === 'timeout' ? 'CX-SEND-READ-TIMEOUT' : outcome === 'cancelled'
+        ? 'CX-SEND-SCOPE'
+        : outcome === 'failed'
+        ? 'CX-SEND-PROJECTION'
+        : changed()
+      if (failure) {
         const state = outcome === 'timeout'
           ? 'timeout'
-          : outcome === 'cancelled'
-          ? 'stale'
-          : outcome === 'failed' || !this.options.projection().available
-              || this.options.unsynchronized(before.scope.threadId!)
+          : outcome === 'failed' || !this.options.projection().available || failure === 'CX-SEND-SYNC'
           ? 'failed'
           : 'stale'
         logComposerTiming('submission/read-wait', state, startedAt)
-        return reject()
+        return reject(failure)
       }
       logComposerTiming('submission/read-wait', 'ready', startedAt)
       admission.preparing = true
       const result = await this.options.submit(descriptor)
-      if (result.allow && !unchanged()) {
+      const stale = result.allow && changed()
+      if (stale && result.allow) {
         const token = result.operationToken ?? result.queueAdmission
         if (token) await this.options.cancelToken(before.scope, token)
         logComposerTiming('submission/read-wait', 'stale', startedAt)
-        return reject()
+        return reject(stale)
       }
       return result
     } finally {

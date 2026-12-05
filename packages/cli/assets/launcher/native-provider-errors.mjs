@@ -21,3 +21,26 @@ export function missingManagedProvider(message) {
   )
   return match?.[1]
 }
+
+/** Only a refusal constructed here may claim the intermediary rejected before dispatch. */
+export function unmarkedAdmissionError(result) {
+  if (result === true) return undefined
+  return result === false ? 'CX-SEND-EXACT-AUTH' : 'CX-SEND-PROVIDER'
+}
+
+const admissionMessages = {
+  'CX-SEND-PROVIDER': 'Not sent: the Host could not check the current provider or connection.',
+  'CX-SEND-EXACT-AUTH':
+    'Not sent: the Host could not associate this submission with the current managed-provider send context. Check the Host diagnostics for this code.',
+  'CX-SEND-ADMISSION': 'Managed first turn is missing its Send association. Original request was not sent.',
+}
+
+export function nativeAdmissionError(code) {
+  if (!Object.hasOwn(admissionMessages, code)) throw new Error('Invalid native admission error')
+  return { code: -32000, message: `${admissionMessages[code]} (${code})`, data: { code } }
+}
+
+export function nativeAdmissionErrorCode(error) {
+  const code = error?.data?.code
+  return error?.code === -32000 && typeof code === 'string' && Object.hasOwn(admissionMessages, code) ? code : undefined
+}

@@ -3,6 +3,8 @@ import type { StartupProviderAdmission } from './startup-provider-admission.js'
 import { parseModelReasoningCapabilities } from '../model-reasoning-capabilities.js'
 import { callerThreadId } from './agent-bridge-context.js'
 import { dispatchCodexSettings } from './codex-settings-dispatch.js'
+import { withNativeToolCall } from './native-delegated-tool-call.js'
+import { AttachedCodexMessages } from './attached-codex-messages.js'
 import { dispatchUnifiedSession } from './unified-session-dispatch.js'
 import type { SessionNativeOperations } from './session-native-operations.js'
 import { bridgeFailure } from './agent-bridge-contract.js'
@@ -44,6 +46,7 @@ export interface NativeAgentModelsAuthority {
   commit(input: Selection): void
   release(threadId: string): void
   createTask?(input: unknown, metadata: unknown): Promise<unknown>
+  readonly attachedCodexMessages?: import('./attached-codex-messages.js').NativeMessageScopeCheck | undefined
   /** Cross-app session tools through the CordisX agent bridge; `app` names the target. */
   sessions?(app: SessionApp, operation: SessionOperation, input: unknown, metadata?: unknown): Promise<unknown>
   /** Exact-turn control on this Desktop's native connection; never resumes a target. */
@@ -79,6 +82,12 @@ const text = (value: unknown, max = 512): value is string =>
 
 /** Uses the UI's admitted catalog and credential leases; tool callers never supply a connection or secret. */
 export function createNativeAgentModelsHandler(authority: NativeAgentModelsAuthority) {
+  const attached = authority.attachedCodexMessages
+    && new AttachedCodexMessages(
+      (operation, args, metadata, beforeEffect) =>
+        dispatchUnifiedSession(authority, operation, args, metadata, beforeEffect, async () => undefined),
+      authority.attachedCodexMessages,
+    )
   return async (
     operation: unknown,
     input: unknown,
@@ -125,6 +134,7 @@ export function createNativeAgentModelsHandler(authority: NativeAgentModelsAutho
         metadata,
         beforeEffect,
         selection => createNativeAgentModelsHandler(authority)('select', selection, metadata, beforeEffect),
+        authority.attachedCodexMessages,
       )
     }
     const supplemental = await dispatchCodexSettings(authority, operation, input, metadata)
@@ -190,6 +200,9 @@ export function createNativeAgentModelsHandler(authority: NativeAgentModelsAutho
         }
         const guarded = await authority.sessionExecutionGuard?.(args, metadata)
         if (guarded !== undefined) return guarded
+      }
+      if (attached && app === 'codex' && (session === 'send_message' || session === 'check_operation')) {
+        return await attached.call(session, args, metadata, beforeEffect)
       }
       if (authority.sessions === undefined) {
         return bridgeFailure('agent-bridge-unavailable', {
@@ -355,7 +368,15 @@ export async function startNativeAgentModelsServer() {
         try {
           const request = object(JSON.parse(buffer.slice(0, newline)))
           if (closed || !handler || request?.token !== token) throw new Error('unavailable')
-          const value = await handler(request.operation, request.input, request.metadata)
+          const dispatch = handler
+          const socketLive = () => !closed && !socket.destroyed && dispatch === handler
+          const value = await withNativeToolCall(
+            request.operation,
+            request.input,
+            request.metadata,
+            socketLive,
+            () => dispatch(request.operation, request.input, request.metadata, async () => socketLive()),
+          )
           if (closed) throw new Error('unavailable')
           const response = JSON.stringify({ ok: true, value })
           if (Buffer.byteLength(response) > 8 * 1024 * 1024) throw new Error('too-large')

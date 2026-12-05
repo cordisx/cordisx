@@ -1,3 +1,5 @@
+import { bindDelegatedProviderStamp } from './native-delegated-binding.js'
+import type { NativeMessageScopeCheck } from './attached-codex-messages.js'
 import { createHash } from 'node:crypto'
 import { NativeQueueAuthority } from '../../assets/launcher/native-queue-authority.mjs'
 import type { NativeSubmissionCdpAuthority } from './native-submission-cdp-channel.js'
@@ -13,6 +15,7 @@ interface QueueLease {
 }
 
 export function nativeRemoteQueueComposition(input: {
+  readonly attachedCodexMessages?: NativeMessageScopeCheck | undefined
   readonly directory: string
   readonly remote: RemoteTerminalProviderClient
   readonly cdp: NativeSubmissionCdpAuthority
@@ -24,6 +27,7 @@ export function nativeRemoteQueueComposition(input: {
   const { remote, cdp, control } = input
   const sameOwner = (left: { id: string; generation: string } | undefined, right: { id: string; generation: string }) =>
     left?.id === right.id && left.generation === right.generation
+  if (input.attachedCodexMessages) bindDelegatedProviderStamp(input)
   const authority = new NativeQueueAuthority<NativeSubmissionScope, QueueLease>({
     directory: input.directory,
     dependencies: {

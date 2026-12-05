@@ -98,6 +98,12 @@ export class RemoteTerminalProviderClient {
   }
   catalog = async () => this.#providers
   owns = (providerId: string) => this.#known.has(providerId)
+  matchesOwner = (owner: NonNullable<ExistingTerminalProviderSource['expectedOwner']>) => {
+    const pinned = this.#verifiedOwner
+    return !this.#closed && !this.#suspended && this.#state === 'available' && !!pinned
+      && pinned.pid === owner.pid && pinned.processStartedAt === owner.processStartedAt
+      && pinned.generation === owner.generation
+  }
   /** A queue must be pinned to an attested owner and current catalog, not a lease ID. */
   queueOwner = (selection: { providerId: string; model: string }) => {
     const pinned = this.#verifiedOwner

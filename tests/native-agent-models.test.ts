@@ -76,6 +76,23 @@ describe('Agent model-provider tools', () => {
     })
   })
 
+  it('preserves the Channel-owned send route in an attached Desktop', async () => {
+    const attached = vi.fn(async () => false)
+    const channel = vi.fn(async () => ({ status: 'rejected', reason: 'channel-owner-retired' }))
+    const handler = createNativeAgentModelsHandler({
+      ...fixture().authority,
+      attachedCodexMessages: attached,
+      sessionTurnGuard: async () => ({ code: 'CHANNEL_SESSION_TURN_CONTROL_UNAVAILABLE' }),
+      channel,
+      channelCodexSessionTools: async () => undefined,
+    })
+    const args = { runtime: 'codex', mode: 'start', sessionId: 'target', operationId: 'operation' }
+    expect(await handler('unified-session:send', args, { 'openai/threadId': 'bound' }))
+      .toMatchObject({ status: 'rejected', reason: 'channel-owner-retired' })
+    expect(channel).toHaveBeenCalledOnce()
+    expect(attached).not.toHaveBeenCalled()
+  })
+
   it('checks source authority before forwarding explicit session execution settings', async () => {
     const f = fixture(), sessions = vi.fn(async () => ({ status: 'started' }))
     const guard = vi.fn(async (_input: unknown, metadata: unknown) =>

@@ -7,7 +7,7 @@ type Trace = {
   emit: ReturnType<typeof bindDiagnostic>
   requestRef: string
   threadRef: string
-  method: 'turn/start' | 'turn/steer' | 'thread/queue/add'
+  method: 'turn/start' | 'turn/steer' | 'thread/queue/add' | 'unknown'
   started: number
 }
 const active = new AsyncLocalStorage<Trace>()
@@ -49,7 +49,13 @@ export function traceNativeHostPrepare<T>(
       emit: bindDiagnostic(),
       requestRef: randomUUID(),
       threadRef: diagnosticRef(scope.threadId),
-      method: intent === 'steer' ? 'turn/steer' : intent === 'queue' ? 'thread/queue/add' : 'turn/start',
+      method: intent === 'steer'
+        ? 'turn/steer'
+        : intent === 'queue'
+        ? 'thread/queue/add'
+        : intent === 'ordinary-send'
+        ? 'turn/start'
+        : 'unknown',
       started: performance.now(),
     }
   } catch {

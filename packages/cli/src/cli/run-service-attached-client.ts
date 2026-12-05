@@ -206,6 +206,11 @@ export async function runServiceAttachedClient(
         {
           ...catalog,
           nativeClientScope: { homeDir, profileId: selection.profileId },
+          attachedCodexMessages: async (scope, matchesOwner) => {
+            const owner = currentOwner
+            const current = () => !!owner && currentOwner === owner && (matchesOwner?.(owner.ownerIdentity) ?? true)
+            return !!owner && current() && await owner.nativeMessageScope(scope) && current()
+          },
           ownerModelServicesRead: async () =>
             await currentOwner?.modelServicesRead()
               ?? { status: 'rejected' as const, code: 'unavailable' as const },

@@ -297,6 +297,7 @@ export interface NativeSubmissionController {
       serviceFingerprint: string
     }>,
   ): Promise<boolean>
+  boundRemoteIdentity(threadId: string, providerId: string): Readonly<{ model: string; generation: string }> | undefined
   /** Borrow a thread's existing remote lease without taking ownership of its lifetime. */
   borrowRemoteQueueLease(input: Readonly<{ threadId: string; providerId: string; model: string }>):
     | Readonly<{

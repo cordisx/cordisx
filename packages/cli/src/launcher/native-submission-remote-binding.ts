@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto'
 import type { NativeProviderSelection } from '../renderer/native-provider-submission-policy.js'
 import type { ActiveBinding, SubmissionLease } from './native-submission-records.js'
 import { validNativeSubmissionLease } from './native-submission-runtime-validation.js'
@@ -42,4 +43,23 @@ export function borrowRemoteQueueBinding(
     validate: async () => current() && await validNativeSubmissionLease(binding.credential) && current(),
     dispose: async () => {},
   })
+}
+
+// A replacement binding with identical visible settings still needs a new grant.
+const identities = new WeakMap<ActiveBinding, string>()
+export function boundRemoteIdentity(
+  bindings: Map<string, ActiveBinding>,
+  threadId: string,
+  providerId: string,
+  disposed: boolean,
+  source: ((id: string) => string | undefined) | undefined,
+) {
+  const binding = bindings.get(threadId)
+  if (disposed || source?.(providerId) !== 'remote' || binding?.selection.providerId !== providerId) return undefined
+  let generation = identities.get(binding)
+  if (!generation) {
+    generation = randomUUID()
+    identities.set(binding, generation)
+  }
+  return { model: binding.selection.model, generation }
 }

@@ -84,6 +84,33 @@ a tool-specific limitation from a denial of the target action and does not
 permit bypassing an applicable restriction. A permitted headless integration
 harness has its own evidence scope.
 
+## Diagnose an interrupted native Send
+
+Check the running desktop's version and PID with `cordisx status codex default --json`. The CLI version on `PATH` may differ. Inspect the affected conversation with `cordisx logs codex default --thread <thread-id> --json`. Compare the renderer's `composer-submit` and `submission-prepare` against the intermediary's `model-issued`, acceptance, and completion. Host preparation establishes a precondition, while the intermediary records dispatch separately. Request references belong to their reporting layer. Check for journal truncation and evidence gaps before deciding whether another send is safe.
+
+Builds with structured send diagnostics record a `submission-refusal` on the same renderer request reference, and the notification and journal share a common code. `CX-SEND-INTENT` can also carry a fixed structural outcome, such as `prompt-override`, `queue-edit`, or `thread-identity-mismatch`. No prompt, replacement text, or credential belongs in that field. Older builds may report only `method=unknown`, which covers multiple input shapes and cannot identify a specific one retrospectively.
+
+| Code                                   | What to check                                                                                                                         |
+| -------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------- |
+| `CX-SEND-BUSY`, `CX-SEND-READ-TIMEOUT` | Let the active operation or catalog read settle before another attempt.                                                               |
+| `CX-SEND-PROJECTION`, `CX-SEND-SYNC`   | Check whether the current thread and its model selection have finished loading and synchronizing.                                     |
+| `CX-SEND-SCOPE`, `CX-SEND-MODEL`       | Recheck the active thread, input, and selected model or effort.                                                                       |
+| `CX-SEND-CONTROLS`                     | Check the native composer model, reasoning effort and service tier. The Host could not read the selection or observed it change.      |
+| `CX-SEND-ADMISSION`, `CX-SEND-INTENT`  | Confirm that the current input uses a supported submit action. Each send requires its own current grant.                              |
+| `CX-SEND-PROVIDER`, `CX-SEND-SWITCH`   | Inspect provider preparation or the requested switch, and preserve the draft when the target cannot be used.                          |
+| `CX-SEND-CONFIRM`, `CX-SEND-UNKNOWN`   | Reconcile the native history and current selection before retrying. Do not replay automatically.                                      |
+| `CX-SEND-EXACT-AUTH`                   | The intermediary refused an unmarked request before dispatch. An authorized native composer can obtain a grant for one specific send. |
+
+When a focus-driven read starts during ordinary send preparation, the renderer
+waits up to two seconds for the read and checks the current selection with the
+Host. The original preparation permits one send if the thread, composer,
+controls, selection revision and target still match. Failed verification
+cancels an unused token. Exercise both read orderings, before and after
+preparation. Older logs that recorded only preparation and composer failure
+cannot identify the ordering.
+
+Exercise first and subsequent sends in an isolated App. Compare a normal click against the matching user item and native turn. The [agent bridge guide](shared-model-services.md#service-attached-codex-messages) covers cross-session callers. A ready debug socket can coexist with a hidden composer or a locked desktop. Verify window visibility and the target before an input action. An input event alone cannot confirm delivery. Preserve the draft and receipt if delivery is uncertain.
+
 ## Fast path to a user-testable native Host
 
 First confirm whether the requested result is the native Codex Host or the Web
