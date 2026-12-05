@@ -10,7 +10,7 @@ import { channelDispatchAllowed } from './channel-group-access.js'
 import { channelPolicyAllows } from './channel-conversation-policy.js'
 import { identity, sameConversation, thread } from './channel-conversation-refs.js'
 import { outboundCallerScope } from './channel-outbound-rpc.js'
-import { sameChannelPrincipal } from './channel-source-principal.js'
+import { sameChannelConversationSender, sameChannelPrincipal } from './channel-source-principal.js'
 
 type Intent = NonNullable<ChannelConversationJob['terminalDelivery']>
 const callerFor = (generation: string): ChannelPluginIdentity => ({
@@ -50,7 +50,7 @@ export function channelTerminalOwner(
   if (
     !parent || parent.steeredInto || !ownEvent || !parentEvent || parent.sessionId !== job.sessionId
     || parent.bindingId !== job.bindingId || parent.turnId !== job.turnId || job.steeredInto !== job.turnId
-    || !sameChannelPrincipal(parentEvent, ownEvent)
+    || !sameChannelConversationSender(parentEvent, ownEvent)
   ) return undefined
   return parent
 }

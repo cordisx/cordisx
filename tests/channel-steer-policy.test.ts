@@ -15,6 +15,7 @@ import {
   ChannelConversationStore,
 } from '../packages/cli/src/launcher/channel-conversation-store.js'
 import { sameChannelPrincipal } from '../packages/cli/src/launcher/channel-source-principal.js'
+import { channelTerminalOwner } from '../packages/cli/src/launcher/channel-terminal-delivery.js'
 
 function fixture() {
   const event = {
@@ -122,9 +123,9 @@ it('keeps a crashed steer reservation uncertain after reopening instead of submi
     await rm(root, { recursive: true, force: true })
   }
 })
-it('retains wake/dispatch, sender, topic, and takeover boundaries', () => {
+it('retains wake/dispatch, sender, conversation, binding, and takeover boundaries', () => {
   for (
-    const field of ['adapterId', 'accountId', 'tenantId', 'conversationId', 'kind', 'threadId', 'semantics'] as const
+    const field of ['adapterId', 'accountId', 'tenantId', 'conversationId'] as const
   ) {
     const { state, event } = fixture()
     Object.assign(state.inputs.first!.input.source.event, { [field]: 'other' })
@@ -157,11 +158,28 @@ it('retains wake/dispatch, sender, topic, and takeover boundaries', () => {
       (s: ChannelConversationState) => {
         s.bindings.binding!.state = 'archived'
       },
+      (s: ChannelConversationState) => {
+        s.jobs.parent!.bindingId = 'another-binding'
+      },
     ]
   ) {
     const { state } = fixture()
     change(state)
     expect(channelSteerParent(state, 'first')).toBeUndefined()
+  }
+})
+it('steers group replies and topics into their bound active or automatic goal turn', () => {
+  for (const semantics of ['conversation', 'reply-chain', 'topic'] as const) {
+    const { state } = fixture()
+    Object.assign(state.inputs.first!.input.source.event, { threadId: 'other-thread', semantics })
+    expect(channelSteerParent(state, 'first')?.id).toBe('parent')
+    expect(claimChannelSteer(state, 'first')?.turnId).toBe('turn')
+    expect(channelTerminalOwner(state, 'first')?.id).toBe('parent')
+    const goal = fixture().state
+    goal.jobs.parent!.state = 'completed'
+    Object.assign(goal.inputs.first!.input.source.event, { threadId: 'other-thread', semantics })
+    expect(channelGoalSource(goal, 'first')?.id).toBe('parent')
+    expect(claimChannelGoalSteer(goal, 'first', 'goal-turn', 'parent')?.turnId).toBe('goal-turn')
   }
 })
 it('treats ordinary and quoted direct messages as one chat without weakening group topic boundaries', () => {

@@ -1,18 +1,23 @@
 import type { ChannelEventRef } from '@cordisx/channel-runtime'
 import type { ChannelNativeSourceContext } from './channel-native-start-continuation.js'
 
+/** A bound conversation keeps the same sender across ordinary messages, quotes and topics. */
+export function sameChannelConversationSender(left: ChannelEventRef, right: ChannelEventRef): boolean {
+  return !!left.actor?.userId && left.actor.userId === right.actor?.userId
+    && (['adapterId', 'accountId', 'tenantId', 'conversationId'] as const)
+      .every(key => left[key] === right[key])
+}
+
 /** Equality excludes the message ID but retains the sender and complete conversation scope. */
 export function sameChannelPrincipal(left: ChannelEventRef, right: ChannelEventRef): boolean {
-  return !!left.actor?.userId && left.actor.userId === right.actor?.userId
-    && (['adapterId', 'accountId', 'tenantId', 'conversationId', 'kind'] as const)
-      .every(key => left[key] === right[key])
+  return sameChannelConversationSender(left, right) && left.kind === right.kind
     // Direct replies keep the same chat identity even when quoting creates a reply-chain ID.
     && (left.kind === 'direct' || left.threadId === right.threadId && left.semantics === right.semantics)
 }
 
 export function channelPrincipalSource(entries: readonly { source: ChannelEventRef }[]): ChannelEventRef | undefined {
   const first = entries[0]?.source
-  return first && entries.every(entry => entry.source === first || sameChannelPrincipal(first, entry.source))
+  return first && entries.every(entry => entry.source === first || sameChannelConversationSender(first, entry.source))
     ? first
     : undefined
 }

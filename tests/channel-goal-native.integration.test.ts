@@ -111,7 +111,7 @@ it.skipIf(!executable)('steers two inputs into a real native goal continuation u
         .toBeTruthy()
     }, { timeout: 10_000 })
     const account = { adapterId: 'feishu', accountId: 'fixture', tenantId: 'fixture' }
-    const channel = { ...account, conversationId: 'chat', kind: 'direct', threadId: 'chat', semantics: 'conversation' }
+    const channel = { ...account, conversationId: 'chat', kind: 'group', threadId: 'chat', semantics: 'conversation' }
     const message = (id: string) => ({
       contract: 'cordisx.channel-user-input/v1',
       schemaVersion: 1,
@@ -120,7 +120,14 @@ it.skipIf(!executable)('steers two inputs into a real native goal continuation u
       content: [{ type: 'text', text: `SYNTHETIC_GOAL_${id}` }],
       source: {
         kind: 'channel',
-        event: { ...channel, eventId: id, messageId: id, actor: { ...account, userId: 'alice' } },
+        event: {
+          ...channel,
+          ...(id === 'first' ? { threadId: 'quoted', semantics: 'reply-chain' } : {}),
+          ...(id === 'second' ? { threadId: 'topic', semantics: 'topic' } : {}),
+          eventId: id,
+          messageId: id,
+          actor: { ...account, userId: 'alice' },
+        },
       },
     })
     const store = await ChannelConversationStore.open(path.join(root, 'channel.json'))
