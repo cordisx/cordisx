@@ -3,6 +3,7 @@ import type { ChannelMessageReadResultV1, ChannelReferencedMessageV1 } from '@co
 import type { FeishuSdkChannel } from './feishu-adapter.js'
 import { channelParticipantName } from './channel-message-context.js'
 import { channelPublicCardContent } from './channel-public-card-content.js'
+import { feishuForwardedContent } from './feishu-forwarded-content.js'
 
 export type ChannelReferencedMessage = ChannelReferencedMessageV1
 export type ChannelMessageReadResult = ChannelMessageReadResultV1
@@ -45,7 +46,16 @@ export async function channelMessageRead(
     if (!item || item.chat_id !== event.conversationId || item.deleted) {
       return { status: 'unavailable', code: 'CHANNEL_MESSAGE_NOT_ACCESSIBLE' }
     }
-    const body = channelPublicCardContent(item.msg_type, item.body?.content)
+    let body = channelPublicCardContent(item.msg_type, item.body?.content)
+    if (item.msg_type === 'merge_forward') {
+      const blocks = await feishuForwardedContent(
+        { messageId, chatId: event.conversationId, chatType: event.kind === 'direct' ? 'p2p' : 'group' },
+        { ...event, messageId },
+        undefined,
+        { get: async () => response },
+      )
+      body = blocks.map(block => block.type === 'text' ? block.text : '[Forwarded attachment unavailable]').join('\n')
+    }
     const name = channelParticipantName(item.sender?.sender_name)
       ?? channelParticipantName(item.sender?.sender_i18n_names?.zh_cn)
       ?? channelParticipantName(item.sender?.sender_i18n_names?.en_us)
