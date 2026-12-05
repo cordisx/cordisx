@@ -20,6 +20,10 @@ export function createNativeProviderTransport(
   const stdout = new PassThrough()
   const workers = new Map()
   const owners = new Map()
+  // Unsubscribe releases the subscription, not necessarily the native writer.
+  // Keep bounded same-provider affinity so a refresh does not acquire that
+  // thread from a second process. No credentials are retained here.
+  const resumeConnections = new Map()
   const serverRequests = new Map()
   const primaryWrite = primary.stdin.write.bind(primary.stdin)
   const observe = details => {
@@ -61,8 +65,17 @@ export function createNativeProviderTransport(
             model: message.result.model ?? thread.model,
             providerId: message.result.modelProvider ?? thread.modelProvider,
           })
+          resumeConnections.delete(thread.id)
         }
-        if (!message.error && pending.method === 'thread/unsubscribe') owners.delete(pending.threadId)
+        if (!message.error && pending.method === 'thread/unsubscribe') {
+          const owner = owners.get(pending.threadId)
+          if (owner) {
+            resumeConnections.delete(pending.threadId)
+            if (resumeConnections.size >= MAX_WORKERS) resumeConnections.delete(resumeConnections.keys().next().value)
+            resumeConnections.set(pending.threadId, { connection: owner.connection, providerId: owner.providerId })
+          }
+          owners.delete(pending.threadId)
+        }
         if (!message.error && pending.method === 'turn/start' && message.result?.turn?.id) {
           const owner = owners.get(pending.threadId)
           if (owner?.connection === connection) owner.turn = message.result.turn
@@ -261,7 +274,12 @@ export function createNativeProviderTransport(
       const id = provider(params?.modelProvider) ?? provider(config?.model_provider)
         ?? (tables.length === 1 ? provider(tables[0].slice('model_providers.'.length)) : undefined)
       const table = id && (object(config?.[`model_providers.${id}`]) ?? object(config?.model_providers?.[id]))
-      if (id && id !== 'openai' && table?.wire_api === 'responses') connection = await workerFor(id)
+      const previous = owners.get(params?.threadId) ?? resumeConnections.get(params?.threadId)
+      if (
+        message.method === 'thread/resume' && previous !== undefined && previous.providerId === id
+        && !previous.connection.closed
+      ) connection = previous.connection
+      else if (id && id !== 'openai' && table?.wire_api === 'responses') connection = await workerFor(id)
       else if (id === 'openai') connection = primary
     }
     if (disposed || connection.closed) throw new Error('Native provider connection closed')
@@ -325,6 +343,7 @@ export function createNativeProviderTransport(
     }
     workers.clear()
     owners.clear()
+    resumeConnections.clear()
     serverRequests.clear()
     fragments = []
     stdin.destroy()

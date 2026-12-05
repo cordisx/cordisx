@@ -500,6 +500,7 @@ function firstTurn(plan: ResourcePlan, fn: SyntaxNode): void {
 
 function modelCompletion(plan: ResourcePlan): void {
   const menus: Array<{ binding: string; owner: SyntaxNode | undefined }> = []
+  const inlineCallbacks: SyntaxNode[] = []
   visitSyntax(plan.ast, (node, parents) => {
     if (
       node.type === 'ObjectExpression'
@@ -509,9 +510,12 @@ function modelCompletion(plan: ResourcePlan): void {
     ) {
       const binding = properties(node).get('onSelectModel')
       if (binding?.type === 'Identifier') menus.push({ binding: binding.name, owner: parents.findLast(isFunction) })
+      // Newer native composers pass the forwarding callback directly in menu props.
+      // Its completion contract is the same as the owner-local binding below.
+      else if (isFunction(binding)) inlineCallbacks.push(binding!)
     }
   })
-  if (menus.length === 0) return
+  if (menus.length === 0 && inlineCallbacks.length === 0) return
   // Minified names are local bindings, not unique identifiers across the asset.
   const callbacks = plan.nodes(
     plan.ast,
@@ -522,8 +526,10 @@ function modelCompletion(plan: ResourcePlan): void {
         menu.binding === (node.left ?? node.id)?.name && menu.owner === parents.findLast(isFunction)
       ),
   )
-  const callback = one(callbacks, 'model-completion')
-  const fn = callback.right ?? callback.init
+  const fn = one([
+    ...inlineCallbacks,
+    ...callbacks.map(callback => callback.right ?? callback.init),
+  ], 'model-completion')
   const body = fn.body
   if (fn.params.length !== 2 || body.type !== 'BlockStatement' || body.body.length !== 1) {
     throw new Error('Native capability model-completion: unsupported callback shape')

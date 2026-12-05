@@ -4,6 +4,46 @@ interface NativeSelectionControl {
   selectModel(model: string, effort?: string): Promise<void>
 }
 
+/** Synchronize an existing owned composer with the same current-generation fence. */
+export async function synchronizeComposerModel(
+  selection: { providerId: string; model: string },
+  submittedEffort: import('../model-reasoning-capabilities.js').ModelReasoningEffort | undefined,
+  resolver: import('./native-model-reasoning.js').ComposerModelReasoning,
+  synchronizer: NativeModelSelectionSynchronizer,
+  scopeKey: string,
+  readControl: () => import('./adapter/native-model-provider-seat.js').NativeModelSelectionControl | undefined,
+  assertCurrent: () => void,
+) {
+  const control = readControl()
+  if (!control) throw new Error('Native model control unavailable')
+  const reasoning = resolver.target(selection, control, submittedEffort)
+  await synchronizer.synchronize({
+    scopeKey,
+    model: selection.model,
+    effort: reasoning.effort,
+    verifyEffort: submittedEffort !== undefined,
+    readControl,
+    assertCurrent,
+  })
+  return nativeModelSynchronizationPatch(selection, reasoning, readControl())
+}
+
+/** Completed model labels and efforts come from the same audited selection. */
+export function nativeModelSynchronizationPatch(
+  selection: { providerId: string; model: string },
+  reasoning: ReturnType<import('./native-model-reasoning.js').ComposerModelReasoning['target']>,
+  control: import('./adapter/native-model-provider-seat.js').NativeModelSelectionControl | undefined,
+) {
+  return {
+    modelProvider: selection.providerId,
+    model: selection.model,
+    reasoningEffort: reasoning.catalogBacked
+      ? reasoning.effort ?? null
+      : control?.reasoningEffort ?? reasoning.effort ?? null,
+    reasoningEfforts: reasoning.catalogBacked ? reasoning.efforts : control?.reasoningEfforts ?? reasoning.efforts,
+  }
+}
+
 /** Coalesce native updates and wait for React's committed selection before releasing Send. */
 export class NativeModelSelectionSynchronizer {
   private pending: { readonly key: string; readonly completion: Promise<void> } | undefined

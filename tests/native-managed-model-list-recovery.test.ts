@@ -11,6 +11,76 @@ const request = (id: string, providerId: string) => ({
   params: { modelProvider: providerId },
 })
 
+const success = (id: string) => ({ id, result: { data: [{ id: 'native' }], nextCursor: null } })
+
+it('projects only an explicitly scoped successful list through the current Host ownership check', async () => {
+  const result = { data: [{ id: 'owned-model' }], nextCursor: null }
+  const controlCall = vi.fn(async () => result)
+  const writeDesktop = vi.fn(async () => {})
+  const emitDiagnostic = vi.fn()
+  const recovery = createNativeManagedModelListRecovery({ controlCall, writeDesktop, emitDiagnostic, stop: vi.fn() })
+  try {
+    recovery.issued(request('owned', 'managed'))
+    expect(recovery.received(success('owned'), 'original')).toBe(true)
+    await vi.waitFor(() => expect(writeDesktop).toHaveBeenCalledWith({ id: 'owned', result }))
+    expect(controlCall).toHaveBeenCalledWith('managed-model-list', { providerId: 'managed' })
+    expect(emitDiagnostic).toHaveBeenCalledWith({ event: 'model-list-recovered', reason: 'managed-provider-catalog' })
+    recovery.issued(request('openai', 'openai'))
+    recovery.issued({ id: 'unscoped', method: 'model/list', params: {} })
+    expect(recovery.received(success('openai'), 'official')).toBe(false)
+    expect(recovery.received(success('unscoped'), 'unscoped')).toBe(false)
+    expect(controlCall).toHaveBeenCalledTimes(1)
+  } finally {
+    recovery.clear()
+  }
+})
+
+it.each([undefined, null, { data: 'invalid', nextCursor: null }])(
+  'preserves successful native results when the current Host does not supply an owned catalog: %s',
+  async result => {
+    const writeDesktop = vi.fn(async () => {})
+    const recovery = createNativeManagedModelListRecovery({
+      controlCall: async () => result,
+      writeDesktop,
+      emitDiagnostic: vi.fn(),
+      stop: vi.fn(),
+    })
+    try {
+      recovery.issued(request('unowned', 'unowned'))
+      expect(recovery.received(success('unowned'), 'original-success')).toBe(true)
+      await vi.waitFor(() => expect(writeDesktop).toHaveBeenCalledWith('original-success'))
+      expect(writeDesktop).toHaveBeenCalledTimes(1)
+    } finally {
+      recovery.clear()
+    }
+  },
+)
+
+it('preserves a successful native result when its request ID becomes ambiguous during Host lookup', async () => {
+  let resolve!: (value: unknown) => void
+  const pending = new Promise<unknown>(done => {
+    resolve = done
+  })
+  const writeDesktop = vi.fn(async () => {})
+  const recovery = createNativeManagedModelListRecovery({
+    controlCall: () => pending,
+    writeDesktop,
+    emitDiagnostic: vi.fn(),
+    stop: vi.fn(),
+  })
+  try {
+    recovery.issued(request('same', 'one'))
+    expect(recovery.received(success('same'), 'first-success')).toBe(true)
+    recovery.issued(request('same', 'two'))
+    expect(recovery.received(success('same'), 'second-success')).toBe(false)
+    resolve({ data: [{ id: 'owned' }], nextCursor: null })
+    await vi.waitFor(() => expect(writeDesktop).toHaveBeenCalledWith('first-success'))
+    expect(writeDesktop).toHaveBeenCalledTimes(1)
+  } finally {
+    recovery.clear()
+  }
+})
+
 it('retains ambiguous request IDs until every outstanding native response has returned', () => {
   const controlCall = vi.fn()
   const recovery = createNativeManagedModelListRecovery({

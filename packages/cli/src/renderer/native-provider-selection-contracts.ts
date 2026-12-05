@@ -36,6 +36,7 @@ export interface NativeProviderSelectionProjection {
   readonly nextSend?: NativeProviderSelection & { readonly reasoningEffort?: ModelReasoningEffort }
   readonly draftPreference?: Readonly<{
     readonly model?: string
+    readonly reasoningEffort?: string
     readonly providerId: string
     readonly generation: number
   }>

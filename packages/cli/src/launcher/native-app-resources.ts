@@ -1,10 +1,24 @@
 import { bundle as builtinAdapter } from '@cordisx/codex-adapter'
 import { extractFile, listPackage } from '@electron/asar'
+import { lstatSync } from 'node:fs'
 import path from 'node:path'
 import { initSync, parse } from 'es-module-lexer'
 import { literal, parseNativeSource } from './native-source-structure.js'
 import type { NativeScriptResource } from './native-submission-structure.js'
 import { nativeChunkPaths } from '@cordisx/codex-adapter'
+
+function nativeWebviewArchive(contents: string): string {
+  const split = path.join(contents, 'Resources', 'webview.asar')
+  try {
+    // Newer Desktop builds split the webview from the main-process archive.
+    // Never fall back from a present but invalid split archive to stale resources.
+    if (!lstatSync(split).isFile()) throw new Error('Native resource discovery: webview archive is not a regular file')
+    return split
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
+    return path.join(contents, 'Resources', 'app.asar')
+  }
+}
 
 /** Read installed resources without extracting, modifying, or launching the App. */
 export function readNativeSubmissionResources(
@@ -12,7 +26,7 @@ export function readNativeSubmissionResources(
   resourceHints?: readonly (readonly string[])[],
 ): readonly NativeScriptResource[] {
   resourceHints ??= builtinAdapter.resourceHints
-  const archive = path.join(contents, 'Resources', 'app.asar')
+  const archive = nativeWebviewArchive(contents)
   const packageEntries = listPackage(archive, { isPack: false })
   const assets = new Set(
     packageEntries.filter(entry => /^\/webview\/assets\/(?:[A-Za-z0-9_-]+\/)*[A-Za-z0-9._-]+\.js$/u.test(entry)),

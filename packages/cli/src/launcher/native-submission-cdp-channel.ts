@@ -93,7 +93,7 @@ export function createNativeSubmissionCdpAuthority(options: {
   isThreadIdle(threadId: string): Promise<boolean>
   readonly defaultProviderId?: string
   readonly defaultModelId?: string
-  readonly defaults?: () => Promise<{ providerId?: string; model?: string }>
+  readonly defaults?: () => Promise<{ providerId?: string; model?: string; reasoningEffort?: string; pinned?: boolean }>
   readonly management?: {
     snapshot(): CatalogManagementSnapshot
     command(command: CatalogManagementCommand, authorized: () => boolean): Promise<CatalogManagementResult>
