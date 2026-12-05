@@ -83,7 +83,7 @@ export interface FeishuMessageResourceClient {
 export async function feishuInboundContent(
   message: NormalizedMessage,
   event: ChannelEventRef,
-  resources: ChannelInboundResources,
+  resources: ChannelInboundResources | undefined,
   client?: FeishuMessageResourceClient,
   rawContent?: string,
 ): Promise<[ChannelContentBlock, ...ChannelContentBlock[]]> {
@@ -106,7 +106,7 @@ export async function feishuInboundContent(
     let timer: ReturnType<typeof setTimeout> | undefined
     try {
       if (
-        !client || !['image', 'file', 'audio', 'video'].includes(resource.type)
+        !client || !resources || !['image', 'file', 'audio', 'video'].includes(resource.type)
         || typeof resource.fileKey !== 'string' || !/^[A-Za-z0-9_-]{1,512}$/u.test(resource.fileKey)
       ) {
         throw new Error('RESOURCE_UNSUPPORTED')

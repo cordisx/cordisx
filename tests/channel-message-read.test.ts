@@ -54,6 +54,63 @@ describe('referenced Channel messages', () => {
       .toEqual({ status: 'unavailable', code: 'CHANNEL_MESSAGE_READ_FAILED' })
     expect(await channelDirectReply({ ...source, semantics: 'conversation' }, sdk(get))).toBeUndefined()
   })
+  it('expands the quoted merged-forward tree without exposing unrelated messages', async () => {
+    const get = vi.fn(async ({ path }: { path: { message_id: string } }) => ({
+      code: 0,
+      data: {
+        items: path.message_id === 'om_current' ? [rows.om_current] : [
+          { message_id: 'om_parent', chat_id: 'oc_chat', msg_type: 'merge_forward', body: { content: 'placeholder' } },
+          {
+            message_id: 'om_child',
+            upper_message_id: 'om_nested',
+            msg_type: 'text',
+            body: { content: '{"text":"青色纸鹤"}' },
+          },
+          { message_id: 'om_nested', upper_message_id: 'om_parent', msg_type: 'merge_forward' },
+          {
+            message_id: 'om_other',
+            upper_message_id: 'om_parent',
+            chat_id: 'oc_other',
+            msg_type: 'text',
+            body: { content: '{"text":"private"}' },
+          },
+          {
+            message_id: 'om_second',
+            upper_message_id: 'om_parent',
+            msg_type: 'text',
+            body: { content: '{"text":"琥珀灯塔"}' },
+          },
+          {
+            message_id: 'om_card',
+            upper_message_id: 'om_parent',
+            msg_type: 'interactive',
+            body: { content: '{"channelGenericAction":true,"value":"private-action-token","text":"card"}' },
+          },
+        ],
+      },
+    }))
+    const result = await channelDirectReply(source, sdk(get))
+    expect(result.status).toBe('ok')
+    if (result.status !== 'ok') throw new Error('expected referenced message')
+    expect(result.message.content).toContain('青色纸鹤')
+    expect(result.message.content).toContain('琥珀灯塔')
+    expect(result.message.content).toContain('quoted data')
+    expect(result.message.content).not.toContain('private')
+    expect(get).toHaveBeenCalledTimes(2)
+  })
+  it('reports unavailable forwarded contents instead of treating the root placeholder as text', async () => {
+    const get = async () => ({
+      code: 0,
+      data: {
+        items: [
+          { message_id: 'om_parent', chat_id: 'oc_chat', msg_type: 'merge_forward', body: { content: 'placeholder' } },
+        ],
+      },
+    })
+    const result = await channelMessageRead(source, 'om_parent', sdk(get))
+    expect(result).toMatchObject({ status: 'ok', message: { content: expect.stringContaining('unavailable') } })
+    expect(JSON.stringify(result)).not.toContain('placeholder')
+  })
   it('does not pretend a reply-chain root is the direct parent when parent metadata is missing', async () => {
     const get = vi.fn(async () => ({
       code: 0,

@@ -1,6 +1,7 @@
 import { type Client, normalize, type NormalizedMessage } from '@larksuiteoapi/node-sdk'
 import type { ChannelContentBlock, ChannelEventRef } from '@cordisx/channel-runtime'
 import { ChannelInboundResources } from './channel-inbound-resources.js'
+import { channelPublicCardContent } from './channel-public-card-content.js'
 import {
   feishuInboundContent,
   type FeishuMessageResourceClient,
@@ -12,9 +13,9 @@ export interface FeishuForwardClient {
 }
 
 export async function feishuForwardedContent(
-  message: NormalizedMessage,
+  message: Pick<NormalizedMessage, 'messageId' | 'chatId' | 'chatType'>,
   event: ChannelEventRef,
-  resources: ChannelInboundResources,
+  resources: ChannelInboundResources | undefined,
   client?: FeishuForwardClient,
   resourceClient?: FeishuMessageResourceClient,
 ): Promise<[ChannelContentBlock, ...ChannelContentBlock[]]> {
@@ -58,7 +59,7 @@ export async function feishuForwardedContent(
           !item.message_id || accepted.has(item.message_id) || item.deleted
           || (item.chat_id && item.chat_id !== event.conversationId)
         ) continue
-        const text = item.body?.content ?? '{}'
+        const text = channelPublicCardContent(item.msg_type, item.body?.content ?? '{}')
         if (typeof text !== 'string') continue
         bytes += Buffer.byteLength(text)
         if (bytes > 90000) break
