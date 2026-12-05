@@ -55,10 +55,10 @@ export async function feishuForwardedContent(
       for (const item of [...pending]) {
         if (!item.upper_message_id || !parents.has(item.upper_message_id)) continue
         pending.splice(pending.indexOf(item), 1)
-        if (
-          !item.message_id || accepted.has(item.message_id) || item.deleted
-          || (item.chat_id && item.chat_id !== event.conversationId)
-        ) continue
+        // Feishu preserves each forwarded child's original chat_id, including
+        // for cross-chat forwards. The authenticated response and the connected
+        // upper_message_id chain establish membership in this forwarded bundle.
+        if (!item.message_id || accepted.has(item.message_id) || item.deleted) continue
         const text = channelPublicCardContent(item.msg_type, item.body?.content ?? '{}')
         if (typeof text !== 'string') continue
         bytes += Buffer.byteLength(text)

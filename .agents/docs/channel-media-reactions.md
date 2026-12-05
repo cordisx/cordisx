@@ -124,8 +124,10 @@ message lookups. Child attachments use the existing resource ingestion path
 with the child message ID and the incoming event's resource scope.
 
 Only forward containers can parent descendants. Deleted containers, cycles,
-duplicate IDs, disconnected items and explicitly foreign-chat children cannot
-introduce content. Sender ID type and sender type are preserved; an arbitrary
+duplicate IDs and disconnected items cannot introduce content. When forwarded
+across chats, connected children may retain their original chat ID; only the
+validated root is required to belong to the current conversation. Sender ID
+type and sender type are preserved; an arbitrary
 sender ID is not relabeled as an open ID. Per-child parse failures do not discard
 already accepted siblings. Resource handle identity includes the child message
 ID as well as file key, avoiding collisions between repeated keys in one forward.
