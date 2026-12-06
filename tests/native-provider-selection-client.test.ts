@@ -369,8 +369,8 @@ describe('native provider selection client', () => {
         await h.client.refresh()
       }
       prepare.resolve({ status: 'allow-original', operationToken: token })
-      if (change === 'model') {
-        // The Host overwrites the native request with the model bound to this token.
+      if (change === 'control') {
+        // The signature alone is not evidence that the submitted setting changed.
         expect(await result).toEqual({ allow: true, operationToken: token })
         expect(h.channel.submissionCancel).not.toHaveBeenCalled()
       } else {
@@ -966,17 +966,19 @@ describe('native provider selection client', () => {
     },
   )
 
-  it('rejects stale native model state before an unchanged Send and starts recovery', async () => {
+  it('hands a stale native model to the Host-bound send without invoking the native setter', async () => {
     const h = await harness(false, true)
     h.setAuthority({
       scope: { ...scope, threadId: 'thread-1' },
       idle: true,
       effective: { providerId: 'a', model: 'stale-model' },
     })
-    await expect(h.client.submitHook(descriptor)).resolves.toEqual({ allow: false })
-    expect(h.channel.submissionPrepare).not.toHaveBeenCalled()
-    expect(h.notice).toHaveBeenCalledWith('CX-SEND-MODEL')
-    expect(h.channel.selectionRead).toHaveBeenCalledTimes(2)
+    h.synchronizeEffective.mockClear()
+    h.channel.submissionPrepare.mockResolvedValueOnce({ status: 'allow-original', operationToken: token })
+    const action = { ...descriptor, target: 'local', thread: 'thread-1', followUp: 'local', followUpThread: 'thread-1' }
+    await expect(h.client.submitHook(action)).resolves.toEqual({ allow: true, operationToken: token })
+    expect(h.channel.submissionPrepare).toHaveBeenCalledOnce()
+    expect(h.synchronizeEffective).not.toHaveBeenCalled()
   })
 
   it('keeps a captured Send after an unchanged background refresh', async () => {

@@ -1,4 +1,5 @@
 import { expect, it } from 'vitest'
+import { prepareManagedNativeDispatch } from '../packages/cli/assets/launcher/native-managed-dispatch.mjs'
 import {
   draftAction,
   draftScope,
@@ -33,11 +34,19 @@ it.each(['openai', 'config'] as const)(
       .toEqual({ kind: 'reject', reason: 'request-mismatch' })
     const second = await prepare()
     if (second.kind !== 'allow-original') throw new Error('expected another Host-bound send')
-    expect(await h.controller.consumeMarkedRequest(request(second.operationToken))).toMatchObject({
-      kind: 'dispatch',
-      providerId: effective.providerId,
-      model: 'user-model',
-    })
+    const dispatch = await h.controller.consumeMarkedRequest(request(second.operationToken))
+    expect(dispatch).toMatchObject({ kind: 'dispatch', providerId: effective.providerId, model: 'user-model' })
+    if (dispatch.kind !== 'dispatch') throw new Error('expected dispatch')
+    const nativeParams = { threadId: 'thread-1', model: 'stale-native-model' }
+    prepareManagedNativeDispatch(
+      { method: 'turn/start' },
+      nativeParams,
+      {},
+      dispatch,
+      'cordisx.operation_token',
+      { object: () => undefined, configuredOverrides: () => ({}) },
+    )
+    expect(nativeParams.model).toBe('user-model')
     nativeProvider = 'different-provider'
     expect(await h.controller.authorizeMarkedRequest(request(second.operationToken))).toBe(false)
     nativeProvider = effective.providerId

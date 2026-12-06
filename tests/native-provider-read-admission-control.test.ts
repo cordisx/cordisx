@@ -265,9 +265,17 @@ describe('native selection read admission', () => {
           h.dom.window.document.body.append(dialog)
         }
         finish({ status: 'allow-original', operationToken: 'exact-remote-operation-token' })
-        // The exact Host grant captures the selected service/model; the current binding is rechecked at write.
-        expect(await send).toEqual({ allow: true, operationToken: 'exact-remote-operation-token' })
-        expect(h.channel.submissionCancel).not.toHaveBeenCalled()
+        if (change === 'model') {
+          // A direct native choice during preparation invalidates the older user intent.
+          expect(await send).toEqual({ allow: false })
+          expect(h.channel.submissionCancel).toHaveBeenCalledWith(expect.objectContaining({
+            id: 'exact-remote-operation-token',
+          }))
+        } else {
+          // A later modal or inert layout alone does not change the bound destination.
+          expect(await send).toEqual({ allow: true, operationToken: 'exact-remote-operation-token' })
+          expect(h.channel.submissionCancel).not.toHaveBeenCalled()
+        }
       } finally {
         h.client.dispose()
         h.dom.window.close()
