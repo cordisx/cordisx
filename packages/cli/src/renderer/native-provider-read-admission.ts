@@ -195,7 +195,6 @@ export class NativeProviderReadAdmission {
       || before.effective.model !== projection.effective.model
     ) return this.options.submit(descriptor)
 
-    const generation = this.options.generation()
     const lifetime = this.options.lifetime()
     const target = { ...projection.effective }
     const startedAt = performance.now()
@@ -206,29 +205,33 @@ export class NativeProviderReadAdmission {
     const admission: WaitingAdmission = { cancel, cancelled: false, preparing: false }
     this.current = admission
     let timer: ReturnType<typeof setTimeout> | undefined
-    const changed = (): NativeSendFailureCode | undefined => {
+    const changed = (afterPrepare: boolean, hasHostToken = false): NativeSendFailureCode | undefined => {
       const after = this.options.authority()
       const current = this.options.projection()
       if (this.current !== admission || admission.cancelled || !this.options.scopeCurrent(before.scope, lifetime)) {
         return 'CX-SEND-SCOPE'
       }
       if (this.options.unsynchronized(before.scope.threadId!)) return 'CX-SEND-SYNC'
-      if (
-        after.idle !== before.idle || this.operations().some(op => sameNativeSubmissionScope(op.scope, before.scope))
-      ) {
+      const activeOperations = this.operations().filter(op => sameNativeSubmissionScope(op.scope, before.scope))
+      const blockedByOperation = afterPrepare
+        ? activeOperations.some(op => !op.read)
+        : activeOperations.length > 0
+      if (after.idle !== before.idle || blockedByOperation) {
         return 'CX-SEND-BUSY'
       }
       if (
-        this.options.generation() !== (admission.verifiedGeneration ?? generation) || !current.available
-        || current.revision !== projection.revision
+        !current.available || current.revision !== projection.revision
         || current.pending !== undefined || current.pendingProviderIntent !== undefined
         || this.options.intentUnacknowledged() || this.options.hasNextSend()
-      ) return 'CX-SEND-PROJECTION'
-      if (after.nativeControlSignature !== before.nativeControlSignature) return 'CX-SEND-CONTROLS'
-      if (
-        after.reasoningEffort !== before.reasoningEffort || after.serviceTier !== before.serviceTier
         || current.effective?.providerId !== target.providerId || current.effective.model !== target.model
-        || after.effective?.providerId !== target.providerId || after.effective.model !== target.model
+      ) return 'CX-SEND-PROJECTION'
+      if (!afterPrepare && after.nativeControlSignature !== before.nativeControlSignature) return 'CX-SEND-CONTROLS'
+      if (
+        intent.intent === 'ordinary-send'
+        && (after.reasoningEffort !== before.reasoningEffort || after.serviceTier !== before.serviceTier
+          || (!hasHostToken
+            && (after.effective?.providerId !== before.effective?.providerId
+              || after.effective?.model !== before.effective?.model)))
       ) return 'CX-SEND-MODEL'
       return undefined
     }
@@ -249,7 +252,7 @@ export class NativeProviderReadAdmission {
         ? 'CX-SEND-SCOPE'
         : outcome === 'failed'
         ? 'CX-SEND-PROJECTION'
-        : changed()
+        : changed(false)
       if (failure) {
         const state = outcome === 'timeout'
           ? 'timeout'
@@ -262,7 +265,7 @@ export class NativeProviderReadAdmission {
       logComposerTiming('submission/read-wait', 'ready', startedAt)
       admission.preparing = true
       const result = await this.options.submit(descriptor)
-      const stale = result.allow && changed()
+      const stale = result.allow && changed(true, result.operationToken !== undefined)
       if (stale && result.allow) {
         const token = result.operationToken ?? result.queueAdmission
         if (token) await this.options.cancelToken(before.scope, token)

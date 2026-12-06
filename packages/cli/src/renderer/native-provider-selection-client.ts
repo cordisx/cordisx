@@ -525,6 +525,28 @@ export class NativeProviderSelectionClient {
       }
       before = this.authority(true, descriptor.questionReply === true)
     }
+    const initialRevision = this.projection.revision
+    const staleNativeModel = actionIntent === 'ordinary-send' && before.scope.threadId !== undefined
+      && pending === undefined && before.idle
+      && this.projection.effective !== undefined && before.effective !== undefined
+      && before.effective.model !== this.projection.effective.model
+    if (staleNativeModel) {
+      if (this.submissionActive()) return this.deny(descriptor, 'CX-SEND-BUSY')
+      const expected = this.projection.effective!
+      await this.retrySynchronization(before.scope)
+      if (!this.scopeCurrent(before.scope, lifetime)) return this.deny(descriptor, 'CX-SEND-SCOPE', false)
+      if (
+        !this.projection.available || this.projection.revision !== initialRevision
+        || this.projection.pending !== undefined || this.projection.pendingProviderIntent !== undefined
+        || this.intentUnacknowledged || this.mutationActive(before.scope)
+        || this.projection.effective?.providerId !== expected.providerId
+        || this.projection.effective.model !== expected.model
+      ) {
+        return this.deny(descriptor, 'CX-SEND-PROJECTION')
+      }
+      before = this.authority(true, descriptor.questionReply === true)
+      if (!before.idle) return this.deny(descriptor, 'CX-SEND-BUSY')
+    }
     if (pending !== undefined && this.admission !== undefined) return this.deny(descriptor, 'CX-SEND-BUSY')
     const sequence = ++this.operationSequence
     const normalized = normalizeNativeSubmissionAction(
@@ -537,14 +559,6 @@ export class NativeProviderSelectionClient {
     const action = reasoningEffort === undefined ? normalized : { ...normalized, reasoningEffort }
     if (pending !== undefined && action.intent !== 'ordinary-send') {
       return this.deny(descriptor, 'unsupported-submission-intent')
-    }
-    if (
-      action.intent === 'ordinary-send' && before.scope.threadId !== undefined && pending === undefined
-      && this.projection.effective !== undefined && before.effective !== undefined
-      && this.projection.effective.model !== before.effective.model
-    ) {
-      void this.refresh()
-      return this.deny(descriptor, 'CX-SEND-MODEL')
     }
     const revision = this.projection.revision
     const effectiveSend = pending === undefined && action.intent === 'ordinary-send' && before.idle
@@ -575,18 +589,6 @@ export class NativeProviderSelectionClient {
       }
       this.deny(descriptor, result.reason, this.scopeCurrent(before.scope, lifetime))
     }
-    const recheckReadOnlyRefresh = () =>
-      this.readAdmission.recheckPrepared(
-        before,
-        lifetime,
-        revision,
-        projectionGeneration,
-        () =>
-          this.channel.selectionRead({
-            scope: before.scope,
-            ...(before.effective === undefined ? {} : { effective: before.effective }),
-          }),
-      )
     let cancelId: string | undefined
     let logicalConfirmationInFlight = false
     try {
@@ -615,17 +617,8 @@ export class NativeProviderSelectionClient {
         finishPrepareTrace('failed')
         throw error
       }
-      if (
-        prepared.status === 'allow-original' && pending === undefined
-        || prepared.status === 'pass-through' && effectiveSend && projectionGeneration !== this.projectionGeneration
-      ) {
-        if (prepared.status === 'allow-original') cancelId = prepared.operationToken
-        const verifiedGeneration = projectionGeneration === this.projectionGeneration
-          ? projectionGeneration
-          : await recheckReadOnlyRefresh()
-        if (typeof verifiedGeneration !== 'number') {
-          return this.deny(descriptor, verifiedGeneration, this.scopeCurrent(before.scope, lifetime))
-        }
+      if (prepared.status === 'allow-original' && pending === undefined) {
+        cancelId = prepared.operationToken
         const live = this.authority(true, descriptor.questionReply === true)
         const failure = effectiveSendFailure({
           action,
@@ -636,26 +629,39 @@ export class NativeProviderSelectionClient {
           revision,
           ownsAdmission: this.admission === sequence,
           scopeCurrent: this.scopeCurrent(before.scope, lifetime),
-          generationCurrent: verifiedGeneration === this.projectionGeneration,
-          selectionActive: this.selectionActive(),
+          selectionActive: this.mutationActive(before.scope),
           intentUnacknowledged: this.intentUnacknowledged,
-          unsynchronized: this.unsynchronized.has(before.scope.threadId!),
         })
-        if (failure) return this.deny(descriptor, failure)
+        if (failure) return this.deny(descriptor, failure, this.scopeCurrent(before.scope, lifetime))
         cancelId = undefined
-        return prepared.status === 'allow-original'
-          ? { allow: true, operationToken: prepared.operationToken }
-          : { allow: true }
+        return { allow: true, operationToken: prepared.operationToken }
       }
       if (prepared.status === 'pass-through') {
         // No idle restriction for unchanged-provider steer, queue or other native actions.
         const synchronizationChanged = action.intent === 'ordinary-send' && before.scope.threadId !== undefined
-          && (this.unsynchronized.has(before.scope.threadId) || projectionGeneration !== this.projectionGeneration)
+          && this.unsynchronized.has(before.scope.threadId)
         if (synchronizationChanged) return this.deny(descriptor, 'CX-SEND-SYNC')
         if (!this.scopeCurrent(before.scope, lifetime)) return this.deny(descriptor, 'CX-SEND-SCOPE', false)
         if (needsQueueProof) return this.deny(descriptor, 'CX-SEND-ADMISSION')
-        return this.projection.available && !this.intentUnacknowledged
-            && this.projection.pendingProviderIntent === undefined && projectionGeneration === this.projectionGeneration
+        if (action.intent === 'ordinary-send') {
+          const live = this.authority(true, descriptor.questionReply === true)
+          if (
+            live.effective?.providerId !== before.effective?.providerId
+            || live.effective?.model !== before.effective?.model
+            || live.reasoningEffort !== before.reasoningEffort
+            || live.serviceTier !== before.serviceTier
+          ) {
+            return this.deny(descriptor, 'CX-SEND-MODEL')
+          }
+          if (
+            before.scope.threadId !== undefined && this.projection.effective !== undefined
+            && live.effective !== undefined && live.effective.model !== this.projection.effective.model
+          ) {
+            return this.deny(descriptor, 'CX-SEND-SYNC')
+          }
+        }
+        return this.projection.available && this.projection.revision === revision && !this.intentUnacknowledged
+            && this.projection.pendingProviderIntent === undefined && !this.mutationActive(before.scope)
             && (this.projection.pending === undefined
               || this.projection.pending.sendOnly && action.intent !== 'ordinary-send')
           ? { allow: true }
@@ -667,39 +673,20 @@ export class NativeProviderSelectionClient {
       }
       if (prepared.status === 'allow-queue') {
         cancelId = prepared.queueAdmission
-        const verifiedGeneration = projectionGeneration === this.projectionGeneration
-          ? projectionGeneration
-          : await recheckReadOnlyRefresh()
-        if (typeof verifiedGeneration !== 'number') {
-          return this.deny(descriptor, verifiedGeneration, this.scopeCurrent(before.scope, lifetime))
-        }
         const live = this.authority(true, descriptor.questionReply === true)
-        const effective = this.projection.effective
-        // A stale renderer model can lag the already-running native thread. A
-        // remote queue grant independently verifies the exact native provider,
-        // model and turn; retain the renderer control as a change fence.
-        const modelUnchanged = needsQueueProof
-          ? before.effective?.model !== undefined && live.effective?.model === before.effective.model
-          : before.effective?.model === effective?.model && live.effective?.model === effective?.model
+        if (!this.scopeCurrent(before.scope, lifetime) || action.threadId !== live.scope.threadId) {
+          return this.deny(descriptor, 'CX-SEND-SCOPE', false)
+        }
+        const projectionCurrent = this.projection.available && this.projection.revision === revision
+          && this.projection.pending === undefined && this.projection.pendingProviderIntent === undefined
+          && !this.intentUnacknowledged && !this.mutationActive(before.scope)
+        if (!projectionCurrent) {
+          return this.deny(descriptor, 'CX-SEND-PROJECTION')
+        }
         const valid = effectiveQueue && prepared.kind === action.intent && this.admission === undefined
           && validToken(prepared.queueAdmission)
-          && this.scopeCurrent(before.scope, lifetime) && action.threadId === live.scope.threadId
-          && verifiedGeneration === this.projectionGeneration && this.projection.available
-          && this.projection.revision === revision && this.projection.pending === undefined
-          && this.projection.pendingProviderIntent === undefined && !this.intentUnacknowledged
-          && !this.selectionActive() && this.unsynchronized.has(before.scope.threadId!) === needsQueueProof
-          && effective !== undefined && before.effective?.providerId === effective.providerId
-          // The native busy observation can arrive after a follow-up has been
-          // admitted. The Host grant already binds queue/steer to the actual
-          // thread and turn; continue when it catches up to busy, but reject
-          // when a previously busy turn appears to have ended.
-          && live.effective?.providerId === effective.providerId && modelUnchanged
-          && (before.idle || !live.idle)
-          && live.reasoningEffort === before.reasoningEffort
-          && live.serviceTier === before.serviceTier && live.nativeControlSignature === before.nativeControlSignature
-          && (before.scope.composerId === undefined || before.nativeControlSignature !== undefined)
         if (!valid) {
-          return this.deny(descriptor, 'CX-SEND-ADMISSION', this.scopeCurrent(before.scope, lifetime))
+          return this.deny(descriptor, 'CX-SEND-ADMISSION')
         }
         cancelId = undefined
         return { allow: true, queueAdmission: prepared.queueAdmission, queueKind: prepared.kind }
@@ -707,9 +694,9 @@ export class NativeProviderSelectionClient {
       if (prepared.status === 'allow-logical-turn') {
         const valid = validToken(prepared.operationToken) && pending === undefined && action.intent === 'ordinary-send'
           && before.scope.threadId !== undefined && before.idle && this.scopeCurrent(before.scope, lifetime)
-          && projectionGeneration === this.projectionGeneration && this.projection.available
-          && this.projection.revision === revision && this.projection.pending === undefined
+          && this.projection.available && this.projection.revision === revision && this.projection.pending === undefined
           && this.projection.pendingProviderIntent === undefined && !this.intentUnacknowledged
+          && !this.mutationActive(before.scope)
         if (valid) return { allow: true, operationToken: prepared.operationToken }
         await this.cancelQuietly(before.scope, prepared.operationToken)
         return { allow: false }
@@ -917,18 +904,21 @@ export class NativeProviderSelectionClient {
   private async retrySynchronization(scope: NativeSubmissionScope): Promise<boolean> {
     const effective = this.projection.effective
     if (!this.projection.available || effective === undefined || scope.threadId === undefined) return false
-    const generation = this.projectionGeneration
+    const lifetime = this.lifetimeGeneration
     const revision = this.projection.revision
     const operation = { scope }
     this.selectionOperations.add(operation)
     this.emit()
+    const current = (): boolean =>
+      this.scopeCurrent(scope, lifetime) && this.authority().idle && this.projection.available
+      && this.projection.revision === revision && this.projection.pending === undefined
+      && this.projection.pendingProviderIntent === undefined && !this.intentUnacknowledged
+      && this.projection.effective?.providerId === effective.providerId
+      && this.projection.effective.model === effective.model
     try {
-      if (!this.projectionCurrent(scope, generation, revision) || !this.authority().idle) return false
+      if (!current()) return false
       await this.synchronizeEffective(effective)
-      if (
-        !this.projectionCurrent(scope, generation, revision) || !this.authority().idle
-        || this.projection.pending !== undefined
-      ) return false
+      if (!current()) return false
       this.unsynchronized.delete(scope.threadId)
       return true
     } catch {
@@ -942,6 +932,10 @@ export class NativeProviderSelectionClient {
   private projectionCurrent(scope: NativeSubmissionScope, generation: number, revision: number): boolean {
     return !this.disposed && generation === this.projectionGeneration && sameScope(scope, this.authority().scope)
       && Number.isSafeInteger(revision) && revision >= this.projection.revision
+  }
+
+  private mutationActive(scope: NativeSubmissionScope): boolean {
+    return [...this.selectionOperations].some(operation => !operation.read && sameScope(operation.scope, scope))
   }
 
   private scopeCurrent(scope: NativeSubmissionScope, lifetime: number): boolean {

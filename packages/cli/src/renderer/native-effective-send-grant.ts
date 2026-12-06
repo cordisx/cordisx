@@ -21,10 +21,8 @@ export function effectiveSendFailure(input: {
   revision: number
   ownsAdmission: boolean
   scopeCurrent: boolean
-  generationCurrent: boolean
   selectionActive: boolean
   intentUnacknowledged: boolean
-  unsynchronized: boolean
 }): NativeSendFailureCode | undefined {
   const { action, before, live, prepared, projection } = input
   if (action.intent !== 'ordinary-send') return 'CX-SEND-INTENT'
@@ -32,10 +30,6 @@ export function effectiveSendFailure(input: {
     !input.scopeCurrent || before.scope.threadId === undefined || action.threadId !== before.scope.threadId
     || action.threadId !== live.scope.threadId
   ) return 'CX-SEND-SCOPE'
-  if (
-    before.nativeControlSignature !== live.nativeControlSignature
-    || (before.scope.composerId !== undefined && before.nativeControlSignature === undefined)
-  ) return 'CX-SEND-CONTROLS'
   if (!before.idle || !live.idle || input.selectionActive) return 'CX-SEND-BUSY'
   if (
     !input.ownsAdmission || prepared.status === 'allow-original'
@@ -43,16 +37,12 @@ export function effectiveSendFailure(input: {
         || prepared.continuation !== undefined)
   ) return 'CX-SEND-ADMISSION'
   if (
-    !projection.available || !input.generationCurrent || projection.revision !== input.revision
+    !projection.available || projection.revision !== input.revision
     || projection.pending !== undefined || projection.pendingProviderIntent !== undefined
     || input.intentUnacknowledged || projection.effective === undefined
   ) return 'CX-SEND-PROJECTION'
-  if (input.unsynchronized) return 'CX-SEND-SYNC'
-  const effective = projection.effective
-  if (
-    before.effective?.providerId !== effective.providerId || before.effective.model !== effective.model
-    || live.effective?.providerId !== effective.providerId || live.effective.model !== effective.model
-    || live.reasoningEffort !== before.reasoningEffort || live.serviceTier !== before.serviceTier
-  ) return 'CX-SEND-MODEL'
+  if (live.reasoningEffort !== before.reasoningEffort || live.serviceTier !== before.serviceTier) {
+    return 'CX-SEND-MODEL'
+  }
   return undefined
 }
