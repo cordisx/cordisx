@@ -166,6 +166,51 @@ it('reauthorizes an explicitly retried unmarked row against its exact thread and
   }
 })
 
+it('keeps native-provider retry unchanged and fences unsupported or unowned requests', async () => {
+  const dom = new JSDOM('<main></main>')
+  const submit = vi.fn(async () => ({ allow: true as const }))
+  const detach = registerNativeComposerSubmission({
+    snapshot: () => ({
+      scope: { targetId: 't', rendererGeneration: 'r', navigationGeneration: 0, composerId: 'c', threadId: 'thread' },
+      idle: true,
+    }),
+    composer: () => dom.window.document.querySelector('main'),
+    submit,
+    serviceTier: () => undefined,
+  })
+  try {
+    const page = globalThis as any
+    const request = {
+      conversationId: 'thread',
+      queueModeOverride: 'send-now',
+      message: { id: 'row', text: 'test', context: {} },
+    }
+    expect(await page.__cordisxNativeQueueRetry(request, 'start', 'thread', 'row')).toBe(request)
+    await expect(page.__cordisxNativeQueueRetry(
+      { ...request, queueModeOverride: 'automatic' },
+      'start',
+      'thread',
+      'row',
+    )).rejects.toThrow()
+    await expect(page.__cordisxNativeQueueRetry(
+      { ...request, message: { ...request.message, responsesapiClientMetadata: { 'cordisx.queue_intent': 'old' } } },
+      'start',
+      'thread',
+      'row',
+    )).rejects.toThrow()
+    await expect(page.__cordisxNativeQueueRetry(
+      { ...request, conversationId: 'another-thread' },
+      'start',
+      'another-thread',
+      'row',
+    )).rejects.toThrow()
+    expect(submit).toHaveBeenCalledOnce()
+  } finally {
+    detach()
+    dom.window.close()
+  }
+})
+
 it('routes by the native submission thread even when focus belongs to the other composer', async () => {
   const dom = new JSDOM('<main><input></main><aside><input></aside>')
   const main = dom.window.document.querySelector('main')!
