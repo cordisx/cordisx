@@ -74,57 +74,70 @@ export async function startServiceModelApi(input: {
       })),
     ]
   }
+  const ownsManaged = (providerId: string) =>
+    input.managed?.owns(providerId) === true || input.activation.nativeProviderIds.includes(providerId)
+  const connect: Parameters<typeof startModelApiServer>[0]['connect'] = async (providerId, modelId, signal) => {
+    return await clients.open(signal, async () => {
+      signal.throwIfAborted()
+      const managed = input.managed
+      if (managed?.owns(providerId)) {
+        if (!await managed.validateSelection(providerId, modelId)) {
+          throw new Error('Managed model is unavailable')
+        }
+        const session = await managed.nativeConnection(providerId)
+        return {
+          connection: connectManaged(session, signal, {
+            responsesOnly: true,
+            isCurrent: () => managed.isCurrentNativeConnection(providerId, modelId, session.value),
+          }),
+          pluginId: session.value.service.pluginId,
+        }
+      }
+      if (input.activation.nativeProviderIds.includes(providerId)) {
+        const session = input.activation.prepareNativeConnection(providerId)
+        return { connection: connectManaged(session, signal, { modelId }), pluginId: session.value.service.pluginId }
+      }
+      const configured = await declarations()
+      const provider = configured.providers.find(provider => provider.id === providerId)
+      if (
+        !provider
+        || !Object.entries(provider.models ?? {}).some(([app, models]) =>
+          (provider.appliesTo === undefined || provider.appliesTo.includes(app)) && models.includes(modelId)
+        )
+      ) throw new Error('Model service is unavailable')
+      const key = configured.environment[provider.apiKeyEnv]
+      if (!key) throw new Error(`Provider credential is unavailable: ${provider.apiKeyEnv}`)
+      return {
+        connection: {
+          baseUrl: provider.baseUrl,
+          headers: { authorization: `Bearer ${key}` },
+          protocols: provider.protocols,
+          dispose() {},
+        },
+      }
+    })
+  }
   const server = await startModelApiServer({
     homeDir: input.homeDir,
     profileId: input.profileId,
     port: Number(input.environment.CORDISX_MODEL_API_PORT ?? 8398),
     catalog,
-    async connect(providerId, modelId, signal) {
-      return await clients.open(signal, async () => {
-        signal.throwIfAborted()
-        const managed = input.managed
-        if (managed?.owns(providerId)) {
-          if (!await managed.validateSelection(providerId, modelId)) {
-            throw new Error('Managed model is unavailable')
-          }
-          const session = await managed.nativeConnection(providerId)
-          return {
-            connection: connectManaged(session, signal, {
-              responsesOnly: true,
-              isCurrent: () => managed.isCurrentNativeConnection(providerId, modelId, session.value),
-            }),
-            pluginId: session.value.service.pluginId,
-          }
-        }
-        if (input.activation.nativeProviderIds.includes(providerId)) {
-          const session = input.activation.prepareNativeConnection(providerId)
-          return { connection: connectManaged(session, signal, { modelId }), pluginId: session.value.service.pluginId }
-        }
-        const configured = await declarations()
-        const provider = configured.providers.find(provider => provider.id === providerId)
-        if (
-          !provider
-          || !Object.entries(provider.models ?? {}).some(([app, models]) =>
-            (provider.appliesTo === undefined || provider.appliesTo.includes(app)) && models.includes(modelId)
-          )
-        ) throw new Error('Model service is unavailable')
-        const key = configured.environment[provider.apiKeyEnv]
-        if (!key) throw new Error(`Provider credential is unavailable: ${provider.apiKeyEnv}`)
-        return {
-          connection: {
-            baseUrl: provider.baseUrl,
-            headers: { authorization: `Bearer ${key}` },
-            protocols: provider.protocols,
-            dispose() {},
-          },
-        }
-      })
-    },
+    connect,
     invocation: () => 'model',
   })
   return {
     ...server,
     catalog,
+    // Service-owned callers receive a lifecycle-tracked lease, never the
+    // managed endpoint or its credentials through the renderer.
+    managedRuntime: {
+      catalog,
+      owns: ownsManaged,
+      connect: async (providerId: string, modelId: string, signal: AbortSignal) => {
+        if (!ownsManaged(providerId)) throw new Error('Managed model is unavailable')
+        return await connect(providerId, modelId, signal)
+      },
+    },
     reserveForLifecycle: (pluginIds: readonly string[]) => clients.reserveForLifecycle(pluginIds),
     async close() {
       let failure: unknown

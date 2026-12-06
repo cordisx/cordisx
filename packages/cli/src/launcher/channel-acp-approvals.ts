@@ -182,13 +182,18 @@ export class ChannelAcpApprovals {
     }
   }
 
-  dispose() {
+  /** Cancel requests when the trusted owner approval view is detached. */
+  cancelOutstanding() {
     for (const [reference, pending] of this.pending) {
       pending.finish({ outcome: { outcome: 'cancelled' } })
       this.emit({ event: 'cancelled', reference })
     }
     for (const reference of this.submitted.keys()) this.emit({ event: 'unknown', reference })
     this.submitted.clear()
+  }
+
+  dispose() {
+    this.cancelOutstanding()
     this.listeners.clear()
   }
 }

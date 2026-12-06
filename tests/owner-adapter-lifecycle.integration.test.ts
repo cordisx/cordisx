@@ -160,7 +160,7 @@ it.each([false, true])(
       const send = async (value: unknown) => await requestPluginManagementRpc(rpcPaths, endpoint, value as never) as any
       const open = async (browserSessionId: string) =>
         await send({ kind: 'manager-renderer', action: 'open', gateway, browserSessionId })
-      expect(await open(secret())).toEqual({ status: 'unavailable' })
+      expect(await open(secret())).toEqual({ status: 'unavailable', reason: 'peer-unavailable' })
       const bundle = await buildRendererBundle({
         version: 1,
         rootDir: process.cwd(),

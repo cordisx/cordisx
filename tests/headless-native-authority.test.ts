@@ -30,7 +30,11 @@ describe('headless native authority', () => {
     [
       ['codex-cli 0.149.1', 'default'],
       ['codex-cli 0.167.0-alpha.3.2', 'default'],
+      ['codex-cli 0.171.0-alpha.13.2', 'default'],
+      ['codex-cli 0.171.0-alpha.13.1', undefined],
       ['codex-cli 0.172.0', 'default'],
+      ['codex-cli 0.173.0', 'default'],
+      ['codex-cli 0.173.1', undefined],
       ['codex-cli 0.172.1', undefined],
       ['codex-cli 0.172.0-alpha.1', undefined],
     ] as const,

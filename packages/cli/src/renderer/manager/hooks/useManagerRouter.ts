@@ -1,6 +1,11 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { type ManagerRoute, normalizeManagerHistory, normalizeManagerRoute, primaryFor } from '../model/routes.js'
 import { readStandaloneManagerRoute, writeStandaloneManagerRoute } from '../model/standalone-route-storage.js'
+
+import type { ManagerSnapshot } from '../../manager.js'
+import { managerAddress, readManagerAddress } from '../model/browser-route.js'
+
+const browserAddress = (browser: Window) => browser.location.pathname + browser.location.search
 
 const PLAYGROUND_ROUTE_KEY = 'cordisx.playground.manager.history.v1'
 
@@ -20,37 +25,103 @@ function initialHistory(storage?: Storage, standaloneStorage?: Storage): readonl
   }
 }
 
-export function useManagerRouter(storage?: Storage, standaloneStorage?: Storage) {
-  const [history, setHistory] = useState<readonly ManagerRoute[]>(() => initialHistory(storage, standaloneStorage))
+export function useManagerRouter(
+  storage?: Storage,
+  standaloneStorage?: Storage,
+  browser?: Window,
+  snapshot?: ManagerSnapshot,
+) {
+  const currentSnapshot = useRef(snapshot)
+  currentSnapshot.current = snapshot
+  const [history, setHistory] = useState<readonly ManagerRoute[]>(() => {
+    const located = browser && readManagerAddress(browserAddress(browser))
+    return located ? [located] : initialHistory(storage, standaloneStorage)
+  })
+  const entries = useRef(history)
   const route = history.at(-1) ?? { kind: 'primary' as const, page: 'plugins' as const }
+  const commit = useCallback((next: readonly ManagerRoute[]) => {
+    entries.current = next
+    setHistory(next)
+  }, [])
+  const address = useCallback((next: ManagerRoute) => {
+    const snapshot = currentSnapshot.current
+    if (!browser || !snapshot) return undefined
+    const path = managerAddress(next, snapshot)
+    return path ? browser.location.origin + path : undefined
+  }, [browser])
+  const write = useCallback((next: ManagerRoute, replace: boolean) => {
+    if (!browser) return next
+    if (
+      next.kind === 'manager-content' && next.sourceKey !== undefined
+      && JSON.stringify(readManagerAddress(browserAddress(browser))) === JSON.stringify(next)
+    ) return next
+    const href = address(next)
+    // Permission reviews and source-edit inputs have no shareable locator.
+    const url = href ? href.slice(browser.location.origin.length) : '/manager/unavailable'
+    if (browserAddress(browser) !== url || !browser.history.state?.cordisxManager) {
+      const depth = browser.history.state?.cordisxManager?.depth
+      const state = { cordisxManager: { depth: (Number.isSafeInteger(depth) ? depth : 0) + (replace ? 0 : 1) } }
+      if (replace) browser.history.replaceState(state, '', url)
+      else browser.history.pushState(state, '', url)
+    }
+    return (href && next.kind === 'manager-content' ? readManagerAddress(url) : undefined) ?? next
+  }, [address, browser])
+  // Keep the browser subscription across permission, registry and session-poll updates.
+  useLayoutEffect(() => {
+    if (!browser) return
+    const read = () => {
+      const next = readManagerAddress(browserAddress(browser)) ?? { kind: 'primary' as const, page: 'plugins' as const }
+      if (JSON.stringify(next) !== JSON.stringify(entries.current.at(-1))) commit([next])
+    }
+    browser.addEventListener('popstate', read)
+    if (browser.location.pathname !== '/') read()
+    return () => browser.removeEventListener('popstate', read)
+  }, [browser, commit])
+  useEffect(() => {
+    if (!browser) return
+    if (browser.location.pathname === '/' && !browser.location.hash) {
+      const initial = entries.current.at(-1)!
+      // The initial registry can arrive after bootstrap. Wait for its source identity.
+      if (initial.kind !== 'manager-content' || address(initial)) commit([write(initial, true)])
+    }
+  }, [address, browser, commit, write, snapshot?.settingsNavigationItems])
   useEffect(() => {
     storage?.setItem(PLAYGROUND_ROUTE_KEY, JSON.stringify(history))
   }, [history, storage])
   useEffect(() => {
     writeStandaloneManagerRoute(standaloneStorage, route)
   }, [route, standaloneStorage])
+
   const navigate = useCallback((next: ManagerRoute) => {
-    const normalized = normalizeManagerRoute(next)
-    setHistory(current =>
-      JSON.stringify(current.at(-1)) === JSON.stringify(normalized) ? current : [...current, normalized]
-    )
-  }, [])
+    const normalized = write(normalizeManagerRoute(next), false)
+    const current = entries.current
+    if (JSON.stringify(current.at(-1)) !== JSON.stringify(normalized)) commit([...current, normalized])
+  }, [commit, write])
   const replace = useCallback((next: ManagerRoute) => {
-    const normalized = normalizeManagerRoute(next)
-    setHistory(current => current.length === 0 ? [normalized] : [...current.slice(0, -1), normalized])
-  }, [])
+    const normalized = write(normalizeManagerRoute(next), true)
+    if (JSON.stringify(entries.current.at(-1)) !== JSON.stringify(normalized)) {
+      commit([...entries.current.slice(0, -1), normalized])
+    }
+  }, [commit, write])
   const openDetail = useCallback((root: ManagerRoute, detail: ManagerRoute) => {
-    setHistory(normalizeManagerHistory([root, detail]))
-  }, [])
+    const parent = write(normalizeManagerRoute(root), false)
+    commit(normalizeManagerHistory([parent, write(normalizeManagerRoute(detail), false)]))
+  }, [commit, write])
   const back = useCallback(() => {
-    setHistory(current => current.length > 1 ? current.slice(0, -1) : current)
-  }, [])
+    if (browser && Number(browser.history.state?.cordisxManager?.depth) > 0) {
+      browser.history.back()
+      return
+    }
+    if (entries.current.length > 1) commit(entries.current.slice(0, -1))
+    else if (browser) replace({ kind: 'primary', page: primaryFor(entries.current[0]!) })
+  }, [browser, commit, replace])
   const capture = useCallback(() => history, [history])
   const restore = useCallback((next: readonly ManagerRoute[]) => {
-    setHistory(normalizeManagerHistory(next))
-  }, [])
+    const restored = normalizeManagerHistory(next)
+    commit([...restored.slice(0, -1), write(restored.at(-1)!, false)])
+  }, [commit, write])
   return useMemo(
-    () => ({ route, navigate, replace, openDetail, back, capture, restore }),
-    [back, capture, navigate, openDetail, replace, restore, route],
+    () => ({ route, navigate, replace, openDetail, back, capture, restore, ...(browser ? { address } : {}) }),
+    [address, back, browser, capture, navigate, openDetail, replace, restore, route],
   )
 }

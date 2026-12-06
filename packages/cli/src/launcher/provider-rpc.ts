@@ -1,5 +1,5 @@
 import { validQuestionAnswer } from '../platform-question.js'
-import { isConfigureIdleModel, validCreationSettings } from '../platform-creation-settings.js'
+import { isConfigureIdleModel, isFastModeChange, validCreationSettings } from '../platform-creation-settings.js'
 import type { ProviderFleet } from '../providers/fleet.js'
 
 export const PROVIDER_BINDING = '__cordisxProviderRequestV1'
@@ -351,7 +351,7 @@ function validateInput(operation: ProviderRpcOperation, value: unknown): void {
     return
   }
   if (operation === 'tasks.control') {
-    if (isConfigureIdleModel(value)) {
+    if (isConfigureIdleModel(value) || isFastModeChange(value)) {
       sessionRef(value.session)
       return
     }

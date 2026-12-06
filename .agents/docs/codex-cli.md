@@ -281,6 +281,8 @@ do not silently resume a target or automatically retry an uncertain effect.
 Mutations use launch-scoped operation IDs; inspect the session after an
 uncertain result or a Host restart before deciding whether to retry.
 
+The `unifiedSessions` capability identifies the tools available in this launch. An idle target can accept a new turn when its provider route supports the operation. On managed-provider routes, the Host also needs to associate the specific submission with the current provider. A `CX-SEND-EXACT-AUTH` refusal occurs before dispatch on builds with structured diagnostics. Preserve the draft and operation ID, then follow the [native send runbook](native-debugging-runbook.md#diagnose-an-interrupted-native-send).
+
 `session_watch` returns bounded events and a cursor for the current native
 connection rather than a durable replay log. Its `gap` flag reports missed
 buffered events or a connection change. Events project documented status and

@@ -3,7 +3,13 @@ type Evidence = { readonly mode?: WorkMode; readonly pendingObservation?: WorkMo
 
 /** Only versions whose fresh-session default was verified may be inferred. */
 export function headlessKnownNewThreadDefault(version: string): boolean {
-  return ['codex-cli 0.149.1', 'codex-cli 0.167.0-alpha.3.2', 'codex-cli 0.172.0'].includes(version)
+  return [
+    'codex-cli 0.149.1',
+    'codex-cli 0.167.0-alpha.3.2',
+    'codex-cli 0.171.0-alpha.13.2',
+    'codex-cli 0.172.0',
+    'codex-cli 0.173.0',
+  ].includes(version)
 }
 
 /**

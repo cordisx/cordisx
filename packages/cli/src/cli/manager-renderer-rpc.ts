@@ -126,10 +126,10 @@ export async function dispatchManagerRendererOperation(
 ): Promise<unknown> {
   const operation = parseManagerRendererOperation(input)
   if (operation.action === 'open') {
-    const result = await authority.open(operation.gateway, operation.browserSessionId)
-    return result
-      ? { status: 'ok', handle: result, channels: authority.channelNames(), commands: authority.commandsAvailable() }
-      : { status: 'unavailable' }
+    const result = await authority.openResult(operation.gateway, operation.browserSessionId)
+    return typeof result === 'string'
+      ? { status: 'unavailable', reason: result }
+      : { status: 'ok', handle: result, channels: authority.channelNames(), commands: authority.commandsAvailable() }
   }
   if (operation.action === 'revoke') {
     return await authority.revoke(operation.gateway, operation.browserSessionId)

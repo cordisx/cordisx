@@ -1,4 +1,5 @@
 import React, { act } from 'react'
+import { readFile } from 'node:fs/promises'
 import { createRoot, type Root } from 'react-dom/client'
 import { JSDOM } from 'jsdom'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -112,6 +113,12 @@ afterEach(async () => {
 })
 
 describe('public Markdown editor', () => {
+  it('forwards the composer text length limit to the underlying input', async () => {
+    const ui = await mount({ maxLength: 12 })
+    expect(ui.input.maxLength).toBe(12)
+    await ui.render({ maxLength: 24 })
+    expect(ui.input.maxLength).toBe(24)
+  })
   it('is available in the launcher public virtual UI module', () => {
     expect(cordisXSharedModuleSource('cordisx/ui')).toContain(
       'export const MarkdownEditor = runtime.ui.MarkdownEditor;',
@@ -323,5 +330,22 @@ describe('public Markdown editor', () => {
     const padding = Number.parseFloat(ui.view.getComputedStyle(ui.input).paddingTop) || 0
     expect(Number.parseFloat(ui.input.style.height)).toBe(120 + border * 2 + padding * 2)
     expect(ui.input.style.overflowY).toBe('auto')
+  })
+
+  it('supports embedded mode without inner focus outline while keeping default focus ring', async () => {
+    const ui = await mount()
+    const wrapper = ui.view.document.querySelector('.cxr-markdown-editor')!
+    expect(wrapper.getAttribute('data-embedded')).toBeNull()
+    await ui.render({ embedded: true })
+    expect(wrapper.getAttribute('data-embedded')).toBe('true')
+    await ui.render({ embedded: false })
+    expect(wrapper.getAttribute('data-embedded')).toBeNull()
+    const css = await readFile(
+      new URL('../packages/cli/src/renderer/host-ui/public-markdown-editor.css', import.meta.url),
+      'utf8',
+    )
+    expect(css).toContain('.cxr-markdown-editor:not([data-embedded="true"]):focus-within')
+    expect(css).toContain('.cxr-markdown-editor[data-embedded="true"]:focus-within')
+    expect(css).toContain('.cxr-markdown-editor__input:focus-visible')
   })
 })

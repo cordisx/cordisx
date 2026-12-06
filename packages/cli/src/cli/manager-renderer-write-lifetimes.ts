@@ -1,6 +1,7 @@
 type WriteLifetime = {
   active: number
   retirement?: Promise<boolean>
+  uncertainAtRetirement?: boolean
   finishRetirement?: () => void
 }
 
@@ -17,27 +18,28 @@ export class ManagerRendererWriteLifetimes {
     return state
   }
 
-  begin(rendererId: string): (() => void) | undefined {
+  begin(rendererId: string): ((confirmedDocumentReplacement?: boolean) => void) | undefined {
     const state = this.state(rendererId)
     if (state.retirement) return undefined
     state.active++
     let finished = false
-    return () => {
+    return (confirmedDocumentReplacement = false) => {
       if (finished) return
       finished = true
+      if (state.retirement && !confirmedDocumentReplacement) state.uncertainAtRetirement = true
       state.active--
       if (state.active === 0) state.finishRetirement?.()
     }
   }
 
-  /** A write still running at retirement has an uncertain result, even after it settles. */
+  /** Wait for every active write. Only a definite owner-store receipt resolves a retiring document replacement. */
   retire(rendererId: string): Promise<boolean> {
     const state = this.state(rendererId)
     if (!state.retirement) {
       state.retirement = state.active === 0
         ? Promise.resolve(true)
         : new Promise(resolve => {
-          state.finishRetirement = () => resolve(false)
+          state.finishRetirement = () => resolve(state.uncertainAtRetirement !== true)
         })
     }
     return state.retirement

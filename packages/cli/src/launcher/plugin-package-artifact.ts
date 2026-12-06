@@ -1,10 +1,11 @@
+import type { PluginPackageReadbackProof } from './plugin-package-readback-proof.js'
 import { createHash } from 'node:crypto'
 import { lstat, readdir, readFile, realpath } from 'node:fs/promises'
 import path from 'node:path'
 import type { StagedPluginServiceModule } from './plugin-package-types.js'
 import type { ManagedServicePackageResource } from './managed-service-package-resources.js'
 import type { BuiltPluginGenerationArtifact } from './production-plugin-build.js'
-import { readPluginGenerationArtifactV1 } from './plugin-generation-artifact-server.js'
+import { type PluginGenerationArtifactV1, readPluginGenerationArtifactV1 } from './plugin-generation-artifact-server.js'
 import { assertPluginGenerationArtifactFileReferences } from './plugin-generation-artifact-validation.js'
 
 function within(root: string, candidate: string): boolean {
@@ -60,7 +61,10 @@ export function artifactDigest(
   return `sha256:${value}`
 }
 
-export async function readStoredBrowserArtifact(directory: string): Promise<BuiltPluginGenerationArtifact | undefined> {
+export async function readStoredBrowserArtifact(
+  directory: string,
+  proof?: PluginPackageReadbackProof,
+): Promise<BuiltPluginGenerationArtifact | undefined> {
   const metadata = await lstat(directory).catch((error: NodeJS.ErrnoException) => {
     if (error.code === 'ENOENT') return undefined
     throw error
@@ -104,12 +108,15 @@ export async function readStoredBrowserArtifact(directory: string): Promise<Buil
     throw new Error('stored browser artifact contains undeclared files or directories')
   }
   const files = new Map<`./${string}`, Uint8Array>()
-  for (const descriptor of manifest.files) {
+  async function read(descriptor: PluginGenerationArtifactV1['files'][number]) {
     const file = path.resolve(root, descriptor.path.slice(2))
     if (!within(root, file)) throw new Error('stored browser artifact path escapes its immutable directory')
     const metadata = await lstat(file)
     if (!metadata.isFile() || metadata.isSymbolicLink()) {
       throw new Error('stored browser artifact contains a non-regular file')
+    }
+    if (metadata.size !== descriptor.byteLength) {
+      throw new Error('stored browser artifact file failed integrity readback')
     }
     const contents = await readFile(file)
     if (
@@ -118,9 +125,25 @@ export async function readStoredBrowserArtifact(directory: string): Promise<Buil
     ) {
       throw new Error(`stored browser artifact file failed integrity readback: ${descriptor.path}`)
     }
-    files.set(descriptor.path, contents)
+    return contents
   }
-  await assertPluginGenerationArtifactFileReferences(manifest, files)
+  for (let start = 0; start < manifest.files.length;) {
+    // Large members retain their original single-reader bound. Group only small
+    // files so the otherwise sequential metadata/read round trips can overlap.
+    let end = start + 1
+    let size = manifest.files[start]!.byteLength
+    while (end < manifest.files.length && end - start < 8 && size + manifest.files[end]!.byteLength <= 512 * 1024) {
+      size += manifest.files[end++]!.byteLength
+    }
+    const batch = manifest.files.slice(start, end)
+    const results = await Promise.allSettled(batch.map(read))
+    for (const [index, result] of results.entries()) {
+      if (result.status === 'rejected') throw result.reason
+      files.set(batch[index]!.path, result.value)
+    }
+    start = end
+  }
+  if (!proof?.matchesGraph(manifest)) await assertPluginGenerationArtifactFileReferences(manifest, files)
   const moduleBytes = files.get(manifest.entry)
   if (moduleBytes === undefined) throw new Error('stored browser artifact entry is missing')
   return Object.freeze({ manifest, files, moduleSource: Buffer.from(moduleBytes).toString('utf8'), inputModules: [] })

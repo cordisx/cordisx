@@ -1,4 +1,6 @@
 import path from 'node:path'
+import os from 'node:os'
+import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { fileURLToPath } from 'node:url'
 import { expect, it, vi } from 'vitest'
 import { buildRendererBundle, rendererRuntimeImport } from '../packages/cli/src/launcher/bundle.js'
@@ -94,3 +96,29 @@ it('does not return a bundle when the owner closes during compilation', async ()
     expect(pending).rejects.toThrow('standalone-runtime-bundle-unavailable'),
   ])
 }, 30_000)
+
+it('rebuilds only when a local development revision changes and retains the last good build on failure', async () => {
+  const directory = await mkdtemp(path.join(os.tmpdir(), 'cordisx-dev-revision-'))
+  const revisionFile = path.join(directory, 'revision')
+  const runtime = rendererRuntimeImport()
+  const cache = new StandaloneRuntimeBundleCache({ bundleDirectory: directory, revisionFile })
+  const compile = vi.spyOn(
+    cache as unknown as { readDevelopmentBundle(revision: string): Promise<string> },
+    'readDevelopmentBundle',
+  )
+    .mockResolvedValueOnce('first').mockRejectedValueOnce(new Error('bad build')).mockResolvedValueOnce('second')
+  try {
+    await writeFile(revisionFile, 'a'.repeat(64))
+    await Promise.all([cache.prewarm(runtime), cache.prewarm(runtime)])
+    expect(compile).toHaveBeenCalledTimes(1)
+    await writeFile(revisionFile, 'b'.repeat(64))
+    await expect(cache.prewarm(runtime)).rejects.toThrow('bad build')
+    await cache.prewarm(runtime)
+    expect(compile).toHaveBeenCalledTimes(3)
+    await cache.prewarm(runtime)
+    expect(compile).toHaveBeenCalledTimes(3)
+  } finally {
+    cache.close()
+    await rm(directory, { recursive: true, force: true })
+  }
+})

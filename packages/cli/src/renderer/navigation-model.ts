@@ -127,9 +127,15 @@ export interface ManagedSettingsPageMountRecord extends ManagedSettingsPageMount
 }
 
 export interface ManagedManagerPageMountRecord extends ManagedManagerPageMount {
-  readonly reference: CordisXRouteReference
+  reference: CordisXRouteReference
   ready: boolean
-  readonly route: RouteRecord
+  route: RouteRecord
+  readonly headerActions?: HTMLElement
+  readonly retainsRoute?: boolean
+  updateNavigation?: (
+    navigation?: CordisXPageNavigation,
+    link?: (reference: CordisXRouteReference) => string | undefined,
+  ) => void
   readonly page: PageRecord
   readonly content: HTMLElement
   readonly effects: Disposable<void>[]

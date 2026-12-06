@@ -16,6 +16,7 @@ import ArrowUpRightSquare from 'reicon/icons/ArrowUpRightSquare'
 import AlertTriangle from 'reicon/icons/AlertTriangle'
 import ArchiveBox from 'reicon/icons/ArchiveBox'
 import ArchiveUp from 'reicon/icons/ArchiveUp'
+import Bell from 'reicon/icons/Bell'
 import Bolt from 'reicon/icons/Bolt'
 import Calendar from 'reicon/icons/Calendar'
 import Chat from 'reicon/icons/Chat'
@@ -66,6 +67,8 @@ import Send from 'reicon/icons/Send'
 import Settings from 'reicon/icons/Settings'
 import Share from 'reicon/icons/Share'
 import Shop from 'reicon/icons/Shop'
+import SidebarLeft from 'reicon/icons/SidebarLeft'
+import SidebarRight from 'reicon/icons/SidebarRight'
 import Sparkles from 'reicon/icons/Sparkles'
 import Star from 'reicon/icons/Star'
 import Tag from 'reicon/icons/Tag'
@@ -156,9 +159,12 @@ const REICON_GLYPHS = Object.freeze(
 
 export const BUILTIN_HOST_SURFACE_ICON_KEYS = [
   'host:archive',
+  'host:bell',
   'host:bolt',
   'host:chat',
+  'host:delete',
   'host:dice',
+  'host:edit',
   'host:file',
   'host:fit',
   'host:folder-open',
@@ -173,6 +179,9 @@ export const BUILTIN_HOST_SURFACE_ICON_KEYS = [
   'host:pinned',
   'host:people-search',
   'host:restore',
+  'host:search',
+  'host:sidebar-collapse',
+  'host:sidebar-expand',
 ] as const
 
 export type BuiltinHostSurfaceIconKey = typeof BUILTIN_HOST_SURFACE_ICON_KEYS[number]
@@ -185,9 +194,12 @@ const Dice = createIcon('Dice', {
 const HOST_SURFACE_GLYPHS = Object.freeze(
   {
     'host:archive': ArchiveBox,
+    'host:bell': Bell,
     'host:bolt': Bolt,
     'host:chat': Chat,
+    'host:delete': Trash2,
     'host:dice': Dice,
+    'host:edit': Edit,
     'host:file': File,
     'host:fit': Frame,
     'host:folder-open': FolderOpen,
@@ -202,6 +214,9 @@ const HOST_SURFACE_GLYPHS = Object.freeze(
     'host:pinned': PinTack,
     'host:people-search': UserSearch,
     'host:restore': ArchiveUp,
+    'host:search': Search,
+    'host:sidebar-collapse': SidebarLeft,
+    'host:sidebar-expand': SidebarRight,
   } as const satisfies Readonly<Record<BuiltinHostSurfaceIconKey, IconFunction>>,
 )
 
@@ -445,7 +460,8 @@ export function resolveBuiltinHostSurfaceIconDescriptor(
   variant: IconVariant,
   _state: IconState,
 ): NormalizedVectorDescriptor {
-  return resolveReiconGlyphDescriptor(key, HOST_SURFACE_GLYPHS[key], key === 'host:loader' ? 'filled' : variant)
+  const effectiveVariant = key === 'host:loader' || key === 'host:pinned' ? 'filled' : variant
+  return resolveReiconGlyphDescriptor(key, HOST_SURFACE_GLYPHS[key], effectiveVariant)
 }
 
 export function clearBuiltinReiconDescriptorCacheForTests(): void {

@@ -122,6 +122,8 @@ cannot identify the ordering.
 
 Exercise first and subsequent sends in an isolated App. Compare a normal click against the matching user item and native turn. The [agent bridge guide](shared-model-services.md#service-attached-codex-messages) covers cross-session callers. A ready debug socket can coexist with a hidden composer or a locked desktop. Verify window visibility and the target before an input action. An input event alone cannot confirm delivery. Preserve the draft and receipt if delivery is uncertain.
 
+For a cross-chat tool, inspect the existing `integration_status` operation. A missing bridge binding, an unmarked RPC refusal, and a renderer preflight failure occur at distinct boundaries. Starting another provider or changing a stored grant cannot supply a missing per-request authorization. A service-attached desktop may expose model selection without owning the legacy agent bridge.
+
 ## Fast path to a user-testable native Host
 
 First confirm whether the requested result is the native Codex Host or the Web

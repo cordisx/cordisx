@@ -13,6 +13,7 @@ export type PluginDetailPage = 'readme' | 'config' | 'permissions' | 'runtime' |
 export type PluginBundleDetailPage = 'readme' | 'members' | 'permissions' | 'relations' | 'records'
 
 export type ManagerRoute =
+  | { readonly kind: 'unavailable' }
   | { readonly kind: 'primary'; readonly page: ManagerPrimaryPage }
   | { readonly kind: 'plugin'; readonly pluginId: string; readonly page: PluginDetailPage }
   | { readonly kind: 'plugin-bundle'; readonly bundleId: string; readonly page: PluginBundleDetailPage }
@@ -32,9 +33,15 @@ export type ManagerRoute =
   | { readonly kind: 'about-acknowledgements' }
   | { readonly kind: 'notification-rules' }
   | { readonly kind: 'chat-execution' }
-  | { readonly kind: 'manager-content'; readonly id: string; readonly reference: CordisXRouteReference }
+  | {
+    readonly kind: 'manager-content'
+    readonly id: string
+    readonly reference: CordisXRouteReference
+    readonly sourceKey?: string
+  }
 
 export interface ManagerRouter {
+  readonly address?: (route: ManagerRoute) => string | undefined
   readonly route: ManagerRoute
   readonly navigate: (route: ManagerRoute) => void
   /** Host-owned tab activation replaces the current Manager history entry. */

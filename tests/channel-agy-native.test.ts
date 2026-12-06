@@ -5,6 +5,7 @@ import path from 'node:path'
 import { createDefaultHomeConfig } from '../packages/cli/src/config/home-config.js'
 import { acquireAcpOwner } from '../packages/cli/src/providers/local-acp-owner.js'
 import { LocalAcpProvider, localPlatformRuntime } from '../packages/cli/src/providers/local-acp-provider.js'
+import { createServiceCodexPlatform } from '../packages/cli/src/cli/service-codex-platform.js'
 import { ChannelAcpWorker } from '../packages/cli/src/launcher/channel-acp-worker.js'
 import {
   AGY_NATIVE_PROVIDER,
@@ -13,6 +14,7 @@ import {
 } from '../packages/cli/src/launcher/channel-agy-native.js'
 import { ChannelNativeSessions } from '../packages/cli/src/launcher/channel-native-sessions.js'
 import { ChannelConversationStore } from '../packages/cli/src/launcher/channel-conversation-store.js'
+import { ServiceApprovalRegistry } from '../packages/cli/src/launcher/service-approval-registry.js'
 import { fixture as channelFixture, message, settle } from './helpers/channel-conversation-fixture.js'
 
 const executable = `#!/usr/bin/env node
@@ -25,7 +27,7 @@ const trace = data => fs.appendFileSync(path.join(home, 'trace'), JSON.stringify
 trace({args:process.argv.slice(2), gateway:!!process.env.AGY_LLM_GATEWAY_API_KEY,
   geminiHome:!!process.env.GEMINI_HOME, otherKey:!!process.env.UNRELATED_KEY,
   proxy:process.env.HTTPS_PROXY, nodeProxy:process.env.NODE_USE_ENV_PROXY});
-let current = 'model-a', effort = 'low';
+let current = 'model-a', effort = 'low', promptId;
 const options = () => [
   {id:'model',type:'select',currentValue:current,options:JSON.parse(fs.readFileSync(path.join(home,'models'),'utf8'))},
   {id:'mode',type:'select',currentValue:fs.existsSync(path.join(home,'wrong-mode')) && effort==='high'?'auto':'default',options:[{value:'default',name:'Default'}]},
@@ -33,6 +35,13 @@ const options = () => [
 ];
 readline.createInterface({input:process.stdin}).on('line', line => {
   const request=JSON.parse(line); trace({method:request.method});
+  if (request.id===777 && !request.method) {
+    trace({permission:request.result?.outcome});
+    console.log(JSON.stringify({jsonrpc:'2.0',method:'session/update',params:{sessionId:'test-session',
+      update:{sessionUpdate:'tool_call_update',toolCallId:'tool-1',status:'completed'}}}));
+    console.log(JSON.stringify({jsonrpc:'2.0',id:promptId,result:{stopReason:'end_turn'}}));
+    return;
+  }
   let result={};
   if (request.method==='initialize') result={protocolVersion:1,agentCapabilities:{loadSession:true,mcpCapabilities:{}}};
   if (request.method==='session/new' && fs.existsSync(path.join(home,'no-auth'))) {
@@ -46,6 +55,16 @@ readline.createInterface({input:process.stdin}).on('line', line => {
     if(request.params.configId==='thought_level' && !fs.existsSync(path.join(home,'ignore-effort'))) effort=request.params.value;
     result={configOptions:options()}; }
   if (request.method==='session/prompt') {
+    if (fs.existsSync(path.join(home,'ask-permission'))) {
+      promptId=request.id;
+      console.log(JSON.stringify({jsonrpc:'2.0',method:'session/update',params:{sessionId:'test-session',
+        update:{sessionUpdate:'tool_call',toolCallId:'tool-1',title:'Synthetic write',status:'pending'}}}));
+      console.log(JSON.stringify({jsonrpc:'2.0',id:777,method:'session/request_permission',params:{
+        sessionId:'test-session',toolCall:{toolCallId:'tool-1'},options:[
+          {optionId:'allow',name:'Allow once',kind:'allow_once'},
+          {optionId:'deny',name:'Reject once',kind:'reject_once'}]}}));
+      return;
+    }
     console.log(JSON.stringify({jsonrpc:'2.0',method:'session/update',params:{sessionId:'test-session',
       update:{sessionUpdate:'agent_message_chunk',content:{type:'text',text:'fixture reply'}}}}));
     result={stopReason:'end_turn'};
@@ -76,6 +95,133 @@ async function fixture() {
   }
   return { root, env, close: () => rm(root, { recursive: true, force: true }) }
 }
+
+it('uses the existing AGY ACP implementation for service-owned Platform sessions', async () => {
+  const f = await fixture()
+  const platform = createServiceCodexPlatform({
+    backend: {
+      models: async () => ({ providers: [] }),
+      nativeRequest: vi.fn() as never,
+    },
+    stateDirectory: f.root,
+    generation: 'service-generation',
+    localRuntime: localPlatformRuntime('profile', path.join(f.root, 'composition'), f.root),
+    localRuntimeEnvironment: f.env,
+  })
+  try {
+    const catalog = await platform.listRuntimeTargets!()
+    expect(catalog).toMatchObject({
+      ok: true,
+      value: {
+        targets: expect.arrayContaining([
+          expect.objectContaining({
+            runtimeId: 'agy',
+            model: expect.objectContaining({ ref: { providerId: 'agy-local', modelId: 'model-b' } }),
+          }),
+        ]),
+      },
+    })
+    const created = await platform.createTask({ model: { providerId: 'agy-local', modelId: 'model-b' }, cwd: f.root })
+    if (!created.ok) throw new Error('expected a service-owned AGY session')
+    expect(await platform.submitTurn({ session: created.value.ref, message: 'synthetic' })).toMatchObject({ ok: true })
+    await vi.waitFor(async () => {
+      const read = await platform.readTask({ session: created.value.ref })
+      expect(read.ok && read.value.turns.at(-1)?.state).toBe('completed')
+      expect(read.ok && read.value.turns.at(-1)?.items).toEqual(expect.arrayContaining([
+        expect.objectContaining({ kind: 'assistant-message', text: 'fixture reply' }),
+      ]))
+    })
+  } finally {
+    await platform.close()
+    await f.close()
+  }
+})
+
+it('routes a Platform ACP permission through the Host owner and checks the exact task', async () => {
+  const f = await fixture()
+  await writeFile(path.join(f.root, 'ask-permission'), '')
+  const approvals = new ServiceApprovalRegistry()
+  const platform = createServiceCodexPlatform({
+    backend: { models: async () => ({ providers: [] }), nativeRequest: vi.fn() as never },
+    stateDirectory: f.root,
+    generation: 'service-generation',
+    localRuntime: localPlatformRuntime('profile', path.join(f.root, 'composition'), f.root),
+    localRuntimeEnvironment: f.env,
+    approvalRegistry: approvals,
+  })
+  try {
+    const created = await platform.createTask({ model: { providerId: 'agy-local', modelId: 'model-a' }, cwd: f.root })
+    if (!created.ok) throw new Error('expected a service-owned AGY session')
+    const sent = await platform.submitTurn({ session: created.value.ref, message: 'synthetic' })
+    if (!sent.ok) throw new Error('expected a turn')
+    await vi.waitFor(() => expect(approvals.list(created.value.ref.remoteSessionId)).toHaveLength(1))
+    const item = approvals.list(created.value.ref.remoteSessionId)[0]!
+    expect(item).toMatchObject({ turnId: sent.value.turnId, state: 'pending', sessionApproval: false })
+    expect(
+      await approvals.answer({
+        id: item.id,
+        threadId: 'different-task',
+        decision: 'accept',
+        source: 'web',
+        current: () => true,
+      }),
+    ).toEqual({ status: 'expired' })
+    expect(
+      await approvals.answer({
+        id: item.id,
+        threadId: item.threadId,
+        decision: 'acceptForSession',
+        source: 'web',
+        current: () => true,
+      }),
+    ).toEqual({ status: 'unsupported' })
+    expect(
+      await approvals.answer({
+        id: item.id,
+        threadId: item.threadId,
+        decision: 'accept',
+        source: 'web',
+        current: () => true,
+      }),
+    ).toEqual({ status: 'submitted' })
+    await vi.waitFor(async () => {
+      const result = await platform.readTask({ session: created.value.ref })
+      expect(result.ok && result.value.turns.at(-1)?.state).toBe('completed')
+    })
+    expect(await readFile(path.join(f.root, 'trace'), 'utf8')).toContain('"optionId":"allow"')
+  } finally {
+    await platform.close()
+    approvals.close()
+    await f.close()
+  }
+})
+
+it('cancels an ACP request if the Host cannot register the approval', async () => {
+  const f = await fixture()
+  await writeFile(path.join(f.root, 'ask-permission'), '')
+  const platform = createServiceCodexPlatform({
+    backend: { models: async () => ({ providers: [] }), nativeRequest: vi.fn() as never },
+    stateDirectory: f.root,
+    generation: 'service-generation',
+    localRuntime: localPlatformRuntime('profile', path.join(f.root, 'composition'), f.root),
+    localRuntimeEnvironment: f.env,
+    approvalRegistry: { observe: () => {}, hasPending: () => false },
+  })
+  try {
+    const created = await platform.createTask({ model: { providerId: 'agy-local', modelId: 'model-a' }, cwd: f.root })
+    if (!created.ok) throw new Error('expected a service-owned AGY session')
+    const sent = await platform.submitTurn({ session: created.value.ref, message: 'synthetic' })
+    if (!sent.ok) throw new Error('expected a turn')
+    await vi.waitFor(async () => {
+      const result = await platform.readTask({ session: created.value.ref })
+      expect(result.ok && result.value.turns.at(-1)?.state).toBe('completed')
+    })
+    expect(await readFile(path.join(f.root, 'trace'), 'utf8')).toContain('"outcome":"cancelled"')
+  } finally {
+    await platform.close()
+    await f.close()
+  }
+})
 
 it('discovers models through a native ACP process and verifies the selected model on create and resume', async () => {
   const f = await fixture()
@@ -331,6 +477,146 @@ it('keeps Platform model effort, permissions and duplicate Fleet generations sep
   } finally {
     await first.close()
     await second.close()
+    await f.close()
+  }
+})
+
+it('keeps a reserved turn in progress while dispatch authorization is being checked', async () => {
+  const f = await fixture()
+  const config = localPlatformRuntime('profile', path.join(f.root, 'composition'), f.root)
+  const owner = await acquireAcpOwner(config.stateDirectory, f.env)
+  const provider = await LocalAcpProvider.open(config, f.env)
+  let releaseDispatch = () => {}
+  const dispatchGate = new Promise<void>(resolve => {
+    releaseDispatch = resolve
+  })
+  let dispatchWaiting = false
+  const originalMutate = owner.store.mutate.bind(owner.store)
+  const delayedMutate: typeof owner.store.mutate = async update => {
+    const result = await originalMutate(update)
+    if (
+      !dispatchWaiting
+      && Object.values(owner.store.snapshot().externalTurns ?? {}).some(turn => turn.state === 'dispatching')
+    ) {
+      dispatchWaiting = true
+      await dispatchGate
+    }
+    return result
+  }
+  let mutationSpy: ReturnType<typeof vi.spyOn> | undefined
+  try {
+    const created = await provider.createSession({
+      cwd: f.root,
+      model: { providerId: 'agy-local', modelId: 'model-b' },
+    })
+    if (!created.ok) throw new Error('expected session')
+    mutationSpy = vi.spyOn(owner.store, 'mutate').mockImplementation(delayedMutate)
+    const sending = provider.submitTurn({ session: created.value.ref, message: 'synthetic' })
+    await vi.waitFor(() => expect(dispatchWaiting).toBe(true))
+    const duringDispatch = await provider.readSession(created.value.ref)
+    expect(duringDispatch.ok && duringDispatch.value.turns.at(-1)?.state).toBe('in-progress')
+    releaseDispatch()
+    expect((await sending).ok).toBe(true)
+    await vi.waitFor(async () => {
+      const finished = await provider.readSession(created.value.ref)
+      expect(finished.ok && finished.value.turns.at(-1)?.state).toBe('completed')
+    })
+  } finally {
+    releaseDispatch()
+    mutationSpy?.mockRestore()
+    await provider.close()
+    await owner.release()
+    await f.close()
+  }
+})
+
+it('keeps an accepted turn in progress while its final result is being persisted', async () => {
+  const f = await fixture()
+  const config = localPlatformRuntime('profile', path.join(f.root, 'composition'), f.root)
+  const owner = await acquireAcpOwner(config.stateDirectory, f.env)
+  const provider = await LocalAcpProvider.open(config, f.env)
+  let releasePersistence = () => {}
+  const persistenceGate = new Promise<void>(resolve => {
+    releasePersistence = resolve
+  })
+  let persistenceWaiting = false
+  const originalMutate = owner.store.mutate.bind(owner.store)
+  const delayedMutate: typeof owner.store.mutate = async update => {
+    if (
+      !persistenceWaiting
+      && Object.values(owner.store.snapshot().externalTurns ?? {}).some(turn => turn.state === 'dispatching')
+    ) {
+      persistenceWaiting = true
+      await persistenceGate
+    }
+    return await originalMutate(update)
+  }
+  let mutationSpy: ReturnType<typeof vi.spyOn> | undefined
+  try {
+    const created = await provider.createSession({
+      cwd: f.root,
+      model: { providerId: 'agy-local', modelId: 'model-b' },
+    })
+    if (!created.ok) throw new Error('expected session')
+    mutationSpy = vi.spyOn(owner.store, 'mutate').mockImplementation(delayedMutate)
+    const sent = await provider.submitTurn({ session: created.value.ref, message: 'synthetic' })
+    if (!sent.ok) throw new Error('expected turn')
+    await vi.waitFor(() => expect(persistenceWaiting).toBe(true))
+    const duringPersistence = await provider.readSession(created.value.ref)
+    expect(duringPersistence.ok && duringPersistence.value.turns.at(-1)?.state).toBe('in-progress')
+    releasePersistence()
+    await vi.waitFor(async () => {
+      const finished = await provider.readSession(created.value.ref)
+      expect(finished.ok && finished.value.turns.at(-1)?.state).toBe('completed')
+    })
+  } finally {
+    releasePersistence()
+    mutationSpy?.mockRestore()
+    await provider.close()
+    await owner.release()
+    await f.close()
+  }
+})
+
+it('keeps a turn uncertain and blocks another send if its final result cannot be persisted', async () => {
+  const f = await fixture()
+  const config = localPlatformRuntime('profile', path.join(f.root, 'composition'), f.root)
+  const owner = await acquireAcpOwner(config.stateDirectory, f.env)
+  const provider = await LocalAcpProvider.open(config, f.env)
+  const originalMutate = owner.store.mutate.bind(owner.store)
+  let failedPersistence = false
+  const failingMutate: typeof owner.store.mutate = async update => {
+    if (
+      !failedPersistence
+      && Object.values(owner.store.snapshot().externalTurns ?? {}).some(turn => turn.state === 'dispatching')
+    ) {
+      failedPersistence = true
+      throw new Error('synthetic persistence failure')
+    }
+    return await originalMutate(update)
+  }
+  let mutationSpy: ReturnType<typeof vi.spyOn> | undefined
+  try {
+    const created = await provider.createSession({
+      cwd: f.root,
+      model: { providerId: 'agy-local', modelId: 'model-b' },
+    })
+    if (!created.ok) throw new Error('expected session')
+    mutationSpy = vi.spyOn(owner.store, 'mutate').mockImplementation(failingMutate)
+    const sent = await provider.submitTurn({ session: created.value.ref, message: 'synthetic' })
+    if (!sent.ok) throw new Error('expected turn')
+    await vi.waitFor(async () => {
+      const read = await provider.readSession(created.value.ref)
+      expect(failedPersistence && read.ok && read.value.turns.at(-1)?.state).toBe('unknown')
+    })
+    expect(await provider.submitTurn({ session: created.value.ref, message: 'do not duplicate' })).toMatchObject({
+      ok: false,
+      error: { code: 'invalid-request' },
+    })
+  } finally {
+    mutationSpy?.mockRestore()
+    await provider.close()
+    await owner.release()
     await f.close()
   }
 })

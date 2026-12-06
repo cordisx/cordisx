@@ -80,13 +80,22 @@ export function prepareSharedTerminalService(
     environment.AGY_LLM_GATEWAY_MODELS = model
   }
   const dsh = client === 'dsh'
-    ? {
-      id: service.id,
-      displayName: service.displayName,
-      baseUrl: service.baseUrl,
-      protocol: selectRuntimeServiceProtocol(service, 'dsh', model),
-      model,
-    }
+    ? (() => {
+      const headers: Record<string, string> = { ...service.runtimeOptions?.codex?.http_headers }
+      for (const [name, reference] of Object.entries(service.runtimeOptions?.codex?.env_http_headers ?? {})) {
+        const value = merged[reference]
+        if (value === undefined) throw new Error('A model service header is unavailable')
+        headers[name] = value
+      }
+      return {
+        id: service.id,
+        displayName: service.displayName,
+        baseUrl: service.baseUrl,
+        protocol: selectRuntimeServiceProtocol(service, 'dsh', model),
+        model,
+        ...(Object.keys(headers).length ? { headers } : {}),
+      }
+    })()
     : undefined
   if (dsh) environment.CORDISX_DSH_SERVICE_KEY = key
   return {

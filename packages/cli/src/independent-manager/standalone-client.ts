@@ -1,3 +1,4 @@
+import { isManagerDocumentAddress } from './manager-document-address.js'
 import type { CordisXRuntimeHandle } from '../renderer/runtime-shared.js'
 import type { StandaloneDomPolicyAdopter } from '../standalone-permission-contract.js'
 import {
@@ -18,6 +19,7 @@ import { createStandalonePermissionSigner, type StandalonePermissionSigner } fro
 import { isManagerBrowserOrigin } from './manager-browser-origin.js'
 import { createCertifiedWebVerifier } from '../renderer/certified-web-verifier.js'
 import type { CertifiedWebSnapshot } from '../certified-web-snapshot.js'
+import { startStandaloneDevReload } from './standalone-dev-reload.js'
 
 const tokenPattern = /^[a-f0-9]{64}$/u
 const scopePattern = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/u
@@ -536,7 +538,7 @@ export function startStandaloneManager(input: {
   const ready = (async (): Promise<boolean> => {
     try {
       const url = new URL(browser.location.href)
-      if (!isManagerBrowserOrigin(url.origin) || url.pathname !== '/') {
+      if (!isManagerBrowserOrigin(url.origin) || !isManagerDocumentAddress(url.pathname + url.search)) {
         throw new Error('manager-origin-invalid')
       }
       if (browser.isSecureContext === false && !workerContainer) {
@@ -547,7 +549,8 @@ export function startStandaloneManager(input: {
       }
       const entryToken = url.hash.slice(1)
       const isEntry = tokenPattern.test(entryToken)
-      if (!isEntry) browser.history.replaceState(null, '', `${url.pathname}${url.search}`)
+      if (isEntry && url.pathname !== '/') throw new Error('manager-entry-invalid')
+      if (!isEntry && url.hash) browser.history.replaceState(null, '', url.pathname + url.search)
       const previousResume = readResumeId()
       resumeId = previousResume
       if (isEntry) forgetResumeId()
@@ -907,6 +910,24 @@ export function startStandaloneManager(input: {
         poll()
         certifiedTimer = setInterval(poll, 5_000)
       }
+      startStandaloneDevReload({
+        window: browser,
+        signal: lifetime.signal,
+        canReload: () =>
+          resumeId !== undefined && lifecycle?.canResume() === true
+          && removeBindings?.canReloadForDevelopment() === true,
+        reportSafety: async safe => {
+          await browser.fetch('/api/dev/safety', {
+            method: 'POST',
+            headers: { 'content-type': 'application/json', authorization: `Bearer ${sessionToken}` },
+            body: JSON.stringify({ safe }),
+            cache: 'no-store',
+            credentials: 'omit',
+            signal: lifetime.signal,
+          })
+        },
+        reload: () => fail(undefined, true),
+      })
       return true
     } catch (error) {
       // Navigation can abort a startup request after beforeunload but before

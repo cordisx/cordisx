@@ -31,7 +31,7 @@ import {
   type AgentLoopTaskLocator,
 } from '../launcher/agent-loop-authority.js'
 import type { CordisXExactProviderAdapter, CordisXPlatformAdapter } from '../renderer/platform.js'
-import { withExactProviderGeneration } from './fleet-exact-provider.js'
+import { dispatchProviderTurn, withExactProviderGeneration } from './fleet-exact-provider.js'
 import { ProviderAdapterRegistry } from '../renderer/provider-registry.js'
 import { openNativeProviders } from './fleet-native-providers.js'
 import { type CodexAppServerOptions, type CodexAppServerRpc, startLocalCodexAppServer } from './codex-app-server.js'
@@ -168,11 +168,7 @@ export class ProviderFleet implements CordisXPlatformAdapter {
     )
     const failed = pages.find(page => !page.ok)
     if (failed !== undefined && !failed.ok) return failed
-    const models = pages.flatMap(page => page.ok ? page.value : []).sort((left, right) => {
-      return `${left.label}\0${left.ref.providerId}\0${left.ref.modelId}`.localeCompare(
-        `${right.label}\0${right.ref.providerId}\0${right.ref.modelId}`,
-      )
-    })
+    const models = pages.flatMap(page => page.ok ? page.value : [])
     return {
       ok: true,
       value: { contract: 'cordisx.platform-model-page/v1', schemaVersion: 1, providerIds: providers.value, models },
@@ -628,7 +624,7 @@ export class ProviderFleet implements CordisXPlatformAdapter {
   }
 
   async submitTurn(input: CordisXTurnSubmitInput): Promise<CordisXPlatformResult<CordisXTurnStart>> {
-    return await this.withSession(input.session, async adapter => await adapter.submitTurn(input))
+    return await this.withSession(input.session, async adapter => await dispatchProviderTurn(adapter, input))
   }
 
   /** Launcher-private Channel create primitive; no renderer bridge uses this path. */

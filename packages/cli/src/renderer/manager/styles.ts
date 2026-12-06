@@ -9,6 +9,7 @@ import managerPluginDetailsCss from './manager-plugin-details.css?inline'
 import managerAboutCss from './manager-about.css?inline'
 import managerCollectionCss from './manager-collection.css?inline'
 import managerBrowseCss from './manager-browse.css?inline'
+import managerSessionReviewCss from './manager-session-review.css?inline'
 import managerCompactShellCss from './manager-compact-shell.css?inline'
 import searchCss from '../host-ui/search.css?inline'
 import actionGroupCss from '../host-ui/action-group.css?inline'
@@ -44,6 +45,7 @@ export const REACT_MANAGER_STYLES = [
   accountIdentityCss,
   managerCompactShellCss,
   managerBrowseCss,
+  managerSessionReviewCss,
   PLUGIN_CONSOLE_REACT_STYLES,
   HOST_FORM_REACT_STYLES,
   HOST_COLLECTION_STYLES,

@@ -1,3 +1,4 @@
+import type { DecodedManagerBundle } from './manager-shared-renderer-code.js'
 import type { IncomingHttpHeaders, IncomingMessage, ServerResponse } from 'node:http'
 
 /** Compress only when this resource worker and the browser both support Brotli. */
@@ -28,17 +29,19 @@ export function useBrotliManagerBundle(headers: IncomingHttpHeaders): boolean {
 export function sendManagerBundle(
   request: IncomingMessage,
   response: ServerResponse,
-  built: { readonly bundle: Buffer; readonly brotli: Buffer },
+  built: DecodedManagerBundle,
 ): void {
-  const compressed = useBrotliManagerBundle(request.headers)
+  const core = built.shared?.bytes
+  const compressed = core === undefined && built.brotli.byteLength > 0 && useBrotliManagerBundle(request.headers)
   const bytes = compressed ? built.brotli : built.bundle
   response.writeHead(200, {
     'content-type': 'text/javascript; charset=utf-8',
-    'content-length': bytes.byteLength,
+    'content-length': bytes.byteLength + (core?.byteLength ?? 0),
     'cache-control': 'private, no-store, max-age=0',
     'cross-origin-resource-policy': 'same-origin',
     vary: 'Accept-Encoding, X-Cordisx-Resource-Encoding',
     ...(compressed ? { 'content-encoding': 'br', 'x-cordisx-decoded-length': String(built.bundle.byteLength) } : {}),
   })
+  if (request.method !== 'HEAD' && core) response.write(core)
   response.end(request.method === 'HEAD' ? undefined : bytes)
 }

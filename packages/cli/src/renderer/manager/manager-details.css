@@ -55,10 +55,6 @@
   margin: 5px 0 0;
   color: var(--cx-muted, #9ca5b5);
 }
-.cxr-notification-rules {
-  width: min(680px, 100%);
-  margin-inline: auto;
-}
 .cxr-notification-rules > .cxr-notice {
   margin-bottom: 10px;
 }

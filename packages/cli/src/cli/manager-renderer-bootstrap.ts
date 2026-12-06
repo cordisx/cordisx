@@ -1,3 +1,8 @@
+import {
+  type DecodedManagerBundle,
+  managerBundleContains,
+  type ManagerHostCodeReader,
+} from './manager-shared-renderer-code.js'
 import { setTimeout as delay } from 'node:timers/promises'
 import { type ManagerRendererGraph, parseManagerRendererGraph } from '../independent-manager/graph-stage-loader.js'
 import { isManagerBrowserOrigin } from '../independent-manager/manager-browser-origin.js'
@@ -27,6 +32,7 @@ export function createManagerRendererBootstrap(input: {
   readonly projection: ManagerRendererBootstrapProjection
   readonly isCurrent: () => boolean | Promise<boolean>
   readonly signal: AbortSignal
+  readonly hostCode?: ManagerHostCodeReader
   readonly forbiddenSecrets: readonly string[]
 }) {
   if (!isManagerBrowserOrigin(input.managerOrigin)) throw new Error('MANAGER_BOOTSTRAP_UNAVAILABLE')
@@ -79,7 +85,7 @@ export function createManagerRendererBootstrap(input: {
     async prepare(
       permissionPublicKey?: unknown,
     ): Promise<
-      { readonly initialGraphs: readonly ManagerRendererGraph[]; readonly bundle: Buffer; readonly brotli: Buffer }
+      DecodedManagerBundle & { readonly initialGraphs: readonly ManagerRendererGraph[] }
     > {
       if (started) throw new Error('MANAGER_BOOTSTRAP_UNAVAILABLE')
       started = true
@@ -104,8 +110,11 @@ export function createManagerRendererBootstrap(input: {
             )).size !== graphs.length
           || new Set(graphs.map(graph => graph.pluginId)).size !== graphs.length
         ) throw new Error('MANAGER_BOOTSTRAP_UNAVAILABLE')
+        const reader = prepared.sharedHostCode === 1 ? input.hostCode : undefined
+        const offered = reader?.current
         const completed = await call({
           action: 'complete',
+          ...(reader ? { knownDigest: offered?.digest ?? '' } : {}),
           managerOrigin: input.managerOrigin,
           graphs,
           ...(permissionPublicKey === undefined ? {} : { permissionPublicKey }),
@@ -117,14 +126,24 @@ export function createManagerRendererBootstrap(input: {
           parseManagerRendererGraph(graph, input.managerOrigin)
         )
         if (JSON.stringify(initialGraphs) !== JSON.stringify(graphs)) throw new Error('MANAGER_BOOTSTRAP_UNAVAILABLE')
-        const decoded = await decodeManagerRendererBundleForTransport(completed.bundle)
+        const decoded: DecodedManagerBundle = reader
+          ? await reader.decode(completed.bundle, offered)
+          : await decodeManagerRendererBundleForTransport(completed.bundle)
         bundle = decoded.bundle
         brotli = decoded.brotli
         const privateValues = [...privateBases, ...input.forbiddenSecrets]
         if (
-          privateValues.some(secret => typeof secret !== 'string' || secret.length < 1 || bundle!.includes(secret))
+          privateValues.some(secret =>
+            typeof secret !== 'string' || secret.length < 1 || managerBundleContains(decoded, secret)
+          )
           || !await current()
         ) throw new Error('MANAGER_BOOTSTRAP_UNAVAILABLE')
+        if (reader && decoded.shared) {
+          // Concurrent cold opens may each verify the same digest. Share only after
+          // this session has checked its own secrets and current owner generation.
+          if (reader.current?.digest !== decoded.shared.digest) reader.current = decoded.shared
+          return { initialGraphs, bundle, brotli, shared: reader.current }
+        }
         return { initialGraphs, bundle, brotli }
       } catch {
         bundle?.fill(0)

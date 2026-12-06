@@ -18,9 +18,9 @@ it('binds timed session IDs to the gateway and keeps legacy IDs one-use', () => 
   expect(first).toMatch(/^[a-f0-9]{64}$/u)
   expect(first).not.toBe(other)
   expect(ids.consume(proof, first)).toBe(true)
-  expect(ids.canOpen(proof, first)).toBe(false)
+  expect(ids.openFailure(proof, first)).toBe('browser-identity-used')
   expect(ids.revoke(proof, first)).toBe(true)
-  expect(ids.canOpen({ ...proof, pid: proof.pid + 1 }, other)).toBe(false)
+  expect(ids.openFailure({ ...proof, pid: proof.pid + 1 }, other)).toBe('browser-identity-invalid')
   const altered = other.slice(0, -1) + (other.endsWith('0') ? '1' : '0')
   expect(ids.canOpen(proof, altered)).toBe(false)
   expect(ids.revoke(proof, altered)).toBe(false)
@@ -52,12 +52,13 @@ it('fences delayed opens if a revocation cannot be recorded at capacity', () => 
   const ids = new ManagerBrowserSessionTombstones(() => now, 2)
   expect(ids.consume(proof, issue())).toBe(true)
   expect(ids.consume(proof, issue())).toBe(true)
+  expect(ids.openFailure(proof, issue())).toBe('timed-tombstone-capacity')
   now += 60_000
   const delayed = issue()
   expect(ids.revoke(proof, delayed)).toBe(false)
   now += openWindowMs - 59_000
   expect(ids.canOpen(proof, delayed)).toBe(false)
-  expect(ids.canOpen(proof, issue())).toBe(false)
+  expect(ids.openFailure(proof, issue())).toBe('revocation-window-fenced')
   now += 61_000
   expect(ids.canOpen(proof, delayed)).toBe(false)
   expect(ids.canOpen(proof, issue())).toBe(true)

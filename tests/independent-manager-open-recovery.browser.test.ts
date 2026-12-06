@@ -171,7 +171,7 @@ it.skipIf(chrome === undefined).each(
           if (operation.kind === 'manager-renderer' && operation.action === 'open') {
             opens++
             if ((mode === 'automatic' || mode === 'unconfirmed') && opens === 1) {
-              expect(result).toEqual({ status: 'unavailable' })
+              expect(result).toEqual({ status: 'unavailable', reason: 'mutation-reserved' })
               expect(fence.release()).toBe(true)
               released = true
             }

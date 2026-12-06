@@ -5,6 +5,7 @@ export const HELP = `Usage:
   cordisx start --mode app agy [--service SERVICE]
   cordisx start --mode app dsh
   cordisx app [check|update]
+  cordisx app refresh-shortcut [app] [profile] [--previous] [--json]   Update or restore an existing macOS profile shortcut
   cordisx skills <install|update> [source] [--client codex|claude-code|both]
   cordisx setup
   cordisx config

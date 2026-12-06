@@ -1,3 +1,4 @@
+import { runtimeReviewWrite } from '../runtime-approval-proof.js'
 import { createPublicKey, type JsonWebKey, type KeyObject, verify } from 'node:crypto'
 import {
   type CordisXPersistedPermissionPolicyRecord,
@@ -122,15 +123,15 @@ export class ManagerPermissionProofAuthority {
       for (const [id, expiry] of entry.approvalReads) if (expiry < now) entry.approvalReads.delete(id)
       if (
         entry.used.has(payload.decisionId) || entry.approvalReads.has(payload.decisionId)
-        || payload.action.kind === 'list' && entry.approvalReads.size >= 512
-        || payload.action.kind === 'answer' && entry.used.size >= 4096
+        || !runtimeReviewWrite(payload.action) && entry.approvalReads.size >= 512
+        || runtimeReviewWrite(payload.action) && entry.used.size >= 4096
         || !verify('sha256', runtimeApprovalProofBytes(payload, target), {
           key: entry.key,
           dsaEncoding: 'ieee-p1363',
         }, signature)
       ) return false
       if (!this.current(context) || this.entries.get(context.rendererId) !== entry) return false
-      if (payload.action.kind === 'list') entry.approvalReads.set(payload.decisionId, payload.issuedAt + 65_000)
+      if (!runtimeReviewWrite(payload.action)) entry.approvalReads.set(payload.decisionId, payload.issuedAt + 65_000)
       else entry.used.add(payload.decisionId)
       return true
     } catch {

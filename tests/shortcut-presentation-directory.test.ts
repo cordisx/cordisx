@@ -6,10 +6,12 @@ import {
   type ShortcutPresentationJob,
   updateShortcutPresentation,
 } from '../packages/cli/src/cli/shortcut-presentation-worker.js'
+import { refreshShortcutRuntime } from '../packages/cli/src/shortcuts/runtime-registration.js'
 import { createShortcut } from '../packages/cli/src/shortcuts/create.js'
 import { hasMatchingProcessIdentity, readSupervisorState } from '../packages/cli/src/cli/supervisor-state.js'
-import { requestDockRefresh } from '../packages/cli/src/cli/supervisor-control.js'
+import { requestDockRefresh, requestShortcutPresentation } from '../packages/cli/src/cli/supervisor-control.js'
 
+vi.mock('../packages/cli/src/shortcuts/runtime-registration.js', () => ({ refreshShortcutRuntime: vi.fn() }))
 vi.mock('../packages/cli/src/shortcuts/create.js', () => ({ createShortcut: vi.fn(), reuseShortcut: vi.fn() }))
 vi.mock('../packages/cli/src/cli/supervisor-state.js', () => ({
   readSupervisorState: vi.fn(),
@@ -18,7 +20,7 @@ vi.mock('../packages/cli/src/cli/supervisor-state.js', () => ({
 vi.mock(
   '../packages/cli/src/cli/supervisor-control.js',
   () => ({
-    requestShortcutPresentation: async () => ({ status: 'available', avatar: { kind: 'fixture' } }),
+    requestShortcutPresentation: vi.fn(async () => ({ status: 'available', avatar: 'fixture' })),
     requestDockRefresh: vi.fn(),
   }),
 )
@@ -104,4 +106,33 @@ it('ignores a refresh rejection only if the requesting generation has exited', a
     return false
   })
   await expect(updateShortcutPresentation(job)).resolves.toBeUndefined()
+})
+
+it('updates an existing shortcut registration before waiting for profile artwork', async () => {
+  const root = await mkdtemp(path.join(tmpdir(), 'startup-route-'))
+  vi.mocked(readSupervisorState).mockResolvedValue({
+    phase: 'ready',
+    instanceToken: 'generation',
+    pid: 1,
+    processStartedAt: 's',
+    hostPid: 2,
+    hostProcessStartedAt: 'h',
+  } as never)
+  vi.mocked(refreshShortcutRuntime).mockResolvedValueOnce('updated')
+  vi.mocked(requestShortcutPresentation).mockImplementationOnce(async () => {
+    expect(refreshShortcutRuntime).toHaveBeenCalledOnce()
+    throw new Error('artwork unavailable')
+  })
+  try {
+    await expect(updateShortcutPresentation({
+      paths: {},
+      instanceToken: 'generation',
+      updateShortcut: true,
+      launchIdentity: { supervisorPid: 1, supervisorStartedAt: 's', hostPid: 2, hostStartedAt: 'h' },
+      output: { directory: root, registry: path.join(root, 'records') },
+    } as ShortcutPresentationJob)).rejects.toThrow('artwork unavailable')
+    expect(createShortcut).not.toHaveBeenCalled()
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
 })

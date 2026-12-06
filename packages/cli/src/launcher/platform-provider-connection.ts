@@ -180,7 +180,10 @@ export function providerConnection(input: {
       }
     },
     controlSession: async (request, beforeEffect) => {
-      if (request.action === 'configure-model-v1') return unsupported('sessions.control')
+      if (
+        request.action === 'configure-model-v1' || request.action === 'configure-fast-mode-v1'
+        || request.action === 'rename-v1'
+      ) return unsupported('sessions.control')
       if (!supports('sessions.control')) return unsupported('sessions.control')
       try {
         const session = projection.inputSession(request.session)
