@@ -29,6 +29,7 @@ export interface NativeSubmissionCatalogOptions {
   readonly attachedCodexMessages?: import('./attached-codex-messages.js').NativeMessageScopeCheck
   /** The attached service supplies a redacted read-only snapshot. */
   readonly ownerModelServicesRead?: () => Promise<ModelServicesReadResult>
+  readonly ownerExecutionControl?: (value: Record<string, unknown>) => Promise<unknown>
   readonly nativeDiscoveryEnvironment?: Readonly<Record<string, string | undefined>>
   readonly providerBindings?: readonly HomeConfigProviderBinding[]
   /** `model-service` declarations, merged into the catalog read from `config.toml`. */

@@ -1,8 +1,10 @@
+import { executionSnapshot, prepareExecutionWrite } from './native-execution-write.mjs'
+
 /** Release a prepared request only when it is known not to have reached native. */
 export async function forwardWithExecutionLease(chatControl, writeNative, run) {
-  let requestId, tracked = false, dispatched = false
+  let requestId, originalParams, preparedParams, tracked = false, dispatched = false, pinned = false
   const tracking = {
-    async track(id, captureId) {
+    async track(id, captureId, original, prepared) {
       try {
         chatControl.track(id, captureId)
       } catch (error) {
@@ -10,17 +12,54 @@ export async function forwardWithExecutionLease(chatControl, writeNative, run) {
         throw error
       }
       requestId = id
+      originalParams = executionSnapshot(original)
+      preparedParams = executionSnapshot(prepared)
       tracked = typeof captureId === 'string'
     },
-    send(value, lease, sourceThreadId, beforeWrite) {
-      dispatched = true
-      return writeNative(value, lease, sourceThreadId, beforeWrite)
+    async send(value, lease, sourceThreadId, beforeWrite) {
+      let message
+      try {
+        message = typeof value === 'string' ? JSON.parse(value) : value
+      } catch { /* Preserve native non-JSON. */ }
+      const latePreparation = tracked && !pinned && ['thread/start', 'turn/start'].includes(message?.method)
+        && typeof chatControl.prepare === 'function' && typeof chatControl.pinQueue === 'function'
+      let rejectedBeforeWrite = false
+      try {
+        dispatched = true
+        return await writeNative(latePreparation ? message : value, lease, sourceThreadId, async () => {
+          try {
+            if (beforeWrite && !await beforeWrite()) return false
+            if (latePreparation) {
+              pinned = await prepareExecutionWrite(chatControl, requestId, message, originalParams, preparedParams)
+            }
+            return true
+          } catch (error) {
+            rejectedBeforeWrite = true
+            throw error
+          }
+        })
+      } catch (error) {
+        if (rejectedBeforeWrite || error?.code === 'DELEGATED_SEND_NOT_WRITTEN') dispatched = false
+        if (rejectedBeforeWrite) {
+          error.code = error.message === 'EXECUTION_STATE_UNCONFIRMED'
+            ? 'EXECUTION_STATE_UNCONFIRMED_NOT_WRITTEN'
+            : 'EXECUTION_SETTINGS_NOT_WRITTEN'
+        }
+        throw error
+      } finally {
+        if (latePreparation && pinned) {
+          await chatControl.unpinQueue(requestId)
+          pinned = false
+        }
+      }
     },
     async pinQueue() {
-      return !tracked || await chatControl.pinQueue(requestId)
+      pinned = !tracked || await chatControl.pinQueue(requestId)
+      return pinned
     },
     async unpinQueue() {
       if (tracked) await chatControl.unpinQueue(requestId)
+      pinned = false
     },
     async uncertain() {
       if (tracked && dispatched) {

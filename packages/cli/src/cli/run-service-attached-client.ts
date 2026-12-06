@@ -5,6 +5,7 @@ import { codexHomeOfPlan, modelServiceLaunchHook } from '../launcher/model-servi
 import type { NativeSubmissionComposition } from '../launcher/native-submission-composition.js'
 import { cleanupPrelaunch } from './injected-host-cleanup.js'
 import { ensureClientService } from './client-service-owner.js'
+import { createAttachedExecutionControl } from './attached-execution-control.js'
 import { nativeSubmissionCatalogOptions } from './native-submission-catalog-options.js'
 import type { OwnerAdapterCdpClient } from './owner-adapter-cdp-client.js'
 import { OwnerAdapterClient } from './owner-adapter-client.js'
@@ -209,6 +210,11 @@ export async function runServiceAttachedClient(
         {
           ...catalog,
           nativeClientScope: { homeDir, profileId: selection.profileId },
+          ownerExecutionControl: createAttachedExecutionControl({
+            homeDir,
+            profileId: selection.profileId,
+            owner: () => currentOwner?.nativeExecutionAvailable() ? currentOwner : undefined,
+          }),
           attachedCodexMessages: async (scope, matchesOwner) => {
             const owner = currentOwner
             const current = () => !!owner && currentOwner === owner && (matchesOwner?.(owner.ownerIdentity) ?? true)

@@ -50,6 +50,12 @@ export type OwnerAdapterSessionOperation =
     readonly payload: unknown
   }
   | { readonly action: 'platform-tasks'; readonly sessionId: string; readonly grant: string; readonly payload: unknown }
+  | {
+    readonly action: 'native-execution'
+    readonly sessionId: string
+    readonly grant: string
+    readonly payload: unknown
+  }
   | { readonly action: 'artifact'; readonly sessionId: string; readonly grant: string; readonly payload: unknown }
 
 /** Private, session-bound authority; no secret is sent to a plugin Context. */
@@ -107,6 +113,7 @@ export class OwnerAdapterSessions {
       readonly document?: (payload: unknown, context: OwnerAdapterDocumentContext) => Promise<unknown>
       readonly platformTasks?: (payload: unknown, context: OwnerAdapterManagementContext) => Promise<unknown>
       readonly nativeMessageScope?: (payload: unknown, context: OwnerAdapterManagementContext) => Promise<boolean>
+      readonly nativeExecution?: (payload: unknown, context: OwnerAdapterManagementContext) => Promise<unknown>
       readonly modelServicesRead?: () => Promise<unknown>
       /** Owner-held Marketplace projection; never supplied by the renderer. */
       readonly certifiedSnapshot?: () => Promise<unknown> | unknown
@@ -360,6 +367,10 @@ export class OwnerAdapterSessions {
 
   async requestNativeMessageScope(sessionId: string, grant: string, payload: unknown) {
     return await this.invoke(sessionId, grant, payload, this.input.nativeMessageScope)
+  }
+
+  async requestNativeExecution(sessionId: string, grant: string, payload: unknown) {
+    return await this.invoke(sessionId, grant, payload, this.input.nativeExecution)
   }
 
   /** Read only the owner's redacted shared model-service snapshot. */

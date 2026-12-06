@@ -1,6 +1,156 @@
 import { expect, it, vi } from 'vitest'
 import { forwardWithExecutionLease } from '../packages/cli/assets/launcher/native-execution-forward.mjs'
+import { executionSnapshot } from '../packages/cli/assets/launcher/native-execution-write.mjs'
+import { nativeExecutionForwardError } from '../packages/cli/assets/launcher/native-provider-errors.mjs'
 import { harness } from './fixtures/native-intermediary-harness.js'
+
+it('retains only execution settings when recording a before-write snapshot', () => {
+  expect(executionSnapshot({
+    input: [{ type: 'text', text: 'synthetic-private-content' }],
+    sandbox: 'read-only',
+    config: { api_key: 'synthetic-secret', model_reasoning_effort: 'high' },
+  })).toEqual({ sandbox: 'read-only', config: { model_reasoning_effort: 'high' } })
+})
+
+it('returns a stable pre-dispatch code when execution settings become unconfirmed before writing', async () => {
+  const chat = {
+    track: vi.fn(),
+    abandon: vi.fn(async () => {}),
+    abandonCapture: vi.fn(async () => {}),
+    uncertain: vi.fn(async () => {}),
+    unpinQueue: vi.fn(async () => {}),
+    pinQueue: vi.fn(async () => true),
+    prepare: vi.fn(async () => {
+      throw new Error('EXECUTION_STATE_UNCONFIRMED')
+    }),
+  }
+  const written = vi.fn()
+  let failure: unknown
+  try {
+    await forwardWithExecutionLease(
+      chat,
+      async (_message: unknown, _lease: unknown, _source: unknown, beforeWrite: () => Promise<boolean>) => {
+        await beforeWrite()
+        written()
+      },
+      async (tracking: any) => {
+        await tracking.track('request', 'old-capture')
+        await tracking.send({ id: 'request', method: 'turn/start', params: { threadId: 'thread', input: [] } })
+      },
+    )
+  } catch (error) {
+    failure = error
+  }
+  expect(nativeExecutionForwardError(failure)).toMatchObject({ data: { code: 'CX-SEND-EXECUTION-STATE' } })
+  expect(written).not.toHaveBeenCalled()
+  expect(chat.uncertain).not.toHaveBeenCalled()
+})
+
+it('preserves the final native input across a changed setting and before-write reprepare', async () => {
+  const image = 'data:image/png;base64,c3ludGhldGlj'
+  const input = [{ type: 'text', text: 'synthetic', text_elements: [] }, { type: 'image', url: image }]
+  const chat = {
+    track: vi.fn(),
+    abandon: vi.fn(async () => {}),
+    abandonCapture: vi.fn(async () => {}),
+    uncertain: vi.fn(async () => {}),
+    prepare: vi.fn(async (_method: string, params: Record<string, unknown>) => ({
+      params: { ...params, sandboxPolicy: { type: 'readOnly' } },
+      captureId: 'new-capture',
+    })),
+    pinQueue: vi.fn(async () => true),
+    unpinQueue: vi.fn(async () => {}),
+  }
+  const sent = vi.fn()
+  await forwardWithExecutionLease(
+    chat,
+    async (message: any, _lease: unknown, _source: unknown, beforeWrite: () => Promise<boolean>) => {
+      expect(await beforeWrite()).toBe(true)
+      sent(structuredClone(message))
+    },
+    async (tracking: any) => {
+      await tracking.track('request', 'old-capture')
+      await tracking.send(JSON.stringify({
+        id: 'request',
+        method: 'turn/start',
+        params: {
+          threadId: 'thread',
+          model: 'fixture',
+          input,
+          sandboxPolicy: { type: 'dangerFullAccess' },
+        },
+      }))
+    },
+  )
+  expect(sent).toHaveBeenCalledOnce()
+  expect(sent.mock.calls[0]![0].params.input).toEqual(input)
+  expect(sent.mock.calls[0]![0].params.sandboxPolicy).toEqual({ type: 'readOnly' })
+  expect(chat.uncertain).not.toHaveBeenCalled()
+})
+
+it('reprepares a stale execution snapshot before writing and never repeats the native write', async () => {
+  const chat = {
+    track: vi.fn(),
+    abandon: vi.fn(async () => {}),
+    abandonCapture: vi.fn(async () => {}),
+    uncertain: vi.fn(async () => {}),
+    unpinQueue: vi.fn(async () => {}),
+    prepare: vi.fn(async (_method: string, params: Record<string, unknown>) => ({ params, captureId: 'new-capture' })),
+    pinQueue: vi.fn().mockResolvedValueOnce(false).mockResolvedValueOnce(true),
+  }
+  const sent = vi.fn()
+  await forwardWithExecutionLease(
+    chat,
+    async (message: any, _lease: unknown, _source: unknown, beforeWrite: () => Promise<boolean>) => {
+      expect(await beforeWrite()).toBe(true)
+      sent(message)
+    },
+    async (tracking: any) => {
+      await tracking.track('request', 'old-capture')
+      await tracking.send({ id: 'request', method: 'turn/start', params: { threadId: 'thread', input: [] } })
+    },
+  )
+  expect(chat.prepare).toHaveBeenCalledTimes(2)
+  expect(chat.pinQueue).toHaveBeenCalledTimes(2)
+  expect(sent).toHaveBeenCalledOnce()
+  expect(chat.uncertain).not.toHaveBeenCalled()
+})
+
+it('rejects a changed route before writing and abandons the prepared capture', async () => {
+  const chat = {
+    track: vi.fn(),
+    abandon: vi.fn(async () => {}),
+    abandonCapture: vi.fn(async () => {}),
+    uncertain: vi.fn(async () => {}),
+    pinQueue: vi.fn(async () => true),
+    unpinQueue: vi.fn(async () => {}),
+    prepare: vi.fn(async (_method: string, params: Record<string, unknown>) => ({
+      params: { ...params, model: 'changed' },
+      captureId: 'new-capture',
+    })),
+  }
+  const sent = vi.fn()
+  await expect(
+    forwardWithExecutionLease(
+      chat,
+      async (message: unknown, _lease: unknown, _source: unknown, beforeWrite: () => Promise<boolean>) => {
+        await beforeWrite()
+        sent(message)
+      },
+      async (tracking: any) => {
+        await tracking.track('request', 'old-capture')
+        await tracking.send({
+          id: 'request',
+          method: 'turn/start',
+          params: { threadId: 'thread', model: 'original', input: [] },
+        })
+      },
+    ),
+  ).rejects.toMatchObject({ code: 'EXECUTION_SETTINGS_NOT_WRITTEN' })
+  expect(sent).not.toHaveBeenCalled()
+  expect(chat.uncertain).not.toHaveBeenCalled()
+  expect(chat.abandon).toHaveBeenCalledWith('request')
+})
 
 it('marks a dispatched write uncertain rather than abandoning its lease', async () => {
   const chat = {
@@ -21,6 +171,36 @@ it('marks a dispatched write uncertain rather than abandoning its lease', async 
   })).rejects.toThrow('write failed')
   expect(chat.uncertain).toHaveBeenCalledWith('request')
   expect(chat.abandon).not.toHaveBeenCalled()
+})
+
+it('releases the short write pin and keeps a failed native write uncertain without retry', async () => {
+  const chat = {
+    track: vi.fn(),
+    abandon: vi.fn(async () => {}),
+    abandonCapture: vi.fn(async () => {}),
+    uncertain: vi.fn(async () => {}),
+    unpinQueue: vi.fn(async () => {}),
+    pinQueue: vi.fn(async () => true),
+    prepare: vi.fn(async (_method: string, params: Record<string, unknown>) => ({ params, captureId: 'new-capture' })),
+  }
+  const writes = vi.fn()
+  await expect(
+    forwardWithExecutionLease(
+      chat,
+      async (_message: unknown, _lease: unknown, _source: unknown, beforeWrite: () => Promise<boolean>) => {
+        expect(await beforeWrite()).toBe(true)
+        writes()
+        throw new Error('synthetic native write failure')
+      },
+      async (tracking: any) => {
+        await tracking.track('request', 'old-capture')
+        await tracking.send({ id: 'request', method: 'turn/start', params: { threadId: 'thread', input: [] } })
+      },
+    ),
+  ).rejects.toThrow('synthetic native write failure')
+  expect(writes).toHaveBeenCalledOnce()
+  expect(chat.unpinQueue).toHaveBeenCalledOnce()
+  expect(chat.uncertain).toHaveBeenCalledOnce()
 })
 
 it('abandons a prepared execution if admission rejects before the native write', async () => {
@@ -45,3 +225,77 @@ it('abandons a prepared execution if admission rejects before the native write',
     await h.close()
   }
 })
+
+it('rechecks creation settings before writing a new thread when the owner changes', async () => {
+  const chat = {
+    track: vi.fn(),
+    abandon: vi.fn(async () => {}),
+    abandonCapture: vi.fn(async () => {}),
+    uncertain: vi.fn(async () => {}),
+    prepare: vi.fn(async (_method: string, params: Record<string, unknown>) => ({
+      params: { sandbox: 'read-only', ...params },
+      captureId: 'latest-capture',
+    })),
+    pinQueue: vi.fn(async () => true),
+    unpinQueue: vi.fn(async () => {}),
+  }
+  const sent = vi.fn()
+  await forwardWithExecutionLease(
+    chat,
+    async (message: any, _lease: unknown, _source: unknown, beforeWrite: () => Promise<boolean>) => {
+      expect(await beforeWrite()).toBe(true)
+      sent(structuredClone(message))
+    },
+    async (tracking: any) => {
+      await tracking.track('request', 'old-capture', { model: 'fixture' }, {
+        model: 'fixture',
+        sandbox: 'danger-full-access',
+      })
+      await tracking.send({
+        id: 'request',
+        method: 'thread/start',
+        params: { model: 'fixture', sandbox: 'danger-full-access' },
+      })
+    },
+  )
+  expect(chat.prepare).toHaveBeenCalledOnce()
+  expect(sent).toHaveBeenCalledOnce()
+  expect(sent.mock.calls[0]![0].params.sandbox).toBe('read-only')
+})
+
+it.each(['original', 'later'] as const)(
+  'preserves a concrete %s native creation choice while refreshing Host defaults',
+  async origin => {
+    const chat = {
+      track: vi.fn(),
+      abandon: vi.fn(async () => {}),
+      abandonCapture: vi.fn(async () => {}),
+      uncertain: vi.fn(async () => {}),
+      pinQueue: vi.fn(async () => true),
+      unpinQueue: vi.fn(async () => {}),
+      prepare: vi.fn(async (_method: string, params: Record<string, unknown>) => ({
+        params: { sandbox: 'read-only', ...params },
+        captureId: 'new-capture',
+      })),
+    }
+    const original = origin === 'original' ? { model: 'fixture', sandbox: 'danger-full-access' } : { model: 'fixture' }
+    const previous = origin === 'original' ? original : { model: 'fixture', sandbox: 'read-only' }
+    let output: any
+    await forwardWithExecutionLease(
+      chat,
+      async (message: any, _lease: unknown, _source: unknown, beforeWrite: () => Promise<boolean>) => {
+        expect(await beforeWrite()).toBe(true)
+        output = structuredClone(message)
+      },
+      async (tracking: any) => {
+        await tracking.track('request', 'old-capture', original, previous)
+        await tracking.send({
+          id: 'request',
+          method: 'thread/start',
+          params: { model: 'fixture', sandbox: 'danger-full-access' },
+        })
+      },
+    )
+    expect(output.params.sandbox).toBe('danger-full-access')
+  },
+)

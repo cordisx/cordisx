@@ -104,3 +104,24 @@ it('links a marked native dispatch to its Host preparation and retains only the 
   })
   expect(JSON.stringify(events)).not.toMatch(/PRIVATE_|private-thread|private-turn/u)
 })
+
+it('records an execution-state conflict as a pre-dispatch rejection without message content', async () => {
+  const { nativeAdmissionError } = await import('../packages/cli/assets/launcher/native-provider-errors.mjs')
+  const { projectDiagnostic } = await import('../packages/cli/src/diagnostics/journal.js')
+  const events: Record<string, unknown>[] = []
+  const tracker = new NativeTurnDiagnostics((event: Record<string, unknown>) => events.push(event))
+  tracker.queued({
+    id: 19,
+    method: 'turn/start',
+    params: { threadId: 'private-thread', input: [{ text: 'private-text' }] },
+  })
+  tracker.rejected({ id: 19, error: nativeAdmissionError('CX-SEND-EXECUTION-STATE') })
+  expect(events.at(-1)).toMatchObject({
+    event: 'model-failed',
+    reason: 'pre-dispatch-rejected',
+    errorCode: 'CX-SEND-EXECUTION-STATE',
+  })
+  const projected = projectDiagnostic(events.at(-1) as any)
+  expect(projected.errorCode).toBe('CX-SEND-EXECUTION-STATE')
+  expect(JSON.stringify(events)).not.toMatch(/private-thread|private-text/u)
+})

@@ -1,0 +1,118 @@
+import { randomUUID } from 'node:crypto'
+import path from 'node:path'
+import { lockChatExecutionCreation, lockChatExecutionThread } from '../launcher/chat-execution-store-lock.js'
+import { attachedExecutionWithoutOwner } from './attached-execution-fallback.js'
+import { projectNativeExecutionRequest } from './owner-adapter-native-execution.js'
+
+/** Route execution settings to the live owner; fallback captures are local to this adapter generation. */
+export function createAttachedExecutionControl(input: {
+  homeDir: string
+  profileId: string
+  owner(): { nativeExecution(value: Record<string, unknown>): Promise<unknown> } | undefined
+}) {
+  const captures = new Map<
+    string,
+    { method: 'thread/start' | 'turn/start'; threadId?: string; release?: () => Promise<void> }
+  >()
+  const observations = new Map<string, Promise<unknown>>()
+  const failedObservations = new Map<string, Record<string, unknown>>()
+  const file = path.join(input.homeDir, 'apps', 'codex', 'profiles', input.profileId, 'chat-execution.json')
+  const execute = async (value: Record<string, unknown>): Promise<unknown> => {
+    const id = typeof value.captureId === 'string' ? value.captureId : undefined
+    const fallback = id ? captures.get(id) : undefined
+    if (fallback && id) {
+      if (value.type === 'execution-queue-pin') {
+        if (fallback.release) return true
+        const release = fallback.method === 'thread/start'
+          ? await lockChatExecutionCreation(file)
+          : await lockChatExecutionThread(file, 'local', fallback.threadId!)
+        try {
+          if (input.owner()) return false
+          await attachedExecutionWithoutOwner(input, {
+            type: 'execution-prepare',
+            method: fallback.method,
+            params: fallback.threadId ? { threadId: fallback.threadId } : {},
+          })
+          fallback.release = release
+          return true
+        } finally {
+          if (!fallback.release) await release()
+        }
+      }
+      if (value.type === 'execution-queue-unpin') {
+        await fallback.release?.()
+        delete fallback.release
+        return undefined
+      }
+      if (['execution-complete', 'execution-abandon', 'execution-uncertain'].includes(String(value.type))) {
+        await fallback.release?.()
+        captures.delete(id)
+        return undefined
+      }
+      throw new Error('EXECUTION_CAPTURE_UNAVAILABLE')
+    }
+    const owner = input.owner()
+    if (!owner) {
+      const result = await attachedExecutionWithoutOwner(input, value)
+      const params = value.params && typeof value.params === 'object' ? value.params as Record<string, unknown> : {}
+      if (value.type === 'execution-prepare' && value.method === 'turn/start' && typeof params.threadId === 'string') {
+        const captureId = `fallback-${randomUUID()}`
+        captures.set(captureId, { method: 'turn/start', threadId: params.threadId })
+        return { ...result as object, captureId }
+      }
+      if (value.type === 'execution-prepare' && value.method === 'thread/start') {
+        const captureId = `fallback-${randomUUID()}`
+        captures.set(captureId, { method: 'thread/start' })
+        return { ...result as object, captureId }
+      }
+      return result
+    }
+    const result = await owner.nativeExecution(projectNativeExecutionRequest(value))
+    if (input.owner() !== owner) throw new Error('EXECUTION_OWNER_RESULT_UNKNOWN')
+    return result
+  }
+  return async (value: Record<string, unknown>): Promise<unknown> => {
+    const params = value.params && typeof value.params === 'object' ? value.params as Record<string, unknown> : {}
+    const threadId = value.type === 'execution-observed'
+      ? value.threadId
+      : value.type === 'execution-prepare'
+      ? params.threadId
+      : undefined
+    if (typeof threadId !== 'string') return await execute(value)
+    const previous = observations.get(threadId) ?? Promise.resolve()
+    const next = previous.catch(() => undefined).then(async () => {
+      if (failedObservations.has(threadId)) {
+        try {
+          await attachedExecutionWithoutOwner(input, failedObservations.get(threadId)!)
+          failedObservations.delete(threadId)
+        } catch (error) {
+          if (value.type === 'execution-observed') {
+            const latest = projectNativeExecutionRequest(value)
+            const earlier = failedObservations.get(threadId)!
+            failedObservations.set(threadId, {
+              type: 'execution-observed',
+              threadId,
+              settings: { ...earlier.settings as object, ...latest.settings as object },
+            })
+            throw error
+          }
+          return { executionError: 'EXECUTION_STATE_UNCONFIRMED' }
+        }
+      }
+      try {
+        const result = await execute(value)
+        if (value.type === 'execution-observed') failedObservations.delete(threadId)
+        return result
+      } catch (error) {
+        if (value.type === 'execution-observed') failedObservations.set(threadId, projectNativeExecutionRequest(value))
+        throw error
+      }
+    })
+    observations.set(threadId, next)
+    try {
+      return await next
+    } finally {
+      if (observations.get(threadId) === next) observations.delete(threadId)
+    }
+  }
+}

@@ -5,6 +5,7 @@ import { OwnerAdapterClient } from '../packages/cli/src/cli/owner-adapter-client
 import { dispatchOwnerAdapterRpcOperation } from '../packages/cli/src/cli/owner-adapter-rpc.js'
 import { OwnerAdapterSessions } from '../packages/cli/src/cli/owner-adapter-sessions.js'
 import { createOwnerAdapterDocuments } from '../packages/cli/src/cli/owner-adapter-documents.js'
+import { createOwnerAdapterNativeExecution } from '../packages/cli/src/cli/owner-adapter-native-execution.js'
 import { issueOwnerDocumentPrincipalToken } from '../packages/cli/src/launcher/owner-document-rpc.js'
 import {
   isNativeAgentSessionRequest,
@@ -48,6 +49,10 @@ it('connects two native sessions to one authenticated service and reports owner 
   const artifactStarted = vi.fn()
   const artifactCancelled = vi.fn()
   const documentWrites = vi.fn()
+  const executionControl = vi.fn(async (value: Record<string, unknown>) =>
+    value.type === 'execution-prepare' ? { fields: {}, captureId: 'synthetic-capture' } : undefined
+  )
+  const executionOwner = { executionControl }
   let certifiedRevision = 1
   let certifiedProjections = [certification()]
   const identity = { source: 'https://example.test/plugin', pluginId: 'fixture' }
@@ -80,6 +85,7 @@ it('connects two native sessions to one authenticated service and reports owner 
       return { status: 'loaded', snapshot: { revision: documentWrites.mock.calls.length } }
     },
     modelServicesRead: async () => ({ status: 'ok', revision: 'owner-revision', services: [] }),
+    nativeExecution: createOwnerAdapterNativeExecution({ owner: () => executionOwner }),
     certifiedSnapshot: () => ({ revision: certifiedRevision, projections: certifiedProjections }),
     artifact: async (value, signal) => {
       const request = value as { requestId: string }
@@ -157,9 +163,23 @@ it('connects two native sessions to one authenticated service and reports owner 
       completedTurns: 0,
     }))).rejects.toThrow()
     const handle = async (command: { payload: unknown }) => ({ ok: true as const, value: command.payload })
+    expect(first.nativeExecutionAvailable()).toBe(false)
     expect(await first.modelServicesRead()).toEqual({ status: 'rejected', code: 'unavailable' })
     expect(await first.admit(handle)).toBe(true)
+    expect(first.nativeExecutionAvailable()).toBe(true)
     expect(await second.admit(handle)).toBe(true)
+    await expect(
+      first.nativeExecution({ type: 'execution-prepare', method: 'turn/start', params: { threadId: 'synthetic' } }),
+    )
+      .resolves.toEqual({ fields: {}, captureId: 'synthetic-capture' })
+    await expect(second.nativeExecution({ type: 'execution-complete', captureId: 'synthetic-capture', accepted: true }))
+      .rejects.toThrow()
+    await first.nativeExecution({ type: 'execution-complete', captureId: 'synthetic-capture', accepted: true })
+    expect(executionControl).toHaveBeenCalledTimes(2)
+    executionControl.mockResolvedValueOnce({ executionError: 'EXECUTION_STATE_UNCONFIRMED' } as never)
+    await expect(
+      first.nativeExecution({ type: 'execution-prepare', method: 'turn/start', params: { threadId: 'synthetic' } }),
+    ).resolves.toEqual({ executionError: 'EXECUTION_STATE_UNCONFIRMED' })
     certifiedRevision = 2
     certifiedProjections = []
     expect(await first.certifiedSnapshot()).toEqual({ revision: 2, projections: [] })
@@ -214,6 +234,7 @@ it('connects two native sessions to one authenticated service and reports owner 
     expect(reservation.release()).toBe(true)
 
     await first.close()
+    expect(first.nativeExecutionAvailable()).toBe(false)
     await expect(first.certifiedSnapshot()).rejects.toThrow('adapter-owner-unavailable')
     expect(await requestSupervisorPing(paths.socket, token)).toBe(true)
     const remaining = sessions.reserve()

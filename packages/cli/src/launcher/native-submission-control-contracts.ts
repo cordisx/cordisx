@@ -76,6 +76,7 @@ export interface NativeSubmissionControlServer {
   bindQueueAuthority: NativeQueueControl['bind']
   bindTaskRouting(routing: NativeAgentTaskRouting): void
   bindChatExecution(preferences: ChatExecutionPreferences): void
+  bindRemoteChatExecution(call: (value: Record<string, unknown>) => Promise<unknown>): void
   bindLogicalHistory(handler: (params: unknown) => Promise<unknown>): void
   bindLogicalTurns(authority: DesktopLogicalTurnAuthority): void
   subscribeNativeApprovals(listener: (event: Record<string, unknown>) => void): () => void

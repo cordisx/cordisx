@@ -46,7 +46,6 @@ import { nativeManagedIdentityReader, nativeSubmissionCredentialBroker } from '.
 import { createNativeSubmissionController, type NativeSubmissionController } from './native-submission-controller.js'
 import {
   createNativeSubmissionCdpAuthority,
-  type NativeSubmissionCdpAuthority,
 } from './native-submission-cdp-channel.js'
 import { startNativeSubmissionControlServer } from './native-submission-control-server.js'
 import { startNativeAgentModelsServer } from './native-agent-models.js'
@@ -61,9 +60,9 @@ import { createChannelNativeSession } from './channel-native-composition.js'
 import { sessionAcpComposition } from './session-acp-composition.js'
 import * as desktopContext from './desktop-native-context-observer.js'
 import type { DesktopStaticCatalogLease } from './desktop-static-catalog.js'
-import type { NativeResourceTransform } from './native-predispatch-interception.js'
 export { nativeSubmissionTransformsForApp } from './native-adapter-analysis.js'
-import type { NativeAccountCapabilityDescriptor } from '../native-account-capability.js'
+import type { NativeSubmissionInstallation } from './native-submission-installation.js'
+export type { NativeSubmissionInstallation } from './native-submission-installation.js'
 import { combinedNativeModelProviderCatalog } from './native-model-provider-catalog.js'
 import { dynamicConfiguredCatalog } from './model-catalog/configured-source.js'
 import { mergeDeclaredIntoCodexProjection } from './model-service-projection.js'
@@ -103,15 +102,6 @@ export type NativeSubmissionActivation =
   }
 
 const attachDesktopContext = desktopContext.attachDesktopNativeContextObserver
-export interface NativeSubmissionInstallation {
-  readonly authority: NativeSubmissionCdpAuthority
-  readonly adapterLifecycle?: {
-    lifecycle(target: string, status: 'active' | 'unavailable'): Promise<void>
-    close(): Promise<void>
-  }
-  readonly transforms: readonly NativeResourceTransform[]
-  readonly accountCapability?: NativeAccountCapabilityDescriptor
-}
 export interface NativeSubmissionComposition {
   readonly codex?: (operation: string, input: unknown, metadata?: unknown) => Promise<unknown>
   readonly chatExecution?: ChatExecutionPreferences
@@ -768,6 +758,9 @@ export async function prepareNativeSubmissionBootstrap(
           })
         }
         terminalProviderDisplays = () => cdp.providerDisplays()
+        if (completeOptions.ownerExecutionControl) {
+          control.bindRemoteChatExecution(completeOptions.ownerExecutionControl)
+        }
         if (completeOptions.managedCatalog !== undefined) {
           const managedHome = completeOptions.managedCatalog
           chatExecution = await openNativeCodexExecution(managedHome)

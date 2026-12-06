@@ -65,6 +65,7 @@ export async function startNativeSubmissionControlServer(
   const queueControl = nativeQueueControl()
   let taskRouting: NativeAgentTaskRouting | undefined
   let chatExecution: ChatExecutionPreferences | undefined
+  let remoteChatExecution: ((value: Record<string, unknown>) => Promise<unknown>) | undefined
   let directSteerScope: Parameters<NativeSubmissionControlServer['bindDirectSteerScope']>[0] | undefined
   let logicalHistory: ((params: unknown) => Promise<unknown>) | undefined
   let logicalTurns: DesktopLogicalTurnAuthority | undefined
@@ -264,7 +265,8 @@ export async function startNativeSubmissionControlServer(
       }
       if (value.type === 'execution-observed') {
         if (!authenticated || !valid(value.threadId)) throw new Error('Control unavailable')
-        await chatExecution?.observe(value.threadId, value.settings)
+        if (remoteChatExecution) await remoteChatExecution(value)
+        else await chatExecution?.observe(value.threadId, value.settings)
         return
       }
       if (value.type === 'execution-persistence-failed') {
@@ -428,7 +430,10 @@ export async function startNativeSubmissionControlServer(
         active++
         activeIds.add(value.id)
         try {
-          await write(socket, { id: value.id, ok: true, value: await nativeExecutionControl(value, chatExecution) })
+          const result = remoteChatExecution
+            ? await remoteChatExecution(value)
+            : await nativeExecutionControl(value, chatExecution)
+          await write(socket, { id: value.id, ok: true, value: result })
         } catch {
           await write(socket, { id: value.id, ok: false })
         } finally {
@@ -928,6 +933,9 @@ export async function startNativeSubmissionControlServer(
     ...nativeAccountBridge(callPeer),
     bindChatExecution(value: ChatExecutionPreferences) {
       chatExecution = value
+    },
+    bindRemoteChatExecution(call: (value: Record<string, unknown>) => Promise<unknown>) {
+      remoteChatExecution = call
     },
     subscribeNativeApprovals(listener: (event: Record<string, unknown>) => void) {
       approvalListeners.add(listener)

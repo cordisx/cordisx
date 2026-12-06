@@ -27,14 +27,20 @@ export async function prepareObservedForward(line, ports) {
         'execution-prepare',
         () => ports.chatControl.prepare(message.method, params),
       )
+      await ports.tracking.track(message.id, prepared.captureId, params, prepared.params)
       message.params = prepared.params
       params = prepared.params
-      await ports.tracking.track(message.id, prepared.captureId)
       line = JSON.stringify(message)
-    } catch {
+    } catch (error) {
       await ports.writeDesktop({
         id: message.id,
-        error: { code: -32000, message: 'CordisX chat execution settings could not be applied' },
+        error: error?.message === 'EXECUTION_STATE_UNCONFIRMED'
+          ? {
+            code: -32000,
+            message: 'CX-SEND-EXECUTION-STATE: Not sent. Native and saved execution settings need reconciliation.',
+            data: { code: 'CX-SEND-EXECUTION-STATE' },
+          }
+          : { code: -32000, message: 'CordisX chat execution settings could not be applied' },
       })
       return undefined
     }

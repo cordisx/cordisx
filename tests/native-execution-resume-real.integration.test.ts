@@ -119,6 +119,10 @@ it.skipIf(!executable)(
       await vi.waitFor(async () => expect((await contexts()).at(-1)?.sandbox_policy?.type).toBe('danger-full-access'))
       await preferences.observe(threadId, { sandboxPolicy: { type: 'dangerFullAccess' }, approvalPolicy: 'never' })
       expect(preferences.read('local', threadId)?.application).toBe('applied')
+      const loadedResume = await app.server.nativeRequest('thread/resume', { threadId }) as any
+      expect(loadedResume.thread.id).toBe(threadId)
+      expect(loadedResume.approvalPolicy).toBe('never')
+      expect(loadedResume.sandbox?.type).toBe('dangerFullAccess')
       await app.close()
       app = undefined
       await preferences.close()

@@ -18,6 +18,7 @@ import { createNativeProviderTransport } from './native-provider-transport.mjs'
 import {
   missingManagedProvider,
   nativeAdmissionError,
+  nativeExecutionForwardError,
   nativeProviderFailure,
   unmarkedAdmissionError,
 } from './native-provider-errors.mjs'
@@ -562,6 +563,11 @@ async function forwardPrepared(line, tracking) {
     try {
       await forwardNative(forwarded === message ? line : forwarded, undefined, undefined, directSteer)
     } catch (error) {
+      const executionError = nativeExecutionForwardError(error)
+      if (executionError) {
+        await write(process.stdout, { id: message.id, error: executionError })
+        return
+      }
       if (directSteer && error?.code === 'DELEGATED_SEND_NOT_WRITTEN') {
         await write(process.stdout, { id: message.id, error: nativeAdmissionError('CX-SEND-PROVIDER') })
         return

@@ -34,6 +34,7 @@ const admissionMessages = {
   'CX-SEND-EXACT-AUTH':
     'Not sent: the Host could not associate this submission with the current managed-provider send context. Check the Host diagnostics for this code.',
   'CX-SEND-ADMISSION': 'Managed first turn is missing its Send association. Original request was not sent.',
+  'CX-SEND-EXECUTION-STATE': 'Not sent: native and saved execution settings need reconciliation.',
 }
 
 export function nativeAdmissionError(code) {
@@ -44,4 +45,11 @@ export function nativeAdmissionError(code) {
 export function nativeAdmissionErrorCode(error) {
   const code = error?.data?.code
   return error?.code === -32000 && typeof code === 'string' && Object.hasOwn(admissionMessages, code) ? code : undefined
+}
+
+export function nativeExecutionForwardError(error) {
+  if (error?.code === 'EXECUTION_STATE_UNCONFIRMED_NOT_WRITTEN') return nativeAdmissionError('CX-SEND-EXECUTION-STATE')
+  if (error?.code === 'EXECUTION_SETTINGS_NOT_WRITTEN') {
+    return { code: -32000, message: 'Chat settings changed before send; the original request was not sent.' }
+  }
 }

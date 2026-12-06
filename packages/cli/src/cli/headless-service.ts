@@ -24,6 +24,7 @@ import { createConfiguredChannelConsumer } from './channel-consumer-composition.
 import { startHeadlessCodexBackend } from '../launcher/headless-codex-backend.js'
 import type { AgentBridge } from '../launcher/agent-bridge.js'
 import { ChatExecutionPreferences } from '../launcher/chat-execution-preferences.js'
+import { nativeExecutionControl } from '../launcher/native-execution-control.js'
 import { createHeadlessNativeAuthority } from '../launcher/headless-native-authority.js'
 import { headlessKnownNewThreadDefault } from '../launcher/headless-work-mode.js'
 import { headlessModelSelection } from '../launcher/headless-model-selection.js'
@@ -320,6 +321,7 @@ export async function startHeadlessService(input: {
         channel: undefined,
         channelTasks: undefined,
         approvals,
+        executionControl: async (value: Record<string, unknown>) => await nativeExecutionControl(value, execution),
         platform,
         managerChannelOwner: undefined,
         channelLifecycle: undefined,
@@ -976,6 +978,10 @@ export async function startHeadlessService(input: {
         )
       },
       approvals,
+      executionControl: async (value: Record<string, unknown>) => {
+        if (!authority.execution) throw new Error('EXECUTION_SETTINGS_UNAVAILABLE')
+        return await nativeExecutionControl(value, authority.execution)
+      },
       codex,
       platform,
       managerChannelOwner: { plugin, service },
