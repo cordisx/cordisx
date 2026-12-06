@@ -25,6 +25,57 @@ function message() {
 }
 
 describe('queued native request boundary', () => {
+  it('binds a 33981 native steer with an undefined optional row field to its original wire payload', async () => {
+    const context = {
+      prompt: 'hello',
+      __cordisxQueueKind: 'steer',
+      __cordisxQueueAdmission: 'admission',
+      turnTrigger: 'composer',
+      mergeConflictRepair: undefined,
+    }
+    const metadata = {
+      source: 'codex',
+      client_type: 'desktop_app',
+      browser_preview_history_requested: 'true',
+      message_submission_source: undefined,
+    }
+    const binding = await prepareNativeQueueBinding({
+      threadId: 'thread',
+      queueId: 'queue',
+      text: 'hello',
+      context,
+      metadata,
+      admission: 'admission',
+    })
+    expect(binding).toBeDefined()
+    const initial = message()
+    const steer = {
+      ...initial,
+      method: 'turn/steer',
+      params: {
+        ...initial.params,
+        expectedTurnId: 'turn-a',
+        responsesapiClientMetadata: { ...metadata, 'cordisx.queue_intent': ticket },
+      },
+    }
+    delete (steer.params as { model?: string }).model
+    const wire = inspectNativeQueueWire(steer)
+    expect(wire.payloadDigest).toBe(binding?.payloadDigest)
+    expect(wire.contextDigest).toBe(binding?.contextDigest)
+    expect(validNativeQueueTurn(steer, 'model')).toBe(true)
+    expect(Object.hasOwn(context, 'mergeConflictRepair')).toBe(true)
+    expect(
+      await prepareNativeQueueBinding({
+        threadId: 'thread',
+        queueId: 'queue',
+        text: 'hello',
+        context: { ...context, mergeConflictRepair: { synthetic: true } },
+        metadata,
+        admission: 'admission',
+      }),
+    ).toBeUndefined()
+  })
+
   it('binds a direct annotation steer to the comment and selected response', async () => {
     const initial = message()
     const direct = {

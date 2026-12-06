@@ -7,8 +7,8 @@ import { nativeQueueAnnotations } from '../../assets/launcher/native-queue-annot
 import { nativeSelectedTextHeader } from './native-queue-selected-text.js'
 import { nativeVisualComment } from './native-queue-visual.js'
 
-// A new native context key needs an explicit review before it is permitted here:
-// it could affect the eventual request even when the visible text is unchanged.
+// Known settings with separately validated semantics must retain their checks.
+// Desktop may add optional fields whose value is undefined to its native row.
 const emptyLists = new Set([
   'appshotContexts',
   'artifactFollowupAttributions',
@@ -295,6 +295,9 @@ export async function nativeQueuePayloadDigest(
     if (name === 'usedDictation' && (item === false || item == null)) continue
     if (emptyLists.has(name) && (item == null || Array.isArray(item) && item.length === 0)) continue
     if (absentFields.has(name) && item == null) continue
+    // Keep the original row untouched for Desktop; an optional field with no
+    // value must not make an otherwise valid native Send unavailable.
+    if (item === undefined && name !== '__cordisxQueueAdmission' && name !== '__cordisxQueueKind') continue
     return undefined
   }
   const canonical = nativeQueueCanonicalPayload(text, metadata)

@@ -107,7 +107,6 @@ describe('local queue payload association', () => {
   )
 
   it.each([
-    { unknownNativeField: undefined },
     { unknownNativeField: 'unseen context' },
     { imageAttachments: [{ src: 'attachment' }] },
     { fileAttachments: [{ path: 'file' }] },
@@ -118,6 +117,32 @@ describe('local queue payload association', () => {
     { workHomePolicyAcceptance: { accepted: true } },
   ])('fails closed on unexpected or meaningful context: %j', async addition => {
     expect(await nativeQueuePayloadDigest('hello', { prompt: 'hello', ...addition })).toBeUndefined()
+  })
+
+  it.each(['mergeConflictRepair', 'future.optional-field', '__futureOptional'])(
+    'accepts native optional field %s when undefined without changing the row',
+    async key => {
+      const context = {
+        prompt: 'hello',
+        __cordisxQueueAdmission: 'admission',
+        __cordisxQueueKind: 'steer',
+        turnTrigger: 'composer',
+        [key]: undefined,
+      }
+      const before = structuredClone(context)
+      const digest = await nativeQueuePayloadDigest('hello', context)
+      expect(digest).toBe(await nativeQueuePayloadDigest('hello', { prompt: 'hello' }))
+      expect(context).toEqual(before)
+      expect(Object.hasOwn(context, key)).toBe(true)
+      expect(await nativeQueuePayloadDigest('hello', { ...context, [key]: 'meaningful' })).toBeUndefined()
+      expect(await nativeQueuePayloadDigest('changed', context)).toBeUndefined()
+    },
+  )
+
+  it('continues to reject missing mandatory queue markers when they are present', async () => {
+    expect(await nativeQueuePayloadDigest('hello', { prompt: 'hello', __cordisxQueueAdmission: undefined }))
+      .toBeUndefined()
+    expect(await nativeQueuePayloadDigest('hello', { prompt: 'hello', __cordisxQueueKind: undefined })).toBeUndefined()
   })
 
   it('accepts only fixed native metadata and rejects unapproved context', async () => {
