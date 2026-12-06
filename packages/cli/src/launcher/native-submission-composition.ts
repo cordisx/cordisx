@@ -42,7 +42,7 @@ import path from 'node:path'
 import type { ManagedServiceNodeActivation } from './managed-service-node-host.js'
 import { nativeModelProviderCatalog, type NativeModelProviderCatalogEntry } from './native-model-provider-catalog.js'
 import { createNativeProviderCredentialBroker } from './native-provider-credential-broker.js'
-import { nativeSubmissionCredentialBroker } from './native-submission-credentials.js'
+import { nativeManagedIdentityReader, nativeSubmissionCredentialBroker } from './native-submission-credentials.js'
 import { createNativeSubmissionController, type NativeSubmissionController } from './native-submission-controller.js'
 import {
   createNativeSubmissionCdpAuthority,
@@ -715,6 +715,8 @@ export async function prepareNativeSubmissionBootstrap(
           }),
           selection: cdp.selection,
           runtime: cdp.runtime,
+          readThreadProvider,
+          readManagedIdentity: nativeManagedIdentityReader(resolveConnection),
           existingThread: control.existingThread,
           credentials: nativeSubmissionCredentialBroker({
             credentials,

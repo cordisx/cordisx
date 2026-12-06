@@ -87,3 +87,18 @@ export function nativeSubmissionCredentialBroker(
     },
   })
 }
+
+/** Read the service owner's live generation without exposing endpoint or credentials. */
+export function nativeManagedIdentityReader(resolve: NativeSubmissionCredentialAdapterOptions['resolveEndpoint']) {
+  return async (providerId: string, generation: string): Promise<string | undefined> => {
+    const session = await resolve(providerId)
+    try {
+      const service = session.value.service
+      return service.generation === generation
+        ? JSON.stringify([service.pluginId, service.serviceId, service.generation])
+        : undefined
+    } finally {
+      session.dispose()
+    }
+  }
+}

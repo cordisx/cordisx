@@ -40,6 +40,9 @@ export interface Confirmation extends PreparedBase {
 
 export interface PreparedOperation extends PreparedBase {
   readonly token: string
+  readonly localEffective?: boolean
+  readonly localSource?: 'openai' | 'config' | 'managed'
+  readonly localServiceIdentity?: string
   readonly configOverrides: Readonly<Record<string, unknown>>
   readonly serviceGeneration: string
   readonly credential: SubmissionLease

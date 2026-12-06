@@ -34,12 +34,16 @@ export function harness(input: {
   pending?: PendingNativeProviderChange
   now?: () => number
   runtimeValid?: () => boolean
+  captureDraftDocument?: (scope: NativeSubmissionScope) => Promise<number | undefined>
+  revalidateDraftDocument?: (scope: NativeSubmissionScope, origin: number, idle: boolean) => Promise<boolean>
   createdNavigation?: () => number
   prepareConfiguredProvider?: (providerId: string) => Promise<Readonly<Record<string, unknown>>>
   prepareRemoteProvider?:
     import('../../packages/cli/src/launcher/native-submission-controller.js').NativeSubmissionControllerOptions[
       'prepareRemoteProvider'
     ]
+  readManagedIdentity?: (providerId: string, generation: string) => Promise<string | undefined>
+  readThreadProvider?: (threadId: string) => Promise<string | undefined>
   providerSource?: (providerId: string) => 'managed' | 'config' | 'remote' | undefined
   validateSelection?: (selection: { providerId: string; model: string }) => Promise<boolean>
   logicalTurns?:
@@ -132,6 +136,10 @@ export function harness(input: {
     credentials: { prepare },
     runtime: {
       revalidate: runtimeRevalidate,
+      ...(input.captureDraftDocument === undefined ? {} : { captureDraftDocument: input.captureDraftDocument }),
+      ...(input.revalidateDraftDocument === undefined
+        ? {}
+        : { revalidateDraftDocument: input.revalidateDraftDocument }),
       ...(input.enableContinuation ? { revalidateContinuation: async () => true } : {}),
       resolveCreatedScope: async (draft, threadId) => ({
         ...draft,
@@ -145,6 +153,10 @@ export function harness(input: {
       ? {}
       : { prepareConfiguredProvider: input.prepareConfiguredProvider }),
     ...(input.providerSource === undefined ? {} : { providerSource: input.providerSource }),
+    ...(input.readThreadProvider === undefined ? {} : { readThreadProvider: input.readThreadProvider }),
+    ...(input.readManagedIdentity === undefined
+      ? {}
+      : { readManagedIdentity: input.readManagedIdentity }),
     ...(input.validateSelection === undefined ? {} : { validateSelection: input.validateSelection }),
     operationTtlMs: 100,
     now: input.now,

@@ -1,3 +1,9 @@
+import { expireNativeOperations } from './native-operation-expiry.js'
+import {
+  adoptLocalEffectiveDraft,
+  prepareNativeEffectiveLocalOperation,
+  validLocalEffectiveOperation,
+} from './native-effective-local-operation.js'
 import { logicalSubmissionConfirmation, prepareLogicalConfirmation } from './native-logical-submission-confirmation.js'
 import { nativeDispatchCorrelation, traceNativeHostStep } from './native-send-host-diagnostics.js'
 import { desktopLogicalNavigation, desktopLogicalNeighbors } from './desktop-logical-navigation.js'
@@ -14,7 +20,10 @@ import { randomUUID } from 'node:crypto'
 import { nativeThreadSwitchReason } from './native-thread-switch-error.js'
 import { prepareNativeContinuation } from './native-submission-continuation.js'
 import {
+  createdNativeOperationScope,
   revalidateNativeOperationRuntime,
+  validNativeOperationSelection,
+  validNativePendingSelection,
   validNativeSubmissionLease,
   validNativeSubmissionSelection,
 } from './native-submission-runtime-validation.js'
@@ -23,7 +32,6 @@ import {
   decideNativeProviderSubmission,
   type NativeProviderSelection,
   type NormalizedNativeSubmissionAction,
-  revalidatePreparedNativeProviderChange,
 } from '../renderer/native-provider-submission-policy.js'
 
 export type {
@@ -110,48 +118,18 @@ export function createNativeSubmissionController(
     bindings.set(key, binding)
     if (prior !== undefined && prior.credential !== binding.credential) await prior.credential.dispose()
   }
-  const expire = async (): Promise<void> => {
-    const time = now()
-    for (const [id, confirmation] of confirmations) {
-      if (confirmation.expiresAt <= time) confirmations.delete(id)
-    }
-    for (const operation of [...operations.values()]) {
-      if (operation.state === 'available' && operation.expiresAt <= time) await releaseOperation(operation)
-    }
-  }
-  const revalidateSelection = (prepared: PreparedBase): boolean => {
-    const snapshot = options.selection.snapshot(prepared.scope)
-    return snapshot.pendingProviderIntent?.generation === prepared.intentGeneration
-      && snapshot.revision === prepared.selectionRevision
-      && revalidatePreparedNativeProviderChange(
-          { pending: prepared.pending, action: prepared.action },
-          { action: prepared.action, ...(snapshot.pending === undefined ? {} : { pending: snapshot.pending }) },
-        ).kind === 'dispatch'
-  }
-  const revalidateOperationSelection = (
-    operation: PreparedOperation,
-    currentScope: NativeSubmissionScope,
-  ): boolean => {
-    try {
-      if (operation.selectionState === 'pending') return revalidateSelection(operation)
-      const snapshot = options.selection.snapshot(currentScope)
-      return snapshot.pendingProviderIntent === undefined
-        && snapshot.revision === operation.selectionRevision && snapshot.pending === undefined
-        && snapshot.effective.providerId === operation.pending.providerId
-        && snapshot.effective.model === operation.pending.model
-    } catch {
-      return false
-    }
-  }
+  const expire = () => expireNativeOperations({ now: now(), confirmations, operations, release: releaseOperation })
+  const revalidateSelection = (prepared: PreparedBase): boolean =>
+    validNativePendingSelection(options.selection, prepared)
+  const revalidateOperationSelection = (operation: PreparedOperation, currentScope: NativeSubmissionScope): boolean =>
+    validNativeOperationSelection(options.selection, operation, currentScope, revalidateSelection)
   const revalidateOperationRuntime = async (
     operation: PreparedOperation,
     scope: NativeSubmissionScope,
     requireIdle: boolean,
   ): Promise<boolean> => await revalidateNativeOperationRuntime(options.runtime, operation, scope, requireIdle)
-  const createdOperationScope = async (operation: PreparedOperation, threadId: string) =>
-    !validText(threadId, 512) ? undefined : operation.draftDocumentTimeOrigin !== undefined
-      ? { ...operation.scope, threadId }
-      : await options.runtime.resolveCreatedScope(operation.scope, threadId)
+  const createdOperationScope = (operation: PreparedOperation, threadId: string) =>
+    createdNativeOperationScope(options.runtime, operation, threadId)
   const prepareOperation = async (prepared: PreparedBase): Promise<PreparedOperation | undefined> => {
     let credential: SubmissionLease | undefined
     try {
@@ -548,9 +526,33 @@ export function createNativeSubmissionController(
         if (!await traceNativeHostStep('provider-selection', validSelection(snapshot.effective))) {
           return { kind: 'reject', reason: 'provider-preparation-failed' }
         }
-        const current = options.selection.snapshot(scope)
-        if (disposed || current.revision !== snapshot.revision) return { kind: 'reject', reason: 'stale-operation' }
-        return { kind: 'pass-through' }
+        const current = () => !disposed && options.selection.snapshot(scope).revision === snapshot.revision
+        const localSource = snapshot.effective.providerId === 'openai'
+          ? 'openai'
+          : options.providerSource?.(snapshot.effective.providerId)
+        if (
+          action.intent === 'ordinary-send' && options.readThreadProvider && localSource
+          && localSource !== 'remote'
+        ) {
+          const operation = await prepareNativeEffectiveLocalOperation({
+            scope,
+            action,
+            snapshot,
+            options,
+            source: localSource,
+            now,
+            ttlMs: operationTtlMs,
+            createId,
+            current,
+            hasToken: token => operations.has(token),
+          })
+          if (!operation) {
+            return { kind: 'reject', reason: 'provider-preparation-failed' }
+          }
+          operations.set(operation.token, operation)
+          return { kind: 'allow-original', operationToken: operation.token }
+        }
+        return current() ? { kind: 'pass-through' } : { kind: 'reject', reason: 'stale-operation' }
       }
       if (decision.kind === 'reject') return { kind: 'reject', reason: decision.reason }
       const prepared: PreparedBase = {
@@ -721,6 +723,7 @@ export function createNativeSubmissionController(
         operation.expiresAt <= now() || !revalidateOperationSelection(operation, currentScope)
         || !await validSelection(operation.pending) || !await validateLease(operation.credential)
         || !await revalidateOperationRuntime(operation, currentScope, true)
+        || !await validLocalEffectiveOperation(operation, currentScope, options)
         || disposed || operation.expiresAt <= now()
         || operations.get(operation.token) !== operation || operation.state !== 'reserved'
         || operation.request.key !== markedRequestKey
@@ -796,6 +799,7 @@ export function createNativeSubmissionController(
       if (
         boundScope?.threadId === undefined
         || !await revalidateOperationRuntime(operation, boundScope, false)
+        || !adoptLocalEffectiveDraft(options.selection, operation, boundScope)
       ) {
         await operation.credential.dispose()
         operations.delete(operation.token)
