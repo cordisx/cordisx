@@ -65,6 +65,7 @@ export async function startNativeSubmissionControlServer(
   const queueControl = nativeQueueControl()
   let taskRouting: NativeAgentTaskRouting | undefined
   let chatExecution: ChatExecutionPreferences | undefined
+  let directSteerScope: Parameters<NativeSubmissionControlServer['bindDirectSteerScope']>[0] | undefined
   let logicalHistory: ((params: unknown) => Promise<unknown>) | undefined
   let logicalTurns: DesktopLogicalTurnAuthority | undefined
   const approvalListeners = new Set<(event: Record<string, unknown>) => void>()
@@ -436,16 +437,27 @@ export async function startNativeSubmissionControlServer(
         }
         return
       }
-      if (value.type === 'unmarked-provider' || value.type === 'delegated-scope') {
+      if (
+        value.type === 'unmarked-provider' || value.type === 'delegated-scope' || value.type === 'direct-steer-scope'
+      ) {
         if (
-          !authenticated || value.type === 'delegated-scope' && !peerReady || active >= 32
+          !authenticated || value.type !== 'unmarked-provider' && !peerReady || active >= 32
           || (value.threadId !== undefined && !valid(value.threadId))
           || (value.providerId !== undefined && !valid(value.providerId, 128))
         ) throw new Error('Control unavailable')
         active++
         activeIds.add(value.id)
         try {
-          const allowed = value.type === 'delegated-scope'
+          const allowed = value.type === 'direct-steer-scope'
+            ? valid(value.threadId, 512) && valid(value.providerId, 128)
+              && (value.model === undefined || valid(value.model, 512))
+              && valid(value.turn, 512) && await directSteerScope?.({
+                threadId: String(value.threadId),
+                providerId: String(value.providerId),
+                ...(value.model === undefined ? {} : { model: String(value.model) }),
+                turn: String(value.turn),
+              })
+            : value.type === 'delegated-scope'
             ? valid(value.threadId, 512) && valid(value.providerId, 128)
               && valid(value.source, 512) && valid(value.turn, 512)
               && (value.checkRef === undefined || delegatedCalls.current(value))
@@ -937,6 +949,10 @@ export async function startNativeSubmissionControlServer(
     bindDelegatedScope(check: Parameters<NativeSubmissionControlServer['bindDelegatedScope']>[0]) {
       if (delegatedScope) throw new Error('Delegated scope already bound')
       delegatedScope = check
+    },
+    bindDirectSteerScope(check: Parameters<NativeSubmissionControlServer['bindDirectSteerScope']>[0]) {
+      if (directSteerScope) throw new Error('Direct steer scope already bound')
+      directSteerScope = check
     },
     bindUnmarkedProviderGuard(value: NativeUnmarkedProviderGuard) {
       unmarkedGuard = value

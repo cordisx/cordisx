@@ -112,6 +112,14 @@ Builds with structured send diagnostics record a `submission-refusal` on the sam
 | `CX-SEND-CONFIRM`, `CX-SEND-UNKNOWN`   | Reconcile the native history and current selection before retrying. Do not replay automatically.                                      |
 | `CX-SEND-EXACT-AUTH`                   | The intermediary refused an unmarked request before dispatch. An authorized native composer can obtain a grant for one specific send. |
 
+For a direct Desktop steer on a currently bound managed service, the Host also
+checks the active turn, owner scope and current provider lease before writing.
+`CX-SEND-SCOPE` can indicate that one of those checks was unavailable. A native
+`clientUserMessageId`, when supplied, is fenced for the active turn in this
+intermediary; requests without one are correlated only by their JSON-RPC ID on
+the current connection. This is not a durable receipt across reconnects. After
+an uncertain result, inspect the target turn and do not automatically replay.
+
 When a focus-driven read starts during ordinary send preparation, the renderer
 waits up to two seconds for the read and checks the current selection with the
 Host. The original preparation permits one send if the thread, composer,

@@ -44,6 +44,7 @@ it.skipIf(!executable).each(
   const issued = new Set<string>(), discovery = new Set<string>()
   const selectedOperations = new Map<string, string>()
   let serial = 0, destination = '', remoteOnly = '', deliveredImages = 0
+  let releaseHeldTurn: (() => void) | undefined
   const model = createServer(async (req, res) => {
     if (req.method !== 'POST') return void res.end('{"data":[{"id":"fixture-model"}]}')
     let body = ''
@@ -51,6 +52,37 @@ it.skipIf(!executable).each(
     const request = JSON.parse(body) as Row
     const messages = request.input as Row[]
     const latest = messages.filter(m => m.role === 'user').at(-1)
+    if (
+      Array.isArray(latest?.content)
+      && latest.content.some((part: Row) =>
+        ['HOLD_DIRECT_STEER', 'DIRECT_STEER_SYNTHETIC', 'DIRECT_STABLE_SYNTHETIC'].includes(part.text)
+      )
+    ) {
+      const heldId = 'held-' + ++serial
+      res.writeHead(200, { 'content-type': 'text/event-stream' })
+      res.write(
+        'event: response.created\ndata: ' + JSON.stringify({
+          type: 'response.created',
+          response: { id: heldId, status: 'in_progress', output: [] },
+        }) + '\n\n',
+      )
+      releaseHeldTurn = () => {
+        res.write(
+          'event: response.completed\ndata: ' + JSON.stringify({
+            type: 'response.completed',
+            response: {
+              id: heldId,
+              object: 'response',
+              status: 'completed',
+              output: [],
+              usage: { input_tokens: 1, output_tokens: 0, total_tokens: 1 },
+            },
+          }) + '\n\n',
+        )
+        res.end()
+      }
+      return
+    }
     if (
       Array.isArray(latest?.content)
       && latest.content.some((part: Row) => part.type === 'input_text' && part.text === 'TARGET_SYNTHETIC_MARKER')
@@ -165,6 +197,7 @@ it.skipIf(!executable).each(
   })
   let owner: Awaited<ReturnType<typeof messageServiceFixture>> | undefined
   let app: Awaited<ReturnType<typeof harness>> | undefined, events: SessionEventLog | undefined
+  let completed = false
   try {
     await mkdir(home)
     await new Promise<void>(r => model.listen(0, '127.0.0.1', r))
@@ -428,6 +461,59 @@ it.skipIf(!executable).each(
       : { status: 'rejected', code: 'CX-SEND-PROVIDER' }
     expect(responseFor('PROBE_REMOTE')).toMatchObject(remoteReceipt)
     expect(responseFor('PROBE_REMOTE_REPEAT')).toMatchObject({ ...remoteReceipt, repeated: true })
+    if (approval === 'default' && toolName === 'send_message') {
+      const started = await server.nativeRequest('turn/start', {
+        threadId: remote,
+        input: [{ type: 'text', text: 'HOLD_DIRECT_STEER', text_elements: [] }],
+      }) as Row
+      const turnId = started.turn.id as string
+      await vi.waitFor(() => expect(releaseHeldTurn).toBeTypeOf('function'), { timeout: 10_000 })
+      app.send({
+        id: 'direct-steer',
+        method: 'turn/steer',
+        params: {
+          threadId: remote,
+          expectedTurnId: turnId,
+          input: [{ type: 'text', text: 'DIRECT_STEER_SYNTHETIC', text_elements: [] }],
+        },
+      })
+      let receipt: Row | undefined
+      for (let count = 0; count < 2000; count++) {
+        const candidate = JSON.parse(await app.read(10_000)) as Row
+        if (candidate.id === 'direct-steer') {
+          receipt = candidate
+          break
+        }
+      }
+      expect(receipt).toMatchObject({ result: { turnId } })
+      await vi.waitFor(async () => {
+        const turn = (await turns(remote)).find(row => row.id === turnId)
+        expect(JSON.stringify(turn?.items)).toContain('DIRECT_STEER_SYNTHETIC')
+      }, { timeout: 10_000 })
+      const readReceipt = async (id: string) => {
+        for (let count = 0; count < 2000; count++) {
+          const candidate = JSON.parse(await app!.read(10_000)) as Row
+          if (candidate.id === id) return candidate
+        }
+      }
+      const stableParams = {
+        threadId: remote,
+        expectedTurnId: turnId,
+        clientUserMessageId: 'direct-stable',
+        input: [{ type: 'text', text: 'DIRECT_STABLE_SYNTHETIC', text_elements: [] }],
+      }
+      app.send({ id: 'direct-stable-first', method: 'turn/steer', params: stableParams })
+      expect(await readReceipt('direct-stable-first')).toMatchObject({ result: { turnId } })
+      app.send({ id: 'direct-stable-repeat', method: 'turn/steer', params: stableParams })
+      expect(await readReceipt('direct-stable-repeat')).toMatchObject({ error: { data: { code: 'CX-SEND-SCOPE' } } })
+      await vi.waitFor(async () => {
+        const turn = (await turns(remote)).find(row => row.id === turnId)
+        const userItems = (turn?.items ?? []).filter((item: Row) => item.type === 'userMessage')
+        expect(userItems.filter((item: Row) => JSON.stringify(item.content).includes('DIRECT_STABLE_SYNTHETIC')))
+          .toHaveLength(1)
+      }, { timeout: 10_000 })
+      releaseHeldTurn?.()
+    }
     await journal.close()
     const targetEvents = (await readThreadSendJournal(directory, remote)).events
     const sourceEvents = (await readThreadSendJournal(directory, source)).events
@@ -452,6 +538,7 @@ it.skipIf(!executable).each(
     expect(JSON.stringify(targetEvents)).not.toMatch(
       /TARGET_SYNTHETIC_MARKER|PROBE_REMOTE|remote-fixture|remote-operation/u,
     )
+    completed = true
   } finally {
     events?.close()
     await app?.close()
@@ -460,6 +547,7 @@ it.skipIf(!executable).each(
     await owner?.close()
     model.closeAllConnections()
     await new Promise<void>(resolve => model.close(() => resolve()))
-    await rm(root, { recursive: true, force: true })
+    if (completed) await rm(root, { recursive: true, force: true })
+    else console.warn(`Synthetic failure evidence retained at ${root}`)
   }
 }, 120_000)

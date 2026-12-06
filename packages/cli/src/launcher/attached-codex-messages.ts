@@ -7,6 +7,8 @@ export interface NativeMessageScope {
   readonly source: string
   readonly turn: string
   readonly target: string
+  /** Host-created scope for a direct request on the Desktop's own stdin. */
+  readonly kind?: 'desktop-direct'
 }
 export type NativeServiceIdentity = NonNullable<
   import('./existing-terminal-provider-rpc.js').ExistingTerminalProviderSource['expectedOwner']

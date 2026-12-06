@@ -107,6 +107,11 @@ it('uses the private owner transport for an adapter and leaves the owner alive a
     expect(await admit).toEqual({ status: 'ok' })
     expect(await endpointScope(nativeScope)).toEqual({ status: 'ok', value: true })
     expect(await endpointScope({ ...nativeScope, target: 'source' })).toEqual({ status: 'ok', value: false })
+    expect(await endpointScope({ ...nativeScope, target: 'source', kind: 'desktop-direct' })).toEqual({
+      status: 'ok',
+      value: true,
+    })
+    expect(await endpointScope({ ...nativeScope, kind: 'desktop-direct' })).toEqual({ status: 'ok', value: false })
     expect(await endpointScope({ ...nativeScope, prompt: 'do not accept message bodies' })).toEqual({
       status: 'ok',
       value: false,
@@ -165,3 +170,19 @@ it('uses the private owner transport for an adapter and leaves the owner alive a
     await rm(root, { recursive: true, force: true })
   }
 }, 30_000)
+
+it('does not admit a Desktop direct scope for a Channel-bound target', async () => {
+  let blocked = false
+  const owner = {
+    channel: {
+      tools: { executionGuard: async () => blocked ? { code: 'CHANNEL_SESSION_TURN_CONTROL_UNAVAILABLE' } : undefined },
+      consumer: { lifecycle: { suspended: false } },
+    },
+  } as unknown as Awaited<ReturnType<typeof startHeadlessService>>
+  const guard = nativeMessageScopeCheck(() => owner, new AbortController().signal)
+  const context = { current: () => true, live: () => true } as never
+  const scope = { source: 'target', target: 'target', turn: 'active', kind: 'desktop-direct' }
+  expect(await guard(scope, context)).toBe(true)
+  blocked = true
+  expect(await guard(scope, context)).toBe(false)
+})

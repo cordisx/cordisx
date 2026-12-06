@@ -9,9 +9,14 @@ export function nativeMessageScopeCheck(
   return async (value: unknown, context: OwnerAdapterManagementContext) => {
     if (!value || typeof value !== 'object' || Array.isArray(value)) return false
     const payload = value as Record<string, unknown>
-    const { source, target, turn } = payload
+    const { source, target, turn, kind } = payload
     const valid = (id: unknown): id is string => typeof id === 'string' && id.length > 0 && id.length <= 512
-    if (Object.keys(payload).length !== 3 || !valid(source) || !valid(target) || !valid(turn) || source === target) {
+    const direct = kind === 'desktop-direct'
+    if (
+      Object.keys(payload).some(key => !['source', 'target', 'turn', 'kind'].includes(key))
+      || !valid(source) || !valid(target) || !valid(turn)
+      || (direct ? source !== target : kind !== undefined || source === target)
+    ) {
       return false
     }
     const owner = getOwner()

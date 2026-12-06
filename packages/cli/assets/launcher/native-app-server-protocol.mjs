@@ -1,4 +1,5 @@
 import { NativeDelegationEvidence } from './native-delegation-evidence.mjs'
+import { prepareDirectDesktopSteer, settleDirectDesktopSteer } from './native-direct-steer.mjs'
 import { spawn } from 'node:child_process'
 import net from 'node:net'
 import { randomUUID } from 'node:crypto'
@@ -417,6 +418,7 @@ async function forwardPrepared(line, tracking) {
       )
       return
     }
+    let directSteer
     if (queueWrite || ['thread/start', 'turn/start', 'turn/steer', 'turn/addUserMessage'].includes(message?.method)) {
       const allowed = await turnDiagnostics.measure(
         message,
@@ -433,8 +435,21 @@ async function forwardPrepared(line, tracking) {
       ).catch(() => 'provider-unavailable')
       const admissionError = unmarkedAdmissionError(allowed)
       if (admissionError) {
-        await write(process.stdout, { id: message.id, error: nativeAdmissionError(admissionError) })
-        return
+        if (admissionError === 'CX-SEND-EXACT-AUTH' && message.method === 'turn/steer') {
+          directSteer = await prepareDirectDesktopSteer(message, {
+            nativeCall,
+            controlCall,
+            remoteThreadGeneration: (threadId, providerId) =>
+              nativeTransport.remoteThreadGeneration(threadId, providerId),
+          })
+        }
+        if (!directSteer) {
+          const code = admissionError === 'CX-SEND-EXACT-AUTH' && message.method === 'turn/steer'
+            ? 'CX-SEND-SCOPE'
+            : admissionError
+          await write(process.stdout, { id: message.id, error: nativeAdmissionError(code) })
+          return
+        }
       }
     }
     if (message?.method === 'turn/start' && firstTurns.has(params?.threadId)) {
@@ -545,7 +560,15 @@ async function forwardPrepared(line, tracking) {
       } catch {}
     }
     const forwarded = withStableComputerUseCli(message, nativeCliEntry, executable)
-    await forwardNative(forwarded === message ? line : forwarded)
+    try {
+      await forwardNative(forwarded === message ? line : forwarded, undefined, undefined, directSteer)
+    } catch (error) {
+      if (directSteer && error?.code === 'DELEGATED_SEND_NOT_WRITTEN') {
+        await write(process.stdout, { id: message.id, error: nativeAdmissionError('CX-SEND-PROVIDER') })
+        return
+      }
+      throw error
+    }
     return
   }
   let admitted = false, logicalTurn = false
@@ -808,6 +831,7 @@ readLines(nativeTransport.stdout, line => {
     initializeRequestId = undefined
   }
   turnDiagnostics.received(message)
+  if (message.method === 'turn/completed') settleDirectDesktopSteer(message)
   delegationEvidence.observe(message)
   const present = chatControl.received(message)
   if (present) {
@@ -868,7 +892,7 @@ readLines(nativeTransport.stdout, line => {
   reconcileSwitch(message, reconciliation)
   const operation = desktopCalls.get(message?.id)
   if (!operation || message.method !== undefined) {
-    void write(process.stdout, line).catch(stop)
+    void write(process.stdout, line).then(() => settleDirectDesktopSteer(message)).catch(stop)
     return
   }
   desktopCalls.delete(message.id)

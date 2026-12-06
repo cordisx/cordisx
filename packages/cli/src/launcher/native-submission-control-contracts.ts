@@ -66,6 +66,11 @@ export interface NativeSubmissionControlServer {
       input: { threadId: string; providerId: string; model?: string; source: string; turn: string },
     ) => Promise<string | undefined>,
   ): void
+  bindDirectSteerScope(
+    check: (
+      input: { threadId: string; providerId: string; model?: string; turn: string },
+    ) => Promise<string | undefined>,
+  ): void
   bindUnmarkedProviderGuard(guard: NativeUnmarkedProviderGuard): void
   bindController(controller: NativeSubmissionController): void
   bindQueueAuthority: NativeQueueControl['bind']

@@ -30,6 +30,7 @@ export function unmarkedAdmissionError(result) {
 
 const admissionMessages = {
   'CX-SEND-PROVIDER': 'Not sent: the Host could not check the current provider or connection.',
+  'CX-SEND-SCOPE': 'Not sent: the Host could not verify the current Desktop session, active turn, or provider binding.',
   'CX-SEND-EXACT-AUTH':
     'Not sent: the Host could not associate this submission with the current managed-provider send context. Check the Host diagnostics for this code.',
   'CX-SEND-ADMISSION': 'Managed first turn is missing its Send association. Original request was not sent.',
