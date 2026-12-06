@@ -122,6 +122,30 @@ describe('queued native dispatch', () => {
     expect(f.desktopCalls.get('request')).toEqual({ queue: true, method: 'turn/steer', expectedTurnId: 'turn-a' })
   })
 
+  it('does not write if the reserved target or service binding cannot be validated', async () => {
+    const wrongTarget = fixture()
+    wrongTarget.controlCall.mockImplementationOnce(async () => ({
+      selection: { threadId: 'different-thread', providerId: 'provider', model: 'model' },
+      abandonToken: 'b'.repeat(43),
+    }))
+    expect(await dispatchNativeQueue(request(), wrongTarget)).toBe(true)
+    expect(wrongTarget.forwardNative).not.toHaveBeenCalled()
+    expect(wrongTarget.reject).toHaveBeenCalledWith(expect.stringContaining('not sent'))
+
+    const unavailable = fixture()
+    unavailable.controlCall.mockImplementation(async kind =>
+      kind === 'queue-reserve'
+        ? {
+          selection: { threadId: 'thread', providerId: 'provider', model: 'model' },
+          abandonToken: 'b'.repeat(43),
+        }
+        : kind !== 'queue-authorize'
+    )
+    expect(await dispatchNativeQueue(request(), unavailable)).toBe(true)
+    expect(unavailable.forwardNative).not.toHaveBeenCalled()
+    expect(unavailable.reject).toHaveBeenCalledWith(expect.stringContaining('not sent'))
+  })
+
   it('forwards exactly the authorized text after the native builder adds a newline', async () => {
     const f = fixture()
     f.logicalWriteFence.complete({ method: 'turn/started', params: { threadId: 'thread', turn: { id: 'turn-a' } } })

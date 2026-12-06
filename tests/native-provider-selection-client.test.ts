@@ -369,15 +369,21 @@ describe('native provider selection client', () => {
         await h.client.refresh()
       }
       prepare.resolve({ status: 'allow-original', operationToken: token })
-      expect(await result).toEqual({ allow: false })
-      expect(h.channel.submissionCancel).toHaveBeenCalledWith({ scope: initial.scope, id: token })
-      if (change !== 'navigation') {
-        const code = change === 'control' ? 'CX-SEND-CONTROLS' : change === 'busy'
-          ? 'CX-SEND-BUSY'
-          : change === 'selection'
-          ? 'CX-SEND-PROJECTION'
-          : 'CX-SEND-MODEL'
-        expect(h.notice).toHaveBeenCalledWith(code)
+      if (change === 'model') {
+        // The Host overwrites the native request with the model bound to this token.
+        expect(await result).toEqual({ allow: true, operationToken: token })
+        expect(h.channel.submissionCancel).not.toHaveBeenCalled()
+      } else {
+        expect(await result).toEqual({ allow: false })
+        expect(h.channel.submissionCancel).toHaveBeenCalledWith({ scope: initial.scope, id: token })
+        if (change !== 'navigation') {
+          const code = change === 'control' ? 'CX-SEND-CONTROLS' : change === 'busy'
+            ? 'CX-SEND-BUSY'
+            : change === 'selection'
+            ? 'CX-SEND-PROJECTION'
+            : 'CX-SEND-MODEL'
+          expect(h.notice).toHaveBeenCalledWith(code)
+        }
       }
       h.client.dispose()
     },
@@ -973,14 +979,14 @@ describe('native provider selection client', () => {
     expect(h.channel.selectionRead).toHaveBeenCalledTimes(2)
   })
 
-  it('does not release a captured Send after a concurrent model refresh has finished', async () => {
+  it('keeps a captured Send after an unchanged background refresh', async () => {
     const h = await harness(false, true)
     const prepare = deferred<Awaited<ReturnType<NativeProviderSelectionCommandChannel['submissionPrepare']>>>()
     h.channel.submissionPrepare.mockReturnValueOnce(prepare.promise)
     const send = h.client.submitHook(descriptor)
     await h.client.refresh()
     prepare.resolve({ status: 'pass-through' })
-    await expect(send).resolves.toEqual({ allow: false })
-    expect(h.notice).toHaveBeenCalledWith('CX-SEND-SYNC')
+    await expect(send).resolves.toEqual({ allow: true })
+    expect(h.notice).not.toHaveBeenCalled()
   })
 })

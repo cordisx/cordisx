@@ -89,15 +89,19 @@ describe('remote follow-up with outstanding native synchronization', () => {
     h.client.dispose()
   })
 
-  it('rejects a native renderer model change while the verified grant is being prepared', async () => {
+  it('retains the Host-bound steer when a stale renderer model changes', async () => {
     const h = await fixture()
     h.setNativeModel('stale-renderer-model')
     vi.mocked(h.channel.submissionPrepare).mockImplementationOnce(async () => {
       h.setNativeModel('different-renderer-model')
       return { status: 'allow-queue', kind: 'steer', queueAdmission: 'A'.repeat(43) }
     })
-    expect(await h.client.submitHook(action)).toEqual({ allow: false })
-    expect(h.channel.submissionCancel).toHaveBeenCalledOnce()
+    expect(await h.client.submitHook(action)).toEqual({
+      allow: true,
+      queueAdmission: 'A'.repeat(43),
+      queueKind: 'steer',
+    })
+    expect(h.channel.submissionCancel).not.toHaveBeenCalled()
     h.client.dispose()
   })
 
@@ -108,14 +112,19 @@ describe('remote follow-up with outstanding native synchronization', () => {
     h.client.dispose()
   })
 
-  it('rejects if the active turn ends while the queue grant is being prepared', async () => {
+  it('leaves the terminal active-turn check to the Host when the UI becomes idle', async () => {
     const h = await fixture()
     vi.mocked(h.channel.submissionPrepare).mockImplementationOnce(async () => {
       h.setIdle(true)
       return { status: 'allow-queue', kind: 'steer', queueAdmission: 'A'.repeat(43) }
     })
-    expect(await h.client.submitHook(action)).toEqual({ allow: false })
-    expect(h.channel.submissionCancel).toHaveBeenCalledOnce()
+    // The native queue gate checks the expected turn again immediately before writing.
+    expect(await h.client.submitHook(action)).toEqual({
+      allow: true,
+      queueAdmission: 'A'.repeat(43),
+      queueKind: 'steer',
+    })
+    expect(h.channel.submissionCancel).not.toHaveBeenCalled()
     h.client.dispose()
   })
 })

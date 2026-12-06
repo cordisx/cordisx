@@ -113,7 +113,7 @@ describe('native selection read admission', () => {
   )
 
   it.each(['timeout', 'replaced'] as const)(
-    'releases the prepared grant when a late selection read is %s',
+    'does not make a Host-bound send wait for a later UI read (%s)',
     async outcome => {
       const h = await fixture(true)
       const grant = Promise.withResolvers<Awaited<ReturnType<typeof h.channel.submissionPrepare>>>()
@@ -132,11 +132,10 @@ describe('native selection read admission', () => {
         if (outcome === 'timeout') await vi.advanceTimersByTimeAsync(2_001)
         pending.resolve(outcome === 'timeout' ? projection : { ...projection, revision: projection.revision + 1 })
         await refresh
-        expect(await send).toEqual({ allow: false })
-        expect(h.channel.submissionCancel).toHaveBeenCalledExactlyOnceWith({ scope, id: token })
-        expect(h.notice).toHaveBeenCalledExactlyOnceWith(
-          outcome === 'timeout' ? 'CX-SEND-READ-TIMEOUT' : 'CX-SEND-PROJECTION',
-        )
+        // The Host checks its current revision, target and lease when the token is consumed.
+        expect(await send).toEqual({ allow: true, operationToken: token })
+        expect(h.channel.submissionCancel).not.toHaveBeenCalled()
+        expect(h.notice).not.toHaveBeenCalled()
         expect(h.channel.submissionPrepare).toHaveBeenCalledOnce()
       } finally {
         pending.resolve(projection)
@@ -243,7 +242,7 @@ describe('native selection read admission', () => {
   })
 
   it.each(['model', 'modal', 'outer-inert'] as const)(
-    'cancels the Send if %s changes while its exact authorization is prepared',
+    'retains the Host-bound Send if %s changes after submission',
     async change => {
       const h = await fixture(true, true)
       try {
@@ -266,10 +265,9 @@ describe('native selection read admission', () => {
           h.dom.window.document.body.append(dialog)
         }
         finish({ status: 'allow-original', operationToken: 'exact-remote-operation-token' })
-        expect(await send).toEqual({ allow: false })
-        expect(h.channel.submissionCancel).toHaveBeenCalledWith(expect.objectContaining({
-          id: 'exact-remote-operation-token',
-        }))
+        // The exact Host grant captures the selected service/model; the current binding is rechecked at write.
+        expect(await send).toEqual({ allow: true, operationToken: 'exact-remote-operation-token' })
+        expect(h.channel.submissionCancel).not.toHaveBeenCalled()
       } finally {
         h.client.dispose()
         h.dom.window.close()

@@ -31,8 +31,8 @@ it.each([false, true])('rechecks an overlapping refresh before admitting a follo
     queueText: 'hello',
   })
   await vi.waitFor(() => expect(channel.submissionPrepare).toHaveBeenCalledOnce())
-  await client.refresh()
   if (changed) channel.selectionRead.mockResolvedValueOnce({ ...projection, revision: 3 })
+  await client.refresh()
   resolve({ status: 'allow-queue', kind: 'steer', queueAdmission: 'a'.repeat(43) })
   await expect(send).resolves.toEqual(
     changed
@@ -138,9 +138,9 @@ it.each(['unchanged', 'revision', 'unavailable'] as const)(
       promptOverride: false,
     })
     await vi.waitFor(() => expect(channel.submissionPrepare).toHaveBeenCalledOnce())
-    await client.refresh()
     if (outcome === 'revision') channel.selectionRead.mockResolvedValueOnce({ ...projection, revision: 3 })
     if (outcome === 'unavailable') channel.selectionRead.mockRejectedValueOnce(new Error('unavailable'))
+    await client.refresh()
     resolve({ status: 'allow-original', operationToken: 'a'.repeat(43) })
     await expect(send).resolves.toEqual(
       outcome === 'unchanged' ? { allow: true, operationToken: 'a'.repeat(43) } : { allow: false },
