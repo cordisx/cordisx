@@ -3,6 +3,7 @@ import { member, properties, type SyntaxNode, visitSyntax } from './native-sourc
 interface QueuePlan {
   readonly ast: SyntaxNode
   readonly capabilities: string[]
+  readonly owners: ReadonlyMap<SyntaxNode, string>
   text(node: SyntaxNode): string
   insert(at: number, text: string): void
   replace(node: SyntaxNode, text: string): void
@@ -15,7 +16,8 @@ interface QueuePlan {
  * admission. Normal native sends and providers stay on their original path.
  */
 export function queueLocalSubmission(plan: QueuePlan): void {
-  const matches: { call: SyntaxNode; argument: SyntaxNode; callback: SyntaxNode }[] = []
+  const matches: { argument: SyntaxNode; callback: SyntaxNode; shape: 'explicit' | 'prepared' }[] = []
+  let ambiguous = false
   visitSyntax(plan.ast, (node, parents) => {
     if (node.type !== 'CallExpression' || !member(node.callee, 'sendMessage')) return
     const argument = node.arguments[0]
@@ -30,22 +32,32 @@ export function queueLocalSubmission(plan: QueuePlan): void {
     const prepared = ['requiresExistingOwner', 'text', 'context'].every(key => fields.has(key))
       && message.properties.some((property: SyntaxNode) => property.type === 'SpreadElement')
       && request.has('acceptLocally') && request.has('options')
+    if (explicit && prepared) {
+      ambiguous = true
+      return
+    }
     if (!explicit && !prepared) return
     const callback = parents.findLast(parent =>
       /^(?:FunctionExpression|FunctionDeclaration|ArrowFunctionExpression)$/u.test(parent.type)
     )
     if (callback?.type !== 'ArrowFunctionExpression' || callback.generator || callback.params.length !== 1) return
-    matches.push({ call: node, argument, callback })
+    matches.push({ argument, callback, shape: explicit ? 'explicit' : 'prepared' })
   })
-  if (matches.length === 0) return
+  if (matches.length === 0 || ambiguous) return
   // This is an optional capability. An unsupported native build must retain
   // ordinary Send while queued remote requests remain fenced.
-  if (matches.length !== 1) return
-  const { argument, callback } = matches[0]!
-  if (!callback.async) plan.insert(callback.start, 'async ')
-  plan.replace(
-    argument,
-    `await (async __cxQueueRequest=>{
+  if (matches.length > 2 || new Set(matches.map(match => match.shape)).size !== matches.length) return
+  if (matches.length === 2) {
+    const [a, b] = matches
+    if (a!.callback.start < b!.callback.end && b!.callback.start < a!.callback.end) return
+    const first = plan.owners.get(a!.callback), second = plan.owners.get(b!.callback)
+    if ((first !== undefined || second !== undefined) && (!first || !second || first === second)) return
+  }
+  for (const { argument, callback } of matches) {
+    if (!callback.async) plan.insert(callback.start, 'async ')
+    plan.replace(
+      argument,
+      `await (async __cxQueueRequest=>{
       const __cxMessage=__cxQueueRequest?.message;
       const __cxAdmission=__cxMessage?.context?.__cordisxQueueAdmission;
       const __cxKind=__cxMessage?.context?.__cordisxQueueKind;
@@ -64,9 +76,10 @@ export function queueLocalSubmission(plan: QueuePlan): void {
         context:{...__cxContext,...(__cxKind==='queue'?{requiresLocalPreparation:true}:{})},
         responsesapiClientMetadata:{...__cxMessage.responsesapiClientMetadata,'cordisx.queue_intent':__cxTicket}}};
     })(${plan.text(argument)})`,
-  )
+    )
+  }
   plan.capabilities.push('queue-local-submission')
-  plan.claimCapability('queue-local-submission', callback)
+  plan.claimCapability('queue-local-submission', matches[0]!.callback)
 }
 
 /** Rebind an existing queue row when the user explicitly chooses Send now. */

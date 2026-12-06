@@ -61,6 +61,88 @@ function runtime(
 }
 
 describe('native local queue carrier', () => {
+  it('binds both distinct carrier forms in one resource without modifying unrelated sends', async () => {
+    const combined = {
+      url: 'app://-/assets/two-carriers.js',
+      source: queuedResource.source.replaceAll('enqueue', 'enqueueLegacy')
+        + preparedResource.source.replaceAll('enqueue', 'enqueuePrepared'),
+    }
+    const bind = vi.fn(async () => 'issued-steer-ticket-123456')
+    const run = runtime(true, bind, 'steer', combined)
+    for (const [name, id] of [['enqueueLegacy', 'row-one'], ['enqueuePrepared', 'row-two']] as const) {
+      const context = await run.submit()
+      const result = await run.world[name]({ sendMessage: run.send }, 'thread', context, () => id)
+      expect(result.message.responsesapiClientMetadata['cordisx.queue_intent']).toBe('issued-steer-ticket-123456')
+      expect(result.message.context).not.toHaveProperty('__cordisxQueueAdmission')
+    }
+    expect(bind.mock.calls.map(([request]) => request.queueId)).toEqual(['row-one', 'row-two'])
+    const context = { input: 'unmarked' }
+    await run.world.enqueuePrepared({ sendMessage: run.send }, 'thread', context, () => 'ordinary-row')
+    expect(bind).toHaveBeenCalledTimes(2)
+    expect(run.send.mock.calls.at(-1)![0].message.context).not.toHaveProperty('__cordisxQueueAdmission')
+    for (const name of ['enqueueLegacy', 'enqueuePrepared']) {
+      const rejected = runtime(true, async () => undefined, 'steer', combined)
+      const unbound = await rejected.submit()
+      unbound.fileAttachments = [{ path: '/synthetic.png' }]
+      await expect(rejected.world[name]({ sendMessage: rejected.send }, 'thread', unbound, () => 'image-row'))
+        .rejects.toThrow('Queue admission rejected')
+      expect(rejected.send).not.toHaveBeenCalled()
+    }
+  })
+
+  it('does not enable a carrier when either form is duplicated or callbacks are nested', () => {
+    for (
+      const source of [
+        queuedResource.source + queuedResource.source.replaceAll('enqueue', 'enqueueSecond'),
+        preparedResource.source + preparedResource.source.replaceAll('enqueue', 'enqueueSecond'),
+        queuedResource.source + preparedResource.source.replaceAll('enqueue', 'enqueuePrepared')
+        + preparedResource.source.replaceAll('enqueue', 'enqueueSecond'),
+        `async function outer(manager, thread, context) {
+          return await ((fn) => fn(context))(async next => manager.sendMessage({
+            conversationId: thread, acceptLocally: false, options: {}, message: {
+              ...next, requiresExistingOwner: false, id: 'row', text: next.input, context: next,
+              responsesapiClientMetadata: {}, threadAccess: 'local', createdAt: 1
+            }
+          }));
+        }`,
+        `async function outer(manager, thread, context) {
+        return await ((fn) => fn(context))(async next => {
+          const inner = async value => manager.sendMessage({
+            conversationId: thread,
+            message: {...value, requiresExistingOwner: false, text: value.input, context: value},
+            acceptLocally: false, options: {}
+          });
+          return manager.sendMessage({conversationId: thread, message: {
+            id: 'row', text: next.input, context: next, responsesapiClientMetadata: {},
+            threadAccess: 'local', createdAt: 1
+          }});
+        });
+      }`,
+      ]
+    ) {
+      const resource = { url: 'app://-/assets/ambiguous-queue.js', source }
+      const sources = [...resources(), resource]
+      const transforms = analyzeNativeSubmissionTransforms(sources).transforms
+      const transform = transforms.find(item => item.url === resource.url)
+      expect(transform?.transform(resource.source).source ?? '').not.toContain('__cordisxNativeQueueCarrierReady=true')
+    }
+  })
+
+  it('separates two recognized carriers only when their native module factories differ', () => {
+    const legacy = queuedResource.source.replaceAll('enqueue', 'enqueueLegacy')
+    const prepared = preparedResource.source.replaceAll('enqueue', 'enqueuePrepared')
+    const analyze = (source: string) => {
+      const resource = { url: 'app://-/assets/native-factories.js', source }
+      const result = analyzeNativeSubmissionTransforms([...resources(), resource])
+      const transform = result.transforms.find(item => item.url === resource.url)
+      return transform?.transform(source).source ?? ''
+    }
+    const different = `export const __webpack_modules__={1:function(a,b,c){${legacy}},2:function(a,b,c){${prepared}}}`
+    expect(analyze(different)).toContain('__cordisxNativeQueueCarrierReady=true')
+    const same = `export const __webpack_modules__={1:function(a,b,c){${legacy}${prepared}}}`
+    expect(analyze(same)).not.toContain('__cordisxNativeQueueCarrierReady=true')
+  })
+
   it('reauthorizes a queued row only when the native Send now action chooses steer', async () => {
     const resource = {
       url: 'app://-/assets/queue-send-now.js',
