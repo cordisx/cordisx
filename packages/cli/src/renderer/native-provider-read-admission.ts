@@ -211,7 +211,10 @@ export class NativeProviderReadAdmission {
       if (this.current !== admission || admission.cancelled || !this.options.scopeCurrent(before.scope, lifetime)) {
         return 'CX-SEND-SCOPE'
       }
-      if (this.options.unsynchronized(before.scope.threadId!)) return 'CX-SEND-SYNC'
+      if (
+        afterPrepare && !hasHostToken && intent.intent === 'ordinary-send'
+        && this.options.unsynchronized(before.scope.threadId!)
+      ) return 'CX-SEND-SYNC'
       const activeOperations = this.operations().filter(op => sameNativeSubmissionScope(op.scope, before.scope))
       const blockedByOperation = afterPrepare
         ? activeOperations.some(op => !op.read)

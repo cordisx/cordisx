@@ -135,7 +135,7 @@ export class CodexDesktopNativeModelProviderTransport implements ProviderSelecti
   private readonly submissionAuthority = {
     snapshot: () => ({
       scope: this.currentSubmissionScope(),
-      idle: this.state.available && !this.turn.busy && !this.selectionClient.synchronizationActive(),
+      idle: this.state.available && !this.turn.busy,
     }),
   }
 
