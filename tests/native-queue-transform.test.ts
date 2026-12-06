@@ -143,6 +143,51 @@ describe('native local queue carrier', () => {
     expect(analyze(same)).not.toContain('__cordisxNativeQueueCarrierReady=true')
   })
 
+  it('observes the native action guard without changing a missing or present row', async () => {
+    const resource = {
+      url: 'app://-/assets/queue-observed-action.js',
+      source: `
+        globalThis.action={actions:{start:async(input)=>{
+          const row=lookup(input.messageId);
+          null!=thread && null!=row && await (async(
+            {conversationId:thread,scope,executionHostId,submission},manager,row
+          )=>manager.sendQueuedMessageNow(thread,row.id,{},async(request,mode)=>{
+            const context=request.message.context;
+            return queued({...request,message:{...request.message,context}},mode)
+          },async()=>{}))(input,manager,row);
+        }}};
+        globalThis.queued=(value,kind)=>({value,kind});
+      `,
+    }
+    const sources = [...resources(), resource]
+    const observe = vi.fn()
+    const manager = { sendQueuedMessageNow: vi.fn(async () => undefined) }
+    const world: Record<string, any> = {
+      updateModel: async () => true,
+      thread: 'thread',
+      lookup: () => undefined,
+      manager,
+      __cordisxNativeQueueRetryAction: observe,
+    }
+    for (const transform of analyzeNativeSubmissionTransforms(sources).transforms) {
+      runInNewContext(transform.transform(sources.find(item => item.url === transform.url)!.source).source, world)
+    }
+    await world.action.actions.start({ conversationId: 'thread', messageId: 'row' })
+    expect(observe).toHaveBeenCalledWith('thread', true, false)
+    expect(manager.sendQueuedMessageNow).not.toHaveBeenCalled()
+    world.lookup = () => ({ id: 'row' })
+    world.thread = null
+    await world.action.actions.start({ conversationId: 'thread', messageId: 'row' })
+    expect(observe).toHaveBeenLastCalledWith('thread', false, true)
+    expect(manager.sendQueuedMessageNow).not.toHaveBeenCalled()
+    world.thread = 'thread'
+    observe.mockImplementation(() => {
+      throw new Error('diagnostics unavailable')
+    })
+    await world.action.actions.start({ conversationId: 'thread', messageId: 'row' })
+    expect(manager.sendQueuedMessageNow).toHaveBeenCalledOnce()
+  })
+
   it('binds an unmarked Send now only at the structurally identified native row action', async () => {
     const resource = {
       url: 'app://-/assets/queue-action.js',

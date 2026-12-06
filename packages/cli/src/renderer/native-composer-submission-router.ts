@@ -6,6 +6,7 @@ import {
   linkNativeSendTrace,
   traceNativeQuestionStatus,
   traceNativeQueueBind,
+  traceNativeQueueRetryAction,
   traceNativeQueueRetryEntry,
   traceNativeQueueRetryPrepare,
   traceNativeSubmit,
@@ -59,6 +60,7 @@ type NativePage = typeof globalThis & {
   __cordisxNativeQueuePromote?: typeof promoteQueue
   __cordisxNativeQueueRetry?: typeof retryQueue
   __cordisxNativeQueueRetryAcquire?: typeof acquireQueueRetry
+  __cordisxNativeQueueRetryAction?: typeof traceNativeQueueRetryAction
   __cordisxNativeSubmissionAuthority?: SubmissionAuthority
   __cordisxNativeServiceTierOverride?: 'priority' | 'default'
 }
@@ -337,6 +339,7 @@ export function registerNativeComposerSubmission(owner: ComposerSubmission): () 
     const previousQueuePromote = page.__cordisxNativeQueuePromote
     const previousQueueRetry = page.__cordisxNativeQueueRetry
     const previousQueueRetryAcquire = page.__cordisxNativeQueueRetryAcquire
+    const previousQueueRetryAction = page.__cordisxNativeQueueRetryAction
     const previousAuthority = page.__cordisxNativeSubmissionAuthority
     const previousTier = page.__cordisxNativeServiceTierOverride
     const restoreContinuations = continuations.install()
@@ -345,6 +348,7 @@ export function registerNativeComposerSubmission(owner: ComposerSubmission): () 
     page.__cordisxNativeQueuePromote = promoteQueue
     page.__cordisxNativeQueueRetry = retryQueue
     page.__cordisxNativeQueueRetryAcquire = acquireQueueRetry
+    page.__cordisxNativeQueueRetryAction = traceNativeQueueRetryAction
     page.__cordisxNativeSubmissionAuthority = authority
     restore = () => {
       restoreContinuations()
@@ -367,6 +371,10 @@ export function registerNativeComposerSubmission(owner: ComposerSubmission): () 
       if (page.__cordisxNativeQueueRetryAcquire === acquireQueueRetry) {
         if (previousQueueRetryAcquire) page.__cordisxNativeQueueRetryAcquire = previousQueueRetryAcquire
         else delete page.__cordisxNativeQueueRetryAcquire
+      }
+      if (page.__cordisxNativeQueueRetryAction === traceNativeQueueRetryAction) {
+        if (previousQueueRetryAction) page.__cordisxNativeQueueRetryAction = previousQueueRetryAction
+        else delete page.__cordisxNativeQueueRetryAction
       }
       if (page.__cordisxNativeSubmissionAuthority === authority) {
         if (previousAuthority) page.__cordisxNativeSubmissionAuthority = previousAuthority

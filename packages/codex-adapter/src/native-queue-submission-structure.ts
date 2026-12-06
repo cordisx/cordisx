@@ -84,7 +84,7 @@ export function queueLocalSubmission(plan: QueuePlan): void {
 
 /** Rebind an existing queue row when the user explicitly chooses Send now. */
 export function queueSendNowSubmission(plan: QueuePlan): void {
-  const matches: { callback: SyntaxNode; thread?: string; row?: string }[] = []
+  const matches: { callback: SyntaxNode; thread?: string; row?: string; action?: SyntaxNode }[] = []
   visitSyntax(plan.ast, (node, parents) => {
     if (node.type !== 'CallExpression' || !member(node.callee, 'sendQueuedMessageNow')) return
     const callback = node.arguments[3]
@@ -118,10 +118,10 @@ export function queueSendNowSubmission(plan: QueuePlan): void {
       && owner.params[2]?.type === 'Identifier' && owner.params[2].name === row.object.name
       && conversation?.type === 'Identifier' && conversation.name === thread.name
       && ['scope', 'executionHostId', 'submission'].every(key => fields.has(key))
-    matches.push({ callback, ...(explicit ? { thread: thread.name, row: row.object.name } : {}) })
+    matches.push({ callback, ...(explicit ? { thread: thread.name, row: row.object.name, action } : {}) })
   })
   if (matches.length !== 1) return
-  const { callback, thread, row } = matches[0]!
+  const { callback, thread, row, action } = matches[0]!
   const request = callback.params[0].name
   const mode = callback.params[1].name
   plan.insert(
@@ -146,6 +146,36 @@ export function queueSendNowSubmission(plan: QueuePlan): void {
     }`,
   )
   if (thread && row) plan.insert(callback.body.end - 1, '}finally{__cxRelease?.()}')
+  // Observe only the already-proved native action's two pre-dispatch
+  // availability checks. Missing rows otherwise return without a signal.
+  const entry = action?.value
+  const declaration = entry?.type === 'ArrowFunctionExpression' && entry.params.length === 1
+      && entry.params[0]?.type === 'Identifier' && entry.body?.type === 'BlockStatement'
+    ? entry.body.body[0]
+    : undefined
+  const local = declaration?.type === 'VariableDeclaration' && declaration.declarations.length === 1
+    ? declaration.declarations[0]
+    : undefined
+  const lookup = local?.init
+  const source = entry?.params?.[0]?.name
+  const check = entry?.body?.body?.[1]?.expression?.left
+  const threadCheck = check?.type === 'LogicalExpression' && check.operator === '&&' ? check.left : undefined
+  const rowCheck = check?.right
+  if (
+    local?.id?.type === 'Identifier' && lookup?.type === 'CallExpression' && lookup.arguments.length === 1
+    && member(lookup.arguments[0], 'messageId') && lookup.arguments[0].object?.name === source
+    && threadCheck?.type === 'BinaryExpression' && threadCheck.operator === '!='
+    && threadCheck.left?.type === 'Literal' && threadCheck.left.value === null
+    && threadCheck.right?.type === 'Identifier'
+    && rowCheck?.type === 'BinaryExpression' && rowCheck.operator === '!='
+    && rowCheck.left?.type === 'Literal' && rowCheck.left.value === null && rowCheck.right?.name === local.id.name
+  ) {
+    plan.insert(
+      declaration.end,
+      `;try{if(typeof globalThis.__cordisxNativeQueueRetryAction==='function')
+        globalThis.__cordisxNativeQueueRetryAction(${source}?.conversationId,${threadCheck.right.name}!=null,${local.id.name}!=null)}catch{}`,
+    )
+  }
   plan.capabilities.push('queue-send-now')
   plan.claimCapability('queue-send-now', callback)
 }

@@ -7,6 +7,7 @@ import {
   traceNativeQuestionStatus,
   traceNativeQueueBind,
   traceNativeQueueMetadata,
+  traceNativeQueueRetryAction,
   traceNativeQueueRetryEntry,
   traceNativeQueueRetryPrepare,
   traceNativeSubmit,
@@ -33,6 +34,20 @@ it('observes retry entry and preparation failures without retaining queued data'
     ['queue-retry-prepare', 'failed', 'turn/start'],
   ])
   expect(JSON.stringify(events)).not.toMatch(/private-thread|private-payload/u)
+})
+
+it('distinguishes a missing native retry row from an available thread', async () => {
+  vi.stubGlobal('crypto', webcrypto)
+  const debug = vi.spyOn(console, 'debug').mockImplementation(() => {})
+  traceNativeQueueRetryAction('private-thread', true, false)
+  await vi.waitFor(() => expect(debug).toHaveBeenCalledTimes(2))
+  const events = debug.mock.calls.map(([, value]) => JSON.parse(value as string))
+  expect(events.map(event => [event.phase, event.state])).toEqual([
+    ['queue-retry-thread', 'ready'],
+    ['queue-retry-row', 'failed'],
+  ])
+  expect(events[0].requestRef).toBe(events[1].requestRef)
+  expect(JSON.stringify(events)).not.toContain('private-thread')
 })
 
 it('records a failed question preflight without exposing its thread or answer', async () => {
