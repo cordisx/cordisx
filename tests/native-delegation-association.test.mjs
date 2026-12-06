@@ -5,11 +5,11 @@ import {
   NativeDelegationEvidence,
 } from '../packages/cli/assets/launcher/native-delegation-evidence.mjs'
 
-test('association diagnostics identify the missing link without granting or logging tool arguments', () => {
+test('association diagnostics identify the missing link without granting or logging tool arguments', async () => {
   const evidence = new NativeDelegationEvidence({})
   const failures = []
   const fail = value => failures.push(value)
-  assert.equal(evidence.claim(undefined, 'target', 'turn/start', fail), false)
+  assert.equal(await evidence.claimSameOwner(undefined, 'target', 'turn/start', fail), false)
   assert.equal(failures.pop(), 'witness-unavailable')
   const args = { sessionId: 'target', operationId: 'operation', syntheticMessage: 'private fixture' }
   const witness = {
@@ -20,7 +20,7 @@ test('association diagnostics identify the missing link without granting or logg
     digest: argumentDigest(args),
     checkRef: 'check',
   }
-  assert.equal(evidence.claim(witness, 'target', 'turn/start', fail), false)
+  assert.equal(await evidence.claimSameOwner(witness, 'target', 'turn/start', fail), false)
   assert.equal(failures.pop(), 'native-call-unavailable')
   evidence.observe({
     method: 'item/started',
@@ -37,13 +37,18 @@ test('association diagnostics identify the missing link without granting or logg
       },
     },
   })
-  assert.equal(evidence.claim(witness, 'target', 'turn/start', fail), false)
-  assert.equal(failures.pop(), 'desktop-decision-unavailable')
   assert.equal(
-    evidence.claim({ ...witness, digest: argumentDigest({ different: true }) }, 'target', 'turn/start', fail),
+    await evidence.claimSameOwner(
+      { ...witness, digest: argumentDigest({ different: true }) },
+      'target',
+      'turn/start',
+      fail,
+    ),
     false,
   )
   assert.equal(failures.pop(), 'native-call-mismatch')
+  assert.equal(await evidence.claimSameOwner(witness, 'target', 'turn/start', fail), false)
+  assert.equal(failures.pop(), 'same-owner-or-provider-unavailable')
   assert.equal(JSON.stringify(failures).includes('private fixture'), false)
 })
 

@@ -105,7 +105,6 @@ const privatePrefix = `cordisx-private-${nonce}-`
 let sequence = 0
 let closed = false
 const chatControl = createNativeChatControl({
-  delegationEvidence,
   controlCall,
   readNative: (method, params) => call(nativeTransport.stdin, privateCalls, { method, params }),
   writeNative: value => write(nativeTransport.stdin, value),

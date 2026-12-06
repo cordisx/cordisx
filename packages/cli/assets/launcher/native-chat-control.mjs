@@ -18,7 +18,7 @@ const SESSION_REQUESTS = new Set([
 const key = id => JSON.stringify(id)
 
 /** Shared chat policy and exact native approvals. This module never owns model routing or account identity. */
-export function createNativeChatControl({ controlCall, readNative, writeNative, emit, closed, delegationEvidence }) {
+export function createNativeChatControl({ controlCall, readNative, writeNative, emit, closed }) {
   const captures = new Map()
   const requests = new Map()
   const answered = new Map()
@@ -258,7 +258,6 @@ export function createNativeChatControl({ controlCall, readNative, writeNative, 
         // Existing Channel approval events expose only their established projection.
         Object.defineProperty(request, 'nativeParams', { value: params })
         requests.set(key(message.id), request)
-        const captured = delegationEvidence?.requested(request, params)
         const preview = {}
         for (
           const field of [
@@ -297,7 +296,6 @@ export function createNativeChatControl({ controlCall, readNative, writeNative, 
             params: requestParams,
           })
         }
-        if (captured) return captured.then(() => !closed() && requests.get(key(message.id)) === request)
       }
       if (message.method === 'thread/settings/updated' && typeof params.threadId === 'string') {
         const settings = object(params.threadSettings), safe = {}
@@ -351,7 +349,6 @@ export function createNativeChatControl({ controlCall, readNative, writeNative, 
       if (!request) return false
       requests.delete(key(message.id))
       remember(request)
-      delegationEvidence?.desktopDecision(request, message)
       if (APPROVALS.has(request.method)) {
         emitEvent({ type: 'native-approval-event', event: 'answered', ...request, source: 'desktop' })
       }
