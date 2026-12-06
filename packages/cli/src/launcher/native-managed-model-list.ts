@@ -47,8 +47,9 @@ export function nativeManagedModelList(options: {
           reasoningEffort,
           description: '',
         })),
-        // This native fallback must describe only inputs the Host can carry.
-        inputModalities: model.supportsImageInput === true ? ['text', 'image'] : ['text'],
+        // This binary native field gates the file picker. Unknown is permitted
+        // for a user-initiated attempt; the Host catalog retains the real tri-state.
+        inputModalities: model.supportsImageInput === false ? ['text'] : ['text', 'image'],
         serviceTiers: model.supportsFastMode === true ? [{ id: 'priority', name: 'Fast', description: '' }] : [],
       })
     }

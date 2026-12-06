@@ -56,10 +56,12 @@ describe('native model provider catalog projection', () => {
     const read = async () => (await nativeModelProviderCatalog(activation)())[0]!.models[0]!.supportsImageInput
     expect(await read()).toBe(true)
     values = [true, false]
-    expect(await read()).not.toBe(true)
+    expect(await read()).toBe(false)
     values = [true, undefined]
     expect(await read()).not.toBe(true)
     values = [false, false]
+    expect(await read()).toBe(false)
+    values = [undefined, false]
     expect(await read()).toBe(false)
   })
 

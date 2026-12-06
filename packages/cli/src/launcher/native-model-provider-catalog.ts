@@ -98,7 +98,8 @@ function projectProvider(
         supportsImageInput: alias.supportsImageInput,
       })
     } else {
-      if (current.supportsImageInput !== alias.supportsImageInput) current.supportsImageInput = undefined
+      if (current.supportsImageInput === false || alias.supportsImageInput === false) current.supportsImageInput = false
+      else if (current.supportsImageInput !== alias.supportsImageInput) current.supportsImageInput = undefined
       if (!current.aliases.includes(alias.alias)) current.aliases.push(alias.alias)
       current.contextWindow = current.contextWindow === undefined || window === undefined
         ? undefined

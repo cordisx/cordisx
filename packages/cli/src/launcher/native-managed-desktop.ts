@@ -189,9 +189,11 @@ function buildNativeManagedDesktopFiles(
     defaultModelId ??= providerDefault
     const providerModels = new Map<string, { label: string; aliases: string[] }>()
     for (const alias of item.connection.models.aliases) {
+      // Native's binary input gate cannot represent unknown. Preserve an explicit
+      // negative from any shared route; unknown remains eligible for an attempt.
       imageSupport.set(
         alias.gatewayModelId,
-        imageSupport.get(alias.gatewayModelId) !== false && alias.supportsImageInput === true,
+        imageSupport.get(alias.gatewayModelId) !== false && alias.supportsImageInput !== false,
       )
       const windows = modelWindows.get(alias.gatewayModelId) ?? []
       windows.push(alias.contextWindow)
