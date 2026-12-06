@@ -127,10 +127,12 @@ it.skipIf(!process.env.CORDISX_SESSION_NATIVE_TEST_EXECUTABLE).each([
   'attached-bridged-socket-restart',
   'attached-bridged-socket-restart-save',
   'attached-bridged-socket-conflict',
+  'attached-bridged-socket-equal',
   'attached-bridged-socket-late-conflict',
 ])(
-  'sends the other owner’s saved restriction to a real isolated app-server: %s',
+  'checks attached-owner routing against a real isolated app-server: %s',
   async mode => {
+    const equal = mode === 'attached-bridged-socket-equal'
     const root = await mkdtemp(path.join(process.env.CORDISX_TEST_TEMP_ROOT ?? os.tmpdir(), 'cx-owner-native-'))
     const file = path.join(root, 'apps', 'codex', 'profiles', 'default', 'chat-execution.json')
     const configPath = path.join(root, 'config.json')
@@ -287,6 +289,7 @@ it.skipIf(!process.env.CORDISX_SESSION_NATIVE_TEST_EXECUTABLE).each([
             'attached-bridged-offline-observed',
             'attached-bridged-offline-conflict',
             'attached-bridged-socket-conflict',
+            'attached-bridged-socket-equal',
             'attached-bridged-socket-late-conflict',
           ]
             .includes(mode)
@@ -298,7 +301,10 @@ it.skipIf(!process.env.CORDISX_SESSION_NATIVE_TEST_EXECUTABLE).each([
       await preferences.set(
         'local',
         threadId,
-        { execution: reverse || mode.endsWith('-conflict') ? 'read-only' : 'full-access', approval: 'never' },
+        {
+          execution: reverse || (mode.endsWith('-conflict') || equal) ? 'read-only' : 'full-access',
+          approval: 'never',
+        },
         0,
       )
       if (
@@ -307,13 +313,14 @@ it.skipIf(!process.env.CORDISX_SESSION_NATIVE_TEST_EXECUTABLE).each([
           'attached-bridged-offline-observed',
           'attached-bridged-offline-conflict',
           'attached-bridged-socket-conflict',
+          'attached-bridged-socket-equal',
           'attached-bridged-socket-late-conflict',
         ].includes(mode)
       ) {
         const saved = await preferences.prepare('turn/start', { threadId })
         await preferences.complete(saved.captureId!, true, { turn: { id: 'synthetic-previous' } })
         await preferences.observe(threadId, {
-          sandboxPolicy: { type: mode.endsWith('-conflict') ? 'readOnly' : 'dangerFullAccess' },
+          sandboxPolicy: { type: (mode.endsWith('-conflict') || equal) ? 'readOnly' : 'dangerFullAccess' },
           approvalPolicy: 'never',
         })
         expect(preferences.read('local', threadId)?.application).toBe('applied')
@@ -324,6 +331,7 @@ it.skipIf(!process.env.CORDISX_SESSION_NATIVE_TEST_EXECUTABLE).each([
           'attached-bridged-socket-restart',
           'attached-bridged-socket-restart-save',
           'attached-bridged-socket-conflict',
+          'attached-bridged-socket-equal',
           'attached-bridged-socket-late-conflict',
         ].includes(mode)
         let socketHome = root
@@ -375,7 +383,7 @@ it.skipIf(!process.env.CORDISX_SESSION_NATIVE_TEST_EXECUTABLE).each([
             operation: 'set',
             threadId,
             settings: {
-              execution: reverse || mode.endsWith('-conflict') ? 'full-access' : 'read-only',
+              execution: reverse || (mode.endsWith('-conflict') || equal) ? 'full-access' : 'read-only',
               approval: 'never',
             },
             revision: 1,
@@ -393,6 +401,7 @@ it.skipIf(!process.env.CORDISX_SESSION_NATIVE_TEST_EXECUTABLE).each([
           'attached-bridged-offline-observed',
           'attached-bridged-offline-conflict',
           'attached-bridged-socket-conflict',
+          'attached-bridged-socket-equal',
         ].includes(mode)
         if (socketMode) {
           socketClient = await OwnerAdapterClient.connect({
@@ -460,7 +469,7 @@ it.skipIf(!process.env.CORDISX_SESSION_NATIVE_TEST_EXECUTABLE).each([
         }
         if (
           mode === 'attached-bridged-offline-observed'
-          || mode.endsWith('-conflict') && mode !== 'attached-bridged-socket-late-conflict'
+          || (mode.endsWith('-conflict') || equal) && mode !== 'attached-bridged-socket-late-conflict'
         ) {
           await attached({ type: 'execution-observed', threadId, settings: { sandboxPolicy: { type: 'readOnly' } } })
           connected = true
@@ -514,7 +523,8 @@ it.skipIf(!process.env.CORDISX_SESSION_NATIVE_TEST_EXECUTABLE).each([
           threadId,
           input: [
             { type: 'text', text: 'synthetic', text_elements: [] },
-            ...(['attached-bridged-concurrent-save', 'attached-without-local-owner'].includes(mode)
+            ...(['attached-bridged-concurrent-save', 'attached-without-local-owner', 'attached-bridged-socket-equal']
+                .includes(mode)
               ? [{ type: 'localImage', path: imagePath }]
               : []),
           ],
@@ -539,7 +549,7 @@ it.skipIf(!process.env.CORDISX_SESSION_NATIVE_TEST_EXECUTABLE).each([
           break
         }
       }
-      if (mode.endsWith('-conflict')) {
+      if (equal || mode.endsWith('-conflict')) {
         expect(receipt?.error).toMatchObject({ data: { code: 'CX-SEND-EXECUTION-STATE' } })
         expect(requests).toBe(0)
         expect(await serviceRead!()).toMatchObject({ revision: 2, application: 'saved' })
@@ -557,7 +567,9 @@ it.skipIf(!process.env.CORDISX_SESSION_NATIVE_TEST_EXECUTABLE).each([
         context = lines.map(line => JSON.parse(line)).find(item => item.type === 'turn_context')?.payload
         expect(context).toBeDefined()
       }, { timeout: 10_000 })
-      if (['attached-bridged-concurrent-save', 'attached-without-local-owner'].includes(mode)) {
+      if (
+        ['attached-bridged-concurrent-save', 'attached-without-local-owner'].includes(mode)
+      ) {
         expect(
           imageObserved,
           JSON.stringify({
@@ -569,7 +581,10 @@ it.skipIf(!process.env.CORDISX_SESSION_NATIVE_TEST_EXECUTABLE).each([
           }),
         ).toBe(true)
       }
-      expect(context.sandbox_policy?.type).toBe(reverse ? 'danger-full-access' : 'read-only')
+      // The deliberately unconnected control is the old unsafe negative control, not the attached production path.
+      expect(context.sandbox_policy?.type).toBe(
+        reverse || mode === 'attached-without-local-owner' ? 'danger-full-access' : 'read-only',
+      )
       if (serviceRead) {
         await vi.waitFor(async () => {
           const saved = await serviceRead!()
