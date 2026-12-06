@@ -15,7 +15,7 @@ import { startPluginManagementRpcServer } from '../../packages/cli/src/launcher/
 import { CORDISX_PLUGIN_ACTIVATION_SCHEMA_V1 } from '../../packages/cli/src/plugin-lifecycle-contracts.js'
 import type { PluginManagementService } from '../../packages/cli/src/management/service.js'
 
-const [homeDir, generation] = process.argv.slice(2)
+const [homeDir, generation, fixtureMode] = process.argv.slice(2)
 if (!homeDir || !generation || !process.send) throw new Error('missing synthetic owner input')
 const appId = 'codex', profileId = 'default', token = 'a'.repeat(64)
 const configPath = path.join(homeDir, 'config.json')
@@ -43,7 +43,7 @@ const sessions = new OwnerAdapterSessions({
   ownerCurrent: () => true,
   snapshot: () => snapshot,
   attach: async peer => {
-    await peer.request('synchronize', snapshot)
+    if (fixtureMode !== 'without-desktop-cdp') await peer.request('synchronize', snapshot)
   },
   nativeExecution: createOwnerAdapterNativeExecution({ owner: () => executionOwner }),
 })
@@ -71,6 +71,14 @@ const rpc = await startPluginManagementRpcServer({
   processStartedAt: startedAt,
   service: {} as PluginManagementService,
   ownerAdapter: async operation => await dispatchOwnerAdapterRpcOperation(sessions, operation),
+  ...(fixtureMode === 'without-desktop-cdp'
+    ? {
+      terminalProvider: async (request: { kind: string }) => {
+        if (request.kind !== 'list') throw new Error('unsupported synthetic terminal request')
+        return { kind: 'list' as const, providers: [] }
+      },
+    }
+    : {}),
 })
 process.send({ ready: true })
 let stopping = false
