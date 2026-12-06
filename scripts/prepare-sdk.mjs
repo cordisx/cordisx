@@ -1,5 +1,7 @@
+import { protocolTarballUrl, protocolVersion, verifyProtocolLock } from './protocol-release-pin.mjs'
+import { fetchPublishedProtocol } from './sdk-protocol.mjs'
 import { snapshotSource } from './sdk-source-snapshot.mjs'
-import { mkdir, readdir, readFile, writeFile } from 'node:fs/promises'
+import { copyFile, mkdir, readdir, readFile, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import {
@@ -33,23 +35,30 @@ if (experimentalProtocol) {
 }
 const lockFile = path.join(host, 'package-lock.json')
 const lock = await json(lockFile)
+verifyProtocolLock(lock)
 const originals = new Map([[lockFile, await readFile(lockFile)]])
 const prepared = new Map()
 const records = []
 
 console.log(`[sdk] building Host ${commit} in ${output}`)
 for (const [location, dependency] of Object.entries(lock.packages)) {
-  if (!dependency.resolved?.startsWith('git+')) continue
+  const isProtocol = location === 'node_modules/@cordisx/protocol'
+  if (!isProtocol && !dependency.resolved?.startsWith('git+')) continue
   const spec = dependency.resolved
   let item = prepared.get(spec)
   if (!item) {
     const source = path.join(output, 'sources', String(prepared.size))
     console.log(`[sdk] materializing ${spec}`)
-    if (experimentalProtocol && location === 'node_modules/@cordisx/protocol') {
-      experimentalInputs.protocol = await snapshotSource(experimentalProtocol, source)
-    } else await checkout(spec, source)
-    const tarball = await pack(source, path.join(output, 'bootstrap', String(prepared.size)))
-    item = { source, tarball, integrity: `sha512-${await digest(tarball, 'sha512')}` }
+    const destination = path.join(output, 'bootstrap', String(prepared.size))
+    let tarball
+    if (isProtocol && !experimentalProtocol) {
+      tarball = await fetchPublishedProtocol(destination)
+    } else {
+      if (isProtocol) experimentalInputs.protocol = await snapshotSource(experimentalProtocol, source)
+      else await checkout(spec, source)
+      tarball = await pack(source, destination)
+    }
+    item = { tarball, integrity: `sha512-${await digest(tarball, 'sha512')}` }
     prepared.set(spec, item)
   }
   dependency.resolved = `file:${item.tarball}`
@@ -60,6 +69,10 @@ for (const [location, dependency] of Object.entries(lock.packages)) {
 function replaceReferences(manifest) {
   for (const field of ['dependencies', 'devDependencies', 'optionalDependencies']) {
     for (const [name, spec] of Object.entries(manifest[field] ?? {})) {
+      if (name === '@cordisx/protocol' && spec === protocolVersion) {
+        manifest[field][name] = `file:${prepared.get(protocolTarballUrl).tarball}`
+        continue
+      }
       if (!spec.startsWith('github:')) continue
       const match = records.find(record =>
         record.spec.endsWith(`#${spec.split('#')[1]}`)
@@ -82,7 +95,7 @@ for (const [location, entry] of Object.entries(lock.packages)) {
 await save(lockFile, lock)
 console.log('[sdk] installing locked registry dependencies without Git prepare recursion')
 await run('npm', ['ci', '--ignore-scripts', '--no-audit', '--no-fund'], host)
-// Published metadata and the retained build tree always keep canonical Git refs.
+// Published metadata and the retained build tree always keep canonical dependency specs.
 for (const [file, bytes] of originals) await writeFile(file, bytes)
 console.log('[sdk] compiling Host')
 await run('npm', ['run', 'build'], host)
@@ -110,13 +123,14 @@ for (const name of ['@cordisx/channel', '@cordisx/plugin-cli-proxy-api']) {
   pluginRecords.push({ location: `packages/cli/dist/bundled-plugins/${name}`, spec })
 }
 const protocolSpec = cliManifest.dependencies['@cordisx/protocol']
-if (protocolSpec !== 'github:cordisx/cordisx-protocol#1237c1bcca69d69196e90e9780c051fc9df2bf2d') {
-  throw new Error('Host SDK must pin the merged Protocol source')
-}
+if (protocolSpec !== protocolVersion) throw new Error('Host SDK must pin the published Protocol version')
 const protocolSource = path.join(host, 'node_modules/@cordisx/protocol')
 const protocolManifest = await verifyPackage(protocolSource)
-if (protocolManifest.version !== '0.1.0-beta.21') throw new Error('Installed Protocol version mismatch')
-await pack(protocolSource, artifacts)
+if (protocolManifest.name !== '@cordisx/protocol' || protocolManifest.version !== protocolVersion) {
+  throw new Error('Installed Protocol identity mismatch')
+}
+const { tarball: protocolTarball } = prepared.get(protocolTarballUrl)
+await copyFile(protocolTarball, path.join(artifacts, path.basename(protocolTarball)))
 await run(process.execPath, ['scripts/prepare-bundled-runtime-plugins.mjs'], host)
 const cliTarball = await pack(cli, artifacts)
 const packedFiles = (await run('tar', ['-tf', cliTarball], host)).split('\n')
@@ -143,9 +157,11 @@ await save(path.join(output, 'sdk-evidence.json'), {
   node: process.version,
   npm: await run('npm', ['--version'], host),
   sources: [
-    ...records.map(({ location, spec }) => ({ location, spec })),
+    ...records.map(({ location, spec }) => ({
+      location,
+      spec: spec === protocolTarballUrl && experimentalProtocol ? 'experimental-protocol' : spec,
+    })),
     ...pluginRecords,
-    { location: 'node_modules/@cordisx/protocol', spec: protocolSpec },
   ],
   packages,
 })

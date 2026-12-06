@@ -18,6 +18,7 @@ import {
   verifyGeneratedProject,
   verifyGeneratedWorkspace,
 } from './installed-check-generated-projects.mjs'
+import { protocolVersion, verifyProtocolLock, verifyProtocolTarball } from './protocol-release-pin.mjs'
 import { verifyInstalledSupervisorLock } from './check-installed-supervisor-lock.mjs'
 
 const execute = promisify(execFile)
@@ -33,12 +34,14 @@ for (const [name, spec] of Object.entries(expectedGitDependencies)) {
   }
 }
 const expectedProtocolSpec = sourceCordisXManifest.dependencies?.['@cordisx/protocol']
-if (expectedProtocolSpec !== 'github:cordisx/cordisx-protocol#1237c1bcca69d69196e90e9780c051fc9df2bf2d') {
-  throw new Error('source cordisx must pin the merged Protocol source')
+verifyProtocolLock(JSON.parse(await readFile(path.join(repositoryRoot, 'package-lock.json'), 'utf8')))
+if (expectedProtocolSpec !== protocolVersion) {
+  throw new Error(`source cordisx must pin Protocol ${protocolVersion}`)
 }
 const protocolTarball = process.env.CORDISX_PROTOCOL_TARBALL === undefined
   ? undefined
   : path.resolve(process.env.CORDISX_PROTOCOL_TARBALL)
+if (protocolTarball !== undefined) await verifyProtocolTarball(protocolTarball)
 
 async function run(file, args, options = {}) {
   try {
@@ -138,7 +141,6 @@ try {
     await access(globalRequire.resolve('@esbuild/darwin-arm64/bin/esbuild'))
     await access(globalRequire.resolve('lightningcss-darwin-arm64'))
   }
-  if (protocolTarball !== undefined) await access(protocolTarball)
   await run('npm', [
     'install',
     '--no-audit',
@@ -174,6 +176,8 @@ try {
   })).stdout.trim().split('\n').filter(Boolean)
   if (protocolPaths.length !== 1) throw new Error('installed cordisx must resolve exactly one Protocol copy')
 
+  const installedProtocol = JSON.parse(await readFile(path.join(protocolPaths[0], 'package.json'), 'utf8'))
+  if (installedProtocol.version !== protocolVersion) throw new Error('Installed Protocol version mismatch')
   const dependencyClosure = await packInstalledDependencyClosure(runnerDirectory, packDirectory, installEnvironment)
   // Direct Protocol imports use the same exact source override as the Host.
   // This preserves unique-symbol brands across the public API boundary.
@@ -204,6 +208,7 @@ import type {
   ConnectorEventSubscription,
   ConnectorSubscribeRuntimeResult,
 } from '@cordisx/protocol/connector-service/v1'
+import type { PlatformTurnFileInputDiagnosticV1 } from '@cordisx/protocol/platform-turn-files/v1'
 import type {
   CordisXConnectorEventSubscription,
   CordisXConnectorSubscribeRuntimeResult,
@@ -214,6 +219,7 @@ declare const hostSubscription: CordisXConnectorEventSubscription
 declare const protocolResult: ConnectorSubscribeRuntimeResult
 declare const hostResult: CordisXConnectorSubscribeRuntimeResult
 
+({ kind: 'image', reason: 'capability-unconfirmed', dispatch: 'not-dispatched' }) satisfies PlatformTurnFileInputDiagnosticV1
 protocolSubscription satisfies CordisXConnectorEventSubscription
 hostSubscription satisfies ConnectorEventSubscription
 if ('handle' in protocolResult) protocolResult.handle.unsubscribe()
