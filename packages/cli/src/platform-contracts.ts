@@ -161,6 +161,11 @@ export interface CordisXPlatformDiagnostic {
   readonly code: CordisXPlatformDiagnosticCode
   readonly message: string
   readonly retryable?: boolean
+  readonly fileInput?: {
+    readonly kind: 'image'
+    readonly reason: 'unsupported' | 'capability-unconfirmed'
+    readonly dispatch: 'not-dispatched'
+  }
 }
 
 export type CordisXPlatformResult<Value> =

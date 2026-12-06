@@ -79,6 +79,7 @@ function projectProvider(
       aliases: string[]
       reasoningCapabilities: ModelReasoningCapabilities | undefined
       contextWindow: number | undefined
+      supportsImageInput: boolean | undefined
     }
   >()
   for (const alias of connection.models.aliases) {
@@ -94,8 +95,10 @@ function projectProvider(
         aliases: [alias.alias],
         reasoningCapabilities: reasoning,
         contextWindow: window,
+        supportsImageInput: alias.supportsImageInput,
       })
     } else {
+      if (current.supportsImageInput !== alias.supportsImageInput) current.supportsImageInput = undefined
       if (!current.aliases.includes(alias.alias)) current.aliases.push(alias.alias)
       current.contextWindow = current.contextWindow === undefined || window === undefined
         ? undefined
@@ -140,6 +143,7 @@ function projectProvider(
         label: model.label,
         aliases: Object.freeze([...model.aliases]),
         ...(model.reasoningCapabilities === undefined ? {} : { reasoningCapabilities: model.reasoningCapabilities }),
+        ...(model.supportsImageInput === undefined ? {} : { supportsImageInput: model.supportsImageInput }),
         ...(model.contextWindow === undefined ? {} : { contextWindow: model.contextWindow }),
         ...(selectorIcons?.models[providerId]?.[id] === undefined
           ? {}

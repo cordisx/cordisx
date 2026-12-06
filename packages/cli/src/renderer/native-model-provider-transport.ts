@@ -1,3 +1,4 @@
+import { nativeMainDocumentUrl } from '../native-main-document.js'
 import { nativeSubmissionScope } from './native-submission-scope.js'
 import { createNativeLogicalNavigation, nativeLogicalComposerConnected } from './native-logical-source-navigation.js'
 import { nativeComposerSelectionProjection } from './native-composer-selection-projection.js'
@@ -346,7 +347,7 @@ export class CodexDesktopNativeModelProviderTransport implements ProviderSelecti
     }
     const bridge = page.electronBridge
     if (
-      page.codexWindowType !== 'electron' || page.location?.href !== 'app://-/index.html'
+      page.codexWindowType !== 'electron' || !page.location || !nativeMainDocumentUrl(page.location.href)
       || page.document === undefined || typeof bridge?.sendMessageFromView !== 'function'
     ) return undefined
     try {

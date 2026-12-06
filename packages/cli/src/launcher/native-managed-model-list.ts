@@ -47,9 +47,8 @@ export function nativeManagedModelList(options: {
           reasoningEffort,
           description: '',
         })),
-        // The native protocol has no unknown value. Let the selected service
-        // decide whether an attachment is supported instead of blocking it here.
-        inputModalities: ['text', 'image', 'audio'],
+        // This native fallback must describe only inputs the Host can carry.
+        inputModalities: model.supportsImageInput === true ? ['text', 'image'] : ['text'],
         serviceTiers: model.supportsFastMode === true ? [{ id: 'priority', name: 'Fast', description: '' }] : [],
       })
     }

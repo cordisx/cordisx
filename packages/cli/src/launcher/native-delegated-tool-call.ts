@@ -1,3 +1,4 @@
+import { reviewedInlineImages } from './session-image-admission.js'
 import { randomUUID } from 'node:crypto'
 import { AsyncLocalStorage } from 'node:async_hooks'
 import { argumentDigest } from '../../assets/launcher/native-delegation-evidence.mjs'
@@ -15,6 +16,7 @@ const current = new AsyncLocalStorage<{
   session: string
   method: string
   expectedTurn?: unknown
+  imageModel: string | undefined
   content: string
   socketLive: () => boolean
 }>()
@@ -37,16 +39,20 @@ export function withNativeToolCall<T>(
   ) return run()
   const legacy = operation === 'session:send_message' && args.app === 'codex'
   const params = row(args.params)
+  const imageModel = !legacy && args.mode === 'start' && typeof params.model === 'string'
+      && params.model.length > 0 && params.model.length <= 256 && reviewedInlineImages(params.input)
+    ? params.model
+    : undefined
   if (
     !legacy
     && (operation !== 'unified-session:send' || args.runtime !== 'codex'
       || !['start', 'steer'].includes(String(args.mode))
-      || Object.keys(params).some(key => key !== 'input'))
+      || Object.keys(params).some(key => key !== 'input' && !(imageModel && key === 'model')))
   ) return run()
   const content = legacy ? [{ type: 'text', text: args.prompt, text_elements: [] }] : params.input
   if (
     !Array.isArray(content) || !content.length
-    || content.some(item => row(item).type !== 'text' || typeof row(item).text !== 'string')
+    || !imageModel && content.some(item => row(item).type !== 'text' || typeof row(item).text !== 'string')
   ) return run()
   return current.run({
     source,
@@ -58,6 +64,7 @@ export function withNativeToolCall<T>(
     session: args.sessionId,
     method: args.mode === 'steer' ? 'turn/steer' : 'turn/start',
     expectedTurn: args.turnId,
+    imageModel,
     content: argumentDigest(content),
     socketLive,
   }, run)
@@ -68,8 +75,11 @@ export function exactNativeToolWitness(method: string, params: Readonly<Data>) {
   if (
     !op || op.method !== method || params.threadId !== op.session || typeof params.clientUserMessageId !== 'string'
     || !params.clientUserMessageId || op.operationId !== undefined && op.operationId !== params.clientUserMessageId
-    || params.expectedTurnId !== op.expectedTurn
-    || Object.keys(params).some(key => !['threadId', 'expectedTurnId', 'input', 'clientUserMessageId'].includes(key))
+    || params.expectedTurnId !== op.expectedTurn || params.model !== op.imageModel
+    || Object.keys(params).some(key =>
+      !['threadId', 'expectedTurnId', 'input', 'clientUserMessageId'].includes(key)
+      && !(key === 'model' && op.imageModel)
+    )
     || !Array.isArray(params.input) || params.input.length < 2 || argumentDigest(params.input.slice(1)) !== op.content
   ) return undefined
   const marker = JSON.stringify({

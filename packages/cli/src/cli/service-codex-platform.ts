@@ -1,4 +1,5 @@
 import { SessionExecutionNotDispatched } from '../launcher/headless-session-policy-fence.js'
+import { nativeImageSupport } from '../providers/model-image-support.js'
 import { ServiceSshWorkspaces } from './service-ssh-workspaces.js'
 import { serviceRuntimeModelCatalog } from './service-runtime-model-catalog.js'
 import { createHash } from 'node:crypto'
@@ -214,6 +215,15 @@ export function createServiceCodexPlatform(input: {
     const subscribe = input.backend.subscribeNotifications
     return {
       providerBoundModelCatalog: true,
+      runtimeImageSupport: async modelId => {
+        if (!current()) return undefined
+        const result = await nativeImageSupport(
+          params => input.backend.nativeRequest('model/list', params),
+          config.id,
+          modelId,
+        )
+        return current() ? result : undefined
+      },
       ...(input.backend.executionChoices && subscribe ? { executionChoices: input.backend.executionChoices } : {}),
       sessionActions: input.backend.sessionActions ?? [],
       exactArchiveLookup: input.backend.exactArchiveLookup === true,
@@ -241,7 +251,9 @@ export function createServiceCodexPlatform(input: {
                 displayName: model.label,
                 hidden: false,
                 isDefault: model.id === provider.defaultModelId,
-                inputModalities: model.supportsImageInput === true ? ['text', 'image'] : ['text'],
+                ...(typeof model.supportsImageInput !== 'boolean'
+                  ? {}
+                  : { inputModalities: model.supportsImageInput ? ['text', 'image'] : ['text'] }),
                 serviceTiers: model.supportsFastMode === true ? [{ id: 'priority' }] : [],
                 ...(reasoning
                   ? {

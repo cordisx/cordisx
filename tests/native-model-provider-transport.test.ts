@@ -12,6 +12,37 @@ import {
 } from './fixtures/native-model-provider-transport-harness.js'
 
 describe('native model provider transport', () => {
+  it.each(['app://-/index.html?startup=fixture', 'app://-/index.html#conversation'])(
+    'connects the owned native workspace before its URL normalizes (%s)',
+    async url => {
+      const h = await harness(undefined, undefined, undefined, false, url)
+      expect(h.transport.getSnapshot().available).toBe(true)
+      h.transport.dispose()
+      h.dom.window.close()
+    },
+  )
+  it('does not connect a native overlay document', async () => {
+    const dom = new JSDOM('<!doctype html><body></body>', {
+      url: 'app://-/index.html?initialRoute=%2Favatar-overlay',
+    })
+    const sendMessageFromView = vi.fn(async () => {})
+    install('window', dom.window)
+    install('document', dom.window.document)
+    install('location', dom.window.location)
+    install('codexWindowType', 'electron')
+    install('electronBridge', { sendMessageFromView })
+    try {
+      const transport = await CodexDesktopNativeModelProviderTransport.connect(
+        true,
+        { targetId: 'fixture', rendererGeneration: 'fixture' },
+        {} as never,
+      )
+      expect(transport).toBeUndefined()
+      expect(sendMessageFromView).not.toHaveBeenCalled()
+    } finally {
+      dom.window.close()
+    }
+  })
   it('does not publish unchanged model state for unrelated DOM mutations', async () => {
     const h = await harness()
     const changed = vi.fn()

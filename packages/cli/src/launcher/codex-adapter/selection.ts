@@ -1,4 +1,5 @@
 import { TransformMaterializationSession } from './materialization.js'
+import { NativeAdapterPreparationError } from './preparation-error.js'
 import { createHash } from 'node:crypto'
 import type {
   AdapterBundle,
@@ -157,6 +158,7 @@ export function selectAdapterModules(
     }
   }
   // Backtrack the full combination: an optional module cannot pin an incompatible mandatory dependency.
+  const structuralMismatches = new Set<Entry>()
   const solve = (index: number, state: State): State | undefined => {
     if (index === ids.length) return state
     const id = ids[index]!
@@ -166,6 +168,10 @@ export function selectAdapterModules(
         const next = solve(index + 1, add(entry, state, new Set()))
         if (next) return next
       } catch (error) {
+        if (
+          id === 'submission' && error instanceof Error && 'code' in error
+          && error.code === 'NATIVE_RESOURCE_STRUCTURE_MISMATCH'
+        ) structuralMismatches.add(entry)
         rejected.push({
           id,
           identity: entry.candidate.identity,
@@ -177,7 +183,13 @@ export function selectAdapterModules(
   }
   const state = solve(0, empty())
   if (!state || state.transforms.length === 0) {
-    throw new Error(`Native submission incompatible; no compatible adapter: ${JSON.stringify(rejected)}`)
+    const message = `Native submission incompatible; no compatible adapter: ${JSON.stringify(rejected)}`
+    const mandatory = entries.filter(entry => entry.module.id === 'submission')
+    if (
+      input.resources.length > 0 && admitted.length === candidates.length && mandatory.length > 0
+      && mandatory.every(entry => structuralMismatches.has(entry))
+    ) throw new NativeAdapterPreparationError('unsupported', message)
+    throw new Error(message)
   }
   return {
     transforms: state.transforms,
