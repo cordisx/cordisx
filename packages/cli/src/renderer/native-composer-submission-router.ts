@@ -6,6 +6,8 @@ import {
   linkNativeSendTrace,
   traceNativeQuestionStatus,
   traceNativeQueueBind,
+  traceNativeQueueRetryEntry,
+  traceNativeQueueRetryPrepare,
   traceNativeSubmit,
 } from './native-send-diagnostics.js'
 
@@ -143,17 +145,23 @@ const bindQueue: NonNullable<NativePage['__cordisxNativeQueueBind']> = input =>
 
 /** Serialize an explicit native Send now until its actual dispatch settles. */
 function acquireQueueRetry(thread: unknown, row: unknown): () => void {
-  if (typeof thread !== 'string' || !thread || typeof row !== 'string' || !row) {
-    throw new Error('Queued message retry unavailable')
-  }
-  const key = JSON.stringify([thread, row])
-  if (activeQueueRetries.has(key)) throw new Error('Queued message retry already running')
-  activeQueueRetries.add(key)
-  return () => activeQueueRetries.delete(key)
+  return traceNativeQueueRetryEntry(thread, () => {
+    if (typeof thread !== 'string' || !thread || typeof row !== 'string' || !row) {
+      throw new Error('Queued message retry unavailable')
+    }
+    const key = JSON.stringify([thread, row])
+    if (activeQueueRetries.has(key)) throw new Error('Queued message retry already running')
+    activeQueueRetries.add(key)
+    return () => activeQueueRetries.delete(key)
+  })
 }
 
 /** Rebind an unmarked row only in the native, explicitly selected Send now action. */
 async function retryQueue(request: unknown, mode: unknown, thread: unknown, rowId: unknown): Promise<unknown> {
+  return traceNativeQueueRetryPrepare(thread, mode, () => retryQueueOwned(request, mode, thread, rowId))
+}
+
+async function retryQueueOwned(request: unknown, mode: unknown, thread: unknown, rowId: unknown): Promise<unknown> {
   if (
     (mode !== 'start' && mode !== 'steer') || typeof thread !== 'string' || !thread
     || typeof rowId !== 'string' || !rowId || request === null || typeof request !== 'object'

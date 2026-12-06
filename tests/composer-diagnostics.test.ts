@@ -95,6 +95,28 @@ it('journals only allowlisted timing fields even when launcher stdout is discard
     expect(event.outcome).toBe(reason === 'CX-SEND-INTENT' ? 'prompt-override' : undefined)
     expect(event.reason).toBe(reason === 'CX-SEND-INTENT' ? reason : undefined)
   }
+  receive({
+    args: [{ value: SEND_DIAGNOSTIC_CHANNEL }, {
+      value: JSON.stringify({
+        phase: 'queue-retry-entry',
+        state: 'ready',
+        elapsedMs: 2,
+        method: 'unknown',
+        threadRef: 'a'.repeat(20),
+        requestRef: 'a'.repeat(36),
+        text: 'PRIVATE_MESSAGE',
+      }),
+    }],
+  })
+  expect(emit).toHaveBeenLastCalledWith({
+    event: 'send-stage',
+    phase: 'queue-retry-entry',
+    state: 'ready',
+    elapsedMs: 2,
+    method: 'unknown',
+    threadRef: 'a'.repeat(20),
+    requestRef: 'a'.repeat(36),
+  })
   dispose()
   expect(close).toHaveBeenCalledOnce()
 })
