@@ -22,6 +22,8 @@ import { HorizontalSplitPane } from './host-ui/HorizontalSplitPane.js'
 import { WorkspaceColumns } from './host-ui/WorkspaceColumns.js'
 import { HoverCard } from './host-ui/HoverCard.js'
 import { Popover } from './host-ui/Popover.js'
+import { PublicSearchableMenu } from './host-ui/SearchableMenu.js'
+import searchableMenuCss from './host-ui/searchable-menu.css?inline'
 import { PanZoomCanvas } from './host-ui/PanZoomCanvas.js'
 import { FilterToolbar, SearchField } from './host-ui/PublicFilterToolbar.js'
 import searchCss from './host-ui/search.css?inline'
@@ -221,6 +223,7 @@ ${PUBLIC_INFORMATION_STYLES}
 ${PUBLIC_REASONING_SLIDER_STYLES}
 ${SESSION_EXECUTION_POLICY_CONTROL_STYLES}
 ${HOST_DIALOG_STYLES}
+${searchableMenuCss}
 `
 
 function joinClassName(...values: (string | undefined)[]): string {
@@ -538,6 +541,7 @@ export interface SharedReactRuntime {
     WorkspaceColumns: typeof WorkspaceColumns
     HoverCard: typeof HoverCard
     Popover: typeof Popover
+    SearchableMenu: typeof PublicSearchableMenu
     PanZoomCanvas: typeof PanZoomCanvas
     BrandIcon: typeof PublicBrandIcon
     Icon: typeof Icon
@@ -622,11 +626,13 @@ export function installSharedReactRuntime(
       return React.createElement(component as CordisXReactPageComponent, { ...props, ...route })
     }
     const render = (route: PageRouteSnapshot) => {
-      if (!context.signal.aborted) root.render(React.createElement(
-        SharedReactErrorBoundary,
-        undefined,
-        React.createElement(ReactivePage, route),
-      ))
+      if (!context.signal.aborted) {
+        root.render(React.createElement(
+          SharedReactErrorBoundary,
+          undefined,
+          React.createElement(ReactivePage, route),
+        ))
+      }
     }
     render(props)
     if (settings?.routeUpdates === 'same-page/v1' && context.outlet === 'manager.content') {
@@ -660,6 +666,7 @@ export function installSharedReactRuntime(
       WorkspaceColumns,
       HoverCard,
       Popover,
+      SearchableMenu: PublicSearchableMenu,
       PanZoomCanvas,
       BrandIcon: PublicBrandIcon,
       Icon,

@@ -73,6 +73,7 @@ const UI_EXPORTS = [
   'WorkspaceColumns',
   'HoverCard',
   'Popover',
+  'SearchableMenu',
   'BrandIcon',
   'Icon',
   'MarkdownEditor',

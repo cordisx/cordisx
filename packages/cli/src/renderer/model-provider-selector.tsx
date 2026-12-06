@@ -12,6 +12,7 @@ import { CodexBrandIcon } from './host-ui/CodexBrandIcon.js'
 import { HostIcon } from './host-ui/HostIcon.js'
 import { HostMenuSurface } from './host-ui/HostMenu.js'
 import { ModelBrandIcon } from './host-ui/ModelBrandIcon.js'
+import { matchesSearchableTerms, MenuSearchRow, searchableTerms } from './host-ui/SearchableMenu.js'
 import { ProviderAction } from './model-provider-actions.js'
 import { modelProviderCopy } from './model-provider-copy.js'
 import { useModelProviderNotifications } from './model-provider-notifications.js'
@@ -100,14 +101,6 @@ export interface ProviderSelectionTransport {
 
 export { selectionModelForProvider } from './model-provider-selection.js'
 export { providerMenuLabel } from './model-provider-menu-label.js'
-
-const searchTerms = (value: string, locale: string): readonly string[] =>
-  value.trim().toLocaleLowerCase(locale).split(/\s+/).filter(Boolean)
-
-const matchesTerms = (values: readonly string[], terms: readonly string[], locale: string): boolean => {
-  const normalized = values.map(value => value.toLocaleLowerCase(locale))
-  return terms.every(term => normalized.some(value => value.includes(term)))
-}
 
 export interface ProviderDisplayOrder {
   readonly usable: boolean
@@ -210,7 +203,7 @@ export function ModelProviderSelector({ registry, transport, locale, suspended =
     reasoningEffort,
   } = modelProviderSelectionDisplay(native, catalog.providers, copy)
   const showModelSearch = menuModels.length > 8
-  const modelTerms = showModelSearch ? searchTerms(modelQuery, locale) : []
+  const modelTerms = showModelSearch ? searchableTerms(modelQuery, locale) : []
   const filteredModels = open === 'model'
     ? menuModels.filter(model => {
       const label = friendlyModelLabel(model.label).toLocaleLowerCase(locale)
@@ -507,10 +500,10 @@ export function ModelProviderSelector({ registry, transport, locale, suspended =
       favorite: provider.providerFavorite === true,
     })),
   ]
-  const providerTerms = searchTerms(providerQuery, locale)
+  const providerTerms = searchableTerms(providerQuery, locale)
   const orderedProviderRows = orderProviderRows(providerRows)
   const filteredProviderRows = orderedProviderRows.filter(row =>
-    matchesTerms([row.label, row.provider.providerId], providerTerms, locale)
+    matchesSearchableTerms([row.label, row.provider.providerId], providerTerms, locale)
   )
   const showProviderSearch = providerRows.length > 5
   return (
@@ -877,43 +870,19 @@ export function ModelProviderSelector({ registry, transport, locale, suspended =
                     </div>
                     {showModelSearch
                       ? (
-                        <div className="cxmp-search cxmp-search-bottom">
-                          <HostIcon token="action.search" />
-                          <input
-                            ref={modelSearch}
-                            type="search"
-                            aria-label={copy.searchModels}
-                            placeholder={copy.searchModels}
-                            value={modelQuery}
-                            disabled={!modelExpanded}
-                            onChange={event => setModelQuery(event.currentTarget.value)}
-                            onInput={event => setModelQuery(event.currentTarget.value)}
-                            onKeyDown={event => {
-                              if (event.nativeEvent.isComposing) return
-                              if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
-                                event.preventDefault()
-                                const choices = event.currentTarget.closest('.cxmp-model-options')
-                                  ?.querySelectorAll<HTMLButtonElement>('.cxmp-model-choice:not(:disabled)')
-                                const choice = event.key === 'ArrowUp' ? choices?.[choices.length - 1] : choices?.[0]
-                                choice?.focus()
-                                choice?.scrollIntoView?.({ block: 'nearest' })
-                              }
-                            }}
-                          />
-                          <button
-                            type="button"
-                            className="cxmp-icon-action"
-                            aria-label={copy.clearSearch}
-                            title={copy.clearSearch}
-                            disabled={!modelExpanded || modelQuery.length === 0}
-                            onClick={() => {
-                              setModelQuery('')
-                              modelSearch.current?.focus()
-                            }}
-                          >
-                            <HostIcon token="action.close" />
-                          </button>
-                        </div>
+                        <MenuSearchRow
+                          inputRef={modelSearch}
+                          value={modelQuery}
+                          onChange={setModelQuery}
+                          placeholder={copy.searchModels}
+                          ariaLabel={copy.searchModels}
+                          clearLabel={copy.clearSearch}
+                          disabled={!modelExpanded}
+                          className="cxmp-search cxmp-search-bottom"
+                          clearButtonClassName="cxmp-icon-action"
+                          containerSelector=".cxmp-model-options"
+                          choiceSelector=".cxmp-model-choice:not(:disabled)"
+                        />
                       )
                       : null}
                   </div>
@@ -923,42 +892,18 @@ export function ModelProviderSelector({ registry, transport, locale, suspended =
         </div>
         {open === 'provider' && showProviderSearch
           ? (
-            <div className="cxmp-search cxmp-search-bottom">
-              <HostIcon token="action.search" />
-              <input
-                ref={providerSearch}
-                type="search"
-                aria-label={copy.searchProviders}
-                placeholder={copy.searchProviders}
-                value={providerQuery}
-                onChange={event => setProviderQuery(event.currentTarget.value)}
-                onInput={event => setProviderQuery(event.currentTarget.value)}
-                onKeyDown={event => {
-                  if (event.nativeEvent.isComposing) return
-                  if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
-                    event.preventDefault()
-                    const choices = event.currentTarget.closest('.cxmp-menu')?.querySelectorAll<HTMLButtonElement>(
-                      '.cxmp-choice[role="menuitemradio"]:not(:disabled)',
-                    )
-                    const choice = event.key === 'ArrowUp' ? choices?.[choices.length - 1] : choices?.[0]
-                    choice?.focus()
-                  }
-                }}
-              />
-              <button
-                type="button"
-                className="cxmp-icon-action"
-                aria-label={copy.clearSearch}
-                title={copy.clearSearch}
-                disabled={providerQuery.length === 0}
-                onClick={() => {
-                  setProviderQuery('')
-                  providerSearch.current?.focus()
-                }}
-              >
-                <HostIcon token="action.close" />
-              </button>
-            </div>
+            <MenuSearchRow
+              inputRef={providerSearch}
+              value={providerQuery}
+              onChange={setProviderQuery}
+              placeholder={copy.searchProviders}
+              ariaLabel={copy.searchProviders}
+              clearLabel={copy.clearSearch}
+              className="cxmp-search cxmp-search-bottom"
+              clearButtonClassName="cxmp-icon-action"
+              containerSelector=".cxmp-menu"
+              choiceSelector='.cxmp-choice[role="menuitemradio"]:not(:disabled)'
+            />
           )
           : null}
       </HostMenuSurface>

@@ -92,7 +92,7 @@
   },
   "dependencies": {
     "@agentclientprotocol/sdk": "1.4.0",
-    "@cordisx/protocol": "github:cordisx/cordisx-protocol#2fa3f7495a6b4f97d3c66f67b95109b4b9a1bab0",
+    "@cordisx/protocol": "github:cordisx/cordisx-protocol#1237c1bcca69d69196e90e9780c051fc9df2bf2d",
     "@cordisx/schemastery-ui": "0.1.0-beta.7",
     "@deepseek-ai/cordis": "4.0.1",
     "@deepseek-ai/schemastery": "^3.18.1",

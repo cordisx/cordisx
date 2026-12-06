@@ -168,11 +168,7 @@ export class ProviderFleet implements CordisXPlatformAdapter {
     )
     const failed = pages.find(page => !page.ok)
     if (failed !== undefined && !failed.ok) return failed
-    const models = pages.flatMap(page => page.ok ? page.value : []).sort((left, right) => {
-      return `${left.label}\0${left.ref.providerId}\0${left.ref.modelId}`.localeCompare(
-        `${right.label}\0${right.ref.providerId}\0${right.ref.modelId}`,
-      )
-    })
+    const models = pages.flatMap(page => page.ok ? page.value : [])
     return {
       ok: true,
       value: { contract: 'cordisx.platform-model-page/v1', schemaVersion: 1, providerIds: providers.value, models },

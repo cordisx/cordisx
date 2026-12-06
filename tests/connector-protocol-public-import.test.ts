@@ -28,12 +28,12 @@ import type { ChannelMessageSendV3 } from '@cordisx/protocol/channel-outbound/v3
 import type { ChannelRuntimeContextV4 } from '@cordisx/protocol/channel-runtime/v4'
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
-const protocolVersion = '0.1.0-beta.23'
-const protocolSpec = 'github:cordisx/cordisx-protocol#2fa3f7495a6b4f97d3c66f67b95109b4b9a1bab0'
+const protocolVersion = '0.1.0-beta.24'
+const protocolSpec = 'github:cordisx/cordisx-protocol#1237c1bcca69d69196e90e9780c051fc9df2bf2d'
 const protocolResolvedSource =
-  'git+ssh://git@github.com/cordisx/cordisx-protocol.git#2fa3f7495a6b4f97d3c66f67b95109b4b9a1bab0'
+  'git+ssh://git@github.com/cordisx/cordisx-protocol.git#1237c1bcca69d69196e90e9780c051fc9df2bf2d'
 const protocolIntegrity =
-  'sha512-sC68tWh4U4r3lEN2095FgChJtklenHh2zg/wOj1ZrkvFtg1yY2JlwBbVTkAXKSP+jENWkuT80svAzexbFZKcIQ=='
+  'sha512-hcz+k9dLlyPmaWyjBmy056/BuIn4k1ZUU0VBkE1Qf1zETfHhRLOrA77F511C9S+v21MmZbb07PqiSRgHGpH9zw=='
 const staleProtocolVersion = '0.1.0-beta.2'
 
 interface PackageManifest {
