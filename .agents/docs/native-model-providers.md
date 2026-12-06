@@ -143,6 +143,14 @@ and changed resource bytes still reject adaptation. Lazy resources are fenced
 and acknowledged when they load. Each composer uses the runtime's existing
 model registry, including plugin-owned titles, icons and startup state.
 
+Builds that report a confirmed incompatibility at launch show a notice in the
+primary Desktop window (`app://-/index.html`). The notice identifies the
+affected feature, model provider switching, and directs the user to Model
+Services in the CordisX Manager to view their configured providers. Pending
+checks, disabled routing and transient discovery failures leave this notice
+silent. When the selector is missing, check the launch diagnostics described in
+the [native debugging runbook](native-debugging-runbook.md).
+
 ### Selector icons
 
 The Host may infer a provider brand from its structured endpoint and then a
