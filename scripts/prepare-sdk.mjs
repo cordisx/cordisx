@@ -1,6 +1,6 @@
 import { protocolTarballUrl, protocolVersion, verifyProtocolLock } from './protocol-release-pin.mjs'
 import { fetchPublishedProtocol } from './sdk-protocol.mjs'
-import { snapshotSource } from './sdk-source-snapshot.mjs'
+import { attachSnapshotCommit, snapshotSource } from './sdk-source-snapshot.mjs'
 import { copyFile, mkdir, readdir, readFile, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -33,6 +33,7 @@ if (experimentalProtocol) {
   await run('git', ['archive', '--format=tar', '--output', archive, commit], repository)
   await run('tar', ['-xf', archive, '-C', host], repository)
 }
+await attachSnapshotCommit(repository, host, commit)
 const lockFile = path.join(host, 'package-lock.json')
 const lock = await json(lockFile)
 verifyProtocolLock(lock)
