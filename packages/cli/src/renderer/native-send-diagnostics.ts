@@ -33,6 +33,7 @@ export const sendDiagnosticPhases = [
   'queue-retry-prepare',
   'queue-retry-thread',
   'queue-retry-row',
+  'queue-retry-button',
   'question-status',
 ] as const
 export const sendDiagnosticMethods = ['turn/start', 'turn/steer', 'thread/queue/add', 'unknown'] as const
@@ -222,6 +223,11 @@ export type QueueBindDiagnostic =
   ) => void)
   & { readonly requestRef?: string }
 /** Observe retry boundaries without recording the queued content or row identity. */
+export function traceNativeQueueRetryButton(trusted: unknown): void {
+  const trace = start('[unavailable]', 'unknown')
+  trace?.('queue-retry-button', trusted === true ? 'ready' : 'failed')
+}
+
 export function traceNativeQueueRetryAction(threadId: unknown, threadAvailable: boolean, rowAvailable: boolean): void {
   const trace = start(retryThread(threadId), 'unknown')
   trace?.('queue-retry-thread', threadAvailable ? 'ready' : 'failed')

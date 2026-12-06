@@ -10,6 +10,58 @@ interface QueuePlan {
   claimCapability(capability: string, fn: SyntaxNode): void
 }
 
+/** Observe the audited native row button without treating the observation as authority. */
+export function queueRetryButtonObservation(plan: QueuePlan): void {
+  const matches: { callback: SyntaxNode; event: string }[] = []
+  visitSyntax(plan.ast, (node, parents) => {
+    if (node.type !== 'Property' || node.computed || node.key?.name !== 'onClick') return
+    const callback = node.value
+    if (
+      callback?.type !== 'ArrowFunctionExpression' || callback.params.length !== 1
+      || callback.params[0]?.type !== 'Identifier' || callback.body?.type !== 'BlockStatement'
+      || callback.body.body.length !== 1
+    ) return
+    const sequence = callback.body.body[0]?.expression
+    if (sequence?.type !== 'SequenceExpression' || sequence.expressions.length !== 2) return
+    const [stop, send] = sequence.expressions
+    const event = callback.params[0].name
+    if (
+      stop?.type !== 'CallExpression' || !member(stop.callee, 'stopPropagation')
+      || stop.callee.object?.name !== event || stop.arguments.length !== 0
+      || send?.type !== 'CallExpression' || send.callee?.type !== 'Identifier' || send.arguments.length !== 1
+      || send.arguments[0]?.type !== 'Identifier'
+    ) return
+    const owner = parents.findLast(parent =>
+      /^(?:FunctionExpression|FunctionDeclaration|ArrowFunctionExpression)$/u.test(parent.type)
+    )
+    if (
+      owner?.params?.length !== 1 || owner.params[0]?.type !== 'Identifier' || owner.body?.type !== 'BlockStatement'
+    ) {
+      return
+    }
+    const declarations = owner.body.body.flatMap((statement: SyntaxNode) =>
+      statement.type === 'VariableDeclaration' ? statement.declarations : []
+    )
+    const binding = declarations.find((declaration: SyntaxNode) => {
+      if (declaration.id?.type !== 'ObjectPattern' || declaration.init?.name !== owner.params[0].name) return false
+      const fields = properties(declaration.id)
+      return fields.get('onSendNowMessage')?.name === send.callee.name
+        && fields.get('messageId')?.name === send.arguments[0].name
+        && fields.has('isSendNowDisabled') && fields.has('canSendNow')
+    })
+    if (binding) matches.push({ callback, event })
+  })
+  if (matches.length !== 1) return
+  const { callback, event } = matches[0]!
+  plan.insert(
+    callback.body.start + 1,
+    `try{if(typeof globalThis.__cordisxNativeQueueRetryButton==='function')
+      globalThis.__cordisxNativeQueueRetryButton(${event}?.isTrusted===true)}catch{}`,
+  )
+  plan.capabilities.push('queue-retry-button-observation')
+  plan.claimCapability('queue-retry-button-observation', callback)
+}
+
 /**
  * Bind a queued Send only after the native composer has chosen its final row ID.
  * The optional hook is used only when the composer already obtained a queued

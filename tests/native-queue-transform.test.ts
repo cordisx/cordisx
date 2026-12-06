@@ -143,6 +143,41 @@ describe('native local queue carrier', () => {
     expect(analyze(same)).not.toContain('__cordisxNativeQueueCarrierReady=true')
   })
 
+  it('observes the structurally matched retry button without affecting the native click', () => {
+    const resource = {
+      url: 'app://-/assets/queue-retry-button.js',
+      source: `
+        globalThis.button = function(props) {
+          const {messageId,onSendNowMessage,isSendNowDisabled,canSendNow}=props;
+          return {onClick:(event)=>{event.stopPropagation(),onSendNowMessage(messageId)}};
+        };
+      `,
+    }
+    const sources = [...resources(), resource]
+    const observation = vi.fn()
+    const action = vi.fn()
+    const stop = vi.fn()
+    const world: Record<string, any> = { updateModel: async () => true, __cordisxNativeQueueRetryButton: observation }
+    for (const transform of analyzeNativeSubmissionTransforms(sources).transforms) {
+      runInNewContext(transform.transform(sources.find(item => item.url === transform.url)!.source).source, world)
+    }
+    const click = world.button({ messageId: 'row', onSendNowMessage: action }).onClick
+    click({ isTrusted: true, stopPropagation: stop })
+    expect(observation).toHaveBeenCalledWith(true)
+    expect(stop).toHaveBeenCalledOnce()
+    expect(action).toHaveBeenCalledWith('row')
+    observation.mockImplementation(() => {
+      throw new Error('diagnostics failed')
+    })
+    click({ isTrusted: false, stopPropagation: stop })
+    expect(action).toHaveBeenCalledTimes(2)
+    const unrelated = { ...resource, source: resource.source.replace('canSendNow', 'unrelatedControl') }
+    const transform = analyzeNativeSubmissionTransforms([...resources(), unrelated]).transforms.find(item =>
+      item.url === unrelated.url
+    )
+    expect(transform).toBeUndefined()
+  })
+
   it('observes the native action guard without changing a missing or present row', async () => {
     const resource = {
       url: 'app://-/assets/queue-observed-action.js',
