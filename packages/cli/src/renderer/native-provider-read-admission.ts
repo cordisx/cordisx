@@ -30,6 +30,28 @@ export function nativeReadControlSignature(control: NativeModelSelectionControl 
     && JSON.stringify([control.model, control.reasoningEffort, control.serviceTierKnown, control.serviceTier])
 }
 
+function parseNativeControlSignature(signature: string | undefined): {
+  readonly reasoningEffort: string | undefined
+  readonly serviceTier: 'priority' | 'default' | undefined
+} | undefined {
+  if (signature === undefined) return undefined
+  try {
+    const parsed: unknown = JSON.parse(signature)
+    if (
+      !Array.isArray(parsed) || parsed.length !== 4
+      || (typeof parsed[1] !== 'string' && parsed[1] !== null)
+      || typeof parsed[2] !== 'boolean'
+      || (parsed[3] !== 'priority' && parsed[3] !== null)
+    ) return undefined
+    return {
+      reasoningEffort: typeof parsed[1] === 'string' && parsed[1] !== '' ? parsed[1] : undefined,
+      serviceTier: parsed[2] ? (parsed[3] === 'priority' ? 'priority' : 'default') : undefined,
+    }
+  } catch {
+    return undefined
+  }
+}
+
 export const validNativeOperationToken = (value: unknown): value is string =>
   typeof value === 'string' && value.length >= 16 && value.length <= 256 && !/[\0\r\n]/u.test(value)
 
@@ -236,16 +258,20 @@ export class NativeProviderReadAdmission {
         || current.effective?.providerId !== target.providerId || current.effective.model !== target.model
       ) return 'CX-SEND-PROJECTION'
       if (!afterPrepare && after.nativeControlSignature !== before.nativeControlSignature) return 'CX-SEND-CONTROLS'
+      const controlUnchanged = before.nativeControlSignature !== undefined
+        && after.nativeControlSignature === before.nativeControlSignature
+      const control = controlUnchanged ? parseNativeControlSignature(before.nativeControlSignature) : undefined
       const effectiveChanged = after.effective?.providerId !== before.effective?.providerId
         || after.effective?.model !== before.effective?.model
-      const convergedToTarget = before.nativeControlSignature !== undefined
-        && after.nativeControlSignature === before.nativeControlSignature
+      const convergedToTarget = controlUnchanged
         && after.effective?.providerId === target.providerId && after.effective.model === target.model
+      const effortChanged = after.reasoningEffort !== before.reasoningEffort
+        && !(control?.reasoningEffort !== undefined && after.reasoningEffort === control.reasoningEffort)
+      const tierChanged = after.serviceTier !== before.serviceTier
+        && !(control?.serviceTier !== undefined && after.serviceTier === control.serviceTier)
       if (
         intent.intent === 'ordinary-send'
-        && (effectiveChanged && !convergedToTarget
-          || after.reasoningEffort !== before.reasoningEffort
-          || after.serviceTier !== before.serviceTier)
+        && (effectiveChanged && !convergedToTarget || effortChanged || tierChanged)
       ) return 'CX-SEND-MODEL'
       return undefined
     }

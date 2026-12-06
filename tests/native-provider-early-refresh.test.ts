@@ -2,6 +2,75 @@ import { expect, it, vi } from 'vitest'
 import { harness, message, settle } from './fixtures/native-model-provider-transport-harness.js'
 import { composer } from './fixtures/native-model-provider-composer.js'
 
+it.each(['effort', 'fast', 'default'] as const)(
+  'keeps a send when a pure baseline read converges to the already selected native %s',
+  async choice => {
+    let hold = false
+    const pending: Record<string, unknown>[] = []
+    const h = await harness(
+      request => {
+        if (hold && request.method === 'thread/read') {
+          pending.push(request)
+          return true
+        }
+      },
+      undefined,
+      undefined,
+      true,
+    )
+    try {
+      const current = await h.channel.selectionRead.mock.results.at(-1)!.value
+      h.channel.selectionRead.mockResolvedValue(current)
+      h.channel.submissionPrepare.mockResolvedValue({
+        status: 'allow-original',
+        operationToken: 'allowed-operation-token',
+      })
+      const props = (h.trigger as any).__reactFiber$test.return.memoizedProps
+      if (choice === 'effort') props.reasoningEffort = 'low'
+      else props.selectedServiceTier = choice === 'default' ? null : 'priority'
+      hold = true
+      h.dom.window.dispatchEvent(new h.dom.window.Event('focus'))
+      await vi.waitFor(() => expect(pending.length).toBeGreaterThan(0))
+      const result = (globalThis as any).__cordisxNativeSubmitHook({
+        target: 'local',
+        thread: 'thread-1',
+        response: false,
+        followUp: 'local',
+        followUpThread: 'thread-1',
+        defaultAction: 'steer',
+        promptOverride: false,
+      })
+      if (choice === 'fast' || choice === 'default') {
+        message(h.dom.window, {
+          type: 'mcp-notification',
+          hostId: 'local',
+          message: {
+            method: 'thread/settings/updated',
+            params: { threadId: 'thread-1', settings: { serviceTier: choice === 'default' ? null : 'priority' } },
+          },
+        })
+      }
+      hold = false
+      for (const read of pending) {
+        message(h.dom.window, {
+          type: 'mcp-response',
+          hostId: 'local',
+          message: {
+            id: read.id,
+            result: { thread: { id: 'thread-1', status: { type: 'idle' }, modelProvider: 'provider-a' } },
+          },
+        })
+      }
+      await settle()
+      expect(await result).toEqual({ allow: true, operationToken: 'allowed-operation-token' })
+      expect(h.channel.submissionPrepare).toHaveBeenCalledOnce()
+    } finally {
+      h.transport.dispose()
+      h.dom.window.close()
+    }
+  },
+)
+
 it('keeps a send while a same-thread baseline refresh has not yet registered its selection read', async () => {
   let hold = false
   let pending: Record<string, unknown> | undefined

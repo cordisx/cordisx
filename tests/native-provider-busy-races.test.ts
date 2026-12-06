@@ -29,6 +29,52 @@ function deferred<T>() {
 }
 
 describe('native send against a concurrent read', () => {
+  it.each(['effort', 'fast', 'default-tier', 'fast-null-effort'] as const)(
+    'keeps a send when an unchanged control fills a missing %s projection',
+    async field => {
+      const projection: NativeProviderSelectionProjection = { available: true, revision: 2, effective: selection }
+      let authority: MutableNativeSubmitAuthority = {
+        scope,
+        idle: true,
+        effective: selection,
+        nativeControlSignature: JSON.stringify([
+          'authoritative-model',
+          field === 'fast-null-effort' ? null : 'high',
+          true,
+          field === 'default-tier' ? null : 'priority',
+        ]),
+      }
+      const notice = vi.fn()
+      const channel = {
+        selectionRead: vi.fn(async () => projection),
+        submissionPrepare: vi.fn(async () => ({
+          status: 'allow-original' as const,
+          operationToken: 'exact-operation-token',
+        })),
+        submissionCancel: vi.fn(async () => undefined),
+      } as unknown as NativeProviderSelectionCommandChannel
+      const client = new NativeProviderSelectionClient(
+        channel,
+        () => authority,
+        notice,
+        async () => {},
+        () => 'operation-id',
+      )
+      await client.refresh()
+      const read = client.beginBackgroundRead(scope)
+      const send = client.submitHook(action)
+      authority = field === 'effort'
+        ? { ...authority, reasoningEffort: 'high' }
+        : { ...authority, serviceTier: field === 'default-tier' ? 'default' : 'priority' }
+      read.finish(true)
+      expect(await send, JSON.stringify(notice.mock.calls)).toEqual({
+        allow: true,
+        operationToken: 'exact-operation-token',
+      })
+      expect(channel.submissionPrepare).toHaveBeenCalledOnce()
+      client.dispose()
+    },
+  )
   it.each(['unchanged', 'changed'] as const)(
     'only accepts an unidentifiable control when its selection is %s',
     async change => {
