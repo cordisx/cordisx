@@ -21,12 +21,13 @@ export class NativeDelegationEvidence {
   }
 
   async scope(input, state, checkRef) {
-    const { target, source, turn } = input
+    const { target, source, turn, expectedModel } = input
     const result = await this.ports.nativeCall('thread/read', { threadId: target, includeTurns: false })
     const thread = result?.thread
     const route = this.ports.remoteThreadGeneration(target, thread?.modelProvider)
     if (
       thread?.id !== target || !text(thread.modelProvider, 128) || thread.status?.type !== state
+      || expectedModel !== undefined && thread.model !== expectedModel
       || !route
     ) return undefined
     const stamp = await this.ports.controlCall('delegated-scope', {
@@ -157,6 +158,35 @@ export class NativeDelegationEvidence {
       ambiguous: duplicates.length > 0,
       claimed: false,
     })
+  }
+
+  /** Same-owner Codex callers do not require a separate per-call Desktop decision. */
+  async claimSameOwner(witness, target, method, onFailure = () => {}, expectedModel) {
+    const fail = reason => {
+      onFailure(reason)
+      return false
+    }
+    this.prune()
+    if (!witness) return fail('witness-unavailable')
+    if (!text(witness.checkRef)) return fail('witness-check-unavailable')
+    const callId = JSON.stringify([witness.source, witness.turn, witness.call])
+    const call = this.#calls.get(callId)
+    if (!call) return fail('native-call-unavailable')
+    if (call.claimed || call.ambiguous) return fail('native-call-consumed-or-ambiguous')
+    if (call.tool !== witness.tool || call.digest !== witness.digest) return fail('native-call-mismatch')
+    if (!text(target) || !['turn/start', 'turn/steer'].includes(method)) return fail('native-call-mismatch')
+    call.claimed = true
+    const input = { source: call.source, turn: call.turn, target, expectedModel }
+    const initial = await this.scope(input, targetState(method), witness.checkRef).catch(() => undefined)
+    if (!initial) return fail('same-owner-or-provider-unavailable')
+    let verified = false
+    return async () => {
+      if (verified) return 'CX-SEND-EXACT-AUTH'
+      verified = true
+      const stamp = await this.scope(input, targetState(method), witness.checkRef).catch(() => undefined)
+      if (Date.now() >= call.expires || this.#calls.get(callId) !== call || call.ambiguous) return 'CX-SEND-EXACT-AUTH'
+      return stamp === initial ? true : 'CX-SEND-PROVIDER'
+    }
   }
 
   claim(witness, target, method, onFailure = () => {}) {

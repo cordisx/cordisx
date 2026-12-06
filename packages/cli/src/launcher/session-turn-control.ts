@@ -281,6 +281,13 @@ export function delegatedTurnRefusal(value: Readonly<Record<string, unknown>> | 
     }
   }
   if (value?.cordisxSendRejected === 'CX-SEND-PROVIDER') {
+    if (value.cordisxSendRejectedDetail === 'same-owner-or-provider-unavailable') {
+      return {
+        status: 'rejected' as const,
+        reason: 'session-scope-or-provider-unavailable',
+        code: 'CX-SEND-PROVIDER',
+      }
+    }
     return { status: 'rejected' as const, reason: 'provider-state-unavailable', code: 'CX-SEND-PROVIDER' }
   }
   if (value?.cordisxSendRejected === 'CX-SEND-CONFIRM') {

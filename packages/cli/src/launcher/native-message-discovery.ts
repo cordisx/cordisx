@@ -40,7 +40,7 @@ export async function inspectNativeMessageRoute(
     latest?.id !== thread.id || latest.modelProvider !== thread.modelProvider || latest.model !== thread.model
     || latest.status?.type !== 'idle'
   ) return 'unavailable'
-  return allowed ? 'ordinary' : 'exact-native-decision'
+  return 'ordinary'
 }
 
 export async function discoverNativeMessageSend(
@@ -59,7 +59,7 @@ export async function discoverNativeMessageSend(
     scope: 'service-attached-codex',
     mode: 'start',
     registeredTools: enabled ? ['session_send', 'send_message'] : [],
-    decisionBinding: 'same-native-mcp-invocation-only',
+    decisionBinding: 'same-owner-native-mcp-invocation',
     externalDecisionReceipt: 'unsupported',
     conversationTextReceipt: 'unsupported',
     toolVisibility: 'intersect-with-caller-tools',

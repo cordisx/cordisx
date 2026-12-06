@@ -32,6 +32,7 @@ const reasons = new Set<string>([
   'session-target-mismatch',
   'selection-outside-catalog',
   'send-association-unavailable',
+  'session-scope-or-provider-unavailable',
   'provider-state-unavailable',
   'provider-switch-unconfirmed',
   'provider-switch-in-progress',

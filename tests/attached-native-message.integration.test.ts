@@ -27,12 +27,14 @@ const imageUrl =
 it.skipIf(!executable).each(
   [
     ['default', 'send_message'],
+    ['default', 'session_send'],
     ['desktop', 'send_message'],
     ['desktop', 'session_send'],
     ['agent', 'send_message'],
     ['changed', 'session_send'],
   ] as const,
 )('%s admission for %s retains exact target delivery and replay semantics', async (approval, toolName) => {
+  const includeImage = toolName === 'session_send' && approval !== 'default'
   const root = await mkdtemp(path.join(process.env.CORDISX_TEST_TEMP_ROOT ?? os.tmpdir(), 'cx-native-delegate-'))
   const home = path.join(root, 'codex')
   const directory = path.join(root, 'diagnostics')
@@ -109,7 +111,7 @@ it.skipIf(!executable).each(
             selected = visible?.includes(preferred) ? preferred : visible?.includes(plainText) ? plainText : undefined
           }
         }
-        if (selected) {
+        if (selected && marker !== 'PROBE_PRECHECK') {
           selectedOperations.set(operationId, selected)
           issued.add(marker)
           const args = selected === 'send_message'
@@ -120,10 +122,10 @@ it.skipIf(!executable).each(
               operationId,
               mode: 'start',
               params: {
-                model: 'fixture-model',
+                ...(includeImage ? { model: 'fixture-model' } : {}),
                 input: [
                   { type: 'text', text: 'TARGET_SYNTHETIC_MARKER', text_elements: [] },
-                  { type: 'image', url: imageUrl },
+                  ...(includeImage ? [{ type: 'image', url: imageUrl }] : []),
                 ],
               },
             }
@@ -384,8 +386,9 @@ it.skipIf(!executable).each(
       )
     const localMatches = matchingTurnIds(await turns(local)), remoteMatches = matchingTurnIds(await turns(remote))
     expect(localMatches).toHaveLength(1)
-    expect(remoteMatches).toHaveLength(approval === 'desktop' ? 1 : 0)
-    if (toolName === 'session_send') {
+    const delivered = approval !== 'changed'
+    expect(remoteMatches).toHaveLength(delivered ? 1 : 0)
+    if (includeImage) {
       expect(deliveredImages).toBe(localMatches.length + remoteMatches.length)
       for (const [target, ids] of [[local, localMatches], [remote, remoteMatches]] as const) {
         for (const turn of (await turns(target)).filter(turn => ids.includes(turn.id))) {
@@ -408,10 +411,10 @@ it.skipIf(!executable).each(
         capabilities: {
           messageSend: {
             automaticFallback: false,
-            decisionBinding: 'same-native-mcp-invocation-only',
+            decisionBinding: 'same-owner-native-mcp-invocation',
             target: {
               sessionId: call === 'PROBE_FIRST' ? local : remote,
-              state: call === 'PROBE_FIRST' ? 'ordinary' : 'exact-native-decision',
+              state: 'ordinary',
             },
           },
         },
@@ -420,9 +423,9 @@ it.skipIf(!executable).each(
     const accepted = toolName === 'send_message' ? 'sent' : 'accepted'
     expect(responseFor('PROBE_FIRST')).toMatchObject({ status: accepted, turnId: localMatches[0] })
     expect(responseFor('PROBE_REPEAT')).toMatchObject({ repeated: true, turnId: localMatches[0] })
-    const remoteReceipt = approval === 'desktop'
+    const remoteReceipt = delivered
       ? { status: accepted, turnId: remoteMatches[0] }
-      : { status: 'rejected', code: approval === 'changed' ? 'CX-SEND-PROVIDER' : 'CX-SEND-EXACT-AUTH' }
+      : { status: 'rejected', code: 'CX-SEND-PROVIDER' }
     expect(responseFor('PROBE_REMOTE')).toMatchObject(remoteReceipt)
     expect(responseFor('PROBE_REMOTE_REPEAT')).toMatchObject({ ...remoteReceipt, repeated: true })
     await journal.close()
@@ -437,8 +440,8 @@ it.skipIf(!executable).each(
         operationRef: diagnosticRef('remote-operation'),
         sourceThreadRef: diagnosticRef(source),
         targetThreadRef: diagnosticRef(remote),
-        outcome: approval === 'desktop' ? 'accepted' : 'rejected',
-        ...(approval === 'desktop' ? { turnRef: diagnosticRef(remoteMatches[0]!) } : { errorCode: remoteReceipt.code }),
+        outcome: delivered ? 'accepted' : 'rejected',
+        ...(delivered ? { turnRef: diagnosticRef(remoteMatches[0]!) } : { errorCode: remoteReceipt.code }),
       })
       expect(sourceEvents).toContainEqual(event)
     }

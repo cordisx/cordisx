@@ -16,7 +16,7 @@ const ports = () => ({
 })
 const authority = () => ({
   attachedCodexMessages: vi.fn().mockResolvedValue(true),
-  inspectMessageRoute: vi.fn().mockResolvedValue('exact-native-decision'),
+  inspectMessageRoute: vi.fn().mockResolvedValue('ordinary'),
   sessionTools: {} as SessionNativeOperations,
   sessionTurnGuard: vi.fn().mockResolvedValue(undefined),
 })
@@ -27,22 +27,21 @@ describe('read-only native send discovery', () => {
     expect(await discoverNativeMessageSend(a, undefined, undefined, undefined)).toMatchObject({
       registeredTools: ['session_send', 'send_message'],
       automaticFallback: false,
-      decisionBinding: 'same-native-mcp-invocation-only',
+      decisionBinding: 'same-owner-native-mcp-invocation',
       externalDecisionReceipt: 'unsupported',
       conversationTextReceipt: 'unsupported',
     })
     expect((await discoverNativeMessageSend({}, undefined, undefined, undefined)).registeredTools).toEqual([])
     expect(a.inspectMessageRoute).not.toHaveBeenCalled()
   })
-  it('returns a conditional tool only inside the same live source, target and owner scope', async () => {
+  it('returns a tool only inside the same live source, target and owner scope', async () => {
     const a = authority()
     const result = await discoverNativeMessageSend(a, scope.target, metadata, async () => true)
     expect(result).toMatchObject({
       target: {
         sessionId: scope.target,
-        state: 'exact-native-decision',
-        preferredTool: null,
-        conditionalTool: 'session_send',
+        state: 'ordinary',
+        preferredTool: 'session_send',
       },
     })
     expect(a.inspectMessageRoute).toHaveBeenCalledWith(scope)
@@ -71,7 +70,7 @@ describe('read-only native send discovery', () => {
     p.ordinary.mockResolvedValueOnce(true)
     expect(await inspectNativeMessageRoute(scope, p)).toBe('ordinary')
     expect(p.route).not.toHaveBeenCalled()
-    expect(await inspectNativeMessageRoute(scope, p)).toBe('exact-native-decision')
+    expect(await inspectNativeMessageRoute(scope, p)).toBe('ordinary')
     expect(p.binding).toHaveBeenCalledWith({
       threadId: scope.target,
       providerId: 'provider-a',

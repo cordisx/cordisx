@@ -164,10 +164,21 @@ async function authorizeDelegatedTurn(message, ports, dispatch) {
   if (error) {
     if (error !== 'CX-SEND-EXACT-AUTH') return { cordisxSendRejected: error }
     let detail = 'evidence-unavailable'
-    const verify = ports.delegationEvidence?.claim(message.witness, p.threadId, message.method, value => {
-      detail = value
-    })
-    if (!verify) return { cordisxSendRejected: error, cordisxSendRejectedDetail: detail }
+    const verify = await ports.delegationEvidence?.claimSameOwner(
+      message.witness,
+      p.threadId,
+      message.method,
+      value => {
+        detail = value
+      },
+      p.model,
+    )
+    if (!verify) {
+      return {
+        cordisxSendRejected: detail === 'same-owner-or-provider-unavailable' ? 'CX-SEND-PROVIDER' : error,
+        cordisxSendRejectedDetail: detail,
+      }
+    }
     let refusal = error
     try {
       return await dispatch(async () => {

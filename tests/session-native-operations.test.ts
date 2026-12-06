@@ -177,6 +177,10 @@ describe('unified native session operations', () => {
       cordisxSendRejected: 'CX-SEND-EXACT-AUTH',
       cordisxSendRejectedDetail: 'synthetic sensitive content',
     })).not.toHaveProperty('associationDetail')
+    expect(delegatedTurnRefusal({
+      cordisxSendRejected: 'CX-SEND-PROVIDER',
+      cordisxSendRejectedDetail: 'same-owner-or-provider-unavailable',
+    })).toMatchObject({ reason: 'session-scope-or-provider-unavailable' })
   })
 
   it('prepares the configured provider and binds the native creation to its returned session', async () => {
