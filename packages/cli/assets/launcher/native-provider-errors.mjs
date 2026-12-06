@@ -53,3 +53,10 @@ export function nativeExecutionForwardError(error) {
     return { code: -32000, message: 'Chat settings changed before send; the original request was not sent.' }
   }
 }
+
+/** Reserve the pre-dispatch code for errors emitted by the Host itself. */
+export function sanitizeNativeExecutionError(message, originalLine) {
+  if (message?.error?.data?.code !== 'CX-SEND-EXECUTION-STATE') return originalLine
+  delete message.error.data.code
+  return JSON.stringify(message)
+}

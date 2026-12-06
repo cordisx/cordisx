@@ -27,6 +27,7 @@ const ZH_NATIVE_SEND_FAILURES: Readonly<Record<NativeSendFailureCode, string>> =
   'CX-SEND-UNKNOWN': '根据当前记录无法确认本次操作结果，请先核对当前会话状态，不要自动重试。（CX-SEND-UNKNOWN）',
   'CX-SEND-PROVIDER':
     '未发出：目标运行时或模型服务准备失败，当前输入未派发。请检查服务与运行时状态后再试。（CX-SEND-PROVIDER）',
+  'CX-SEND-EXECUTION-STATE': '未发出：当前会话的执行设置状态待协调。（CX-SEND-EXECUTION-STATE）',
 }
 
 const EN_NATIVE_SEND_FAILURES: Readonly<Record<NativeSendFailureCode, string>> = {
@@ -57,6 +58,8 @@ const EN_NATIVE_SEND_FAILURES: Readonly<Record<NativeSendFailureCode, string>> =
     'The outcome could not be confirmed from current records. Check the conversation state first and do not retry automatically. (CX-SEND-UNKNOWN)',
   'CX-SEND-PROVIDER':
     'Not sent: failed to prepare the target runtime or model service; your input was not dispatched. Check the service and runtime status before trying again. (CX-SEND-PROVIDER)',
+  'CX-SEND-EXECUTION-STATE':
+    'Not sent: execution settings state for this conversation needs reconciliation. (CX-SEND-EXECUTION-STATE)',
 }
 
 export function modelProviderCopy(locale: string) {

@@ -107,10 +107,12 @@ Builds with structured send diagnostics record a `submission-refusal` on the sam
 | `CX-SEND-PROJECTION`, `CX-SEND-SYNC`   | Check whether the current thread and its model selection have finished loading and synchronizing.                                     |
 | `CX-SEND-SCOPE`, `CX-SEND-MODEL`       | Recheck the active thread, input, and selected model or effort.                                                                       |
 | `CX-SEND-CONTROLS`                     | Check the native composer model, reasoning effort and service tier. The Host could not read the selection or observed it change.      |
-| `CX-SEND-ADMISSION`, `CX-SEND-INTENT`  | Confirm that the current input uses a supported submit action. Each send requires its own current grant.                              |
+| `CX-SEND-ADMISSION`, `CX-SEND-INTENT`  | Verify whether the current submission association and target are valid, and preserve the draft.                                       |
 | `CX-SEND-PROVIDER`, `CX-SEND-SWITCH`   | Inspect provider preparation or the requested switch, and preserve the draft when the target cannot be used.                          |
 | `CX-SEND-CONFIRM`, `CX-SEND-UNKNOWN`   | Reconcile the native history and current selection before retrying. Do not replay automatically.                                      |
 | `CX-SEND-EXACT-AUTH`                   | The intermediary refused an unmarked request before dispatch. An authorized native composer can obtain a grant for one specific send. |
+
+In builds containing the attached-owner recovery candidate, recognized native settings observations for an existing settings record are marked unconfirmed when the settings owner is unavailable; their values are not replayed as authoritative changes. If a saved execution setting conflicts with an unconfirmed native observation and their order cannot be established, `CX-SEND-EXECUTION-STATE` indicates a pre-dispatch refusal: the original input was not dispatched. Check the actual running build and preserve any draft. Do not infer that other errors or unknown outcomes were not sent. Automatic reconciliation and real Desktop validation remain incomplete.
 
 For a direct Desktop steer on a currently bound managed service, the Host also
 checks the active turn, owner scope and current provider lease before writing.

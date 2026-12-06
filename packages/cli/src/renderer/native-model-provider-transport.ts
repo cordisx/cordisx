@@ -761,6 +761,7 @@ export class CodexDesktopNativeModelProviderTransport implements ProviderSelecti
       this.navigationGeneration += 1
       this.selectionGeneration += 1
       this.selecting = false
+      this.requestObserver.retireSubmissions()
       void this.refreshComposer()
       return
     }

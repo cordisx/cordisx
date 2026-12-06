@@ -20,6 +20,7 @@ import {
   nativeAdmissionError,
   nativeExecutionForwardError,
   nativeProviderFailure,
+  sanitizeNativeExecutionError,
   unmarkedAdmissionError,
 } from './native-provider-errors.mjs'
 import { preparedSwitchResumeSucceeded, reconcileNativeSwitch, switchNativeThread } from './native-thread-switch.mjs'
@@ -831,6 +832,7 @@ readLines(nativeTransport.stdout, line => {
     void write(process.stdout, line).catch(stop)
     return
   }
+  line = sanitizeNativeExecutionError(message, line)
   if (initializeRequestId !== undefined && message.id === initializeRequestId && message.method === undefined) {
     nativeLifecycle('initialize-response', { verified: message.error === undefined })
     initializeRequestId = undefined
