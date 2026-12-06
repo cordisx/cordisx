@@ -231,10 +231,10 @@ export class NativeProviderReadAdmission {
       if (!afterPrepare && after.nativeControlSignature !== before.nativeControlSignature) return 'CX-SEND-CONTROLS'
       if (
         intent.intent === 'ordinary-send'
-        && (after.reasoningEffort !== before.reasoningEffort || after.serviceTier !== before.serviceTier
-          || (!hasHostToken
-            && (after.effective?.providerId !== before.effective?.providerId
-              || after.effective?.model !== before.effective?.model)))
+        && (after.effective?.providerId !== before.effective?.providerId
+          || after.effective?.model !== before.effective?.model
+          || after.reasoningEffort !== before.reasoningEffort
+          || after.serviceTier !== before.serviceTier)
       ) return 'CX-SEND-MODEL'
       return undefined
     }

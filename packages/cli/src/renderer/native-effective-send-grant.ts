@@ -41,7 +41,12 @@ export function effectiveSendFailure(input: {
     || projection.pending !== undefined || projection.pendingProviderIntent !== undefined
     || input.intentUnacknowledged || projection.effective === undefined
   ) return 'CX-SEND-PROJECTION'
-  if (live.reasoningEffort !== before.reasoningEffort || live.serviceTier !== before.serviceTier) {
+  if (
+    live.effective?.providerId !== before.effective?.providerId
+    || live.effective?.model !== before.effective?.model
+    || live.reasoningEffort !== before.reasoningEffort
+    || live.serviceTier !== before.serviceTier
+  ) {
     return 'CX-SEND-MODEL'
   }
   return undefined
