@@ -158,6 +158,24 @@ icons when no brand identity can be established cleanly.
 
 ## Search controls
 
+`SearchableMenu` is a controlled selector from `cordisx/ui`. Supply an accessible
+trigger and ordered items with stable IDs. Mark the selected item and handle
+`onSelect(id)` in the consumer. Each search term matches against labels, IDs
+and additional `searchText` terms. Filtering preserves the order supplied by
+the catalog. Localize the search, clear and empty-state labels.
+`searchable="always"` keeps the search row visible. With `searchable="auto"`,
+the row appears when the item count exceeds `searchThreshold`, which defaults
+to five. The Host provides the scrollable list, keyboard navigation and focus
+return. The native provider and model menus use the same choice buttons,
+leading icon slot and selected checkmark as the public menu. Each surface
+retains its own disabled conditions and selection handler.
+
+Build with an SDK that exports `SearchableMenu` and run on a Host generation
+that provides it. For a plugin supporting older Hosts, check the public export
+before rendering and keep a usable selection control available when it is absent.
+Model discovery, authorization and submission use their respective Platform
+contracts independently of this React component.
+
 The public `SearchField` from `cordisx/ui` accepts controlled `value` and
 `onChange`. Opt into `clearable` to replace the browser cancel glyph with the
 Host close icon. When the nonempty field can be edited, activating that button

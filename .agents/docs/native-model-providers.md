@@ -338,6 +338,14 @@ deleting source members. Explicit authentication/account denials prevent new
 submissions even when retained rows remain visible.
 
 Responses connections use the existing Host-private native credential broker.
+For native configuration catalogs, the Desktop selector and Platform runtime
+targets share their eligible model list. Explicit pins appear first in their
+saved order. Other configured models follow the source catalog order, followed
+by any additional eligible discovery rows. A blocked model or a denied route is
+excluded. The default model is reported separately when eligible and keeps its
+place in the list. The management table retains its own deterministic row order
+for editing preferences.
+
 Management snapshots never include its secret, command or lease. Overlay blocks
 are enforced at submission admission; pinning changes only ordering. A listed
 model is not proof of protocol support. Compatibility, route availability and

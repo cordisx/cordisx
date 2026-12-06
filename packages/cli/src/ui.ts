@@ -196,6 +196,43 @@ export interface PopoverProps {
   readonly style?: React.CSSProperties
 }
 
+export interface SearchableMenuItem {
+  readonly id: string
+  readonly label: string
+  /** Optional additional search terms (for example providerId or modelId). */
+  readonly searchText?: readonly string[]
+  /** Optional leading icon or visual rendered in the fixed icon column. */
+  readonly leading?: React.ReactNode
+  readonly description?: string
+  readonly title?: string
+  readonly 'aria-label'?: string
+  readonly selected?: boolean
+  readonly disabled?: boolean
+}
+
+/** Public Host-owned searchable selector menu matching the Codex provider menu layout. */
+export interface SearchableMenuProps {
+  readonly open: boolean
+  readonly onOpenChange: (open: boolean) => void
+  readonly trigger: React.ReactElement
+  readonly items: readonly SearchableMenuItem[]
+  readonly onSelect: (id: string) => void
+  readonly 'aria-label': string
+  readonly placement?: PopoverPlacement
+  readonly align?: PopoverAlign
+  readonly className?: string
+  readonly header?: React.ReactNode
+  readonly footer?: React.ReactNode
+  readonly searchable?: 'always' | 'auto' | 'never'
+  readonly searchThreshold?: number
+  readonly searchPlaceholder?: string
+  readonly searchLabel?: string
+  readonly clearSearchLabel?: string
+  readonly emptyLabel?: string
+  readonly noMatchesLabel?: string
+  readonly locale?: string
+}
+
 export interface SelectOption {
   readonly value: string
   readonly label: string
@@ -410,6 +447,7 @@ export const HorizontalSplitPane = HostComponent<HorizontalSplitPaneProps>('Hori
 export const WorkspaceColumns = HostComponent<WorkspaceColumnsProps>('WorkspaceColumns')
 export const HoverCard = HostComponent<HoverCardProps>('HoverCard')
 export const Popover = HostComponent<PopoverProps>('Popover')
+export const SearchableMenu = HostComponent<SearchableMenuProps>('SearchableMenu')
 export const PanZoomCanvas = HostComponent<PanZoomCanvasProps>('PanZoomCanvas')
 export const FilterToolbar = HostComponent<FilterToolbarProps>('FilterToolbar')
 export const SearchField = HostComponent<SearchFieldProps>('SearchField')

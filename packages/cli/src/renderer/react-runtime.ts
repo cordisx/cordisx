@@ -22,6 +22,8 @@ import { HorizontalSplitPane } from './host-ui/HorizontalSplitPane.js'
 import { WorkspaceColumns } from './host-ui/WorkspaceColumns.js'
 import { HoverCard } from './host-ui/HoverCard.js'
 import { Popover } from './host-ui/Popover.js'
+import { PublicSearchableMenu } from './host-ui/SearchableMenu.js'
+import searchableMenuCss from './host-ui/searchable-menu.css?inline'
 import { PanZoomCanvas } from './host-ui/PanZoomCanvas.js'
 import { FilterToolbar, SearchField } from './host-ui/PublicFilterToolbar.js'
 import searchCss from './host-ui/search.css?inline'
@@ -81,6 +83,7 @@ interface EmptyStateProps extends Omit<React.HTMLAttributes<HTMLDivElement>, 'ti
 
 type IconName =
   | CordisXConfigFormIcon
+  | `host:${string}`
   | 'search'
   | 'create'
   | 'success'
@@ -221,6 +224,7 @@ ${PUBLIC_INFORMATION_STYLES}
 ${PUBLIC_REASONING_SLIDER_STYLES}
 ${SESSION_EXECUTION_POLICY_CONTROL_STYLES}
 ${HOST_DIALOG_STYLES}
+${searchableMenuCss}
 `
 
 function joinClassName(...values: (string | undefined)[]): string {
@@ -299,7 +303,9 @@ function EmptyState({ title, description, action, className, ...props }: EmptySt
 }
 
 export function Icon({ name, className, ...props }: IconProps): React.ReactElement {
-  const hostSurfaceToken = name.startsWith('host:')
+  const hostSurfaceToken = name === 'host:copy'
+    ? 'action.copy'
+    : name.startsWith('host:')
     ? name
     : name === 'folder'
     ? 'host:folder'
@@ -538,6 +544,7 @@ export interface SharedReactRuntime {
     WorkspaceColumns: typeof WorkspaceColumns
     HoverCard: typeof HoverCard
     Popover: typeof Popover
+    SearchableMenu: typeof PublicSearchableMenu
     PanZoomCanvas: typeof PanZoomCanvas
     BrandIcon: typeof PublicBrandIcon
     Icon: typeof Icon
@@ -662,6 +669,7 @@ export function installSharedReactRuntime(
       WorkspaceColumns,
       HoverCard,
       Popover,
+      SearchableMenu: PublicSearchableMenu,
       PanZoomCanvas,
       BrandIcon: PublicBrandIcon,
       Icon,

@@ -30,10 +30,12 @@ it('combines CordisX-managed services and admitted native sources without exposi
   await writeFile(
     path.join(root, 'models.json'),
     JSON.stringify({
-      models: [{ slug: 'allowed' }, { slug: 'blocked' }],
+      models: ['zulu', 'blocked', 'allowed', 'alpha', 'pinned'].map(slug => ({ slug })),
     }),
   )
   const nativeConfig = [
+    'model_provider = "native"',
+    'model = "alpha"',
     '[model_providers.native]',
     'name = "Native source"',
     'wire_api = "responses"',
@@ -58,7 +60,7 @@ it('combines CordisX-managed services and admitted native sources without exposi
       bindingRef: 'codex-config:native',
       revision: '1',
       providerFavorite: false,
-      entries: [{ id: 'blocked', blocked: true }],
+      entries: [{ id: 'blocked', blocked: true }, { id: 'pinned', blocked: false, pinRank: 1 }],
     }],
   })
   const managed = {
@@ -77,13 +79,14 @@ it('combines CordisX-managed services and admitted native sources without exposi
   try {
     const catalog = await authority.catalog()
     expect(catalog.map(item => item.providerId)).toEqual(['managed', 'native'])
-    expect(catalog[1]!.models.map(item => item.id)).toEqual(['allowed'])
+    expect(catalog[1]!.models.map(item => item.id)).toEqual(['pinned', 'zulu', 'allowed', 'alpha'])
     expect(JSON.stringify(catalog)).not.toMatch(/fixture-secret|fixture-private-header|native\.example/u)
     const effective = { native: { wire_api: 'responses', base_url: 'https://native.example/v1' } }
     const codex = await authority.nativeCodexCatalog!(effective, {})
-    expect(codex.map(entry => [entry.providerId, entry.models.map(model => model.id)])).toEqual([['native', [
-      'allowed',
-    ]]])
+    expect(codex.map(entry => [entry.providerId, entry.models.map(model => model.id)])).toEqual([
+      ['native', ['pinned', 'zulu', 'allowed', 'alpha']],
+    ])
+    expect(codex[0]?.defaultModelId).toBe('alpha')
     expect(JSON.stringify(codex)).not.toMatch(/fixture-secret|fixture-private-header|native\.example/u)
     expect(
       await authority.nativeCodexCatalog!(
