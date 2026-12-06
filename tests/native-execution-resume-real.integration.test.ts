@@ -142,6 +142,21 @@ it.skipIf(!executable)(
         approval_policy: 'never',
         sandbox_policy: { type: 'danger-full-access' },
       })
+      await vi.waitFor(async () => {
+        const current = await app!.server.nativeRequest('thread/read', { threadId, includeTurns: false }) as any
+        expect(current.thread.status.type).toBe('idle')
+      }, { timeout: 10_000 })
+      await app.close()
+      app = undefined
+      await preferences.close()
+      preferences = await ChatExecutionPreferences.open({ file, configPath, appId: 'codex', profileId: 'default' })
+      app = await launch()
+      const changed = await app.server.nativeRequest('thread/resume', { threadId, approvalPolicy: 'on-request' }) as any
+      expect(changed.approvalPolicy).toBe('on-request')
+      await send('third')
+      await vi.waitFor(() => expect(requests).toBe(3), { timeout: 10_000 })
+      await vi.waitFor(async () => expect((await contexts()).length).toBeGreaterThanOrEqual(3), { timeout: 10_000 })
+      expect((await contexts()).at(-1)).toMatchObject({ approval_policy: 'on-request' })
     } finally {
       await app?.close()
       await preferences.close()

@@ -63,7 +63,7 @@ const route = params =>
 /** Recompute only before the native stream write, preserving the final request and its route. */
 export async function prepareExecutionWrite(chat, requestId, message, original, previous) {
   if (
-    !message || !['thread/start', 'turn/start'].includes(message.method) || !message.params
+    !message || !['thread/start', 'thread/resume', 'turn/start'].includes(message.method) || !message.params
     || typeof message.params !== 'object'
   ) return false
   const originalRoute = route(message.params)

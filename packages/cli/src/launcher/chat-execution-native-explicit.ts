@@ -27,6 +27,21 @@ export function nativeExplicitExecution(
     if (params.sandboxPolicy != null) selected.sandbox = params.sandboxPolicy
     else delete selected.sandbox
   }
+  if (params.sandbox != null) {
+    clear.add('execution')
+    clear.add('networkAccess')
+    explicit.add('execution')
+    explicit.add('networkAccess')
+    const modes: Record<string, string> = {
+      'read-only': 'readOnly',
+      'workspace-write': 'workspaceWrite',
+      'danger-full-access': 'dangerFullAccess',
+    }
+    const type = modes[String(params.sandbox)]
+    const networkAccess = object(params.config)['sandbox_workspace_write.network_access']
+    if (type === undefined) delete selected.sandbox
+    else selected.sandbox = { type, ...(typeof networkAccess === 'boolean' ? { networkAccess } : {}) }
+  }
   if (params.approvalPolicy != null) {
     clear.add('approval')
     explicit.add('approval')

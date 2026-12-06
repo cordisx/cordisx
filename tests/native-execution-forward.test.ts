@@ -299,3 +299,69 @@ it.each(['original', 'later'] as const)(
     expect(output.params.sandbox).toBe('danger-full-access')
   },
 )
+
+it('reprepares resume settings before the single native write and retains opaque parameters', async () => {
+  const chat = {
+    track: vi.fn(),
+    abandon: vi.fn(async () => {}),
+    abandonCapture: vi.fn(async () => {}),
+    uncertain: vi.fn(async () => {}),
+    prepare: vi.fn(async (_method: string, params: Record<string, unknown>) => ({
+      params: { ...params, approvalPolicy: 'on-request' },
+      captureId: 'new-capture',
+    })),
+    pinQueue: vi.fn(async () => true),
+    unpinQueue: vi.fn(async () => {}),
+  }
+  const native = vi.fn()
+  const original = { threadId: 'fixture', approvalPolicy: 'never', config: { other: 'synthetic' } }
+  await forwardWithExecutionLease(
+    chat,
+    async (value: any, _lease: unknown, _source: unknown, beforeWrite: () => Promise<boolean>) => {
+      expect(await beforeWrite()).toBe(true)
+      native(structuredClone(value))
+    },
+    async (tracking: any) => {
+      await tracking.track('resume', 'old-capture', original, original)
+      await tracking.send({ id: 'resume', method: 'thread/resume', params: original })
+    },
+  )
+  expect(chat.prepare).toHaveBeenCalledWith('thread/resume', original)
+  expect(chat.pinQueue).toHaveBeenCalledOnce()
+  expect(chat.unpinQueue).toHaveBeenCalledOnce()
+  expect(native).toHaveBeenCalledOnce()
+  expect(native.mock.calls[0]![0]).toMatchObject({
+    id: 'resume',
+    params: {
+      threadId: 'fixture',
+      approvalPolicy: 'on-request',
+      config: { other: 'synthetic' },
+    },
+  })
+  expect(chat.uncertain).not.toHaveBeenCalled()
+})
+
+it('does not replay a resume whose native write outcome is unknown', async () => {
+  const chat = {
+    track: vi.fn(),
+    abandon: vi.fn(async () => {}),
+    abandonCapture: vi.fn(async () => {}),
+    uncertain: vi.fn(async () => {}),
+    unpinQueue: vi.fn(async () => {}),
+    pinQueue: vi.fn(async () => true),
+    prepare: vi.fn(async (_method: string, params: Record<string, unknown>) => ({ params, captureId: 'new' })),
+  }
+  const write = vi.fn(
+    async (_value: unknown, _lease: unknown, _source: unknown, beforeWrite: () => Promise<boolean>) => {
+      await beforeWrite()
+      throw new Error('synthetic write result unknown')
+    },
+  )
+  await expect(forwardWithExecutionLease(chat, write, async (tracking: any) => {
+    await tracking.track('resume', 'old')
+    await tracking.send({ id: 'resume', method: 'thread/resume', params: { threadId: 'fixture' } })
+  })).rejects.toThrow('synthetic write result unknown')
+  expect(write).toHaveBeenCalledOnce()
+  expect(chat.uncertain).toHaveBeenCalledOnce()
+  expect(chat.unpinQueue).toHaveBeenCalledOnce()
+})

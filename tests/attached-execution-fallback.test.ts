@@ -361,3 +361,41 @@ it('automatically retries a failed offline invalidation before the next send is 
     await rm(homeDir, { recursive: true, force: true })
   }
 })
+
+it('fences an offline resume and rechecks the owner before the native write', async () => {
+  const homeDir = await mkdtemp(path.join(process.env.CORDISX_TEST_TEMP_ROOT ?? os.tmpdir(), 'cx-resume-reconnect-'))
+  await ensureHomeConfig(path.join(homeDir, 'config.json'))
+  let connected = false
+  const owner = { nativeExecution: async () => ({ fields: {} }) }
+  const control = createAttachedExecutionControl({
+    homeDir,
+    profileId: 'default',
+    owner: () => connected ? owner : undefined,
+  })
+  try {
+    const prepared = await control({
+      type: 'execution-prepare',
+      method: 'thread/resume',
+      params: { threadId: 'fixture' },
+    }) as {
+      captureId: string
+    }
+    expect(prepared.captureId).toMatch(/^fallback-/)
+    connected = true
+    await expect(control({ type: 'execution-queue-pin', captureId: prepared.captureId })).resolves.toBe(false)
+    await control({ type: 'execution-abandon', captureId: prepared.captureId })
+    connected = false
+    const offline = await control({
+      type: 'execution-prepare',
+      method: 'thread/resume',
+      params: { threadId: 'fixture' },
+    }) as {
+      captureId: string
+    }
+    await expect(control({ type: 'execution-queue-pin', captureId: offline.captureId })).resolves.toBe(true)
+    await control({ type: 'execution-queue-unpin', captureId: offline.captureId })
+    await control({ type: 'execution-abandon', captureId: offline.captureId })
+  } finally {
+    await rm(homeDir, { recursive: true, force: true })
+  }
+})

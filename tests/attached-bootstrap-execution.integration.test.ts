@@ -1,7 +1,7 @@
 import { type ChildProcess, fork, spawn } from 'node:child_process'
 import { once } from 'node:events'
 import { createServer } from 'node:http'
-import { mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises'
+import { chmod, mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { createInterface } from 'node:readline'
@@ -60,6 +60,33 @@ it.skipIf(!configuredCodex || !desktop)(
     await symlink(root, home)
     const codexHome = path.join(root, 'codex')
     await mkdir(codexHome)
+    const wireTrace = path.join(root, 'synthetic-wire.jsonl')
+    const proxy = path.join(root, 'native-wire-proxy.mjs')
+    await writeFile(
+      proxy,
+      `#!${process.execPath}
+` + [
+        "import { spawn } from 'node:child_process'",
+        "import { appendFileSync } from 'node:fs'",
+        "import { createInterface } from 'node:readline'",
+        `const child = spawn(${
+          JSON.stringify(configuredCodex)
+        }, process.argv.slice(2), { stdio: ['pipe', 'pipe', 'inherit'] })`,
+        'child.stdout.pipe(process.stdout)',
+        "createInterface({ input: process.stdin }).on('line', line => {",
+        "  try { const frame = JSON.parse(line); if (frame.method === 'thread/resume')",
+        `    appendFileSync(${
+          JSON.stringify(wireTrace)
+        }, JSON.stringify({ id: frame.id, approval: frame.params?.approvalPolicy }) + '\\n')`,
+        '  } catch {}',
+        "  child.stdin.write(line + '\\n')",
+        "}).on('close', () => child.stdin.end())",
+        "process.on('SIGTERM', () => child.kill('SIGTERM'))",
+        "child.on('close', code => { process.exit(code ?? 1) })",
+      ].join('\n'),
+      { mode: 0o700 },
+    )
+    await chmod(proxy, 0o700)
     await ensureHomeConfig(path.join(root, 'config.json'))
     const image = syntheticPng()
     const imagePath = path.join(root, 'synthetic.png')
@@ -139,11 +166,35 @@ it.skipIf(!configuredCodex || !desktop)(
       expect((await once(service, 'message'))[0]).toEqual({ ready: true })
       owner = await OwnerAdapterClient.connect({ homeDir: home, appId: 'codex', profileId: 'default', onLost() {} })
       expect(await owner.admit(async command => ({ ok: true, value: command.payload }))).toBe(true)
-      const ownerExecutionControl = createAttachedExecutionControl({
+      const attachedControl = createAttachedExecutionControl({
         homeDir: root,
         profileId: 'default',
         owner: () => owner?.nativeExecutionAvailable() ? owner : undefined,
       })
+      let changeDuringResume = false
+      const executionTrace: unknown[] = []
+      const ownerExecutionControl = async (value: Record<string, unknown>) => {
+        const result = await attachedControl(value)
+        executionTrace.push({
+          type: value.type,
+          method: value.method,
+          approval: (result as any)?.fields?.approvalPolicy,
+        })
+        if (changeDuringResume && value.type === 'execution-prepare' && value.method === 'thread/resume') {
+          changeDuringResume = false
+          if (!service) throw new Error('synthetic owner unavailable')
+          const updated = once(service, 'message')
+          service.send!({
+            id: 'concurrent-resume-set',
+            operation: 'set',
+            threadId: (value.params as any).threadId,
+            settings: { execution: 'read-only', approval: 'on-request' },
+            revision: 5,
+          })
+          expect((await updated)[0]).toMatchObject({ id: 'concurrent-resume-set', result: { revision: 6 } })
+        }
+        return result
+      }
       bootstrap = await prepareNativeSubmissionBootstrap(desktop!, {
         cacheDirectory: path.join(root, 'adapter-cache'),
         environment: { HOME: root, CORDISX_HOME: root, CODEX_HOME: codexHome },
@@ -174,6 +225,7 @@ it.skipIf(!configuredCodex || !desktop)(
           FIXTURE_KEY: 'synthetic',
           NO_PROXY: '127.0.0.1,localhost',
           ...composition.environment,
+          CORDISX_NATIVE_REAL_CODEX_PATH: proxy,
         },
         stdio: ['pipe', 'pipe', 'pipe'],
       })
@@ -377,6 +429,111 @@ it.skipIf(!configuredCodex || !desktop)(
           'danger-full-access',
           'read-only',
         ])
+      }, { timeout: 15_000 })
+      await vi.waitFor(() => expect(frames.filter(frame => frame.method === 'turn/completed')).toHaveLength(3), {
+        timeout: 15_000,
+      })
+      service = fork(path.resolve('tests/fixtures/owner-adapter-execution-service.ts'), [
+        home,
+        'bootstrap-owner-resume',
+      ], {
+        execArgv: ['--import', 'tsx'],
+        stdio: ['ignore', 'ignore', 'pipe', 'ipc'],
+      })
+      expect((await once(service, 'message'))[0]).toEqual({ ready: true })
+      owner = await OwnerAdapterClient.connect({ homeDir: home, appId: 'codex', profileId: 'default', onLost() {} })
+      expect(await owner.admit(async command => ({ ok: true, value: command.payload }))).toBe(true)
+      service.send!({
+        id: 'before-resume',
+        operation: 'set',
+        threadId,
+        settings: { execution: 'read-only', approval: 'never' },
+        revision: 4,
+      })
+      expect((await once(service, 'message'))[0]).toMatchObject({ id: 'before-resume', result: { revision: 5 } })
+      changeDuringResume = true
+      send({ id: 'racing-resume', method: 'thread/resume', params: { threadId, approvalPolicy: 'never' } })
+      const resumed = await read('racing-resume')
+      expect(resumed.error).toBeUndefined()
+      const wire = (await readFile(wireTrace, 'utf8')).trim().split('\n').map(line => JSON.parse(line))
+      expect(wire.find(frame => frame.id === 'racing-resume')).toMatchObject({ approval: 'on-request' })
+      // Native currently returns its existing policy for an already-loaded thread.
+      expect(resumed.result.approvalPolicy).toBe('never')
+      expect(executionTrace).toEqual(expect.arrayContaining([
+        expect.objectContaining({ type: 'execution-prepare', method: 'thread/resume', approval: 'on-request' }),
+        expect.objectContaining({ type: 'execution-queue-pin' }),
+      ]))
+      expect(requests).toBe(3)
+      await vi.waitFor(async () => {
+        const received = once(service!, 'message')
+        service!.send!({ id: 'read-submitted', operation: 'read', threadId })
+        const reply = (await received)[0] as any
+        expect(reply.result).toMatchObject({
+          revision: 6,
+          application: 'submitted',
+          override: { approval: 'on-request' },
+        })
+        expect(reply.result.appliedRevision).not.toBe(6)
+      }, { timeout: 10_000 })
+      const stopAfterResume = once(service, 'message')
+      service.send!({ id: 'stop-after-resume', operation: 'stop' })
+      expect((await stopAfterResume)[0]).toMatchObject({ id: 'stop-after-resume', result: true })
+      if (service.exitCode === null) await once(service, 'exit')
+      await owner.close()
+      owner = undefined
+      await attachedControl({ type: 'execution-observed', threadId, settings: { approvalPolicy: 'never' } })
+      service = fork(path.resolve('tests/fixtures/owner-adapter-execution-service.ts'), [
+        home,
+        'bootstrap-owner-conflict',
+      ], {
+        execArgv: ['--import', 'tsx'],
+        stdio: ['ignore', 'ignore', 'pipe', 'ipc'],
+      })
+      expect((await once(service, 'message'))[0]).toEqual({ ready: true })
+      owner = await OwnerAdapterClient.connect({ homeDir: home, appId: 'codex', profileId: 'default', onLost() {} })
+      expect(await owner.admit(async command => ({ ok: true, value: command.payload }))).toBe(true)
+      const conflicting = {
+        id: 'after-resume-conflict',
+        method: 'turn/start',
+        params: {
+          threadId,
+          approvalPolicy: 'never',
+          input: [{ type: 'text', text: 'synthetic pending', text_elements: [] }, {
+            type: 'localImage',
+            path: imagePath,
+          }],
+        },
+      }
+      const conflictingOriginal = structuredClone(conflicting)
+      send(conflicting)
+      expect((await read('after-resume-conflict')).error).toMatchObject({ data: { code: 'CX-SEND-EXECUTION-STATE' } })
+      expect(conflicting).toEqual(conflictingOriginal)
+      expect(requests).toBe(3)
+      service.send!({
+        id: 'new-explicit-choice',
+        operation: 'set',
+        threadId,
+        settings: { execution: 'read-only', approval: 'on-request' },
+        revision: 6,
+      })
+      expect((await once(service, 'message'))[0]).toMatchObject({ id: 'new-explicit-choice', result: { revision: 7 } })
+      send({
+        id: 'turn-after-resume',
+        method: 'turn/start',
+        params: {
+          threadId,
+          model: 'fixture-model',
+          approvalPolicy: 'never',
+          input: [{ type: 'text', text: 'synthetic after resume', text_elements: [] }],
+        },
+      })
+      expect((await read('turn-after-resume')).error).toBeUndefined()
+      await vi.waitFor(() => expect(requests).toBe(4), { timeout: 15_000 })
+      await vi.waitFor(async () => {
+        const records = (await readFile(thread.result.thread.path, 'utf8')).trim().split('\n').map(line =>
+          JSON.parse(line)
+        )
+        expect(records.filter(item => item.type === 'turn_context').at(-1)?.payload?.approval_policy).toBe('on-request')
       }, { timeout: 15_000 })
     } finally {
       if (child && child.exitCode === null && child.signalCode === null) {

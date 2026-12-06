@@ -49,6 +49,8 @@ export interface ChatExecutionRecord {
   /** Native readback of an explicit model selection; uncertainty must survive a restart. */
   modelSelection?: { status: 'confirmed'; providerId: string; model: string } | { status: 'unknown' }
   appliedRevision?: number
+  /** A revision confirmed against native settings by a version that records this proof. */
+  verifiedAppliedRevision?: number
   turnId?: string
   code?: string
 }
@@ -59,6 +61,8 @@ interface Document {
 const object = (value: unknown): Record<string, unknown> =>
   value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : {}
 const key = (hostId: string, threadId: string) => JSON.stringify([hostId, threadId])
+const hasExecutionTarget = (settings: ChatExecutionSettings) =>
+  Object.values(settings).some(value => value !== undefined && value !== 'inherit')
 const identity = (value: unknown): value is string =>
   typeof value === 'string' && /^[A-Za-z0-9._:-]{1,128}$/u.test(value)
 
@@ -120,6 +124,12 @@ export class ChatExecutionPreferences {
         if (record.override) parseChatExecutionSettings(record.override)
         if (record.pendingCreation) parseChatExecutionSettings(record.pendingCreation)
         if (record.submittedSettings) parseChatExecutionSettings(record.submittedSettings)
+        if (
+          record.verifiedAppliedRevision !== undefined && (!Number.isSafeInteger(record.verifiedAppliedRevision)
+            || record.verifiedAppliedRevision < 0 || record.verifiedAppliedRevision > record.revision)
+        ) {
+          throw new Error('INVALID_EXECUTION_STORE')
+        }
         if (record.nativeObservationUnknown !== undefined && typeof record.nativeObservationUnknown !== 'boolean') {
           throw new Error('INVALID_EXECUTION_STORE')
         }
@@ -407,7 +417,11 @@ export class ChatExecutionPreferences {
     if (!['thread/start', 'thread/resume', 'turn/start'].includes(method)) return { params }
     const threadId = typeof params.threadId === 'string' ? params.threadId : undefined
     const current = threadId === undefined ? undefined : this.read('local', threadId)
-    if (method === 'turn/start' && current?.application === 'saved' && current.nativeObservationUnknown) {
+    if (
+      ['turn/start', 'thread/resume'].includes(method) && current?.nativeObservationUnknown
+      && (current.application === 'saved' || current.application === 'submitted'
+        || current.application === 'unknown' && current.verifiedAppliedRevision !== current.revision)
+    ) {
       const override = current.override ?? {}
       const unknown = new Set(current.nativeObservationFields ?? [])
       if (
@@ -421,9 +435,10 @@ export class ChatExecutionPreferences {
       }
     }
     const defaults = method === 'thread/start' ? await this.defaults() : { revision: 0, settings: {} }
-    const appliedOverride = method === 'turn/start' && current?.override
+    const appliedOverride = ['turn/start', 'thread/resume'].includes(method) && current?.override
       && (current.application === 'applied'
-        || current.nativeObservationUnknown && current.appliedRevision === current.revision)
+        || current.application === 'unknown' && current.nativeObservationUnknown
+          && current.verifiedAppliedRevision === current.revision)
     const storedSettings: ChatExecutionSettings = method === 'thread/start'
       ? defaults.settings
       : { ...(method === 'turn/start' ? current?.pendingCreation : {}), ...(appliedOverride ? {} : current?.override) }
@@ -471,7 +486,8 @@ export class ChatExecutionPreferences {
     const selected = Object.fromEntries(
       Object.entries(params).filter(([field, value]) => value !== null || !(field in fields)),
     )
-    let prepared: Record<string, unknown> = method === 'turn/start' && current?.override !== undefined
+    let prepared: Record<string, unknown> = ['turn/start', 'thread/resume'].includes(method)
+        && current?.override !== undefined && !appliedOverride
       ? { ...params, ...fields }
       : {
         ...fields,
@@ -616,7 +632,7 @@ export class ChatExecutionPreferences {
         if (!retained) await unlock()
       }
     }
-    if (capture?.method !== 'turn/start' || !threadId) return false
+    if (!capture || !['turn/start', 'thread/resume'].includes(capture.method) || !threadId) return false
     const alreadyPinned = this.queueDispatchPins.get(threadId) === captureId
     const unlock = alreadyPinned ? undefined : await lockChatExecutionThread(this.input.file, 'local', threadId)
     let retained = false
@@ -701,6 +717,7 @@ export class ChatExecutionPreferences {
           record.override = override as ChatExecutionSettings
         }
         const effective = { ...record.effective }
+        const fresh: Record<string, unknown> = {}
         for (
           const field of [
             'approvalPolicy',
@@ -714,13 +731,15 @@ export class ChatExecutionPreferences {
             'serviceTier',
           ]
         ) {
-          if (result[field] !== undefined) effective[field] = result[field]
-          else if (thread[field] !== undefined) effective[field] = thread[field]
+          if (result[field] !== undefined) fresh[field] = effective[field] = result[field]
+          else if (thread[field] !== undefined) fresh[field] = effective[field] = thread[field]
         }
         if (capture.method === 'turn/start' && typeof object(result.turn).id === 'string') {
           record.turnId = String(object(result.turn).id)
         }
-        if (object(result.collaborationMode).mode) effective.workMode = object(result.collaborationMode).mode
+        if (object(result.collaborationMode).mode) {
+          fresh.workMode = effective.workMode = object(result.collaborationMode).mode
+        }
         record.effective = effective
         if (capture.method === 'thread/start') {
           record.capturedDefaults = { ...capture.settings, ...observedExecutionSettings(effective) }
@@ -743,7 +762,6 @@ export class ChatExecutionPreferences {
           }
           delete record.pendingCreation
         }
-        record.appliedRevision = capture.revision
         const requested = capture.method === 'thread/start'
           ? { ...record.capturedDefaults, ...record.pendingCreation }
           : capture.settings
@@ -752,7 +770,16 @@ export class ChatExecutionPreferences {
           record.application = 'unknown'
           record.code = 'NATIVE_OBSERVATION_UNCONFIRMED'
         } else if (!unresolved) {
-          record.application = executionSettingsMatch(requested, effective) ? 'applied' : 'submitted'
+          // A receipt cannot borrow missing dimensions from an older display snapshot.
+          record.application = executionSettingsMatch(requested, fresh) ? 'applied' : 'submitted'
+          if (record.application === 'applied') {
+            record.appliedRevision = capture.revision
+            if (hasExecutionTarget(requested)) record.verifiedAppliedRevision = capture.revision
+            else if (record.verifiedAppliedRevision === capture.revision) delete record.verifiedAppliedRevision
+          } else {
+            if (record.appliedRevision === capture.revision) delete record.appliedRevision
+            if (record.verifiedAppliedRevision === capture.revision) delete record.verifiedAppliedRevision
+          }
           delete record.code
         }
       }
@@ -779,6 +806,14 @@ export class ChatExecutionPreferences {
       await this.mutate(() => {
         const record = this.records.records[key('local', threadId)]
         if (!record) return
+        // Legacy applied rows are trusted only while their recorded readback still matches.
+        if (
+          record.application === 'applied' && record.appliedRevision === record.revision
+          && hasExecutionTarget(record.submittedSettings ?? record.override ?? {})
+          && executionSettingsMatch(record.submittedSettings ?? record.override ?? {}, record.effective ?? {})
+        ) {
+          record.verifiedAppliedRevision = record.revision
+        }
         record.nativeObservationUnknown = true
         record.nativeObservationFields = [...new Set([...(record.nativeObservationFields ?? []), ...fields])]
         const effective = { ...record.effective }
@@ -824,6 +859,12 @@ export class ChatExecutionPreferences {
     this.pendingObservations.set(threadId, version)
     this.unconfirmedObservations.add(threadId)
     const native = object(value)
+    const confirmation: Record<string, unknown> = {
+      ...native,
+      ...(native.sandboxPolicy === undefined ? {} : { sandbox: native.sandboxPolicy }),
+      ...(native.effort === undefined ? {} : { reasoningEffort: native.effort }),
+      ...(object(native.collaborationMode).mode ? { workMode: object(native.collaborationMode).mode } : {}),
+    }
     const unlock = await lockChatExecutionThread(this.input.file, 'local', threadId)
     try {
       await this.mutate(() => {
@@ -886,11 +927,14 @@ export class ChatExecutionPreferences {
           && !record.nativeObservationUnknown
           && executionSettingsMatch(
             record.submittedSettings ?? { ...record.pendingCreation, ...record.override },
-            effective,
+            confirmation,
           )
         ) {
           record.application = 'applied'
           record.appliedRevision = record.revision
+          if (hasExecutionTarget(record.submittedSettings ?? { ...record.pendingCreation, ...record.override })) {
+            record.verifiedAppliedRevision = record.revision
+          } else if (record.verifiedAppliedRevision === record.revision) delete record.verifiedAppliedRevision
           delete record.code
         }
       })

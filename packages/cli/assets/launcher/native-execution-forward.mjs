@@ -21,7 +21,8 @@ export async function forwardWithExecutionLease(chatControl, writeNative, run) {
       try {
         message = typeof value === 'string' ? JSON.parse(value) : value
       } catch { /* Preserve native non-JSON. */ }
-      const latePreparation = tracked && !pinned && ['thread/start', 'turn/start'].includes(message?.method)
+      const latePreparation = tracked && !pinned
+        && ['thread/start', 'thread/resume', 'turn/start'].includes(message?.method)
         && typeof chatControl.prepare === 'function' && typeof chatControl.pinQueue === 'function'
       let rejectedBeforeWrite = false
       try {

@@ -12,7 +12,7 @@ export function createAttachedExecutionControl(input: {
 }) {
   const captures = new Map<
     string,
-    { method: 'thread/start' | 'turn/start'; threadId?: string; release?: () => Promise<void> }
+    { method: 'thread/start' | 'thread/resume' | 'turn/start'; threadId?: string; release?: () => Promise<void> }
   >()
   const observations = new Map<string, Promise<unknown>>()
   const failedObservations = new Map<string, Record<string, unknown>>()
@@ -55,9 +55,12 @@ export function createAttachedExecutionControl(input: {
     if (!owner) {
       const result = await attachedExecutionWithoutOwner(input, value)
       const params = value.params && typeof value.params === 'object' ? value.params as Record<string, unknown> : {}
-      if (value.type === 'execution-prepare' && value.method === 'turn/start' && typeof params.threadId === 'string') {
+      if (
+        value.type === 'execution-prepare' && (value.method === 'turn/start' || value.method === 'thread/resume')
+        && typeof params.threadId === 'string'
+      ) {
         const captureId = `fallback-${randomUUID()}`
-        captures.set(captureId, { method: 'turn/start', threadId: params.threadId })
+        captures.set(captureId, { method: value.method, threadId: params.threadId })
         return { ...result as object, captureId }
       }
       if (value.type === 'execution-prepare' && value.method === 'thread/start') {

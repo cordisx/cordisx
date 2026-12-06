@@ -429,10 +429,13 @@ it.skipIf(!process.env.CORDISX_SESSION_NATIVE_TEST_EXECUTABLE).each([
         })
         if (['attached-bridged-socket-restart', 'attached-bridged-socket-restart-save'].includes(mode)) {
           restartSocketOwner = async () => {
+            const native = await app!.server.nativeRequest('thread/resume', { threadId }) as any
+            expect(native.sandbox).toMatchObject({ type: 'readOnly' })
+            expect(native.approvalPolicy).toBe('never')
             await ownerClient.nativeExecution({
               type: 'execution-observed',
               threadId,
-              settings: { sandboxPolicy: { type: 'readOnly' } },
+              settings: { sandboxPolicy: native.sandbox, approvalPolicy: native.approvalPolicy },
             })
             await sendOwner({ operation: 'stop' })
             if (service?.exitCode === null) await once(service, 'exit')
