@@ -42,7 +42,9 @@ export function literal(node: SyntaxNode | undefined): unknown {
 
 export function one<T>(values: readonly T[], capability: string): T {
   if (values.length !== 1) {
-    throw new Error(`Native capability ${capability}: expected one structure, found ${values.length}`)
+    throw Object.assign(new Error(`Native capability ${capability}: expected one structure, found ${values.length}`), {
+      code: 'NATIVE_RESOURCE_STRUCTURE_MISMATCH',
+    })
   }
   return values[0]!
 }

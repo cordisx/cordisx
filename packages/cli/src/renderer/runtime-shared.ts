@@ -289,6 +289,8 @@ export interface CordisXRuntimeMetadata {
   }[]
   /** Host-private. True only when managed native model requests have a safe routing path. */
   readonly nativeManagedModelRoutingAvailable?: boolean
+  /** Host analysis only. This observation grants no model or submission permissions. */
+  readonly nativeModelSelectionCompatibility?: 'unsupported'
   readonly channelCredentialBridgeToken?: string
   readonly channelActionsBridgeToken?: string
   readonly pluginLifecycleBridgeToken?: string

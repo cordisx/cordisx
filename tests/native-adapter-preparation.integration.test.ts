@@ -67,6 +67,37 @@ const state = (preferred: string[], rollback: string[] = []) => ({
 })
 
 it.skipIf(process.platform !== 'darwin')(
+  'distinguishes an unsupported prepared-input contract from an unreadable candidate without acquiring a lease',
+  async () => {
+    const f = await fixture()
+    const asset = path.join(f.root, 'source/webview/assets', path.basename(resources()[0]!.url))
+    const original = await readFile(asset, 'utf8')
+    const prepared = original.replace(
+      'requiresThreadReferences:false,input:prompt',
+      'requiresThreadReferences:false,...context.openingInput',
+    )
+    expect(prepared).not.toBe(original)
+    await writeFile(asset, prepared)
+    await createPackage(path.join(f.root, 'source'), path.join(f.contents, 'Resources/app.asar'))
+    const incompatible = startNativeAdapterPreparation(f.contents, f.cache, f.store)
+    await expect(incompatible.ready).rejects.toMatchObject({
+      code: 'unsupported',
+      message: expect.stringContaining('draft-request'),
+    })
+    expect(await incompatible.modelSelectionCompatibility).toBe('unsupported')
+    await incompatible.close()
+    const invalid = await candidate(f, 'throw new Error("cannot load")', 'load-failure')
+    await writePrivateJson(path.join(f.store, 'state.json'), state([invalid]))
+    const uncertain = startNativeAdapterPreparation(f.contents, f.cache, f.store)
+    await expect(uncertain.ready).rejects.toMatchObject({ code: 'analysis' })
+    expect(await uncertain.modelSelectionCompatibility).toBeUndefined()
+    await uncertain.close()
+    expect(await liveAdapterLeases(f.store)).toEqual([])
+    await expect(readdir(f.cache)).rejects.toMatchObject({ code: 'ENOENT' })
+  },
+)
+
+it.skipIf(process.platform !== 'darwin')(
   'runs a single source Worker, validates warm cache and fences original byte drift',
   async () => {
     const f = await fixture()

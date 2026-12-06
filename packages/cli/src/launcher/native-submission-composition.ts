@@ -127,6 +127,7 @@ export interface NativeSubmissionComposition {
   close(): Promise<void>
 }
 export interface NativeSubmissionBootstrap {
+  readonly modelSelectionCompatibility: Promise<'unsupported' | undefined>
   readonly environment: Readonly<Record<string, string>>
   bindLogicalFenceOwner(owner: import('./profile-logical-conversation-owner.js').ProfileLogicalConversationOwner): void
   complete(
@@ -136,12 +137,7 @@ export interface NativeSubmissionBootstrap {
   ): Promise<NativeSubmissionComposition>
   close(): Promise<void>
 }
-export class NativeSubmissionCompatibilityError extends Error {
-  constructor(cause: unknown) {
-    super(cause instanceof Error ? cause.message : String(cause), { cause })
-    this.name = 'NativeSubmissionCompatibilityError'
-  }
-}
+export { NativeSubmissionCompatibilityError } from './codex-adapter/preparation-error.js'
 export { nativeAppServerIntermediaryPath } from './native-cli-entry.js'
 
 export { createNativeSubmissionComposition } from './native-submission-convenience.js'
@@ -284,6 +280,7 @@ export async function prepareNativeSubmissionBootstrap(
   const environment = nativeSubmissionEnvironment({ nativeEntry, cli, node, control, agentModels, options, recovery })
   return {
     environment,
+    modelSelectionCompatibility: preparation.modelSelectionCompatibility,
     bindLogicalFenceOwner: owner => control.bindLogicalFenceOwner(owner),
     complete(activation, codexHome, completeOptions = {}) {
       if (closePromise !== undefined) return Promise.reject(new Error('Native submission bootstrap was closed'))

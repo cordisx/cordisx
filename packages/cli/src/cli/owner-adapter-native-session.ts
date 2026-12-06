@@ -53,6 +53,7 @@ export async function createOwnerAdapterNativeSession(input: {
   readonly homeDir: string
   readonly launch: Launch
   readonly context: ReturnType<typeof rendererAgentContext>
+  readonly modelSelectionCompatibility?: Promise<'unsupported' | undefined>
   readonly requireStableFingerprint?: string
   readonly publishFingerprint: (expected: string, next: string) => Promise<boolean>
   readonly onParticipant: (participant: OwnerAdapterCdpClient) => void
@@ -185,8 +186,11 @@ export async function createOwnerAdapterNativeSession(input: {
       stdout('[cordisx] service-backed plugin UI is unavailable for this connection')
     }
     input.ownerSignal.throwIfAborted()
+    const compatibility = await input.modelSelectionCompatibility
+    input.ownerSignal.throwIfAborted()
     management = createOwnerAdapterManagement(owner)
     renderer = await buildRendererComposition(composition, stdout, {
+      ...(compatibility === undefined ? {} : { nativeModelSelectionCompatibility: compatibility }),
       appId,
       profileId: selection.profileId,
       ownerPolicyVerification: { publicKey: owner.policyPublicKey, rendererId: owner.rendererId },
