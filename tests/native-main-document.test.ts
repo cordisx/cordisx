@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { nativeMainDocumentUrl } from '../packages/cli/src/launcher/native-main-document.js'
+import { nativeMainDocumentUrl } from '../packages/cli/src/native-main-document.js'
 
 describe('native main document identity', () => {
   it.each([

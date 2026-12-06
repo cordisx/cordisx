@@ -58,8 +58,9 @@ export async function harness(
   catalogReasoning?: Parameters<typeof CodexDesktopNativeModelProviderTransport.connect>[3],
   storage?: Storage,
   scopedComposer = false,
+  url = 'app://-/index.html',
 ) {
-  const dom = new JSDOM('<!doctype html><body></body>', { url: 'app://-/index.html' })
+  const dom = new JSDOM('<!doctype html><body></body>', { url })
   if (storage) Object.defineProperty(dom.window, 'localStorage', { configurable: true, value: storage })
   const control = composer(dom.window.document)
   const requests: Record<string, unknown>[] = []

@@ -1,4 +1,4 @@
-import { nativeMainDocumentUrl } from './native-main-document.js'
+import { nativeMainDocumentUrl } from '../native-main-document.js'
 import { randomUUID } from 'node:crypto'
 import { waitForInitialDocument } from './cdp-document-ready.js'
 import * as support from './cdp-installation-support.js'

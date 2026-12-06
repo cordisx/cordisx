@@ -1,6 +1,6 @@
 import type { NativeSubmissionCdpAuthority } from './native-submission-cdp-contract.js'
 export type { NativeSubmissionCdpAuthority } from './native-submission-cdp-contract.js'
-import { nativeMainDocumentUrl } from './native-main-document.js'
+import { nativeMainDocumentUrl } from '../native-main-document.js'
 import { createNativeTaskCreationReadiness } from './native-task-creation-readiness.js'
 import { traceNativeHostPrepare } from './native-send-host-diagnostics.js'
 import { desktopLogicalIdentity } from './desktop-logical-identity.js'

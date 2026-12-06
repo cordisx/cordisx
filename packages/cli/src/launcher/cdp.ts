@@ -1,4 +1,4 @@
-import { nativeMainDocumentUrl } from './native-main-document.js'
+import { nativeMainDocumentUrl } from '../native-main-document.js'
 import type { StartupCdpTransport } from './startup-cdp-transport.js'
 import { bindDiagnostic, diagnosticError, diagnosticRef } from '../diagnostics/context.js'
 import type { CordisXPluginActivationRecordV1 } from '../plugin-lifecycle-contracts.js'

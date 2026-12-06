@@ -224,8 +224,12 @@ export function locateNativeModelSelectionControl(trigger: HTMLElement): NativeM
     const model = props?.model
     const reasoningEffort = props?.reasoningEffort
     const selectModel = props?.onSelectModel
+    const unified = typeof props?.onSelectComplete === 'function'
+      && typeof props.onBeforeSelectModel === 'function'
+      && (props.onSelectDefault === undefined || typeof props.onSelectDefault === 'function')
     if (
-      props?.showReasoningEffortControls === true
+      (props?.showReasoningEffortControls === true
+        || props?.showReasoningEffortControls === undefined && unified)
       // Codex 26.1117 uses the same unified picker in advanced mode when the
       // selected model has fewer than two power choices. The owner callbacks
       // and model data remain identical in both modes.
@@ -238,10 +242,7 @@ export function locateNativeModelSelectionControl(trigger: HTMLElement): NativeM
       && Array.isArray(props.powerSelections)
       && typeof selectModel === 'function'
       && typeof props.onSelectModelOption === 'function'
-      && (typeof props.onSelectReasoningEffort === 'function'
-        || (typeof props.onSelectComplete === 'function'
-          && typeof props.onBeforeSelectModel === 'function'
-          && (props.onSelectDefault === undefined || typeof props.onSelectDefault === 'function')))
+      && (typeof props.onSelectReasoningEffort === 'function' || unified)
       && typeof props.onToggleMenuView === 'function'
     ) {
       const models = props.models
