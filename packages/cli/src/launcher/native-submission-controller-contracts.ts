@@ -47,6 +47,12 @@ export interface NativeSubmissionSelectionSnapshot {
 export interface NativeSubmissionSelectionAuthority {
   snapshot(scope: NativeSubmissionScope): NativeSubmissionSelectionSnapshot
   adoptScope(source: NativeSubmissionScope, target: NativeSubmissionScope): boolean
+  adoptCreated?(
+    source: NativeSubmissionScope,
+    target: NativeSubmissionScope,
+    revision: number,
+    selection: NativeProviderSelection,
+  ): boolean
   commitEffective(
     input: Readonly<{
       scope: NativeSubmissionScope

@@ -26,8 +26,7 @@ export async function prepareNativeEffectiveLocalOperation(input: {
   try {
     if (!options.readThreadProvider || !input.current()) return undefined
     const validate = async () =>
-      input.current()
-      && (source === 'openai' || options.providerSource?.(snapshot.effective.providerId) === source)
+      source === 'openai' || options.providerSource?.(snapshot.effective.providerId) === source
     let configOverrides: Readonly<Record<string, unknown>> = {}
     if (source === 'managed') {
       const managed = await options.credentials.prepare(snapshot.effective.providerId)
@@ -104,7 +103,7 @@ export function adoptLocalEffectiveDraft(
   boundScope: NativeSubmissionScope,
 ): boolean {
   return operation.localEffective !== true || operation.scope.threadId !== undefined
-    || selection.adoptScope(operation.scope, boundScope)
+    || selection.adoptCreated?.(operation.scope, boundScope, operation.selectionRevision, operation.pending) === true
 }
 
 /** Verify the thread and its managed service generation at the final write boundary. */

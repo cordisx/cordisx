@@ -49,7 +49,7 @@ import type {
 } from './native-submission-controller.js'
 import type { NativeProviderSelection } from '../renderer/native-provider-submission-policy.js'
 import { actionOf, record, scopeOf, selectionOf, text } from './native-submission-cdp-validation.js'
-import { key, projection, type State } from './native-submission-cdp-state.js'
+import { adoptCreatedEffective, key, projection, type State } from './native-submission-cdp-state.js'
 import type {
   ModelServicesReadResult,
   ModelServicesSaveRequest,
@@ -112,6 +112,9 @@ export function createNativeSubmissionCdpAuthority(options: {
   let controller: NativeSubmissionController | undefined
   let queueAuthority: NativeQueueCdpAuthority | undefined
   const selection: NativeSubmissionSelectionAuthority = {
+    adoptCreated(source, target, revision, selected) {
+      return adoptCreatedEffective(states, threadSelections, source, target, revision, selected)
+    },
     adoptScope(source, target) {
       if (key(source) === key(target)) return states.has(key(source))
       if (

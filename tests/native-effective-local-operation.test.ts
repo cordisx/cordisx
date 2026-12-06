@@ -67,6 +67,7 @@ it.each(['openai', 'config'] as const)(
     let documentIsCurrent = true
     const h = harness({
       scope: composerScope,
+      strictSnapshots: true,
       providerSource: () => 'config',
       readThreadProvider: async () => provider,
       captureDraftDocument: async () => 42,
