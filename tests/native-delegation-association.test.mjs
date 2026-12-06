@@ -48,9 +48,9 @@ test('association diagnostics identify the missing link without granting or logg
 })
 
 test('same-owner admission rechecks the exact live target and binding before a single write', async () => {
-  let provider = 'managed', model = 'model', generation = 'generation', live = true, owner = true
+  let provider = 'managed', model = 'model', generation = 'generation', live = true, owner = true, status = 'idle'
   const evidence = new NativeDelegationEvidence({
-    nativeCall: async () => ({ thread: { id: 'target', modelProvider: provider, model, status: { type: 'idle' } } }),
+    nativeCall: async () => ({ thread: { id: 'target', modelProvider: provider, model, status: { type: status } } }),
     remoteThreadGeneration: (target, selected) =>
       target === 'target' && selected === provider && live ? generation : undefined,
     controlCall: async (_method, value) =>
@@ -124,4 +124,9 @@ test('same-owner admission rechecks the exact live target and binding before a s
     false,
   )
   assert.equal(await evidence.claimSameOwner(undefined, 'target', 'turn/start'), false)
+  end()
+  start()
+  status = 'active'
+  const steer = await evidence.claimSameOwner(witness, 'target', 'turn/steer')
+  assert.equal(await steer(), true)
 })
