@@ -171,6 +171,72 @@ it.skipIf(!configuredCodex)('wires the production attached client to an isolated
         expect(after.filter(item => item.type === 'turn_context').map(item => item.payload.sandbox_policy.type))
           .toEqual(['read-only', 'danger-full-access', 'read-only'])
         expect(requests).toBe(3)
+        send({
+          id: 'legacy-thread',
+          method: 'thread/start',
+          params: {
+            cwd: root,
+            model: 'fixture-model',
+            modelProvider: 'fixture',
+            sandbox: 'danger-full-access',
+            approvalPolicy: 'never',
+          },
+        })
+        const legacyStarted = await read('legacy-thread')
+        expect(legacyStarted.error).toBeUndefined()
+        const legacyThread = legacyStarted.result.thread.id as string
+        send({
+          id: 'legacy-first',
+          method: 'turn/start',
+          params: {
+            threadId: legacyThread,
+            model: 'fixture-model',
+            input: [{ type: 'text', text: 'synthetic legacy initial', text_elements: [] }],
+          },
+        })
+        expect((await read('legacy-first')).error).toBeUndefined()
+        await vi.waitFor(() => expect(frames.filter(frame => frame.method === 'turn/completed')).toHaveLength(4), {
+          timeout: 15_000,
+        })
+        const seeded = once(service!, 'message')
+        service!.send!({ id: 'seed-legacy', operation: 'seed-legacy', threadId: legacyThread })
+        expect((await seeded)[0]).toMatchObject({ id: 'seed-legacy', result: true })
+        send({
+          id: 'legacy-resume',
+          method: 'thread/resume',
+          params: {
+            threadId: legacyThread,
+            sandbox: 'read-only',
+            approvalPolicy: 'on-request',
+            config: { sandbox_mode: 'danger-full-access', approval_policy: 'never' },
+          },
+        })
+        const resumed = await read('legacy-resume')
+        expect(resumed.error).toBeUndefined()
+        expect(resumed.result.approvalPolicy).toBe('never')
+        send({
+          id: 'legacy-turn',
+          method: 'turn/start',
+          params: {
+            threadId: legacyThread,
+            model: 'fixture-model',
+            input: [{ type: 'text', text: 'synthetic legacy', text_elements: [] }],
+          },
+        })
+        expect((await read('legacy-turn')).error).toBeUndefined()
+        await vi.waitFor(() => expect(frames.filter(frame => frame.method === 'turn/completed')).toHaveLength(5), {
+          timeout: 15_000,
+        })
+        send({ id: 'legacy-read', method: 'thread/read', params: { threadId: legacyThread, includeTurns: false } })
+        const legacy = await read('legacy-read')
+        const legacyRecords = (await readFile(legacy.result.thread.path, 'utf8')).trim().split('\n').map(line =>
+          JSON.parse(line)
+        )
+        expect(legacyRecords.filter(item => item.type === 'turn_context').at(-1)?.payload).toMatchObject({
+          sandbox_policy: { type: 'read-only' },
+          approval_policy: 'on-request',
+        })
+        expect(requests).toBe(5)
       },
     }
     const prepared = await prepareCliCommand(['run', 'codex', '--executable', desktop], runtime)

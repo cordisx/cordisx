@@ -4,7 +4,7 @@ import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { type CodexCreationSettings, parseCodexCreationSettings } from '../codex-creation-settings.js'
 import { loadHomeConfig, updateHomeConfigAtomic } from '../config/home-config.js'
-import { nativeExplicitExecution } from './chat-execution-native-explicit.js'
+import { legacyNarrowNativeResume, nativeExplicitExecution } from './chat-execution-native-explicit.js'
 import {
   lockChatExecutionCreation,
   lockChatExecutionStore,
@@ -437,8 +437,14 @@ export class ChatExecutionPreferences {
     if (!['thread/start', 'thread/resume', 'turn/start'].includes(method)) return { params }
     const threadId = typeof params.threadId === 'string' ? params.threadId : undefined
     const current = threadId === undefined ? undefined : this.read('local', threadId)
+    const persisted = threadId === undefined ? undefined : this.records.records[key('local', threadId)]
+    const legacyNarrow = method === 'thread/resume' && persisted?.application === 'applied'
+      && persisted.appliedRevision === persisted.revision && persisted.verifiedAppliedRevision !== persisted.revision
+      && !persisted.nativeObservationUnknown
+      && persisted.code !== 'NATIVE_EFFECT_UNCERTAIN'
+      && legacyNarrowNativeResume(persisted.override ?? {}, params)
     if (
-      ['turn/start', 'thread/resume'].includes(method) && current?.nativeObservationUnknown
+      !legacyNarrow && ['turn/start', 'thread/resume'].includes(method) && current?.nativeObservationUnknown
       && (current.application === 'saved' || current.application === 'submitted'
         || current.application === 'unknown' && current.verifiedAppliedRevision !== current.revision)
     ) {
@@ -456,7 +462,7 @@ export class ChatExecutionPreferences {
     }
     const defaults = method === 'thread/start' ? await this.defaults() : { revision: 0, settings: {} }
     const appliedOverride = ['turn/start', 'thread/resume'].includes(method) && current?.override
-      && (current.application === 'applied'
+      && (legacyNarrow || current.application === 'applied'
         || current.application === 'unknown' && current.nativeObservationUnknown
           && current.verifiedAppliedRevision === current.revision)
     const storedSettings: ChatExecutionSettings = method === 'thread/start'

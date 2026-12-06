@@ -157,6 +157,42 @@ it.skipIf(!executable)(
       await vi.waitFor(() => expect(requests).toBe(3), { timeout: 10_000 })
       await vi.waitFor(async () => expect((await contexts()).length).toBeGreaterThanOrEqual(3), { timeout: 10_000 })
       expect((await contexts()).at(-1)).toMatchObject({ approval_policy: 'on-request' })
+      await vi.waitFor(async () => {
+        const current = await app!.server.nativeRequest('thread/read', { threadId, includeTurns: false }) as any
+        expect(current.thread.status.type).toBe('idle')
+      }, { timeout: 10_000 })
+      await app.close()
+      app = undefined
+      await preferences.close()
+      await writeFile(
+        file,
+        JSON.stringify({
+          schema: 'cordisx.chat-execution-preferences/v1',
+          records: {
+            [JSON.stringify(['local', threadId])]: {
+              hostId: 'local',
+              threadId,
+              revision: 1,
+              defaultsRevision: 0,
+              capturedDefaults: {},
+              application: 'applied',
+              appliedRevision: 1,
+              override: { execution: 'full-access', approval: 'never' },
+              effective: { sandbox: { type: 'dangerFullAccess' }, approvalPolicy: 'never' },
+            },
+          },
+        }),
+      )
+      preferences = await ChatExecutionPreferences.open({ file, configPath, appId: 'codex', profileId: 'default' })
+      app = await launch()
+      const narrow = await app.server.nativeRequest('thread/resume', {
+        threadId,
+        sandbox: 'read-only',
+        approvalPolicy: 'on-request',
+        config: { sandbox_mode: 'danger-full-access', approval_policy: 'never' },
+      }) as any
+      expect(narrow.sandbox?.type).toBe('readOnly')
+      expect(narrow.approvalPolicy).toBe('on-request')
     } finally {
       await app?.close()
       await preferences.close()

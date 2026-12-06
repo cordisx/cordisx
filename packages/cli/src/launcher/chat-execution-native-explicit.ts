@@ -3,6 +3,20 @@ import { type ChatExecutionSettings, observedExecutionSettings } from '../chat-e
 const object = (value: unknown): Record<string, unknown> =>
   value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : {}
 
+/** A complete native resume can safely narrow an otherwise unverified legacy full-access policy. */
+export function legacyNarrowNativeResume(settings: ChatExecutionSettings, params: Record<string, unknown>): boolean {
+  if (params.permissions != null || params.sandbox !== 'read-only' || params.approvalPolicy !== 'on-request') {
+    return false
+  }
+  return Object.entries(settings).every(([key, value]) => {
+    if (value === undefined || value === 'inherit') return true
+    if (key === 'execution') return value === 'full-access'
+    if (key === 'networkAccess') return value === true
+    if (key === 'approval') return value === 'never'
+    return false
+  })
+}
+
 /** Remove only applied overrides explicitly replaced by the native request. */
 export function nativeExplicitExecution(
   settings: ChatExecutionSettings,

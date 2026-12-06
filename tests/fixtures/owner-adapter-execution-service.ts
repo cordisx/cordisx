@@ -1,4 +1,5 @@
 import path from 'node:path'
+import { readFile, writeFile } from 'node:fs/promises'
 import { ChatExecutionPreferences } from '../../packages/cli/src/launcher/chat-execution-preferences.js'
 import { nativeExecutionControl } from '../../packages/cli/src/launcher/native-execution-control.js'
 import { createOwnerAdapterNativeExecution } from '../../packages/cli/src/cli/owner-adapter-native-execution.js'
@@ -99,6 +100,23 @@ process.on('message', async (value: any) => {
     if (value.operation === 'read') {
       await preferences.refresh()
       result = preferences.read('local', value.threadId)
+    }
+    if (value.operation === 'seed-legacy' && fixtureMode === 'without-desktop-cdp') {
+      const document = JSON.parse(await readFile(file, 'utf8'))
+      document.records[JSON.stringify(['local', value.threadId])] = {
+        hostId: 'local',
+        threadId: value.threadId,
+        revision: 1,
+        defaultsRevision: 0,
+        capturedDefaults: {},
+        application: 'applied',
+        appliedRevision: 1,
+        override: { execution: 'full-access', approval: 'never' },
+        effective: { sandbox: { type: 'dangerFullAccess' }, approvalPolicy: 'never' },
+      }
+      await writeFile(file, JSON.stringify(document))
+      await preferences.refresh()
+      result = true
     }
     if (value.operation === 'stop') {
       await stop()

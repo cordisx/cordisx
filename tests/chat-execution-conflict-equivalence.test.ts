@@ -213,6 +213,107 @@ it.each([true, false])(
   },
 )
 
+it('preserves a complete, narrower native resume over an unverified legacy applied override', async () => {
+  const root = await mkdtemp(path.join(process.env.CORDISX_TEST_TEMP_ROOT ?? os.tmpdir(), 'cx-owner-legacy-native-'))
+  const configPath = path.join(root, 'config.json')
+  await ensureHomeConfig(configPath)
+  const file = path.join(root, 'apps', 'codex', 'profiles', 'default', 'chat-execution.json')
+  await mkdir(path.dirname(file), { recursive: true })
+  await writeFile(
+    file,
+    JSON.stringify({
+      schema: 'cordisx.chat-execution-preferences/v1',
+      records: {
+        [JSON.stringify(['local', 'fixture'])]: {
+          hostId: 'local',
+          threadId: 'fixture',
+          revision: 1,
+          defaultsRevision: 0,
+          capturedDefaults: {},
+          application: 'applied',
+          appliedRevision: 1,
+          override: { execution: 'full-access', approval: 'never' },
+          effective: { sandbox: { type: 'dangerFullAccess' }, approvalPolicy: 'never' },
+        },
+      },
+    }),
+  )
+  const preferences = await ChatExecutionPreferences.open({ file, configPath, appId: 'codex', profileId: 'default' })
+  try {
+    const native = { threadId: 'fixture', sandbox: 'read-only', approvalPolicy: 'on-request' }
+    const prepared = await preferences.prepare('thread/resume', native)
+    expect(prepared.params).toMatchObject(native)
+    await preferences.complete(prepared.captureId!, true, {
+      thread: { id: 'fixture' },
+      sandbox: { type: 'dangerFullAccess' },
+      approvalPolicy: 'never',
+    })
+    expect(preferences.read('local', 'fixture')).toMatchObject({
+      application: 'submitted',
+      override: { execution: 'read-only', approval: 'on-request' },
+    })
+    const next = await preferences.prepare('turn/start', { threadId: 'fixture' })
+    expect(next.params).toMatchObject({ sandboxPolicy: { type: 'readOnly' }, approvalPolicy: 'on-request' })
+    await preferences.abandon(next.captureId!)
+  } finally {
+    await preferences.close()
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+it.each(['missing-approval', 'unrestricted', 'offline-observation', 'new-saved'] as const)(
+  'keeps an ambiguous legacy/native execution conflict unconfirmed: %s',
+  async scenario => {
+    const root = await mkdtemp(
+      path.join(process.env.CORDISX_TEST_TEMP_ROOT ?? os.tmpdir(), 'cx-owner-legacy-negative-'),
+    )
+    const configPath = path.join(root, 'config.json')
+    await ensureHomeConfig(configPath)
+    const file = path.join(root, 'apps', 'codex', 'profiles', 'default', 'chat-execution.json')
+    await mkdir(path.dirname(file), { recursive: true })
+    await writeFile(
+      file,
+      JSON.stringify({
+        schema: 'cordisx.chat-execution-preferences/v1',
+        records: {
+          [JSON.stringify(['local', 'fixture'])]: {
+            hostId: 'local',
+            threadId: 'fixture',
+            revision: 1,
+            defaultsRevision: 0,
+            capturedDefaults: {},
+            application: scenario === 'new-saved' ? 'saved' : 'applied',
+            appliedRevision: 1,
+            override: { execution: 'full-access', approval: 'never' },
+            ...(scenario === 'offline-observation'
+              ? { nativeObservationUnknown: true, nativeObservationFields: ['sandbox', 'approvalPolicy'] }
+              : {}),
+          },
+        },
+      }),
+    )
+    const preferences = await ChatExecutionPreferences.open({ file, configPath, appId: 'codex', profileId: 'default' })
+    try {
+      const params = {
+        threadId: 'fixture',
+        sandbox: scenario === 'unrestricted' ? 'danger-full-access' : 'read-only',
+        ...(scenario === 'missing-approval' ? {} : { approvalPolicy: 'on-request' }),
+      }
+      if (scenario === 'new-saved') {
+        // A fresh Host save remains authoritative and must not be replaced by a stale native default.
+        const prepared = await preferences.prepare('thread/resume', params)
+        expect(prepared.params).toMatchObject({ sandbox: 'danger-full-access', approvalPolicy: 'never' })
+        await preferences.abandon(prepared.captureId!)
+      } else {
+        await expect(preferences.prepare('thread/resume', params)).rejects.toThrow('EXECUTION_STATE_UNCONFIRMED')
+      }
+    } finally {
+      await preferences.close()
+      await rm(root, { recursive: true, force: true })
+    }
+  },
+)
+
 it.each(['none', 'partial'] as const)(
   'does not verify a new settings revision from an old snapshot when the native receipt is %s',
   async receipt => {
