@@ -145,6 +145,15 @@ export type PluginManagementPermissionPlan =
   | DeferredPermissionPlan
 
 export type PluginManagementPluginRequest =
+  | {
+    readonly kind: 'plugin-plan-archive'
+    readonly action: 'install' | 'update'
+    readonly pluginId: string
+    readonly version: string
+    readonly canonicalSource: string
+    readonly integrity: string
+    readonly digest: string
+  }
   | { readonly kind: 'plugin-plan-local'; readonly sourceDirectory: string }
   | {
     readonly kind: 'plugin-plan-marketplace'
@@ -196,6 +205,7 @@ export type PluginManagementResult =
   }
   | {
     readonly status: 'applied'
+    readonly alreadyInstalled?: true
     readonly request: PluginManagementRequest
     readonly snapshot: PluginManagementSnapshot
     readonly pendingActivation: boolean
