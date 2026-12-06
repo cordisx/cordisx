@@ -61,6 +61,7 @@ export async function startNativeSubmissionControlServer(
   const delegatedCalls = new NativeDelegatedCalls()
   let delegatedScope: Parameters<NativeSubmissionControlServer['bindDelegatedScope']>[0] | undefined
   let unmarkedGuard: NativeUnmarkedProviderGuard | undefined
+  let unmarkedImageGuard: Parameters<NativeSubmissionControlServer['bindUnmarkedImageGuard']>[0] | undefined
   let controller: NativeSubmissionController | undefined
   const queueControl = nativeQueueControl()
   let taskRouting: NativeAgentTaskRouting | undefined
@@ -444,11 +445,13 @@ export async function startNativeSubmissionControlServer(
           !authenticated || value.type !== 'unmarked-provider' && !peerReady || active >= 32
           || (value.threadId !== undefined && !valid(value.threadId))
           || (value.providerId !== undefined && !valid(value.providerId, 128))
+          || (value.model !== undefined && !valid(value.model, 512))
+          || (value.hasImage !== undefined && typeof value.hasImage !== 'boolean')
         ) throw new Error('Control unavailable')
         active++
         activeIds.add(value.id)
         try {
-          const allowed = value.type === 'direct-steer-scope'
+          let allowed: boolean | string | undefined = value.type === 'direct-steer-scope'
             ? valid(value.threadId, 512) && valid(value.providerId, 128)
               && (value.model === undefined || valid(value.model, 512))
               && valid(value.turn, 512) && await directSteerScope?.({
@@ -473,6 +476,14 @@ export async function startNativeSubmissionControlServer(
               ...(typeof value.threadId === 'string' ? { threadId: value.threadId } : {}),
               ...(typeof value.providerId === 'string' ? { providerId: value.providerId } : {}),
             }) ?? true
+          if (value.type === 'unmarked-provider' && allowed === true && value.hasImage === true) {
+            const imageAllowed = await unmarkedImageGuard?.({
+              ...(typeof value.threadId === 'string' ? { threadId: value.threadId } : {}),
+              ...(typeof value.providerId === 'string' ? { providerId: value.providerId } : {}),
+              ...(typeof value.model === 'string' ? { model: value.model } : {}),
+            }) ?? false
+            if (!imageAllowed) allowed = 'image-unavailable'
+          }
           const current = value.type !== 'delegated-scope' || value.checkRef === undefined
             || delegatedCalls.current(value)
           await write(socket, { id: value.id, ok: true, value: current && allowed })
@@ -956,6 +967,10 @@ export async function startNativeSubmissionControlServer(
     },
     bindUnmarkedProviderGuard(value: NativeUnmarkedProviderGuard) {
       unmarkedGuard = value
+    },
+    bindUnmarkedImageGuard(value: NonNullable<typeof unmarkedImageGuard>) {
+      if (unmarkedImageGuard) throw new Error('Image guard already bound')
+      unmarkedImageGuard = value
     },
     bindSourceConfigurationReader(value: NonNullable<typeof sourceConfiguration>) {
       if (sourceConfiguration) throw new Error('Source configuration reader already bound')

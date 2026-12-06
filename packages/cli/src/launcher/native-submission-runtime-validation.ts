@@ -46,6 +46,18 @@ export function validNativeOperationSelection(
   }
 }
 
+/** Validate image capability without treating an unknown declaration as a refusal. */
+export async function validReservedNativeImage(input: {
+  hasImage: boolean | undefined
+  selection: NativeProviderSelection
+  validate: ((selection: NativeProviderSelection) => Promise<boolean>) | undefined
+  stillCurrent(): Promise<boolean>
+}): Promise<true | false | 'image-unavailable'> {
+  if (!input.hasImage) return true
+  if (!(await input.validate?.(input.selection).catch(() => false) ?? false)) return 'image-unavailable'
+  return await input.stillCurrent()
+}
+
 export async function validNativeSubmissionSelection(
   options: Pick<NativeSubmissionControllerOptions, 'startup' | 'validateSelection'>,
   selection: NativeProviderSelection,

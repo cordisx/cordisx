@@ -508,6 +508,7 @@ export class NativeQueueAuthority {
     requestId,
     kind = 'queue',
     expectedTurnId,
+    hasImage = false,
   }) {
     this.#checkOpen()
     if (
@@ -517,6 +518,7 @@ export class NativeQueueAuthority {
       || newlinePayloadDigest !== undefined && (typeof newlinePayloadDigest !== 'string'
           || !HASH.test(newlinePayloadDigest))
       || (kind === 'steer' ? !opaque(expectedTurnId) : expectedTurnId !== undefined)
+      || typeof hasImage !== 'boolean'
     ) throw unavailable()
     const key = requestKey(requestId)
     if (this.#reservations.has(key) || this.#reserving.has(key)) throw unavailable()
@@ -563,6 +565,7 @@ export class NativeQueueAuthority {
         queueId,
         payloadDigest: record.payloadDigest,
         picked,
+        hasImage,
         owner: currentOwner,
         serviceFingerprint: record.serviceFingerprint,
         kind,
@@ -622,6 +625,12 @@ export class NativeQueueAuthority {
         entry.turnHash,
       )
       this.#current(entry)
+      const imageBeforeClaim = !entry.hasImage || await this.#deps.validateImage?.(entry.picked) === true
+      this.#current(entry)
+      if (!imageBeforeClaim) {
+        await this.complete(requestId)
+        return 'image-unavailable'
+      }
       const claimed = await this.#ledger.claim({
         ticket: entry.ticket,
         threadId: entry.threadId,
@@ -650,6 +659,27 @@ export class NativeQueueAuthority {
         entry.turnHash,
       )
       this.#current(entry)
+      const imageAfterClaim = !entry.hasImage || await this.#deps.validateImage?.(entry.picked) === true
+      this.#current(entry)
+      if (!imageAfterClaim) {
+        entry.status = 'authorized'
+        if (!await this.abandonUnsent(requestId, entry.claimId)) throw unavailable()
+        return 'image-unavailable'
+      }
+      if (entry.hasImage) {
+        await this.#validateLease(entry.lease, entry.picked, entry.owner, entry.serviceFingerprint)
+        this.#current(entry)
+        await this.#checkReplay(
+          entry.threadId,
+          entry.picked,
+          entry.owner,
+          entry.ticketExpiresAt,
+          entry.serviceFingerprint,
+          entry.kind,
+          entry.turnHash,
+        )
+        this.#current(entry)
+      }
       entry.status = 'authorized'
       return true
     } catch (error) {

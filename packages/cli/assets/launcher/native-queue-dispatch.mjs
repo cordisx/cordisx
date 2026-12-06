@@ -54,6 +54,7 @@ export async function dispatchNativeQueue(message, ports) {
         || original.queueId !== parsed.queueId || original.payloadDigest !== parsed.payloadDigest
         || original.newlinePayloadDigest !== parsed.newlinePayloadDigest
         || original.contextDigest !== parsed.contextDigest
+        || original.hasImage !== parsed.hasImage
         || original.kind !== parsed.kind || original.expectedTurnId !== parsed.expectedTurnId
       ) throw new Error('Queued request changed during preparation')
     }
@@ -63,6 +64,7 @@ export async function dispatchNativeQueue(message, ports) {
   }
   if (!parsed.marked) return false
   let gate, abandonToken, reserved = false, authorizationStarted = false, authorized = false, attempted = false
+  let imageUnavailable = false
   let pinned = false
   try {
     if (ports.desktopCalls.has(message.id) || ports.desktopCalls.size >= 128) throw new Error('Queue request busy')
@@ -75,6 +77,7 @@ export async function dispatchNativeQueue(message, ports) {
       contextDigest: parsed.contextDigest,
       ...(parsed.newlinePayloadDigest === undefined ? {} : { newlinePayloadDigest: parsed.newlinePayloadDigest }),
       requestId: message.id,
+      ...(parsed.hasImage === true ? { hasImage: true } : {}),
       ...(parsed.kind === 'steer' ? { kind: 'steer', expectedTurnId: parsed.expectedTurnId } : {}),
     })
     reserved = true
@@ -95,7 +98,9 @@ export async function dispatchNativeQueue(message, ports) {
     else delete params.responsesapiClientMetadata
     if (parsed.kind === 'queue') params.model = prepared.selection.model
     authorizationStarted = true
-    if (await ports.controlCall('queue-authorize', { requestId: message.id }) !== true) {
+    const authorization = await ports.controlCall('queue-authorize', { requestId: message.id })
+    imageUnavailable = authorization === 'image-unavailable'
+    if (authorization !== true) {
       throw new Error('Queued authorization unavailable')
     }
     authorized = true
@@ -121,8 +126,12 @@ export async function dispatchNativeQueue(message, ports) {
       const released = !attempted && authorized && abandonToken !== undefined
         ? await ports.controlCall('queue-abandon', { requestId: message.id, abandonToken }).catch(() => false)
         : false
-      releaseUncertain = !attempted && authorizationStarted && released !== true
+      releaseUncertain = !attempted && authorizationStarted && !imageUnavailable && released !== true
       if (released !== true) await ports.controlCall('queue-complete', { requestId: message.id }).catch(() => undefined)
+    }
+    if (imageUnavailable) {
+      await ports.reject('Queued image message was not sent.', 'CX-SEND-IMAGE')
+      return true
     }
     await ports.reject(
       attempted

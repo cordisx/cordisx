@@ -61,6 +61,8 @@ export interface NativeQueueAuthorityDependencies<Scope, Lease> {
     owner: NativeQueueOwner
     serviceFingerprint: string
   }): MaybePromise<boolean>
+  /** Check the exact selected route against its current, authoritative model catalog. */
+  validateImage?(selection: NativeQueueReplaySelection): MaybePromise<boolean>
   onDisposeError?(error: Error): void
 }
 
@@ -114,9 +116,10 @@ export class NativeQueueAuthority<Scope, Lease extends { serviceFingerprint: str
     readonly requestId: string | number
     readonly kind?: 'queue' | 'steer'
     readonly expectedTurnId?: string
+    readonly hasImage?: boolean
   }): Promise<{ selection: NativeQueueReplaySelection; abandonToken: string; stripFinalNewline?: true }>
   /** A true result is only valid for the immediate dispatch of this request. */
-  authorize(requestId: string | number): Promise<boolean>
+  authorize(requestId: string | number): Promise<boolean | 'image-unavailable'>
   /** Only the authenticated intermediary may attest that it attempted no native write. */
   abandonUnsent(requestId: string | number, abandonToken: string): Promise<boolean>
   complete(requestId: string | number): Promise<void>

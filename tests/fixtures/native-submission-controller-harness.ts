@@ -47,6 +47,7 @@ export function harness(input: {
   readThreadProvider?: (threadId: string) => Promise<string | undefined>
   providerSource?: (providerId: string) => 'managed' | 'config' | 'remote' | undefined
   validateSelection?: (selection: { providerId: string; model: string }) => Promise<boolean>
+  validateImageSelection?: (selection: { providerId: string; model: string }) => Promise<boolean>
   logicalTurns?:
     import('../../packages/cli/src/launcher/native-submission-controller.js').NativeSubmissionControllerOptions[
       'logicalTurns'
@@ -174,6 +175,7 @@ export function harness(input: {
       ? {}
       : { readManagedIdentity: input.readManagedIdentity }),
     ...(input.validateSelection === undefined ? {} : { validateSelection: input.validateSelection }),
+    ...(input.validateImageSelection === undefined ? {} : { validateImageSelection: input.validateImageSelection }),
     operationTtlMs: 100,
     now: input.now,
     createId: () => `opaque-operation-${String(++id).padStart(4, '0')}`,

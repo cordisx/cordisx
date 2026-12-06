@@ -49,6 +49,23 @@ function fixture() {
 }
 
 describe('queued native dispatch', () => {
+  it('passes image presence to the authorized queue route and reports a known non-dispatch', async () => {
+    const f = fixture()
+    const message = request()
+    message.params.input[0]!.text = '\n# Files mentioned by the user:\n\n## My request:\nhello\n'
+    message.params.input.push({ type: 'localImage', path: '/synthetic/image.png' } as never)
+    f.controlCall.mockImplementation(async kind =>
+      kind === 'queue-reserve'
+        ? { selection: { threadId: 'thread', providerId: 'provider', model: 'model' }, abandonToken: 'b'.repeat(43) }
+        : kind === 'queue-authorize'
+        ? 'image-unavailable'
+        : true
+    )
+    expect(await dispatchNativeQueue(message, f)).toBe(true)
+    expect(f.controlCall).toHaveBeenCalledWith('queue-reserve', expect.objectContaining({ hasImage: true }))
+    expect(f.forwardNative).not.toHaveBeenCalled()
+    expect(f.reject).toHaveBeenCalledWith(expect.stringContaining('was not sent'), 'CX-SEND-IMAGE')
+  })
   it('fences concurrent thread writes and allows only its reserved request through', () => {
     const f = fixture()
     const token = f.gate.begin('thread')

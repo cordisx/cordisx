@@ -23,6 +23,7 @@ export function nativeRemoteQueueComposition(input: {
   readonly controller: NativeSubmissionController
   readonly source: (id: string) => string | undefined
   readonly validate: (selection: NativeProviderSelection) => Promise<boolean>
+  readonly validateImage: (selection: NativeProviderSelection) => Promise<boolean>
 }) {
   const { remote, cdp, control } = input
   const sameOwner = (left: { id: string; generation: string } | undefined, right: { id: string; generation: string }) =>
@@ -65,6 +66,7 @@ export function nativeRemoteQueueComposition(input: {
       },
       validateLease: ({ lease }, { selection, owner }) =>
         sameOwner(remote.queueOwner(selection), owner) && lease.validate(),
+      validateImage: selection => input.validateImage(selection),
       disposeLease: ({ lease }) => lease.dispose(),
       async readThread(threadId) {
         const value = await control.nativeRequest('thread/read', { threadId, includeTurns: false }) as {

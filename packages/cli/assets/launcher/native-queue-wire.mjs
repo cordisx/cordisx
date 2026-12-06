@@ -119,6 +119,7 @@ export function inspectNativeQueueWire(message) {
     token,
     threadId: params.threadId,
     queueId: params.clientUserMessageId,
+    ...(imagePaths.length > 0 || visualInput.length > 0 ? { hasImage: true } : {}),
     payloadDigest: createHash('sha256').update(canonical).digest('hex'),
     ...(withoutFinalNewline === undefined ? {} : {
       newlinePayloadDigest: createHash('sha256').update(withoutFinalNewline).digest('hex'),

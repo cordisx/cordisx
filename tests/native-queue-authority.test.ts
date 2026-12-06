@@ -30,6 +30,7 @@ function fixture() {
     catalog: true,
     replay: true,
     validLease: true,
+    imageAllowed: true,
     serviceFingerprint: 'c'.repeat(64),
     serial: 0,
     disposed: [] as number[],
@@ -69,6 +70,7 @@ function fixture() {
       await state.beforeReplay?.()
       return state.replay
     },
+    validateImage: async () => state.imageAllowed,
     onDisposeError: () => {
       state.cleanupReports++
     },
@@ -154,6 +156,32 @@ describe('native queue authority', () => {
         },
       ),
     ).resolves.toHaveProperty('ticket')
+    await authority.close()
+  })
+
+  it('refuses a queued image if the selected model becomes explicitly unsupported before dispatch', async () => {
+    const { state, create } = fixture()
+    const authority = create()
+    const { ticket } = await issue(authority)
+    await authority.reserve({ ...reservation(ticket), hasImage: true })
+    state.imageAllowed = false
+    expect(await authority.authorize('request-1')).toBe('image-unavailable')
+    state.imageAllowed = true
+    await authority.reserve({ ...reservation(ticket, 'request-2'), hasImage: true })
+    expect(await authority.authorize('request-2')).toBe(true)
+    await authority.close()
+  })
+  it('releases an unissued queue claim if image support changes during authorization', async () => {
+    const { dependencies, create } = fixture()
+    dependencies.validateImage = vi.fn().mockResolvedValueOnce(true).mockResolvedValueOnce(false).mockResolvedValue(
+      true,
+    )
+    const authority = create()
+    const { ticket } = await issue(authority)
+    await authority.reserve({ ...reservation(ticket), hasImage: true })
+    expect(await authority.authorize('request-1')).toBe('image-unavailable')
+    await authority.reserve({ ...reservation(ticket, 'request-2'), hasImage: true })
+    expect(await authority.authorize('request-2')).toBe(true)
     await authority.close()
   })
   it('checks the service and thread concurrently while retaining the final scope check', async () => {

@@ -49,6 +49,8 @@ export class NativeAgentTaskRouting {
       reasoningExplicit?: boolean
       fastExplicit?: boolean
     }) => Promise<boolean> = async () => true,
+    private readonly validateImage: (selection: { providerId: string; model: string }) => Promise<boolean> = async () =>
+      false,
   ) {}
 
   async prepare(
@@ -128,13 +130,21 @@ export class NativeAgentTaskRouting {
     }
   }
 
-  async authorize(token: string, requestId: string | number): Promise<boolean | undefined> {
+  async authorize(
+    token: string,
+    requestId: string | number,
+    hasImage = false,
+  ): Promise<boolean | 'image-unavailable' | undefined> {
     const route = this.routes.get(token)
     if (!route) return undefined
     if (this.closed) return false
     if (
       route.requestId !== requestId || route.phase === 'uncertain' || route.authorized || !await this.validate(route)
     ) return false
+    if (hasImage && !await this.validateImage(route).catch(() => false)) return 'image-unavailable'
+    if (this.closed || this.routes.get(token) !== route || route.requestId !== requestId || route.authorized) {
+      return false
+    }
     route.authorized = true
     return true
   }

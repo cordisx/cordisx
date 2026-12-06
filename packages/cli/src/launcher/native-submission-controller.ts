@@ -26,6 +26,7 @@ import {
   validNativePendingSelection,
   validNativeSubmissionLease,
   validNativeSubmissionSelection,
+  validReservedNativeImage,
 } from './native-submission-runtime-validation.js'
 
 import {
@@ -731,6 +732,20 @@ export function createNativeSubmissionController(
       ) {
         await releaseOperation(operation)
         return false
+      }
+      const image = await validReservedNativeImage({
+        hasImage: request.hasImage,
+        selection: operation.pending,
+        validate: options.validateImageSelection,
+        stillCurrent: async () =>
+          await validateLease(operation.credential) && await revalidateOperationRuntime(operation, currentScope, true)
+          && !disposed && operation.expiresAt > now()
+          && operations.get(operation.token) === operation && operation.state === 'reserved'
+          && operation.request?.key === markedRequestKey && revalidateOperationSelection(operation, currentScope),
+      })
+      if (image !== true) {
+        await releaseOperation(operation)
+        return image
       }
       operation.state = 'consumed'
       return true

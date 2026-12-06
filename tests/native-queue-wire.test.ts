@@ -192,6 +192,7 @@ describe('queued native request boundary', () => {
     expect(inspectNativeQueueWire(request)).toMatchObject({
       payloadDigest: binding!.payloadDigest,
       contextDigest: binding!.contextDigest,
+      hasImage: true,
     })
     const changed = structuredClone(request)
     Object.assign(changed.params.input[1]!, { path: '/test/other.png' })

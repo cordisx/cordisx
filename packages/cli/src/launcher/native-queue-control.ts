@@ -34,6 +34,7 @@ export function nativeQueueControl(): NativeQueueControl {
         value.type !== 'queue-reserve' || typeof value.ticket !== 'string' || typeof value.threadId !== 'string'
         || typeof value.queueId !== 'string' || typeof value.payloadDigest !== 'string'
         || typeof value.contextDigest !== 'string'
+        || value.hasImage !== undefined && typeof value.hasImage !== 'boolean'
         || value.newlinePayloadDigest !== undefined && typeof value.newlinePayloadDigest !== 'string'
         || value.kind !== undefined && value.kind !== 'steer'
         || value.kind === 'steer' && typeof value.expectedTurnId !== 'string'
@@ -47,6 +48,7 @@ export function nativeQueueControl(): NativeQueueControl {
         contextDigest: value.contextDigest,
         ...(typeof value.newlinePayloadDigest === 'string' ? { newlinePayloadDigest: value.newlinePayloadDigest } : {}),
         requestId,
+        ...(value.hasImage === true ? { hasImage: true } : {}),
         ...(value.kind === 'steer' ? { kind: 'steer' as const, expectedTurnId: value.expectedTurnId as string } : {}),
       })
     },

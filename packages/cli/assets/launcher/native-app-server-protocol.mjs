@@ -1,5 +1,6 @@
 import { NativeDelegationEvidence } from './native-delegation-evidence.mjs'
 import { prepareDirectDesktopSteer, settleDirectDesktopSteer } from './native-direct-steer.mjs'
+import { nativeImageRequestInfo } from './native-image-wire.mjs'
 import { spawn } from 'node:child_process'
 import net from 'node:net'
 import { randomUUID } from 'node:crypto'
@@ -403,7 +404,11 @@ async function forwardPrepared(line, tracking) {
             desktopCalls,
             tracking,
             forwardNative,
-            reject: text => write(process.stdout, { id: message.id, error: { code: -32000, message: text } }),
+            reject: (text, code) =>
+              write(process.stdout, {
+                id: message.id,
+                error: code ? nativeAdmissionError(code) : { code: -32000, message: text },
+              }),
           }),
         ),
     )
@@ -419,6 +424,11 @@ async function forwardPrepared(line, tracking) {
     }
     let directSteer
     if (queueWrite || ['thread/start', 'turn/start', 'turn/steer', 'turn/addUserMessage'].includes(message?.method)) {
+      const image = nativeImageRequestInfo(params)
+      if (image.conflictingModels) {
+        await write(process.stdout, { id: message.id, error: nativeAdmissionError('CX-SEND-IMAGE') })
+        return
+      }
       const allowed = await turnDiagnostics.measure(
         message,
         'unmarked-provider',
@@ -430,6 +440,8 @@ async function forwardPrepared(line, tracking) {
               : typeof params?.config?.model_provider === 'string'
               ? { providerId: params.config.model_provider }
               : {}),
+            ...(image.model === undefined ? {} : { model: image.model }),
+            ...(image.hasImage ? { hasImage: true } : {}),
           }),
       ).catch(() => 'provider-unavailable')
       const admissionError = unmarkedAdmissionError(allowed)
@@ -587,12 +599,16 @@ async function forwardPrepared(line, tracking) {
     if (dispatch?.kind === 'logical-turn' && message.method === 'turn/start' && typeof params.threadId === 'string') {
       admitted = true
       logicalTurn = true
-      await forwardLogicalTurn(message, params, config, token, {
+      const forwarded = await forwardLogicalTurn(message, params, config, token, {
         controlCall,
         desktopCalls,
         writeNative: forwardNative,
         transform: value => withStableComputerUseCli(value, nativeCliEntry, executable),
       })
+      if (forwarded === false) {
+        await controlCall('complete', { token, requestId: message.id, succeeded: false }).catch(() => undefined)
+        await write(process.stdout, { id: message.id, error: nativeAdmissionError('CX-SEND-IMAGE') })
+      }
       return
     }
     if (
@@ -614,8 +630,18 @@ async function forwardPrepared(line, tracking) {
     const authorized = await turnDiagnostics.measure(
       message,
       'authorize',
-      () => controlCall('authorize', { token, requestId: message.id }),
+      () =>
+        controlCall('authorize', {
+          token,
+          requestId: message.id,
+          ...(nativeImageRequestInfo(params).hasImage ? { hasImage: true } : {}),
+        }),
     )
+    if (authorized === 'image-unavailable') {
+      await controlCall('complete', { token, requestId: message.id, succeeded: false }).catch(() => undefined)
+      await write(process.stdout, { id: message.id, error: nativeAdmissionError('CX-SEND-IMAGE') })
+      return
+    }
     if (authorized !== true) throw new Error('Managed request authorization expired')
     if (message.method === 'turn/start' && dispatch.agentTask && dispatch.providerId !== 'openai') {
       normalizeNativeTaskFirstTurn(params)

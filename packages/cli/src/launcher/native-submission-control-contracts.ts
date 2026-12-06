@@ -72,6 +72,9 @@ export interface NativeSubmissionControlServer {
     ) => Promise<string | undefined>,
   ): void
   bindUnmarkedProviderGuard(guard: NativeUnmarkedProviderGuard): void
+  bindUnmarkedImageGuard(
+    guard: (input: { threadId?: string; providerId?: string; model?: string }) => Promise<boolean>,
+  ): void
   bindController(controller: NativeSubmissionController): void
   bindQueueAuthority: NativeQueueControl['bind']
   bindTaskRouting(routing: NativeAgentTaskRouting): void
