@@ -136,40 +136,52 @@ describe('native send selection races', () => {
     expect(await send).toEqual({ allow: true, operationToken: token })
     expect(h.channel.submissionCancel).not.toHaveBeenCalled()
   })
-  it('synchronizes a stale native model internally before sending the Host selection once', async () => {
+  it('keeps the Host-bound model when the native control initially reports a stale value', async () => {
     const h = await harness(false, true)
     const scopeNow = { ...scope, threadId: 'thread-1' }
-    const intended = { providerId: 'a', model: 'a-model' }
     h.setAuthority({ scope: scopeNow, idle: true, effective: { providerId: 'a', model: 'stale-model' } })
     h.synchronizeEffective.mockClear()
-    h.synchronizeEffective.mockImplementationOnce(async selected => {
-      h.setAuthority({ scope: scopeNow, idle: true, effective: selected })
-    })
-    const send = h.client.submitHook(descriptor)
-    expect(await send).toEqual({ allow: true })
-    expect(h.synchronizeEffective).toHaveBeenCalledExactlyOnceWith(intended)
+    h.channel.submissionPrepare.mockResolvedValueOnce({ status: 'allow-original', operationToken: token })
+    expect(
+      await h.client.submitHook({
+        ...descriptor,
+        target: 'local',
+        thread: 'thread-1',
+        followUp: 'local',
+        followUpThread: 'thread-1',
+      }),
+    ).toEqual({ allow: true, operationToken: token })
+    expect(h.synchronizeEffective).not.toHaveBeenCalled()
     expect(h.channel.submissionPrepare).toHaveBeenCalledOnce()
     expect(h.notice).not.toHaveBeenCalled()
   })
 
-  it('does not send the old model if the user chooses another while stale state is being synchronized', async () => {
+  it('cancels the old Host token if the user chooses another model while preparation is pending', async () => {
     const h = await harness(false, true)
     const scopeNow = { ...scope, threadId: 'thread-1' }
     h.setAuthority({ scope: scopeNow, idle: true, effective: { providerId: 'a', model: 'stale-model' } })
-    const synchronization = deferred<void>()
+    const preparation = deferred<Awaited<ReturnType<NativeProviderSelectionCommandChannel['submissionPrepare']>>>()
+    h.channel.submissionPrepare.mockReturnValueOnce(preparation.promise)
     h.synchronizeEffective.mockClear()
-    h.synchronizeEffective.mockImplementationOnce(async () => await synchronization.promise)
-    const send = h.client.submitHook(descriptor)
-    await vi.waitFor(() => expect(h.synchronizeEffective).toHaveBeenCalledOnce())
+    const send = h.client.submitHook({
+      ...descriptor,
+      target: 'local',
+      thread: 'thread-1',
+      followUp: 'local',
+      followUpThread: 'thread-1',
+    })
+    await vi.waitFor(() => expect(h.channel.submissionPrepare).toHaveBeenCalledOnce())
     h.setProjection({ available: true, revision: 3, effective: { providerId: 'a', model: 'new-model' } })
     h.setAuthority({ scope: scopeNow, idle: true, effective: { providerId: 'a', model: 'new-model' } })
     await h.client.refresh()
-    synchronization.resolve()
+    preparation.resolve({ status: 'allow-original', operationToken: token })
     expect(await send).toEqual({ allow: false })
-    expect(h.channel.submissionPrepare).not.toHaveBeenCalled()
+    expect(h.channel.submissionCancel).toHaveBeenCalledWith({ scope: scopeNow, id: token })
+    expect(h.synchronizeEffective).not.toHaveBeenCalled()
     expect(h.client.snapshot().effective).toEqual({ providerId: 'a', model: 'new-model' })
   })
-  it('does not restore an old model over a newer native user choice while a real synchronizer is pending', async () => {
+
+  it('never invokes the unsafe native setter or dispatches the old token after a direct model choice', async () => {
     const h = await harness(false, true)
     const currentScope = { ...scope, threadId: 'thread-1' }
     let nativeModel = 'stale-model'
@@ -180,13 +192,11 @@ describe('native send selection races', () => {
         effective: { providerId: 'a', model: nativeModel },
       })
     update()
-    const finishNativeSetter = deferred<void>()
     const control = {
       get model() {
         return nativeModel
       },
       selectModel: vi.fn(async (model: string) => {
-        await finishNativeSetter.promise
         nativeModel = model
         update()
       }),
@@ -203,13 +213,22 @@ describe('native send selection races', () => {
         assertCurrent: () => {},
       })
     })
-    const send = h.client.submitHook(descriptor)
-    await vi.waitFor(() => expect(control.selectModel).toHaveBeenCalledOnce())
+    const preparation = deferred<Awaited<ReturnType<NativeProviderSelectionCommandChannel['submissionPrepare']>>>()
+    h.channel.submissionPrepare.mockReturnValueOnce(preparation.promise)
+    const send = h.client.submitHook({
+      ...descriptor,
+      target: 'local',
+      thread: 'thread-1',
+      followUp: 'local',
+      followUpThread: 'thread-1',
+    })
+    await vi.waitFor(() => expect(h.channel.submissionPrepare).toHaveBeenCalledOnce())
     nativeModel = 'user-new-model'
     update()
-    finishNativeSetter.resolve()
-    await send
+    preparation.resolve({ status: 'allow-original', operationToken: token })
+    expect(await send).toEqual({ allow: false })
     expect(nativeModel).toBe('user-new-model')
-    expect(h.channel.submissionPrepare).not.toHaveBeenCalled()
+    expect(control.selectModel).not.toHaveBeenCalled()
+    expect(h.channel.submissionCancel).toHaveBeenCalledWith({ scope: currentScope, id: token })
   })
 })
