@@ -3,7 +3,7 @@ import { HELP } from '../packages/cli/src/cli/help.js'
 import { CordisXCliParseError, parseCordisXCli } from '../packages/cli/src/cli/parse.js'
 
 describe('parseCordisXCli', () => {
-  it('accepts a conversation filter only for non-following App logs', () => {
+  it('accepts a conversation filter only for non-following App or service logs', () => {
     expect(parseCordisXCli(['logs', '--thread', 'thread-id', '--json'])).toMatchObject({
       action: 'logs',
       thread: 'thread-id',
@@ -13,9 +13,11 @@ describe('parseCordisXCli', () => {
     expect(() => parseCordisXCli(['logs', '--thread', 'thread-id', '--follow'])).toThrow(
       '--thread supports cordisx logs',
     )
-    expect(() => parseCordisXCli(['logs', '--mode', 'service', '--thread', 'thread-id'])).toThrow(
-      '--thread supports cordisx logs',
-    )
+    expect(parseCordisXCli(['logs', '--mode', 'service', '--thread', 'thread-id'])).toMatchObject({
+      action: 'logs',
+      mode: 'service',
+      thread: 'thread-id',
+    })
     expect(() => parseCordisXCli(['logs', '--thread', 'bad\nthread'])).toThrow('requires a valid ID')
   })
   it('treats -M as --mode while keeping lowercase -m for model selection', () => {
