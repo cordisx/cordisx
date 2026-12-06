@@ -1,8 +1,10 @@
+import { createHash } from 'node:crypto'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { mkdir, mkdtemp, readFile, realpath, rename, rm, stat, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import os from 'node:os'
 import { execFileSync } from 'node:child_process'
+import { refreshShortcutRuntime } from './runtime-registration.js'
 import { createShortcut, reuseShortcut } from './create.js'
 import * as store from './store.js'
 import { legacyShortcutKey, shortcutKey } from './model.js'
@@ -83,6 +85,45 @@ async function makeLegacyEntry(f: Awaited<ReturnType<typeof fixture>>, custom = 
   return { oldRecord, oldBundle }
 }
 describe.skipIf(process.platform !== 'darwin')('native shortcut transaction (no Host launch)', () => {
+  it('rebinds only an existing shortcut runtime and preserves its launch intent, bundle and icon', async () => {
+    const f = await fixture()
+    const spec = { ...f.input, registry: f.input.output.registry }
+    expect(await refreshShortcutRuntime(spec)).toBe('missing')
+    const { path: bundle } = await createShortcut(f.input)
+    const before = JSON.parse(await readFile(f.record, 'utf8'))
+    const inode = (await stat(bundle)).ino
+    const previousInstall = path.join(await realpath(f.root), 'previous-install')
+    const cli = path.join(previousInstall, 'dist', 'src', 'cli.js')
+    const entryScript = path.join(path.dirname(cli), 'cli', 'shortcut-entry.js')
+    await mkdir(path.dirname(entryScript), { recursive: true })
+    await writeFile(cli, '')
+    await writeFile(entryScript, '')
+    const key = createHash('sha256').update(previousInstall).digest('hex').slice(0, 16)
+    const older = { ...before, runtimePath: path.join(f.input.output.registry, `runtime-${key}.json`) }
+    const descriptor = { schemaVersion: 1, node: process.execPath, cli, entryScript }
+    await store.writePrivateJson(older.runtimePath, descriptor)
+    await store.writePrivateJson(f.record, older)
+    expect(await refreshShortcutRuntime({ ...spec, current: async () => false })).toBe('stale')
+    expect(JSON.parse(await readFile(f.record, 'utf8'))).toEqual(older)
+    expect(await refreshShortcutRuntime(spec)).toBe('updated')
+    const refreshed = JSON.parse(await readFile(f.record, 'utf8'))
+    expect(refreshed).toEqual({
+      ...before,
+      previousRuntime: { path: older.runtimePath, replacedBy: before.runtimePath, digest: expect.any(String) },
+    })
+    expect((await stat(bundle)).ino).toBe(inode)
+    expect(await refreshShortcutRuntime(spec)).toBe('current')
+    await store.writePrivateJson(older.runtimePath, { ...descriptor, node: '/other' })
+    await expect(refreshShortcutRuntime({ ...spec, restorePrevious: true })).rejects.toThrow('has changed')
+    expect(JSON.parse(await readFile(f.record, 'utf8'))).toEqual(refreshed)
+    await store.writePrivateJson(older.runtimePath, descriptor)
+    expect(await refreshShortcutRuntime({ ...spec, restorePrevious: true })).toBe('restored')
+    expect(JSON.parse(await readFile(f.record, 'utf8'))).toEqual(older)
+    await expect(refreshShortcutRuntime({ ...spec, restorePrevious: true })).rejects.toThrow('No previous runtime')
+    await store.writePrivateJson(f.record, { ...older, profileId: 'other' })
+    await expect(refreshShortcutRuntime(spec)).rejects.toThrow('does not match')
+  })
+
   it('reuses an avatar entry only for the same live supervisor and Host identity', async () => {
     const f = await fixture()
     const created = await createShortcut(f.input)
