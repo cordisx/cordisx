@@ -747,6 +747,13 @@ for read-only resource verification, or pass `--resources-dir` for an existing
 initial/primary resource directory. This verifies source compatibility and
 reports resource hashes; it does not prove a native submission or account read.
 
+On macOS, add `--verify-integrity` to check the installed App signature and
+the declared SHA-256 archive headers. Discovery follows the split webview
+archive when present. A structural mismatch identifies a missing or ambiguous
+required capability. An unreadable resource or interrupted analysis leaves
+compatibility undetermined. Verify a send separately using the submission
+receipt and the target thread's turn history.
+
 ## Verification Boundaries
 
 Session display snapshots are scoped by Host and thread (or the profile's new-chat
