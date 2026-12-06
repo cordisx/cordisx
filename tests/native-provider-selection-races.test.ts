@@ -135,4 +135,37 @@ describe('native send selection races', () => {
     expect(await send).toEqual({ allow: true, operationToken: token })
     expect(h.channel.submissionCancel).not.toHaveBeenCalled()
   })
+  it('synchronizes a stale native model internally before sending the Host selection once', async () => {
+    const h = await harness(false, true)
+    const scopeNow = { ...scope, threadId: 'thread-1' }
+    const intended = { providerId: 'a', model: 'a-model' }
+    h.setAuthority({ scope: scopeNow, idle: true, effective: { providerId: 'a', model: 'stale-model' } })
+    h.synchronizeEffective.mockClear()
+    h.synchronizeEffective.mockImplementationOnce(async selected => {
+      h.setAuthority({ scope: scopeNow, idle: true, effective: selected })
+    })
+    const send = h.client.submitHook(descriptor)
+    expect(await send).toEqual({ allow: true })
+    expect(h.synchronizeEffective).toHaveBeenCalledExactlyOnceWith(intended)
+    expect(h.channel.submissionPrepare).toHaveBeenCalledOnce()
+    expect(h.notice).not.toHaveBeenCalled()
+  })
+
+  it('does not send the old model if the user chooses another while stale state is being synchronized', async () => {
+    const h = await harness(false, true)
+    const scopeNow = { ...scope, threadId: 'thread-1' }
+    h.setAuthority({ scope: scopeNow, idle: true, effective: { providerId: 'a', model: 'stale-model' } })
+    const synchronization = deferred<void>()
+    h.synchronizeEffective.mockClear()
+    h.synchronizeEffective.mockImplementationOnce(async () => await synchronization.promise)
+    const send = h.client.submitHook(descriptor)
+    await vi.waitFor(() => expect(h.synchronizeEffective).toHaveBeenCalledOnce())
+    h.setProjection({ available: true, revision: 3, effective: { providerId: 'a', model: 'new-model' } })
+    h.setAuthority({ scope: scopeNow, idle: true, effective: { providerId: 'a', model: 'new-model' } })
+    await h.client.refresh()
+    synchronization.resolve()
+    expect(await send).toEqual({ allow: false })
+    expect(h.channel.submissionPrepare).not.toHaveBeenCalled()
+    expect(h.client.snapshot().effective).toEqual({ providerId: 'a', model: 'new-model' })
+  })
 })
