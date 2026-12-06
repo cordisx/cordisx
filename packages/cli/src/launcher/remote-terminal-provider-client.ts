@@ -161,6 +161,9 @@ export class RemoteTerminalProviderClient {
               : {}),
             models: Object.freeze(provider.models.map(model => {
               if (!model.id || models.has(model.id)) throw new Error('Invalid remote model')
+              if (model.supportsImageInput !== undefined && typeof model.supportsImageInput !== 'boolean') {
+                throw new Error('Invalid remote image capability')
+              }
               models.add(model.id)
               const reasoningCapabilities = parseModelReasoningCapabilities(model.reasoningCapabilities)
               return Object.freeze({
@@ -169,6 +172,9 @@ export class RemoteTerminalProviderClient {
                 aliases: Object.freeze([]),
                 ...(reasoningCapabilities === undefined ? {} : { reasoningCapabilities }),
                 ...(typeof model.supportsFastMode === 'boolean' ? { supportsFastMode: model.supportsFastMode } : {}),
+                ...(typeof model.supportsImageInput === 'boolean'
+                  ? { supportsImageInput: model.supportsImageInput }
+                  : {}),
               })
             })),
           })

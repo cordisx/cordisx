@@ -175,6 +175,23 @@ async function fixture(options: { reasoning?: boolean } = {}) {
 }
 
 describe('remote native provider consumer over private management RPC', () => {
+  it('rejects a malformed image capability instead of treating it as an unknown legacy value', async () => {
+    const client = new RemoteTerminalProviderClient({ homeDir: '/not-used', profileId: 'default' }, {
+      connect: async () => async () => ({
+        kind: 'list',
+        providers: [{
+          providerId: 'provider-b',
+          title: 'Remote',
+          managed: true,
+          models: [{ id: 'model-b', label: 'Model', supportsImageInput: 'false' }],
+        }],
+      } as unknown as TerminalProviderResult),
+    })
+    cleanups.push(() => client.close())
+    await expect(client.refresh()).rejects.toThrow('Invalid remote image capability')
+    expect(await client.catalog()).toEqual([])
+  })
+
   it('exposes a queue owner only for a current explicitly pinned owner and catalog', async () => {
     const f = await fixture()
     expect(f.client.queueOwner(selection)).toBeUndefined()

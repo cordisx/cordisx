@@ -1,5 +1,5 @@
 import { nativeSubmissionEnvironment } from './native-submission-environment.js'
-import { nativeImageAttemptAllowed, nativeUnmarkedImageAttemptAllowed } from './native-image-capability.js'
+import { nativeImageSelectionGuard, nativeUnmarkedImageAttemptAllowed } from './native-image-capability.js'
 import {
   nativeReadThreadProvider,
   nativeRemoteProviderSource,
@@ -510,6 +510,11 @@ export async function prepareNativeSubmissionBootstrap(
             const defaultModelId = models.find(model => model.id === provider.defaultModelId)?.id ?? models[0]!.id
             return [{ ...provider, models, defaultModelId }]
           })
+        const imageAllowed = nativeImageSelectionGuard({
+          catalog,
+          source: providerSources.source,
+          ...(remote === undefined ? {} : { refreshRemote: () => remote!.refresh() }),
+        })
         control.bindUnmarkedImageGuard(input =>
           nativeUnmarkedImageAttemptAllowed(
             async threadId => {
@@ -520,6 +525,7 @@ export async function prepareNativeSubmissionBootstrap(
             },
             catalog,
             input,
+            imageAllowed,
           )
         )
         control.bindManagedModelList(nativeRoutedModelList({
@@ -657,7 +663,7 @@ export async function prepareNativeSubmissionBootstrap(
             if (scope.threadId !== threadId) return false
             const before = cdp.selection.snapshot(scope)
             if (before.pending || before.pendingProviderIntent) return false
-            if (!await nativeImageAttemptAllowed(catalog, before.effective)) return false
+            if (!await imageAllowed(before.effective)) return false
             const after = cdp.selection.snapshot(scope)
             return after.revision === before.revision && !after.pending && !after.pendingProviderIntent
           },
@@ -704,7 +710,7 @@ export async function prepareNativeSubmissionBootstrap(
           }),
           providerSource: providerSources.source,
           validateSelection: providerSources.validate,
-          validateImageSelection: selection => nativeImageAttemptAllowed(catalog, selection),
+          validateImageSelection: imageAllowed,
         })
         lifetime.signal.throwIfAborted()
         control.bindController(controller)
@@ -714,7 +720,7 @@ export async function prepareNativeSubmissionBootstrap(
           async selection =>
             selection.providerId === 'openai' && !selection.reasoningExplicit && !selection.fastExplicit
             || nativeTaskSelectionAllowed(await (chatConfiguration?.catalog() ?? catalog()), selection),
-          selection => nativeImageAttemptAllowed(catalog, selection),
+          imageAllowed,
         )
         lifetime.signal.throwIfAborted()
         control.bindTaskRouting(taskRouting)
@@ -746,7 +752,7 @@ export async function prepareNativeSubmissionBootstrap(
             controller,
             source: providerSources.source,
             validate: providerSources.validate,
-            validateImage: selection => nativeImageAttemptAllowed(catalog, selection),
+            validateImage: imageAllowed,
           })
         }
         terminalProviderDisplays = () => cdp.providerDisplays()

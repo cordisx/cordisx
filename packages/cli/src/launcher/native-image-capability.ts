@@ -18,11 +18,33 @@ export async function nativeImageAttemptAllowed(
   }
 }
 
+/** Refresh remote capabilities from their pinned owner before authorizing an image. */
+export function nativeImageSelectionGuard(options: {
+  catalog: () => Promise<readonly NativeModelProviderCatalogEntry[]>
+  source: (providerId: string) => 'managed' | 'config' | 'remote' | undefined
+  refreshRemote?: () => Promise<void>
+}) {
+  return async (selection: { providerId: string; model: string }) => {
+    if (options.source(selection.providerId) === 'remote') {
+      if (!options.refreshRemote) return false
+      try {
+        await options.refreshRemote()
+      } catch {
+        return false
+      }
+      if (options.source(selection.providerId) !== 'remote') return false
+    }
+    return await nativeImageAttemptAllowed(options.catalog, selection)
+  }
+}
+
 /** Bind an unmarked native turn to an independently read thread before checking its model. */
 export async function nativeUnmarkedImageAttemptAllowed(
   readThread: (threadId: string) => Promise<{ id?: string; modelProvider?: string; model?: string } | undefined>,
   catalog: () => Promise<readonly NativeModelProviderCatalogEntry[]>,
   input: { threadId?: string; providerId?: string; model?: string },
+  validate: (selection: { providerId: string; model: string }) => Promise<boolean> = selection =>
+    nativeImageAttemptAllowed(catalog, selection),
 ): Promise<boolean> {
   try {
     const thread = input.threadId ? await readThread(input.threadId) : undefined
@@ -31,7 +53,7 @@ export async function nativeUnmarkedImageAttemptAllowed(
     const providerId = thread?.modelProvider ?? input.providerId
     const model = input.model ?? thread?.model
     if (typeof providerId !== 'string' || typeof model !== 'string') return false
-    if (!await nativeImageAttemptAllowed(catalog, { providerId, model })) return false
+    if (!await validate({ providerId, model })) return false
     if (!input.threadId) return true
     const after = await readThread(input.threadId)
     return after?.id === input.threadId && after.modelProvider === thread?.modelProvider
