@@ -27,6 +27,7 @@ const ZH_NATIVE_SEND_FAILURES: Readonly<Record<NativeSendFailureCode, string>> =
   'CX-SEND-UNKNOWN': '根据当前记录无法确认本次操作结果，请先核对当前会话状态，不要自动重试。（CX-SEND-UNKNOWN）',
   'CX-SEND-PROVIDER':
     '未发出：目标运行时或模型服务准备失败，当前输入未派发。请检查服务与运行时状态后再试。（CX-SEND-PROVIDER）',
+  'CX-SEND-IMAGE': '图片消息未发送；当前模型不支持图片，或暂时无法核实。请检查模型后重试。（CX-SEND-IMAGE）',
 }
 
 const EN_NATIVE_SEND_FAILURES: Readonly<Record<NativeSendFailureCode, string>> = {
@@ -57,10 +58,12 @@ const EN_NATIVE_SEND_FAILURES: Readonly<Record<NativeSendFailureCode, string>> =
     'The outcome could not be confirmed from current records. Check the conversation state first and do not retry automatically. (CX-SEND-UNKNOWN)',
   'CX-SEND-PROVIDER':
     'Not sent: failed to prepare the target runtime or model service; your input was not dispatched. Check the service and runtime status before trying again. (CX-SEND-PROVIDER)',
+  'CX-SEND-IMAGE':
+    'Image message not sent; the current model does not support images or could not be verified right now. Check the model and try again. (CX-SEND-IMAGE)',
 }
 
 export function modelProviderCopy(locale: string) {
-  return locale.startsWith('zh')
+  return locale.toLowerCase().startsWith('zh')
     ? {
       providers: '模型服务',
       official: 'Codex 官方',
@@ -110,6 +113,10 @@ export function modelProviderCopy(locale: string) {
       actionFailed: '操作未完成，请重试',
       active: '当前',
       unknown: '选择服务',
+      imageInputUnknownLabel: '图片未声明',
+      imageInputUnknown: '图片能力未声明，可尝试发送。',
+      imageInputUnsupportedLabel: '不支持图片',
+      imageInputUnsupported: '此模型声明不支持图片输入。',
     }
     : {
       providers: 'Model services',
@@ -160,6 +167,10 @@ export function modelProviderCopy(locale: string) {
       actionFailed: 'Action failed. Please retry.',
       active: 'Current',
       unknown: 'Choose provider',
+      imageInputUnknownLabel: 'Images undeclared',
+      imageInputUnknown: 'Image input is undeclared. You can still try sending.',
+      imageInputUnsupportedLabel: 'No images',
+      imageInputUnsupported: 'This model declares that image input is not supported.',
     }
 }
 

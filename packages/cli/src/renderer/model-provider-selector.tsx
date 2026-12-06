@@ -11,6 +11,13 @@ import { BrainIcon } from './host-ui/BrainIcon.js'
 import { CodexBrandIcon } from './host-ui/CodexBrandIcon.js'
 import { HostIcon } from './host-ui/HostIcon.js'
 import { HostMenuSurface } from './host-ui/HostMenu.js'
+import {
+  modelChoiceImageTitle,
+  ModelImageCapabilityBadge,
+  ModelImageCapabilityNote,
+  modelImageInputCapability,
+  resolveDisplayedImageInputCapability,
+} from './model-image-capability.js'
 import { ModelBrandIcon } from './host-ui/ModelBrandIcon.js'
 import { matchesSearchableTerms, MenuChoiceRow, MenuSearchRow, searchableTerms } from './host-ui/SearchableMenu.js'
 import { ProviderAction } from './model-provider-actions.js'
@@ -117,6 +124,7 @@ export function orderProviderRows<Row extends ProviderDisplayOrder>(rows: readon
 }
 
 export { nativeModelsForProvider } from './model-provider-selection.js'
+export { type ModelImageInputCapability, modelImageInputCapability } from './model-image-capability.js'
 
 export function ModelProviderSelector({ registry, transport, locale, suspended = false }: {
   readonly registry: ModelProviderRegistry
@@ -211,6 +219,12 @@ export function ModelProviderSelector({ registry, transport, locale, suspended =
     })
     : []
   const supportsFastMode = displayedNativeModel?.supportsFastMode === true
+  const imageInputCapability = resolveDisplayedImageInputCapability({
+    available: native.available,
+    creationReadOnly,
+    providerId: displayedProviderId,
+    catalogModel: displayedProvider?.models.find(model => model.id === displayedModelId),
+  })
   const matchingCreation = native.creationDisplay && (!native.available || !native.modelProvider || !native.model
       || native.modelProvider === native.creationDisplay.providerId && native.model === native.creationDisplay.model)
     ? native.creationDisplay
@@ -635,6 +649,11 @@ export function ModelProviderSelector({ registry, transport, locale, suspended =
         <span className="cxmp-model-separator" aria-hidden="true" />
         <span className="cxmp-effort-label">{copy.reasoningEffortLabel(reasoningEffort)}</span>
       </button>
+      <ModelImageCapabilityBadge
+        capability={imageInputCapability}
+        copy={copy}
+        inert={suspended || creationReadOnly}
+      />
       {
         /* Selection-only surface: no readiness rows, operation alerts or live announcements.
           Route messages through useModelProviderNotifications, never an inline fallback.
@@ -819,6 +838,7 @@ export function ModelProviderSelector({ registry, transport, locale, suspended =
                   <span>{modelExpanded ? copy.choose : disclosedModelLabel}</span>
                   <HostIcon token="control.chevron-down" className="cxmp-model-disclosure-chevron" />
                 </button>
+                <ModelImageCapabilityNote capability={imageInputCapability} copy={copy} />
                 <div
                   id={modelOptionsId}
                   className="cxmp-model-options"
@@ -828,32 +848,42 @@ export function ModelProviderSelector({ registry, transport, locale, suspended =
                 >
                   <div className="cxmp-model-options-inner">
                     <div className="cxmp-menu-scroll">
-                      {filteredModels.map(model => (
-                        <MenuChoiceRow
-                          key={model.id}
-                          className="cxmp-choice cxmp-model-choice"
-                          selected={model.id === displayedModelId}
-                          disabled={Boolean(
-                            !modelExpanded || !native.available || switching || native.selectionLocked
-                              || ('disabled' in model && model.disabled === true)
-                              || (menuProvider?.startup
-                                && !startupExecutionAvailable(catalog.startup, menuProvider.startup)),
-                          )}
-                          onSelect={() => {
-                            const provider = menuProvider
-                              ?? (pendingProviderId === 'openai' ? officialProvider : nativeProvider)
-                            if (provider) choose(provider, model)
-                          }}
-                          leading={
-                            <ModelBrandIcon
-                              brand={('selectorBrand' in model ? model.selectorBrand : undefined)
-                                ?? inferModelBrand(model.id, model.label)}
-                              kind="model"
-                            />
-                          }
-                          content={<span>{friendlyModelLabel(model.label)}</span>}
-                        />
-                      ))}
+                      {filteredModels.map(model => {
+                        const rowImageCapability = menuProvider !== undefined && displayedProviderId !== 'openai'
+                          ? modelImageInputCapability(
+                            'supportsImageInput' in model ? model.supportsImageInput : undefined,
+                          )
+                          : undefined
+                        const rowLabel = friendlyModelLabel(model.label)
+                        const rowTitle = modelChoiceImageTitle(rowLabel, rowImageCapability, copy)
+                        return (
+                          <MenuChoiceRow
+                            key={model.id}
+                            className="cxmp-choice cxmp-model-choice"
+                            selected={model.id === displayedModelId}
+                            {...(rowTitle === undefined ? {} : { title: rowTitle })}
+                            disabled={Boolean(
+                              !modelExpanded || !native.available || switching || native.selectionLocked
+                                || ('disabled' in model && model.disabled === true)
+                                || (menuProvider?.startup
+                                  && !startupExecutionAvailable(catalog.startup, menuProvider.startup)),
+                            )}
+                            onSelect={() => {
+                              const provider = menuProvider
+                                ?? (pendingProviderId === 'openai' ? officialProvider : nativeProvider)
+                              if (provider) choose(provider, model)
+                            }}
+                            leading={
+                              <ModelBrandIcon
+                                brand={('selectorBrand' in model ? model.selectorBrand : undefined)
+                                  ?? inferModelBrand(model.id, model.label)}
+                                kind="model"
+                              />
+                            }
+                            content={<span>{rowLabel}</span>}
+                          />
+                        )
+                      })}
                       {filteredModels.length === 0
                         ? (
                           <div className="cxmp-menu-heading" role="status">
