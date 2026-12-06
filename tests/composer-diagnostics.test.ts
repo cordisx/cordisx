@@ -76,6 +76,21 @@ it('journals only allowlisted timing fields even when launcher stdout is discard
     }],
   })
   expect(emit).toHaveBeenCalledTimes(4)
+  receive({
+    args: [{ value: SEND_DIAGNOSTIC_CHANNEL }, {
+      value: JSON.stringify({
+        phase: 'queue-bind-payload-digest',
+        state: 'failed',
+        elapsedMs: 4,
+        method: 'turn/steer',
+        threadRef: 'b'.repeat(20),
+        requestRef: 'b'.repeat(36),
+        digest: 'PRIVATE_DIGEST',
+      }),
+    }],
+  })
+  expect(emit.mock.lastCall?.[0]).toMatchObject({ phase: 'queue-bind-payload-digest', state: 'failed' })
+  expect(JSON.stringify(emit.mock.lastCall?.[0])).not.toContain('PRIVATE_DIGEST')
   for (const reason of ['CX-SEND-INTENT', 'private body']) {
     receive({
       args: [{ value: SEND_DIAGNOSTIC_CHANNEL }, {

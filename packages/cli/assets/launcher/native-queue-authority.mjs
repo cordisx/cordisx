@@ -420,10 +420,18 @@ export class NativeQueueAuthority {
     textDigest,
     contextDigest = EMPTY_CONTEXT_DIGEST,
     previous,
+    diagnostic,
   ) {
     if (typeof admission !== 'string' || !TOKEN.test(admission)) throw unavailable()
     const expected = this.#admissions.get(admission)
     this.#admissions.delete(admission)
+    try {
+      diagnostic?.('admission', expected !== undefined)
+      if (expected !== undefined) {
+        diagnostic?.('text', sameHash(expected.textDigest, textDigest))
+        diagnostic?.('payload', sameHash(expected.payloadDigest, payloadDigest))
+      }
+    } catch { /* Observation never changes a send. */ }
     if (
       expected === undefined || Date.now() >= expected.expiresAt || threadId !== expected.picked.threadId
       || !opaque(queueId) || typeof payloadDigest !== 'string' || !HASH.test(payloadDigest)

@@ -163,6 +163,8 @@ export interface NativeProviderSelectionCommandChannel extends Partial<CatalogMa
       payloadDigest: string
       textDigest: string
       contextDigest: string
+      diagnosticRequestRef?: string
+      diagnosticKind?: 'queue' | 'steer'
       previous?: { ticket: string; contextDigest: string }
     }>,
   ): Promise<string | undefined>

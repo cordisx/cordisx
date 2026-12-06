@@ -112,3 +112,9 @@ export function traceNativeHostStep<T>(phase: string, promise: Promise<T>): Prom
   } catch { /* Observation is optional. */ }
   return promise
 }
+
+/** Record a bounded validation result without retaining the checked value. */
+export function traceNativeHostCheck(phase: string, valid: boolean): void {
+  const trace = active.getStore()
+  if (trace) record(trace, phase, valid ? 'ready' : 'failed')
+}

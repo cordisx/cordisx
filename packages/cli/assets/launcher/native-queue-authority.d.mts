@@ -99,6 +99,7 @@ export class NativeQueueAuthority<Scope, Lease extends { serviceFingerprint: str
     textDigest: string,
     contextDigest?: string,
     previous?: { readonly ticket: string; readonly contextDigest: string },
+    diagnostic?: (check: 'admission' | 'text' | 'payload', valid: boolean) => void,
   ): Promise<{
     ticket: string
     expiresAt: number

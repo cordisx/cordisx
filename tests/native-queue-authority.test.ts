@@ -118,6 +118,44 @@ afterEach(async () => {
 })
 
 describe('native queue authority', () => {
+  it('reports only digest match booleans without changing binding decisions', async () => {
+    const { create } = fixture()
+    const authority = create()
+    const events: unknown[] = []
+    const first = await authority.prepare(scope, { kind: 'queue', threadId, textDigest, payloadDigest })
+    await expect(
+      authority.bind(
+        scope,
+        first.admission,
+        threadId,
+        queueId,
+        'c'.repeat(64),
+        textDigest,
+        undefined,
+        undefined,
+        (name, value) => events.push([name, value]),
+      ),
+    ).rejects.toThrow('unavailable')
+    expect(events).toEqual([['admission', true], ['text', true], ['payload', false]])
+    expect(JSON.stringify(events)).not.toContain(payloadDigest)
+    const second = await authority.prepare(scope, { kind: 'queue', threadId, textDigest, payloadDigest })
+    await expect(
+      authority.bind(
+        scope,
+        second.admission,
+        threadId,
+        queueId,
+        payloadDigest,
+        textDigest,
+        undefined,
+        undefined,
+        () => {
+          throw new Error('diagnostics failed')
+        },
+      ),
+    ).resolves.toHaveProperty('ticket')
+    await authority.close()
+  })
   it('checks the service and thread concurrently while retaining the final scope check', async () => {
     const { state, dependencies, create } = fixture()
     const ownerGate = gate()

@@ -4,7 +4,7 @@ import type {
 } from '../renderer/native-provider-submission-policy.js'
 import type { NativeSubmissionScope } from './native-submission-controller.js'
 import { text } from './native-submission-cdp-validation.js'
-import { traceNativeHostPrepare, traceNativeHostStep } from './native-send-host-diagnostics.js'
+import { traceNativeHostCheck, traceNativeHostPrepare, traceNativeHostStep } from './native-send-host-diagnostics.js'
 
 /** An optional authority is installed only for an authenticated remote owner. */
 export interface NativeQueueCdpAuthority {
@@ -24,6 +24,7 @@ export interface NativeQueueCdpAuthority {
     textDigest: string,
     contextDigest: string,
     previous?: { readonly ticket: string; readonly contextDigest: string },
+    diagnostic?: (check: 'admission' | 'text' | 'payload', valid: boolean) => void,
   ): Promise<{
     ticket: string
   }>
@@ -56,15 +57,25 @@ export async function queueCdpOperation(input: {
         || !/^[0-9a-f]{64}$/u.test((previous as Record<string, unknown>).contextDigest as string)
       )
     ) throw new Error('Queue promotion unavailable')
-    const bound = await authority.bind(
+    const bound = await traceNativeHostPrepare(
       scope,
-      params.admission,
-      scope.threadId,
-      params.queueId,
-      params.payloadDigest,
-      params.textDigest,
-      params.contextDigest,
-      previous as { ticket: string; contextDigest: string } | undefined,
+      params.diagnosticKind === 'steer' ? 'steer' : 'queue',
+      () =>
+        traceNativeHostStep(
+          'queue-bind-authority',
+          authority.bind(
+            scope,
+            params.admission as string,
+            scope.threadId!,
+            params.queueId as string,
+            params.payloadDigest as string,
+            params.textDigest as string,
+            params.contextDigest as string,
+            previous as { ticket: string; contextDigest: string } | undefined,
+            (check, valid) => traceNativeHostCheck(`queue-bind-${check}-match`, valid),
+          ),
+        ),
+      { requestRef: params.diagnosticRequestRef, providerId: undefined },
     )
     return { handled: true, value: bound.ticket }
   }

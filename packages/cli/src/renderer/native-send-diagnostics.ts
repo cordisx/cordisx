@@ -13,6 +13,22 @@ export const sendDiagnosticPhases = [
   'submission-refusal',
   'submission-prepare',
   'queue-bind',
+  'queue-bind-owner',
+  'queue-bind-scope',
+  'queue-bind-client',
+  'queue-bind-context',
+  'queue-bind-execution',
+  'queue-bind-annotations',
+  'queue-bind-payload-digest',
+  'queue-bind-text-digest',
+  'queue-bind-context-digest',
+  'queue-bind-meta-preview',
+  'queue-bind-meta-source',
+  'queue-bind-meta-other',
+  'queue-prepare-meta-preview',
+  'queue-prepare-meta-source',
+  'queue-prepare-meta-other',
+  'queue-bind-host',
   'question-status',
 ] as const
 export const sendDiagnosticMethods = ['turn/start', 'turn/steer', 'thread/queue/add', 'unknown'] as const
@@ -78,6 +94,25 @@ function start(threadId: unknown, method: SendMethod) {
 type Trace = NonNullable<ReturnType<typeof start>>
 const traces = new WeakMap<object, Trace>()
 
+/** Record only known metadata field presence, never its content or arbitrary keys. */
+export function traceNativeQueueMetadata(descriptor: NativeSubmissionOrchestratorDescriptor): void {
+  try {
+    const metadata = descriptor.queueMetadata
+    const keys = metadata && typeof metadata === 'object' && !Array.isArray(metadata) ? Object.keys(metadata) : []
+    const known = new Set([
+      'source',
+      'client_type',
+      'in_space',
+      'codex_app_used_dictation',
+      'browser_preview_history_requested',
+    ])
+    const trace = traces.get(descriptor)
+    trace?.('queue-prepare-meta-preview', keys.includes('browser_preview_history_requested') ? 'ready' : 'failed')
+    trace?.('queue-prepare-meta-source', keys.includes('source') ? 'ready' : 'failed')
+    trace?.('queue-prepare-meta-other', keys.some(key => !known.has(key)) ? 'ready' : 'failed')
+  } catch { /* Observation is optional. */ }
+}
+
 export function traceNativeSendRefusal(
   descriptor: NativeSubmissionOrchestratorDescriptor,
   code: NativeSendFailureCode,
@@ -137,7 +172,7 @@ export async function traceNativeSubmit<T extends { allow: boolean }>(
 export async function traceNativeQueueBind<T>(
   threadId: string,
   context: unknown,
-  operation: () => Promise<T>,
+  operation: (step: QueueBindDiagnostic) => Promise<T>,
 ): Promise<T> {
   let method: SendMethod = 'unknown'
   try {
@@ -149,7 +184,12 @@ export async function traceNativeQueueBind<T>(
   const trace = start(threadId, method)
   trace?.('queue-bind', 'pending')
   try {
-    const result = await operation()
+    const step = Object.assign((phase: Parameters<QueueBindDiagnostic>[0], state: 'ready' | 'failed') => {
+      try {
+        trace?.(phase, state)
+      } catch { /* Observation is optional. */ }
+    }, trace ? { requestRef: trace.requestRef } : {})
+    const result = await operation(step)
     trace?.('queue-bind', result === undefined ? 'failed' : 'ready')
     return result
   } catch (error) {
@@ -157,6 +197,26 @@ export async function traceNativeQueueBind<T>(
     throw error
   }
 }
+
+export type QueueBindDiagnostic =
+  & ((
+    phase:
+      | 'queue-bind-owner'
+      | 'queue-bind-scope'
+      | 'queue-bind-client'
+      | 'queue-bind-context'
+      | 'queue-bind-execution'
+      | 'queue-bind-annotations'
+      | 'queue-bind-payload-digest'
+      | 'queue-bind-text-digest'
+      | 'queue-bind-context-digest'
+      | 'queue-bind-meta-preview'
+      | 'queue-bind-meta-source'
+      | 'queue-bind-meta-other'
+      | 'queue-bind-host',
+    state: 'ready' | 'failed',
+  ) => void)
+  & { readonly requestRef?: string }
 
 /** Record question preflight without including the question, answer, or raw thread ID. */
 export async function traceNativeQuestionStatus<T>(threadId: string, operation: () => Promise<T | undefined>) {

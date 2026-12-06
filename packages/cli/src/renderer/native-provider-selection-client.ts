@@ -7,7 +7,11 @@ import type { ModelReasoningEffort } from '../model-reasoning-capabilities.js'
 import { logComposerTiming } from './native-composer-diagnostics.js'
 import { effectiveSendFailure } from './native-effective-send-grant.js'
 import { nativeSendFailureCode } from './native-send-failure.js'
-import { beginNativeProviderPrepareTrace, traceNativeSendRefusal } from './native-send-diagnostics.js'
+import {
+  beginNativeProviderPrepareTrace,
+  traceNativeQueueMetadata,
+  traceNativeSendRefusal,
+} from './native-send-diagnostics.js'
 import {
   cancelNativeSubmissionQuietly,
   NativeProviderReadAdmission,
@@ -23,6 +27,7 @@ import type {
 } from './native-provider-confirmation-types.js'
 import { nativeQueuePayloadDigest, nativeQueueTextDigest } from './native-queue-payload.js'
 import { type NativeQueueBindInput, prepareNativeQueueBinding } from './native-queue-bind-prepare.js'
+import type { QueueBindDiagnostic } from './native-send-diagnostics.js'
 import type {
   MutableNativeSubmitAuthority,
   NativeProviderSelection,
@@ -538,6 +543,7 @@ export class NativeProviderSelectionClient {
     let cancelId: string | undefined
     let logicalConfirmationInFlight = false
     try {
+      if (['queue', 'steer'].includes(action.intent)) traceNativeQueueMetadata(descriptor)
       const queueTextDigest = ['queue', 'steer'].includes(action.intent)
         ? await nativeQueueTextDigest(descriptor.queueText)
         : undefined
@@ -818,6 +824,7 @@ export class NativeProviderSelectionClient {
 
   readonly bindQueue = async (
     input: Readonly<NativeQueueBindInput>,
+    step?: QueueBindDiagnostic,
   ): Promise<string | undefined> => {
     const before = this.authority(true)
     const lifetime = this.lifetimeGeneration
@@ -826,16 +833,34 @@ export class NativeProviderSelectionClient {
       || !validToken(input.admission) || !input.queueId || input.queueId.length > 512
       || !this.projection.available || this.projection.pending !== undefined
       || this.projection.pendingProviderIntent !== undefined || this.intentUnacknowledged
-    ) return undefined
-    const binding = await prepareNativeQueueBinding(input)
+    ) {
+      step?.('queue-bind-client', 'failed')
+      return undefined
+    }
+    step?.('queue-bind-client', 'ready')
+    const binding = await prepareNativeQueueBinding(input, step)
     if (!binding || !this.scopeCurrent(before.scope, lifetime)) return undefined
-    const ticket = await this.channel.queueBind({
-      scope: before.scope,
-      admission: input.admission,
-      threadId: input.threadId,
-      queueId: input.queueId,
-      ...binding,
-    })
+    let ticket: string | undefined
+    try {
+      ticket = await this.channel.queueBind({
+        scope: before.scope,
+        admission: input.admission,
+        threadId: input.threadId,
+        queueId: input.queueId,
+        ...binding,
+        ...(step?.requestRef ? { diagnosticRequestRef: step.requestRef } : {}),
+        ...(input.context && typeof input.context === 'object'
+            && ['queue', 'steer'].includes(
+              String((input.context as { __cordisxQueueKind?: unknown }).__cordisxQueueKind),
+            )
+          ? { diagnosticKind: (input.context as { __cordisxQueueKind: 'queue' | 'steer' }).__cordisxQueueKind }
+          : {}),
+      })
+    } catch (error) {
+      step?.('queue-bind-host', 'failed')
+      throw error
+    }
+    step?.('queue-bind-host', validToken(ticket) ? 'ready' : 'failed')
     return validToken(ticket) && this.scopeCurrent(before.scope, lifetime) ? ticket : undefined
   }
 

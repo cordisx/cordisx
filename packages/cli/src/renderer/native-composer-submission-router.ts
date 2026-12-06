@@ -127,15 +127,18 @@ const submitOwned: Hook = async descriptor => {
 const submit: Hook = descriptor => traceNativeSubmit(descriptor, () => submitOwned(descriptor))
 
 const bindQueue: NonNullable<NativePage['__cordisxNativeQueueBind']> = input =>
-  traceNativeQueueBind(input.threadId, input.context, async () => {
+  traceNativeQueueBind(input.threadId, input.context, async step => {
     const admission = queueAdmissions.get(input.admission)
     queueAdmissions.delete(input.admission)
-    if (
-      !admission || admission.expiresAt <= Date.now() || !owners.has(admission.owner)
-      || !admission.owner.composer()?.isConnected || input.threadId !== admission.scope.threadId
-      || !sameNativeSubmissionScope(admission.owner.snapshot().scope, admission.scope)
-    ) return undefined
-    return await admission.owner.bindQueue?.(input)
+    const ownerValid = !!admission && admission.expiresAt > Date.now() && owners.has(admission.owner)
+      && admission.owner.composer()?.isConnected === true
+    step('queue-bind-owner', ownerValid ? 'ready' : 'failed')
+    if (!ownerValid || !admission) return undefined
+    const scopeValid = input.threadId === admission.scope.threadId
+      && sameNativeSubmissionScope(admission.owner.snapshot().scope, admission.scope)
+    step('queue-bind-scope', scopeValid ? 'ready' : 'failed')
+    if (!scopeValid) return undefined
+    return await admission.owner.bindQueue?.(input, step)
   })
 
 /** A user-selected queued row must be reauthorized for the active turn. */

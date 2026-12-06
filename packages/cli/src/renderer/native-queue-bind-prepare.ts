@@ -1,5 +1,6 @@
 import { nativeQueueAssociatedAnnotations } from '../../assets/launcher/native-queue-annotations.mjs'
 import { nativeQueueExecutionFromRow } from '../../assets/launcher/native-queue-normalize.mjs'
+import type { QueueBindDiagnostic } from './native-send-diagnostics.js'
 import {
   nativeEnrichedText,
   nativeQueueContextDigest,
@@ -21,7 +22,24 @@ export interface NativeQueueBindInput {
 }
 
 /** Bind the native row and, for Send now, prove the original queue association too. */
-export async function prepareNativeQueueBinding(input: NativeQueueBindInput) {
+export async function prepareNativeQueueBinding(input: NativeQueueBindInput, step?: QueueBindDiagnostic) {
+  let metadataKeys: string[] = []
+  try {
+    const metadata = input.metadata !== null && typeof input.metadata === 'object' && !Array.isArray(input.metadata)
+      ? input.metadata as Record<string, unknown>
+      : undefined
+    metadataKeys = Object.keys(metadata ?? {})
+  } catch { /* Observation is optional. */ }
+  const knownMetadata = new Set([
+    'source',
+    'client_type',
+    'in_space',
+    'codex_app_used_dictation',
+    'browser_preview_history_requested',
+  ])
+  step?.('queue-bind-meta-preview', metadataKeys.includes('browser_preview_history_requested') ? 'ready' : 'failed')
+  step?.('queue-bind-meta-source', metadataKeys.includes('source') ? 'ready' : 'failed')
+  step?.('queue-bind-meta-other', metadataKeys.some(key => !knownMetadata.has(key)) ? 'ready' : 'failed')
   const context = input.context !== null && typeof input.context === 'object' && !Array.isArray(input.context)
     ? input.context as Record<string, unknown>
     : undefined
@@ -33,14 +51,22 @@ export async function prepareNativeQueueBinding(input: NativeQueueBindInput) {
   const execution = hasExecution
     ? nativeQueueExecutionFromRow(input.cwd, context, input.options, input.submissionOptions)
     : undefined
+  step?.('queue-bind-execution', hasExecution && execution === undefined ? 'failed' : 'ready')
   if (hasExecution && execution === undefined) return undefined
   const annotations = nativeQueueAssociatedAnnotations(kind, context)
+  step?.('queue-bind-annotations', annotations === null ? 'failed' : 'ready')
   if (annotations === null) return undefined
   const text = typeof input.text === 'string' ? input.text : undefined
-  if (text === undefined || context === undefined) return undefined
+  if (text === undefined || context === undefined) {
+    step?.('queue-bind-context', 'failed')
+    return undefined
+  }
   const enriched = nativeEnrichedText(text, context)
-  if (enriched === undefined) return undefined
-  if (text.length === 0 && enriched.text === text) return undefined
+  if (enriched === undefined || text.length === 0 && enriched.text === text) {
+    step?.('queue-bind-context', 'failed')
+    return undefined
+  }
+  step?.('queue-bind-context', 'ready')
   const header = enriched.text === text ? undefined : enriched.text.slice(0, -text.length - 1)
   const enrichment = enriched.visualInput.length > 0
     ? JSON.stringify(['cordisx-queue-visual-v1', header, enriched.imagePaths, enriched.visualInput])
@@ -52,6 +78,9 @@ export async function prepareNativeQueueBinding(input: NativeQueueBindInput) {
     nativeQueueTextDigest(input.text),
     nativeQueueContextDigest(context?.additionalContext, kind, execution, annotations, enrichment),
   ])
+  step?.('queue-bind-payload-digest', payloadDigest ? 'ready' : 'failed')
+  step?.('queue-bind-text-digest', textDigest ? 'ready' : 'failed')
+  step?.('queue-bind-context-digest', contextDigest ? 'ready' : 'failed')
   if (!payloadDigest || !textDigest || !contextDigest) return undefined
   if (input.previousTicket === undefined) return { payloadDigest, textDigest, contextDigest }
   if (kind !== 'steer' || !/^[A-Za-z0-9_-]{43}$/u.test(input.previousTicket)) return undefined

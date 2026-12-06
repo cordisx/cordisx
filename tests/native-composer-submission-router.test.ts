@@ -101,6 +101,7 @@ it('reauthorizes the exact queued row when the user sends it to the active turn'
         previousTicket: 'old-queue-ticket',
         context: expect.objectContaining({ __cordisxQueueKind: 'steer' }),
       }),
+      expect.any(Function),
     )
     expect(result.message.responsesapiClientMetadata['cordisx.queue_intent']).toBe('new-steer-ticket')
     expect(request.message.responsesapiClientMetadata['cordisx.queue_intent']).toBe('old-queue-ticket')
