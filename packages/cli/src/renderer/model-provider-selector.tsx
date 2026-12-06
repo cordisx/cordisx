@@ -12,7 +12,7 @@ import { CodexBrandIcon } from './host-ui/CodexBrandIcon.js'
 import { HostIcon } from './host-ui/HostIcon.js'
 import { HostMenuSurface } from './host-ui/HostMenu.js'
 import { ModelBrandIcon } from './host-ui/ModelBrandIcon.js'
-import { matchesSearchableTerms, MenuSearchRow, searchableTerms } from './host-ui/SearchableMenu.js'
+import { matchesSearchableTerms, MenuChoiceRow, MenuSearchRow, searchableTerms } from './host-ui/SearchableMenu.js'
 import { ProviderAction } from './model-provider-actions.js'
 import { modelProviderCopy } from './model-provider-copy.js'
 import { useModelProviderNotifications } from './model-provider-notifications.js'
@@ -675,62 +675,58 @@ export function ModelProviderSelector({ registry, transport, locale, suspended =
           {open === 'provider'
             ? (
               <>
-                {filteredProviderRows.map(row => (
-                  <button
-                    type="button"
-                    className="cxmp-choice"
-                    role="menuitemradio"
-                    data-provider-id={row.provider.providerId}
-                    key={row.key}
-                    aria-checked={row.provider.providerId === displayedProviderId}
-                    data-menu-initial={row.provider.providerId === displayedProviderId || undefined}
-                    disabled={switching || native.selectionLocked
-                      || (native.providerSwitchAvailable === false && row.provider.providerId !== native.modelProvider)
-                      || !native.available || !row.usable}
-                    onClick={() => {
-                      if (row.kind === 'native') {
-                        if (native.model) choose(row.provider, { id: native.model, label: selectedModelLabel })
-                        return
-                      }
-                      const model = selectionModelForProvider(displayedModel, row.provider, locale)
-                      if (model) choose(row.provider, model)
-                    }}
-                  >
-                    {row.kind === 'catalog' && row.provider.startup
-                      ? (
-                        <ModelStartupIcon entry={row.provider.startup} state={catalog.startup} locale={locale}>
-                          {row.provider.selectorBrand !== undefined
-                            ? <ModelBrandIcon brand={row.provider.selectorBrand} kind="provider" />
-                            : <HostBrandIcon icon={row.provider.icon} />}
-                        </ModelStartupIcon>
-                      )
-                      : (
-                        <>
-                          {row.kind === 'official'
-                            ? <CodexBrandIcon />
-                            : row.kind === 'native'
-                            ? (
-                              <span className="cxmp-provider-monogram" aria-hidden="true">
-                                {providerLabel.slice(0, 1).toUpperCase()}
-                              </span>
-                            )
-                            : row.provider.selectorBrand !== undefined
-                            ? <ModelBrandIcon brand={row.provider.selectorBrand} kind="provider" />
-                            : <HostBrandIcon icon={row.provider.icon} />}
-                        </>
+                {filteredProviderRows.map(row => {
+                  const isSelected = row.provider.providerId === displayedProviderId
+                  return (
+                    <MenuChoiceRow
+                      key={row.key}
+                      className="cxmp-choice"
+                      data-provider-id={row.provider.providerId}
+                      selected={isSelected}
+                      {...(isSelected ? { 'data-menu-initial': true as const } : {})}
+                      disabled={Boolean(
+                        switching || native.selectionLocked
+                          || (native.providerSwitchAvailable === false
+                            && row.provider.providerId !== native.modelProvider)
+                          || !native.available || !row.usable,
                       )}
-                    {row.kind === 'catalog'
-                      ? (
-                        <span className="cxmp-provider-summary">
-                          <ProviderMenuLabel provider={row.provider} />
-                        </span>
-                      )
-                      : <span>{row.label}</span>}
-                    {row.provider.providerId === displayedProviderId
-                      ? <HostIcon token="control.check" />
-                      : <span />}
-                  </button>
-                ))}
+                      onSelect={() => {
+                        if (row.kind === 'native') {
+                          if (native.model) choose(row.provider, { id: native.model, label: selectedModelLabel })
+                          return
+                        }
+                        const model = selectionModelForProvider(displayedModel, row.provider, locale)
+                        if (model) choose(row.provider, model)
+                      }}
+                      leading={row.kind === 'catalog' && row.provider.startup
+                        ? (
+                          <ModelStartupIcon entry={row.provider.startup} state={catalog.startup} locale={locale}>
+                            {row.provider.selectorBrand !== undefined
+                              ? <ModelBrandIcon brand={row.provider.selectorBrand} kind="provider" />
+                              : <HostBrandIcon icon={row.provider.icon} />}
+                          </ModelStartupIcon>
+                        )
+                        : row.kind === 'official'
+                        ? <CodexBrandIcon />
+                        : row.kind === 'native'
+                        ? (
+                          <span className="cxmp-provider-monogram" aria-hidden="true">
+                            {providerLabel.slice(0, 1).toUpperCase()}
+                          </span>
+                        )
+                        : row.provider.selectorBrand !== undefined
+                        ? <ModelBrandIcon brand={row.provider.selectorBrand} kind="provider" />
+                        : <HostBrandIcon icon={row.provider.icon} />}
+                      content={row.kind === 'catalog'
+                        ? (
+                          <span className="cxmp-provider-summary">
+                            <ProviderMenuLabel provider={row.provider} />
+                          </span>
+                        )
+                        : <span>{row.label}</span>}
+                    />
+                  )
+                })}
                 {providerTerms.length > 0 && filteredProviderRows.length === 0
                   ? <div className="cxmp-menu-heading" role="status">{copy.noProviderMatches}</div>
                   : null}
@@ -833,32 +829,30 @@ export function ModelProviderSelector({ registry, transport, locale, suspended =
                   <div className="cxmp-model-options-inner">
                     <div className="cxmp-menu-scroll">
                       {filteredModels.map(model => (
-                        <button
+                        <MenuChoiceRow
                           key={model.id}
-                          type="button"
                           className="cxmp-choice cxmp-model-choice"
-                          role="menuitemradio"
-                          aria-checked={model.id === displayedModelId}
-                          disabled={!modelExpanded || !native.available || switching || native.selectionLocked
-                            || ('disabled' in model && model.disabled === true)
-                            || Boolean(
-                              menuProvider?.startup
-                                && !startupExecutionAvailable(catalog.startup, menuProvider.startup),
-                            )}
-                          onClick={() => {
+                          selected={model.id === displayedModelId}
+                          disabled={Boolean(
+                            !modelExpanded || !native.available || switching || native.selectionLocked
+                              || ('disabled' in model && model.disabled === true)
+                              || (menuProvider?.startup
+                                && !startupExecutionAvailable(catalog.startup, menuProvider.startup)),
+                          )}
+                          onSelect={() => {
                             const provider = menuProvider
                               ?? (pendingProviderId === 'openai' ? officialProvider : nativeProvider)
                             if (provider) choose(provider, model)
                           }}
-                        >
-                          <ModelBrandIcon
-                            brand={('selectorBrand' in model ? model.selectorBrand : undefined)
-                              ?? inferModelBrand(model.id, model.label)}
-                            kind="model"
-                          />
-                          <span>{friendlyModelLabel(model.label)}</span>
-                          {model.id === displayedModelId ? <HostIcon token="control.check" /> : <span />}
-                        </button>
+                          leading={
+                            <ModelBrandIcon
+                              brand={('selectorBrand' in model ? model.selectorBrand : undefined)
+                                ?? inferModelBrand(model.id, model.label)}
+                              kind="model"
+                            />
+                          }
+                          content={<span>{friendlyModelLabel(model.label)}</span>}
+                        />
                       ))}
                       {filteredModels.length === 0
                         ? (

@@ -1,7 +1,11 @@
 import React, { act, useState } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { cordisXSharedModuleSource } from '../packages/cli/src/launcher/react-virtual-modules.js'
-import { filterSearchableMenuItems, PublicSearchableMenu } from '../packages/cli/src/renderer/host-ui/SearchableMenu.js'
+import {
+  filterSearchableMenuItems,
+  MenuChoiceRow,
+  PublicSearchableMenu,
+} from '../packages/cli/src/renderer/host-ui/SearchableMenu.js'
 import { installSharedReactRuntime, SHARED_REACT_STYLES } from '../packages/cli/src/renderer/react-runtime.js'
 import type { SearchableMenuItem } from '../packages/cli/src/ui.js'
 import { reactManagerFixture } from './helpers/react-manager.js'
@@ -67,7 +71,7 @@ describe('PublicSearchableMenu and shared cordisx/ui registration', () => {
     expect(filterSearchableMenuItems(ordered, 'missing')).toEqual([])
   })
 
-  it('renders scrollable choices, real leading slots, selected check, pinned bottom search, clear, keyboard nav, and Escape', async () => {
+  it('supports leading slots, checkmarks, bottom search, clear, keyboard nav, and Escape', async () => {
     const fixture = reactManagerFixture()
     disposeFixture = fixture.dispose
     const onSelect = vi.fn()
@@ -142,7 +146,7 @@ describe('PublicSearchableMenu and shared cordisx/ui registration', () => {
     expect(fixture.document.activeElement).toBe(fixture.element('[data-test-trigger="true"]'))
   })
 
-  it('registers SearchableMenu in shared React runtime, styles, and virtual cordisx/ui module', () => {
+  it('registers SearchableMenu, MenuChoiceRow, and public host action icons in shared runtime', async () => {
     const fixture = reactManagerFixture()
     const runtime = installSharedReactRuntime(fixture.document)
     disposeFixture = async () => {
@@ -154,5 +158,46 @@ describe('PublicSearchableMenu and shared cordisx/ui registration', () => {
     expect(cordisXSharedModuleSource('cordisx/ui')).toContain(
       'export const SearchableMenu = runtime.ui.SearchableMenu;',
     )
+
+    const tokens = [
+      'host:copy',
+      'host:edit',
+      'host:delete',
+      'host:more',
+      'host:close',
+      'host:chat',
+      'host:turns-control',
+    ] as const
+    const onSelect = vi.fn()
+    await fixture.render(
+      <div>
+        <MenuChoiceRow
+          className="cxmp-choice"
+          data-provider-id="deepseek"
+          selected={true}
+          onSelect={onSelect}
+          leading={<span data-shared-leading="true" />}
+          content={<span>DeepSeek</span>}
+        />
+        {tokens.map(token => (
+          <span key={token} data-token={token}>
+            <runtime.ui.Icon name={token} />
+          </span>
+        ))}
+      </div>,
+    )
+    const row = fixture.element('button.cxmp-choice[data-provider-id="deepseek"]')
+    expect(row.getAttribute('role')).toBe('menuitemradio')
+    expect(row.getAttribute('aria-checked')).toBe('true')
+    expect(row.querySelector('[data-host-icon-key="control.check"]')).not.toBeNull()
+    await fixture.click('button.cxmp-choice[data-provider-id="deepseek"]')
+    expect(onSelect).toHaveBeenCalledTimes(1)
+
+    for (const token of tokens) {
+      const iconHost = fixture.element(`[data-token="${token}"]`)
+      const svg = iconHost.querySelector('svg')
+      expect(svg, `missing svg for ${token}`).not.toBeNull()
+      expect(svg!.innerHTML.trim().length, `empty svg for ${token}`).toBeGreaterThan(0)
+    }
   })
 })

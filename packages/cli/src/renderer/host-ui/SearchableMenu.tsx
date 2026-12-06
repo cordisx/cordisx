@@ -1,5 +1,5 @@
 /** @jsxImportSource react */
-import { type KeyboardEvent, type RefObject, useEffect, useMemo, useRef, useState } from 'react'
+import { type KeyboardEvent, type ReactNode, type RefObject, useEffect, useMemo, useRef, useState } from 'react'
 import type { SearchableMenuItem, SearchableMenuProps } from '../../ui.js'
 import { HostIcon } from './HostIcon.js'
 import { Popover } from './Popover.js'
@@ -30,6 +30,74 @@ export function filterSearchableMenuItems<Item extends Pick<SearchableMenuItem, 
   const terms = searchableTerms(query, locale)
   if (terms.length === 0) return items
   return items.filter(item => matchesSearchableTerms([item.label, item.id, ...(item.searchText ?? [])], terms, locale))
+}
+
+export interface MenuChoiceRowProps {
+  readonly className: string
+  readonly selected: boolean
+  readonly disabled?: boolean
+  readonly onSelect: () => void
+  readonly leading?: ReactNode
+  readonly showLeadingSlot?: boolean
+  readonly leadingClassName?: string
+  readonly content: ReactNode
+  readonly checkClassName?: string
+  readonly title?: string
+  readonly 'aria-label'?: string
+  readonly 'data-option-id'?: string
+  readonly 'data-provider-id'?: string
+  readonly 'data-has-leading'?: 'true' | 'false'
+  readonly 'data-menu-initial'?: true
+}
+
+/** Shared Host-internal radio choice row reused by both desktop ModelProviderSelector and public SearchableMenu. */
+export function MenuChoiceRow({
+  className,
+  selected,
+  disabled = false,
+  onSelect,
+  leading,
+  showLeadingSlot = true,
+  leadingClassName,
+  content,
+  checkClassName,
+  title,
+  'aria-label': ariaLabel,
+  'data-option-id': dataOptionId,
+  'data-provider-id': dataProviderId,
+  'data-has-leading': dataHasLeading,
+  'data-menu-initial': dataMenuInitial,
+}: MenuChoiceRowProps) {
+  return (
+    <button
+      type="button"
+      className={className}
+      role="menuitemradio"
+      aria-checked={selected}
+      disabled={disabled}
+      onClick={onSelect}
+      {...(ariaLabel === undefined ? {} : { 'aria-label': ariaLabel })}
+      {...(title === undefined ? {} : { title })}
+      {...(dataOptionId === undefined ? {} : { 'data-option-id': dataOptionId })}
+      {...(dataProviderId === undefined ? {} : { 'data-provider-id': dataProviderId })}
+      {...(dataHasLeading === undefined ? {} : { 'data-has-leading': dataHasLeading })}
+      {...(dataMenuInitial === undefined ? {} : { 'data-menu-initial': dataMenuInitial })}
+    >
+      {showLeadingSlot
+        ? (leadingClassName !== undefined
+          ? <span className={leadingClassName} aria-hidden="true">{leading ?? null}</span>
+          : leading)
+        : null}
+      {content}
+      {checkClassName !== undefined
+        ? (
+          <span className={checkClassName} aria-hidden="true">
+            {selected ? <HostIcon token="control.check" /> : null}
+          </span>
+        )
+        : (selected ? <HostIcon token="control.check" /> : <span />)}
+    </button>
+  )
 }
 
 export interface MenuSearchRowProps {
@@ -251,32 +319,29 @@ export function PublicSearchableMenu({
       {header !== undefined ? <div className="cxr-ui-searchable-menu__header">{header}</div> : null}
       <div className="cxr-ui-searchable-menu__scroll" role="menu" aria-label={ariaLabel}>
         {filteredItems.map(item => (
-          <button
+          <MenuChoiceRow
             key={item.id}
-            type="button"
-            role="menuitemradio"
-            aria-checked={item.selected === true}
+            className="cxr-ui-searchable-menu__choice"
+            selected={item.selected === true}
+            disabled={item.disabled === true}
             aria-label={item['aria-label'] ?? item.label}
             title={item.title ?? item.label}
-            disabled={item.disabled}
             data-option-id={item.id}
             data-has-leading={hasAnyLeading ? 'true' : 'false'}
-            className="cxr-ui-searchable-menu__choice"
-            onClick={() => selectAndClose(item.id)}
-          >
-            {hasAnyLeading
-              ? <span className="cxr-ui-searchable-menu__leading" aria-hidden="true">{item.leading ?? null}</span>
-              : null}
-            <span className="cxr-ui-searchable-menu__text">
-              <span className="cxr-ui-searchable-menu__label">{item.label}</span>
-              {item.description !== undefined
-                ? <span className="cxr-ui-searchable-menu__desc">{item.description}</span>
-                : null}
-            </span>
-            <span className="cxr-ui-searchable-menu__check" aria-hidden="true">
-              {item.selected === true ? <HostIcon token="control.check" /> : null}
-            </span>
-          </button>
+            showLeadingSlot={hasAnyLeading}
+            leadingClassName="cxr-ui-searchable-menu__leading"
+            leading={item.leading ?? null}
+            content={
+              <span className="cxr-ui-searchable-menu__text">
+                <span className="cxr-ui-searchable-menu__label">{item.label}</span>
+                {item.description !== undefined
+                  ? <span className="cxr-ui-searchable-menu__desc">{item.description}</span>
+                  : null}
+              </span>
+            }
+            checkClassName="cxr-ui-searchable-menu__check"
+            onSelect={() => selectAndClose(item.id)}
+          />
         ))}
         {filteredItems.length === 0
           ? (

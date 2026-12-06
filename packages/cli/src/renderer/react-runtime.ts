@@ -83,6 +83,7 @@ interface EmptyStateProps extends Omit<React.HTMLAttributes<HTMLDivElement>, 'ti
 
 type IconName =
   | CordisXConfigFormIcon
+  | `host:${string}`
   | 'search'
   | 'create'
   | 'success'
@@ -302,7 +303,9 @@ function EmptyState({ title, description, action, className, ...props }: EmptySt
 }
 
 export function Icon({ name, className, ...props }: IconProps): React.ReactElement {
-  const hostSurfaceToken = name.startsWith('host:')
+  const hostSurfaceToken = name === 'host:copy'
+    ? 'action.copy'
+    : name.startsWith('host:')
     ? name
     : name === 'folder'
     ? 'host:folder'

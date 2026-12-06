@@ -166,7 +166,9 @@ the catalog. Localize the search, clear and empty-state labels.
 `searchable="always"` keeps the search row visible. With `searchable="auto"`,
 the row appears when the item count exceeds `searchThreshold`, which defaults
 to five. The Host provides the scrollable list, keyboard navigation and focus
-return. The native provider selector shares the search row and matching functions.
+return. The native provider and model menus use the same choice buttons,
+leading icon slot and selected checkmark as the public menu. Each surface
+retains its own disabled conditions and selection handler.
 
 Build with an SDK that exports `SearchableMenu` and run on a Host generation
 that provides it. For a plugin supporting older Hosts, check the public export
