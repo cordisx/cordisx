@@ -112,4 +112,16 @@ test('same-owner admission rechecks the exact live target and binding before a s
   owner = true
   live = false
   assert.equal(await evidence.claimSameOwner(witness, 'target', 'turn/start'), false)
+  end()
+  start()
+  live = true
+  assert.equal(await evidence.claimSameOwner(witness, 'different-target', 'turn/start'), false)
+  end()
+  start()
+  assert.equal(await evidence.claimSameOwner({ ...witness, source: 'another-owner' }, 'target', 'turn/start'), false)
+  assert.equal(
+    await evidence.claimSameOwner({ ...witness, digest: argumentDigest({ changed: true }) }, 'target', 'turn/start'),
+    false,
+  )
+  assert.equal(await evidence.claimSameOwner(undefined, 'target', 'turn/start'), false)
 })
