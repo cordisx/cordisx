@@ -34,6 +34,24 @@ export interface NativeModelProviderCatalogEntry {
   readonly defaultModelId?: string
 }
 
+/** Keep explicit pin precedence and the provider's order within the eligible selection. */
+export function orderedNativeSelectionRows<T extends { readonly id: string; readonly pinned: boolean }>(
+  eligible: readonly T[],
+  source: readonly { readonly id: string }[],
+): T[] {
+  const ordered = eligible.filter(row => row.pinned)
+  const remaining = new Map(eligible.filter(row => !row.pinned).map(row => [row.id, row]))
+  for (const { id } of source) {
+    const row = remaining.get(id)
+    if (row) {
+      ordered.push(row)
+      remaining.delete(id)
+    }
+  }
+  // Additional discovery-only rows retain the management authority's relative order.
+  return [...ordered, ...remaining.values()]
+}
+
 export function combinedNativeModelProviderCatalog(
   managed: () => Promise<readonly NativeModelProviderCatalogEntry[]>,
   configured: () => Promise<readonly NativeModelProviderCatalogEntry[]>,
