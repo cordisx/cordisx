@@ -38,7 +38,6 @@ test('direct Desktop steer requires the same active turn, owner, route and servi
   assert.equal(await prepareDirectDesktopSteer({ ...message('one'), id: 'another-rpc' }, ports), undefined)
   const unmarked = message('no-client-id')
   delete unmarked.params.clientUserMessageId
-  unmarked.params.input.push({ type: 'localImage', path: '/synthetic-only.png' })
   unmarked.params.additionalContext = []
   const originalInput = JSON.stringify(unmarked.params.input)
   const fallback = await prepareDirectDesktopSteer(unmarked, ports)
@@ -46,6 +45,9 @@ test('direct Desktop steer requires the same active turn, owner, route and servi
   assert.equal(JSON.stringify(unmarked.params.input), originalInput)
   assert.equal(await prepareDirectDesktopSteer(unmarked, ports), undefined)
   settleDirectDesktopSteer({ id: 'no-client-id', result: { turnId: 'turn' } })
+  const attachment = message('attachment')
+  attachment.params.input.push({ type: 'localImage', path: '/synthetic-only.png' })
+  assert.equal(await prepareDirectDesktopSteer(attachment, ports), undefined)
   model = null
   const withoutModel = await prepareDirectDesktopSteer(message('missing-model'), ports)
   assert.equal(await withoutModel(), true)

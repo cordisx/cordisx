@@ -31,6 +31,9 @@ export async function prepareDirectDesktopSteer(message, ports) {
     message?.method !== 'turn/steer' || !params || !id(params.threadId) || !id(params.expectedTurnId)
     || !(id(message.id) || Number.isSafeInteger(message.id))
     || (params.clientUserMessageId != null && !id(params.clientUserMessageId))
+    // The text-only candidate retains the existing attachment admission path.
+    || !Array.isArray(params.input)
+    || params.input.some(item => !item || !['text', 'skill', 'mention'].includes(item.type))
   ) return undefined
   const operation = JSON.stringify([
     params.threadId,
