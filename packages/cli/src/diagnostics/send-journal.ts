@@ -2,10 +2,13 @@ import path from 'node:path'
 import { type DiagnosticEvent, diagnosticRef, type DiagnosticSink } from './context.js'
 import { JOURNAL_RETENTION_MS, LocalJournal, readJournal } from './journal.js'
 
+export { journalDirectory } from './journal.js'
+
 export const SEND_JOURNAL_RETENTION_MS = 30 * 24 * 60 * 60 * 1000
 export const SEND_JOURNAL_DISK_BYTES = 256 * 1024 * 1024
 const SEND_EVENTS = new Set([
   'send-stage',
+  'delegated-send-stage',
   'model-send-stage',
   'model-queued',
   'model-issued',

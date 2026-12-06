@@ -782,15 +782,19 @@ export function createNativeSubmissionCdpAuthority(options: {
           } else if (envelope.operation === 'submissionPrepare') {
             const action = actionOf(input?.action)
             const preference = state?.draftPreference
-            if (action.intent === 'ordinary-send' && preference !== undefined) {
-              await respond(requestId, { status: 'reject', kind: 'reject', reason: 'provider-preparation-failed' })
-              return
-            }
             const beforePending = state?.pending
             const result = await traceNativeHostPrepare(
               scope,
               action.intent,
-              () => controller!.prepareSubmission(scope, action),
+              () =>
+                action.intent === 'ordinary-send' && preference !== undefined
+                  ? Promise.resolve({ kind: 'reject' as const, reason: 'provider-preparation-failed' as const })
+                  : controller!.prepareSubmission(scope, action),
+              {
+                action,
+                requestRef: input?.diagnosticRequestRef,
+                providerId: beforePending?.providerId ?? state?.effective?.providerId,
+              },
             )
             let rejectedProjection
             if (

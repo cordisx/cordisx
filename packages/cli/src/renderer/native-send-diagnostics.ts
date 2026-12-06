@@ -42,7 +42,7 @@ function start(threadId: unknown, method: SendMethod) {
     const hashed = crypto.subtle.digest('SHA-256', new TextEncoder().encode(threadId)).then(bytes =>
       [...new Uint8Array(bytes)].map(value => value.toString(16).padStart(2, '0')).join('').slice(0, 20)
     )
-    return (
+    const record = (
       phase: typeof sendDiagnosticPhases[number],
       state: 'pending' | 'ready' | 'failed',
       reason?: NativeSendFailureCode,
@@ -69,6 +69,7 @@ function start(threadId: unknown, method: SendMethod) {
         }).catch(() => undefined)
       } catch { /* Timing is never allowed to affect a submission. */ }
     }
+    return Object.assign(record, { requestRef })
   } catch {
     return undefined
   }
@@ -101,10 +102,13 @@ export function beginNativeProviderPrepareTrace(
   descriptor: NativeSubmissionOrchestratorDescriptor,
   threadId: unknown,
   intent: unknown,
-): (state: 'ready' | 'failed') => void {
+) {
   const trace = traces.get(descriptor) ?? start(threadId, methodForIntent(intent))
   trace?.('submission-prepare', 'pending')
-  return state => trace?.('submission-prepare', state)
+  return Object.assign(
+    (state: 'ready' | 'failed') => trace?.('submission-prepare', state),
+    { requestRef: trace?.requestRef },
+  )
 }
 
 export async function traceNativeSubmit<T extends { allow: boolean }>(

@@ -7,10 +7,18 @@ type Trace = {
   emit: ReturnType<typeof bindDiagnostic>
   requestRef: string
   threadRef: string
+  providerRef?: string
   method: 'turn/start' | 'turn/steer' | 'thread/queue/add' | 'unknown'
   started: number
 }
 const active = new AsyncLocalStorage<Trace>()
+const preparations = new WeakMap<object, string>()
+
+/** Only the owner that reserved this exact action can correlate the native receipt. */
+export function nativeDispatchCorrelation(action: object): { preparationRef?: string } {
+  const preparationRef = preparations.get(action)
+  return preparationRef ? { preparationRef } : {}
+}
 const reasons = new Set([
   'provider-preparation-failed',
   'stale-operation',
@@ -30,6 +38,7 @@ function record(trace: Trace, phase: string, state: 'pending' | 'ready' | 'faile
       method: trace.method,
       threadRef: trace.threadRef,
       requestRef: trace.requestRef,
+      ...(trace.providerRef ? { providerRef: trace.providerRef } : {}),
       elapsedMs: Math.max(0, Math.round(performance.now() - trace.started)),
       ...(reason && reasons.has(reason) ? { reason } : {}),
     })
@@ -41,13 +50,18 @@ export function traceNativeHostPrepare<T>(
   scope: NativeSubmissionScope,
   intent: string,
   operation: () => Promise<T>,
+  correlation?: { requestRef: unknown; providerId: string | undefined; action?: object },
 ): Promise<T> {
   if (!scope.threadId) return operation()
   let trace: Trace
   try {
     trace = {
       emit: bindDiagnostic(),
-      requestRef: randomUUID(),
+      requestRef: typeof correlation?.requestRef === 'string'
+          && /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/u.test(correlation.requestRef)
+        ? correlation.requestRef
+        : randomUUID(),
+      ...(correlation?.providerId ? { providerRef: diagnosticRef(correlation.providerId) } : {}),
       threadRef: diagnosticRef(scope.threadId),
       method: intent === 'steer'
         ? 'turn/steer'
@@ -61,6 +75,7 @@ export function traceNativeHostPrepare<T>(
   } catch {
     return operation()
   }
+  if (correlation?.action) preparations.set(correlation.action, trace.requestRef)
   return active.run(trace, () => {
     record(trace, 'host-prepare', 'pending')
     let promise: Promise<T>

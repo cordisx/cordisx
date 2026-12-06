@@ -7,7 +7,7 @@ import { loadServicePermissionPolicies } from '../launcher/permission-rpc.js'
 import { loadConfig } from '../launcher/config.js'
 import { mergeHomeEnvironment } from '../config/home-config-environment.js'
 import { diagnostic, diagnosticError, diagnosticId, withDiagnostics } from '../diagnostics/context.js'
-import { journalDirectory, LocalJournal } from '../diagnostics/journal.js'
+import { journalDirectory, SendJournal } from '../diagnostics/send-journal.js'
 import { safeDiagnosticMessage } from '../launcher/diagnostic-redaction.js'
 import { acquireProfileRuntimeOwner } from '../launcher/profile-runtime-owner.js'
 import { PluginActivationStore } from '../launcher/plugin-activation.js'
@@ -98,7 +98,7 @@ export async function runServiceOwner(runtime: CordisXCliRuntime): Promise<void>
     throw new Error('Use cordisx start --mode service')
   }
   const lifetime = createStartupLifetime(runtime.internalSignal)
-  const journal = new LocalJournal({
+  const journal = new SendJournal({
     directory: journalDirectory(homeDir, 'service:' + appId, profileId),
     version: await resolveOwningPackageVersion(import.meta.url, 'cordisx'),
     launchId: environment.CORDISX_DIAGNOSTIC_LAUNCH_ID ?? diagnosticId(),

@@ -610,10 +610,10 @@ export function parseCordisXCli(argv: readonly string[]): CordisXCliInvocation {
   if (options.dryRun && (action === 'restart' || action === 'stop')) {
     throw new CordisXCliParseError('unsupported-option', '--dry-run does not support restart or stop')
   }
-  if (options.thread !== undefined && (action !== 'logs' || options.follow || mode.service || hostArgs.length > 0)) {
+  if (options.thread !== undefined && (action !== 'logs' || options.follow || hostArgs.length > 0)) {
     throw new CordisXCliParseError(
       'unsupported-option',
-      '--thread supports cordisx logs without --follow or service mode',
+      '--thread supports cordisx logs without --follow or Host arguments',
     )
   }
   const selectedApp = positionals[hasCommandPrefix ? 1 : 0]

@@ -197,6 +197,7 @@ export interface NativeReservedRequest {
 export type NativeMarkedRequestConsumption =
   | Readonly<{
     kind: 'dispatch'
+    preparationRef?: string
     providerSource?: 'managed' | 'config' | 'remote'
     configOverrides: Readonly<Record<string, unknown>>
     providerId: string

@@ -606,6 +606,7 @@ export class NativeProviderSelectionClient {
         prepared = await this.channel.submissionPrepare({
           scope: before.scope,
           action,
+          ...(finishPrepareTrace.requestRef ? { diagnosticRequestRef: finishPrepareTrace.requestRef } : {}),
           ...(queueTextDigest === undefined ? {} : { queueTextDigest }),
           ...(queuePayloadDigest === undefined ? {} : { queuePayloadDigest }),
         })

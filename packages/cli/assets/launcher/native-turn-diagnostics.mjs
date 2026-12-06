@@ -31,6 +31,8 @@ export class NativeTurnDiagnostics {
       this.emit({
         event,
         requestRef: entry.requestRef,
+        ...(entry.preparationRef ? { preparationRef: entry.preparationRef } : {}),
+        ...(entry.operationRef ? { operationRef: entry.operationRef } : {}),
         threadRef: entry.threadRef,
         turnRef: entry.turnRef,
         provider: entry.provider,
@@ -56,6 +58,10 @@ export class NativeTurnDiagnostics {
     const entry = {
       requestRef: randomUUID(),
       threadRef: thread,
+      ...(typeof message.params?.clientUserMessageId === 'string' && message.params.clientUserMessageId.length > 0
+          && message.params.clientUserMessageId.length <= 512
+        ? { operationRef: ref(message.params.clientUserMessageId) }
+        : {}),
       method: message.method,
       ...(message.method === 'turn/steer' && typeof message.params?.expectedTurnId === 'string'
         ? { turnRef: ref(message.params.expectedTurnId) }
@@ -100,6 +106,12 @@ export class NativeTurnDiagnostics {
   selected(requestId, selection) {
     const entry = this.requests.get(requestId)
     if (entry) {
+      if (
+        typeof selection.preparationRef === 'string'
+        && /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/u.test(selection.preparationRef)
+      ) {
+        entry.preparationRef = selection.preparationRef
+      }
       entry.provider = name(selection.providerId)
       entry.model = name(selection.model)
     }

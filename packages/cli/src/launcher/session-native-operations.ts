@@ -1,3 +1,4 @@
+import { delegatedSendStage } from './delegated-send-diagnostics.js'
 import type { NativeBridgeMethod, NativeSubmissionControlServer } from './native-submission-control-server.js'
 import type { NativeSubmissionController } from './native-submission-controller.js'
 import type { NativeModelProviderCatalogEntry } from './native-model-provider-catalog.js'
@@ -238,6 +239,7 @@ export class SessionNativeOperations {
         ],
       }
       try {
+        delegatedSendStage('native-request')
         const response = object(
           await this.native.nativeRequest(args.mode === 'steer' ? 'turn/steer' : 'turn/start', request),
         )

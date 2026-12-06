@@ -3,6 +3,8 @@ import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { expect, it, vi } from 'vitest'
+import { diagnosticRef, withDiagnostics } from '../packages/cli/src/diagnostics/context.js'
+import { readThreadSendJournal, SendJournal } from '../packages/cli/src/diagnostics/send-journal.js'
 import { startNativeAgentModelsServer } from '../packages/cli/src/launcher/native-agent-models.js'
 import {
   nativeReadThreadProvider,
@@ -29,6 +31,8 @@ it.skipIf(!executable).each(
 )('%s admission for %s retains exact target delivery and replay semantics', async (approval, toolName) => {
   const root = await mkdtemp(path.join(process.env.CORDISX_TEST_TEMP_ROOT ?? os.tmpdir(), 'cx-native-delegate-'))
   const home = path.join(root, 'codex')
+  const directory = path.join(root, 'diagnostics')
+  const journal = new SendJournal({ directory, version: 'fixture', launchId: 'fixture' })
   const mcp = await startNativeAgentModelsServer()
   const responses: Record<string, Row> = {}
   const issued = new Set<string>(), discovery = new Set<string>()
@@ -230,24 +234,25 @@ it.skipIf(!executable).each(
     })
     events = new SessionEventLog(server)
     const scopes: { source: string; turn: string; target: string }[] = []
-    mcp.bind({
-      catalog: async () => [],
-      controller: app,
-      switchThread: async () => {},
-      reserve: () => false,
-      release: () => {},
-      commit: () => {},
-      attachedCodexMessages: async scope => {
-        scopes.push(scope)
-        return scope.target === destination && await owner!.check(scope)
-      },
-      ...sessionNativeAuthority(
-        { nativeRequest: server.delegatedSessionRequest, inspectMessageRoute: server.inspectMessageRoute },
-        app,
-        async () => [],
-        events,
-      ),
-    })
+    withDiagnostics(journal, () =>
+      mcp.bind({
+        catalog: async () => [],
+        controller: app,
+        switchThread: async () => {},
+        reserve: () => false,
+        release: () => {},
+        commit: () => {},
+        attachedCodexMessages: async scope => {
+          scopes.push(scope)
+          return scope.target === destination && await owner!.check(scope)
+        },
+        ...sessionNativeAuthority(
+          { nativeRequest: server.delegatedSessionRequest, inspectMessageRoute: server.inspectMessageRoute },
+          app,
+          async () => [],
+          events,
+        ),
+      }))
     app.send({
       id: 1,
       method: 'initialize',
@@ -363,10 +368,35 @@ it.skipIf(!executable).each(
       : { status: 'rejected', code: approval === 'changed' ? 'CX-SEND-PROVIDER' : 'CX-SEND-EXACT-AUTH' }
     expect(responseFor('PROBE_REMOTE')).toMatchObject(remoteReceipt)
     expect(responseFor('PROBE_REMOTE_REPEAT')).toMatchObject({ ...remoteReceipt, repeated: true })
+    await journal.close()
+    const targetEvents = (await readThreadSendJournal(directory, remote)).events
+    const sourceEvents = (await readThreadSendJournal(directory, source)).events
+    const remoteAttempts = targetEvents.filter(event => event.phase === 'tool-result')
+    expect(remoteAttempts).toHaveLength(2)
+    expect(new Set(remoteAttempts.map(event => event.requestRef)).size).toBe(2)
+    for (const event of remoteAttempts) {
+      expect(event).toMatchObject({
+        method: toolName,
+        operationRef: diagnosticRef('remote-operation'),
+        sourceThreadRef: diagnosticRef(source),
+        targetThreadRef: diagnosticRef(remote),
+        outcome: approval === 'desktop' ? 'accepted' : 'rejected',
+        ...(approval === 'desktop' ? { turnRef: diagnosticRef(remoteMatches[0]!) } : { errorCode: remoteReceipt.code }),
+      })
+      expect(sourceEvents).toContainEqual(event)
+    }
+    expect(targetEvents).toContainEqual(
+      expect.objectContaining({ phase: 'target-observed', providerRef: diagnosticRef('remote-fixture') }),
+    )
+    expect(targetEvents.filter(event => event.phase === 'native-request')).toHaveLength(1)
+    expect(JSON.stringify(targetEvents)).not.toMatch(
+      /TARGET_SYNTHETIC_MARKER|PROBE_REMOTE|remote-fixture|remote-operation/u,
+    )
   } finally {
     events?.close()
     await app?.close()
     await mcp.close()
+    await journal.close()
     await owner?.close()
     model.closeAllConnections()
     await new Promise<void>(resolve => model.close(() => resolve()))
