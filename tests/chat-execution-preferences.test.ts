@@ -1,4 +1,4 @@
-import { mkdtemp, readFile, rm } from 'node:fs/promises'
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
@@ -170,6 +170,196 @@ describe('user-owned chat execution preferences', () => {
       sandboxPolicy: { type: 'readOnly' },
     })
     expect(turn.params).toMatchObject({ approvalPolicy: 'never', sandboxPolicy: { type: 'dangerFullAccess' } })
+  })
+  it('uses a later explicit native restriction over an already applied override and persists it after success', async () => {
+    const { service, file, configPath } = await fixture()
+    await service.set('local', 'chat', { execution: 'full-access', approval: 'never' }, 0)
+    const previous = await service.prepare('turn/start', { threadId: 'chat' })
+    await service.complete(previous.captureId!, true, { turn: { id: 'previous' } })
+    await service.observe('chat', { sandboxPolicy: { type: 'dangerFullAccess' }, approvalPolicy: 'never' })
+    expect(service.read('local', 'chat')?.application).toBe('applied')
+    await service.observe('chat', { sandboxPolicy: { type: 'readOnly' }, approvalPolicy: 'on-request' })
+    const next = await service.prepare('turn/start', {
+      threadId: 'chat',
+      sandboxPolicy: { type: 'readOnly' },
+      approvalPolicy: 'on-request',
+    })
+    expect(next.params).toMatchObject({ sandboxPolicy: { type: 'readOnly' }, approvalPolicy: 'on-request' })
+    await service.complete(next.captureId!, true, { turn: { id: 'next' } })
+    expect(service.read('local', 'chat')?.override).toMatchObject({ execution: 'read-only', approval: 'on-request' })
+    const reopened = await ChatExecutionPreferences.open({ file, configPath, appId: 'codex', profileId: 'default' })
+    services.push(reopened)
+    expect(reopened.read('local', 'chat')?.override).toMatchObject({ execution: 'read-only', approval: 'on-request' })
+  })
+  it('lets native inherit a newer independently observed policy when the turn omits it', async () => {
+    const { service } = await fixture()
+    await service.set('local', 'chat', { execution: 'full-access', approval: 'never' }, 0)
+    const previous = await service.prepare('turn/start', { threadId: 'chat' })
+    await service.complete(previous.captureId!, true, { turn: { id: 'previous' } })
+    await service.observe('chat', { sandboxPolicy: { type: 'dangerFullAccess' }, approvalPolicy: 'never' })
+    await service.observe('chat', { sandboxPolicy: { type: 'readOnly' }, approvalPolicy: 'on-request' })
+    const next = await service.prepare('turn/start', { threadId: 'chat' })
+    expect(next.params).not.toHaveProperty('sandboxPolicy')
+    expect(next.params).not.toHaveProperty('approvalPolicy')
+    await service.complete(next.captureId!, true, { turn: { id: 'next' } })
+    expect(service.read('local', 'chat')?.override).toMatchObject({ execution: 'read-only', approval: 'on-request' })
+  })
+  it('does not overwrite an observed native permission profile with an older applied sandbox', async () => {
+    const { service } = await fixture()
+    await service.set('local', 'chat', { execution: 'full-access', approval: 'never' }, 0)
+    const previous = await service.prepare('turn/start', { threadId: 'chat' })
+    await service.complete(previous.captureId!, true, { turn: { id: 'previous' } })
+    await service.observe('chat', { sandboxPolicy: { type: 'dangerFullAccess' }, approvalPolicy: 'never' })
+    await service.observe('chat', { activePermissionProfile: { id: 'synthetic-profile' } })
+    const next = await service.prepare('turn/start', { threadId: 'chat' })
+    expect(next.params).not.toHaveProperty('sandboxPolicy')
+    await service.complete(next.captureId!, true, { turn: { id: 'next' } })
+    expect(service.read('local', 'chat')?.override).not.toHaveProperty('execution')
+  })
+  it('does not let a delayed older native observation replace a later observation', async () => {
+    const { service } = await fixture()
+    await service.set('local', 'chat', { execution: 'full-access' }, 0)
+    let release!: () => void
+    let entered!: () => void
+    const blocked = new Promise<void>(resolve => release = resolve)
+    const started = new Promise<void>(resolve => entered = resolve)
+    service.bindConfiguration(async (_method, params) => params, async (_thread, value) => {
+      if ((value as { marker?: string }).marker === 'older') {
+        entered()
+        await blocked
+      }
+    })
+    const older = service.observe('chat', { marker: 'older', sandboxPolicy: { type: 'dangerFullAccess' } })
+    try {
+      await started
+      await service.observe('chat', { marker: 'newer', sandboxPolicy: { type: 'readOnly' } })
+    } finally {
+      release()
+      await older
+    }
+    expect(service.read('local', 'chat')?.effective?.sandbox).toMatchObject({ type: 'readOnly' })
+  })
+  it('does not discard an unconsumed creation choice because of an observed native default', async () => {
+    const { service, file, configPath } = await fixture()
+    await service.close()
+    await writeFile(
+      file,
+      JSON.stringify({
+        schema: 'cordisx.chat-execution-preferences/v1',
+        records: {
+          [JSON.stringify(['local', 'chat'])]: {
+            hostId: 'local',
+            threadId: 'chat',
+            capturedDefaults: {},
+            defaultsRevision: 0,
+            revision: 1,
+            application: 'applied',
+            override: { approval: 'on-request' },
+            pendingCreation: { workMode: 'plan' },
+            effective: { approvalPolicy: 'on-request', workMode: 'plan', model: 'model', cwd: '/synthetic' },
+          },
+        },
+      }),
+    )
+    const reopened = await ChatExecutionPreferences.open({ file, configPath, appId: 'codex', profileId: 'default' })
+    services.push(reopened)
+    await reopened.observe('chat', { collaborationMode: { mode: 'default' } })
+    const turn = await reopened.prepare('turn/start', { threadId: 'chat' }, { model: 'model', cwd: '/synthetic' })
+    expect(turn.params).toMatchObject({ collaborationMode: { mode: 'plan' } })
+  })
+  it('retains a native policy observation even if the separate configuration observer fails', async () => {
+    const { service } = await fixture()
+    await service.set('local', 'chat', { execution: 'full-access', approval: 'never' }, 0)
+    const previous = await service.prepare('turn/start', { threadId: 'chat' })
+    await service.complete(previous.captureId!, true, { turn: { id: 'previous' } })
+    await service.observe('chat', { sandboxPolicy: { type: 'dangerFullAccess' }, approvalPolicy: 'never' })
+    service.bindConfiguration(async (_method, params) => params, async () => {
+      throw new Error('synthetic configuration failure')
+    })
+    await expect(service.observe('chat', { sandboxPolicy: { type: 'readOnly' }, approvalPolicy: 'on-request' }))
+      .rejects.toThrow('synthetic configuration failure')
+    expect(service.read('local', 'chat')?.effective?.sandbox).toMatchObject({ type: 'readOnly' })
+    const next = await service.prepare('turn/start', { threadId: 'chat' })
+    expect(next.params).not.toHaveProperty('sandboxPolicy')
+    expect(next.params).not.toHaveProperty('approvalPolicy')
+  })
+  it('keeps an unapplied Host selection ahead of stale native values', async () => {
+    const { service } = await fixture()
+    await service.set('local', 'chat', { execution: 'full-access', approval: 'never' }, 0)
+    const prepared = await service.prepare('turn/start', {
+      threadId: 'chat',
+      sandboxPolicy: { type: 'readOnly' },
+      approvalPolicy: 'on-request',
+    })
+    expect(prepared.params).toMatchObject({ sandboxPolicy: { type: 'dangerFullAccess' }, approvalPolicy: 'never' })
+    expect(service.read('local', 'chat')?.application).toBe('saved')
+  })
+  it('does not persist a native selection on failure or replace a newer Host selection', async () => {
+    const { service } = await fixture()
+    await service.set('local', 'chat', { execution: 'full-access', approval: 'never' }, 0)
+    const previous = await service.prepare('turn/start', { threadId: 'chat' })
+    await service.complete(previous.captureId!, true, { turn: { id: 'previous' } })
+    await service.observe('chat', { sandboxPolicy: { type: 'dangerFullAccess' }, approvalPolicy: 'never' })
+    const failure = await service.prepare('turn/start', { threadId: 'chat', sandboxPolicy: { type: 'readOnly' } })
+    await service.complete(failure.captureId!, false, {})
+    expect(service.read('local', 'chat')?.override).toMatchObject({ execution: 'full-access' })
+    await service.observe('chat', { sandboxPolicy: { type: 'dangerFullAccess' }, approvalPolicy: 'never' })
+    const pending = await service.prepare('turn/start', { threadId: 'chat', sandboxPolicy: { type: 'readOnly' } })
+    await service.set('local', 'chat', { execution: 'workspace-write' }, 1)
+    await service.complete(pending.captureId!, true, { turn: { id: 'late' } })
+    expect(service.read('local', 'chat')).toMatchObject({ revision: 2, override: { execution: 'workspace-write' } })
+  })
+  it('does not replace a newer observed native setting with a late send acknowledgement', async () => {
+    const { service } = await fixture()
+    await service.set('local', 'chat', { execution: 'full-access', approval: 'never' }, 0)
+    const previous = await service.prepare('turn/start', { threadId: 'chat' })
+    await service.complete(previous.captureId!, true, { turn: { id: 'previous' } })
+    await service.observe('chat', { sandboxPolicy: { type: 'dangerFullAccess' }, approvalPolicy: 'never' })
+    const pending = await service.prepare('turn/start', { threadId: 'chat', sandboxPolicy: { type: 'readOnly' } })
+    await service.observe('chat', { sandboxPolicy: { type: 'workspaceWrite', networkAccess: false } })
+    await service.complete(pending.captureId!, true, { turn: { id: 'late' } })
+    expect(service.read('local', 'chat')?.effective?.sandbox).toMatchObject({ type: 'workspaceWrite' })
+    expect(service.read('local', 'chat')?.override).toMatchObject({ execution: 'full-access' })
+    expect(service.read('local', 'chat')?.application).toBe('applied')
+    const next = await service.prepare('turn/start', {
+      threadId: 'chat',
+      sandboxPolicy: { type: 'workspaceWrite', networkAccess: false, writableRoots: ['/synthetic'] },
+    })
+    expect(next.params.sandboxPolicy).toMatchObject({ type: 'workspaceWrite' })
+  })
+  it('persists the submitted native setting when its matching observation arrives before the receipt', async () => {
+    const { service } = await fixture()
+    await service.set('local', 'chat', { execution: 'read-only', approval: 'on-request' }, 0)
+    const previous = await service.prepare('turn/start', { threadId: 'chat' })
+    await service.complete(previous.captureId!, true, { turn: { id: 'previous' } })
+    await service.observe('chat', { sandboxPolicy: { type: 'readOnly' }, approvalPolicy: 'on-request' })
+    const pending = await service.prepare('turn/start', {
+      threadId: 'chat',
+      sandboxPolicy: { type: 'dangerFullAccess' },
+      approvalPolicy: 'never',
+    })
+    await service.observe('chat', { sandboxPolicy: { type: 'dangerFullAccess' }, approvalPolicy: 'never' })
+    await service.complete(pending.captureId!, true, { turn: { id: 'next' } })
+    expect(service.read('local', 'chat')?.override).toMatchObject({ execution: 'full-access', approval: 'never' })
+  })
+  it('uses explicit native full access after an applied restriction and leaves omitted fields inherited', async () => {
+    const { service } = await fixture()
+    await service.set('local', 'chat', { execution: 'read-only', approval: 'on-request' }, 0)
+    const previous = await service.prepare('turn/start', { threadId: 'chat' })
+    await service.complete(previous.captureId!, true, { turn: { id: 'previous' } })
+    await service.observe('chat', { sandboxPolicy: { type: 'readOnly' }, approvalPolicy: 'on-request' })
+    const next = await service.prepare('turn/start', {
+      threadId: 'chat',
+      sandboxPolicy: { type: 'dangerFullAccess' },
+    })
+    expect(next.params).toMatchObject({ sandboxPolicy: { type: 'dangerFullAccess' } })
+    expect(next.params).not.toHaveProperty('approvalPolicy')
+    await service.complete(next.captureId!, true, { turn: { id: 'next' } })
+    expect(service.read('local', 'chat')?.override).toMatchObject({
+      execution: 'full-access',
+      approval: 'on-request',
+      networkAccess: true,
+    })
   })
   it('does not carry a restricted network default into an explicitly full-access first turn', async () => {
     const { service } = await fixture()

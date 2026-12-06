@@ -43,6 +43,56 @@ const key = (hostId: string, threadId: string) => JSON.stringify([hostId, thread
 const identity = (value: unknown): value is string =>
   typeof value === 'string' && /^[A-Za-z0-9._:-]{1,128}$/u.test(value)
 
+/** Remove only applied overrides explicitly replaced by the native request. */
+function nativeExplicitExecution(
+  settings: ChatExecutionSettings,
+  params: Record<string, unknown>,
+  observed: ReadonlySet<keyof ChatExecutionSettings> | undefined,
+  effective: Record<string, unknown> | undefined,
+  observedNamedProfile: boolean,
+) {
+  const remaining: Record<string, unknown> = { ...settings }
+  const selected: Record<string, unknown> = {}
+  const clear = new Set<keyof ChatExecutionSettings>(observed)
+  const explicit = new Set<keyof ChatExecutionSettings>()
+  if (observed?.has('execution') && !observedNamedProfile) selected.sandbox = effective?.sandbox
+  if (observed?.has('approval')) selected.approvalPolicy = effective?.approvalPolicy
+  if (observed?.has('effort')) selected.reasoningEffort = effective?.reasoningEffort
+  if (observed?.has('workMode')) selected.workMode = effective?.workMode
+  if (params.sandboxPolicy != null || params.permissions != null) {
+    clear.add('execution')
+    clear.add('networkAccess')
+    explicit.add('execution')
+    explicit.add('networkAccess')
+    if (params.sandboxPolicy != null) selected.sandbox = params.sandboxPolicy
+    else delete selected.sandbox
+  }
+  if (params.approvalPolicy != null) {
+    clear.add('approval')
+    explicit.add('approval')
+    selected.approvalPolicy = params.approvalPolicy
+  }
+  const collaboration = object(params.collaborationMode)
+  const reasoning = object(collaboration.settings).reasoning_effort ?? params.effort
+  if (reasoning != null) {
+    clear.add('effort')
+    explicit.add('effort')
+    selected.reasoningEffort = reasoning
+  }
+  if (collaboration.mode != null) {
+    clear.add('workMode')
+    explicit.add('workMode')
+    selected.workMode = collaboration.mode
+  }
+  for (const field of explicit) delete remaining[field]
+  const values: Record<string, unknown> = {
+    ...observedExecutionSettings(selected),
+    ...(object(selected.sandbox).type === 'dangerFullAccess' ? { networkAccess: true } : {}),
+  }
+  for (const field of clear) if (remaining[field] !== undefined && !explicit.has(field)) delete values[field]
+  return { remaining: remaining as ChatExecutionSettings, clear: [...clear], values: values as ChatExecutionSettings }
+}
+
 /** Profile-owned chat preferences. No shared Codex database and no Channel binding is a settings owner. */
 export class ChatExecutionPreferences {
   private reviewProvider: string | undefined
@@ -67,6 +117,8 @@ export class ChatExecutionPreferences {
   private readonly pendingObservations = new Map<string, number>()
   private readonly unconfirmedObservations = new Set<string>()
   private readonly observationVersions = new Map<string, number>()
+  private readonly observedNativeDimensions = new Map<string, Set<keyof ChatExecutionSettings>>()
+  private readonly observedNativeNamedProfiles = new Set<string>()
   private readonly captures = new Map<string, {
     createdAt: number
     method: string
@@ -77,6 +129,7 @@ export class ChatExecutionPreferences {
     record?: ChatExecutionRecord
     observationVersion: number
     params: Record<string, unknown>
+    nativeOverride?: { clear: (keyof ChatExecutionSettings)[]; values: ChatExecutionSettings }
   }>()
   private constructor(private readonly input: { file: string; configPath: string; appId: string; profileId: string }) {}
   static async open(input: { file: string; configPath: string; appId: string; profileId: string }) {
@@ -309,9 +362,20 @@ export class ChatExecutionPreferences {
     const threadId = typeof params.threadId === 'string' ? params.threadId : undefined
     const current = threadId === undefined ? undefined : this.read('local', threadId)
     const defaults = method === 'thread/start' ? await this.defaults() : { revision: 0, settings: {} }
-    const settings: ChatExecutionSettings = method === 'thread/start'
+    const appliedOverride = method === 'turn/start' && current?.override && current.application === 'applied'
+    const storedSettings: ChatExecutionSettings = method === 'thread/start'
       ? defaults.settings
-      : { ...(method === 'turn/start' ? current?.pendingCreation : {}), ...current?.override }
+      : { ...(method === 'turn/start' ? current?.pendingCreation : {}), ...(appliedOverride ? {} : current?.override) }
+    const nativeOverride = appliedOverride
+      ? nativeExplicitExecution(
+        storedSettings,
+        params,
+        threadId === undefined ? undefined : this.observedNativeDimensions.get(threadId),
+        current.effective,
+        threadId !== undefined && this.observedNativeNamedProfiles.has(threadId),
+      )
+      : undefined
+    const settings = nativeOverride?.remaining ?? storedSettings
     let fields: Record<string, unknown>
     try {
       fields = method === 'turn/start'
@@ -390,7 +454,9 @@ export class ChatExecutionPreferences {
       : typeof object(prepared.config)['sandbox_workspace_write.network_access'] === 'boolean'
       ? object(prepared.config)['sandbox_workspace_write.network_access'] as boolean
       : undefined
-    const capturedSettings = (method === 'turn/start' || method === 'thread/start') && !current?.override
+    const capturedSettings = nativeOverride
+      ? { ...nativeOverride.remaining, ...nativeOverride.values }
+      : (method === 'turn/start' || method === 'thread/start') && !current?.override
       ? {
         ...settings,
         ...(startExecution === undefined ? {} : { execution: startExecution }),
@@ -419,6 +485,9 @@ export class ChatExecutionPreferences {
       ...(current === undefined ? {} : { record: current }),
       observationVersion,
       params: prepared,
+      ...(nativeOverride && nativeOverride.clear.length > 0
+        ? { nativeOverride: { clear: nativeOverride.clear, values: nativeOverride.values } }
+        : {}),
     })
     return { params: prepared, captureId }
   }
@@ -513,12 +582,28 @@ export class ChatExecutionPreferences {
       const unresolved = record.code === 'NATIVE_EFFECT_UNCERTAIN'
       // An old acknowledgement cannot apply a newer saved selection.
       if (current && current.revision !== capture.revision) return
+      // A newer native observation owns the state; an older receipt must not
+      // make an applied override pending again or replace that observation.
+      if (
+        capture.nativeOverride
+        && (this.observationVersions.get(threadId) ?? 0) !== capture.observationVersion
+        && !executionSettingsMatch(capture.settings, record.effective ?? {})
+      ) {
+        this.records.records[id] = record
+        return
+      }
       if (!accepted) {
         if (!unresolved) {
           record.application = 'restricted'
           record.code = 'NATIVE_EXECUTION_REJECTED'
         }
       } else {
+        if (capture.nativeOverride && record.override) {
+          const override: Record<string, unknown> = { ...record.override }
+          for (const field of capture.nativeOverride.clear) delete override[field]
+          Object.assign(override, capture.nativeOverride.values)
+          record.override = override as ChatExecutionSettings
+        }
         const effective = { ...record.effective }
         for (
           const field of [
@@ -578,13 +663,26 @@ export class ChatExecutionPreferences {
   /** Native settings events are independent confirmation, including changes made in another window. */
   async observe(threadId: string, value: unknown) {
     if (!identity(threadId)) return
-    this.observationVersions.set(threadId, (this.observationVersions.get(threadId) ?? 0) + 1)
-    await this.configurationObservation?.(threadId, value)
+    const observation = (this.observationVersions.get(threadId) ?? 0) + 1
+    this.observationVersions.set(threadId, observation)
+    let configurationFailed = false
+    let configurationError: unknown
+    try {
+      await this.configurationObservation?.(threadId, value)
+    } catch (error) {
+      configurationFailed = true
+      configurationError = error
+    }
+    if (this.observationVersions.get(threadId) !== observation) {
+      if (configurationFailed) throw configurationError
+      return
+    }
     const version = (this.pendingObservations.get(threadId) ?? 0) + 1
     this.pendingObservations.set(threadId, version)
     this.unconfirmedObservations.add(threadId)
     const native = object(value)
     await this.mutate(() => {
+      if (this.observationVersions.get(threadId) !== observation) return
       const record = this.records.records[key('local', threadId)]
       if (!record) return
       const effective = { ...record.effective }
@@ -632,15 +730,31 @@ export class ChatExecutionPreferences {
         delete record.code
       }
     })
+    if (this.observationVersions.get(threadId) === observation && this.records.records[key('local', threadId)]) {
+      const observed = this.observedNativeDimensions.get(threadId) ?? new Set<keyof ChatExecutionSettings>()
+      if (native.sandboxPolicy != null || native.sandbox != null || native.activePermissionProfile != null) {
+        observed.add('execution')
+        observed.add('networkAccess')
+        if (native.activePermissionProfile != null) this.observedNativeNamedProfiles.add(threadId)
+        else this.observedNativeNamedProfiles.delete(threadId)
+      }
+      if (native.approvalPolicy != null) observed.add('approval')
+      if (native.effort != null || native.reasoningEffort != null) observed.add('effort')
+      if (object(native.collaborationMode).mode != null) observed.add('workMode')
+      this.observedNativeDimensions.set(threadId, observed)
+    }
     if (this.pendingObservations.get(threadId) === version) {
       this.pendingObservations.delete(threadId)
       this.unconfirmedObservations.delete(threadId)
     }
+    if (configurationFailed) throw configurationError
   }
   async close() {
     await this.tail
     this.queueDispatchPins.clear()
     this.observationVersions.clear()
+    this.observedNativeDimensions.clear()
+    this.observedNativeNamedProfiles.clear()
     this.captures.clear()
     for (const release of this.configurationLeases.values()) release('rejected')
     this.configurationLeases.clear()
