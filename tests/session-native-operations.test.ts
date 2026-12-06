@@ -79,7 +79,7 @@ describe('unified native session operations', () => {
     f.events.close()
   })
 
-  it('forwards all native input and turn settings, marks delegated origin and never repeats an uncertain send', async () => {
+  it('forwards native text and turn settings, marks delegated origin and never repeats an uncertain send', async () => {
     const f = fixture()
     const args = {
       runtime: 'codex',
@@ -87,15 +87,26 @@ describe('unified native session operations', () => {
       operationId: 'send-1',
       mode: 'start',
       params: {
-        input: [{ type: 'text', text: 'hello', text_elements: [] }, {
-          type: 'image',
-          url: 'https://example.test/image',
-        }],
+        input: [{ type: 'text', text: 'hello', text_elements: [] }],
         model: 'model',
         effort: 'high',
         serviceTier: 'priority',
       },
     }
+    const external = {
+      ...args,
+      operationId: 'external-image',
+      params: {
+        ...args.params,
+        input: [{ type: 'image', url: 'https://example.test/image' }],
+      },
+    }
+    expect(await f.suite.send(external, 'source', async () => true)).toMatchObject({
+      status: 'rejected',
+      reason: 'session-image-input-unsupported',
+      dispatch: 'not-dispatched',
+    })
+    expect(f.nativeRequest.mock.calls.some(([method]) => method === 'turn/start')).toBe(false)
     expect(await f.suite.send(args, 'source', async () => true)).toMatchObject({
       status: 'accepted',
       turnId: 'new-turn',

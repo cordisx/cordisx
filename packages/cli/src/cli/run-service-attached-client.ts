@@ -124,6 +124,9 @@ export async function runServiceAttachedClient(
         owner: link.owner,
         ownerSignal: link.signal,
         prepared: refreshed,
+        ...(bootstrap?.nativeSubmissionBootstrap === undefined ? {} : {
+          modelSelectionCompatibility: bootstrap.nativeSubmissionBootstrap.modelSelectionCompatibility,
+        }),
         runtime,
         homeDir,
         launch,

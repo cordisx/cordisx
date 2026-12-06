@@ -26,6 +26,7 @@ export interface NativeAdapterAnalysis {
   }
 }
 export interface NativeAdapterPreparation {
+  readonly modelSelectionCompatibility: Promise<'unsupported' | undefined>
   readonly ready: Promise<NativeAdapterAnalysis>
   /** Cancels pending work, drains the Worker, and closes only this preparation's lease. Idempotent. */
   close(): Promise<void>
@@ -52,17 +53,30 @@ function startWorker(input: NativeAdapterWorkerInput, signal: AbortSignal): Prom
       void worker.terminate()
     }
     signal.addEventListener('abort', abort, { once: true })
-    worker.on('message', (message: { result?: NativeAdapterWorkerResult; error?: string }) => {
-      if (signal.aborted) return
-      if (result || failure) {
-        failure = new NativeAdapterPreparationError('worker', 'Duplicate native adapter Worker result')
-        void worker.terminate()
-      } else if (message.error !== undefined) {
-        failure = new NativeAdapterPreparationError('analysis', message.error)
-      } else {
-        result = message.result
-      }
-    })
+    worker.on(
+      'message',
+      (
+        message: {
+          result?: NativeAdapterWorkerResult
+          error?: string
+          unsupported?: boolean
+          generation?: string
+          adapterIdentity?: string
+        },
+      ) => {
+        if (signal.aborted) return
+        if (result || failure) {
+          failure = new NativeAdapterPreparationError('worker', 'Duplicate native adapter Worker result')
+          void worker.terminate()
+        } else if (message.error !== undefined) {
+          const unsupported = message.unsupported === true && message.generation === input.generation
+            && message.adapterIdentity === input.adapterIdentity
+          failure = new NativeAdapterPreparationError(unsupported ? 'unsupported' : 'analysis', message.error)
+        } else {
+          result = message.result
+        }
+      },
+    )
     worker.once('error', error => {
       failure = new NativeAdapterPreparationError('worker', error.message, { cause: error })
     })
@@ -162,6 +176,13 @@ export function startNativeAdapterPreparation(
   void ready.catch(() => {})
   let closing: Promise<void> | undefined
   return {
+    modelSelectionCompatibility: ready.then(
+      () => undefined,
+      error =>
+        error instanceof NativeAdapterPreparationError && error.code === 'unsupported'
+          ? 'unsupported' as const
+          : undefined,
+    ),
     ready,
     close() {
       closing ??= (async () => {

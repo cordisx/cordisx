@@ -19,7 +19,7 @@ export async function platformNativeSpeedCatalog(
         models: p.models.map(m => ({
           ...m,
           supportsFastMode: available.fast.has(m.id),
-          supportsImageInput: available.imageInput.has(m.id),
+          supportsImageInput: available.imageInput.get(m.id),
         })),
       }
       : p

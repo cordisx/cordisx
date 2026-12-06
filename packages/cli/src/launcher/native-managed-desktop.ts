@@ -150,6 +150,7 @@ function buildNativeManagedDesktopFiles(
   const models: NativeManagedModelCatalogEntry[] = []
   // Codex keys this catalog by model ID rather than provider. A shared ID
   // must use the most conservative known window across every route.
+  const imageSupport = new Map<string, boolean>()
   const modelWindows = new Map<string, (number | undefined)[]>()
   const modelIds = new Set<string>()
   const providerIds = new Set<string>()
@@ -188,6 +189,10 @@ function buildNativeManagedDesktopFiles(
     defaultModelId ??= providerDefault
     const providerModels = new Map<string, { label: string; aliases: string[] }>()
     for (const alias of item.connection.models.aliases) {
+      imageSupport.set(
+        alias.gatewayModelId,
+        imageSupport.get(alias.gatewayModelId) !== false && alias.supportsImageInput === true,
+      )
       const windows = modelWindows.get(alias.gatewayModelId) ?? []
       windows.push(alias.contextWindow)
       modelWindows.set(alias.gatewayModelId, windows)
@@ -246,7 +251,8 @@ function buildNativeManagedDesktopFiles(
     ].join('\n'),
     catalogJson: `${
       JSON.stringify({
-        models: models.map(model => {
+        models: models.map(base => {
+          const model = imageSupport.get(base.slug) === true ? { ...base, input_modalities: ['text', 'image'] } : base
           const windows = modelWindows.get(model.slug) ?? []
           if (windows.length === 0 || windows.some(value => !Number.isSafeInteger(value) || value! < 1)) return model
           const window = (windows as number[]).reduce((smallest, value) => Math.min(smallest, value))

@@ -15,6 +15,7 @@ import { LocalUserQuestions } from './local-user-questions.js'
 import { validQuestionAnswer } from '../platform-question.js'
 import { existingSessions, SessionMcpPolicies } from './local-session-mcp-policy.js'
 import { configureFastMode, readFastMode, SessionSpeedObservations } from './local-fast-mode.js'
+import { declaredImageSupport } from './model-image-support.js'
 import { nativeModelHasFast } from './native-account-speed.js'
 import { configureIdleModel } from './configure-idle-model.js'
 import type { ConfigureIdleModelV1 } from '../platform-creation-settings.js'
@@ -181,9 +182,8 @@ export class LocalCodexProviderAdapter implements ProviderConnection {
           const mapping = this.config.modelMappings?.find(item => item.sourceModelId === sourceModelId)
           if (mapping?.enabled === false) continue
           const modelId = mapping?.modelId ?? sourceModelId
-          const modalities = Array.isArray(model.inputModalities)
-            ? model.inputModalities.filter((item): item is string => typeof item === 'string')
-            : []
+          const imageSupport = declaredImageSupport(model.inputModalities)
+          const modalities = imageSupport === undefined ? [] : model.inputModalities as string[]
           const efforts = modelEfforts(model.supportedReasoningEfforts)
           const fast = !!this.rpc.subscribeNotifications
             && (this.rpc.providerBoundModelCatalog
@@ -193,7 +193,8 @@ export class LocalCodexProviderAdapter implements ProviderConnection {
             ...(fast ? ['fast-mode/v1'] : []),
             ...modalities,
             'turn-input-files/v1',
-            ...(modalities.includes('image') ? ['turn-input-images/v1'] : []),
+            ...(imageSupport === true ? ['turn-input-images/v1'] : []),
+            ...(imageSupport === false ? ['turn-input-images-unsupported/v1'] : []),
             ...(this.rpc.subscribeNotifications ? ['configure-idle-model/v1'] : []),
             ...(efforts.length || mcpAvailable || fast ? ['creation-settings/v1'] : []),
             ...efforts.map(e => 'reasoning-effort/' + e),
@@ -593,7 +594,14 @@ export class LocalCodexProviderAdapter implements ProviderConnection {
         return failure('adapter-read-only', 'The current session tool restrictions could not be confirmed')
       }
       const prepared = input.files
-        && await prepareFileTurn(this, input.session, input.message, input.files, this.config.modelMappings)
+        && await prepareFileTurn(
+          this,
+          input.session,
+          input.message,
+          input.files,
+          this.config.modelMappings,
+          this.rpc.runtimeImageSupport,
+        )
       if (prepared && !prepared.ok) return prepared
       const response = await this.rpc.request<{ turn?: unknown }>(
         'turn/start',

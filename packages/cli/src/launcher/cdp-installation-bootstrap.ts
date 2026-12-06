@@ -1,3 +1,4 @@
+import { nativeMainDocumentUrl } from '../native-main-document.js'
 import { randomUUID } from 'node:crypto'
 import { waitForInitialDocument } from './cdp-document-ready.js'
 import * as support from './cdp-installation-support.js'
@@ -54,11 +55,14 @@ async function waitForRendererBootstrap(
 
 async function waitForActivatedDocument(options: RendererBootstrapOptions): Promise<void> {
   const deadline = Date.now() + support.CDP_INJECTION_TIMEOUT_MS
+  const matchesDocument = nativeMainDocumentUrl(options.target.url)
+    ? `(${nativeMainDocumentUrl.toString()})(location.href)`
+    : `location.href === ${JSON.stringify(options.target.url)}`
   while (Date.now() < deadline) {
     if (options.signal?.aborted === true) throw cdpInstallationAborted()
     try {
       const response = await options.session.send('Runtime.evaluate', {
-        expression: `document.readyState === "complete" && location.href === ${JSON.stringify(options.target.url)}`,
+        expression: `document.readyState === "complete" && ${matchesDocument}`,
         returnByValue: true,
       }, Math.max(1, deadline - Date.now()))
       if ((response.result as { value?: unknown } | undefined)?.value === true) return

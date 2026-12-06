@@ -967,10 +967,10 @@ export const runRuntimeStage4077 = async (runtimeScope: RuntimeClosureScope, sig
         ready: native.__cordisxNativeSubmissionReady,
         current: () => !runtimeScope.disposed && !signal?.aborted,
         unavailable: () =>
-          native.__cordisxNativeProviderCommandChannel !== undefined
-            && document.location.href === 'app://-/index.html'
-            ? reportNativeModelSelectionUnavailable(document, runtimeScope.i18nService?.getSnapshot().locale ?? 'en')
-            : () => {},
+          reportNativeModelSelectionUnavailable(document, runtimeScope.i18nService?.getSnapshot().locale ?? 'en', {
+            compatibility: runtimeScope.metadata()!.nativeModelSelectionCompatibility,
+            hasCommandChannel: native.__cordisxNativeProviderCommandChannel !== undefined,
+          }),
         install: () =>
           installModelProviderSelector(
             document,

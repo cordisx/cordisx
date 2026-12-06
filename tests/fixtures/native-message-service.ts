@@ -8,6 +8,7 @@ import { processStartIdentity } from '../../packages/cli/src/cli/supervisor-stat
 import type { startHeadlessService } from '../../packages/cli/src/cli/headless-service.js'
 import type { PluginManagementService } from '../../packages/cli/src/management/service.js'
 import type { NativeMessageScopeCheck } from '../../packages/cli/src/launcher/attached-codex-messages.js'
+import { nativeModelProviderCatalog } from '../../packages/cli/src/launcher/native-model-provider-catalog.js'
 import { createTerminalProviderAuthority } from '../../packages/cli/src/launcher/terminal-provider.js'
 import { createNativeProviderCredentialBroker } from '../../packages/cli/src/launcher/native-provider-credential-broker.js'
 import { RemoteTerminalProviderClient } from '../../packages/cli/src/launcher/remote-terminal-provider-client.js'
@@ -40,20 +41,20 @@ export async function messageServiceFixture(port: number) {
       value: {
         service: { pluginId: 'test-service', serviceId: 'test', generation: serviceGeneration },
         endpoint: { origin: 'http://127.0.0.1:' + port, apiPath: '/v1', auth: { scheme: 'none' } },
-        models: { generation: 'models', defaultAlias: model, aliases: [{ alias: model, gatewayModelId: model }] },
+        models: {
+          generation: 'models',
+          defaultAlias: model,
+          aliases: [{ alias: model, gatewayModelId: model, supportsImageInput: true }],
+        },
         cleanup: { authorityId: 'test-service' },
       },
       dispose() {},
     })
+    const catalog = nativeModelProviderCatalog({ nativeProviderIds: [providerId], prepareNativeConnection: resolve })
     const credentials = createNativeProviderCredentialBroker({ resolve })
     cleanup.push(() => credentials.close())
     const terminal = createTerminalProviderAuthority({
-      catalog: async () => [{
-        pluginId: 'test-service',
-        providerId,
-        title: 'Test service',
-        models: [{ id: model, label: model }],
-      }],
+      catalog,
       resolve,
       owns: id => id === providerId,
       credentials,
@@ -132,6 +133,7 @@ export async function messageServiceFixture(port: number) {
     })
     cleanup.push(() => controller.dispose())
     return {
+      catalog,
       remote,
       controller,
       check,

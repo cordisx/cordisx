@@ -27,6 +27,7 @@ async function fixture(options: {
   lifecycle?: WatchInjectionOptions['pluginLifecycle']
   browserUnavailable?: boolean
   holdInitialReadiness?: boolean
+  workspaceDocument?: string
 } = {}) {
   const calls: string[] = []
   const scopes = new Map<string, { socket: WebSocket; context: Context; scripts: Map<string, string> }>()
@@ -45,7 +46,7 @@ async function fixture(options: {
     url: `app://-/${document}`,
     webSocketDebuggerUrl: `ws://127.0.0.1:${port}/${id}`,
   })
-  const workspace = () => target(`workspace-${generation}`)
+  const workspace = () => target(`workspace-${generation}`, options.workspaceDocument)
   const liveWorkspaces = () =>
     options.interruption === 'socket' && interrupted
       ? [target('workspace-0'), workspace()]
@@ -72,6 +73,7 @@ async function fixture(options: {
     createContext({
       document: { readyState: 'complete' },
       location: { href: 'app://-/index.html' },
+      URL,
       crypto,
       setTimeout,
       clearTimeout,
@@ -278,6 +280,34 @@ async function fixture(options: {
 }
 
 describe('first owned workspace during production installation', () => {
+  it('accepts a held workspace whose startup query is removed during activation', async () => {
+    const app = await fixture({ workspaceDocument: 'index.html?startup=fixture', heldSeed: true, replacements: 0 })
+    try {
+      app.start()
+      await vi.waitFor(() => expect(app.ready).toHaveBeenCalledOnce(), { timeout: 3_000 })
+    } finally {
+      await app.stop()
+    }
+  })
+
+  it.each(['index.html?startup=fixture', 'index.html#fixture'])(
+    'installs the native channel for a workspace with %s',
+    async workspaceDocument => {
+      const app = await fixture({ workspaceDocument, replacements: 0, transforms: true })
+      try {
+        app.start()
+        await vi.waitFor(() => expect(app.ready).toHaveBeenCalledOnce(), { timeout: 3_000 })
+        const context = app.scopes.get('workspace-0')!.context as Record<string, unknown>
+        expect(context.__cordisxNativeProviderOwner).toBeDefined()
+        expect(context.__cordisxNativeProviderCommandChannel).toBeDefined()
+        expect(context.__cordisxNativeSubmissionReady).toBeDefined()
+        expect(context.nativeReady).toBe('PATCHED')
+      } finally {
+        await app.stop()
+      }
+    },
+  )
+
   it('waits for a cold document response before installing short-deadline runtime bindings', async () => {
     const app = await fixture({ holdInitialReadiness: true, replacements: 0, transforms: true })
     try {

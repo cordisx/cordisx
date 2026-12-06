@@ -34,6 +34,8 @@ export interface CodexAppServerRpc {
   ) => Promise<readonly import('./local-execution-choices.js').NativeExecutionChoice[]>
   /** model/list rows are scoped to this connection's exact model service. */
   readonly providerBoundModelCatalog?: boolean
+  /** Revalidate a projected model against this live App Server immediately before a file submission. */
+  readonly runtimeImageSupport?: (modelId: string) => Promise<boolean | undefined>
   readonly nativeFastModels?: () => Promise<ReadonlySet<string>>
   readonly sessionActions?: readonly import('../platform-session-actions.js').PlatformSessionAction[]
   readonly exactArchiveLookup?: boolean

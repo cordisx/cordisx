@@ -65,6 +65,7 @@ export interface BuildRendererBundleOptions {
   /** Public half of this owner's short-lived Web certification channel. */
   readonly standaloneCertifiedPublicKey?: JsonWebKey
   readonly nativeAppVersion?: string
+  readonly nativeModelSelectionCompatibility?: 'unsupported'
   readonly providerBridgeToken?: string
   readonly agentHistoryBridgeToken?: string
   readonly profileId?: string
@@ -666,8 +667,12 @@ export async function buildRendererCompositionSource(
       ? ''
       : `, managerPresentationMode: ${JSON.stringify(options.managerPresentationMode)}`
   }${options.nativeAppVersion === undefined ? '' : `, nativeAppVersion: ${JSON.stringify(options.nativeAppVersion)}`}${
-    config.codex.agentLoopBackend === 'mock' ? `, agentLoopBackend: "mock"` : ''
-  }${options.appId === undefined ? '' : `, appId: ${JSON.stringify(options.appId)}`}${
+    !attachedStandalone && !options.playground && options.nativeModelSelectionCompatibility === 'unsupported'
+      ? ', nativeModelSelectionCompatibility: "unsupported"'
+      : ''
+  }${config.codex.agentLoopBackend === 'mock' ? `, agentLoopBackend: "mock"` : ''}${
+    options.appId === undefined ? '' : `, appId: ${JSON.stringify(options.appId)}`
+  }${
     options.iconThemePreference === undefined
       ? ''
       : `, iconThemePreference: ${JSON.stringify(options.iconThemePreference)}`
