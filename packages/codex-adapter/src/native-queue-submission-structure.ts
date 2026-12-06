@@ -71,8 +71,8 @@ export function queueLocalSubmission(plan: QueuePlan): void {
 
 /** Rebind an existing queue row when the user explicitly chooses Send now. */
 export function queueSendNowSubmission(plan: QueuePlan): void {
-  const matches: SyntaxNode[] = []
-  visitSyntax(plan.ast, node => {
+  const matches: { callback: SyntaxNode; thread?: string; row?: string }[] = []
+  visitSyntax(plan.ast, (node, parents) => {
     if (node.type !== 'CallExpression' || !member(node.callee, 'sendQueuedMessageNow')) return
     const callback = node.arguments[3]
     if (
@@ -83,19 +83,56 @@ export function queueSendNowSubmission(plan: QueuePlan): void {
     }
     const text = plan.text(callback.body)
     if (!text.includes('message') || !text.includes('context') || !text.includes('queued')) return
-    matches.push(callback)
+    // Newer Desktop's explicitly selected queue action passes both the
+    // conversation and row identity to the native queue manager. Keep the
+    // compatibility path limited to that action, not arbitrary queue replay.
+    const thread = node.arguments[0]
+    const row = node.arguments[1]
+    const action = parents.findLast(parent =>
+      parent.type === 'Property' && !parent.computed && parent.key?.name === 'start'
+    )
+    const actions = parents.findLast(parent =>
+      parent.type === 'Property' && !parent.computed && parent.key?.name === 'actions'
+    )
+    const owner = parents.findLast(parent =>
+      /^(?:FunctionExpression|FunctionDeclaration|ArrowFunctionExpression)$/u.test(parent.type)
+    )
+    const fields = owner?.params?.[0]?.type === 'ObjectPattern' ? properties(owner.params[0]) : new Map()
+    const conversation = fields.get('conversationId')
+    const explicit = action && actions && thread?.type === 'Identifier'
+      && row?.type === 'MemberExpression' && !row.computed && row.property?.name === 'id'
+      && row.object?.type === 'Identifier' && owner?.params?.length === 3
+      && owner.params[2]?.type === 'Identifier' && owner.params[2].name === row.object.name
+      && conversation?.type === 'Identifier' && conversation.name === thread.name
+      && ['scope', 'executionHostId', 'submission'].every(key => fields.has(key))
+    matches.push({ callback, ...(explicit ? { thread: thread.name, row: row.object.name } : {}) })
   })
   if (matches.length !== 1) return
-  const callback = matches[0]!
+  const { callback, thread, row } = matches[0]!
   const request = callback.params[0].name
   const mode = callback.params[1].name
   plan.insert(
     callback.body.start + 1,
-    `if(${mode}==='steer'&&${request}?.message?.responsesapiClientMetadata?.['cordisx.queue_intent']!==void 0){
+    `${
+      thread && row
+        ? `const __cxRelease=typeof globalThis.__cordisxNativeQueueRetryAcquire==='function'
+      ?globalThis.__cordisxNativeQueueRetryAcquire(${thread},${row}?.id):void 0;
+    try{`
+        : ''
+    }if(${mode}==='steer'&&${request}?.message?.responsesapiClientMetadata?.['cordisx.queue_intent']!==void 0){
     if(typeof globalThis.__cordisxNativeQueuePromote!=='function')throw new Error('Queue promotion unavailable');
     ${request}=await globalThis.__cordisxNativeQueuePromote(${request},${mode});
-  }`,
+  }${
+      thread && row
+        ? `else if((${mode}==='start'||${mode}==='steer')
+    &&${request}?.message?.responsesapiClientMetadata?.['cordisx.queue_intent']===void 0
+    &&typeof globalThis.__cordisxNativeQueueRetry==='function'){
+    ${request}=await globalThis.__cordisxNativeQueueRetry(${request},${mode},${thread},${row}?.id);
+  }`
+        : ''
+    }`,
   )
+  if (thread && row) plan.insert(callback.body.end - 1, '}finally{__cxRelease?.()}')
   plan.capabilities.push('queue-send-now')
   plan.claimCapability('queue-send-now', callback)
 }

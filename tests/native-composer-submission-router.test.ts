@@ -111,6 +111,60 @@ it('reauthorizes the exact queued row when the user sends it to the active turn'
   }
 })
 
+it('reauthorizes an explicitly retried unmarked row against its exact thread and payload', async () => {
+  const dom = new JSDOM('<main></main>')
+  const submit = vi.fn(async () => ({
+    allow: true as const,
+    queueAdmission: 'admission-token',
+    queueKind: 'queue' as const,
+  }))
+  const bind = vi.fn(async () => 'new-queue-ticket')
+  const detach = registerNativeComposerSubmission({
+    snapshot: () => ({
+      scope: { targetId: 't', rendererGeneration: 'r', navigationGeneration: 0, composerId: 'c', threadId: 'thread' },
+      idle: true,
+    }),
+    composer: () => dom.window.document.querySelector('main'),
+    submit,
+    bindQueue: bind,
+    serviceTier: () => undefined,
+  })
+  try {
+    const page = globalThis as any
+    const request = {
+      conversationId: 'thread',
+      queueModeOverride: 'send-now',
+      options: {},
+      message: { id: 'row', text: 'test', context: { fileAttachments: [{ path: '/synthetic.png' }] } },
+    }
+    const result = await page.__cordisxNativeQueueRetry(request, 'start', 'thread', 'row')
+    expect(result.message.responsesapiClientMetadata['cordisx.queue_intent']).toBe('new-queue-ticket')
+    expect(request.message).not.toHaveProperty('responsesapiClientMetadata')
+    expect(bind).toHaveBeenCalledWith(expect.objectContaining({
+      threadId: 'thread',
+      queueId: 'row',
+      context: expect.objectContaining({ __cordisxQueueKind: 'queue', fileAttachments: [{ path: '/synthetic.png' }] }),
+    }))
+    expect(submit).toHaveBeenCalledWith(expect.objectContaining({ explicitAction: 'queue', queueText: 'test' }))
+    await expect(page.__cordisxNativeQueueRetry(request, 'start', 'other', 'row')).rejects.toThrow()
+    await expect(page.__cordisxNativeQueueRetry(request, 'start', 'thread', 'other')).rejects.toThrow()
+    await expect(page.__cordisxNativeQueueRetry(request, 'start', 'thread', '')).rejects.toThrow()
+    const release = page.__cordisxNativeQueueRetryAcquire('thread', 'row')
+    expect(() => page.__cordisxNativeQueueRetryAcquire('thread', 'row')).toThrow()
+    release()
+    page.__cordisxNativeQueueRetryAcquire('thread', 'row')()
+    submit.mockImplementationOnce(async () => {
+      request.message.context.fileAttachments[0]!.path = '/changed.png'
+      return { allow: true as const, queueAdmission: 'another-admission', queueKind: 'queue' as const }
+    })
+    await expect(page.__cordisxNativeQueueRetry(request, 'start', 'thread', 'row')).rejects.toThrow()
+    expect(bind).toHaveBeenCalledTimes(1)
+  } finally {
+    detach()
+    dom.window.close()
+  }
+})
+
 it('routes by the native submission thread even when focus belongs to the other composer', async () => {
   const dom = new JSDOM('<main><input></main><aside><input></aside>')
   const main = dom.window.document.querySelector('main')!
