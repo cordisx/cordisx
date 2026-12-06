@@ -254,6 +254,7 @@ describe('user-owned chat execution preferences', () => {
             defaultsRevision: 0,
             revision: 1,
             application: 'applied',
+            verifiedAppliedRevision: 1,
             override: { approval: 'on-request' },
             pendingCreation: { workMode: 'plan' },
             effective: { approvalPolicy: 'on-request', workMode: 'plan', model: 'model', cwd: '/synthetic' },

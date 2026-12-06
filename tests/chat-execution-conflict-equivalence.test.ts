@@ -155,7 +155,7 @@ it.each(['submitted', 'unknown', 'no-override'] as const)(
 )
 
 it.each([true, false])(
-  'only carries a legacy applied confirmation into offline state when readback matches: %s',
+  'does not upgrade an unversioned legacy applied snapshot into proof: %s',
   async matches => {
     const root = await mkdtemp(path.join(process.env.CORDISX_TEST_TEMP_ROOT ?? os.tmpdir(), 'cx-owner-legacy-applied-'))
     const configPath = path.join(root, 'config.json')
@@ -181,21 +181,31 @@ it.each([true, false])(
         records: { [JSON.stringify(['local', 'fixture'])]: row },
       }),
     )
+    const original = await readFile(file, 'utf8')
     const preferences = await ChatExecutionPreferences.open({ file, configPath, appId: 'codex', profileId: 'default' })
     try {
+      expect(preferences.read('local', 'fixture')).toMatchObject({
+        application: 'unknown',
+        code: 'NATIVE_OBSERVATION_UNCONFIRMED',
+      })
+      await expect(preferences.prepare('turn/start', { threadId: 'fixture' })).rejects.toThrow(
+        'EXECUTION_STATE_UNCONFIRMED',
+      )
+      expect(await readFile(file, 'utf8')).toBe(original)
       await preferences.invalidateObservation('fixture', { sandboxPolicy: { type: 'readOnly' } })
       const current = preferences.read('local', 'fixture')!
       expect(current.appliedRevision).toBe(1)
-      expect(current.verifiedAppliedRevision).toBe(matches ? 1 : undefined)
+      expect(current.verifiedAppliedRevision).toBeUndefined()
       const params = { threadId: 'fixture', sandboxPolicy: { type: 'readOnly', networkAccess: false } }
-      if (matches) {
-        const prepared = await preferences.prepare('turn/start', params)
-        expect(prepared.params).toMatchObject(params)
-        await preferences.abandon(prepared.captureId!)
-      } else await expect(preferences.prepare('turn/start', params)).rejects.toThrow('EXECUTION_STATE_UNCONFIRMED')
+      await expect(preferences.prepare('turn/start', params)).rejects.toThrow('EXECUTION_STATE_UNCONFIRMED')
       const persisted = JSON.parse(await readFile(file, 'utf8'))
       expect(persisted.schema).toBe('cordisx.chat-execution-preferences/v1')
       expect(persisted.records[JSON.stringify(['local', 'fixture'])].appliedRevision).toBe(1)
+      await preferences.observe('fixture', { sandboxPolicy: { type: 'dangerFullAccess' } })
+      expect(preferences.read('local', 'fixture')).toMatchObject({ application: 'applied', verifiedAppliedRevision: 1 })
+      const prepared = await preferences.prepare('turn/start', params)
+      expect(prepared.params).toMatchObject(params)
+      await preferences.abandon(prepared.captureId!)
     } finally {
       await preferences.close()
       await rm(root, { recursive: true, force: true })
@@ -290,6 +300,31 @@ it('does not invent a verified permission revision when no permission target was
     const captured = await preferences.prepare('turn/start', { threadId: 'fixture' })
     await preferences.complete(captured.captureId!, true, { turn: { id: 'synthetic' } })
     expect(preferences.read('local', 'fixture')?.verifiedAppliedRevision).toBeUndefined()
+  } finally {
+    await preferences.close()
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+it('retains an already verified revision across a later inherited turn after restart', async () => {
+  const root = await mkdtemp(path.join(process.env.CORDISX_TEST_TEMP_ROOT ?? os.tmpdir(), 'cx-owner-verified-restart-'))
+  const configPath = path.join(root, 'config.json')
+  const file = path.join(root, 'apps', 'codex', 'profiles', 'default', 'chat-execution.json')
+  await ensureHomeConfig(configPath)
+  let preferences = await ChatExecutionPreferences.open({ file, configPath, appId: 'codex', profileId: 'default' })
+  try {
+    await preferences.set('local', 'fixture', { execution: 'read-only' }, 0)
+    const first = await preferences.prepare('turn/start', { threadId: 'fixture' })
+    await preferences.complete(first.captureId!, true, { turn: { id: 'first' } })
+    await preferences.observe('fixture', { sandboxPolicy: { type: 'readOnly', networkAccess: false } })
+    expect(preferences.read('local', 'fixture')?.verifiedAppliedRevision).toBe(1)
+    await preferences.close()
+    preferences = await ChatExecutionPreferences.open({ file, configPath, appId: 'codex', profileId: 'default' })
+    const next = await preferences.prepare('turn/start', { threadId: 'fixture' })
+    await preferences.complete(next.captureId!, true, { turn: { id: 'second' } })
+    expect(preferences.read('local', 'fixture')).toMatchObject({ application: 'applied', verifiedAppliedRevision: 1 })
+    const third = await preferences.prepare('turn/start', { threadId: 'fixture' })
+    await preferences.abandon(third.captureId!)
   } finally {
     await preferences.close()
     await rm(root, { recursive: true, force: true })

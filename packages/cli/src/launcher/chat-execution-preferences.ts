@@ -279,7 +279,27 @@ export class ChatExecutionPreferences {
   read(hostId: string, threadId: string) {
     if (!identity(hostId) || !identity(threadId)) throw new Error('INVALID_THREAD')
     const current = this.records.records[key(hostId, threadId)]
-    return current === undefined ? undefined : structuredClone(current)
+    if (current === undefined) return undefined
+    const result = structuredClone(current)
+    const settings = result.override ?? {}
+    if (
+      (result.application === 'applied' || result.application === 'unknown')
+      && result.code !== 'NATIVE_EFFECT_UNCERTAIN'
+      && result.verifiedAppliedRevision !== result.revision && hasExecutionTarget(settings)
+    ) {
+      const fields = new Set(result.nativeObservationFields ?? [])
+      if (
+        settings.execution !== undefined && settings.execution !== 'inherit' || settings.networkAccess !== undefined
+      ) fields.add('sandbox')
+      if (settings.approval !== undefined && settings.approval !== 'inherit') fields.add('approvalPolicy')
+      if (settings.effort !== undefined && settings.effort !== 'inherit') fields.add('reasoningEffort')
+      if (settings.workMode !== undefined && settings.workMode !== 'inherit') fields.add('workMode')
+      result.application = 'unknown'
+      result.nativeObservationUnknown = true
+      result.nativeObservationFields = [...fields]
+      result.code = 'NATIVE_OBSERVATION_UNCONFIRMED'
+    }
+    return result
   }
   hasUncertainNativeEffect(hostId: string, threadId: string) {
     if (!identity(hostId) || !identity(threadId)) return false
@@ -775,7 +795,6 @@ export class ChatExecutionPreferences {
           if (record.application === 'applied') {
             record.appliedRevision = capture.revision
             if (hasExecutionTarget(requested)) record.verifiedAppliedRevision = capture.revision
-            else if (record.verifiedAppliedRevision === capture.revision) delete record.verifiedAppliedRevision
           } else {
             if (record.appliedRevision === capture.revision) delete record.appliedRevision
             if (record.verifiedAppliedRevision === capture.revision) delete record.verifiedAppliedRevision
@@ -806,14 +825,6 @@ export class ChatExecutionPreferences {
       await this.mutate(() => {
         const record = this.records.records[key('local', threadId)]
         if (!record) return
-        // Legacy applied rows are trusted only while their recorded readback still matches.
-        if (
-          record.application === 'applied' && record.appliedRevision === record.revision
-          && hasExecutionTarget(record.submittedSettings ?? record.override ?? {})
-          && executionSettingsMatch(record.submittedSettings ?? record.override ?? {}, record.effective ?? {})
-        ) {
-          record.verifiedAppliedRevision = record.revision
-        }
         record.nativeObservationUnknown = true
         record.nativeObservationFields = [...new Set([...(record.nativeObservationFields ?? []), ...fields])]
         const effective = { ...record.effective }
@@ -934,7 +945,7 @@ export class ChatExecutionPreferences {
           record.appliedRevision = record.revision
           if (hasExecutionTarget(record.submittedSettings ?? { ...record.pendingCreation, ...record.override })) {
             record.verifiedAppliedRevision = record.revision
-          } else if (record.verifiedAppliedRevision === record.revision) delete record.verifiedAppliedRevision
+          }
           delete record.code
         }
       })
