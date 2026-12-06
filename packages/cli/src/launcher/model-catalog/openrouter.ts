@@ -50,6 +50,7 @@ function candidate(value: unknown): CatalogModel | undefined {
     id: model.id,
     label: typeof model.name === 'string' ? model.name : model.id,
     aliases: Object.freeze([]),
+    supportsImageInput: inputs.includes('image'),
     ...(!interactive || !textRoute ? { protocolCapabilities: Object.freeze({ responses: false }) } : {}),
     ...(reasoningCapabilities === undefined ? {} : { reasoningCapabilities }),
   })
@@ -58,7 +59,7 @@ function candidate(value: unknown): CatalogModel | undefined {
 export function openRouterDiscoveryAdapter(): DiscoveryAdapter {
   return Object.freeze({
     id: 'openrouter',
-    version: '2',
+    version: '3',
     pagination: 'none',
     matches: (target: DiscoveryTarget) => isOpenRouterEndpoint(target.endpoint),
     async discover(connection: DiscoveryConnection, signal: AbortSignal) {

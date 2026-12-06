@@ -19,6 +19,10 @@ import { harness } from './fixtures/native-intermediary-harness.js'
 const executable = process.env.CORDISX_SESSION_NATIVE_TEST_EXECUTABLE
 type Row = Record<string, any>
 
+// Self-contained synthetic PNG: the delegated request does not read a caller-supplied file path.
+const imageUrl =
+  'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAIAAAD8GO2jAAAAKklEQVR4nGP4qJZAU8QwasGoBaMWjFowasGoBaMWjFowasGoBaMWDBULACU23EzyKFLPAAAAAElFTkSuQmCC'
+
 /** Real native processes, credential owner, MCP and RPC. Responses, desktop action and rendered selection are fixtures. */
 it.skipIf(!executable).each(
   [
@@ -37,14 +41,20 @@ it.skipIf(!executable).each(
   const responses: Record<string, Row> = {}
   const issued = new Set<string>(), discovery = new Set<string>()
   const selectedOperations = new Map<string, string>()
-  let serial = 0, destination = '', remoteOnly = ''
+  let serial = 0, destination = '', remoteOnly = '', deliveredImages = 0
   const model = createServer(async (req, res) => {
     if (req.method !== 'POST') return void res.end('{"data":[{"id":"fixture-model"}]}')
     let body = ''
     for await (const chunk of req) body += chunk
     const request = JSON.parse(body) as Row
     const messages = request.input as Row[]
-    const marker = JSON.stringify(messages.filter(m => m.role === 'user').at(-1)).match(
+    const latest = messages.filter(m => m.role === 'user').at(-1)
+    if (
+      Array.isArray(latest?.content)
+      && latest.content.some((part: Row) => part.type === 'input_text' && part.text === 'TARGET_SYNTHETIC_MARKER')
+      && latest.content.some((part: Row) => part.type === 'input_image' && part.image_url === imageUrl)
+    ) deliveredImages++
+    const marker = JSON.stringify(latest).match(
       /PROBE_(FIRST|REPEAT|REMOTE(?:_REPEAT)?|PRECHECK)/u,
     )
       ?.[0]
@@ -109,7 +119,13 @@ it.skipIf(!executable).each(
               sessionId: destination,
               operationId,
               mode: 'start',
-              params: { input: [{ type: 'text', text: 'TARGET_SYNTHETIC_MARKER', text_elements: [] }] },
+              params: {
+                model: 'fixture-model',
+                input: [
+                  { type: 'text', text: 'TARGET_SYNTHETIC_MARKER', text_elements: [] },
+                  { type: 'image', url: imageUrl },
+                ],
+              },
             }
           item = {
             type: 'function_call',
@@ -153,8 +169,33 @@ it.skipIf(!executable).each(
     const port = model.address()
     if (!port || typeof port === 'string') throw new Error('test server missing')
     await writeFile(
+      path.join(home, 'models.json'),
+      JSON.stringify({
+        models: [{
+          slug: 'fixture-model',
+          display_name: 'Fixture',
+          description: 'Loopback fixture',
+          input_modalities: ['text', 'image'],
+          supported_in_api: true,
+          visibility: 'list',
+          priority: 1,
+          shell_type: 'shell_command',
+          base_instructions: 'Test.',
+          supported_reasoning_levels: [],
+          experimental_supported_tools: [],
+          supports_reasoning_summaries: false,
+          supports_reasoning_summary_parameter: false,
+          support_verbosity: false,
+          supports_parallel_tool_calls: false,
+          requires_sandboxed_review: false,
+          truncation_policy: { mode: 'tokens', limit: 10000 },
+        }],
+      }),
+    )
+    await writeFile(
       path.join(home, 'config.toml'),
       [
+        'model_catalog_json=' + JSON.stringify(path.join(home, 'models.json')),
         'model_provider="fixture"',
         'model="fixture-model"',
         'approval_policy="on-request"',
@@ -249,7 +290,14 @@ it.skipIf(!executable).each(
         ...sessionNativeAuthority(
           { nativeRequest: server.delegatedSessionRequest, inspectMessageRoute: server.inspectMessageRoute },
           app,
-          async () => [],
+          async () => [
+            ...await owner!.catalog(),
+            {
+              pluginId: 'fixture-service',
+              providerId: 'fixture',
+              models: [{ id: 'fixture-model', label: 'Fixture', aliases: [], supportsImageInput: true }],
+            },
+          ],
           events,
         ),
       }))
@@ -337,6 +385,15 @@ it.skipIf(!executable).each(
     const localMatches = matchingTurnIds(await turns(local)), remoteMatches = matchingTurnIds(await turns(remote))
     expect(localMatches).toHaveLength(1)
     expect(remoteMatches).toHaveLength(approval === 'desktop' ? 1 : 0)
+    if (toolName === 'session_send') {
+      expect(deliveredImages).toBe(localMatches.length + remoteMatches.length)
+      for (const [target, ids] of [[local, localMatches], [remote, remoteMatches]] as const) {
+        for (const turn of (await turns(target)).filter(turn => ids.includes(turn.id))) {
+          const input = turn.items.find((item: Row) => item.type === 'userMessage')
+          expect(input.content.filter((part: Row) => part.type === 'image' && part.url === imageUrl)).toHaveLength(1)
+        }
+      }
+    }
     const sourceHistory = await turns(source)
     const tools = sourceHistory.flatMap(t => t.items).filter(i => i.type === 'mcpToolCall')
     function responseFor(call: string) {

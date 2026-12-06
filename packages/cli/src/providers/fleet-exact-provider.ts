@@ -8,7 +8,16 @@ export async function dispatchProviderTurn(
   beforeEffect?: () => boolean,
 ): ReturnType<ProviderConnection['submitTurn']> {
   if (input.files !== undefined && !connection.acceptsTurnFiles) {
-    return { ok: false, error: { code: 'adapter-read-only', message: 'This provider cannot submit files' } }
+    return {
+      ok: false,
+      error: {
+        code: 'adapter-read-only',
+        message: 'This provider cannot submit files',
+        ...(input.files.items.some(item => item.mediaType.startsWith('image/'))
+          ? { fileInput: { kind: 'image', reason: 'unsupported', dispatch: 'not-dispatched' } as const }
+          : {}),
+      },
+    }
   }
   return await connection.submitTurn(input, beforeEffect)
 }

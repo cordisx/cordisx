@@ -21,6 +21,7 @@ export interface NativeManagedGatewayConnection {
       readonly gatewayModelId: string
       readonly reasoningCapabilities?: ModelReasoningCapabilities
       readonly contextWindow?: number
+      readonly supportsImageInput?: boolean
     }[]
   }
   readonly cleanup: { readonly authorityId: string }
@@ -79,6 +80,7 @@ export function createNativeManagedGatewayConnection(input: {
       !catalogText(item.alias, 256) || !catalogText(item.gatewayModelId, 512)
       || item.reasoningCapabilities !== undefined
         && parseModelReasoningCapabilities(item.reasoningCapabilities) === undefined
+      || item.supportsImageInput !== undefined && typeof item.supportsImageInput !== 'boolean'
       || item.contextWindow !== undefined
         && (!Number.isSafeInteger(item.contextWindow) || item.contextWindow < 1)
     )
