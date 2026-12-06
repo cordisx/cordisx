@@ -6,9 +6,9 @@ import type { NativeSubmissionControlServer } from './native-submission-control-
 export function nativeReadThreadProvider(control: Pick<NativeSubmissionControlServer, 'nativeRequest'>) {
   return async (threadId: string) => {
     const result = await control.nativeRequest('thread/read', { threadId, includeTurns: false }) as {
-      thread?: { modelProvider?: string }
+      thread?: { id?: string; modelProvider?: string }
     }
-    return result.thread?.modelProvider
+    return result.thread?.id === threadId ? result.thread?.modelProvider : undefined
   }
 }
 
@@ -67,16 +67,21 @@ export function nativeRoutedModelList(options: {
   }
 }
 
+export type NativeUnmarkedProviderGuard = (input: {
+  threadId?: string
+  providerId?: string
+}) => Promise<boolean | 'provider-unavailable'>
+
 /** Unknown non-native requests cannot borrow a persisted remote table before catalog installation. */
 export function nativeRemoteUnmarkedGuard(options: {
   readonly localSource: (id: string) => 'managed' | 'config' | undefined
   readonly readThreadProvider: (threadId: string) => Promise<string | undefined>
-}) {
-  return async (input: { threadId?: string; providerId?: string }): Promise<boolean> => {
+}): NativeUnmarkedProviderGuard {
+  return async input => {
     const local = (id: string) => id === 'openai' || options.localSource(id) !== undefined
     if (input.providerId !== undefined && !local(input.providerId)) return false
     if (input.threadId === undefined) return input.providerId === undefined || local(input.providerId)
     const id = await options.readThreadProvider(input.threadId)
-    return id !== undefined && local(id)
+    return id === undefined ? 'provider-unavailable' : local(id)
   }
 }

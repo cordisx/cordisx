@@ -333,6 +333,8 @@ try {
       'dist/assets/launcher/native-app-server-intermediary.mjs',
       'dist/assets/launcher/native-app-server-protocol.mjs',
       'dist/assets/launcher/native-bridge-methods.mjs',
+      'dist/assets/launcher/native-delegation-evidence.mjs',
+      'dist/assets/launcher/native-lifecycle-diagnostics.mjs',
       'dist/assets/launcher/native-intermediary-writer.mjs',
       'dist/assets/launcher/native-logical-destination-reservations.mjs',
       'dist/assets/launcher/native-logical-history.mjs',

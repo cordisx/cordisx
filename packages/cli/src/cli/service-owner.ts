@@ -7,7 +7,7 @@ import { loadServicePermissionPolicies } from '../launcher/permission-rpc.js'
 import { loadConfig } from '../launcher/config.js'
 import { mergeHomeEnvironment } from '../config/home-config-environment.js'
 import { diagnostic, diagnosticError, diagnosticId, withDiagnostics } from '../diagnostics/context.js'
-import { journalDirectory, LocalJournal } from '../diagnostics/journal.js'
+import { journalDirectory, SendJournal } from '../diagnostics/send-journal.js'
 import { safeDiagnosticMessage } from '../launcher/diagnostic-redaction.js'
 import { acquireProfileRuntimeOwner } from '../launcher/profile-runtime-owner.js'
 import { PluginActivationStore } from '../launcher/plugin-activation.js'
@@ -34,6 +34,7 @@ import { createServiceRendererModels } from './service-renderer-models.js'
 import { createServiceRendererTasks } from './service-renderer-tasks.js'
 import { createServiceRendererCertified } from './service-renderer-certified.js'
 import { createCertifiedWebSigner } from './certified-web-signer.js'
+import { nativeMessageScopeCheck } from './owner-adapter-native-message-scope.js'
 import { createOwnerAdapterPlatformTasks } from './owner-adapter-platform-tasks.js'
 import { createServiceTerminalProvider } from '../launcher/service-terminal-provider.js'
 import { reserveManagedServiceClients } from '../launcher/managed-service-client-reservation.js'
@@ -98,7 +99,7 @@ export async function runServiceOwner(runtime: CordisXCliRuntime): Promise<void>
     throw new Error('Use cordisx start --mode service')
   }
   const lifetime = createStartupLifetime(runtime.internalSignal)
-  const journal = new LocalJournal({
+  const journal = new SendJournal({
     directory: journalDirectory(homeDir, 'service:' + appId, profileId),
     version: await resolveOwningPackageVersion(import.meta.url, 'cordisx'),
     launchId: environment.CORDISX_DIAGNOSTIC_LAUNCH_ID ?? diagnosticId(),
@@ -511,6 +512,7 @@ export async function runServiceOwner(runtime: CordisXCliRuntime): Promise<void>
             }),
             document: documents,
             platformTasks,
+            nativeMessageScope: nativeMessageScopeCheck(() => channel, lifetime.signal),
             modelServicesRead: async () => await readModelServices(configPath, environment),
             ...(certified === undefined ? {} : { certifiedSnapshot: () => certified!.snapshot() }),
             artifact: async (value, signal) => {

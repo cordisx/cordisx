@@ -16,7 +16,7 @@ describe('remote service server-queue fences', () => {
           h.send({ id, method, params: { threadId, queuedSubmissionId: 'queue-id', input: [] } })
           expect(JSON.parse(await h.read())).toMatchObject({
             id,
-            error: { message: expect.stringContaining('exact Send authorization') },
+            error: { code: -32000, data: { code: 'CX-SEND-EXACT-AUTH' } },
           })
         }
         for (const threadId of ['official', 'local']) {

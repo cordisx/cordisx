@@ -56,6 +56,7 @@ export function createNativeProviderTransport(
           const previous = owners.get(thread.id)
           owners.set(thread.id, {
             ...(pending.method === 'thread/read' ? previous : {}),
+            generation: pending.method === 'thread/read' && previous ? previous.generation : randomUUID(),
             connection: pending.method === 'thread/read' && previous ? previous.connection : connection,
             status: thread.status,
             model: message.result.model ?? thread.model,
@@ -338,6 +339,10 @@ export function createNativeProviderTransport(
     hasRemoteThread(threadId, providerId) {
       const owner = owners.get(threadId)
       return !!owner && owner.providerId === providerId && owner.connection !== primary && !owner.connection.closed
+    },
+    remoteThreadGeneration(threadId, providerId) {
+      const owner = owners.get(threadId)
+      return this.hasRemoteThread(threadId, providerId) ? owner.generation : undefined
     },
     workers: () => [...workers.values()].map(w => ({ providerId: w.providerId, pid: w.child.pid })),
   }

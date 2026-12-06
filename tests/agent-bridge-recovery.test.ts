@@ -113,6 +113,28 @@ describe('bridge operation recovery', () => {
     })
   })
 
+  it.each(['response-missing', 'transport-lost'] as const)('preserves uncertain turn delivery on %s', async outcome => {
+    const f = backend()
+    const native = f.authority.nativeRequest
+    let writes = 0
+    f.authority.nativeRequest = async (method, params) => {
+      if (method !== 'turn/start') return native(method, params)
+      writes++
+      if (outcome === 'transport-lost') throw new Error('PRIVATE_TRANSPORT_CONTEXT')
+      return { turn: {} }
+    }
+    const handler = createCodexBridgeHandler(f.authority)
+    const args = { sessionId: 'new', prompt: 'PRIVATE_PROMPT', operationId: 'uncertain-delivery' }
+    const expected = { status: 'unavailable', sessionId: 'new', reason: 'turn-delivery-unknown', retryable: false }
+    const first = await handler('send_message', args)
+    expect(first).toMatchObject(expected)
+    expect(await handler('check_operation', { operationId: args.operationId })).toMatchObject(expected)
+    const repeat = await handler('send_message', args)
+    expect(repeat).toMatchObject({ ...expected, repeated: true })
+    expect(JSON.stringify([first, repeat])).not.toMatch(/PRIVATE_|new operationId/u)
+    expect(writes).toBe(1)
+  })
+
   it('fences an uncertain thread/start response so the same id cannot create a second thread', async () => {
     const f = backend()
     const native = f.authority.nativeRequest

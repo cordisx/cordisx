@@ -1,3 +1,4 @@
+import { observeDelegatedTarget } from './delegated-send-diagnostics.js'
 import { createHash } from 'node:crypto'
 import { NativeExactTurnControl } from './native-turn-interrupt.js'
 import { codexTurn } from './agent-bridge-codex-history.js'
@@ -54,6 +55,7 @@ export class SessionTurnControl {
       const thread = object(read?.thread)
       const state = object(thread?.status)?.type
       if (thread?.id !== args.sessionId) return { status: 'unavailable', reason: 'session-state-unavailable' }
+      observeDelegatedTarget(args.sessionId, thread.modelProvider)
       if (typeof args.turnId === 'string') {
         const turn = await codexTurn(this.native, args.sessionId, args.turnId).catch(() => undefined)
         if (turn?.id !== args.turnId || typeof turn.status !== 'string') {
@@ -226,6 +228,8 @@ export class SessionTurnControl {
           }],
         }),
       )
+      const refused = delegatedTurnRefusal(result)
+      if (refused) return { ...base, ...refused }
       if (result?.cordisxSteerRejected === true) return { ...base, status: 'rejected', reason: 'turn-changed' }
       if (result?.turnId !== input.turnId) {
         return { ...base, status: 'reconciliation-required', reason: 'steer-unconfirmed' }
@@ -253,4 +257,20 @@ export function sessionTurnAuthority(
         ? undefined
         : { status: 'unavailable', reason: 'channel-guard-unavailable' },
   }
+}
+
+export function delegatedTurnRefusal(value: Readonly<Record<string, unknown>> | undefined) {
+  if (value?.cordisxSendRejected === 'CX-SEND-EXACT-AUTH') {
+    return { status: 'rejected' as const, reason: 'send-association-unavailable', code: 'CX-SEND-EXACT-AUTH' }
+  }
+  if (value?.cordisxSendRejected === 'CX-SEND-PROVIDER') {
+    return { status: 'rejected' as const, reason: 'provider-state-unavailable', code: 'CX-SEND-PROVIDER' }
+  }
+  if (value?.cordisxSendRejected === 'CX-SEND-CONFIRM') {
+    return { status: 'rejected' as const, reason: 'provider-switch-unconfirmed', code: 'CX-SEND-CONFIRM' }
+  }
+  if (value?.cordisxSendRejected === 'CX-SEND-BUSY') {
+    return { status: 'rejected' as const, reason: 'provider-switch-in-progress', code: 'CX-SEND-BUSY' }
+  }
+  return undefined
 }

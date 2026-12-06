@@ -1,10 +1,20 @@
 import {
   type NativeSubmissionOrchestratorDescriptor,
+  type NativeSubmitIssue,
+  nativeSubmitIssue,
   normalizeNativeSubmissionAction,
 } from './adapter/native-submission-action-normalizer.js'
 
+import type { NativeSendFailureCode } from './native-send-failure.js'
+
 export const SEND_DIAGNOSTIC_CHANNEL = 'cordisx-send-timing-v1'
-export const sendDiagnosticPhases = ['composer-submit', 'submission-prepare', 'queue-bind', 'question-status'] as const
+export const sendDiagnosticPhases = [
+  'composer-submit',
+  'submission-refusal',
+  'submission-prepare',
+  'queue-bind',
+  'question-status',
+] as const
 export const sendDiagnosticMethods = ['turn/start', 'turn/steer', 'thread/queue/add', 'unknown'] as const
 
 type SendMethod = typeof sendDiagnosticMethods[number]
@@ -32,19 +42,34 @@ function start(threadId: unknown, method: SendMethod) {
     const hashed = crypto.subtle.digest('SHA-256', new TextEncoder().encode(threadId)).then(bytes =>
       [...new Uint8Array(bytes)].map(value => value.toString(16).padStart(2, '0')).join('').slice(0, 20)
     )
-    return (phase: typeof sendDiagnosticPhases[number], state: 'pending' | 'ready' | 'failed') => {
+    const record = (
+      phase: typeof sendDiagnosticPhases[number],
+      state: 'pending' | 'ready' | 'failed',
+      reason?: NativeSendFailureCode,
+      outcome?: NativeSubmitIssue,
+    ) => {
       try {
         const elapsedMs = Math.min(86_400_000, Math.max(0, Math.round(performance.now() - started)))
         void hashed.then(threadRef => {
           try {
             console.debug(
               SEND_DIAGNOSTIC_CHANNEL,
-              JSON.stringify({ phase, state, method, threadRef, requestRef, elapsedMs }),
+              JSON.stringify({
+                phase,
+                state,
+                method,
+                threadRef,
+                requestRef,
+                elapsedMs,
+                ...(reason ? { reason } : {}),
+                ...(outcome ? { outcome } : {}),
+              }),
             )
           } catch { /* Ignore an unavailable console. */ }
         }).catch(() => undefined)
       } catch { /* Timing is never allowed to affect a submission. */ }
     }
+    return Object.assign(record, { requestRef })
   } catch {
     return undefined
   }
@@ -52,6 +77,18 @@ function start(threadId: unknown, method: SendMethod) {
 
 type Trace = NonNullable<ReturnType<typeof start>>
 const traces = new WeakMap<object, Trace>()
+
+export function traceNativeSendRefusal(
+  descriptor: NativeSubmissionOrchestratorDescriptor,
+  code: NativeSendFailureCode,
+): void {
+  traces.get(descriptor)?.(
+    'submission-refusal',
+    'failed',
+    code,
+    code === 'CX-SEND-INTENT' ? nativeSubmitIssue(descriptor) : undefined,
+  )
+}
 
 /** Keep the same diagnostic identity when the native router makes its owned descriptor copy. */
 export function linkNativeSendTrace(source: object, target: object): void {
@@ -65,10 +102,13 @@ export function beginNativeProviderPrepareTrace(
   descriptor: NativeSubmissionOrchestratorDescriptor,
   threadId: unknown,
   intent: unknown,
-): (state: 'ready' | 'failed') => void {
+) {
   const trace = traces.get(descriptor) ?? start(threadId, methodForIntent(intent))
   trace?.('submission-prepare', 'pending')
-  return state => trace?.('submission-prepare', state)
+  return Object.assign(
+    (state: 'ready' | 'failed') => trace?.('submission-prepare', state),
+    { requestRef: trace?.requestRef },
+  )
 }
 
 export async function traceNativeSubmit<T extends { allow: boolean }>(

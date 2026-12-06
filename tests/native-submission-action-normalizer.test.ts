@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   type NativeSubmissionOrchestratorDescriptor,
+  nativeSubmitIssue,
   normalizeNativeSubmissionAction,
 } from '../packages/cli/src/renderer/adapter/native-submission-action-normalizer.js'
 
@@ -50,6 +51,16 @@ describe('native submit orchestrator normalization', () => {
   it('classifies queued-message editing before queue policy', () => {
     expect(action({ edit: 0 }).intent).toBe('edit-retry')
     expect(action({ edit: 1, explicitAction: 'queue' }).intent).toBe('edit-retry')
+  })
+
+  it('identifies the structural reason without returning the input, thread or unknown action', () => {
+    expect(nativeSubmitIssue({ ...ordinaryDescriptor, promptOverride: true })).toBe('prompt-override')
+    expect(nativeSubmitIssue({ ...ordinaryDescriptor, edit: 0 })).toBe('queue-edit')
+    expect(nativeSubmitIssue({ ...ordinaryDescriptor, thread: 'private-thread' })).toBe('followup-target-missing')
+    expect(nativeSubmitIssue({ ...ordinaryDescriptor, explicitAction: 'private string' })).toBe(
+      'unknown-explicit-action',
+    )
+    expect(nativeSubmitIssue(ordinaryDescriptor)).toBeUndefined()
   })
 
   it('rejects ambiguous targets, mismatched threads, overrides, and unknown state', () => {

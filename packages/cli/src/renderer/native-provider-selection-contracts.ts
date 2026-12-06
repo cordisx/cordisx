@@ -91,6 +91,7 @@ export interface NativeProviderSelectionCommandChannel extends Partial<CatalogMa
     input: Readonly<{
       scope: NativeSubmissionScope
       action: NormalizedNativeSubmissionAction
+      diagnosticRequestRef?: string
       queueTextDigest?: string
       queuePayloadDigest?: string
     }>,
@@ -195,6 +196,7 @@ export type NativeSubmitHookResult =
     }
   >
 export type NativeSubmissionRejection =
+  | import('./native-send-failure.js').NativeSendFailureCode
   | 'unsupported-submission-intent'
   | 'submission-rejected'
   | import('../launcher/native-thread-switch-error.js').NativeThreadSwitchReason

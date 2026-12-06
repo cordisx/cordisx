@@ -1,6 +1,8 @@
+import { NativeDelegationEvidence } from './native-delegation-evidence.mjs'
 import { spawn } from 'node:child_process'
 import net from 'node:net'
 import { randomUUID } from 'node:crypto'
+import { nativeLifecycleDiagnostics } from './native-lifecycle-diagnostics.mjs'
 import { NativeTurnDiagnostics } from './native-turn-diagnostics.mjs'
 import { observeNativeInput } from './native-diagnostic-input.mjs'
 import { prepareObservedForward } from './native-observed-forward-prepare.mjs'
@@ -12,7 +14,12 @@ import { createNativeContinuationRecovery, prepareNativeResponsesRecovery } from
 import { withStableComputerUseCli } from './native-computer-use-config.mjs'
 import { nativeInput } from './native-app-server-input.mjs'
 import { createNativeProviderTransport } from './native-provider-transport.mjs'
-import { missingManagedProvider, nativeProviderFailure } from './native-provider-errors.mjs'
+import {
+  missingManagedProvider,
+  nativeAdmissionError,
+  nativeProviderFailure,
+  unmarkedAdmissionError,
+} from './native-provider-errors.mjs'
 import { preparedSwitchResumeSucceeded, reconcileNativeSwitch, switchNativeThread } from './native-thread-switch.mjs'
 import { createNativeProviderContinuation, dispatchNativeSelectionMutation } from './native-provider-continuation.mjs'
 import { inheritNativeFork } from './native-session-fork.mjs'
@@ -23,7 +30,7 @@ import { createDesktopNativeContextCapture } from './desktop-native-context-capt
 import { nativeLaunchConfiguration } from './native-launch-configuration.mjs'
 import { dispatchNativeTaskTool, normalizeNativeTaskFirstTurn } from './native-task-dispatch.mjs'
 import { dispatchLogicalHistory, forwardLogicalTurn } from './native-logical-history.mjs'
-import { dispatchNativeBridgeRequest, dispatchNativeIdle } from './native-bridge-methods.mjs'
+import { dispatchNativeBridgeRequest, dispatchNativeIdle, dispatchNativeQueueRoute } from './native-bridge-methods.mjs'
 import { dispatchNativeOwnerIdentity, dispatchNativeRecoveryAccount } from './native-owner-account.mjs'
 import { NativeLogicalDestinationReservations } from './native-logical-destination-reservations.mjs'
 import { createLogicalTurnEvents } from './native-logical-turn-events.mjs'
@@ -80,6 +87,11 @@ let lifecycleUncertain = false
 const recoveringTurns = new Set()
 const cancelledRecovery = new Set()
 const switching = new Set()
+const delegationEvidence = new NativeDelegationEvidence({
+  nativeCall,
+  controlCall,
+  remoteThreadGeneration: (target, provider) => nativeTransport.remoteThreadGeneration(target, provider),
+})
 const queueGate = createNativeQueueGate({
   logicalWriteFence,
   switching,
@@ -92,6 +104,7 @@ const privatePrefix = `cordisx-private-${nonce}-`
 let sequence = 0
 let closed = false
 const chatControl = createNativeChatControl({
+  delegationEvidence,
   controlCall,
   readNative: (method, params) => call(nativeTransport.stdin, privateCalls, { method, params }),
   writeNative: value => write(nativeTransport.stdin, value),
@@ -124,8 +137,8 @@ const emitDiagnostic = event => {
   } else if (!closed) droppedDiagnostics++
 }
 const turnDiagnostics = new NativeTurnDiagnostics(emitDiagnostic)
-const nativeStartedAt = performance.now()
 const nativeInvocationId = randomUUID()
+const nativeLifecycle = nativeLifecycleDiagnostics(nativeInvocationId, () => child.pid, emitDiagnostic)
 const contextCapture = createDesktopNativeContextCapture({
   ...staticCatalog,
   serverId: nativeInvocationId,
@@ -135,53 +148,7 @@ const contextCapture = createDesktopNativeContextCapture({
     await write(control, { type: 'continuation-event', method, params })
   },
 })
-let nativeObservation = 0
 let initializeRequestId
-let initialized = false
-let firstClosingPhase
-let nativeExitCode
-let nativeExitSignal
-const nativeLifecycle = (phase, details = {}) => {
-  if (
-    firstClosingPhase === undefined
-    && [
-      'desktop-input-ended',
-      'child-exited',
-      'child-spawn-failed',
-      'child-input-error',
-      'desktop-output-error',
-      'control-closed',
-      'control-error',
-      'control-authentication-failed',
-    ].includes(phase)
-  ) firstClosingPhase = phase
-  if (phase === 'initialize-response') initialized = details.verified === true
-  if (phase === 'child-exited') {
-    nativeExitCode = details.exitCode
-    nativeExitSignal = details.signal
-  }
-  // Fixed metadata only. stderr preserves terminal ordering if the existing control socket is already closed.
-  const event = {
-    event: 'model-native-lifecycle',
-    method: 'app-server-stdio',
-    requestRef: nativeInvocationId,
-    sourcePid: process.pid,
-    childPid: child.pid,
-    phase,
-    count: ++nativeObservation,
-    elapsedMs: Math.round(performance.now() - nativeStartedAt),
-    state: firstClosingPhase === undefined ? initialized ? 'initialized' : 'starting' : 'closing',
-    reason: firstClosingPhase ?? 'none',
-    verified: initialized,
-    exitCode: nativeExitCode,
-    signal: nativeExitSignal,
-    ...details,
-  }
-  try {
-    process.stderr.write(`[cordisx-native] ${JSON.stringify(event)}\n`, () => {})
-    emitDiagnostic(event)
-  } catch { /* Observation never controls native transport. */ }
-}
 const nativeErrorCode = error =>
   ['ENOENT', 'EACCES', 'EPERM', 'EPIPE', 'ECONNRESET', 'ECONNREFUSED'].includes(error?.code) ? error.code : 'unknown'
 const object = value => value !== null && typeof value === 'object' && !Array.isArray(value) ? value : undefined
@@ -241,7 +208,14 @@ function stop(reason = 'transport-closed') {
   nativeTransport.close()
   if (child.exitCode === null) child.kill('SIGTERM')
 }
-async function nativeCall(method, params, logicalLease, reserveDestination = false, logicalSourceThreadId) {
+async function nativeCall(
+  method,
+  params,
+  logicalLease,
+  reserveDestination = false,
+  logicalSourceThreadId,
+  beforeWrite,
+) {
   const prepared = await chatControl.prepare(method, params)
   let dispatched = false
   try {
@@ -268,6 +242,7 @@ async function nativeCall(method, params, logicalLease, reserveDestination = fal
       },
       logicalLease,
       reserveDestination ? logicalSourceThreadId : undefined,
+      beforeWrite,
     )
     await contextCapture?.finish(handle, requestId, params, result)
     await chatControl.complete(prepared.captureId, true, result)
@@ -455,22 +430,17 @@ async function forwardPrepared(line, tracking) {
               ? { providerId: params.config.model_provider }
               : {}),
           }),
-      )
-      if (allowed !== true) {
-        await write(process.stdout, {
-          id: message.id,
-          error: { code: -32000, message: 'Remote provider requires a current, exact Send authorization.' },
-        })
+      ).catch(() => 'provider-unavailable')
+      const admissionError = unmarkedAdmissionError(allowed)
+      if (admissionError) {
+        await write(process.stdout, { id: message.id, error: nativeAdmissionError(admissionError) })
         return
       }
     }
     if (message?.method === 'turn/start' && firstTurns.has(params?.threadId)) {
       await write(process.stdout, {
         id: message.id,
-        error: {
-          code: -32000,
-          message: 'Managed first turn is missing its Send association. Original request was not sent.',
-        },
+        error: nativeAdmissionError('CX-SEND-ADMISSION'),
       })
       return
     }
@@ -838,7 +808,12 @@ readLines(nativeTransport.stdout, line => {
     initializeRequestId = undefined
   }
   turnDiagnostics.received(message)
-  chatControl.received(message)
+  delegationEvidence.observe(message)
+  const present = chatControl.received(message)
+  if (present) {
+    void present.then(current => current && write(process.stdout, line)).catch(stop)
+    return
+  }
   logicalTurnEvents.observe(message)
   logicalWriteFence.complete(message)
   destinationReservations.observe(message)
@@ -942,12 +917,7 @@ readLines(control, line => {
   }
   if (settle(controlCalls, message, true)) return
   if (dispatchNativeSessionResponse(message, { chatControl, write, control, stop })) return
-  if (message.type === 'queue-route' && typeof message.id === 'string') {
-    const valid = typeof message.threadId === 'string' && typeof message.providerId === 'string'
-      && nativeTransport.hasRemoteThread(message.threadId, message.providerId)
-    void write(control, { id: message.id, ok: true, value: valid }).catch(stop)
-    return
-  }
+  if (dispatchNativeQueueRoute(message, { nativeTransport, write, control, stop })) return
   if (
     message.type === 'switch-cancel' && typeof message.switchId === 'string'
     && switchRequests.get(message.switchId) === message.threadId
@@ -965,6 +935,8 @@ readLines(control, line => {
   if (dispatchNativeRecoveryAccount(message, { nativeCall, write, control, stop })) return
   if (
     dispatchNativeBridgeRequest(message, {
+      delegationEvidence,
+      controlCall,
       object,
       logicalWriteFence,
       uncertainSwitches,

@@ -1,3 +1,4 @@
+import { fileURLToPath } from 'node:url'
 import { chmod, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
@@ -19,4 +20,8 @@ export async function createNativeCliEntry(node: string, intermediary: string): 
     await rm(directory, { recursive: true, force: true })
     throw error
   }
+}
+
+export function nativeAppServerIntermediaryPath(): string {
+  return fileURLToPath(new URL('../../assets/launcher/native-app-server-intermediary.mjs', import.meta.url))
 }

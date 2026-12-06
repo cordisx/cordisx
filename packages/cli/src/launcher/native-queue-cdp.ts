@@ -91,6 +91,7 @@ export async function queueCdpOperation(input: {
           payloadDigest: params.queuePayloadDigest as string,
         }),
       ),
+    { requestRef: params.diagnosticRequestRef, providerId: selection.providerId },
   )
   return { handled: true, value: { status: 'allow-queue', queueAdmission: prepared.admission, kind: action.intent } }
 }

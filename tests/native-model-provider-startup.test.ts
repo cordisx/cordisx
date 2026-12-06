@@ -32,7 +32,7 @@ describe('native model provider startup and submission', () => {
       expect(transport.getSnapshot()).toMatchObject({
         modelProvider: current.modelProvider,
         model: current.model,
-        submissionError: 'provider-switch-unsupported',
+        submissionError: 'CX-SEND-SWITCH',
         pendingProviderId: 'provider-b',
       })
       expect(selectModel).not.toHaveBeenCalled()

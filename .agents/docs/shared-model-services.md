@@ -199,7 +199,7 @@ SIGKILL.
 
 ## Agent bridge
 
-A Codex launch starts the agent bridge: an owner-only HTTP endpoint on
+A Codex launch that owns the model catalog starts the agent bridge: an owner-only HTTP endpoint on
 `~/.cordisx/run/agent-bridge.sock`, with its token in `agent-bridge.json`.
 
 Both apps get the same five tools, named the same in each:
@@ -347,6 +347,42 @@ Why this route: Claude Desktop accepts no debugging switch, reads
 `scheduled-tasks.json` only at startup, and refuses its session and routine
 tools to runs nobody opened, so nothing inside the app can start a session
 unattended. Its own CLI import is the one entry it offers.
+
+### Service-attached Codex messages
+
+A service-attached Codex Desktop can submit same-app messages through its
+launch-scoped CordisX MCP connection when the cross-app bridge is absent.
+The Host checks the current source turn, target, owner generation and Channel
+restrictions. The service and attached Desktop must both implement this scope check. An older service can refuse the operation before dispatch. A managed remote target also needs a current provider binding
+and a native Desktop decision covering that specific tool call. Provide an
+explicit `operationId` for a managed remote send. The tool arguments, source
+turn, target, operation and provider binding must still match at dispatch.
+
+The Host consumes an existing per-call Desktop confirmation when the configured
+MCP tool requests one. It preserves the current approval settings. Default MCP
+approval, an agent's answer and a shared profile cannot authorize a remote send.
+A missing association produces `CX-SEND-EXACT-AUTH` before dispatch. This
+indicates a caller integration gap. For a lost transport acknowledgment,
+retain the operation ID and inspect the target history before considering a retry.
+
+Query `codex_capabilities` with the exact `sessionId` before starting a turn in
+another chat. In version 1 of `capabilities.messageSend`, intersect
+`registeredTools` with the caller's visible tools. For an `ordinary` target,
+choose `preferredTool` (`session_send`), or choose `plainTextTool`
+(`send_message`) for plain text when it is the only visible option.
+For `exact-native-decision`, `conditionalTool` and `conditionalPlainTextTool`
+each require a current native decision for that same invocation. The query
+observes routing and issues no decision. A busy or unavailable target, an
+absent version 1 descriptor, or no matching tool leaves this route unavailable.
+Keep the selected tool and explicit `operationId`. Read the target history
+after an uncertain result. Switching tools could deliver a duplicate.
+
+The external Codex Desktop `send_message_to_thread` tool uses a separate
+contract. The CordisX MCP receipt applies to the registered `cordisx_models`
+tools. A native subprocess integration can exercise MCP traffic, provider
+binding and target history with a synthetic confirmation responder. Test the
+visible confirmation and normal composer input separately in an unlocked,
+isolated Desktop. See the [native Send runbook](native-debugging-runbook.md#diagnose-an-interrupted-native-send).
 
 ### When the other app is closed
 

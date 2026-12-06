@@ -2,6 +2,8 @@ import { mkdtemp, rm } from 'node:fs/promises'
 import path from 'node:path'
 import { expect, it } from 'vitest'
 import { dispatchOwnerAdapterRpcOperation } from '../packages/cli/src/cli/owner-adapter-rpc.js'
+import { nativeMessageScopeCheck } from '../packages/cli/src/cli/owner-adapter-native-message-scope.js'
+import type { startHeadlessService } from '../packages/cli/src/cli/headless-service.js'
 import { OwnerAdapterSessions } from '../packages/cli/src/cli/owner-adapter-sessions.js'
 import { processStartIdentity } from '../packages/cli/src/cli/supervisor-state.js'
 import {
@@ -33,7 +35,9 @@ it('uses the private owner transport for an adapter and leaves the owner alive a
     plugins: [],
   }
   const snapshot = { active, registryEpoch: 0 }
+  const headless = { channel: undefined } as Awaited<ReturnType<typeof startHeadlessService>>
   const sessions = new OwnerAdapterSessions({
+    nativeMessageScope: nativeMessageScopeCheck(() => headless, new AbortController().signal),
     scope: { homeDigest: 'a'.repeat(64), ownerAppId: appId, profileId, generation },
     adapter: { appId, adapterId: 'codex-desktop' },
     ownerCurrent: () => true,
@@ -74,6 +78,16 @@ it('uses the private owner transport for an adapter and leaves the owner alive a
     }) as { status: string; value: { sessionId: string; grant: string; snapshot: typeof snapshot } }
     expect(opened).toMatchObject({ status: 'ok', value: { snapshot } })
     const { sessionId, grant } = opened.value
+    const endpointScope = (value: unknown) =>
+      request({
+        kind: 'owner-adapter',
+        action: 'native-message-scope',
+        sessionId,
+        grant,
+        payload: value,
+      })
+    const nativeScope = { source: 'source', turn: 'turn', target: 'target' }
+    expect(await endpointScope(nativeScope)).toEqual({ status: 'unavailable' })
     const admit = request({ kind: 'owner-adapter', action: 'admit', sessionId, grant })
     const polled = await request({ kind: 'owner-adapter', action: 'poll', sessionId, grant, timeoutMs: 1_000 }) as {
       status: string
@@ -91,6 +105,12 @@ it('uses the private owner transport for an adapter and leaves the owner alive a
       }),
     ).toEqual({ status: 'ok' })
     expect(await admit).toEqual({ status: 'ok' })
+    expect(await endpointScope(nativeScope)).toEqual({ status: 'ok', value: true })
+    expect(await endpointScope({ ...nativeScope, target: 'source' })).toEqual({ status: 'ok', value: false })
+    expect(await endpointScope({ ...nativeScope, prompt: 'do not accept message bodies' })).toEqual({
+      status: 'ok',
+      value: false,
+    })
     expect(
       await request({
         kind: 'owner-adapter',

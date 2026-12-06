@@ -79,3 +79,28 @@ it('records cancellation and bounded correlation loss without affecting native p
   tracker.close()
   expect(events.at(-1)?.event).toBe('model-cancelled')
 })
+
+it('links a marked native dispatch to its Host preparation and retains only the hashed client operation', () => {
+  const events: Record<string, unknown>[] = []
+  const tracker = new NativeTurnDiagnostics((event: Record<string, unknown>) => events.push(event))
+  const message = {
+    id: 12,
+    method: 'turn/start',
+    params: { threadId: 'private-thread', clientUserMessageId: 'PRIVATE_OPERATION' },
+  }
+  const preparationRef = '00112233-4455-4666-a777-8899aabbccdd'
+  tracker.queued(message)
+  expect(events[0]!.operationRef).toMatch(/^[a-f0-9]{20}$/u)
+  expect(events[0]!.preparationRef).toBeUndefined()
+  tracker.selected(12, { providerId: 'synthetic', model: 'fixture', preparationRef: 'PRIVATE_TOKEN' })
+  tracker.issued(message)
+  expect(events.at(-1)!.preparationRef).toBeUndefined()
+  tracker.selected(12, { providerId: 'synthetic', model: 'fixture', preparationRef })
+  tracker.received({ id: 12, result: { turn: { id: 'private-turn' } } })
+  expect(events.at(-1)).toMatchObject({
+    event: 'model-accepted',
+    preparationRef,
+    operationRef: events[0]!.operationRef,
+  })
+  expect(JSON.stringify(events)).not.toMatch(/PRIVATE_|private-thread|private-turn/u)
+})

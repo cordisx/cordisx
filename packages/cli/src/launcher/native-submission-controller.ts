@@ -1,9 +1,13 @@
 import { logicalSubmissionConfirmation, prepareLogicalConfirmation } from './native-logical-submission-confirmation.js'
-import { traceNativeHostStep } from './native-send-host-diagnostics.js'
+import { nativeDispatchCorrelation, traceNativeHostStep } from './native-send-host-diagnostics.js'
 import { desktopLogicalNavigation, desktopLogicalNeighbors } from './desktop-logical-navigation.js'
 import { nativeSubmissionConfirmation } from './native-submission-confirmation.js'
 import { createNativeRemotePrepare } from './native-submission-remote-prepare.js'
-import { borrowRemoteBinding, borrowRemoteQueueBinding } from './native-submission-remote-binding.js'
+import {
+  borrowRemoteBinding,
+  borrowRemoteQueueBinding,
+  boundRemoteIdentity,
+} from './native-submission-remote-binding.js'
 import { nativeProviderConfig, nativeProviderRequestConfig } from './native-provider-config.js'
 export { nativeProviderConfig } from './native-provider-config.js'
 import { randomUUID } from 'node:crypto'
@@ -53,6 +57,7 @@ import {
   type ActiveBinding,
   bindingKey,
   type Confirmation,
+  nativeOperationLifetimes,
   type PreparedBase,
   type PreparedOperation,
   type PreparedThreadResume,
@@ -64,21 +69,11 @@ import {
   validText,
 } from './native-submission-records.js'
 
-const DEFAULT_OPERATION_TTL_MS = 120_000
-const DEFAULT_CONFIRMATION_TTL_MS = 300_000
-
 /** Host-only, target-scoped, non-persistent native submission authority. */
 export function createNativeSubmissionController(
   options: NativeSubmissionControllerOptions,
 ): NativeSubmissionController {
-  const operationTtlMs = options.operationTtlMs ?? DEFAULT_OPERATION_TTL_MS
-  const confirmationTtlMs = options.confirmationTtlMs ?? DEFAULT_CONFIRMATION_TTL_MS
-  if (!Number.isSafeInteger(operationTtlMs) || operationTtlMs < 1 || operationTtlMs > 600_000) {
-    throw new Error('native submission operation TTL is invalid')
-  }
-  if (!Number.isSafeInteger(confirmationTtlMs) || confirmationTtlMs < 1 || confirmationTtlMs > 3_600_000) {
-    throw new Error('native submission confirmation TTL is invalid')
-  }
+  const { operationTtlMs, confirmationTtlMs } = nativeOperationLifetimes(options)
   const now = options.now ?? Date.now
   const validSelection = (selection: NativeProviderSelection) => validNativeSubmissionSelection(options, selection)
   const createId = options.createId ?? randomUUID
@@ -468,6 +463,13 @@ export function createNativeSubmissionController(
           }
         }
         if (options.providerSource?.(snapshot.effective.providerId) === 'remote') {
+          // An unclassified composer action cannot consume a credential for an ordinary turn.
+          if (
+            action.intent === 'unknown-submission' || action.intent === 'edit-retry'
+            || action.intent === 'non-submission'
+          ) {
+            return { kind: 'reject', reason: 'unsupported-submission-intent' }
+          }
           if (
             !await traceNativeHostStep('provider-selection', validSelection(snapshot.effective))
             || !await traceNativeHostStep('native-scope', options.runtime.revalidate(scope, true))
@@ -688,6 +690,7 @@ export function createNativeSubmissionController(
       }
       return {
         kind: 'dispatch',
+        ...nativeDispatchCorrelation(operation.action),
         ...(options.providerSource?.(operation.pending.providerId) === 'config'
           ? { providerSource: 'config' as const }
           : {}),
@@ -920,17 +923,12 @@ export function createNativeSubmissionController(
       await replaceBinding({ ...resume, threadId: input.createdThreadId ?? resume.threadId })
       return true
     },
+    boundRemoteIdentity: (threadId, providerId) =>
+      boundRemoteIdentity(bindings, threadId, providerId, disposed, options.providerSource),
     borrowRemoteQueueLease: input => borrowRemoteQueueBinding(bindings, input, () => disposed, options.providerSource),
     async validateRemoteBinding(input) {
-      const binding = bindings.get(input.threadId)
-      if (
-        disposed || options.providerSource?.(input.providerId) !== 'remote' || !binding
-        || binding.selection.providerId !== input.providerId || binding.selection.model !== input.model
-        || !/^[0-9a-f]{64}$/u.test(input.serviceFingerprint)
-        || binding.credential.serviceFingerprint !== input.serviceFingerprint
-      ) return false
-      return await validateLease(binding.credential) && !disposed && bindings.get(input.threadId) === binding
-        && binding.credential.serviceFingerprint === input.serviceFingerprint
+      const lease = borrowRemoteQueueBinding(bindings, input, () => disposed, options.providerSource)
+      return !!lease && lease.serviceFingerprint === input.serviceFingerprint && await lease.validate()
     },
     async cancel(input) {
       if (options.logicalTurns?.cancel(input.scope, input.id)) return true
