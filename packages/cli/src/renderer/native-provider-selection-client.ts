@@ -525,28 +525,6 @@ export class NativeProviderSelectionClient {
       }
       before = this.authority(true, descriptor.questionReply === true)
     }
-    const initialRevision = this.projection.revision
-    const staleNativeModel = actionIntent === 'ordinary-send' && before.scope.threadId !== undefined
-      && pending === undefined && before.idle
-      && this.projection.effective !== undefined && before.effective !== undefined
-      && before.effective.model !== this.projection.effective.model
-    if (staleNativeModel) {
-      if (this.submissionActive()) return this.deny(descriptor, 'CX-SEND-BUSY')
-      const expected = this.projection.effective!
-      await this.retrySynchronization(before.scope)
-      if (!this.scopeCurrent(before.scope, lifetime)) return this.deny(descriptor, 'CX-SEND-SCOPE', false)
-      if (
-        !this.projection.available || this.projection.revision !== initialRevision
-        || this.projection.pending !== undefined || this.projection.pendingProviderIntent !== undefined
-        || this.intentUnacknowledged || this.mutationActive(before.scope)
-        || this.projection.effective?.providerId !== expected.providerId
-        || this.projection.effective.model !== expected.model
-      ) {
-        return this.deny(descriptor, 'CX-SEND-PROJECTION')
-      }
-      before = this.authority(true, descriptor.questionReply === true)
-      if (!before.idle) return this.deny(descriptor, 'CX-SEND-BUSY')
-    }
     if (pending !== undefined && this.admission !== undefined) return this.deny(descriptor, 'CX-SEND-BUSY')
     const sequence = ++this.operationSequence
     const normalized = normalizeNativeSubmissionAction(
@@ -904,21 +882,18 @@ export class NativeProviderSelectionClient {
   private async retrySynchronization(scope: NativeSubmissionScope): Promise<boolean> {
     const effective = this.projection.effective
     if (!this.projection.available || effective === undefined || scope.threadId === undefined) return false
-    const lifetime = this.lifetimeGeneration
+    const generation = this.projectionGeneration
     const revision = this.projection.revision
     const operation = { scope }
     this.selectionOperations.add(operation)
     this.emit()
-    const current = (): boolean =>
-      this.scopeCurrent(scope, lifetime) && this.authority().idle && this.projection.available
-      && this.projection.revision === revision && this.projection.pending === undefined
-      && this.projection.pendingProviderIntent === undefined && !this.intentUnacknowledged
-      && this.projection.effective?.providerId === effective.providerId
-      && this.projection.effective.model === effective.model
     try {
-      if (!current()) return false
+      if (!this.projectionCurrent(scope, generation, revision) || !this.authority().idle) return false
       await this.synchronizeEffective(effective)
-      if (!current()) return false
+      if (
+        !this.projectionCurrent(scope, generation, revision) || !this.authority().idle
+        || this.projection.pending !== undefined
+      ) return false
       this.unsynchronized.delete(scope.threadId)
       return true
     } catch {
