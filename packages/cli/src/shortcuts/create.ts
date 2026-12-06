@@ -46,6 +46,8 @@ export async function createShortcut(input: {
   env: NodeJS.ProcessEnv
   output?: ShortcutOutputOptions
   avatar?: string
+  /** Artwork may finish after an explicit runtime refresh or rollback. */
+  preserveRegisteredRuntime?: boolean
   current?: () => Promise<boolean>
   launchIdentity?: ShortcutLaunchIdentity
 }): Promise<{ path: string; iconSource: ShortcutRecord['iconSource']; updated: boolean }> {
@@ -146,7 +148,9 @@ export async function createShortcut(input: {
     }
     const inspection = previous ? await inspectBundle(sourceBundlePath) : undefined
     const custom = inspection?.customIcon === true
-    const runtimePath = await writeShortcutRuntime(registry)
+    const runtimePath = input.preserveRegisteredRuntime && previous && !migrating
+      ? previous.runtimePath
+      : await writeShortcutRuntime(registry)
     stage = await mkdtemp(path.join(path.dirname(bundlePath), '.cordisx-shortcut-'))
     const icon = path.join(stage, 'icon.icns')
     const lightIcon = path.join(stage, 'light.icns')

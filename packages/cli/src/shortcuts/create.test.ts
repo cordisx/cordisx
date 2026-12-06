@@ -120,6 +120,8 @@ describe.skipIf(process.platform !== 'darwin')('native shortcut transaction (no 
     expect(await refreshShortcutRuntime({ ...spec, restorePrevious: true })).toBe('restored')
     expect(JSON.parse(await readFile(f.record, 'utf8'))).toEqual(older)
     await expect(refreshShortcutRuntime({ ...spec, restorePrevious: true })).rejects.toThrow('No previous runtime')
+    await createShortcut({ ...f.input, preserveRegisteredRuntime: true })
+    expect(JSON.parse(await readFile(f.record, 'utf8')).runtimePath).toBe(older.runtimePath)
     await store.writePrivateJson(f.record, { ...older, profileId: 'other' })
     await expect(refreshShortcutRuntime(spec)).rejects.toThrow('does not match')
   })
