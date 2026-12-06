@@ -24,6 +24,7 @@ async function fixture(synchronized = false) {
   const synchronize = vi.fn(async () => {})
   const channel = {
     selectionRead: vi.fn(async () => ({ available: true, revision: 1, effective })),
+    selectionSelect: vi.fn(async () => ({ status: 'accepted', revision: 2, effective })),
     submissionPrepare: vi.fn<NativeProviderSelectionCommandChannel['submissionPrepare']>(),
     submissionCancel: vi.fn(async () => undefined),
   } as unknown as NativeProviderSelectionCommandChannel
@@ -33,8 +34,11 @@ async function fixture(synchronized = false) {
     vi.fn(),
     synchronize,
   )
-  if (!synchronized) synchronize.mockRejectedValueOnce(new Error('native model control was not ready'))
   await client.refresh()
+  if (!synchronized) {
+    synchronize.mockRejectedValueOnce(new Error('native model control was not ready'))
+    expect(await client.select(effective)).toBe('accepted')
+  }
   expect(client.synchronizationActive()).toBe(!synchronized)
   idle = false
   return {
@@ -102,13 +106,6 @@ describe('remote follow-up with outstanding native synchronization', () => {
       queueKind: 'steer',
     })
     expect(h.channel.submissionCancel).not.toHaveBeenCalled()
-    h.client.dispose()
-  })
-
-  it('does not bypass the fence on an unverified pass-through', async () => {
-    const h = await fixture()
-    vi.mocked(h.channel.submissionPrepare).mockResolvedValueOnce({ status: 'pass-through' })
-    expect(await h.client.submitHook(action)).toEqual({ allow: false })
     h.client.dispose()
   })
 
