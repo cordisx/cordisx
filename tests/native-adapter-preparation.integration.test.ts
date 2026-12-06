@@ -190,7 +190,9 @@ it.skipIf(process.platform !== 'darwin')(
     const marker = path.join(f.root, 'analyzing')
     const id = await candidate(
       f,
-      `import {writeFileSync} from 'node:fs';export const bundle={version:'0.1.0-beta.2',apiVersion:1,relayContract:1,resourceHints:[],modules:[{id:'submission',requires:[],composes:[],analyze(){writeFileSync(${
+      `import {writeFileSync} from 'node:fs';export const bundle={version:${
+        JSON.stringify(adapterVersion)
+      },apiVersion:1,relayContract:1,resourceHints:[],modules:[{id:'submission',requires:[],composes:[],analyze(){writeFileSync(${
         JSON.stringify(marker)
       },'ready');Atomics.wait(new Int32Array(new SharedArrayBuffer(4)),0,0,30000);throw Error('late result')}}]}`,
       'busy',
@@ -246,7 +248,9 @@ it.skipIf(process.platform !== 'darwin')(
     const f = await fixture()
     const id = await candidate(
       f,
-      `import {parentPort} from 'node:worker_threads';export const bundle={version:'0.1.0-beta.2',apiVersion:1,relayContract:1,resourceHints:[],modules:[{id:'submission',requires:[],composes:[],analyze(){parentPort.postMessage({result:{generation:'stale',adapterIdentity:'stale'}});process.exit(0)}}]}`,
+      `import {parentPort} from 'node:worker_threads';export const bundle={version:${
+        JSON.stringify(adapterVersion)
+      },apiVersion:1,relayContract:1,resourceHints:[],modules:[{id:'submission',requires:[],composes:[],analyze(){parentPort.postMessage({result:{generation:'stale',adapterIdentity:'stale'}});process.exit(0)}}]}`,
       'stale',
     )
     await writePrivateJson(path.join(f.store, 'state.json'), state([id]))
@@ -266,7 +270,9 @@ it.skipIf(process.platform !== 'darwin')(
     for (const [index, f] of fixtures.entries()) {
       const id = await candidate(
         f,
-        `import {writeFileSync} from 'node:fs';export const bundle={version:'0.1.0-beta.2',apiVersion:1,relayContract:1,resourceHints:[],modules:[{id:'submission',requires:[],composes:[],analyze(){writeFileSync(${
+        `import {writeFileSync} from 'node:fs';export const bundle={version:${
+          JSON.stringify(adapterVersion)
+        },apiVersion:1,relayContract:1,resourceHints:[],modules:[{id:'submission',requires:[],composes:[],analyze(){writeFileSync(${
           JSON.stringify(markers[index])
         },'ready');Atomics.wait(new Int32Array(new SharedArrayBuffer(4)),0,0,30000);throw Error('late')}}]}`,
         `queued-${index}`,
