@@ -1,3 +1,4 @@
+import { nativeMainDocumentUrl } from './native-main-document.js'
 import type { StartupCdpTransport } from './startup-cdp-transport.js'
 import { bindDiagnostic, diagnosticError, diagnosticRef } from '../diagnostics/context.js'
 import type { CordisXPluginActivationRecordV1 } from '../plugin-lifecycle-contracts.js'
@@ -62,7 +63,7 @@ function injectable(target: CdpTarget): boolean {
   return target.type === 'page'
     && typeof target.webSocketDebuggerUrl === 'string'
     && !target.url.startsWith('devtools://')
-    && !target.url.includes('initialRoute=%2Favatar-overlay')
+    && !(target.url.startsWith('app://-/index.html') && !nativeMainDocumentUrl(target.url))
 }
 
 function nativeAppTarget(target: CdpTarget): boolean {
@@ -70,7 +71,7 @@ function nativeAppTarget(target: CdpTarget): boolean {
 }
 
 function nativeWorkspaceTarget(target: CdpTarget): boolean {
-  return nativeAppTarget(target) && new URL(target.url).pathname === '/index.html'
+  return nativeAppTarget(target) && nativeMainDocumentUrl(target.url)
 }
 
 function targetScore(target: CdpTarget): number {
@@ -590,12 +591,12 @@ export async function watchAndInject(options: WatchInjectionOptions): Promise<vo
               installationDeadline?.signal ?? options.signal,
               hostMutationGate,
               options.managedServiceUI,
-              target.url === 'app://-/index.html' ? options.nativeSubmission : undefined,
+              nativeWorkspaceTarget(target) ? options.nativeSubmission : undefined,
               activateStartupDocument,
               options.launcherOwnedNativeTarget === true && nativeWorkspaceTarget(target) && !ownedWorkspaceInstalled
                 ? session => observeCdpTargetRetirement(options.port, target, session)
                 : undefined,
-              target.url === 'app://-/index.html' ? options.agentContext : undefined,
+              nativeWorkspaceTarget(target) ? options.agentContext : undefined,
               options.remotePluginLifecycle,
               options.remoteOwnerDocuments,
               options.remoteMarketplaceArtifact,
