@@ -41,6 +41,8 @@ interface RefreshLifecycleOwner {
   disposed(): boolean
   selecting(): boolean
   navigationGeneration(): number
+  turnGeneration(): number
+  turnBusy(): boolean
   state(): SelectionSnapshot
   modelControl(): NativeModelSelectionControl | undefined
   currentSubmissionScope(): NativeSubmissionScope
@@ -161,6 +163,7 @@ export class NativeComposerRefreshLifecycle {
     }
     this.controlPending = false
     const startedAt = performance.now()
+    const turnGeneration = this.owner.turnGeneration()
     let refreshState: 'ready' | 'failed' | 'stale' = 'stale'
     // Native startup mutates the DOM while these bridge reads are pending.
     // Keep their generation valid until they settle; a different thread/trigger
@@ -186,7 +189,9 @@ export class NativeComposerRefreshLifecycle {
       const { config, thread } = baseline
       const busy = threadId === undefined ? false : thread === undefined ? undefined : threadBusy(thread)
       if (busy === undefined) return
-      this.owner.setTurnBusy(busy, threadId)
+      const currentTurnBusy = (): boolean =>
+        this.owner.turnGeneration() === turnGeneration ? busy : this.owner.turnBusy()
+      if (this.owner.turnGeneration() === turnGeneration) this.owner.setTurnBusy(busy, threadId)
       const effective = threadId === undefined ? undefined : this.owner.effectiveForThread(threadId)
       const { provider, model, catalogIdentity, nativeModelsScope, providerNames } = nativeComposerBaselineRouting(
         baseline,
@@ -211,12 +216,19 @@ export class NativeComposerRefreshLifecycle {
       const refresh = focusRead?.refresh ?? selectionClient.refresh
       await refresh({
         scope: this.owner.currentSubmissionScope(),
-        idle: !busy,
+        idle: !currentTurnBusy(),
         ...(model === undefined || provider === undefined ? {} : { effective: { providerId: provider, model } }),
       }, () => {
         if (!this.isCurrent(generation, threadId)) return
         const projection = selectionClient.snapshot()
-        reconciled = refreshedNativeComposerSelection(threadId, baseline, control, projection, busy, confirmed)
+        reconciled = refreshedNativeComposerSelection(
+          threadId,
+          baseline,
+          control,
+          projection,
+          currentTurnBusy(),
+          confirmed,
+        )
         if (!background) this.owner.replaceState(this.owner.protectState(reconciled, control))
       })
       if (background && this.suppressedGenerationValue === generation) {
@@ -229,7 +241,7 @@ export class NativeComposerRefreshLifecycle {
               baseline,
               currentControl,
               selectionClient.snapshot(),
-              busy,
+              currentTurnBusy(),
               confirmed,
             ),
             currentControl,

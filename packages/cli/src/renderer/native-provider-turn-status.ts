@@ -22,6 +22,10 @@ export class NativeProviderTurnStatus {
 
   constructor(private readonly owner: TurnStatusOwner) {}
 
+  currentGeneration(): number {
+    return this.generation
+  }
+
   advance(): void {
     this.generation += 1
   }
@@ -78,6 +82,7 @@ export class NativeProviderTurnStatus {
       current: () => this.busy && turn === this.generation && this.owner.current(navigation, threadId),
       read: () => this.owner.read(threadId),
       update: async busy => {
+        if (this.busy !== busy) this.advance()
         this.busy = busy
         this.owner.publish()
         if (!busy) await this.owner.refreshSelection()

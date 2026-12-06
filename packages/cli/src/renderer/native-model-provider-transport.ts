@@ -40,6 +40,7 @@ import { NativeSessionDisplayCache, nativeSessionDisplayPrefix } from './native-
 import { NativeSettingsReconciliation } from './native-settings-reconciliation.js'
 import { nativeComposerConfigCache } from './native-composer-config-cache.js'
 import { NativeComposerRefreshLifecycle } from './native-composer-refresh-lifecycle.js'
+import { NativeSelectionMutationGate } from './native-selection-mutation-gate.js'
 import {
   nativeComposerControlPatch,
   nativeComposerCreationDisplay,
@@ -104,6 +105,17 @@ export class CodexDesktopNativeModelProviderTransport implements ProviderSelecti
   })
   private navigationGeneration = 0
   private selectionGeneration = 0
+  private readonly mutationGate = new NativeSelectionMutationGate({
+    disposed: () => this.disposed,
+    scope: () => this.currentSubmissionScope(),
+    navigationGeneration: () => this.navigationGeneration,
+    turnGeneration: () => this.turn.currentGeneration(),
+    turnBusy: () => this.turn.busy,
+    publish: () => this.publishPatch(),
+    refuse: (reason, visible) => {
+      if (visible && !this.disposed) this.publishPatch({ submissionError: reason })
+    },
+  })
   private visibleThreadId: string | undefined
   private visibleTrigger: HTMLElement | undefined
   private suspendedAvailability: boolean | undefined
@@ -232,6 +244,8 @@ export class CodexDesktopNativeModelProviderTransport implements ProviderSelecti
       disposed: () => this.disposed,
       selecting: () => this.selecting,
       navigationGeneration: () => this.navigationGeneration,
+      turnGeneration: () => this.turn.currentGeneration(),
+      turnBusy: () => this.turn.busy,
       state: () => this.state,
       modelControl: () => this.modelControl(),
       currentSubmissionScope: () => this.currentSubmissionScope(),
@@ -265,7 +279,7 @@ export class CodexDesktopNativeModelProviderTransport implements ProviderSelecti
     this.detachSubmission = registerNativeComposerSubmission({
       snapshot: this.submissionAuthority.snapshot,
       composer: () => this.composer ?? this.visibleTrigger?.closest<HTMLElement>('[data-codex-composer-root]'),
-      submit: this.selectionClient.submitHook,
+      submit: descriptor => this.mutationGate.submit(descriptor, () => this.selectionClient.submitHook(descriptor)),
       bindQueue: this.selectionClient.bindQueue,
       refreshQuestionTurn: threadId => this.turn.refreshQuestion(threadId),
       serviceTier: () => nativeSubmissionServiceTier(this.state),
@@ -304,6 +318,7 @@ export class CodexDesktopNativeModelProviderTransport implements ProviderSelecti
     this.requestObserver = new NativeComposerRequestObserver(window, hostId, {
       threadId: () => currentThreadId(document, this.composer),
       navigationGeneration: () => this.navigationGeneration,
+      turnGeneration: () => this.turn.currentGeneration(),
       snapshot: () => this.state,
       busy: () => this.turn.busy,
       setBusy: busy => {
@@ -397,7 +412,7 @@ export class CodexDesktopNativeModelProviderTransport implements ProviderSelecti
   }
 
   getSnapshot = (): ProviderSelectionSnapshot => this.state
-  hasActiveSubmission = (): boolean => this.selectionClient.submissionActive()
+  hasActiveSubmission = (): boolean => this.selectionClient.submissionActive() || this.mutationGate.waiting
   confirmSubmission = (confirmed: boolean): void => this.selectionClient.confirmSubmission(confirmed)
   confirmLogicalSubmission = (...args: Parameters<NativeProviderSelectionClient['confirmLogicalSubmission']>): void =>
     this.selectionClient.confirmLogicalSubmission(...args)
@@ -426,20 +441,25 @@ export class CodexDesktopNativeModelProviderTransport implements ProviderSelecti
   }
 
   async selectProviderIntent(providerId: string): Promise<'accepted' | 'busy' | 'unavailable'> {
+    this.mutationGate.cancelWaiting()
     this.selectionClient.cancelReadAdmission()
     if (this.disposed || this.modelControl() === undefined || this.state.providerSwitchAvailable === false) {
       return 'unavailable'
     }
     if (this.selectionClient.submissionActive()) return 'busy'
     this.refreshLifecycle.invalidate()
-    return this.selectionClient.selectProviderIntent(providerId)
+    return this.mutationGate.track(
+      this.currentSubmissionScope(),
+      () => this.selectionClient.selectProviderIntent(providerId),
+    )
   }
 
   async cancelProviderIntent(): Promise<'accepted' | 'busy' | 'unavailable'> {
+    this.mutationGate.cancelWaiting()
     this.selectionClient.cancelReadAdmission()
     if (this.disposed) return 'unavailable'
     if (this.selectionClient.submissionActive() || this.selectionClient.selectionActive()) return 'busy'
-    return this.selectionClient.cancelProviderIntent()
+    return this.mutationGate.track(this.currentSubmissionScope(), () => this.selectionClient.cancelProviderIntent())
   }
 
   async select(target: {
@@ -448,6 +468,7 @@ export class CodexDesktopNativeModelProviderTransport implements ProviderSelecti
   }, options: Readonly<{ source: 'preference'; expectedRevision: number }> | undefined = undefined): Promise<
     'accepted' | 'busy' | 'unavailable'
   > {
+    this.mutationGate.cancelWaiting()
     this.selectionClient.cancelReadAdmission()
     if (this.disposed || !this.state.available || this.modelControl() === undefined) return 'unavailable'
     if (this.selectionClient.submissionActive() || this.selectionClient.selectionActive()) return 'busy'
@@ -457,7 +478,7 @@ export class CodexDesktopNativeModelProviderTransport implements ProviderSelecti
     }
     if (this.selectionClient.snapshot().pendingProviderIntent !== undefined) {
       if (options !== undefined) return 'unavailable'
-      return this.selectionClient.select(target)
+      return this.mutationGate.track(this.currentSubmissionScope(), () => this.selectionClient.select(target))
     }
     if (options === undefined && (this.turn.busy || this.selectionClient.snapshot().nextSend !== undefined)) {
       const navigation = this.navigationGeneration
@@ -475,7 +496,10 @@ export class CodexDesktopNativeModelProviderTransport implements ProviderSelecti
     const threadId = this.state.threadId
     if (target.providerId !== this.state.modelProvider) {
       if (this.state.busy) return 'busy'
-      const result = await this.selectionClient.select(target, options)
+      const result = await this.mutationGate.track(
+        this.currentSubmissionScope(),
+        () => this.selectionClient.select(target, options),
+      )
       if (!this.isCurrent(navigation, threadId)) return 'unavailable'
       if (result === 'accepted') this.requestObserver.retireResumes(threadId)
       if (result !== 'accepted' && options?.source === 'preference') await this.selectionClient.refresh()
@@ -485,10 +509,11 @@ export class CodexDesktopNativeModelProviderTransport implements ProviderSelecti
     // Returning to the effective provider cancels a pending cross-provider choice.
     const hadPending = this.selectionClient.snapshot().pending !== undefined
     if (hadPending) {
-      const result = await this.selectionClient.select({
-        providerId: target.providerId,
-        model: this.state.model ?? target.model,
-      }, options)
+      const result = await this.mutationGate.track(this.currentSubmissionScope(), () =>
+        this.selectionClient.select({
+          providerId: target.providerId,
+          model: this.state.model ?? target.model,
+        }, options))
       if (result !== 'accepted' || !this.isCurrent(navigation, threadId)) return 'unavailable'
       this.requestObserver.retireResumes(threadId)
       this.publishPatch({ error: null, submissionError: null })
@@ -496,7 +521,10 @@ export class CodexDesktopNativeModelProviderTransport implements ProviderSelecti
     }
     if (this.state.busy) return 'busy'
     if (this.selectionClient.synchronizationActive()) {
-      const result = await this.selectionClient.select(target, options)
+      const result = await this.mutationGate.track(
+        this.currentSubmissionScope(),
+        () => this.selectionClient.select(target, options),
+      )
       if (!this.isCurrent(navigation, threadId)) return 'unavailable'
       this.publishPatch({ error: null, submissionError: null })
       return result
@@ -507,47 +535,50 @@ export class CodexDesktopNativeModelProviderTransport implements ProviderSelecti
     const previousEffort = this.state.reasoningEffort ?? control.reasoningEffort
     const reasoning = this.reasoning.target(target, control)
     const targetSupportsFastMode = control.models.some(item => item.id === target.model && item.supportsFastMode)
-    this.selecting = true
-    this.publishPatch({ error: null, submissionError: null })
-    try {
-      await control.selectModel(target.model, reasoning.effort)
-      this.assertCurrent(navigation, threadId)
-      if (await this.selectionClient.select(target, options) !== 'accepted') {
-        if (options?.source === 'preference') await this.selectionClient.refresh()
-        throw new Error('Native selection commit failed')
-      }
-      this.assertCurrent(navigation, threadId)
-      this.requestObserver.retireResumes(threadId)
-      this.publishPatch({
-        model: target.model,
-        reasoningEffort: reasoning.catalogBacked
-          ? reasoning.effort ?? null
-          : this.modelControl()?.reasoningEffort ?? reasoning.effort ?? null,
-        reasoningEfforts: reasoning.catalogBacked
-          ? reasoning.efforts
-          : this.modelControl()?.reasoningEfforts ?? reasoning.efforts,
-        ...(!targetSupportsFastMode && this.state.serviceTier === 'priority' ? { serviceTier: null } : {}),
-        error: null,
-      })
-      await this.selectionClient.refresh()
-      return 'accepted'
-    } catch {
-      if (this.isCurrent(navigation, threadId)) {
-        try {
-          await this.modelControl()?.selectModel(previousModel, previousEffort)
-        } catch {
-          this.publishPatch({ available: false })
+    return this.mutationGate.track(this.currentSubmissionScope(), async () => {
+      this.selecting = true
+      this.publishPatch({ error: null, submissionError: null })
+      try {
+        await control.selectModel(target.model, reasoning.effort)
+        this.assertCurrent(navigation, threadId)
+        if (await this.selectionClient.select(target, options) !== 'accepted') {
+          if (options?.source === 'preference') await this.selectionClient.refresh()
+          throw new Error('Native selection commit failed')
         }
-        this.publishPatch({ error: 'Native model selection failed' })
+        this.assertCurrent(navigation, threadId)
+        this.requestObserver.retireResumes(threadId)
+        this.publishPatch({
+          model: target.model,
+          reasoningEffort: reasoning.catalogBacked
+            ? reasoning.effort ?? null
+            : this.modelControl()?.reasoningEffort ?? reasoning.effort ?? null,
+          reasoningEfforts: reasoning.catalogBacked
+            ? reasoning.efforts
+            : this.modelControl()?.reasoningEfforts ?? reasoning.efforts,
+          ...(!targetSupportsFastMode && this.state.serviceTier === 'priority' ? { serviceTier: null } : {}),
+          error: null,
+        })
+        await this.selectionClient.refresh()
+        return 'accepted'
+      } catch {
+        if (this.isCurrent(navigation, threadId)) {
+          try {
+            await this.modelControl()?.selectModel(previousModel, previousEffort)
+          } catch {
+            this.publishPatch({ available: false })
+          }
+          this.publishPatch({ error: 'Native model selection failed' })
+        }
+        return 'unavailable'
+      } finally {
+        this.selecting = false
+        if (this.isCurrent(navigation, threadId)) this.publishPatch()
       }
-      return 'unavailable'
-    } finally {
-      this.selecting = false
-      if (this.isCurrent(navigation, threadId)) this.publishPatch()
-    }
+    })
   }
 
   async selectReasoningEffort(reasoningEffort: string): Promise<'accepted' | 'busy' | 'unavailable'> {
+    this.mutationGate.cancelWaiting()
     this.selectionClient.cancelReadAdmission()
     if (this.disposed || !this.nativeManagedModelRoutingAvailable || !this.state.available) return 'unavailable'
     if (this.selectionClient.submissionActive()) return 'busy'
@@ -588,41 +619,44 @@ export class CodexDesktopNativeModelProviderTransport implements ProviderSelecti
       control === undefined || model === undefined || previousReasoningEffort === undefined
       || !reasoningEfforts?.includes(reasoningEffort)
     ) return 'unavailable'
-    this.selecting = true
-    this.publishPatch({ error: null })
-    try {
-      await control.selectModel(model, reasoningEffort)
-      this.assertCurrent(navigationGeneration, threadId)
-      this.publishPatch({ model, reasoningEffort, reasoningEfforts, error: null })
-      return 'accepted'
-    } catch (error) {
-      const targetFailure = errorMessage(error)
-      if (this.isCurrent(navigationGeneration, threadId)) {
-        try {
-          const rollbackControl = this.modelControl()
-          if (rollbackControl === undefined) throw new Error('Native model control disappeared during rollback')
-          await rollbackControl.selectModel(model, previousReasoningEffort)
-          this.assertCurrent(navigationGeneration, threadId)
-        } catch (rollbackError) {
-          this.replaceState({
-            available: false,
-            busy: false,
-            error: `${targetFailure}; native callback rollback failed: ${errorMessage(rollbackError)}`,
-          })
-          return 'unavailable'
+    return this.mutationGate.track(this.currentSubmissionScope(), async () => {
+      this.selecting = true
+      this.publishPatch({ error: null })
+      try {
+        await control.selectModel(model, reasoningEffort)
+        this.assertCurrent(navigationGeneration, threadId)
+        this.publishPatch({ model, reasoningEffort, reasoningEfforts, error: null })
+        return 'accepted'
+      } catch (error) {
+        const targetFailure = errorMessage(error)
+        if (this.isCurrent(navigationGeneration, threadId)) {
+          try {
+            const rollbackControl = this.modelControl()
+            if (rollbackControl === undefined) throw new Error('Native model control disappeared during rollback')
+            await rollbackControl.selectModel(model, previousReasoningEffort)
+            this.assertCurrent(navigationGeneration, threadId)
+          } catch (rollbackError) {
+            this.replaceState({
+              available: false,
+              busy: false,
+              error: `${targetFailure}; native callback rollback failed: ${errorMessage(rollbackError)}`,
+            })
+            return 'unavailable'
+          }
+          this.publishPatch({ model, reasoningEffort: previousReasoningEffort, error: targetFailure })
         }
-        this.publishPatch({ model, reasoningEffort: previousReasoningEffort, error: targetFailure })
+        return 'unavailable'
+      } finally {
+        if (selectionGeneration === this.selectionGeneration) {
+          this.selecting = false
+          if (this.isCurrent(navigationGeneration, threadId)) this.publishPatch()
+        }
       }
-      return 'unavailable'
-    } finally {
-      if (selectionGeneration === this.selectionGeneration) {
-        this.selecting = false
-        if (this.isCurrent(navigationGeneration, threadId)) this.publishPatch()
-      }
-    }
+    })
   }
 
   async selectFastMode(enabled: boolean): Promise<'accepted' | 'busy' | 'unavailable'> {
+    this.mutationGate.cancelWaiting()
     this.selectionClient.cancelReadAdmission()
     if (this.disposed || !this.nativeManagedModelRoutingAvailable || !this.state.available) return 'unavailable'
     if (this.state.busy || this.selectionClient.submissionActive()) return 'busy'
@@ -631,29 +665,31 @@ export class CodexDesktopNativeModelProviderTransport implements ProviderSelecti
     const threadId = this.state.threadId
     const generation = ++this.selectionGeneration
     const settingsEpoch = this.settingsReconciliation.epoch()
-    this.selecting = true
-    try {
-      const result = await applyNativeFastMode(
-        enabled,
-        this.modelControl(),
-        this.state.model,
-        threadId,
-        (method, params) => this.requestClient.request(method, params),
-        () => this.assertCurrent(navigation, threadId),
-        patch => {
-          if (!Object.hasOwn(patch, 'serviceTier') || this.settingsReconciliation.epoch() === settingsEpoch) {
-            this.publishPatch(patch)
-          }
-        },
-      )
-      if (result === 'accepted') this.settingsReconciliation.clearTierIfUnchanged(settingsEpoch)
-      return result
-    } finally {
-      if (generation === this.selectionGeneration) {
-        this.selecting = false
-        if (this.isCurrent(navigation, threadId)) this.publishPatch()
+    return this.mutationGate.track(this.currentSubmissionScope(), async () => {
+      this.selecting = true
+      try {
+        const result = await applyNativeFastMode(
+          enabled,
+          this.modelControl(),
+          this.state.model,
+          threadId,
+          (method, params) => this.requestClient.request(method, params),
+          () => this.assertCurrent(navigation, threadId),
+          patch => {
+            if (!Object.hasOwn(patch, 'serviceTier') || this.settingsReconciliation.epoch() === settingsEpoch) {
+              this.publishPatch(patch)
+            }
+          },
+        )
+        if (result === 'accepted') this.settingsReconciliation.clearTierIfUnchanged(settingsEpoch)
+        return result
+      } finally {
+        if (generation === this.selectionGeneration) {
+          this.selecting = false
+          if (this.isCurrent(navigation, threadId)) this.publishPatch()
+        }
       }
-    }
+    })
   }
 
   dispose(): void {
@@ -662,6 +698,7 @@ export class CodexDesktopNativeModelProviderTransport implements ProviderSelecti
     this.state = Object.freeze({ ...this.state, nativeModelAssignments: [] })
     this.disposed = true
     this.detachSubmission?.()
+    this.mutationGate.cancelWaiting()
     this.selectionClient.dispose()
     this.refreshLifecycle.dispose()
     this.turn.clearRetry()
@@ -714,6 +751,7 @@ export class CodexDesktopNativeModelProviderTransport implements ProviderSelecti
       this.invalidateNativeModelAssignments()
       this.settingsReconciliation.reset()
       this.state = Object.freeze({ available: false, busy: threadId !== undefined })
+      this.mutationGate.cancelWaiting()
       this.selectionClient.invalidateScope()
       this.submissionError = undefined
       this.turn.clearRetry()
@@ -838,7 +876,7 @@ export class CodexDesktopNativeModelProviderTransport implements ProviderSelecti
       creationDisplay,
       suspended: this.suspendedAvailability !== undefined,
       assignments: () => this.nativeModelAssignments.snapshot(),
-      selectionActive: this.selectionClient.selectionActive(),
+      selectionActive: this.mutationGate.active,
       selection: this.selectionClient,
       pendingReasoning: this.pendingReasoning,
       reasoning: this.reasoning,

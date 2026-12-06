@@ -207,8 +207,7 @@ export class NativeProviderReadAdmission {
     if (reads.length === 0) return this.options.submit(descriptor)
     const intent = normalizeNativeSubmissionAction({ operationId: '', operationGeneration: 0 }, descriptor)
     const expectedIdle = intent.intent === 'ordinary-send'
-    const supported = expectedIdle
-      || (intent.intent === 'queue' || intent.intent === 'steer') && !before.idle
+    const supported = expectedIdle || intent.intent === 'queue' || intent.intent === 'steer'
     if (
       reads.some(operation => !operation.read || !operation.settled) || !supported
       || !before.scope.threadId || intent.threadId !== before.scope.threadId
@@ -247,7 +246,7 @@ export class NativeProviderReadAdmission {
       const blockedByOperation = afterPrepare || allowRead
         ? activeOperations.some(op => !op.read)
         : activeOperations.length > 0
-      const idleInvalid = (!allowRead || !expectedIdle) && after.idle !== expectedIdle
+      const idleInvalid = !allowRead && after.idle !== expectedIdle
       if (idleInvalid || blockedByOperation) {
         return 'CX-SEND-BUSY'
       }

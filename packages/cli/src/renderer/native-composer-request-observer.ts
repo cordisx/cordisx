@@ -5,11 +5,16 @@ import type {
   SelectionPatch,
   SelectionSnapshot,
 } from './native-model-provider-state.js'
-import { record, string } from './native-model-provider-state.js'
+import { nativeThreadBusy, record, string } from './native-model-provider-state.js'
+
+interface ObservedNativeRequest extends PendingNativeRequest {
+  readonly turnGeneration: number
+}
 
 interface NativeRequestOwner {
   threadId(): string | undefined
   navigationGeneration(): number
+  turnGeneration(): number
   snapshot(): SelectionSnapshot
   busy(): boolean
   setBusy(busy: boolean): void
@@ -27,7 +32,7 @@ interface NativeRequestOwner {
 
 /** The native bridge request/result subscriptions share one owning transport lifetime. */
 export class NativeComposerRequestObserver {
-  private readonly requests = new Map<string, PendingNativeRequest>()
+  private readonly requests = new Map<string, ObservedNativeRequest>()
   private disposed = false
 
   constructor(
@@ -72,6 +77,7 @@ export class NativeComposerRequestObserver {
       this.requests.set(requestId, {
         method,
         navigationGeneration: this.owner.navigationGeneration(),
+        turnGeneration: this.owner.turnGeneration(),
         ...(threadId === undefined ? {} : { threadId }),
         ...(provider === undefined ? {} : { provider }),
         ...(model === undefined ? {} : { model }),
@@ -158,7 +164,16 @@ export class NativeComposerRequestObserver {
         && (native.threadId !== visibleThreadId || native.navigationGeneration !== this.owner.navigationGeneration()))
     ) return
     const control = this.owner.modelControl()
-    this.owner.setBusy(false)
+    if (native.turnGeneration === this.owner.turnGeneration()) {
+      const resumedBusy = nativeThreadBusy(record(result?.thread) ?? {})
+      if (resumedBusy !== undefined) {
+        this.owner.setBusy(resumedBusy)
+        if (resumedBusy) this.owner.scheduleTurnStatusRefresh(threadId)
+        else this.owner.clearTurnStatusRetry()
+      } else if (native.method === 'thread/start') {
+        this.owner.setBusy(false)
+      }
+    }
     const provider = string(result?.modelProvider) ?? native.provider
     const model = string(result?.model) ?? native.model ?? control?.model
     const reasoningEffort = control?.reasoningEffort ?? this.owner.snapshot().reasoningEffort
