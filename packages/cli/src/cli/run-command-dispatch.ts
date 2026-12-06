@@ -174,7 +174,10 @@ export async function prepareCliCommand(
     return
   }
   if (parsedInvocation.action === 'app') {
-    if (parsedInvocation.subcommand === 'check') await runAppCheckCommand(runtime)
+    if (parsedInvocation.subcommand === 'refresh-shortcut') {
+      const { runRefreshShortcut } = await import('./refresh-shortcut.js')
+      await runRefreshShortcut(parsedInvocation, runtime)
+    } else if (parsedInvocation.subcommand === 'check') await runAppCheckCommand(runtime)
     else if (parsedInvocation.subcommand === 'update') await runAppUpdateCommand(runtime)
     else await runAppCommand(runtime)
     return

@@ -7,6 +7,8 @@ import { createHash } from 'node:crypto'
 import { fileURLToPath } from 'node:url'
 import type { CordisXManagedInvocation } from '../cli/parse.js'
 import { resolveHostAdapter } from '../adapters/registry.js'
+import { captureShortcutRuntime } from './runtime-history.js'
+import { writeShortcutRuntime } from './runtime-registration.js'
 import { inspectBundle, nativeOperation, requireShortcutHelper, shortcutHelper } from './native.js'
 import {
   legacyShortcutKey,
@@ -44,6 +46,7 @@ export async function createShortcut(input: {
   env: NodeJS.ProcessEnv
   output?: ShortcutOutputOptions
   avatar?: string
+  current?: () => Promise<boolean>
   launchIdentity?: ShortcutLaunchIdentity
 }): Promise<{ path: string; iconSource: ShortcutRecord['iconSource']; updated: boolean }> {
   const home = await realpath(input.home)
@@ -143,19 +146,7 @@ export async function createShortcut(input: {
     }
     const inspection = previous ? await inspectBundle(sourceBundlePath) : undefined
     const custom = inspection?.customIcon === true
-    const runtimePath = path.join(
-      registry,
-      `runtime-${
-        createHash('sha256').update(await realpath(fileURLToPath(new URL('../../..', import.meta.url)))).digest('hex')
-          .slice(0, 16)
-      }.json`,
-    )
-    await writePrivateJson(runtimePath, {
-      schemaVersion: 1,
-      node: await realpath(process.execPath),
-      cli: fileURLToPath(new URL('../cli.js', import.meta.url)),
-      entryScript: fileURLToPath(new URL('../cli/shortcut-entry.js', import.meta.url)),
-    })
+    const runtimePath = await writeShortcutRuntime(registry)
     stage = await mkdtemp(path.join(path.dirname(bundlePath), '.cordisx-shortcut-'))
     const icon = path.join(stage, 'icon.icns')
     const lightIcon = path.join(stage, 'light.icns')
@@ -215,6 +206,7 @@ export async function createShortcut(input: {
     const changed = !previous || migrating
       || (!custom
         && (previous.iconSource === 'user' || digest !== previous.iconDigest || helperDigest !== previous.helperDigest))
+    if (input.current && !await input.current()) throw new Error('Shortcut owner generation changed')
     if (changed) {
       const stagedBundle = path.join(stage, path.basename(bundlePath))
       await nativeOperation({
@@ -252,6 +244,7 @@ export async function createShortcut(input: {
       published = bundlePath
     }
     const final = await inspectBundle(bundlePath)
+    const previousRuntime = await captureShortcutRuntime(registry, previous, runtimePath)
     const record: ShortcutRecord = {
       schemaVersion: 1,
       entryId: id,
@@ -260,6 +253,7 @@ export async function createShortcut(input: {
       dataMode: input.dataMode,
       cordisxHome: home,
       runtimePath,
+      ...(previousRuntime ? { previousRuntime } : {}),
       argv: shortcutArgv(input.invocation, input.appId, input.profileId, input.cwd, input.dataMode),
       cwd: input.cwd,
       ...(input.env.CODEX_HOME ? { codexHome: path.resolve(input.cwd, input.env.CODEX_HOME) } : {}),
@@ -270,6 +264,7 @@ export async function createShortcut(input: {
       iconSource: custom ? 'user' : input.avatar ? 'cordisx-avatar' : 'cordisx-default',
       ...(input.launchIdentity ? { launchIdentity: input.launchIdentity } : {}),
     }
+    if (input.current && !await input.current()) throw new Error('Shortcut owner generation changed')
     await writePrivateJson(recordPath, record)
     recordWritten = true
     if (migrating) await rm(legacyRecordPath)

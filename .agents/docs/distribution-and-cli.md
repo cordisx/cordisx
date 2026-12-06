@@ -98,6 +98,8 @@ application. `cordisx app update` refreshes only an existing owned App in place,
 preserves its recorded CordisX and Codex data roots, and leaves the App and Host
 closed. If the App is missing, use `cordisx app` to create it first.
 
+On macOS, starting or restarting a Codex profile refreshes the runtime of its existing private Shared or Isolated shortcut. Its icon can update later when profile artwork becomes available. To update only the launch target, run `cordisx app refresh-shortcut [app] [profile]`. The command selects the profile's configured data mode, verifies the bundle identity, and updates its private registration. The running App and service keep their current processes. Add `--previous` to restore the recorded previous runtime while its descriptor still matches and the original installation remains available. A missing shortcut or changed rollback target produces an error.
+
 The bare command is an idempotent background `start`; `cordisx run` retains
 the foreground launcher lifecycle for terminals and development diagnostics.
 One authority exists per app/profile at `~/.cordisx/run/<app>/<profile>/`.
