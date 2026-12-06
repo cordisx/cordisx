@@ -59,7 +59,7 @@ it('keeps a send while a same-thread baseline refresh has not yet registered its
   }
 })
 
-it.each(['failed', 'active', 'navigation', 'model-change'] as const)(
+it.each(['failed', 'active', 'navigation', 'model-change', 'effort-change', 'fast-change'] as const)(
   'does not prepare the captured send when early baseline resolves as %s',
   async outcome => {
     let hold = false
@@ -98,6 +98,12 @@ it.each(['failed', 'active', 'navigation', 'model-change'] as const)(
       if (outcome === 'navigation') composer(h.dom.window.document, 'thread-2')
       if (outcome === 'model-change') {
         ;(h.trigger as any).__reactFiber$test.return.memoizedProps.model = 'explicit-new-model'
+      }
+      if (outcome === 'effort-change') {
+        ;(h.trigger as any).__reactFiber$test.return.memoizedProps.reasoningEffort = 'low'
+      }
+      if (outcome === 'fast-change') {
+        ;(h.trigger as any).__reactFiber$test.return.memoizedProps.selectedServiceTier = 'priority'
       }
       hold = false
       message(h.dom.window, {

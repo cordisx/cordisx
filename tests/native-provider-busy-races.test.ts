@@ -29,6 +29,82 @@ function deferred<T>() {
 }
 
 describe('native send against a concurrent read', () => {
+  it.each(['unchanged', 'changed'] as const)(
+    'only accepts an unidentifiable control when its selection is %s',
+    async change => {
+      const projection: NativeProviderSelectionProjection = { available: true, revision: 2, effective: selection }
+      let authority: MutableNativeSubmitAuthority = {
+        scope,
+        idle: true,
+        effective: change === 'unchanged' ? selection : { providerId: 'a', model: 'old' },
+      }
+      const channel = {
+        selectionRead: vi.fn(async () => projection),
+        submissionPrepare: vi.fn(async () => ({
+          status: 'allow-original' as const,
+          operationToken: 'exact-operation-token',
+        })),
+        submissionCancel: vi.fn(async () => undefined),
+      } as unknown as NativeProviderSelectionCommandChannel
+      const notice = vi.fn()
+      const client = new NativeProviderSelectionClient(
+        channel,
+        () => authority,
+        notice,
+        async () => {},
+        () => 'operation-id',
+      )
+      await client.refresh()
+      const read = client.beginBackgroundRead(scope)
+      const send = client.submitHook(action)
+      authority = { ...authority, effective: selection }
+      read.finish(true)
+      expect(await send).toEqual(
+        change === 'unchanged' ? { allow: true, operationToken: 'exact-operation-token' } : { allow: false },
+      )
+      expect(channel.submissionPrepare).toHaveBeenCalledTimes(change === 'unchanged' ? 1 : 0)
+      client.dispose()
+    },
+  )
+  it.each(['missing', 'stale'] as const)(
+    'keeps a send when an unchanged native control’s %s projection converges to the Host target',
+    async initial => {
+      const projection: NativeProviderSelectionProjection = { available: true, revision: 2, effective: selection }
+      let authority: MutableNativeSubmitAuthority = {
+        scope,
+        idle: true,
+        nativeControlSignature: 'unchanged-control',
+        ...(initial === 'missing' ? {} : { effective: { providerId: 'a', model: 'old-projection' } }),
+      }
+      const notice = vi.fn()
+      const channel = {
+        selectionRead: vi.fn(async () => projection),
+        submissionPrepare: vi.fn(async () => ({
+          status: 'allow-original' as const,
+          operationToken: 'exact-operation-token',
+        })),
+        submissionCancel: vi.fn(async () => undefined),
+      } as unknown as NativeProviderSelectionCommandChannel
+      const client = new NativeProviderSelectionClient(
+        channel,
+        () => authority,
+        notice,
+        async () => {},
+        () => 'operation-id',
+      )
+      await client.refresh()
+      const read = client.beginBackgroundRead(scope)
+      const send = client.submitHook(action)
+      authority = { ...authority, effective: selection }
+      read.finish(true)
+      expect(await send, JSON.stringify(notice.mock.calls)).toEqual({
+        allow: true,
+        operationToken: 'exact-operation-token',
+      })
+      expect(channel.submissionPrepare).toHaveBeenCalledOnce()
+      client.dispose()
+    },
+  )
   it('does not prepare ordinary send when the completed read confirms the turn is still running', async () => {
     const projection: NativeProviderSelectionProjection = { available: true, revision: 2, effective: selection }
     const authority: MutableNativeSubmitAuthority = { scope, idle: false, effective: selection }

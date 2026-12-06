@@ -236,10 +236,14 @@ export class NativeProviderReadAdmission {
         || current.effective?.providerId !== target.providerId || current.effective.model !== target.model
       ) return 'CX-SEND-PROJECTION'
       if (!afterPrepare && after.nativeControlSignature !== before.nativeControlSignature) return 'CX-SEND-CONTROLS'
+      const effectiveChanged = after.effective?.providerId !== before.effective?.providerId
+        || after.effective?.model !== before.effective?.model
+      const convergedToTarget = before.nativeControlSignature !== undefined
+        && after.nativeControlSignature === before.nativeControlSignature
+        && after.effective?.providerId === target.providerId && after.effective.model === target.model
       if (
         intent.intent === 'ordinary-send'
-        && (after.effective?.providerId !== before.effective?.providerId
-          || after.effective?.model !== before.effective?.model
+        && (effectiveChanged && !convergedToTarget
           || after.reasoningEffort !== before.reasoningEffort
           || after.serviceTier !== before.serviceTier)
       ) return 'CX-SEND-MODEL'
