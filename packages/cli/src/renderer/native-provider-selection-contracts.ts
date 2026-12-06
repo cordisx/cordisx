@@ -91,6 +91,7 @@ export interface NativeProviderSelectionCommandChannel extends Partial<CatalogMa
     input: Readonly<{
       scope: NativeSubmissionScope
       action: NormalizedNativeSubmissionAction
+      diagnosticRequestRef?: string
       queueTextDigest?: string
       queuePayloadDigest?: string
     }>,

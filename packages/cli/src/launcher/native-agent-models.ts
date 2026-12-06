@@ -5,6 +5,7 @@ import { callerThreadId } from './agent-bridge-context.js'
 import { dispatchCodexSettings } from './codex-settings-dispatch.js'
 import { withNativeToolCall } from './native-delegated-tool-call.js'
 import { discoverNativeMessageSend } from './native-message-discovery.js'
+import { delegatedSendStage, observeDelegatedSends } from './delegated-send-diagnostics.js'
 import { AttachedCodexMessages } from './attached-codex-messages.js'
 import { dispatchUnifiedSession } from './unified-session-dispatch.js'
 import type { SessionNativeOperations } from './session-native-operations.js'
@@ -217,9 +218,11 @@ export function createNativeAgentModelsHandler(authority: NativeAgentModelsAutho
         if (guarded !== undefined) return guarded
       }
       if (attached && app === 'codex' && (session === 'send_message' || session === 'check_operation')) {
+        if (session === 'send_message') delegatedSendStage('attached-route')
         return await attached.call(session, args, metadata, beforeEffect)
       }
       if (authority.sessions === undefined) {
+        if (session === 'send_message') delegatedSendStage('bridge-unavailable')
         return bridgeFailure('agent-bridge-unavailable', {
           status: 'unavailable',
           message: 'The CordisX agent bridge is not running',
@@ -235,6 +238,7 @@ export function createNativeAgentModelsHandler(authority: NativeAgentModelsAutho
       try {
         // The bridge answers with the whole result: a value, or its structured failure.
         const caller = session === 'start_session' ? callerThreadId(metadata) : undefined
+        if (session === 'send_message') delegatedSendStage('bridge-request')
         return await authority.sessions(
           app as SessionApp,
           session,
@@ -422,12 +426,12 @@ export async function startNativeAgentModelsServer() {
         : { status: 'unavailable', code: 'CODEX_RUNTIME_UNAVAILABLE' }
     },
     bind(authority: NativeAgentModelsAuthority) {
-      handler = createNativeAgentModelsHandler(authority)
+      handler = observeDelegatedSends(createNativeAgentModelsHandler(authority))
       const { channelModelSelection: _guard, ...trusted } = authority
-      return createNativeAgentModelsHandler(trusted)
+      return observeDelegatedSends(createNativeAgentModelsHandler(trusted))
     },
     bindHandler(next: NonNullable<typeof handler>) {
-      handler = next
+      handler = observeDelegatedSends(next)
     },
     async close() {
       if (closed) return

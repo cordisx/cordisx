@@ -86,7 +86,18 @@ harness has its own evidence scope.
 
 ## Diagnose an interrupted native Send
 
-Check the running desktop's version and PID with `cordisx status codex default --json`. The CLI version on `PATH` may differ. Inspect the affected conversation with `cordisx logs codex default --thread <thread-id> --json`. Compare the renderer's `composer-submit` and `submission-prepare` against the intermediary's `model-issued`, acceptance, and completion. Host preparation establishes a precondition, while the intermediary records dispatch separately. Request references belong to their reporting layer. Check for journal truncation and evidence gaps before deciding whether another send is safe.
+Check the running desktop's version and PID with `cordisx status codex default --json`. The CLI version on `PATH` may differ. Inspect the affected conversation with `cordisx logs codex default --thread <thread-id> --json`. Compare the renderer's `composer-submit` and `submission-prepare` against the intermediary's `model-issued`, acceptance, and completion. Host preparation establishes a precondition, while the intermediary records dispatch separately. On builds that propagate the diagnostic request reference, the composer and Host preparation share `requestRef`. The intermediary assigns its own `requestRef`, and for a validated, marked dispatch it also records `preparationRef` matching the prepared request. Unmarked sends and older builds may lack this link. Never infer pairing from timing alone.
+
+For a delegated send, query the caller or requested target with `cordisx logs codex default --thread <id> --json`. For the standalone service's MCP, use `cordisx logs --mode service codex default --thread <id> --json`. In `delegated-send-stage`, each invocation receives a new `requestRef`. The hash `operationRef`, `method`, `sourceThreadRef`, and `targetThreadRef` identify same-tool replays. A target-observed event records `providerRef` only after the target read returns a provider. App and service journals describe their respective owners.
+
+The final outcome and fixed `reason` or `errorCode` describe different events.
+
+- `bridge-unavailable` without a bridge request records an unavailable route.
+- A lost reply after `bridge-request` can leave delivery unknown.
+- `native-request` marks an attempted RPC.
+- An accepted receipt records only acceptance.
+
+Reconcile uncertain delivery against the target history before any new submission. Absent or truncated journal evidence cannot establish non-delivery, and diagnostic references grant no authority.
 
 Builds with structured send diagnostics record a `submission-refusal` on the same renderer request reference, and the notification and journal share a common code. `CX-SEND-INTENT` can also carry a fixed structural outcome, such as `prompt-override`, `queue-edit`, or `thread-identity-mismatch`. No prompt, replacement text, or credential belongs in that field. Older builds may report only `method=unknown`, which covers multiple input shapes and cannot identify a specific one retrospectively.
 

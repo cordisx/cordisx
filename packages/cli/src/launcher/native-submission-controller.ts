@@ -1,5 +1,5 @@
 import { logicalSubmissionConfirmation, prepareLogicalConfirmation } from './native-logical-submission-confirmation.js'
-import { traceNativeHostStep } from './native-send-host-diagnostics.js'
+import { nativeDispatchCorrelation, traceNativeHostStep } from './native-send-host-diagnostics.js'
 import { desktopLogicalNavigation, desktopLogicalNeighbors } from './desktop-logical-navigation.js'
 import { nativeSubmissionConfirmation } from './native-submission-confirmation.js'
 import { createNativeRemotePrepare } from './native-submission-remote-prepare.js'
@@ -690,6 +690,7 @@ export function createNativeSubmissionController(
       }
       return {
         kind: 'dispatch',
+        ...nativeDispatchCorrelation(operation.action),
         ...(options.providerSource?.(operation.pending.providerId) === 'config'
           ? { providerSource: 'config' as const }
           : {}),

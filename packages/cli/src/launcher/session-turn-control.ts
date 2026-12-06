@@ -1,3 +1,4 @@
+import { observeDelegatedTarget } from './delegated-send-diagnostics.js'
 import { createHash } from 'node:crypto'
 import { NativeExactTurnControl } from './native-turn-interrupt.js'
 import { codexTurn } from './agent-bridge-codex-history.js'
@@ -54,6 +55,7 @@ export class SessionTurnControl {
       const thread = object(read?.thread)
       const state = object(thread?.status)?.type
       if (thread?.id !== args.sessionId) return { status: 'unavailable', reason: 'session-state-unavailable' }
+      observeDelegatedTarget(args.sessionId, thread.modelProvider)
       if (typeof args.turnId === 'string') {
         const turn = await codexTurn(this.native, args.sessionId, args.turnId).catch(() => undefined)
         if (turn?.id !== args.turnId || typeof turn.status !== 'string') {
