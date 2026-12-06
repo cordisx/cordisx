@@ -32,17 +32,23 @@ describe('native model availability notice', () => {
 
   it.each(
     [
-      ['en', 'unsupported', false],
-      ['zh-CN', 'unsupported', false],
-      ['en', 'unsupported', true],
-      ['zh-CN', 'unsupported', true],
-      ['en', undefined, true],
-      ['zh-CN', undefined, true],
+      ['app://-/index.html', 'en', 'unsupported', false],
+      ['app://-/index.html', 'zh-CN', 'unsupported', false],
+      ['app://-/index.html', 'en', 'unsupported', true],
+      ['app://-/index.html', 'zh-CN', 'unsupported', true],
+      ['app://-/index.html?initialRoute=%2Fchat', 'en', 'unsupported', false],
+      ['app://-/index.html?initialRoute=%2Fchat', 'zh-CN', 'unsupported', true],
+      ['app://-/index.html#/settings', 'en', 'unsupported', false],
+      ['app://-/index.html#/settings', 'zh-CN', 'unsupported', false],
+      ['app://-/index.html?thread=1#/workspace', 'en', 'unsupported', true],
+      ['app://-/index.html?thread=1#/workspace', 'zh-CN', 'unsupported', false],
+      ['app://-/index.html', 'en', undefined, true],
+      ['app://-/index.html', 'zh-CN', undefined, true],
     ] as const,
   )(
-    'reports %s notice once under Host ownership for compatibility=%s channel=%s and releases it',
-    (locale, compatibility, hasCommandChannel) => {
-      const stop = reportNativeModelSelectionUnavailable(documentAt('app://-/index.html'), locale, {
+    'reports %s (%s) notice once under Host ownership for compatibility=%s channel=%s and releases it',
+    (href, locale, compatibility, hasCommandChannel) => {
+      const stop = reportNativeModelSelectionUnavailable(documentAt(href), locale, {
         compatibility,
         hasCommandChannel,
       })
@@ -91,9 +97,17 @@ describe('native model availability notice', () => {
   it.each(
     [
       ['app://-/index.html', undefined, false],
-      ['about:blank', 'unsupported', false],
-      ['app://-/other.html', 'unsupported', true],
+      ['app://-/index.html?initialRoute=%2Fchat', undefined, false],
+      ['app://-/index.html?initialRoute=%2Fchat', undefined, true],
+      ['app://-/index.html#/settings', undefined, true],
+      ['app://-/index.html?thread=1#/workspace', undefined, true],
       ['app://-/index.html?initialRoute=%2Favatar-overlay', 'unsupported', true],
+      ['app://-/index.html#/avatar-overlay', 'unsupported', true],
+      ['app://-/index.html?initialRoute=%2Fdetached-window', 'unsupported', true],
+      ['app://-/index.html#/detached-window', 'unsupported', true],
+      ['app://-/other.html', 'unsupported', true],
+      ['about:blank', 'unsupported', false],
+      ['not a valid url', 'unsupported', true],
       [undefined, 'unsupported', true],
     ] as const,
   )(

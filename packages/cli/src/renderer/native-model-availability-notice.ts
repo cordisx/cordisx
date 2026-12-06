@@ -1,3 +1,4 @@
+import { nativeMainDocumentUrl } from '../native-main-document.js'
 import { notificationCenterForDocument } from './notifications/host.js'
 
 const PRIMARY_CODEX_DOCUMENT_URL = 'app://-/index.html'
@@ -11,9 +12,13 @@ export function reportNativeModelSelectionUnavailable(
     hasCommandChannel: boolean
   }>,
 ): () => void {
-  if (document.location?.href !== PRIMARY_CODEX_DOCUMENT_URL) return () => {}
+  const href = document.location?.href
+  if (!href) return () => {}
   const unsupported = state.compatibility === 'unsupported'
-  if (!unsupported && !state.hasCommandChannel) return () => {}
+  const eligible = unsupported
+    ? nativeMainDocumentUrl(href)
+    : href === PRIMARY_CODEX_DOCUMENT_URL && state.hasCommandChannel
+  if (!eligible) return () => {}
   let disposed = false
   const owner = notificationCenterForDocument(document)?.bind({
     key: 'host/native-model-selection',
