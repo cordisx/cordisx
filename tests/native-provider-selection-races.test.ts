@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
+import { NativeModelSelectionSynchronizer } from '../packages/cli/src/renderer/native-model-selection-synchronizer.js'
 import {
   type MutableNativeSubmitAuthority,
   NativeProviderSelectionClient,
@@ -167,5 +168,48 @@ describe('native send selection races', () => {
     expect(await send).toEqual({ allow: false })
     expect(h.channel.submissionPrepare).not.toHaveBeenCalled()
     expect(h.client.snapshot().effective).toEqual({ providerId: 'a', model: 'new-model' })
+  })
+  it('does not restore an old model over a newer native user choice while a real synchronizer is pending', async () => {
+    const h = await harness(false, true)
+    const currentScope = { ...scope, threadId: 'thread-1' }
+    let nativeModel = 'stale-model'
+    const update = () =>
+      h.setAuthority({
+        scope: currentScope,
+        idle: true,
+        effective: { providerId: 'a', model: nativeModel },
+      })
+    update()
+    const finishNativeSetter = deferred<void>()
+    const control = {
+      get model() {
+        return nativeModel
+      },
+      selectModel: vi.fn(async (model: string) => {
+        await finishNativeSetter.promise
+        nativeModel = model
+        update()
+      }),
+    }
+    const synchronizer = new NativeModelSelectionSynchronizer()
+    h.synchronizeEffective.mockClear()
+    h.synchronizeEffective.mockImplementationOnce(async selected => {
+      await synchronizer.synchronize({
+        scopeKey: 'thread-1',
+        model: selected.model,
+        effort: undefined,
+        verifyEffort: false,
+        readControl: () => control,
+        assertCurrent: () => {},
+      })
+    })
+    const send = h.client.submitHook(descriptor)
+    await vi.waitFor(() => expect(control.selectModel).toHaveBeenCalledOnce())
+    nativeModel = 'user-new-model'
+    update()
+    finishNativeSetter.resolve()
+    await send
+    expect(nativeModel).toBe('user-new-model')
+    expect(h.channel.submissionPrepare).not.toHaveBeenCalled()
   })
 })
