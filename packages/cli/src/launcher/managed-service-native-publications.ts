@@ -54,12 +54,13 @@ function catalogProjection(value: unknown): ManagedNativeProviderCatalogV1 | und
       gatewayModelId: string
       reasoningCapabilities?: ModelReasoningCapabilities
       contextWindow?: number
+      supportsImageInput?: boolean
     }[] = []
     for (const route of routes) {
       if (
         route === null || typeof route !== 'object' || Array.isArray(route)
         || Object.keys(route).some(key =>
-          !['alias', 'gatewayModelId', 'reasoningCapabilities', 'contextWindow'].includes(key)
+          !['alias', 'gatewayModelId', 'reasoningCapabilities', 'contextWindow', 'supportsImageInput'].includes(key)
         )
       ) return undefined
       const { alias, gatewayModelId } = route
@@ -78,6 +79,8 @@ function catalogProjection(value: unknown): ManagedNativeProviderCatalogV1 | und
       if (contextWindow !== undefined && (!Number.isSafeInteger(contextWindow) || (contextWindow as number) < 1)) {
         return undefined
       }
+      const supportsImageInput = route.supportsImageInput
+      if (supportsImageInput !== undefined && typeof supportsImageInput !== 'boolean') return undefined
       const rawEfforts = (route.reasoningCapabilities as { efforts?: unknown } | undefined)?.efforts
       if (
         reasoningCapabilities !== undefined
@@ -88,6 +91,7 @@ function catalogProjection(value: unknown): ManagedNativeProviderCatalogV1 | und
         gatewayModelId,
         ...(reasoningCapabilities === undefined ? {} : { reasoningCapabilities }),
         ...(contextWindow === undefined ? {} : { contextWindow: contextWindow as number }),
+        ...(supportsImageInput === undefined ? {} : { supportsImageInput }),
       })
     }
     if (!aliases.has(defaultAlias)) return undefined
@@ -107,7 +111,9 @@ function catalogProjection(value: unknown): ManagedNativeProviderCatalogV1 | und
             route => [
               route.alias,
               route.gatewayModelId,
-              ...(route.contextWindow === undefined
+              ...(route.supportsImageInput !== undefined
+                ? [route.reasoningCapabilities ?? null, route.contextWindow ?? null, route.supportsImageInput]
+                : route.contextWindow === undefined
                 ? route.reasoningCapabilities === undefined ? [] : [route.reasoningCapabilities]
                 : [route.reasoningCapabilities ?? null, route.contextWindow]),
             ],
@@ -127,6 +133,7 @@ function catalogProjection(value: unknown): ManagedNativeProviderCatalogV1 | und
           gatewayModelId: route.gatewayModelId,
           ...(route.reasoningCapabilities === undefined ? {} : { reasoningCapabilities: route.reasoningCapabilities }),
           ...(route.contextWindow === undefined ? {} : { contextWindow: route.contextWindow }),
+          ...(route.supportsImageInput === undefined ? {} : { supportsImageInput: route.supportsImageInput }),
         })
       )),
     })

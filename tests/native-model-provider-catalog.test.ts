@@ -31,6 +31,38 @@ function connection(providerId: string, dispose: () => void) {
 }
 
 describe('native model provider catalog projection', () => {
+  it('does not claim image support for inconsistent or unknown aliases', async () => {
+    let values: (boolean | undefined)[] = [true, true]
+    const activation = {
+      nativeProviderIds: ['gateway'],
+      prepareNativeConnection() {
+        const result = connection('gateway', () => {})
+        return {
+          ...result,
+          value: {
+            ...result.value,
+            models: {
+              ...result.value.models,
+              aliases: values.map((value, index) => ({
+                alias: index === 0 ? 'shared' : 'second',
+                gatewayModelId: 'shared-model',
+                ...(value === undefined ? {} : { supportsImageInput: value }),
+              })),
+            },
+          },
+        }
+      },
+    } as unknown as ManagedServiceNodeActivation
+    const read = async () => (await nativeModelProviderCatalog(activation)())[0]!.models[0]!.supportsImageInput
+    expect(await read()).toBe(true)
+    values = [true, false]
+    expect(await read()).not.toBe(true)
+    values = [true, undefined]
+    expect(await read()).not.toBe(true)
+    values = [false, false]
+    expect(await read()).toBe(false)
+  })
+
   it('keeps managed providers authoritative when configured ids overlap', async () => {
     const managed = [{
       providerId: 'aiden',
