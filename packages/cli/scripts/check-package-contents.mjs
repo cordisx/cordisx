@@ -61,6 +61,7 @@ try {
     'renderer/page-header-actions.css',
     'renderer/native-logical-continuation-dialog.css',
     'renderer/manager/manager-browse.css',
+    'renderer/manager/manager-session-review.css',
     'renderer/manager/manager-navigation.css',
     'renderer/manager/manager-content.css',
     'renderer/manager/manager-record-summary.css',
