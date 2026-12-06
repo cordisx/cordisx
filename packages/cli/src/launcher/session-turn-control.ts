@@ -261,7 +261,24 @@ export function sessionTurnAuthority(
 
 export function delegatedTurnRefusal(value: Readonly<Record<string, unknown>> | undefined) {
   if (value?.cordisxSendRejected === 'CX-SEND-EXACT-AUTH') {
-    return { status: 'rejected' as const, reason: 'send-association-unavailable', code: 'CX-SEND-EXACT-AUTH' }
+    const detail = value.cordisxSendRejectedDetail
+    const details = [
+      'evidence-unavailable',
+      'witness-unavailable',
+      'witness-check-unavailable',
+      'native-call-unavailable',
+      'native-call-consumed-or-ambiguous',
+      'native-call-mismatch',
+      'desktop-decision-unavailable',
+      'desktop-decision-unconfirmed',
+      'desktop-decision-mismatch',
+    ]
+    return {
+      status: 'rejected' as const,
+      reason: 'send-association-unavailable',
+      code: 'CX-SEND-EXACT-AUTH',
+      ...(typeof detail === 'string' && details.includes(detail) ? { associationDetail: detail } : {}),
+    }
   }
   if (value?.cordisxSendRejected === 'CX-SEND-PROVIDER') {
     return { status: 'rejected' as const, reason: 'provider-state-unavailable', code: 'CX-SEND-PROVIDER' }

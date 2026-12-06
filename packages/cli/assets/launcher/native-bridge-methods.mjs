@@ -162,9 +162,12 @@ async function authorizeDelegatedTurn(message, ports, dispatch) {
   }).catch(() => 'provider-unavailable')
   const error = unmarkedAdmissionError(allowed)
   if (error) {
-    if (error !== 'CX-SEND-EXACT-AUTH' || !message.witness) return { cordisxSendRejected: error }
-    const verify = ports.delegationEvidence?.claim(message.witness, p.threadId, message.method)
-    if (!verify) return { cordisxSendRejected: error }
+    if (error !== 'CX-SEND-EXACT-AUTH') return { cordisxSendRejected: error }
+    let detail = 'evidence-unavailable'
+    const verify = ports.delegationEvidence?.claim(message.witness, p.threadId, message.method, value => {
+      detail = value
+    })
+    if (!verify) return { cordisxSendRejected: error, cordisxSendRejectedDetail: detail }
     let refusal = error
     try {
       return await dispatch(async () => {

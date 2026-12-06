@@ -58,9 +58,21 @@ const STRINGS = new Set([
   'method',
 ])
 const SAFE = /^[a-zA-Z0-9_.:@/+\-]{1,160}$/u
+const ASSOCIATION_DETAILS = new Set([
+  'evidence-unavailable',
+  'witness-unavailable',
+  'witness-check-unavailable',
+  'native-call-unavailable',
+  'native-call-consumed-or-ambiguous',
+  'native-call-mismatch',
+  'desktop-decision-unavailable',
+  'desktop-decision-unconfirmed',
+  'desktop-decision-mismatch',
+])
 export function projectDiagnostic(input: DiagnosticEvent): Record<string, unknown> {
   const output: Record<string, unknown> = {}
   for (const [key, value] of Object.entries(input)) {
+    if (key === 'associationDetail' && typeof value === 'string' && ASSOCIATION_DETAILS.has(value)) output[key] = value
     if (NUMBERS.has(key) && (value === null || typeof value === 'number' && Number.isFinite(value))) output[key] = value
     if (BOOLEANS.has(key) && typeof value === 'boolean') output[key] = value
     if (

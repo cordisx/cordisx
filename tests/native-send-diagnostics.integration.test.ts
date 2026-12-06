@@ -47,10 +47,12 @@ it('journals native send stages, steering receipts and local rejection through t
       const remote = { threadId: 'private-thread', input: [] }
       expect(await h.server.delegatedSessionRequest('turn/start', remote)).toEqual({
         cordisxSendRejected: 'CX-SEND-EXACT-AUTH',
+        cordisxSendRejectedDetail: 'witness-unavailable',
       })
       expect(await h.server.delegatedSessionRequest('turn/steer', { ...remote, expectedTurnId: 'private-turn' }))
         .toEqual({
           cordisxSendRejected: 'CX-SEND-EXACT-AUTH',
+          cordisxSendRejectedDetail: 'witness-unavailable',
         })
       h.send({ id: 3, method: 'turn/start', params: remote })
       expect(JSON.parse(await h.read()).error).toMatchObject({ code: -32000, data: { code: 'CX-SEND-EXACT-AUTH' } })

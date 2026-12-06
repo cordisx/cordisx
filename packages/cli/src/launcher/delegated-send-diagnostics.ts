@@ -103,6 +103,20 @@ export function observeDelegatedSends(handler: Handler): Handler {
         const reply = object(result)
         const reason = typeof reply.reason === 'string' && reasons.has(reply.reason) ? reply.reason : undefined
         const code = isNativeSendFailureCode(reply.code) ? reply.code : undefined
+        const details = new Set([
+          'evidence-unavailable',
+          'witness-unavailable',
+          'witness-check-unavailable',
+          'native-call-unavailable',
+          'native-call-consumed-or-ambiguous',
+          'native-call-mismatch',
+          'desktop-decision-unavailable',
+          'desktop-decision-unconfirmed',
+          'desktop-decision-mismatch',
+        ])
+        const associationDetail = typeof reply.associationDetail === 'string' && details.has(reply.associationDetail)
+          ? reply.associationDetail
+          : undefined
         const unknown = reply.status === 'reconciliation-required'
           || reason === 'turn-delivery-unknown' || reason === 'timeout' || reason === 'send-unconfirmed'
         let outcome = 'delivery-unknown'
@@ -122,6 +136,7 @@ export function observeDelegatedSends(handler: Handler): Handler {
           outcome,
           ...(reason ? { reason } : {}),
           ...(code ? { errorCode: code } : {}),
+          ...(associationDetail ? { associationDetail } : {}),
           ...(reply.repeated === true ? { repeated: true } : {}),
           ...(id(reply.operationId) && !id(args.operationId) ? { operationRef: diagnosticRef(reply.operationId) } : {}),
           ...(id(reply.turnId) ? { turnRef: diagnosticRef(reply.turnId) } : {}),

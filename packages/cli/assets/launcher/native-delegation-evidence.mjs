@@ -159,19 +159,24 @@ export class NativeDelegationEvidence {
     })
   }
 
-  claim(witness, target, method) {
-    this.prune()
-    const callId = JSON.stringify([witness?.source, witness?.turn, witness?.call])
-    const call = this.#calls.get(callId)
-    if (
-      !text(witness?.checkRef) || !call || call.claimed || call.ambiguous || call.tool !== witness.tool
-      || call.digest !== witness.digest
-    ) return false
-    const id = key(call.source, call.turn, call.tool, call.digest)
-    const grant = this.#approvals.get(id)
-    if (!grant?.accepted || grant.ambiguous || !grant.stamp || grant.target !== target || grant.method !== method) {
+  claim(witness, target, method, onFailure = () => {}) {
+    const fail = reason => {
+      onFailure(reason)
       return false
     }
+    this.prune()
+    if (!witness) return fail('witness-unavailable')
+    const callId = JSON.stringify([witness?.source, witness?.turn, witness?.call])
+    const call = this.#calls.get(callId)
+    if (!text(witness?.checkRef)) return fail('witness-check-unavailable')
+    if (!call) return fail('native-call-unavailable')
+    if (call.claimed || call.ambiguous) return fail('native-call-consumed-or-ambiguous')
+    if (call.tool !== witness.tool || call.digest !== witness.digest) return fail('native-call-mismatch')
+    const id = key(call.source, call.turn, call.tool, call.digest)
+    const grant = this.#approvals.get(id)
+    if (!grant) return fail('desktop-decision-unavailable')
+    if (!grant.accepted || grant.ambiguous || !grant.stamp) return fail('desktop-decision-unconfirmed')
+    if (grant.target !== target || grant.method !== method) return fail('desktop-decision-mismatch')
     call.claimed = true
     grant.accepted = false
     let verified = false

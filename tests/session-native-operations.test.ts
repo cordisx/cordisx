@@ -167,6 +167,18 @@ describe('unified native session operations', () => {
     f.events.close()
   })
 
+  it('keeps a bounded association diagnosis and rejects injected details', async () => {
+    const { delegatedTurnRefusal } = await import('../packages/cli/src/launcher/session-turn-control.js')
+    expect(delegatedTurnRefusal({
+      cordisxSendRejected: 'CX-SEND-EXACT-AUTH',
+      cordisxSendRejectedDetail: 'desktop-decision-unavailable',
+    })).toMatchObject({ associationDetail: 'desktop-decision-unavailable' })
+    expect(delegatedTurnRefusal({
+      cordisxSendRejected: 'CX-SEND-EXACT-AUTH',
+      cordisxSendRejectedDetail: 'synthetic sensitive content',
+    })).not.toHaveProperty('associationDetail')
+  })
+
   it('prepares the configured provider and binds the native creation to its returned session', async () => {
     const f = fixture()
     const args = {
