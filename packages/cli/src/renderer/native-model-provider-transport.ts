@@ -15,7 +15,6 @@ import {
 } from './adapter/native-model-provider-interaction.js'
 import { NativeComposerRequestObserver } from './native-composer-request-observer.js'
 import type { NativeComposerCreationHandoff } from './native-composer-creation-handoff.js'
-import { nativeComposerCreationPending } from './adapter/native-composer-creation.js'
 import { normalizeNativeSubmissionAction } from './adapter/native-submission-action-normalizer.js'
 import { registerNativeComposerSubmission } from './native-composer-submission-router.js'
 import { nativeComposerContinuation } from './native-composer-submission-router.js'
@@ -39,34 +38,24 @@ import { nativeProviderSelectionAuthority } from './native-provider-selection-au
 import { applyNativeFastMode } from './native-model-fast-mode.js'
 import { NativeSessionDisplayCache, nativeSessionDisplayPrefix } from './native-session-display-cache.js'
 import { NativeSettingsReconciliation } from './native-settings-reconciliation.js'
-import { logComposerTiming } from './native-composer-diagnostics.js'
-import { nativeComposerConfigCache, reconcileNativeComposerConfig } from './native-composer-config-cache.js'
+import { nativeComposerConfigCache } from './native-composer-config-cache.js'
+import { NativeComposerRefreshLifecycle } from './native-composer-refresh-lifecycle.js'
 import {
-  nativeComposerBaselineRouting,
-  nativeComposerConfirmedControl,
   nativeComposerControlPatch,
   nativeComposerCreationDisplay,
   nativeComposerCreationSelection,
   nativeComposerSelectionPresentation,
   nativeSourceComposerConfiguration,
-  pendingNativeComposerSelection,
-  readNativeComposerBaseline,
-  refreshedNativeComposerSelection,
-  refreshNativeComposerModels,
-  settledBackgroundComposerSelection,
 } from './native-composer-refresh.js'
 import {
   type EffectiveSelection,
   errorMessage,
   NativeModelAssignments,
-  nativeProviderTiming,
   nativeSubmissionServiceTier,
-  nativeThreadBusy as threadBusy,
   patchNativeSelection,
   sameSnapshot,
   type SelectionPatch,
   type SelectionSnapshot,
-  string,
 } from './native-model-provider-state.js'
 
 /** Host-private selection control using the launcher's verified native capability. */
@@ -83,7 +72,6 @@ export class CodexDesktopNativeModelProviderTransport implements ProviderSelecti
   private providerNames = new Map<string, string>()
   private detachSubmission?: () => void
   private observer?: MutationObserver
-  private controlDiscoveryRetry?: ReturnType<typeof setTimeout>
   private disposed = false
   private selecting = false
   private readonly turn = new NativeProviderTurnStatus({
@@ -96,13 +84,12 @@ export class CodexDesktopNativeModelProviderTransport implements ProviderSelecti
     publish: () => this.publishPatch(),
     refreshSelection: () => this.selectionClient.refresh(),
   })
-  private refreshGeneration = 0
-  private suppressedRefresh: number | undefined
+  private readonly refreshLifecycle: NativeComposerRefreshLifecycle
   private readonly settingsReconciliation = new NativeSettingsReconciliation({
     invalidate: () => {
       this.configCache.invalidate()
-      if (this.suppressedRefresh === this.refreshGeneration) this.selectionClient.invalidateReadback()
-      this.refreshGeneration++
+      if (this.refreshLifecycle.suppressed()) this.selectionClient.invalidateReadback()
+      this.refreshLifecycle.invalidate()
     },
     publish: patch => this.publishPatch(patch),
     ready: () =>
@@ -115,13 +102,11 @@ export class CodexDesktopNativeModelProviderTransport implements ProviderSelecti
       event.key === null
       || event.key === nativeSessionDisplayPrefix + JSON.stringify([this.hostId, this.visibleThreadId ?? null]),
   })
-  private pendingComposerRefresh: { generation: number; control: string } | undefined
   private navigationGeneration = 0
   private selectionGeneration = 0
   private visibleThreadId: string | undefined
   private visibleTrigger: HTMLElement | undefined
   private suspendedAvailability: boolean | undefined
-  private controlPending = false
   private readonly nativeSelection = new NativeModelSelectionSynchronizer()
   private readonly selectionClient: NativeProviderSelectionClient
   private submissionError: NativeSubmissionRejection | undefined
@@ -177,10 +162,10 @@ export class CodexDesktopNativeModelProviderTransport implements ProviderSelecti
       async (selection, submittedEffort) => {
         const navigation = this.navigationGeneration
         const threadId = this.visibleThreadId
-        const backgroundRefresh = this.suppressedRefresh === this.refreshGeneration ? this.refreshGeneration : undefined
+        const backgroundRefresh = this.refreshLifecycle.suppressedGeneration()
         if (!threadId) throw new Error('Native existing thread unavailable')
-        if (this.suppressedRefresh !== this.refreshGeneration) this.refreshGeneration++
-        this.clearControlDiscoveryRetry()
+        if (!this.refreshLifecycle.suppressed()) this.refreshLifecycle.invalidate()
+        this.refreshLifecycle.clearRetry()
         const trigger = this.visibleTrigger
         const control = trigger?.isConnected ? locateNativeModelSelectionControl(trigger) : undefined
         if (!control) throw new Error('Native model control unavailable')
@@ -196,7 +181,7 @@ export class CodexDesktopNativeModelProviderTransport implements ProviderSelecti
           },
           assertCurrent: () => {
             this.assertCurrent(navigation, threadId)
-            if (backgroundRefresh !== undefined && !this.isRefreshCurrent(backgroundRefresh, threadId)) {
+            if (backgroundRefresh !== undefined && !this.refreshLifecycle.isCurrent(backgroundRefresh, threadId)) {
               throw new Error('Native configuration changed during refresh')
             }
           },
@@ -232,10 +217,50 @@ export class CodexDesktopNativeModelProviderTransport implements ProviderSelecti
         if (effective.providerId !== this.state.modelProvider || effective.model !== this.state.model) {
           this.requestObserver.retireResumes(this.visibleThreadId)
         }
-        if (this.selectionClient.submissionActive()) this.refreshGeneration++
+        if (this.selectionClient.submissionActive()) this.refreshLifecycle.invalidate()
         if (this.visibleThreadId !== undefined) this.effectiveByThread.set(this.visibleThreadId, effective)
         this.publishPatch({ modelProvider: effective.providerId, model: effective.model, draftPreference })
       } else this.publishPatch({ draftPreference })
+    })
+    this.refreshLifecycle = new NativeComposerRefreshLifecycle({
+      document,
+      composer,
+      selectionClient: this.selectionClient,
+      configCache: this.configCache,
+      requestClient: this.requestClient,
+      nativeModelSource: this.nativeModelSource,
+      disposed: () => this.disposed,
+      selecting: () => this.selecting,
+      navigationGeneration: () => this.navigationGeneration,
+      state: () => this.state,
+      modelControl: () => this.modelControl(),
+      currentSubmissionScope: () => this.currentSubmissionScope(),
+      effectiveForThread: threadId => this.effectiveByThread.get(threadId),
+      isCurrent: (navigation, threadId) => this.isCurrent(navigation, threadId),
+      setVisible: (threadId, trigger) => {
+        this.visibleThreadId = threadId
+        this.visibleTrigger = trigger
+      },
+      suspendAvailability: available => {
+        this.suspendedAvailability = available
+      },
+      setTurnBusy: (busy, threadId) => {
+        this.turn.busy = busy
+        if (busy && threadId !== undefined) this.turn.schedule(threadId)
+        else this.turn.clearRetry()
+      },
+      replaceState: next => this.replaceState(next),
+      protectState: (next, control) => this.settingsReconciliation.protect(next, control),
+      setProviderNames: names => {
+        this.providerNames = names
+      },
+      catalogIdentity: () => this.nativeModelCatalogIdentity,
+      applyCatalogBaseline: ({ threadId, catalogIdentity, control, provider, model, nativeModelsScope }) => {
+        this.nativeModelCatalogIdentity = catalogIdentity
+        this.nativeModelAssignments.updateScope(threadId, catalogIdentity, control.models.map(option => option.id))
+        this.confirmNativeModelAssignment(provider, model, nativeModelsScope, control.models)
+      },
+      republishState: () => this.replaceState(this.state),
     })
     this.detachSubmission = registerNativeComposerSubmission({
       snapshot: this.submissionAuthority.snapshot,
@@ -406,7 +431,7 @@ export class CodexDesktopNativeModelProviderTransport implements ProviderSelecti
       return 'unavailable'
     }
     if (this.selectionClient.submissionActive()) return 'busy'
-    this.refreshGeneration++
+    this.refreshLifecycle.invalidate()
     return this.selectionClient.selectProviderIntent(providerId)
   }
 
@@ -426,7 +451,7 @@ export class CodexDesktopNativeModelProviderTransport implements ProviderSelecti
     this.selectionClient.cancelReadAdmission()
     if (this.disposed || !this.state.available || this.modelControl() === undefined) return 'unavailable'
     if (this.selectionClient.submissionActive() || this.selectionClient.selectionActive()) return 'busy'
-    this.refreshGeneration++
+    this.refreshLifecycle.invalidate()
     if (this.state.providerSwitchAvailable === false && target.providerId !== this.state.modelProvider) {
       return 'unavailable'
     }
@@ -526,7 +551,7 @@ export class CodexDesktopNativeModelProviderTransport implements ProviderSelecti
     this.selectionClient.cancelReadAdmission()
     if (this.disposed || !this.nativeManagedModelRoutingAvailable || !this.state.available) return 'unavailable'
     if (this.selectionClient.submissionActive()) return 'busy'
-    this.refreshGeneration++
+    this.refreshLifecycle.invalidate()
     const draft = this.selectionClient.snapshot().nextSend
     if (this.turn.busy || draft !== undefined) {
       return stageEffortNextSend(
@@ -601,7 +626,7 @@ export class CodexDesktopNativeModelProviderTransport implements ProviderSelecti
     this.selectionClient.cancelReadAdmission()
     if (this.disposed || !this.nativeManagedModelRoutingAvailable || !this.state.available) return 'unavailable'
     if (this.state.busy || this.selectionClient.submissionActive()) return 'busy'
-    this.refreshGeneration++
+    this.refreshLifecycle.invalidate()
     const navigation = this.navigationGeneration
     const threadId = this.state.threadId
     const generation = ++this.selectionGeneration
@@ -638,8 +663,7 @@ export class CodexDesktopNativeModelProviderTransport implements ProviderSelecti
     this.disposed = true
     this.detachSubmission?.()
     this.selectionClient.dispose()
-    this.refreshGeneration += 1
-    this.clearControlDiscoveryRetry()
+    this.refreshLifecycle.dispose()
     this.turn.clearRetry()
     this.document.defaultView?.removeEventListener('focus', this.settingsReconciliation.focus)
     this.document.defaultView?.removeEventListener('storage', this.settingsReconciliation.storage)
@@ -709,11 +733,7 @@ export class CodexDesktopNativeModelProviderTransport implements ProviderSelecti
     }
     if (!this.state.available && trigger !== undefined) {
       const control = this.modelControl()
-      if (
-        control !== undefined
-        && (this.pendingComposerRefresh?.generation !== this.refreshGeneration
-          || this.pendingComposerRefresh.control !== JSON.stringify(control))
-      ) {
+      if (control !== undefined && this.refreshLifecycle.needsControlRefresh(control)) {
         void this.refreshComposer()
         return
       }
@@ -721,164 +741,14 @@ export class CodexDesktopNativeModelProviderTransport implements ProviderSelecti
     this.syncControl()
   }
 
-  private async refreshComposer(controlDiscoveryAttempt = 0, refreshedConfig?: Record<string, unknown>): Promise<void> {
-    this.clearControlDiscoveryRetry()
-    const generation = ++this.refreshGeneration
-    const threadId = currentThreadId(this.document, this.composer)
-    const seat = locateNativeModelProviderMountSeat(this.document, this.composer)
-    const questionTrigger = locateNativeQuestionModelTrigger(this.document, this.composer)
-    const trigger = seat?.trigger ?? questionTrigger
-    const control = trigger === undefined ? undefined : locateNativeModelSelectionControl(trigger)
-    const confirmed = this.state.threadId === threadId ? this.state : undefined
-    if (trigger && trigger !== questionTrigger && !nativeModelProviderInteractionAllowed(trigger)) {
-      this.suspendedAvailability = this.state.available
-    }
-    this.visibleThreadId = threadId
-    this.visibleTrigger = trigger
-    const background = nativeComposerConfirmedControl(this.state, threadId, control)
-      && !this.selecting && !this.selectionClient.configurationActive()
-    if (!background) {
-      this.turn.busy = threadId !== undefined
-      this.replaceState({
-        ...(this.state.threadId === threadId ? this.state : threadId === undefined ? {} : { threadId }),
-        available: false,
-        busy: threadId !== undefined,
-      })
-    }
-    if (
-      this.state.pendingCreation !== undefined || threadId === undefined && nativeComposerCreationPending(this.composer)
-    ) {
-      await this.selectionClient.refresh({ scope: this.currentSubmissionScope(), idle: false }, () => {
-        if (this.isRefreshCurrent(generation, threadId)) {
-          this.replaceState(pendingNativeComposerSelection(this.selectionClient.snapshot()))
-        }
-      })
-      return
-    }
-    if (control === undefined) {
-      if (!this.controlPending) logComposerTiming('control', this.state.cachedDisplay ? 'cached' : 'pending')
-      this.controlPending = true
-      if (trigger !== undefined && controlDiscoveryAttempt < nativeProviderTiming.controlAttempts) {
-        this.controlDiscoveryRetry = setTimeout(() => {
-          delete this.controlDiscoveryRetry
-          if (
-            this.isRefreshCurrent(generation, threadId)
-            && locateNativeModelProviderSeat(this.document, this.composer)?.trigger === trigger
-          ) void this.refreshComposer(controlDiscoveryAttempt + 1)
-        }, nativeProviderTiming.controlRetryMs)
-      }
-      return
-    }
-    this.controlPending = false
-    const startedAt = performance.now()
-    let refreshState: 'ready' | 'failed' | 'stale' = 'stale'
-    // Native startup mutates the DOM while these bridge reads are pending.
-    // Keep their generation valid until they settle; a different thread/trigger
-    // still starts a new generation through observeComposer's earlier branches.
-    this.pendingComposerRefresh = { generation, control: JSON.stringify(control) }
-    const focusRead = background ? this.selectionClient.beginBackgroundRead(this.currentSubmissionScope()) : undefined
-    let reconciled: SelectionSnapshot | undefined
-    const configRead = refreshedConfig
-      ? { config: Promise.resolve(refreshedConfig) }
-      : this.configCache.read(
-        () => this.requestClient.request('config/read', { includeLayers: false, cwd: null }),
-        background,
-      )
-    try {
-      const baseline = await readNativeComposerBaseline(
-        (method, params) => this.requestClient.request(method, params),
-        threadId,
-        () => this.isRefreshCurrent(generation, threadId),
-        configRead.config,
-      )
-      if (!baseline) return
-      const { config, thread } = baseline
-      const busy = threadId === undefined ? false : thread === undefined ? undefined : threadBusy(thread)
-      if (busy === undefined) return
-      this.turn.busy = busy
-      if (busy && threadId !== undefined) this.turn.schedule(threadId)
-      else this.turn.clearRetry()
-      const effective = threadId === undefined ? undefined : this.effectiveByThread.get(threadId)
-      const { provider, model, catalogIdentity, nativeModelsScope, providerNames } = nativeComposerBaselineRouting(
-        baseline,
-        control,
-        effective,
-        threadId,
-      )
-      this.providerNames = providerNames
-      const navigation = this.navigationGeneration
-      refreshNativeComposerModels(
-        this.nativeModelSource,
-        catalogIdentity,
-        string(config.model_provider) ?? 'openai',
-        params => this.requestClient.request('model/list', params),
-        () => this.isCurrent(navigation, threadId) && this.nativeModelCatalogIdentity === catalogIdentity,
-        () => this.replaceState(this.state),
-      )
-      if (!this.isRefreshCurrent(generation, threadId)) return
-      this.nativeModelCatalogIdentity = catalogIdentity
-      this.nativeModelAssignments.updateScope(threadId, catalogIdentity, control.models.map(option => option.id))
-      this.confirmNativeModelAssignment(provider, model, nativeModelsScope, control.models)
-      // Read the Host binding before exposing a native config default as the selected provider.
-      if (background) this.suppressedRefresh = generation
-      const refresh = focusRead?.refresh ?? this.selectionClient.refresh
-      await refresh({
-        scope: this.currentSubmissionScope(),
-        idle: !busy,
-        ...(model === undefined || provider === undefined ? {} : { effective: { providerId: provider, model } }),
-      }, () => {
-        if (!this.isRefreshCurrent(generation, threadId)) return
-        const projection = this.selectionClient.snapshot()
-        reconciled = refreshedNativeComposerSelection(threadId, baseline, control, projection, busy, confirmed)
-        if (!background) this.replaceState(this.settingsReconciliation.protect(reconciled, control))
-      })
-      if (background && this.suppressedRefresh === generation) {
-        this.suppressedRefresh = undefined
-        if (reconciled && this.isRefreshCurrent(generation, threadId)) {
-          const currentControl = this.modelControl() ?? control
-          this.replaceState(this.settingsReconciliation.protect(
-            settledBackgroundComposerSelection(
-              threadId,
-              baseline,
-              currentControl,
-              this.selectionClient.snapshot(),
-              busy,
-              confirmed,
-            ),
-            currentControl,
-          ))
-        }
-      }
-      refreshState = this.isRefreshCurrent(generation, threadId) ? 'ready' : 'stale'
-      reconcileNativeComposerConfig(
-        configRead.refreshed,
-        config,
-        () => this.isRefreshCurrent(generation, threadId),
-        config => this.refreshComposer(0, config),
-      )
-    } catch {
-      refreshState = 'failed'
-      if (!background && this.isRefreshCurrent(generation, threadId)) {
-        this.replaceState({ ...this.state, available: false, busy: false })
-      }
-    } finally {
-      focusRead?.finish(refreshState === 'ready' && reconciled !== undefined)
-      logComposerTiming('refresh', refreshState, startedAt)
-      if (this.suppressedRefresh === generation) this.suppressedRefresh = undefined
-      if (this.pendingComposerRefresh?.generation === generation) this.pendingComposerRefresh = undefined
-    }
+  private refreshComposer(): Promise<void> {
+    return this.refreshLifecycle.run()
   }
 
   private modelControl() {
     if (this.state.pendingCreation !== undefined) return undefined
     const seat = locateNativeModelProviderSeat(this.document, this.composer)
     return seat === undefined ? undefined : locateNativeModelSelectionControl(seat.trigger)
-  }
-
-  private clearControlDiscoveryRetry(): void {
-    if (this.controlDiscoveryRetry === undefined) return
-    clearTimeout(this.controlDiscoveryRetry)
-    delete this.controlDiscoveryRetry
   }
 
   private syncControl(): void {
@@ -908,7 +778,7 @@ export class CodexDesktopNativeModelProviderTransport implements ProviderSelecti
       this.catalogReasoning,
     )
     if (patch === undefined) return
-    if (this.suppressedRefresh !== this.refreshGeneration) this.refreshGeneration++
+    if (!this.refreshLifecycle.suppressed()) this.refreshLifecycle.invalidate()
     this.confirmNativeModelAssignment(
       this.state.modelProvider,
       patch.model ?? undefined,
@@ -937,17 +807,12 @@ export class CodexDesktopNativeModelProviderTransport implements ProviderSelecti
     this.nativeModelAssignments.confirm(scope, providerId, model, models.map(option => option.id))
   }
 
-  private isRefreshCurrent(generation: number, threadId: string | undefined): boolean {
-    return !this.disposed && generation === this.refreshGeneration
-      && currentThreadId(this.document, this.composer) === threadId
-  }
-
   private assertCurrent(generation: number, threadId: string | undefined): void {
     if (!this.isCurrent(generation, threadId)) throw new Error('Native composer changed during selection')
   }
 
   private replaceState(next: SelectionSnapshot): void {
-    if (this.disposed || this.suppressedRefresh === this.refreshGeneration) return
+    if (this.disposed || this.refreshLifecycle.suppressed()) return
     const seat = locateNativeModelProviderMountSeat(this.document, this.composer)
     const control = seat === undefined ? undefined : locateNativeModelSelectionControl(seat.trigger)
     const composer = this.composer ?? seat?.trigger.closest<HTMLElement>('[data-codex-composer-root]') ?? undefined

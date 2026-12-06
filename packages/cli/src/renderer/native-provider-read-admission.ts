@@ -17,7 +17,7 @@ import type {
 export interface NativeSelectionOperation {
   readonly scope: NativeSubmissionScope
   readonly read?: true
-  readonly settled?: Promise<void | boolean>
+  readonly settled?: Promise<void | boolean | 'superseded'>
 }
 
 export const sameNativeSubmissionScope = (left: NativeSubmissionScope, right: NativeSubmissionScope): boolean =>
@@ -94,8 +94,8 @@ export class NativeProviderReadAdmission {
     scope: NativeSubmissionScope,
     read: (authority: MutableNativeSubmitAuthority, ready?: () => void) => Promise<void>,
   ) {
-    let finish!: (complete: boolean) => void
-    const settled = new Promise<boolean>(resolve => {
+    let finish!: (complete: boolean | 'superseded') => void
+    const settled = new Promise<boolean | 'superseded'>(resolve => {
       finish = resolve
     })
     const operation = { scope, read: true as const, settled }
@@ -105,7 +105,7 @@ export class NativeProviderReadAdmission {
         sameNativeSubmissionScope(scope, authority.scope) && this.backgroundReads.has(operation)
           ? read(authority, ready)
           : Promise.resolve(),
-      finish: (complete: boolean) => {
+      finish: (complete: boolean | 'superseded') => {
         this.backgroundReads.delete(operation)
         finish(complete)
       },
@@ -184,15 +184,14 @@ export class NativeProviderReadAdmission {
     const reads = this.operations().filter(operation => sameNativeSubmissionScope(operation.scope, before.scope))
     if (reads.length === 0) return this.options.submit(descriptor)
     const intent = normalizeNativeSubmissionAction({ operationId: '', operationGeneration: 0 }, descriptor)
-    const supported = intent.intent === 'ordinary-send' && before.idle
+    const expectedIdle = intent.intent === 'ordinary-send'
+    const supported = expectedIdle
       || (intent.intent === 'queue' || intent.intent === 'steer') && !before.idle
     if (
       reads.some(operation => !operation.read || !operation.settled) || !supported
       || !before.scope.threadId || intent.threadId !== before.scope.threadId
       || before.scope.composerId !== undefined && before.nativeControlSignature === undefined
-      || !before.effective || !projection.effective || projection.pending !== undefined
-      || before.effective.providerId !== projection.effective.providerId
-      || before.effective.model !== projection.effective.model
+      || !projection.effective || projection.pending !== undefined
     ) return this.options.submit(descriptor)
 
     const lifetime = this.options.lifetime()
@@ -205,7 +204,14 @@ export class NativeProviderReadAdmission {
     const admission: WaitingAdmission = { cancel, cancelled: false, preparing: false }
     this.current = admission
     let timer: ReturnType<typeof setTimeout> | undefined
-    const changed = (afterPrepare: boolean, hasHostToken = false): NativeSendFailureCode | undefined => {
+    const timeout = new Promise<'timeout'>(resolve => {
+      timer = setTimeout(() => resolve('timeout'), 2_000)
+    })
+    const changed = (
+      afterPrepare: boolean,
+      hasHostToken = false,
+      allowRead = false,
+    ): NativeSendFailureCode | undefined => {
       const after = this.options.authority()
       const current = this.options.projection()
       if (this.current !== admission || admission.cancelled || !this.options.scopeCurrent(before.scope, lifetime)) {
@@ -216,10 +222,11 @@ export class NativeProviderReadAdmission {
         && this.options.unsynchronized(before.scope.threadId!)
       ) return 'CX-SEND-SYNC'
       const activeOperations = this.operations().filter(op => sameNativeSubmissionScope(op.scope, before.scope))
-      const blockedByOperation = afterPrepare
+      const blockedByOperation = afterPrepare || allowRead
         ? activeOperations.some(op => !op.read)
         : activeOperations.length > 0
-      if (after.idle !== before.idle || blockedByOperation) {
+      const idleInvalid = (!allowRead || !expectedIdle) && after.idle !== expectedIdle
+      if (idleInvalid || blockedByOperation) {
         return 'CX-SEND-BUSY'
       }
       if (
@@ -242,20 +249,40 @@ export class NativeProviderReadAdmission {
       this.options.refuse(reason, descriptor, this.options.scopeCurrent(before.scope, lifetime))
     logComposerTiming('submission/read-wait', 'pending', startedAt)
     try {
-      const outcome = await Promise.race([
-        Promise.all(reads.map(operation => operation.settled!)).then(results =>
-          results.includes(false) ? 'failed' : 'ready'
-        ),
-        new Promise<'timeout'>(resolve => {
-          timer = setTimeout(() => resolve('timeout'), 2_000)
-        }),
-        cancelled,
-      ])
-      const failure = outcome === 'timeout' ? 'CX-SEND-READ-TIMEOUT' : outcome === 'cancelled'
-        ? 'CX-SEND-SCOPE'
-        : outcome === 'failed'
-        ? 'CX-SEND-PROJECTION'
-        : changed(false)
+      let outcome: 'ready' | 'superseded' | 'failed' | 'timeout' | 'cancelled' = 'ready'
+      let failure: NativeSendFailureCode | undefined
+      let pendingReads = reads
+      while (pendingReads.length > 0) {
+        if (pendingReads.some(operation => !operation.read || !operation.settled)) {
+          failure = 'CX-SEND-BUSY'
+          break
+        }
+        outcome = await Promise.race([
+          Promise.all(pendingReads.map(operation => operation.settled!)).then(results =>
+            results.includes(false)
+              ? 'failed'
+              : results.every(result => result === 'superseded')
+              ? 'superseded'
+              : 'ready'
+          ),
+          timeout,
+          cancelled,
+        ])
+        if (outcome !== 'ready' && outcome !== 'superseded') {
+          failure = outcome === 'timeout' ? 'CX-SEND-READ-TIMEOUT' : outcome === 'cancelled'
+            ? 'CX-SEND-SCOPE'
+            : 'CX-SEND-PROJECTION'
+          break
+        }
+        failure = changed(false, false, true)
+        if (failure) break
+        pendingReads = this.operations().filter(operation => sameNativeSubmissionScope(operation.scope, before.scope))
+        if (outcome === 'superseded' && pendingReads.length === 0) {
+          failure = 'CX-SEND-PROJECTION'
+          break
+        }
+      }
+      if (!failure) failure = changed(false)
       if (failure) {
         const state = outcome === 'timeout'
           ? 'timeout'
