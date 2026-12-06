@@ -36,3 +36,15 @@ export async function snapshotSource(source, destination) {
   await save(path.join(destination, 'experimental-source.json'), evidence)
   return evidence
 }
+
+// Attach an independent shallow repository without checking out over the captured bytes.
+export async function attachSnapshotCommit(repository, destination, commit) {
+  await run('git', ['init', '--quiet'], destination)
+  await run(
+    'git',
+    ['fetch', '--quiet', '--no-tags', '--no-write-fetch-head', '--depth=1', repository, commit],
+    destination,
+  )
+  await run('git', ['update-ref', '--no-deref', 'HEAD', commit], destination)
+  await run('git', ['read-tree', commit], destination)
+}
