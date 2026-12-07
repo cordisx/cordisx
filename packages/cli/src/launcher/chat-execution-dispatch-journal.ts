@@ -54,17 +54,62 @@ export async function syncChatExecutionStore(file: string) {
   }
 }
 
+/** Retry an uncertain write under its short thread lock before retiring the durable intent. */
+export async function settleUncertainExecution(input: {
+  file: string
+  captureId: string
+  capture: { method: string; threadId?: string } | undefined
+  pinned: boolean
+  journal: ChatExecutionDispatchJournal
+  onFailure(threadId: string | undefined): void
+  persist(): Promise<void>
+}) {
+  const { capture, captureId, journal } = input
+  try {
+    if (!capture && journal.owns(captureId)) throw new Error('EXECUTION_CAPTURE_UNAVAILABLE')
+    const unlock = capture?.threadId && !input.pinned
+      ? await lockChatExecutionThread(input.file, 'local', capture.threadId)
+      : undefined
+    try {
+      await input.persist()
+      if (capture?.method === 'thread/start') {
+        await journal.uncertainCreation(captureId)
+        await journal.remove(captureId)
+      } else {
+        if (journal.owns(captureId)) await syncChatExecutionStore(input.file)
+        await journal.remove(captureId)
+      }
+    } finally {
+      await unlock?.()
+    }
+  } catch (error) {
+    input.onFailure(capture?.threadId)
+    throw error
+  }
+}
+
 /** Durable, payload-free record of writes whose execution result is not yet known. */
 export class ChatExecutionDispatchJournal {
   private readonly directory: string
   private ownerStart: Promise<string | undefined> | undefined
   private readonly own = new Map<string, string>()
   private readonly ownCreations = new Set<string>()
+  private readonly failed = new Map<string, string | null>()
   constructor(private readonly filePath: string) {
     this.directory = `${filePath}.dispatch-intents`
   }
   owns(captureId: string) {
     return this.own.has(captureId) || this.ownCreations.has(captureId)
+  }
+  assertCanSettle(captureId: string, busy: boolean) {
+    if (busy || this.failed.has(captureId)) throw new Error('EXECUTION_CAPTURE_BUSY')
+  }
+  noteUncertain(captureId: string, threadId: string | undefined, unresolved: Set<string>) {
+    const affected = threadId ?? this.own.get(captureId)
+    if (affected) {
+      this.failed.set(captureId, affected)
+      unresolved.add(affected)
+    } else if (this.ownCreations.has(captureId)) this.failed.set(captureId, null)
   }
   private creationFile(captureId: string) {
     if (!/^[A-Za-z0-9-]{1,128}$/u.test(captureId)) throw new Error('INVALID_EXECUTION_CAPTURE')
@@ -215,9 +260,13 @@ export class ChatExecutionDispatchJournal {
       await rm(this.creationFile(captureId), { force: true })
       await this.syncDirectory()
       this.ownCreations.delete(captureId)
+      this.failed.delete(captureId)
       return
     }
-    if (threadId === undefined) return
+    if (threadId === undefined) {
+      this.failed.delete(captureId)
+      return
+    }
     try {
       await this.checkDirectory()
       await rm(this.file(captureId, threadId))
@@ -226,6 +275,7 @@ export class ChatExecutionDispatchJournal {
       if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
     }
     this.own.delete(captureId)
+    this.failed.delete(captureId)
   }
   async entries(onlyThread?: string): Promise<DispatchIntent[]> {
     let names: string[]
@@ -289,7 +339,7 @@ export class ChatExecutionDispatchJournal {
   }
   /** Called while holding the thread lock. A dead owner's write is never assumed absent. */
   async recover(threadId: string, markUncertain: () => Promise<void>): Promise<boolean> {
-    let known = true
+    let known = ![...this.failed.values()].includes(threadId)
     for (const intent of await this.entries(threadId)) {
       const status = await this.ownerStatus(intent)
       if (status === 'unknown') known = false
@@ -312,7 +362,7 @@ export class ChatExecutionDispatchJournal {
     }
   }
   async unresolvedThreads(): Promise<Set<string>> {
-    const threads = new Set<string>()
+    const threads = new Set([...this.failed.values()].filter((id): id is string => id !== null))
     for (const intent of await this.entries()) {
       if (!this.own.has(intent.captureId) && await this.ownerStatus(intent) === 'unknown') threads.add(intent.threadId)
     }

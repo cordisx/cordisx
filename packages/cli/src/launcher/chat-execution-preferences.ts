@@ -9,6 +9,7 @@ import { projectLegacyExecutionRecord } from './chat-execution-legacy-projection
 import {
   ChatExecutionDispatchJournal,
   markRecoveredExecution,
+  settleUncertainExecution,
   syncChatExecutionStore,
 } from './chat-execution-dispatch-journal.js'
 import { executionIdentity as identity, readChatExecutionRecords } from './chat-execution-record-store.js'
@@ -70,7 +71,6 @@ const object = (value: unknown): Record<string, unknown> =>
 const key = (hostId: string, threadId: string) => JSON.stringify([hostId, threadId])
 const hasExecutionTarget = (settings: ChatExecutionSettings) =>
   Object.values(settings).some(value => value !== undefined && value !== 'inherit')
-
 /** Profile-owned chat preferences. No shared Codex database and no Channel binding is a settings owner. */
 export class ChatExecutionPreferences {
   private readonly dispatchJournal: ChatExecutionDispatchJournal
@@ -279,7 +279,7 @@ export class ChatExecutionPreferences {
   }
   hasUncertainNativeEffect(hostId: string, threadId: string) {
     if (!identity(hostId) || !identity(threadId)) return false
-    return this.records.records[key(hostId, threadId)]?.code === 'NATIVE_EFFECT_UNCERTAIN'
+    return this.read(hostId, threadId)?.code === 'NATIVE_EFFECT_UNCERTAIN'
   }
   async recordModelSelection(
     threadId: string,
@@ -581,12 +581,12 @@ export class ChatExecutionPreferences {
     return { params: prepared, captureId }
   }
   async complete(captureId: string, accepted: boolean, value: unknown) {
-    if (this.settlingCaptures.has(captureId)) throw new Error('EXECUTION_CAPTURE_BUSY')
+    this.dispatchJournal.assertCanSettle(captureId, this.settlingCaptures.has(captureId))
     const release = this.configurationLeases.get(captureId)
     this.settlingCaptures.add(captureId)
     let outcome: 'accepted' | 'rejected' = accepted ? 'accepted' : 'rejected'
+    const capture = this.captures.get(captureId)
     try {
-      const capture = this.captures.get(captureId)
       const creation = capture?.method === 'thread/start'
       const resultThread = object(object(value).thread).id
       await this.completeOwned(captureId, accepted, value)
@@ -598,8 +598,10 @@ export class ChatExecutionPreferences {
         }
         await this.dispatchJournal.remove(captureId)
       }
+      this.captures.delete(captureId)
     } catch (error) {
       outcome = 'rejected'
+      this.dispatchJournal.noteUncertain(captureId, capture?.threadId, this.unresolvedDispatchThreads)
       if (this.dispatchJournal.owns(captureId)) await this.dispatchJournal.uncertainCreation(captureId)
       throw error
     } finally {
@@ -610,7 +612,7 @@ export class ChatExecutionPreferences {
     }
   }
   async abandon(captureId: string) {
-    if (this.settlingCaptures.has(captureId)) throw new Error('EXECUTION_CAPTURE_BUSY')
+    this.dispatchJournal.assertCanSettle(captureId, this.settlingCaptures.has(captureId))
     await this.dispatchJournal.remove(captureId)
     this.captures.delete(captureId)
     await this.unpinQueueDispatch(captureId)
@@ -623,13 +625,16 @@ export class ChatExecutionPreferences {
     const release = this.configurationLeases.get(captureId)
     this.settlingCaptures.add(captureId)
     try {
-      const creation = this.captures.get(captureId)?.method === 'thread/start'
-      await this.completeOwned(captureId, false, {}, true)
-      if (creation) await this.dispatchJournal.uncertainCreation(captureId)
-      else {
-        if (this.dispatchJournal.owns(captureId)) await syncChatExecutionStore(this.input.file)
-        await this.dispatchJournal.remove(captureId)
-      }
+      await settleUncertainExecution({
+        file: this.input.file,
+        captureId,
+        capture: this.captures.get(captureId),
+        pinned: this.queueDispatchLeases.has(captureId),
+        journal: this.dispatchJournal,
+        onFailure: threadId => this.dispatchJournal.noteUncertain(captureId, threadId, this.unresolvedDispatchThreads),
+        persist: () => this.completeOwned(captureId, false, {}, true),
+      })
+      this.captures.delete(captureId)
     } finally {
       await this.unpinQueueDispatch(captureId)
       this.configurationLeases.delete(captureId)
@@ -637,7 +642,6 @@ export class ChatExecutionPreferences {
       release?.('rejected')
     }
   }
-
   /** Fence a queued dispatch against execution-setting changes through its native write. */
   async pinQueueDispatch(captureId: string) {
     await this.tail
@@ -684,7 +688,6 @@ export class ChatExecutionPreferences {
       if (!retained) await unlock?.()
     }
   }
-
   async unpinQueueDispatch(captureId: string) {
     for (const [threadId, owner] of this.queueDispatchPins) {
       if (owner === captureId) this.queueDispatchPins.delete(threadId)
@@ -695,7 +698,6 @@ export class ChatExecutionPreferences {
   private async completeOwned(captureId: string, accepted: boolean, value: unknown, uncertain = false) {
     const capture = this.captures.get(captureId)
     if (!capture) return
-    this.captures.delete(captureId)
     const result = object(value), thread = object(result.thread)
     const threadId = typeof thread.id === 'string' ? thread.id : capture.threadId
     if (!threadId || !identity(threadId)) return
