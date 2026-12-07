@@ -63,6 +63,24 @@ it('does not repeat an unknown result or block a different operation', async () 
   }
 })
 
+it('does not report a malformed post-dispatch result as not dispatched or repeat it', async () => {
+  const root = await directory(), store = new SessionOperationStore(root, 'desktop')
+  const args = { operationId: 'malformed-result', sessionId: 'target' }
+  const effect = vi.fn(async () => undefined as never)
+  try {
+    expect(await store.once('send', args, 'source', effect)).toMatchObject({
+      status: 'reconciliation-required',
+      reason: 'operation-outcome-unknown',
+    })
+    expect(await new SessionOperationStore(root, 'desktop').once('send', args, 'source', effect))
+      .toMatchObject({ status: 'unavailable', reason: 'operation-in-progress' })
+    expect(effect).toHaveBeenCalledOnce()
+  } finally {
+    await SessionOperationStore.waitForMaintenance()
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
 it('keeps old operations unconfirmed when the fingerprint key is lost and accepts a new ID', async () => {
   const root = await directory(), args = { operationId: 'prior', sessionId: 'target' }
   try {

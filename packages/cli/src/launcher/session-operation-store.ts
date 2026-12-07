@@ -184,12 +184,17 @@ export class SessionOperationStore {
     source: string,
     effect: () => Promise<Result>,
   ): Promise<Result> {
+    let invoked = false
     try {
-      return await this.run(kind, args, source, effect)
+      return await this.run(kind, args, source, async () => {
+        invoked = true
+        return await effect()
+      })
     } catch {
-      // run() only throws before the effect is invoked. A failure after that point is
-      // handled as an uncertain outcome inside run().
-      return { status: 'unavailable', reason: 'operation-storage-unavailable' }
+      // A malformed effect result or an unexpected post-dispatch failure must
+      // not be reported as a proven pre-dispatch refusal.
+      if (invoked) return { status: 'reconciliation-required', reason: 'operation-outcome-unknown' }
+      return { status: 'unavailable', reason: 'operation-storage-unavailable', dispatch: 'not-dispatched' }
     }
   }
   private async run(

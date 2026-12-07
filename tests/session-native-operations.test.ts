@@ -1,7 +1,11 @@
+import { mkdtemp, rm } from 'node:fs/promises'
+import os from 'node:os'
+import path from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
 import { SessionEventLog } from '../packages/cli/src/launcher/session-event-log.js'
 import { SessionNativeOperations } from '../packages/cli/src/launcher/session-native-operations.js'
 import { createNativeAgentModelsHandler } from '../packages/cli/src/launcher/native-agent-models.js'
+import { SessionOperationStore } from '../packages/cli/src/launcher/session-operation-store.js'
 
 function fixture() {
   let listener: (value: Record<string, unknown>) => void = () => {}
@@ -47,9 +51,12 @@ function fixture() {
   }
   const catalog =
     async () => [{ providerId: 'configured', pluginId: 'test', models: [{ id: 'model', label: 'Model', aliases: [] }] }]
-  const suite = new SessionNativeOperations({ nativeRequest }, controller, catalog, events)
+  const makeSuite = (storage?: { root: string; namespace: string }) =>
+    new SessionNativeOperations({ nativeRequest }, controller, catalog, events, undefined, false, storage)
+  const suite = makeSuite()
   return {
     suite,
+    makeSuite,
     nativeRequest,
     controller,
     events,
@@ -62,6 +69,56 @@ function fixture() {
 }
 
 describe('unified native session operations', () => {
+  it('keeps start and steer operation identity across owners without replaying unknown or changed requests', async () => {
+    const root = await mkdtemp(path.join(process.env.CORDISX_TEST_TEMP_ROOT ?? os.tmpdir(), 'cx-native-persist-'))
+    const f = fixture(), storage = { root, namespace: 'desktop' }
+    const start = {
+      runtime: 'codex',
+      sessionId: 'target',
+      operationId: 'start-op',
+      mode: 'start',
+      params: { input: [{ type: 'text', text: 'synthetic', text_elements: [] }], model: 'model' },
+    }
+    const steer = { ...start, operationId: 'steer-op', mode: 'steer', turnId: 'turn' }
+    try {
+      expect(await f.makeSuite(storage).send(start, 'source', async () => true)).toMatchObject({ status: 'accepted' })
+      expect(await f.makeSuite(storage).send(start, 'source', async () => true))
+        .toMatchObject({ status: 'reconciliation-required', repeated: true })
+      expect(await f.makeSuite(storage).send({ ...start, sessionId: 'other' }, 'source', async () => true))
+        .toMatchObject({ status: 'rejected', reason: 'operation-id-conflict' })
+      expect(
+        await f.makeSuite(storage).send(
+          { ...start, params: { ...start.params, model: 'other' } },
+          'source',
+          async () => true,
+        ),
+      )
+        .toMatchObject({ status: 'rejected', reason: 'operation-id-conflict' })
+      f.setState('active')
+      expect(await f.makeSuite(storage).send(steer, 'source', async () => true)).toMatchObject({ status: 'accepted' })
+      expect(await f.makeSuite(storage).send(steer, 'source', async () => true))
+        .toMatchObject({ status: 'reconciliation-required', repeated: true })
+      expect(await f.makeSuite(storage).send({ ...steer, turnId: 'other-turn' }, 'source', async () => true))
+        .toMatchObject({ status: 'rejected', reason: 'operation-id-conflict' })
+      f.setState('idle')
+      const previous = f.nativeRequest.getMockImplementation()!
+      f.nativeRequest.mockImplementation(async (method, params, overrides) => {
+        if (method === 'turn/start') throw Error('synthetic-disconnect')
+        return await previous(method, params, overrides)
+      })
+      const unknown = { ...start, operationId: 'unknown-op' }
+      expect(await f.makeSuite(storage).send(unknown, 'source', async () => true))
+        .toMatchObject({ status: 'reconciliation-required' })
+      expect(await f.makeSuite(storage).send(unknown, 'source', async () => true))
+        .toMatchObject({ status: 'reconciliation-required', repeated: true })
+      expect(f.nativeRequest.mock.calls.filter(([method]) => method === 'turn/start')).toHaveLength(2)
+      expect(f.nativeRequest.mock.calls.filter(([method]) => method === 'turn/steer')).toHaveLength(1)
+    } finally {
+      f.events.close()
+      await SessionOperationStore.waitForMaintenance()
+      await rm(root, { recursive: true, force: true })
+    }
+  })
   it('forwards list filters and removes inaccessible data and read states', async () => {
     const f = fixture()
     const response = await f.suite.list({
