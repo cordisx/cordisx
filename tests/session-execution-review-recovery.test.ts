@@ -36,7 +36,7 @@ it('derives only permitted profiles and approval/reviewer combinations from comp
   expect(await readNativeExecutionChoices(reader({ data: rows, nextCursor: null }, {}), '/workspace')).toEqual([])
 })
 
-it('refuses active and foreign sessions, fences uncertain writes and reconciles fresh matching evidence without replay', async () => {
+it('allows observed active sessions, refuses foreign sessions and fences uncertain writes without replay', async () => {
   const ref = { providerId: 'provider', remoteSessionId: 'one' },
     thread = { id: 'one', model: 'm', modelProvider: 'provider', cwd: '/cwd', status: { type: 'idle' } }
   const policy = new LocalExecutionPolicy('provider')
@@ -91,7 +91,7 @@ it('refuses active and foreign sessions, fences uncertain writes and reconciles 
     session: ref,
     observationId: current().review!.observationId,
   }
-  expect((await owner.run(get, () => true, actor, read)).status).toBe('changed')
+  expect((await owner.run(get, () => true, actor, read)).status).toBe('ready')
   running = false
   expect((await owner.run({ ...get, session: { ...ref, providerId: 'other' } }, () => true, actor, read)).status)
     .toBe('changed')

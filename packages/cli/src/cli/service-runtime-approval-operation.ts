@@ -13,7 +13,10 @@ export async function serviceRuntimeApprovalOperation(input: {
 }) {
   const action = normalizeRuntimeApprovalAction(input.operation)
   if (!input.current()) throw new Error('RUNTIME_APPROVAL_UNAVAILABLE')
-  if (action.kind === 'get-session-execution-v1' || action.kind === 'set-session-execution-v1') {
+  if (
+    action.kind === 'get-session-execution-v1' || action.kind === 'set-session-execution-v1'
+    || action.kind === 'recover-session-execution-v1'
+  ) {
     if (!input.reviewedExecution || !input.actor || input.actor.aborted) {
       throw Error('SESSION_EXECUTION_REVIEW_UNAVAILABLE')
     }

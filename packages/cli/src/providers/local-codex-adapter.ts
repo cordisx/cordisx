@@ -12,6 +12,7 @@ import {
 } from './local-session-summary.js'
 import { isRenameSession } from '../platform-session-actions.js'
 import { LocalExecutionPolicy } from './local-execution-policy.js'
+import { recoverLocalExecutionPolicy } from './local-execution-policy-recovery.js'
 import { LocalUserQuestions } from './local-user-questions.js'
 import { validQuestionAnswer } from '../platform-question.js'
 import { existingSessions, SessionMcpPolicies } from './local-session-mcp-policy.js'
@@ -265,7 +266,7 @@ export class LocalCodexProviderAdapter implements ProviderConnection {
       const observed = this.executionPolicy.read(thread)
       const nativeState = object(thread.status)?.type
       const dormant = nativeState === 'notLoaded' && !this.config.remoteWorkspace && !observed.executionPolicy
-      const reviewable = nativeState === 'idle' && observed.executionPolicy !== undefined
+      const reviewable = (nativeState === 'idle' || nativeState === 'active') && observed.executionPolicy !== undefined
       const available = state === 'active' && (reviewable || dormant)
         && await this.sessionPolicyReview.available(summary.cwd, threadId)
       const recoverable = available && dormant && (this.rpc.exactArchiveLookup === true
@@ -404,6 +405,16 @@ export class LocalCodexProviderAdapter implements ProviderConnection {
 
   async reviewedExecution(action: SessionExecutionReviewAction, current: () => boolean, actor: AbortSignal) {
     if (this.checkRef(action.session) || !this.rpc.executionChoices) return { status: 'unavailable' as const }
+    if (action.kind === 'recover-session-execution-v1') {
+      return await recoverLocalExecutionPolicy({
+        session: action.session,
+        current: () => this.state === 'ready' && current(),
+        actor,
+        read: async () => await this.readSession(action.session),
+        resume: async beforeEffect =>
+          await this.controlSession({ session: action.session, action: 'continue' }, beforeEffect),
+      })
+    }
     return await this.sessionPolicyReview.run(
       action,
       () => this.state === 'ready' && current(),
