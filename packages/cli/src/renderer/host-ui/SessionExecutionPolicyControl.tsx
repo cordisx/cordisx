@@ -153,20 +153,23 @@ export function SessionExecutionPolicyControl({
   const popoverOpen = readOnlyOpen && (!disabled || recoveryPending)
 
   useLayoutEffect(() => {
-    if (!popoverOpen || !hostManagedRecovery || !canRecover || !session) {
+    if (!hostManagedRecovery || !canRecover || !sessionProviderId || !sessionRemoteId) {
       recoveryBindingRef.current?.close()
       recoveryBindingRef.current = undefined
       return
     }
-    const button = recoveryBtnRef.current
+    const button = triggerRef.current
     if (!button) return
-    const binding = bindSessionExecutionRecovery(button, session)
+    const binding = bindSessionExecutionRecovery(button, {
+      providerId: sessionProviderId,
+      remoteSessionId: sessionRemoteId,
+    })
     recoveryBindingRef.current = binding
     return () => {
       binding?.close()
       if (recoveryBindingRef.current === binding) recoveryBindingRef.current = undefined
     }
-  }, [canRecover, hostManagedRecovery, popoverOpen, session])
+  }, [canRecover, hostManagedRecovery, sessionProviderId, sessionRemoteId])
   const summary = executionTriggerSummary(validPolicy, zh)
   const badgeText = validPolicy
     ? canRequestHostReview
@@ -182,7 +185,98 @@ export function SessionExecutionPolicyControl({
     : `${zh ? '执行与审批权限' : 'Execution and approval permissions'}: ${summary.label} (${badgeText})`)
   const profileLabel = validPolicy ? executionProfileLabel(validPolicy, zh) : undefined
 
-  const handleClick = () => {
+  const runHostManagedRecovery = (nativeEvent: Event) => {
+    if (disabled || recoveryPending || observationRecovery?.disabled === true || localPendingRef.current) return
+    if (!nativeEvent.isTrusted) return
+    const binding = recoveryBindingRef.current
+    if (!binding) {
+      setLocalRecoveryOutcome('unavailable')
+      setReadOnlyOpen(true)
+      return
+    }
+    const activeSessionKey = sessionKeyRef.current
+    localPendingRef.current = true
+    setLocalPending(true)
+    setLocalRecoveryOutcome(undefined)
+    void binding.run(nativeEvent)
+      .then(async result => {
+        if (!aliveRef.current || sessionKeyRef.current !== activeSessionKey) return
+        const reviewStatus = result.status === 'applied' ? result.sessionExecutionReview?.status : undefined
+        if (result.status === 'applied' && (reviewStatus as string | undefined) === 'recovered') {
+          const review = result.sessionExecutionReview as {
+            readonly session?: { readonly providerId?: string; readonly remoteSessionId?: string }
+            readonly policy?: { readonly access?: string; readonly review?: { readonly observationId?: string } }
+          }
+          const recoveredSession = review?.session
+          const recoveredPolicy = review?.policy
+          const recoveredObservationId = recoveredPolicy?.review?.observationId
+          const sessionMatches = Boolean(
+            session
+              && recoveredSession
+              && recoveredSession.providerId === session.providerId
+              && recoveredSession.remoteSessionId === session.remoteSessionId,
+          )
+          const policyValid = Boolean(
+            recoveredPolicy?.access === 'observed'
+              && typeof recoveredObservationId === 'string'
+              && recoveredObservationId.length > 0,
+          )
+          if (!sessionMatches || !policyValid || !recoveredSession || !recoveredObservationId) {
+            setLocalRecoveryOutcome('unconfirmed')
+            setReadOnlyOpen(true)
+            return
+          }
+          try {
+            await observationRecovery?.onRecovered?.()
+          } catch {
+            if (aliveRef.current && sessionKeyRef.current === activeSessionKey) {
+              setLocalRecoveryOutcome('failed')
+              setReadOnlyOpen(true)
+            }
+            return
+          }
+          if (!aliveRef.current || sessionKeyRef.current !== activeSessionKey) return
+          const trigger = triggerRef.current
+          if (
+            !trigger
+            || !requestSessionExecutionReview(
+              trigger,
+              {
+                providerId: recoveredSession.providerId!,
+                remoteSessionId: recoveredSession.remoteSessionId!,
+              },
+              recoveredObservationId,
+            )
+          ) {
+            setLocalRecoveryOutcome('unconfirmed')
+            setReadOnlyOpen(true)
+            return
+          }
+          setReadOnlyOpen(false)
+          return
+        }
+        if (result.status === 'unavailable' || reviewStatus === 'unavailable') {
+          setLocalRecoveryOutcome('unavailable')
+        } else if (reviewStatus === 'unconfirmed') {
+          setLocalRecoveryOutcome('unconfirmed')
+        } else {
+          setLocalRecoveryOutcome('failed')
+        }
+        setReadOnlyOpen(true)
+      })
+      .catch(() => {
+        if (aliveRef.current && sessionKeyRef.current === activeSessionKey) {
+          setLocalRecoveryOutcome('failed')
+          setReadOnlyOpen(true)
+        }
+      })
+      .finally(() => {
+        localPendingRef.current = false
+        if (aliveRef.current) setLocalPending(false)
+      })
+  }
+
+  const handleClick = (event: ReactMouseEvent<HTMLButtonElement>) => {
     if (disabled) return
     const trigger = triggerRef.current
     if (trigger && canRequestHostReview && session && observationId) {
@@ -191,51 +285,15 @@ export function SessionExecutionPolicyControl({
         return
       }
     }
+    if (!validPolicy && hasSessionRef && hostManagedRecovery) {
+      runHostManagedRecovery(event.nativeEvent)
+      return
+    }
     setReadOnlyOpen(current => !current)
   }
 
-  const handleRecoveryClick = (event: ReactMouseEvent<HTMLButtonElement>) => {
+  const handleRecoveryClick = () => {
     if (disabled || recoveryPending || observationRecovery?.disabled === true || localPendingRef.current) return
-    if (hostManagedRecovery) {
-      const binding = recoveryBindingRef.current
-      if (!event.nativeEvent.isTrusted || !binding) return
-      const activeSessionKey = sessionKeyRef.current
-      localPendingRef.current = true
-      setLocalPending(true)
-      setLocalRecoveryOutcome(undefined)
-      void binding.run(event.nativeEvent)
-        .then(async result => {
-          if (!aliveRef.current || sessionKeyRef.current !== activeSessionKey) return
-          const reviewStatus = result.status === 'applied' ? result.sessionExecutionReview?.status : undefined
-          if (result.status === 'applied' && (reviewStatus as string | undefined) === 'recovered') {
-            try {
-              await observationRecovery?.onRecovered?.()
-            } catch {
-              if (aliveRef.current && sessionKeyRef.current === activeSessionKey) {
-                setLocalRecoveryOutcome('failed')
-              }
-            }
-            return
-          }
-          if (result.status === 'unavailable' || reviewStatus === 'unavailable') {
-            setLocalRecoveryOutcome('unavailable')
-          } else if (reviewStatus === 'unconfirmed') {
-            setLocalRecoveryOutcome('unconfirmed')
-          } else {
-            setLocalRecoveryOutcome('failed')
-          }
-        })
-        .catch(() => {
-          if (aliveRef.current && sessionKeyRef.current === activeSessionKey) {
-            setLocalRecoveryOutcome('failed')
-          }
-        })
-        .finally(() => {
-          localPendingRef.current = false
-          if (aliveRef.current) setLocalPending(false)
-        })
-      return
-    }
     if (!legacyRecoveryRequest) return
     localPendingRef.current = true
     setLocalPending(true)
@@ -357,18 +415,9 @@ export function SessionExecutionPolicyControl({
           )
           : (
             <>
-              <p className="cxr-exec-policy-note">
-                {canRecover
-                  ? (zh
-                    ? '当前会话尚未恢复原生连接，暂无法读取执行与审批设置；恢复观察不会发送消息或更改权限。'
-                    : 'Resume the native session connection to read its execution and approval settings. This does not send a message or change permissions.')
-                  : (zh
-                    ? '当前无此会话的执行与审批观察记录；未假定默认模式、完全访问或可编辑权限。'
-                    : 'No execution or approval observation is available for this chat; neither defaults, full access, nor write capability is assumed.')}
-              </p>
               {showRecoveryBlock && (
                 <div className="cxr-exec-policy-action-wrap">
-                  {canRecover && (
+                  {!hostManagedRecovery && canRecover && (
                     <button
                       ref={recoveryBtnRef}
                       type="button"
@@ -398,15 +447,7 @@ export function SessionExecutionPolicyControl({
               )}
             </>
           )}
-        <p className="cxr-exec-policy-note">
-          {canRequestHostReview || canRecover
-            ? (zh
-              ? '审批策略与执行范围独立生效；不询问不会授予完全访问权限。'
-              : 'Approval policy is separate from execution scope; never asking does not grant full access.')
-            : (zh
-              ? '当前入口为只读视图。审批策略与执行范围独立生效；不询问不会授予完全访问权限。'
-              : 'This view is read-only. Approval policy is separate from execution scope; never asking does not grant full access.')}
-        </p>
+
       </HostMenuSurface>
     </>
   )
