@@ -49,6 +49,10 @@ export async function prepareDirectDesktopSteer(message, ports) {
   }
   operations.set(operation, record)
   requests.set(message.id, record)
+  const notWritten = () => {
+    if (operations.get(operation) === record) operations.delete(operation)
+    if (requests.get(message.id) === record) requests.delete(message.id)
+  }
   const observe = async () => {
     const thread = (await ports.nativeCall('thread/read', { threadId: params.threadId, includeTurns: false }))?.thread
     if (
@@ -76,19 +80,19 @@ export async function prepareDirectDesktopSteer(message, ports) {
   }
   const initial = await observe().catch(() => undefined)
   if (!initial) {
-    operations.delete(operation)
-    requests.delete(message.id)
+    notWritten()
     return undefined
   }
   let consumed = false
-  return async () => {
+  const authorize = async () => {
     if (consumed) return false
     consumed = true
     const current = await observe().catch(() => undefined) === initial
     if (!current) {
-      operations.delete(operation)
-      requests.delete(message.id)
+      notWritten()
     }
     return current
   }
+  authorize.notWritten = notWritten
+  return authorize
 }

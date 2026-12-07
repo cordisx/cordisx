@@ -557,6 +557,7 @@ async function forwardPrepared(line, tracking) {
     try {
       await forwardNative(forwarded === message ? line : forwarded, undefined, undefined, directSteer)
     } catch (error) {
+      if (error?.nativeNotWritten) directSteer?.notWritten()
       if (error?.code === 'NATIVE_ROUTE_CHANGED' && error.nativeNotWritten) {
         await write(process.stdout, { id: message.id, error: nativeAdmissionError('CX-SEND-PROVIDER') })
         return
