@@ -4,28 +4,29 @@ import { modelProviderCopy } from '../packages/cli/src/renderer/model-provider-c
 import { nativeSendFailureCode } from '../packages/cli/src/renderer/native-send-failure.js'
 
 describe('model image input capability', () => {
-  it.each(
-    [
-      [true, null],
-      [false, 'unsupported'],
-      [undefined, 'unknown'],
-    ] as const,
-  )('shows the correct capability for %s', async (supportsImageInput, expected) => {
-    await setup('model', false, {
-      firstModels: [{
-        id: 'model',
-        label: 'Model',
-        ...(supportsImageInput === undefined ? {} : { supportsImageInput }),
-      }],
-    })
-    expect(document.querySelector('.cxmp-image-capability')?.getAttribute('data-image-capability') ?? null).toBe(
-      expected,
-    )
-    await click(modelTrigger)
-    expect(document.querySelector('.cxmp-image-note')?.getAttribute('data-image-capability') ?? null).toBe(expected)
-  })
+  it.each([true, false, undefined] as const)(
+    'omits image capability badges, notes, and choice titles when supportsImageInput is %s',
+    async supportsImageInput => {
+      await setup('model', false, {
+        firstModels: [{
+          id: 'model',
+          label: 'Model',
+          ...(supportsImageInput === undefined ? {} : { supportsImageInput }),
+        }],
+      })
+      expect(document.querySelector('.cxmp-image-capability')).toBeNull()
+      expect(document.querySelector('[data-image-capability]')).toBeNull()
+      await click(modelTrigger)
+      expect(document.querySelector('.cxmp-image-note')).toBeNull()
+      await click('.cxmp-model-disclosure')
+      const choice = document.querySelector<HTMLButtonElement>('.cxmp-model-choice')
+      expect(choice).not.toBeNull()
+      expect(choice?.disabled).toBe(false)
+      expect(choice?.getAttribute('title')).toBeNull()
+    },
+  )
 
-  it('updates capability only after selecting the new provider and model', async () => {
+  it('switches to a provider model with supportsImageInput false without showing capability hints', async () => {
     const { select } = await setup('shared', false, {
       firstModels: [{ id: 'shared', label: 'Model', supportsImageInput: true }],
       secondModels: [{ id: 'shared', label: 'Other provider', supportsImageInput: false }],
@@ -34,12 +35,28 @@ describe('model image input capability', () => {
     await click(providerTrigger)
     await click('[role="menuitemradio"][aria-checked="false"]')
     expect(select).toHaveBeenCalledWith({ providerId: 'second', model: 'shared' })
-    expect(document.querySelector('.cxmp-image-capability')?.getAttribute('data-image-capability')).toBe('unsupported')
+    expect(document.querySelector('.cxmp-image-capability')).toBeNull()
+    expect(document.querySelector('[data-image-capability]')).toBeNull()
+    await click(modelTrigger)
+    expect(document.querySelector('.cxmp-image-note')).toBeNull()
   })
 
-  it('distinguishes a pre-dispatch image rejection in both locales', () => {
+  it('removes redundant image capability copy while preserving send failure messages', () => {
+    const zh = modelProviderCopy('zh')
+    const en = modelProviderCopy('en')
+    for (
+      const key of [
+        'imageInputUnknownLabel',
+        'imageInputUnknown',
+        'imageInputUnsupportedLabel',
+        'imageInputUnsupported',
+      ]
+    ) {
+      expect(key in zh).toBe(false)
+      expect(key in en).toBe(false)
+    }
     expect(nativeSendFailureCode('CX-SEND-IMAGE')).toBe('CX-SEND-IMAGE')
-    expect(modelProviderCopy('zh').nativeSendFailures['CX-SEND-IMAGE']).toContain('暂时无法核实')
-    expect(modelProviderCopy('en').nativeSendFailures['CX-SEND-IMAGE']).toContain('could not be verified')
+    expect(zh.nativeSendFailures['CX-SEND-IMAGE']).toContain('CX-SEND-IMAGE')
+    expect(en.nativeSendFailures['CX-SEND-IMAGE']).toContain('CX-SEND-IMAGE')
   })
 })

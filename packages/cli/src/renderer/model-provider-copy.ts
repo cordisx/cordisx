@@ -116,10 +116,6 @@ export function modelProviderCopy(locale: string) {
       actionFailed: '操作未完成，请重试',
       active: '当前',
       unknown: '选择服务',
-      imageInputUnknownLabel: '图片未声明',
-      imageInputUnknown: '图片能力未声明，可尝试发送。',
-      imageInputUnsupportedLabel: '不支持图片',
-      imageInputUnsupported: '此模型声明不支持图片输入。',
     }
     : {
       providers: 'Model services',
@@ -170,10 +166,6 @@ export function modelProviderCopy(locale: string) {
       actionFailed: 'Action failed. Please retry.',
       active: 'Current',
       unknown: 'Choose provider',
-      imageInputUnknownLabel: 'Images undeclared',
-      imageInputUnknown: 'Image input is undeclared. You can still try sending.',
-      imageInputUnsupportedLabel: 'No images',
-      imageInputUnsupported: 'This model declares that image input is not supported.',
     }
 }
 
