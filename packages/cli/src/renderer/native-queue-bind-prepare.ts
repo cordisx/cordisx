@@ -1,5 +1,6 @@
 import { nativeQueueAssociatedAnnotations } from '../../assets/launcher/native-queue-annotations.mjs'
 import { nativeQueueExecutionFromRow } from '../../assets/launcher/native-queue-normalize.mjs'
+import { compactRetryImageDigest } from './native-queue-image-retry.js'
 import type { QueueBindDiagnostic } from './native-send-diagnostics.js'
 import {
   nativeEnrichedText,
@@ -18,6 +19,7 @@ export interface NativeQueueBindInput {
   readonly options?: unknown
   readonly submissionOptions?: unknown
   readonly admission: string
+  readonly explicitRetry?: boolean
   readonly previousTicket?: string
 }
 
@@ -74,7 +76,9 @@ export async function prepareNativeQueueBinding(input: NativeQueueBindInput, ste
     ? JSON.stringify(['cordisx-queue-local-images-v1', header, enriched.imagePaths])
     : header
   const [payloadDigest, textDigest, contextDigest] = await Promise.all([
-    nativeQueuePayloadDigest(input.text, input.context, input.metadata),
+    nativeQueuePayloadDigest(input.text, input.context, input.metadata, {
+      boundExistingProject: execution !== undefined && input.threadId.length > 0,
+    }),
     nativeQueueTextDigest(input.text),
     nativeQueueContextDigest(context?.additionalContext, kind, execution, annotations, enrichment),
   ])
@@ -82,7 +86,12 @@ export async function prepareNativeQueueBinding(input: NativeQueueBindInput, ste
   step?.('queue-bind-text-digest', textDigest ? 'ready' : 'failed')
   step?.('queue-bind-context-digest', contextDigest ? 'ready' : 'failed')
   if (!payloadDigest || !textDigest || !contextDigest) return undefined
-  if (input.previousTicket === undefined) return { payloadDigest, textDigest, contextDigest }
+  if (input.previousTicket === undefined) {
+    const compact = input.explicitRetry && kind === 'queue' && execution && annotations === undefined
+      ? await compactRetryImageDigest(text, context, input.cwd, input.options)
+      : undefined
+    return { payloadDigest, textDigest, contextDigest, ...(compact ? { compactImage: compact } : {}) }
+  }
   if (kind !== 'steer' || !/^[A-Za-z0-9_-]{43}$/u.test(input.previousTicket)) return undefined
   const originalExecution = nativeQueueExecutionFromRow(input.cwd, context, input.options, input.submissionOptions)
   if (originalExecution === undefined) return undefined

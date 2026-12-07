@@ -112,6 +112,133 @@ it('reauthorizes the exact queued row when the user sends it to the active turn'
   }
 })
 
+it('reauthorizes an explicitly retried unmarked row against its exact thread and payload', async () => {
+  const dom = new JSDOM('<main></main>')
+  const submit = vi.fn(async (descriptor: { explicitAction: unknown }) => ({
+    allow: true as const,
+    queueAdmission: 'admission-token',
+    queueKind: descriptor.explicitAction === 'steer' ? 'steer' as const : 'queue' as const,
+  }))
+  const readActivity = vi.fn(async (): Promise<'idle' | 'active' | undefined> => 'idle')
+  const bind = vi.fn(async () => 'new-queue-ticket')
+  const detach = registerNativeComposerSubmission({
+    snapshot: () => ({
+      scope: { targetId: 't', rendererGeneration: 'r', navigationGeneration: 0, composerId: 'c', threadId: 'thread' },
+      idle: true,
+    }),
+    composer: () => dom.window.document.querySelector('main'),
+    submit,
+    bindQueue: bind,
+    retryActivity: readActivity,
+    serviceTier: () => undefined,
+  })
+  try {
+    const page = globalThis as any
+    const request = {
+      conversationId: 'thread',
+      queueModeOverride: 'send-now',
+      options: {},
+      message: {
+        id: 'row',
+        text: 'test',
+        context: { fileAttachments: [{ path: '/synthetic.png' }], __cordisxOperationToken: 'old-operation' },
+      },
+    }
+    const result = await page.__cordisxNativeQueueRetry(request, 'start', 'thread', 'row')
+    expect(result.message.responsesapiClientMetadata['cordisx.queue_intent']).toBe('new-queue-ticket')
+    expect(request.message).not.toHaveProperty('responsesapiClientMetadata')
+    expect(result.message.context).not.toHaveProperty('__cordisxOperationToken')
+    expect(request.message.context.__cordisxOperationToken).toBe('old-operation')
+    expect(bind).toHaveBeenCalledWith(
+      expect.objectContaining({
+        threadId: 'thread',
+        queueId: 'row',
+        context: expect.objectContaining({
+          __cordisxQueueKind: 'queue',
+          fileAttachments: [{ path: '/synthetic.png' }],
+        }),
+      }),
+      expect.any(Function),
+    )
+    expect(submit).toHaveBeenCalledWith(expect.objectContaining({ explicitAction: 'queue', queueText: 'test' }))
+    await expect(page.__cordisxNativeQueueRetry(request, 'start', 'other', 'row')).rejects.toThrow()
+    await expect(page.__cordisxNativeQueueRetry(request, 'start', 'thread', 'other')).rejects.toThrow()
+    await expect(page.__cordisxNativeQueueRetry(request, 'start', 'thread', '')).rejects.toThrow()
+    const release = page.__cordisxNativeQueueRetryAcquire('thread', 'row')
+    expect(() => page.__cordisxNativeQueueRetryAcquire('thread', 'row')).toThrow()
+    release()
+    page.__cordisxNativeQueueRetryAcquire('thread', 'row')()
+    submit.mockImplementationOnce(async () => {
+      request.message.context.fileAttachments[0]!.path = '/changed.png'
+      return { allow: true as const, queueAdmission: 'another-admission', queueKind: 'queue' as const }
+    })
+    await expect(page.__cordisxNativeQueueRetry(request, 'start', 'thread', 'row')).rejects.toThrow()
+    expect(bind).toHaveBeenCalledTimes(1)
+    // Desktop initially prepares Send now in steer mode even when it will start a new turn.
+    request.message.context.fileAttachments[0]!.path = '/synthetic.png'
+    const idlePreview = await page.__cordisxNativeQueueRetry(request, 'steer', 'thread', 'row')
+    expect(idlePreview.message.responsesapiClientMetadata['cordisx.queue_intent']).toBe('new-queue-ticket')
+    expect(submit).toHaveBeenLastCalledWith(expect.objectContaining({ explicitAction: 'queue' }))
+    readActivity.mockResolvedValueOnce('active')
+    await expect(page.__cordisxNativeQueueRetry(request, 'start', 'thread', 'row')).rejects.toThrow()
+    readActivity.mockResolvedValueOnce(undefined)
+    await expect(page.__cordisxNativeQueueRetry(request, 'steer', 'thread', 'row')).rejects.toThrow()
+    expect(bind).toHaveBeenCalledTimes(2)
+    readActivity.mockResolvedValueOnce('active')
+    await page.__cordisxNativeQueueRetry(request, 'steer', 'thread', 'row')
+    expect(submit).toHaveBeenLastCalledWith(expect.objectContaining({ explicitAction: 'steer' }))
+  } finally {
+    detach()
+    dom.window.close()
+  }
+})
+
+it('keeps native-provider retry unchanged and fences unsupported or unowned requests', async () => {
+  const dom = new JSDOM('<main></main>')
+  const submit = vi.fn(async () => ({ allow: true as const }))
+  const detach = registerNativeComposerSubmission({
+    snapshot: () => ({
+      scope: { targetId: 't', rendererGeneration: 'r', navigationGeneration: 0, composerId: 'c', threadId: 'thread' },
+      idle: true,
+    }),
+    composer: () => dom.window.document.querySelector('main'),
+    submit,
+    retryActivity: async () => 'idle',
+    serviceTier: () => undefined,
+  })
+  try {
+    const page = globalThis as any
+    const request = {
+      conversationId: 'thread',
+      queueModeOverride: 'send-now',
+      message: { id: 'row', text: 'test', context: {} },
+    }
+    expect(await page.__cordisxNativeQueueRetry(request, 'start', 'thread', 'row')).toBe(request)
+    await expect(page.__cordisxNativeQueueRetry(
+      { ...request, queueModeOverride: 'automatic' },
+      'start',
+      'thread',
+      'row',
+    )).rejects.toThrow()
+    await expect(page.__cordisxNativeQueueRetry(
+      { ...request, message: { ...request.message, responsesapiClientMetadata: { 'cordisx.queue_intent': 'old' } } },
+      'start',
+      'thread',
+      'row',
+    )).rejects.toThrow()
+    await expect(page.__cordisxNativeQueueRetry(
+      { ...request, conversationId: 'another-thread' },
+      'start',
+      'another-thread',
+      'row',
+    )).rejects.toThrow()
+    expect(submit).toHaveBeenCalledOnce()
+  } finally {
+    detach()
+    dom.window.close()
+  }
+})
+
 it('routes by the native submission thread even when focus belongs to the other composer', async () => {
   const dom = new JSDOM('<main><input></main><aside><input></aside>')
   const main = dom.window.document.querySelector('main')!

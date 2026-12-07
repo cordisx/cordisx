@@ -29,6 +29,11 @@ export const sendDiagnosticPhases = [
   'queue-prepare-meta-source',
   'queue-prepare-meta-other',
   'queue-bind-host',
+  'queue-retry-entry',
+  'queue-retry-prepare',
+  'queue-retry-thread',
+  'queue-retry-row',
+  'queue-retry-button',
   'question-status',
 ] as const
 export const sendDiagnosticMethods = ['turn/start', 'turn/steer', 'thread/queue/add', 'unknown'] as const
@@ -217,6 +222,57 @@ export type QueueBindDiagnostic =
     state: 'ready' | 'failed',
   ) => void)
   & { readonly requestRef?: string }
+/** Observe retry boundaries without recording the queued content or row identity. */
+export function traceNativeQueueRetryButton(trusted: unknown): void {
+  const trace = start('[unavailable]', 'unknown')
+  trace?.('queue-retry-button', trusted === true ? 'ready' : 'failed')
+}
+
+export function traceNativeQueueRetryAction(threadId: unknown, threadAvailable: boolean, rowAvailable: boolean): void {
+  const trace = start(retryThread(threadId), 'unknown')
+  trace?.('queue-retry-thread', threadAvailable ? 'ready' : 'failed')
+  trace?.('queue-retry-row', rowAvailable ? 'ready' : 'failed')
+}
+
+export function traceNativeQueueRetryEntry<T>(threadId: unknown, operation: () => T): T {
+  const trace = start(retryThread(threadId), 'unknown')
+  trace?.('queue-retry-entry', 'pending')
+  try {
+    const result = operation()
+    trace?.('queue-retry-entry', 'ready')
+    return result
+  } catch (error) {
+    trace?.('queue-retry-entry', 'failed')
+    throw error
+  }
+}
+
+export async function traceNativeQueueRetryPrepare<T>(
+  threadId: unknown,
+  mode: unknown,
+  operation: () => Promise<T>,
+): Promise<T> {
+  const trace = start(
+    retryThread(threadId),
+    mode === 'steer' ? 'turn/steer' : mode === 'start' ? 'turn/start' : 'unknown',
+  )
+  trace?.('queue-retry-prepare', 'pending')
+  try {
+    const result = await operation()
+    trace?.('queue-retry-prepare', 'ready')
+    return result
+  } catch (error) {
+    trace?.('queue-retry-prepare', 'failed')
+    throw error
+  }
+}
+
+function retryThread(threadId: unknown): string {
+  return typeof threadId === 'string' && threadId.length > 0 && threadId.length <= 512
+      && !/[\0\r\n]/u.test(threadId)
+    ? threadId
+    : '[unavailable]'
+}
 
 /** Record question preflight without including the question, answer, or raw thread ID. */
 export async function traceNativeQuestionStatus<T>(threadId: string, operation: () => Promise<T | undefined>) {

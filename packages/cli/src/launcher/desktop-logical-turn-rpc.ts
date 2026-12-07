@@ -24,7 +24,10 @@ export async function desktopLogicalTurnRpc(
       ? { kind: 'logical-turn' as const }
       : { kind: 'reject' as const, reason: 'request-mismatch' as const }
   }
-  if (value.type === 'authorize') return await authority.authorize(value.token, value.requestId)
+  if (value.type === 'authorize') {
+    if (value.hasImage !== undefined && typeof value.hasImage !== 'boolean') throw new Error('Invalid image indicator')
+    return await authority.authorize(value.token, value.requestId, value.hasImage === true)
+  }
   if (value.type === 'complete' && typeof value.succeeded === 'boolean') {
     if (value.succeeded && typeof value.threadId === 'string' && typeof value.turnId === 'string') {
       authority.confirm(value.token, value.threadId, value.turnId, value.requestId)

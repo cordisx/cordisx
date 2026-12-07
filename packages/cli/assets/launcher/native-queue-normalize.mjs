@@ -91,16 +91,51 @@ const boundedText = value =>
   typeof value === 'string' && value.length > 0 && value.length <= 4096
   && !/[\u0000-\u001f\u007f]/u.test(value)
 
-function nativeQueueExecution(host, cwd, roots, collaboration, profile) {
+// Sort object keys while preserving native array order and values. Both ends
+// operate on JSON data; unsupported values cannot stand in for a JSON value.
+function orderedJson(value, depth = 0) {
+  if (depth > 32) throw new Error('Invalid queued execution setting')
+  if (value === null || typeof value === 'string' || typeof value === 'boolean' || Number.isFinite(value)) return value
+  if (Array.isArray(value)) return value.map(item => orderedJson(item, depth + 1))
+  if (!isObject(value) || Object.prototype.toString.call(value) !== '[object Object]') {
+    throw new Error('Invalid queued execution setting')
+  }
+  return Object.fromEntries(
+    Object.keys(value).sort().filter(key => value[key] !== undefined).map(key => [
+      key,
+      orderedJson(value[key], depth + 1),
+    ]),
+  )
+}
+
+function nativeQueueExecution(host, cwd, roots, collaboration, profile, tier) {
   if (
     host !== 'local' || !boundedText(cwd) || !Array.isArray(roots) || roots.length > 32
-    || !roots.every(boundedText) || profile !== ':danger-full-access' || !isObject(collaboration)
-    || Object.keys(collaboration).sort().join(',') !== 'mode,settings' || collaboration.mode !== 'default'
-    || !isObject(collaboration.settings)
-    || Object.keys(collaboration.settings).sort().join(',') !== 'developer_instructions,model,reasoning_effort'
-    || collaboration.settings.developer_instructions != null || !boundedText(collaboration.settings.model)
-    || !boundedText(collaboration.settings.reasoning_effort)
+    || !roots.every(boundedText) || profile != null && !boundedText(profile) || tier != null && !boundedText(tier)
+    || !isObject(collaboration) || !boundedText(collaboration.mode) || !isObject(collaboration.settings)
+    || !boundedText(collaboration.settings.model)
   ) return undefined
+  // Keep the digest of rows already issued by earlier Host versions.
+  const legacy = profile === ':danger-full-access' && tier == null && collaboration.mode === 'default'
+    && Object.keys(collaboration).sort().join(',') === 'mode,settings'
+    && Object.keys(collaboration.settings).sort().join(',') === 'developer_instructions,model,reasoning_effort'
+    && collaboration.settings.developer_instructions == null && boundedText(collaboration.settings.reasoning_effort)
+  if (!legacy) {
+    try {
+      const exact = JSON.stringify([
+        'cordisx-queue-execution-v2',
+        host,
+        cwd,
+        roots,
+        profile ?? null,
+        tier ?? null,
+        orderedJson(collaboration),
+      ])
+      return exact.length <= 1_000_000 ? exact : undefined
+    } catch {
+      return undefined
+    }
+  }
   return JSON.stringify([
     'cordisx-queue-execution-v1',
     host,
@@ -117,12 +152,12 @@ function nativeQueueExecution(host, cwd, roots, collaboration, profile) {
 export function nativeQueueExecutionFromRow(cwd, context, options, submissionOptions) {
   if (!isObject(context) || !isObject(options) || !isObject(submissionOptions)) return undefined
   if (
-    options.agentMode !== 'full-access' || options.shouldSendPermissionOverrides !== false
-    || options.usePermissionSelection !== false || options.permissionSelection != null || options.serviceTier != null
+    !boundedText(options.agentMode) || options.shouldSendPermissionOverrides !== false
+    || options.usePermissionSelection !== false || options.permissionSelection != null
     || submissionOptions.agentMode !== options.agentMode
     || submissionOptions.shouldSendPermissionOverrides !== options.shouldSendPermissionOverrides
     || submissionOptions.usePermissionSelection !== options.usePermissionSelection
-    || submissionOptions.permissionSelection != null || submissionOptions.serviceTier != null
+    || submissionOptions.permissionSelection != null
   ) return undefined
   const execution = nativeQueueExecution(
     options.executionHostId,
@@ -130,6 +165,7 @@ export function nativeQueueExecutionFromRow(cwd, context, options, submissionOpt
     context.workspaceRoots,
     options.collaborationMode,
     options.permissionProfileId,
+    options.serviceTier,
   )
   const saved = nativeQueueExecution(
     submissionOptions.executionHostId,
@@ -137,6 +173,7 @@ export function nativeQueueExecutionFromRow(cwd, context, options, submissionOpt
     context.workspaceRoots,
     submissionOptions.collaborationMode,
     submissionOptions.permissionProfileId,
+    submissionOptions.serviceTier,
   )
   return execution !== undefined && execution === saved ? execution : undefined
 }
@@ -156,6 +193,7 @@ export function nativeQueueExecutionFromWire(params) {
     environment.runtimeWorkspaceRoots,
     params.collaborationMode,
     params.permissions,
+    params.serviceTier,
   )
 }
 

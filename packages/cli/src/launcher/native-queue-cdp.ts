@@ -25,6 +25,7 @@ export interface NativeQueueCdpAuthority {
     contextDigest: string,
     previous?: { readonly ticket: string; readonly contextDigest: string },
     diagnostic?: (check: 'admission' | 'text' | 'payload', valid: boolean) => void,
+    compactImage?: { readonly shape: string; readonly bytes: string },
   ): Promise<{
     ticket: string
   }>
@@ -47,6 +48,12 @@ export async function queueCdpOperation(input: {
       || typeof params.textDigest !== 'string' || !/^[0-9a-f]{64}$/u.test(params.textDigest)
       || typeof params.contextDigest !== 'string' || !/^[0-9a-f]{64}$/u.test(params.contextDigest)
     ) throw new Error('Queue binding unavailable')
+    const image = params.compactImage as { shape: string; bytes: string } | undefined
+    if (
+      image !== undefined && (params.diagnosticKind !== 'queue' || params.previous !== undefined || !image
+        || typeof image.shape !== 'string' || !/^[0-9a-f]{64}$/u.test(image.shape)
+        || typeof image.bytes !== 'string' || !/^[0-9a-f]{64}$/u.test(image.bytes))
+    ) throw new Error('Invalid queued image binding')
     const previous = params.previous
     if (
       previous !== undefined && (
@@ -73,6 +80,7 @@ export async function queueCdpOperation(input: {
             params.contextDigest as string,
             previous as { ticket: string; contextDigest: string } | undefined,
             (check, valid) => traceNativeHostCheck(`queue-bind-${check}-match`, valid),
+            image,
           ),
         ),
       { requestRef: params.diagnosticRequestRef, providerId: undefined },

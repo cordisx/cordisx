@@ -197,6 +197,7 @@ export interface NativeMarkedRequest {
 export interface NativeReservedRequest {
   readonly operationToken: string
   readonly requestId: string | number
+  readonly hasImage?: boolean
 }
 
 /** Host-internal result for the eventual pre-dispatch request mutator. */
@@ -276,7 +277,7 @@ export interface NativeSubmissionController {
   logicalPrevious(scope: NativeSubmissionScope): Promise<string | undefined>
   logicalNext(scope: NativeSubmissionScope): Promise<string | undefined>
   consumeMarkedRequest(request: NativeMarkedRequest): Promise<NativeMarkedRequestConsumption>
-  authorizeMarkedRequest(request: NativeReservedRequest): Promise<boolean>
+  authorizeMarkedRequest(request: NativeReservedRequest): Promise<boolean | 'image-unavailable'>
   completeMarkedRequest(
     input: Readonly<{
       operationToken: string
@@ -338,6 +339,7 @@ export interface NativeSubmissionControllerOptions {
   readonly readManagedIdentity?: (providerId: string, generation: string) => Promise<string | undefined>
   readonly providerSource?: (providerId: string) => 'managed' | 'config' | 'remote' | undefined
   readonly validateSelection?: (selection: NativeProviderSelection) => Promise<boolean>
+  readonly validateImageSelection?: (selection: NativeProviderSelection) => Promise<boolean>
   readonly operationTtlMs?: number
   readonly confirmationTtlMs?: number
   readonly now?: () => number

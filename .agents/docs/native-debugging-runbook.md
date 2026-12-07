@@ -101,16 +101,19 @@ Reconcile uncertain delivery against the target history before any new submissio
 
 Builds with structured send diagnostics record a `submission-refusal` on the same renderer request reference, and the notification and journal share a common code. `CX-SEND-INTENT` can also carry a fixed structural outcome, such as `prompt-override`, `queue-edit`, or `thread-identity-mismatch`. No prompt, replacement text, or credential belongs in that field. Older builds may report only `method=unknown`, which covers multiple input shapes and cannot identify a specific one retrospectively.
 
-| Code                                   | What to check                                                                                                                         |
-| -------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------- |
-| `CX-SEND-BUSY`, `CX-SEND-READ-TIMEOUT` | Let the active operation or catalog read settle before another attempt.                                                               |
-| `CX-SEND-PROJECTION`, `CX-SEND-SYNC`   | Check whether the current thread and its model selection have finished loading and synchronizing.                                     |
-| `CX-SEND-SCOPE`, `CX-SEND-MODEL`       | Recheck the active thread, input, and selected model or effort.                                                                       |
-| `CX-SEND-CONTROLS`                     | Check the native composer model, reasoning effort and service tier. The Host could not read the selection or observed it change.      |
-| `CX-SEND-ADMISSION`, `CX-SEND-INTENT`  | Verify whether the current submission association and target are valid, and preserve the draft.                                       |
-| `CX-SEND-PROVIDER`, `CX-SEND-SWITCH`   | Inspect provider preparation or the requested switch, and preserve the draft when the target cannot be used.                          |
-| `CX-SEND-CONFIRM`, `CX-SEND-UNKNOWN`   | Reconcile the native history and current selection before retrying. Do not replay automatically.                                      |
-| `CX-SEND-EXACT-AUTH`                   | The intermediary refused an unmarked request before dispatch. An authorized native composer can obtain a grant for one specific send. |
+| Code                                   | What to check                                                                                                                                                                    |
+| -------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `CX-SEND-BUSY`, `CX-SEND-READ-TIMEOUT` | Let the active operation or catalog read settle before another attempt.                                                                                                          |
+| `CX-SEND-PROJECTION`, `CX-SEND-SYNC`   | Check whether the current thread and its model selection have finished loading and synchronizing.                                                                                |
+| `CX-SEND-SCOPE`, `CX-SEND-MODEL`       | Recheck the active thread, input, and selected model or effort.                                                                                                                  |
+| `CX-SEND-CONTROLS`                     | Check the native composer model, reasoning effort and service tier. The Host could not read the selection or observed it change.                                                 |
+| `CX-SEND-ADMISSION`, `CX-SEND-INTENT`  | Confirm that the current input uses a supported submit action. Each send requires its own current grant.                                                                         |
+| `CX-SEND-PROVIDER`, `CX-SEND-SWITCH`   | Inspect provider preparation or the requested switch, and preserve the draft when the target cannot be used.                                                                     |
+| `CX-SEND-CONFIRM`, `CX-SEND-UNKNOWN`   | Reconcile the native history and current selection before retrying. Do not replay automatically.                                                                                 |
+| `CX-SEND-EXACT-AUTH`                   | The intermediary refused an unmarked request before dispatch. An authorized native composer can obtain a grant for one specific send.                                            |
+| `CX-SEND-IMAGE`                        | The image request was refused before dispatch because the selected model explicitly does not support images, or because the current target and capability could not be verified. |
+
+A missing capability declaration on a uniquely identified model is treated as unknown and permits a user-initiated attempt. Inspect request-correlated diagnostics without collecting message text or image bytes. An allowed attempt establishes neither that the upstream accepted the image nor that the model understood it. If delivery is uncertain, reconcile the target before retrying.
 
 In builds containing the attached-owner recovery candidate, recognized native settings observations for an existing settings record are marked unconfirmed when the settings owner is unavailable; their values are not replayed as authoritative changes. If a saved execution setting conflicts with an unconfirmed native observation and their order cannot be established, `CX-SEND-EXECUTION-STATE` indicates a pre-dispatch refusal: the original input was not dispatched. Check the actual running build and preserve any draft. Do not infer that other errors or unknown outcomes were not sent. Automatic reconciliation and real Desktop validation remain incomplete.
 

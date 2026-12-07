@@ -185,3 +185,44 @@ it('keeps an active question reply status after an older composer baseline retur
     h.dom.window.close()
   }
 })
+
+it.each(['started', 'completed'] as const)(
+  'discards a retry activity read overtaken by a native turn/%s notification',
+  async event => {
+    let capture = false
+    let pending: Record<string, unknown> | undefined
+    const h = await harness(
+      request => {
+        if (capture && request.method === 'thread/read') {
+          pending = request
+          return true
+        }
+      },
+      undefined,
+      undefined,
+      true,
+    )
+    try {
+      capture = true
+      const current = (h.transport as any).turn.retryActivity('thread-1')
+      await vi.waitFor(() => expect(pending).toBeDefined())
+      message(h.dom.window, {
+        type: 'mcp-notification',
+        hostId: 'local',
+        message: { method: `turn/${event}`, params: { threadId: 'thread-1', turn: { id: 'synthetic-turn' } } },
+      })
+      message(h.dom.window, {
+        type: 'mcp-response',
+        hostId: 'local',
+        message: {
+          id: pending!.id,
+          result: { thread: { id: 'thread-1', status: { type: event === 'started' ? 'idle' : 'active' } } },
+        },
+      })
+      await expect(current).resolves.toBeUndefined()
+    } finally {
+      h.transport.dispose()
+      h.dom.window.close()
+    }
+  },
+)

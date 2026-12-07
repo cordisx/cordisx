@@ -41,11 +41,18 @@ export async function nativeMarkedRequestRpc(
     return await tasks?.consume(request) ?? await controller.consumeMarkedRequest(request)
   }
   if (value.type === 'authorize') {
+    if (value.hasImage !== undefined && typeof value.hasImage !== 'boolean') throw new Error('Invalid image indicator')
+    const request = {
+      operationToken: value.token,
+      requestId: value.requestId,
+      ...(value.hasImage === true ? { hasImage: true } : {}),
+    }
     const authorized = attached
-      ? await controller.authorizeMarkedRequest({ operationToken: value.token, requestId: value.requestId })
-      : await tasks?.authorize(value.token, value.requestId)
-        ?? await controller.authorizeMarkedRequest({ operationToken: value.token, requestId: value.requestId })
-    return authorized && (!attached || await turns!.authorize(value.token, value.requestId))
+      ? await controller.authorizeMarkedRequest(request)
+      : await tasks?.authorize(value.token, value.requestId, value.hasImage === true)
+        ?? await controller.authorizeMarkedRequest(request)
+    if (authorized !== true) return authorized
+    return !attached || await turns!.authorize(value.token, value.requestId)
   }
   if (value.type === 'complete' && typeof value.succeeded === 'boolean') {
     const completion = {

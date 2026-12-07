@@ -7,7 +7,11 @@ import { indirectTurnDispatch } from './native-indirect-turn-dispatch.js'
 import { nativeLazyRequestSource, resolveNativeLazyWireRequest } from './native-lazy-wire-request.js'
 import { nativeModuleFactories } from './native-chunk-structure.js'
 import { continuationComposerSend, continuationLocalSend } from './native-provider-continuation-structure.js'
-import { queueLocalSubmission, queueSendNowSubmission } from './native-queue-submission-structure.js'
+import {
+  queueLocalSubmission,
+  queueRetryButtonObservation,
+  queueSendNowSubmission,
+} from './native-queue-submission-structure.js'
 import { directAnnotationSubmission } from './native-direct-annotation-structure.js'
 import { asyncQuestionSubmission } from './native-async-question-submission.js'
 import { nativeQueueMetadataFactory } from './native-queue-metadata-structure.js'
@@ -584,6 +588,7 @@ export function analyzeNativeSubmissionTransforms(
     continuationLocalSend(plan)
     queueLocalSubmission(plan)
     queueSendNowSubmission(plan)
+    queueRetryButtonObservation(plan)
     asyncQuestionSubmission(plan, fn => queueMetadataReader(plan, fn, metadataHelper))
     directAnnotationSubmission(plan, fn => {
       const input = inputPattern(plan, fn, ['scope'])

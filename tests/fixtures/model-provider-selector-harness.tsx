@@ -33,12 +33,14 @@ export async function setup(model = 'shared', busy = false, options?: {
     readonly label: string
     readonly aliases?: readonly string[]
     readonly reasoningCapabilities?: ModelReasoningCapabilities
+    readonly supportsImageInput?: boolean
   }[]
   readonly secondModels?: readonly {
     readonly id: string
     readonly label: string
     readonly aliases?: readonly string[]
     readonly reasoningCapabilities?: ModelReasoningCapabilities
+    readonly supportsImageInput?: boolean
   }[]
   readonly secondDefaultModelId?: string
   readonly draft?: boolean

@@ -96,6 +96,7 @@ function nativeThreadReferences(text: string, value: unknown): boolean {
 export function nativeEnrichedText(
   text: string,
   context: Record<string, unknown>,
+  nativeImageFilenames = false,
 ):
   | { text: string; imagePaths: string[]; visualInput: NonNullable<ReturnType<typeof nativeVisualComment>>['input'] }
   | undefined
@@ -147,8 +148,10 @@ export function nativeEnrichedText(
     ) return undefined
     const key = JSON.stringify(['image', image.id])
     if (attachments.has(key)) return undefined
+    const label = nativeImageFilenames ? image.localPath.split(/[\\/]/u).at(-1) : image.filename
+    if (!label) return undefined
     attachments.set(key, {
-      line: `## ${image.filename}: ${image.localPath}\nImage attachment: true`,
+      line: `## ${label}: ${image.localPath}\nImage attachment: true`,
       imagePath: image.localPath,
     })
   }
@@ -217,6 +220,7 @@ export async function nativeQueuePayloadDigest(
   text: unknown,
   value: unknown,
   metadata?: unknown,
+  projection?: { readonly boundExistingProject: boolean },
 ): Promise<string | undefined> {
   if (
     typeof text !== 'string' || text.length > 100_000 || typeof value !== 'object'
@@ -238,6 +242,13 @@ export async function nativeQueuePayloadDigest(
   if (enrichedText === undefined) return undefined
   for (const [name, item] of Object.entries(context)) {
     if (name === 'prompt') continue
+    // Desktop retains a sidebar project ID on the row. The existing native
+    // turn has no project-ID parameter: its actual thread, cwd and roots are
+    // separately bound here and verified on the final app-server request.
+    if (
+      name === 'localProjectId' && projection?.boundExistingProject === true
+      && typeof item === 'string' && item.length > 0 && item.length <= 4096
+    ) continue
     if (
       name === 'threadReferences' || name === 'addedFiles' || name === 'imageAttachments'
       || name === 'commentAttachments' || name === 'selectedTextAttachments'

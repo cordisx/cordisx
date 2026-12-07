@@ -9,6 +9,18 @@ const scope = {
   threadId: 'thread',
 }
 
+it('rechecks image admission for the exact logical target before dispatch', async () => {
+  let allowed = true
+  const imageAllowed = vi.fn(async () => allowed)
+  const authority = new DesktopLogicalTurnAuthority(async () => 'desktop:one', undefined, undefined, imageAllowed)
+  const token = (await authority.issue(scope))!
+  expect(await authority.begin(token, 'thread', 'request')).toBe(true)
+  expect(await authority.authorize(token, 'request', true)).toBe(true)
+  allowed = false
+  expect(await authority.authorize(token, 'request', true)).toBe('image-unavailable')
+  expect(imageAllowed).toHaveBeenCalledWith(scope, 'thread')
+})
+
 it('ties an observed turn to the exact acknowledged Host submission and current account', async () => {
   const identity = vi.fn(async () => 'desktop:one')
   const authority = new DesktopLogicalTurnAuthority(identity)

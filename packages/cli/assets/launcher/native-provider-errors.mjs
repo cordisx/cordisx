@@ -25,10 +25,12 @@ export function missingManagedProvider(message) {
 /** Only a refusal constructed here may claim the intermediary rejected before dispatch. */
 export function unmarkedAdmissionError(result) {
   if (result === true) return undefined
+  if (result === 'image-unavailable') return 'CX-SEND-IMAGE'
   return result === false ? 'CX-SEND-EXACT-AUTH' : 'CX-SEND-PROVIDER'
 }
 
 const admissionMessages = {
+  'CX-SEND-IMAGE': 'Not sent: image support for the selected model could not be confirmed or is unavailable.',
   'CX-SEND-PROVIDER': 'Not sent: the Host could not check the current provider or connection.',
   'CX-SEND-SCOPE': 'Not sent: the Host could not verify the current Desktop session, active turn, or provider binding.',
   'CX-SEND-EXACT-AUTH':

@@ -1,6 +1,6 @@
 import { runInNewContext } from 'node:vm'
 import { describe, expect, it, vi } from 'vitest'
-import { analyzeNativeSubmissionTransforms } from '../packages/cli/src/launcher/native-submission-structure.js'
+import { analyzeNativeSubmissionTransforms } from '../packages/codex-adapter/src/native-submission-structure.js'
 import { resources } from './fixtures/native-submission-structure.js'
 
 const queuedResource = {
@@ -141,6 +141,140 @@ describe('native local queue carrier', () => {
     expect(analyze(different)).toContain('__cordisxNativeQueueCarrierReady=true')
     const same = `export const __webpack_modules__={1:function(a,b,c){${legacy}${prepared}}}`
     expect(analyze(same)).not.toContain('__cordisxNativeQueueCarrierReady=true')
+  })
+
+  it('observes the structurally matched retry button without affecting the native click', () => {
+    const resource = {
+      url: 'app://-/assets/queue-retry-button.js',
+      source: `
+        globalThis.button = function(props) {
+          const {messageId,onSendNowMessage,isSendNowDisabled,canSendNow}=props;
+          return {onClick:(event)=>{event.stopPropagation(),onSendNowMessage(messageId)}};
+        };
+      `,
+    }
+    const sources = [...resources(), resource]
+    const observation = vi.fn()
+    const action = vi.fn()
+    const stop = vi.fn()
+    const world: Record<string, any> = { updateModel: async () => true, __cordisxNativeQueueRetryButton: observation }
+    for (const transform of analyzeNativeSubmissionTransforms(sources).transforms) {
+      runInNewContext(transform.transform(sources.find(item => item.url === transform.url)!.source).source, world)
+    }
+    const click = world.button({ messageId: 'row', onSendNowMessage: action }).onClick
+    click({ isTrusted: true, stopPropagation: stop })
+    expect(observation).toHaveBeenCalledWith(true)
+    expect(stop).toHaveBeenCalledOnce()
+    expect(action).toHaveBeenCalledWith('row')
+    observation.mockImplementation(() => {
+      throw new Error('diagnostics failed')
+    })
+    click({ isTrusted: false, stopPropagation: stop })
+    expect(action).toHaveBeenCalledTimes(2)
+    const unrelated = { ...resource, source: resource.source.replace('canSendNow', 'unrelatedControl') }
+    const transform = analyzeNativeSubmissionTransforms([...resources(), unrelated]).transforms.find(item =>
+      item.url === unrelated.url
+    )
+    expect(transform).toBeUndefined()
+  })
+
+  it('observes the native action guard without changing a missing or present row', async () => {
+    const resource = {
+      url: 'app://-/assets/queue-observed-action.js',
+      source: `
+        globalThis.action={actions:{start:async(input)=>{
+          const row=lookup(input.messageId);
+          null!=thread && null!=row && await (async(
+            {conversationId:thread,scope,executionHostId,submission},manager,row
+          )=>manager.sendQueuedMessageNow(thread,row.id,{},async(request,mode)=>{
+            const context=request.message.context;
+            return queued({...request,message:{...request.message,context}},mode)
+          },async()=>{}))(input,manager,row);
+        }}};
+        globalThis.queued=(value,kind)=>({value,kind});
+      `,
+    }
+    const sources = [...resources(), resource]
+    const observe = vi.fn()
+    const manager = { sendQueuedMessageNow: vi.fn(async () => undefined) }
+    const world: Record<string, any> = {
+      updateModel: async () => true,
+      thread: 'thread',
+      lookup: () => undefined,
+      manager,
+      __cordisxNativeQueueRetryAction: observe,
+    }
+    for (const transform of analyzeNativeSubmissionTransforms(sources).transforms) {
+      runInNewContext(transform.transform(sources.find(item => item.url === transform.url)!.source).source, world)
+    }
+    await world.action.actions.start({ conversationId: 'thread', messageId: 'row' })
+    expect(observe).toHaveBeenCalledWith('thread', true, false)
+    expect(manager.sendQueuedMessageNow).not.toHaveBeenCalled()
+    world.lookup = () => ({ id: 'row' })
+    world.thread = null
+    await world.action.actions.start({ conversationId: 'thread', messageId: 'row' })
+    expect(observe).toHaveBeenLastCalledWith('thread', false, true)
+    expect(manager.sendQueuedMessageNow).not.toHaveBeenCalled()
+    world.thread = 'thread'
+    observe.mockImplementation(() => {
+      throw new Error('diagnostics unavailable')
+    })
+    await world.action.actions.start({ conversationId: 'thread', messageId: 'row' })
+    expect(manager.sendQueuedMessageNow).toHaveBeenCalledOnce()
+  })
+
+  it.each([false, true])('binds an unmarked Send now to its owning row (shadowed names: %s)', async shadowed => {
+    const conversation = shadowed ? 'request' : 'thread'
+    const row = shadowed ? 'mode' : 'row'
+    const resource = {
+      url: 'app://-/assets/queue-action.js',
+      source: `
+        globalThis.action={actions:{start:async({conversationId:${conversation},scope,executionHostId,submission},manager,${row})=>
+          manager.sendQueuedMessageNow(${conversation},${row}.id,{},async(request,mode)=>{
+            const context=request.message.context;
+            return queued({...request,message:{...request.message,context}},mode)
+          },async()=>{})}};
+        globalThis.queued=(value,kind)=>({value,kind});
+      `,
+    }
+    const sources = [...resources(), resource]
+    const retry = vi.fn(async request => ({ ...request, retried: true }))
+    const release = vi.fn()
+    const acquire = vi.fn(() => release)
+    const world: Record<string, any> = {
+      updateModel: async () => true,
+      __cordisxNativeQueueRetry: retry,
+      __cordisxNativeQueueRetryAcquire: acquire,
+    }
+    for (const transform of analyzeNativeSubmissionTransforms(sources).transforms) {
+      runInNewContext(transform.transform(sources.find(item => item.url === transform.url)!.source).source, world)
+    }
+    const request = { conversationId: 'thread', message: { id: 'row', context: {} } }
+    const manager = {
+      sendQueuedMessageNow: async (_thread: unknown, _row: unknown, _options: unknown, cb: any) => cb(request, 'start'),
+    }
+    expect((await world.action.actions.start({ conversationId: 'thread' }, manager, { id: 'row' })).value.retried)
+      .toBe(true)
+    expect(retry).toHaveBeenCalledWith(request, 'start', 'thread', 'row')
+    expect(acquire).toHaveBeenCalledWith('thread', 'row')
+    expect(release).toHaveBeenCalledOnce()
+    retry.mockRejectedValueOnce(new Error('denied'))
+    await expect(world.action.actions.start({ conversationId: 'thread' }, manager, { id: 'row' })).rejects.toThrow(
+      'denied',
+    )
+    expect(release).toHaveBeenCalledTimes(2)
+    const unrelated = { ...resource, source: resource.source.replace('executionHostId', 'unrelatedField') }
+    const unrelatedSources = [...resources(), unrelated]
+    const transformed = analyzeNativeSubmissionTransforms(unrelatedSources).transforms.find(item =>
+      item.url === unrelated.url
+    )
+    expect(transformed?.transform(unrelated.source).source).not.toContain('__cordisxNativeQueueRetryAcquire')
+    const ambiguous = { ...resource, source: resource.source + resource.source }
+    const ambiguousSources = [...resources(), ambiguous]
+    const duplicate = analyzeNativeSubmissionTransforms(ambiguousSources).transforms.find(item =>
+      item.url === ambiguous.url
+    )
+    expect(duplicate).toBeUndefined()
   })
 
   it('reauthorizes a queued row only when the native Send now action chooses steer', async () => {

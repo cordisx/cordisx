@@ -119,6 +119,10 @@ export function inspectNativeQueueWire(message) {
     token,
     threadId: params.threadId,
     queueId: params.clientUserMessageId,
+    ...(imagePaths.length > 0 || visualInput.length > 0 ? { hasImage: true } : {}),
+    ...(kind === 'queue' && enriched && imagePaths.length && !visualInput.length && !annotationPrefix
+      ? { localImages: { paths: imagePaths, header: enriched.enrichment } }
+      : {}),
     payloadDigest: createHash('sha256').update(canonical).digest('hex'),
     ...(withoutFinalNewline === undefined ? {} : {
       newlinePayloadDigest: createHash('sha256').update(withoutFinalNewline).digest('hex'),
@@ -136,7 +140,7 @@ export function inspectNativeQueueWire(message) {
 }
 
 /** Native overrides not established by the queued user action stay unavailable. */
-export function validNativeQueueTurn(message, providerModel) {
+export function validNativeQueueTurn(message, providerModel, compactImage = false) {
   const params = message?.params
   if (
     !params || typeof params !== 'object' || Array.isArray(params) || typeof providerModel !== 'string'
@@ -177,13 +181,24 @@ export function validNativeQueueTurn(message, providerModel) {
       continue
     }
     if (execution !== undefined) {
-      if (key === 'environments' || key === 'collaborationMode' || key === 'permissions') continue
+      if (key === 'environments' || key === 'collaborationMode' || key === 'permissions' || key === 'serviceTier') {
+        continue
+      }
       if (key === 'turnTrigger' && value === 'composer') continue
-      if (key === 'approvalPolicy' && value === 'never') continue
-      if (key === 'approvalsReviewer' && value === 'user') continue
+      if (params.permissions === ':danger-full-access') {
+        if (key === 'approvalPolicy' && value === 'never') continue
+        if (key === 'approvalsReviewer' && value === 'user') continue
+      }
       if (key === 'multiAgentMode' && value === 'explicitRequestOnly') continue
       if (key === 'summary' && value === 'detailed') continue
       if (key === 'personality' && value === 'pragmatic') continue
+    }
+    // A compact existing-thread turn carries presentation choices directly.
+    // Its image association can only be issued for inherited execution settings.
+    if (compactImage && !steer) {
+      if (key === 'turnTrigger' && value === 'composer') continue
+      if (key === 'multiAgentMode' && value === 'explicitRequestOnly') continue
+      if ((key === 'summary' || key === 'personality') && typeof value === 'string') continue
     }
     if (!steer && key === 'model' && (value == null || value === providerModel)) continue
     if (emptyArrays.has(key) && (value == null || Array.isArray(value) && value.length === 0)) continue

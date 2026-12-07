@@ -15,6 +15,7 @@ export const nativeSendFailureCodes = [
   'CX-SEND-PROVIDER',
   'CX-SEND-EXACT-AUTH',
   'CX-SEND-EXECUTION-STATE',
+  'CX-SEND-IMAGE',
 ] as const
 
 export type NativeSendFailureCode = typeof nativeSendFailureCodes[number]

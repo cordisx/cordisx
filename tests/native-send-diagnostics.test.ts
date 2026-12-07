@@ -7,12 +7,61 @@ import {
   traceNativeQuestionStatus,
   traceNativeQueueBind,
   traceNativeQueueMetadata,
+  traceNativeQueueRetryAction,
+  traceNativeQueueRetryButton,
+  traceNativeQueueRetryEntry,
+  traceNativeQueueRetryPrepare,
   traceNativeSubmit,
 } from '../packages/cli/src/renderer/native-send-diagnostics.js'
 
 afterEach(() => {
   vi.restoreAllMocks()
   vi.unstubAllGlobals()
+})
+
+it('observes retry entry and preparation failures without retaining queued data', async () => {
+  vi.stubGlobal('crypto', webcrypto)
+  const debug = vi.spyOn(console, 'debug').mockImplementation(() => {})
+  expect(traceNativeQueueRetryEntry('private-thread', () => 'entered')).toBe('entered')
+  await expect(traceNativeQueueRetryPrepare('private-thread', 'start', async () => {
+    throw new Error('private-payload')
+  })).rejects.toThrow('private-payload')
+  await vi.waitFor(() => expect(debug).toHaveBeenCalledTimes(4))
+  const events = debug.mock.calls.map(([, value]) => JSON.parse(value as string))
+  expect(events.map(event => [event.phase, event.state, event.method])).toEqual([
+    ['queue-retry-entry', 'pending', 'unknown'],
+    ['queue-retry-entry', 'ready', 'unknown'],
+    ['queue-retry-prepare', 'pending', 'turn/start'],
+    ['queue-retry-prepare', 'failed', 'turn/start'],
+  ])
+  expect(JSON.stringify(events)).not.toMatch(/private-thread|private-payload/u)
+})
+
+it('distinguishes a missing native retry row from an available thread', async () => {
+  vi.stubGlobal('crypto', webcrypto)
+  const debug = vi.spyOn(console, 'debug').mockImplementation(() => {})
+  traceNativeQueueRetryAction('private-thread', true, false)
+  await vi.waitFor(() => expect(debug).toHaveBeenCalledTimes(2))
+  const events = debug.mock.calls.map(([, value]) => JSON.parse(value as string))
+  expect(events.map(event => [event.phase, event.state])).toEqual([
+    ['queue-retry-thread', 'ready'],
+    ['queue-retry-row', 'failed'],
+  ])
+  expect(events[0].requestRef).toBe(events[1].requestRef)
+  expect(JSON.stringify(events)).not.toContain('private-thread')
+})
+
+it('records whether the native retry button received a trusted click without content', async () => {
+  vi.stubGlobal('crypto', webcrypto)
+  const debug = vi.spyOn(console, 'debug').mockImplementation(() => {})
+  traceNativeQueueRetryButton(true)
+  traceNativeQueueRetryButton(false)
+  await vi.waitFor(() => expect(debug).toHaveBeenCalledTimes(2))
+  const events = debug.mock.calls.map(([, value]) => JSON.parse(value as string))
+  expect(events.map(event => [event.phase, event.state])).toEqual([
+    ['queue-retry-button', 'ready'],
+    ['queue-retry-button', 'failed'],
+  ])
 })
 
 it('records a failed question preflight without exposing its thread or answer', async () => {
