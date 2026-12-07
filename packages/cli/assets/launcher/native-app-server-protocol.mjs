@@ -165,6 +165,8 @@ const write = createNativeIntermediaryWriter({
   rejected: message => turnDiagnostics.rejected(message),
   queueGate,
   nativeStream: () => nativeTransport.stdin,
+  captureNativeRoute: threadId => nativeTransport.captureRemoteRoute(threadId),
+  writeBoundNative: (frame, route, issued, callback) => nativeTransport.writeBound(frame, route, issued, callback),
   fence: logicalWriteFence,
   initializing: message => {
     initializeRequestId = message.id
@@ -553,6 +555,10 @@ async function forwardPrepared(line, tracking) {
     try {
       await forwardNative(forwarded === message ? line : forwarded, undefined, undefined, directSteer)
     } catch (error) {
+      if (error?.code === 'NATIVE_ROUTE_CHANGED' && error.nativeNotWritten) {
+        await write(process.stdout, { id: message.id, error: nativeAdmissionError('CX-SEND-PROVIDER') })
+        return
+      }
       const executionError = nativeExecutionForwardError(error)
       if (executionError) {
         await write(process.stdout, { id: message.id, error: executionError })

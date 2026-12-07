@@ -113,7 +113,8 @@ export async function dispatchNativeQueue(message, ports) {
     attempted = true
     await ports.forwardNative(JSON.stringify(message), gate)
     return true
-  } catch {
+  } catch (error) {
+    if (error?.nativeNotWritten) attempted = false
     if (attempted) await ports.tracking.uncertain()
     ports.desktopCalls.delete(message.id)
     let releaseUncertain = false

@@ -40,7 +40,9 @@ export async function forwardWithExecutionLease(chatControl, writeNative, run) {
           }
         })
       } catch (error) {
-        if (rejectedBeforeWrite || error?.code === 'DELEGATED_SEND_NOT_WRITTEN') dispatched = false
+        if (rejectedBeforeWrite || error?.nativeNotWritten || error?.code === 'DELEGATED_SEND_NOT_WRITTEN') {
+          dispatched = false
+        }
         if (rejectedBeforeWrite) {
           error.code = error.message === 'EXECUTION_STATE_UNCONFIRMED'
             ? 'EXECUTION_STATE_UNCONFIRMED_NOT_WRITTEN'
