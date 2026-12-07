@@ -74,7 +74,9 @@ export async function prepareNativeQueueBinding(input: NativeQueueBindInput, ste
     ? JSON.stringify(['cordisx-queue-local-images-v1', header, enriched.imagePaths])
     : header
   const [payloadDigest, textDigest, contextDigest] = await Promise.all([
-    nativeQueuePayloadDigest(input.text, input.context, input.metadata),
+    nativeQueuePayloadDigest(input.text, input.context, input.metadata, {
+      boundExistingProject: execution !== undefined && input.threadId.length > 0,
+    }),
     nativeQueueTextDigest(input.text),
     nativeQueueContextDigest(context?.additionalContext, kind, execution, annotations, enrichment),
   ])

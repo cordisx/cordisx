@@ -229,12 +229,15 @@ async function retryQueueOwned(request: unknown, mode: unknown, thread: unknown,
   if (decision.queueKind !== kind || typeof decision.queueAdmission !== 'string') {
     throw new Error('Queued message retry unavailable')
   }
+  // A failed original Send can leave its spent operation token on Desktop's
+  // row. This click has a fresh row admission; never replay the old token.
+  const { __cordisxOperationToken: _previousOperation, ...retryContext } = context as Record<string, unknown>
   const ticket = await bindQueue({
     threadId: thread,
     queueId: rowId,
     text: row.text,
     context: {
-      ...context as Record<string, unknown>,
+      ...retryContext,
       __cordisxQueueAdmission: decision.queueAdmission,
       __cordisxQueueKind: kind,
     },
@@ -247,7 +250,11 @@ async function retryQueueOwned(request: unknown, mode: unknown, thread: unknown,
   if (!ticket || !unchanged()) throw new Error('Queued message retry unavailable')
   return {
     ...value,
-    message: { ...row, responsesapiClientMetadata: { ...cleanMetadata, 'cordisx.queue_intent': ticket } },
+    message: {
+      ...row,
+      context: retryContext,
+      responsesapiClientMetadata: { ...cleanMetadata, 'cordisx.queue_intent': ticket },
+    },
   }
 }
 

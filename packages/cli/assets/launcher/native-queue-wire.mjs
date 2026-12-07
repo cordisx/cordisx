@@ -178,10 +178,14 @@ export function validNativeQueueTurn(message, providerModel) {
       continue
     }
     if (execution !== undefined) {
-      if (key === 'environments' || key === 'collaborationMode' || key === 'permissions') continue
+      if (key === 'environments' || key === 'collaborationMode' || key === 'permissions' || key === 'serviceTier') {
+        continue
+      }
       if (key === 'turnTrigger' && value === 'composer') continue
-      if (key === 'approvalPolicy' && value === 'never') continue
-      if (key === 'approvalsReviewer' && value === 'user') continue
+      if (params.permissions === ':danger-full-access') {
+        if (key === 'approvalPolicy' && value === 'never') continue
+        if (key === 'approvalsReviewer' && value === 'user') continue
+      }
       if (key === 'multiAgentMode' && value === 'explicitRequestOnly') continue
       if (key === 'summary' && value === 'detailed') continue
       if (key === 'personality' && value === 'pragmatic') continue

@@ -138,11 +138,17 @@ it('reauthorizes an explicitly retried unmarked row against its exact thread and
       conversationId: 'thread',
       queueModeOverride: 'send-now',
       options: {},
-      message: { id: 'row', text: 'test', context: { fileAttachments: [{ path: '/synthetic.png' }] } },
+      message: {
+        id: 'row',
+        text: 'test',
+        context: { fileAttachments: [{ path: '/synthetic.png' }], __cordisxOperationToken: 'old-operation' },
+      },
     }
     const result = await page.__cordisxNativeQueueRetry(request, 'start', 'thread', 'row')
     expect(result.message.responsesapiClientMetadata['cordisx.queue_intent']).toBe('new-queue-ticket')
     expect(request.message).not.toHaveProperty('responsesapiClientMetadata')
+    expect(result.message.context).not.toHaveProperty('__cordisxOperationToken')
+    expect(request.message.context.__cordisxOperationToken).toBe('old-operation')
     expect(bind).toHaveBeenCalledWith(
       expect.objectContaining({
         threadId: 'thread',
