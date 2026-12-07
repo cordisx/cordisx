@@ -12,6 +12,8 @@ it('publishes only owner-selected source graphs and retires replaced or discarde
   const entry = path.resolve('tests/fixtures/send-confetti-plugin/src/send-confetti.ts')
   const development = new WebDevelopmentGeneration({
     pluginId: 'send-confetti',
+    profileId: 'test',
+    ownerGeneration: 'owner',
     entry,
     graphRoot,
     server,
@@ -46,6 +48,8 @@ it('does not give a selected source another plugin identity', async () => {
   const server = await startPluginGenerationArtifactServer()
   const development = new WebDevelopmentGeneration({
     pluginId: 'other-plugin',
+    profileId: 'test',
+    ownerGeneration: 'owner',
     entry: path.resolve('tests/fixtures/send-confetti-plugin/src/send-confetti.ts'),
     graphRoot,
     server,

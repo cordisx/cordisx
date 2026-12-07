@@ -4,6 +4,14 @@ import path from 'node:path'
 import { buildLocalDevelopmentPlugin, type LocalDevelopmentBuild } from './development.js'
 import type { PluginGenerationArtifactServer, PluginGenerationGraphLease } from './plugin-generation-artifact-server.js'
 
+function freezeValue<T>(value: T): T {
+  if (value && typeof value === 'object' && !Object.isFrozen(value)) {
+    for (const child of Object.values(value)) freezeValue(child)
+    Object.freeze(value)
+  }
+  return value
+}
+
 /** A private, owner-created candidate. Neither this object nor its source path is a browser credential. */
 export interface WebDevelopmentCandidate {
   readonly build: LocalDevelopmentBuild
@@ -26,13 +34,17 @@ export class WebDevelopmentGeneration {
     private readonly input: {
       readonly pluginId: string
       readonly entry: string
+      readonly profileId: string
+      readonly ownerGeneration: string
       /** A private, owner-created directory dedicated to this launcher session. */
       readonly graphRoot: string
       readonly server: PluginGenerationArtifactServer
       readonly isOwnerCurrent: () => boolean
     },
   ) {
-    if (!path.isAbsolute(input.entry) || !path.isAbsolute(input.graphRoot)) {
+    if (
+      !path.isAbsolute(input.entry) || !path.isAbsolute(input.graphRoot) || !input.profileId || !input.ownerGeneration
+    ) {
       throw new Error('web-development-path-invalid')
     }
   }
@@ -80,7 +92,8 @@ export class WebDevelopmentGeneration {
         lease.retire()
         throw new Error('web-development-unavailable')
       }
-      const candidate = Object.freeze({ build, lease, generation })
+      const immutableBuild = Object.freeze({ ...build, manifest: freezeValue(structuredClone(build.manifest)) })
+      const candidate = Object.freeze({ build: immutableBuild, lease, generation })
       this.pending = candidate
       return candidate
     } finally {
@@ -106,6 +119,13 @@ export class WebDevelopmentGeneration {
 
   isCurrent(candidate: WebDevelopmentCandidate): boolean {
     return this.current() && this.active === candidate && this.input.server.isActiveLease(candidate.lease)
+  }
+
+  acceptsContext(
+    context: { readonly profileId: string; readonly ownerGeneration: string; readonly signal: AbortSignal },
+  ): boolean {
+    return this.current() && !context.signal.aborted && context.profileId === this.input.profileId
+      && context.ownerGeneration === this.input.ownerGeneration
   }
 
   close(): void {
