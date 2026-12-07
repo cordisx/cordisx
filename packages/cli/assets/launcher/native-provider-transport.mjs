@@ -290,7 +290,9 @@ export function createNativeProviderTransport(
       if (id && id !== 'openai' && table?.wire_api === 'responses') connection = await workerFor(id)
       else if (id === 'openai') connection = primary
     }
-    if (disposed || connection.closed) throw new Error('Native provider connection closed')
+    if (disposed || connection.closed) {
+      throw Object.assign(new Error('Native provider connection closed'), { nativeNotWritten: true })
+    }
     checkBound(message, expected)
     if (message.id !== undefined && message.method !== undefined) {
       connection.pending.set(key(message.id), { id: message.id, method: message.method, threadId: params?.threadId })
