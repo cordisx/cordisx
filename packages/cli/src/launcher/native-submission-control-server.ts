@@ -1,4 +1,5 @@
 import { inspectNativeMessageRoute } from './native-message-discovery.js'
+import { createNativeDirectScopes, nativeSubmissionScopeResult } from './native-submission-scope-rpc.js'
 import { NativeDelegatedCalls } from './native-delegated-tool-call.js'
 import type { NativeUnmarkedProviderGuard } from './native-remote-provider-source.js'
 import { bindDiagnostic, diagnosticError } from '../diagnostics/context.js'
@@ -73,8 +74,7 @@ export async function startNativeSubmissionControlServer(
   let taskRouting: NativeAgentTaskRouting | undefined
   let chatExecution: ChatExecutionPreferences | undefined
   let remoteChatExecution: ((value: Record<string, unknown>) => Promise<unknown>) | undefined
-  let directSteerScope: Parameters<NativeSubmissionControlServer['bindDirectSteerScope']>[0] | undefined
-  let directStartScope: Parameters<NativeSubmissionControlServer['bindDirectStartScope']>[0] | undefined
+  const directScopes = createNativeDirectScopes()
   let logicalHistory: ((params: unknown) => Promise<unknown>) | undefined
   let logicalTurns: DesktopLogicalTurnAuthority | undefined
   const approvalListeners = new Set<(event: Record<string, unknown>) => void>()
@@ -440,7 +440,7 @@ export async function startNativeSubmissionControlServer(
       }
       if (
         value.type === 'unmarked-provider' || value.type === 'delegated-scope' || value.type === 'direct-steer-scope'
-        || value.type === 'direct-start-scope'
+        || value.type === 'direct-start-scope' || value.type === 'direct-target-scope'
       ) {
         if (
           !authenticated || value.type !== 'unmarked-provider' && !peerReady || active >= 32
@@ -452,44 +452,16 @@ export async function startNativeSubmissionControlServer(
         active++
         activeIds.add(value.id)
         try {
-          let allowed: boolean | string | undefined =
-            value.type === 'direct-steer-scope' || value.type === 'direct-start-scope'
-              ? valid(value.threadId, 512) && valid(value.providerId, 128)
-                && (value.model === undefined || valid(value.model, 512))
-                && valid(value.turn, 512)
-                && await (value.type === 'direct-start-scope' ? directStartScope : directSteerScope)?.({
-                  threadId: String(value.threadId),
-                  providerId: String(value.providerId),
-                  ...(value.model === undefined ? {} : { model: String(value.model) }),
-                  turn: String(value.turn),
-                })
-              : value.type === 'delegated-scope'
-              ? valid(value.threadId, 512) && valid(value.providerId, 128)
-                && valid(value.source, 512) && valid(value.turn, 512)
-                && (value.checkRef === undefined || delegatedCalls.current(value))
-                && (value.model === undefined || valid(value.model, 512))
-                && await delegatedScope?.({
-                  threadId: String(value.threadId),
-                  providerId: String(value.providerId),
-                  source: String(value.source),
-                  turn: String(value.turn),
-                  ...(value.model === undefined ? {} : { model: String(value.model) }),
-                })
-              : await unmarkedGuard?.({
-                ...(typeof value.threadId === 'string' ? { threadId: value.threadId } : {}),
-                ...(typeof value.providerId === 'string' ? { providerId: value.providerId } : {}),
-              }) ?? true
-          if (value.type === 'unmarked-provider' && allowed === true && value.hasImage === true) {
-            const imageAllowed = await unmarkedImageGuard?.({
-              ...(typeof value.threadId === 'string' ? { threadId: value.threadId } : {}),
-              ...(typeof value.providerId === 'string' ? { providerId: value.providerId } : {}),
-              ...(typeof value.model === 'string' ? { model: value.model } : {}),
-            }) ?? false
-            if (!imageAllowed) allowed = 'image-unavailable'
-          }
-          const current = value.type !== 'delegated-scope' || value.checkRef === undefined
-            || delegatedCalls.current(value)
-          await write(socket, { id: value.id, ok: true, value: current && allowed })
+          const allowed = await nativeSubmissionScopeResult(value, {
+            directTarget: directScopes.target,
+            directStart: directScopes.start,
+            directSteer: directScopes.steer,
+            delegated: delegatedScope,
+            unmarked: unmarkedGuard,
+            image: unmarkedImageGuard,
+            current: scope => delegatedCalls.current(scope),
+          })
+          await write(socket, { id: value.id, ok: true, value: allowed })
         } catch {
           await write(socket, { id: value.id, ok: true, value: 'provider-unavailable' })
         } finally {
@@ -974,14 +946,9 @@ export async function startNativeSubmissionControlServer(
       if (delegatedScope) throw new Error('Delegated scope already bound')
       delegatedScope = check
     },
-    bindDirectSteerScope(check: Parameters<NativeSubmissionControlServer['bindDirectSteerScope']>[0]) {
-      if (directSteerScope) throw new Error('Direct steer scope already bound')
-      directSteerScope = check
-    },
-    bindDirectStartScope(check: Parameters<NativeSubmissionControlServer['bindDirectStartScope']>[0]) {
-      if (directStartScope) throw new Error('Direct start scope already bound')
-      directStartScope = check
-    },
+    bindDirectSteerScope: directScopes.bindSteer,
+    bindDirectStartScope: directScopes.bindStart,
+    bindDirectTargetScope: directScopes.bindTarget,
     bindUnmarkedProviderGuard(value: NativeUnmarkedProviderGuard) {
       unmarkedGuard = value
     },

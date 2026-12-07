@@ -7,7 +7,7 @@ type Input = Pick<QueueInputs, 'attachedCodexMessages' | 'source'> & {
   remote: Pick<QueueInputs['remote'], 'queueOwner' | 'matchesOwner'>
   control:
     & Pick<QueueInputs['control'], 'bindDelegatedScope'>
-    & Partial<Pick<QueueInputs['control'], 'bindDirectSteerScope' | 'bindDirectStartScope'>>
+    & Partial<Pick<QueueInputs['control'], 'bindDirectSteerScope' | 'bindDirectStartScope' | 'bindDirectTargetScope'>>
   controller: Pick<QueueInputs['controller'], 'boundRemoteIdentity' | 'borrowRemoteQueueLease'>
 }
 /** Observe a lease for an already attached target. This read cannot prepare a credential or authorize a turn. */
@@ -56,5 +56,13 @@ export function bindDelegatedProviderStamp(input: Input) {
   input.control.bindDirectSteerScope?.(value => stamp({ ...value, source: value.threadId, direct: true }))
   input.control.bindDirectStartScope?.(value =>
     stamp({ ...value, source: value.threadId, direct: true, starting: true })
+  )
+  // The authenticated Desktop stdin is the entry; this checks only whether its
+  // target belongs to the current owner and is outside Channel ownership.
+  input.control.bindDirectTargetScope?.(async ({ threadId, turn }) =>
+    await input.attachedCodexMessages?.(
+      { source: threadId, target: threadId, turn, kind: 'desktop-direct' },
+      remote.matchesOwner,
+    ) === true
   )
 }

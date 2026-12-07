@@ -76,6 +76,7 @@ export interface NativeSubmissionControlServer {
       input: { threadId: string; providerId: string; model?: string; turn: string },
     ) => Promise<string | undefined>,
   ): void
+  bindDirectTargetScope?(check: (input: { threadId: string; turn: string }) => Promise<boolean>): void
   bindUnmarkedProviderGuard(guard: NativeUnmarkedProviderGuard): void
   bindUnmarkedImageGuard(
     guard: (input: { threadId?: string; providerId?: string; model?: string }) => Promise<boolean>,

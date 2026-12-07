@@ -1,4 +1,6 @@
 import { NativeDelegationEvidence } from './native-delegation-evidence.mjs'
+import { prebindDesktopTarget } from './native-direct-prebind.mjs'
+import { recoverUnloadedTurn } from './native-unloaded-turn-recovery.mjs'
 import { prepareDirectDesktopSteer, settleDirectDesktopSteer } from './native-direct-steer.mjs'
 import { prepareDirectDesktopStart, settleDirectDesktopStart } from './native-direct-start.mjs'
 import { nativeImageRequestInfo } from './native-image-wire.mjs'
@@ -98,6 +100,7 @@ const switchReconciliations = new NativeRequestTracker()
 let lifecycleUncertain = false
 const recoveringTurns = new Set()
 const cancelledRecovery = new Set()
+const desktopPrebindings = new Map()
 const switching = new Set()
 const delegationEvidence = new NativeDelegationEvidence({
   nativeCall,
@@ -313,7 +316,52 @@ process.on('SIGINT', stop)
 const forward = createNativeExecutionForward(chatControl, nativeTransport.stdin, write, forwardPrepared)
 async function forwardPrepared(line, tracking) {
   if (closed) return
+  let incoming
+  try {
+    incoming = JSON.parse(line)
+  } catch { /* Native parser handles malformed input. */ }
+  const incomingParams = object(incoming?.params)
+  const queueIntent = object(incomingParams?.responsesapiClientMetadata)?.['cordisx.queue_intent']
+  const incomingConfig = object(incomingParams?.config)
+  let prebound
+  if (
+    incoming?.method === 'turn/start' && typeof incomingParams?.threadId === 'string'
+    && nativeTransport.captureThreadRoute(incomingParams.threadId).unbound === true
+    && incomingParams.toolOutput === undefined && queueIntent === undefined
+    && !Object.hasOwn(incomingConfig ?? {}, marker)
+  ) {
+    const threadId = incomingParams.threadId
+    let pending = desktopPrebindings.get(threadId)
+    if (!pending) {
+      pending = prebindDesktopTarget(incoming, {
+        nativeCall,
+        controlCall,
+        busy: id => recoveringTurns.has(id) || switching.has(id) || lifecyclePending(id),
+        begin: id => recoveringTurns.add(id),
+        end: id => {
+          recoveringTurns.delete(id)
+          cancelledRecovery.delete(id)
+        },
+        cancelled: id => cancelledRecovery.has(id),
+        route: (id, providerId) => nativeTransport.remoteThreadGeneration(id, providerId),
+        targetAllowed: async id =>
+          await controlCall('direct-target-scope', {
+            threadId: id,
+            turn: `direct-start:${String(incoming.id)}`,
+          }) === true,
+      })
+      desktopPrebindings.set(threadId, pending)
+      void pending.finally(() => {
+        if (desktopPrebindings.get(threadId) === pending) desktopPrebindings.delete(threadId)
+      })
+    }
+    prebound = await pending
+  }
   const { expectedRoute, forwardNative } = nativeFrameRoute.bindIncomingNativeRoute(line, nativeTransport, tracking)
+  if (prebound && nativeTransport.remoteThreadGeneration(prebound.threadId, prebound.providerId) !== prebound.route) {
+    await write(process.stdout, { id: incoming.id, error: nativeAdmissionError('CX-SEND-PROVIDER') })
+    return
+  }
   const observed = await prepareObservedForward(line, {
     forwardNative,
     tracking,
@@ -742,92 +790,14 @@ async function recoverResume(id, params, providerId, failureLine) {
   }
 }
 
-// A persisted history can exist after its executable session has been unloaded.
-// Replay only the exact missing-thread rejection, never a timeout or failed turn.
-async function recoverUnloadedTurn(id, params, failureLine, expectedProvider) {
-  const threadId = params.threadId
-  if (recoveringTurns.has(threadId) || switching.has(threadId) || lifecyclePending(threadId)) {
-    await write(process.stdout, failureLine)
-    return
-  }
-  recoveringTurns.add(threadId)
-  let resumeToken
-  let committed = false
-  let replayAttempted = false
-  try {
-    const read = await nativeCall('thread/read', { threadId, includeTurns: false })
-    const thread = object(read?.thread)
-    if (
-      thread?.id !== threadId
-      || !(expectedProvider === undefined ? ['notLoaded'] : ['idle', 'notLoaded', 'systemError']).includes(
-        thread.status?.type,
-      )
-      || typeof thread.modelProvider !== 'string' || thread.modelProvider === 'openai'
-      || (expectedProvider !== undefined && expectedProvider !== thread.modelProvider)
-      || typeof thread.model !== 'string' || thread.model === ''
-      || thread.ephemeral === true
-    ) throw new Error('Missing thread is not an unloaded managed session')
-    const prepared = await controlCall('resume', {
-      threadId,
-      providerId: thread.modelProvider,
-      model: thread.model,
-    })
-    if (prepared?.kind !== 'resume' || !validToken(prepared.resumeToken) || !object(prepared.configOverrides)) {
-      throw new Error('Managed recovery rejected')
-    }
-    resumeToken = prepared.resumeToken
-    if (expectedProvider !== undefined && thread.status.type !== 'notLoaded') {
-      await nativeCall('thread/unsubscribe', { threadId })
-    }
-    const resumed = await nativeCall('thread/resume', {
-      threadId,
-      modelProvider: thread.modelProvider,
-      model: thread.model,
-      config: prepared.configOverrides,
-      excludeTurns: true,
-    })
-    if (
-      resumed?.thread?.id !== threadId || resumed.modelProvider !== thread.modelProvider
-      || resumed.model !== thread.model || resumed.thread.status?.type !== 'idle'
-    ) throw new Error('Recovery did not acknowledge the same idle thread and provider')
-    committed = await controlCall('resume-complete', { threadId, resumeToken, succeeded: true }) === true
-    if (!committed) throw new Error('Managed recovery completion rejected')
-    const current = await nativeCall('thread/read', { threadId, includeTurns: false })
-    if (
-      cancelledRecovery.has(threadId) || current?.thread?.id !== threadId
-      || current.thread.status?.type !== 'idle' || current.thread.modelProvider !== thread.modelProvider
-      || current.thread.model !== thread.model
-    ) {
-      throw new Error('Recovered thread changed before replay')
-    }
-    // The replay uses a private id but preserves all original parameters and
-    // native permission checks. Its result is delivered once under the original id.
-    replayAttempted = true
-    const result = await nativeCall('turn/start', params)
-    await write(process.stdout, { id, result })
-  } catch (error) {
-    if (resumeToken !== undefined && !committed) {
-      await controlCall('resume-complete', { threadId, resumeToken, succeeded: false }).catch(() => undefined)
-    }
-    // Once replay was attempted, the original missing-thread failure is no
-    // longer authoritative. Preserve a native rejection or report uncertainty
-    // rather than falsely telling Desktop that the message was never sent.
-    await write(
-      process.stdout,
-      replayAttempted
-        ? {
-          id,
-          error: error.nativeError ?? {
-            code: -32000,
-            message: 'Recovered turn result is unknown. Check thread history before retrying.',
-          },
-        }
-        : failureLine,
-    )
-  } finally {
-    recoveringTurns.delete(threadId)
-    cancelledRecovery.delete(threadId)
-  }
+const recoveryPorts = {
+  recoveringTurns,
+  switching,
+  lifecyclePending,
+  nativeCall,
+  controlCall,
+  cancelledRecovery,
+  writeDesktop: value => write(process.stdout, value),
 }
 
 observeNativeInput({
@@ -887,11 +857,11 @@ readLines(nativeTransport.stdout, line => {
   if (turnParams !== undefined) {
     const providerId = nativeProviderFailure(message)
     if (providerId !== undefined && providerId !== 'openai') {
-      void recoverUnloadedTurn(message.id, turnParams, line, providerId).catch(stop)
+      void recoverUnloadedTurn(message.id, turnParams, line, providerId, recoveryPorts).catch(stop)
       return
     }
     if (message.error?.code === -32600 && message.error.message === `thread not found: ${turnParams.threadId}`) {
-      void recoverUnloadedTurn(message.id, turnParams, line).catch(stop)
+      void recoverUnloadedTurn(message.id, turnParams, line, undefined, recoveryPorts).catch(stop)
       return
     }
   }
