@@ -10,6 +10,7 @@ import type { ManagerPermissionProofAuthority } from './manager-permission-proof
 import type { DesktopConfigurationReservation } from '../launcher/desktop-configuration-reservation.js'
 import type { createCertifiedWebSigner } from './certified-web-signer.js'
 import type { DesktopConfigProjector } from './desktop-manager-config-eligibility.js'
+import type { WebDevelopmentCandidate, WebDevelopmentGeneration } from '../launcher/web-development-generation.js'
 import type {
   ServiceRendererConfiguredChannelInput as ConfiguredChannel,
   ServiceRendererSnapshot as Snapshot,
@@ -22,6 +23,8 @@ export interface ServiceRendererBootstrapOptions {
   readonly appId: string
   readonly profileId: string
   readonly generation: string
+  /** Launcher-owned source generation; never accepted from a renderer or plugin. */
+  readonly webDevelopment?: { readonly owner: WebDevelopmentGeneration; readonly candidate: WebDevelopmentCandidate }
   readonly certifiedWebSigner?: ReturnType<typeof createCertifiedWebSigner>
   /** Exact Host-only startup input selected by this owner before launching managed services. */
   readonly ownerStartupConfig?: HomeConfigProfile['managedServiceStartupConfig']

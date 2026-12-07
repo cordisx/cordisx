@@ -17,6 +17,8 @@ export async function captureWebDevelopmentRuntime(input: {
   readonly candidate: WebDevelopmentCandidate
   readonly context: ManagerRendererChannelContext
   readonly principal: { readonly pluginId: string; readonly source: string; readonly moduleGeneration: string }
+  /** Previously selected profile identity, supplied only by the owner for denial continuity. */
+  readonly dataSource?: string
   readonly request: ServiceTaskRequest
   readonly current: () => boolean
   readonly loadPolicies: () => Promise<readonly CordisXPersistedPermissionPolicyRecord[]>
@@ -40,6 +42,16 @@ export async function captureWebDevelopmentRuntime(input: {
     ) return undefined
     const snapshot = structuredClone(await input.loadPolicies())
     if (!current()) return undefined
+    const previousKey = input.dataSource === undefined ? undefined : persistedPermissionRecordKey({
+      ...record,
+      key: { ...record.key, identity: { ...record.key.identity, source: input.dataSource } },
+    })
+    if (
+      previousKey !== undefined
+      && snapshot.some(policy =>
+        policy.policy === 'deny-persistent' && persistedPermissionRecordKey(policy) === previousKey
+      )
+    ) return undefined
     const matching = snapshot.filter(policy =>
       persistedPermissionRecordKey(policy) === persistedPermissionRecordKey(record)
     )

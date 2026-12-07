@@ -67,6 +67,7 @@ export class WebDevelopmentGeneration {
     if (!this.current() || this.preparing || this.pending) throw new Error('web-development-unavailable')
     this.preparing = true
     let closeUnownedWatchers: (() => void) | undefined
+    let unownedLease: PluginGenerationGraphLease | undefined
     try {
       // Reject a build that changed while its graph was assembled. Rebuilding
       // also covers changes to dependencies discovered during the first build.
@@ -137,6 +138,7 @@ export class WebDevelopmentGeneration {
         for (const watcher of watchers) watcher.close()
         throw error
       }
+      unownedLease = lease
       if (!this.current()) {
         lease.retire()
         for (const watcher of watchers) watcher.close()
@@ -151,6 +153,7 @@ export class WebDevelopmentGeneration {
         stale: () => changed,
       })
       closeUnownedWatchers = undefined
+      unownedLease = undefined
       // A source change during staging invalidates this candidate before publication.
       if (changed) {
         this.watchers.get(candidate)?.close()
@@ -166,6 +169,7 @@ export class WebDevelopmentGeneration {
       return candidate
     } finally {
       closeUnownedWatchers?.()
+      unownedLease?.retire()
       this.preparing = false
     }
   }

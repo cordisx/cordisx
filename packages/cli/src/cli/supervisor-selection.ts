@@ -13,6 +13,18 @@ import type { CordisXManagedInvocation } from './parse.js'
 import { resolveProfileSelection } from './profiles.js'
 import type { CordisXCliRuntime } from './run-support.js'
 
+/** Launcher-only values cannot be inherited from an arbitrary parent process. */
+export function supervisorLaunchEnvironment(environment: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+  const {
+    CORDISX_DOCK_ENTRY: _dockEntry,
+    CORDISX_DOCK_RECORD: _dockRecord,
+    CORDISX_SUPERVISOR_CLIENT: _supervisorClient,
+    CORDISX_WEB_DEVELOPMENT_CONFIG: _webDevelopmentConfig,
+    ...safe
+  } = environment
+  return safe
+}
+
 export function sameClientSelection(
   left: Awaited<ReturnType<typeof selectionFor>>,
   right: Awaited<ReturnType<typeof selectionFor>>,

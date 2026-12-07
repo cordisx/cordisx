@@ -78,6 +78,8 @@ export interface CordisXManagedInvocation {
   readonly thread?: string
   readonly recoverStartup?: true
   readonly createShortcut?: true
+  /** Explicit local-source development composition for a new Web service owner. */
+  readonly webDevelopmentConfig?: string
 }
 
 export interface CordisXSetupInvocation {
@@ -163,6 +165,7 @@ type ValueOptionName =
   | 'service'
   | 'model'
   | 'thread'
+  | 'webDevelopmentConfig'
 type ParsedOptionName = BooleanOptionName | ValueOptionName
 
 interface ParsedOptions {
@@ -187,6 +190,7 @@ interface ParsedOptions {
   debugPort?: number
   configPath?: string
   workScopeGuard?: string
+  webDevelopmentConfig?: string
 }
 
 const BOOLEAN_OPTIONS = new Map<string, BooleanOptionName>([
@@ -205,6 +209,7 @@ const BOOLEAN_OPTIONS = new Map<string, BooleanOptionName>([
 ])
 
 const VALUE_OPTIONS = new Map<string, ValueOptionName>([
+  ['--web-dev-config', 'webDevelopmentConfig'],
   ['--data', 'dataMode'],
   ['--profile-dir', 'profileDir'],
   ['--executable', 'executable'],
@@ -430,6 +435,7 @@ function assertNoOptions(options: ParsedOptions, action: 'app' | 'setup' | 'conf
     options.configPath !== undefined && '--config',
     options.workScopeGuard !== undefined && '--work-scope-guard',
     options.thread !== undefined && '--thread',
+    options.webDevelopmentConfig !== undefined && '--web-dev-config',
   ].find((value): value is string => typeof value === 'string')
   if (supplied !== undefined) {
     if (supplied === '--config') {
@@ -608,6 +614,9 @@ export function parseCordisXCli(argv: readonly string[]): CordisXCliInvocation {
   // The bare command (including its optional app/profile) is intentionally the
   // idempotent background default. `run` is the foreground escape hatch.
   const action: CordisXCliAction = hasCommandPrefix ? first as CordisXCliAction : 'start'
+  if (options.webDevelopmentConfig !== undefined && (action !== 'start' || !mode.service)) {
+    throw new CordisXCliParseError('unsupported-option', '--web-dev-config requires start --mode service')
+  }
   if (options.dryRun && (action === 'restart' || action === 'stop')) {
     throw new CordisXCliParseError('unsupported-option', '--dry-run does not support restart or stop')
   }
@@ -785,5 +794,6 @@ export function parseCordisXCli(argv: readonly string[]): CordisXCliInvocation {
     ...(options.thread === undefined ? {} : { thread: options.thread }),
     ...(options.recoverStartup ? { recoverStartup: true as const } : {}),
     ...(options.createShortcut ? { createShortcut: true as const } : {}),
+    ...(options.webDevelopmentConfig === undefined ? {} : { webDevelopmentConfig: options.webDevelopmentConfig }),
   }
 }
