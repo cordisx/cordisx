@@ -615,7 +615,12 @@ export class CodexDesktopNativeModelProviderTransport implements ProviderSelecti
     const reasoning = control === undefined || model === undefined || this.state.modelProvider === undefined
       ? undefined
       : this.reasoning.target({ providerId: this.state.modelProvider, model }, control)
-    const reasoningEfforts = reasoning?.catalogBacked ? reasoning.efforts : control?.reasoningEfforts
+    // The selector can display the current native model's options when its
+    // provider catalog omits reasoning metadata. Accept the same options here;
+    // never borrow them for a different native model or override a catalog list.
+    const reasoningEfforts = reasoning?.catalogBacked && (reasoning.efforts.length > 0 || control?.model !== model)
+      ? reasoning.efforts
+      : control?.reasoningEfforts
     if (
       control === undefined || model === undefined || previousReasoningEffort === undefined
       || !reasoningEfforts?.includes(reasoningEffort)
