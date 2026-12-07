@@ -1,3 +1,4 @@
+import { ChatExecutionSettlements } from './chat-execution-settlements.js'
 import { randomUUID } from 'node:crypto'
 import { isDeepStrictEqual } from 'node:util'
 import { mkdir, rename, rm, writeFile } from 'node:fs/promises'
@@ -93,7 +94,7 @@ export class ChatExecutionPreferences {
   private readonly configurationLeases = new Map<string, (outcome: 'accepted' | 'rejected' | 'abandoned') => void>()
   private readonly queueDispatchPins = new Map<string, string>()
   private readonly queueDispatchLeases = new Map<string, () => Promise<void>>()
-  private readonly settlingCaptures = new Set<string>()
+  private readonly settlingCaptures = new ChatExecutionSettlements()
   private reservationPreparations = 0
   private readonly records: Document = { schema: 'cordisx.chat-execution-preferences/v1', records: {} }
   private tail: Promise<void> = Promise.resolve()
@@ -576,65 +577,61 @@ export class ChatExecutionPreferences {
   }
   async complete(captureId: string, accepted: boolean, value: unknown) {
     this.dispatchJournal.assertCanSettle(captureId, this.settlingCaptures.has(captureId))
-    const release = this.configurationLeases.get(captureId)
-    this.settlingCaptures.add(captureId)
-    let outcome: 'accepted' | 'rejected' = accepted ? 'accepted' : 'rejected'
-    const capture = this.captures.get(captureId)
-    try {
-      const creation = capture?.method === 'thread/start'
-      const resultThread = object(object(value).thread).id
-      await this.completeOwned(captureId, accepted, value)
-      if (creation && accepted && (typeof resultThread !== 'string' || !identity(resultThread))) {
-        await this.dispatchJournal.uncertainCreation(captureId)
-      } else {
-        if (this.dispatchJournal.owns(captureId) && (!creation || accepted)) {
-          await syncChatExecutionStore(this.input.file)
-        }
-        await this.dispatchJournal.remove(captureId)
+    return await this.settlingCaptures.run(captureId, async () => {
+      const release = this.configurationLeases.get(captureId)
+      let outcome: 'accepted' | 'rejected' = accepted ? 'accepted' : 'rejected'
+      const capture = this.captures.get(captureId)
+      try {
+        const creation = capture?.method === 'thread/start'
+        const resultThread = object(object(value).thread).id
+        await this.completeOwned(captureId, accepted, value)
+        const identifiedThread = typeof resultThread === 'string' && identity(resultThread)
+        await this.dispatchJournal.settleCompleted(captureId, creation, accepted, identifiedThread)
+        this.captures.delete(captureId)
+      } catch (error) {
+        outcome = 'rejected'
+        this.dispatchJournal.noteUncertain(captureId, capture?.threadId, this.unresolvedDispatchThreads)
+        if (this.dispatchJournal.owns(captureId)) await this.dispatchJournal.uncertainCreation(captureId)
+        throw error
+      } finally {
+        await this.unpinQueueDispatch(captureId)
+        this.configurationLeases.delete(captureId)
+        release?.(outcome)
       }
-      this.captures.delete(captureId)
-    } catch (error) {
-      outcome = 'rejected'
-      this.dispatchJournal.noteUncertain(captureId, capture?.threadId, this.unresolvedDispatchThreads)
-      if (this.dispatchJournal.owns(captureId)) await this.dispatchJournal.uncertainCreation(captureId)
-      throw error
-    } finally {
-      await this.unpinQueueDispatch(captureId)
-      this.configurationLeases.delete(captureId)
-      this.settlingCaptures.delete(captureId)
-      release?.(outcome)
-    }
+    })
   }
   async abandon(captureId: string) {
     this.dispatchJournal.assertCanSettle(captureId, this.settlingCaptures.has(captureId))
-    await this.dispatchJournal.remove(captureId)
-    this.captures.delete(captureId)
-    await this.unpinQueueDispatch(captureId)
-    const release = this.configurationLeases.get(captureId)
-    this.configurationLeases.delete(captureId)
-    release?.('abandoned')
+    return await this.settlingCaptures.run(captureId, async () => {
+      await this.dispatchJournal.remove(captureId)
+      this.captures.delete(captureId)
+      await this.unpinQueueDispatch(captureId)
+      const release = this.configurationLeases.get(captureId)
+      this.configurationLeases.delete(captureId)
+      release?.('abandoned')
+    })
   }
   async uncertain(captureId: string) {
-    if (this.settlingCaptures.has(captureId)) throw new Error('EXECUTION_CAPTURE_BUSY')
-    const release = this.configurationLeases.get(captureId)
-    this.settlingCaptures.add(captureId)
-    try {
-      await settleUncertainExecution({
-        file: this.input.file,
-        captureId,
-        capture: this.captures.get(captureId),
-        pinned: this.queueDispatchLeases.has(captureId),
-        journal: this.dispatchJournal,
-        onFailure: threadId => this.dispatchJournal.noteUncertain(captureId, threadId, this.unresolvedDispatchThreads),
-        persist: () => this.completeOwned(captureId, false, {}, true),
-      })
-      this.captures.delete(captureId)
-    } finally {
-      await this.unpinQueueDispatch(captureId)
-      this.configurationLeases.delete(captureId)
-      this.settlingCaptures.delete(captureId)
-      release?.('rejected')
-    }
+    return await this.settlingCaptures.run(captureId, async () => {
+      const release = this.configurationLeases.get(captureId)
+      try {
+        await settleUncertainExecution({
+          file: this.input.file,
+          captureId,
+          capture: this.captures.get(captureId),
+          pinned: this.queueDispatchLeases.has(captureId),
+          journal: this.dispatchJournal,
+          onFailure: threadId =>
+            this.dispatchJournal.noteUncertain(captureId, threadId, this.unresolvedDispatchThreads),
+          persist: () => this.completeOwned(captureId, false, {}, true),
+        })
+        this.captures.delete(captureId)
+      } finally {
+        await this.unpinQueueDispatch(captureId)
+        this.configurationLeases.delete(captureId)
+        release?.('rejected')
+      }
+    })
   }
   /** Fence a queued dispatch against execution-setting changes through its native write. */
   async pinQueueDispatch(captureId: string) {
@@ -985,7 +982,11 @@ export class ChatExecutionPreferences {
   }
   async close() {
     await this.tail
-    for (const id of this.captures.keys()) if (this.dispatchJournal.owns(id)) await this.uncertain(id)
+    await this.settlingCaptures.drain(
+      this.captures.keys(),
+      id => this.dispatchJournal.owns(id),
+      id => this.uncertain(id),
+    )
     this.queueDispatchPins.clear()
     for (const release of this.queueDispatchLeases.values()) await release()
     this.queueDispatchLeases.clear()

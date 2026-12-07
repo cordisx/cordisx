@@ -118,6 +118,14 @@ export class ChatExecutionDispatchJournal {
   owns(captureId: string) {
     return this.own.has(captureId) || this.ownCreations.has(captureId)
   }
+  async settleCompleted(id: string, creation: boolean, accepted: boolean, identifiedThread: boolean) {
+    if (creation && accepted && !identifiedThread) {
+      await this.uncertainCreation(id)
+      return
+    }
+    if (this.owns(id) && (!creation || accepted)) await syncChatExecutionStore(this.filePath)
+    await this.remove(id)
+  }
   assertCanSettle(captureId: string, busy: boolean) {
     if (busy || this.failed.has(captureId)) throw new Error('EXECUTION_CAPTURE_BUSY')
   }

@@ -40,6 +40,7 @@ import { createNativeProviderCredentialBroker } from './native-provider-credenti
 import { nativeManagedIdentityReader, nativeSubmissionCredentialBroker } from './native-submission-credentials.js'
 import { createNativeSubmissionController, type NativeSubmissionController } from './native-submission-controller.js'
 import { createNativeSubmissionCdpAuthority } from './native-submission-cdp-channel.js'
+import { closeNativeSubmissionResources } from './native-submission-close.js'
 import { startNativeSubmissionControlServer } from './native-submission-control-server.js'
 import { startNativeAgentModelsServer } from './native-agent-models.js'
 import { sessionTurnAuthority } from './session-turn-control.js'
@@ -187,50 +188,43 @@ export async function prepareNativeSubmissionBootstrap(
     closePromise ??= (async () => {
       lifetime.abort()
       options.signal?.removeEventListener('abort', abort)
-      await preparation.close()
-      const completed = await completion?.catch(() => undefined)
-      await externalAgentSessions?.close()
-      await completed?.channelSession?.close()
-      await modelApi?.close()
-      unsubscribeContext?.()
-      contextObserver?.dispose()
-      apiAgentCredentials.forEach(lease => lease.dispose())
-      apiAgentCredentials.clear()
-      await agentBridge?.close()
-      await chatConfiguration?.close()
-      await chatExecution?.close()
-      await agentModels.close()
-      sessionEvents.close()
-      await taskRouting?.close()
-      dynamic?.dispose()
-      nativeDiscovery?.dispose()
-      management?.close?.()
-      try {
-        try {
-          await remoteQueue?.close()
-        } finally {
-          await controller?.dispose()
-        }
-      } finally {
-        try {
-          await remote?.close()
-          terminalProviders?.close()
-          await credentials?.close()
-          await encryptedReplay?.close()
-        } finally {
-          try {
-            await managed?.close()
-          } finally {
-            try {
-              await control.close()
-            } finally {
-              await nativeEntry.close().finally(() => options.staticCatalog?.close()).finally(() =>
-                options.reviewCatalog?.close()
-              )
-            }
-          }
-        }
-      }
+      let completed: NativeSubmissionComposition | undefined
+      await closeNativeSubmissionResources([
+        () => preparation.close(),
+        async () => {
+          completed = await completion?.catch(() => undefined)
+        },
+        () => externalAgentSessions?.close(),
+        () => completed?.channelSession?.close(),
+        () => modelApi?.close(),
+        () => unsubscribeContext?.(),
+        () => contextObserver?.dispose(),
+        async () => {
+          const leases = [...apiAgentCredentials.values()]
+          apiAgentCredentials.clear()
+          await closeNativeSubmissionResources(leases.map(lease => () => lease.dispose()))
+        },
+        () => agentBridge?.close(),
+        () => chatConfiguration?.close(),
+        () => chatExecution?.close(),
+        () => agentModels.close(),
+        () => sessionEvents.close(),
+        () => taskRouting?.close(),
+        () => dynamic?.dispose(),
+        () => nativeDiscovery?.dispose(),
+        () => management?.close?.(),
+        () => remoteQueue?.close(),
+        () => controller?.dispose(),
+        () => remote?.close(),
+        () => terminalProviders?.close(),
+        () => credentials?.close(),
+        () => encryptedReplay?.close(),
+        () => managed?.close(),
+        () => control.close(),
+        () => nativeEntry.close(),
+        () => options.staticCatalog?.close(),
+        () => options.reviewCatalog?.close(),
+      ])
     })()
   const recovery = selectNativeRecovery(
     { ...process.env, ...options.environment },

@@ -149,6 +149,8 @@ be durably written, the native write is not performed. The Host journal's
 `unresolvedCreations()` method exposes payload-free status to diagnostics; it
 does not establish which thread was created or provide a public CLI command.
 
+When closing the native execution owner, the Host waits for pending disk writes to complete for each capture. Accepted results retain their turn identity. If no result can be confirmed, the Host stores an unknown outcome. If a storage failure occurs, the durable dispatch intent remains available for recovery. Subsequent shutdown steps still close the control socket, native CLI entry, and model bindings. Inspect the persisted outcome before considering a retry.
+
 When a focus-driven read starts during ordinary send preparation, the renderer
 waits up to two seconds for the read and checks the current selection with the
 Host. The original preparation permits one send if the thread, composer,

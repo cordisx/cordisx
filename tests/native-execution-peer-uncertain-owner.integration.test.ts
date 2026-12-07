@@ -17,13 +17,14 @@ it.each(['owner-unavailable', 'reply-lost'] as const)(
     await ensureHomeConfig(configPath)
     const preferences = await ChatExecutionPreferences.open({ file, configPath, appId: 'codex', profileId: 'default' })
     const source = spawn('/bin/sleep', ['30']), exited = once(source, 'exit')
-    let uncertainCalls = 0
+    let uncertainCalls = 0, persistedReplies = 0
     const call = vi.fn(async (value: Record<string, unknown>) => {
       if (value.type !== 'execution-uncertain') return await nativeExecutionControl(value, preferences)
       uncertainCalls++
       if (uncertainCalls === 1 && failure === 'owner-unavailable') throw new Error('synthetic owner unavailable')
       const result = await nativeExecutionControl(value, preferences)
       if (uncertainCalls === 1) throw new Error('synthetic lost reply')
+      persistedReplies++
       return result
     })
     const peer = createNativeExecutionPeerCaptures(call)
@@ -39,7 +40,8 @@ it.each(['owner-unavailable', 'reply-lost'] as const)(
       peer.disconnect()
       source.kill('SIGTERM')
       await exited
-      await vi.waitFor(() => expect(uncertainCalls).toBe(2), { timeout: 5_000 })
+      await vi.waitFor(() => expect(persistedReplies).toBe(1), { timeout: 5_000 })
+      expect(uncertainCalls).toBe(2)
       expect(preferences.read('local', 'synthetic-thread')).toMatchObject({ code: 'NATIVE_EFFECT_UNCERTAIN' })
       expect((preferences as any).dispatchJournal.owns(captureId)).toBe(false)
       expect(call.mock.calls.filter(([value]) => value.type === 'execution-queue-pin')).toHaveLength(1)

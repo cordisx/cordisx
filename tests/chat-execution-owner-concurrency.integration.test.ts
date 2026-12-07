@@ -10,6 +10,7 @@ import { expect, it, vi } from 'vitest'
 import { ensureHomeConfig } from '../packages/cli/src/config/home-config.js'
 import { ChatExecutionPreferences } from '../packages/cli/src/launcher/chat-execution-preferences.js'
 import { harness } from './fixtures/native-intermediary-harness.js'
+import { nativeUnmarkedImageAttemptAllowed } from '../packages/cli/src/launcher/native-image-capability.js'
 import { createOwnerAdapterNativeExecution } from '../packages/cli/src/cli/owner-adapter-native-execution.js'
 import { createAttachedExecutionControl } from '../packages/cli/src/cli/attached-execution-control.js'
 import { OwnerAdapterClient } from '../packages/cli/src/cli/owner-adapter-client.js'
@@ -297,6 +298,30 @@ it.skipIf(!process.env.CORDISX_SESSION_NATIVE_TEST_EXECUTABLE).each([
           : 'danger-full-access',
       }) as any
       const threadId = created.thread.id as string
+      const native = app.server
+      native.bindUnmarkedImageGuard(input =>
+        nativeUnmarkedImageAttemptAllowed(
+          async id => {
+            const read = await native.nativeRequest('thread/read', {
+              threadId: id,
+              includeTurns: false,
+            }) as typeof created
+            return read.thread
+          },
+          async () => [{
+            providerId: 'fixture',
+            pluginId: 'fixture',
+            defaultModelId: 'fixture-model',
+            models: [{
+              id: 'fixture-model',
+              label: 'Fixture',
+              aliases: [],
+              supportsImageInput: modalities?.includes('image') === true,
+            }],
+          }],
+          input,
+        )
+      )
       const reverse = mode === 'attached-bridged-reverse'
       await preferences.set(
         'local',
