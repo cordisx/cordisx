@@ -6,7 +6,7 @@ const blocked = () => Object.assign(new Error('Native continuation pending'), { 
 /** Serialize a checkpoint authorization with the owning profile until its native write completes. */
 export function createNativeIntermediaryWriter(input) {
   return async (stream, value, logicalLease, logicalSourceThreadId, beforeWrite) => {
-    if (stream.destroyed) throw new Error('Native transport is closed')
+    if (stream.destroyed) throw Object.assign(new Error('Native transport is closed'), { nativeNotWritten: true })
     const native = stream === input.nativeStream()
     let message, handoffLease, entered = false, writing = false
     try {
@@ -74,6 +74,7 @@ export function createNativeIntermediaryWriter(input) {
       })
     } catch (error) {
       // A guard failure occurred before the native stream saw the request.
+      if (native && !writing && error && typeof error === 'object') error.nativeNotWritten = true
       if (native && entered && !writing && message?.id !== undefined) {
         input.fence.complete({ id: message.id, error: { code: -32000 } })
       }

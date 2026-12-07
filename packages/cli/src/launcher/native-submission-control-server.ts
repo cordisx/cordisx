@@ -19,13 +19,14 @@ import { callLogicalHistory, unavailableLogicalHistory } from './desktop-logical
 import { nativeMarkedRequestRpc } from './native-marked-request-rpc.js'
 import type { ChatExecutionPreferences } from './chat-execution-preferences.js'
 import { nativeExecutionControl } from './native-execution-control.js'
+import { createNativeExecutionPeerCaptures } from './native-execution-peer-captures.js'
 import type { NativeManagedModelListRequest } from './native-managed-model-list.js'
 import { createDesktopLogicalHandoffControl } from './desktop-logical-handoff-control.js'
 import type { ChannelLogicalHandoffPermits } from './channel-logical-handoff-permits.js'
 import { MAX_LINE, processId, record, rejectionReason, requestId, TIMEOUT, valid } from './native-control-validation.js'
 import { callConfiguredProvider, type ConfiguredProviderPreparation } from './native-configured-recovery.js'
 import { nativeAccountBridge } from '../../assets/launcher/native-owner-account.mjs'
-import { createNativeSessionListeners } from './native-session-listeners.js'
+import { createNativeSessionListeners, dispatchNativePeerEvent } from './native-session-listeners.js'
 import { nativeQueueControl } from './native-queue-control.js'
 import type { NativeSubmissionControlServer } from './native-submission-control-contracts.js'
 export type { NativeSubmissionControlServer } from './native-submission-control-contracts.js'
@@ -199,6 +200,9 @@ export async function startNativeSubmissionControlServer(
   }
   const server = createServer(socket => {
     const peerRef = randomUUID()
+    const executionCaptures = createNativeExecutionPeerCaptures(value =>
+      remoteChatExecution ? remoteChatExecution(value) : nativeExecutionControl(value, chatExecution)
+    )
     if (closed || peer !== undefined) {
       diagnostic({
         event: 'native-control-peer-rejected',
@@ -213,6 +217,7 @@ export async function startNativeSubmissionControlServer(
     let fragments: string[] = []
     let fragmentBytes = 0
     let active = 0
+    let authenticating = false
     const activeIds = new Set<string>()
     const forkLeases = new Map<string, { threadId: string; timer: ReturnType<typeof setTimeout> }>()
     const authTimer = setTimeout(() => socket.destroy(), TIMEOUT)
@@ -220,6 +225,7 @@ export async function startNativeSubmissionControlServer(
     socket.on('error', () => socket.destroy())
     socket.on('close', () => {
       if (authenticated) void queueControl.disconnected().catch(() => undefined)
+      if (authenticated) executionCaptures.disconnect()
       diagnostic({ event: 'native-control-peer-closed', requestRef: peerRef, verified: authenticated, aborted: closed })
       clearTimeout(authTimer)
       for (const [resumeToken, lease] of forkLeases) {
@@ -248,19 +254,7 @@ export async function startNativeSubmissionControlServer(
       }
     })
     const handle = async (value: Record<string, unknown>): Promise<void> => {
-      if (value.type === 'native-session-event' || value.type === 'native-session-request-event') {
-        if (!authenticated) throw new Error('Control unavailable')
-        sessionListeners.dispatch(value)
-        return
-      }
-      if (value.type === 'continuation-event') {
-        if (!authenticated || !valid(value.method)) throw new Error('Control unavailable')
-        logicalTurns?.observe(value.method, value.params)
-        for (const listener of continuationListeners) {
-          try {
-            listener(value.method, value.params)
-          } catch {}
-        }
+      if (dispatchNativePeerEvent(value, authenticated, valid, sessionListeners, logicalTurns, continuationListeners)) {
         return
       }
       if (value.type === 'execution-observed') {
@@ -430,10 +424,11 @@ export async function startNativeSubmissionControlServer(
         active++
         activeIds.add(value.id)
         try {
-          const result = remoteChatExecution
-            ? await remoteChatExecution(value)
-            : await nativeExecutionControl(value, chatExecution)
-          await write(socket, { id: value.id, ok: true, value: result })
+          await executionCaptures.execute(value, async (result, markReplyAttempt) => {
+            if (socket.destroyed) throw new Error('Native intermediary unavailable')
+            markReplyAttempt()
+            await write(socket, { id: value.id, ok: true, value: result })
+          })
         } catch {
           await write(socket, { id: value.id, ok: false })
         } finally {
@@ -624,7 +619,10 @@ export async function startNativeSubmissionControlServer(
         return
       }
       if (value.type === 'hello') {
-        if (authenticated || value.nonce !== nonce) throw new Error('Invalid control authentication')
+        if (authenticated || authenticating || value.nonce !== nonce) throw new Error('Invalid control authentication')
+        authenticating = true
+        await executionCaptures.bind(processId(value.sourcePid), value.executionFenceVersion === 1)
+        if (socket.destroyed) throw new Error('Native peer unavailable')
         authenticated = true
         diagnostic({
           event: 'native-control-peer-authenticated',

@@ -19,6 +19,7 @@ export function createNativePrivateCalls({ closed, nextId, write, stop }) {
     logicalLease,
     logicalSourceThreadId,
     beforeWrite,
+    afterWrite,
   ) {
     if (closed() || calls.size >= 32) return Promise.reject(new Error('Native transport unavailable'))
     const id = nextId()
@@ -33,9 +34,13 @@ export function createNativePrivateCalls({ closed, nextId, write, stop }) {
       }
       const timer = setTimeout(() => finish(new Error('Native transport timeout')), timeout)
       calls.set(id, { resolve, reject, timer })
+      const frame = { ...request, id }
       const current = beforeWrite
-        && (async () => !closed() && calls.has(id) && await beforeWrite() && !closed() && calls.has(id))
-      void write(stream, { ...request, id }, logicalLease, logicalSourceThreadId, current).catch(error => finish(error))
+        && (async () => !closed() && calls.has(id) && await beforeWrite(frame) && !closed() && calls.has(id))
+      void write(stream, frame, logicalLease, logicalSourceThreadId, current).then(
+        () => Promise.resolve(afterWrite?.()).catch(() => undefined),
+        error => Promise.resolve(afterWrite?.(error)).catch(() => undefined).finally(() => finish(error)),
+      )
     })
   }
 

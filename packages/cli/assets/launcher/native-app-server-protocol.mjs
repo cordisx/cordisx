@@ -7,6 +7,7 @@ import { nativeLifecycleDiagnostics } from './native-lifecycle-diagnostics.mjs'
 import { NativeTurnDiagnostics } from './native-turn-diagnostics.mjs'
 import { observeNativeInput } from './native-diagnostic-input.mjs'
 import { prepareObservedForward } from './native-observed-forward-prepare.mjs'
+import { callNativeWithExecution } from './native-private-execution-call.mjs'
 import { NativeRequestTracker } from './native-request-tracker.mjs'
 import { createNativeManagedModelListRecovery } from './native-managed-model-list-recovery.mjs'
 import { prepareManagedResume } from './native-managed-resume.mjs'
@@ -218,45 +219,27 @@ async function nativeCall(
   logicalSourceThreadId,
   beforeWrite,
 ) {
-  const prepared = await chatControl.prepare(method, params)
-  let dispatched = false
-  try {
-    params = prepared.params
-    if (object(params?.config)?.[optionsAuthority] !== undefined) {
-      params = { ...params, config: configuredOverrides(undefined, params.config) }
-    }
-    await contextCapture?.invalidate(method, params)
-    const preflight = await contextCapture?.prepare(method, params)
-    let requestId, handle, destinationReservation
-    const result = await call(
-      nativeTransport.stdin,
-      privateCalls,
-      { method, params },
-      30_000,
-      id => {
-        if (reserveDestination) {
-          if (!logicalWriteFence.owns(logicalSourceThreadId, logicalLease)) throw new Error('Native source lease lost')
-          destinationReservation = destinationReservations.register(id)
-        }
-        requestId = id
-        handle = contextCapture?.bind(preflight, id, params)
-        dispatched = true
-      },
-      logicalLease,
-      reserveDestination ? logicalSourceThreadId : undefined,
-      beforeWrite,
-    )
-    await contextCapture?.finish(handle, requestId, params, result)
-    await chatControl.complete(prepared.captureId, true, result)
-    if (reserveDestination && !destinationReservation?.lease) {
-      throw new Error('Native destination reservation unavailable')
-    }
-    return reserveDestination ? { result, destinationLease: destinationReservation.lease } : result
-  } catch (error) {
-    if (dispatched) await chatControl.uncertainCapture(prepared.captureId).catch(() => undefined)
-    else await chatControl.abandonCapture(prepared.captureId).catch(() => undefined)
-    throw error
-  }
+  return await callNativeWithExecution(
+    {
+      chatControl,
+      contextCapture,
+      call,
+      calls: privateCalls,
+      stream: () => nativeTransport.stdin,
+      fence: logicalWriteFence,
+      reservations: destinationReservations,
+      stripOptions: value =>
+        object(value?.config)?.[optionsAuthority] === undefined
+          ? value
+          : { ...value, config: configuredOverrides(undefined, value.config) },
+    },
+    method,
+    params,
+    logicalLease,
+    reserveDestination,
+    logicalSourceThreadId,
+    beforeWrite,
+  )
 }
 const reconcileSwitch = (message, expected, hostAdmitted = false) =>
   reconcileNativeSwitch(message, expected, { uncertainSwitches, lifecycleUncertain, lifecycleCalls }, hostAdmitted)
@@ -270,7 +253,13 @@ void ready.catch(() => undefined)
 child.once('spawn', () => nativeLifecycle('child-spawned'))
 control.once('connect', () => {
   nativeLifecycle('control-connected')
-  void controlCall('hello', { nonce, sourcePid: process.pid, parentPid: process.ppid, method: 'app-server-stdio' })
+  void controlCall('hello', {
+    nonce,
+    sourcePid: process.pid,
+    parentPid: process.ppid,
+    method: 'app-server-stdio',
+    executionFenceVersion: 1,
+  })
     .then(value => {
       logicalHandoffGuard = value?.logicalHandoffGuard === true
       nativeLifecycle('control-authenticated')

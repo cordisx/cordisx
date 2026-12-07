@@ -138,6 +138,11 @@ export function createNativeChatControl({ controlCall, readNative, writeNative, 
       captures.delete(key(id))
       await this.abandonCapture(captureId)
     },
+    async completeTracked(id, accepted, value) {
+      const captureId = captures.get(key(id))
+      captures.delete(key(id))
+      await this.complete(captureId, accepted, value)
+    },
     async complete(captureId, accepted, value) {
       if (typeof captureId !== 'string') return
       const result = object(value)
