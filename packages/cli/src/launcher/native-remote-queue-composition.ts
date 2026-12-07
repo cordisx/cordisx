@@ -47,6 +47,9 @@ export function nativeRemoteQueueComposition(input: {
         if (input.source(selection.providerId) !== 'remote' || !await input.validate(selection)) return null
         return remote.queueOwner(selection) ?? null
       },
+      currentRemote: selection => input.source(selection.providerId) === 'remote'
+        ? remote.queueOwner(selection) ?? null
+        : null,
       async prepareLease({ selection, owner }) {
         if (!sameOwner(remote.queueOwner(selection), owner)) throw new Error('Queue owner changed')
         const lease = input.controller.borrowRemoteQueueLease(selection) ?? await remote.prepare(selection)

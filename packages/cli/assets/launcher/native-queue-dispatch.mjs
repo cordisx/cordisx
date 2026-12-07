@@ -27,6 +27,10 @@ export function createNativeQueueGate({ logicalWriteFence, switching, recovering
       return active.get(threadId) === token && switching.has(threadId) && !recoveringTurns.has(threadId)
         && !lifecyclePending(threadId) && available(threadId, expectedTurnId)
     },
+    handoff(threadId, token, requestId, expectedTurnId) {
+      return active.get(threadId) === token && switching.has(threadId) && !recoveringTurns.has(threadId)
+        && !lifecyclePending(threadId) && logicalWriteFence.canWriteQueued(threadId, expectedTurnId, requestId)
+    },
     permits(message, token, sourceThreadId) {
       const threadId = sourceThreadId ?? message?.params?.threadId
       return typeof message?.method !== 'string' || reads.has(message.method) || typeof threadId !== 'string'
@@ -111,7 +115,13 @@ export async function dispatchNativeQueue(message, ports) {
       ...(parsed.kind === 'steer' ? { expectedTurnId: parsed.expectedTurnId } : {}),
     })
     attempted = true
-    await ports.forwardNative(JSON.stringify(message), gate)
+    const guard = async () => true
+    const current = () =>
+      ports.gate.handoff(parsed.threadId, gate, message.id, parsed.kind === 'steer' ? parsed.expectedTurnId : undefined)
+    guard.atDispatch = async () =>
+      current() && await ports.controlCall('queue-validate-write', { requestId: message.id }) === true && current()
+    guard.atDispatch.current = current
+    await ports.forwardNative(JSON.stringify(message), gate, undefined, guard)
     return true
   } catch (error) {
     if (error?.nativeNotWritten) attempted = false

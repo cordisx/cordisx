@@ -233,6 +233,11 @@ export function createNativeProviderTransport(
         nativeNotWritten: true,
       })
     }
+    if (expected?.atDispatch?.current && !expected.atDispatch.current()) {
+      throw Object.assign(new Error('Native request changed before dispatch'), {
+        code: 'NATIVE_ROUTE_CHANGED', nativeNotWritten: true,
+      })
+    }
     if (expected?.route) {
       const binding = expected.route
       const owner = owners.get(binding.threadId)

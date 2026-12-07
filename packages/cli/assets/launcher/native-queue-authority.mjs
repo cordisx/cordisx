@@ -665,6 +665,24 @@ export class NativeQueueAuthority {
     await this.#disposeEntry(entry)
   }
 
+  /** Recheck the same authorized reservation without consuming its durable claim again. */
+  async validateForWrite(requestId) {
+    const entry = this.#reservations.get(requestKey(requestId))
+    const current = () => !this.#closed && this.#reservations.get(entry?.key) === entry
+      && entry?.status === 'authorized' && Date.now() < entry.expiresAt && Date.now() < entry.ticketExpiresAt
+    if (!entry || !current()) return false
+    try {
+      await this.#validateLease(entry.lease, entry.picked, entry.owner, entry.serviceFingerprint)
+      if (!current()) return false
+      const latest = owner(this.#deps.currentRemote
+        ? this.#deps.currentRemote(entry.picked)
+        : await this.#call(() => this.#deps.resolveRemote(entry.picked)))
+      return current() && sameOwner(latest, entry.owner)
+    } catch {
+      return false
+    }
+  }
+
   /** The authenticated intermediary confirms that no native write was attempted. */
   async abandonUnsent(requestId, abandonToken) {
     const entry = this.#reservations.get(requestKey(requestId))
