@@ -226,14 +226,21 @@ export function createNativeProviderTransport(
     return worker
   }
 
-  const route = async (message, original, expected) => {
-    if (expected) {
+  const checkBound = (message, expected) => {
+    if (expected?.current && !expected.current()) {
+      throw Object.assign(new Error('Native request ended before dispatch'), {
+        code: 'NATIVE_CALL_CANCELLED',
+        nativeNotWritten: true,
+      })
+    }
+    if (expected?.route) {
       const binding = expected.route
       const owner = owners.get(binding.threadId)
       if (
-        message.params?.threadId !== binding.threadId || owner?.connection !== binding.connection
-        || owner?.generation !== binding.generation || owner?.providerId !== binding.providerId
-        || owner?.connection?.closed
+        message.params?.threadId !== binding.threadId
+        || (binding.unbound ? owner !== undefined : owner?.connection !== binding.connection
+          || owner?.generation !== binding.generation || owner?.providerId !== binding.providerId
+          || owner?.connection?.closed)
       ) {
         throw Object.assign(new Error('Conversation service changed before dispatch'), {
           code: 'NATIVE_ROUTE_CHANGED',
@@ -241,6 +248,9 @@ export function createNativeProviderTransport(
         })
       }
     }
+  }
+  const route = async (message, original, expected) => {
+    checkBound(message, expected)
     if (message.method === 'initialize') initializeParams = message.params
     if (message.method === undefined && serverRequests.has(message.id)) {
       const request = serverRequests.get(message.id)
@@ -281,6 +291,7 @@ export function createNativeProviderTransport(
       else if (id === 'openai') connection = primary
     }
     if (disposed || connection.closed) throw new Error('Native provider connection closed')
+    checkBound(message, expected)
     if (message.id !== undefined && message.method !== undefined) {
       connection.pending.set(key(message.id), { id: message.id, method: message.method, threadId: params?.threadId })
     }
@@ -369,12 +380,18 @@ export function createNativeProviderTransport(
   return {
     stdin,
     /** Internal-only frame identity; the native JSON payload is unchanged. */
-    captureRemoteRoute(threadId) {
+    captureThreadRoute(threadId) {
       const owner = owners.get(threadId)
-      if (!owner || owner.connection === primary || owner.connection.closed) return undefined
-      return { threadId, providerId: owner.providerId, generation: owner.generation, connection: owner.connection }
+      if (!owner) return { threadId, unbound: true }
+      return {
+        threadId,
+        providerId: owner.providerId,
+        generation: owner.generation,
+        connection: owner.connection,
+        remote: owner.connection !== primary,
+      }
     },
-    writeBound(frame, route, issued, callback) {
+    writeBound(frame, route, current, issued, callback) {
       let settled = false
       const settle = error => {
         if (settled) return
@@ -382,7 +399,7 @@ export function createNativeProviderTransport(
         callback(error)
       }
       const chunk = Buffer.from(frame, 'utf8')
-      guardedFrames.set(chunk, { expected: { route, issued }, settle })
+      guardedFrames.set(chunk, { expected: { route, current, issued }, settle })
       return stdin.write(chunk, error => {
         if (error) settle(error)
       })

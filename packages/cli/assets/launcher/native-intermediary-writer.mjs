@@ -5,7 +5,7 @@ const blocked = () => Object.assign(new Error('Native continuation pending'), { 
 
 /** Serialize a checkpoint authorization with the owning profile until its native write completes. */
 export function createNativeIntermediaryWriter(input) {
-  return async (stream, value, logicalLease, logicalSourceThreadId, beforeWrite) => {
+  return async (stream, value, logicalLease, logicalSourceThreadId, beforeWrite, expectedRoute) => {
     if (stream.destroyed) throw Object.assign(new Error('Native transport is closed'), { nativeNotWritten: true })
     const native = stream === input.nativeStream()
     let message, handoffLease, route, entered = false, writing = false
@@ -17,7 +17,7 @@ export function createNativeIntermediaryWriter(input) {
         if (message?.method === 'initialize') input.initializing(message)
         if (message) {
           if (guardedTurns.has(message.method) && typeof message.params?.threadId === 'string') {
-            route = input.captureNativeRoute?.(message.params.threadId)
+            route = expectedRoute ?? input.captureNativeRoute?.(message.params.threadId)
           }
           if (input.queueGate && !input.queueGate.permits(message, logicalLease, logicalSourceThreadId)) throw blocked()
           input.fence.enter(message, logicalLease, logicalSourceThreadId)
@@ -62,7 +62,7 @@ export function createNativeIntermediaryWriter(input) {
             code: 'DELEGATED_SEND_NOT_WRITTEN',
           })
         }
-        if (message && !(route && input.writeBoundNative)) input.issued(message)
+        if (message && !((route || beforeWrite?.active) && input.writeBoundNative)) input.issued(message)
       } else if (stream === input.desktopStream && input.rejected) {
         try {
           if (value && typeof value === 'object' && value.error) input.rejected(value)
@@ -72,8 +72,8 @@ export function createNativeIntermediaryWriter(input) {
         writing = true
         const frame = `${typeof value === 'string' ? value : JSON.stringify(value)}\n`
         const complete = error => error ? reject(error) : resolve()
-        if (native && route && input.writeBoundNative) {
-          input.writeBoundNative(frame, route, () => input.issued(message), complete)
+        if (native && (route || beforeWrite?.active) && input.writeBoundNative) {
+          input.writeBoundNative(frame, route, beforeWrite?.active, () => input.issued(message), complete)
         } else stream.write(frame, complete)
       })
     } catch (error) {

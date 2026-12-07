@@ -39,6 +39,7 @@ import { dispatchNativeOwnerIdentity, dispatchNativeRecoveryAccount } from './na
 import { NativeLogicalDestinationReservations } from './native-logical-destination-reservations.mjs'
 import { createLogicalTurnEvents } from './native-logical-turn-events.mjs'
 import { prepareManagedNativeDispatch } from './native-managed-dispatch.mjs'
+import { assertManagedNativeRoute, bindIncomingNativeRoute } from './native-frame-route.mjs'
 import { createNativeIntermediaryWriter } from './native-intermediary-writer.mjs'
 import { createNativeQueueGate, dispatchNativeQueue, nativeQueueResponse } from './native-queue-dispatch.mjs'
 import { createNativePrivateCalls } from './native-private-calls.mjs'
@@ -165,8 +166,9 @@ const write = createNativeIntermediaryWriter({
   rejected: message => turnDiagnostics.rejected(message),
   queueGate,
   nativeStream: () => nativeTransport.stdin,
-  captureNativeRoute: threadId => nativeTransport.captureRemoteRoute(threadId),
-  writeBoundNative: (frame, route, issued, callback) => nativeTransport.writeBound(frame, route, issued, callback),
+  captureNativeRoute: threadId => nativeTransport.captureThreadRoute(threadId),
+  writeBoundNative: (frame, route, current, issued, callback) =>
+    nativeTransport.writeBound(frame, route, current, issued, callback),
   fence: logicalWriteFence,
   initializing: message => {
     initializeRequestId = message.id
@@ -303,8 +305,8 @@ process.on('SIGINT', stop)
 
 const forward = createNativeExecutionForward(chatControl, nativeTransport.stdin, write, forwardPrepared)
 async function forwardPrepared(line, tracking) {
-  const forwardNative = tracking.send
   if (closed) return
+  const { expectedRoute, forwardNative } = bindIncomingNativeRoute(line, nativeTransport, tracking)
   const observed = await prepareObservedForward(line, {
     forwardNative,
     tracking,
@@ -572,7 +574,7 @@ async function forwardPrepared(line, tracking) {
     }
     return
   }
-  let admitted = false, logicalTurn = false
+  let admitted = false, logicalTurn = false, writeAttempted = false
   const token = config[marker]
   try {
     if (
@@ -601,6 +603,7 @@ async function forwardPrepared(line, tracking) {
       dispatch?.kind !== 'dispatch' || typeof dispatch.model !== 'string' || typeof dispatch.providerId !== 'string'
     ) throw new Error('Managed request rejected')
     admitted = true
+    assertManagedNativeRoute(message, dispatch, expectedRoute)
     turnDiagnostics.selected(message.id, dispatch)
     prepareManagedNativeDispatch(message, params, config, dispatch, marker, { object, configuredOverrides })
     if (message.method === 'thread/start' && dispatch.providerId === 'openai') {
@@ -633,8 +636,9 @@ async function forwardPrepared(line, tracking) {
       agentFirstTurns.delete(params.threadId)
     }
     if (message.method === 'turn/start') continuation.dispatched(token, params.threadId)
+    writeAttempted = true
     await forwardNative(JSON.stringify(message))
-  } catch {
+  } catch (error) {
     await tracking.uncertain()
     desktopCalls.delete(message?.id)
     if (admitted) {
@@ -645,7 +649,7 @@ async function forwardPrepared(line, tracking) {
         id: message.id,
         error: {
           code: -32000,
-          message: logicalTurn
+          message: logicalTurn || writeAttempted && !error?.nativeNotWritten
             ? 'Conversation request could not be confirmed. Check thread history before retrying.'
             : 'Provider switch could not be applied. Original request was not sent.',
         },
