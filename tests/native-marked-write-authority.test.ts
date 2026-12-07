@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest'
-import { nativeMarkedWriteAuthority } from '../packages/cli/src/launcher/native-marked-write-authority.js'
+import { nativeMarkedWriteAuthority, validPreparedService } from '../packages/cli/src/launcher/native-marked-write-authority.js'
 import { requestKey } from '../packages/cli/src/launcher/native-submission-records.js'
 
 it('revalidates a consumed remote operation without reauthorizing or blocking an unchanged refresh', async () => {
@@ -35,4 +35,27 @@ it('revalidates a consumed remote operation without reauthorizing or blocking an
   expect(await authority.validateForWrite(request)).toBe(false)
   operations.delete('token')
   expect(await authority.validateForWrite(request)).toBe(false)
+})
+
+it('checks the selected managed model as well as the retained service generation', async () => {
+  let modelAvailable = true, identity = 'same-service-generation', switchDuringRead = false
+  const input: any = {
+    options: {
+      providerSource: () => 'managed',
+      readManagedIdentity: async () => identity,
+      validateSelection: async () => {
+        if (switchDuringRead) identity = 'different-service-generation'
+        return modelAvailable
+      },
+    },
+    selection: { providerId: 'service', model: 'model' },
+    source: 'managed', credential: { serviceGeneration: 'generation', dispose() {} },
+    validateLease: async () => true,
+  }
+  expect(await validPreparedService(input)).toBe(true)
+  modelAvailable = false
+  expect(await validPreparedService(input)).toBe(false)
+  modelAvailable = true
+  switchDuringRead = true
+  expect(await validPreparedService(input)).toBe(false)
 })

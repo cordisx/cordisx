@@ -18,6 +18,8 @@ export async function validPreparedService(input: {
   if (source === 'managed') {
     const identity = await options.readManagedIdentity?.(selection.providerId, credential.serviceGeneration)
     if (!identity || input.managedIdentity && identity !== input.managedIdentity) return false
+    if (options.validateSelection && !await options.validateSelection(selection)) return false
+    if (await options.readManagedIdentity?.(selection.providerId, credential.serviceGeneration) !== identity) return false
   }
   return matches()
 }
