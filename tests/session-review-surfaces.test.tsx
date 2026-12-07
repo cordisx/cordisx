@@ -462,7 +462,7 @@ describe('Host first-party session execution & continuation review surfaces (JSD
       expect(menuSurface).not.toBeNull()
       expect(dialog.textContent).toContain('请求批准')
       expect(dialog.textContent).toContain('完全访问权限')
-      expect(dialog.querySelector('[data-observed-network="false"]')?.textContent).toBe('禁止')
+      expect(dialog.querySelector('.cxr-review-facts')).toBeNull()
 
       const radios = [...dialog.querySelectorAll<HTMLButtonElement>('[role="menuitemradio"]')]
       expect(radios).toHaveLength(2)
@@ -645,8 +645,7 @@ describe('Host first-party session execution & continuation review surfaces (JSD
         dom.window.document.querySelector<HTMLButtonElement>('.cxr-exec-policy-trigger')!.click()
       })
       const dialog = dom.window.document.querySelector('[data-session-execution-review="true"]')!
-      expect(dialog.querySelector('[data-observed-reviewer="unobserved"]')?.textContent).toBe('未观测')
-      expect(dialog.querySelector('[data-observed-network="false"]')?.textContent).toBe('禁止')
+      expect(dialog.querySelector('.cxr-review-facts')).toBeNull()
       expect(dialog.querySelector('[data-choice-unmatched="true"]')).not.toBeNull()
       const radios = [...dialog.querySelectorAll<HTMLButtonElement>('[role="menuitemradio"]')]
       expect(radios.every(radio => radio.getAttribute('aria-checked') === 'false')).toBe(true)

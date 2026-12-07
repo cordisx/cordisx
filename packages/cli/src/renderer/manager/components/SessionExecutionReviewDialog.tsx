@@ -364,8 +364,45 @@ export function SessionExecutionReviewDialog(props: {
         )}
 
         {readyReview && (
-          <>
-            <dl className="cxr-review-facts">
+          readyReview.choices.length > 0
+            ? (
+              <div className="cxr-review-choices" role="none">
+                {currentChoiceId === undefined && (
+                  <p className="cxr-review-note" role="status" data-choice-unmatched="true">
+                    {zh
+                      ? '当前会话配置未与下列选项建立确切回读匹配；选择目标档位后将于下次发送生效。'
+                      : 'Current session policy has no exact matched preset; select an option below to apply on next turn.'}
+                  </p>
+                )}
+                {readyReview.choices.map(choice => {
+                  const action: SetAction = {
+                    kind: 'set-session-execution-v1',
+                    session: readyReview.session,
+                    observationId: readyReview.observationId,
+                    choice: choice.id,
+                  }
+                  return (
+                    <ChoiceActionButton
+                      key={choice.id}
+                      handle={handle}
+                      action={action}
+                      choice={choice}
+                      zh={zh}
+                      isCurrent={currentChoiceId === choice.id}
+                      isPending={pendingChoiceId === choice.id}
+                      isAppliedNextTurn={outcome?.kind === 'applied-for-next-turn'
+                        && outcome.choice.id === choice.id}
+                      disabled={submitting || !handle}
+                      onSelect={(picked, nextAction, nativeEvent) =>
+                        void handleSelectChoice(picked, nextAction, nativeEvent)}
+                    />
+                  )
+                })}
+              </div>
+            )
+            : (
+              <>
+                <dl className="cxr-review-facts">
               <div className="cxr-review-fact">
                 <dt>{zh ? '执行范围' : 'Execution scope'}</dt>
                 <dd data-elevated={currentFullAccess ? 'true' : undefined}>
@@ -412,50 +449,13 @@ export function SessionExecutionReviewDialog(props: {
               </div>
             </dl>
 
-            {readyReview.choices.length > 0
-              ? (
-                <div className="cxr-review-choices" role="none">
-                  {currentChoiceId === undefined && (
-                    <p className="cxr-review-note" role="status" data-choice-unmatched="true">
-                      {zh
-                        ? '当前会话配置未与下列选项建立确切回读匹配；选择目标档位后将于下次发送生效。'
-                        : 'Current session policy has no exact matched preset; select an option below to apply on next turn.'}
-                    </p>
-                  )}
-                  {readyReview.choices.map(choice => {
-                    const action: SetAction = {
-                      kind: 'set-session-execution-v1',
-                      session: readyReview.session,
-                      observationId: readyReview.observationId,
-                      choice: choice.id,
-                    }
-                    return (
-                      <ChoiceActionButton
-                        key={choice.id}
-                        handle={handle}
-                        action={action}
-                        choice={choice}
-                        zh={zh}
-                        isCurrent={currentChoiceId === choice.id}
-                        isPending={pendingChoiceId === choice.id}
-                        isAppliedNextTurn={outcome?.kind === 'applied-for-next-turn'
-                          && outcome.choice.id === choice.id}
-                        disabled={submitting || !handle}
-                        onSelect={(picked, nextAction, nativeEvent) =>
-                          void handleSelectChoice(picked, nextAction, nativeEvent)}
-                      />
-                    )
-                  })}
-                </div>
-              )
-              : (
                 <p className="cxr-review-status" role="status">
                   {zh
                     ? '当前会话所有者未提供可写权限选项（例如 SSH 远端或只读会话），此处仅展示只读观察结果。'
                     : 'The session owner provides no writable permission modes for this session (for example, SSH or read-only sessions). Showing read-only observation only.'}
                 </p>
-              )}
-          </>
+              </>
+            )
         )}
 
         {submitting && (
