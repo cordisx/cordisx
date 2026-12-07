@@ -145,7 +145,7 @@ it('reauthorizes an explicitly retried unmarked row against its exact thread and
       threadId: 'thread',
       queueId: 'row',
       context: expect.objectContaining({ __cordisxQueueKind: 'queue', fileAttachments: [{ path: '/synthetic.png' }] }),
-    }))
+    }), expect.any(Function))
     expect(submit).toHaveBeenCalledWith(expect.objectContaining({ explicitAction: 'queue', queueText: 'test' }))
     await expect(page.__cordisxNativeQueueRetry(request, 'start', 'other', 'row')).rejects.toThrow()
     await expect(page.__cordisxNativeQueueRetry(request, 'start', 'thread', 'other')).rejects.toThrow()
