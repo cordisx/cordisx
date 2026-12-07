@@ -14,6 +14,8 @@ export interface RemotePreparedProvider {
   readonly serviceGeneration: string
   /** Absent for older owners; delayed queue dispatch cannot rely on it. */
   readonly serviceFingerprint?: string
+  /** Synchronous validity of the same owner epoch and unexpired lease, without catalog refresh. */
+  current?(): boolean
   validate(): Promise<boolean>
   dispose(): Promise<void>
 }
@@ -325,6 +327,7 @@ export class RemoteTerminalProviderClient {
       const provider = verifiedProvider(result.provider)
       let expires = now() + 60_000
       let retired = false
+      const current = () => !retired && !this.#closed && !this.#suspended && this.#epoch === epoch && expires > now()
       let renewing: Promise<boolean> | undefined
       const renew = (): Promise<boolean> => {
         if (renewing) return renewing
@@ -360,6 +363,7 @@ export class RemoteTerminalProviderClient {
       timer.unref()
       lease = {
         provider,
+        current,
         // The original authority checks its actual service generation on every renew.
         serviceGeneration: `remote-${result.leaseId}`,
         ...(/^[0-9a-f]{64}$/u.test(result.serviceFingerprint ?? '')

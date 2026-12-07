@@ -40,6 +40,9 @@ export function borrowRemoteQueueBinding(
   if (!binding || !fingerprint || !/^[0-9a-f]{64}$/u.test(fingerprint) || !current()) return undefined
   return Object.freeze({
     serviceFingerprint: fingerprint,
+    ...(binding.credential.current === undefined ? {} : {
+      current: () => current() && binding.credential.current?.() === true,
+    }),
     validate: async () => current() && await validNativeSubmissionLease(binding.credential) && current(),
     dispose: async () => {},
   })

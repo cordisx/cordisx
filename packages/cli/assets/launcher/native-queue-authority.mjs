@@ -724,8 +724,18 @@ export class NativeQueueAuthority {
       && entry?.status === 'authorized' && Date.now() < entry.expiresAt && Date.now() < entry.ticketExpiresAt
     if (!entry || !current()) return false
     try {
-      await this.#validateLease(entry.lease, entry.picked, entry.owner, entry.serviceFingerprint)
+      if (this.#deps.validateLeaseForWrite) {
+        if (!sameHash(entry.lease?.serviceFingerprint, entry.serviceFingerprint)
+          || await this.#call(() => this.#deps.validateLeaseForWrite(entry.lease, {
+            selection: entry.picked, owner: entry.owner,
+          })) !== true) return false
+      } else await this.#validateLease(entry.lease, entry.picked, entry.owner, entry.serviceFingerprint)
       if (!current()) return false
+      if (this.#deps.currentLeaseForWrite) {
+        return current() && this.#deps.currentLeaseForWrite(entry.lease, {
+          selection: entry.picked, owner: entry.owner,
+        }) === true
+      }
       const latest = owner(this.#deps.currentRemote
         ? this.#deps.currentRemote(entry.picked)
         : await this.#call(() => this.#deps.resolveRemote(entry.picked)))
