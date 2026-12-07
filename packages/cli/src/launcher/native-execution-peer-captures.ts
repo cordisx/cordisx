@@ -43,6 +43,7 @@ export function createNativeExecutionPeerCaptures(
     startedAt: undefined,
   }
   const active = new Set<Promise<unknown>>()
+  const captureOperations = new Map<string, Promise<void>>()
   const delay = () =>
     new Promise<void>(resolve => {
       setTimeout(resolve, 1_000).unref()
@@ -68,7 +69,11 @@ export function createNativeExecutionPeerCaptures(
       if (owner.disconnected) throw new Error('Native execution peer disconnected')
       const captureId = typeof value.captureId === 'string' ? value.captureId : undefined
       if (captureId) claim(captureId)
+      const previous = captureId ? captureOperations.get(captureId) : undefined
       const operation = (async () => {
+        if (previous) await previous
+        if (owner.disconnected) throw new Error('Native execution peer disconnected')
+        if (captureId) claim(captureId)
         const result = await call(value)
         if (value.type === 'execution-prepare' && result && typeof result === 'object') {
           const id = (result as { captureId?: unknown }).captureId
@@ -89,6 +94,13 @@ export function createNativeExecutionPeerCaptures(
         })
         return result
       })()
+      if (captureId) {
+        const settled = operation.then(() => undefined, () => undefined)
+        captureOperations.set(captureId, settled)
+        void settled.then(() => {
+          if (captureOperations.get(captureId) === settled) captureOperations.delete(captureId)
+        })
+      }
       active.add(operation)
       void operation.finally(() => active.delete(operation)).catch(() => undefined)
       return await operation
