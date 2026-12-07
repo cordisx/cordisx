@@ -118,13 +118,26 @@ describe('reviewed Web continuation principal and exact policy lifecycle', () =>
       manifest: f.manifest,
     }
     const permission = (f.config.bootstrap as any).permissionAccess
-    permission.evidence = () => ({ ...f.evidence, development: { candidate: { build } } })
+    const development = {
+      owner: { acceptsContext: () => true, isCurrent: () => true },
+      candidate: { build, generation: f.evidence.moduleGeneration },
+      dataSource: 'https://example.test/installed',
+    }
+    permission.evidence = () => ({ ...f.evidence, development })
     const access = await webContinuationAccess(f.config, f.context, 'demo', f.selection, { reviewed: f.action })
-    expect(access.allowsTarget('/fixture')).toBe(true)
+    expect(await access.allowsTarget('/fixture')).toBe(true)
     expect(loadPackage).not.toHaveBeenCalled()
+    f.setPolicies([{
+      ...f.sourcePolicy,
+      key: { ...f.sourcePolicy.key, identity: { ...f.sourcePolicy.key.identity, source: development.dataSource } },
+      policy: 'deny-persistent',
+    }])
+    await expect(webContinuationAccess(f.config, f.context, 'demo', f.selection, { reviewed: f.action })).rejects
+      .toThrow('CONTINUATION_SOURCE_READ_GRANT')
+    f.setPolicies([])
     permission.evidence = () => ({
       ...f.evidence,
-      development: { candidate: { build: { ...build, identitySource: 'other' } } },
+      development: { ...development, candidate: { ...development.candidate, build: { ...build, identitySource: 'other' } } },
     })
     await expect(webContinuationAccess(f.config, f.context, 'demo', f.selection, { reviewed: f.action }))
       .rejects.toThrow('CONTINUATION_ARTIFACT_CHANGED')
@@ -140,7 +153,7 @@ describe('reviewed Web continuation principal and exact policy lifecycle', () =>
       current: () => true,
     })
     const access = await preview()
-    expect(access.allowsTarget('/fixture')).toBe(true)
+    expect(await access.allowsTarget('/fixture')).toBe(true)
     await expect(preview()).rejects.toThrow('SOURCE_READ')
     const unrelated = f.record('read', { session: { providerId: 'codex', remoteSessionId: 'other' } })
     f.grants.invalidateForPolicyMutation([unrelated])
@@ -173,7 +186,7 @@ describe('reviewed Web continuation principal and exact policy lifecycle', () =>
     const target = f.record('create', { model: f.selection.target, cwd: '/fixture' })
     f.setPolicies([{ ...target, policy: 'deny-persistent' }])
     const access = await webContinuationAccess(f.config, f.context, 'demo', f.selection, { reviewed: f.action })
-    expect(access.allowsTarget('/fixture')).toBe(false)
+    expect(await access.allowsTarget('/fixture')).toBe(false)
     f.setPolicies([{ ...f.sourcePolicy, policy: 'deny-persistent' }])
     await expect(webContinuationAccess(f.config, f.context, 'demo', f.selection, { reviewed: f.action })).rejects
       .toThrow()

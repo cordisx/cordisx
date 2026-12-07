@@ -15,6 +15,7 @@ import { ownerTaskPolicy, parseServiceTaskRequest } from './service-renderer-tas
 import type { ManagerRendererChannelContext } from './manager-renderer-sessions.js'
 import type { ServiceRendererBootstrap } from './service-renderer-bootstrap.js'
 import { runtimeGrantPolicyRevision } from './service-renderer-runtime-grants.js'
+import { captureWebDevelopmentRuntime } from './service-web-development-permission.js'
 
 type Selection = Pick<CordisXPlatformContinuationPreviewRequestV1, 'source' | 'target'>
 export interface ReviewedContinuationAccess {
@@ -24,7 +25,7 @@ export interface ReviewedContinuationAccess {
   readonly reviewed?: PlatformContinuationReviewAction
   readonly policyCurrent: () => boolean
   readonly current: () => boolean
-  readonly allowsTarget: (cwd: string) => boolean
+  readonly allowsTarget: (cwd: string) => boolean | Promise<boolean>
 }
 
 export interface ServiceWebContinuation {
@@ -120,7 +121,7 @@ export async function webContinuationAccess(
     }
   }
   let rejectionReason = 'ERROR'
-  const allowed = (request: ReturnType<typeof parseServiceTaskRequest>, requireReadGrant = false) => {
+  const allowed = async (request: ReturnType<typeof parseServiceTaskRequest>, requireReadGrant = false) => {
     try {
       const candidate = ownerTaskPolicy({
         request,
@@ -133,6 +134,15 @@ export async function webContinuationAccess(
         return false
       }
       const key = persistedPermissionRecordKey(candidate)
+      if (development?.dataSource) {
+        const originalKey = persistedPermissionRecordKey({
+          ...candidate,
+          key: { ...candidate.key, identity: { ...candidate.key.identity, source: development.dataSource } },
+        })
+        if (!fences.has(originalKey)) {
+          fences.set(originalKey, input.bootstrap.permissionAccess.runtimeOnceGrants.observePolicyKey(originalKey))
+        }
+      }
       const records = snapshot().filter(record => persistedPermissionRecordKey(record) === key)
       const record = records[0]
       if (
@@ -148,6 +158,25 @@ export async function webContinuationAccess(
         rejectionReason = 'STALE'
         return false
       }
+      if (development) {
+        const developmentCurrent = await captureWebDevelopmentRuntime({
+          ...development,
+          context,
+          principal: {
+            pluginId: evidence.ownerIdentity.id,
+            source: evidence.ownerIdentity.source,
+            moduleGeneration: evidence.moduleGeneration,
+          },
+          request,
+          current,
+          loadPolicies: async () => snapshot(),
+        })
+        if (!developmentCurrent || !await developmentCurrent() || !current()) {
+          rejectionReason = 'GRANT'
+          return false
+        }
+        return true
+      }
       if (!requireReadGrant || record?.policy === 'allow-persistent') return true
       const granted = 'readGrant' in authorityInput && input.bootstrap.permissionAccess.runtimeOnceGrants.consume(context, {
         requestId: authorityInput.readGrant,
@@ -160,10 +189,10 @@ export async function webContinuationAccess(
       return false
     }
   }
-  if (!allowed(parseServiceTaskRequest('read', { session: selection.source }), !reviewed)) {
+  if (!await allowed(parseServiceTaskRequest('read', { session: selection.source }), !reviewed)) {
     throw Error(`CONTINUATION_SOURCE_READ_${rejectionReason}`)
   }
-  if (!allowed(parseServiceTaskRequest('control-task', { session: selection.source, action: 'continue' }))) {
+  if (!await allowed(parseServiceTaskRequest('control-task', { session: selection.source, action: 'continue' }))) {
     throw Error(`CONTINUATION_SOURCE_CONTROL_${rejectionReason}`)
   }
   return {

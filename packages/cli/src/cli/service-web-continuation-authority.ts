@@ -48,7 +48,7 @@ export class ServiceWebContinuationAuthority implements ServicePlatformContinuat
       || access.actor.profileId !== actor.profileId
       || !samePlatformContinuationSession(access.selection.source, input.source)
       || !equalModel(access.selection.target, input.target)
-      || !access.current() || !access.allowsTarget(input.cwd)
+      || !access.current() || !await access.allowsTarget(input.cwd)
     ) return { authorized: false }
     return { authorized: true, permissionRevision: JSON.stringify([access.revision, route]) }
   }
@@ -94,7 +94,7 @@ export class ServiceWebContinuationAuthority implements ServicePlatformContinuat
       request.actor !== JSON.stringify([access.actor.actorKey, access.actor.pluginId, access.actor.profileId])
       || !samePlatformContinuationSession(access.selection.source, request.source)
       || !equalModel(access.selection.target, request.target)
-      || !access.allowsTarget(cwd) || route !== await this.routeRevision(request.target)
+      || !await access.allowsTarget(cwd) || route !== await this.routeRevision(request.target)
     ) return false
     const state = await (await this.owner.openStore()).load()
     const operation = state.operations[operationId]
@@ -120,7 +120,7 @@ export class ServiceWebContinuationAuthority implements ServicePlatformContinuat
         }
         const renewed = await prove(prior.access.reviewed)
         if (
-          !renewed.current() || !prior.access.policyCurrent() || !renewed.allowsTarget(prior.cwd)
+          !renewed.current() || !prior.access.policyCurrent() || !await renewed.allowsTarget(prior.cwd)
           || prior.route !== await this.routeRevision(renewed.selection.target) || this.receivers.get(key) !== prior
         ) return
         if (renewed.current() && prior.access.policyCurrent()) this.receivers.set(key, { ...prior, access: renewed })
@@ -135,8 +135,9 @@ export class ServiceWebContinuationAuthority implements ServicePlatformContinuat
         let approvedCwd: string | undefined
         const operationAccess = {
           ...access,
-          allowsTarget: (cwd: string) => {
-            if (!access.allowsTarget(cwd) || approvedCwd !== undefined && approvedCwd !== cwd) return false
+          allowsTarget: async (cwd: string) => {
+            if (approvedCwd !== undefined && approvedCwd !== cwd || !await access.allowsTarget(cwd)) return false
+            if (approvedCwd !== undefined && approvedCwd !== cwd) return false
             approvedCwd = cwd
             return true
           },
