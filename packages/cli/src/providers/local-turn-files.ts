@@ -14,6 +14,7 @@ export async function prepareFileTurn(
   message: string,
   files: PlatformTurnFilesV1,
   mappings: LocalCodexProviderConfig['modelMappings'],
+  activeTurnId?: string,
 ): Promise<CordisXPlatformResult<PreparedTurn>> {
   const items = nativeFileInputs(files)
   if (!items) return { ok: false, error: { code: 'invalid-request', message: 'Invalid turn files' } }
@@ -23,7 +24,9 @@ export async function prepareFileTurn(
     current.value.ref.providerId !== session.providerId || current.value.ref.remoteSessionId !== session.remoteSessionId
     || current.value.state !== 'active' || current.value.connectionState === 'resume-required'
     || current.value.model.modelId !== files.expectedModelId
-    || current.value.turns.some(turn => turn.state === 'in-progress')
+    || (activeTurnId === undefined
+      ? current.value.turns.some(turn => turn.state === 'in-progress')
+      : !current.value.turns.some(turn => turn.id === activeTurnId && turn.state === 'in-progress'))
   ) {
     return {
       ok: false,

@@ -54,6 +54,7 @@ export interface CordisXPlatformMutationFence {
 
 export interface CordisXPlatformAdapter {
   readonly acceptsTurnFiles?: true
+  readonly acceptsSteerFiles?: true
   /** Service-side only. Plugin calls remain bound to their staged principal. */
   readonly webContinuation?: import('../../cli/service-reviewed-continuation.js').ServiceWebContinuation
   status(): CordisXPlatformAdapterStatus
@@ -92,6 +93,7 @@ export type CordisXExactProviderAdapter =
   & Pick<
     CordisXPlatformAdapter,
     | 'acceptsTurnFiles'
+    | 'acceptsSteerFiles'
     | 'listModels'
     | 'readTask'
     | 'createTask'
@@ -324,7 +326,23 @@ export class CordisXPlatformService extends Service implements CordisXPlatform {
         )
       },
       control: async input =>
-        await instrument('platform.turns.control', input, invocation => this.controlTurn(input, token, invocation)),
+        'files' in input
+          ? failure('invalid-request', 'Use the file steering method for attachments')
+          : await instrument('platform.turns.control', input, invocation => this.controlTurn(input, token, invocation)),
+      steerWithFiles: async input => {
+        if (!validTurnFiles(input.files) || !validText(input.turnId)) {
+          return failure('invalid-request', 'Invalid file steering request')
+        }
+        const request = structuredClone({ ...input, action: 'steer' as const })
+        if (!turnFilesFitBinding(request)) {
+          return failure('invalid-request', 'The combined message and files are too large')
+        }
+        return await instrument(
+          'platform.turns.control',
+          { session: request.session },
+          invocation => this.controlTurn(request, token, invocation),
+        )
+      },
     })
   }
 
@@ -843,7 +861,7 @@ export class CordisXPlatformService extends Service implements CordisXPlatform {
     ) {
       return failure('invalid-request', 'turn control input is invalid')
     }
-    if (input.action === 'steer' && !validText(input.message)) {
+    if (input.action === 'steer' && !validText(input.message) && !(input.files && input.message === '')) {
       return failure('invalid-request', 'steer message must be a non-empty string')
     }
     const owner = optionsFor(this).controlOwnerTurn
@@ -875,6 +893,9 @@ export class CordisXPlatformService extends Service implements CordisXPlatform {
       return await this.guarded(async () =>
         await owner(ownerIdentity, grant.value.moduleGeneration!, grant.value.ownerRequestId!, input)
       )
+    }
+    if (input.action === 'steer' && input.files && !adapter.acceptsSteerFiles) {
+      return failure('adapter-read-only', 'This provider cannot steer with files')
     }
     const scope = await this.ensureSessionScope(grant.value, input.session)
     if (!scope.ok) return scope

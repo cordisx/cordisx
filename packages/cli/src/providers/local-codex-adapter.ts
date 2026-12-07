@@ -1,6 +1,7 @@
 import { diagnostic, failure } from './local-provider-diagnostic.js'
 import { LocalHistoryActivity } from './local-history-activity.js'
 import { prepareFileTurn } from './local-turn-files.js'
+import { acceptedInput } from './local-input-receipt.js'
 import { LocalSessionExecutionReview } from './local-session-execution-review.js'
 import type { SessionExecutionReviewAction } from '../session-execution-review.js'
 import {
@@ -31,7 +32,6 @@ import { SessionModelIndex } from './session-model-index.js'
 import { projectTurns } from './local-turn-projection.js'
 import type {
   CordisXModelDescriptor,
-  CordisXPlatformInputReceiptV1,
   CordisXPlatformResult,
   CordisXPlatformSessionRef,
   CordisXSessionProjection,
@@ -81,26 +81,9 @@ function object(value: unknown): Record<string, unknown> | undefined {
     : undefined
 }
 
-function acceptedInput(
-  session: CordisXPlatformSessionRef,
-  turnId: string,
-  action: 'submit' | 'steer',
-  inputId: string,
-): CordisXPlatformInputReceiptV1 {
-  // Legacy turn history assigns independent item IDs. The native RPC only proves acceptance.
-  return {
-    contract: 'cordisx.platform-input-receipt/v1',
-    schemaVersion: 1,
-    session,
-    turnId,
-    action,
-    inputId,
-    status: 'accepted',
-  }
-}
-
 export class LocalCodexProviderAdapter implements ProviderConnection {
   readonly acceptsTurnFiles = true
+  readonly acceptsSteerFiles = true
   readonly providerId: string
   readonly generation: string
   private readonly speed = new SessionSpeedObservations()
@@ -195,6 +178,7 @@ export class LocalCodexProviderAdapter implements ProviderConnection {
             'turn-input-files/v1',
             // This denotes transport support only; the selected model may still reject the image.
             'turn-input-images-attempt/v1',
+            'turn-steer-files/v1',
             ...(imageSupport === true ? ['turn-input-images/v1'] : []),
             ...(imageSupport === false ? ['turn-input-images-unsupported/v1'] : []),
             ...(this.rpc.subscribeNotifications ? ['configure-idle-model/v1'] : []),
@@ -715,6 +699,15 @@ export class LocalCodexProviderAdapter implements ProviderConnection {
         if (policy && !await this.mcpPolicies.enforced(this.rpc, input.session.remoteSessionId, policy)) {
           return failure('adapter-read-only', 'The current session tool restrictions could not be confirmed')
         }
+        const prepared = input.files && await prepareFileTurn(
+          this,
+          input.session,
+          input.message,
+          input.files,
+          this.config.modelMappings,
+          turnId,
+        )
+        if (prepared && !prepared.ok) return prepared
         const inputId = randomUUID()
         const response = await this.rpc.request<{ turnId?: unknown }>(
           'turn/steer',
@@ -722,7 +715,7 @@ export class LocalCodexProviderAdapter implements ProviderConnection {
             threadId: input.session.remoteSessionId,
             expectedTurnId: turnId,
             clientUserMessageId: inputId,
-            input: [{ type: 'text', text: input.message, text_elements: [] }],
+            input: prepared ? prepared.value.input : [{ type: 'text', text: input.message, text_elements: [] }],
           },
           undefined,
           beforeEffect,

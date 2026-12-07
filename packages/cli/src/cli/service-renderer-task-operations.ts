@@ -203,7 +203,7 @@ export function parseServiceTaskRequest(kind: unknown, value: unknown): ServiceT
           : ['session', 'action']
         : input.action === 'answer-question-v1'
         ? ['session', 'action', 'turnId', 'requestKey', 'answers']
-        : ['session', 'action', 'turnId', 'message'],
+        : ['session', 'action', 'turnId', 'message', 'files'],
     )
     const ref = session(input.session)
     const requested = { providerId: ref.providerId, session: ref }
@@ -247,16 +247,19 @@ export function parseServiceTaskRequest(kind: unknown, value: unknown): ServiceT
       if (
         !['steer', 'interrupt'].includes(String(input.action))
         || input.turnId !== undefined && !text(input.turnId, 256)
-        || input.action === 'steer' && !text(input.message, 192 * 1024)
-        || input.action === 'interrupt' && input.message !== undefined
+        || input.action === 'steer' && input.files !== undefined
+          && (!validTurnFiles(input.files) || !text(input.turnId, 256))
+        || input.action === 'steer' && !text(input.message, 192 * 1024) && !(input.files && input.message === '')
+        || input.action === 'interrupt' && (input.message !== undefined || input.files !== undefined)
       ) return invalid()
+      const files = validTurnFiles(input.files) ? input.files : undefined
       const turn = { session: ref, ...(input.turnId === undefined ? {} : { turnId: input.turnId as string }) }
       return {
         kind,
         capability: 'turns.control',
         requested,
         input: input.action === 'steer'
-          ? { ...turn, action: 'steer', message: input.message as string }
+          ? { ...turn, action: 'steer', message: input.message as string, ...(files ? { files } : {}) }
           : { ...turn, action: 'interrupt' },
       }
     }
@@ -293,6 +296,7 @@ export async function executeServiceTaskRequest(input: {
   readonly platform: Pick<
     CordisXPlatformAdapter,
     | 'acceptsTurnFiles'
+    | 'acceptsSteerFiles'
     | 'listTasks'
     | 'listModels'
     | 'listRuntimeTargets'
@@ -440,6 +444,15 @@ export async function executeServiceTaskRequest(input: {
         ok: false,
         error: { code: 'invalid-request', message: 'The current session cannot start this file turn' },
       }
+    }
+  }
+  if (request.kind === 'control-turn' && request.input.action === 'steer' && request.input.files) {
+    if (
+      !platform.acceptsSteerFiles || target.value.model.modelId !== request.input.files.expectedModelId
+      || target.value.state !== 'active' || target.value.connectionState === 'resume-required'
+      || !target.value.turns.some(turn => turn.id === request.input.turnId && turn.state === 'in-progress')
+    ) {
+      return { ok: false, error: { code: 'invalid-request', message: 'The current turn cannot accept these files' } }
     }
   }
   if (

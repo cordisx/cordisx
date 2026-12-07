@@ -602,11 +602,17 @@ export function createServiceCodexPlatform(input: {
       fence?: CordisXPlatformMutationFence,
     ) =>
       channelSession(value.session, owner)
-        ? await controlExternal(owner, value, fence)
+        ? value.action === 'steer' && value.files
+          ? {
+            ok: false as const,
+            error: { code: 'adapter-read-only' as const, message: 'This provider cannot steer with files' },
+          }
+          : await controlExternal(owner, value, fence)
         : await base.controlTurn(value, fence),
   })
   return {
     acceptsTurnFiles: true,
+    acceptsSteerFiles: true,
     ...(input.backend.executionChoices
       ? {
         reviewedExecution: async (
@@ -737,6 +743,9 @@ export function createServiceCodexPlatform(input: {
     controlTurn: async (value, fence) => {
       await registerLocalFor(value.session)
       if (channelSession(value.session, input.externalTasks?.())) {
+        if (value.action === 'steer' && value.files) {
+          return { ok: false, error: { code: 'adapter-read-only', message: 'This provider cannot steer with files' } }
+        }
         return await controlExternal(input.externalTasks?.(), value, fence)
       }
       const fleet = await ensure()

@@ -31,7 +31,7 @@ import {
   type AgentLoopTaskLocator,
 } from '../launcher/agent-loop-authority.js'
 import type { CordisXExactProviderAdapter, CordisXPlatformAdapter } from '../renderer/platform.js'
-import { dispatchProviderTurn, withExactProviderGeneration } from './fleet-exact-provider.js'
+import { dispatchProviderControl, dispatchProviderTurn, withExactProviderGeneration } from './fleet-exact-provider.js'
 import { ProviderAdapterRegistry } from '../renderer/provider-registry.js'
 import { openNativeProviders } from './fleet-native-providers.js'
 import { type CodexAppServerOptions, type CodexAppServerRpc, startLocalCodexAppServer } from './codex-app-server.js'
@@ -755,7 +755,7 @@ export class ProviderFleet implements CordisXPlatformAdapter {
   }
 
   async controlTurn(input: CordisXTurnControlInput): Promise<CordisXPlatformResult<CordisXTurnControlOutcome>> {
-    return await this.withSession(input.session, async adapter => await adapter.controlTurn(input))
+    return await this.withSession(input.session, async adapter => await dispatchProviderControl(adapter, input))
   }
 
   private closeCleanup: RetryableCleanup | undefined

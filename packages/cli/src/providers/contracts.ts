@@ -114,6 +114,7 @@ export interface ProviderConnection {
     beforeEffect?: () => boolean,
   ): Promise<CordisXPlatformResult<CordisXTaskControlOutcome>>
   readonly acceptsTurnFiles?: true
+  readonly acceptsSteerFiles?: true
   submitTurn(input: {
     readonly files?: import('../platform-turn-files.js').PlatformTurnFilesV1
     readonly session: CordisXPlatformSessionRef

@@ -71,7 +71,10 @@ export function permittedTaskBindingSize(payload: string, size: number, limit: n
   if (size > 512 * 1024) return false
   try {
     const envelope = JSON.parse(payload)
-    return envelope?.operation === 'submit' && typeof envelope.input?.message === 'string'
+    return (envelope?.operation === 'submit'
+      || envelope?.operation === 'control-turn' && envelope.input?.action === 'steer'
+        && typeof envelope.input?.turnId === 'string')
+      && typeof envelope.input?.message === 'string'
       && validTurnFiles(envelope.input.files) && turnFilesFitBinding(envelope.input)
   } catch {
     return false

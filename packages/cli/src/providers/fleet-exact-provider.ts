@@ -22,6 +22,17 @@ export async function dispatchProviderTurn(
   return await connection.submitTurn(input, beforeEffect)
 }
 
+export async function dispatchProviderControl(
+  connection: ProviderConnection,
+  input: Parameters<ProviderConnection['controlTurn']>[0],
+  beforeEffect?: () => boolean,
+): ReturnType<ProviderConnection['controlTurn']> {
+  if (input.action === 'steer' && input.files && !connection.acceptsSteerFiles) {
+    return { ok: false, error: { code: 'adapter-read-only', message: 'This provider cannot steer with files' } }
+  }
+  return await connection.controlTurn(input, beforeEffect)
+}
+
 export function exactProviderAdapter(
   providerId: string,
   connection: ProviderConnection,
@@ -52,8 +63,9 @@ export function exactProviderAdapter(
           : { ok: false, error: { code: 'invalid-request', message: 'Unsupported model change' } }
         : await connection.controlSession(input, fence?.isCurrent),
     ...(connection.acceptsTurnFiles ? { acceptsTurnFiles: true } : {}),
+    ...(connection.acceptsSteerFiles ? { acceptsSteerFiles: true } : {}),
     submitTurn: async (input, fence) => await dispatchProviderTurn(connection, input, fence?.isCurrent),
-    controlTurn: async (input, fence) => await connection.controlTurn(input, fence?.isCurrent),
+    controlTurn: async (input, fence) => await dispatchProviderControl(connection, input, fence?.isCurrent),
   }
 }
 
