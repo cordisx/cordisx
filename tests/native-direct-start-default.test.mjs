@@ -58,13 +58,12 @@ test('allows same-owner start with unchanged text, image and settings, and fence
   after.notWritten()
 })
 
-test('refuses changes of owner, provider and thread state before native write', async () => {
+test('refuses changes of owner, provider and route before native write', async () => {
   for (
     const change of [
       f => f.setStamp('b'.repeat(64)),
       f => f.setRoute('generation-b'),
       f => f.setProvider('other'),
-      f => f.setStatus('active'),
     ]
   ) {
     const f = fixture(), permit = await prepareDirectDesktopStart(message(`change-${Math.random()}`), f.ports)
@@ -72,6 +71,24 @@ test('refuses changes of owner, provider and thread state before native write', 
     change(f)
     assert.equal(await permit(), false)
   }
+})
+
+test('does not turn a stale or absent native status into an authorization failure', async () => {
+  for (const status of ['active', 'notLoaded', undefined]) {
+    const f = fixture()
+    f.setStatus(status)
+    const permit = await prepareDirectDesktopStart(message(`native-status-${status}`), f.ports)
+    assert.ok(permit)
+    assert.equal(await permit(), true)
+    assert.equal(await permit.atDispatch(), true)
+    permit.notWritten()
+  }
+  const f = fixture(), permit = await prepareDirectDesktopStart(message('status-race'), f.ports)
+  assert.ok(permit)
+  f.setStatus('active')
+  assert.equal(await permit(), true)
+  assert.equal(await permit.atDispatch(), true)
+  permit.notWritten()
 })
 
 test('checks the same credential owner again at dispatch and keeps an unknown outcome fenced', async () => {

@@ -52,7 +52,10 @@ export async function prepareDirectDesktopStart(message, ports) {
   }
   const observe = async () => {
     const thread = (await ports.nativeCall('thread/read', { threadId: params.threadId, includeTurns: false }))?.thread
-    if (thread?.id !== params.threadId || thread.status?.type !== 'idle' || !valid(thread.modelProvider)) return
+    // The native server is authoritative for whether this target can start a
+    // turn. A stale/missing status must not masquerade as an authorization
+    // failure while the same target, provider, route and lease remain bound.
+    if (thread?.id !== params.threadId || !valid(thread.modelProvider)) return
     const explicitProvider = params.modelProvider ?? params.config?.model_provider
     if (explicitProvider != null && explicitProvider !== thread.modelProvider) return
     const route = ports.remoteThreadGeneration(thread.id, thread.modelProvider)
