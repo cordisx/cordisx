@@ -182,27 +182,31 @@ describe('service-owned native model-list recovery', () => {
       refreshRemote: () => f.client.refresh(),
     })
     f.setCatalog(catalog(false))
-    expect(await allowed(selection)).toBe(false)
+    await f.client.refresh()
+    expect(await allowed(selection)).toBe(true)
     expect((await f.client.catalog())[0]!.models[0]!.supportsImageInput).toBe(false)
     const ownerFalse = f.client.queueOwner(selection)
     const first = await f.recover({ providerId: 'aiden', limit: 100 }) as {
       data: { inputModalities: string[] }[]
       nextCursor: string
     }
-    expect(first.data[0]!.inputModalities).toEqual(['text'])
+    expect(first.data[0]!.inputModalities).toEqual(['text', 'image'])
     f.setCatalog(catalog(true))
+    await f.client.refresh()
     expect(await allowed(selection)).toBe(true)
     expect((await f.client.catalog())[0]!.models[0]!.supportsImageInput).toBe(true)
     expect(f.client.queueOwner(selection)?.generation).not.toBe(ownerFalse?.generation)
-    expect(await f.recover({ providerId: 'aiden', cursor: first.nextCursor })).toBeUndefined()
+    // Input permission no longer changes when only the image declaration does.
+    expect(await f.recover({ providerId: 'aiden', cursor: first.nextCursor })).toBeDefined()
     expect(await f.recover({ providerId: 'aiden', limit: 1 })).toMatchObject({
       data: [{ inputModalities: ['text', 'image'] }],
     })
     f.setCatalog(catalog())
+    await f.client.refresh()
     expect(await allowed(selection)).toBe(true)
     expect((await f.client.catalog())[0]!.models[0]).not.toHaveProperty('supportsImageInput')
     await f.changeOwner()
-    expect(await allowed(selection)).toBe(false)
+    expect(await allowed(selection)).toBe(true)
   })
 
   it('does not let an unrelated remote outage block a native model', async () => {
@@ -216,8 +220,8 @@ describe('service-owned native model-list recovery', () => {
     })
     expect(await allowed({ providerId: 'openai', model: 'native' })).toBe(true)
     expect(refreshRemote).not.toHaveBeenCalled()
-    expect(await allowed({ providerId: 'remote', model: 'model' })).toBe(false)
-    expect(refreshRemote).toHaveBeenCalledOnce()
+    expect(await allowed({ providerId: 'remote', model: 'model' })).toBe(true)
+    expect(refreshRemote).not.toHaveBeenCalled()
   })
 
   it('does not fabricate reasoning capabilities when an older owner omits them', async () => {

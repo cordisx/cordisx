@@ -1,5 +1,5 @@
 import { nativeSubmissionEnvironment } from './native-submission-environment.js'
-import { nativeImageSelectionGuard, nativeUnmarkedImageAttemptAllowed } from './native-image-capability.js'
+import { nativeImageSelectionGuard } from './native-image-capability.js'
 import {
   nativeReadThreadProvider,
   nativeRemoteProviderSource,
@@ -510,19 +510,9 @@ export async function prepareNativeSubmissionBootstrap(
           source: providerSources.source,
           ...(remote === undefined ? {} : { refreshRemote: () => remote!.refresh() }),
         })
-        control.bindUnmarkedImageGuard(input =>
-          nativeUnmarkedImageAttemptAllowed(
-            async threadId => {
-              const value = await control.nativeRequest('thread/read', { threadId, includeTurns: false }) as {
-                thread?: { id?: string; modelProvider?: string; model?: string }
-              }
-              return value?.thread
-            },
-            catalog,
-            input,
-            imageAllowed,
-          )
-        )
+        // The normal provider guard already binds the request. A second,
+        // image-specific capability lookup must not block the user's attempt.
+        control.bindUnmarkedImageGuard(async () => true)
         control.bindManagedModelList(nativeRoutedModelList({
           catalog,
           source: providerSources.source,
@@ -654,14 +644,7 @@ export async function prepareNativeSubmissionBootstrap(
               current: () => cdp.runtime.revalidate(scope, false),
               readNativeOwner: () => control.nativeOwnerIdentity(),
             }),
-          imageAllowed: async (scope, threadId) => {
-            if (scope.threadId !== threadId) return false
-            const before = cdp.selection.snapshot(scope)
-            if (before.pending || before.pendingProviderIntent) return false
-            if (!await imageAllowed(before.effective)) return false
-            const after = cdp.selection.snapshot(scope)
-            return after.revision === before.revision && !after.pending && !after.pendingProviderIntent
-          },
+          imageAllowed: async () => true,
           channelHistory: completeOptions.logicalHistory,
           native: () => channelSession,
           targetAllowed: desktopLogicalTargetAdmission(
@@ -696,10 +679,15 @@ export async function prepareNativeSubmissionBootstrap(
           selection: cdp.selection,
           runtime: cdp.runtime,
           readThreadProvider,
-          readManagedIdentity: nativeManagedIdentityReader(resolveConnection, nativeTargetModelCurrent({
-            managed: () => managed, pluginPreferencesEnabled: () => pluginManagement !== undefined,
-            preferences: () => nativeManagement?.preferenceStore.snapshot(), startup: startupAuthority,
-          })),
+          readManagedIdentity: nativeManagedIdentityReader(
+            resolveConnection,
+            nativeTargetModelCurrent({
+              managed: () => managed,
+              pluginPreferencesEnabled: () => pluginManagement !== undefined,
+              preferences: () => nativeManagement?.preferenceStore.snapshot(),
+              startup: startupAuthority,
+            }),
+          ),
           existingThread: control.existingThread,
           credentials: nativeSubmissionCredentialBroker({
             credentials,

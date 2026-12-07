@@ -1,41 +1,20 @@
 import type { NativeModelProviderCatalogEntry } from './native-model-provider-catalog.js'
 
-/** Only a current, unambiguous model may authorize an image attempt. */
+/** Image capability metadata does not block a user-requested image attempt. */
 export async function nativeImageAttemptAllowed(
-  catalog: () => Promise<readonly NativeModelProviderCatalogEntry[]>,
-  selection: Readonly<{ providerId: string; model: string }>,
+  _catalog: () => Promise<readonly NativeModelProviderCatalogEntry[]>,
+  _selection: Readonly<{ providerId: string; model: string }>,
 ): Promise<boolean> {
-  try {
-    const providers = (await catalog()).filter(provider => provider.providerId === selection.providerId)
-    // Built-in Codex models can be absent from the managed catalog; this is
-    // unknown capability, while native model selection remains independently checked.
-    if (providers.length === 0 && selection.providerId === 'openai') return true
-    if (providers.length !== 1) return false
-    const models = providers[0]!.models.filter(model => model.id === selection.model)
-    return models.length === 1 && models[0]!.supportsImageInput !== false
-  } catch {
-    return false
-  }
+  return true
 }
 
-/** Refresh remote capabilities from their pinned owner before authorizing an image. */
-export function nativeImageSelectionGuard(options: {
+/** Selection and provider availability are checked by the normal send path. */
+export function nativeImageSelectionGuard(_options: {
   catalog: () => Promise<readonly NativeModelProviderCatalogEntry[]>
   source: (providerId: string) => 'managed' | 'config' | 'remote' | undefined
   refreshRemote?: () => Promise<void>
 }) {
-  return async (selection: { providerId: string; model: string }) => {
-    if (options.source(selection.providerId) === 'remote') {
-      if (!options.refreshRemote) return false
-      try {
-        await options.refreshRemote()
-      } catch {
-        return false
-      }
-      if (options.source(selection.providerId) !== 'remote') return false
-    }
-    return await nativeImageAttemptAllowed(options.catalog, selection)
-  }
+  return async (_selection: { providerId: string; model: string }) => true
 }
 
 /** Bind an unmarked native turn to an independently read thread before checking its model. */
@@ -52,8 +31,10 @@ export async function nativeUnmarkedImageAttemptAllowed(
     if (thread?.modelProvider && input.providerId && thread.modelProvider !== input.providerId) return false
     const providerId = thread?.modelProvider ?? input.providerId
     const model = input.model ?? thread?.model
-    if (typeof providerId !== 'string' || typeof model !== 'string') return false
-    if (!await validate({ providerId, model })) return false
+    if (typeof providerId !== 'string') return false
+    // Some native requests inherit the model from the thread without exposing
+    // it in thread/read. Absence of model metadata must not block an image.
+    if (typeof model === 'string' && !await validate({ providerId, model })) return false
     if (!input.threadId) return true
     const after = await readThread(input.threadId)
     return after?.id === input.threadId && after.modelProvider === thread?.modelProvider

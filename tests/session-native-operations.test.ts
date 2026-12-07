@@ -62,6 +62,49 @@ function fixture() {
 }
 
 describe('unified native session operations', () => {
+  it('forwards image bytes on start, steer and fresh send while retaining target model validation', async () => {
+    const f = fixture()
+    const image = {
+      type: 'image',
+      url:
+        'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAIAAAD8GO2jAAAAKklEQVR4nGP4qJZAU8QwasGoBaMWjFowasGoBaMWjFowasGoBaMWDBULACU23EzyKFLPAAAAAElFTkSuQmCC',
+    }
+    const base = { runtime: 'codex', sessionId: 'target', mode: 'start', params: { model: 'model', input: [image] } }
+    expect(
+      await f.suite.send(
+        { ...base, operationId: 'image-wrong', params: { ...base.params, model: 'other' } },
+        'source',
+        async () => true,
+      ),
+    )
+      .toMatchObject({ status: 'rejected', reason: 'selection-outside-catalog' })
+    expect(f.nativeRequest.mock.calls.some(([method]) => method === 'turn/start')).toBe(false)
+    expect(await f.suite.send({ ...base, operationId: 'image-start' }, 'source', async () => true))
+      .toMatchObject({ status: 'accepted' })
+    expect(f.nativeRequest.mock.calls.find(([method]) => method === 'turn/start')?.[1].input)
+      .toEqual([expect.anything(), image])
+    f.setState('active')
+    expect(
+      await f.suite.send(
+        { ...base, mode: 'steer', turnId: 'turn', operationId: 'image-steer' },
+        'source',
+        async () => true,
+      ),
+    )
+      .toMatchObject({ status: 'accepted', turnId: 'turn' })
+    expect(f.nativeRequest.mock.calls.find(([method]) => method === 'turn/steer')?.[1].input)
+      .toEqual([expect.anything(), image])
+    f.setState('idle')
+    expect(
+      await f.suite.sendFresh(
+        { ...base, operationId: 'image-fresh', params: { input: [image] } },
+        'source',
+        async () => true,
+      ),
+    )
+      .toMatchObject({ status: 'accepted' })
+    f.events.close()
+  })
   it('forwards list filters and removes inaccessible data and read states', async () => {
     const f = fixture()
     const response = await f.suite.list({

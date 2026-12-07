@@ -47,9 +47,10 @@ export function nativeManagedModelList(options: {
           reasoningEffort,
           description: '',
         })),
-        // This binary native field gates the file picker. Unknown is permitted
-        // for a user-initiated attempt; the Host catalog retains the real tri-state.
-        inputModalities: model.supportsImageInput === false ? ['text'] : ['text', 'image'],
+        // Codex uses this binary field to gate the picker and serialize images.
+        // Allow an explicit image attempt regardless of catalog declarations;
+        // the service remains authoritative and may reject the request.
+        inputModalities: ['text', 'image'],
         serviceTiers: model.supportsFastMode === true ? [{ id: 'priority', name: 'Fast', description: '' }] : [],
       })
     }

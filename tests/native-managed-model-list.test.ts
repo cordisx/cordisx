@@ -71,7 +71,7 @@ describe('native managed model-list recovery', () => {
     expect(last.nextCursor).toBeNull()
   })
 
-  it('keeps an explicit negative image capability unavailable', async () => {
+  it('allows an image attempt even when the service declares a negative capability', async () => {
     const base = provider(1)
     const list = nativeManagedModelList({
       owns: () => true,
@@ -80,7 +80,7 @@ describe('native managed model-list recovery', () => {
         models: [{ ...base.models[0]!, supportsImageInput: false }],
       }],
     })
-    expect(await list({ providerId: 'plugin-a' })).toMatchObject({ data: [{ inputModalities: ['text'] }] })
+    expect(await list({ providerId: 'plugin-a' })).toMatchObject({ data: [{ inputModalities: ['text', 'image'] }] })
   })
 
   it('does not fabricate missing capabilities or a default and does not reuse stale pages', async () => {

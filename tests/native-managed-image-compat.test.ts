@@ -2,7 +2,7 @@ import { expect, it } from 'vitest'
 import type { NativeManagedGatewayConnection } from '../packages/cli/src/launcher/managed-service-native-connection.js'
 import { nativeManagedDesktopFiles } from '../packages/cli/src/launcher/native-managed-desktop.js'
 
-it('allows an unknown native image gate but honors any explicit negative for a shared model', () => {
+it('allows native image attempts for unknown and explicitly negative declarations', () => {
   const make = (providerId: string, support?: boolean) => ({
     providerId,
     connection: {
@@ -29,8 +29,8 @@ it('allows an unknown native image gate but honors any explicit negative for a s
   }
   expect(modalities([undefined])).toEqual(['text', 'image'])
   expect(modalities([true])).toEqual(['text', 'image'])
-  expect(modalities([false])).toEqual(['text'])
-  expect(modalities([undefined, false])).toEqual(['text'])
-  expect(modalities([false, undefined])).toEqual(['text'])
-  expect(modalities([true, false])).toEqual(['text'])
+  expect(modalities([false])).toEqual(['text', 'image'])
+  expect(modalities([undefined, false])).toEqual(['text', 'image'])
+  expect(modalities([false, undefined])).toEqual(['text', 'image'])
+  expect(modalities([true, false])).toEqual(['text', 'image'])
 })

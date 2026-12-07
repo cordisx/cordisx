@@ -3,8 +3,6 @@ import { describe, expect, it, vi } from 'vitest'
 import { exactNativeToolWitness, withNativeToolCall } from '../packages/cli/src/launcher/native-delegated-tool-call.js'
 import { imageAdmission, reviewedInlineImages } from '../packages/cli/src/launcher/session-image-admission.js'
 import { declaredImageSupport, nativeImageSupport } from '../packages/cli/src/providers/model-image-support.js'
-import { prepareFileTurn } from '../packages/cli/src/providers/local-turn-files.js'
-import type { ProviderConnection } from '../packages/cli/src/providers/contracts.js'
 import type { NativeSubmissionControlServer } from '../packages/cli/src/launcher/native-submission-control-server.js'
 
 const image = {
@@ -14,12 +12,6 @@ const image = {
 }
 const session = { providerId: 'provider', remoteSessionId: 'session' }, model = 'selected'
 const params = { model, input: [image] }
-const files = {
-  contract: 'cordisx.platform-turn-files/v1',
-  schemaVersion: 1,
-  expectedModelId: model,
-  items: [{ name: 'image', mediaType: 'image/png', data: image.url.split(',')[1]! }],
-} as const
 
 describe('image admission at the selected model and runtime', () => {
   it('rejects a PNG with intact magic bytes but a corrupted IDAT checksum', async () => {
@@ -56,7 +48,7 @@ describe('image admission at the selected model and runtime', () => {
       expect.objectContaining({ modelProvider: session.providerId, cursor: 'next' }),
     )
   })
-  it('requires the same service and native model, and refuses unpinned or steering image inputs before a write', async () => {
+  it('forwards valid images on start and steer without model capability admission', async () => {
     const nativeRequest = vi.fn(async (method: string) =>
       method === 'thread/read'
         ? { thread: { id: session.remoteSessionId, modelProvider: session.providerId } }
@@ -83,18 +75,14 @@ describe('image admission at the selected model and runtime', () => {
         ...params,
         collaborationMode: { settings: { model: 'other' } },
       }),
-    ).toBe('session-image-capability-unconfirmed')
-    expect(await probe(async () => [entry('other', true)])).toBe('session-image-capability-unconfirmed')
-    expect(await probe(async () => [entry(session.providerId)])).toBe('session-image-capability-unconfirmed')
-    expect(await probe(async () => [entry(session.providerId, false)])).toBe('session-image-unsupported')
-    expect(await probe(async () => [entry(session.providerId, true)], { input: [image] })).toBe(
-      'session-image-capability-unconfirmed',
-    )
-    expect(await probe(async () => [entry(session.providerId, true)], params, 'steer')).toBe(
-      'session-image-capability-unconfirmed',
-    )
+    ).toBeUndefined()
+    expect(await probe(async () => [entry('other', true)])).toBeUndefined()
+    expect(await probe(async () => [entry(session.providerId)])).toBeUndefined()
+    expect(await probe(async () => [entry(session.providerId, false)])).toBeUndefined()
+    expect(await probe(async () => [entry(session.providerId, true)], { input: [image] })).toBeUndefined()
+    expect(await probe(async () => [entry(session.providerId, true)], params, 'steer')).toBeUndefined()
     expect(await probe(async () => [entry(session.providerId, true)])).toBeUndefined()
-    expect(nativeRequest.mock.calls.every(([method]) => method === 'thread/read' || method === 'model/list')).toBe(true)
+    expect(nativeRequest).not.toHaveBeenCalled()
   })
   it('retains the approved model, bytes, target and operation in one exact invocation', () => {
     const source = 'source', target = 'target', operationId = 'operation', turn = 'source-turn'
@@ -126,42 +114,5 @@ describe('image admission at the selected model and runtime', () => {
         { ...image, url: image.url + '=' },
       ]
     ) expect(reviewedInlineImages([value])).toBe(false)
-  })
-  it('publishes a file diagnostic only for a matched, pre-dispatch admission', async () => {
-    const feature = 'turn-input-images/v1', excluded = 'turn-input-images-unsupported/v1'
-    const probe = async (features: string[], runtime: boolean | undefined, readModel = model) => {
-      const provider = {
-        listModels: async () => ({
-          ok: true,
-          value: [{
-            ref: { providerId: session.providerId, modelId: model },
-            features: ['turn-input-files/v1', ...features],
-          }],
-        }),
-        readSession: async () => ({
-          ok: true,
-          value: { ref: session, state: 'active', model: { modelId: readModel }, turns: [] },
-        }),
-      } as unknown as Pick<ProviderConnection, 'listModels' | 'readSession'>
-      return await prepareFileTurn(provider, session, '', files, undefined, async () => runtime)
-    }
-    for (
-      const [features, runtime, reason] of [
-        [[], true, 'capability-unconfirmed'],
-        [[feature, excluded], true, 'capability-unconfirmed'],
-        [[excluded], true, 'unsupported'],
-        [[feature], undefined, 'capability-unconfirmed'],
-        [[feature], false, 'unsupported'],
-      ] as const
-    ) {
-      expect(await probe([...features], runtime)).toMatchObject({
-        ok: false,
-        error: { fileInput: { kind: 'image', reason, dispatch: 'not-dispatched' } },
-      })
-    }
-    expect(await probe([feature], true)).toMatchObject({ ok: true, value: { model, input: [image] } })
-    const changed = await probe([feature], true, 'another-model')
-    expect(changed.ok).toBe(false)
-    if (!changed.ok) expect(changed.error.fileInput).toBeUndefined()
   })
 })

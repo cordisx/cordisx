@@ -1,4 +1,4 @@
-import { hasSessionImage, imageAdmission } from './session-image-admission.js'
+import { imageAdmission } from './session-image-admission.js'
 import { delegatedSendStage } from './delegated-send-diagnostics.js'
 import type { NativeBridgeMethod, NativeSubmissionControlServer } from './native-submission-control-server.js'
 import type { NativeSubmissionController } from './native-submission-controller.js'
@@ -227,8 +227,7 @@ export class SessionNativeOperations {
       const imageRefusal = await imageAdmission(this.native, this.catalog, args.sessionId as string, params, args.mode)
       if (imageRefusal) return { status: 'rejected', reason: imageRefusal, dispatch: 'not-dispatched' }
       if (
-        args.mode === 'start' && !hasSessionImage(params.input)
-        && !await this.modelAllowed(args.sessionId as string, params.model)
+        args.mode === 'start' && !await this.modelAllowed(args.sessionId as string, params.model)
       ) {
         return { status: 'rejected', reason: 'selection-outside-catalog' }
       }
@@ -272,9 +271,8 @@ export class SessionNativeOperations {
       || Object.keys(params).some(key => key !== 'input')
     ) return { status: 'rejected', reason: 'invalid-session-send' }
     return await this.once('fresh-send', args, source, async () => {
-      if (hasSessionImage(params.input)) {
-        return { status: 'rejected', reason: 'session-image-capability-unconfirmed', dispatch: 'not-dispatched' }
-      }
+      const imageRefusal = await imageAdmission(this.native, this.catalog, args.sessionId as string, params, 'start')
+      if (imageRefusal) return { status: 'rejected', reason: imageRefusal, dispatch: 'not-dispatched' }
       try {
         const read = object(
           await this.native.nativeRequest('thread/read', { threadId: args.sessionId, includeTurns: false }),

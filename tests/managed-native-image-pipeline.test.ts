@@ -70,13 +70,7 @@ it('keeps exact published image capability through connection, catalog, native l
             : await list({ providerId: 'image-provider' }),
       } as unknown as Pick<NativeSubmissionControlServer, 'nativeRequest'>
       expect(await imageAdmission(native, catalog, 'session', { model: 'model-one', input: [image] }, 'start'))
-        .toBe(
-          value === true
-            ? undefined
-            : value === false
-            ? 'session-image-unsupported'
-            : 'session-image-capability-unconfirmed',
-        )
+        .toBeUndefined()
       await result.publication.dispose()
     }
   } finally {
