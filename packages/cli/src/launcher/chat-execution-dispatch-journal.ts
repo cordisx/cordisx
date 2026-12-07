@@ -22,6 +22,23 @@ interface CreationIntent {
   state: 'pending' | 'uncertain'
 }
 
+/** Publish without replacing another intent, even on filesystems without hard links. */
+async function publishIntent(temporary: string, filename: string) {
+  try {
+    await link(temporary, filename)
+  } catch (error) {
+    if (!['ENOTSUP', 'EOPNOTSUPP', 'ENOSYS'].includes((error as NodeJS.ErrnoException).code ?? '')) throw error
+    const contents = await readFile(temporary)
+    const handle = await open(filename, 'wx', 0o600)
+    try {
+      await handle.writeFile(contents)
+      await handle.sync()
+    } finally {
+      await handle.close()
+    }
+  }
+}
+
 /** Preserve all saved choices while recording that a native effect may have happened. */
 export function markRecoveredExecution(records: Record<string, ChatExecutionRecord>, threadId: string) {
   const id = JSON.stringify(['local', threadId])
@@ -159,7 +176,7 @@ export class ChatExecutionDispatchJournal {
       await handle.close()
     }
     try {
-      await link(temporary, filename)
+      await publishIntent(temporary, filename)
       await this.syncDirectory()
       this.own.set(captureId, threadId)
     } finally {
@@ -188,7 +205,7 @@ export class ChatExecutionDispatchJournal {
       await handle.close()
     }
     try {
-      await link(temporary, this.creationFile(captureId))
+      await publishIntent(temporary, this.creationFile(captureId))
       await this.syncDirectory()
       this.ownCreations.add(captureId)
     } finally {
@@ -354,8 +371,11 @@ export class ChatExecutionDispatchJournal {
       if (!intent.invalid && await this.ownerStatus(intent) !== 'dead') continue
       const unlock = await lockChatExecutionThread(this.filePath, 'local', intent.threadId)
       try {
-        if (intent.invalid) await markUncertain(intent.threadId)
-        else await this.recover(intent.threadId, () => markUncertain(intent.threadId))
+        // The first scan may have seen an O_EXCL fallback while it was being
+        // written. Only classify corruption after the publisher's lock ends.
+        const current = (await this.entries(intent.threadId)).find(entry => entry.captureId === intent.captureId)
+        if (current?.invalid) await markUncertain(intent.threadId)
+        else if (current) await this.recover(intent.threadId, () => markUncertain(intent.threadId))
       } finally {
         await unlock()
       }
