@@ -15,6 +15,7 @@ import {
 } from './chat-execution-dispatch-journal.js'
 import { executionIdentity as identity, readChatExecutionRecords } from './chat-execution-record-store.js'
 import { executionRecordView, StoreSnapshotFence, ThreadScopedCaptures } from './thread-scoped-captures.js'
+import { ThreadObservationFence } from './thread-observation-fence.js'
 import {
   lockChatExecutionCreation,
   lockChatExecutionStore,
@@ -77,6 +78,8 @@ const hasExecutionTarget = (settings: ChatExecutionSettings) =>
 export class ChatExecutionPreferences {
   private readonly dispatchJournal: ChatExecutionDispatchJournal
   private readonly snapshotFence = new StoreSnapshotFence()
+  private readonly observationFence = new ThreadObservationFence()
+  private readonly materialObservationVersions = new Map<string, number>()
   private unresolvedDispatchThreads = new Set<string>()
   private reviewProvider: string | undefined
   private reviewModels: ReadonlySet<string> | undefined
@@ -366,6 +369,11 @@ export class ChatExecutionPreferences {
     const threadId = ['turn/start', 'thread/resume'].includes(method) && typeof object(value).threadId === 'string'
       ? object(value).threadId as string
       : undefined
+    // Wait outside the thread lock so an observation can finish and publish
+    // its authoritative settings before we capture the next request.
+    if (threadId && !await this.observationFence.wait(threadId, 2_000)) {
+      throw new Error('EXECUTION_STATE_UNCONFIRMED')
+    }
     await this.retireStaleCaptures(threadId)
     const finishAdmission = this.captures.begin(threadId)
     let release: ((outcome: 'accepted' | 'rejected' | 'abandoned') => void) | undefined
@@ -398,7 +406,7 @@ export class ChatExecutionPreferences {
     const creationRevision = method === 'thread/start' ? (await this.creationDefaults()).revision : undefined
     const originalThread = object(value).threadId
     const observationVersion = typeof originalThread === 'string'
-      ? this.observationVersions.get(originalThread) ?? 0
+      ? this.materialObservationVersions.get(originalThread) ?? 0
       : 0
     const params = this.preparation ? await this.preparation(method, object(value)) : object(value)
     if (method === 'thread/settings/update' && this.reviewProvider) {
@@ -644,7 +652,14 @@ export class ChatExecutionPreferences {
   }
   /** Fence a queued dispatch against execution-setting changes through its native write. */
   async pinQueueDispatch(captureId: string) {
-    return await this.captures.withPin(captureId, () => this.pinQueueDispatchOwned(captureId))
+    return await this.captures.withPin(captureId, async () => {
+      const deadline = performance.now() + 2_000
+      do {
+        const result = await this.pinQueueDispatchOwned(captureId)
+        if (result !== 'retry-observation') return result
+      } while (performance.now() < deadline)
+      return false
+    })
   }
   private async pinQueueDispatchOwned(captureId: string) {
     const capture = this.captures.get(captureId)
@@ -669,6 +684,8 @@ export class ChatExecutionPreferences {
     }
     if (!capture || !['turn/start', 'thread/resume'].includes(capture.method) || !threadId) return false
     const alreadyPinned = this.queueDispatchPins.get(threadId) === captureId
+    // Never wait for an observation while holding the same thread lock.
+    if (!alreadyPinned && !await this.observationFence.wait(threadId, 2_000)) return false
     const unlock = alreadyPinned ? undefined : await lockChatExecutionThread(this.input.file, 'local', threadId)
     let retained = false
     try {
@@ -679,12 +696,22 @@ export class ChatExecutionPreferences {
       })
       if (
         this.captures.get(captureId) !== capture || this.queueDispatchPins.has(threadId) && !alreadyPinned
+        || this.observationFence.hasPending(threadId)
         || this.unconfirmedObservations.has(threadId)
         || capture.record?.code === 'NATIVE_EFFECT_UNCERTAIN'
-        || (this.observationVersions.get(threadId) ?? 0) !== capture.observationVersion
+        || (this.materialObservationVersions.get(threadId) ?? 0) !== capture.observationVersion
         || !isDeepStrictEqual(this.readSnapshot('local', threadId, records), capture.record)
       ) return false
-      if (!alreadyPinned) await this.dispatchJournal.register(captureId, threadId)
+      if (!alreadyPinned) {
+        await this.dispatchJournal.register(captureId, threadId)
+        // An observation may have arrived while the durable intent was being
+        // written. Drop the undispatched intent and retry after releasing the
+        // thread lock; the next iteration will wait for the observation.
+        if (this.observationFence.hasPending(threadId)) {
+          await this.dispatchJournal.remove(captureId)
+          return 'retry-observation' as const
+        }
+      }
       this.queueDispatchPins.set(threadId, captureId)
       if (unlock) this.queueDispatchLeases.set(captureId, unlock)
       retained = true
@@ -870,6 +897,20 @@ export class ChatExecutionPreferences {
   /** Native settings events are independent confirmation, including changes made in another window. */
   async observe(threadId: string, value: unknown) {
     if (!identity(threadId)) return
+    const finish = this.observationFence.begin(threadId)
+    let unchanged = false
+    let success = false
+    try {
+      unchanged = await this.observeOwned(threadId, value) === true
+      success = true
+    } finally {
+      if (!unchanged) {
+        this.materialObservationVersions.set(threadId, (this.materialObservationVersions.get(threadId) ?? 0) + 1)
+      }
+      finish(success)
+    }
+  }
+  private async observeOwned(threadId: string, value: unknown): Promise<boolean | undefined> {
     const observation = (this.observationVersions.get(threadId) ?? 0) + 1
     this.observationVersions.set(threadId, observation)
     let configurationFailed = false
@@ -896,10 +937,12 @@ export class ChatExecutionPreferences {
     }
     const unlock = await lockChatExecutionThread(this.input.file, 'local', threadId)
     try {
+      let unchanged = false
       await this.mutate(() => {
         if (this.observationVersions.get(threadId) !== observation) return
         const record = this.records.records[key('local', threadId)]
         if (!record) return
+        const before = structuredClone(record)
         const observedFields = new Set<NonNullable<ChatExecutionRecord['nativeObservationFields']>[number]>()
         if (native.sandboxPolicy != null || native.sandbox != null || native.activePermissionProfile != null) {
           observedFields.add('sandbox')
@@ -976,6 +1019,13 @@ export class ChatExecutionPreferences {
           }
           delete record.code
         }
+        // Only identical, execution-only observations are harmless. Unknown
+        // fields and changes to model, provider, cwd or named profiles remain
+        // material even when their display projection did not change.
+        const safeFields = new Set(['sandboxPolicy', 'sandbox', 'approvalPolicy', 'effort', 'reasoningEffort'])
+        unchanged = Object.keys(native).length > 0
+          && Object.entries(native).every(([field, entry]) => entry === undefined || safeFields.has(field))
+          && isDeepStrictEqual(before, record)
       })
       if (this.observationVersions.get(threadId) === observation && this.records.records[key('local', threadId)]) {
         const observed = this.observedNativeDimensions.get(threadId) ?? new Set<keyof ChatExecutionSettings>()
@@ -995,6 +1045,7 @@ export class ChatExecutionPreferences {
         this.unconfirmedObservations.delete(threadId)
       }
       if (configurationFailed) throw configurationError
+      return unchanged
     } finally {
       await unlock()
     }
@@ -1010,6 +1061,7 @@ export class ChatExecutionPreferences {
     for (const release of this.queueDispatchLeases.values()) await release()
     this.queueDispatchLeases.clear()
     this.observationVersions.clear()
+    this.materialObservationVersions.clear()
     this.observedNativeDimensions.clear()
     this.observedNativeNamedProfiles.clear()
     this.captures.clear()
