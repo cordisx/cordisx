@@ -6,13 +6,11 @@ import type { NativeSubmissionCdpAuthority } from './native-submission-cdp-chann
 import type { NativeSubmissionControlServer } from './native-submission-control-server.js'
 import type { NativeSubmissionScope } from './native-submission-controller.js'
 import type { NativeSubmissionController } from './native-submission-controller.js'
-import type { RemotePreparedProvider, RemoteTerminalProviderClient } from './remote-terminal-provider-client.js'
+import type { RemoteTerminalProviderClient } from './remote-terminal-provider-client.js'
 import type { NativeProviderSelection } from '../renderer/native-provider-submission-policy.js'
+import { nativeRemoteQueueWriteChecks, type NativeRemoteQueueLease } from './native-remote-queue-write.js'
 
-interface QueueLease {
-  readonly lease: Pick<RemotePreparedProvider, 'validate' | 'dispose' | 'serviceFingerprint'>
-  readonly serviceFingerprint: string
-}
+type QueueLease = NativeRemoteQueueLease
 
 export function nativeRemoteQueueComposition(input: {
   readonly attachedCodexMessages?: NativeMessageScopeCheck | undefined
@@ -68,6 +66,7 @@ export function nativeRemoteQueueComposition(input: {
       },
       validateLease: ({ lease }, { selection, owner }) =>
         sameOwner(remote.queueOwner(selection), owner) && lease.validate(),
+      ...nativeRemoteQueueWriteChecks({ remote, source: input.source }),
       disposeLease: ({ lease }) => lease.dispose(),
       async readThread(threadId) {
         const value = await control.nativeRequest('thread/read', { threadId, includeTurns: false }) as {

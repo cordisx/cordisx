@@ -43,6 +43,9 @@ export interface NativeQueueAuthorityDependencies<Scope, Lease> {
     selection: NativeQueueReplaySelection
     owner: NativeQueueOwner
   }): MaybePromise<boolean>
+  /** Late check for the same pinned owner and model; older implementations use validateLease. */
+  validateLeaseForWrite?(lease: Lease, input: { selection: NativeQueueReplaySelection; owner: NativeQueueOwner }): MaybePromise<boolean>
+  currentLeaseForWrite?(lease: Lease, input: { selection: NativeQueueReplaySelection; owner: NativeQueueOwner }): boolean
   /** Must settle and report failures; completion may be retried after rejection. */
   disposeLease(lease: Lease): MaybePromise<void>
   /** Read without resuming or sending. Provider/model/idle must be current native readback. */
