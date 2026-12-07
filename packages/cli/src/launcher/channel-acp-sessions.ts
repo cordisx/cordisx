@@ -610,6 +610,8 @@ export class ChannelAcpSessions {
     readonly recordInput?: string
     readonly beforeEffect?: () => Promise<boolean>
     readonly images?: readonly { readonly type: 'image'; readonly data: string; readonly mimeType: string }[]
+    /** A user explicitly submitted images; let the ACP runtime report unsupported inputs. */
+    readonly attemptImages?: true
     readonly signal?: AbortSignal
     readonly beforePrompt?: () => Promise<ChannelExternalAuthority | undefined>
     /** Check the caller's live authorization immediately before invoking the native runtime. */
@@ -670,7 +672,7 @@ export class ChannelAcpSessions {
           : undefined,
         'EXTERNAL_AUTHORITY_CHANGED',
       )
-      if (input.images?.length && !entry.worker.supportsImageInput()) {
+      if (input.images?.length && !input.attemptImages && !entry.worker.supportsImageInput()) {
         throw new Error('EXTERNAL_IMAGE_INPUT_UNAVAILABLE')
       }
       if (creationStarted) {

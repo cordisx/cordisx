@@ -401,6 +401,9 @@ export class ChannelAcpWorker {
             claudeCode: {
               options: {
                 tools: [],
+                // This session exposes only the Host-owned history reader, whose
+                // source, target and active turn are checked again on each call.
+                allowedTools: ['mcp__cordisx-continuation__cordisx_continuation_history'],
                 settingSources: [],
                 strictMcpConfig: true,
                 allowDangerouslySkipPermissions: false,
