@@ -452,10 +452,12 @@ export class ChatExecutionPreferences {
     // unavailable. Do not replay a stale saved effort over the native request:
     // its explicit effort wins, and an omitted effort keeps native inheritance.
     // Leave the record unconfirmed until a real native observation arrives.
-    const effectiveStoredSettings = current?.nativeObservationUnknown
-        && current.nativeObservationFields?.includes('reasoningEffort')
-      ? { ...storedSettings, effort: undefined }
-      : storedSettings
+    const effectiveStoredSettings: { -readonly [K in keyof ChatExecutionSettings]: ChatExecutionSettings[K] } = {
+      ...storedSettings,
+    }
+    if (current?.nativeObservationUnknown && current.nativeObservationFields?.includes('reasoningEffort')) {
+      delete effectiveStoredSettings.effort
+    }
     const nativeOverride = appliedOverride
       ? nativeExplicitExecution(
         effectiveStoredSettings,
