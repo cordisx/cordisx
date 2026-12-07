@@ -77,7 +77,10 @@ test('forwards the native tool-output frame unchanged and fences an unknown outc
   assert.deepEqual(original, snapshot)
   // An ambiguous response is not evidence that the operation was rejected.
   settleDirectDesktopStart({ id: original.id, error: { code: -32000 } })
-  assert.equal(await prepareDirectDesktopStart(message('official-duplicate', original.params.clientUserMessageId), f.ports), undefined)
+  assert.equal(
+    await prepareDirectDesktopStart(message('official-duplicate', original.params.clientUserMessageId), f.ports),
+    undefined,
+  )
 })
 
 test('native tool-output frames still require the current target, provider, route and owner', async () => {
