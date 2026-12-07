@@ -193,6 +193,8 @@ export class LocalCodexProviderAdapter implements ProviderConnection {
             ...(fast ? ['fast-mode/v1'] : []),
             ...modalities,
             'turn-input-files/v1',
+            // This denotes transport support only; the selected model may still reject the image.
+            'turn-input-images-attempt/v1',
             ...(imageSupport === true ? ['turn-input-images/v1'] : []),
             ...(imageSupport === false ? ['turn-input-images-unsupported/v1'] : []),
             ...(this.rpc.subscribeNotifications ? ['configure-idle-model/v1'] : []),
@@ -600,7 +602,6 @@ export class LocalCodexProviderAdapter implements ProviderConnection {
           input.message,
           input.files,
           this.config.modelMappings,
-          this.rpc.runtimeImageSupport,
         )
       if (prepared && !prepared.ok) return prepared
       const response = await this.rpc.request<{ turn?: unknown }>(
