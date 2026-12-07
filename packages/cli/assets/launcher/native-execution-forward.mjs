@@ -27,7 +27,7 @@ export async function forwardWithExecutionLease(chatControl, writeNative, run) {
       let rejectedBeforeWrite = false
       try {
         dispatched = true
-        return await writeNative(latePreparation ? message : value, lease, sourceThreadId, async () => {
+        const guard = async () => {
           try {
             if (beforeWrite && !await beforeWrite()) return false
             if (latePreparation) {
@@ -38,7 +38,9 @@ export async function forwardWithExecutionLease(chatControl, writeNative, run) {
             rejectedBeforeWrite = true
             throw error
           }
-        }, expectedRoute)
+        }
+        if (beforeWrite?.atDispatch) guard.atDispatch = beforeWrite.atDispatch
+        return await writeNative(latePreparation ? message : value, lease, sourceThreadId, guard, expectedRoute)
       } catch (error) {
         if (rejectedBeforeWrite || error?.nativeNotWritten || error?.code === 'DELEGATED_SEND_NOT_WRITTEN') {
           dispatched = false

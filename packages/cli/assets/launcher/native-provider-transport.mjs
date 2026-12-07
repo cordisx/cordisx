@@ -290,6 +290,15 @@ export function createNativeProviderTransport(
       if (id && id !== 'openai' && table?.wire_api === 'responses') connection = await workerFor(id)
       else if (id === 'openai') connection = primary
     }
+    if (expected?.atDispatch) {
+      let current = false
+      try { current = await expected.atDispatch() === true } catch { /* The native request has not been written. */ }
+      if (!current) {
+        throw Object.assign(new Error('Native service changed before dispatch'), {
+          code: 'NATIVE_ROUTE_CHANGED', nativeNotWritten: true,
+        })
+      }
+    }
     if (disposed || connection.closed) {
       throw Object.assign(new Error('Native provider connection closed'), { nativeNotWritten: true })
     }
@@ -393,7 +402,7 @@ export function createNativeProviderTransport(
         remote: owner.connection !== primary,
       }
     },
-    writeBound(frame, route, current, issued, callback) {
+    writeBound(frame, route, current, atDispatch, issued, callback) {
       let settled = false
       const settle = error => {
         if (settled) return
@@ -401,7 +410,7 @@ export function createNativeProviderTransport(
         callback(error)
       }
       const chunk = Buffer.from(frame, 'utf8')
-      guardedFrames.set(chunk, { expected: { route, current, issued }, settle })
+      guardedFrames.set(chunk, { expected: { route, current, atDispatch, issued }, settle })
       return stdin.write(chunk, error => {
         if (error) settle(error)
       })

@@ -107,9 +107,10 @@ it.each(['bound', ...(process.env.CORDISX_TEST_INSTALLED_ROOT ? ['installed'] : 
             frame: string,
             route: unknown,
             current: (() => boolean) | undefined,
+            atDispatch: (() => Promise<boolean>) | undefined,
             issued: () => void,
             callback: (error?: Error) => void,
-          ) => transport.writeBound(frame, route, current, issued, callback),
+          ) => transport.writeBound(frame, route, current, atDispatch, issued, callback),
           fence: {
             enter() {},
             complete() {
@@ -188,7 +189,7 @@ it('allows the same remote owner after an ordinary thread read completes during 
     const frame = JSON.stringify({ id: 'turn', method: 'turn/start', params: { threadId, input: [] } }) + '\n'
     let issued = 0
     await new Promise<void>((resolve, reject) =>
-      transport.writeBound(frame, route, undefined, () => issued++, error => error ? reject(error) : resolve())
+      transport.writeBound(frame, route, undefined, undefined, () => issued++, error => error ? reject(error) : resolve())
     )
     await viWait(() => replies.some(value => value.id === 'turn'))
     expect(replies.find(value => value.id === 'turn').result.current).toBe('fixture-provider')

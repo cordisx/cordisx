@@ -38,6 +38,7 @@ export function createNativePrivateCalls({ closed, nextId, write, stop }) {
       const current = async () =>
         !closed() && calls.has(id) && (!beforeWrite || await beforeWrite(frame)) && !closed() && calls.has(id)
       current.active = () => !closed() && calls.has(id)
+      if (beforeWrite?.atDispatch) current.atDispatch = beforeWrite.atDispatch
       void write(stream, frame, logicalLease, logicalSourceThreadId, current).then(
         () => Promise.resolve(afterWrite?.()).catch(() => undefined),
         error => Promise.resolve(afterWrite?.(error)).catch(() => undefined).finally(() => finish(error)),

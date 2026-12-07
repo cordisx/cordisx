@@ -62,7 +62,7 @@ export function createNativeIntermediaryWriter(input) {
             code: 'DELEGATED_SEND_NOT_WRITTEN',
           })
         }
-        if (message && !((route || beforeWrite?.active) && input.writeBoundNative)) input.issued(message)
+        if (message && !((route || beforeWrite?.active || beforeWrite?.atDispatch) && input.writeBoundNative)) input.issued(message)
       } else if (stream === input.desktopStream && input.rejected) {
         try {
           if (value && typeof value === 'object' && value.error) input.rejected(value)
@@ -72,8 +72,8 @@ export function createNativeIntermediaryWriter(input) {
         writing = true
         const frame = `${typeof value === 'string' ? value : JSON.stringify(value)}\n`
         const complete = error => error ? reject(error) : resolve()
-        if (native && (route || beforeWrite?.active) && input.writeBoundNative) {
-          input.writeBoundNative(frame, route, beforeWrite?.active, () => input.issued(message), complete)
+        if (native && (route || beforeWrite?.active || beforeWrite?.atDispatch) && input.writeBoundNative) {
+          input.writeBoundNative(frame, route, beforeWrite?.active, beforeWrite?.atDispatch, () => input.issued(message), complete)
         } else stream.write(frame, complete)
       })
     } catch (error) {

@@ -84,6 +84,7 @@ export async function prepareDirectDesktopSteer(message, ports) {
     return undefined
   }
   let consumed = false
+  const [, providerId, turnId, , stamp] = JSON.parse(initial)
   const authorize = async () => {
     if (consumed) return false
     consumed = true
@@ -94,5 +95,14 @@ export async function prepareDirectDesktopSteer(message, ports) {
     return current
   }
   authorize.notWritten = notWritten
+  authorize.atDispatch = async () => {
+    if (operations.get(operation) !== record || requests.get(message.id) !== record) return false
+    const current = await ports.controlCall('direct-steer-scope', {
+      threadId: params.threadId,
+      providerId,
+      turn: turnId,
+    }).catch(() => undefined)
+    return current === stamp && operations.get(operation) === record && requests.get(message.id) === record
+  }
   return authorize
 }

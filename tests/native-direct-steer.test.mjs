@@ -34,6 +34,32 @@ test('a definitely unwritten steer releases its own stable operation, but unknow
   settleDirectDesktopSteer({ method: 'turn/completed', params: { threadId: 'unwritten-thread', turn: { id: 'turn' } } })
 })
 
+test('direct steer rechecks the existing service scope at the transport handoff', async () => {
+  let stamp = 'a'.repeat(64)
+  const ports = {
+    nativeCall: async method => method === 'thread/read'
+      ? { thread: { id: 'service-thread', modelProvider: 'managed', status: { type: 'active' } } }
+      : { data: [{ id: 'turn', status: 'inProgress' }] },
+    remoteThreadGeneration: () => 'generation',
+    controlCall: async () => stamp,
+  }
+  const message = {
+    id: 'late-scope',
+    method: 'turn/steer',
+    params: {
+      threadId: 'service-thread',
+      expectedTurnId: 'turn',
+      input: [{ type: 'text', text: 'synthetic' }],
+    },
+  }
+  const guard = await prepareDirectDesktopSteer(message, ports)
+  assert.equal(await guard(), true)
+  assert.equal(await guard.atDispatch(), true)
+  stamp = 'b'.repeat(64)
+  assert.equal(await guard.atDispatch(), false)
+  guard.notWritten()
+})
+
 test('direct Desktop steer requires the same active turn, owner, route and service at the native write', async () => {
   let generation = 'one', stamp = 'a'.repeat(64), active = 'turn', owner = true, model = 'model'
   const ports = {

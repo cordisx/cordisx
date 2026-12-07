@@ -167,8 +167,8 @@ const write = createNativeIntermediaryWriter({
   queueGate,
   nativeStream: () => nativeTransport.stdin,
   captureNativeRoute: threadId => nativeTransport.captureThreadRoute(threadId),
-  writeBoundNative: (frame, route, current, issued, callback) =>
-    nativeTransport.writeBound(frame, route, current, issued, callback),
+  writeBoundNative: (frame, route, current, atDispatch, issued, callback) =>
+    nativeTransport.writeBound(frame, route, current, atDispatch, issued, callback),
   fence: logicalWriteFence,
   initializing: message => {
     initializeRequestId = message.id
