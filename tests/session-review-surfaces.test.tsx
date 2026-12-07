@@ -456,26 +456,26 @@ describe('Host first-party session execution & continuation review surfaces (JSD
 
       const dialog = dom.window.document.querySelector('[data-session-execution-review="true"]')!
       expect(dialog).not.toBeNull()
-      expect(dom.window.document.querySelector('[role="dialog"] > .cxhd-header')).not.toBeNull()
-      expect(dialog.querySelector('.cxr-review-scroll')?.parentElement).toBe(dialog)
-      expect(dialog.querySelector('.cxhd-actions')?.parentElement).toBe(dialog)
-      expect(dialog.textContent).toContain('sess-1')
+      // Uses anchored HostMenuSurface dropdown rather than a centered HostDialog backdrop modal.
+      expect(dom.window.document.querySelector('.cxhd-backdrop')).toBeNull()
+      const menuSurface = dom.window.document.querySelector('[role="menu"].cxr-review-menu')!
+      expect(menuSurface).not.toBeNull()
       expect(dialog.textContent).toContain('请求批准')
       expect(dialog.textContent).toContain('完全访问权限')
       expect(dialog.querySelector('[data-observed-network="false"]')?.textContent).toBe('禁止')
 
-      const radios = [...dialog.querySelectorAll<HTMLButtonElement>('[role="radio"]')]
+      const radios = [...dialog.querySelectorAll<HTMLButtonElement>('[role="menuitemradio"]')]
       expect(radios).toHaveLength(2)
       expect(radios[0]!.getAttribute('aria-checked')).toBe('true')
       expect(radios[0]!.dataset.currentChoice).toBe('true')
       expect(radios[1]!.dataset.elevated).toBe('true')
 
-      // Selecting elevated full-access via keyboard enables confirm button and binds set-session-execution-v1.
+      // ArrowDown via HostMenuSurface moves focus cleanly without changing permissions.
       await act(async () => {
         radios[0]!.focus()
-        radios[0]!.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }))
+        menuSurface.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }))
       })
-      expect(radios[1]!.getAttribute('aria-checked')).toBe('true')
+      expect(dom.window.document.activeElement).toBe(radios[1])
 
       const expectedSetAction = {
         kind: 'set-session-execution-v1' as const,
@@ -496,30 +496,25 @@ describe('Host first-party session execution & continuation review surfaces (JSD
         }),
       ).toBe(false)
 
-      const confirm = dialog.querySelector<HTMLButtonElement>('[data-session-execution-confirm="true"]')!
-      expect(confirm.disabled).toBe(false)
-      expect(confirm.dataset.elevated).toBe('true')
-
-      // Untrusted synthetic clicks in JSDOM MUST NOT dispatch set-session-execution-v1.
+      // Untrusted synthetic clicks directly on a menu choice MUST NOT dispatch set-session-execution-v1.
       const syntheticClick = new dom.window.MouseEvent('click', { bubbles: true, cancelable: true })
       expect(syntheticClick.isTrusted).toBe(false)
       await act(async () => {
-        confirm.dispatchEvent(syntheticClick)
+        radios[1]!.dispatchEvent(syntheticClick)
       })
       expect(consumeRuntimeApprovalClick(capturedHandle!, syntheticClick, expectedSetAction)).toBe(false)
       expect(calls).toEqual([{ kind: 'get-session-execution-v1', session, observationId: OBS_ID }])
 
-      // Escape closes dialog and restores focus to trigger.
+      // Escape closes dropdown and restores focus to trigger without changing permissions.
       await act(async () => {
-        dom.window.document
-          .querySelector('.cxhd-dialog')!
-          .dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+        menuSurface.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
       })
       await act(async () => {
         await Promise.resolve()
       })
       expect(dom.window.document.querySelector('[data-session-execution-review="true"]')).toBeNull()
       expect(dom.window.document.activeElement).toBe(trigger)
+      expect(calls).toHaveLength(1)
     } finally {
       await act(async () => root.unmount())
       runtime.dispose()
@@ -595,7 +590,7 @@ describe('Host first-party session execution & continuation review surfaces (JSD
     const root = createRoot(dom.window.document.getElementById('root')!)
 
     try {
-      // 1. SSH / empty choices: strictly read-only, no confirm button, separate unobserved network.
+      // 1. SSH / empty choices: strictly read-only, no writable choice buttons, separate unobserved network.
       await act(async () => {
         root.render(
           React.createElement(
@@ -618,16 +613,16 @@ describe('Host first-party session execution & continuation review surfaces (JSD
         dom.window.document.querySelector<HTMLButtonElement>('.cxr-exec-policy-trigger')!.click()
       })
       const sshDialog = dom.window.document.querySelector('[data-session-execution-review="true"]')!
-      expect(sshDialog.querySelector('[data-session-execution-confirm="true"]')).toBeNull()
+      expect(sshDialog.querySelectorAll('[role="menuitemradio"]')).toHaveLength(0)
       expect(sshDialog.textContent).toContain('Read-only observation')
       expect(sshDialog.querySelector('[data-observed-network="unobserved"]')?.textContent).toBe('Unobserved')
       await act(async () => {
         dom.window.document
-          .querySelector('.cxhd-dialog')!
+          .querySelector('.cxr-review-menu')!
           .dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
       })
 
-      // 2. Missing reviewer: stays unmatched, shows 未观测 reviewer & 禁止 network, untrusted click cannot submit.
+      // 2. Missing reviewer: stays unmatched, shows 未观测 reviewer & 禁止 network, untrusted direct click cannot submit.
       await act(async () => {
         root.render(
           React.createElement(
@@ -653,19 +648,18 @@ describe('Host first-party session execution & continuation review surfaces (JSD
       expect(dialog.querySelector('[data-observed-reviewer="unobserved"]')?.textContent).toBe('未观测')
       expect(dialog.querySelector('[data-observed-network="false"]')?.textContent).toBe('禁止')
       expect(dialog.querySelector('[data-choice-unmatched="true"]')).not.toBeNull()
-      const radios = [...dialog.querySelectorAll<HTMLButtonElement>('[role="radio"]')]
+      const radios = [...dialog.querySelectorAll<HTMLButtonElement>('[role="menuitemradio"]')]
       expect(radios.every(radio => radio.getAttribute('aria-checked') === 'false')).toBe(true)
-      expect(dialog.querySelector('[data-session-execution-confirm="true"]')).toBeNull()
 
       await act(async () => {
         radios[1]!.click()
       })
-      const confirm = dialog.querySelector<HTMLButtonElement>('[data-session-execution-confirm="true"]')!
-      expect(confirm.disabled).toBe(false)
-      await act(async () => {
-        confirm.click()
-      })
       expect(calls.filter(c => (c as { kind?: string }).kind === 'set-session-execution-v1')).toHaveLength(0)
+      // Clicking trigger again toggles the anchored dropdown closed without modifying permissions.
+      await act(async () => {
+        dom.window.document.querySelector<HTMLButtonElement>('.cxr-exec-policy-trigger')!.click()
+      })
+      expect(dom.window.document.querySelector('[data-session-execution-review="true"]')).toBeNull()
     } finally {
       await act(async () => root.unmount())
       runtime.dispose()
