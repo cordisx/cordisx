@@ -20,7 +20,7 @@ export interface HeadlessContinuationSource {
   readonly workMode: (id: string) => 'default' | 'plan' | undefined
 }
 
-/** Source identity is issued by the current Web create path and checked against the profile's Channel owner. */
+/** Bind Web-created or exactly read native sources to the current backend; Channel ownership is checked separately. */
 export function headlessWebContinuation(input: {
   readonly owner: ServiceContinuationSourceOwner
   readonly stateDirectory: string
@@ -124,6 +124,32 @@ export function headlessWebContinuation(input: {
               if (acpSources.size >= 4096) acpSources.delete(acpSources.keys().next().value!)
               acpSources.set(platformContinuationSessionKey(result.value.ref), generation)
             }
+          }
+        }
+        return result
+      }
+    },
+    trackWebReads(
+      adapter: CordisXExactProviderAdapter,
+      backendGeneration: () => string | undefined,
+    ): CordisXExactProviderAdapter['readTask'] {
+      return async value => {
+        const generation = backendGeneration()
+        const result = await adapter.readTask(value)
+        if (
+          result.ok && generation && generation === backendGeneration()
+          && !isChannelExternalSession(value.session.remoteSessionId)
+          && result.value.ref.providerId === value.session.providerId
+          && result.value.ref.remoteSessionId === value.session.remoteSessionId
+          && result.value.model.providerId === value.session.providerId
+        ) {
+          try {
+            if (!await authority.isChannelSession(value.session) && generation === backendGeneration()) {
+              if (sources.size >= 4096) sources.delete(sources.keys().next().value!)
+              sources.set(value.session.remoteSessionId, { providerId: value.session.providerId, backend: generation })
+            }
+          } catch {
+            // Read succeeds normally; continuation remains unavailable without owner proof.
           }
         }
         return result

@@ -579,7 +579,10 @@ export function createServiceCodexPlatform(input: {
     createTask: input.webContinuation?.trackWebCreations(base, () => input.backend.instance?.())
       ?? base.createTask.bind(base),
     readTask: async (value: Parameters<CordisXExactProviderAdapter['readTask']>[0]) => {
-      if (!channelSession(value.session, owner)) return await base.readTask(value)
+      if (!channelSession(value.session, owner)) {
+        const read = input.webContinuation?.trackWebReads(base, () => input.backend.instance?.())
+        return await (read ?? base.readTask.bind(base))(value)
+      }
       if (!owner || owner !== input.externalTasks?.()) return unavailable()
       return await external?.read(value.session) ?? await unavailable()
     },
