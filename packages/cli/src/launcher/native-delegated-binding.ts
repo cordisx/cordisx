@@ -57,11 +57,13 @@ export function bindDelegatedProviderStamp(input: Input) {
   input.control.bindDirectStartScope?.(value =>
     stamp({ ...value, source: value.threadId, direct: true, starting: true })
   )
-  // The authenticated Desktop stdin is the entry; this checks only whether its
-  // target belongs to the current owner and is outside Channel ownership.
-  input.control.bindDirectTargetScope?.(async ({ threadId, turn }) =>
+  // A native caller can supply its observed source; without one this checks
+  // only the Desktop input's target and does not claim caller attribution.
+  input.control.bindDirectTargetScope?.(async ({ threadId, turn, source }) =>
     await input.attachedCodexMessages?.(
-      { source: threadId, target: threadId, turn, kind: 'desktop-direct' },
+      source === undefined
+        ? { source: threadId, target: threadId, turn, kind: 'desktop-direct' }
+        : { source, target: threadId, turn },
       remote.matchesOwner,
     ) === true
   )

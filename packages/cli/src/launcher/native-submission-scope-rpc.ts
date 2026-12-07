@@ -48,7 +48,12 @@ type Ports = {
 export async function nativeSubmissionScopeResult(value: Record<string, unknown>, ports: Ports) {
   let allowed: boolean | string | undefined = value.type === 'direct-target-scope'
     ? valid(value.threadId, 512) && valid(value.turn, 512)
-      && await ports.directTarget?.({ threadId: String(value.threadId), turn: String(value.turn) })
+      && (value.source === undefined || valid(value.source, 512) && value.source !== value.threadId)
+      && await ports.directTarget?.({
+        threadId: String(value.threadId),
+        turn: String(value.turn),
+        ...(value.source === undefined ? {} : { source: String(value.source) }),
+      })
     : value.type === 'direct-steer-scope' || value.type === 'direct-start-scope'
     ? valid(value.threadId, 512) && valid(value.providerId, 128)
       && (value.model === undefined || valid(value.model, 512)) && valid(value.turn, 512)

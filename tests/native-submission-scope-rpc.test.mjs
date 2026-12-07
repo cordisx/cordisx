@@ -45,3 +45,33 @@ test('existing unmarked image and delegated liveness checks remain effective', a
     false,
   )
 })
+
+test('observed source travels separately to the owner scope', async () => {
+  let seen
+  const ports = {
+    current: () => true,
+    directTarget: async value => {
+      seen = value
+      return true
+    },
+  }
+  assert.equal(
+    await nativeSubmissionScopeResult({
+      type: 'direct-target-scope',
+      threadId: 'target',
+      source: 'source',
+      turn: 'turn',
+    }, ports),
+    true,
+  )
+  assert.deepEqual(seen, { threadId: 'target', source: 'source', turn: 'turn' })
+  assert.equal(
+    await nativeSubmissionScopeResult({
+      type: 'direct-target-scope',
+      threadId: 'target',
+      source: 'target',
+      turn: 'turn',
+    }, ports),
+    false,
+  )
+})

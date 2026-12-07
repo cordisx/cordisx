@@ -29,6 +29,7 @@ export async function prebindDesktopTarget(message, ports) {
     }
     resumeToken = prepared.resumeToken
     if (ports.cancelled(threadId) || !await ports.targetAllowed(threadId)) return undefined
+    ports.onResumeAttempt?.()
     const resumed = await ports.nativeCall('thread/resume', {
       threadId,
       modelProvider: thread.modelProvider,

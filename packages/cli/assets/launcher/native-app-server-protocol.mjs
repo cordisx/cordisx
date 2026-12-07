@@ -1,5 +1,5 @@
 import { NativeDelegationEvidence } from './native-delegation-evidence.mjs'
-import { prebindDesktopTarget } from './native-direct-prebind.mjs'
+import { createDesktopPrebinding, withObservedSource } from './native-desktop-prebinding.mjs'
 import { recoverUnloadedTurn } from './native-unloaded-turn-recovery.mjs'
 import { prepareDirectDesktopSteer, settleDirectDesktopSteer } from './native-direct-steer.mjs'
 import { prepareDirectDesktopStart, settleDirectDesktopStart } from './native-direct-start.mjs'
@@ -100,7 +100,6 @@ const switchReconciliations = new NativeRequestTracker()
 let lifecycleUncertain = false
 const recoveringTurns = new Set()
 const cancelledRecovery = new Set()
-const desktopPrebindings = new Map()
 const switching = new Set()
 const delegationEvidence = new NativeDelegationEvidence({
   nativeCall,
@@ -313,52 +312,30 @@ child.on('exit', (code, signal) => {
 process.on('SIGTERM', stop)
 process.on('SIGINT', stop)
 
+const desktopPrebinding = createDesktopPrebinding({
+  transport: nativeTransport,
+  marker,
+  controlCall,
+  prebind: {
+    nativeCall,
+    controlCall,
+    busy: id => recoveringTurns.has(id) || switching.has(id) || lifecyclePending(id),
+    begin: id => recoveringTurns.add(id),
+    end: id => {
+      recoveringTurns.delete(id)
+      cancelledRecovery.delete(id)
+    },
+    cancelled: id => cancelledRecovery.has(id),
+    route: (id, providerId) => nativeTransport.remoteThreadGeneration(id, providerId),
+  },
+})
 const forward = createNativeExecutionForward(chatControl, nativeTransport.stdin, write, forwardPrepared)
 async function forwardPrepared(line, tracking) {
   if (closed) return
-  let incoming
-  try {
-    incoming = JSON.parse(line)
-  } catch { /* Native parser handles malformed input. */ }
-  const incomingParams = object(incoming?.params)
-  const queueIntent = object(incomingParams?.responsesapiClientMetadata)?.['cordisx.queue_intent']
-  const incomingConfig = object(incomingParams?.config)
-  let prebound
-  if (
-    incoming?.method === 'turn/start' && typeof incomingParams?.threadId === 'string'
-    && nativeTransport.captureThreadRoute(incomingParams.threadId).unbound === true
-    && incomingParams.toolOutput === undefined && queueIntent === undefined
-    && !Object.hasOwn(incomingConfig ?? {}, marker)
-  ) {
-    const threadId = incomingParams.threadId
-    let pending = desktopPrebindings.get(threadId)
-    if (!pending) {
-      pending = prebindDesktopTarget(incoming, {
-        nativeCall,
-        controlCall,
-        busy: id => recoveringTurns.has(id) || switching.has(id) || lifecyclePending(id),
-        begin: id => recoveringTurns.add(id),
-        end: id => {
-          recoveringTurns.delete(id)
-          cancelledRecovery.delete(id)
-        },
-        cancelled: id => cancelledRecovery.has(id),
-        route: (id, providerId) => nativeTransport.remoteThreadGeneration(id, providerId),
-        targetAllowed: async id =>
-          await controlCall('direct-target-scope', {
-            threadId: id,
-            turn: `direct-start:${String(incoming.id)}`,
-          }) === true,
-      })
-      desktopPrebindings.set(threadId, pending)
-      void pending.finally(() => {
-        if (desktopPrebindings.get(threadId) === pending) desktopPrebindings.delete(threadId)
-      })
-    }
-    prebound = await pending
-  }
+  const { prebound, source, allowed } = await desktopPrebinding.prepare(line)
   const { expectedRoute, forwardNative } = nativeFrameRoute.bindIncomingNativeRoute(line, nativeTransport, tracking)
   if (prebound && nativeTransport.remoteThreadGeneration(prebound.threadId, prebound.providerId) !== prebound.route) {
+    const incoming = JSON.parse(line)
     await write(process.stdout, { id: incoming.id, error: nativeAdmissionError('CX-SEND-PROVIDER') })
     return
   }
@@ -604,6 +581,7 @@ async function forwardPrepared(line, tracking) {
       } catch {}
     }
     const forwarded = withStableComputerUseCli(message, nativeCliEntry, executable)
+    directSteer = withObservedSource(directSteer, source, allowed)
     try {
       await forwardNative(forwarded === message ? line : forwarded, undefined, undefined, directSteer)
     } catch (error) {
@@ -829,6 +807,7 @@ readLines(nativeTransport.stdout, line => {
     settleDirectDesktopStart(message)
   }
   delegationEvidence.observe(message)
+  desktopPrebinding.observe(message)
   const present = chatControl.received(message)
   if (present) {
     void present.then(current => current && write(process.stdout, line)).catch(stop)

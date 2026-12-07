@@ -42,3 +42,24 @@ test('the actual owner scope rejects a Channel target without claiming caller id
   assert.equal(await check(scope('local'), context), true)
   assert.equal(await check(scope('channel'), context), false)
 })
+
+test('an observed source is checked separately from the destination', async () => {
+  let observed
+  const owner = {
+    channel: {
+      consumer: { lifecycle: { suspended: false } },
+      tools: {
+        executionGuard: async (_name, target, metadata) => {
+          observed = { target, metadata }
+          return metadata['x-codex-turn-metadata'].thread_id === 'channel' ? { rejected: true } : undefined
+        },
+      },
+    },
+  }
+  const check = nativeMessageScopeCheck(() => owner, new AbortController().signal)
+  const context = { current: () => true, live: () => true }
+  assert.equal(await check({ source: 'source', target: 'target', turn: 'turn' }, context), true)
+  assert.equal(observed.metadata['x-codex-turn-metadata'].thread_id, 'source')
+  assert.equal(observed.target.sessionId, 'target')
+  assert.equal(await check({ source: 'channel', target: 'target', turn: 'turn' }, context), false)
+})
