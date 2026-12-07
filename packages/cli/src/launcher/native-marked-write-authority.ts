@@ -16,10 +16,9 @@ export async function validPreparedService(input: {
   const matches = () => !source || !options.providerSource || currentSource() === source
   if (!matches() || !await input.validateLease(credential) || !matches()) return false
   if (source === 'managed') {
-    const identity = await options.readManagedIdentity?.(selection.providerId, credential.serviceGeneration)
+    const identity = await options.readManagedIdentity?.(selection.providerId, credential.serviceGeneration, selection.model)
     if (!identity || input.managedIdentity && identity !== input.managedIdentity) return false
-    if (options.validateSelection && !await options.validateSelection(selection)) return false
-    if (await options.readManagedIdentity?.(selection.providerId, credential.serviceGeneration) !== identity) return false
+    if (await options.readManagedIdentity?.(selection.providerId, credential.serviceGeneration, selection.model) !== identity) return false
   }
   return matches()
 }

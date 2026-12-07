@@ -38,14 +38,14 @@ it('revalidates a consumed remote operation without reauthorizing or blocking an
 })
 
 it('checks the selected managed model as well as the retained service generation', async () => {
-  let modelAvailable = true, identity = 'same-service-generation', switchDuringRead = false
+  let modelAvailable = true, identity = 'same-service-generation', switchDuringRead = false, reads = 0
   const input: any = {
     options: {
       providerSource: () => 'managed',
-      readManagedIdentity: async () => identity,
-      validateSelection: async () => {
-        if (switchDuringRead) identity = 'different-service-generation'
-        return modelAvailable
+      readManagedIdentity: async () => {
+        if (!modelAvailable) return undefined
+        if (switchDuringRead && ++reads === 2) identity = 'different-service-generation'
+        return identity
       },
     },
     selection: { providerId: 'service', model: 'model' },

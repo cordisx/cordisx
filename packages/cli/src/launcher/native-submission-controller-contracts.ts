@@ -337,7 +337,7 @@ export interface NativeSubmissionControllerOptions {
     signal: AbortSignal,
   ) => Promise<RemotePreparedProvider>
   readonly readThreadProvider?: (threadId: string) => Promise<string | undefined>
-  readonly readManagedIdentity?: (providerId: string, generation: string) => Promise<string | undefined>
+  readonly readManagedIdentity?: (providerId: string, generation: string, model?: string) => Promise<string | undefined>
   readonly providerSource?: (providerId: string) => 'managed' | 'config' | 'remote' | undefined
   readonly validateSelection?: (selection: NativeProviderSelection) => Promise<boolean>
   readonly operationTtlMs?: number
