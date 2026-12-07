@@ -237,7 +237,7 @@ describe('forwarded message ingress', () => {
       const result = feishuForwardedContent(normalized, event, new ChannelInboundResources(), {
         get: () => new Promise(() => {}),
       })
-      await vi.advanceTimersByTimeAsync(2501)
+      await vi.advanceTimersByTimeAsync(15_001)
       expect(JSON.stringify(await result)).toContain('unavailable')
     } finally {
       vi.useRealTimers()
