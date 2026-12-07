@@ -47,11 +47,18 @@ export async function nativeMarkedRequestRpc(
         ?? await controller.authorizeMarkedRequest({ operationToken: value.token, requestId: value.requestId })
     return authorized && (!attached || await turns!.authorize(value.token, value.requestId))
   }
+  if (value.type === 'validate-write') {
+    return attached
+      ? await controller.validateMarkedWrite?.({ operationToken: value.token, requestId: value.requestId }) ?? false
+      : await tasks?.validateForWrite(value.token, value.requestId)
+        ?? await controller.validateMarkedWrite?.({ operationToken: value.token, requestId: value.requestId }) ?? false
+  }
   if (value.type === 'complete' && typeof value.succeeded === 'boolean') {
     const completion = {
       operationToken: value.token,
       requestId: value.requestId,
       succeeded: value.succeeded,
+      ...(value.notDispatched === true ? { notDispatched: true } : {}),
       ...(typeof value.threadId === 'string' ? { boundThreadId: value.threadId } : {}),
       ...(typeof value.providerId === 'string' ? { providerId: value.providerId } : {}),
       ...(typeof value.model === 'string' ? { model: value.model } : {}),

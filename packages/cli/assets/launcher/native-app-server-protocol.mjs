@@ -39,7 +39,7 @@ import { dispatchNativeOwnerIdentity, dispatchNativeRecoveryAccount } from './na
 import { NativeLogicalDestinationReservations } from './native-logical-destination-reservations.mjs'
 import { createLogicalTurnEvents } from './native-logical-turn-events.mjs'
 import { prepareManagedNativeDispatch } from './native-managed-dispatch.mjs'
-import { assertManagedNativeRoute, bindIncomingNativeRoute } from './native-frame-route.mjs'
+import * as nativeFrameRoute from './native-frame-route.mjs'
 import { createNativeIntermediaryWriter } from './native-intermediary-writer.mjs'
 import { createNativeQueueGate, dispatchNativeQueue, nativeQueueResponse } from './native-queue-dispatch.mjs'
 import { createNativePrivateCalls } from './native-private-calls.mjs'
@@ -306,7 +306,7 @@ process.on('SIGINT', stop)
 const forward = createNativeExecutionForward(chatControl, nativeTransport.stdin, write, forwardPrepared)
 async function forwardPrepared(line, tracking) {
   if (closed) return
-  const { expectedRoute, forwardNative } = bindIncomingNativeRoute(line, nativeTransport, tracking)
+  const { expectedRoute, forwardNative } = nativeFrameRoute.bindIncomingNativeRoute(line, nativeTransport, tracking)
   const observed = await prepareObservedForward(line, {
     forwardNative,
     tracking,
@@ -604,7 +604,7 @@ async function forwardPrepared(line, tracking) {
       dispatch?.kind !== 'dispatch' || typeof dispatch.model !== 'string' || typeof dispatch.providerId !== 'string'
     ) throw new Error('Managed request rejected')
     admitted = true
-    assertManagedNativeRoute(message, dispatch, expectedRoute)
+    nativeFrameRoute.assertManagedNativeRoute(message, dispatch, expectedRoute)
     turnDiagnostics.selected(message.id, dispatch)
     prepareManagedNativeDispatch(message, params, config, dispatch, marker, { object, configuredOverrides })
     if (message.method === 'thread/start' && dispatch.providerId === 'openai') {
@@ -638,12 +638,12 @@ async function forwardPrepared(line, tracking) {
     }
     if (message.method === 'turn/start') continuation.dispatched(token, params.threadId)
     writeAttempted = true
-    await forwardNative(JSON.stringify(message))
+    await nativeFrameRoute.forwardMarkedNative(forwardNative, message, controlCall, token)
   } catch (error) {
     await tracking.uncertain()
     desktopCalls.delete(message?.id)
     if (admitted) {
-      await controlCall('complete', { token, requestId: message?.id, succeeded: false }).catch(() => undefined)
+      await nativeFrameRoute.completeFailedMarked(controlCall, token, message?.id, writeAttempted, error)
     }
     if (message?.id !== undefined) {
       await write(process.stdout, {

@@ -277,6 +277,7 @@ export interface NativeSubmissionController {
   logicalNext(scope: NativeSubmissionScope): Promise<string | undefined>
   consumeMarkedRequest(request: NativeMarkedRequest): Promise<NativeMarkedRequestConsumption>
   authorizeMarkedRequest(request: NativeReservedRequest): Promise<boolean>
+  validateMarkedWrite?(request: NativeReservedRequest): Promise<boolean>
   completeMarkedRequest(
     input: Readonly<{
       operationToken: string
@@ -296,6 +297,7 @@ export interface NativeSubmissionController {
   completeThreadResume(
     input: Readonly<{ threadId: string; resumeToken: string; succeeded: boolean; createdThreadId?: string }>,
   ): Promise<boolean>
+  validateThreadResumeWrite?(input: Readonly<{ threadId: string; resumeToken: string; providerId: string; model: string }>): Promise<boolean>
   validateRemoteBinding(
     input: Readonly<{
       threadId: string
