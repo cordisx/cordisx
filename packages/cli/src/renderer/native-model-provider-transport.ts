@@ -182,10 +182,17 @@ export class CodexDesktopNativeModelProviderTransport implements ProviderSelecti
         const control = trigger?.isConnected ? locateNativeModelSelectionControl(trigger) : undefined
         if (!control) throw new Error('Native model control unavailable')
         const reasoning = this.reasoning.target(selection, control, submittedEffort)
+        const effectiveEffort = reasoning.effort ?? (
+          submittedEffort !== undefined && reasoning.efforts.length === 0
+            && this.state.modelProvider === selection.providerId && control.model === selection.model
+            && control.reasoningEfforts.includes(submittedEffort)
+            ? submittedEffort
+            : undefined
+        )
         await this.nativeSelection.synchronize({
           scopeKey: JSON.stringify([navigation, threadId]),
           model: selection.model,
-          effort: reasoning.effort,
+          effort: effectiveEffort,
           verifyEffort: submittedEffort !== undefined,
           readControl: () => {
             const liveTrigger = this.visibleTrigger
@@ -204,8 +211,8 @@ export class CodexDesktopNativeModelProviderTransport implements ProviderSelecti
           modelProvider: selection.providerId,
           model: selection.model,
           reasoningEffort: reasoning.catalogBacked
-            ? reasoning.effort ?? null
-            : selectedControl?.reasoningEffort ?? reasoning.effort ?? null,
+            ? effectiveEffort ?? null
+            : selectedControl?.reasoningEffort ?? effectiveEffort ?? null,
           reasoningEfforts: reasoning.catalogBacked
             ? reasoning.efforts
             : selectedControl?.reasoningEfforts ?? reasoning.efforts,
@@ -217,7 +224,16 @@ export class CodexDesktopNativeModelProviderTransport implements ProviderSelecti
         const effort = control === undefined ? undefined : this.reasoning.pendingTarget(pending, control).effort
         return isModelReasoningEffort(effort) ? effort : undefined
       },
-      selection => validateNextSendSelection(selection, this.modelControl(), commandChannel, this.catalogReasoning),
+      selection =>
+        validateNextSendSelection(
+          selection,
+          this.modelControl(),
+          commandChannel,
+          this.catalogReasoning,
+          this.state.modelProvider && this.state.model
+            ? { providerId: this.state.modelProvider, model: this.state.model }
+            : undefined,
+        ),
     )
     this.selectionClient.subscribe(() => {
       const projection = this.selectionClient.snapshot()
@@ -592,6 +608,9 @@ export class CodexDesktopNativeModelProviderTransport implements ProviderSelecti
         this.modelControl(),
         this.catalogReasoning,
         this.selectionClient,
+        this.state.modelProvider && this.state.model
+          ? { providerId: this.state.modelProvider, model: this.state.model }
+          : undefined,
       )
     }
     if (this.state.busy) return 'busy'
