@@ -288,20 +288,6 @@ describe('native queue authority', () => {
     await authority.close()
   })
 
-  it('keeps a Send now prepared while idle on the start path if the native turn changes', async () => {
-    const { create, state } = fixture()
-    const authority = create()
-    const ticket = await issue(authority)
-    state.thread.idle = false
-    state.thread.activeTurnId = 'another-turn'
-    await expect(authority.reserve(reservation(ticket))).rejects.toThrow()
-    await expect(authority.reserve({
-      ...reservation(ticket),
-      kind: 'steer',
-      expectedTurnId: 'another-turn',
-    })).rejects.toThrow()
-  })
-
   it('rejects promotion when the original queue context or row has changed', async () => {
     const { state, create } = fixture()
     const authority = create()
@@ -537,12 +523,20 @@ describe('native queue authority', () => {
     await authority.close()
   })
 
-  it('permits queue admission during a turn and claims once only after an idle readback', async () => {
+  it.each([false, true])('claims a start only while idle after preparation at idle=%s', async initialIdle => {
     const { state, create } = fixture()
-    state.thread.idle = false
+    state.thread.idle = initialIdle
     const authority = create()
     const { ticket } = await issue(authority)
+    state.thread.idle = false
+    state.thread.activeTurnId = 'another-turn'
     await expect(authority.reserve(reservation(ticket))).rejects.toThrow('unavailable')
+    await expect(authority.reserve({
+      ...reservation(ticket),
+      kind: 'steer',
+      expectedTurnId: 'another-turn',
+    })).rejects.toThrow('unavailable')
+    state.thread.activeTurnId = undefined
     state.thread.idle = true
     const reserved = await authority.reserve(reservation(ticket))
     expect(reserved).toEqual({
