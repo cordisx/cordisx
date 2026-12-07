@@ -144,7 +144,7 @@ export class NativeAgentTaskRouting {
     if (!route) return undefined
     const current = () => !this.closed && this.routes.get(token) === route && route.requestId === requestId
       && route.authorized === true && route.phase !== 'uncertain' && route.phase !== 'complete'
-    if (!current() || !await this.validate(route) || !current()) return false
+    if (!current()) return false
     if (route.resumeToken !== undefined && !await this.controller.validateThreadResumeWrite?.({
       threadId: route.sourceThreadId, resumeToken: route.resumeToken, providerId: route.providerId, model: route.model,
     })) return false
