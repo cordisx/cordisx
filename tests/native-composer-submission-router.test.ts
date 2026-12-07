@@ -114,11 +114,12 @@ it('reauthorizes the exact queued row when the user sends it to the active turn'
 
 it('reauthorizes an explicitly retried unmarked row against its exact thread and payload', async () => {
   const dom = new JSDOM('<main></main>')
-  const submit = vi.fn(async () => ({
+  const submit = vi.fn(async (descriptor: { explicitAction: unknown }) => ({
     allow: true as const,
     queueAdmission: 'admission-token',
-    queueKind: 'queue' as const,
+    queueKind: descriptor.explicitAction === 'steer' ? 'steer' as const : 'queue' as const,
   }))
+  const readActivity = vi.fn(async (): Promise<'idle' | 'active' | undefined> => 'idle')
   const bind = vi.fn(async () => 'new-queue-ticket')
   const detach = registerNativeComposerSubmission({
     snapshot: () => ({
@@ -128,6 +129,7 @@ it('reauthorizes an explicitly retried unmarked row against its exact thread and
     composer: () => dom.window.document.querySelector('main'),
     submit,
     bindQueue: bind,
+    retryActivity: readActivity,
     serviceTier: () => undefined,
   })
   try {
@@ -141,11 +143,17 @@ it('reauthorizes an explicitly retried unmarked row against its exact thread and
     const result = await page.__cordisxNativeQueueRetry(request, 'start', 'thread', 'row')
     expect(result.message.responsesapiClientMetadata['cordisx.queue_intent']).toBe('new-queue-ticket')
     expect(request.message).not.toHaveProperty('responsesapiClientMetadata')
-    expect(bind).toHaveBeenCalledWith(expect.objectContaining({
-      threadId: 'thread',
-      queueId: 'row',
-      context: expect.objectContaining({ __cordisxQueueKind: 'queue', fileAttachments: [{ path: '/synthetic.png' }] }),
-    }), expect.any(Function))
+    expect(bind).toHaveBeenCalledWith(
+      expect.objectContaining({
+        threadId: 'thread',
+        queueId: 'row',
+        context: expect.objectContaining({
+          __cordisxQueueKind: 'queue',
+          fileAttachments: [{ path: '/synthetic.png' }],
+        }),
+      }),
+      expect.any(Function),
+    )
     expect(submit).toHaveBeenCalledWith(expect.objectContaining({ explicitAction: 'queue', queueText: 'test' }))
     await expect(page.__cordisxNativeQueueRetry(request, 'start', 'other', 'row')).rejects.toThrow()
     await expect(page.__cordisxNativeQueueRetry(request, 'start', 'thread', 'other')).rejects.toThrow()
@@ -160,6 +168,19 @@ it('reauthorizes an explicitly retried unmarked row against its exact thread and
     })
     await expect(page.__cordisxNativeQueueRetry(request, 'start', 'thread', 'row')).rejects.toThrow()
     expect(bind).toHaveBeenCalledTimes(1)
+    // Desktop initially prepares Send now in steer mode even when it will start a new turn.
+    request.message.context.fileAttachments[0]!.path = '/synthetic.png'
+    const idlePreview = await page.__cordisxNativeQueueRetry(request, 'steer', 'thread', 'row')
+    expect(idlePreview.message.responsesapiClientMetadata['cordisx.queue_intent']).toBe('new-queue-ticket')
+    expect(submit).toHaveBeenLastCalledWith(expect.objectContaining({ explicitAction: 'queue' }))
+    readActivity.mockResolvedValueOnce('active')
+    await expect(page.__cordisxNativeQueueRetry(request, 'start', 'thread', 'row')).rejects.toThrow()
+    readActivity.mockResolvedValueOnce(undefined)
+    await expect(page.__cordisxNativeQueueRetry(request, 'steer', 'thread', 'row')).rejects.toThrow()
+    expect(bind).toHaveBeenCalledTimes(2)
+    readActivity.mockResolvedValueOnce('active')
+    await page.__cordisxNativeQueueRetry(request, 'steer', 'thread', 'row')
+    expect(submit).toHaveBeenLastCalledWith(expect.objectContaining({ explicitAction: 'steer' }))
   } finally {
     detach()
     dom.window.close()
@@ -176,6 +197,7 @@ it('keeps native-provider retry unchanged and fences unsupported or unowned requ
     }),
     composer: () => dom.window.document.querySelector('main'),
     submit,
+    retryActivity: async () => 'idle',
     serviceTier: () => undefined,
   })
   try {

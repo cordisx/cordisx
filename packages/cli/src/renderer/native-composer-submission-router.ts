@@ -17,6 +17,7 @@ interface ComposerSubmission extends NativeContinuationOwner {
   submit: NativeProviderSelectionClient['submitHook']
   bindQueue?: NativeProviderSelectionClient['bindQueue']
   refreshQuestionTurn?(threadId: string): Promise<boolean>
+  retryActivity?(threadId: string): Promise<'active' | 'idle' | undefined>
   serviceTier(): 'priority' | 'default' | undefined
   sourceConfiguration?():
     | Readonly<{ providerId: string; model: string; reasoningEffort: string; serviceTier: 'priority' | null }>
@@ -195,7 +196,19 @@ async function retryQueueOwned(request: unknown, mode: unknown, thread: unknown,
   if (!original || original.length > 24_000_000) throw new Error('Queued message retry unavailable')
   const unchanged = () => JSON.stringify(value) === original
   const cleanMetadata = metadata === undefined ? {} : { ...metadata as Record<string, unknown> }
-  const kind = mode === 'start' ? 'queue' : 'steer'
+  // Native Send now prepares a steer draft before deciding whether it needs a
+  // start. Bind a ticket for the actual thread state. The native write still
+  // checks method, row, payload, and (on steer) the exact active turn.
+  const candidates = liveOwners().filter(owner => owner.snapshot().scope.threadId === thread)
+  const owner = candidates.length === 1 ? candidates[0] : undefined
+  const scope = owner?.snapshot().scope
+  const activity = await owner?.retryActivity?.(thread)
+  if (
+    !owner || !scope || !owners.has(owner) || !owner.composer()?.isConnected || !unchanged()
+    || !sameNativeSubmissionScope(scope, owner.snapshot().scope) || !activity
+    || mode === 'start' && activity !== 'idle'
+  ) throw new Error('Queued message retry activity unavailable')
+  const kind = activity === 'idle' ? 'queue' : 'steer'
   const decision = await submit({
     target: 'local',
     thread,

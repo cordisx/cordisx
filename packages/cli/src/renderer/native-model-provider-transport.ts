@@ -282,6 +282,7 @@ export class CodexDesktopNativeModelProviderTransport implements ProviderSelecti
       submit: descriptor => this.mutationGate.submit(descriptor, () => this.selectionClient.submitHook(descriptor)),
       bindQueue: this.selectionClient.bindQueue,
       refreshQuestionTurn: threadId => this.turn.refreshQuestion(threadId),
+      retryActivity: threadId => this.turn.retryActivity(threadId),
       serviceTier: () => nativeSubmissionServiceTier(this.state),
       sourceConfiguration: () =>
         nativeSourceComposerConfiguration(
