@@ -96,6 +96,7 @@ function nativeThreadReferences(text: string, value: unknown): boolean {
 export function nativeEnrichedText(
   text: string,
   context: Record<string, unknown>,
+  nativeImageFilenames = false,
 ):
   | { text: string; imagePaths: string[]; visualInput: NonNullable<ReturnType<typeof nativeVisualComment>>['input'] }
   | undefined
@@ -147,8 +148,10 @@ export function nativeEnrichedText(
     ) return undefined
     const key = JSON.stringify(['image', image.id])
     if (attachments.has(key)) return undefined
+    const label = nativeImageFilenames ? image.localPath.split(/[\\/]/u).at(-1) : image.filename
+    if (!label) return undefined
     attachments.set(key, {
-      line: `## ${image.filename}: ${image.localPath}\nImage attachment: true`,
+      line: `## ${label}: ${image.localPath}\nImage attachment: true`,
       imagePath: image.localPath,
     })
   }

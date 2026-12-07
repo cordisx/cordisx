@@ -245,6 +245,7 @@ async function retryQueueOwned(request: unknown, mode: unknown, thread: unknown,
     cwd: row.cwd,
     options: value.options,
     submissionOptions: row.submissionOptions,
+    explicitRetry: true,
     admission: decision.queueAdmission,
   })
   if (!ticket || !unchanged()) throw new Error('Queued message retry unavailable')

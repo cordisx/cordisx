@@ -1,7 +1,26 @@
+import { nativeAdmissionError } from './native-provider-errors.mjs'
 import { randomUUID } from 'node:crypto'
 import { inspectNativeQueueWire, validNativeQueueTurn } from './native-queue-wire.mjs'
+import { prepareCompactQueueImage } from './native-queue-local-image.mjs'
 
 const reads = new Set(['thread/read', 'thread/items/list', 'thread/turns/list', 'thread/list', 'model/list'])
+
+/** Preserve existing recovery fences for both queued and direct Desktop writes. */
+export function nativeRecoveryRejection(method, threadId, queueWrite, uncertainSwitches, recoveringTurns, switching) {
+  const mutates = queueWrite
+    || ['turn/start', 'turn/addUserMessage', 'turn/steer', 'thread/resume', 'thread/unsubscribe'].includes(method)
+  if (uncertainSwitches.has(threadId)) {
+    if (['thread/resume', 'thread/unsubscribe', 'turn/interrupt'].includes(method)) {
+      uncertainSwitches.set(threadId, undefined)
+    }
+    if (queueWrite || ['turn/start', 'turn/addUserMessage', 'turn/steer'].includes(method)) {
+      return 'Provider switch status is uncertain. Reopen this conversation before sending.'
+    }
+  }
+  if (mutates && (recoveringTurns.has(threadId) || switching.has(threadId))) {
+    return 'Thread recovery is in progress. Wait before sending another message.'
+  }
+}
 
 /** Reserve one thread against concurrent Host and Desktop mutations through the final native write. */
 export function createNativeQueueGate({ logicalWriteFence, switching, recoveringTurns, lifecyclePending }) {
@@ -40,6 +59,19 @@ export function createNativeQueueGate({ logicalWriteFence, switching, recovering
   }
 }
 
+export function dispatchMeasuredNativeQueue(message, diagnostics, { writeResponse, ...ports }) {
+  const reject = (text, code) =>
+    writeResponse({
+      id: message.id,
+      error: code ? nativeAdmissionError(code) : { code: -32000, message: text },
+    })
+  return diagnostics.measure(
+    message,
+    'queue-dispatch',
+    () => dispatchNativeQueue(message, diagnostics.queuePorts(message, { ...ports, reject })),
+  )
+}
+
 /** Consume a durable row grant only for its exact native request, immediately before forwarding. */
 export async function dispatchNativeQueue(message, ports) {
   let parsed, original
@@ -69,12 +101,15 @@ export async function dispatchNativeQueue(message, ports) {
   try {
     if (ports.desktopCalls.has(message.id) || ports.desktopCalls.size >= 128) throw new Error('Queue request busy')
     gate = ports.gate.begin(parsed.threadId, parsed.kind === 'steer' ? parsed.expectedTurnId : undefined)
+    const compact = await prepareCompactQueueImage(ports.originalMessage ?? message, original, ports.readThread)
+      .catch(() => undefined)
     const prepared = await ports.controlCall('queue-reserve', {
       ticket: parsed.token,
       threadId: parsed.threadId,
       queueId: parsed.queueId,
       payloadDigest: parsed.payloadDigest,
       contextDigest: parsed.contextDigest,
+      ...(compact ? { compactImageDigest: compact.digest } : {}),
       ...(parsed.newlinePayloadDigest === undefined ? {} : { newlinePayloadDigest: parsed.newlinePayloadDigest }),
       requestId: message.id,
       ...(parsed.hasImage === true ? { hasImage: true } : {}),
@@ -86,7 +121,12 @@ export async function dispatchNativeQueue(message, ports) {
       || typeof prepared.abandonToken !== 'string' || !/^[A-Za-z0-9_-]{43}$/u.test(prepared.abandonToken)
       || prepared.stripFinalNewline !== undefined
         && (prepared.stripFinalNewline !== true || parsed.newlinePayloadDigest === undefined)
-      || !validNativeQueueTurn(ports.originalMessage ?? message, prepared.selection.model)
+      || prepared.compactImage === true && !compact
+      || !validNativeQueueTurn(
+        ports.originalMessage ?? message,
+        prepared.selection.model,
+        prepared.compactImage === true,
+      )
       || message.params.model != null && message.params.model !== prepared.selection.model
     ) throw new Error('Queued request changed')
     abandonToken = prepared.abandonToken
@@ -94,11 +134,19 @@ export async function dispatchNativeQueue(message, ports) {
     pinned = true
     const params = message.params
     if (prepared.stripFinalNewline === true) params.input[0].text = params.input[0].text.slice(0, -1)
+    if (prepared.compactImage === true && params.responsesapiClientMetadata.workspace_kind === 'project') {
+      parsed.cleanMetadata.workspace_kind = 'project'
+    }
     if (Object.keys(parsed.cleanMetadata).length) params.responsesapiClientMetadata = parsed.cleanMetadata
     else delete params.responsesapiClientMetadata
     if (parsed.kind === 'queue') params.model = prepared.selection.model
+    const frozen = prepared.compactImage === true ? await compact.freeze() : undefined
+    if (prepared.compactImage === true && !frozen) throw new Error('Queued image changed')
     authorizationStarted = true
-    const authorization = await ports.controlCall('queue-authorize', { requestId: message.id })
+    const authorization = await ports.controlCall('queue-authorize', {
+      requestId: message.id,
+      ...(frozen ? { imageBytesDigest: frozen.digest } : {}),
+    })
     imageUnavailable = authorization === 'image-unavailable'
     if (authorization !== true) {
       throw new Error('Queued authorization unavailable')
@@ -106,6 +154,12 @@ export async function dispatchNativeQueue(message, ports) {
     authorized = true
     // An observation may have arrived while authorization was in flight.
     // Recheck the held execution snapshot before attempting the native write.
+    if (prepared.compactImage === true) {
+      if (!await compact.projectCurrent()) throw new Error('Queued project changed')
+      // App Server consumes the exact bytes checked against the selected row.
+      // A replacement at the original path after this check cannot change them.
+      params.input = [params.input[0], ...frozen.input]
+    }
     if (await ports.tracking.pinQueue() !== true) throw new Error('Queued execution settings changed')
     if (!ports.gate.current(parsed.threadId, gate, parsed.kind === 'steer' ? parsed.expectedTurnId : undefined)) {
       throw new Error('Queue thread changed')

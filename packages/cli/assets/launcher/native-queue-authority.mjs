@@ -56,6 +56,7 @@ function sign(ticket, record) {
     record.expiresAt,
     ...(record.version >= 3 ? [record.kind, record.turnHash] : []),
     ...(record.version >= 4 ? [record.contextDigest] : []),
+    ...(record.version === 5 ? [record.imageShapeDigest, record.imageBytesDigest] : []),
   ])).digest('hex')
 }
 
@@ -167,18 +168,22 @@ async function readRecord(directory, ticket) {
       ? 'expiresAt,mac,model,ownerGeneration,ownerId,payloadDigest,providerId,rowHash,serviceFingerprint,ticketHash,version'
       : record?.version === 3
       ? 'expiresAt,kind,mac,model,ownerGeneration,ownerId,payloadDigest,providerId,rowHash,serviceFingerprint,ticketHash,turnHash,version'
+      : record?.version === 5
+      ? 'contextDigest,expiresAt,imageBytesDigest,imageShapeDigest,kind,mac,model,ownerGeneration,ownerId,payloadDigest,providerId,rowHash,serviceFingerprint,ticketHash,turnHash,version'
       : 'contextDigest,expiresAt,kind,mac,model,ownerGeneration,ownerId,payloadDigest,providerId,rowHash,serviceFingerprint,ticketHash,turnHash,version'
     if (
       record === null || typeof record !== 'object' || Array.isArray(record)
       || Object.keys(record).sort().join(',') !== keys
-      || ![2, 3, 4].includes(record.version) || !sameHash(record.ticketHash, ticketHash)
+      || ![2, 3, 4, 5].includes(record.version) || !sameHash(record.ticketHash, ticketHash)
       || !HASH.test(record.rowHash) || !HASH.test(record.payloadDigest) || !HASH.test(record.mac)
       || !HASH.test(record.serviceFingerprint)
       || !opaque(record.providerId) || !opaque(record.model) || !opaque(record.ownerId)
       || !opaque(record.ownerGeneration) || !Number.isSafeInteger(record.expiresAt)
       || (!legacy && !(record.kind === 'queue' && record.turnHash === null
         || record.kind === 'steer' && typeof record.turnHash === 'string' && HASH.test(record.turnHash)))
-      || record.version === 4 && !HASH.test(record.contextDigest)
+      || record.version >= 4 && !HASH.test(record.contextDigest)
+      || record.version === 5 && (record.kind !== 'queue' || !sameHash(record.imageShapeDigest, record.imageShapeDigest)
+          || !sameHash(record.imageBytesDigest, record.imageBytesDigest))
       || !sameHash(record.mac, sign(ticket, record))
     ) throw unavailable()
     if (legacy) return { ...record, kind: 'queue', turnHash: null, contextDigest: EMPTY_CONTEXT_DIGEST }
@@ -421,6 +426,7 @@ export class NativeQueueAuthority {
     contextDigest = EMPTY_CONTEXT_DIGEST,
     previous,
     diagnostic,
+    compactImage,
   ) {
     if (typeof admission !== 'string' || !TOKEN.test(admission)) throw unavailable()
     const expected = this.#admissions.get(admission)
@@ -437,6 +443,11 @@ export class NativeQueueAuthority {
       || !opaque(queueId) || typeof payloadDigest !== 'string' || !HASH.test(payloadDigest)
       || !sameHash(expected.textDigest, textDigest) || !sameHash(expected.payloadDigest, payloadDigest)
       || typeof contextDigest !== 'string' || !HASH.test(contextDigest)
+    ) throw unavailable()
+    if (
+      compactImage !== undefined && (expected.kind !== 'queue' || previous !== undefined
+        || typeof compactImage?.shape !== 'string' || !HASH.test(compactImage.shape)
+        || typeof compactImage.bytes !== 'string' || !HASH.test(compactImage.bytes))
     ) throw unavailable()
     if (previous !== undefined) {
       if (
@@ -473,7 +484,8 @@ export class NativeQueueAuthority {
         expiresAt,
       })
       await writeRecord(this.directory, ticket, {
-        version: 4,
+        version: compactImage ? 5 : 4,
+        ...(compactImage ? { imageShapeDigest: compactImage.shape, imageBytesDigest: compactImage.bytes } : {}),
         kind: expected.kind,
         turnHash: expected.turnHash,
         ticketHash: sha(ticket),
@@ -509,6 +521,7 @@ export class NativeQueueAuthority {
     kind = 'queue',
     expectedTurnId,
     hasImage = false,
+    compactImageDigest,
   }) {
     this.#checkOpen()
     if (
@@ -519,6 +532,8 @@ export class NativeQueueAuthority {
           || !HASH.test(newlinePayloadDigest))
       || (kind === 'steer' ? !opaque(expectedTurnId) : expectedTurnId !== undefined)
       || typeof hasImage !== 'boolean'
+      || compactImageDigest !== undefined
+        && (kind !== 'queue' || !hasImage || typeof compactImageDigest !== 'string' || !HASH.test(compactImageDigest))
     ) throw unavailable()
     const key = requestKey(requestId)
     if (this.#reservations.has(key) || this.#reserving.has(key)) throw unavailable()
@@ -528,9 +543,11 @@ export class NativeQueueAuthority {
       const record = await readRecord(this.directory, ticket)
       const exactPayload = sameHash(record.payloadDigest, payloadDigest)
       const stripFinalNewline = !exactPayload && sameHash(record.payloadDigest, newlinePayloadDigest)
+      const compactImage = record.version === 5 && hasImage && kind === 'queue' && compactImageDigest !== undefined
+        && (sameHash(record.imageShapeDigest, compactImageDigest) || sameHash(record.contextDigest, contextDigest))
       if (
         !sameHash(record.rowHash, rowHash(threadId, queueId)) || !exactPayload && !stripFinalNewline
-        || !sameHash(record.contextDigest, contextDigest)
+        || (record.version === 5 ? !compactImage : !sameHash(record.contextDigest, contextDigest))
         || record.kind !== kind || kind === 'steer' && !sameHash(record.turnHash, sha(expectedTurnId))
         || Date.now() >= record.expiresAt
       ) throw unavailable()
@@ -566,6 +583,7 @@ export class NativeQueueAuthority {
         payloadDigest: record.payloadDigest,
         picked,
         hasImage,
+        ...(compactImage ? { imageBytesDigest: record.imageBytesDigest } : {}),
         owner: currentOwner,
         serviceFingerprint: record.serviceFingerprint,
         kind,
@@ -589,6 +607,7 @@ export class NativeQueueAuthority {
       return {
         selection: entry.picked,
         abandonToken: entry.claimId,
+        ...(compactImage ? { compactImage: true } : {}),
         ...(stripFinalNewline ? { stripFinalNewline } : {}),
       }
     } finally {
@@ -606,10 +625,13 @@ export class NativeQueueAuthority {
     }
   }
 
-  async authorize(requestId) {
+  async authorize(requestId, imageBytesDigest) {
     const key = requestKey(requestId)
     const entry = this.#reservations.get(key)
-    if (entry === undefined || entry.status !== 'reserved') return false
+    if (
+      entry === undefined || entry.status !== 'reserved'
+      || entry.imageBytesDigest !== undefined && !sameHash(entry.imageBytesDigest, imageBytesDigest)
+    ) return false
     entry.status = 'authorizing'
     try {
       this.#current(entry)

@@ -38,7 +38,12 @@ import { NativeLogicalDestinationReservations } from './native-logical-destinati
 import { createLogicalTurnEvents } from './native-logical-turn-events.mjs'
 import { prepareManagedNativeDispatch } from './native-managed-dispatch.mjs'
 import { createNativeIntermediaryWriter } from './native-intermediary-writer.mjs'
-import { createNativeQueueGate, dispatchNativeQueue, nativeQueueResponse } from './native-queue-dispatch.mjs'
+import {
+  createNativeQueueGate,
+  dispatchMeasuredNativeQueue,
+  nativeQueueResponse,
+  nativeRecoveryRejection,
+} from './native-queue-dispatch.mjs'
 import { createNativePrivateCalls } from './native-private-calls.mjs'
 import {
   dispatchLogicalFence,
@@ -364,54 +369,29 @@ async function forwardPrepared(line, tracking) {
     if (recoveringTurns.has(params.threadId) || switching.has(params.threadId)) cancelledRecovery.add(params.threadId)
   }
   const queueWrite = ['thread/queue/add', 'thread/queue/update', 'thread/queue/start'].includes(message?.method)
-  const mutatesThread = queueWrite
-    || ['turn/start', 'turn/addUserMessage', 'turn/steer', 'thread/resume', 'thread/unsubscribe']
-      .includes(message?.method)
-  if (
-    uncertainSwitches.has(params?.threadId)
-    && ['thread/resume', 'thread/unsubscribe', 'turn/interrupt'].includes(message?.method)
-  ) uncertainSwitches.set(params.threadId, undefined)
-  if (
-    uncertainSwitches.has(params?.threadId)
-    && (queueWrite || ['turn/start', 'turn/addUserMessage', 'turn/steer'].includes(message?.method))
-  ) {
-    await write(process.stdout, {
-      id: message.id,
-      error: { code: -32000, message: 'Provider switch status is uncertain. Reopen this conversation before sending.' },
-    })
+  const recoveryError = nativeRecoveryRejection(
+    message?.method,
+    params?.threadId,
+    queueWrite,
+    uncertainSwitches,
+    recoveringTurns,
+    switching,
+  )
+  if (recoveryError) {
+    await write(process.stdout, { id: message.id, error: { code: -32000, message: recoveryError } })
     return
   }
   if (
-    mutatesThread && (recoveringTurns.has(params?.threadId) || switching.has(params?.threadId))
-  ) {
-    await write(process.stdout, {
-      id: message.id,
-      error: { code: -32000, message: 'Thread recovery is in progress. Wait before sending another message.' },
+    await dispatchMeasuredNativeQueue(message, turnDiagnostics, {
+      originalMessage: originalQueueMessage,
+      gate: queueGate,
+      readThread: threadId => nativeCall('thread/read', { threadId, includeTurns: false }),
+      controlCall,
+      desktopCalls,
+      tracking,
+      forwardNative,
+      writeResponse: reply => write(process.stdout, reply),
     })
-    return
-  }
-  if (
-    await turnDiagnostics.measure(
-      message,
-      'queue-dispatch',
-      () =>
-        dispatchNativeQueue(
-          message,
-          turnDiagnostics.queuePorts(message, {
-            originalMessage: originalQueueMessage,
-            gate: queueGate,
-            controlCall,
-            desktopCalls,
-            tracking,
-            forwardNative,
-            reject: (text, code) =>
-              write(process.stdout, {
-                id: message.id,
-                error: code ? nativeAdmissionError(code) : { code: -32000, message: text },
-              }),
-          }),
-        ),
-    )
   ) return
   if (!managed) {
     const fork = await inheritNativeFork(message, { nativeCall, controlCall, nativeOpenAiRecovery })

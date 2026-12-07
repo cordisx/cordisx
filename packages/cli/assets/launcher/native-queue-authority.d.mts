@@ -102,6 +102,7 @@ export class NativeQueueAuthority<Scope, Lease extends { serviceFingerprint: str
     contextDigest?: string,
     previous?: { readonly ticket: string; readonly contextDigest: string },
     diagnostic?: (check: 'admission' | 'text' | 'payload', valid: boolean) => void,
+    compactImage?: { readonly shape: string; readonly bytes: string },
   ): Promise<{
     ticket: string
     expiresAt: number
@@ -117,9 +118,12 @@ export class NativeQueueAuthority<Scope, Lease extends { serviceFingerprint: str
     readonly kind?: 'queue' | 'steer'
     readonly expectedTurnId?: string
     readonly hasImage?: boolean
-  }): Promise<{ selection: NativeQueueReplaySelection; abandonToken: string; stripFinalNewline?: true }>
+    readonly compactImageDigest?: string
+  }): Promise<
+    { selection: NativeQueueReplaySelection; abandonToken: string; stripFinalNewline?: true; compactImage?: true }
+  >
   /** A true result is only valid for the immediate dispatch of this request. */
-  authorize(requestId: string | number): Promise<boolean | 'image-unavailable'>
+  authorize(requestId: string | number, imageBytesDigest?: string): Promise<boolean | 'image-unavailable'>
   /** Only the authenticated intermediary may attest that it attempted no native write. */
   abandonUnsent(requestId: string | number, abandonToken: string): Promise<boolean>
   complete(requestId: string | number): Promise<void>

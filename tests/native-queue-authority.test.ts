@@ -4,79 +4,20 @@ import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { NativeQueueAuthority } from '../packages/cli/assets/launcher/native-queue-authority.mjs'
-
-const threadId = 'native-thread'
-const queueId = 'queue-row'
-const payloadDigest = 'a'.repeat(64)
-const textDigest = 'b'.repeat(64)
-const scope = { id: 'renderer-generation-1', valid: true }
+import {
+  fixture as queueAuthorityFixture,
+  payloadDigest,
+  queueId,
+  scope,
+  textDigest,
+  threadId,
+} from './fixtures/native-queue-authority.js'
 
 let sandbox: string
 let directory: string
 
 function fixture() {
-  const state = {
-    selected: { threadId, providerId: 'provider-a', model: 'model-a', revision: '1', pending: false },
-    owner: { id: 'stable-owner', generation: 'owner-generation-1' },
-    thread: {
-      threadId,
-      exists: true,
-      providerId: 'provider-a',
-      model: 'model-a',
-      idle: true,
-      activeTurnId: undefined as string | undefined,
-    },
-    catalog: true,
-    replay: true,
-    validLease: true,
-    imageAllowed: true,
-    serviceFingerprint: 'c'.repeat(64),
-    serial: 0,
-    disposed: [] as number[],
-    cleanupReports: 0,
-    beforePrepare: undefined as undefined | (() => Promise<void>),
-    beforeValidate: undefined as undefined | (() => Promise<void>),
-    beforeRead: undefined as undefined | (() => Promise<void>),
-    beforeReplay: undefined as undefined | (() => Promise<void>),
-  }
-  const dependencies = {
-    scopeIdentity: (value: typeof scope) => value.id,
-    checkScope: async (value: typeof scope) => value.valid,
-    selectionSnapshot: async () => ({ ...state.selected }),
-    resolveRemote: async (picked: { providerId: string; model: string }) =>
-      state.catalog && picked.providerId === 'provider-a' && picked.model === 'model-a' ? { ...state.owner } : null,
-    prepareLease: async () => {
-      const id = ++state.serial
-      await state.beforePrepare?.()
-      return {
-        id,
-        serviceFingerprint: state.serviceFingerprint,
-        privateConfig: { apiKey: 'private-credential', endpoint: 'private-endpoint', leaseId: id },
-      }
-    },
-    validateLease: async () => {
-      await state.beforeValidate?.()
-      return state.validLease
-    },
-    disposeLease: async (lease: { id: number }) => {
-      state.disposed.push(lease.id)
-    },
-    readThread: async () => {
-      await state.beforeRead?.()
-      return { ...state.thread }
-    },
-    canReplay: async () => {
-      await state.beforeReplay?.()
-      return state.replay
-    },
-    validateImage: async () => state.imageAllowed,
-    onDisposeError: () => {
-      state.cleanupReports++
-    },
-  }
-  const create = (options = {}) => new NativeQueueAuthority({ directory, dependencies, ...options })
-  return { state, dependencies, create }
+  return queueAuthorityFixture(() => directory)
 }
 
 async function issue(authority: ReturnType<ReturnType<typeof fixture>['create']>) {
