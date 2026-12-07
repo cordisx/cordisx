@@ -40,6 +40,7 @@ import { CORDISX_PLUGIN_ID, CORDISX_PLUGIN_SOURCE } from '../service.js'
 import type { PluginConsoleAspect, PluginConsoleInvocation, PluginPrincipalToken } from '../plugin-console.js'
 import type { PermissionBroker } from './platform-permission-broker.js'
 import { type ContinuationFactory, pluginContinuation } from './plugin-continuation.js'
+import { type DraftFilesFactory, pluginDraftFiles } from './plugin-draft-files.js'
 
 import { copy, failure, object, safeAdapterFailure } from './platform-manifest.js'
 import { RequestedScope } from './platform-permission-store.js'
@@ -111,6 +112,7 @@ export {
   UnavailablePlatformAdapter,
 } from './platform-projection-adapter.js'
 export interface CordisXPlatformServiceOptions {
+  readonly draftFiles?: DraftFilesFactory
   readonly continuation?: ContinuationFactory
   readonly mutationSource?: CordisXPlatformMutationFence['source']
   readonly adapter: CordisXPlatformAdapter
@@ -232,6 +234,13 @@ export class CordisXPlatformService extends Service implements CordisXPlatform {
   constructor(ctx: Context, options: CordisXPlatformServiceOptions) {
     super(ctx, 'platform')
     platformServiceOptions.set(this, options)
+  }
+
+  get draftFiles(): CordisXPlatform['draftFiles'] {
+    const options = optionsFor(this)
+    const token = options.console?.tokenFromContext(this.ctx)
+    const identity = token === undefined ? pluginIdentity(this.ctx) : options.console?.owner(token)
+    return pluginDraftFiles(this.ctx, identity, options.draftFiles)
   }
 
   get models(): CordisXPlatform['models'] {

@@ -470,6 +470,26 @@ export class CordisXOwnerDocumentBroker {
     return this.#tasks !== undefined
   }
 
+  draftFilesAvailable(): boolean {
+    return this.#bridge !== undefined
+  }
+
+  async runDraftFiles(
+    identity: { readonly id: string; readonly source: string },
+    moduleGeneration: string,
+    command: Record<string, unknown>,
+  ): Promise<unknown> {
+    const token = this.#bindings.get(identityKey(identity, moduleGeneration))
+    if (!token || !this.#bridge) return { status: 'unavailable', code: 'owner-unavailable' }
+    try {
+      return await this.#bridge.request(token, { operation: 'draft-files', command })
+    } catch {
+      // The bridge cannot distinguish a lost write response from a committed write.
+      return command.operation === 'list' || command.operation === 'read'
+        ? { status: 'unavailable', code: 'owner-unavailable' } : { status: 'unknown' }
+    }
+  }
+
   async listTasks(
     identity: { readonly id: string; readonly source: string },
     moduleGeneration: string,

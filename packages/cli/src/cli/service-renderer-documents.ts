@@ -8,6 +8,7 @@ import {
   parseOwnerDocumentBindingRequest,
 } from '../launcher/owner-document-rpc.js'
 import { OwnerDocumentStore } from '../launcher/owner-document-store.js'
+import { OwnerDraftFilesAuthority } from '../launcher/owner-draft-files-authority.js'
 import type { PluginRuntimeMutation } from '../launcher/plugin-lifecycle-model.js'
 import type { ManagerRendererChannel, ManagerRendererChannelContext } from './manager-renderer-sessions.js'
 import type { ServiceRendererBootstrapEntry, ServiceRendererSnapshot } from './service-renderer-bootstrap-state.js'
@@ -27,6 +28,7 @@ type Grant = {
 /** Owner-only mapping from one renderer's opaque plugin identity to durable documents. */
 export class ServiceRendererDocuments {
   private readonly store: OwnerDocumentStore
+  private readonly draftFiles: OwnerDraftFilesAuthority
   private readonly grants = new WeakMap<AbortSignal, Map<string, Grant>>()
 
   constructor(
@@ -40,6 +42,10 @@ export class ServiceRendererDocuments {
     },
   ) {
     this.store = new OwnerDocumentStore(input.homeDir)
+    this.draftFiles = new OwnerDraftFilesAuthority({
+      homeDir: input.homeDir, profileId: input.profileId, generation: input.generation,
+      secret: '', principalAllowed: () => false,
+    })
   }
 
   private entry(context: ManagerRendererChannelContext): ServiceRendererBootstrapEntry | undefined {
@@ -226,10 +232,38 @@ export class ServiceRendererDocuments {
   channel(): ManagerRendererChannel {
     return {
       prepare: (payload, context) => {
-        if (typeof payload !== 'string' || Buffer.byteLength(payload) > MANAGER_DOCUMENT_REQUEST_BYTES) {
+        if (typeof payload !== 'string' || Buffer.byteLength(payload) > 192 * 1024) {
           throw new Error('renderer-documents-unavailable')
         }
-        const request: OwnerDocumentBindingRequest = parseOwnerDocumentBindingRequest(JSON.parse(payload))
+        const decoded: unknown = JSON.parse(payload)
+        if (decoded && typeof decoded === 'object' && !Array.isArray(decoded)
+          && (decoded as Record<string, unknown>).operation === 'draft-files') {
+          const envelope = decoded as Record<string, unknown>
+          const command = envelope.command
+          if (Object.keys(envelope).some(key => !['version', 'requestId', 'token', 'operation', 'command'].includes(key))
+            || envelope.version !== 1 || typeof envelope.token !== 'string' || !/^[a-f0-9]{64}$/u.test(envelope.token)
+            || typeof envelope.requestId !== 'string' || !/^[A-Za-z0-9-]{1,96}$/u.test(envelope.requestId)
+            || !command || typeof command !== 'object' || Array.isArray(command)) throw new Error('renderer-documents-unavailable')
+          const op = (command as Record<string, unknown>).operation
+          if (!['list', 'read', 'put', 'move', 'remove'].includes(String(op))) throw new Error('renderer-documents-unavailable')
+          const write = op !== 'list' && op !== 'read'
+          const grant = this.grants.get(context.signal)?.get(envelope.token)
+          const current = () => !!grant && this.allowed(context, grant, write)
+          return {
+            mode: write ? 'write' as const : 'read' as const,
+            channelConfigurationIndependent: true,
+            dispatch: async () => {
+              const value = !grant || !current()
+                ? { status: 'unavailable', code: 'owner-unavailable' }
+                : await this.draftFiles.runForOwner({ profileId: context.profileId, identity: { pluginId: grant.pluginId, source: grant.source } }, current, command)
+              const reply = { requestId: envelope.requestId, ok: true, value }
+              // Never label a lost write receipt as a definite failure or completion.
+              return write && (value as { status?: string }).status !== 'unknown' ? settledDocumentReplacement(reply) : reply
+            },
+          }
+        }
+        if (Buffer.byteLength(payload) > MANAGER_DOCUMENT_REQUEST_BYTES) throw new Error('renderer-documents-unavailable')
+        const request: OwnerDocumentBindingRequest = parseOwnerDocumentBindingRequest(decoded)
         const grant = this.grants.get(context.signal)?.get(request.token)
         const current = () => !!grant && this.allowed(context, grant, request.operation === 'replace')
         if (!current()) {

@@ -4,6 +4,13 @@ export function managerDocumentWrite(payload: string): boolean | undefined {
     const value: unknown = JSON.parse(payload)
     if (!value || typeof value !== 'object' || Array.isArray(value)) return undefined
     const operation = (value as Record<string, unknown>).operation
+    if (operation === 'draft-files') {
+      const command = (value as Record<string, unknown>).command
+      if (!command || typeof command !== 'object' || Array.isArray(command)) return undefined
+      const action = (command as Record<string, unknown>).operation
+      return action === 'list' || action === 'read' ? false
+        : action === 'put' || action === 'move' || action === 'remove' ? true : undefined
+    }
     return operation === 'load' ? false : operation === 'replace' ? true : undefined
   } catch {
     return undefined
