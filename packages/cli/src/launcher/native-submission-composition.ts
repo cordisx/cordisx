@@ -695,7 +695,8 @@ export async function prepareNativeSubmissionBootstrap(
           selection: cdp.selection,
           runtime: cdp.runtime,
           readThreadProvider,
-          readManagedIdentity: nativeManagedIdentityReader(resolveConnection),
+          readManagedIdentity: nativeManagedIdentityReader(resolveConnection, (id, model, session) =>
+            managed?.owns(id) ? managed.isCurrentNativeConnection(id, model, session.value) : undefined),
           existingThread: control.existingThread,
           credentials: nativeSubmissionCredentialBroker({
             credentials,

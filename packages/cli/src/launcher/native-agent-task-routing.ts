@@ -149,17 +149,36 @@ export class NativeAgentTaskRouting {
     return true
   }
 
+  async validateForWrite(token: string, requestId: string | number): Promise<boolean | undefined> {
+    const route = this.routes.get(token)
+    if (!route) return undefined
+    const current = () => !this.closed && this.routes.get(token) === route && route.requestId === requestId
+      && route.authorized === true && route.phase !== 'uncertain' && route.phase !== 'complete'
+    if (!current()) return false
+    if (route.resumeToken !== undefined && !await this.controller.validateThreadResumeWrite?.({
+      threadId: route.sourceThreadId, resumeToken: route.resumeToken, providerId: route.providerId, model: route.model,
+    })) return false
+    return current()
+  }
+
   async complete(input: {
     operationToken: string
     requestId: string | number
     succeeded: boolean
+    notDispatched?: boolean
     boundThreadId?: string
     providerId?: string
     model?: string
   }): Promise<boolean> {
     const route = this.routes.get(input.operationToken)
     if (!route) return false
-    if (route.requestId !== input.requestId || route.authorized !== true) return true
+    if (route.requestId !== input.requestId) return true
+    if (!input.succeeded && input.notDispatched) {
+      delete route.requestId
+      delete route.authorized
+      return true
+    }
+    if (route.authorized !== true) return true
     if (!input.succeeded) {
       route.phase = 'uncertain'
       return true

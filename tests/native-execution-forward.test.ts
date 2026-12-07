@@ -173,6 +173,27 @@ it('marks a dispatched write uncertain rather than abandoning its lease', async 
   expect(chat.abandon).not.toHaveBeenCalled()
 })
 
+it('abandons a capture when the transport proves it rejected the bound frame before native write', async () => {
+  const chat = {
+    track: vi.fn(),
+    abandon: vi.fn(async () => {}),
+    abandonCapture: vi.fn(async () => {}),
+    uncertain: vi.fn(async () => {}),
+  }
+  await expect(forwardWithExecutionLease(
+    chat,
+    async () => {
+      throw Object.assign(new Error('route changed'), { nativeNotWritten: true })
+    },
+    async (tracking: any) => {
+      await tracking.track('request', 'capture')
+      await tracking.send({ method: 'turn/steer' })
+    },
+  )).rejects.toThrow('route changed')
+  expect(chat.abandon).toHaveBeenCalledWith('request')
+  expect(chat.uncertain).not.toHaveBeenCalled()
+})
+
 it('releases the short write pin and keeps a failed native write uncertain without retry', async () => {
   const chat = {
     track: vi.fn(),

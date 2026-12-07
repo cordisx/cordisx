@@ -189,6 +189,9 @@ async function authorizeDelegatedTurn(message, ports, dispatch) {
         return false
       })
     } catch (cause) {
+      if (cause?.code === 'NATIVE_ROUTE_CHANGED' && cause.nativeNotWritten) {
+        return { cordisxSendRejected: 'CX-SEND-PROVIDER' }
+      }
       if (cause?.code !== 'DELEGATED_SEND_NOT_WRITTEN') throw cause
       return { cordisxSendRejected: refusal }
     }

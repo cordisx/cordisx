@@ -236,6 +236,19 @@ describe('queued native dispatch', () => {
     ])
   })
 
+  it('releases an authorized row when its bound native route is known to have changed before the write', async () => {
+    const f = fixture()
+    f.forwardNative.mockRejectedValueOnce(Object.assign(new Error('route changed'), { nativeNotWritten: true }))
+    expect(await dispatchNativeQueue(request(), f)).toBe(true)
+    expect(f.tracking.uncertain).not.toHaveBeenCalled()
+    expect(f.controlCall.mock.calls.map(([kind]) => kind)).toEqual([
+      'queue-reserve',
+      'queue-authorize',
+      'queue-abandon',
+    ])
+    expect(f.reject).toHaveBeenCalledWith(expect.stringContaining('not sent'))
+  })
+
   it('rejects stale execution settings before claiming the queued row', async () => {
     const f = fixture()
     f.tracking.pinQueue.mockResolvedValueOnce(false)

@@ -35,8 +35,10 @@ export function createNativePrivateCalls({ closed, nextId, write, stop }) {
       const timer = setTimeout(() => finish(new Error('Native transport timeout')), timeout)
       calls.set(id, { resolve, reject, timer })
       const frame = { ...request, id }
-      const current = beforeWrite
-        && (async () => !closed() && calls.has(id) && await beforeWrite(frame) && !closed() && calls.has(id))
+      const current = async () =>
+        !closed() && calls.has(id) && (!beforeWrite || await beforeWrite(frame)) && !closed() && calls.has(id)
+      current.active = () => !closed() && calls.has(id)
+      if (beforeWrite?.atDispatch) current.atDispatch = beforeWrite.atDispatch
       void write(stream, frame, logicalLease, logicalSourceThreadId, current).then(
         () => Promise.resolve(afterWrite?.()).catch(() => undefined),
         error => Promise.resolve(afterWrite?.(error)).catch(() => undefined).finally(() => finish(error)),

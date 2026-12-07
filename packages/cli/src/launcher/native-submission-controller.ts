@@ -2,8 +2,8 @@ import { expireNativeOperations } from './native-operation-expiry.js'
 import {
   adoptLocalEffectiveDraft,
   prepareNativeEffectiveLocalOperation,
-  validLocalEffectiveOperation,
 } from './native-effective-local-operation.js'
+import { nativeMarkedWriteAuthority, validPreparedService } from './native-marked-write-authority.js'
 import { logicalSubmissionConfirmation, prepareLogicalConfirmation } from './native-logical-submission-confirmation.js'
 import { nativeDispatchCorrelation, traceNativeHostStep } from './native-send-host-diagnostics.js'
 import { desktopLogicalNavigation, desktopLogicalNeighbors } from './desktop-logical-navigation.js'
@@ -26,7 +26,6 @@ import {
   validNativePendingSelection,
   validNativeSubmissionLease,
   validNativeSubmissionSelection,
-  validReservedNativeImage,
 } from './native-submission-runtime-validation.js'
 
 import {
@@ -195,6 +194,7 @@ export function createNativeSubmissionController(
       return {
         ...prepared,
         token,
+        serviceSource: source ?? 'managed',
         configOverrides,
         serviceGeneration: credential.serviceGeneration,
         credential,
@@ -301,6 +301,11 @@ export function createNativeSubmissionController(
       return { kind: 'reject', reason: nativeThreadSwitchReason(error) ?? 'thread-switch-failed' }
     }
   }
+  const marked = nativeMarkedWriteAuthority({
+    options, operations, disposed: () => disposed, now, release: releaseOperation,
+    validSelection, validateLease, revalidateSelection: revalidateOperationSelection,
+    revalidateRuntime: revalidateOperationRuntime,
+  })
   return {
     nativeManagedModelRoutingAvailable: false,
     nativeProviderContinuationAvailable: options.existingThread.continue !== undefined
@@ -511,6 +516,7 @@ export function createNativeSubmissionController(
               selectionRevision: snapshot.revision,
               expiresAt: now() + operationTtlMs,
               token,
+              serviceSource: 'remote',
               configOverrides: remoteConfig(snapshot.effective, credential),
               credential,
               serviceGeneration: credential.serviceGeneration,
@@ -706,50 +712,8 @@ export function createNativeSubmissionController(
           : { reasoningEffort: operation.action.reasoningEffort }),
       }
     },
-    async authorizeMarkedRequest(request) {
-      if (disposed) return false
-      const operation = operations.get(request.operationToken)
-      let markedRequestKey: string
-      try {
-        markedRequestKey = requestKey(request.requestId)
-      } catch {
-        return false
-      }
-      if (
-        operation === undefined || operation.state !== 'reserved'
-        || operation.request?.key !== markedRequestKey
-      ) return false
-      const currentScope = operation.boundScope ?? operation.scope
-      if (
-        operation.expiresAt <= now() || !revalidateOperationSelection(operation, currentScope)
-        || !await validSelection(operation.pending) || !await validateLease(operation.credential)
-        || !await revalidateOperationRuntime(operation, currentScope, true)
-        || !await validLocalEffectiveOperation(operation, currentScope, options)
-        || disposed || operation.expiresAt <= now()
-        || operations.get(operation.token) !== operation || operation.state !== 'reserved'
-        || operation.request.key !== markedRequestKey
-        || !revalidateOperationSelection(operation, currentScope)
-      ) {
-        await releaseOperation(operation)
-        return false
-      }
-      const image = await validReservedNativeImage({
-        hasImage: request.hasImage,
-        selection: operation.pending,
-        validate: options.validateImageSelection,
-        stillCurrent: async () =>
-          await validateLease(operation.credential) && await revalidateOperationRuntime(operation, currentScope, true)
-          && !disposed && operation.expiresAt > now()
-          && operations.get(operation.token) === operation && operation.state === 'reserved'
-          && operation.request?.key === markedRequestKey && revalidateOperationSelection(operation, currentScope),
-      })
-      if (image !== true) {
-        await releaseOperation(operation)
-        return image
-      }
-      operation.state = 'consumed'
-      return true
-    },
+    authorizeMarkedRequest: marked.authorize,
+    validateMarkedWrite: marked.validateForWrite,
     async completeMarkedRequest(input) {
       const operation = operations.get(input.operationToken)
       if (operation === undefined) return
@@ -911,6 +875,7 @@ export function createNativeSubmissionController(
         threadResumes.set(token, {
           token,
           threadId: input.threadId,
+          serviceSource: source ?? 'managed',
           selection: { providerId: input.providerId, model: input.model },
           serviceGeneration: credential.serviceGeneration,
           credential,
@@ -922,6 +887,16 @@ export function createNativeSubmissionController(
         }
         return { kind: 'reject', reason: 'provider-preparation-failed' }
       }
+    },
+    async validateThreadResumeWrite(input) {
+      const resume = threadResumes.get(input.resumeToken)
+      const current = () => !disposed && threadResumes.get(input.resumeToken) === resume && !!resume
+        && resume.threadId === input.threadId && resume.selection.providerId === input.providerId
+        && resume.selection.model === input.model
+      return current() && await validPreparedService({
+        options, selection: resume!.selection, source: resume!.serviceSource,
+        credential: resume!.credential, validateLease,
+      }) && current()
     },
     async completeThreadResume(input) {
       const resume = threadResumes.get(input.resumeToken)

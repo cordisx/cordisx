@@ -278,6 +278,7 @@ export interface NativeSubmissionController {
   logicalNext(scope: NativeSubmissionScope): Promise<string | undefined>
   consumeMarkedRequest(request: NativeMarkedRequest): Promise<NativeMarkedRequestConsumption>
   authorizeMarkedRequest(request: NativeReservedRequest): Promise<boolean | 'image-unavailable'>
+  validateMarkedWrite?(request: NativeReservedRequest): Promise<boolean>
   completeMarkedRequest(
     input: Readonly<{
       operationToken: string
@@ -297,6 +298,7 @@ export interface NativeSubmissionController {
   completeThreadResume(
     input: Readonly<{ threadId: string; resumeToken: string; succeeded: boolean; createdThreadId?: string }>,
   ): Promise<boolean>
+  validateThreadResumeWrite?(input: Readonly<{ threadId: string; resumeToken: string; providerId: string; model: string }>): Promise<boolean>
   validateRemoteBinding(
     input: Readonly<{
       threadId: string
@@ -336,7 +338,7 @@ export interface NativeSubmissionControllerOptions {
     signal: AbortSignal,
   ) => Promise<RemotePreparedProvider>
   readonly readThreadProvider?: (threadId: string) => Promise<string | undefined>
-  readonly readManagedIdentity?: (providerId: string, generation: string) => Promise<string | undefined>
+  readonly readManagedIdentity?: (providerId: string, generation: string, model?: string) => Promise<string | undefined>
   readonly providerSource?: (providerId: string) => 'managed' | 'config' | 'remote' | undefined
   readonly validateSelection?: (selection: NativeProviderSelection) => Promise<boolean>
   readonly validateImageSelection?: (selection: NativeProviderSelection) => Promise<boolean>

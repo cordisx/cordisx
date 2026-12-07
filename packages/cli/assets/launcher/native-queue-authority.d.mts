@@ -32,6 +32,8 @@ export interface NativeQueueAuthorityDependencies<Scope, Lease> {
   resolveRemote(
     selection: Pick<NativeQueueReplaySelection, 'providerId' | 'model'>,
   ): MaybePromise<NativeQueueOwner | null>
+  /** Synchronous owner snapshot after a lease check; it must not refresh unrelated catalogs. */
+  currentRemote?(selection: Pick<NativeQueueReplaySelection, 'providerId' | 'model'>): NativeQueueOwner | null
   /** On failure this function must dispose any lease that it did not return. */
   prepareLease(input: {
     selection: NativeQueueReplaySelection
@@ -124,6 +126,8 @@ export class NativeQueueAuthority<Scope, Lease extends { serviceFingerprint: str
   >
   /** A true result is only valid for the immediate dispatch of this request. */
   authorize(requestId: string | number, imageBytesDigest?: string): Promise<boolean | 'image-unavailable'>
+  /** Validate the existing authorized lease without claiming or consuming the queue row again. */
+  validateForWrite(requestId: string | number): Promise<boolean>
   /** Only the authenticated intermediary may attest that it attempted no native write. */
   abandonUnsent(requestId: string | number, abandonToken: string): Promise<boolean>
   complete(requestId: string | number): Promise<void>

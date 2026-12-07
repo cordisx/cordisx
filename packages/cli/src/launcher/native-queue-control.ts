@@ -2,7 +2,7 @@ import type { NativeQueueAuthority } from '../../assets/launcher/native-queue-au
 
 type Authority = Pick<
   NativeQueueAuthority<never, { serviceFingerprint: string }>,
-  'reserve' | 'authorize' | 'abandonUnsent' | 'complete' | 'close'
+  'reserve' | 'authorize' | 'validateForWrite' | 'abandonUnsent' | 'complete' | 'close'
 >
 
 export interface NativeQueueControl {
@@ -27,6 +27,7 @@ export function nativeQueueControl(): NativeQueueControl {
         }
         return await authority.authorize(requestId, value.imageBytesDigest as string | undefined)
       }
+      if (value.type === 'queue-validate-write') return await authority.validateForWrite(requestId)
       if (value.type === 'queue-abandon') {
         if (typeof value.abandonToken !== 'string') throw new Error('Invalid queue abandonment')
         return await authority.abandonUnsent(requestId, value.abandonToken)

@@ -40,6 +40,7 @@ export interface Confirmation extends PreparedBase {
 
 export interface PreparedOperation extends PreparedBase {
   readonly token: string
+  readonly serviceSource?: 'openai' | 'config' | 'managed' | 'remote'
   readonly localEffective?: boolean
   readonly localSource?: 'openai' | 'config' | 'managed'
   readonly localServiceIdentity?: string
@@ -67,6 +68,7 @@ export interface ActiveBinding {
 
 export interface PreparedThreadResume extends ActiveBinding {
   readonly token: string
+  readonly serviceSource?: 'config' | 'managed' | 'remote'
 }
 
 export function scopeKey(scope: NativeSubmissionScope): string {

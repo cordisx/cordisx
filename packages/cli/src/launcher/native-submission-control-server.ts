@@ -494,7 +494,9 @@ export async function startNativeSubmissionControlServer(
         }
         return
       }
-      if (['queue-reserve', 'queue-authorize', 'queue-abandon', 'queue-complete'].includes(String(value.type))) {
+      if (
+        ['queue-reserve', 'queue-authorize', 'queue-validate-write', 'queue-abandon', 'queue-complete'].includes(String(value.type))
+      ) {
         if (!authenticated || !peerReady || active >= 32) throw new Error('Control unavailable')
         active++
         activeIds.add(value.id)

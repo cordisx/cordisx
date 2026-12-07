@@ -16,7 +16,7 @@ export async function forwardWithExecutionLease(chatControl, writeNative, run) {
       preparedParams = executionSnapshot(prepared)
       tracked = typeof captureId === 'string'
     },
-    async send(value, lease, sourceThreadId, beforeWrite) {
+    async send(value, lease, sourceThreadId, beforeWrite, expectedRoute) {
       let message
       try {
         message = typeof value === 'string' ? JSON.parse(value) : value
@@ -27,7 +27,7 @@ export async function forwardWithExecutionLease(chatControl, writeNative, run) {
       let rejectedBeforeWrite = false
       try {
         dispatched = true
-        return await writeNative(latePreparation ? message : value, lease, sourceThreadId, async () => {
+        const guard = async () => {
           try {
             if (beforeWrite && !await beforeWrite()) return false
             if (latePreparation) {
@@ -38,9 +38,13 @@ export async function forwardWithExecutionLease(chatControl, writeNative, run) {
             rejectedBeforeWrite = true
             throw error
           }
-        })
+        }
+        if (beforeWrite?.atDispatch) guard.atDispatch = beforeWrite.atDispatch
+        return await writeNative(latePreparation ? message : value, lease, sourceThreadId, guard, expectedRoute)
       } catch (error) {
-        if (rejectedBeforeWrite || error?.code === 'DELEGATED_SEND_NOT_WRITTEN') dispatched = false
+        if (rejectedBeforeWrite || error?.nativeNotWritten || error?.code === 'DELEGATED_SEND_NOT_WRITTEN') {
+          dispatched = false
+        }
         if (rejectedBeforeWrite) {
           error.code = error.message === 'EXECUTION_STATE_UNCONFIRMED'
             ? 'EXECUTION_STATE_UNCONFIRMED_NOT_WRITTEN'
@@ -83,7 +87,8 @@ export function createNativeExecutionForward(chatControl, stream, write, run) {
   return line =>
     forwardWithExecutionLease(
       chatControl,
-      (value, lease, sourceThreadId, beforeWrite) => write(stream, value, lease, sourceThreadId, beforeWrite),
+      (value, lease, sourceThreadId, beforeWrite, expectedRoute) =>
+        write(stream, value, lease, sourceThreadId, beforeWrite, expectedRoute),
       tracking => run(line, tracking),
     )
 }
