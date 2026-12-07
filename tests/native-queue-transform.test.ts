@@ -223,12 +223,14 @@ describe('native local queue carrier', () => {
     expect(manager.sendQueuedMessageNow).toHaveBeenCalledOnce()
   })
 
-  it('binds an unmarked Send now only at the structurally identified native row action', async () => {
+  it.each([false, true])('binds an unmarked Send now to its owning row (shadowed names: %s)', async shadowed => {
+    const conversation = shadowed ? 'request' : 'thread'
+    const row = shadowed ? 'mode' : 'row'
     const resource = {
       url: 'app://-/assets/queue-action.js',
       source: `
-        globalThis.action={actions:{start:async({conversationId:thread,scope,executionHostId,submission},manager,row)=>
-          manager.sendQueuedMessageNow(thread,row.id,{},async(request,mode)=>{
+        globalThis.action={actions:{start:async({conversationId:${conversation},scope,executionHostId,submission},manager,${row})=>
+          manager.sendQueuedMessageNow(${conversation},${row}.id,{},async(request,mode)=>{
             const context=request.message.context;
             return queued({...request,message:{...request.message,context}},mode)
           },async()=>{})}};

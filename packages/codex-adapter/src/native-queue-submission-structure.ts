@@ -176,12 +176,20 @@ export function queueSendNowSubmission(plan: QueuePlan): void {
   const { callback, thread, row, action } = matches[0]!
   const request = callback.params[0].name
   const mode = callback.params[1].name
+  if (thread && row) {
+    // Desktop can reuse the outer thread/row variable names for callback
+    // parameters or locals. Capture the values in the owning action's scope.
+    const body = plan.text(callback)
+    if (/\b(?:__cxActionThread|__cxActionRow)\b/u.test(body)) return
+    plan.insert(callback.start, '((__cxActionThread,__cxActionRow)=>')
+    plan.insert(callback.end, `)(${thread},${row})`)
+  }
   plan.insert(
     callback.body.start + 1,
     `${
       thread && row
         ? `const __cxRelease=typeof globalThis.__cordisxNativeQueueRetryAcquire==='function'
-      ?globalThis.__cordisxNativeQueueRetryAcquire(${thread},${row}?.id):void 0;
+      ?globalThis.__cordisxNativeQueueRetryAcquire(__cxActionThread,__cxActionRow?.id):void 0;
     try{`
         : ''
     }if(${mode}==='steer'&&${request}?.message?.responsesapiClientMetadata?.['cordisx.queue_intent']!==void 0){
@@ -192,7 +200,7 @@ export function queueSendNowSubmission(plan: QueuePlan): void {
         ? `else if((${mode}==='start'||${mode}==='steer')
     &&${request}?.message?.responsesapiClientMetadata?.['cordisx.queue_intent']===void 0
     &&typeof globalThis.__cordisxNativeQueueRetry==='function'){
-    ${request}=await globalThis.__cordisxNativeQueueRetry(${request},${mode},${thread},${row}?.id);
+    ${request}=await globalThis.__cordisxNativeQueueRetry(${request},${mode},__cxActionThread,__cxActionRow?.id);
   }`
         : ''
     }`,
