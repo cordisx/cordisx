@@ -1,11 +1,13 @@
 import { createHash } from 'node:crypto'
-import { mkdtemp, readFile, writeFile } from 'node:fs/promises'
+import { appendFile, mkdtemp, readFile, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { expect, it } from 'vitest'
 import { startPluginGenerationArtifactServer } from '../packages/cli/src/launcher/plugin-generation-artifact-server.js'
 import { WebDevelopmentGeneration } from '../packages/cli/src/launcher/web-development-generation.js'
 import { captureWebDevelopmentRuntime } from '../packages/cli/src/cli/service-web-development-permission.js'
+import { ServiceRendererIdentityProjection } from '../packages/cli/src/cli/service-renderer-identity.js'
+import { ServiceRendererDevelopmentPlugin } from '../packages/cli/src/cli/service-renderer-development-plugin.js'
 import { ownerTaskPolicy, parseServiceTaskRequest } from '../packages/cli/src/cli/service-renderer-task-operations.js'
 import type { CordisXPersistedPermissionPolicyRecord } from '../packages/cli/src/permission-persistence.js'
 
@@ -34,6 +36,10 @@ it('binds declared development scope to the live owner generation and respects a
   await writeFile(path.join(root, 'index.ts'), 'export default { name: "fixture", apply() {} }')
   const graphRoot = await mkdtemp(path.join(os.tmpdir(), 'cordisx-web-development-graphs-'))
   const server = await startPluginGenerationArtifactServer()
+  let notifyChange: () => void = () => undefined
+  const changed = new Promise<void>(resolve => {
+    notifyChange = resolve
+  })
   const owner = new WebDevelopmentGeneration({
     pluginId: 'permission-v2-smoke',
     profileId: 'test',
@@ -42,6 +48,7 @@ it('binds declared development scope to the live owner generation and respects a
     graphRoot,
     server,
     isOwnerCurrent: () => true,
+    onSourceChanged: notifyChange,
   })
   try {
     const candidate = await owner.prepare()
@@ -58,6 +65,37 @@ it('binds declared development scope to the live owner generation and respects a
       source: candidate.build.identitySource,
       moduleGeneration: candidate.generation,
     }
+    const projection = new ServiceRendererIdentityProjection({ homeDir: root, context, isCurrent: () => true })
+    const alias = projection.issueDevelopment(context, owner, candidate)
+    expect(alias).toMatch(/^file:\/\/\/cordisx-local-dev\//)
+    expect(alias).not.toContain(root)
+    expect(projection.resolve(context, alias, principal.pluginId).source).toBe(principal.source)
+    const lease = await owner.leaseFor(candidate)
+    const plugin = new ServiceRendererDevelopmentPlugin({
+      homeDir: root,
+      owner,
+      candidate,
+      lease,
+      config: {},
+      current: () => true,
+    })
+    const baseUrl = `http://127.0.0.1:45678/api/renderer/graphs/${'a'.repeat(64)}/`
+    const projected = await plugin.project(
+      context,
+      {
+        leaseId: 'b'.repeat(64),
+        pluginId: principal.pluginId,
+        moduleGeneration: principal.moduleGeneration,
+        baseUrl,
+        entryUrl: `${baseUrl}${lease.entryUrl.slice(lease.baseUrl.length)}`,
+        initialStyleUrls: lease.initialStyleUrls.map(url => `${baseUrl}${url.slice(lease.baseUrl.length)}`),
+      },
+      'http://127.0.0.1:45678',
+      [],
+    )
+    expect(projected.plugin.development?.origin).toBe('local-dev')
+    expect(JSON.stringify(projected.plugin)).not.toContain(root)
+    expect(plugin.binding(context).original.source).toBe(principal.source)
     const request = parseServiceTaskRequest('list', { providerIds: ['codex'] })
     let policies: readonly CordisXPersistedPermissionPolicyRecord[] = []
     const input = {
@@ -90,9 +128,21 @@ it('binds declared development scope to the live owner generation and respects a
       profileId: context.profileId,
     })
     policies = [{ ...record, policy: 'deny-persistent' }]
+    expect(projection.projectManagerPolicies(context, alias, principal.pluginId, policies)[0]?.key.identity.source)
+      .toBe(alias)
     expect(await allow?.()).toBe(false)
     expect(await captureWebDevelopmentRuntime(input)).toBeUndefined()
     policies = []
+    await appendFile(path.join(root, 'index.ts'), '\n// synthetic edit\n')
+    await Promise.race([changed, new Promise((_, reject) => setTimeout(() => reject(Error('watch timeout')), 3000))])
+    expect(owner.isCurrent(candidate)).toBe(true)
+    const replacement = await owner.prepare()
+    owner.publish(replacement)
+    expect(owner.isCurrent(candidate)).toBe(false)
+    expect(() => projection.resolve(context, alias, principal.pluginId)).toThrow('renderer-identity-unavailable')
+    expect(() => plugin.binding(context)).toThrow('renderer-development-plugin-unavailable')
+    plugin.close()
+    expect(await allow?.()).toBe(false)
     owner.close()
     expect(await allow?.()).toBe(false)
   } finally {

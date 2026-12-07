@@ -32,6 +32,7 @@ import { pluginAffectedClosure } from '../launcher/plugin-activation.js'
 import { attachmentEqual } from '../launcher/renderer-lifecycle-peer.js'
 import type { CordisXPluginActivationItemV1, CordisXPluginActivationRecordV1 } from '../plugin-lifecycle-contracts.js'
 import type { ManagerRendererChannelContext } from './manager-renderer-sessions.js'
+import type { WebDevelopmentCandidate, WebDevelopmentGeneration } from '../launcher/web-development-generation.js'
 import {
   inspectServiceRendererInitialPackage,
   loadServiceConfiguredArchive,
@@ -46,6 +47,7 @@ type IdentityBinding = {
   manifest: unknown
   activation?: CordisXPluginActivationItemV1
   unavailable?: true
+  current?: () => boolean
 }
 type CandidateIdentity = {
   readonly transactionId: string
@@ -130,9 +132,35 @@ export class ServiceRendererIdentityProjection {
       return !this.closed && !context.signal.aborted && context.signal === this.context.signal
         && context.rendererId === this.context.rendererId && context.profileId === this.context.profileId
         && context.ownerGeneration === this.context.ownerGeneration && this.input.isCurrent(context) === true
+        && [...this.aliases.values()].every(binding => binding.current?.() !== false)
     } catch {
       return false
     }
+  }
+
+  /** Issue only an opaque renderer alias for the owner's exact live source graph. */
+  issueDevelopment(
+    context: ManagerRendererChannelContext,
+    owner: WebDevelopmentGeneration,
+    candidate: WebDevelopmentCandidate,
+  ): string {
+    const build = candidate.build
+    const valid = () => owner.acceptsContext(context) && owner.isCurrent(candidate)
+    if (
+      !this.current(context) || !valid() || !build.manifest || build.manifest.id !== build.id
+      || this.aliases.size >= 256 || this.plugins.has(build.id)
+    ) throw new Error('renderer-identity-unavailable')
+    const alias = `file:///cordisx-local-dev/${randomBytes(32).toString('hex')}/${build.id}.js`
+    this.aliases.set(alias, {
+      pluginId: build.id,
+      source: build.identitySource,
+      digest: build.digest,
+      manifest: structuredClone(build.manifest),
+      current: valid,
+    })
+    this.plugins.set(build.id, alias)
+    if (!this.current(context)) throw new Error('renderer-identity-unavailable')
+    return alias
   }
 
   /** Call only with the exact configured plugin selected by the owner. */
