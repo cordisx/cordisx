@@ -18,8 +18,12 @@ import type { DesktopLogicalTurnAuthority } from './desktop-logical-turn-authori
 import { callLogicalHistory, unavailableLogicalHistory } from './desktop-logical-turn-rpc.js'
 import { nativeMarkedRequestRpc } from './native-marked-request-rpc.js'
 import type { ChatExecutionPreferences } from './chat-execution-preferences.js'
-import { nativeExecutionControl } from './native-execution-control.js'
-import { createNativeExecutionPeerCaptures } from './native-execution-peer-captures.js'
+import { isNativeExecutionControl, nativeExecutionControl } from './native-execution-control.js'
+import {
+  createNativeExecutionCaptureRegistry,
+  createNativeExecutionPeerCaptures,
+  replyNativeExecution,
+} from './native-execution-peer-captures.js'
 import type { NativeManagedModelListRequest } from './native-managed-model-list.js'
 import { createDesktopLogicalHandoffControl } from './desktop-logical-handoff-control.js'
 import type { ChannelLogicalHandoffPermits } from './channel-logical-handoff-permits.js'
@@ -40,6 +44,7 @@ export async function startNativeSubmissionControlServer(
   const directory = await mkdtemp(path.join(await realpath(tmpdir()), 'cx-native-'))
   const socketPath = path.join(directory, 'control.sock')
   const nonce = randomBytes(32).toString('hex')
+  const executionCaptureRegistry = createNativeExecutionCaptureRegistry()
   let peer: Socket | undefined
   let authenticated = false
   let peerReady = false
@@ -200,8 +205,10 @@ export async function startNativeSubmissionControlServer(
   }
   const server = createServer(socket => {
     const peerRef = randomUUID()
-    const executionCaptures = createNativeExecutionPeerCaptures(value =>
-      remoteChatExecution ? remoteChatExecution(value) : nativeExecutionControl(value, chatExecution)
+    const executionCaptures = createNativeExecutionPeerCaptures(
+      value => remoteChatExecution ? remoteChatExecution(value) : nativeExecutionControl(value, chatExecution),
+      undefined,
+      executionCaptureRegistry,
     )
     if (closed || peer !== undefined) {
       diagnostic({
@@ -415,20 +422,12 @@ export async function startNativeSubmissionControlServer(
         }
         return
       }
-      if (
-        value.type === 'execution-prepare' || value.type === 'execution-complete' || value.type === 'execution-abandon'
-        || value.type === 'execution-uncertain' || value.type === 'execution-queue-pin'
-        || value.type === 'execution-queue-unpin'
-      ) {
+      if (isNativeExecutionControl(value.type)) {
         if (!authenticated || active >= 32) throw new Error('Control unavailable')
         active++
         activeIds.add(value.id)
         try {
-          await executionCaptures.execute(value, async (result, markReplyAttempt) => {
-            if (socket.destroyed) throw new Error('Native intermediary unavailable')
-            markReplyAttempt()
-            await write(socket, { id: value.id, ok: true, value: result })
-          })
+          await replyNativeExecution(executionCaptures, value, socket, write)
         } catch {
           await write(socket, { id: value.id, ok: false })
         } finally {

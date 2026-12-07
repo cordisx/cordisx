@@ -1,6 +1,18 @@
 import type { ChatExecutionPreferences } from './chat-execution-preferences.js'
 import { record, valid } from './native-control-validation.js'
 
+export function isNativeExecutionControl(type: unknown) {
+  return typeof type === 'string'
+    && [
+      'execution-prepare',
+      'execution-complete',
+      'execution-abandon',
+      'execution-uncertain',
+      'execution-queue-pin',
+      'execution-queue-unpin',
+    ].includes(type)
+}
+
 /** Dispatch execution reservations over the authenticated native control connection. */
 export async function nativeExecutionControl(value: Record<string, unknown>, execution?: ChatExecutionPreferences) {
   if (value.type === 'execution-observed') {
