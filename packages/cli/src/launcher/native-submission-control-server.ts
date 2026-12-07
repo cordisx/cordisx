@@ -74,6 +74,7 @@ export async function startNativeSubmissionControlServer(
   let chatExecution: ChatExecutionPreferences | undefined
   let remoteChatExecution: ((value: Record<string, unknown>) => Promise<unknown>) | undefined
   let directSteerScope: Parameters<NativeSubmissionControlServer['bindDirectSteerScope']>[0] | undefined
+  let directStartScope: Parameters<NativeSubmissionControlServer['bindDirectStartScope']>[0] | undefined
   let logicalHistory: ((params: unknown) => Promise<unknown>) | undefined
   let logicalTurns: DesktopLogicalTurnAuthority | undefined
   const approvalListeners = new Set<(event: Record<string, unknown>) => void>()
@@ -439,6 +440,7 @@ export async function startNativeSubmissionControlServer(
       }
       if (
         value.type === 'unmarked-provider' || value.type === 'delegated-scope' || value.type === 'direct-steer-scope'
+        || value.type === 'direct-start-scope'
       ) {
         if (
           !authenticated || value.type !== 'unmarked-provider' && !peerReady || active >= 32
@@ -450,31 +452,33 @@ export async function startNativeSubmissionControlServer(
         active++
         activeIds.add(value.id)
         try {
-          let allowed: boolean | string | undefined = value.type === 'direct-steer-scope'
-            ? valid(value.threadId, 512) && valid(value.providerId, 128)
-              && (value.model === undefined || valid(value.model, 512))
-              && valid(value.turn, 512) && await directSteerScope?.({
-                threadId: String(value.threadId),
-                providerId: String(value.providerId),
-                ...(value.model === undefined ? {} : { model: String(value.model) }),
-                turn: String(value.turn),
-              })
-            : value.type === 'delegated-scope'
-            ? valid(value.threadId, 512) && valid(value.providerId, 128)
-              && valid(value.source, 512) && valid(value.turn, 512)
-              && (value.checkRef === undefined || delegatedCalls.current(value))
-              && (value.model === undefined || valid(value.model, 512))
-              && await delegatedScope?.({
-                threadId: String(value.threadId),
-                providerId: String(value.providerId),
-                source: String(value.source),
-                turn: String(value.turn),
-                ...(value.model === undefined ? {} : { model: String(value.model) }),
-              })
-            : await unmarkedGuard?.({
-              ...(typeof value.threadId === 'string' ? { threadId: value.threadId } : {}),
-              ...(typeof value.providerId === 'string' ? { providerId: value.providerId } : {}),
-            }) ?? true
+          let allowed: boolean | string | undefined =
+            value.type === 'direct-steer-scope' || value.type === 'direct-start-scope'
+              ? valid(value.threadId, 512) && valid(value.providerId, 128)
+                && (value.model === undefined || valid(value.model, 512))
+                && valid(value.turn, 512)
+                && await (value.type === 'direct-start-scope' ? directStartScope : directSteerScope)?.({
+                  threadId: String(value.threadId),
+                  providerId: String(value.providerId),
+                  ...(value.model === undefined ? {} : { model: String(value.model) }),
+                  turn: String(value.turn),
+                })
+              : value.type === 'delegated-scope'
+              ? valid(value.threadId, 512) && valid(value.providerId, 128)
+                && valid(value.source, 512) && valid(value.turn, 512)
+                && (value.checkRef === undefined || delegatedCalls.current(value))
+                && (value.model === undefined || valid(value.model, 512))
+                && await delegatedScope?.({
+                  threadId: String(value.threadId),
+                  providerId: String(value.providerId),
+                  source: String(value.source),
+                  turn: String(value.turn),
+                  ...(value.model === undefined ? {} : { model: String(value.model) }),
+                })
+              : await unmarkedGuard?.({
+                ...(typeof value.threadId === 'string' ? { threadId: value.threadId } : {}),
+                ...(typeof value.providerId === 'string' ? { providerId: value.providerId } : {}),
+              }) ?? true
           if (value.type === 'unmarked-provider' && allowed === true && value.hasImage === true) {
             const imageAllowed = await unmarkedImageGuard?.({
               ...(typeof value.threadId === 'string' ? { threadId: value.threadId } : {}),
@@ -495,7 +499,9 @@ export async function startNativeSubmissionControlServer(
         return
       }
       if (
-        ['queue-reserve', 'queue-authorize', 'queue-validate-write', 'queue-abandon', 'queue-complete'].includes(String(value.type))
+        ['queue-reserve', 'queue-authorize', 'queue-validate-write', 'queue-abandon', 'queue-complete'].includes(
+          String(value.type),
+        )
       ) {
         if (!authenticated || !peerReady || active >= 32) throw new Error('Control unavailable')
         active++
@@ -971,6 +977,10 @@ export async function startNativeSubmissionControlServer(
     bindDirectSteerScope(check: Parameters<NativeSubmissionControlServer['bindDirectSteerScope']>[0]) {
       if (directSteerScope) throw new Error('Direct steer scope already bound')
       directSteerScope = check
+    },
+    bindDirectStartScope(check: Parameters<NativeSubmissionControlServer['bindDirectStartScope']>[0]) {
+      if (directStartScope) throw new Error('Direct start scope already bound')
+      directStartScope = check
     },
     bindUnmarkedProviderGuard(value: NativeUnmarkedProviderGuard) {
       unmarkedGuard = value

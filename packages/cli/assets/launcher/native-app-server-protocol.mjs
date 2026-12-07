@@ -1,5 +1,6 @@
 import { NativeDelegationEvidence } from './native-delegation-evidence.mjs'
 import { prepareDirectDesktopSteer, settleDirectDesktopSteer } from './native-direct-steer.mjs'
+import { prepareDirectDesktopStart, settleDirectDesktopStart } from './native-direct-start.mjs'
 import { nativeImageRequestInfo } from './native-image-wire.mjs'
 import { spawn } from 'node:child_process'
 import net from 'node:net'
@@ -429,6 +430,14 @@ async function forwardPrepared(line, tracking) {
               nativeTransport.remoteThreadGeneration(threadId, providerId),
           })
         }
+        if (admissionError === 'CX-SEND-EXACT-AUTH' && message.method === 'turn/start') {
+          directSteer = await prepareDirectDesktopStart(message, {
+            nativeCall,
+            controlCall,
+            remoteThreadGeneration: (threadId, providerId) =>
+              nativeTransport.remoteThreadGeneration(threadId, providerId),
+          })
+        }
         if (!directSteer) {
           const code = admissionError === 'CX-SEND-EXACT-AUTH' && message.method === 'turn/steer'
             ? 'CX-SEND-SCOPE'
@@ -844,7 +853,10 @@ readLines(nativeTransport.stdout, line => {
     initializeRequestId = undefined
   }
   turnDiagnostics.received(message)
-  if (message.method === 'turn/completed') settleDirectDesktopSteer(message)
+  if (message.method === 'turn/completed') {
+    settleDirectDesktopSteer(message)
+    settleDirectDesktopStart(message)
+  }
   delegationEvidence.observe(message)
   const present = chatControl.received(message)
   if (present) {
@@ -905,7 +917,10 @@ readLines(nativeTransport.stdout, line => {
   reconcileSwitch(message, reconciliation)
   const operation = desktopCalls.get(message?.id)
   if (!operation || message.method !== undefined) {
-    void write(process.stdout, line).then(() => settleDirectDesktopSteer(message)).catch(stop)
+    void write(process.stdout, line).then(() => {
+      settleDirectDesktopSteer(message)
+      settleDirectDesktopStart(message)
+    }).catch(stop)
     return
   }
   desktopCalls.delete(message.id)

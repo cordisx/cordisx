@@ -1,0 +1,88 @@
+import assert from 'node:assert/strict'
+import { test } from 'node:test'
+import {
+  prepareDirectDesktopStart,
+  settleDirectDesktopStart,
+} from '../packages/cli/assets/launcher/native-direct-start.mjs'
+
+function fixture() {
+  let stamp = 'a'.repeat(64), route = 'generation-a', provider = 'aiden', status = 'idle'
+  const ports = {
+    nativeCall: async () => ({ thread: { id: 'target', modelProvider: provider, status: { type: status } } }),
+    controlCall: async () => stamp,
+    remoteThreadGeneration: (_thread, current) => current === provider ? route : undefined,
+  }
+  return {
+    ports,
+    setStamp: value => {
+      stamp = value
+    },
+    setRoute: value => {
+      route = value
+    },
+    setProvider: value => {
+      provider = value
+    },
+    setStatus: value => {
+      status = value
+    },
+  }
+}
+
+const image = { type: 'image', url: 'data:image/png;base64,c3ludGhldGlj' }
+const message = (id, clientUserMessageId = `message-${id}`) => ({
+  id,
+  method: 'turn/start',
+  params: {
+    threadId: 'target',
+    clientUserMessageId,
+    model: 'model',
+    effort: 'high',
+    input: [{ type: 'text', text: 'synthetic' }, image],
+  },
+})
+
+test('allows same-owner start with unchanged text, image and settings, and fences duplicate delivery', async () => {
+  const f = fixture(), original = message('start-1'), snapshot = structuredClone(original)
+  const permit = await prepareDirectDesktopStart(original, f.ports)
+  assert.ok(permit)
+  assert.deepEqual(original, snapshot)
+  assert.equal(await prepareDirectDesktopStart(message('start-duplicate', 'message-start-1'), f.ports), undefined)
+  assert.equal(await permit(), true)
+  assert.equal(await permit.atDispatch(), true)
+  settleDirectDesktopStart({ id: original.id, result: { turn: { id: 'turn-1' } } })
+  assert.equal(await prepareDirectDesktopStart(message('start-duplicate-2', 'message-start-1'), f.ports), undefined)
+  settleDirectDesktopStart({ method: 'turn/completed', params: { threadId: 'target', turn: { id: 'turn-1' } } })
+  const after = await prepareDirectDesktopStart(message('start-after', 'message-start-1'), f.ports)
+  assert.ok(after)
+  after.notWritten()
+})
+
+test('refuses changes of owner, provider and thread state before native write', async () => {
+  for (
+    const change of [
+      f => f.setStamp('b'.repeat(64)),
+      f => f.setRoute('generation-b'),
+      f => f.setProvider('other'),
+      f => f.setStatus('active'),
+    ]
+  ) {
+    const f = fixture(), permit = await prepareDirectDesktopStart(message(`change-${Math.random()}`), f.ports)
+    assert.ok(permit)
+    change(f)
+    assert.equal(await permit(), false)
+  }
+})
+
+test('checks the same credential owner again at dispatch and keeps an unknown outcome fenced', async () => {
+  const f = fixture(), original = message('unknown-outcome')
+  const permit = await prepareDirectDesktopStart(original, f.ports)
+  assert.equal(await permit(), true)
+  f.setStamp('c'.repeat(64))
+  assert.equal(await permit.atDispatch(), false)
+  assert.equal(
+    await prepareDirectDesktopStart(message('repeat-unknown', 'message-unknown-outcome'), f.ports),
+    undefined,
+  )
+  permit.notWritten()
+})

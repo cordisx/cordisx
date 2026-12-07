@@ -337,6 +337,7 @@ try {
       'dist/assets/launcher/native-bridge-methods.mjs',
       'dist/assets/launcher/native-delegation-evidence.mjs',
       'dist/assets/launcher/native-direct-steer.mjs',
+      'dist/assets/launcher/native-direct-start.mjs',
       'dist/assets/launcher/native-lifecycle-diagnostics.mjs',
       'dist/assets/launcher/native-intermediary-writer.mjs',
       'dist/assets/launcher/native-logical-destination-reservations.mjs',

@@ -7,19 +7,20 @@ type Input = Pick<QueueInputs, 'attachedCodexMessages' | 'source'> & {
   remote: Pick<QueueInputs['remote'], 'queueOwner' | 'matchesOwner'>
   control:
     & Pick<QueueInputs['control'], 'bindDelegatedScope'>
-    & Partial<Pick<QueueInputs['control'], 'bindDirectSteerScope'>>
+    & Partial<Pick<QueueInputs['control'], 'bindDirectSteerScope' | 'bindDirectStartScope'>>
   controller: Pick<QueueInputs['controller'], 'boundRemoteIdentity' | 'borrowRemoteQueueLease'>
 }
 /** Observe a lease for an already attached target. This read cannot prepare a credential or authorize a turn. */
 export function bindDelegatedProviderStamp(input: Input) {
   const { remote, cdp, controller } = input
-  const stamp = async ({ threadId, providerId, model, source, turn, direct }: {
+  const stamp = async ({ threadId, providerId, model, source, turn, direct, starting }: {
     threadId: string
     providerId: string
     model?: string
     source: string
     turn: string
     direct?: boolean
+    starting?: boolean
   }) => {
     const checkOwner = input.attachedCodexMessages
     const scope = { source, turn, target: threadId, ...(direct ? { kind: 'desktop-direct' as const } : {}) }
@@ -32,7 +33,7 @@ export function bindDelegatedProviderStamp(input: Input) {
     const current = () => {
       const currentOwner = remote.queueOwner(selection)
       return controller.boundRemoteIdentity(threadId, providerId)?.generation === bound.generation
-        && input.source(providerId) === 'remote' && cdp.queueReplayAllowed(threadId, selection)
+        && input.source(providerId) === 'remote' && (starting || cdp.queueReplayAllowed(threadId, selection))
         && currentOwner?.id === owner.id && currentOwner.generation === owner.generation
     }
     if (
@@ -53,4 +54,7 @@ export function bindDelegatedProviderStamp(input: Input) {
   }
   input.control.bindDelegatedScope(stamp)
   input.control.bindDirectSteerScope?.(value => stamp({ ...value, source: value.threadId, direct: true }))
+  input.control.bindDirectStartScope?.(value =>
+    stamp({ ...value, source: value.threadId, direct: true, starting: true })
+  )
 }

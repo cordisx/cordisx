@@ -1,0 +1,93 @@
+import { nativeProviderFailure } from './native-provider-errors.mjs'
+
+const operations = new Map()
+const requests = new Map()
+const valid = value => typeof value === 'string' && value.length > 0 && value.length <= 512 && !/[\0\r\n]/u.test(value)
+
+/** Retain unknown outcomes; release successful IDs only after the corresponding turn completes. */
+export function settleDirectDesktopStart(message) {
+  if (message?.method === undefined && message?.id !== undefined) {
+    const record = requests.get(message.id)
+    if (!record) return
+    const turn = message.error === undefined ? message.result?.turn?.id : undefined
+    if (valid(turn)) record.turn = turn
+    const knownRejected = message.result === undefined && (
+      nativeProviderFailure(message) === record.providerId
+      || message.error?.code === -32600 && message.error.message === `thread not found: ${record.thread}`
+    )
+    if (!record.stable || knownRejected || valid(turn) && record.completedTurn === turn) operations.delete(record.key)
+    requests.delete(message.id)
+  }
+  if (message?.method === 'turn/completed' && valid(message.params?.threadId)) {
+    const turn = message.params.turn?.id ?? message.params.turnId
+    if (!valid(turn)) return
+    for (const [key, record] of operations) {
+      if (record.thread !== message.params.threadId) continue
+      if (record.turn === turn) operations.delete(key)
+      else if (record.turn === undefined) record.completedTurn = turn
+    }
+  }
+}
+
+/** Direct Desktop input may use the already bound same-owner remote session. */
+export async function prepareDirectDesktopStart(message, ports) {
+  const params = message?.params
+  if (
+    message?.method !== 'turn/start' || !params || !valid(params.threadId)
+    || !(valid(message.id) || Number.isSafeInteger(message.id))
+    || (params.clientUserMessageId != null && !valid(params.clientUserMessageId))
+    || !Array.isArray(params.input) || !params.input.length
+  ) return undefined
+  const key = JSON.stringify([
+    params.threadId,
+    params.clientUserMessageId == null ? ['rpc', message.id] : ['message', params.clientUserMessageId],
+  ])
+  if (operations.has(key) || requests.has(message.id)) return undefined
+  const record = { key, thread: params.threadId, stable: params.clientUserMessageId != null }
+  operations.set(key, record)
+  requests.set(message.id, record)
+  const notWritten = () => {
+    if (operations.get(key) === record) operations.delete(key)
+    if (requests.get(message.id) === record) requests.delete(message.id)
+  }
+  const observe = async () => {
+    const thread = (await ports.nativeCall('thread/read', { threadId: params.threadId, includeTurns: false }))?.thread
+    if (thread?.id !== params.threadId || thread.status?.type !== 'idle' || !valid(thread.modelProvider)) return
+    const explicitProvider = params.modelProvider ?? params.config?.model_provider
+    if (explicitProvider != null && explicitProvider !== thread.modelProvider) return
+    const route = ports.remoteThreadGeneration(thread.id, thread.modelProvider)
+    if (!route) return
+    const input = {
+      threadId: thread.id,
+      providerId: thread.modelProvider,
+      turn: `direct-start:${String(message.id)}`,
+      ...(typeof params.model === 'string' ? { model: params.model } : {}),
+    }
+    const stamp = await ports.controlCall('direct-start-scope', input)
+    if (typeof stamp !== 'string' || !/^[a-f0-9]{64}$/u.test(stamp)) return
+    return { key: JSON.stringify([thread.id, thread.modelProvider, route, stamp]), input, stamp }
+  }
+  const initial = await observe().catch(() => undefined)
+  if (!initial) {
+    notWritten()
+    return undefined
+  }
+  record.providerId = initial.input.providerId
+  let consumed = false
+  const authorize = async () => {
+    if (consumed) return false
+    consumed = true
+    const current = await observe().catch(() => undefined)
+    if (current?.key === initial.key) return true
+    notWritten()
+    return false
+  }
+  authorize.notWritten = notWritten
+  authorize.atDispatch = async () => {
+    if (operations.get(key) !== record || requests.get(message.id) !== record) return false
+    const stamp = await ports.controlCall('direct-start-scope', initial.input).catch(() => undefined)
+    return stamp === initial.stamp && operations.get(key) === record && requests.get(message.id) === record
+  }
+  authorize.atDispatch.current = () => operations.get(key) === record && requests.get(message.id) === record
+  return authorize
+}
