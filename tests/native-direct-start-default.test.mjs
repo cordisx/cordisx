@@ -4,6 +4,7 @@ import {
   prepareDirectDesktopStart,
   settleDirectDesktopStart,
 } from '../packages/cli/assets/launcher/native-direct-start.mjs'
+import { NativeTurnDiagnostics } from '../packages/cli/assets/launcher/native-turn-diagnostics.mjs'
 
 function fixture() {
   let stamp = 'a'.repeat(64), route = 'generation-a', provider = 'aiden', status = 'idle'
@@ -102,4 +103,30 @@ test('checks the same credential owner again at dispatch and keeps an unknown ou
     undefined,
   )
   permit.notWritten()
+})
+
+test('records only the failed stage when the target route is unavailable', async () => {
+  const f = fixture(), stages = []
+  f.setRoute(undefined)
+  const original = message('missing-route')
+  assert.equal(
+    await prepareDirectDesktopStart(original, { ...f.ports, onRefusal: stage => stages.push(stage) }),
+    undefined,
+  )
+  assert.deepEqual(stages, ['direct-start-route'])
+})
+
+test('correlates a refusal without recording the message or attachment', async () => {
+  const events = [], diagnostic = new NativeTurnDiagnostics(event => events.push(event)), f = fixture()
+  const original = message('diagnostic')
+  diagnostic.queued(original)
+  f.setRoute(undefined)
+  await prepareDirectDesktopStart(original, {
+    ...f.ports,
+    onRefusal: reason => diagnostic.stage(original, reason, 'failed'),
+  })
+  assert.equal(events.at(-1).phase, 'direct-start-route')
+  assert.equal(events.at(-1).state, 'failed')
+  assert.equal(JSON.stringify(events).includes('synthetic'), false)
+  assert.equal(JSON.stringify(events).includes('data:image'), false)
 })

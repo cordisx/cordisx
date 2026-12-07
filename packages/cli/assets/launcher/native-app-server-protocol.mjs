@@ -434,6 +434,7 @@ async function forwardPrepared(line, tracking) {
           directSteer = await prepareDirectDesktopStart(message, {
             nativeCall,
             controlCall,
+            onRefusal: reason => turnDiagnostics.stage(message, reason, 'failed'),
             remoteThreadGeneration: (threadId, providerId) =>
               nativeTransport.remoteThreadGeneration(threadId, providerId),
           })
