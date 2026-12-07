@@ -25,7 +25,7 @@ export async function channelMessageRead(
   event: ChannelEventRef,
   messageId: string,
   channel: FeishuSdkChannel | undefined,
-  timeoutMs = 2_500,
+  timeoutMs = 15_000,
   reference?: ReferenceResources,
 ): Promise<ChannelMessageReadResult> {
   const client = channel?.rawClient
@@ -116,7 +116,7 @@ export async function channelDirectReply(
     event,
     current.message.parentId,
     channel,
-    2_500,
+    15_000,
     reference && { ...reference, source: event },
   )
 }

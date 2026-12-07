@@ -16,6 +16,7 @@ export interface ChannelConversationAccess {
     authorize: () => void,
     range?: { offset: number; length: number },
     signal?: AbortSignal,
+    onProgress?: () => void,
   ): Promise<unknown>
   readonly threadForward?: ReturnType<
     typeof import('./channel-thread-forward-service.js').createChannelThreadForwardService
