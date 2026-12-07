@@ -131,6 +131,48 @@ describe('historical resource SDK acquisition and consumption', () => {
       await service.dispose()
     }
   })
+  it('reports transfer progress and rechecks access while receiving bytes', async () => {
+    const service = new ChannelHistoricalResources(), sdk = channel(), progress = vi.fn()
+    try {
+      const prepared = await service.read(
+        source,
+        'om_old',
+        0,
+        true,
+        'session',
+        sdk.value,
+        () => {},
+        undefined,
+        undefined,
+        progress,
+      )
+      expect(prepared.status).toBe('ok')
+      expect(progress.mock.calls.length).toBeGreaterThanOrEqual(3)
+    } finally {
+      await service.dispose()
+    }
+  })
+  it('stops an in-flight download when access is revoked', async () => {
+    const service = new ChannelHistoricalResources(), sdk = channel()
+    let allowed = true
+    sdk.download.mockImplementationOnce(async () => ({
+      getReadableStream: () =>
+        Readable.from((async function*() {
+          yield png
+          allowed = false
+          yield png
+        })()),
+    }))
+    try {
+      await expect(service.read(source, 'om_old', 0, true, 'session', sdk.value, () => {
+        if (!allowed) throw new Error('CHANNEL_POLICY_DENIED')
+      })).rejects.toThrow('CHANNEL_POLICY_DENIED')
+      expect(await service.read(source, 'om_old', 0, false, 'session', sdk.value, () => {}))
+        .toMatchObject({ resource: { state: 'not-prepared' } })
+    } finally {
+      await service.dispose()
+    }
+  })
   it('does not transfer caller, actor, source or generation ownership', async () => {
     const service = new ChannelHistoricalResources(), sdk = channel()
     try {
@@ -184,7 +226,7 @@ describe('historical resource SDK acquisition and consumption', () => {
           service.read(source, 'om_old', 0, true, 'session', sdk.value, () => {})
             .catch(error => error.message),
       )
-      await vi.advanceTimersByTimeAsync(2501)
+      await vi.advanceTimersByTimeAsync(60_001)
       expect(await Promise.all(calls)).toEqual(Array(4).fill('HISTORICAL_RESOURCE_TIMEOUT'))
       expect(await service.read(source, 'om_old', 0, true, 'session', sdk.value, () => {}))
         .toEqual({ status: 'unavailable', code: 'HISTORICAL_RESOURCE_BUSY' })

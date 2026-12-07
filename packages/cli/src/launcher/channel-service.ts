@@ -729,7 +729,7 @@ export function createLocalChannelService(input: {
       }
       return {
         generation: current.generation,
-        historicalResource: (event, messageId, index, prepare, caller, authorize, range, signal) => {
+        historicalResource: (event, messageId, index, prepare, caller, authorize, range, signal, onProgress) => {
           const channel = current.directory.channel(event)
           return current.historicalResources.read(
             event,
@@ -748,6 +748,7 @@ export function createLocalChannelService(input: {
             },
             range,
             signal,
+            onProgress,
           )
         },
         runtime: current.runtime,

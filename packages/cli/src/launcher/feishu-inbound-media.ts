@@ -105,6 +105,7 @@ export async function feishuInboundContent(
     if (seen.has(resource.fileKey)) continue
     seen.add(resource.fileKey)
     let timer: ReturnType<typeof setTimeout> | undefined
+    let expired = false
     try {
       if (
         !client || !resources || !['image', 'file', 'audio', 'video'].includes(resource.type)
@@ -116,11 +117,22 @@ export async function feishuInboundContent(
         client.get({
           path: { message_id: resourceMessageId, file_key: resource.fileKey },
           params: { type: resource.type === 'image' ? 'image' : 'file' },
+        }).then(response => {
+          if (expired) {
+            response.getReadableStream().destroy()
+            throw new Error('RESOURCE_READ_LIMIT')
+          }
+          return response
         }),
         new Promise<never>((_resolve, reject) => {
-          timer = setTimeout(() => reject(new Error('RESOURCE_READ_LIMIT')), 2500)
+          timer = setTimeout(() => {
+            expired = true
+            reject(new Error('RESOURCE_READ_LIMIT'))
+          }, 60_000)
         }),
       ])
+      if (timer) clearTimeout(timer)
+      timer = undefined
       blocks.push(
         await resources.ingest(
           event,

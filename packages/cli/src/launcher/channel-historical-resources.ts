@@ -54,6 +54,7 @@ export class ChannelHistoricalResources {
     authorize: () => void,
     range?: { offset: number; length: number },
     signal?: AbortSignal,
+    onProgress?: () => void,
   ): Promise<ChannelHistoricalResourceResultV1> {
     if (!/^om_[A-Za-z0-9_]{1,200}$/u.test(messageId) || !Number.isInteger(index) || index < 0 || index > 15) {
       throw new Error('INVALID_REQUEST')
@@ -76,11 +77,16 @@ export class ChannelHistoricalResources {
     signal?.addEventListener('abort', cancel, { once: true })
     this.active.set(client, (this.active.get(client) ?? 0) + 1)
     let timer: ReturnType<typeof setTimeout> | undefined
+    const progress = () => {
+      check()
+      timer?.refresh()
+      onProgress?.()
+    }
     const operation = (async () => {
       const response = await historicalResourceSdkRead(() =>
         client.im.v1.message.get({ path: { message_id: messageId } })
       )
-      check()
+      progress()
       if (!response) return { status: 'unavailable' as const, code: 'HISTORICAL_RESOURCE_READ_FAILED' }
       if (response.code !== 0) throw new Error('HISTORICAL_RESOURCE_READ_FAILED')
       if (response.data?.items?.length !== 1) throw new Error('HISTORICAL_RESOURCE_INVALID_MESSAGE')
@@ -124,7 +130,8 @@ export class ChannelHistoricalResources {
             throw error
           }
           try {
-            await this.resources.ingest(owned, stream, descriptor.type, descriptor.fileName, key)
+            progress()
+            await this.resources.ingest(owned, stream, descriptor.type, descriptor.fileName, key, progress)
           } catch (error) {
             check()
             throw error
@@ -173,7 +180,7 @@ export class ChannelHistoricalResources {
             expired = true
             download?.destroy()
             reject(new Error('HISTORICAL_RESOURCE_TIMEOUT'))
-          }, 2500)
+          }, 60_000)
         }),
       ])
     } catch (error) {

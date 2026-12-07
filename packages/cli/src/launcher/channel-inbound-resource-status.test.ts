@@ -17,6 +17,25 @@ const source: ChannelEventRef = {
 const png = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10, 1, 2])
 
 describe('owned inbound resource status', () => {
+  it('streams ordinary files beyond the former per-file and shared-cache limits', async () => {
+    const resources = new ChannelInboundResources()
+    const chunk = Buffer.alloc(1_000_000, 42)
+    const stream = () =>
+      Readable.from((function*() {
+        for (let i = 0; i < 51; i += 1) yield chunk
+      })())
+    try {
+      const first = await resources.ingest(source, stream(), 'file', 'first.zip', 'first')
+      const second = await resources.ingest(source, stream(), 'file', 'second.zip', 'second')
+      expect(first).toMatchObject({ size: 51_000_000 })
+      expect(second).toMatchObject({ size: 51_000_000 })
+      expect(await resources.readRange(source, 'second', 50_999_984, 16)).toEqual(chunk.subarray(0, 16))
+      if (first.type !== 'attachment') throw new Error('expected attachment')
+      await expect(resources.grantOutbound(first.handle, source, source)).rejects.toThrow()
+    } finally {
+      await resources.dispose()
+    }
+  })
   it('discloses only matching owned source metadata and never a local path', async () => {
     const resources = new ChannelInboundResources()
     try {

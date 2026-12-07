@@ -77,6 +77,7 @@ describe('historical resource RPC authorization', () => {
       expect.any(Function),
       { offset: 0, length: 65536 },
       expect.any(AbortSignal),
+      expect.any(Function),
     )
     expect(await channelHistoricalResourcesRpc({ ...input, messageId: 'om_sibling' }, account, ctx, 'resource-refetch'))
       .toEqual({ status: 'rejected', code: 'CHANNEL_MESSAGE_NOT_IN_REPLY_CHAIN' })
@@ -114,12 +115,36 @@ describe('historical resource RPC authorization', () => {
       const result = channelHistoricalResourcesRpc(input, account, ctx, 'resource-refetch').catch(error =>
         error.message
       )
-      await vi.advanceTimersByTimeAsync(2501)
+      await vi.advanceTimersByTimeAsync(75_001)
       expect(await result).toBe('HISTORICAL_RESOURCE_TIMEOUT')
       resolve({ status: 'ok', message: { messageId: 'om_incoming', parentId: 'om_old' } })
       await vi.advanceTimersByTimeAsync(1)
       expect(ctx.current.readMessage).toHaveBeenCalledTimes(1)
       expect(ctx.current.historicalResource).not.toHaveBeenCalled()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+  it('does not time out an attachment transfer that keeps making progress', async () => {
+    vi.useFakeTimers()
+    const ctx = context()
+    let report!: () => void
+    let finish!: (value: { status: 'ok'; resource: { state: 'not-prepared' } }) => void
+    ctx.current.historicalResource = vi.fn(async (...args: unknown[]) => {
+      report = args[8] as () => void
+      return await new Promise(resolve => {
+        finish = resolve
+      })
+    })
+    try {
+      const result = channelHistoricalResourcesRpc(input, account, ctx, 'resource-refetch')
+      await vi.advanceTimersByTimeAsync(1)
+      await vi.advanceTimersByTimeAsync(50_000)
+      report()
+      await vi.advanceTimersByTimeAsync(50_000)
+      report()
+      finish({ status: 'ok', resource: { state: 'not-prepared' } })
+      expect(await result).toEqual({ status: 'ok', resource: { state: 'not-prepared' } })
     } finally {
       vi.useRealTimers()
     }
