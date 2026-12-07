@@ -57,7 +57,7 @@ beforeEach(async () => {
 
 afterEach(async () => {
   vi.restoreAllMocks()
-  await rm(sandbox, { recursive: true, force: true })
+  if (!process.env.CORDISX_PRESERVED_TEST_ROOT) await rm(sandbox, { recursive: true, force: true })
 })
 
 describe('native queue authority', () => {
@@ -550,17 +550,17 @@ describe('native queue authority', () => {
     await next.close()
   })
 
-  it('consumes an admission once and rejects changed scope, pending selection or selection revision', async () => {
+  it('consumes an admission once and rejects changed scope, pending selection or target', async () => {
     const { state, create } = fixture()
     const authority = create()
     await expect(authority.prepare(scope, { kind: 'send' as 'queue', threadId, textDigest, payloadDigest })).rejects
       .toThrow('unavailable')
     const first = await authority.prepare(scope, { kind: 'queue', threadId, textDigest, payloadDigest })
-    state.selected.revision = '2'
+    state.selected.model = 'changed-model'
     await expect(authority.bind(scope, first.admission, threadId, queueId, payloadDigest, textDigest)).rejects.toThrow(
       'unavailable',
     )
-    state.selected.revision = '1'
+    state.selected.model = 'model-a'
     await expect(authority.bind(scope, first.admission, threadId, queueId, payloadDigest, textDigest)).rejects.toThrow(
       'unavailable',
     )

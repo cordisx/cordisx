@@ -84,8 +84,10 @@ function sameOwner(left, right) {
 }
 
 function sameSelection(left, right) {
-  return left.threadId === right.threadId && left.providerId === right.providerId
-    && left.model === right.model && left.revision === right.revision
+  // A projection revision may advance while its selected target remains the
+  // same. Actual provider/model, scope, owner and active turn are checked
+  // independently before admitting a queued operation.
+  return left.threadId === right.threadId && left.providerId === right.providerId && left.model === right.model
 }
 
 async function verifyDirectory(directory) {
@@ -720,25 +722,34 @@ export class NativeQueueAuthority {
   /** Recheck the same authorized reservation without consuming its durable claim again. */
   async validateForWrite(requestId) {
     const entry = this.#reservations.get(requestKey(requestId))
-    const current = () => !this.#closed && this.#reservations.get(entry?.key) === entry
+    const current = () =>
+      !this.#closed && this.#reservations.get(entry?.key) === entry
       && entry?.status === 'authorized' && Date.now() < entry.expiresAt && Date.now() < entry.ticketExpiresAt
     if (!entry || !current()) return false
     try {
       if (this.#deps.validateLeaseForWrite) {
-        if (!sameHash(entry.lease?.serviceFingerprint, entry.serviceFingerprint)
-          || await this.#call(() => this.#deps.validateLeaseForWrite(entry.lease, {
-            selection: entry.picked, owner: entry.owner,
-          })) !== true) return false
+        if (
+          !sameHash(entry.lease?.serviceFingerprint, entry.serviceFingerprint)
+          || await this.#call(() =>
+              this.#deps.validateLeaseForWrite(entry.lease, {
+                selection: entry.picked,
+                owner: entry.owner,
+              })
+            ) !== true
+        ) return false
       } else await this.#validateLease(entry.lease, entry.picked, entry.owner, entry.serviceFingerprint)
       if (!current()) return false
       if (this.#deps.currentLeaseForWrite) {
         return current() && this.#deps.currentLeaseForWrite(entry.lease, {
-          selection: entry.picked, owner: entry.owner,
-        }) === true
+              selection: entry.picked,
+              owner: entry.owner,
+            }) === true
       }
-      const latest = owner(this.#deps.currentRemote
-        ? this.#deps.currentRemote(entry.picked)
-        : await this.#call(() => this.#deps.resolveRemote(entry.picked)))
+      const latest = owner(
+        this.#deps.currentRemote
+          ? this.#deps.currentRemote(entry.picked)
+          : await this.#call(() => this.#deps.resolveRemote(entry.picked)),
+      )
       return current() && sameOwner(latest, entry.owner)
     } catch {
       return false
