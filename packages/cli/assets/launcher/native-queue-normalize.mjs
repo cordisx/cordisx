@@ -72,10 +72,10 @@ export function nativeQueueCanonicalContext(value, kind) {
         || Object.keys(entry).sort().join(',') === 'kind,name,value' && entry.name === name)
       || typeof entry.kind !== 'string' || typeof entry.value !== 'string'
     ) return undefined
-    // Desktop adds this bounded clock context only when it dispatches a queued
-    // row. It is regenerated after the wait, so validate it rather than bind a
-    // stale date. Every other app-context entry remains exactly bound.
-    if (kind === 'queue' && name === clientTimeName) {
+    // Desktop may regenerate its bounded clock context at dispatch, including
+    // an immediate follow-up. Validate it in either case instead of binding
+    // a stale date. Every other app-context entry remains exactly bound.
+    if ((kind === 'queue' || kind === 'steer') && name === clientTimeName) {
       if (!validNativeClientTime(entry)) return undefined
       continue
     }

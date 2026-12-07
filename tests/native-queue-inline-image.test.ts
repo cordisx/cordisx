@@ -126,6 +126,63 @@ describe('remote native queued image', () => {
     })
   })
 
+  it('forwards a follow-up when Desktop adds its clock context at dispatch', async () => {
+    const { binding, message } = fixture()
+    binding.context.__cordisxQueueKind = 'steer'
+    Object.assign(binding.context, { additionalContext: { page: { kind: 'untrusted', value: 'original' } } })
+    Object.assign(message, { method: 'turn/steer' })
+    Object.assign(message.params, { expectedTurnId: 'active-turn' })
+    delete (message.params as { model?: string }).model
+    delete (message.params as { environments?: unknown }).environments
+    delete (message.params as { collaborationMode?: unknown }).collaborationMode
+    const date = new Intl.DateTimeFormat('en-CA', {
+      timeZone: 'UTC',
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+    }).format(new Date())
+    const additionalContext = {
+      page: { kind: 'untrusted', value: 'original' },
+      codex_apps_client_time_context: {
+        kind: 'application',
+        value:
+          `<timezone>UTC</timezone>\n<current_date>${date}</current_date>\nUse this client time context for user-facing dates, times, and schedules instead of the execution host's timezone and current date.`,
+      },
+    }
+    Object.assign(message.params, { additionalContext })
+    const row = await prepareNativeQueueBinding(binding)
+    expect(row).toBeDefined()
+    expect(inspectNativeQueueWire(message).contextDigest).toBe(row!.contextDigest)
+    const forwardNative = vi.fn(async () => {})
+    const reject = vi.fn(async () => {})
+    await dispatchNativeQueue(message, {
+      gate: { begin: () => 'gate', current: () => true, handoff: () => true, end: () => {} },
+      desktopCalls: new Map(),
+      tracking: { pinQueue: async () => true, unpinQueue: async () => {}, uncertain: async () => {} },
+      forwardNative,
+      reject,
+      controlCall: vi.fn(async (method, value) => {
+        if (method === 'queue-reserve') {
+          if (value.contextDigest !== row!.contextDigest || value.expectedTurnId !== 'active-turn') {
+            throw new Error('mismatch')
+          }
+          return { selection: { threadId: 'thread', model: 'model' }, abandonToken: 'b'.repeat(43) }
+        }
+        return true
+      }),
+    })
+    expect(reject).not.toHaveBeenCalled()
+    expect(forwardNative).toHaveBeenCalledOnce()
+    const forwarded = JSON.parse(forwardNative.mock.calls[0]![0])
+    expect(forwarded.params.additionalContext).toEqual(additionalContext)
+    expect(forwarded.params.input[1]).toEqual(message.params.input[1])
+    const changed = structuredClone(message)
+    Object.assign(changed.params, {
+      additionalContext: { ...additionalContext, page: { kind: 'untrusted', value: 'changed' } },
+    })
+    expect(inspectNativeQueueWire(changed).contextDigest).not.toBe(row!.contextDigest)
+  })
+
   it('rejects a changed image representation between native input and execution preparation', async () => {
     const { message } = fixture()
     const prepared = structuredClone(message)

@@ -212,7 +212,7 @@ describe('local queue payload association', () => {
     expect(await nativeQueuePayloadDigest('hello', context, { in_space: 'true' })).toBeUndefined()
   })
 
-  it('allows only the native clock context to be regenerated for a queued message', async () => {
+  it('allows only the native clock context to be regenerated for queued messages and follow-ups', async () => {
     const date = new Intl.DateTimeFormat('en-CA', {
       timeZone: 'UTC',
       year: 'numeric',
@@ -227,7 +227,19 @@ describe('local queue payload association', () => {
     const original = { selected_page: { kind: 'untrusted', value: 'original page' } }
     const actual = { ...original, codex_apps_client_time_context: clock }
     expect(await nativeQueueContextDigest(actual, 'queue')).toBe(await nativeQueueContextDigest(original, 'queue'))
-    expect(await nativeQueueContextDigest(actual, 'steer')).not.toBe(await nativeQueueContextDigest(original, 'steer'))
+    expect(await nativeQueueContextDigest(actual, 'steer')).toBe(await nativeQueueContextDigest(original, 'steer'))
+    expect(
+      await nativeQueueContextDigest({
+        ...original,
+        codex_apps_client_time_context: { ...clock, value: clock.value + ' extra instruction' },
+      }, 'steer'),
+    ).toBeUndefined()
+    expect(
+      await nativeQueueContextDigest({
+        ...actual,
+        selected_page: { kind: 'untrusted', value: 'changed page' },
+      }, 'steer'),
+    ).not.toBe(await nativeQueueContextDigest(original, 'steer'))
     expect(
       await nativeQueueContextDigest({
         ...original,
