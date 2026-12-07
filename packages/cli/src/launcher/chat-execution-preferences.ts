@@ -5,7 +5,7 @@ import path from 'node:path'
 import { type CodexCreationSettings, parseCodexCreationSettings } from '../codex-creation-settings.js'
 import { loadHomeConfig, updateHomeConfigAtomic } from '../config/home-config.js'
 import { legacyNarrowNativeResume, nativeExplicitExecution } from './chat-execution-native-explicit.js'
-import { projectLegacyExecutionRecord } from './chat-execution-legacy-projection.js'
+import { updateExecutionModelSelection, validateExecutionModelSelection } from './chat-execution-model-selection.js'
 import {
   ChatExecutionDispatchJournal,
   markRecoveredExecution,
@@ -13,6 +13,7 @@ import {
   syncChatExecutionStore,
 } from './chat-execution-dispatch-journal.js'
 import { executionIdentity as identity, readChatExecutionRecords } from './chat-execution-record-store.js'
+import { executionRecordView, StoreSnapshotFence, ThreadScopedCaptures } from './thread-scoped-captures.js'
 import {
   lockChatExecutionCreation,
   lockChatExecutionStore,
@@ -74,6 +75,7 @@ const hasExecutionTarget = (settings: ChatExecutionSettings) =>
 /** Profile-owned chat preferences. No shared Codex database and no Channel binding is a settings owner. */
 export class ChatExecutionPreferences {
   private readonly dispatchJournal: ChatExecutionDispatchJournal
+  private readonly snapshotFence = new StoreSnapshotFence()
   private unresolvedDispatchThreads = new Set<string>()
   private reviewProvider: string | undefined
   private reviewModels: ReadonlySet<string> | undefined
@@ -100,7 +102,7 @@ export class ChatExecutionPreferences {
   private readonly observationVersions = new Map<string, number>()
   private readonly observedNativeDimensions = new Map<string, Set<keyof ChatExecutionSettings>>()
   private readonly observedNativeNamedProfiles = new Set<string>()
-  private readonly captures = new Map<string, {
+  private readonly captures = new ThreadScopedCaptures<{
     createdAt: number
     method: string
     threadId?: string
@@ -145,14 +147,20 @@ export class ChatExecutionPreferences {
   }
   /** Refresh a persisted snapshot after earlier local mutations settle. */
   async refresh() {
+    const done = this.snapshotFence.begin()
     const task = this.tail.then(async () => {
       this.records.records = await this.readDisk()
       this.unresolvedDispatchThreads = await this.dispatchJournal.unresolvedThreads()
     })
     this.tail = task.catch(() => undefined)
-    await task
+    try {
+      await task
+    } finally {
+      done()
+    }
   }
   private async mutate<T>(update: () => T): Promise<T> {
+    const done = this.snapshotFence.begin()
     let result!: T
     const task = this.tail.then(async () => {
       const unlock = await lockChatExecutionStore(this.input.file)
@@ -176,8 +184,12 @@ export class ChatExecutionPreferences {
       }
     })
     this.tail = task.catch(() => undefined)
-    await task
-    return result
+    try {
+      await task
+      return result
+    } finally {
+      done()
+    }
   }
   async defaults() {
     const config = await loadHomeConfig(this.input.configPath)
@@ -260,22 +272,20 @@ export class ChatExecutionPreferences {
     }
   }
   read(hostId: string, threadId: string) {
+    return this.readSnapshot(hostId, threadId, this.records.records)
+  }
+  private readSnapshot(hostId: string, threadId: string, records: Document['records']) {
     if (!identity(hostId) || !identity(threadId)) throw new Error('INVALID_THREAD')
-    const current = this.records.records[key(hostId, threadId)]
-    if (hostId === 'local' && this.unresolvedDispatchThreads.has(threadId)) {
-      return {
-        ...(current ? projectLegacyExecutionRecord(current) : {
-          hostId,
+    const current = records[key(hostId, threadId)]
+    const uncertain = hostId === 'local'
+      && (this.unresolvedDispatchThreads.has(threadId)
+        || this.captures.hasStale(
           threadId,
-          revision: 0,
-          defaultsRevision: 0,
-          capturedDefaults: {},
-        }),
-        application: 'unknown' as const,
-        code: 'NATIVE_EFFECT_UNCERTAIN',
-      }
-    }
-    return current === undefined ? undefined : projectLegacyExecutionRecord(current)
+          id =>
+            this.dispatchJournal.owns(id) && !this.queueDispatchLeases.has(id) && !this.settlingCaptures.has(id)
+            && !this.captures.isPinning(id),
+        ))
+    return executionRecordView(hostId, threadId, current, uncertain)
   }
   hasUncertainNativeEffect(hostId: string, threadId: string) {
     if (!identity(hostId) || !identity(threadId)) return false
@@ -286,37 +296,8 @@ export class ChatExecutionPreferences {
     selection?: { providerId: string; model: string } | null,
     expected?: { value: ChatExecutionRecord['modelSelection']; record?: ChatExecutionRecord },
   ) {
-    if (
-      !identity(threadId) || selection && (
-          !identity(selection.providerId) || !selection.model.trim() || selection.model.length > 512
-          || /[\u0000-\u001f\u007f]/u.test(selection.model)
-        )
-    ) {
-      throw new Error('INVALID_MODEL_SELECTION')
-    }
-    return this.mutate(() => {
-      const id = key('local', threadId)
-      const record = this.records.records[id] ?? {
-        hostId: 'local',
-        threadId,
-        capturedDefaults: {},
-        defaultsRevision: 0,
-        revision: 0,
-        application: 'unknown' as const,
-      }
-      if (
-        expected && (!isDeepStrictEqual(record.modelSelection, expected.value)
-          || expected.record !== undefined && !isDeepStrictEqual(record, expected.record))
-      ) {
-        throw new Error('MODEL_SELECTION_CHANGED')
-      }
-      if (selection === null) delete record.modelSelection
-      else record.modelSelection = selection ? { status: 'confirmed', ...selection } : { status: 'unknown' }
-      if (selection) {
-        record.effective = { ...record.effective, modelProvider: selection.providerId, model: selection.model }
-      }
-      this.records.records[id] = record
-    })
+    validateExecutionModelSelection(threadId, selection)
+    return this.mutate(() => updateExecutionModelSelection(this.records.records, threadId, selection, expected))
   }
   async settled() {
     await this.tail
@@ -370,36 +351,49 @@ export class ChatExecutionPreferences {
       await unlock()
     }
   }
-  private async retireStaleCaptures() {
-    for (const [id, item] of this.captures) {
+  private async retireStaleCaptures(threadId: string | undefined) {
+    for (const id of this.captures.ids(threadId)) {
+      const item = this.captures.get(id)!
       if (Date.now() - item.createdAt <= 120_000) continue
+      if (this.captures.isPinning(id)) continue
       if (this.dispatchJournal.owns(id)) {
         if (!this.queueDispatchLeases.has(id) && !this.settlingCaptures.has(id)) await this.uncertain(id)
       } else if (!this.configurationLeases.has(id)) this.captures.delete(id)
     }
   }
   async prepare(method: string, value: unknown, context?: Record<string, unknown>) {
-    await this.retireStaleCaptures()
-    const release = this.configurationReservation?.(method, object(value))
-    if (release) this.reservationPreparations++
+    const threadId = ['turn/start', 'thread/resume'].includes(method) && typeof object(value).threadId === 'string'
+      ? object(value).threadId as string
+      : undefined
+    await this.retireStaleCaptures(threadId)
+    const finishAdmission = this.captures.begin(threadId)
+    let release: ((outcome: 'accepted' | 'rejected' | 'abandoned') => void) | undefined
     let retained = false
     try {
-      await this.refresh()
-      if (release && this.configurationLeases.size + this.reservationPreparations > 128) {
-        throw new Error('EXECUTION_CAPTURE_BUSY')
-      }
-      const prepared = await this.prepareOwned(method, value, context)
+      release = this.configurationReservation?.(method, object(value))
+      if (release) this.reservationPreparations++
+      const records = await this.snapshotFence.read(() => this.readDisk(), value => {
+        this.records.records = value
+      })
+      const prepared = await this.prepareOwned(method, value, context, finishAdmission, records)
       if (release && prepared.captureId) {
         this.configurationLeases.set(prepared.captureId, release)
         retained = true
       }
       return prepared
     } finally {
+      finishAdmission()
       if (release) this.reservationPreparations--
       if (!retained) release?.('abandoned')
     }
   }
-  private async prepareOwned(method: string, value: unknown, context?: Record<string, unknown>) {
+  private async prepareOwned(
+    method: string,
+    value: unknown,
+    context: Record<string, unknown> | undefined,
+    finishAdmission: (threadId?: string) => void,
+    records: Document['records'],
+  ) {
     const creationRevision = method === 'thread/start' ? (await this.creationDefaults()).revision : undefined
     const originalThread = object(value).threadId
     const observationVersion = typeof originalThread === 'string'
@@ -408,7 +402,7 @@ export class ChatExecutionPreferences {
     const params = this.preparation ? await this.preparation(method, object(value)) : object(value)
     if (method === 'thread/settings/update' && this.reviewProvider) {
       const threadId = typeof params.threadId === 'string' ? params.threadId : undefined
-      const effective = threadId ? this.read('local', threadId)?.effective : undefined
+      const effective = threadId ? this.readSnapshot('local', threadId, records)?.effective : undefined
       const provider = params.modelProvider ?? context?.modelProvider ?? effective?.modelProvider
       const model = params.model ?? context?.model ?? effective?.model
       if ((provider === undefined || model === undefined) && context === undefined) {
@@ -422,8 +416,8 @@ export class ChatExecutionPreferences {
     }
     if (!['thread/start', 'thread/resume', 'turn/start'].includes(method)) return { params }
     const threadId = typeof params.threadId === 'string' ? params.threadId : undefined
-    const current = threadId === undefined ? undefined : this.read('local', threadId)
-    const persisted = threadId === undefined ? undefined : this.records.records[key('local', threadId)]
+    const current = threadId === undefined ? undefined : this.readSnapshot('local', threadId, records)
+    const persisted = threadId === undefined ? undefined : records[key('local', threadId)]
     const legacyNarrow = method === 'thread/resume' && persisted?.application === 'applied'
       && persisted.appliedRevision === persisted.revision && persisted.verifiedAppliedRevision !== persisted.revision
       && !persisted.nativeObservationUnknown
@@ -562,7 +556,7 @@ export class ChatExecutionPreferences {
       }
       : settings
     const captureId = randomUUID()
-    if (this.captures.size >= 128) throw new Error('EXECUTION_CAPTURE_BUSY')
+    finishAdmission(threadId)
     this.captures.set(captureId, {
       createdAt: Date.now(),
       method,
@@ -644,7 +638,9 @@ export class ChatExecutionPreferences {
   }
   /** Fence a queued dispatch against execution-setting changes through its native write. */
   async pinQueueDispatch(captureId: string) {
-    await this.tail
+    return await this.captures.withPin(captureId, () => this.pinQueueDispatchOwned(captureId))
+  }
+  private async pinQueueDispatchOwned(captureId: string) {
     const capture = this.captures.get(captureId)
     const threadId = capture?.threadId
     if (capture?.method === 'thread/start') {
@@ -671,13 +667,16 @@ export class ChatExecutionPreferences {
     let retained = false
     try {
       if (!await this.recoverDispatch(threadId)) return false
-      await this.refresh()
+      this.unresolvedDispatchThreads.delete(threadId)
+      const records = await this.snapshotFence.read(() => this.readDisk(), value => {
+        this.records.records = value
+      })
       if (
         this.captures.get(captureId) !== capture || this.queueDispatchPins.has(threadId) && !alreadyPinned
         || this.unconfirmedObservations.has(threadId)
         || capture.record?.code === 'NATIVE_EFFECT_UNCERTAIN'
         || (this.observationVersions.get(threadId) ?? 0) !== capture.observationVersion
-        || !isDeepStrictEqual(this.read('local', threadId), capture.record)
+        || !isDeepStrictEqual(this.readSnapshot('local', threadId, records), capture.record)
       ) return false
       if (!alreadyPinned) await this.dispatchJournal.register(captureId, threadId)
       this.queueDispatchPins.set(threadId, captureId)
