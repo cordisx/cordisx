@@ -43,6 +43,7 @@ import type { ManagedServiceNodeActivation } from './managed-service-node-host.j
 import { nativeModelProviderCatalog, type NativeModelProviderCatalogEntry } from './native-model-provider-catalog.js'
 import { createNativeProviderCredentialBroker } from './native-provider-credential-broker.js'
 import { nativeManagedIdentityReader, nativeSubmissionCredentialBroker } from './native-submission-credentials.js'
+import { nativeTargetModelCurrent } from './native-target-model-current.js'
 import { createNativeSubmissionController, type NativeSubmissionController } from './native-submission-controller.js'
 import {
   createNativeSubmissionCdpAuthority,
@@ -706,8 +707,10 @@ export async function prepareNativeSubmissionBootstrap(
           selection: cdp.selection,
           runtime: cdp.runtime,
           readThreadProvider,
-          readManagedIdentity: nativeManagedIdentityReader(resolveConnection, (id, model, session) =>
-            managed?.owns(id) ? managed.isCurrentNativeConnection(id, model, session.value) : undefined),
+          readManagedIdentity: nativeManagedIdentityReader(resolveConnection, nativeTargetModelCurrent({
+            managed: () => managed, pluginPreferencesEnabled: () => pluginManagement !== undefined,
+            preferences: () => nativeManagement?.preferenceStore.snapshot(), startup: startupAuthority,
+          })),
           existingThread: control.existingThread,
           credentials: nativeSubmissionCredentialBroker({
             credentials,
