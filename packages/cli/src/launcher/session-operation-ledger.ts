@@ -14,7 +14,13 @@ export class SessionOperationLedger {
     if (storage) this.store = new SessionOperationStore(storage.root, storage.namespace)
   }
 
-  async once(kind: string, args: Data, source: string, effect: () => Promise<Result>): Promise<Result> {
+  async once(
+    kind: string,
+    args: Data,
+    source: string,
+    effect: (markDispatch: () => Promise<void>) => Promise<Result>,
+    deferDispatch = false,
+  ): Promise<Result> {
     if (typeof args.operationId !== 'string' || !/^[a-zA-Z0-9._:-]{1,128}$/u.test(args.operationId)) {
       return { status: 'rejected', reason: 'operation-id-required' }
     }
@@ -28,7 +34,9 @@ export class SessionOperationLedger {
         ? { ...await prior.result, repeated: true }
         : { status: 'rejected', reason: 'operation-id-conflict' }
     }
-    const result = this.store ? this.store.once(kind, args, source, effect) : effect()
+    const result = this.store
+      ? this.store.once(kind, args, source, effect, deferDispatch)
+      : effect(async () => {})
     const entry = { fingerprint, result, settled: false }
     this.operations.set(key, entry)
     void result.then(value => {

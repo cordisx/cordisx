@@ -182,14 +182,15 @@ export class SessionOperationStore {
     kind: string,
     args: Record<string, unknown>,
     source: string,
-    effect: () => Promise<Result>,
+    effect: (markDispatch: () => Promise<void>) => Promise<Result>,
+    deferDispatch = false,
   ): Promise<Result> {
     let invoked = false
     try {
-      return await this.run(kind, args, source, async () => {
+      return await this.run(kind, args, source, async markDispatch => {
         invoked = true
-        return await effect()
-      })
+        return await effect(markDispatch)
+      }, deferDispatch)
     } catch {
       // A malformed effect result or an unexpected post-dispatch failure must
       // not be reported as a proven pre-dispatch refusal.
@@ -201,7 +202,8 @@ export class SessionOperationStore {
     kind: string,
     args: Record<string, unknown>,
     source: string,
-    effect: () => Promise<Result>,
+    effect: (markDispatch: () => Promise<void>) => Promise<Result>,
+    deferDispatch: boolean,
   ): Promise<Result> {
     await this.prepareDirectory()
     const key = await this.key(), keyId = digest(key.toString('hex'))
@@ -244,23 +246,7 @@ export class SessionOperationStore {
     })
     if (claim.result) return claim.result
     const entry = claim.entry!
-    try {
-      await this.hooks?.afterPrepared?.()
-      await this.hooks?.beforeDispatch?.()
-      // No effect runs while the persisted state is still prepared.
-      await this.locked(shard, async () =>
-        await this.atomic(
-          file,
-          JSON.stringify({
-            ...entry,
-            phase: 'dispatching',
-            updatedAt: Date.now(),
-          }),
-        ))
-      await this.hooks?.afterDispatchRecord?.()
-    } catch (error) {
-      // Even if the rename succeeded but directory sync failed, this process has
-      // not called effect. Only remove its own exact claim; otherwise preserve it.
+    const removeOwnClaim = async () => {
       await this.locked(shard, async () => {
         const current = await this.read(file)
         if (
@@ -271,13 +257,40 @@ export class SessionOperationStore {
           await rm(file, { force: true })
           await this.syncDirectory()
         }
-      }).catch(() => undefined)
+      })
+    }
+    let dispatchMarked = false
+    const markDispatch = async () => {
+      if (dispatchMarked) throw new Error('OPERATION_ALREADY_DISPATCHING')
+      await this.hooks?.beforeDispatch?.()
+      await this.locked(shard, async () => {
+        const current = await this.read(file)
+        if (
+          !current || current.phase !== 'prepared' || current.fingerprint !== entry.fingerprint
+          || current.keyId !== entry.keyId || current.ownerPid !== entry.ownerPid
+          || current.ownerStart !== entry.ownerStart
+        ) throw new Error('OPERATION_CLAIM_CHANGED')
+        await this.atomic(file, JSON.stringify({ ...entry, phase: 'dispatching', updatedAt: Date.now() }))
+      })
+      dispatchMarked = true
+      await this.hooks?.afterDispatchRecord?.()
+    }
+    try {
+      await this.hooks?.afterPrepared?.()
+      if (!deferDispatch) await markDispatch()
+    } catch (error) {
+      // The effect has not run. Revoke only this process's own claim.
+      await removeOwnClaim().catch(() => undefined)
       throw error
     }
     let result: Result
     try {
-      result = await effect()
+      result = await effect(markDispatch)
     } catch {
+      if (deferDispatch && !dispatchMarked) {
+        await removeOwnClaim().catch(() => undefined)
+        return { status: 'unavailable', reason: 'operation-storage-unavailable', dispatch: 'not-dispatched' }
+      }
       await this.locked(shard, async () =>
         await this.atomic(
           file,
@@ -287,6 +300,13 @@ export class SessionOperationStore {
             updatedAt: Date.now(),
           }),
         )).catch(() => undefined)
+      return { status: 'reconciliation-required', reason: 'operation-outcome-unknown' }
+    }
+    if (!result || typeof result !== 'object' || Array.isArray(result)) {
+      await this.locked(
+        shard,
+        async () => await this.atomic(file, JSON.stringify({ ...entry, phase: 'unknown', updatedAt: Date.now() })),
+      ).catch(() => undefined)
       return { status: 'reconciliation-required', reason: 'operation-outcome-unknown' }
     }
     // Only an explicit, trusted not-dispatched result can be revoked for retry.
@@ -305,6 +325,14 @@ export class SessionOperationStore {
         // If revocation cannot be persisted, retain the claim conservatively.
         return { status: 'unavailable', reason: 'operation-storage-unavailable' }
       }
+    }
+    if (deferDispatch && !dispatchMarked) {
+      await this.locked(
+        shard,
+        async () => await this.atomic(file, JSON.stringify({ ...entry, phase: 'unknown', updatedAt: Date.now() })),
+      )
+        .catch(() => undefined)
+      return { status: 'reconciliation-required', reason: 'operation-outcome-unknown' }
     }
     const status = result.status === 'rejected'
       ? 'rejected'

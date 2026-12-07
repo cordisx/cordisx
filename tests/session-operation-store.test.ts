@@ -63,18 +63,65 @@ it('does not repeat an unknown result or block a different operation', async () 
   }
 })
 
-it('does not report a malformed post-dispatch result as not dispatched or repeat it', async () => {
+it.each([false, true])('does not report a malformed result as not dispatched with deferred=%s', async defer => {
   const root = await directory(), store = new SessionOperationStore(root, 'desktop')
   const args = { operationId: 'malformed-result', sessionId: 'target' }
   const effect = vi.fn(async () => undefined as never)
   try {
-    expect(await store.once('send', args, 'source', effect)).toMatchObject({
+    expect(await store.once('send', args, 'source', effect, defer)).toMatchObject({
       status: 'reconciliation-required',
       reason: 'operation-outcome-unknown',
     })
-    expect(await new SessionOperationStore(root, 'desktop').once('send', args, 'source', effect))
-      .toMatchObject({ status: 'unavailable', reason: 'operation-in-progress' })
+    expect(await new SessionOperationStore(root, 'desktop').once('send', args, 'source', effect, defer))
+      .toMatchObject({ status: 'reconciliation-required', reason: 'operation-outcome-unknown' })
     expect(effect).toHaveBeenCalledOnce()
+  } finally {
+    await SessionOperationStore.waitForMaintenance()
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+it('does not treat a deferred effect without a dispatch marker as safely completed', async () => {
+  const root = await directory(), store = new SessionOperationStore(root, 'desktop')
+  const args = { operationId: 'missing-dispatch-marker', sessionId: 'target' }
+  const effect = vi.fn(async () => ({ status: 'accepted' }))
+  try {
+    expect(await store.once('send', args, 'source', effect, true)).toMatchObject({
+      status: 'reconciliation-required',
+      reason: 'operation-outcome-unknown',
+    })
+    expect(await new SessionOperationStore(root, 'desktop').once('send', args, 'source', effect, true))
+      .toMatchObject({ status: 'reconciliation-required', reason: 'operation-outcome-unknown', repeated: true })
+    expect(effect).toHaveBeenCalledOnce()
+  } finally {
+    await SessionOperationStore.waitForMaintenance()
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+it('releases a deferred operation when writing its dispatch marker fails before native is called', async () => {
+  const root = await directory(), args = { operationId: 'marker-failure', sessionId: 'target' }
+  const store = new SessionOperationStore(root, 'desktop', {
+    beforeDispatch: async () => {
+      throw Error('synthetic')
+    },
+  })
+  const native = vi.fn(async () => ({ status: 'accepted' }))
+  try {
+    expect(
+      await store.once('send', args, 'source', async mark => {
+        await mark()
+        return await native()
+      }, true),
+    ).toMatchObject({ status: 'unavailable', dispatch: 'not-dispatched' })
+    expect(native).not.toHaveBeenCalled()
+    expect(
+      await new SessionOperationStore(root, 'desktop').once('send', args, 'source', async mark => {
+        await mark()
+        return await native()
+      }, true),
+    ).toMatchObject({ status: 'accepted' })
+    expect(native).toHaveBeenCalledOnce()
   } finally {
     await SessionOperationStore.waitForMaintenance()
     await rm(root, { recursive: true, force: true })
@@ -152,7 +199,7 @@ it('prunes only expired definite outcomes, retaining unknown records', async () 
   }
 })
 
-it.each(['prepared', 'dispatching'])('recovers an actual process crash in %s', async phase => {
+it.each(['prepared', 'dispatching', 'deferred-dispatching'])('recovers an actual process crash in %s', async phase => {
   const root = await directory()
   const child = fork(path.resolve('tests/fixtures/session-operation-crash.ts'), [root, phase], {
     execArgv: ['--import', 'tsx'],

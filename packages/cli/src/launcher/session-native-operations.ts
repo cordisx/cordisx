@@ -131,8 +131,14 @@ export class SessionNativeOperations {
   }
 
   /** Keep the exact request and outcome for the launch, including uncertain effects. */
-  async once(kind: string, args: Data, source: string, effect: () => Promise<Result>): Promise<Result> {
-    return await this.operations.once(kind, args, source, effect)
+  async once(
+    kind: string,
+    args: Data,
+    source: string,
+    effect: (markDispatch: () => Promise<void>) => Promise<Result>,
+    deferDispatch = false,
+  ): Promise<Result> {
+    return await this.operations.once(kind, args, source, effect, deferDispatch)
   }
 
   async list(args: Data, allowed: (target: string) => Promise<boolean>) {
@@ -256,7 +262,7 @@ export class SessionNativeOperations {
     ) {
       return { status: 'rejected', reason: 'invalid-session-send' }
     }
-    return await this.once('send', args, source, async () => {
+    return await this.once('send', args, source, async markDispatch => {
       try {
         const state = await this.turns.status({ runtime: 'codex', sessionId: args.sessionId })
         if (
@@ -299,6 +305,7 @@ export class SessionNativeOperations {
           ...params.input as unknown[],
         ],
       }
+      await markDispatch()
       try {
         delegatedSendStage('native-request')
         const response = object(
@@ -315,7 +322,7 @@ export class SessionNativeOperations {
       } catch {
         return { status: 'reconciliation-required', reason: 'send-unconfirmed' }
       }
-    })
+    }, true)
   }
 
   /** Start the first turn of a just-created thread, whose rollout may not exist yet. */
@@ -326,7 +333,7 @@ export class SessionNativeOperations {
       || !params || !Array.isArray(params.input) || !params.input.length
       || Object.keys(params).some(key => key !== 'input')
     ) return { status: 'rejected', reason: 'invalid-session-send' }
-    return await this.once('fresh-send', args, source, async () => {
+    return await this.once('fresh-send', args, source, async markDispatch => {
       if (hasSessionImage(params.input)) {
         return { status: 'rejected', reason: 'session-image-capability-unconfirmed', dispatch: 'not-dispatched' }
       }
@@ -345,6 +352,7 @@ export class SessionNativeOperations {
         return { status: 'unavailable', reason: 'session-preparation-unavailable', dispatch: 'not-dispatched' }
       }
       const marker = JSON.stringify({ kind: 'agent-delegated', sessionId: source, operationId: args.operationId })
+      await markDispatch()
       try {
         const response = object(
           await this.native.nativeRequest('turn/start', {
@@ -365,7 +373,7 @@ export class SessionNativeOperations {
       } catch {
         return { status: 'reconciliation-required', reason: 'send-unconfirmed' }
       }
-    })
+    }, true)
   }
 
   async nativeEffect(method: NativeBridgeMethod, args: Data, source: string, beforeEffect: Check): Promise<Result> {

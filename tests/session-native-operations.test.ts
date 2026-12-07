@@ -1,4 +1,6 @@
 import { mkdtemp, rm } from 'node:fs/promises'
+import { fork } from 'node:child_process'
+import { once } from 'node:events'
 import os from 'node:os'
 import path from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
@@ -69,6 +71,62 @@ function fixture() {
 }
 
 describe('unified native session operations', () => {
+  it.each(
+    [
+      ['send', 'read'],
+      ['send', 'write'],
+      ['sendFresh', 'read'],
+      ['sendFresh', 'write'],
+    ] as const,
+  )('recovers a real owner crash during %s %s without replaying a possible write', async (method, stopAt) => {
+    const root = await mkdtemp(path.join(process.env.CORDISX_TEST_TEMP_ROOT ?? os.tmpdir(), 'cx-native-send-crash-'))
+    const storage = { root, namespace: 'desktop' }, f = fixture()
+    const args = {
+      runtime: 'codex',
+      sessionId: 'target',
+      operationId: 'crash-send',
+      mode: 'start',
+      params: { input: [{ type: 'text', text: 'synthetic', text_elements: [] }] },
+    }
+    const child = fork(path.resolve('tests/fixtures/session-send-preflight-crash.ts'), [root, method, stopAt], {
+      execArgv: ['--import', 'tsx'],
+      stdio: ['ignore', 'ignore', 'pipe', 'ipc'],
+    })
+    try {
+      const ready = await Promise.race([
+        once(child, 'message'),
+        once(child, 'exit').then(() => {
+          throw Error('synthetic owner exited early')
+        }),
+        new Promise<never>((_, reject) => {
+          const timer = setTimeout(() => reject(Error('synthetic owner timeout')), 10_000)
+          timer.unref()
+        }),
+      ])
+      expect(ready[0]).toMatchObject({ ready: true, phase: stopAt })
+      expect(await f.makeSuite(storage)[method](args, 'source', async () => true))
+        .toMatchObject({ status: 'unavailable', reason: 'operation-in-progress' })
+      expect(await f.makeSuite(storage)[method]({ ...args, sessionId: 'different-target' }, 'source', async () => true))
+        .toMatchObject({ status: 'rejected', reason: 'operation-id-conflict' })
+      expect(f.nativeRequest.mock.calls.filter(([name]) => name === 'turn/start')).toHaveLength(0)
+      const exited = once(child, 'exit')
+      child.kill('SIGKILL')
+      await exited
+      const recovered = await f.makeSuite(storage)[method](args, 'source', async () => true)
+      if (stopAt === 'read') {
+        expect(recovered).toMatchObject({ status: 'accepted' })
+        expect(f.nativeRequest.mock.calls.filter(([name]) => name === 'turn/start')).toHaveLength(1)
+      } else {
+        expect(recovered).toMatchObject({ status: 'reconciliation-required', reason: 'operation-outcome-unknown' })
+        expect(f.nativeRequest.mock.calls.filter(([name]) => name === 'turn/start')).toHaveLength(0)
+      }
+    } finally {
+      if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL')
+      f.events.close()
+      await SessionOperationStore.waitForMaintenance()
+      await rm(root, { recursive: true, force: true })
+    }
+  }, 30_000)
   it('allows the same operation after a proven pre-dispatch unavailable target recovers', async () => {
     const root = await mkdtemp(path.join(process.env.CORDISX_TEST_TEMP_ROOT ?? os.tmpdir(), 'cx-native-read-recover-'))
     const f = fixture(), storage = { root, namespace: 'desktop' }
