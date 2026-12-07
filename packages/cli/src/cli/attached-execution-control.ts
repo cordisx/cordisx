@@ -55,8 +55,9 @@ export function createAttachedExecutionControl(input: {
           }, true)
           if (input.owner()) return false
           if (fallback.threadId) await journal.register(id, fallback.threadId)
+          else await journal.registerCreation(id)
           if (input.owner()) {
-            if (fallback.threadId) await journal.remove(id)
+            await journal.remove(id)
             return false
           }
           fallback.release = release
@@ -76,7 +77,17 @@ export function createAttachedExecutionControl(input: {
           : undefined)
         try {
           if (value.type === 'execution-uncertain' && fallback.threadId) await markUncertain(fallback.threadId)
-          if (fallback.threadId) await journal.remove(id)
+          const result = value.result && typeof value.result === 'object' ? value.result as Record<string, unknown> : {}
+          const thread = result.thread && typeof result.thread === 'object'
+            ? result.thread as Record<string, unknown>
+            : {}
+          if (
+            !fallback.threadId && (value.type === 'execution-uncertain'
+              || value.type === 'execution-complete' && value.accepted === true
+                && (typeof thread.id !== 'string' || !/^[A-Za-z0-9._:-]{1,128}$/u.test(thread.id)))
+          ) {
+            await journal.uncertainCreation(id)
+          } else await journal.remove(id)
         } finally {
           await release?.()
           delete fallback.release

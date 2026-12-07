@@ -6,6 +6,114 @@ import { ensureHomeConfig } from '../packages/cli/src/config/home-config.js'
 import { ChatExecutionDispatchJournal } from '../packages/cli/src/launcher/chat-execution-dispatch-journal.js'
 import { ChatExecutionPreferences } from '../packages/cli/src/launcher/chat-execution-preferences.js'
 
+it('preserves only the unassociated creation when its result is unknown', async () => {
+  const root = await mkdtemp(path.join(os.tmpdir(), 'cx-creation-intent-'))
+  const configPath = path.join(root, 'config.json'), file = path.join(root, 'execution.json')
+  await ensureHomeConfig(configPath)
+  const preferences = await ChatExecutionPreferences.open({ file, configPath, appId: 'codex', profileId: 'default' })
+  const journal = new ChatExecutionDispatchJournal(file)
+  try {
+    const creation = await preferences.prepare('thread/start', { model: 'synthetic' })
+    expect(await preferences.pinQueueDispatch(creation.captureId!)).toBe(true)
+    expect(await journal.unresolvedCreations()).toEqual([{ captureId: creation.captureId, status: 'pending' }])
+    await preferences.unpinQueueDispatch(creation.captureId!)
+    await preferences.uncertain(creation.captureId!)
+    expect(await journal.unresolvedCreations()).toEqual([{ captureId: creation.captureId, status: 'unknown' }])
+    expect(preferences.read('local', 'unrelated')).toBeUndefined()
+    const next = await preferences.prepare('thread/start', { model: 'synthetic' })
+    expect(await preferences.pinQueueDispatch(next.captureId!)).toBe(true)
+    await preferences.abandon(next.captureId!)
+    const text = await readFile(`${file}.dispatch-intents/creation-${creation.captureId}.intent`, 'utf8')
+    expect(text).not.toContain('synthetic')
+    expect(Object.keys(JSON.parse(text)).sort()).toEqual(
+      ['captureId', 'ownerPid', 'ownerStart', 'schema', 'state'].sort(),
+    )
+  } finally {
+    await preferences.close()
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+it.each(['abandon', 'rejected', 'accepted', 'missing-id'] as const)(
+  'settles a creation only with a definite result: %s',
+  async outcome => {
+    const root = await mkdtemp(path.join(os.tmpdir(), 'cx-creation-result-'))
+    const configPath = path.join(root, 'config.json'), file = path.join(root, 'execution.json')
+    await ensureHomeConfig(configPath)
+    const preferences = await ChatExecutionPreferences.open({ file, configPath, appId: 'codex', profileId: 'default' })
+    const journal = new ChatExecutionDispatchJournal(file)
+    try {
+      const capture = await preferences.prepare('thread/start', { model: 'synthetic' })
+      expect(await preferences.pinQueueDispatch(capture.captureId!)).toBe(true)
+      if (outcome === 'abandon') await preferences.abandon(capture.captureId!)
+      else {await preferences.complete(
+          capture.captureId!,
+          outcome !== 'rejected',
+          outcome === 'accepted'
+            ? { thread: { id: 'new-thread' } }
+            : {},
+        )}
+      const entries = await journal.unresolvedCreations()
+      expect(entries).toEqual(outcome === 'missing-id' ? [{ captureId: capture.captureId, status: 'unknown' }] : [])
+      if (outcome === 'accepted') expect(preferences.read('local', 'new-thread')).toBeDefined()
+    } finally {
+      await preferences.close()
+      await rm(root, { recursive: true, force: true })
+    }
+  },
+)
+
+it('retains dead, unidentifiable, and corrupt creation intents without affecting other threads', async () => {
+  const root = await mkdtemp(path.join(os.tmpdir(), 'cx-creation-owner-'))
+  const configPath = path.join(root, 'config.json'), file = path.join(root, 'execution.json')
+  await ensureHomeConfig(configPath)
+  const directory = `${file}.dispatch-intents`
+  await mkdir(directory, { mode: 0o700 })
+  await writeFile(
+    path.join(directory, 'creation-dead.intent'),
+    JSON.stringify({
+      schema: 'cordisx.chat-execution-creation/v1',
+      captureId: 'dead',
+      ownerPid: process.pid,
+      ownerStart: 'Sat Jan  1 00:00:00 2000',
+      state: 'pending',
+    }),
+    { mode: 0o600 },
+  )
+  await writeFile(path.join(directory, 'creation-corrupt.intent'), '{', { mode: 0o600 })
+  await writeFile(
+    path.join(directory, 'creation-no-identity.intent'),
+    JSON.stringify({
+      schema: 'cordisx.chat-execution-creation/v1',
+      captureId: 'no-identity',
+      ownerPid: process.pid,
+      state: 'pending',
+    }),
+    { mode: 0o600 },
+  )
+  const preferences = await ChatExecutionPreferences.open({ file, configPath, appId: 'codex', profileId: 'default' })
+  try {
+    expect(
+      (await new ChatExecutionDispatchJournal(file).unresolvedCreations()).sort((a, b) =>
+        a.captureId.localeCompare(b.captureId)
+      ),
+    ).toEqual([
+      { captureId: 'corrupt', status: 'unknown' },
+      { captureId: 'dead', status: 'unknown' },
+      { captureId: 'no-identity', status: 'unknown' },
+    ])
+    await expect(preferences.set('local', 'unrelated', { execution: 'read-only' }, 0)).resolves.toMatchObject({
+      application: 'saved',
+    })
+    const next = await preferences.prepare('thread/start', { model: 'synthetic' })
+    expect(await preferences.pinQueueDispatch(next.captureId!)).toBe(true)
+    await preferences.abandon(next.captureId!)
+  } finally {
+    await preferences.close()
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
 it('preserves a live owner intent without treating it as a failure', async () => {
   const root = await mkdtemp(path.join(process.env.CORDISX_TEST_TEMP_ROOT ?? os.tmpdir(), 'cx-live-intent-'))
   const configPath = path.join(root, 'config.json'), file = path.join(root, 'execution.json')
@@ -76,6 +184,24 @@ it('does not pin a native write when its durable intent cannot be created', asyn
     await rm(`${file}.dispatch-intents`)
     expect(await preferences.pinQueueDispatch(capture.captureId!)).toBe(true)
     await preferences.unpinQueueDispatch(capture.captureId!)
+    await preferences.abandon(capture.captureId!)
+  } finally {
+    await preferences.close()
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+it('rejects only a creation whose durable intent cannot be written', async () => {
+  const root = await mkdtemp(path.join(os.tmpdir(), 'cx-broken-creation-'))
+  const configPath = path.join(root, 'config.json'), file = path.join(root, 'execution.json')
+  await ensureHomeConfig(configPath)
+  const preferences = await ChatExecutionPreferences.open({ file, configPath, appId: 'codex', profileId: 'default' })
+  try {
+    const capture = await preferences.prepare('thread/start', { model: 'synthetic' })
+    await writeFile(`${file}.dispatch-intents`, 'synthetic obstruction')
+    await expect(preferences.pinQueueDispatch(capture.captureId!)).rejects.toThrow()
+    await rm(`${file}.dispatch-intents`)
+    expect(await preferences.pinQueueDispatch(capture.captureId!)).toBe(true)
     await preferences.abandon(capture.captureId!)
   } finally {
     await preferences.close()

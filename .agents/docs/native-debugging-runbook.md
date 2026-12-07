@@ -128,6 +128,16 @@ intermediary; requests without one are correlated only by their JSON-RPC ID on
 the current connection. This is not a durable receipt across reconnects. After
 an uncertain result, inspect the target turn and do not automatically replay.
 
+Execution-settings capture journals a `thread/start` without message contents
+before the native write occurs. Until the response supplies a thread ID, the creation intent is
+not associated with any thread. If the owner exits or the outcome is uncertain,
+preserve the intent as unknown without replaying it or inferring a thread from
+timestamps or text. Other threads and new creations remain available, and a
+definite pre-write rejection can be abandoned. If the creation intent cannot
+be durably written, the native write is not performed. The Host journal's
+`unresolvedCreations()` method exposes payload-free status to diagnostics; it
+does not establish which thread was created or provide a public CLI command.
+
 When a focus-driven read starts during ordinary send preparation, the renderer
 waits up to two seconds for the read and checks the current selection with the
 Host. The original preparation permits one send if the thread, composer,

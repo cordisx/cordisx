@@ -6,10 +6,46 @@ import { ensureHomeConfig } from '../packages/cli/src/config/home-config.js'
 import { createAttachedExecutionControl } from '../packages/cli/src/cli/attached-execution-control.js'
 import { attachedExecutionWithoutOwner } from '../packages/cli/src/cli/attached-execution-fallback.js'
 import { ChatExecutionPreferences } from '../packages/cli/src/launcher/chat-execution-preferences.js'
+import { ChatExecutionDispatchJournal } from '../packages/cli/src/launcher/chat-execution-dispatch-journal.js'
 import { nativeExecutionControl } from '../packages/cli/src/launcher/native-execution-control.js'
 import { lockChatExecutionThread } from '../packages/cli/src/launcher/chat-execution-store-lock.js'
 import { fork } from 'node:child_process'
 import { once } from 'node:events'
+
+it.each(['uncertain', 'missing-id', 'abandon', 'accepted'] as const)(
+  'keeps fallback creation scoped on %s',
+  async outcome => {
+    const homeDir = await mkdtemp(path.join(os.tmpdir(), 'cx-fallback-creation-'))
+    await ensureHomeConfig(path.join(homeDir, 'config.json'))
+    const file = path.join(homeDir, 'apps', 'codex', 'profiles', 'default', 'chat-execution.json')
+    const journal = new ChatExecutionDispatchJournal(file)
+    const control = createAttachedExecutionControl({ homeDir, profileId: 'default', owner: () => undefined })
+    try {
+      const capture = await control({ type: 'execution-prepare', method: 'thread/start', params: {} }) as {
+        captureId: string
+      }
+      expect(await control({ type: 'execution-queue-pin', captureId: capture.captureId })).toBe(true)
+      if (outcome === 'uncertain' || outcome === 'abandon') {
+        await control({ type: `execution-${outcome}`, captureId: capture.captureId })
+      } else {
+        await control({
+          type: 'execution-complete',
+          captureId: capture.captureId,
+          accepted: true,
+          result: outcome === 'accepted' ? { thread: { id: 'synthetic-thread' } } : {},
+        })
+      }
+      expect(await journal.unresolvedCreations()).toEqual(
+        outcome === 'uncertain' || outcome === 'missing-id'
+          ? [{ captureId: capture.captureId, status: 'unknown' }]
+          : [],
+      )
+    } finally {
+      await control.close()
+      await rm(homeDir, { recursive: true, force: true })
+    }
+  },
+)
 
 it('records an unknown fallback write without a running owner', async () => {
   const homeDir = await mkdtemp(path.join(process.env.CORDISX_TEST_TEMP_ROOT ?? os.tmpdir(), 'cx-fallback-uncertain-'))

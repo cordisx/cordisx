@@ -1,4 +1,4 @@
-import { link, lstat, mkdir, open, readdir, readFile, rm } from 'node:fs/promises'
+import { link, lstat, mkdir, open, readdir, readFile, rename, rm } from 'node:fs/promises'
 import path from 'node:path'
 import { randomUUID } from 'node:crypto'
 import { processIdentityStatus, processStartIdentity } from '../cli/supervisor-state.js'
@@ -12,6 +12,14 @@ interface DispatchIntent {
   ownerPid: number
   ownerStart?: string
   invalid?: true
+}
+
+interface CreationIntent {
+  schema: 'cordisx.chat-execution-creation/v1'
+  captureId: string
+  ownerPid: number
+  ownerStart?: string
+  state: 'pending' | 'uncertain'
 }
 
 /** Preserve all saved choices while recording that a native effect may have happened. */
@@ -51,11 +59,16 @@ export class ChatExecutionDispatchJournal {
   private readonly directory: string
   private ownerStart: Promise<string | undefined> | undefined
   private readonly own = new Map<string, string>()
+  private readonly ownCreations = new Set<string>()
   constructor(private readonly filePath: string) {
     this.directory = `${filePath}.dispatch-intents`
   }
   owns(captureId: string) {
-    return this.own.has(captureId)
+    return this.own.has(captureId) || this.ownCreations.has(captureId)
+  }
+  private creationFile(captureId: string) {
+    if (!/^[A-Za-z0-9-]{1,128}$/u.test(captureId)) throw new Error('INVALID_EXECUTION_CAPTURE')
+    return path.join(this.directory, `creation-${captureId}.intent`)
   }
   private file(captureId: string, threadId: string) {
     if (!/^[A-Za-z0-9-]{1,128}$/u.test(captureId)) throw new Error('INVALID_EXECUTION_CAPTURE')
@@ -108,7 +121,102 @@ export class ChatExecutionDispatchJournal {
       await rm(temporary, { force: true })
     }
   }
+  /** A new thread has no identity before native replies. Keep its write separate from every known thread. */
+  async registerCreation(captureId: string) {
+    if (this.ownCreations.has(captureId)) return
+    await mkdir(this.directory, { recursive: true, mode: 0o700 })
+    await this.checkDirectory()
+    const ownerStart = await (this.ownerStart ??= processStartIdentity(process.pid))
+    const intent: CreationIntent = {
+      schema: 'cordisx.chat-execution-creation/v1',
+      captureId,
+      ownerPid: process.pid,
+      ...(ownerStart === undefined ? {} : { ownerStart }),
+      state: 'pending',
+    }
+    const temporary = path.join(this.directory, `.pending-${process.pid}-${randomUUID()}.tmp`)
+    const handle = await open(temporary, 'wx', 0o600)
+    try {
+      await handle.writeFile(JSON.stringify(intent))
+      await handle.sync()
+    } finally {
+      await handle.close()
+    }
+    try {
+      await link(temporary, this.creationFile(captureId))
+      await this.syncDirectory()
+      this.ownCreations.add(captureId)
+    } finally {
+      await rm(temporary, { force: true })
+    }
+  }
+  async uncertainCreation(captureId: string) {
+    if (!this.ownCreations.has(captureId)) return
+    const filename = this.creationFile(captureId)
+    const value = JSON.parse(await readFile(filename, 'utf8')) as CreationIntent
+    const temporary = path.join(this.directory, `.pending-${process.pid}-${randomUUID()}.tmp`)
+    const handle = await open(temporary, 'wx', 0o600)
+    try {
+      await handle.writeFile(JSON.stringify({ ...value, state: 'uncertain' }))
+      await handle.sync()
+    } finally {
+      await handle.close()
+    }
+    try {
+      await rename(temporary, filename)
+      await this.syncDirectory()
+      this.ownCreations.delete(captureId)
+    } finally {
+      await rm(temporary, { force: true })
+    }
+  }
+  /** Do not associate orphaned creations with a guessed thread or block unrelated creations. */
+  async unresolvedCreations(): Promise<Array<{ captureId: string; status: 'pending' | 'unknown' }>> {
+    let names: string[]
+    try {
+      await this.checkDirectory()
+      names = await readdir(this.directory)
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return []
+      throw error
+    }
+    const result: Array<{ captureId: string; status: 'pending' | 'unknown' }> = []
+    for (const name of names) {
+      const match = /^creation-([A-Za-z0-9-]{1,128})\.intent$/u.exec(name)
+      if (!match) continue
+      const captureId = match[1]!, filename = this.creationFile(captureId)
+      try {
+        const metadata = await lstat(filename)
+        if (!metadata.isFile() || metadata.isSymbolicLink()) throw new Error('INVALID_EXECUTION_JOURNAL')
+        const value = JSON.parse(await readFile(filename, 'utf8')) as CreationIntent
+        if (
+          value.schema !== 'cordisx.chat-execution-creation/v1' || value.captureId !== captureId
+          || !Number.isSafeInteger(value.ownerPid) || value.ownerPid < 1
+          || value.ownerStart !== undefined && typeof value.ownerStart !== 'string'
+          || !['pending', 'uncertain'].includes(value.state)
+        ) throw new Error('INVALID_EXECUTION_JOURNAL')
+        const owner = await this.ownerStatus({
+          schema: 'cordisx.chat-execution-dispatch/v1',
+          captureId,
+          threadId: 'creation',
+          ownerPid: value.ownerPid,
+          ...(value.ownerStart === undefined ? {} : { ownerStart: value.ownerStart }),
+        })
+        result.push({ captureId, status: value.state === 'pending' && owner === 'alive' ? 'pending' : 'unknown' })
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== 'ENOENT') result.push({ captureId, status: 'unknown' })
+      }
+    }
+    return result
+  }
   async remove(captureId: string, threadId = this.own.get(captureId)) {
+    if (this.ownCreations.has(captureId)) {
+      await this.checkDirectory()
+      await rm(this.creationFile(captureId), { force: true })
+      await this.syncDirectory()
+      this.ownCreations.delete(captureId)
+      return
+    }
     if (threadId === undefined) return
     try {
       await this.checkDirectory()

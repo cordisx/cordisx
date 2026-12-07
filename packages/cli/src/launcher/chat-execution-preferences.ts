@@ -586,11 +586,21 @@ export class ChatExecutionPreferences {
     this.settlingCaptures.add(captureId)
     let outcome: 'accepted' | 'rejected' = accepted ? 'accepted' : 'rejected'
     try {
+      const capture = this.captures.get(captureId)
+      const creation = capture?.method === 'thread/start'
+      const resultThread = object(object(value).thread).id
       await this.completeOwned(captureId, accepted, value)
-      if (this.dispatchJournal.owns(captureId)) await syncChatExecutionStore(this.input.file)
-      await this.dispatchJournal.remove(captureId)
+      if (creation && accepted && (typeof resultThread !== 'string' || !identity(resultThread))) {
+        await this.dispatchJournal.uncertainCreation(captureId)
+      } else {
+        if (this.dispatchJournal.owns(captureId) && (!creation || accepted)) {
+          await syncChatExecutionStore(this.input.file)
+        }
+        await this.dispatchJournal.remove(captureId)
+      }
     } catch (error) {
       outcome = 'rejected'
+      if (this.dispatchJournal.owns(captureId)) await this.dispatchJournal.uncertainCreation(captureId)
       throw error
     } finally {
       await this.unpinQueueDispatch(captureId)
@@ -613,9 +623,13 @@ export class ChatExecutionPreferences {
     const release = this.configurationLeases.get(captureId)
     this.settlingCaptures.add(captureId)
     try {
+      const creation = this.captures.get(captureId)?.method === 'thread/start'
       await this.completeOwned(captureId, false, {}, true)
-      if (this.dispatchJournal.owns(captureId)) await syncChatExecutionStore(this.input.file)
-      await this.dispatchJournal.remove(captureId)
+      if (creation) await this.dispatchJournal.uncertainCreation(captureId)
+      else {
+        if (this.dispatchJournal.owns(captureId)) await syncChatExecutionStore(this.input.file)
+        await this.dispatchJournal.remove(captureId)
+      }
     } finally {
       await this.unpinQueueDispatch(captureId)
       this.configurationLeases.delete(captureId)
@@ -639,6 +653,7 @@ export class ChatExecutionPreferences {
           this.captures.get(captureId) !== capture || defaults.revision !== capture.defaultsRevision
           || creation.revision !== capture.creationRevision
         ) return false
+        await this.dispatchJournal.registerCreation(captureId)
         this.queueDispatchLeases.set(captureId, unlock)
         retained = true
         return true
