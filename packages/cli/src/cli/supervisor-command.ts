@@ -5,7 +5,7 @@ import { outputThreadSendLogs } from './thread-send-logs.js'
 import { type ExpectedService, selectServiceClient } from './client-supervisor-selection.js'
 import { ensureClientServiceScope, prepareClientOnlyRestart, restartClientService } from './client-service-owner.js'
 import { waitForClientReconnection } from './client-service-reconnection.js'
-import { sameClientSelection, selectionFor } from './supervisor-selection.js'
+import { sameClientSelection, selectionFor, supervisorLaunchEnvironment } from './supervisor-selection.js'
 import { randomBytes } from 'node:crypto'
 import { open, readFile, realpath, writeFile } from 'node:fs/promises'
 import { spawn } from 'node:child_process'
@@ -761,6 +761,9 @@ async function runSelectedSupervisorCommand(
       state = undefined
     }
     if (state !== undefined) {
+      if (invocation.webDevelopmentConfig !== undefined) {
+        throw new Error('Web source development requires a new service owner; the existing owner was not changed')
+      }
       if (state.clientOfService && state.clientConnection === 'disconnected') {
         if (invocation.action !== 'start' || state.version !== VERSION) {
           throw new Error('The Codex client lost its CordisX service connection; its App remains open')
@@ -830,14 +833,8 @@ async function runSelectedSupervisorCommand(
     const instanceToken = randomBytes(32).toString('hex')
     await writeFile(paths.bootstrapToken, instanceToken, { mode: 0o600 })
     const args = [...supervisorEntryArgs(), ...childArgs(invocation)]
-    const {
-      CORDISX_DOCK_ENTRY: _untrustedDockEntry,
-      CORDISX_DOCK_RECORD: _untrustedDockRecord,
-      CORDISX_SUPERVISOR_CLIENT: _untrustedSupervisorClient,
-      ...launchEnvironment
-    } = target.environment
     const childEnvironment = {
-      ...launchEnvironment,
+      ...supervisorLaunchEnvironment(target.environment),
       CORDISX_DIAGNOSTIC_LAUNCH_ID: launchId,
       CORDISX_SUPERVISOR_HOME: path.dirname(target.configPath),
       CORDISX_SUPERVISOR_APP: target.appId,
@@ -847,6 +844,9 @@ async function runSelectedSupervisorCommand(
       // The path is not authority. The random token stays in a mode-0600
       // bootstrap file rather than appearing in the child environment.
       CORDISX_SUPERVISOR_TOKEN_FILE: paths.bootstrapToken,
+      ...(invocation.webDevelopmentConfig === undefined ? {} : {
+        CORDISX_WEB_DEVELOPMENT_CONFIG: path.resolve(target.cwd, invocation.webDevelopmentConfig),
+      }),
       ...(clientOfService ? { CORDISX_SUPERVISOR_CLIENT: '1' } : {}),
     }
     if (

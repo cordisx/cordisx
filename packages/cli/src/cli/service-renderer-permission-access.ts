@@ -18,6 +18,8 @@ import { installedManagerPermissionTarget, type ManagerPolicyTarget } from './se
 import { configuredManagerPermissionTarget } from './service-renderer-configured-permission.js'
 import { attachmentEqual } from '../launcher/renderer-lifecycle-peer.js'
 import { ServiceRendererRuntimeGrants } from './service-renderer-runtime-grants.js'
+import { developmentManagerPermissionTarget } from './service-renderer-development-permission-target.js'
+import type { WebDevelopmentCandidate, WebDevelopmentGeneration } from '../launcher/web-development-generation.js'
 
 export interface ServiceRendererPermissionEvidence {
   readonly kind: ManagerPolicyTarget['kind']
@@ -27,6 +29,12 @@ export interface ServiceRendererPermissionEvidence {
   readonly digest: `sha256:${string}`
   readonly artifact: { readonly version: string; readonly integrity: `sha256:${string}` }
   readonly policyOnly?: true
+  /** Owner-private source evidence, never a renderer-provided claim. */
+  readonly development?: {
+    readonly owner: WebDevelopmentGeneration
+    readonly candidate: WebDevelopmentCandidate
+    readonly dataSource: string
+  }
   readonly policies: readonly CordisXPersistedPermissionPolicyRecord[]
   isCurrent(): boolean
   validateAgentRuntime?(record: CordisXPersistedPermissionPolicyRecord): boolean
@@ -86,7 +94,7 @@ export class ServiceRendererPermissionAccess {
         ...(entry.configuredPlugins?.map(plugin => plugin.pluginId) ?? []),
         ...(entry.configuredChannel ? ['channel'] : []),
       ]),
-    ].sort()
+    ].filter(pluginId => pluginId !== entry.developmentPlugin?.pluginId).sort()
   }
 
   async candidateCertification(context: ManagerRendererChannelContext) {
@@ -127,7 +135,15 @@ export class ServiceRendererPermissionAccess {
       || entry.pendingIdentity
     ) throw new Error('renderer-permission-handoff-unavailable')
     const configured = entry.configuredPlugins?.filter(plugin => plugin.pluginId === pluginId) ?? []
-    const target = entry.identityAliases?.has(pluginId) && this.input.installedPolicyEnabled
+    const target = entry.developmentPlugin?.pluginId === pluginId
+      ? developmentManagerPermissionTarget({
+        entry,
+        context,
+        lifecycle: this.input.lifecycle,
+        current: () => this.input.current(context.rendererId, entry),
+        initialRead: true,
+      })
+      : entry.identityAliases?.has(pluginId) && this.input.installedPolicyEnabled
       ? installedManagerPermissionTarget({
         entry,
         context,
@@ -157,6 +173,9 @@ export class ServiceRendererPermissionAccess {
       artifact: target.artifact,
       ownerIdentity: target.ownerIdentity,
       digest: target.digest,
+      ...(entry.developmentPlugin?.pluginId === pluginId
+        ? { development: entry.developmentPlugin.binding({ ...context, admitted: true }) }
+        : {}),
       isCurrent,
     }
     return {
@@ -184,6 +203,7 @@ export class ServiceRendererPermissionAccess {
   }
 
   evidence(context: ManagerRendererChannelContext, pluginId = 'channel'): ServiceRendererPermissionEvidence {
+    const entry = this.entry(context)
     const target = this.target(context, pluginId)
     const evidence: ServiceRendererPermissionEvidence = {
       ...target.project([]),
@@ -192,6 +212,9 @@ export class ServiceRendererPermissionAccess {
       ...(target.policyOnly ? { policyOnly: true as const } : {}),
       ownerIdentity: target.ownerIdentity,
       digest: target.digest,
+      ...(entry.developmentPlugin?.pluginId === pluginId
+        ? { development: entry.developmentPlugin.binding(context) }
+        : {}),
       isCurrent: target.isCurrent,
       validateAgentRuntime: record => {
         try {
@@ -264,6 +287,14 @@ export class ServiceRendererPermissionAccess {
 
   private target(context: ManagerRendererChannelContext, pluginId: string): ManagerPolicyTarget {
     const entry = this.entry(context)
+    if (entry.developmentPlugin?.pluginId === pluginId) {
+      return developmentManagerPermissionTarget({
+        entry,
+        context,
+        lifecycle: this.input.lifecycle,
+        current: () => this.input.current(context.rendererId, entry),
+      })
+    }
     if (entry.identityAliases?.has(pluginId)) {
       if (!this.input.installedPolicyEnabled) throw new Error('renderer-permission-handoff-unavailable')
       return installedManagerPermissionTarget({

@@ -8,20 +8,16 @@ import { buildStandaloneRendererParts } from '../launcher/bundle.js'
 import { ServiceRendererRuntime } from './service-renderer-runtime.js'
 import type { CordisXConfig } from '../launcher/config.js'
 import { loadServiceRendererConfig } from './service-renderer-config.js'
-
 import { ServiceRendererCompositionReads } from './service-renderer-composition-reads.js'
 import type { PluginGenerationGraphLease } from '../launcher/plugin-generation-artifact-server.js'
 import { attachmentEqual, type RendererAttachmentIdentity } from '../launcher/renderer-lifecycle-peer.js'
 import type { PluginRuntimeMutation } from '../launcher/plugin-lifecycle-model.js'
 import type { PluginManagementRpcOperation } from '../launcher/management-rpc.js'
-
 import type { CordisXPersistedPermissionPolicyRecord } from '../permission-persistence.js'
 import { STANDALONE_PERMISSION_BINDING_MARKER } from '../standalone-permission-contract.js'
 import type { ManagerRendererChannel, ManagerRendererChannelContext } from './manager-renderer-sessions.js'
-
 import type { createManagerManagedServiceUIBridge } from './manager-managed-service-ui.js'
 import { MANAGER_BUNDLE_RPC_LIMIT } from './manager-renderer-bundle-codec.js'
-
 import { ManagerRendererWriteLifetimes } from './manager-renderer-write-lifetimes.js'
 import { ManagerRendererReadLifetimes } from './manager-renderer-read-lifetimes.js'
 import { prepareServiceRendererConfiguredGraphs } from './service-renderer-configured-graphs.js'
@@ -50,7 +46,6 @@ import { readOwnerProfileInputs } from './service-renderer-profile-inputs.js'
 import { ServiceRendererLifecycleHandoff } from './service-renderer-lifecycle-handoff.js'
 import { ServiceRendererPermissionAccess } from './service-renderer-permission-access.js'
 import type { ManagerPermissionProofAuthority } from './manager-permission-proof-authority.js'
-
 import { restrictedLifecycleIds } from './service-renderer-management-eligibility.js'
 import { createServiceRendererManagementPlans } from './service-renderer-management-plans.js'
 import { serviceRendererBootstrapStatus } from './service-renderer-bootstrap-status.js'
@@ -59,7 +54,13 @@ import { createServiceRendererBootstrapChannel } from './service-renderer-bootst
 import { projectAgentSessions, projectManagementWithSessions } from './service-renderer-agent-policy-sessions.js'
 import { projectInitialManagedServiceUI } from './service-renderer-managed-initial.js'
 import { ServiceRendererDocuments } from './service-renderer-documents.js'
-
+import {
+  prepareServiceRendererDevelopment,
+  projectServiceDevelopmentOverlay,
+  selectedRendererPluginIds,
+  selectServiceDevelopment,
+} from './service-renderer-development-prepare.js'
+import { webDevelopmentBootstrapFailure } from './service-web-development-diagnostics.js'
 import {
   type ConfiguredChannelHandoffResult,
   mutateServiceRendererConfiguredChannel,
@@ -223,6 +224,7 @@ export class ServiceRendererBootstrap extends ServiceRendererRuntime {
           !this.current(rendererId, entry) || !entry.config || !entry.policies || !entry.packageInputs
           || entry.configuredChannel && !entry.configuredChannel.isCurrent()
           || entry.configuredPlugins?.some(plugin => !plugin.isCurrent())
+          || entry.developmentPlugin && !entry.developmentPlugin.isCurrent()
         ) return false
         const snapshot = this.input.lifecycle.snapshot()
         const [configRead, policiesRead, inputsRead] = await Promise.allSettled([
@@ -258,6 +260,7 @@ export class ServiceRendererBootstrap extends ServiceRendererRuntime {
           || !entry.packageInputs
           || entry.configuredChannel && !entry.configuredChannel.isCurrent()
           || entry.configuredPlugins?.some(plugin => !plugin.isCurrent())
+          || entry.developmentPlugin && !entry.developmentPlugin.isCurrent()
         ) {
           return false
         }
@@ -353,6 +356,11 @@ export class ServiceRendererBootstrap extends ServiceRendererRuntime {
       } catch {
         entry.cleanupFailed = true
       }
+    }
+    try {
+      entry.developmentPlugin?.close()
+    } catch {
+      entry.cleanupFailed = true
     }
     try {
       entry.managementPlans?.close()
@@ -496,7 +504,12 @@ export class ServiceRendererBootstrap extends ServiceRendererRuntime {
         // independently checked before their graph can join this projection.
         const activeConfigured = config.plugins.filter(plugin => plugin.enabled)
         const channelPlugin = activeConfigured.find(plugin => plugin.id === 'channel')
-        const configuredPlugins = activeConfigured.filter(plugin => plugin.id !== 'channel')
+        const development = this.input.webDevelopment
+        const { original: developmentOriginal, configured: configuredPlugins } = selectServiceDevelopment(
+          snapshot,
+          activeConfigured,
+          development,
+        )
         if (
           config.plugins.length > MAX_INITIAL_GRAPHS
           || config.plugins.length > 0 && !this.input.protectProfileInputs
@@ -515,7 +528,7 @@ export class ServiceRendererBootstrap extends ServiceRendererRuntime {
         )
         const installed = await prepareServiceRendererInstalledGraphs({
           homeDir: this.input.homeDir,
-          plugins: snapshot.active.plugins,
+          plugins: snapshot.active.plugins.filter(plugin => plugin !== developmentOriginal),
           unprojectedConfigIds: initialConfigs.unavailable,
           managedServiceUIAvailable: this.managedServiceUI !== undefined,
           ownerChannel: item => installedChannelOwnerMatches(item, this.input.installedChannelOwner?.()),
@@ -526,6 +539,7 @@ export class ServiceRendererBootstrap extends ServiceRendererRuntime {
         const { unavailable, managedOwners } = installed
         // Installing candidates requires an owner-issued identity even for an empty profile.
         let needsIdentityProjection = installed.needsIdentityProjection || entry.managementPlans !== undefined
+          || development !== undefined
         const availablePlugins = plugins.filter(plugin => !unavailable.has(plugin.id))
         const {
           projectedConfigs,
@@ -545,6 +559,20 @@ export class ServiceRendererBootstrap extends ServiceRendererRuntime {
         }
         entry.configuredPlugins = []
         entry.unavailableConfiguredPlugins = []
+        if (development) {
+          const prepared = await prepareServiceRendererDevelopment({
+            homeDir: this.input.homeDir,
+            development,
+            configured: activeConfigured,
+            installed: plugins,
+            ...(developmentOriginal === undefined ? {} : { original: developmentOriginal }),
+            current: () => this.current(rendererId, entry),
+          })
+          entry.leases.push(prepared.lease)
+          entry.developmentDataSource = prepared.dataSource
+          if (developmentOriginal) entry.developmentOriginal = developmentOriginal
+          entry.developmentPlugin = prepared.plugin
+        }
         await prepareServiceRendererConfiguredGraphs({
           homeDir: this.input.homeDir,
           configPath: this.input.configPath,
@@ -612,6 +640,7 @@ export class ServiceRendererBootstrap extends ServiceRendererRuntime {
           privateGraphs: leases.map(serviceRendererPrivateGraph),
         }
       } catch (error) {
+        if (this.input.webDevelopment) webDevelopmentBootstrapFailure('prepare', error)
         this.retire(rendererId, entry)
         throw error
       }
@@ -673,16 +702,24 @@ export class ServiceRendererBootstrap extends ServiceRendererRuntime {
           origin: managerOrigin,
           policies: entry.policies,
         })
+        const development = entry.developmentPlugin
+        const developmentGraph = development && byPlugin.get(this.input.webDevelopment!.candidate.build.id)
+        if (development && !developmentGraph) throw new Error('renderer-bootstrap-graphs-invalid')
+        const developmentPlugin = development
+          ? await development.project(context, developmentGraph!, managerOrigin, entry.policies)
+          : undefined
         const snapshot = entry.snapshot
         const unavailableInstalled = entry.unavailableInstalledPlugins ?? new Set<string>()
         let projectedSnapshot: Snapshot | undefined
+        let developmentOverride: ReturnType<typeof projectServiceDevelopmentOverlay>['override']
         const disabledConfigured = entry.config.plugins.filter(plugin => !plugin.enabled)
         const disabledIds = new Set(disabledConfigured.map(plugin => plugin.id))
         const unavailableConfigured = entry.unavailableConfiguredPlugins ?? []
-        const configuredIds = new Set([
-          ...configuredPlugins.map(item => item.plugin.id),
-          ...unavailableConfigured.map(plugin => plugin.id),
-        ])
+        const configuredIds = selectedRendererPluginIds(
+          configuredPlugins,
+          unavailableConfigured,
+          developmentPlugin?.plugin.id,
+        )
         let projectedPolicies = entry.policies.filter(policy =>
           !disabledIds.has(policy.key.identity.pluginId) && !configuredIds.has(policy.key.identity.pluginId)
         )
@@ -722,6 +759,13 @@ export class ServiceRendererBootstrap extends ServiceRendererRuntime {
             active: identity.projectActivation(context, snapshot.active),
             registryEpoch: snapshot.registryEpoch,
           }
+          const overlay = projectServiceDevelopmentOverlay(
+            projectedSnapshot,
+            entry.developmentOriginal,
+            developmentPlugin?.plugin,
+          )
+          projectedSnapshot = overlay.snapshot
+          developmentOverride = overlay.override
           const settings = projectInstalledPermissionSettings({
             identity,
             context,
@@ -735,8 +779,10 @@ export class ServiceRendererBootstrap extends ServiceRendererRuntime {
               && this.input.permissionProof !== undefined,
           })
           entry.unavailablePolicyPlugins = settings.unavailablePolicyPlugins
-          projectedPolicies = settings.policies
-          projectedPlugins = settings.plugins
+          projectedPolicies = settings.policies.filter(policy =>
+            policy.key.identity.pluginId !== entry.developmentOriginal?.id
+          )
+          projectedPlugins = settings.plugins.filter(plugin => plugin.id !== entry.developmentOriginal?.id)
         }
         projectedPlugins = await projectAgentSessions(this.input, entry, context, projectedPlugins)
         if (!this.current(rendererId, entry)) throw new Error('renderer-bootstrap-stale')
@@ -749,6 +795,7 @@ export class ServiceRendererBootstrap extends ServiceRendererRuntime {
             ...disabledConfigured.map(disabledConfiguredPlugin),
             ...unavailableConfigured.map(unavailableConfiguredPlugin),
             ...configuredPlugins.map(item => item.plugin),
+            ...(developmentPlugin ? [developmentPlugin.plugin] : []),
             ...(configured === undefined ? [] : [configured.plugin]),
           ],
         )
@@ -791,6 +838,7 @@ export class ServiceRendererBootstrap extends ServiceRendererRuntime {
                 configured === undefined || policy.key.identity.pluginId !== 'channel'
               ),
               ...configuredPlugins.flatMap(item => item.policies),
+              ...(developmentPlugin?.policies ?? []),
               ...(configured?.policies ?? []),
             ],
           },
@@ -846,11 +894,13 @@ export class ServiceRendererBootstrap extends ServiceRendererRuntime {
             : (alias, pluginId, snapshotItem) =>
               entry.identity!.resolveLifecycle(context, alias, pluginId, snapshotItem),
           this.input.dynamicManagedServiceUI === true,
+          developmentOverride,
         )
         entry.bootstrapConfirmed = true
         this.input.permissionProof?.register(context, permissionPublicKey)
         return result
       } catch (error) {
+        if (this.input.webDevelopment) webDevelopmentBootstrapFailure('complete', error)
         this.retire(rendererId, entry)
         throw error
       }
