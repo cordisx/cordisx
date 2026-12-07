@@ -8,6 +8,91 @@ import { attachedExecutionWithoutOwner } from '../packages/cli/src/cli/attached-
 import { ChatExecutionPreferences } from '../packages/cli/src/launcher/chat-execution-preferences.js'
 import { nativeExecutionControl } from '../packages/cli/src/launcher/native-execution-control.js'
 import { lockChatExecutionThread } from '../packages/cli/src/launcher/chat-execution-store-lock.js'
+import { fork } from 'node:child_process'
+import { once } from 'node:events'
+
+it('records an unknown fallback write without a running owner', async () => {
+  const homeDir = await mkdtemp(path.join(process.env.CORDISX_TEST_TEMP_ROOT ?? os.tmpdir(), 'cx-fallback-uncertain-'))
+  const configPath = path.join(homeDir, 'config.json')
+  await ensureHomeConfig(configPath)
+  const file = path.join(homeDir, 'apps', 'codex', 'profiles', 'default', 'chat-execution.json')
+  const control = createAttachedExecutionControl({ homeDir, profileId: 'default', owner: () => undefined })
+  try {
+    const prepared = await control({
+      type: 'execution-prepare',
+      method: 'turn/start',
+      params: { threadId: 'synthetic-thread' },
+    }) as { captureId: string }
+    expect(await control({ type: 'execution-queue-pin', captureId: prepared.captureId })).toBe(true)
+    await control({ type: 'execution-queue-unpin', captureId: prepared.captureId })
+    await control({ type: 'execution-uncertain', captureId: prepared.captureId })
+    const preferences = await ChatExecutionPreferences.open({ file, configPath, appId: 'codex', profileId: 'default' })
+    try {
+      expect(preferences.read('local', 'synthetic-thread')).toMatchObject({ code: 'NATIVE_EFFECT_UNCERTAIN' })
+      expect(preferences.read('local', 'unrelated')).toBeUndefined()
+    } finally {
+      await preferences.close()
+    }
+  } finally {
+    await rm(homeDir, { recursive: true, force: true })
+  }
+})
+
+it('recovers a fallback write intent when the App owner process crashes', async () => {
+  const homeDir = await mkdtemp(path.join(process.env.CORDISX_TEST_TEMP_ROOT ?? os.tmpdir(), 'cx-fallback-crash-'))
+  const configPath = path.join(homeDir, 'config.json')
+  await ensureHomeConfig(configPath)
+  const file = path.join(homeDir, 'apps', 'codex', 'profiles', 'default', 'chat-execution.json')
+  const child = fork(path.resolve('tests/fixtures/attached-execution-fallback-owner.ts'), [homeDir], {
+    execArgv: ['--import', 'tsx'],
+    stdio: ['ignore', 'ignore', 'pipe', 'ipc'],
+  })
+  const exited = once(child, 'exit')
+  try {
+    expect((await once(child, 'message'))[0]).toEqual({ ready: true })
+    child.kill('SIGKILL')
+    await exited
+    const preferences = await ChatExecutionPreferences.open({ file, configPath, appId: 'codex', profileId: 'default' })
+    try {
+      expect(preferences.read('local', 'synthetic-thread')).toMatchObject({ code: 'NATIVE_EFFECT_UNCERTAIN' })
+      expect(preferences.read('local', 'unrelated')).toBeUndefined()
+    } finally {
+      await preferences.close()
+    }
+  } finally {
+    if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL')
+    await exited
+    await rm(homeDir, { recursive: true, force: true })
+  }
+})
+
+it('retires fallback captures correctly when an owner closes in a live process', async () => {
+  const homeDir = await mkdtemp(path.join(process.env.CORDISX_TEST_TEMP_ROOT ?? os.tmpdir(), 'cx-fallback-close-'))
+  const configPath = path.join(homeDir, 'config.json')
+  await ensureHomeConfig(configPath)
+  const file = path.join(homeDir, 'apps', 'codex', 'profiles', 'default', 'chat-execution.json')
+  const control = createAttachedExecutionControl({ homeDir, profileId: 'default', owner: () => undefined })
+  try {
+    const written = await control({
+      type: 'execution-prepare',
+      method: 'turn/start',
+      params: { threadId: 'written' },
+    }) as { captureId: string }
+    expect(await control({ type: 'execution-queue-pin', captureId: written.captureId })).toBe(true)
+    await control({ type: 'execution-queue-unpin', captureId: written.captureId })
+    await control({ type: 'execution-prepare', method: 'turn/start', params: { threadId: 'prepared-only' } })
+    await control.close()
+    const preferences = await ChatExecutionPreferences.open({ file, configPath, appId: 'codex', profileId: 'default' })
+    try {
+      expect(preferences.read('local', 'written')).toMatchObject({ code: 'NATIVE_EFFECT_UNCERTAIN' })
+      expect(preferences.read('local', 'prepared-only')).toBeUndefined()
+    } finally {
+      await preferences.close()
+    }
+  } finally {
+    await rm(homeDir, { recursive: true, force: true })
+  }
+})
 
 it('keeps native execution when no setting is pending, but never drops a saved pending choice', async () => {
   const homeDir = await mkdtemp(path.join(process.env.CORDISX_TEST_TEMP_ROOT ?? os.tmpdir(), 'cx-owner-fallback-'))

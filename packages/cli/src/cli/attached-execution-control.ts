@@ -3,6 +3,8 @@ import path from 'node:path'
 import { lockChatExecutionCreation, lockChatExecutionThread } from '../launcher/chat-execution-store-lock.js'
 import { attachedExecutionWithoutOwner } from './attached-execution-fallback.js'
 import { projectNativeExecutionRequest } from './owner-adapter-native-execution.js'
+import { ChatExecutionPreferences } from '../launcher/chat-execution-preferences.js'
+import { ChatExecutionDispatchJournal } from '../launcher/chat-execution-dispatch-journal.js'
 
 /** Route execution settings to the live owner; fallback captures are local to this adapter generation. */
 export function createAttachedExecutionControl(input: {
@@ -17,6 +19,21 @@ export function createAttachedExecutionControl(input: {
   const observations = new Map<string, Promise<unknown>>()
   const failedObservations = new Map<string, Record<string, unknown>>()
   const file = path.join(input.homeDir, 'apps', 'codex', 'profiles', input.profileId, 'chat-execution.json')
+  const journal = new ChatExecutionDispatchJournal(file)
+  const markUncertain = async (threadId: string) => {
+    const preferences = await ChatExecutionPreferences.open({
+      file,
+      configPath: path.join(input.homeDir, 'config.json'),
+      appId: 'codex',
+      profileId: input.profileId,
+      skipDispatchRecovery: true,
+    })
+    try {
+      await preferences.markRecoveredDispatch(threadId)
+    } finally {
+      await preferences.close()
+    }
+  }
   const execute = async (value: Record<string, unknown>): Promise<unknown> => {
     const id = typeof value.captureId === 'string' ? value.captureId : undefined
     const fallback = id ? captures.get(id) : undefined
@@ -28,11 +45,20 @@ export function createAttachedExecutionControl(input: {
           : await lockChatExecutionThread(file, 'local', fallback.threadId!)
         try {
           if (input.owner()) return false
+          if (fallback.threadId && !await journal.recover(fallback.threadId, () => markUncertain(fallback.threadId!))) {
+            return false
+          }
           await attachedExecutionWithoutOwner(input, {
             type: 'execution-prepare',
             method: fallback.method,
             params: fallback.threadId ? { threadId: fallback.threadId } : {},
-          })
+          }, true)
+          if (input.owner()) return false
+          if (fallback.threadId) await journal.register(id, fallback.threadId)
+          if (input.owner()) {
+            if (fallback.threadId) await journal.remove(id)
+            return false
+          }
           fallback.release = release
           return true
         } finally {
@@ -45,7 +71,16 @@ export function createAttachedExecutionControl(input: {
         return undefined
       }
       if (['execution-complete', 'execution-abandon', 'execution-uncertain'].includes(String(value.type))) {
-        await fallback.release?.()
+        const release = fallback.release ?? (value.type === 'execution-uncertain' && fallback.threadId
+          ? await lockChatExecutionThread(file, 'local', fallback.threadId)
+          : undefined)
+        try {
+          if (value.type === 'execution-uncertain' && fallback.threadId) await markUncertain(fallback.threadId)
+          if (fallback.threadId) await journal.remove(id)
+        } finally {
+          await release?.()
+          delete fallback.release
+        }
         captures.delete(id)
         return undefined
       }
@@ -74,7 +109,7 @@ export function createAttachedExecutionControl(input: {
     if (input.owner() !== owner) throw new Error('EXECUTION_OWNER_RESULT_UNKNOWN')
     return result
   }
-  return async (value: Record<string, unknown>): Promise<unknown> => {
+  const perform = async (value: Record<string, unknown>): Promise<unknown> => {
     const params = value.params && typeof value.params === 'object' ? value.params as Record<string, unknown> : {}
     const threadId = value.type === 'execution-observed'
       ? value.threadId
@@ -118,4 +153,22 @@ export function createAttachedExecutionControl(input: {
       if (observations.get(threadId) === next) observations.delete(threadId)
     }
   }
+  const active = new Set<Promise<unknown>>()
+  let closing = false
+  const control = (value: Record<string, unknown>): Promise<unknown> => {
+    if (closing) return Promise.reject(new Error('EXECUTION_OWNER_UNAVAILABLE'))
+    const operation = perform(value)
+    active.add(operation)
+    void operation.finally(() => active.delete(operation)).catch(() => undefined)
+    return operation
+  }
+  return Object.assign(control, {
+    async close() {
+      closing = true
+      while (active.size) await Promise.allSettled([...active])
+      for (const id of captures.keys()) {
+        await execute({ type: journal.owns(id) ? 'execution-uncertain' : 'execution-abandon', captureId: id })
+      }
+    },
+  })
 }

@@ -8,6 +8,7 @@ const hasSelection = (value: object | undefined): boolean =>
 export async function attachedExecutionWithoutOwner(
   input: { homeDir: string; profileId: string },
   value: Record<string, unknown>,
+  skipDispatchRecovery = false,
 ): Promise<unknown> {
   if (value.type !== 'execution-observed' && value.type !== 'execution-prepare') {
     throw new Error('EXECUTION_OWNER_RESULT_UNKNOWN')
@@ -26,6 +27,7 @@ export async function attachedExecutionWithoutOwner(
     configPath: path.join(input.homeDir, 'config.json'),
     appId: 'codex',
     profileId: input.profileId,
+    skipDispatchRecovery,
   })
   try {
     if (value.type === 'execution-observed') {

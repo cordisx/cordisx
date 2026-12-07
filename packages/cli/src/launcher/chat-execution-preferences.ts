@@ -1,10 +1,17 @@
 import { randomUUID } from 'node:crypto'
 import { isDeepStrictEqual } from 'node:util'
-import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
+import { mkdir, rename, rm, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { type CodexCreationSettings, parseCodexCreationSettings } from '../codex-creation-settings.js'
 import { loadHomeConfig, updateHomeConfigAtomic } from '../config/home-config.js'
 import { legacyNarrowNativeResume, nativeExplicitExecution } from './chat-execution-native-explicit.js'
+import { projectLegacyExecutionRecord } from './chat-execution-legacy-projection.js'
+import {
+  ChatExecutionDispatchJournal,
+  markRecoveredExecution,
+  syncChatExecutionStore,
+} from './chat-execution-dispatch-journal.js'
+import { executionIdentity as identity, readChatExecutionRecords } from './chat-execution-record-store.js'
 import {
   lockChatExecutionCreation,
   lockChatExecutionStore,
@@ -63,11 +70,11 @@ const object = (value: unknown): Record<string, unknown> =>
 const key = (hostId: string, threadId: string) => JSON.stringify([hostId, threadId])
 const hasExecutionTarget = (settings: ChatExecutionSettings) =>
   Object.values(settings).some(value => value !== undefined && value !== 'inherit')
-const identity = (value: unknown): value is string =>
-  typeof value === 'string' && /^[A-Za-z0-9._:-]{1,128}$/u.test(value)
 
 /** Profile-owned chat preferences. No shared Codex database and no Channel binding is a settings owner. */
 export class ChatExecutionPreferences {
+  private readonly dispatchJournal: ChatExecutionDispatchJournal
+  private unresolvedDispatchThreads = new Set<string>()
   private reviewProvider: string | undefined
   private reviewModels: ReadonlySet<string> | undefined
   bindReviewProvider(providerId: string | undefined, models?: readonly string[]) {
@@ -106,65 +113,41 @@ export class ChatExecutionPreferences {
     params: Record<string, unknown>
     nativeOverride?: { clear: (keyof ChatExecutionSettings)[]; values: ChatExecutionSettings }
   }>()
-  private constructor(private readonly input: { file: string; configPath: string; appId: string; profileId: string }) {}
-  static async open(input: { file: string; configPath: string; appId: string; profileId: string }) {
+  private constructor(private readonly input: { file: string; configPath: string; appId: string; profileId: string }) {
+    this.dispatchJournal = new ChatExecutionDispatchJournal(input.file)
+  }
+  static async open(input: {
+    file: string
+    configPath: string
+    appId: string
+    profileId: string
+    skipDispatchRecovery?: boolean
+  }) {
     const service = new ChatExecutionPreferences(input)
     service.records.records = await service.readDisk()
+    if (!input.skipDispatchRecovery) {
+      await service.dispatchJournal.recoverDead(threadId => service.markRecoveredDispatch(threadId))
+      service.records.records = await service.readDisk()
+      service.unresolvedDispatchThreads = await service.dispatchJournal.unresolvedThreads()
+    }
     return service
   }
+  private async recoverDispatch(threadId: string) {
+    return await this.dispatchJournal.recover(threadId, () => this.markRecoveredDispatch(threadId))
+  }
+  /** Caller must already hold the thread lock. */
+  async markRecoveredDispatch(threadId: string) {
+    await this.mutate(() => markRecoveredExecution(this.records.records, threadId))
+    await syncChatExecutionStore(this.input.file)
+  }
   private async readDisk(): Promise<Document['records']> {
-    try {
-      const document = JSON.parse(await readFile(this.input.file, 'utf8')) as Document
-      if (document.schema !== this.records.schema || !document.records) throw new Error('INVALID_EXECUTION_STORE')
-      for (const record of Object.values(document.records)) {
-        if (!identity(record.hostId) || !identity(record.threadId) || !Number.isSafeInteger(record.revision)) {
-          throw new Error('INVALID_EXECUTION_STORE')
-        }
-        parseChatExecutionSettings(record.capturedDefaults)
-        if (record.override) parseChatExecutionSettings(record.override)
-        if (record.pendingCreation) parseChatExecutionSettings(record.pendingCreation)
-        if (record.submittedSettings) parseChatExecutionSettings(record.submittedSettings)
-        if (
-          record.verifiedAppliedRevision !== undefined && (!Number.isSafeInteger(record.verifiedAppliedRevision)
-            || record.verifiedAppliedRevision < 0 || record.verifiedAppliedRevision > record.revision)
-        ) {
-          throw new Error('INVALID_EXECUTION_STORE')
-        }
-        if (record.nativeObservationUnknown !== undefined && typeof record.nativeObservationUnknown !== 'boolean') {
-          throw new Error('INVALID_EXECUTION_STORE')
-        }
-        if (
-          record.nativeObservationFields !== undefined && (!Array.isArray(record.nativeObservationFields)
-            || record.nativeObservationFields.some(field =>
-              ![
-                'sandbox',
-                'approvalPolicy',
-                'reasoningEffort',
-                'workMode',
-                'model',
-                'modelProvider',
-                'cwd',
-                'serviceTier',
-                'approvalsReviewer',
-              ].includes(field)
-            ))
-        ) {
-          throw new Error('INVALID_EXECUTION_STORE')
-        }
-        if (record.nativeObservationUnknown === true !== Boolean(record.nativeObservationFields?.length)) {
-          throw new Error('INVALID_EXECUTION_STORE')
-        }
-      }
-      return document.records
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
-      return {}
-    }
+    return await readChatExecutionRecords(this.input.file)
   }
   /** Refresh a persisted snapshot after earlier local mutations settle. */
   async refresh() {
     const task = this.tail.then(async () => {
       this.records.records = await this.readDisk()
+      this.unresolvedDispatchThreads = await this.dispatchJournal.unresolvedThreads()
     })
     this.tail = task.catch(() => undefined)
     await task
@@ -279,27 +262,20 @@ export class ChatExecutionPreferences {
   read(hostId: string, threadId: string) {
     if (!identity(hostId) || !identity(threadId)) throw new Error('INVALID_THREAD')
     const current = this.records.records[key(hostId, threadId)]
-    if (current === undefined) return undefined
-    const result = structuredClone(current)
-    const settings = result.override ?? {}
-    if (
-      (result.application === 'applied' || result.application === 'unknown')
-      && result.code !== 'NATIVE_EFFECT_UNCERTAIN'
-      && result.verifiedAppliedRevision !== result.revision && hasExecutionTarget(settings)
-    ) {
-      const fields = new Set(result.nativeObservationFields ?? [])
-      if (
-        settings.execution !== undefined && settings.execution !== 'inherit' || settings.networkAccess !== undefined
-      ) fields.add('sandbox')
-      if (settings.approval !== undefined && settings.approval !== 'inherit') fields.add('approvalPolicy')
-      if (settings.effort !== undefined && settings.effort !== 'inherit') fields.add('reasoningEffort')
-      if (settings.workMode !== undefined && settings.workMode !== 'inherit') fields.add('workMode')
-      result.application = 'unknown'
-      result.nativeObservationUnknown = true
-      result.nativeObservationFields = [...fields]
-      result.code = 'NATIVE_OBSERVATION_UNCONFIRMED'
+    if (hostId === 'local' && this.unresolvedDispatchThreads.has(threadId)) {
+      return {
+        ...(current ? projectLegacyExecutionRecord(current) : {
+          hostId,
+          threadId,
+          revision: 0,
+          defaultsRevision: 0,
+          capturedDefaults: {},
+        }),
+        application: 'unknown' as const,
+        code: 'NATIVE_EFFECT_UNCERTAIN',
+      }
     }
-    return result
+    return current === undefined ? undefined : projectLegacyExecutionRecord(current)
   }
   hasUncertainNativeEffect(hostId: string, threadId: string) {
     if (!identity(hostId) || !identity(threadId)) return false
@@ -353,6 +329,7 @@ export class ChatExecutionPreferences {
     const override = value === null ? undefined : parseChatExecutionSettings(value)
     const unlock = await lockChatExecutionThread(this.input.file, hostId, threadId)
     try {
+      if (hostId === 'local' && !await this.recoverDispatch(threadId)) throw new Error('EXECUTION_OWNER_UNAVAILABLE')
       return await this.mutate(() => {
         const id = key(hostId, threadId)
         const current = this.records.records[id]
@@ -393,7 +370,16 @@ export class ChatExecutionPreferences {
       await unlock()
     }
   }
+  private async retireStaleCaptures() {
+    for (const [id, item] of this.captures) {
+      if (Date.now() - item.createdAt <= 120_000) continue
+      if (this.dispatchJournal.owns(id)) {
+        if (!this.queueDispatchLeases.has(id) && !this.settlingCaptures.has(id)) await this.uncertain(id)
+      } else if (!this.configurationLeases.has(id)) this.captures.delete(id)
+    }
+  }
   async prepare(method: string, value: unknown, context?: Record<string, unknown>) {
+    await this.retireStaleCaptures()
     const release = this.configurationReservation?.(method, object(value))
     if (release) this.reservationPreparations++
     let retained = false
@@ -576,9 +562,6 @@ export class ChatExecutionPreferences {
       }
       : settings
     const captureId = randomUUID()
-    for (const [id, item] of this.captures) {
-      if (Date.now() - item.createdAt > 120_000 && !this.configurationLeases.has(id)) this.captures.delete(id)
-    }
     if (this.captures.size >= 128) throw new Error('EXECUTION_CAPTURE_BUSY')
     this.captures.set(captureId, {
       createdAt: Date.now(),
@@ -604,6 +587,8 @@ export class ChatExecutionPreferences {
     let outcome: 'accepted' | 'rejected' = accepted ? 'accepted' : 'rejected'
     try {
       await this.completeOwned(captureId, accepted, value)
+      if (this.dispatchJournal.owns(captureId)) await syncChatExecutionStore(this.input.file)
+      await this.dispatchJournal.remove(captureId)
     } catch (error) {
       outcome = 'rejected'
       throw error
@@ -616,6 +601,7 @@ export class ChatExecutionPreferences {
   }
   async abandon(captureId: string) {
     if (this.settlingCaptures.has(captureId)) throw new Error('EXECUTION_CAPTURE_BUSY')
+    await this.dispatchJournal.remove(captureId)
     this.captures.delete(captureId)
     await this.unpinQueueDispatch(captureId)
     const release = this.configurationLeases.get(captureId)
@@ -628,6 +614,8 @@ export class ChatExecutionPreferences {
     this.settlingCaptures.add(captureId)
     try {
       await this.completeOwned(captureId, false, {}, true)
+      if (this.dispatchJournal.owns(captureId)) await syncChatExecutionStore(this.input.file)
+      await this.dispatchJournal.remove(captureId)
     } finally {
       await this.unpinQueueDispatch(captureId)
       this.configurationLeases.delete(captureId)
@@ -663,6 +651,7 @@ export class ChatExecutionPreferences {
     const unlock = alreadyPinned ? undefined : await lockChatExecutionThread(this.input.file, 'local', threadId)
     let retained = false
     try {
+      if (!await this.recoverDispatch(threadId)) return false
       await this.refresh()
       if (
         this.captures.get(captureId) !== capture || this.queueDispatchPins.has(threadId) && !alreadyPinned
@@ -671,6 +660,7 @@ export class ChatExecutionPreferences {
         || (this.observationVersions.get(threadId) ?? 0) !== capture.observationVersion
         || !isDeepStrictEqual(this.read('local', threadId), capture.record)
       ) return false
+      if (!alreadyPinned) await this.dispatchJournal.register(captureId, threadId)
       this.queueDispatchPins.set(threadId, captureId)
       if (unlock) this.queueDispatchLeases.set(captureId, unlock)
       retained = true
@@ -979,6 +969,7 @@ export class ChatExecutionPreferences {
   }
   async close() {
     await this.tail
+    for (const id of this.captures.keys()) if (this.dispatchJournal.owns(id)) await this.uncertain(id)
     this.queueDispatchPins.clear()
     for (const release of this.queueDispatchLeases.values()) await release()
     this.queueDispatchLeases.clear()

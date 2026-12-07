@@ -40,6 +40,7 @@ export async function runServiceAttachedClient(
   const managedClient = environment.CORDISX_SUPERVISOR_CLIENT === '1'
   let bootstrap: ProductionHostBootstrap | undefined
   let submission: NativeSubmissionComposition | undefined
+  let ownerExecutionControl: ReturnType<typeof createAttachedExecutionControl> | undefined
   let activeSession: OwnerReconnectionSession | undefined
   let currentOwner: OwnerAdapterClient | undefined
   let disconnected = Promise.resolve(false)
@@ -199,6 +200,11 @@ export async function runServiceAttachedClient(
         )
       void _managedCatalog
       void _providerBindings
+      ownerExecutionControl = createAttachedExecutionControl({
+        homeDir,
+        profileId: selection.profileId,
+        owner: () => currentOwner?.nativeExecutionAvailable() ? currentOwner : undefined,
+      })
       submission = await bootstrap.nativeSubmissionBootstrap.complete(
         {
           nativeProviderIds: [],
@@ -210,11 +216,7 @@ export async function runServiceAttachedClient(
         {
           ...catalog,
           nativeClientScope: { homeDir, profileId: selection.profileId },
-          ownerExecutionControl: createAttachedExecutionControl({
-            homeDir,
-            profileId: selection.profileId,
-            owner: () => currentOwner?.nativeExecutionAvailable() ? currentOwner : undefined,
-          }),
+          ownerExecutionControl,
           attachedCodexMessages: async (scope, matchesOwner) => {
             const owner = currentOwner
             const current = () => !!owner && currentOwner === owner && (matchesOwner?.(owner.ownerIdentity) ?? true)
@@ -305,6 +307,7 @@ export async function runServiceAttachedClient(
     await activeSession?.close().catch(() => undefined)
     await currentOwner?.close().catch(() => undefined)
     await bootstrap?.nativeSubmissionBootstrap?.close().catch(() => undefined)
+    await ownerExecutionControl?.close().catch(() => undefined)
     if (!handedOff) await cleanupPrelaunch(undefined, bootstrap?.profile, bootstrap?.profileLease?.release)
     await submission?.close().catch(() => undefined)
     await supervisor.close()

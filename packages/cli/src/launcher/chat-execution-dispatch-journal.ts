@@ -1,0 +1,213 @@
+import { link, lstat, mkdir, open, readdir, readFile, rm } from 'node:fs/promises'
+import path from 'node:path'
+import { randomUUID } from 'node:crypto'
+import { processIdentityStatus, processStartIdentity } from '../cli/supervisor-state.js'
+import { lockChatExecutionThread } from './chat-execution-store-lock.js'
+import type { ChatExecutionRecord } from './chat-execution-preferences.js'
+
+interface DispatchIntent {
+  schema: 'cordisx.chat-execution-dispatch/v1'
+  captureId: string
+  threadId: string
+  ownerPid: number
+  ownerStart?: string
+  invalid?: true
+}
+
+/** Preserve all saved choices while recording that a native effect may have happened. */
+export function markRecoveredExecution(records: Record<string, ChatExecutionRecord>, threadId: string) {
+  const id = JSON.stringify(['local', threadId])
+  const record: ChatExecutionRecord = records[id] ?? {
+    hostId: 'local',
+    threadId,
+    revision: 0,
+    defaultsRevision: 0,
+    capturedDefaults: {},
+    application: 'unknown',
+  }
+  record.application = 'unknown'
+  record.code = 'NATIVE_EFFECT_UNCERTAIN'
+  records[id] = record
+}
+
+/** Persist the recorded outcome before retiring its write-ahead intent. */
+export async function syncChatExecutionStore(file: string) {
+  const handle = await open(file, 'r')
+  try {
+    await handle.sync()
+  } finally {
+    await handle.close()
+  }
+  const directory = await open(path.dirname(file), 'r')
+  try {
+    await directory.sync()
+  } finally {
+    await directory.close()
+  }
+}
+
+/** Durable, payload-free record of writes whose execution result is not yet known. */
+export class ChatExecutionDispatchJournal {
+  private readonly directory: string
+  private ownerStart: Promise<string | undefined> | undefined
+  private readonly own = new Map<string, string>()
+  constructor(private readonly filePath: string) {
+    this.directory = `${filePath}.dispatch-intents`
+  }
+  owns(captureId: string) {
+    return this.own.has(captureId)
+  }
+  private file(captureId: string, threadId: string) {
+    if (!/^[A-Za-z0-9-]{1,128}$/u.test(captureId)) throw new Error('INVALID_EXECUTION_CAPTURE')
+    if (!/^[A-Za-z0-9._:-]{1,128}$/u.test(threadId)) throw new Error('INVALID_THREAD')
+    return path.join(this.directory, `${Buffer.from(threadId).toString('base64url')}.${captureId}.json`)
+  }
+  private async syncDirectory() {
+    const directory = await open(this.directory, 'r')
+    try {
+      await directory.sync()
+    } finally {
+      await directory.close()
+    }
+  }
+  private async checkDirectory() {
+    const info = await lstat(this.directory)
+    if (
+      !info.isDirectory() || info.isSymbolicLink() || (info.mode & 0o077) !== 0
+      || typeof process.getuid === 'function' && info.uid !== process.getuid()
+    ) {
+      throw new Error('INVALID_EXECUTION_JOURNAL')
+    }
+  }
+  async register(captureId: string, threadId: string) {
+    if (this.own.has(captureId)) return
+    await mkdir(this.directory, { recursive: true, mode: 0o700 })
+    await this.checkDirectory()
+    const filename = this.file(captureId, threadId),
+      temporary = path.join(this.directory, `.pending-${process.pid}-${randomUUID()}.tmp`)
+    const ownerStart = await (this.ownerStart ??= processStartIdentity(process.pid))
+    const intent: DispatchIntent = {
+      schema: 'cordisx.chat-execution-dispatch/v1',
+      captureId,
+      threadId,
+      ownerPid: process.pid,
+      ...(ownerStart === undefined ? {} : { ownerStart }),
+    }
+    const handle = await open(temporary, 'wx', 0o600)
+    try {
+      await handle.writeFile(JSON.stringify(intent))
+      await handle.sync()
+    } finally {
+      await handle.close()
+    }
+    try {
+      await link(temporary, filename)
+      await this.syncDirectory()
+      this.own.set(captureId, threadId)
+    } finally {
+      await rm(temporary, { force: true })
+    }
+  }
+  async remove(captureId: string, threadId = this.own.get(captureId)) {
+    if (threadId === undefined) return
+    try {
+      await this.checkDirectory()
+      await rm(this.file(captureId, threadId))
+      await this.syncDirectory()
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
+    }
+    this.own.delete(captureId)
+  }
+  async entries(onlyThread?: string): Promise<DispatchIntent[]> {
+    let names: string[]
+    try {
+      await this.checkDirectory()
+      names = await readdir(this.directory)
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return []
+      throw error
+    }
+    const entries: DispatchIntent[] = []
+    for (const name of names) {
+      const temporary = /^\.pending-([1-9][0-9]*)-[A-Za-z0-9-]+\.tmp$/u.exec(name)
+      if (temporary) {
+        try {
+          process.kill(Number(temporary[1]), 0)
+        } catch (error) {
+          if ((error as NodeJS.ErrnoException).code === 'ESRCH') {
+            await rm(path.join(this.directory, name), { force: true })
+          }
+        }
+        continue
+      }
+      const match = /^([A-Za-z0-9_-]+)\.([A-Za-z0-9-]{1,128})\.json$/u.exec(name)
+      if (!match) continue
+      const threadId = Buffer.from(match[1]!, 'base64url').toString('utf8'), captureId = match[2]!
+      if (!/^[A-Za-z0-9._:-]{1,128}$/u.test(threadId) || Buffer.from(threadId).toString('base64url') !== match[1]) {
+        continue
+      }
+      if (onlyThread !== undefined && onlyThread !== threadId) continue
+      const file = this.file(captureId, threadId)
+      try {
+        const metadata = await lstat(file)
+        if (!metadata.isFile() || metadata.isSymbolicLink()) throw new Error('INVALID_EXECUTION_JOURNAL')
+        const value = JSON.parse(await readFile(file, 'utf8')) as DispatchIntent
+        if (
+          value.schema !== 'cordisx.chat-execution-dispatch/v1' || value.captureId !== captureId
+          || value.threadId !== threadId
+          || !Number.isSafeInteger(value.ownerPid) || value.ownerPid < 1
+          || value.ownerStart !== undefined && typeof value.ownerStart !== 'string'
+        ) {
+          throw new Error('INVALID_EXECUTION_JOURNAL')
+        }
+        entries.push(value)
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code === 'ENOENT') continue
+        entries.push({ schema: 'cordisx.chat-execution-dispatch/v1', captureId, threadId, ownerPid: 0, invalid: true })
+      }
+    }
+    return entries
+  }
+  async ownerStatus(intent: DispatchIntent): Promise<'alive' | 'dead' | 'unknown'> {
+    if (intent.invalid) return 'unknown'
+    if (intent.ownerStart !== undefined) return await processIdentityStatus(intent.ownerPid, intent.ownerStart)
+    try {
+      process.kill(intent.ownerPid, 0)
+      return 'unknown'
+    } catch (error) {
+      return (error as NodeJS.ErrnoException).code === 'ESRCH' ? 'dead' : 'unknown'
+    }
+  }
+  /** Called while holding the thread lock. A dead owner's write is never assumed absent. */
+  async recover(threadId: string, markUncertain: () => Promise<void>): Promise<boolean> {
+    let known = true
+    for (const intent of await this.entries(threadId)) {
+      const status = await this.ownerStatus(intent)
+      if (status === 'unknown') known = false
+      if (status !== 'dead') continue
+      await markUncertain()
+      await this.remove(intent.captureId, threadId)
+    }
+    return known
+  }
+  async recoverDead(markUncertain: (threadId: string) => Promise<void>) {
+    for (const intent of await this.entries()) {
+      if (!intent.invalid && await this.ownerStatus(intent) !== 'dead') continue
+      const unlock = await lockChatExecutionThread(this.filePath, 'local', intent.threadId)
+      try {
+        if (intent.invalid) await markUncertain(intent.threadId)
+        else await this.recover(intent.threadId, () => markUncertain(intent.threadId))
+      } finally {
+        await unlock()
+      }
+    }
+  }
+  async unresolvedThreads(): Promise<Set<string>> {
+    const threads = new Set<string>()
+    for (const intent of await this.entries()) {
+      if (!this.own.has(intent.captureId) && await this.ownerStatus(intent) === 'unknown') threads.add(intent.threadId)
+    }
+    return threads
+  }
+}
