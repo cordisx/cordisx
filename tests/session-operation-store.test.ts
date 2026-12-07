@@ -137,6 +137,15 @@ it('prunes only expired definite outcomes, retaining unknown records', async () 
     const remaining = (await readdir(folder)).filter(item => item.endsWith('.json'))
     expect(remaining).toHaveLength(1)
     expect(JSON.parse(await readFile(path.join(folder, remaining[0]!), 'utf8')).phase).toBe('unknown')
+    const effect = vi.fn(async () => ({ status: 'accepted' }))
+    expect(
+      await new SessionOperationStore(root, 'desktop').once('create', { operationId: 'unknown' }, 'source', effect),
+    )
+      .toMatchObject({ status: 'reconciliation-required', reason: 'operation-outcome-unknown' })
+    expect(effect).not.toHaveBeenCalled()
+    expect(await new SessionOperationStore(root, 'desktop').once('create', { operationId: 'done' }, 'source', effect))
+      .toMatchObject({ status: 'accepted' })
+    expect(effect).toHaveBeenCalledOnce()
   } finally {
     await SessionOperationStore.waitForMaintenance()
     await rm(root, { recursive: true, force: true })

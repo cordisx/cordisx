@@ -257,19 +257,37 @@ export class SessionNativeOperations {
       return { status: 'rejected', reason: 'invalid-session-send' }
     }
     return await this.once('send', args, source, async () => {
-      const state = await this.turns.status({ runtime: 'codex', sessionId: args.sessionId })
-      if (args.mode === 'start' ? state.status !== 'idle' : state.status !== 'active' || state.turnId !== args.turnId) {
-        return { status: state.status === 'unavailable' ? 'unavailable' : 'rejected', reason: 'session-state-changed' }
+      try {
+        const state = await this.turns.status({ runtime: 'codex', sessionId: args.sessionId })
+        if (
+          args.mode === 'start'
+            ? state.status !== 'idle'
+            : state.status !== 'active' || state.turnId !== args.turnId
+        ) {
+          return {
+            status: state.status === 'unavailable' ? 'unavailable' : 'rejected',
+            reason: 'session-state-changed',
+            dispatch: 'not-dispatched',
+          }
+        }
+        const imageRefusal = await imageAdmission(
+          this.native,
+          this.catalog,
+          args.sessionId as string,
+          params,
+          args.mode,
+        )
+        if (imageRefusal) return { status: 'rejected', reason: imageRefusal, dispatch: 'not-dispatched' }
+        if (
+          args.mode === 'start' && !hasSessionImage(params.input)
+          && !await this.modelAllowed(args.sessionId as string, params.model)
+        ) return { status: 'rejected', reason: 'selection-outside-catalog', dispatch: 'not-dispatched' }
+        if (!await beforeEffect()) {
+          return { status: 'rejected', reason: 'session-authority-changed', dispatch: 'not-dispatched' }
+        }
+      } catch {
+        return { status: 'unavailable', reason: 'session-preparation-unavailable', dispatch: 'not-dispatched' }
       }
-      const imageRefusal = await imageAdmission(this.native, this.catalog, args.sessionId as string, params, args.mode)
-      if (imageRefusal) return { status: 'rejected', reason: imageRefusal, dispatch: 'not-dispatched' }
-      if (
-        args.mode === 'start' && !hasSessionImage(params.input)
-        && !await this.modelAllowed(args.sessionId as string, params.model)
-      ) {
-        return { status: 'rejected', reason: 'selection-outside-catalog' }
-      }
-      if (!await beforeEffect()) return { status: 'rejected', reason: 'session-authority-changed' }
       const marker = JSON.stringify({ kind: 'agent-delegated', sessionId: source, operationId: args.operationId })
       const request = {
         ...params,
@@ -319,9 +337,15 @@ export class SessionNativeOperations {
         const thread = object(read?.thread)
         if (
           thread?.id !== args.sessionId || object(thread?.status)?.type !== 'idle'
-        ) return { status: 'rejected', reason: 'session-state-changed' }
-        if (!await beforeEffect()) return { status: 'rejected', reason: 'session-authority-changed' }
-        const marker = JSON.stringify({ kind: 'agent-delegated', sessionId: source, operationId: args.operationId })
+        ) return { status: 'rejected', reason: 'session-state-changed', dispatch: 'not-dispatched' }
+        if (!await beforeEffect()) {
+          return { status: 'rejected', reason: 'session-authority-changed', dispatch: 'not-dispatched' }
+        }
+      } catch {
+        return { status: 'unavailable', reason: 'session-preparation-unavailable', dispatch: 'not-dispatched' }
+      }
+      const marker = JSON.stringify({ kind: 'agent-delegated', sessionId: source, operationId: args.operationId })
+      try {
         const response = object(
           await this.native.nativeRequest('turn/start', {
             threadId: args.sessionId,

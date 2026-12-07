@@ -249,10 +249,15 @@ result reports `context.summary: "included"` or `"unavailable"`; the default
 `"none"` sends the prompt alone.
 
 `start_session` and `send_message` return an `operationId`. Retain it and reuse
-it for an identical retry: the bridge returns the existing session instead of
-starting a second turn. Reusing it for a different brief is rejected. Operations
-live in bridge memory; after a restart `check_operation` returns
-`operation-not-found`, so inspect the session before deciding whether to retry.
+it for an identical retry while the operation is retained; reusing it for a
+different brief is rejected. Legacy cross-app bridge operations are stored only
+in bridge memory, so after a restart, `check_operation` returns `operation-not-found`.
+In builds containing the profile-scoped unified session ledger candidate,
+same-owner unified session sends retain a private operation record across
+restarts, though not the full receipt. Accepted and rejected records may expire
+after 30 days, after which reusing the same `operationId` can send again, whereas
+unknown outcomes are retained. In either case, inspect the target history before
+retrying an unconfirmed operation.
 `check_operation` reports `running`, `done`, `failed`, or `submitted`: a Codex turn is done
 only after its matching turn reports completion, and a Claude CLI turn only
 after the process exits. A failed readback leaves its state running. An open

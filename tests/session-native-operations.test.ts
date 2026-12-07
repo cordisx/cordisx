@@ -69,6 +69,92 @@ function fixture() {
 }
 
 describe('unified native session operations', () => {
+  it('allows the same operation after a proven pre-dispatch unavailable target recovers', async () => {
+    const root = await mkdtemp(path.join(process.env.CORDISX_TEST_TEMP_ROOT ?? os.tmpdir(), 'cx-native-read-recover-'))
+    const f = fixture(), storage = { root, namespace: 'desktop' }
+    const args = {
+      runtime: 'codex',
+      sessionId: 'target',
+      operationId: 'recover-op',
+      mode: 'start',
+      params: { input: [{ type: 'text', text: 'synthetic', text_elements: [] }], model: 'model' },
+    }
+    try {
+      f.setState('notLoaded')
+      expect(await f.makeSuite(storage).send(args, 'source', async () => true)).toMatchObject({
+        status: 'unavailable',
+        reason: 'session-state-changed',
+        dispatch: 'not-dispatched',
+      })
+      expect(f.nativeRequest.mock.calls.filter(([method]) => method === 'turn/start')).toHaveLength(0)
+      f.setState('idle')
+      expect(await f.makeSuite(storage).send(args, 'source', async () => true)).toMatchObject({ status: 'accepted' })
+      expect(f.nativeRequest.mock.calls.filter(([method]) => method === 'turn/start')).toHaveLength(1)
+    } finally {
+      f.events.close()
+      await SessionOperationStore.waitForMaintenance()
+      await rm(root, { recursive: true, force: true })
+    }
+  })
+
+  it.each(['send', 'sendFresh'] as const)(
+    'distinguishes a %s read or authority failure from a failed native write',
+    async method => {
+      const root = await mkdtemp(path.join(process.env.CORDISX_TEST_TEMP_ROOT ?? os.tmpdir(), 'cx-native-prewrite-'))
+      const f = fixture(), storage = { root, namespace: 'desktop' }
+      const args = {
+        runtime: 'codex',
+        sessionId: 'target',
+        operationId: 'read-failure',
+        mode: 'start',
+        params: { input: [{ type: 'text', text: 'synthetic', text_elements: [] }] },
+      }
+      const original = f.nativeRequest.getMockImplementation()!
+      try {
+        f.nativeRequest.mockImplementation(async (name, params, overrides) => {
+          if (name === 'thread/read') throw Error('synthetic-read-failure')
+          return await original(name, params, overrides)
+        })
+        const readFailure = await f.makeSuite(storage)[method](args, 'source', async () => true)
+        expect(readFailure).toMatchObject({ dispatch: 'not-dispatched' })
+        expect(f.nativeRequest.mock.calls.filter(([name]) => name === 'turn/start')).toHaveLength(0)
+        f.nativeRequest.mockImplementation(original)
+        expect(await f.makeSuite(storage)[method](args, 'source', async () => true)).toMatchObject({
+          status: 'accepted',
+        })
+
+        const authority = { ...args, operationId: 'authority-failure' }
+        expect(
+          await f.makeSuite(storage)[method](authority, 'source', async () => {
+            throw Error('synthetic')
+          }),
+        )
+          .toMatchObject({ status: 'unavailable', dispatch: 'not-dispatched' })
+        expect(await f.makeSuite(storage)[method](authority, 'source', async () => true)).toMatchObject({
+          status: 'accepted',
+        })
+
+        const unknown = { ...args, operationId: 'unknown-write' }
+        f.nativeRequest.mockImplementation(async (name, params, overrides) => {
+          if (name === 'turn/start') throw Error('synthetic-disconnect')
+          return await original(name, params, overrides)
+        })
+        expect(await f.makeSuite(storage)[method](unknown, 'source', async () => true)).toMatchObject({
+          status: 'reconciliation-required',
+          reason: 'send-unconfirmed',
+        })
+        expect(await f.makeSuite(storage)[method](unknown, 'source', async () => true)).toMatchObject({
+          status: 'reconciliation-required',
+          repeated: true,
+        })
+        expect(f.nativeRequest.mock.calls.filter(([name]) => name === 'turn/start')).toHaveLength(3)
+      } finally {
+        f.events.close()
+        await SessionOperationStore.waitForMaintenance()
+        await rm(root, { recursive: true, force: true })
+      }
+    },
+  )
   it('keeps start and steer operation identity across owners without replaying unknown or changed requests', async () => {
     const root = await mkdtemp(path.join(process.env.CORDISX_TEST_TEMP_ROOT ?? os.tmpdir(), 'cx-native-persist-'))
     const f = fixture(), storage = { root, namespace: 'desktop' }
