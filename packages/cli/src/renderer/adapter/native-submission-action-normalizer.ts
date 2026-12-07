@@ -42,8 +42,9 @@ function absent(value: unknown): boolean {
 }
 
 function classify(descriptor: NativeSubmissionOrchestratorDescriptor): NativeSubmissionIntent | NativeSubmitIssue {
-  if (typeof descriptor.edit === 'number') return 'queue-edit'
-  if (descriptor.edit !== null && descriptor.edit !== undefined) return 'invalid-edit-state'
+  // The native composer treats any non-null queued-edit position as a queue
+  // operation; current Desktop versions may use an object rather than a number.
+  if (descriptor.edit !== null && descriptor.edit !== undefined) return 'queue'
   if (descriptor.explicitAction !== undefined) {
     const action = descriptor.explicitAction
     return action === 'queue' || action === 'steer' ? action : 'unknown-explicit-action'

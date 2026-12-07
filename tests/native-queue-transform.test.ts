@@ -61,6 +61,43 @@ function runtime(
 }
 
 describe('native local queue carrier', () => {
+  it('carries an object-valued native queued edit with the original text and queue ticket', async () => {
+    const source = [...resources(), queuedResource]
+    const submitHook = vi.fn(async () => ({
+      allow: true,
+      queueAdmission: 'temporary-admission-123',
+      queueKind: 'queue',
+    }))
+    const bind = vi.fn(async () => 'issued-queue-ticket-123456')
+    const world: Record<string, any> = {
+      updateModel: async () => true,
+      __cordisxNativeSubmitHook: submitHook,
+      __cordisxNativeQueueBind: bind,
+    }
+    for (const transform of analyzeNativeSubmissionTransforms(source).transforms) {
+      runInNewContext(transform.transform(source.find(item => item.url === transform.url)!.source).source, world)
+    }
+    const edit = { multiUserMessageSender: null }
+    const context = await world.submit({
+      clearStopTurnConfirmation: () => undefined,
+      composerController: { getText: () => 'synthetic edit' },
+      submitTarget: { type: 'local' },
+      isResponseInProgress: false,
+      conversationId: 'thread',
+      followUp: { type: 'local', localConversationId: 'thread' },
+      defaultFollowUpSubmitAction: 'steer',
+      editingQueuedMessagePosition: edit,
+      options: { input: 'synthetic edit' },
+    })
+    expect(submitHook).toHaveBeenCalledWith(expect.objectContaining({ edit, queueText: 'synthetic edit' }))
+    const send = vi.fn(async (request: any) => request)
+    const result = await world.enqueue({ sendMessage: send }, 'thread', context, () => 'synthetic-row')
+    expect(result.message.text).toBe('synthetic edit')
+    expect(result.message.responsesapiClientMetadata['cordisx.queue_intent']).toBe('issued-queue-ticket-123456')
+    expect(send).toHaveBeenCalledOnce()
+    expect(bind).toHaveBeenCalledOnce()
+  })
+
   it('binds both distinct carrier forms in one resource without modifying unrelated sends', async () => {
     const combined = {
       url: 'app://-/assets/two-carriers.js',

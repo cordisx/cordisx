@@ -214,7 +214,8 @@ function submitGuard(
   const raw = plan.binding(declaration.id, 'promptRawOverride')
   const persisted = plan.binding(declaration.id, 'persistedPromptRawOverride')
   const composer = properties(input).has('composerController') ? plan.binding(input, 'composerController') : undefined
-  const followUpIntent = `${raw}==null&&${persisted}==null&&(['queue','steer'].includes(${options}.followUpSubmitAction)
+  const followUpIntent = `${raw}==null&&${persisted}==null&&(${bind('editingQueuedMessagePosition')}!=null
+    ||['queue','steer'].includes(${options}.followUpSubmitAction)
     ||${options}.followUpSubmitAction===void 0&&${bind('isResponseInProgress')}===true
       &&['queue','steer'].includes(${bind('defaultFollowUpSubmitAction')}))`
   const factory = plan.factoriesByFunction.get(fn)
