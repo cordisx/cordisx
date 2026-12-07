@@ -95,14 +95,18 @@ export async function webContinuationAccess(
     reviewed && (reviewed.sourceLocator !== sourceLocator || reviewed.moduleGeneration !== evidence.moduleGeneration
       || reviewed.artifactIntegrity !== evidence.artifact.integrity)
   ) throw Error('CONTINUATION_PLUGIN_CHANGED')
-  const staged = await (input.loadPackage ?? loadStagedPluginPackage)(input.homeDir, evidence.digest)
+  const development = evidence.development
+  const staged = development ? undefined : await (input.loadPackage ?? loadStagedPluginPackage)(input.homeDir, evidence.digest)
+  const source = development?.candidate.build.identitySource ?? staged?.identitySource
+  const digest = development?.candidate.build.digest ?? staged?.digest
+  const id = development?.candidate.build.id ?? staged?.manifest.id
+  const version = development?.candidate.build.version ?? staged?.manifest.version
+  const integrity = development?.candidate.build.digest ?? staged?.artifactIntegrity ?? staged?.digest
+  const manifest = development?.candidate.build.manifest ?? staged?.manifest.runtimeManifest
   if (
-    staged.identitySource !== evidence.ownerIdentity.source || staged.digest !== evidence.digest
-    || staged.manifest.id !== pluginId
-    || staged.manifest.version !== evidence.artifact.version
-    || (staged.artifactIntegrity ?? staged.digest) !== evidence.artifact.integrity
+    !manifest || source !== evidence.ownerIdentity.source || digest !== evidence.digest
+    || id !== pluginId || version !== evidence.artifact.version || integrity !== evidence.artifact.integrity
   ) throw Error('CONTINUATION_ARTIFACT_CHANGED')
-  const manifest = staged.manifest.runtimeManifest
   const snapshot = () => input.bootstrap.permissionAccess.snapshot(context)
   const revision = runtimeGrantPolicyRevision(snapshot())
   const fences = new Map<string, () => boolean>()

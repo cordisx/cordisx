@@ -95,6 +95,8 @@ function fixture() {
     record,
     sourcePolicy,
     action,
+    evidence,
+    manifest,
     selection,
     grants,
     start,
@@ -104,6 +106,29 @@ function fixture() {
   }
 }
 describe('reviewed Web continuation principal and exact policy lifecycle', () => {
+  it('uses the current owner-verified development build for continuation without weakening identity checks', async () => {
+    const f = fixture()
+    const loadPackage = vi.fn(async () => { throw new Error('development build is not a staged package') })
+    f.config.loadPackage = loadPackage as never
+    const build = {
+      identitySource: f.evidence.ownerIdentity.source,
+      digest: f.evidence.digest,
+      id: 'demo',
+      version: f.evidence.artifact.version,
+      manifest: f.manifest,
+    }
+    const permission = (f.config.bootstrap as any).permissionAccess
+    permission.evidence = () => ({ ...f.evidence, development: { candidate: { build } } })
+    const access = await webContinuationAccess(f.config, f.context, 'demo', f.selection, { reviewed: f.action })
+    expect(access.allowsTarget('/fixture')).toBe(true)
+    expect(loadPackage).not.toHaveBeenCalled()
+    permission.evidence = () => ({
+      ...f.evidence,
+      development: { candidate: { build: { ...build, identitySource: 'other' } } },
+    })
+    await expect(webContinuationAccess(f.config, f.context, 'demo', f.selection, { reviewed: f.action }))
+      .rejects.toThrow('CONTINUATION_ARTIFACT_CHANGED')
+  })
   it('requires a real source-read grant before inspecting history; one use cannot be replayed', async () => {
     const f = fixture()
     const preview = () => webContinuationAccess(f.config, f.context, 'demo', f.selection, { readGrant: 'read-1' })
