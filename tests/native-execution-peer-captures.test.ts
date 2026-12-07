@@ -202,3 +202,40 @@ it.each([false, true])(
     }
   },
 )
+
+it('retires another undispatched capture while one pin call is still waiting', async () => {
+  const registry = createNativeExecutionCaptureRegistry()
+  const identity = { start: vi.fn(async () => 'start'), status: vi.fn(async () => 'alive' as const) }
+  const pin = Promise.withResolvers<void>(), entered = Promise.withResolvers<void>()
+  let index = 0
+  const call = vi.fn(async (value: Record<string, unknown>) => {
+    if (value.type === 'execution-prepare') return { captureId: `synthetic-${++index}` }
+    if (value.type === 'execution-queue-pin') {
+      entered.resolve()
+      await pin.promise
+      return true
+    }
+    return true
+  })
+  const peer = createNativeExecutionPeerCaptures(call, identity, registry)
+  await peer.bind(1234, true)
+  await peer.execute({ type: 'execution-prepare' }, async (_value, mark) => mark())
+  await peer.execute({ type: 'execution-prepare' }, async (_value, mark) => mark())
+  const pending = peer.execute({ type: 'execution-queue-pin', captureId: 'synthetic-1' }, async () => {
+    throw new Error('synthetic disconnected reply')
+  }).catch(() => undefined)
+  await entered.promise
+  peer.disconnect()
+  try {
+    await vi.waitFor(() => expect(call).toHaveBeenCalledWith({ type: 'execution-abandon', captureId: 'synthetic-2' }), {
+      timeout: 2_500,
+    })
+    expect(call).not.toHaveBeenCalledWith({ type: 'execution-abandon', captureId: 'synthetic-1' })
+  } finally {
+    pin.resolve()
+    await pending
+  }
+  await vi.waitFor(() => expect(call).toHaveBeenCalledWith({ type: 'execution-abandon', captureId: 'synthetic-1' }), {
+    timeout: 2_500,
+  })
+})

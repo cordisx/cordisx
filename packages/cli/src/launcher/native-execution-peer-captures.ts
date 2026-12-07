@@ -109,38 +109,54 @@ export function createNativeExecutionPeerCaptures(
       if (owner.disconnected) return
       owner.disconnected = true
       void (async () => {
-        while (active.size) await Promise.allSettled([...active])
         // A v1 fence cannot write before a successful pin response. Once the
-        // peer is closed and its in-flight control calls finish, prepared-only
-        // captures are provably undispatched and cannot be adopted by a peer.
+        // peer is closed and that capture's control calls finish, a prepared
+        // capture is undispatched. Other captures may still be in flight.
+        const cleanup = new Map<string, Promise<void>>()
+        const retryAfter = new Map<string, number>()
+        let ownerDead = false
+        const retire = (captureId: string, type: 'execution-abandon' | 'execution-uncertain') => {
+          if (
+            captureOperations.has(captureId) || cleanup.has(captureId)
+            || (retryAfter.get(captureId) ?? 0) > Date.now() || registry.get(captureId) !== owner
+          ) return
+          const pending = Promise.resolve().then(() => call({ type, captureId })).then(
+            () => {
+              forget(captureId)
+              retryAfter.delete(captureId)
+            },
+            () => {
+              retryAfter.set(captureId, Date.now() + 1_000)
+            },
+          ).finally(() => cleanup.delete(captureId))
+          cleanup.set(captureId, pending)
+        }
         for (;;) {
           for (const [captureId, state] of owner.captures) {
-            if (!owner.fenceVersion || state !== 'prepared' || registry.get(captureId) !== owner) continue
-            try {
-              await call({ type: 'execution-abandon', captureId })
-              forget(captureId)
-            } catch { /* Retry when a temporarily unavailable owner reconnects. */ }
+            if (owner.fenceVersion && state === 'prepared') retire(captureId, 'execution-abandon')
+            else if (ownerDead) retire(captureId, 'execution-uncertain')
           }
-          if (!owner.captures.size) return
-          if (owner.pid === undefined) return
-          if (owner.startedAt !== undefined) {
-            if (await identity.status(owner.pid, owner.startedAt) === 'dead') break
-          } else {
+          if (!owner.captures.size && !active.size && !cleanup.size) return
+          if (
+            owner.pid === undefined && !active.size && !cleanup.size
+            && ![...owner.captures.values()].some(state => owner.fenceVersion && state === 'prepared')
+          ) return
+          const wasDead = ownerDead
+          if (!ownerDead && owner.pid !== undefined && owner.startedAt !== undefined) {
+            ownerDead = await identity.status(owner.pid, owner.startedAt) === 'dead'
+          } else if (!ownerDead && owner.pid !== undefined) {
             try {
               process.kill(owner.pid, 0)
             } catch (error) {
-              if ((error as NodeJS.ErrnoException).code === 'ESRCH') break
+              if ((error as NodeJS.ErrnoException).code === 'ESRCH') ownerDead = true
             }
           }
-          await delay()
-        }
-        for (const [captureId, state] of owner.captures) {
-          if (registry.get(captureId) !== owner) continue
-          const type = owner.fenceVersion && state === 'prepared' ? 'execution-abandon' : 'execution-uncertain'
-          try {
-            await call({ type, captureId })
-            forget(captureId)
-          } catch { /* Keep unresolved captures when the owner cannot be reached. */ }
+          if (!wasDead && ownerDead) continue
+          await Promise.race([
+            ...[...active].map(operation => operation.then(() => undefined, () => undefined)),
+            ...cleanup.values(),
+            delay(),
+          ])
         }
       })()
     },
