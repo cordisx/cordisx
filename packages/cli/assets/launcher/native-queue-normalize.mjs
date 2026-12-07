@@ -110,7 +110,7 @@ function orderedJson(value, depth = 0) {
 
 function nativeQueueExecution(host, cwd, roots, collaboration, profile, tier) {
   if (
-    host !== 'local' || !boundedText(cwd) || !Array.isArray(roots) || roots.length > 32
+    !boundedText(host) || !boundedText(cwd) || !Array.isArray(roots) || roots.length > 32
     || !roots.every(boundedText) || profile != null && !boundedText(profile) || tier != null && !boundedText(tier)
     || !isObject(collaboration) || !boundedText(collaboration.mode) || !isObject(collaboration.settings)
     || !boundedText(collaboration.settings.model)

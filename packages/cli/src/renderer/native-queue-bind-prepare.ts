@@ -9,6 +9,33 @@ import {
   nativeQueueTextDigest,
 } from './native-queue-payload.js'
 
+/** Bind the native remote-host image representation without retaining image data. */
+async function inlineImageEnrichment(
+  header: string | undefined,
+  paths: readonly string[],
+  context: Record<string, unknown>,
+): Promise<string | undefined> {
+  if (!header || !Array.isArray(context.imageAttachments)) return undefined
+  const byPath = new Map<string, string>()
+  for (const item of context.imageAttachments) {
+    if (!item || typeof item !== 'object' || Array.isArray(item)) return undefined
+    const image = item as Record<string, unknown>
+    if (typeof image.localPath !== 'string' || typeof image.src !== 'string' || !image.src.startsWith('data:image/')) {
+      return undefined
+    }
+    if (byPath.has(image.localPath) && byPath.get(image.localPath) !== image.src) return undefined
+    byPath.set(image.localPath, image.src)
+  }
+  const digests: string[] = []
+  for (const path of paths) {
+    const src = byPath.get(path)
+    if (!src) return undefined
+    const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(src))
+    digests.push(Array.from(new Uint8Array(digest), value => value.toString(16).padStart(2, '0')).join(''))
+  }
+  return JSON.stringify(['cordisx-queue-inline-images-v1', header, digests])
+}
+
 export interface NativeQueueBindInput {
   readonly threadId: string
   readonly queueId: string
@@ -63,18 +90,30 @@ export async function prepareNativeQueueBinding(input: NativeQueueBindInput, ste
     step?.('queue-bind-context', 'failed')
     return undefined
   }
-  const enriched = nativeEnrichedText(text, context)
+  // The native desktop builds image headers from the path basename, which can
+  // differ from the attachment's display filename.
+  const enriched = nativeEnrichedText(text, context, true)
   if (enriched === undefined || text.length === 0 && enriched.text === text) {
     step?.('queue-bind-context', 'failed')
     return undefined
   }
   step?.('queue-bind-context', 'ready')
   const header = enriched.text === text ? undefined : enriched.text.slice(0, -text.length - 1)
-  const enrichment = enriched.visualInput.length > 0
+  let enrichment = enriched.visualInput.length > 0
     ? JSON.stringify(['cordisx-queue-visual-v1', header, enriched.imagePaths, enriched.visualInput])
     : enriched.imagePaths.length > 0
     ? JSON.stringify(['cordisx-queue-local-images-v1', header, enriched.imagePaths])
     : header
+  const options = input.options !== null && typeof input.options === 'object' && !Array.isArray(input.options)
+    ? input.options as Record<string, unknown>
+    : undefined
+  if (
+    typeof options?.executionHostId === 'string' && options.executionHostId !== 'local' && enriched.imagePaths.length
+  ) {
+    if (enriched.visualInput.length) return undefined
+    enrichment = await inlineImageEnrichment(header, enriched.imagePaths, context)
+    if (!enrichment) return undefined
+  }
   const [payloadDigest, textDigest, contextDigest] = await Promise.all([
     nativeQueuePayloadDigest(input.text, input.context, input.metadata, {
       boundExistingProject: execution !== undefined && input.threadId.length > 0,

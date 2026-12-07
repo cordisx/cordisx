@@ -90,6 +90,7 @@ export async function dispatchNativeQueue(message, ports) {
         || original.queueId !== parsed.queueId || original.payloadDigest !== parsed.payloadDigest
         || original.newlinePayloadDigest !== parsed.newlinePayloadDigest
         || original.contextDigest !== parsed.contextDigest
+        || original.inlineInputDigest !== parsed.inlineInputDigest
         || original.hasImage !== parsed.hasImage
         || original.kind !== parsed.kind || original.expectedTurnId !== parsed.expectedTurnId
       ) throw new Error('Queued request changed during preparation')

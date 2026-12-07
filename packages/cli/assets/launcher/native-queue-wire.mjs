@@ -64,19 +64,29 @@ export function inspectNativeQueueWire(message) {
   const enriched = nativeEnrichedWire(annotationPrefix?.rest ?? item.text)
   if (enriched === null) throw new Error('Invalid queued context header')
   const imagePaths = []
+  const inlineImages = []
   const visualInput = []
   for (const image of params.input.slice(1)) {
     if (enriched === undefined || !image || typeof image !== 'object' || Array.isArray(image)) {
       throw new Error('Unsupported queued image')
     }
+    if (image.url != null && image.image_url != null && image.url !== image.image_url) {
+      throw new Error('Conflicting queued image URLs')
+    }
     if (
-      (image.type === 'localImage' || image.type === 'local_image') && visualInput.length === 0
+      (image.type === 'localImage' || image.type === 'local_image') && visualInput.length === 0 && !inlineImages.length
       && Object.keys(image).sort().join(',') === 'path,type'
       && typeof image.path === 'string' && image.path && image.path.length <= 4096
       && !/[\u0000-\u001f\u007f]/u.test(image.path)
     ) imagePaths.push(image.path)
     else if (
+      image.type === 'image' && visualInput.length === 0 && imagePaths.length === 0
+      && typeof (image.url ?? image.image_url) === 'string' && (image.url ?? image.image_url).startsWith('data:image/')
+      && (image.url ?? image.image_url).length <= 80_000_000
+    ) inlineImages.push(image.url ?? image.image_url)
+    else if (
       image.type === 'text' && visualInput.length < 32 && visualInput.length % 2 === 0
+      && inlineImages.length === 0
       && Object.keys(image).every(key => ['type', 'text', 'text_elements'].includes(key))
       && typeof image.text === 'string' && image.text.length <= 20_000
       && (image.text_elements == null || Array.isArray(image.text_elements) && image.text_elements.length === 0)
@@ -92,7 +102,13 @@ export function inspectNativeQueueWire(message) {
     else throw new Error('Unsupported queued image')
   }
   if (visualInput.length % 2 !== 0) throw new Error('Incomplete queued visual comment')
-  const enrichment = visualInput.length > 0
+  const enrichment = inlineImages.length > 0
+    ? JSON.stringify([
+      'cordisx-queue-inline-images-v1',
+      enriched.enrichment,
+      inlineImages.map(value => createHash('sha256').update(value).digest('hex')),
+    ])
+    : visualInput.length > 0
     ? JSON.stringify(['cordisx-queue-visual-v1', enriched.enrichment, imagePaths, visualInput])
     : imagePaths.length > 0
     ? JSON.stringify(['cordisx-queue-local-images-v1', enriched.enrichment, imagePaths])
@@ -119,7 +135,12 @@ export function inspectNativeQueueWire(message) {
     token,
     threadId: params.threadId,
     queueId: params.clientUserMessageId,
-    ...(imagePaths.length > 0 || visualInput.length > 0 ? { hasImage: true } : {}),
+    ...(imagePaths.length > 0 || inlineImages.length > 0 || visualInput.length > 0 ? { hasImage: true } : {}),
+    ...(inlineImages.length > 0
+      ? {
+        inlineInputDigest: createHash('sha256').update(JSON.stringify(params.input.slice(1))).digest('hex'),
+      }
+      : {}),
     ...(kind === 'queue' && enriched && imagePaths.length && !visualInput.length && !annotationPrefix
       ? { localImages: { paths: imagePaths, header: enriched.enrichment } }
       : {}),
