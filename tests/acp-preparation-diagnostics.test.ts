@@ -31,7 +31,7 @@ it.each(['route', 'initialize', 'session-new', 'save'] as const)(
     } as unknown as ChannelAcpWorker
     vi.spyOn(ChannelAcpWorker, 'start').mockImplementation(async input => {
       input.preparationProgress?.('initialize')
-      if (failingPhase === 'initialize') throw new Error('CLAUDE_ACP_ADAPTER_UNAVAILABLE')
+      if (failingPhase === 'initialize') throw new Error('ACP_REQUEST_TIMEOUT')
       return worker
     })
     const config = {
@@ -70,7 +70,7 @@ it.each(['route', 'initialize', 'session-new', 'save'] as const)(
       errorCode: failingPhase === 'route'
         ? 'MODEL_SERVICE_UNAVAILABLE'
         : failingPhase === 'initialize'
-        ? 'CLAUDE_ACP_ADAPTER_UNAVAILABLE'
+        ? 'ACP_REQUEST_TIMEOUT'
         : 'unknown',
     })
     expect(projectDiagnostic(failure!)).toEqual(failure)
