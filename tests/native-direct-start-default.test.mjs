@@ -59,6 +59,44 @@ test('allows same-owner start with unchanged text, image and settings, and fence
   after.notWritten()
 })
 
+test('forwards the native tool-output frame unchanged and fences an unknown outcome', async () => {
+  const f = fixture(), original = message('official-tool-output')
+  original.params.input = []
+  original.params.toolOutput = {
+    namespace: 'codex_app',
+    name: 'send_message_to_thread',
+    output: '<codex_delegation>synthetic</codex_delegation>',
+    retain: true,
+    futureNativeField: { untouched: true },
+  }
+  const snapshot = structuredClone(original)
+  const permit = await prepareDirectDesktopStart(original, f.ports)
+  assert.ok(permit)
+  assert.equal(await permit(), true)
+  assert.equal(await permit.atDispatch(), true)
+  assert.deepEqual(original, snapshot)
+  // An ambiguous response is not evidence that the operation was rejected.
+  settleDirectDesktopStart({ id: original.id, error: { code: -32000 } })
+  assert.equal(await prepareDirectDesktopStart(message('official-duplicate', original.params.clientUserMessageId), f.ports), undefined)
+})
+
+test('native tool-output frames still require the current target, provider, route and owner', async () => {
+  for (const change of [f => f.setStamp('b'.repeat(64)), f => f.setRoute(undefined), f => f.setProvider('other')]) {
+    const f = fixture(), original = message(`official-scope-${Math.random()}`)
+    original.params.input = []
+    original.params.toolOutput = { namespace: 'codex_app', name: 'send_message_to_thread', output: 'synthetic' }
+    const permit = await prepareDirectDesktopStart(original, f.ports)
+    assert.ok(permit)
+    change(f)
+    assert.equal(await permit(), false)
+  }
+  const f = fixture(), original = message('official-foreign-target')
+  original.params.input = []
+  original.params.toolOutput = { namespace: 'codex_app', name: 'send_message_to_thread', output: 'synthetic' }
+  f.ports.nativeCall = async () => ({ thread: { id: 'other-target', modelProvider: 'aiden' } })
+  assert.equal(await prepareDirectDesktopStart(original, f.ports), undefined)
+})
+
 test('refuses changes of owner, provider and route before native write', async () => {
   for (
     const change of [

@@ -42,7 +42,9 @@ export async function prepareDirectDesktopStart(message, ports) {
     message?.method !== 'turn/start' || !params || !valid(params.threadId)
     || !(valid(message.id) || Number.isSafeInteger(message.id))
     || (params.clientUserMessageId != null && !valid(params.clientUserMessageId))
-    || !Array.isArray(params.input) || !params.input.length
+    // Native Desktop can send an empty input alongside toolOutput. Preserve
+    // the complete frame and let app-server validate its own payload.
+    || !Array.isArray(params.input)
   ) return refusal('direct-start-shape')
   const key = JSON.stringify([
     params.threadId,
