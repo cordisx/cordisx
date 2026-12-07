@@ -119,6 +119,7 @@ export async function webContinuationAccess(
       return false
     }
   }
+  let rejectionReason = 'ERROR'
   const allowed = (request: ReturnType<typeof parseServiceTaskRequest>, requireReadGrant = false) => {
     try {
       const candidate = ownerTaskPolicy({
@@ -127,7 +128,10 @@ export async function webContinuationAccess(
         identity: evidence.ownerIdentity,
         manifest,
       })
-      if (!ownerRuntimeDeclaration({ record: candidate, manifest, pluginId }).exact) return false
+      if (!ownerRuntimeDeclaration({ record: candidate, manifest, pluginId }).exact) {
+        rejectionReason = 'DECLARATION'
+        return false
+      }
       const key = persistedPermissionRecordKey(candidate)
       const records = snapshot().filter(record => persistedPermissionRecordKey(record) === key)
       const record = records[0]
@@ -135,24 +139,32 @@ export async function webContinuationAccess(
         records.length > 1
         || record && (!isPermissionPolicyRecordV2(record) || !ownerDeclaredRuntimePolicy({ manifest, pluginId, record })
             || record.policy !== 'allow-persistent' && record.policy !== 'ask')
-      ) return false
+      ) {
+        rejectionReason = 'POLICY'
+        return false
+      }
       if (!fences.has(key)) fences.set(key, input.bootstrap.permissionAccess.runtimeOnceGrants.observePolicyKey(key))
-      if (!current()) return false
+      if (!current()) {
+        rejectionReason = 'STALE'
+        return false
+      }
       if (!requireReadGrant || record?.policy === 'allow-persistent') return true
-      return 'readGrant' in authorityInput && input.bootstrap.permissionAccess.runtimeOnceGrants.consume(context, {
+      const granted = 'readGrant' in authorityInput && input.bootstrap.permissionAccess.runtimeOnceGrants.consume(context, {
         requestId: authorityInput.readGrant,
         record: candidate,
         moduleGeneration: evidence.moduleGeneration,
       })
+      if (!granted) rejectionReason = 'GRANT'
+      return granted
     } catch {
       return false
     }
   }
-  if (
-    !allowed(parseServiceTaskRequest('read', { session: selection.source }), !reviewed)
-    || !allowed(parseServiceTaskRequest('control-task', { session: selection.source, action: 'continue' }))
-  ) {
-    throw Error('CONTINUATION_SOURCE_READ_UNAVAILABLE')
+  if (!allowed(parseServiceTaskRequest('read', { session: selection.source }), !reviewed)) {
+    throw Error(`CONTINUATION_SOURCE_READ_${rejectionReason}`)
+  }
+  if (!allowed(parseServiceTaskRequest('control-task', { session: selection.source, action: 'continue' }))) {
+    throw Error(`CONTINUATION_SOURCE_CONTROL_${rejectionReason}`)
   }
   return {
     actor,

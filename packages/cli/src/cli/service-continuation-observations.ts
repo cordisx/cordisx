@@ -86,6 +86,11 @@ export function prepareContinuationObservation(
           'CONTINUATION_SOURCE_READ_UNAVAILABLE',
           'CONTINUATION_UNAVAILABLE',
           'CONTINUATION_PLUGIN_CHANGED',
+          ...['READ', 'CONTROL'].flatMap(operation =>
+            ['DECLARATION', 'POLICY', 'STALE', 'GRANT', 'ERROR'].map(reason =>
+              `CONTINUATION_SOURCE_${operation}_${reason}`
+            )
+          ),
         ])
         const reason = error instanceof Error && safeReasons.has(error.message)
           ? error.message
