@@ -435,7 +435,6 @@ export class ChatExecutionPreferences {
         (unknown.has('sandbox') && (override.execution !== undefined && override.execution !== 'inherit'
           || override.networkAccess !== undefined))
         || (unknown.has('approvalPolicy') && override.approval !== undefined && override.approval !== 'inherit')
-        || (unknown.has('reasoningEffort') && override.effort !== undefined && override.effort !== 'inherit')
         || (unknown.has('workMode') && override.workMode !== undefined && override.workMode !== 'inherit')
       ) {
         throw new Error('EXECUTION_STATE_UNCONFIRMED')
@@ -449,9 +448,17 @@ export class ChatExecutionPreferences {
     const storedSettings: ChatExecutionSettings = method === 'thread/start'
       ? defaults.settings
       : { ...(method === 'turn/start' ? current?.pendingCreation : {}), ...(appliedOverride ? {} : current?.override) }
+    // A native settings observation may have been missed while the owner was
+    // unavailable. Do not replay a stale saved effort over the native request:
+    // its explicit effort wins, and an omitted effort keeps native inheritance.
+    // Leave the record unconfirmed until a real native observation arrives.
+    const effectiveStoredSettings = current?.nativeObservationUnknown
+        && current.nativeObservationFields?.includes('reasoningEffort')
+      ? { ...storedSettings, effort: undefined }
+      : storedSettings
     const nativeOverride = appliedOverride
       ? nativeExplicitExecution(
-        storedSettings,
+        effectiveStoredSettings,
         params,
         threadId === undefined || current.nativeObservationUnknown
           ? undefined
@@ -460,7 +467,7 @@ export class ChatExecutionPreferences {
         threadId !== undefined && this.observedNativeNamedProfiles.has(threadId),
       )
       : undefined
-    const settings = nativeOverride?.remaining ?? storedSettings
+    const settings = nativeOverride?.remaining ?? effectiveStoredSettings
     let fields: Record<string, unknown>
     try {
       fields = method === 'turn/start'
@@ -902,6 +909,16 @@ export class ChatExecutionPreferences {
           if (native[field] !== undefined) observedFields.add(field)
         }
         if (record.nativeObservationFields) {
+          const observedEffort = native.reasoningEffort ?? native.effort
+          if (
+            record.nativeObservationFields.includes('reasoningEffort') && record.override?.effort !== undefined
+            && typeof observedEffort === 'string' && /^[a-z][a-z0-9-]{0,31}$/u.test(observedEffort)
+            && record.code !== 'NATIVE_EFFECT_UNCERTAIN'
+          ) {
+            // The authenticated native observation replaces the stale saved
+            // effort; it must not be replayed on the following send.
+            record.override = { ...record.override, effort: observedEffort }
+          }
           record.nativeObservationFields = record.nativeObservationFields.filter(field => !observedFields.has(field))
           if (!record.nativeObservationFields.length) {
             delete record.nativeObservationFields
