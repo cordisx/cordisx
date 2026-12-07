@@ -18,7 +18,6 @@ export class SessionOperationLedger {
         ? { ...await prior.result, repeated: true }
         : { status: 'rejected', reason: 'operation-id-conflict' }
     }
-    if (this.operations.size >= 1024) return { status: 'unavailable', reason: 'session-operation-capacity' }
     const result = effect()
     this.operations.set(args.operationId, { fingerprint, result })
     return await result

@@ -131,7 +131,6 @@ export class AttachedCodexMessages {
       const previous = await existing.result
       return await current() ? { ...previous, repeated: true } : bridgeFailure('session-scope-unavailable')
     }
-    if (this.receipts.size >= 1024) return { status: 'unavailable', reason: 'session-operation-capacity' }
     const result = this.invoke(
       'send',
       {

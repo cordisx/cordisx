@@ -161,8 +161,8 @@ export class SessionTurnControl {
       if (prior.fingerprint !== fingerprint) return { status: 'rejected', reason: 'operation-id-conflict' }
       return { ...await prior.result, repeated: true }
     }
-    // Never evict an uncertain operation and silently allow a duplicate during this launch.
-    if (this.operations.size >= 1024) return { status: 'unavailable', reason: 'session-turn-operation-capacity' }
+    // Retain the result for this launch, including uncertain outcomes, so a
+    // repeated operation cannot silently submit the same input again.
     const result = this.perform(request, beforeEffect)
     this.operations.set(args.operationId, { fingerprint, result })
     return await result
