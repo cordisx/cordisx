@@ -120,7 +120,7 @@ export async function startHeadlessCodexBackend(input: {
         'thread/read',
         { threadId, includeTurns: false },
       )
-      return thread?.id === threadId && thread.status?.type === 'idle'
+      return thread?.id === threadId && (thread.status?.type === 'idle' || thread.status?.type === 'active')
     })
     const unsubscribeNotifications = input.onNotification === undefined
       ? undefined

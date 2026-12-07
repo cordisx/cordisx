@@ -27,7 +27,7 @@ export class HeadlessSessionPolicyFence {
   private readonly uncertain = new Set<string>()
   private overflow = false
 
-  constructor(private readonly isIdle: (id: string) => Promise<boolean>) {}
+  constructor(private readonly canChangePolicy: (id: string) => Promise<boolean>) {}
 
   async run<T>(method: string, params: Params, send: Dispatch<T>): Promise<T> {
     const id = params.threadId
@@ -44,7 +44,7 @@ export class HeadlessSessionPolicyFence {
         }),
       )
       try {
-        if (!await this.isIdle(id).catch(() => false)) throw new SessionExecutionNotDispatched()
+        if (!await this.canChangePolicy(id).catch(() => false)) throw new SessionExecutionNotDispatched()
         return await send(() => {})
       } finally {
         this.policyWrites.delete(id)

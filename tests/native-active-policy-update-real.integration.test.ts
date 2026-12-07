@@ -4,6 +4,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { expect, it, vi } from 'vitest'
 import { harness } from './fixtures/native-intermediary-harness.js'
+import { HeadlessSessionPolicyFence } from '../packages/cli/src/launcher/headless-session-policy-fence.js'
 
 it.skipIf(!process.env.CORDISX_SESSION_NATIVE_TEST_EXECUTABLE)(
   'updates subsequent-turn permissions while a synthetic native turn remains active',
@@ -80,11 +81,19 @@ it.skipIf(!process.env.CORDISX_SESSION_NATIVE_TEST_EXECUTABLE)(
       await vi.waitFor(() => expect(release).toBeTypeOf('function'), { timeout: 10_000 })
       const before = await app.server.nativeRequest('thread/read', { threadId, includeTurns: true }) as any
       expect(before.thread.status.type).toBe('active')
-      await app.server.nativeRequest('thread/settings/update', {
+      const fence = new HeadlessSessionPolicyFence(async id => {
+        const result = await app!.server.nativeRequest('thread/read', { threadId: id, includeTurns: false }) as any
+        return result.thread?.id === id && ['idle', 'active'].includes(result.thread.status?.type)
+      })
+      const settings = {
         threadId,
         permissions: ':read-only',
         approvalPolicy: 'on-request',
         approvalsReviewer: 'user',
+      }
+      await fence.run('thread/settings/update', settings, async markSent => {
+        markSent()
+        return await app!.server.nativeRequest('thread/settings/update', settings)
       })
       let resume: any, error: unknown
       try {
