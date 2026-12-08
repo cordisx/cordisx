@@ -25,6 +25,7 @@ export async function parseCodexCommand(args: readonly string[], models = false)
     '--profile',
     '--context',
     '--session',
+    '--turn',
     '--host',
     '--source-session',
     '--source-turn',
@@ -50,10 +51,18 @@ export async function parseCodexCommand(args: readonly string[], models = false)
     '--cwd',
     '--input-file',
   ]
-  for (; index < args.length; index += 2) {
-    const key = args[index]!, value = args[index + 1]
+  for (; index < args.length;) {
+    const key = args[index]!
+    if (key === '--json') {
+      if (Object.hasOwn(options, key)) failure()
+      options[key] = 'true'
+      index += 1
+      continue
+    }
+    const value = args[index + 1]
     if (!allowed.includes(key) || value === undefined || Object.hasOwn(options, key)) failure()
     options[key] = value!
+    index += 2
   }
   if (options['--host'] !== undefined && options['--host'] !== 'local') throw new Error('CODEX_HOST_UNAVAILABLE')
   if (
@@ -65,7 +74,42 @@ export async function parseCodexCommand(args: readonly string[], models = false)
   const route = command.join(' ')
   let operation: string, accepted: string[], input: Record<string, unknown> = {}
   const id = () => ({ ...(options['--session'] === undefined ? {} : { sessionId: options['--session'] }) })
-  if (!models && route === 'capabilities') {
+  if (!models && ['chats send', 'chats steer', 'chats turn-status'].includes(route)) {
+    const isSend = route === 'chats send'
+    const isSteer = route === 'chats steer'
+    operation = isSend ? 'control-plane:send' : isSteer ? 'control-plane:steer' : 'control-plane:turn-status'
+    accepted = isSend
+      ? ['--session', '--provider', '--message', '--operation', '--json']
+      : isSteer
+      ? ['--session', '--turn', '--provider', '--message', '--operation', '--json']
+      : ['--session', '--turn', '--provider', '--json']
+    if (!options['--session']) failure()
+    if (options['--provider'] !== undefined && !options['--provider']) failure()
+    if (options['--turn'] !== undefined && !options['--turn']) failure()
+    if (isSend || isSteer) {
+      if (
+        !options['--message']?.trim()
+        || options['--message']!.length > 100_000
+        || options['--message']!.includes('\0')
+        || !/^[A-Za-z0-9._:-]{1,128}$/u.test(options['--operation'] ?? '')
+      ) failure()
+      input = {
+        runtimeId: 'codex',
+        sessionId: options['--session'],
+        ...(options['--provider'] ? { providerId: options['--provider'] } : {}),
+        ...(isSteer && options['--turn'] ? { turnId: options['--turn'] } : {}),
+        message: options['--message'],
+        operationId: options['--operation'],
+      }
+    } else {
+      input = {
+        runtimeId: 'codex',
+        sessionId: options['--session'],
+        ...(options['--provider'] ? { providerId: options['--provider'] } : {}),
+        ...(options['--turn'] ? { turnId: options['--turn'] } : {}),
+      }
+    }
+  } else if (!models && route === 'capabilities') {
     operation = 'capabilities'
     accepted = []
   } else if (!models && ['defaults review get', 'defaults review set', 'defaults review reset'].includes(route)) {

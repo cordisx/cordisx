@@ -117,6 +117,7 @@ export async function runServiceOwner(runtime: CordisXCliRuntime): Promise<void>
       let services: ReturnType<typeof createProductionManagedServiceLifecycle> | undefined
       let managed: ManagedCatalogComposition | undefined
       let api: Awaited<ReturnType<typeof startServiceModelApi>> | undefined
+      let controlPlane: Awaited<ReturnType<typeof ownerWeb.startOwnerControlPlane>> | undefined
       let management: Awaited<ReturnType<typeof openProductionPluginManagementComposition>> | undefined
       let terminalProvider: ReturnType<typeof createServiceTerminalProvider> | undefined
       let channel: Awaited<ReturnType<typeof startHeadlessService>> | undefined
@@ -182,22 +183,11 @@ export async function runServiceOwner(runtime: CordisXCliRuntime): Promise<void>
           loadPolicies,
           reviewIdentity: async (pluginId, context) => {
             if (!rendererLifecycle) return undefined
-            const target = await ownerAdapterInstalledHistoryIdentity({
-              homeDir,
-              profileId,
-              generation,
-              pluginId,
-              context,
-              lifecycle: rendererLifecycle,
-            }).catch(() => undefined)
+            const scope = { homeDir, profileId, generation, pluginId, context, lifecycle: rendererLifecycle }
+            const target = await ownerAdapterInstalledHistoryIdentity(scope).catch(() => undefined)
             if (target || !ownerConfigured) return target
             return await ownerAdapterConfiguredHistoryIdentity({
-              homeDir,
-              profileId,
-              generation,
-              pluginId,
-              context,
-              lifecycle: rendererLifecycle,
+              ...scope,
               config: ownerConfigured,
               signal: lifetime.signal,
             }).catch(() => undefined)
@@ -914,6 +904,18 @@ export async function runServiceOwner(runtime: CordisXCliRuntime): Promise<void>
             }),
           codex,
         })
+        controlPlane = await ownerWeb.startOwnerControlPlane({
+          homeDir,
+          appId,
+          profileId,
+          configPath,
+          generation,
+          environment,
+          modelApiUrl: api.baseUrl,
+          managedCatalog: api.catalog,
+          platform: () => channel?.platform,
+          pluginManagement: () => management?.handler.service,
+        })
         serviceManager = await ownerWeb.startOwnerWebManager({
           enabled: webEnabled !== '0',
           homeDir,
@@ -942,6 +944,7 @@ export async function runServiceOwner(runtime: CordisXCliRuntime): Promise<void>
         failure = await ownerWeb.runOwnerCloseSteps([
           () => webRetirement,
           () => serviceManager?.close(),
+          () => controlPlane?.close(),
           () => api?.close(),
           () => nativeAdapters?.close(),
           () =>

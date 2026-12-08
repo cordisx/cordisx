@@ -61,9 +61,10 @@ if (argv[0] === 'manager' || argv[0] === 'web') {
     import('./cli/management-command.js'),
   ]).then(async ([{ ModelExportChoiceError }, { runCordisXCli }, { CordisXManagementCommandError }]) => {
     await runCordisXCli(argv).catch((error) => {
-      if (
-        !((error instanceof CordisXManagementCommandError || error instanceof ModelExportChoiceError) && error.reported)
-      ) {
+      const alreadyReported = (
+        (error instanceof CordisXManagementCommandError || error instanceof ModelExportChoiceError) && error.reported
+      ) || (error instanceof Error && 'reported' in error && error.reported === true)
+      if (!alreadyReported) {
         const message = error instanceof Error ? error.message : String(error)
         const machineJson = (argv[0] === 'plugin' || argv[0] === 'source' || argv[0] === 'feedback')
           && argv.includes('--json')

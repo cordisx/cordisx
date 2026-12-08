@@ -163,7 +163,17 @@ readback path; missing confirmation is reported as uncertain.
 
 ## Exact active-turn control
 
-Use `session_read` with `view: turn-status` to inspect the current native turn or a known turn ID. Live control requires a loaded local Codex Desktop session; Claude, AGY, DSH, Channel-managed targets, and headless service mode are unavailable. When the native backend can read an unloaded session, a known turn ID can be inspected without loading it.
+Local profile owners can send messages to idle sessions, steer active turns, or inspect turn status directly via the [Unified Agent Control Plane](control-plane.md) without fabricating `--source-session` or `CODEX_THREAD_ID`:
+
+```sh
+cordisx codex chats turn-status --session TARGET_SESSION [--turn TURN_ID] [--json]
+cordisx codex chats send --session TARGET_SESSION --operation UNIQUE_ID --message 'Follow-up prompt' [--json]
+cordisx codex chats steer --session TARGET_SESSION [--turn ACTIVE_TURN] --operation UNIQUE_ID --message 'Revised instruction' [--json]
+```
+
+Equivalent multi-runtime commands are available under `cordisx task <list|get|create|send|steer|interrupt|resume|events|runtimes>`. Channel context tokens (`--context`) are rejected on owner chat `send`, `steer`, and `turn-status` operations.
+
+For MCP callers inside an agent session, use `session_read` with `view: turn-status` to inspect the current native turn or a known turn ID. Live MCP control requires a loaded local Codex Desktop session; Claude, AGY, DSH, Channel-managed targets, and headless service mode are unavailable on the legacy Desktop MCP bridge. When the native backend can read an unloaded session, a known turn ID can be inspected without loading it.
 
 When acting on an explicit user request, read the target's status first. The source conversation must be known and distinct from the target. If the target has an active turn, pass its exact turn ID and a unique operation ID to the appropriate tool:
 
