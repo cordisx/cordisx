@@ -175,6 +175,23 @@ async function fixture(options: { reasoning?: boolean } = {}) {
 }
 
 describe('remote native provider consumer over private management RPC', () => {
+  it('rejects a malformed image capability instead of treating it as an unknown legacy value', async () => {
+    const client = new RemoteTerminalProviderClient({ homeDir: '/not-used', profileId: 'default' }, {
+      connect: async () => async () => ({
+        kind: 'list',
+        providers: [{
+          providerId: 'provider-b',
+          title: 'Remote',
+          managed: true,
+          models: [{ id: 'model-b', label: 'Model', supportsImageInput: 'false' }],
+        }],
+      } as unknown as TerminalProviderResult),
+    })
+    cleanups.push(() => client.close())
+    await expect(client.refresh()).rejects.toThrow('Invalid remote image capability')
+    expect(await client.catalog()).toEqual([])
+  })
+
   it('exposes a queue owner only for a current explicitly pinned owner and catalog', async () => {
     const f = await fixture()
     expect(f.client.queueOwner(selection)).toBeUndefined()
@@ -775,11 +792,23 @@ describe('remote native provider consumer over private management RPC', () => {
       readThreadProvider: async () => selection.providerId,
     }))
     intermediary.send({ id: 'unmarked', method: 'turn/start', params: { threadId: scope.threadId } })
-    expect(JSON.parse(await intermediary.read()).error.message).toContain('exact Send authorization')
+    expect(JSON.parse(await intermediary.read()).error).toMatchObject({
+      code: -32000,
+      data: { code: 'CX-SEND-EXACT-AUTH' },
+    })
     intermediary.send({ id: 'models', method: 'model/list', params: { modelProvider: selection.providerId } })
     expect(JSON.parse(await intermediary.read())).toMatchObject({
       id: 'models',
       result: { data: [expect.objectContaining({ id: selection.model, defaultReasoningEffort: 'high' })] },
+    })
+    intermediary.send({
+      id: 'bind-remote-thread',
+      method: 'thread/resume',
+      params: { threadId: scope.threadId, modelProvider: selection.providerId, model: selection.model },
+    })
+    expect(JSON.parse(await intermediary.read())).toMatchObject({
+      id: 'bind-remote-thread',
+      result: { thread: { id: scope.threadId, modelProvider: selection.providerId, model: selection.model } },
     })
     const admitted = await renderer.submitHook({
       target: 'local',
@@ -824,7 +853,10 @@ describe('remote native provider consumer over private management RPC', () => {
       nativeRemoteUnmarkedGuard({ localSource: () => undefined, readThreadProvider: async () => 'provider-b' }),
     )
     intermediary.send({ id: 'unmarked', method: 'turn/start', params: { threadId: 'thread-1', input: [] } })
-    expect(JSON.parse(await intermediary.read()).error.message).toContain('exact Send authorization')
+    expect(JSON.parse(await intermediary.read()).error).toMatchObject({
+      code: -32000,
+      data: { code: 'CX-SEND-EXACT-AUTH' },
+    })
     expect(f.calls.filter(call => call.kind === 'prepare')).toHaveLength(0)
     const prepared = await h.controller.prepareSubmission(draftScope, draftAction)
     if (prepared.kind !== 'allow-original') throw new Error('Expected token')

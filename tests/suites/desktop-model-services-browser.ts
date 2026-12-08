@@ -5,12 +5,11 @@ import type { CdpClient } from '../fixtures/native-browser-cdp.js'
 /** Verify shared model service creation and readback without owning either page. */
 export async function verifyDesktopSharedModelServices(first: CdpClient, second: CdpClient, configPath: string) {
   for (const page of [first, second]) {
-    await page.evaluate(`(() => {
-      const button = [...document.querySelectorAll('button')].find(item =>
-        ['Model services', '模型服务'].includes(item.textContent.trim()))
-      if (!button) throw new Error('Model services navigation is unavailable')
-      button.click()
-    })()`)
+    await page.evaluate('document.querySelector("[data-standalone-settings-trigger]").click()')
+    await vi.waitFor(async () => {
+      expect(await page.evaluate('Boolean(document.querySelector("button[data-tab=model-services]"))')).toBe(true)
+    }, { timeout: 10_000 })
+    await page.evaluate('document.querySelector("button[data-tab=model-services]").click()')
     await vi.waitFor(async () => {
       expect(await page.evaluate('Boolean(document.querySelector(".cxms-shared-header"))')).toBe(true)
       expect(await page.evaluate('getComputedStyle(document.querySelector(".cxms-shared-header")).display'))

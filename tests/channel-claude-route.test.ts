@@ -60,4 +60,43 @@ it('rejects credentials and endpoints that cannot be safely forwarded', async ()
   await expect(startChannelClaudeRoute('https://example.test', 'key\ninjected')).rejects.toThrow(
     'CLAUDE_ROUTE_CREDENTIAL_INVALID',
   )
+  await expect(startChannelClaudeRoute('https://example.test', 'key', { Host: 'elsewhere' })).rejects.toThrow(
+    'CLAUDE_ROUTE_CREDENTIAL_INVALID',
+  )
+})
+
+it.each(['platform-session', 'reviewed-history'] as const)('forwards the selected model for %s', async kind => {
+  const models: string[] = []
+  const upstream = createServer(async (request, response) => {
+    const chunks: Buffer[] = []
+    for await (const chunk of request) chunks.push(chunk)
+    models.push(JSON.parse(Buffer.concat(chunks).toString()).model)
+    response.end('{}')
+  })
+  await new Promise<void>(resolve => upstream.listen(0, '127.0.0.1', resolve))
+  const address = upstream.address()
+  if (!address || typeof address === 'string') throw Error('Missing fixture address')
+  let current = true
+  const recipient = kind === 'reviewed-history'
+    ? { kind, model: 'selected', current: async () => current }
+    : { kind, model: 'selected' }
+  const relay = await startChannelClaudeRoute(`http://127.0.0.1:${address.port}`, 'synthetic', {}, recipient)
+  const send = (path: string, body: string) =>
+    fetch(relay.baseUrl + path, { method: 'POST', headers: { 'content-type': 'application/json' }, body })
+  try {
+    expect((await send('/v1/messages', '{"model":"sidecar"}')).status).toBe(403)
+    expect((await send('/v1/other', '{"model":"selected"}')).status).toBe(403)
+    expect((await send('/v1/messages', 'invalid')).status).toBe(403)
+    expect((await send('/v1/messages', '{"model":"sidecar","model":"selected"}')).status).toBe(200)
+    expect((await send('/v1/messages/count_tokens', '{"model":"selected"}')).status).toBe(200)
+    if (kind === 'reviewed-history') {
+      current = false
+      expect((await send('/v1/messages', '{"model":"selected"}')).status).toBe(403)
+    }
+    expect(models).toEqual(['selected', 'selected'])
+  } finally {
+    await relay.close()
+    upstream.closeAllConnections()
+    await new Promise<void>(resolve => upstream.close(() => resolve()))
+  }
 })

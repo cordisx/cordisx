@@ -304,6 +304,31 @@ export class OwnerAdapterClient {
     }
   }
 
+  async nativeMessageScope(scope: import('../launcher/attached-codex-messages.js').NativeMessageScope) {
+    if (this.closed || !this.admitted) return false
+    try {
+      const result = valueOf(
+        await this.request({ ...this.operation('native-message-scope'), payload: scope }, this.controller.signal),
+      )
+      return result === true && !this.closed && this.admitted
+    } catch {
+      return false
+    }
+  }
+
+  async nativeExecution(payload: Record<string, unknown>): Promise<unknown> {
+    if (this.closed || !this.admitted) throw new Error('EXECUTION_OWNER_UNAVAILABLE')
+    const result = valueOf(
+      await this.request({ ...this.operation('native-execution'), payload }, this.controller.signal),
+    )
+    if (this.closed || !this.admitted) throw new Error('EXECUTION_OWNER_RESULT_UNKNOWN')
+    return result
+  }
+
+  nativeExecutionAvailable(): boolean {
+    return !this.closed && this.admitted
+  }
+
   async platformTasks(payload: string): Promise<unknown> {
     if (this.closed || !this.admitted) throw new Error('adapter-owner-unavailable')
     const result = valueOf(await this.request({ ...this.operation('platform-tasks'), payload }, this.controller.signal))

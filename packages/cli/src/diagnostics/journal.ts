@@ -29,7 +29,7 @@ const NUMBERS = new Set([
   'bytes',
   'documentGeneration',
 ])
-const BOOLEANS = new Set(['aborted', 'ready', 'required', 'verified', 'alreadyExited'])
+const BOOLEANS = new Set(['aborted', 'ready', 'required', 'verified', 'alreadyExited', 'repeated'])
 const STRINGS = new Set([
   'event',
   'phase',
@@ -58,11 +58,33 @@ const STRINGS = new Set([
   'method',
 ])
 const SAFE = /^[a-zA-Z0-9_.:@/+\-]{1,160}$/u
+const ASSOCIATION_DETAILS = new Set([
+  'evidence-unavailable',
+  'witness-unavailable',
+  'witness-check-unavailable',
+  'native-call-unavailable',
+  'native-call-consumed-or-ambiguous',
+  'native-call-mismatch',
+  'desktop-decision-unavailable',
+  'desktop-decision-unconfirmed',
+  'desktop-decision-mismatch',
+])
 export function projectDiagnostic(input: DiagnosticEvent): Record<string, unknown> {
   const output: Record<string, unknown> = {}
   for (const [key, value] of Object.entries(input)) {
+    if (key === 'associationDetail' && typeof value === 'string' && ASSOCIATION_DETAILS.has(value)) output[key] = value
     if (NUMBERS.has(key) && (value === null || typeof value === 'number' && Number.isFinite(value))) output[key] = value
     if (BOOLEANS.has(key) && typeof value === 'boolean') output[key] = value
+    if (
+      ['operationRef', 'sourceThreadRef', 'targetThreadRef', 'providerRef'].includes(key) && typeof value === 'string'
+      && /^[a-f0-9]{20}$/u.test(value)
+    ) {
+      output[key] = value
+    }
+    if (
+      key === 'preparationRef' && typeof value === 'string'
+      && /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/u.test(value)
+    ) output[key] = value
     if (STRINGS.has(key) && typeof value === 'string' && SAFE.test(value)) {
       if (
         ['provider', 'model'].includes(key) && (/^(?:\/|[a-zA-Z]:|sk[-_]|Bearer|eyJ[a-zA-Z0-9_-]{16})/u.test(value))
@@ -347,6 +369,7 @@ export async function readJournal(
         typeof event.at !== 'number' || event.at < input.from || event.at > input.until
         || input.launchId && event.launchId !== input.launchId
         || input.threadRef && event.threadRef !== input.threadRef
+          && !(event.event === 'delegated-send-stage' && event.sourceThreadRef === input.threadRef)
         || input.events && !input.events.includes(String(event.event))
       ) continue
       if (bytes + Buffer.byteLength(line) + 1 > input.maxBytes || lines.length >= (input.maxEvents ?? 2000)) {

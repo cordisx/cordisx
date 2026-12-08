@@ -199,7 +199,7 @@ SIGKILL.
 
 ## Agent bridge
 
-A Codex launch starts the agent bridge: an owner-only HTTP endpoint on
+A Codex launch that owns the model catalog starts the agent bridge: an owner-only HTTP endpoint on
 `~/.cordisx/run/agent-bridge.sock`, with its token in `agent-bridge.json`.
 
 Both apps get the same five tools, named the same in each:
@@ -249,10 +249,15 @@ result reports `context.summary: "included"` or `"unavailable"`; the default
 `"none"` sends the prompt alone.
 
 `start_session` and `send_message` return an `operationId`. Retain it and reuse
-it for an identical retry: the bridge returns the existing session instead of
-starting a second turn. Reusing it for a different brief is rejected. Operations
-live in bridge memory; after a restart `check_operation` returns
-`operation-not-found`, so inspect the session before deciding whether to retry.
+it for an identical retry while the operation is retained; reusing it for a
+different brief is rejected. Legacy cross-app bridge operations are stored only
+in bridge memory, so after a restart, `check_operation` returns `operation-not-found`.
+In builds containing the profile-scoped unified session ledger candidate,
+same-owner unified session sends retain a private operation record across
+restarts, though not the full receipt. Accepted and rejected records may expire
+after 30 days, after which reusing the same `operationId` can send again, whereas
+unknown outcomes are retained. In either case, inspect the target history before
+retrying an unconfirmed operation.
 `check_operation` reports `running`, `done`, `failed`, or `submitted`: a Codex turn is done
 only after its matching turn reports completion, and a Claude CLI turn only
 after the process exits. A failed readback leaves its state running. An open
@@ -347,6 +352,43 @@ Why this route: Claude Desktop accepts no debugging switch, reads
 `scheduled-tasks.json` only at startup, and refuses its session and routine
 tools to runs nobody opened, so nothing inside the app can start a session
 unattended. Its own CLI import is the one entry it offers.
+
+### Service-attached Codex messages
+
+A service-attached Codex Desktop can submit same-app messages through its
+launch-scoped CordisX MCP connection when the cross-app bridge is absent.
+The Host checks the current source turn, target, owner generation and Channel
+restrictions. Both the service and attached Desktop must implement the scope
+check; an older service can refuse the operation before dispatch. Same-owner
+Codex callers can send to a bound managed target when the source turn, target,
+provider identity and live lease are verified. The Host checks the same binding
+again immediately before dispatch. Channel sources retain their own authorization.
+Missing evidence or a changed binding fails safely. Use an explicit `operationId`.
+The tool arguments, source turn, target, operation and provider binding must
+still match at dispatch.
+
+The existing native MCP approval settings remain in effect. A missing call
+association produces `CX-SEND-EXACT-AUTH` before dispatch; an unavailable or
+changed provider binding is reported separately. For a lost transport
+acknowledgment, retain the operation ID and inspect the target history before
+considering a retry.
+
+Query `codex_capabilities` with the exact `sessionId` before starting a turn in
+another chat. In version 1 of `capabilities.messageSend`, intersect
+`registeredTools` with the caller's visible tools. For an `ordinary` target,
+choose `preferredTool` (`session_send`), or choose `plainTextTool`
+(`send_message`) for plain text when it is the only visible option.
+The query observes routing and does not send a message. A busy or unavailable
+target, an absent version 1 descriptor, or no matching tool leaves this route unavailable.
+Keep the selected tool and explicit `operationId`. Read the target history
+after an uncertain result. Switching tools could deliver a duplicate.
+
+The external Codex Desktop `send_message_to_thread` tool uses a separate
+contract. The CordisX MCP receipt applies to the registered `cordisx_models`
+tools. A native subprocess integration can exercise MCP traffic, provider
+binding and target history with a synthetic confirmation responder. Test the
+visible confirmation and normal composer input separately in an unlocked,
+isolated Desktop. See the [native Send runbook](native-debugging-runbook.md#diagnose-an-interrupted-native-send).
 
 ### When the other app is closed
 

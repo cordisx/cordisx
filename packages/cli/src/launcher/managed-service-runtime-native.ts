@@ -73,6 +73,7 @@ export class ManagedServiceRuntimeNative {
           alias: route.alias,
           gatewayModelId: route.gatewayModelId,
           ...(route.contextWindow === undefined ? {} : { contextWindow: route.contextWindow }),
+          ...(route.supportsImageInput === undefined ? {} : { supportsImageInput: route.supportsImageInput }),
           ...(() => {
             const reasoningCapabilities = parseModelReasoningCapabilities(
               'reasoningCapabilities' in route ? route.reasoningCapabilities : undefined,

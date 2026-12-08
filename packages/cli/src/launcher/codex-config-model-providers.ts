@@ -8,6 +8,8 @@ import { inferProviderBrand, type ModelSelectorIconOverrides } from '../model-se
 import type { NativeProviderWireApi } from '../renderer/native-provider-submission-policy.js'
 import { parseModelReasoningCapabilities } from '../model-reasoning-capabilities.js'
 import { portableEndpoint } from './model-catalog/portable-transfer-codec.js'
+import { parseModelServiceRuntimeOptions } from '../config/model-service-runtime-options.js'
+import type { ModelServiceRuntimeOptions } from '../model-service-contracts.js'
 
 const MAX_CONFIG_BYTES = 4 * 1024 * 1024
 const MAX_CATALOG_BYTES = 32 * 1024 * 1024
@@ -133,6 +135,10 @@ export interface CodexConfigNativeProvider {
     | { readonly kind: 'environment'; readonly reference: string }
     | { readonly kind: 'inline-private'; readonly token: string }
     | { readonly kind: 'none' | 'unknown' }
+  /** Host-private runtime headers; never include this in a renderer projection. */
+  readonly runtimeOptions?: ModelServiceRuntimeOptions
+  readonly runtimeOptionsValid: boolean
+  readonly requiresOpenAiAuth: boolean
 }
 
 /** Reads Codex configuration privately and returns only selector-safe provider/model metadata. */
@@ -191,6 +197,18 @@ export async function codexConfigModelProviders(
       const envKey = text(provider.env_key, 512)
       const inlineToken = text(provider.experimental_bearer_token, 16_384)
       const commandBearer = commandBearerAuth(provider.auth)
+      let runtimeOptions: ModelServiceRuntimeOptions | undefined
+      let runtimeOptionsValid = true
+      try {
+        runtimeOptions = parseModelServiceRuntimeOptions({
+          codex: {
+            ...(provider.http_headers === undefined ? {} : { http_headers: provider.http_headers }),
+            ...(provider.env_http_headers === undefined ? {} : { env_http_headers: provider.env_http_headers }),
+          },
+        })
+      } catch {
+        runtimeOptionsValid = false
+      }
       const credential: CodexConfigNativeProvider['credential'] = envKey !== undefined
         ? Object.freeze({ kind: 'environment', reference: envKey })
         : inlineToken !== undefined
@@ -223,6 +241,9 @@ export async function codexConfigModelProviders(
         ...(endpoint === undefined ? {} : { endpoint }),
         ...(wireApi === undefined ? {} : { wireApi }),
         credential,
+        ...(runtimeOptions === undefined ? {} : { runtimeOptions }),
+        runtimeOptionsValid,
+        requiresOpenAiAuth: provider.requires_openai_auth === true,
       })]
     }),
   )

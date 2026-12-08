@@ -14,7 +14,20 @@ export function captureHomeProfileInputs(config: Pick<HomeConfig, 'permissions' 
   const startup = Object.entries(config.apps).flatMap(([appId, app]) =>
     Object.entries(app.profiles).flatMap(([profileId, profile]) => {
       const value = profile.managedServiceStartupConfig
-      return value === undefined || Object.keys(value).length === 0 ? [] : [{ appId, profileId, config: value }]
+      const options = profile.managedServiceOptions
+      const hasStartup = value !== undefined && Object.keys(value).length > 0
+      const hasOptions = options !== undefined && Object.keys(options).length > 0
+      if (!hasStartup && !hasOptions) return []
+      return [{
+        appId,
+        profileId,
+        config: hasOptions
+          ? {
+            ...(hasStartup ? { startup: value } : {}),
+            options: options as unknown as import('./home-config.js').JsonValue,
+          }
+          : value!,
+      }]
     })
   ).sort((left, right) => left.appId.localeCompare(right.appId) || left.profileId.localeCompare(right.profileId))
   return structuredClone({ permissions: config.permissions, plugins: config.plugins, startup })

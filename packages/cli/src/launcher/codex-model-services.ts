@@ -28,6 +28,12 @@ export function createCodexModelServices(input: {
       return { status: 'rejected', code: 'INVALID_REQUEST' }
     }
     const request = parseModelServicesSaveRequest(args)
-    return request ? saveModelServices(input.configPath, request) : { status: 'rejected', code: 'INVALID_REQUEST' }
+    return request
+      ? saveModelServices(
+        input.configPath,
+        request,
+        input.environment === undefined ? {} : { environment: input.environment },
+      )
+      : { status: 'rejected', code: 'INVALID_REQUEST' }
   }
 }

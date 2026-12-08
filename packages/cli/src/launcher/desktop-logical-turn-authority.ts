@@ -25,6 +25,8 @@ export class DesktopLogicalTurnAuthority {
     private readonly identity: (scope: NativeSubmissionScope) => Promise<string | undefined>,
     private readonly ownerIdentity: (scope: NativeSubmissionScope) => Promise<string | undefined> = identity,
     private readonly dispatchIdentity: (scope: NativeSubmissionScope) => Promise<string | undefined> = identity,
+    private readonly imageAllowed: (scope: NativeSubmissionScope, threadId: string) => Promise<boolean> = async () =>
+      false,
   ) {}
   private prune(): void {
     for (const [token, ticket] of this.tickets) {
@@ -87,13 +89,16 @@ export class DesktopLogicalTurnAuthority {
     ticket.requestId = requestId
     return true
   }
-  async authorize(token: string, requestId: string | number): Promise<boolean> {
+  async authorize(token: string, requestId: string | number, hasImage = false): Promise<boolean | 'image-unavailable'> {
     const ticket = this.tickets.get(token)
     if (!ticket || ticket.state !== 'starting' || ticket.requestId !== requestId || ticket.expiresAt <= Date.now()) {
       return false
     }
+    if (hasImage && !await this.imageAllowed(ticket.scope, ticket.threadId).catch(() => false)) {
+      return 'image-unavailable'
+    }
     return await this.dispatchIdentity(ticket.scope) === ticket.identity && this.tickets.get(token) === ticket
-      && ticket.state === 'starting' && ticket.requestId === requestId
+      && ticket.state === 'starting' && ticket.requestId === requestId && ticket.expiresAt > Date.now()
   }
   confirm(token: string, threadId: string, turnId: string, requestId: string | number): boolean {
     const ticket = this.tickets.get(token)

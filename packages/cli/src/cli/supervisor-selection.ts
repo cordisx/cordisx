@@ -1,11 +1,29 @@
 import { readFile, realpath } from 'node:fs/promises'
 import path from 'node:path'
-import { ensureHomeConfig, type HomeConfigPathOptions, resolveHomeConfigPath } from '../config/home-config.js'
+import {
+  createDefaultHomeConfig,
+  ensureHomeConfig,
+  type HomeConfigPathOptions,
+  loadHomeConfig,
+  resolveHomeConfigPath,
+} from '../config/home-config.js'
 import { journalDirectory } from '../diagnostics/journal.js'
 import { launchFingerprint } from './launch-fingerprint.js'
 import type { CordisXManagedInvocation } from './parse.js'
 import { resolveProfileSelection } from './profiles.js'
 import type { CordisXCliRuntime } from './run-support.js'
+
+/** Launcher-only values cannot be inherited from an arbitrary parent process. */
+export function supervisorLaunchEnvironment(environment: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+  const {
+    CORDISX_DOCK_ENTRY: _dockEntry,
+    CORDISX_DOCK_RECORD: _dockRecord,
+    CORDISX_SUPERVISOR_CLIENT: _supervisorClient,
+    CORDISX_WEB_DEVELOPMENT_CONFIG: _webDevelopmentConfig,
+    ...safe
+  } = environment
+  return safe
+}
 
 export function sameClientSelection(
   left: Awaited<ReturnType<typeof selectionFor>>,
@@ -29,7 +47,13 @@ export async function selectionFor(invocation: CordisXManagedInvocation, runtime
     ...(runtime.homedir === undefined ? {} : { homedir: runtime.homedir }),
   }
   const configPath = resolveHomeConfigPath(options)
-  const config = await ensureHomeConfig(options)
+  const observation = invocation.action === 'status' || invocation.action === 'logs'
+  const config = observation
+    ? await loadHomeConfig(configPath).catch(error => {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return createDefaultHomeConfig()
+      throw error
+    })
+    : await ensureHomeConfig(options)
   const appId = invocation.app ?? config.defaultApp
   if (
     invocation.mode === 'service' && ['start', 'restart'].includes(invocation.action) && appId !== config.defaultApp
@@ -42,10 +66,10 @@ export async function selectionFor(invocation: CordisXManagedInvocation, runtime
     config,
     configPath,
     appId,
+    persistMissing: !observation,
     ...(invocation.profile === undefined ? {} : { profileId: invocation.profile }),
     ...(invocation.dataMode === undefined ? {} : { dataMode: invocation.dataMode }),
   })
-  const source = await readFile(configPath, 'utf8')
   return {
     environment,
     cwd,
@@ -57,8 +81,9 @@ export async function selectionFor(invocation: CordisXManagedInvocation, runtime
       invocation.mode === 'service' ? 'service:' + appId : appId,
       selection.profileId,
     ),
-    fingerprint: invocation.mode === 'service' ? 'service' : launchFingerprint({
-      source,
+    // A read-only query consumes owner paths only. A new launch fingerprints its exact bytes.
+    fingerprint: observation ? '' : invocation.mode === 'service' ? 'service' : launchFingerprint({
+      source: await readFile(configPath, 'utf8'),
       options: invocation.options,
       hostArgs: invocation.hostArgs,
       dataMode: selection.dataMode,

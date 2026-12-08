@@ -14,6 +14,8 @@ export interface RemotePreparedProvider {
   readonly serviceGeneration: string
   /** Absent for older owners; delayed queue dispatch cannot rely on it. */
   readonly serviceFingerprint?: string
+  /** Synchronous validity of the same owner epoch and unexpired lease, without catalog refresh. */
+  current?(): boolean
   validate(): Promise<boolean>
   dispose(): Promise<void>
 }
@@ -98,6 +100,12 @@ export class RemoteTerminalProviderClient {
   }
   catalog = async () => this.#providers
   owns = (providerId: string) => this.#known.has(providerId)
+  matchesOwner = (owner: NonNullable<ExistingTerminalProviderSource['expectedOwner']>) => {
+    const pinned = this.#verifiedOwner
+    return !this.#closed && !this.#suspended && this.#state === 'available' && !!pinned
+      && pinned.pid === owner.pid && pinned.processStartedAt === owner.processStartedAt
+      && pinned.generation === owner.generation
+  }
   /** A queue must be pinned to an attested owner and current catalog, not a lease ID. */
   queueOwner = (selection: { providerId: string; model: string }) => {
     const pinned = this.#verifiedOwner
@@ -155,6 +163,9 @@ export class RemoteTerminalProviderClient {
               : {}),
             models: Object.freeze(provider.models.map(model => {
               if (!model.id || models.has(model.id)) throw new Error('Invalid remote model')
+              if (model.supportsImageInput !== undefined && typeof model.supportsImageInput !== 'boolean') {
+                throw new Error('Invalid remote image capability')
+              }
               models.add(model.id)
               const reasoningCapabilities = parseModelReasoningCapabilities(model.reasoningCapabilities)
               return Object.freeze({
@@ -163,6 +174,9 @@ export class RemoteTerminalProviderClient {
                 aliases: Object.freeze([]),
                 ...(reasoningCapabilities === undefined ? {} : { reasoningCapabilities }),
                 ...(typeof model.supportsFastMode === 'boolean' ? { supportsFastMode: model.supportsFastMode } : {}),
+                ...(typeof model.supportsImageInput === 'boolean'
+                  ? { supportsImageInput: model.supportsImageInput }
+                  : {}),
               })
             })),
           })
@@ -313,6 +327,7 @@ export class RemoteTerminalProviderClient {
       const provider = verifiedProvider(result.provider)
       let expires = now() + 60_000
       let retired = false
+      const current = () => !retired && !this.#closed && !this.#suspended && this.#epoch === epoch && expires > now()
       let renewing: Promise<boolean> | undefined
       const renew = (): Promise<boolean> => {
         if (renewing) return renewing
@@ -348,6 +363,7 @@ export class RemoteTerminalProviderClient {
       timer.unref()
       lease = {
         provider,
+        current,
         // The original authority checks its actual service generation on every renew.
         serviceGeneration: `remote-${result.leaseId}`,
         ...(/^[0-9a-f]{64}$/u.test(result.serviceFingerprint ?? '')

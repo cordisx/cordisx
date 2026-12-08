@@ -1,3 +1,4 @@
+import { isRendererBundleSource, type StandaloneRendererSource } from '../launcher/standalone-renderer-source.js'
 import { randomBytes } from 'node:crypto'
 import { isDeepStrictEqual } from 'node:util'
 import {
@@ -14,7 +15,7 @@ import { ManagerManagedServiceUIGate } from './manager-managed-service-ui-gate.j
 import { reserveManagerManagedServiceUITransition } from './manager-managed-service-ui-transition.js'
 import {
   findManagedServiceUIStage,
-  type ManagedServiceUIAlias,
+  type ManagedServiceUIAlias as Alias,
   ManagerManagedServiceUIStage,
 } from './manager-managed-service-ui-stage.js'
 import { ManagerManagedServiceAccounts } from './manager-managed-service-accounts.js'
@@ -57,7 +58,6 @@ export interface ManagerManagedServiceUICapability {
 }
 
 interface OwnerCapability extends ManagerManagedServiceUICapability {}
-interface Alias extends ManagedServiceUIAlias {}
 interface Session {
   readonly context: ManagerRendererChannelContext
   fence: number
@@ -979,9 +979,9 @@ export function createManagerManagedServiceUIBridge(input: {
       return retirements.get(rendererId) ?? Promise.resolve(true)
     },
     /** Check the owner-built renderer source before any bytes reach a browser. */
-    assertBundleSafe(context: ManagerRendererChannelContext, source: string): void {
+    assertBundleSafe(context: ManagerRendererChannelContext, source: string | StandaloneRendererSource): void {
       const session = sessions.get(context.rendererId)
-      if (!gate.open || !session || typeof source !== 'string') throw unavailable()
+      if (!gate.open || !session || !isRendererBundleSource(source)) throw unavailable()
       assertCurrent(session, context)
       if (session.capabilities.some(owner => source.includes(owner.token))) throw unavailable()
       assertCurrent(session, context)

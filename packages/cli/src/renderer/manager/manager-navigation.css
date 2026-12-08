@@ -1,6 +1,12 @@
 .cxr-root {
   --cx-page-inset: 22px;
+  --cx-column-inset: 12px;
   --cx-content-inset: var(--cx-page-inset);
+  --cx-header-padding-block: 10px;
+  --cx-header-control-size: 32px;
+  --cx-header-height: calc(
+    var(--cx-header-control-size) + 2 * var(--cx-header-padding-block) + 1px
+  );
   --cx-search-outset: 0px;
   --cx-control-icon-size: 16px;
   --cx-control-gap: 8px;
@@ -260,7 +266,7 @@ nav[data-app-navigation-rail="true"]
   gap: 4px;
   padding: 4px 0 0;
 }
-.cxr-nav-title {
+.cxr-nav-header > .cxr-nav-title {
   margin: 0 8px;
   color: var(--color-text-primary-surface, var(--cx-text, #edf0f4));
   font-size: 17px;

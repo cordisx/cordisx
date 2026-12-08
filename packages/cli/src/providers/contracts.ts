@@ -41,6 +41,7 @@ export interface CliProxyProviderConfig {
 export interface LocalCodexProviderConfig {
   readonly id: string
   readonly kind: 'local-codex'
+  readonly remoteWorkspace?: import('./ssh-workspace-config.js').SshWorkspace
   readonly displayName: string
   /** App-server provider id. This remains private to the Node adapter. */
   readonly sourceProviderId: string
@@ -52,11 +53,15 @@ export interface LocalCodexProviderConfig {
 }
 
 export interface LocalPlatformRuntimeConfig {
-  readonly id: 'agy-local'
-  readonly displayName: 'AGY'
+  readonly id: string
+  readonly displayName: string
   readonly kind: 'local-acp'
   readonly enabled: true
   readonly stateDirectory: string
+  /** Omitted only for the built-in AGY account. */
+  readonly runtime?: 'dsh' | 'claude-code' | 'agy'
+  readonly serviceId?: string
+  readonly configPath?: string
 }
 export type CodexProviderConfig = CliProxyProviderConfig | LocalCodexProviderConfig | LocalPlatformRuntimeConfig
 
@@ -78,6 +83,7 @@ export interface ProviderConnection {
   readonly providerId: string
   readonly generation: string
   status(): ProviderConnectionStatus
+  readonly reviewedExecution?: import('../session-execution-review.js').SessionExecutionReviewer
   reviewMcpCatalog?(): Promise<
     CordisXPlatformResult<readonly import('../platform-creation-settings.js').HostMcpReviewEntry[]>
   >
@@ -92,7 +98,7 @@ export interface ProviderConnection {
   createSession(input: {
     readonly model: CordisXPlatformModelRef
     readonly cwd: string
-    readonly settings?: import('../platform-creation-settings.js').CordisXCreationSettingsV1
+    readonly settings?: import('../platform-creation-settings.js').CordisXCreationSettings
     /** Host-private AgentLoop projection; never accepted by ctx.platform. */
     readonly developerInstructions?: string
     readonly effort?: 'low' | 'medium' | 'high' | 'xhigh'
@@ -107,7 +113,10 @@ export interface ProviderConnection {
     input: CordisXTaskControlInput,
     beforeEffect?: () => boolean,
   ): Promise<CordisXPlatformResult<CordisXTaskControlOutcome>>
+  readonly acceptsTurnFiles?: true
+  readonly acceptsSteerFiles?: true
   submitTurn(input: {
+    readonly files?: import('../platform-turn-files.js').PlatformTurnFilesV1
     readonly session: CordisXPlatformSessionRef
     readonly message: string
     readonly operationId?: string

@@ -230,17 +230,41 @@ it.skipIf(chrome === undefined)(
       }).toBe(true)
       await expect.poll(() => releaseFirstEntry !== undefined).toBe(true)
       expect(await first.evaluate("document.body.textContent.includes('正在连接 CordisX')")).toBe(false)
-      expect(
-        await first.evaluate("document.querySelector('[data-cordisx-manager-startup] input[type=search]')?.disabled"),
-      )
-        .toBe(true)
-      await first.evaluate("document.querySelector('[data-cordisx-manager-startup] [data-tab=model-services]').click()")
-      await expect.poll(() => first.evaluate("document.querySelector('.cxr-heading')?.textContent"))
-        .toBe('模型服务')
-      expect(
-        await first.evaluate("document.querySelector('[data-cordisx-manager-startup] input[type=search]')?.disabled"),
-      )
-        .toBe(true)
+      const readStartupState = () =>
+        first.evaluate(`(() => {
+          const root = document.querySelector('[data-cordisx-manager-startup]')
+          const sidebar = root?.querySelector('nav[aria-label="设置"]')
+          const page = root?.querySelector('[data-manager-starting-page]')
+          return {
+            sidebarHeading: root?.querySelector('.cxr-sidebar .cxr-heading')?.textContent ?? null,
+            mainHeading: root?.querySelector('.cxr-main > .cxr-header .cxr-heading')?.textContent ?? null,
+            activeTab: sidebar?.querySelector('[aria-current="page"]')?.getAttribute('data-tab') ?? null,
+            startingPage: page?.getAttribute('data-manager-starting-page') ?? null,
+            searchDisabled: page?.querySelector('input[type=search]')?.disabled ?? null,
+            starting: Boolean(root?.querySelector('[data-manager-starting]')),
+          }
+        })()`)
+      expect(await readStartupState()).toEqual({
+        sidebarHeading: '设置',
+        mainHeading: '插件',
+        activeTab: 'plugins',
+        startingPage: 'plugins',
+        searchDisabled: true,
+        starting: true,
+      })
+      await first.evaluate(`
+        document
+          .querySelector('[data-cordisx-manager-startup] nav[aria-label="设置"] [data-tab="model-services"]')
+          .click()
+      `)
+      await expect.poll(readStartupState).toEqual({
+        sidebarHeading: '设置',
+        mainHeading: '模型服务',
+        activeTab: 'model-services',
+        startingPage: 'model-services',
+        searchDisabled: true,
+        starting: true,
+      })
       expect(events.some(event => event.path === '/api/renderer/open')).toBe(false)
       releaseFirstEntry!()
       await expect.poll(

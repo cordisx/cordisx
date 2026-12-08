@@ -32,6 +32,17 @@ export function nativeChunkPaths(source: string): readonly string[] {
       const value = literal(expression)
       if (typeof value === 'string' || typeof value === 'number') return value
       if (expression.type === 'Identifier' && expression.name === parameter) return key
+      if (expression.type === 'TemplateLiteral') {
+        let path = expression.quasis[0].value.cooked
+        if (typeof path !== 'string') return undefined
+        for (const [index, part] of expression.expressions.entries()) {
+          const value = evaluate(part, key)
+          const suffix = expression.quasis[index + 1].value.cooked
+          if (value === undefined || typeof suffix !== 'string') return undefined
+          path += String(value) + suffix
+        }
+        return path
+      }
       if (expression.type === 'BinaryExpression' && expression.operator === '+') {
         const left = evaluate(expression.left, key)
         const right = evaluate(expression.right, key)

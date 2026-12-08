@@ -33,6 +33,29 @@ it('projects only admitted gateway models into DSH without changing the saved co
   expect(dispose).toHaveBeenCalledOnce()
 })
 
+it('keeps additional admitted gateway headers inside the transient worker configuration', async () => {
+  const config = createDefaultHomeConfig()
+  const dispose = vi.fn()
+  const projected = await channelManagedExternalServices({
+    config,
+    runtime: 'dsh',
+    selections: [{ providerId: 'managed', model: 'model' }],
+    managed: () => true,
+    connect: async () => ({
+      baseUrl: 'https://fixture.example/v1',
+      headers: { authorization: 'Bearer fixture-key', extra: 'private-header' },
+      protocols: ['openai-responses'],
+      dispose,
+    }),
+  })
+  expect(config.providers).toEqual([])
+  expect(projected.config.providers).toMatchObject([{
+    runtimeOptions: { codex: { http_headers: { extra: 'private-header' } } },
+  }])
+  projected.dispose()
+  expect(dispose).toHaveBeenCalledOnce()
+})
+
 it('does not project unauthorized runtimes or arbitrary non-bearer connection headers', async () => {
   const config = createDefaultHomeConfig()
   const dispose = vi.fn()

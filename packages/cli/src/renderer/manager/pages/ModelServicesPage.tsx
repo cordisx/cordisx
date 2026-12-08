@@ -40,10 +40,11 @@ const empty: ModelProviderSnapshot = { providers: [], entries: [], loading: fals
 const noop = () => () => {}
 const emptyCatalog: CatalogClientState = { epoch: '', sequence: 0, views: [], connected: false, loading: false }
 
-export function ModelServicesPage({ registry, locale, onCreate, onSecondaryPageChange }: {
+export function ModelServicesPage({ registry, locale, onCreate, onOpenExecution, onSecondaryPageChange }: {
   readonly registry: ModelProviderRegistry | undefined
   readonly locale: string
   readonly onCreate?: (() => void) | undefined
+  readonly onOpenExecution?: (() => void) | undefined
   readonly onSecondaryPageChange?: (page: ModelServicesSecondaryPage | undefined) => void
 }) {
   const state = useSyncExternalStore(registry?.subscribe ?? noop, registry?.snapshot ?? (() => empty))
@@ -166,6 +167,16 @@ export function ModelServicesPage({ registry, locale, onCreate, onSecondaryPageC
                 copy={value => t(`catalog.${value}`)}
                 onChange={setFilters}
               />
+              {onOpenExecution
+                ? (
+                  <IconButton
+                    tag="button"
+                    icon="turns-control"
+                    label={locale.startsWith('zh') ? '执行配置与审批' : 'Execution settings and approvals'}
+                    onClick={onOpenExecution}
+                  />
+                )
+                : null}
               {catalog.canCreateConnection && client && onCreate
                 ? (
                   <IconButton

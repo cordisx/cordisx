@@ -1,7 +1,7 @@
 import type { ChannelManagerActionResult } from '../launcher/channel-manager-api.js'
 import { consumeExecutionDefaultsClick } from './execution-defaults-review.js'
 import { consumeRuntimeApprovalClick, runtimeApprovalPanelCurrent } from './runtime-approval-review.js'
-import type { RuntimeApprovalAction } from '../runtime-approval-proof.js'
+import { type RuntimeApprovalAction, runtimeReviewWrite } from '../runtime-approval-proof.js'
 import type { ChannelTaskDefaultsAction } from '../channel-task-defaults-proof.js'
 import { channelTaskDefaultsPanelCurrent, consumeChannelTaskDefaultsSubmit } from './channel-task-defaults-review.js'
 
@@ -134,20 +134,21 @@ export class BrowserChannelActionsBridge {
   ): Promise<ChannelManagerActionResult> {
     const sign = approvalSigners.get(this)
     if (
-      !sign || !runtimeApprovalPanelCurrent(handle)
-      || operation.kind === 'answer' && !consumeRuntimeApprovalClick(handle, event, operation)
+      !sign || !runtimeApprovalPanelCurrent(handle, operation)
+      || runtimeReviewWrite(operation) && !consumeRuntimeApprovalClick(handle, event, operation)
     ) throw new Error('RUNTIME_APPROVAL_UNAVAILABLE')
     return await this.request('runtime-approvals', { operation }, async id => {
       const proof = await sign(id, operation)
-      if (!runtimeApprovalPanelCurrent(handle)) throw new Error('RUNTIME_APPROVAL_UNAVAILABLE')
+      if (!runtimeApprovalPanelCurrent(handle, operation)) throw new Error('RUNTIME_APPROVAL_UNAVAILABLE')
       return proof
-    })
+    }, operation.kind === 'start-session-continuation-v1' ? 45_000 : undefined)
   }
 
   private async request(
     action: string,
     input: Record<string, unknown>,
     sign?: (requestId: string) => Promise<unknown>,
+    timeout?: number,
   ): Promise<ChannelManagerActionResult> {
     const binding = globalThis[BINDING]
     if (typeof binding !== 'function') throw new Error('channel-action-unavailable')
@@ -161,11 +162,11 @@ export class BrowserChannelActionsBridge {
           this.pending.delete(requestId)
           reject(new Error('channel-action-timeout'))
         },
-        this.standalone && (action === 'enable' || action === 'disable' || action === 'reconnect')
+        timeout ?? (this.standalone && (action === 'enable' || action === 'disable' || action === 'reconnect')
           ? 75_000
           : action === 'channel-task-defaults'
           ? 45_000
-          : 5_000,
+          : 5_000),
       )
       this.pending.set(requestId, { resolve, reject, timer })
       try {

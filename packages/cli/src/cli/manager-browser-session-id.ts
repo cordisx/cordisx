@@ -98,13 +98,24 @@ export class ManagerBrowserSessionTombstones {
     ids.add(id)
   }
 
-  canOpen(gateway: ManagerRendererGatewayProof, id: string): boolean {
+  openFailure(gateway: ManagerRendererGatewayProof, id: string) {
     const value = parse(gateway, id)
-    if (value.kind === 'invalid') return false
-    if (value.kind === 'legacy') return !this.legacy.has(id) && this.legacy.size < legacyLimit
+    if (value.kind === 'invalid') return 'browser-identity-invalid'
+    if (value.kind === 'legacy') {
+      if (this.legacy.has(id)) return 'browser-identity-used'
+      if (this.legacy.size >= legacyLimit) return 'legacy-tombstone-capacity'
+      return undefined
+    }
     const now = this.currentTime()
-    return now >= this.blockedUntil && value.issued <= now + futureSkewSeconds && value.expires > now
-      && !this.timed.has(id) && this.timed.size < this.limit
+    if (value.issued > now + futureSkewSeconds || value.expires <= now) return 'browser-identity-expired-or-future'
+    if (this.timed.has(id)) return 'browser-identity-used'
+    if (now < this.blockedUntil) return 'revocation-window-fenced'
+    if (this.timed.size >= this.limit) return 'timed-tombstone-capacity'
+    return undefined
+  }
+
+  canOpen(gateway: ManagerRendererGatewayProof, id: string): boolean {
+    return this.openFailure(gateway, id) === undefined
   }
 
   /** Called synchronously after the last admission check. */

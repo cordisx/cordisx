@@ -2,11 +2,43 @@ import type { CordisXExactProviderAdapter } from '../renderer/platform.js'
 import type { ProviderAdapterRegistry } from '../renderer/provider-registry.js'
 import type { ProviderConnection } from './contracts.js'
 
+export async function dispatchProviderTurn(
+  connection: ProviderConnection,
+  input: Parameters<ProviderConnection['submitTurn']>[0],
+  beforeEffect?: () => boolean,
+): ReturnType<ProviderConnection['submitTurn']> {
+  if (input.files !== undefined && !connection.acceptsTurnFiles) {
+    return {
+      ok: false,
+      error: {
+        code: 'adapter-read-only',
+        message: 'This provider cannot submit files',
+        ...(input.files.items.some(item => item.mediaType.startsWith('image/'))
+          ? { fileInput: { kind: 'image', reason: 'unsupported', dispatch: 'not-dispatched' } as const }
+          : {}),
+      },
+    }
+  }
+  return await connection.submitTurn(input, beforeEffect)
+}
+
+export async function dispatchProviderControl(
+  connection: ProviderConnection,
+  input: Parameters<ProviderConnection['controlTurn']>[0],
+  beforeEffect?: () => boolean,
+): ReturnType<ProviderConnection['controlTurn']> {
+  if (input.action === 'steer' && input.files && !connection.acceptsSteerFiles) {
+    return { ok: false, error: { code: 'adapter-read-only', message: 'This provider cannot steer with files' } }
+  }
+  return await connection.controlTurn(input, beforeEffect)
+}
+
 export function exactProviderAdapter(
   providerId: string,
   connection: ProviderConnection,
 ): CordisXExactProviderAdapter {
   return {
+    ...(connection.reviewedExecution ? { reviewedExecution: connection.reviewedExecution.bind(connection) } : {}),
     ...(connection.reviewMcpCatalog ? { reviewMcpCatalog: async () => await connection.reviewMcpCatalog!() } : {}),
     listModels: async () => {
       const result = await connection.listModels()
@@ -30,8 +62,10 @@ export function exactProviderAdapter(
           ? await connection.configureModel(input, fence?.isCurrent)
           : { ok: false, error: { code: 'invalid-request', message: 'Unsupported model change' } }
         : await connection.controlSession(input, fence?.isCurrent),
-    submitTurn: async (input, fence) => await connection.submitTurn(input, fence?.isCurrent),
-    controlTurn: async (input, fence) => await connection.controlTurn(input, fence?.isCurrent),
+    ...(connection.acceptsTurnFiles ? { acceptsTurnFiles: true } : {}),
+    ...(connection.acceptsSteerFiles ? { acceptsSteerFiles: true } : {}),
+    submitTurn: async (input, fence) => await dispatchProviderTurn(connection, input, fence?.isCurrent),
+    controlTurn: async (input, fence) => await dispatchProviderControl(connection, input, fence?.isCurrent),
   }
 }
 

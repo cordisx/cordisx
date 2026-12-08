@@ -53,6 +53,52 @@ function malformed(value: unknown): ManagedNativeProviderPublicationInputV1 {
 }
 
 describe('managed native provider publications', () => {
+  it('binds explicit image capability to the canonical digest and leaves omission unknown', async () => {
+    const base = catalog()
+    const make = (value: unknown, include = true) => {
+      const routes = base.routes.map((route, index) =>
+        index === 0 && include ? { ...route, supportsImageInput: value } : route
+      )
+      const tuples = [...routes].sort((a, b) =>
+        Buffer.compare(
+          Buffer.from(JSON.stringify([a.alias, a.gatewayModelId])),
+          Buffer.from(JSON.stringify([b.alias, b.gatewayModelId])),
+        )
+      ).map(route =>
+        'supportsImageInput' in route
+          ? [route.alias, route.gatewayModelId, null, null, route.supportsImageInput]
+          : [route.alias, route.gatewayModelId]
+      )
+      const digest = `sha256:${
+        createHash('sha256').update(JSON.stringify([base.generation, base.defaultAlias, tuples])).digest('hex')
+      }`
+      return { providerId: 'synthetic', compositionOrigin: 'api', catalog: { ...base, routes, digest } }
+    }
+    const results = [true, false, undefined].map(value => {
+      const publications = new ManagedNativeProviderPublications()
+      const input = make(value, value !== undefined)
+      const result = publications.publish(record(), malformed(input))
+      expect(result.status).toBe('accepted')
+      return { input, projection: publications.resolve('synthetic')?.projection }
+    })
+    expect(results[0]?.projection?.catalog.routes[0]).toMatchObject({ supportsImageInput: true })
+    expect(results[1]?.projection?.catalog.routes[0]).toMatchObject({ supportsImageInput: false })
+    expect(results[2]?.projection?.catalog.routes[0]).not.toHaveProperty('supportsImageInput')
+    expect(new Set(results.map(result => result.input.catalog.digest)).size).toBe(3)
+    for (const value of [null, 'true', 1, []]) {
+      expect(new ManagedNativeProviderPublications().publish(record(), malformed(make(value)))).toMatchObject({
+        status: 'rejected',
+        diagnostic: { code: 'invalid-catalog' },
+      })
+    }
+    const stale = make(true)
+    stale.catalog.routes[0] = { ...stale.catalog.routes[0]!, supportsImageInput: false }
+    expect(new ManagedNativeProviderPublications().publish(record(), malformed(stale))).toMatchObject({
+      status: 'rejected',
+      diagnostic: { code: 'invalid-catalog' },
+    })
+  })
+
   it('validates context windows, fences changes by digest, and keeps missing windows unknown', async () => {
     const base = catalog()
     const make = (window: unknown, includeReasoning = false) => {

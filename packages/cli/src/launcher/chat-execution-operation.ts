@@ -36,6 +36,7 @@ export async function chatExecutionOperation(
   if (isChannelExternalSession(sessionId)) throw new Error('EXECUTION_SETTINGS_UNSUPPORTED_RUNTIME')
   if (!await native?.exists(sessionId)) throw new Error('SESSION_NOT_FOUND')
   if (operation === 'execution-settings') {
+    await preferences.refresh()
     return { status: 'ok', settings: preferences.read('local', sessionId) ?? null }
   }
   return {

@@ -21,7 +21,13 @@ export const MANAGER_NAVIGATION_COPY = {
   'manager.nav.search-placeholder': { en: 'Search pages', 'zh-CN': '搜索页面' },
   'manager.nav.search-clear': { en: 'Clear search', 'zh-CN': '清除搜索' },
   'manager.nav.search-empty': { en: 'No matching pages', 'zh-CN': '没有匹配的页面' },
+  'manager.nav.collapse': { en: 'Collapse navigation', 'zh-CN': '收起导航栏' },
+  'manager.nav.expand': { en: 'Expand navigation', 'zh-CN': '展开导航栏' },
   'manager.back': { en: 'Back', 'zh-CN': '返回' },
+  'manager.route.unavailable': {
+    en: 'This address is unavailable. Select a page from the sidebar.',
+    'zh-CN': '无法打开此地址。可以从侧栏选择可用页面。',
+  },
   'manager.content.loading': { en: 'Loading page…', 'zh-CN': '正在加载页面…' },
   'manager.content.failed': { en: 'This page could not be loaded.', 'zh-CN': '无法加载此页面。' },
   'manager.collection.filters': { en: 'Filters', 'zh-CN': '筛选' },

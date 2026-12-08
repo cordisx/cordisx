@@ -30,7 +30,17 @@ export class BrowserPlatformTasksBridge {
   }
 
   async run<Value>(
-    operation: 'models' | 'list' | 'read' | 'create' | 'control-task' | 'submit' | 'control-turn',
+    operation:
+      | 'continuation-preview'
+      | 'continuation-reconcile'
+      | 'models'
+      | 'runtime-targets'
+      | 'list'
+      | 'read'
+      | 'create'
+      | 'control-task'
+      | 'submit'
+      | 'control-turn',
     token: string,
     authorizationRequestId: string,
     input: unknown,

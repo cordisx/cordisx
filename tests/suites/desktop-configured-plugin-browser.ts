@@ -98,7 +98,7 @@ export function desktopConfiguredPolicies(profileId: string, plugins: readonly C
 
 export async function verifyDesktopConfiguredNavigation(page: CdpClient) {
   await vi.waitFor(async () => {
-    expect(await page.evaluate('Boolean(document.querySelector("[data-settings-navigation-item^=configured-public]"))'))
+    expect(await page.evaluate('Boolean(document.querySelector("[data-application-id^=configured-public]"))'))
       .toBe(true)
   }, { timeout: 20_000 })
 }
@@ -132,17 +132,17 @@ export async function verifyDesktopConfiguredPlugins(
     expect(projection).not.toContain(fixture.privatePlugin.source)
     expect(projection).not.toContain(fixture.provedPlugin.source)
     expect(await page.evaluate('typeof globalThis.__unsupportedInstalledLoaded')).toBe('undefined')
-    await page.evaluate('document.querySelector("[data-settings-navigation-item^=configured-public]").click()')
+    await page.evaluate('document.querySelector("[data-application-id^=configured-public]").click()')
     await vi.waitFor(async () => {
       expect(await page.evaluate('document.body.textContent.includes("Configured fixture page")')).toBe(true)
     }, { timeout: 15_000 })
     await vi.waitFor(async () => {
       expect(
-        await page.evaluate('Boolean(document.querySelector("[data-settings-navigation-item^=configured-proved]"))'),
+        await page.evaluate('Boolean(document.querySelector("[data-application-id^=configured-proved]"))'),
       )
         .toBe(true)
     }, { timeout: 20_000 })
-    await page.evaluate('document.querySelector("[data-settings-navigation-item^=configured-proved]").click()')
+    await page.evaluate('document.querySelector("[data-application-id^=configured-proved]").click()')
     await vi.waitFor(async () => {
       expect(
         await page.evaluate(

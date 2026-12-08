@@ -32,7 +32,7 @@ describe('native model provider startup and submission', () => {
       expect(transport.getSnapshot()).toMatchObject({
         modelProvider: current.modelProvider,
         model: current.model,
-        submissionError: 'provider-switch-unsupported',
+        submissionError: 'CX-SEND-SWITCH',
         pendingProviderId: 'provider-b',
       })
       expect(selectModel).not.toHaveBeenCalled()
@@ -110,7 +110,7 @@ describe('native model provider startup and submission', () => {
       })
       await settle()
     }
-    expect(selectModel).toHaveBeenCalledTimes(1)
+    expect(selectModel).not.toHaveBeenCalled()
     expect(state.beginTurn()).toEqual([])
     expect(await transport.select({ providerId: 'provider-b', model: 'model-b' })).toBe('accepted')
     expect(state.beginTurn()).toEqual([{

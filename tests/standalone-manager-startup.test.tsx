@@ -42,7 +42,7 @@ it('shows navigable Host chrome before admission and preserves the selected page
     expect(live.hidden).toBe(true)
     await fixture.click('[data-cordisx-manager-startup] [data-tab=model-services]')
     starting().querySelector<HTMLElement>('[data-tab=model-services]')!.focus()
-    expect(starting().querySelector('.cxr-heading')?.textContent).toContain('模型服务')
+    expect(starting().querySelector('.cxr-main > .cxr-header .cxr-heading')?.textContent).toContain('模型服务')
     expect(startingSearch()?.getAttribute('aria-label')).toBe(modelProviderCopy('zh-CN').search)
     expect(startingSearch()?.disabled).toBe(true)
     expect(starting().textContent).not.toContain('没有模型服务')
@@ -55,7 +55,7 @@ it('shows navigable Host chrome before admission and preserves the selected page
     expect(live.hidden).toBe(false)
     expect(live.querySelector('[data-tab=model-services]')?.getAttribute('aria-current')).toBe('page')
     expect(fixture.document.activeElement).toBe(live.querySelector('[data-tab=model-services]'))
-    expect(live.querySelector('.cxr-heading')?.textContent).toContain('Model services')
+    expect(live.querySelector('.cxr-main > .cxr-header .cxr-heading')?.textContent).toContain('Model services')
   } finally {
     await act(async () => {
       disposeManager?.()
@@ -176,7 +176,7 @@ it.each(
     await act(async () => {
       startup = createStandaloneStartup(fixture.document)
     })
-    const heading = fixture.element('[data-cordisx-manager-startup] .cxr-heading')
+    const heading = fixture.element('[data-cordisx-manager-startup] .cxr-main > .cxr-header .cxr-heading')
     expect(heading.textContent).toContain(label)
     expect(heading.textContent).not.toContain(identifier)
     await act(async () => {

@@ -1,3 +1,8 @@
+import { VisibleContinuationSessions } from './service-continuation-events.js'
+import { permittedTaskBindingSize } from '../platform-turn-files.js'
+import { webContinuationAccess, webContinuationPrincipal } from './service-reviewed-continuation.js'
+import { prepareContinuationObservation } from './service-continuation-observations.js'
+import { platformObservation } from '../platform-observation.js'
 import { attachmentEqual } from '../launcher/renderer-lifecycle-peer.js'
 import { loadStagedPluginPackage } from '../launcher/plugin-package.js'
 import { isPermissionPolicyRecordV2, persistedPermissionRecordKey } from '../permission-persistence.js'
@@ -13,6 +18,7 @@ import type { ServiceRendererBootstrap } from './service-renderer-bootstrap.js'
 import type { ServiceRendererDocuments } from './service-renderer-documents.js'
 import { runtimeGrantPolicyRevision } from './service-renderer-runtime-grants.js'
 import { captureServiceCertifiedRuntime } from './service-certified-runtime.js'
+import { captureWebDevelopmentRuntime } from './service-web-development-permission.js'
 import type { CoordinatorOptions } from '../launcher/plugin-lifecycle-model.js'
 
 /** Route task operations under the current service-owned plugin policy or one-use grant. */
@@ -25,9 +31,10 @@ export function createServiceRendererTasks(input: {
   readonly loadPackage?: typeof loadStagedPluginPackage
   readonly certifiedPermissionForArtifact?: CoordinatorOptions['certifiedPermissionForArtifact']
 }): ManagerRendererChannel {
+  const peerCatalog = new VisibleContinuationSessions()
   return {
     prepare(payload, context) {
-      if (typeof payload !== 'string' || Buffer.byteLength(payload) > 256 * 1024) {
+      if (typeof payload !== 'string' || !permittedTaskBindingSize(payload, Buffer.byteLength(payload), 256 * 1024)) {
         throw new Error('renderer-tasks-unavailable')
       }
       const raw: unknown = JSON.parse(payload)
@@ -44,11 +51,23 @@ export function createServiceRendererTasks(input: {
         || !/^[A-Za-z0-9-]{1,96}$/u.test(value.authorizationRequestId)
         || !value.input || typeof value.input !== 'object' || Array.isArray(value.input)
       ) throw new Error('renderer-tasks-unavailable')
+      if (value.operation === 'continuation-preview' || value.operation === 'continuation-reconcile') {
+        return prepareContinuationObservation(
+          input,
+          context,
+          value.operation,
+          value.token,
+          value.requestId,
+          value.authorizationRequestId,
+          value.input,
+        )
+      }
       const request = parseServiceTaskRequest(value.operation, value.input)
       const initial = context.admitted !== true
       if (initial && request.kind !== 'list') throw new Error('renderer-tasks-unavailable')
       const requestId = value.requestId
       const authorizationRequestId = value.authorizationRequestId
+      const visibilityKey = value.token
       const principal = input.documents.principal(context, value.token, initial ? { initialRead: true } : {})
       if (principal.kind === 'candidate' && request.kind !== 'list') throw new Error('renderer-tasks-unavailable')
       const initialRead = initial
@@ -72,24 +91,34 @@ export function createServiceRendererTasks(input: {
       const digest = principal.kind === 'candidate' ? principal.digest : evidence!.digest
       const version = principal.kind === 'candidate' ? principal.version : evidence!.artifact.version
       return {
-        // Candidate catalog reads are fenced by the lifecycle transaction and cannot dispatch effects.
-        mode: principal.kind === 'candidate' ? 'read' : 'write',
+        // The one-use decision below is consumed at most once even if a reader disconnects.
+        mode: platformObservation('platform-tasks', request.kind) ? 'read' : 'write',
+        ...(principal.kind === 'candidate' ? {} : { requiresIdleMutationFence: true as const }),
         channelConfigurationIndependent: true,
         dispatch: async () => {
           let effectDispatched = false
           try {
             if (initialRead && !await initialRead.verifyCurrent()) throw new Error('renderer-tasks-unavailable')
-            const staged = await (input.loadPackage ?? loadStagedPluginPackage)(input.homeDir, digest)
+            const development = evidence?.development
+            const staged = development
+              ? undefined
+              : await (input.loadPackage ?? loadStagedPluginPackage)(input.homeDir, digest)
+            const source = development?.candidate.build.identitySource ?? staged?.identitySource
+            const manifest = development?.candidate.build.manifest ?? staged?.manifest.runtimeManifest
+            const actualDigest = development?.candidate.build.digest ?? staged?.digest
+            const actualId = development?.candidate.build.id ?? staged?.manifest.id
+            const actualVersion = development?.candidate.build.version ?? staged?.manifest.version
+            const integrity = development?.candidate.build.digest ?? staged?.artifactIntegrity ?? staged?.digest
             if (
-              !current() || staged.digest !== digest || staged.identitySource !== principal.ownerIdentity.source
-              || staged.manifest.id !== principal.identity.id || staged.manifest.version !== version
-              || evidence && (staged.artifactIntegrity ?? staged.digest) !== evidence.artifact.integrity
+              !current() || !manifest || actualDigest !== digest || source !== principal.ownerIdentity.source
+              || actualId !== principal.identity.id || actualVersion !== version
+              || evidence && integrity !== evidence.artifact.integrity
             ) throw new Error('renderer-tasks-unavailable')
             const record = ownerTaskPolicy({
               request,
               profileId: input.profileId,
               identity: principal.ownerIdentity,
-              manifest: staged.manifest.runtimeManifest,
+              manifest,
             })
             const policies = snapshot.filter(policy =>
               persistedPermissionRecordKey(policy) === persistedPermissionRecordKey(record)
@@ -99,7 +128,7 @@ export function createServiceRendererTasks(input: {
             if (
               policy && (!isPermissionPolicyRecordV2(policy)
                 || !ownerDeclaredRuntimePolicy({
-                  manifest: staged.manifest.runtimeManifest,
+                  manifest,
                   pluginId: principal.identity.id,
                   record: policy,
                 }))
@@ -107,17 +136,43 @@ export function createServiceRendererTasks(input: {
               throw new Error('renderer-tasks-unavailable')
             }
             let certifiedCurrent: (() => Promise<boolean>) | undefined
-            if (policy?.policy !== 'allow-persistent') {
-              if (policy !== undefined && policy.policy !== 'ask') throw new Error('renderer-tasks-unavailable')
-              certifiedCurrent = await captureServiceCertifiedRuntime(staged, input.certifiedPermissionForArtifact)
-              const runtimeGrant = certifiedCurrent === undefined && principal.kind !== 'candidate'
+            let developmentCurrent: (() => Promise<boolean>) | undefined
+            if (policy?.policy !== 'allow-persistent' || development !== undefined) {
+              if (policy !== undefined && !['ask', 'allow-persistent'].includes(policy.policy)) {
+                throw new Error('renderer-tasks-unavailable')
+              }
+              if (development) {
+                developmentCurrent = await captureWebDevelopmentRuntime({
+                  ...development,
+                  context,
+                  principal: {
+                    pluginId: principal.ownerIdentity.id,
+                    source: principal.ownerIdentity.source,
+                    moduleGeneration: principal.moduleGeneration,
+                  },
+                  request,
+                  current,
+                  loadPolicies: async () => {
+                    if (initialRead) {
+                      if (!await initialRead.verifyCurrent()) throw new Error('renderer-tasks-unavailable')
+                      return snapshot
+                    }
+                    return input.bootstrap.permissionAccess.snapshot(context)
+                  },
+                })
+                if (!developmentCurrent) throw new Error('renderer-tasks-unavailable')
+              } else if (staged) {
+                certifiedCurrent = await captureServiceCertifiedRuntime(staged, input.certifiedPermissionForArtifact)
+              }
+              const runtimeGrant = certifiedCurrent === undefined && developmentCurrent === undefined
+                && principal.kind !== 'candidate'
                 && input.bootstrap.permissionAccess.runtimeOnceGrants.consume(context, {
                   requestId: authorizationRequestId,
                   record,
                   moduleGeneration: principal.moduleGeneration,
                   ...(initial ? { initial: true as const } : {}),
                 })
-              const activationGrant = certifiedCurrent !== undefined || runtimeGrant
+              const activationGrant = certifiedCurrent !== undefined || developmentCurrent !== undefined || runtimeGrant
                 || input.bootstrap.permissionAccess.runtimeOnceGrants.consumeActivation({
                   ...(principal.kind === 'candidate' ? { transactionId: principal.transactionId } : {}),
                   record,
@@ -128,11 +183,17 @@ export function createServiceRendererTasks(input: {
                 })
               if (!activationGrant) throw new Error('renderer-tasks-unavailable')
             }
-            if (!current() || certifiedCurrent && !await certifiedCurrent()) {
+            if (
+              !current() || certifiedCurrent && !await certifiedCurrent()
+              || developmentCurrent && !await developmentCurrent()
+            ) {
               throw new Error('renderer-tasks-unavailable')
             }
             const execute = async (platform: Parameters<typeof executeServiceTaskRequest>[0]['platform']) => {
-              if (!current() || certifiedCurrent && !await certifiedCurrent()) {
+              if (
+                !current() || certifiedCurrent && !await certifiedCurrent()
+                || developmentCurrent && !await developmentCurrent()
+              ) {
                 throw new Error('renderer-tasks-unavailable')
               }
               return await executeServiceTaskRequest({
@@ -147,7 +208,7 @@ export function createServiceRendererTasks(input: {
               })
             }
             let result: unknown
-            if (request.kind === 'list' || request.kind === 'models') {
+            if (request.kind === 'list' || request.kind === 'models' || request.kind === 'runtime-targets') {
               result = await execute(input.platform)
             } else {
               if (!input.platform.withExactProviderGeneration) throw new Error('renderer-tasks-unavailable')
@@ -159,8 +220,62 @@ export function createServiceRendererTasks(input: {
                 async adapter => await execute({ ...adapter, listTasks: value => input.platform.listTasks(value) }),
               )
             }
+            // This metadata is issued by the journal owner. A runtime projection cannot attest to a transfer.
+            if (
+              request.kind === 'read' && result && typeof result === 'object' && 'value' in result
+              && result.value && typeof result.value === 'object' && 'continuationEvents' in result.value
+            ) {
+              const { continuationEvents: _untrusted, ...session } = result.value
+              result = { ...result, value: session }
+            }
+            let beforeEvents: unknown
+            if (
+              request.kind === 'read' && current() && input.platform.webContinuation && result
+              && typeof result === 'object' && 'ok' in result && result.ok === true
+            ) {
+              await input.platform.webContinuation.reconnect(
+                request.input.session,
+                () => webContinuationPrincipal(input, context, principal.identity.id).actor,
+                review =>
+                  webContinuationAccess(input, context, principal.identity.id, review.request, { reviewed: review }),
+              ).catch(() => {})
+              if (
+                input.platform.webContinuation.events && 'value' in result && result.value
+                && typeof result.value === 'object'
+              ) {
+                const person = webContinuationPrincipal(input, context, principal.identity.id)
+                const events = await input.platform.webContinuation.events(
+                  {
+                    profileId: context.profileId,
+                    pluginId: person.actor.pluginId,
+                    sourceLocator: person.sourceLocator,
+                  },
+                  request.input.session,
+                  peer => peerCatalog.visible(context.signal, visibilityKey, peer),
+                ).catch(() => undefined)
+                if (!current()) throw new Error('renderer-tasks-unavailable')
+                if (events) {
+                  beforeEvents = result
+                  result = { ...result, value: { ...result.value, continuationEvents: events } }
+                }
+              }
+            }
             if (initialRead && !await initialRead.verifyCurrent()) throw new Error('renderer-tasks-unavailable')
-            if (Buffer.byteLength(JSON.stringify(result)) > 512 * 1024) throw new Error('renderer-tasks-unavailable')
+            if (Buffer.byteLength(JSON.stringify(result)) > 512 * 1024) {
+              if (!beforeEvents || Buffer.byteLength(JSON.stringify(beforeEvents)) > 512 * 1024) {
+                throw new Error('renderer-tasks-unavailable')
+              }
+              result = beforeEvents
+            }
+            if (
+              !initial && input.platform.webContinuation?.events && (request.kind === 'read' || request.kind === 'list')
+            ) {
+              const policyKey = persistedPermissionRecordKey(record)
+              const policyCurrent = input.bootstrap.permissionAccess.runtimeOnceGrants.observePolicyKey(policyKey)
+              if (current()) {
+                peerCatalog.rememberResult(context.signal, visibilityKey, request.kind, result, policyCurrent)
+              }
+            }
             return { requestId, ok: true, value: result }
           } catch {
             return {

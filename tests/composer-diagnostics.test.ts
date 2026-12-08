@@ -76,6 +76,62 @@ it('journals only allowlisted timing fields even when launcher stdout is discard
     }],
   })
   expect(emit).toHaveBeenCalledTimes(4)
+  receive({
+    args: [{ value: SEND_DIAGNOSTIC_CHANNEL }, {
+      value: JSON.stringify({
+        phase: 'queue-bind-payload-digest',
+        state: 'failed',
+        elapsedMs: 4,
+        method: 'turn/steer',
+        threadRef: 'b'.repeat(20),
+        requestRef: 'b'.repeat(36),
+        digest: 'PRIVATE_DIGEST',
+      }),
+    }],
+  })
+  expect(emit.mock.lastCall?.[0]).toMatchObject({ phase: 'queue-bind-payload-digest', state: 'failed' })
+  expect(JSON.stringify(emit.mock.lastCall?.[0])).not.toContain('PRIVATE_DIGEST')
+  for (const reason of ['CX-SEND-INTENT', 'private body']) {
+    receive({
+      args: [{ value: SEND_DIAGNOSTIC_CHANNEL }, {
+        value: JSON.stringify({
+          phase: 'submission-refusal',
+          state: 'failed',
+          elapsedMs: 8,
+          method: 'unknown',
+          threadRef: 'b'.repeat(20),
+          requestRef: 'b'.repeat(36),
+          reason,
+          outcome: reason === 'CX-SEND-INTENT' ? 'prompt-override' : 'private source',
+        }),
+      }],
+    })
+    const event = emit.mock.lastCall?.[0]
+    expect(event.outcome).toBe(reason === 'CX-SEND-INTENT' ? 'prompt-override' : undefined)
+    expect(event.reason).toBe(reason === 'CX-SEND-INTENT' ? reason : undefined)
+  }
+  receive({
+    args: [{ value: SEND_DIAGNOSTIC_CHANNEL }, {
+      value: JSON.stringify({
+        phase: 'queue-retry-entry',
+        state: 'ready',
+        elapsedMs: 2,
+        method: 'unknown',
+        threadRef: 'a'.repeat(20),
+        requestRef: 'a'.repeat(36),
+        text: 'PRIVATE_MESSAGE',
+      }),
+    }],
+  })
+  expect(emit).toHaveBeenLastCalledWith({
+    event: 'send-stage',
+    phase: 'queue-retry-entry',
+    state: 'ready',
+    elapsedMs: 2,
+    method: 'unknown',
+    threadRef: 'a'.repeat(20),
+    requestRef: 'a'.repeat(36),
+  })
   dispose()
   expect(close).toHaveBeenCalledOnce()
 })

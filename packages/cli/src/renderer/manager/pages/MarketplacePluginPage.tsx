@@ -15,6 +15,7 @@ import { useMarketplaceSnapshot } from '../model/marketplace-store.js'
 import { useManagerMarketplaceInstaller } from '../model/use-marketplace-installer.js'
 import type { ManagerRouter } from '../model/routes.js'
 import { MarketplaceTrustBadges, marketplaceTrustLabels } from '../components/MarketplaceTrustBadges.js'
+import { MarketplaceIcon } from '../components/MarketplaceIcon.js'
 import { usePluginLifecycleActions } from '../model/use-plugin-lifecycle-actions.js'
 import type { ManagerPluginManagementBinding } from '../model/plugin-management.js'
 import { usePluginManagementActions } from '../model/use-plugin-management-actions.js'
@@ -287,11 +288,7 @@ export function MarketplacePluginPage({
         className="cxr-plugin-identity cxr-marketplace-identity"
         aria-label={[copy.identityLabel, ...trustLabels].join(' · ')}
       >
-        <span className="cxr-card-icon">
-          {plugin.icon === undefined
-            ? projection.name.slice(0, 2).toLocaleUpperCase()
-            : <img src={plugin.icon} alt="" referrerPolicy="no-referrer" />}
-        </span>
+        <MarketplaceIcon icon={plugin.icon} name={projection.name} />
         <span className="cxr-plugin-identity-copy">
           <span className="cxr-marketplace-title-row">
             <strong>{projection.name}</strong>

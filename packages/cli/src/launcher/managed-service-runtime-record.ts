@@ -70,6 +70,7 @@ export interface ManagedServiceRecord {
   readonly definition: ManagedServiceDefinitionV1
   readonly schemas: ManagedServiceSchemaRegistry
   readonly environment: NodeJS.ProcessEnv
+  readonly projectedEnvironment: NodeJS.ProcessEnv
   readonly registrationHandle: `msr_${string}`
   readonly ownerHandle: string
   readonly lifecycle: AbortController

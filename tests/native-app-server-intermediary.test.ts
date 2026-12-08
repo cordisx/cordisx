@@ -265,10 +265,16 @@ describe('native app-server intermediary', () => {
         expect(await h.read()).toBe(frame)
       }
       h.send({
+        id: 'tool-thread',
+        method: 'thread/start',
+        params: { config: { 'cordisx.operation_token': 'allowed-operation-token' } },
+      })
+      expect(JSON.parse(await h.read()).result.thread.id).toBe('created-thread')
+      h.send({
         id: 'tool-turn',
         method: 'turn/start',
         params: {
-          threadId: 'thread',
+          threadId: 'created-thread',
           input: nextInput,
           config: { 'cordisx.operation_token': 'allowed-operation-token' },
         },
@@ -425,6 +431,7 @@ describe('native app-server intermediary', () => {
         operationToken: 'allowed-operation-token',
         requestId: 'managed-request',
         succeeded: false,
+        notDispatched: true,
       })
       h.send({ id: 2, method: 'thread/read', params: {} })
       expect(JSON.parse(await h.read())).toMatchObject({ id: 2, result: { method: 'thread/read' } })

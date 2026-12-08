@@ -252,6 +252,8 @@ export function ChatExecutionForm(props: {
                   : 'Applies to newly created chats.'
                 : readback.application === 'applied'
                 ? zh ? '原生已确认配置。' : 'Native settings confirmed.'
+                : readback.code === 'NATIVE_OBSERVATION_UNCONFIRMED'
+                ? zh ? '原生状态待回读确认。' : 'Native status awaiting readback.'
                 : zh
                 ? '下一 turn 应用；当前待审批请求单独处理。'
                 : 'Applies on the next turn; pending approvals are separate.'}

@@ -34,14 +34,20 @@ export function harness(input: {
   pending?: PendingNativeProviderChange
   now?: () => number
   runtimeValid?: () => boolean
+  strictSnapshots?: boolean
+  captureDraftDocument?: (scope: NativeSubmissionScope) => Promise<number | undefined>
+  revalidateDraftDocument?: (scope: NativeSubmissionScope, origin: number, idle: boolean) => Promise<boolean>
   createdNavigation?: () => number
   prepareConfiguredProvider?: (providerId: string) => Promise<Readonly<Record<string, unknown>>>
   prepareRemoteProvider?:
     import('../../packages/cli/src/launcher/native-submission-controller.js').NativeSubmissionControllerOptions[
       'prepareRemoteProvider'
     ]
+  readManagedIdentity?: (providerId: string, generation: string) => Promise<string | undefined>
+  readThreadProvider?: (threadId: string) => Promise<string | undefined>
   providerSource?: (providerId: string) => 'managed' | 'config' | 'remote' | undefined
   validateSelection?: (selection: { providerId: string; model: string }) => Promise<boolean>
+  validateImageSelection?: (selection: { providerId: string; model: string }) => Promise<boolean>
   logicalTurns?:
     import('../../packages/cli/src/launcher/native-submission-controller.js').NativeSubmissionControllerOptions[
       'logicalTurns'
@@ -118,13 +124,28 @@ export function harness(input: {
     ...(input.logicalTurns === undefined ? {} : { logicalTurns: input.logicalTurns }),
     ...(input.logicalMigration === undefined ? {} : { logicalMigration: input.logicalMigration }),
     selection: {
+      adoptCreated: (source, target, revision, selected) => {
+        const prior = snapshots.get(JSON.stringify(source))
+        if (
+          source.threadId !== undefined || !target.threadId || !prior || prior.revision !== revision
+          || prior.effective.providerId !== selected.providerId || prior.effective.model !== selected.model
+        ) return false
+        snapshots.set(JSON.stringify(target), prior)
+        snapshots.delete(JSON.stringify(source))
+        return true
+      },
       adoptScope: (source, target) => {
         const current = snapshots.get(JSON.stringify(source))
         if (!current) return false
         snapshots.set(JSON.stringify(target), current)
         return true
       },
-      snapshot: requested => snapshots.get(JSON.stringify(requested)) ?? snapshot,
+      snapshot: requested => {
+        const found = snapshots.get(JSON.stringify(requested))
+        if (found) return found
+        if (input.strictSnapshots) throw new Error('Missing exact selection scope')
+        return snapshot
+      },
       commitEffective,
       clearPending,
       ...(input.enableContinuation ? { commitContinuation: () => true } : {}),
@@ -132,6 +153,10 @@ export function harness(input: {
     credentials: { prepare },
     runtime: {
       revalidate: runtimeRevalidate,
+      ...(input.captureDraftDocument === undefined ? {} : { captureDraftDocument: input.captureDraftDocument }),
+      ...(input.revalidateDraftDocument === undefined
+        ? {}
+        : { revalidateDraftDocument: input.revalidateDraftDocument }),
       ...(input.enableContinuation ? { revalidateContinuation: async () => true } : {}),
       resolveCreatedScope: async (draft, threadId) => ({
         ...draft,
@@ -145,7 +170,12 @@ export function harness(input: {
       ? {}
       : { prepareConfiguredProvider: input.prepareConfiguredProvider }),
     ...(input.providerSource === undefined ? {} : { providerSource: input.providerSource }),
+    ...(input.readThreadProvider === undefined ? {} : { readThreadProvider: input.readThreadProvider }),
+    ...(input.readManagedIdentity === undefined
+      ? {}
+      : { readManagedIdentity: input.readManagedIdentity }),
     ...(input.validateSelection === undefined ? {} : { validateSelection: input.validateSelection }),
+    ...(input.validateImageSelection === undefined ? {} : { validateImageSelection: input.validateImageSelection }),
     operationTtlMs: 100,
     now: input.now,
     createId: () => `opaque-operation-${String(++id).padStart(4, '0')}`,

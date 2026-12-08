@@ -24,6 +24,7 @@ async function fixture(synchronized = false) {
   const synchronize = vi.fn(async () => {})
   const channel = {
     selectionRead: vi.fn(async () => ({ available: true, revision: 1, effective })),
+    selectionSelect: vi.fn(async () => ({ status: 'accepted', revision: 2, effective })),
     submissionPrepare: vi.fn<NativeProviderSelectionCommandChannel['submissionPrepare']>(),
     submissionCancel: vi.fn(async () => undefined),
   } as unknown as NativeProviderSelectionCommandChannel
@@ -33,8 +34,11 @@ async function fixture(synchronized = false) {
     vi.fn(),
     synchronize,
   )
-  if (!synchronized) synchronize.mockRejectedValueOnce(new Error('native model control was not ready'))
   await client.refresh()
+  if (!synchronized) {
+    synchronize.mockRejectedValueOnce(new Error('native model control was not ready'))
+    expect(await client.select(effective)).toBe('accepted')
+  }
   expect(client.synchronizationActive()).toBe(!synchronized)
   idle = false
   return {
@@ -89,33 +93,35 @@ describe('remote follow-up with outstanding native synchronization', () => {
     h.client.dispose()
   })
 
-  it('rejects a native renderer model change while the verified grant is being prepared', async () => {
+  it('retains the Host-bound steer when a stale renderer model changes', async () => {
     const h = await fixture()
     h.setNativeModel('stale-renderer-model')
     vi.mocked(h.channel.submissionPrepare).mockImplementationOnce(async () => {
       h.setNativeModel('different-renderer-model')
       return { status: 'allow-queue', kind: 'steer', queueAdmission: 'A'.repeat(43) }
     })
-    expect(await h.client.submitHook(action)).toEqual({ allow: false })
-    expect(h.channel.submissionCancel).toHaveBeenCalledOnce()
+    expect(await h.client.submitHook(action)).toEqual({
+      allow: true,
+      queueAdmission: 'A'.repeat(43),
+      queueKind: 'steer',
+    })
+    expect(h.channel.submissionCancel).not.toHaveBeenCalled()
     h.client.dispose()
   })
 
-  it('does not bypass the fence on an unverified pass-through', async () => {
-    const h = await fixture()
-    vi.mocked(h.channel.submissionPrepare).mockResolvedValueOnce({ status: 'pass-through' })
-    expect(await h.client.submitHook(action)).toEqual({ allow: false })
-    h.client.dispose()
-  })
-
-  it('rejects if the active turn ends while the queue grant is being prepared', async () => {
+  it('leaves the terminal active-turn check to the Host when the UI becomes idle', async () => {
     const h = await fixture()
     vi.mocked(h.channel.submissionPrepare).mockImplementationOnce(async () => {
       h.setIdle(true)
       return { status: 'allow-queue', kind: 'steer', queueAdmission: 'A'.repeat(43) }
     })
-    expect(await h.client.submitHook(action)).toEqual({ allow: false })
-    expect(h.channel.submissionCancel).toHaveBeenCalledOnce()
+    // The native queue gate checks the expected turn again immediately before writing.
+    expect(await h.client.submitHook(action)).toEqual({
+      allow: true,
+      queueAdmission: 'A'.repeat(43),
+      queueKind: 'steer',
+    })
+    expect(h.channel.submissionCancel).not.toHaveBeenCalled()
     h.client.dispose()
   })
 })

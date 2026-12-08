@@ -1,6 +1,16 @@
+import { prepareManagerDocumentWorker } from './manager-document-worker.js'
+import { isManagerDocumentAddress } from './manager-document-address.js'
 import { startStandaloneManager } from './standalone-client.js'
 import { createStandaloneStartup } from './standalone-startup.js'
 import type { StandaloneStartupFailure } from '../renderer/manager/standalone-startup-contract.js'
+
+const openedOnManagerPath = location.pathname.startsWith('/manager/')
+
+// Migrate locators issued by the earlier preview before React selects its first page.
+const legacy = location.pathname === '/' && !location.search && location.hash.startsWith('#/manager/')
+  ? location.hash.slice(1)
+  : undefined
+if (legacy && isManagerDocumentAddress(legacy)) history.replaceState(null, '', legacy)
 
 // Show Host chrome immediately; the owner still controls every business operation.
 let startup = createStandaloneStartup(document)
@@ -49,12 +59,13 @@ function reloadWhenAvailable(): void {
   }).finally(() => clearTimeout(timeout))
 }
 
-function start(): void {
+function start(options: { readonly freshBundleGeneration?: boolean } = {}): void {
   let failed = false
   let manager!: ReturnType<typeof startStandaloneManager>
   const unavailable = (
     reason?:
       | StandaloneStartupFailure
+      | 'dev-reload'
       | 'open-refused'
       | 'open-interrupted'
       | 'bootstrap-interrupted'
@@ -62,7 +73,8 @@ function start(): void {
       | 'owner-quiesced',
   ) => {
     failed = true
-    const resume = reason === 'owner-quiesced' || reason === 'refresh'
+    const inTabDevReload = reason === 'dev-reload'
+    const resume = reason === 'owner-quiesced' || reason === 'refresh' || inTabDevReload
     if (resume) {
       recovering = true
       retryCount = 0
@@ -85,6 +97,11 @@ function start(): void {
         if (stopped) return
         void manager.close().then(() => {
           if (stopped) return
+          if (inTabDevReload) {
+            if (startup.disposed) startup = createStandaloneStartup(document)
+            start({ freshBundleGeneration: true })
+            return
+          }
           if (resume) {
             // A new document receives the new owner bundle instead of reusing
             // the browser's cached one-shot module from the previous session.
@@ -95,7 +112,7 @@ function start(): void {
           if (startup.disposed) startup = createStandaloneStartup(document)
           const delay = recovering ? retryCount <= 5 ? 500 : 5_000 : 0
           setTimeout(() => {
-            if (!stopped) start()
+            if (!stopped) start(options)
           }, delay)
         })
       })
@@ -108,7 +125,11 @@ function start(): void {
         : reason,
     )
   }
-  manager = startStandaloneManager({ window, onUnavailable: unavailable })
+  manager = startStandaloneManager({
+    window,
+    ...(options.freshBundleGeneration ? { freshBundleGeneration: true } : {}),
+    onUnavailable: unavailable,
+  })
   void manager.ready.then(ready => {
     if (!ready || failed || stopped) return
     try {
@@ -125,8 +146,15 @@ function start(): void {
   })
 }
 
-if (location.pathname !== '/' || (location.search !== '' && location.search !== '?host=1')) {
+if (!isManagerDocumentAddress(location.pathname + location.search)) {
   showUnavailable()
+} else if (openedOnManagerPath && navigator.serviceWorker) {
+  void prepareManagerDocumentWorker(window).then(state => {
+    if (state === 'ready' && !stopped) start()
+  }).catch(() => {
+    document.documentElement.dataset.cordisxManagerFailure = 'document-worker'
+    showUnavailable()
+  })
 } else {
   start()
 }

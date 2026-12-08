@@ -481,6 +481,7 @@ export abstract class PlatformAuthorizationBroker extends PlatformAuthorizationV
     capability: CordisXPlatformCapability,
     requested: RequestedScope,
     view?: PluginGenerationView,
+    mode: 'interactive' | 'silent' = 'interactive',
   ): Promise<CordisXPlatformResult<AuthorizationGrant>> {
     const currentRegistration = this.registration(identity, view)
     const staticDeclaration = currentRegistration?.declarationsV2.get(capability as CordisXPermissionCapabilityV2)
@@ -500,9 +501,9 @@ export abstract class PlatformAuthorizationBroker extends PlatformAuthorizationV
       return Promise.resolve(failure('permission-undeclared', `Plugin ${identity.id} does not declare ${capability}`))
     }
     if (currentRegistration.manifest.schemaVersion === 1) {
-      return this.authorizeCallLegacy(currentRegistration, capability, requested, view)
+      return this.authorizeCallLegacy(currentRegistration, capability, requested, view, mode)
     }
-    return this.authorizeCallV2(currentRegistration, declarationV2, capability, requested)
+    return this.authorizeCallV2(currentRegistration, declarationV2, capability, requested, mode)
   }
 
   protected async authorizeCallLegacy(
@@ -510,6 +511,7 @@ export abstract class PlatformAuthorizationBroker extends PlatformAuthorizationV
     capability: CordisXPlatformCapability,
     requested: RequestedScope,
     view?: PluginGenerationView,
+    mode: 'interactive' | 'silent' = 'interactive',
   ): Promise<CordisXPlatformResult<AuthorizationGrant>> {
     const identity = registration.identity
     const identityKey = platformIdentityKey(identity)
@@ -521,7 +523,7 @@ export abstract class PlatformAuthorizationBroker extends PlatformAuthorizationV
     }
     const activationBinding = this.binding(registration, `${this.generation}:${identity.id}`)
     const key = this.legacyAuthorizationKey(registration, declaration)
-    const activationTicket = this.onceV2.consume(key, activationBinding)
+    const activationTicket = mode === 'interactive' && this.onceV2.consume(key, activationBinding)
     const policy = this.policy(identity, capability, view)
     let revision = this.policyRecords.revision
     if (policy === 'deny' && !activationTicket) {
@@ -529,13 +531,15 @@ export abstract class PlatformAuthorizationBroker extends PlatformAuthorizationV
       this.denied(identityKey, capability, requested)
       return failure('permission-denied', `${capability} is denied for plugin ${identity.id}`)
     }
-    const automatic = policy === 'ask' && !activationTicket && !this.developmentPermission(registration, capability)
+    const automatic = mode === 'interactive' && policy === 'ask' && !activationTicket
+        && !this.developmentPermission(registration, capability)
       ? this.certifiedPolicyGrant(registration)
       : undefined
     if (
       policy === 'ask' && !activationTicket && !this.developmentPermission(registration, capability)
       && automatic === undefined
     ) {
+      if (mode === 'silent') return failure('permission-denied', `${capability} is not already authorized`)
       this.consoleObserver?.permission(identity, capability, 'ask', `${capability} requires a decision`)
       let decision: Exclude<CordisXPermissionDecision, 'ask'> | 'timeout'
       let timer: ReturnType<typeof setTimeout> | undefined
@@ -630,6 +634,7 @@ export abstract class PlatformAuthorizationBroker extends PlatformAuthorizationV
     declaration: CordisXCapabilityDeclarationV2,
     capability: CordisXPlatformCapability,
     requested: RequestedScope,
+    mode: 'interactive' | 'silent' = 'interactive',
   ): Promise<CordisXPlatformResult<AuthorizationGrant>> {
     const identity = registration.identity
     const identityKey = platformIdentityKey(identity)
@@ -652,7 +657,7 @@ export abstract class PlatformAuthorizationBroker extends PlatformAuthorizationV
       this.denied(identityKey, capability, requested)
       return failure('permission-undeclared', `Plugin ${identity.id} does not declare ${capability}`)
     }
-    const result = await this.authorizeDeclarationV2(registration, declaration, requested)
+    const result = await this.authorizeDeclarationV2(registration, declaration, requested, mode)
     if (!result.ok) return result
     return this.isAuthorizationCurrent(registration, result.value.revision)
         && (result.value.certifiedCurrent?.() ?? true)
@@ -677,6 +682,7 @@ export abstract class PlatformAuthorizationBroker extends PlatformAuthorizationV
     registration: Registration,
     declaration: CordisXCapabilityDeclarationV2,
     requested: RequestedScope,
+    mode: 'interactive' | 'silent' = 'interactive',
   ): Promise<
     CordisXPlatformResult<{
       readonly revision: bigint
@@ -705,7 +711,8 @@ export abstract class PlatformAuthorizationBroker extends PlatformAuthorizationV
     let revision = this.policyRecords.revision
     const item = plan.declarations[0]!
     const activationBinding = this.binding(registration, `${this.generation}:${identity.id}`)
-    const activationTicket = this.onceV2.consume(this.authorizationKey(plan, item.capability), activationBinding)
+    const activationTicket = mode === 'interactive'
+      && this.onceV2.consume(this.authorizationKey(plan, item.capability), activationBinding)
     if (item.policy === 'deny-persistent' && !activationTicket) {
       this.consoleObserver?.permission(identity, capability, 'deny', `${capability} is denied by persistent policy`)
       this.denied(identityKey, capability, requested)
@@ -713,11 +720,12 @@ export abstract class PlatformAuthorizationBroker extends PlatformAuthorizationV
     }
     let allowed = this.developmentPermission(registration, capability)
       || activationTicket || (item.policy === 'allow-persistent' && item.sensitivity !== 'high-risk')
-    const automatic = !allowed && item.policy !== 'deny-persistent'
+    const automatic = mode === 'interactive' && !allowed && item.policy !== 'deny-persistent'
       ? this.certifiedPolicyGrant(registration)
       : undefined
     if (automatic !== undefined) allowed = true
     if (!allowed) {
+      if (mode === 'silent') return failure('permission-denied', `${capability} is not already authorized`)
       this.consoleObserver?.permission(identity, capability, 'ask', `${capability} requires a decision`)
       let decision: CordisXPermissionAuthorizationDecisionV2 | undefined
       let timer: ReturnType<typeof setTimeout> | undefined

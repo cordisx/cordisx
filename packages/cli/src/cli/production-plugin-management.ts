@@ -128,6 +128,10 @@ export async function openProductionPluginManagementComposition(input: {
     readonly isCurrent: (context: import('./manager-renderer-sessions.js').ManagerRendererChannelContext) => boolean
     readonly call: (operation: string, args: unknown) => Promise<unknown>
     readonly approvals?: () => import('../launcher/service-approval-registry.js').ServiceApprovalRegistry | undefined
+    readonly reviewedExecution?: import('../session-execution-review.js').SessionExecutionReviewer
+    readonly reviewedContinuation?: NonNullable<
+      Parameters<typeof createManagerRendererRuntimeApprovals>[0]['reviewedContinuation']
+    >
     readonly channelTasks?: () =>
       | ((operation: string, args: unknown, beforeEffect?: () => boolean) => Promise<unknown>)
       | undefined
@@ -320,6 +324,12 @@ export async function openProductionPluginManagementComposition(input: {
       proof: input.rendererExecutionDefaults.proof,
       isCurrent: input.rendererExecutionDefaults.isCurrent,
       registry: input.rendererExecutionDefaults.approvals,
+      ...(input.rendererExecutionDefaults.reviewedExecution
+        ? { reviewedExecution: input.rendererExecutionDefaults.reviewedExecution }
+        : {}),
+      ...(input.rendererExecutionDefaults.reviewedContinuation
+        ? { reviewedContinuation: input.rendererExecutionDefaults.reviewedContinuation }
+        : {}),
       ...(rendererExecutionActions === undefined ? {} : { other: rendererExecutionActions }),
     })
   const rendererChannelActions = input.rendererExecutionDefaults?.channelTasks === undefined

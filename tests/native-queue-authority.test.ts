@@ -4,77 +4,20 @@ import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { NativeQueueAuthority } from '../packages/cli/assets/launcher/native-queue-authority.mjs'
-
-const threadId = 'native-thread'
-const queueId = 'queue-row'
-const payloadDigest = 'a'.repeat(64)
-const textDigest = 'b'.repeat(64)
-const scope = { id: 'renderer-generation-1', valid: true }
+import {
+  fixture as queueAuthorityFixture,
+  payloadDigest,
+  queueId,
+  scope,
+  textDigest,
+  threadId,
+} from './fixtures/native-queue-authority.js'
 
 let sandbox: string
 let directory: string
 
 function fixture() {
-  const state = {
-    selected: { threadId, providerId: 'provider-a', model: 'model-a', revision: '1', pending: false },
-    owner: { id: 'stable-owner', generation: 'owner-generation-1' },
-    thread: {
-      threadId,
-      exists: true,
-      providerId: 'provider-a',
-      model: 'model-a',
-      idle: true,
-      activeTurnId: undefined as string | undefined,
-    },
-    catalog: true,
-    replay: true,
-    validLease: true,
-    serviceFingerprint: 'c'.repeat(64),
-    serial: 0,
-    disposed: [] as number[],
-    cleanupReports: 0,
-    beforePrepare: undefined as undefined | (() => Promise<void>),
-    beforeValidate: undefined as undefined | (() => Promise<void>),
-    beforeRead: undefined as undefined | (() => Promise<void>),
-    beforeReplay: undefined as undefined | (() => Promise<void>),
-  }
-  const dependencies = {
-    scopeIdentity: (value: typeof scope) => value.id,
-    checkScope: async (value: typeof scope) => value.valid,
-    selectionSnapshot: async () => ({ ...state.selected }),
-    resolveRemote: async (picked: { providerId: string; model: string }) =>
-      state.catalog && picked.providerId === 'provider-a' && picked.model === 'model-a' ? { ...state.owner } : null,
-    prepareLease: async () => {
-      const id = ++state.serial
-      await state.beforePrepare?.()
-      return {
-        id,
-        serviceFingerprint: state.serviceFingerprint,
-        privateConfig: { apiKey: 'private-credential', endpoint: 'private-endpoint', leaseId: id },
-      }
-    },
-    validateLease: async () => {
-      await state.beforeValidate?.()
-      return state.validLease
-    },
-    disposeLease: async (lease: { id: number }) => {
-      state.disposed.push(lease.id)
-    },
-    readThread: async () => {
-      await state.beforeRead?.()
-      return { ...state.thread }
-    },
-    canReplay: async () => {
-      await state.beforeReplay?.()
-      return state.replay
-    },
-    onDisposeError: () => {
-      state.cleanupReports++
-    },
-  }
-  const create = (options = {}) => new NativeQueueAuthority({ directory, dependencies, ...options })
-  return { state, dependencies, create }
+  return queueAuthorityFixture(() => directory)
 }
 
 async function issue(authority: ReturnType<ReturnType<typeof fixture>['create']>) {
@@ -114,10 +57,74 @@ beforeEach(async () => {
 
 afterEach(async () => {
   vi.restoreAllMocks()
-  await rm(sandbox, { recursive: true, force: true })
+  if (!process.env.CORDISX_PRESERVED_TEST_ROOT) await rm(sandbox, { recursive: true, force: true })
 })
 
 describe('native queue authority', () => {
+  it('reports only digest match booleans without changing binding decisions', async () => {
+    const { create } = fixture()
+    const authority = create()
+    const events: unknown[] = []
+    const first = await authority.prepare(scope, { kind: 'queue', threadId, textDigest, payloadDigest })
+    await expect(
+      authority.bind(
+        scope,
+        first.admission,
+        threadId,
+        queueId,
+        'c'.repeat(64),
+        textDigest,
+        undefined,
+        undefined,
+        (name, value) => events.push([name, value]),
+      ),
+    ).rejects.toThrow('unavailable')
+    expect(events).toEqual([['admission', true], ['text', true], ['payload', false]])
+    expect(JSON.stringify(events)).not.toContain(payloadDigest)
+    const second = await authority.prepare(scope, { kind: 'queue', threadId, textDigest, payloadDigest })
+    await expect(
+      authority.bind(
+        scope,
+        second.admission,
+        threadId,
+        queueId,
+        payloadDigest,
+        textDigest,
+        undefined,
+        undefined,
+        () => {
+          throw new Error('diagnostics failed')
+        },
+      ),
+    ).resolves.toHaveProperty('ticket')
+    await authority.close()
+  })
+
+  it('refuses a queued image if the selected model becomes explicitly unsupported before dispatch', async () => {
+    const { state, create } = fixture()
+    const authority = create()
+    const { ticket } = await issue(authority)
+    await authority.reserve({ ...reservation(ticket), hasImage: true })
+    state.imageAllowed = false
+    expect(await authority.authorize('request-1')).toBe('image-unavailable')
+    state.imageAllowed = true
+    await authority.reserve({ ...reservation(ticket, 'request-2'), hasImage: true })
+    expect(await authority.authorize('request-2')).toBe(true)
+    await authority.close()
+  })
+  it('releases an unissued queue claim if image support changes during authorization', async () => {
+    const { dependencies, create } = fixture()
+    dependencies.validateImage = vi.fn().mockResolvedValueOnce(true).mockResolvedValueOnce(false).mockResolvedValue(
+      true,
+    )
+    const authority = create()
+    const { ticket } = await issue(authority)
+    await authority.reserve({ ...reservation(ticket), hasImage: true })
+    expect(await authority.authorize('request-1')).toBe('image-unavailable')
+    await authority.reserve({ ...reservation(ticket, 'request-2'), hasImage: true })
+    expect(await authority.authorize('request-2')).toBe(true)
+    await authority.close()
+  })
   it('checks the service and thread concurrently while retaining the final scope check', async () => {
     const { state, dependencies, create } = fixture()
     const ownerGate = gate()
@@ -457,12 +464,20 @@ describe('native queue authority', () => {
     await authority.close()
   })
 
-  it('permits queue admission during a turn and claims once only after an idle readback', async () => {
+  it.each([false, true])('claims a start only while idle after preparation at idle=%s', async initialIdle => {
     const { state, create } = fixture()
-    state.thread.idle = false
+    state.thread.idle = initialIdle
     const authority = create()
     const { ticket } = await issue(authority)
+    state.thread.idle = false
+    state.thread.activeTurnId = 'another-turn'
     await expect(authority.reserve(reservation(ticket))).rejects.toThrow('unavailable')
+    await expect(authority.reserve({
+      ...reservation(ticket),
+      kind: 'steer',
+      expectedTurnId: 'another-turn',
+    })).rejects.toThrow('unavailable')
+    state.thread.activeTurnId = undefined
     state.thread.idle = true
     const reserved = await authority.reserve(reservation(ticket))
     expect(reserved).toEqual({
@@ -535,17 +550,17 @@ describe('native queue authority', () => {
     await next.close()
   })
 
-  it('consumes an admission once and rejects changed scope, pending selection or selection revision', async () => {
+  it('consumes an admission once and rejects changed scope, pending selection or target', async () => {
     const { state, create } = fixture()
     const authority = create()
     await expect(authority.prepare(scope, { kind: 'send' as 'queue', threadId, textDigest, payloadDigest })).rejects
       .toThrow('unavailable')
     const first = await authority.prepare(scope, { kind: 'queue', threadId, textDigest, payloadDigest })
-    state.selected.revision = '2'
+    state.selected.model = 'changed-model'
     await expect(authority.bind(scope, first.admission, threadId, queueId, payloadDigest, textDigest)).rejects.toThrow(
       'unavailable',
     )
-    state.selected.revision = '1'
+    state.selected.model = 'model-a'
     await expect(authority.bind(scope, first.admission, threadId, queueId, payloadDigest, textDigest)).rejects.toThrow(
       'unavailable',
     )

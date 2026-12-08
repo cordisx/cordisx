@@ -5,11 +5,37 @@ import type {
   SelectionPatch,
   SelectionSnapshot,
 } from './native-model-provider-state.js'
-import { record, string } from './native-model-provider-state.js'
+import { nativeThreadBusy, record, string } from './native-model-provider-state.js'
+
+interface ObservedNativeRequest extends PendingNativeRequest {
+  readonly turnGeneration: number
+}
+
+interface ObservedNativeSubmission {
+  readonly method: 'turn/start' | 'turn/steer'
+  readonly threadId: string
+  readonly navigationGeneration: number
+  readonly turnGeneration: number
+}
+
+const maxObservedSubmissions = 256
+
+const requestKey = (id: unknown): string | undefined =>
+  typeof id === 'string' && id.length > 0
+    ? `s:${id}`
+    : typeof id === 'number' && Number.isSafeInteger(id)
+    ? `n:${id}`
+    : undefined
+
+const preDispatchExecutionStateError = (message: Record<string, unknown> | undefined): boolean => {
+  const error = record(message?.error)
+  return error?.code === -32000 && record(error.data)?.code === 'CX-SEND-EXECUTION-STATE'
+}
 
 interface NativeRequestOwner {
   threadId(): string | undefined
   navigationGeneration(): number
+  turnGeneration(): number
   snapshot(): SelectionSnapshot
   busy(): boolean
   setBusy(busy: boolean): void
@@ -27,7 +53,8 @@ interface NativeRequestOwner {
 
 /** The native bridge request/result subscriptions share one owning transport lifetime. */
 export class NativeComposerRequestObserver {
-  private readonly requests = new Map<string, PendingNativeRequest>()
+  private readonly requests = new Map<string, ObservedNativeRequest>()
+  private readonly submissions = new Map<string, ObservedNativeSubmission>()
   private disposed = false
 
   constructor(
@@ -45,6 +72,7 @@ export class NativeComposerRequestObserver {
     this.view.removeEventListener('message', this.receive, true)
     this.view.removeEventListener('codex-message-from-view', this.observeNativeRequest as EventListener, true)
     this.requests.clear()
+    this.submissions.clear()
   }
 
   retireResumes(threadId: string | undefined): void {
@@ -55,16 +83,27 @@ export class NativeComposerRequestObserver {
     }
   }
 
+  retireSubmissions(): void {
+    const navigation = this.owner.navigationGeneration()
+    const threadId = this.owner.threadId()
+    for (const [id, submission] of this.submissions) {
+      if (submission.navigationGeneration !== navigation || submission.threadId !== threadId) {
+        this.submissions.delete(id)
+      }
+    }
+  }
+
   private readonly observeNativeRequest = (event: CustomEvent<unknown>): void => {
     if (this.disposed) return
     const envelope = record(event.detail)
     const request = record(envelope?.request)
     if (envelope?.type !== 'mcp-request' || envelope.hostId !== this.hostId || request === undefined) return
     const requestId = string(request.id)
+    const submissionKey = requestKey(request.id)
     const method = string(request.method)
     const params = record(request.params)
-    if (requestId === undefined || params === undefined) return
-    if (method === 'thread/start' || method === 'thread/resume') {
+    if (params === undefined) return
+    if (requestId !== undefined && (method === 'thread/start' || method === 'thread/resume')) {
       const threadId = string(params.threadId)
       if (method === 'thread/resume') this.retireResumes(threadId)
       const provider = string(params.modelProvider)
@@ -72,20 +111,38 @@ export class NativeComposerRequestObserver {
       this.requests.set(requestId, {
         method,
         navigationGeneration: this.owner.navigationGeneration(),
+        turnGeneration: this.owner.turnGeneration(),
         ...(threadId === undefined ? {} : { threadId }),
         ...(provider === undefined ? {} : { provider }),
         ...(model === undefined ? {} : { model }),
       })
       return
     }
-    if (method === 'turn/start') {
+    if (method === 'turn/start' || method === 'turn/steer') {
       const threadId = string(params.threadId)
       if (threadId === undefined || threadId !== this.owner.threadId()) return
-      this.owner.clearTurnStatusRetry()
-      this.owner.advanceTurn()
-      this.owner.setBusy(true)
-      this.owner.publishPatch({ threadId, model: string(params.model) ?? this.owner.snapshot().model ?? null })
-      this.owner.scheduleTurnStatusRefresh(threadId)
+      if (method === 'turn/start') {
+        this.owner.clearTurnStatusRetry()
+        this.owner.advanceTurn()
+        this.owner.setBusy(true)
+        this.owner.publishPatch({ threadId, model: string(params.model) ?? this.owner.snapshot().model ?? null })
+        this.owner.scheduleTurnStatusRefresh(threadId)
+      }
+      if (submissionKey !== undefined) {
+        this.retireSubmissions()
+        this.submissions.delete(submissionKey)
+        this.submissions.set(submissionKey, {
+          method,
+          threadId,
+          navigationGeneration: this.owner.navigationGeneration(),
+          turnGeneration: this.owner.turnGeneration(),
+        })
+        while (this.submissions.size > maxObservedSubmissions) {
+          const oldest = this.submissions.keys().next().value
+          if (oldest === undefined) break
+          this.submissions.delete(oldest)
+        }
+      }
     }
   }
 
@@ -142,9 +199,29 @@ export class NativeComposerRequestObserver {
   }
 
   private receiveResponse(message: Record<string, unknown> | undefined): void {
+    const submissionKey = requestKey(message?.id)
     const requestId = string(message?.id)
-    if (requestId === undefined) return
+    if (submissionKey === undefined) return
     if (this.owner.receiveOwnRequest(message)) return
+    const submission = this.submissions.get(submissionKey)
+    if (submission !== undefined) {
+      this.submissions.delete(submissionKey)
+      if (
+        preDispatchExecutionStateError(message)
+        && submission.threadId === this.owner.threadId()
+        && submission.navigationGeneration === this.owner.navigationGeneration()
+        && submission.turnGeneration === this.owner.turnGeneration()
+      ) {
+        if (submission.method === 'turn/start') {
+          this.owner.advanceTurn()
+          this.owner.setBusy(false)
+          this.owner.clearTurnStatusRetry()
+        }
+        this.owner.publishPatch({ submissionError: 'CX-SEND-EXECUTION-STATE' })
+      }
+      return
+    }
+    if (requestId === undefined) return
     const native = this.requests.get(requestId)
     if (native === undefined) return
     this.requests.delete(requestId)
@@ -158,7 +235,16 @@ export class NativeComposerRequestObserver {
         && (native.threadId !== visibleThreadId || native.navigationGeneration !== this.owner.navigationGeneration()))
     ) return
     const control = this.owner.modelControl()
-    this.owner.setBusy(false)
+    if (native.turnGeneration === this.owner.turnGeneration()) {
+      const resumedBusy = nativeThreadBusy(record(result?.thread) ?? {})
+      if (resumedBusy !== undefined) {
+        this.owner.setBusy(resumedBusy)
+        if (resumedBusy) this.owner.scheduleTurnStatusRefresh(threadId)
+        else this.owner.clearTurnStatusRetry()
+      } else if (native.method === 'thread/start') {
+        this.owner.setBusy(false)
+      }
+    }
     const provider = string(result?.modelProvider) ?? native.provider
     const model = string(result?.model) ?? native.model ?? control?.model
     const reasoningEffort = control?.reasoningEffort ?? this.owner.snapshot().reasoningEffort

@@ -10,6 +10,7 @@ export interface ShortcutRecord {
   dataMode?: CordisXDataMode
   cordisxHome: string
   runtimePath: string
+  previousRuntime?: { path: string; digest: string; replacedBy: string }
   argv: string[]
   cwd: string
   codexHome?: string

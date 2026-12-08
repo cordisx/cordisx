@@ -1,3 +1,5 @@
+import path from 'node:path'
+import { isSemanticVersion } from '../permission-model-v4-validation.js'
 import { CordisXCliParseError } from './parse-error.js'
 
 export type CordisXPluginManagementCommand =
@@ -48,6 +50,7 @@ export interface CordisXPluginManagementInvocation extends CordisXManagementBase
   readonly query?: string
   readonly source?: string
   readonly version?: string
+  readonly archive?: { readonly path: string; readonly integrity: string; readonly canonicalSource: string }
   readonly includeHidden?: true
 }
 
@@ -67,7 +70,17 @@ export type CordisXManagementInvocation =
   | CordisXSourceManagementInvocation
 
 type BooleanOption = 'json' | 'dryRun' | 'yes' | 'async' | 'includeHidden' | 'trusted' | 'untrusted' | 'help'
-type ValueOption = 'profile' | 'source' | 'version' | 'url' | 'name' | 'description' | 'operationId'
+type ValueOption =
+  | 'archive'
+  | 'integrity'
+  | 'canonicalSource'
+  | 'profile'
+  | 'source'
+  | 'version'
+  | 'url'
+  | 'name'
+  | 'description'
+  | 'operationId'
 type Option = BooleanOption | ValueOption
 
 interface ParsedManagementArguments {
@@ -89,6 +102,9 @@ const BOOLEAN_OPTIONS = new Map<string, BooleanOption>([
 ])
 
 const VALUE_OPTIONS = new Map<string, ValueOption>([
+  ['--archive', 'archive'],
+  ['--integrity', 'integrity'],
+  ['--canonical-source', 'canonicalSource'],
   ['--profile', 'profile'],
   ['--source', 'source'],
   ['--version', 'version'],
@@ -221,6 +237,12 @@ function requireExactly(positionals: readonly string[], count: number, usage: st
   }
 }
 
+function isPublicArchiveSource(value: string | undefined): value is string {
+  if (!value || value.length > 2048 || !URL.canParse(value) || /[\s\\?#]/u.test(value)) return false
+  const url = new URL(value)
+  return value.startsWith('https://') && url.protocol === 'https:' && !url.username && !url.password && !!url.hostname
+    && (url.href === value || url.origin === value)
+}
 function parsePlugin(parsed: ParsedManagementArguments): CordisXManagementInvocation {
   const command = parsed.positionals[0]
   if (parsed.booleans.has('help') || command === undefined || command === 'help') {
@@ -263,9 +285,31 @@ function parsePlugin(parsed: ParsedManagementArguments): CordisXManagementInvoca
     )
   }
 
+  const { archive, integrity, canonicalSource, version, profile } = parsed.values
+  let localArchive: CordisXPluginManagementInvocation['archive']
+  if (archive !== undefined || integrity !== undefined || canonicalSource !== undefined) {
+    if (!['install', 'update'].includes(pluginCommand) || parsed.values.source !== undefined) {
+      throw new CordisXCliParseError(
+        'unsupported-option',
+        'Local archives require plugin install or update without --source.',
+      )
+    }
+    if (
+      !archive || !path.isAbsolute(archive) || !/\.(tgz|tar\.gz)$/u.test(archive) || !integrity
+      || !/^sha256:[a-f0-9]{64}$/u.test(integrity)
+      || !isPublicArchiveSource(canonicalSource) || !isSemanticVersion(version) || !profile
+    ) {
+      throw new CordisXCliParseError(
+        'invalid-option-value',
+        'Provide --archive <absolute .tgz or .tar.gz>, --integrity sha256:<hex>, --canonical-source <HTTPS URL>, --version <exact version> and --profile.',
+      )
+    }
+    localArchive = { path: archive, integrity, canonicalSource }
+  }
   return {
     action: 'management',
     namespace: 'plugin',
+    ...(localArchive ? { archive: localArchive } : {}),
     command: pluginCommand,
     options: options(parsed),
     ...(pluginCommand === 'search' ? { query: operands[0] } : {}),
@@ -277,7 +321,7 @@ function parsePlugin(parsed: ParsedManagementArguments): CordisXManagementInvoca
 }
 
 function parseSource(parsed: ParsedManagementArguments): CordisXManagementInvocation {
-  rejectOptions(parsed, 'cordisx source', ['async', 'operationId'])
+  rejectOptions(parsed, 'cordisx source', ['async', 'operationId', 'archive', 'integrity', 'canonicalSource'])
   const command = parsed.positionals[0]
   if (parsed.booleans.has('help') || command === undefined || command === 'help') {
     return { action: 'management', namespace: 'source', command: 'help', options: options(parsed) }

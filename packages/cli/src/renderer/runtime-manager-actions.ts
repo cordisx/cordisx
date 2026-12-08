@@ -429,6 +429,7 @@ export const createRuntimeManagerSnapshot = (runtimeScope: RuntimeClosureScope):
       return {
         id: controller.item.id,
         source: controller.item.source,
+        ...(controller.item.navigationSourceKey ? { navigationSourceKey: controller.item.navigationSourceKey } : {}),
         ...pluginPresentation(controller, readme, runtimeScope.i18nService),
         ...(icon === undefined ? {} : { icon }),
         inject: pluginInject(controller.item.module),

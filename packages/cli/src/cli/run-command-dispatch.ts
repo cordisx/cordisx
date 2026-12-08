@@ -129,6 +129,11 @@ export async function prepareCliCommand(
     await runSkillsCommand(argv.slice(1), runtime)
     return
   }
+  if (argv[0] === 'ssh-workspace') {
+    const { runSshWorkspaceCommand } = await import('./ssh-workspace-command.js')
+    await runSshWorkspaceCommand(argv.slice(1), runtime)
+    return
+  }
   if (argv[0] === 'service-owner') {
     const { runServiceOwner } = await import('./service-owner.js')
     await runServiceOwner(runtime)
@@ -174,7 +179,10 @@ export async function prepareCliCommand(
     return
   }
   if (parsedInvocation.action === 'app') {
-    if (parsedInvocation.subcommand === 'check') await runAppCheckCommand(runtime)
+    if (parsedInvocation.subcommand === 'refresh-shortcut') {
+      const { runRefreshShortcut } = await import('./refresh-shortcut.js')
+      await runRefreshShortcut(parsedInvocation, runtime)
+    } else if (parsedInvocation.subcommand === 'check') await runAppCheckCommand(runtime)
     else if (parsedInvocation.subcommand === 'update') await runAppUpdateCommand(runtime)
     else await runAppCommand(runtime)
     return

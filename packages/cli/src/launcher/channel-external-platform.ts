@@ -15,7 +15,7 @@ import { randomUUID } from 'node:crypto'
 import type { CordisXPlatformMutationFence } from '../renderer/platform/platform-service.js'
 import { failure } from '../providers/fleet-results.js'
 import type { ChannelConversationState, ChannelConversationStore } from './channel-conversation-store.js'
-import type { ChannelExternalSession } from './channel-external-records.js'
+import { channelExternalRuntimeLabel, type ChannelExternalSession } from './channel-external-records.js'
 import type { ChannelAcpSessions } from './channel-acp-sessions.js'
 import type { ChannelNativeSessionsInput } from './channel-native-sessions-input.js'
 import type { ChannelExternalInputJournal } from './channel-external-input-journal.js'
@@ -41,6 +41,8 @@ function summary(session: ChannelExternalSession): CordisXSessionSummary {
     schemaVersion: 1,
     ref: { providerId: session.providerId, remoteSessionId: session.id },
     hostId: `channel-${session.runtime}`,
+    runtimeId: session.runtime,
+    runtimeLabel: channelExternalRuntimeLabel(session.runtime),
     model: { providerId: session.providerId, modelId: session.model },
     cwd: session.cwd,
     title: `${session.runtime}: ${session.model}`,

@@ -1,6 +1,8 @@
+import { observedAcpSourceRoute } from './platform-acp-source-fence.js'
 import { createHash, randomUUID } from 'node:crypto'
 import { mergeHomeEnvironment } from '../config/home-config-environment.js'
 import { DEFAULT_RUNTIME_VARIABLE } from '../config/default-runtime.js'
+import { diagnostic, diagnosticError, diagnosticRef } from '../diagnostics/context.js'
 import { prepareSharedTerminalService } from '../cli/terminal-shared-service.js'
 import type { HomeConfig } from '../config/home-config.js'
 import { ChannelAcpApprovals } from './channel-acp-approvals.js'
@@ -16,6 +18,40 @@ import { startChannelAcpScopedMcp } from './channel-acp-scoped-mcp.js'
 import { AGY_NATIVE_PROVIDER, agyNativeEnvironment } from './channel-agy-native.js'
 export { channelAcpScopedToolAuthority } from './channel-acp-scoped-mcp.js'
 
+type PreparationPhase = 'reservation' | 'route' | 'initialize' | 'session-new' | 'save'
+const PREPARATION_ERRORS = new Set([
+  'EXTERNAL_AUTHORITY_CHANGED',
+  'EXTERNAL_OPERATION_ALREADY_RESERVED',
+  'EXTERNAL_EFFECT_UNCERTAIN',
+  'CONTINUATION_HISTORY_UNAVAILABLE',
+  'CONTINUATION_RECEIVER_CHANGED',
+  'MODEL_SERVICE_UNAVAILABLE',
+  'CLAUDE_ACP_ADAPTER_UNAVAILABLE',
+  'CLAUDE_ACP_ADAPTER_UNSUPPORTED',
+  'CLAUDE_ACP_MANAGED_POLICY_UNAVAILABLE',
+  'CLAUDE_ACP_MANAGED_POLICY_CONFLICT',
+  'CLAUDE_ACP_ROUTE_READBACK_MISMATCH',
+  'CONTINUATION_POLICY_UNVERIFIED',
+  'ACP_MODEL_NOT_ADVERTISED',
+  'ACP_MODEL_READBACK_UNAVAILABLE',
+  'ACP_MCP_RESERVED_NAME',
+  'ACP_FRAME_TOO_LARGE',
+  'ACP_RUNTIME_START_FAILED',
+  'ACP_RUNTIME_FAILED',
+  'ACP_RUNTIME_EXITED',
+  'ACP_VERSION_UNSUPPORTED',
+  'ACP_REQUEST_TIMEOUT',
+  'AGY_ACP_UNAVAILABLE',
+  'DSH_ACP_UNAVAILABLE',
+])
+
+function preparationError(error: unknown): string {
+  try {
+    if (error instanceof Error && PREPARATION_ERRORS.has(error.message)) return error.message
+  } catch { /* Unknown thrown values must not affect preparation. */ }
+  return diagnosticError(error).errorCode
+}
+
 interface ActiveTurn {
   readonly id: string
   readonly tools: Map<string, Record<string, unknown>>
@@ -28,6 +64,8 @@ interface ActiveSession {
   readonly worker: ChannelAcpWorker
   readonly nativeId: string
   readonly fingerprint: string
+  readonly sourceRoute?: string
+  readonly sourceObservationId?: string
   readonly close: () => Promise<void>
   current?: ActiveTurn
 }
@@ -37,6 +75,7 @@ export class ChannelAcpSessions {
   readonly approvals = new ChannelAcpApprovals()
   private readonly active = new Map<string, ActiveSession>()
   private readonly claims = new Set<string>()
+  private readonly dispatchingTurns = new Map<string, string>()
   private readonly preEffect = new Set<string>()
   private readonly pending = new Set<Promise<void>>()
   private closing = false
@@ -45,7 +84,9 @@ export class ChannelAcpSessions {
       readonly store: ChannelConversationStore
       readonly config: () => Promise<HomeConfig>
       readonly env: NodeJS.ProcessEnv
-      readonly platformToolPolicy?: 'deny-requests'
+      readonly platformToolPolicy?: 'deny-requests' | 'owner-approvals'
+      readonly platformApprovalReady?: () => boolean
+      readonly platformTarget?: { readonly runtime: ChannelExternalRuntime; readonly providerId: string }
       readonly agyAppDataDir?: string
       readonly managed?: (id: string) => boolean
       readonly connect?: ChannelMemoryModelConnection
@@ -54,10 +95,17 @@ export class ChannelAcpSessions {
         readonly sessionCall?: (operation: string, input: unknown, metadata?: unknown) => Promise<unknown>
         readonly context: (sessionId: string, turnId: string) => string | undefined
       }
+      readonly continuationRoute?: (
+        id: string,
+        session: ChannelExternalSession,
+        route: { serviceId: string; modelId: string; baseUrl: string; key: string },
+      ) => Promise<boolean>
+      readonly continuationCurrent?: (sessionId: string, session: ChannelExternalSession) => Promise<boolean>
       readonly scopedMcp?: (
         sessionId: string,
         activeTurn: () => string | undefined,
-      ) => Promise<Awaited<ReturnType<typeof startChannelAcpScopedMcp>>>
+        session: ChannelExternalSession,
+      ) => Promise<Awaited<ReturnType<typeof startChannelAcpScopedMcp>> | undefined>
       readonly onDispatch: (operationId: string, sessionId: string, turnId: string) => void
       readonly onUpdate?: (sessionId: string, turnId: string, update: unknown) => void
       readonly onComplete?: (sessionId: string, turnId: string, state: 'completed' | 'failed' | 'unknown') => void
@@ -67,6 +115,48 @@ export class ChannelAcpSessions {
 
   record(id: string): ChannelExternalSession | undefined {
     return this.input.store.snapshot().externalSessions?.[id]
+  }
+
+  platformSourceClaimed(id: string) {
+    return this.claims.has(id)
+  }
+
+  /** The parent service separately proves Web issuance and the model service routing revision. */
+  platformSourceObservation(id: string, held: boolean) {
+    const session = this.record(id), active = this.active.get(id)
+    if (
+      this.input.platformToolPolicy !== 'owner-approvals' || this.input.platformTarget?.runtime !== 'claude-code'
+      || !session?.nativeId || !active?.sourceRoute || !active.sourceObservationId
+      || session.nativeId !== active.nativeId || session.runtime !== 'claude-code'
+      || session.providerId !== this.input.platformTarget.providerId || session.agentOwner || session.projectId
+      || !session.creationOperationId || session.continuationPolicy || session.pendingSelection
+      || session.state !== 'ready' && !(held && session.state === 'unknown')
+    ) return
+    const busy = () => !!active.current || this.dispatchingTurns.has(id) || !held && this.claims.has(id)
+    const current = () => !this.closing && this.active.get(id) === active && (!held || this.claims.has(id))
+    return current()
+      ? {
+        session,
+        fingerprint: active.fingerprint,
+        sourceRoute: active.sourceRoute,
+        observationId: active.sourceObservationId,
+        current,
+        busy,
+      }
+      : undefined
+  }
+
+  claimPlatformSource(id: string) {
+    const observation = this.platformSourceObservation(id, false)
+    if (!observation || observation.busy() || !this.idle(id)) return
+    const active = this.active.get(id)
+    this.claims.add(id)
+    return {
+      session: observation.session,
+      sourceRoute: observation.sourceRoute,
+      current: () => !this.closing && this.active.get(id) === active && this.claims.has(id),
+      release: () => this.claims.delete(id),
+    }
   }
 
   /** Prepare a Channel handoff destination without delivering a prompt. */
@@ -85,13 +175,21 @@ export class ChannelAcpSessions {
       }
       & ({ readonly projectId: string; readonly platformOwned?: never } | {
         readonly platformOwned: true
+        readonly continuationPolicy?: 'claude-history-only/v1'
         readonly projectId?: never
       }),
   ): Promise<import('./agent-bridge-channel-prepare.js').ChannelPreparedCodexResult> {
-    const platform = this.input.platformToolPolicy === 'deny-requests'
+    const platform = this.input.platformToolPolicy !== undefined
+    const continuationPolicy = input.platformOwned ? input.continuationPolicy : undefined
+    if (continuationPolicy && (input.runtime !== 'claude-code' || !platform || !this.input.scopedMcp)) {
+      return { state: 'failed', code: 'CONTINUATION_POLICY_UNAVAILABLE' }
+    }
     if (
       platform !== (input.platformOwned === true)
-      || (platform ? input.runtime !== 'agy' || input.providerId !== AGY_NATIVE_PROVIDER : !input.projectId)
+      || (platform
+        ? input.runtime !== (this.input.platformTarget?.runtime ?? 'agy')
+          || input.providerId !== (this.input.platformTarget?.providerId ?? AGY_NATIVE_PROVIDER)
+        : !input.projectId)
     ) {
       return { state: 'failed', code: 'RUNTIME_SWITCH_AUTHORITY_CHANGED' }
     }
@@ -108,11 +206,19 @@ export class ChannelAcpSessions {
       cwd: input.cwd,
       ...(input.projectId ? { projectId: input.projectId } : {}),
       creationOperationId: input.operationId,
+      ...(continuationPolicy ? { continuationPolicy } : {}),
       ...(input.runtime === 'agy' && this.input.agyAppDataDir ? { agyAppDataDir: this.input.agyAppDataDir } : {}),
       state: 'creating',
     }
     this.claims.add(id)
     let reserved = false, entry: ActiveSession | undefined
+    let phase: PreparationPhase = 'reservation'
+    const operationRef = diagnosticRef(input.operationId)
+    const progress = (next: PreparationPhase) => {
+      phase = next
+      diagnostic({ event: 'acp-continuation-preparation', operationRef, phase, outcome: 'started' })
+    }
+    progress(phase)
     try {
       await this.input.store.mutate(state => {
         if (!input.current(state) || input.signal.aborted) throw new Error('EXTERNAL_AUTHORITY_CHANGED')
@@ -124,8 +230,10 @@ export class ChannelAcpSessions {
         state.externalSessions[id] = session
       })
       reserved = true
-      entry = await this.worker(id, session, undefined, input.allowed, 'EXTERNAL_AUTHORITY_CHANGED')
+      progress('route')
+      entry = await this.worker(id, session, undefined, input.allowed, 'EXTERNAL_AUTHORITY_CHANGED', progress)
       if (input.signal.aborted || !await input.allowed()) throw new Error('EXTERNAL_EFFECT_UNCERTAIN')
+      progress('save')
       await this.input.store.mutate(state => {
         const current = state.externalSessions?.[id]
         if (!input.current(state) || !current || current.state !== 'creating') {
@@ -134,8 +242,16 @@ export class ChannelAcpSessions {
         current.nativeId = entry!.nativeId
         current.state = 'ready'
       })
+      diagnostic({ event: 'acp-continuation-preparation', operationRef, phase, outcome: 'prepared' })
       return { state: 'prepared', sessionId: id }
-    } catch {
+    } catch (error) {
+      diagnostic({
+        event: 'acp-continuation-preparation',
+        operationRef,
+        phase,
+        outcome: reserved ? 'unknown' : 'failed',
+        errorCode: preparationError(error),
+      })
       if (reserved) {
         await this.input.store.mutate(state => {
           const current = state.externalSessions?.[id]
@@ -155,7 +271,8 @@ export class ChannelAcpSessions {
   }
 
   running(sessionId: string, turnId: string) {
-    return !this.closing && this.active.get(sessionId)?.current?.id === turnId
+    return !this.closing && (this.active.get(sessionId)?.current?.id === turnId
+      || this.dispatchingTurns.get(sessionId) === turnId)
   }
 
   /** The owner can project only the currently observed text for the exact turn. */
@@ -210,6 +327,12 @@ export class ChannelAcpSessions {
       return { status: 'rejected' as const, reason: 'thread-not-idle' }
     }
     const effort = target.effort ?? session.effort
+    if (
+      session.continuationPolicy && (target.providerId !== session.providerId
+        || target.model !== session.model || effort !== session.effort)
+    ) {
+      return { status: 'rejected' as const, reason: 'continuation-target-bound' }
+    }
     if (
       effort !== undefined
       && ((session.runtime !== 'claude-code' && !(session.runtime === 'agy' && this.input.platformToolPolicy))
@@ -312,9 +435,13 @@ export class ChannelAcpSessions {
     previousSelection?: { readonly providerId: string; readonly model: string },
     beforeResume?: () => Promise<boolean>,
     rejectionCode = 'EXTERNAL_SELECTION_REJECTED',
+    preparationProgress?: (phase: PreparationPhase) => void,
   ): Promise<ActiveSession> {
     const guard = async (code = rejectionCode) => {
       if (beforeResume && !await beforeResume()) throw new Error(code)
+      if (session.continuationPolicy && !await this.input.continuationCurrent?.(id, session)) {
+        throw new Error('CONTINUATION_HISTORY_UNAVAILABLE')
+      }
     }
     await guard()
     const original = await this.input.config()
@@ -354,12 +481,29 @@ export class ChannelAcpSessions {
       // Each lease gets a fresh private environment name. Its random spelling is
       // not a service change; the selected credential value still fences reuse.
       const apiKeyEnv = service?.kind === 'model-service' ? service.apiKeyEnv : undefined
+      const sourceKey = apiKeyEnv ? environment[apiKeyEnv] : undefined
+      const sourceRoute = this.input.platformToolPolicy === 'owner-approvals' && session.runtime === 'claude-code'
+          && !session.continuationPolicy && service?.kind === 'model-service' && sourceKey
+        ? observedAcpSourceRoute(service.id, session.model, service.baseUrl, sourceKey)
+        : undefined
+      if (session.continuationPolicy) {
+        const key = apiKeyEnv ? environment[apiKeyEnv] : undefined
+        if (
+          !key || !service || service.kind !== 'model-service' || !await this.input.continuationRoute?.(id, session, {
+            serviceId: service.id,
+            modelId: session.model,
+            baseUrl: service.baseUrl,
+            key,
+          })
+        ) throw Error('CONTINUATION_RECEIVER_CHANGED')
+      }
       const ephemeralKey = apiKeyEnv !== undefined && projection.ephemeralKeyEnvs.has(apiKeyEnv)
       const fingerprintService = ephemeralKey ? { ...service, apiKeyEnv: '<managed-selected-key>' } : service
       const fingerprint = createHash('sha256').update(JSON.stringify({
         service: fingerprintService,
         ...(nativeAgy ? { nativeAgy: agyNativeEnvironment(environment) } : {}),
         ephemeralKey,
+        continuationPolicy: session.continuationPolicy,
         model: session.model,
         effort: session.effort,
         key: apiKeyEnv ? environment[apiKeyEnv] : undefined,
@@ -392,7 +536,7 @@ export class ChannelAcpSessions {
       }
       await guard()
       if (this.input.scopedMcp) {
-        scoped = await this.input.scopedMcp(id, () => this.active.get(id)?.current?.id)
+        scoped = await this.input.scopedMcp(id, () => this.active.get(id)?.current?.id, session)
       } else if (this.input.tools) {
         const tools = this.input.tools
         scoped = await startChannelAcpScopedMcp({
@@ -405,6 +549,7 @@ export class ChannelAcpSessions {
         })
       }
       await guard()
+      if (session.continuationPolicy && !scoped) throw new Error('CONTINUATION_HISTORY_UNAVAILABLE')
       instance = await ChannelAcpWorker.start({
         runtime: session.runtime,
         config,
@@ -413,7 +558,15 @@ export class ChannelAcpSessions {
         ...(session.effort === undefined ? {} : { effort: session.effort }),
         ...(previousSelection ? { previousSelection } : {}),
         ...(scoped ? { additionalMcp: scoped.descriptor } : {}),
+        ...(session.continuationPolicy
+          ? {
+            continuationPolicy: session.continuationPolicy,
+            continuationEgressCurrent: async () =>
+              !this.closing && !!await this.input.continuationCurrent?.(id, session),
+          }
+          : {}),
         cwd: session.cwd,
+        ...(preparationProgress ? { preparationProgress } : {}),
         env: this.input.env,
         ...(session.runtime === 'agy' && (session.agyAppDataDir ?? this.input.agyAppDataDir)
           ? { agyAppDataDir: session.agyAppDataDir ?? this.input.agyAppDataDir }
@@ -441,7 +594,10 @@ export class ChannelAcpSessions {
             }
           },
           permission: async (request, signal) => {
-            if (this.input.platformToolPolicy === 'deny-requests') return { outcome: { outcome: 'cancelled' } }
+            if (
+              this.input.platformToolPolicy === 'deny-requests'
+              || this.input.platformToolPolicy === 'owner-approvals' && !this.input.platformApprovalReady?.()
+            ) return { outcome: { outcome: 'cancelled' } }
             const live = this.active.get(id)
             if (!live?.current || request.sessionId !== live.nativeId) return { outcome: { outcome: 'cancelled' } }
             const observed = live.current.tools.get(request.toolCall.toolCallId)
@@ -453,6 +609,7 @@ export class ChannelAcpSessions {
         },
       })
       await guard()
+      preparationProgress?.('session-new')
       if (session.nativeId) await instance.resume(session.cwd, session.nativeId)
       const nativeId = session.nativeId ?? await instance.create(session.cwd)
       await guard('EXTERNAL_EFFECT_UNCERTAIN')
@@ -461,6 +618,7 @@ export class ChannelAcpSessions {
         worker,
         nativeId,
         fingerprint,
+        ...(sourceRoute ? { sourceRoute, sourceObservationId: randomUUID() } : {}),
         close: async () => {
           try {
             await worker.close()
@@ -507,6 +665,8 @@ export class ChannelAcpSessions {
     readonly recordInput?: string
     readonly beforeEffect?: () => Promise<boolean>
     readonly images?: readonly { readonly type: 'image'; readonly data: string; readonly mimeType: string }[]
+    /** A user explicitly submitted images; let the ACP runtime report unsupported inputs. */
+    readonly attemptImages?: true
     readonly signal?: AbortSignal
     readonly beforePrompt?: () => Promise<ChannelExternalAuthority | undefined>
     /** Check the caller's live authorization immediately before invoking the native runtime. */
@@ -567,7 +727,7 @@ export class ChannelAcpSessions {
           : undefined,
         'EXTERNAL_AUTHORITY_CHANGED',
       )
-      if (input.images?.length && !entry.worker.supportsImageInput()) {
+      if (input.images?.length && !input.attemptImages && !entry.worker.supportsImageInput()) {
         throw new Error('EXTERNAL_IMAGE_INPUT_UNAVAILABLE')
       }
       if (creationStarted) {
@@ -583,6 +743,10 @@ export class ChannelAcpSessions {
       if (input.beforePrompt && !authority) throw new Error('EXTERNAL_AUTHORITY_CHANGED')
       if (input.beforeEffect && !await input.beforeEffect()) throw new Error('EXTERNAL_AUTHORITY_CHANGED')
       const turnId = `cx-turn-${randomUUID()}`
+      // Keep a live owner for the reserved turn while its dispatch record and
+      // final authorization check are in flight. A crash still loses this
+      // in-memory claim, so an unresolved durable record remains unknown.
+      this.dispatchingTurns.set(id, turnId)
       await this.input.store.mutate(state => {
         if (input.signal?.aborted || this.closing) throw new Error('CANCELLED')
         const stored = state.externalSessions?.[id]
@@ -672,6 +836,7 @@ export class ChannelAcpSessions {
         : 'EXTERNAL_RUNTIME_UNAVAILABLE'
       return { state: detail === 'EXTERNAL_EFFECT_UNCERTAIN' ? 'reconciliation-required' : 'failed', code: detail }
     } finally {
+      this.dispatchingTurns.delete(id)
       this.claims.delete(id)
     }
   }
@@ -696,7 +861,7 @@ export class ChannelAcpSessions {
       } else {
         const request = entry.worker.transport.request<{ stopReason?: string }>('session/prompt', {
           sessionId: entry.nativeId,
-          prompt: [{ type: 'text', text }, ...images],
+          prompt: text || images.length === 0 ? [{ type: 'text', text }, ...images] : [...images],
         })
         signal?.addEventListener('abort', cancel, { once: true })
         if (signal?.aborted) cancel()
@@ -718,7 +883,6 @@ export class ChannelAcpSessions {
       signal?.removeEventListener('abort', cancel)
       const finalText = entry.current?.id === turnId ? entry.current.text : ''
       this.approvals.finishTurn(sessionId, turnId, state === 'unknown')
-      delete entry.current
       await this.input.store.mutate(store => {
         const turn = store.externalTurns?.[turnId]
         if (!turn || turn.sessionId !== sessionId || turn.state !== 'dispatching') throw new Error('TURN_STALE')
@@ -728,6 +892,10 @@ export class ChannelAcpSessions {
         if (finalText) turn.text = finalText
         if (code) turn.code = code
       }).then(() => persisted = true).catch(() => this.input.report?.('CHANNEL_ACP_RESULT_PERSISTENCE_FAILED'))
+      // Keep the in-memory turn live until its terminal result is durable.
+      // Otherwise a concurrent Platform read can observe a dispatching record
+      // without an active turn and incorrectly report an uncertain outcome.
+      if (entry.current?.id === turnId) delete entry.current
       this.input.onComplete?.(sessionId, turnId, persisted ? state : 'unknown')
     }
     return !persisted || state === 'unknown' ? 'unknown' : cancelled ? 'cancelled' : 'other'

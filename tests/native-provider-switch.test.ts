@@ -28,8 +28,12 @@ const config = (providerId: string) => ({
 })
 
 it('provides a concrete native provider limitation without recommending repeated retry', () => {
-  expect(modelProviderCopy('zh-CN').switchUnsupported).toContain('无法在这个对话中切换')
-  expect(modelProviderCopy('en').switchUnsupported).toContain('cannot change the model service')
+  const zh = modelProviderCopy('zh-CN').switchUnsupported
+  const en = modelProviderCopy('en').switchUnsupported
+  expect(zh).toContain('CX-SEND-SWITCH')
+  expect(zh).toContain('选回原服务')
+  expect(en).toContain('CX-SEND-SWITCH')
+  expect(en).toContain('Reselect the current service')
 })
 
 it('does not guess a rollback when native resume acknowledgement is uncertain', async () => {
@@ -622,7 +626,8 @@ describe('native switch channel regression', () => {
         expect(client.snapshot().pending?.blockedReason).toBe(reason)
         expect(h.authority.selection.snapshot(scope).pending?.blockedReason).toBe(reason)
         expect(discard).not.toHaveBeenCalled()
-        expect(notice).toHaveBeenLastCalledWith(reason)
+        const expectedCode = reason === 'provider-switch-unsupported' ? 'CX-SEND-SWITCH' : 'CX-SEND-CONFIRM'
+        expect(notice).toHaveBeenLastCalledWith(expectedCode)
         expect(sync).not.toHaveBeenCalled()
         const projection = client.snapshot()
         expect(await h.channel.selectionDiscard({ scope, expectedRevision: projection.revision })).toMatchObject({

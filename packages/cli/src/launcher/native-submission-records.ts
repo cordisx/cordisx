@@ -12,7 +12,7 @@ import type {
 
 export type SubmissionLease =
   & Pick<NativeProviderCredentialLease, 'serviceGeneration' | 'dispose'>
-  & Partial<Pick<RemotePreparedProvider, 'validate' | 'provider' | 'serviceFingerprint'>>
+  & Partial<Pick<RemotePreparedProvider, 'validate' | 'current' | 'provider' | 'serviceFingerprint'>>
 
 export const remoteConfig = (selection: NativeProviderSelection, lease: SubmissionLease) =>
   Object.freeze({
@@ -40,6 +40,10 @@ export interface Confirmation extends PreparedBase {
 
 export interface PreparedOperation extends PreparedBase {
   readonly token: string
+  readonly serviceSource?: 'openai' | 'config' | 'managed' | 'remote'
+  readonly localEffective?: boolean
+  readonly localSource?: 'openai' | 'config' | 'managed'
+  readonly localServiceIdentity?: string
   readonly configOverrides: Readonly<Record<string, unknown>>
   readonly serviceGeneration: string
   readonly credential: SubmissionLease
@@ -64,6 +68,7 @@ export interface ActiveBinding {
 
 export interface PreparedThreadResume extends ActiveBinding {
   readonly token: string
+  readonly serviceSource?: 'config' | 'managed' | 'remote'
 }
 
 export function scopeKey(scope: NativeSubmissionScope): string {
@@ -101,4 +106,19 @@ export function requestKey(requestId: string | number): string {
 export function bindingKey(threadId: string): string {
   if (!validText(threadId, 512)) throw new Error('native thread binding is invalid')
   return threadId
+}
+
+/** Exact send grants and user-facing confirmations expire independently. */
+export function nativeOperationLifetimes(
+  options: { readonly operationTtlMs?: number; readonly confirmationTtlMs?: number },
+) {
+  const operationTtlMs = options.operationTtlMs ?? 120_000
+  const confirmationTtlMs = options.confirmationTtlMs ?? 300_000
+  if (!Number.isSafeInteger(operationTtlMs) || operationTtlMs < 1 || operationTtlMs > 600_000) {
+    throw new Error('native submission operation TTL is invalid')
+  }
+  if (!Number.isSafeInteger(confirmationTtlMs) || confirmationTtlMs < 1 || confirmationTtlMs > 3_600_000) {
+    throw new Error('native submission confirmation TTL is invalid')
+  }
+  return { operationTtlMs, confirmationTtlMs }
 }

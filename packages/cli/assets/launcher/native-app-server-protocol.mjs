@@ -1,9 +1,17 @@
+import { NativeDelegationEvidence } from './native-delegation-evidence.mjs'
+import { createDesktopPrebinding, withObservedSource } from './native-desktop-prebinding.mjs'
+import { recoverUnloadedTurn } from './native-unloaded-turn-recovery.mjs'
+import { prepareDirectDesktopSteer, settleDirectDesktopSteer } from './native-direct-steer.mjs'
+import { prepareDirectDesktopStart, settleDirectDesktopStart } from './native-direct-start.mjs'
+import { nativeImageRequestInfo } from './native-image-wire.mjs'
 import { spawn } from 'node:child_process'
 import net from 'node:net'
 import { randomUUID } from 'node:crypto'
+import { nativeLifecycleDiagnostics } from './native-lifecycle-diagnostics.mjs'
 import { NativeTurnDiagnostics } from './native-turn-diagnostics.mjs'
 import { observeNativeInput } from './native-diagnostic-input.mjs'
 import { prepareObservedForward } from './native-observed-forward-prepare.mjs'
+import { callNativeWithExecution } from './native-private-execution-call.mjs'
 import { NativeRequestTracker } from './native-request-tracker.mjs'
 import { createNativeManagedModelListRecovery } from './native-managed-model-list-recovery.mjs'
 import { prepareManagedResume } from './native-managed-resume.mjs'
@@ -12,7 +20,14 @@ import { createNativeContinuationRecovery, prepareNativeResponsesRecovery } from
 import { withStableComputerUseCli } from './native-computer-use-config.mjs'
 import { nativeInput } from './native-app-server-input.mjs'
 import { createNativeProviderTransport } from './native-provider-transport.mjs'
-import { missingManagedProvider, nativeProviderFailure } from './native-provider-errors.mjs'
+import {
+  missingManagedProvider,
+  nativeAdmissionError,
+  nativeExecutionForwardError,
+  nativeProviderFailure,
+  sanitizeNativeExecutionError,
+  unmarkedAdmissionError,
+} from './native-provider-errors.mjs'
 import { preparedSwitchResumeSucceeded, reconcileNativeSwitch, switchNativeThread } from './native-thread-switch.mjs'
 import { createNativeProviderContinuation, dispatchNativeSelectionMutation } from './native-provider-continuation.mjs'
 import { inheritNativeFork } from './native-session-fork.mjs'
@@ -23,13 +38,19 @@ import { createDesktopNativeContextCapture } from './desktop-native-context-capt
 import { nativeLaunchConfiguration } from './native-launch-configuration.mjs'
 import { dispatchNativeTaskTool, normalizeNativeTaskFirstTurn } from './native-task-dispatch.mjs'
 import { dispatchLogicalHistory, forwardLogicalTurn } from './native-logical-history.mjs'
-import { dispatchNativeBridgeRequest, dispatchNativeIdle } from './native-bridge-methods.mjs'
+import { dispatchNativeBridgeRequest, dispatchNativeIdle, dispatchNativeQueueRoute } from './native-bridge-methods.mjs'
 import { dispatchNativeOwnerIdentity, dispatchNativeRecoveryAccount } from './native-owner-account.mjs'
 import { NativeLogicalDestinationReservations } from './native-logical-destination-reservations.mjs'
 import { createLogicalTurnEvents } from './native-logical-turn-events.mjs'
 import { prepareManagedNativeDispatch } from './native-managed-dispatch.mjs'
+import * as nativeFrameRoute from './native-frame-route.mjs'
 import { createNativeIntermediaryWriter } from './native-intermediary-writer.mjs'
-import { createNativeQueueGate, dispatchNativeQueue, nativeQueueResponse } from './native-queue-dispatch.mjs'
+import {
+  createNativeQueueGate,
+  dispatchMeasuredNativeQueue,
+  nativeQueueResponse,
+  nativeRecoveryRejection,
+} from './native-queue-dispatch.mjs'
 import { createNativePrivateCalls } from './native-private-calls.mjs'
 import {
   dispatchLogicalFence,
@@ -60,6 +81,7 @@ const control = net.connect(socketPath)
 const controlCalls = new Map()
 const privateCalls = new Map()
 const desktopCalls = new Map()
+const queueAbandonTokens = new Map()
 const controlCall = (type, input = {}) => call(control, controlCalls, { type, ...input })
 const resumeCalls = new NativeRequestTracker()
 const managedModelLists = createNativeManagedModelListRecovery({
@@ -80,6 +102,11 @@ let lifecycleUncertain = false
 const recoveringTurns = new Set()
 const cancelledRecovery = new Set()
 const switching = new Set()
+const delegationEvidence = new NativeDelegationEvidence({
+  nativeCall,
+  controlCall,
+  remoteThreadGeneration: (target, provider) => nativeTransport.remoteThreadGeneration(target, provider),
+})
 const queueGate = createNativeQueueGate({
   logicalWriteFence,
   switching,
@@ -124,8 +151,8 @@ const emitDiagnostic = event => {
   } else if (!closed) droppedDiagnostics++
 }
 const turnDiagnostics = new NativeTurnDiagnostics(emitDiagnostic)
-const nativeStartedAt = performance.now()
 const nativeInvocationId = randomUUID()
+const nativeLifecycle = nativeLifecycleDiagnostics(nativeInvocationId, () => child.pid, emitDiagnostic)
 const contextCapture = createDesktopNativeContextCapture({
   ...staticCatalog,
   serverId: nativeInvocationId,
@@ -135,53 +162,7 @@ const contextCapture = createDesktopNativeContextCapture({
     await write(control, { type: 'continuation-event', method, params })
   },
 })
-let nativeObservation = 0
 let initializeRequestId
-let initialized = false
-let firstClosingPhase
-let nativeExitCode
-let nativeExitSignal
-const nativeLifecycle = (phase, details = {}) => {
-  if (
-    firstClosingPhase === undefined
-    && [
-      'desktop-input-ended',
-      'child-exited',
-      'child-spawn-failed',
-      'child-input-error',
-      'desktop-output-error',
-      'control-closed',
-      'control-error',
-      'control-authentication-failed',
-    ].includes(phase)
-  ) firstClosingPhase = phase
-  if (phase === 'initialize-response') initialized = details.verified === true
-  if (phase === 'child-exited') {
-    nativeExitCode = details.exitCode
-    nativeExitSignal = details.signal
-  }
-  // Fixed metadata only. stderr preserves terminal ordering if the existing control socket is already closed.
-  const event = {
-    event: 'model-native-lifecycle',
-    method: 'app-server-stdio',
-    requestRef: nativeInvocationId,
-    sourcePid: process.pid,
-    childPid: child.pid,
-    phase,
-    count: ++nativeObservation,
-    elapsedMs: Math.round(performance.now() - nativeStartedAt),
-    state: firstClosingPhase === undefined ? initialized ? 'initialized' : 'starting' : 'closing',
-    reason: firstClosingPhase ?? 'none',
-    verified: initialized,
-    exitCode: nativeExitCode,
-    signal: nativeExitSignal,
-    ...details,
-  }
-  try {
-    process.stderr.write(`[cordisx-native] ${JSON.stringify(event)}\n`, () => {})
-    emitDiagnostic(event)
-  } catch { /* Observation never controls native transport. */ }
-}
 const nativeErrorCode = error =>
   ['ENOENT', 'EACCES', 'EPERM', 'EPIPE', 'ECONNRESET', 'ECONNREFUSED'].includes(error?.code) ? error.code : 'unknown'
 const object = value => value !== null && typeof value === 'object' && !Array.isArray(value) ? value : undefined
@@ -195,6 +176,9 @@ const write = createNativeIntermediaryWriter({
   rejected: message => turnDiagnostics.rejected(message),
   queueGate,
   nativeStream: () => nativeTransport.stdin,
+  captureNativeRoute: threadId => nativeTransport.captureThreadRoute(threadId),
+  writeBoundNative: (frame, route, current, atDispatch, issued, callback) =>
+    nativeTransport.writeBound(frame, route, current, atDispatch, issued, callback),
   fence: logicalWriteFence,
   initializing: message => {
     initializeRequestId = message.id
@@ -222,6 +206,7 @@ function stop(reason = 'transport-closed') {
   rejectAll(controlCalls)
   rejectAll(privateCalls)
   desktopCalls.clear()
+  queueAbandonTokens.clear()
   resumeCalls.clear()
   managedModelLists.clear()
   preparedResumes.clear()
@@ -241,45 +226,35 @@ function stop(reason = 'transport-closed') {
   nativeTransport.close()
   if (child.exitCode === null) child.kill('SIGTERM')
 }
-async function nativeCall(method, params, logicalLease, reserveDestination = false, logicalSourceThreadId) {
-  const prepared = await chatControl.prepare(method, params)
-  let dispatched = false
-  try {
-    params = prepared.params
-    if (object(params?.config)?.[optionsAuthority] !== undefined) {
-      params = { ...params, config: configuredOverrides(undefined, params.config) }
-    }
-    await contextCapture?.invalidate(method, params)
-    const preflight = await contextCapture?.prepare(method, params)
-    let requestId, handle, destinationReservation
-    const result = await call(
-      nativeTransport.stdin,
-      privateCalls,
-      { method, params },
-      30_000,
-      id => {
-        if (reserveDestination) {
-          if (!logicalWriteFence.owns(logicalSourceThreadId, logicalLease)) throw new Error('Native source lease lost')
-          destinationReservation = destinationReservations.register(id)
-        }
-        requestId = id
-        handle = contextCapture?.bind(preflight, id, params)
-        dispatched = true
-      },
-      logicalLease,
-      reserveDestination ? logicalSourceThreadId : undefined,
-    )
-    await contextCapture?.finish(handle, requestId, params, result)
-    await chatControl.complete(prepared.captureId, true, result)
-    if (reserveDestination && !destinationReservation?.lease) {
-      throw new Error('Native destination reservation unavailable')
-    }
-    return reserveDestination ? { result, destinationLease: destinationReservation.lease } : result
-  } catch (error) {
-    if (dispatched) await chatControl.uncertainCapture(prepared.captureId).catch(() => undefined)
-    else await chatControl.abandonCapture(prepared.captureId).catch(() => undefined)
-    throw error
-  }
+async function nativeCall(
+  method,
+  params,
+  logicalLease,
+  reserveDestination = false,
+  logicalSourceThreadId,
+  beforeWrite,
+) {
+  return await callNativeWithExecution(
+    {
+      chatControl,
+      contextCapture,
+      call,
+      calls: privateCalls,
+      stream: () => nativeTransport.stdin,
+      fence: logicalWriteFence,
+      reservations: destinationReservations,
+      stripOptions: value =>
+        object(value?.config)?.[optionsAuthority] === undefined
+          ? value
+          : { ...value, config: configuredOverrides(undefined, value.config) },
+    },
+    method,
+    params,
+    logicalLease,
+    reserveDestination,
+    logicalSourceThreadId,
+    beforeWrite,
+  )
 }
 const reconcileSwitch = (message, expected, hostAdmitted = false) =>
   reconcileNativeSwitch(message, expected, { uncertainSwitches, lifecycleUncertain, lifecycleCalls }, hostAdmitted)
@@ -293,7 +268,13 @@ void ready.catch(() => undefined)
 child.once('spawn', () => nativeLifecycle('child-spawned'))
 control.once('connect', () => {
   nativeLifecycle('control-connected')
-  void controlCall('hello', { nonce, sourcePid: process.pid, parentPid: process.ppid, method: 'app-server-stdio' })
+  void controlCall('hello', {
+    nonce,
+    sourcePid: process.pid,
+    parentPid: process.ppid,
+    method: 'app-server-stdio',
+    executionFenceVersion: 1,
+  })
     .then(value => {
       logicalHandoffGuard = value?.logicalHandoffGuard === true
       nativeLifecycle('control-authenticated')
@@ -333,10 +314,38 @@ child.on('exit', (code, signal) => {
 process.on('SIGTERM', stop)
 process.on('SIGINT', stop)
 
+const desktopPrebinding = createDesktopPrebinding({
+  transport: nativeTransport,
+  marker,
+  controlCall,
+  prebind: {
+    nativeCall,
+    controlCall,
+    busy: id => recoveringTurns.has(id) || switching.has(id) || lifecyclePending(id),
+    begin: id => recoveringTurns.add(id),
+    end: id => {
+      recoveringTurns.delete(id)
+      cancelledRecovery.delete(id)
+    },
+    cancelled: id => cancelledRecovery.has(id),
+    route: (id, providerId) => nativeTransport.remoteThreadGeneration(id, providerId),
+  },
+})
 const forward = createNativeExecutionForward(chatControl, nativeTransport.stdin, write, forwardPrepared)
 async function forwardPrepared(line, tracking) {
-  const forwardNative = tracking.send
   if (closed) return
+  const { prebound, source, allowed, failure: prebindFailure } = await desktopPrebinding.prepare(line)
+  if (prebindFailure) {
+    const incoming = JSON.parse(line)
+    await write(process.stdout, { id: incoming.id, error: nativeAdmissionError(prebindFailure) })
+    return
+  }
+  const { expectedRoute, forwardNative } = nativeFrameRoute.bindIncomingNativeRoute(line, nativeTransport, tracking)
+  if (prebound && nativeTransport.remoteThreadGeneration(prebound.threadId, prebound.providerId) !== prebound.route) {
+    const incoming = JSON.parse(line)
+    await write(process.stdout, { id: incoming.id, error: nativeAdmissionError('CX-SEND-PROVIDER') })
+    return
+  }
   const observed = await prepareObservedForward(line, {
     forwardNative,
     tracking,
@@ -388,50 +397,30 @@ async function forwardPrepared(line, tracking) {
     if (recoveringTurns.has(params.threadId) || switching.has(params.threadId)) cancelledRecovery.add(params.threadId)
   }
   const queueWrite = ['thread/queue/add', 'thread/queue/update', 'thread/queue/start'].includes(message?.method)
-  const mutatesThread = queueWrite
-    || ['turn/start', 'turn/addUserMessage', 'turn/steer', 'thread/resume', 'thread/unsubscribe']
-      .includes(message?.method)
-  if (
-    uncertainSwitches.has(params?.threadId)
-    && ['thread/resume', 'thread/unsubscribe', 'turn/interrupt'].includes(message?.method)
-  ) uncertainSwitches.set(params.threadId, undefined)
-  if (
-    uncertainSwitches.has(params?.threadId)
-    && (queueWrite || ['turn/start', 'turn/addUserMessage', 'turn/steer'].includes(message?.method))
-  ) {
-    await write(process.stdout, {
-      id: message.id,
-      error: { code: -32000, message: 'Provider switch status is uncertain. Reopen this conversation before sending.' },
-    })
+  const recoveryError = nativeRecoveryRejection(
+    message?.method,
+    params?.threadId,
+    queueWrite,
+    uncertainSwitches,
+    recoveringTurns,
+    switching,
+  )
+  if (recoveryError) {
+    await write(process.stdout, { id: message.id, error: { code: -32000, message: recoveryError } })
     return
   }
   if (
-    mutatesThread && (recoveringTurns.has(params?.threadId) || switching.has(params?.threadId))
-  ) {
-    await write(process.stdout, {
-      id: message.id,
-      error: { code: -32000, message: 'Thread recovery is in progress. Wait before sending another message.' },
+    await dispatchMeasuredNativeQueue(message, turnDiagnostics, {
+      originalMessage: originalQueueMessage,
+      gate: queueGate,
+      readThread: threadId => nativeCall('thread/read', { threadId, includeTurns: false }),
+      controlCall,
+      desktopCalls,
+      queueAbandonTokens,
+      tracking,
+      forwardNative,
+      writeResponse: reply => write(process.stdout, reply),
     })
-    return
-  }
-  if (
-    await turnDiagnostics.measure(
-      message,
-      'queue-dispatch',
-      () =>
-        dispatchNativeQueue(
-          message,
-          turnDiagnostics.queuePorts(message, {
-            originalMessage: originalQueueMessage,
-            gate: queueGate,
-            controlCall,
-            desktopCalls,
-            tracking,
-            forwardNative,
-            reject: text => write(process.stdout, { id: message.id, error: { code: -32000, message: text } }),
-          }),
-        ),
-    )
   ) return
   if (!managed) {
     const fork = await inheritNativeFork(message, { nativeCall, controlCall, nativeOpenAiRecovery })
@@ -442,7 +431,13 @@ async function forwardPrepared(line, tracking) {
       )
       return
     }
+    let directSteer
     if (queueWrite || ['thread/start', 'turn/start', 'turn/steer', 'turn/addUserMessage'].includes(message?.method)) {
+      const image = nativeImageRequestInfo(params)
+      if (image.conflictingModels) {
+        await write(process.stdout, { id: message.id, error: nativeAdmissionError('CX-SEND-IMAGE') })
+        return
+      }
       const allowed = await turnDiagnostics.measure(
         message,
         'unmarked-provider',
@@ -454,23 +449,45 @@ async function forwardPrepared(line, tracking) {
               : typeof params?.config?.model_provider === 'string'
               ? { providerId: params.config.model_provider }
               : {}),
+            ...(image.model === undefined ? {} : { model: image.model }),
+            ...(image.hasImage ? { hasImage: true } : {}),
           }),
-      )
-      if (allowed !== true) {
-        await write(process.stdout, {
-          id: message.id,
-          error: { code: -32000, message: 'Remote provider requires a current, exact Send authorization.' },
-        })
-        return
+      ).catch(() => 'provider-unavailable')
+      const admissionError = unmarkedAdmissionError(allowed)
+      if (admissionError) {
+        if (admissionError === 'CX-SEND-EXACT-AUTH' && message.method === 'turn/steer') {
+          directSteer = await prepareDirectDesktopSteer(message, {
+            nativeCall,
+            controlCall,
+            remoteThreadGeneration: (threadId, providerId) =>
+              nativeTransport.remoteThreadGeneration(threadId, providerId),
+          })
+        }
+        if (admissionError === 'CX-SEND-EXACT-AUTH' && message.method === 'turn/start') {
+          const observedSource = source
+            ?? (params?.toolOutput === undefined ? undefined : desktopPrebinding.claimSource(message))
+          directSteer = await prepareDirectDesktopStart(message, {
+            nativeCall,
+            controlCall,
+            ...(observedSource ? { source: observedSource } : {}),
+            onRefusal: reason => turnDiagnostics.stage(message, reason, 'failed'),
+            remoteThreadGeneration: (threadId, providerId) =>
+              nativeTransport.remoteThreadGeneration(threadId, providerId),
+          })
+        }
+        if (!directSteer) {
+          const code = admissionError === 'CX-SEND-EXACT-AUTH' && message.method === 'turn/steer'
+            ? 'CX-SEND-SCOPE'
+            : admissionError
+          await write(process.stdout, { id: message.id, error: nativeAdmissionError(code) })
+          return
+        }
       }
     }
     if (message?.method === 'turn/start' && firstTurns.has(params?.threadId)) {
       await write(process.stdout, {
         id: message.id,
-        error: {
-          code: -32000,
-          message: 'Managed first turn is missing its Send association. Original request was not sent.',
-        },
+        error: nativeAdmissionError('CX-SEND-ADMISSION'),
       })
       return
     }
@@ -575,10 +592,29 @@ async function forwardPrepared(line, tracking) {
       } catch {}
     }
     const forwarded = withStableComputerUseCli(message, nativeCliEntry, executable)
-    await forwardNative(forwarded === message ? line : forwarded)
+    directSteer = withObservedSource(directSteer, source, allowed)
+    try {
+      await forwardNative(forwarded === message ? line : forwarded, undefined, undefined, directSteer)
+    } catch (error) {
+      if (error?.nativeNotWritten) directSteer?.notWritten()
+      if (error?.code === 'NATIVE_ROUTE_CHANGED' && error.nativeNotWritten) {
+        await write(process.stdout, { id: message.id, error: nativeAdmissionError('CX-SEND-PROVIDER') })
+        return
+      }
+      const executionError = nativeExecutionForwardError(error)
+      if (executionError) {
+        await write(process.stdout, { id: message.id, error: executionError })
+        return
+      }
+      if (directSteer && error?.code === 'DELEGATED_SEND_NOT_WRITTEN') {
+        await write(process.stdout, { id: message.id, error: nativeAdmissionError('CX-SEND-PROVIDER') })
+        return
+      }
+      throw error
+    }
     return
   }
-  let admitted = false, logicalTurn = false
+  let admitted = false, logicalTurn = false, writeAttempted = false
   const token = config[marker]
   try {
     if (
@@ -595,18 +631,23 @@ async function forwardPrepared(line, tracking) {
     if (dispatch?.kind === 'logical-turn' && message.method === 'turn/start' && typeof params.threadId === 'string') {
       admitted = true
       logicalTurn = true
-      await forwardLogicalTurn(message, params, config, token, {
+      const forwarded = await forwardLogicalTurn(message, params, config, token, {
         controlCall,
         desktopCalls,
         writeNative: forwardNative,
         transform: value => withStableComputerUseCli(value, nativeCliEntry, executable),
       })
+      if (forwarded === false) {
+        await controlCall('complete', { token, requestId: message.id, succeeded: false }).catch(() => undefined)
+        await write(process.stdout, { id: message.id, error: nativeAdmissionError('CX-SEND-IMAGE') })
+      }
       return
     }
     if (
       dispatch?.kind !== 'dispatch' || typeof dispatch.model !== 'string' || typeof dispatch.providerId !== 'string'
     ) throw new Error('Managed request rejected')
     admitted = true
+    nativeFrameRoute.assertManagedNativeRoute(message, dispatch, expectedRoute)
     turnDiagnostics.selected(message.id, dispatch)
     prepareManagedNativeDispatch(message, params, config, dispatch, marker, { object, configuredOverrides })
     if (message.method === 'thread/start' && dispatch.providerId === 'openai') {
@@ -622,8 +663,18 @@ async function forwardPrepared(line, tracking) {
     const authorized = await turnDiagnostics.measure(
       message,
       'authorize',
-      () => controlCall('authorize', { token, requestId: message.id }),
+      () =>
+        controlCall('authorize', {
+          token,
+          requestId: message.id,
+          ...(nativeImageRequestInfo(params).hasImage ? { hasImage: true } : {}),
+        }),
     )
+    if (authorized === 'image-unavailable') {
+      await controlCall('complete', { token, requestId: message.id, succeeded: false }).catch(() => undefined)
+      await write(process.stdout, { id: message.id, error: nativeAdmissionError('CX-SEND-IMAGE') })
+      return
+    }
     if (authorized !== true) throw new Error('Managed request authorization expired')
     if (message.method === 'turn/start' && dispatch.agentTask && dispatch.providerId !== 'openai') {
       normalizeNativeTaskFirstTurn(params)
@@ -639,19 +690,20 @@ async function forwardPrepared(line, tracking) {
       agentFirstTurns.delete(params.threadId)
     }
     if (message.method === 'turn/start') continuation.dispatched(token, params.threadId)
-    await forwardNative(JSON.stringify(message))
-  } catch {
+    writeAttempted = true
+    await nativeFrameRoute.forwardMarkedNative(forwardNative, message, controlCall, token)
+  } catch (error) {
     await tracking.uncertain()
     desktopCalls.delete(message?.id)
     if (admitted) {
-      await controlCall('complete', { token, requestId: message?.id, succeeded: false }).catch(() => undefined)
+      await nativeFrameRoute.completeFailedMarked(controlCall, token, message?.id, writeAttempted, error)
     }
     if (message?.id !== undefined) {
       await write(process.stdout, {
         id: message.id,
         error: {
           code: -32000,
-          message: logicalTurn
+          message: logicalTurn || writeAttempted && !error?.nativeNotWritten
             ? 'Conversation request could not be confirmed. Check thread history before retrying.'
             : 'Provider switch could not be applied. Original request was not sent.',
         },
@@ -727,92 +779,14 @@ async function recoverResume(id, params, providerId, failureLine) {
   }
 }
 
-// A persisted history can exist after its executable session has been unloaded.
-// Replay only the exact missing-thread rejection, never a timeout or failed turn.
-async function recoverUnloadedTurn(id, params, failureLine, expectedProvider) {
-  const threadId = params.threadId
-  if (recoveringTurns.has(threadId) || switching.has(threadId) || lifecyclePending(threadId)) {
-    await write(process.stdout, failureLine)
-    return
-  }
-  recoveringTurns.add(threadId)
-  let resumeToken
-  let committed = false
-  let replayAttempted = false
-  try {
-    const read = await nativeCall('thread/read', { threadId, includeTurns: false })
-    const thread = object(read?.thread)
-    if (
-      thread?.id !== threadId
-      || !(expectedProvider === undefined ? ['notLoaded'] : ['idle', 'notLoaded', 'systemError']).includes(
-        thread.status?.type,
-      )
-      || typeof thread.modelProvider !== 'string' || thread.modelProvider === 'openai'
-      || (expectedProvider !== undefined && expectedProvider !== thread.modelProvider)
-      || typeof thread.model !== 'string' || thread.model === ''
-      || thread.ephemeral === true
-    ) throw new Error('Missing thread is not an unloaded managed session')
-    const prepared = await controlCall('resume', {
-      threadId,
-      providerId: thread.modelProvider,
-      model: thread.model,
-    })
-    if (prepared?.kind !== 'resume' || !validToken(prepared.resumeToken) || !object(prepared.configOverrides)) {
-      throw new Error('Managed recovery rejected')
-    }
-    resumeToken = prepared.resumeToken
-    if (expectedProvider !== undefined && thread.status.type !== 'notLoaded') {
-      await nativeCall('thread/unsubscribe', { threadId })
-    }
-    const resumed = await nativeCall('thread/resume', {
-      threadId,
-      modelProvider: thread.modelProvider,
-      model: thread.model,
-      config: prepared.configOverrides,
-      excludeTurns: true,
-    })
-    if (
-      resumed?.thread?.id !== threadId || resumed.modelProvider !== thread.modelProvider
-      || resumed.model !== thread.model || resumed.thread.status?.type !== 'idle'
-    ) throw new Error('Recovery did not acknowledge the same idle thread and provider')
-    committed = await controlCall('resume-complete', { threadId, resumeToken, succeeded: true }) === true
-    if (!committed) throw new Error('Managed recovery completion rejected')
-    const current = await nativeCall('thread/read', { threadId, includeTurns: false })
-    if (
-      cancelledRecovery.has(threadId) || current?.thread?.id !== threadId
-      || current.thread.status?.type !== 'idle' || current.thread.modelProvider !== thread.modelProvider
-      || current.thread.model !== thread.model
-    ) {
-      throw new Error('Recovered thread changed before replay')
-    }
-    // The replay uses a private id but preserves all original parameters and
-    // native permission checks. Its result is delivered once under the original id.
-    replayAttempted = true
-    const result = await nativeCall('turn/start', params)
-    await write(process.stdout, { id, result })
-  } catch (error) {
-    if (resumeToken !== undefined && !committed) {
-      await controlCall('resume-complete', { threadId, resumeToken, succeeded: false }).catch(() => undefined)
-    }
-    // Once replay was attempted, the original missing-thread failure is no
-    // longer authoritative. Preserve a native rejection or report uncertainty
-    // rather than falsely telling Desktop that the message was never sent.
-    await write(
-      process.stdout,
-      replayAttempted
-        ? {
-          id,
-          error: error.nativeError ?? {
-            code: -32000,
-            message: 'Recovered turn result is unknown. Check thread history before retrying.',
-          },
-        }
-        : failureLine,
-    )
-  } finally {
-    recoveringTurns.delete(threadId)
-    cancelledRecovery.delete(threadId)
-  }
+const recoveryPorts = {
+  recoveringTurns,
+  switching,
+  lifecyclePending,
+  nativeCall,
+  controlCall,
+  cancelledRecovery,
+  writeDesktop: value => write(process.stdout, value),
 }
 
 observeNativeInput({
@@ -833,12 +807,23 @@ readLines(nativeTransport.stdout, line => {
     void write(process.stdout, line).catch(stop)
     return
   }
+  line = sanitizeNativeExecutionError(message, line)
   if (initializeRequestId !== undefined && message.id === initializeRequestId && message.method === undefined) {
     nativeLifecycle('initialize-response', { verified: message.error === undefined })
     initializeRequestId = undefined
   }
   turnDiagnostics.received(message)
-  chatControl.received(message)
+  if (message.method === 'turn/completed') {
+    settleDirectDesktopSteer(message)
+    settleDirectDesktopStart(message)
+  }
+  delegationEvidence.observe(message)
+  desktopPrebinding.observe(message)
+  const present = chatControl.received(message)
+  if (present) {
+    void present.then(current => current && write(process.stdout, line)).catch(stop)
+    return
+  }
   logicalTurnEvents.observe(message)
   logicalWriteFence.complete(message)
   destinationReservations.observe(message)
@@ -862,11 +847,11 @@ readLines(nativeTransport.stdout, line => {
   if (turnParams !== undefined) {
     const providerId = nativeProviderFailure(message)
     if (providerId !== undefined && providerId !== 'openai') {
-      void recoverUnloadedTurn(message.id, turnParams, line, providerId).catch(stop)
+      void recoverUnloadedTurn(message.id, turnParams, line, providerId, recoveryPorts).catch(stop)
       return
     }
     if (message.error?.code === -32600 && message.error.message === `thread not found: ${turnParams.threadId}`) {
-      void recoverUnloadedTurn(message.id, turnParams, line).catch(stop)
+      void recoverUnloadedTurn(message.id, turnParams, line, undefined, recoveryPorts).catch(stop)
       return
     }
   }
@@ -893,13 +878,26 @@ readLines(nativeTransport.stdout, line => {
   reconcileSwitch(message, reconciliation)
   const operation = desktopCalls.get(message?.id)
   if (!operation || message.method !== undefined) {
-    void write(process.stdout, line).catch(stop)
+    void write(process.stdout, line).then(() => {
+      settleDirectDesktopSteer(message)
+      settleDirectDesktopStart(message)
+    }).catch(stop)
     return
   }
   desktopCalls.delete(message.id)
   if (operation.queue) {
+    const abandonToken = queueAbandonTokens.get(message.id)
+    queueAbandonTokens.delete(message.id)
     const reply = nativeQueueResponse(message, operation, line)
-    void controlCall('queue-complete', { requestId: message.id }).then(() => write(process.stdout, reply)).catch(stop)
+    // Only release a queued claim when app-server proves a structured pre-turn
+    // provider failure (never on timeout, disconnect, or unknown outcomes).
+    const preTurnProviderRejection = message.result === undefined && nativeProviderFailure(message) !== undefined
+    const settleQueue = preTurnProviderRejection && abandonToken !== undefined
+      ? controlCall('queue-abandon', { requestId: message.id, abandonToken })
+        .catch(() => false)
+        .then(released => released === true ? undefined : controlCall('queue-complete', { requestId: message.id }))
+      : controlCall('queue-complete', { requestId: message.id })
+    void settleQueue.then(() => write(process.stdout, reply)).catch(stop)
     return
   }
   if (
@@ -942,12 +940,7 @@ readLines(control, line => {
   }
   if (settle(controlCalls, message, true)) return
   if (dispatchNativeSessionResponse(message, { chatControl, write, control, stop })) return
-  if (message.type === 'queue-route' && typeof message.id === 'string') {
-    const valid = typeof message.threadId === 'string' && typeof message.providerId === 'string'
-      && nativeTransport.hasRemoteThread(message.threadId, message.providerId)
-    void write(control, { id: message.id, ok: true, value: valid }).catch(stop)
-    return
-  }
+  if (dispatchNativeQueueRoute(message, { nativeTransport, write, control, stop })) return
   if (
     message.type === 'switch-cancel' && typeof message.switchId === 'string'
     && switchRequests.get(message.switchId) === message.threadId
@@ -965,6 +958,8 @@ readLines(control, line => {
   if (dispatchNativeRecoveryAccount(message, { nativeCall, write, control, stop })) return
   if (
     dispatchNativeBridgeRequest(message, {
+      delegationEvidence,
+      controlCall,
       object,
       logicalWriteFence,
       uncertainSwitches,

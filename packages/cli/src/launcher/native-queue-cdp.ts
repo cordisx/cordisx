@@ -4,7 +4,7 @@ import type {
 } from '../renderer/native-provider-submission-policy.js'
 import type { NativeSubmissionScope } from './native-submission-controller.js'
 import { text } from './native-submission-cdp-validation.js'
-import { traceNativeHostPrepare, traceNativeHostStep } from './native-send-host-diagnostics.js'
+import { traceNativeHostCheck, traceNativeHostPrepare, traceNativeHostStep } from './native-send-host-diagnostics.js'
 
 /** An optional authority is installed only for an authenticated remote owner. */
 export interface NativeQueueCdpAuthority {
@@ -24,6 +24,8 @@ export interface NativeQueueCdpAuthority {
     textDigest: string,
     contextDigest: string,
     previous?: { readonly ticket: string; readonly contextDigest: string },
+    diagnostic?: (check: 'admission' | 'text' | 'payload', valid: boolean) => void,
+    compactImage?: { readonly shape: string; readonly bytes: string },
   ): Promise<{
     ticket: string
   }>
@@ -46,6 +48,12 @@ export async function queueCdpOperation(input: {
       || typeof params.textDigest !== 'string' || !/^[0-9a-f]{64}$/u.test(params.textDigest)
       || typeof params.contextDigest !== 'string' || !/^[0-9a-f]{64}$/u.test(params.contextDigest)
     ) throw new Error('Queue binding unavailable')
+    const image = params.compactImage as { shape: string; bytes: string } | undefined
+    if (
+      image !== undefined && (params.diagnosticKind !== 'queue' || params.previous !== undefined || !image
+        || typeof image.shape !== 'string' || !/^[0-9a-f]{64}$/u.test(image.shape)
+        || typeof image.bytes !== 'string' || !/^[0-9a-f]{64}$/u.test(image.bytes))
+    ) throw new Error('Invalid queued image binding')
     const previous = params.previous
     if (
       previous !== undefined && (
@@ -56,15 +64,26 @@ export async function queueCdpOperation(input: {
         || !/^[0-9a-f]{64}$/u.test((previous as Record<string, unknown>).contextDigest as string)
       )
     ) throw new Error('Queue promotion unavailable')
-    const bound = await authority.bind(
+    const bound = await traceNativeHostPrepare(
       scope,
-      params.admission,
-      scope.threadId,
-      params.queueId,
-      params.payloadDigest,
-      params.textDigest,
-      params.contextDigest,
-      previous as { ticket: string; contextDigest: string } | undefined,
+      params.diagnosticKind === 'steer' ? 'steer' : 'queue',
+      () =>
+        traceNativeHostStep(
+          'queue-bind-authority',
+          authority.bind(
+            scope,
+            params.admission as string,
+            scope.threadId!,
+            params.queueId as string,
+            params.payloadDigest as string,
+            params.textDigest as string,
+            params.contextDigest as string,
+            previous as { ticket: string; contextDigest: string } | undefined,
+            (check, valid) => traceNativeHostCheck(`queue-bind-${check}-match`, valid),
+            image,
+          ),
+        ),
+      { requestRef: params.diagnosticRequestRef, providerId: undefined },
     )
     return { handled: true, value: bound.ticket }
   }
@@ -91,6 +110,7 @@ export async function queueCdpOperation(input: {
           payloadDigest: params.queuePayloadDigest as string,
         }),
       ),
+    { requestRef: params.diagnosticRequestRef, providerId: selection.providerId },
   )
   return { handled: true, value: { status: 'allow-queue', queueAdmission: prepared.admission, kind: action.intent } }
 }

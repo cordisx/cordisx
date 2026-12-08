@@ -71,6 +71,7 @@ export interface BuildRendererCompositionOptions {
   readonly managerPresentationMode?: 'workspace'
   readonly ownerPolicyVerification?: { readonly publicKey: string; readonly rendererId: string }
   readonly nativeAppVersion?: string
+  readonly nativeModelSelectionCompatibility?: 'unsupported'
   readonly appId?: string
   readonly iconThemePreference?: HomeConfigIconThemePreference
   readonly writable?: boolean
@@ -147,6 +148,9 @@ export async function buildRendererComposition(
       ? {}
       : { ownerPolicyVerification: options.ownerPolicyVerification }),
     ...(options.nativeAppVersion === undefined ? {} : { nativeAppVersion: options.nativeAppVersion }),
+    ...(options.nativeModelSelectionCompatibility === 'unsupported'
+      ? { nativeModelSelectionCompatibility: 'unsupported' }
+      : {}),
     ...(providerBridgeToken === undefined ? {} : { providerBridgeToken }),
     agentHistoryBridgeToken,
     ...(configBridgeToken === undefined ? {} : { configBridgeToken }),

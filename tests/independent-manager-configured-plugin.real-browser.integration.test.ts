@@ -100,13 +100,13 @@ it.skipIf(chrome === undefined)(
           '--workspace',
           'cordisx',
           '--ignore-scripts',
-          '--json',
+          '--silent',
           '--pack-destination',
           root,
           '--cache',
           path.join(root, 'npm-cache'),
         ], { env, cwd: process.cwd(), timeout: 45_000 })
-        const name = (JSON.parse(packed.stdout) as Array<{ filename: string }>)[0]!.filename
+        const name = packed.stdout.trim()
         expect(name).toBe(path.basename(name))
         await execute('tar', ['-xzf', path.join(root, name), '-C', root], { env, timeout: 45_000 })
         const modules = path.join(root, 'package', 'node_modules')
@@ -215,7 +215,7 @@ it.skipIf(chrome === undefined)(
       )
       const disable = actions.find(button => ['Disable plugin', '禁用插件'].includes(button.label ?? ''))
       if (!disable?.disabled) throw new Error('Plugin disable action is not disabled: ' + JSON.stringify(actions))
-      const navigationSelector = '[data-settings-navigation-item="configured-demo:navigation"]'
+      const navigationSelector = '[data-application-id="configured-demo:navigation"]'
       const openFixturePage = async () => {
         await vi.waitFor(async () => {
           expect(
@@ -256,7 +256,7 @@ it.skipIf(chrome === undefined)(
           ).toBe(true)
         }, { timeout: 45_000 })
       await peerReady()
-      const reviewNavigation = '[data-settings-navigation-item="review-demo:navigation"]'
+      const reviewNavigation = '[data-application-id="review-demo:navigation"]'
       const policy = async (point: string) => {
         const home = JSON.parse(await readFile(configPath, 'utf8')) as {
           permissions: Array<{

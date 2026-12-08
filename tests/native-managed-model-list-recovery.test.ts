@@ -11,6 +11,44 @@ const request = (id: string, providerId: string) => ({
   params: { modelProvider: providerId },
 })
 
+it('permits Desktop image attempts for correlated native models without altering other fields', async () => {
+  const writeDesktop = vi.fn(async () => {})
+  const recovery = createNativeManagedModelListRecovery({
+    controlCall: vi.fn(),
+    writeDesktop,
+    emitDiagnostic: vi.fn(),
+    stop: vi.fn(),
+  })
+  try {
+    recovery.issued(request('models', 'openai'))
+    expect(recovery.received({
+      id: 'models',
+      result: {
+        nextCursor: null,
+        data: [
+          { id: 'declared-text', inputModalities: ['text'] },
+          { id: 'undeclared' },
+          { id: 'existing', inputModalities: ['text', 'image'] },
+        ],
+      },
+    }, 'original')).toBe(true)
+    expect(writeDesktop).toHaveBeenCalledWith({
+      id: 'models',
+      result: {
+        nextCursor: null,
+        data: [
+          { id: 'declared-text', inputModalities: ['text', 'image'] },
+          { id: 'undeclared', inputModalities: ['text', 'image'] },
+          { id: 'existing', inputModalities: ['text', 'image'] },
+        ],
+      },
+    })
+    expect(writeDesktop).toHaveBeenCalledTimes(1)
+  } finally {
+    recovery.clear()
+  }
+})
+
 it('retains ambiguous request IDs until every outstanding native response has returned', () => {
   const controlCall = vi.fn()
   const recovery = createNativeManagedModelListRecovery({

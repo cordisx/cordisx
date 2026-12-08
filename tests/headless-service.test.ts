@@ -21,6 +21,7 @@ vi.mock('../packages/cli/src/launcher/chat-execution-preferences.js', () => ({
   ChatExecutionPreferences: class {
     static async open() {
       return {
+        refresh: async () => {},
         read: (_host: string, id: string) => f.executionRecords.get(id),
         set: async (_host: string, id: string, settings: unknown, revision: number) => {
           const result = { revision: revision + 1, application: 'saved', override: settings }
@@ -42,6 +43,12 @@ vi.mock('../packages/cli/src/launcher/codex-chat-configuration.js', () => ({
 
 const f = vi.hoisted(() => ({
   events: [] as string[],
+  listPlatformModels: vi.fn(async (includeSpeed = false) => ({
+    providers: [{
+      providerId: 'openai',
+      models: [{ id: 'platform-model', label: 'Platform model', supportsFastMode: includeSpeed }],
+    }],
+  })),
   failStart: false,
   enabled: true,
   packageMode: false,
@@ -230,6 +237,7 @@ vi.mock('../packages/cli/src/launcher/headless-codex-backend.js', () => ({
       disconnected,
       call: async () => ({}),
       models: async () => ({ providers: [{ providerId: 'openai', models: [] }] }),
+      listPlatformModels: f.listPlatformModels,
       nativeRequest: async (method: string, params: Record<string, unknown>) =>
         method === 'thread/read'
           ? {
@@ -375,6 +383,7 @@ const input = {
 describe('headless service lifecycle', () => {
   beforeEach(() => {
     f.events.length = 0
+    f.listPlatformModels.mockClear()
     f.failStart = false
     f.enabled = true
     f.packageMode = false
@@ -451,7 +460,11 @@ describe('headless service lifecycle', () => {
     f.enabled = enabled
     const service = await startHeadlessService(input)
     try {
-      expect(await service.platform.listModels({})).toMatchObject({ ok: true })
+      expect(await service.platform.listModels({})).toMatchObject({
+        ok: true,
+        value: { models: [{ ref: { providerId: 'openai', modelId: 'platform-model' } }] },
+      })
+      expect(f.listPlatformModels).toHaveBeenCalledWith(true)
       expect(f.events.filter(event => event === 'backend-start')).toHaveLength(1)
       f.disconnect!()
       await vi.waitFor(() => expect(f.events).toContain('backend-close'))
@@ -497,7 +510,8 @@ describe('headless service lifecycle', () => {
       await rm(root, { recursive: true, force: true })
     }
   })
-  it('does not start a replacement when the previous owned backend could not be closed', async () => {
+  it.each([true, false])('blocks replacement after a failed backend close with Channel enabled: %s', async enabled => {
+    f.enabled = enabled
     const service = await startHeadlessService(input)
     try {
       expect(await service.platform.listModels({})).toMatchObject({ ok: true })

@@ -84,6 +84,95 @@ a tool-specific limitation from a denial of the target action and does not
 permit bypassing an applicable restriction. A permitted headless integration
 harness has its own evidence scope.
 
+## Diagnose an interrupted native Send
+
+Check the running desktop's version and PID with `cordisx status codex default --json`. The CLI version on `PATH` may differ. Inspect the affected conversation with `cordisx logs codex default --thread <thread-id> --json`. Compare the renderer's `composer-submit` and `submission-prepare` against the intermediary's `model-issued`, acceptance, and completion. Host preparation establishes a precondition, while the intermediary records dispatch separately. On builds that propagate the diagnostic request reference, the composer and Host preparation share `requestRef`. The intermediary assigns its own `requestRef`, and for a validated, marked dispatch it also records `preparationRef` matching the prepared request. Unmarked sends and older builds may lack this link. Never infer pairing from timing alone.
+
+For a delegated send, query the caller or requested target with `cordisx logs codex default --thread <id> --json`. For the standalone service's MCP, use `cordisx logs --mode service codex default --thread <id> --json`. In `delegated-send-stage`, each invocation receives a new `requestRef`. The hash `operationRef`, `method`, `sourceThreadRef`, and `targetThreadRef` identify same-tool replays. A target-observed event records `providerRef` only after the target read returns a provider. App and service journals describe their respective owners.
+
+The final outcome and fixed `reason` or `errorCode` describe different events.
+
+- `bridge-unavailable` without a bridge request records an unavailable route.
+- A lost reply after `bridge-request` can leave delivery unknown.
+- `native-request` marks an attempted RPC.
+- An accepted receipt records only acceptance.
+
+Reconcile uncertain delivery against the target history before any new submission. Absent or truncated journal evidence cannot establish non-delivery, and diagnostic references grant no authority.
+
+Builds with structured send diagnostics record a `submission-refusal` on the same renderer request reference, and the notification and journal share a common code. `CX-SEND-INTENT` can also carry a fixed structural outcome, such as `prompt-override`, `queue-edit`, or `thread-identity-mismatch`. No prompt, replacement text, or credential belongs in that field. Older builds may report only `method=unknown`, which covers multiple input shapes and cannot identify a specific one retrospectively.
+
+| Code                                   | What to check                                                                                                                                                                    |
+| -------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `CX-SEND-BUSY`, `CX-SEND-READ-TIMEOUT` | Let the active operation or catalog read settle before another attempt.                                                                                                          |
+| `CX-SEND-PROJECTION`, `CX-SEND-SYNC`   | Check whether the current thread and its model selection have finished loading and synchronizing.                                                                                |
+| `CX-SEND-SCOPE`, `CX-SEND-MODEL`       | Recheck the active thread, input, and selected model or effort.                                                                                                                  |
+| `CX-SEND-CONTROLS`                     | Check the native composer model, reasoning effort and service tier. The Host could not read the selection or observed it change.                                                 |
+| `CX-SEND-ADMISSION`, `CX-SEND-INTENT`  | Confirm that the current input uses a supported submit action. Each send requires its own current grant.                                                                         |
+| `CX-SEND-PROVIDER`, `CX-SEND-SWITCH`   | Inspect provider preparation or the requested switch, and preserve the draft when the target cannot be used.                                                                     |
+| `CX-SEND-CONFIRM`, `CX-SEND-UNKNOWN`   | Reconcile the native history and current selection before retrying. Do not replay automatically.                                                                                 |
+| `CX-SEND-EXACT-AUTH`                   | The intermediary refused an unmarked request before dispatch. An authorized native composer can obtain a grant for one specific send.                                            |
+| `CX-SEND-IMAGE`                        | The image request was refused before dispatch because the selected model explicitly does not support images, or because the current target and capability could not be verified. |
+
+A missing capability declaration on a uniquely identified model is treated as unknown and permits a user-initiated attempt. Inspect request-correlated diagnostics without collecting message text or image bytes. An allowed attempt establishes neither that the upstream accepted the image nor that the model understood it. If delivery is uncertain, reconcile the target before retrying.
+
+In builds containing the attached-owner recovery candidate, recognized native settings observations for an existing settings record are marked unconfirmed when the settings owner is unavailable; their values are not replayed as authoritative changes. If a saved execution setting conflicts with an unconfirmed native observation and their order cannot be established, `CX-SEND-EXECUTION-STATE` indicates a pre-dispatch refusal: the original input was not dispatched. Check the actual running build and preserve any draft. Do not infer that other errors or unknown outcomes were not sent. Automatic reconciliation and real Desktop validation remain incomplete.
+
+Candidate compatibility: The v1 settings record retains `appliedRevision` and adds `verifiedAppliedRevision` only after a matching recorded native readback. Legacy records are read without rewriting their contents. A legacy `applied`, `submitted`, or `unknown` record without proof cannot be confirmed by an old matching snapshot; a fresh, complete native readback is required. While the previous implementation can read the extra field, it does not enforce its confirmation semantics, so downgrading does not preserve this protection. Do not infer that an uncertain native outcome was not dispatched.
+
+Candidate behavior: after an authenticated fence-v1 peer disconnects, any prepared-only capture is abandoned once its in-flight control calls finish, without being delayed by unrelated stuck captures. Captures are bound to a single connection; a new connection, even with the same reported process identity, cannot release or reuse a detached pin. A detached pinned capture is not abandoned while its source process remains alive. Once that process is confirmed gone, recording the outcome as uncertain is retried if the settings owner is temporarily unavailable, and the owner preserves that intent until the result is durable. The per-thread capture limit and its remaining constraints are detailed below. Same-process pinned recovery and actual Desktop GUI behavior remain unverified. See [native-execution-peer-captures](../../packages/cli/src/launcher/native-execution-peer-captures.ts).
+
+Candidate behavior: For an existing thread, a durable, payload-free intent is written before a `turn/start` or `thread/resume` execution write. After an unexpected owner death, a subsequent owner records an unknown result once the recorded process is confirmed gone. A normal owner close marks unresolved pinned operations as unknown. An unverified identity or malformed intent is surfaced as unknown only for its identifiable thread. A confirmed result or an explicitly abandoned pre-write operation removes the intent. A separate intent can preserve an unknown thread creation before a thread ID exists, but its result cannot be safely associated with a specific new thread or replayed automatically. Because older versions do not read this journal, downgrading removes this protection. See [chat-execution-dispatch-journal](../../packages/cli/src/launcher/chat-execution-dispatch-journal.ts).
+
+If persisting or syncing an unknown execution result fails, the same owner retains the capture and its durable intent. Retrying that unknown-result operation records unknown under the affected thread lock before retiring the intent; repeating it after success is a no-op. An unknown result does not prove the native request was not written. If the filesystem cannot record the failure, a different live owner cannot distinguish that failure from an ordinary in-flight intent using the journal alone.
+
+If the filesystem reports that hard links are unsupported, the execution intent journal falls back to exclusive file creation and synchronizes both the file and its parent directory before dispatch. Existing files are never replaced, and permission, capacity, or other errors continue to fail. Any partial file left by a crash or write failure is treated as an unknown outcome for that operation. Before classifying an apparently partial thread intent as corrupt, a reader must acquire the thread lock and recheck it.
+
+Execution captures and in-flight preparations are capped at 128 per known thread rather than sharing a global limit, while independent new-thread creations without thread IDs do not share that per-thread quota. Pending or uncertain captures remain bound to their own operations and are not replayed. A send reads a disk snapshot without waiting for an unrelated local records write, then rechecks the target under its own thread lock before native dispatch. The in-memory total still grows with the number of distinct active threads and creations. The shared records file must remain readable, and native dispatch can still enumerate journal filenames.
+
+Candidate behavior: Unified session operations using profile-scoped storage write a private intent before invoking an effect. A prepared intent from a confirmed-dead owner may be reclaimed because no mutating native effect was invoked; send and fresh-send may have already run read-only preflight. A dispatching intent may have reached the target and is retained as unknown; do not replay it automatically or associate it with a thread based on matching text. Fingerprints rely on a separate, profile-private HMAC key, and losing this key leaves existing operations unconfirmed. Definite outcomes are eligible for cleanup after 30 days, whereas unknown outcomes are retained. Repeating a completed operation later may require reconciliation because the full result is not stored. This does not provide durable recovery for ordinary Desktop or external `codex_app` requests, nor for configurations without profile-scoped storage. Older versions ignore this journal. See [session-operation-store](../../packages/cli/src/launcher/session-operation-store.ts).
+
+For `send` and `fresh-send`, the intent remains `prepared` during read-only preflight, and the Host records `dispatching` before invoking the native turn request. A confirmed dead owner during preflight may be recovered, whereas a crash after the `dispatching` record remains `unknown` even if the native transport has not yet written. Other operations retain their existing conservative boundary.
+
+For `send_message`, provide and retain an `operationId` before sending. If the Host generates the ID and the caller disconnects before receiving it, a subsequent request cannot be safely correlated by message text. After a receipt is evicted or the Host restarts, check the target history instead of automatically resending an unconfirmed operation. Operations started before this journal existed have no durable record in it, so their outcome must be checked before retrying.
+
+Accepted and rejected records may be removed after 30 days. Once removed, the same `operationId` can execute again, so deduplication is not guaranteed indefinitely. Records with unknown outcomes are not removed by this retention policy.
+
+Candidate same-owner delegated witness capacity is scoped per target rather than shared globally, so active entries may grow with the number of targets. The existing 90-second evidence expiry can still make a delayed request unavailable; however, expiry does not establish whether an operation finished or was not dispatched, and it must not trigger automatic replay. Unknown operation outcomes remain in the separate durable journal.
+
+**Proposed owner ordering; not implemented:** Give the settings owner a versioned operation journal shared by the service and attached app. Under the same per-thread ordering mechanism, record each explicit Host settings change and each identifiable native settings update before its native write. Bind each entry to its thread and changed dimensions, preserve its source and outcome (success, refusal, or unknown), and exclude message text and attachments. Hold the lock only through the native write, and never replay an unknown outcome. An older native response or event must not override a later explicit setting; a notification lacking a trustworthy operation identity or a versioned snapshot cannot establish order on its own. When no Host setting is pending, preserve the native request; other unresolved conflicts require an accurate recovery state. Verify actual Desktop paths, restart, disconnection, interleaving, and permissions before delivery. This proposal does not establish that every native settings change is visible as an update request. In the tested bundled app-server, `thread/settings/update` required an experimental handshake, and its `thread/settings/updated` notification carried no request identifier or revision. The current observation and attached-owner paths are [native-chat-control](../../packages/cli/assets/launcher/native-chat-control.mjs) and [attached-execution-control](../../packages/cli/src/cli/attached-execution-control.ts).
+
+For a direct Desktop steer on a currently bound managed service, the Host also
+checks the active turn, owner scope and current provider lease before writing.
+`CX-SEND-SCOPE` can indicate that one of those checks was unavailable. A native
+`clientUserMessageId`, when supplied, is fenced for the active turn in this
+intermediary; requests without one are correlated only by their JSON-RPC ID on
+the current connection. This is not a durable receipt across reconnects. After
+an uncertain result, inspect the target turn and do not automatically replay.
+
+Execution-settings capture journals a `thread/start` without message contents
+before the native write occurs. Until the response supplies a thread ID, the creation intent is
+not associated with any thread. If the owner exits or the outcome is uncertain,
+preserve the intent as unknown without replaying it or inferring a thread from
+timestamps or text. Other threads and new creations remain available, and a
+definite pre-write rejection can be abandoned. If the creation intent cannot
+be durably written, the native write is not performed. The Host journal's
+`unresolvedCreations()` method exposes payload-free status to diagnostics; it
+does not establish which thread was created or provide a public CLI command.
+
+When closing the native execution owner, the Host waits for pending disk writes to complete for each capture. Accepted results retain their turn identity. If no result can be confirmed, the Host stores an unknown outcome. If a storage failure occurs, the durable dispatch intent remains available for recovery. Subsequent shutdown steps still close the control socket, native CLI entry, and model bindings. Inspect the persisted outcome before considering a retry.
+
+When a focus-driven read starts during ordinary send preparation, the renderer
+waits up to two seconds for the read and checks the current selection with the
+Host. The original preparation permits one send if the thread, composer,
+controls, selection revision and target still match. Failed verification
+cancels an unused token. Exercise both read orderings, before and after
+preparation. Older logs that recorded only preparation and composer failure
+cannot identify the ordering.
+
+Exercise first and subsequent sends in an isolated App. Compare a normal click against the matching user item and native turn. The [agent bridge guide](shared-model-services.md#service-attached-codex-messages) covers cross-session callers. A ready debug socket can coexist with a hidden composer or a locked desktop. Verify window visibility and the target before an input action. An input event alone cannot confirm delivery. Preserve the draft and receipt if delivery is uncertain.
+
+For a cross-chat tool, inspect the existing `integration_status` operation. A missing bridge binding, an unmarked RPC refusal, and a renderer preflight failure occur at distinct boundaries. Starting another provider or changing a stored grant cannot supply a missing per-request authorization. A service-attached desktop may expose model selection without owning the legacy agent bridge.
+
 ## Fast path to a user-testable native Host
 
 First confirm whether the requested result is the native Codex Host or the Web

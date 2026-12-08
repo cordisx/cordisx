@@ -158,7 +158,7 @@ it.skipIf(chrome === undefined).each([false, true])(
             request: planned.executionRequest,
             expectedRevision: planned.snapshot.revision,
           }) as any
-          expect(result.status).toBe('applied')
+          expect(result.status, result.error?.code).toBe('applied')
         }
         const checkEnabled = async (enabled: boolean) => {
           await expect.poll(

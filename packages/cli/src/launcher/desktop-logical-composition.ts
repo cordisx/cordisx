@@ -16,10 +16,16 @@ export function createDesktopLogicalComposition(input: {
   identity(scope: NativeSubmissionScope): Promise<string | undefined>
   ownerIdentity?(scope: NativeSubmissionScope): Promise<string | undefined>
   dispatchIdentity?(scope: NativeSubmissionScope): Promise<string | undefined>
+  imageAllowed?(scope: NativeSubmissionScope, threadId: string): Promise<boolean>
   channelHistory?: ((params: unknown) => Promise<unknown>) | undefined
 }) {
   const turns = input.owner && input.profileId
-    ? new DesktopLogicalTurnAuthority(input.identity, input.ownerIdentity ?? input.identity, input.dispatchIdentity)
+    ? new DesktopLogicalTurnAuthority(
+      input.identity,
+      input.ownerIdentity ?? input.identity,
+      input.dispatchIdentity,
+      input.imageAllowed,
+    )
     : undefined
   if (turns) input.control.bindLogicalTurns(turns)
   let desktopHistory: ((params: unknown) => Promise<unknown>) | undefined

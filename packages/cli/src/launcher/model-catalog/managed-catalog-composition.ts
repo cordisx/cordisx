@@ -545,22 +545,34 @@ export class ManagedCatalogComposition {
   }
 
   catalog(): readonly NativeModelProviderCatalogEntry[] {
-    return this.#owner.snapshot().map(view => ({
-      providerId: providerId(view.id),
-      pluginId: 'cordisx-host',
-      title: view.settings.title,
-      models: this.rows(view).filter(row => row.selectable)
-        .map(row => ({
-          id: row.id,
-          label: row.label,
-          aliases: row.aliases,
-          notListed: row.notListed,
-          provenance: row.provenance as NonNullable<NativeModelProviderCatalogEntry['models'][number]['provenance']>,
-          ...('reasoningCapabilities' in row && row.reasoningCapabilities !== undefined
-            ? { reasoningCapabilities: row.reasoningCapabilities }
-            : {}),
-        })),
-    }))
+    return this.#owner.snapshot().map(view => {
+      const snapshot = this.#service.snapshot(view.id)
+      const imageSupport = new Map(
+        snapshot?.complete && snapshot.freshness === 'fresh' && !snapshot.loading && !snapshot.error
+          ? snapshot.models.map(model => [model.id, model.supportsImageInput] as const)
+          : [],
+      )
+      return {
+        providerId: providerId(view.id),
+        pluginId: 'cordisx-host',
+        title: view.settings.title,
+        models: this.rows(view).filter(row => row.selectable)
+          .map(row => ({
+            id: row.id,
+            label: row.label,
+            aliases: row.aliases,
+            notListed: row.notListed,
+            provenance: row.provenance as NonNullable<NativeModelProviderCatalogEntry['models'][number]['provenance']>,
+            ...(typeof imageSupport.get(row.id) === 'boolean'
+                && (row.provenance as readonly string[] | undefined)?.includes('auto')
+              ? { supportsImageInput: imageSupport.get(row.id)! }
+              : {}),
+            ...('reasoningCapabilities' in row && row.reasoningCapabilities !== undefined
+              ? { reasoningCapabilities: row.reasoningCapabilities }
+              : {}),
+          })),
+      }
+    })
   }
 
   /** Host-private desired definitions for explicit profile synchronization. */

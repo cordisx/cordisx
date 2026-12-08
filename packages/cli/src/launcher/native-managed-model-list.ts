@@ -47,9 +47,10 @@ export function nativeManagedModelList(options: {
           reasoningEffort,
           description: '',
         })),
-        // The native protocol has no unknown value. Let the selected service
-        // decide whether an attachment is supported instead of blocking it here.
-        inputModalities: ['text', 'image', 'audio'],
+        // Codex uses this binary field to gate the picker and serialize images.
+        // Allow an explicit image attempt regardless of catalog declarations;
+        // the service remains authoritative and may reject the request.
+        inputModalities: ['text', 'image'],
         serviceTiers: model.supportsFastMode === true ? [{ id: 'priority', name: 'Fast', description: '' }] : [],
       })
     }

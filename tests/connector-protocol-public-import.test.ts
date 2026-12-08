@@ -28,12 +28,10 @@ import type { ChannelMessageSendV3 } from '@cordisx/protocol/channel-outbound/v3
 import type { ChannelRuntimeContextV4 } from '@cordisx/protocol/channel-runtime/v4'
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
-const protocolVersion = '0.1.0-beta.24'
-const protocolSpec = 'github:cordisx/cordisx-protocol#214e775cf5cf6fb2a0fad37ff99f85513367917f'
-const protocolResolvedSource =
-  'git+ssh://git@github.com/cordisx/cordisx-protocol.git#214e775cf5cf6fb2a0fad37ff99f85513367917f'
+const protocolVersion = '0.1.0-beta.26'
+const protocolResolvedSource = 'https://registry.npmjs.org/@cordisx/protocol/-/protocol-0.1.0-beta.26.tgz'
 const protocolIntegrity =
-  'sha512-xdKFiWHkYSF/VvY2zrNNDoA0oZP3kocFzSY5R7TGkVGSReztd2bYSaOxPdMDxjNpsmG2AeHxZL/PvwJX+E1zjw=='
+  'sha512-XJ5z4QXDOe0k1oe+1PmctOk+Dnqg8jOVoa0crPAzWu2v+cxgke9Ex72FCb2VIEcNSVmuSZe+wVFuxIxWbHIbhQ=='
 const staleProtocolVersion = '0.1.0-beta.2'
 
 interface PackageManifest {
@@ -87,7 +85,7 @@ function expectedProtocolEdge(label: string): string | undefined {
   if (label.includes('devDependencies')) return undefined
   if (label === 'package-lock installed resolution') return protocolResolvedSource
   if (label === 'package-lock installed integrity') return protocolIntegrity
-  return label === 'package-lock installed version' ? protocolVersion : protocolSpec
+  return protocolVersion
 }
 
 function protocolPinViolations(documents: ProtocolPinDocuments): string[] {
@@ -126,7 +124,7 @@ const formalHistoricalResourceSurface = null as unknown as readonly [
 ]
 
 describe('formal Connector Protocol public type import', () => {
-  it('pins the Host root, publishable CLI, and lockfile to one exact merged Protocol dependency', async () => {
+  it('pins the Host root, publishable CLI, and lockfile to one exact published Protocol dependency', async () => {
     const [rootManifestText, cliManifestText, channelRuntimeManifestText, lockfileText] = await Promise.all([
       readFile(path.join(root, 'package.json'), 'utf8'),
       readFile(path.join(root, 'packages/cli/package.json'), 'utf8'),
@@ -141,7 +139,7 @@ describe('formal Connector Protocol public type import', () => {
     }
     expect(protocolEdges(documents)).toHaveLength(13)
     expect(protocolPinViolations(documents)).toEqual([])
-    expect(protocolEdges(documents).map(([, value]) => value)).toContain(protocolSpec)
+    expect(protocolEdges(documents).map(([, value]) => value)).toContain(protocolVersion)
     expect(formalConnectorConsumerSurface).toBeNull()
     expect(formalCardActionSurface).toBeNull()
     expect(formalRichtextSurface).toBeNull()
@@ -150,7 +148,7 @@ describe('formal Connector Protocol public type import', () => {
 
   it('rejects stale manifest, lock, and integrity edges', () => {
     const currentManifest: PackageManifest = {
-      dependencies: { '@cordisx/protocol': protocolSpec },
+      dependencies: { '@cordisx/protocol': protocolVersion },
     }
     const current: ProtocolPinDocuments = {
       rootManifest: currentManifest,
@@ -173,7 +171,7 @@ describe('formal Connector Protocol public type import', () => {
       protocolPinViolations({
         ...current,
         rootManifest: {
-          dependencies: { '@cordisx/protocol': protocolSpec, '@cordisx/codex-adapter': staleProtocolVersion },
+          dependencies: { '@cordisx/protocol': protocolVersion, '@cordisx/codex-adapter': staleProtocolVersion },
         },
       }),
     ).toEqual([])

@@ -23,6 +23,10 @@ import {
 } from './home-config-marketplace.js'
 import type { ManagedProviderRecord } from '../launcher/model-catalog/managed-provider-schema.js'
 import {
+  type ManagedServiceHostOptions,
+  parseManagedServiceOptions,
+} from '../launcher/managed-service-environment-policy.js'
+import {
   type JsonValue,
   nonEmptyString,
   parseManagedServiceStartupConfig,
@@ -52,6 +56,7 @@ export type {
 } from './home-config-plugin.js'
 export type { HomeConfigPublisherGrantIssuer } from './home-config-issuers.js'
 export type { HomeConfigModelServiceProvider, HomeConfigProviderProtocol } from './home-config-model-service.js'
+export type { ManagedServiceHostOptions } from '../launcher/managed-service-environment-policy.js'
 
 export { redactedHomeConfig } from './home-config-profile-private.js'
 
@@ -113,6 +118,8 @@ export interface HomeConfigProfile {
   readonly management?: HomeConfigProfileManagement
   /** Host-only launch configuration for installed manifest-v15 managed backends, keyed by plugin id. */
   readonly managedServiceStartupConfig?: Readonly<Record<string, JsonValue>>
+  /** Host-owned runtime options for managed services (such as Aiden trace opt-out), keyed by plugin id. */
+  readonly managedServiceOptions?: Readonly<Record<string, ManagedServiceHostOptions>>
 }
 
 export interface HomeConfigApp {
@@ -209,6 +216,7 @@ function parseProfile(value: unknown, label: string): HomeConfigProfile {
     'iconTheme',
     'management',
     'managedServiceStartupConfig',
+    'managedServiceOptions',
     'chatExecution',
     'chatCreation',
     'approvalReview',
@@ -242,6 +250,12 @@ function parseProfile(value: unknown, label: string): HomeConfigProfile {
       managedServiceStartupConfig: parseManagedServiceStartupConfig(
         profile.managedServiceStartupConfig,
         `${label}.managedServiceStartupConfig`,
+      ),
+    }),
+    ...(profile.managedServiceOptions === undefined ? {} : {
+      managedServiceOptions: parseManagedServiceOptions(
+        profile.managedServiceOptions,
+        `${label}.managedServiceOptions`,
       ),
     }),
   }

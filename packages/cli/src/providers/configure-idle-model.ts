@@ -34,12 +34,22 @@ export async function configureIdleModel(request: ConfigureIdleModelV1, options:
     chat.value.state !== 'active' || chat.value.model.modelId !== request.expectedModelId
     || chat.value.turns.some(t => t.state === 'in-progress' || t.state === 'unknown')
   ) return { ok: false, error: { code: 'invalid-request', message: 'The session or model changed' } }
+  const clearSpeed = request.modelId !== request.expectedModelId && !model.features?.includes('fast-mode/v1')
+    && (chat.value.fastMode === true || models.value.some(m =>
+      m.ref.providerId === request.session.providerId
+      && m.ref.modelId === request.expectedModelId && m.features?.includes('fast-mode/v1')
+    ))
   const observer = new HeadlessSettingsObserver(options.rpc), threadId = request.session.remoteSessionId
   try {
     const revision = observer.revision(threadId)
     await options.rpc.request(
       'thread/settings/update',
-      { threadId, model: options.sourceModel, ...(request.effort ? { effort: request.effort } : {}) },
+      {
+        threadId,
+        model: options.sourceModel,
+        ...(request.effort ? { effort: request.effort } : {}),
+        ...(clearSpeed ? { serviceTier: null } : {}),
+      },
       undefined,
       options.beforeEffect,
     )
@@ -47,6 +57,7 @@ export async function configureIdleModel(request: ConfigureIdleModelV1, options:
     if (
       effective?.model !== options.sourceModel || effective.modelProvider !== options.sourceProvider
       || request.effort && effective.effort !== request.effort
+      || clearSpeed && effective.serviceTier !== null && effective.serviceTier !== 'default'
     ) {
       return {
         ok: false,
@@ -55,13 +66,21 @@ export async function configureIdleModel(request: ConfigureIdleModelV1, options:
     }
     await options.record()
     const updated = await options.read()
-    if (!updated.ok || updated.value.model.modelId !== request.modelId) {
+    if (
+      !updated.ok || updated.value.model.modelId !== request.modelId || clearSpeed && updated.value.fastMode !== false
+    ) {
       return {
         ok: false,
         error: { code: 'adapter-failure', message: 'The updated session projection could not be confirmed' },
       }
     }
-    const { turns: _turns, ...session } = updated.value
+    const {
+      turns: _turns,
+      pendingQuestions: _questions,
+      connectionState: _state,
+      executionPolicy: _policy,
+      ...session
+    } = updated.value
     return {
       ok: true,
       value: { action: 'configure-model-v1', session, ...(request.effort ? { effort: request.effort } : {}) },

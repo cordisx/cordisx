@@ -1,3 +1,11 @@
+import { SessionExecutionNotDispatched } from '../launcher/headless-session-policy-fence.js'
+import { nativeImageSupport } from '../providers/model-image-support.js'
+import {
+  ServiceSshWorkspaces,
+  type ServiceSshWorkspacesOptions,
+  type SshWorkspacesSnapshot,
+} from './service-ssh-workspaces.js'
+import { serviceRuntimeModelCatalog } from './service-runtime-model-catalog.js'
 import { createHash } from 'node:crypto'
 import path from 'node:path'
 import type {
@@ -12,20 +20,65 @@ import type {
   CordisXTurnSubmitInput,
 } from '../contracts.js'
 import type { CodexAppServerRpc } from '../providers/codex-app-server.js'
-import type { CodexProviderConfig, LocalCodexProviderConfig } from '../providers/contracts.js'
+import type {
+  CodexProviderConfig,
+  LocalCodexProviderConfig,
+  LocalPlatformRuntimeConfig,
+} from '../providers/contracts.js'
 import { ProviderFleet } from '../providers/fleet.js'
+import { acquireAcpOwner } from '../providers/local-acp-owner.js'
+import { retainedLocalAcpRuntimes } from '../providers/local-acp-retained.js'
+import type { ServiceApprovalRegistry } from '../launcher/service-approval-registry.js'
+import type { ChannelMemoryModelConnection } from '../launcher/channel-user-memory-model.js'
+import { loadHomeConfig } from '../config/home-config.js'
+import { channelExternalServices } from '../launcher/channel-external-catalog.js'
 import { failure } from '../providers/fleet-results.js'
 import type { NativeBridgeMethod } from '../launcher/native-submission-control-server.js'
-import { isChannelExternalSession } from '../launcher/channel-external-records.js'
+import { channelExternalRuntimeLabel, isChannelExternalSession } from '../launcher/channel-external-records.js'
+import type {
+  CordisXPlatformContinuationDisclosureV1,
+  CordisXPlatformContinuationResultV1,
+} from '../platform-continuation.js'
+import type { PlatformContinuationHostActor } from '../launcher/platform-conversation-continuation.js'
+import type { CordisXPlatformResult } from '../platform-contracts.js'
+import {
+  createServiceCodexPlatformContinuation,
+  type ServicePlatformContinuationAuthority,
+} from './service-codex-platform-continuation.js'
 import { ServiceExternalTaskPages, type ServiceExternalTasks } from './service-external-tasks.js'
+import { parseModelReasoningCapabilities } from '../model-reasoning-capabilities.js'
+
+export type { ServicePlatformContinuationAuthority } from './service-codex-platform-continuation.js'
+
+export interface ServiceCodexPlatformContinuationFacade {
+  preview(
+    actor: PlatformContinuationHostActor,
+    input: unknown,
+  ): Promise<CordisXPlatformResult<CordisXPlatformContinuationDisclosureV1>>
+  start(
+    actor: PlatformContinuationHostActor,
+    input: unknown,
+  ): Promise<CordisXPlatformResult<CordisXPlatformContinuationResultV1>>
+  reconcile(
+    actor: PlatformContinuationHostActor,
+    input: unknown,
+  ): Promise<CordisXPlatformResult<CordisXPlatformContinuationResultV1>>
+}
 
 type Provider = {
   readonly providerId: string
+  readonly title?: string
   readonly defaultModelId?: string
-  readonly models: readonly { readonly id: string; readonly label: string }[]
+  readonly models: readonly {
+    readonly id: string
+    readonly label: string
+    readonly supportsImageInput?: boolean
+    readonly supportsFastMode?: boolean
+    readonly reasoningCapabilities?: unknown
+  }[]
 }
 type Backend = {
-  readonly models: (operation: string, value: unknown) => Promise<unknown>
+  readonly models: (operation: string, value: { readonly includeSpeed?: boolean }) => Promise<unknown>
   readonly nativeRequest: (
     method: NativeBridgeMethod,
     params: Readonly<Record<string, unknown>>,
@@ -33,16 +86,22 @@ type Backend = {
   ) => Promise<unknown>
   /** A backend replacement invalidates every adapter lease from the previous connection. */
   readonly instance?: () => string | undefined
+  readonly executionChoices?: CodexAppServerRpc['executionChoices']
+  readonly sessionActions?: CodexAppServerRpc['sessionActions']
+  readonly exactArchiveLookup?: boolean
+  readonly subscribeNotifications?: ((listener: (method: string, params: unknown) => void) => () => void) | undefined
 }
 const methods = new Set([
   'thread/list',
   'thread/read',
+  'thread/settings/update',
   'thread/start',
   'thread/fork',
   'thread/resume',
   'thread/archive',
   'thread/unarchive',
   'thread/delete',
+  'thread/name/set',
   'turn/start',
   'turn/steer',
   'turn/interrupt',
@@ -54,17 +113,94 @@ export function createServiceCodexPlatform(input: {
   readonly stateDirectory: string
   readonly generation: string
   readonly externalTasks?: () => ServiceExternalTasks | undefined
+  /** A separately owned native runtime, never a Channel binding or ambient tool grant. */
+  readonly localRuntime?: LocalPlatformRuntimeConfig
+  /** Host-owned environment for the local runtime; never exposed to the renderer. */
+  readonly localRuntimeEnvironment?: NodeJS.ProcessEnv
+  /** Host-owned model-service declarations used by the local ACP adapters. */
+  readonly localRuntimeConfigPath?: string
+  /** The service owner's already-admitted model gateway and its lifecycle leases. */
+  readonly managedRuntime?: {
+    readonly nativeCodexCredentialNames?: () => Promise<readonly string[]>
+    readonly nativeCodexCatalog?: import('../launcher/headless-codex-backend.js').NativePlatformCatalog
+    readonly catalog: () => Promise<readonly Provider[]>
+    readonly owns: (id: string) => boolean
+    readonly connect: ChannelMemoryModelConnection
+  }
+  /** The Host's authenticated owner approval view, never passed to a plugin. */
+  readonly approvalRegistry?: Pick<ServiceApprovalRegistry, 'observe' | 'hasPending'>
   /** Profile setting for new service tasks; absent means ask for an escalation. */
   readonly taskApproval?: () => Promise<'inherit' | 'untrusted' | 'on-request' | 'never' | undefined>
-}): CordisXPlatformAdapter & { close(): Promise<void> } {
+  /**
+   * Host-owned identity, config, and permission authority for `Codex -> local AGY` `linked`
+   * continuation. Omitting this leaves continuation unavailable.
+   */
+  readonly webContinuation?: ReturnType<typeof import('./headless-web-continuation.js').headlessWebContinuation>
+  readonly continuationOwner?: import('./service-continuation-source-owner.js').ServiceContinuationSourceOwner
+  readonly continuation?: ServicePlatformContinuationAuthority
+  readonly sshWorkspaces?: ServiceSshWorkspacesOptions
+}): CordisXPlatformAdapter & {
+  close(): Promise<void>
+  sshWorkspaceStatuses(): SshWorkspacesSnapshot
+  readonly reviewedExecution?: import('../session-execution-review.js').SessionExecutionReviewer
+  readonly webContinuation?: import('./service-reviewed-continuation.js').ServiceWebContinuation
+  readonly continuation?: ServiceCodexPlatformContinuationFacade
+  readonly nativeContinuationToolCall?:
+    import('./service-codex-platform-continuation.js').ServiceCodexPlatformContinuation['nativeToolCall']
+} {
   let fleet: ProviderFleet | undefined
   let providerIds = ''
+  const paired = new ServiceSshWorkspaces(input.stateDirectory, input.localRuntimeEnvironment, input.sshWorkspaces)
   let fleetInstance: string | undefined
+  let localRuntimeRegistered = false
+  let localRuntimeConfigs: LocalPlatformRuntimeConfig[] = []
+  let retainedRuntimeScan: Promise<LocalPlatformRuntimeConfig[]> | undefined
+  const approvalOwners = new Map<string, {
+    owner: Awaited<ReturnType<typeof acquireAcpOwner>>
+    detach: () => void
+  }>()
+  const managedOwners = new Map<string, {
+    owner: Awaited<ReturnType<typeof acquireAcpOwner>>
+    detach: () => void
+  }>()
   let transition = Promise.resolve()
   let closed = false
 
-  const catalog = async (): Promise<readonly Provider[]> => {
-    const result = await input.backend.models('list', {}) as { providers?: unknown }
+  const continuationAuthority = input.continuation ?? input.webContinuation?.authority
+  const continuationService = continuationAuthority && input.localRuntime && input.backend.instance
+      && typeof continuationAuthority.runWithSourceFence === 'function'
+      && typeof continuationAuthority.isChannelSession === 'function'
+      && typeof continuationAuthority.inspectCodexSourceConfiguration === 'function'
+    ? createServiceCodexPlatformContinuation({
+      stateDirectory: input.stateDirectory,
+      localRuntime: input.localRuntime,
+      ...(input.localRuntimeEnvironment ? { localRuntimeEnvironment: input.localRuntimeEnvironment } : {}),
+      authority: continuationAuthority,
+      ...(input.continuationOwner ? { sharedJournal: input.continuationOwner.openStore } : {}),
+      isClosed: () => closed,
+      backendInstance: () => input.backend.instance?.(),
+      catalogProviders: () => catalog(),
+      nativeRequest: (method, params, beforeEffect) => input.backend.nativeRequest(method, params, beforeEffect),
+      findTarget: async target => {
+        const currentFleet = await ensure()
+        const local = localRuntimeConfigs.find(config => config.id === target.providerId)
+        const providers = local ? [] : (await catalog()).filter(service => service.providerId === target.providerId)
+        const remote = paired.available.filter(workspace => workspace.id === target.providerId)
+        const page = await serviceRuntimeModelCatalog(
+          currentFleet,
+          providers,
+          local ? [local] : [],
+          remote,
+          input.localRuntimeConfigPath,
+        )
+        return page.ok ? page.value.targets.find(item => item.model.ref.modelId === target.modelId) : undefined
+      },
+      ...(input.externalTasks ? { externalTasks: input.externalTasks } : {}),
+    })
+    : undefined
+
+  const catalog = async (includeSpeed = false): Promise<readonly Provider[]> => {
+    const result = await input.backend.models('list', includeSpeed ? { includeSpeed } : {}) as { providers?: unknown }
     if (!Array.isArray(result.providers) || result.providers.length > 128) {
       throw new Error('SERVICE_RUNTIME_UNAVAILABLE')
     }
@@ -84,7 +220,21 @@ export function createServiceCodexPlatform(input: {
     const instance = input.backend.instance?.()
     const current = () => !input.backend.instance || instance !== undefined && input.backend.instance() === instance
     if (!current()) throw new Error('SERVICE_RUNTIME_UNAVAILABLE')
+    const subscribe = input.backend.subscribeNotifications
     return {
+      providerBoundModelCatalog: true,
+      runtimeImageSupport: async modelId => {
+        if (!current()) return undefined
+        const result = await nativeImageSupport(
+          params => input.backend.nativeRequest('model/list', params),
+          config.id,
+          modelId,
+        )
+        return current() ? result : undefined
+      },
+      ...(input.backend.executionChoices && subscribe ? { executionChoices: input.backend.executionChoices } : {}),
+      sessionActions: input.backend.sessionActions ?? [],
+      exactArchiveLookup: input.backend.exactArchiveLookup === true,
       generation: `${input.generation}:${
         createHash('sha256').update(JSON.stringify([config.id, instance])).digest('hex').slice(0, 16)
       }`,
@@ -98,16 +248,29 @@ export function createServiceCodexPlatform(input: {
           throw new Error('SERVICE_RUNTIME_UNAVAILABLE')
         }
         if (method === 'model/list') {
-          const provider = (await catalog()).find(item => item.providerId === config.id)
+          const provider = (await catalog(config.id === 'openai')).find(item => item.providerId === config.id)
           if (!provider || !current()) throw new Error('SERVICE_RUNTIME_UNAVAILABLE')
           return {
-            data: provider.models.map(model => ({
-              id: model.id,
-              model: model.id,
-              displayName: model.label,
-              hidden: false,
-              isDefault: model.id === provider.defaultModelId,
-            })),
+            data: provider.models.map(model => {
+              const reasoning = parseModelReasoningCapabilities(model.reasoningCapabilities)
+              return {
+                id: model.id,
+                model: model.id,
+                displayName: model.label,
+                hidden: false,
+                isDefault: model.id === provider.defaultModelId,
+                ...(typeof model.supportsImageInput !== 'boolean'
+                  ? {}
+                  : { inputModalities: model.supportsImageInput ? ['text', 'image'] : ['text'] }),
+                serviceTiers: model.supportsFastMode === true ? [{ id: 'priority' }] : [],
+                ...(reasoning
+                  ? {
+                    supportedReasoningEfforts: reasoning.efforts.map(reasoningEffort => ({ reasoningEffort })),
+                    ...(reasoning.defaultEffort ? { defaultReasoningEffort: reasoning.defaultEffort } : {}),
+                  }
+                  : {}),
+              }
+            }),
             nextCursor: null,
           } as Result
         }
@@ -134,10 +297,19 @@ export function createServiceCodexPlatform(input: {
           if (!current()) throw new Error('SERVICE_RUNTIME_UNAVAILABLE')
           return result
         } catch (error) {
+          if (error instanceof SessionExecutionNotDispatched) throw error
           if (effect) throw new Error('SERVICE_RUNTIME_RESULT_UNKNOWN')
           throw error
         }
       },
+      ...(subscribe
+        ? {
+          subscribeNotifications: (listener: (method: string, params: unknown) => void) =>
+            subscribe((method, params) => {
+              if (!closed && current()) listener(method, params)
+            }),
+        }
+        : {}),
       async close() {/* The service owns the shared backend. */},
     }
   }
@@ -149,9 +321,70 @@ export function createServiceCodexPlatform(input: {
       const instance = input.backend.instance?.()
       if (input.backend.instance && !instance) throw new Error('SERVICE_RUNTIME_UNAVAILABLE')
       const current = () => !input.backend.instance || input.backend.instance() === instance
-      const key = JSON.stringify([providers.map(provider => provider.providerId).sort(), instance])
+      const localCandidates: LocalPlatformRuntimeConfig[] = input.localRuntime ? [input.localRuntime] : []
+      if (input.localRuntime && input.localRuntimeConfigPath) {
+        try {
+          const homeConfig = await loadHomeConfig(input.localRuntimeConfigPath)
+          for (const runtime of ['dsh', 'claude-code', 'agy'] as const) {
+            for (const service of channelExternalServices(homeConfig, runtime)) {
+              const id = `acp-${runtime}-${service.providerId}`
+              if (providers.some(provider => provider.providerId === id)) continue
+              localCandidates.push({
+                id,
+                displayName: channelExternalRuntimeLabel(runtime),
+                kind: 'local-acp',
+                enabled: true,
+                stateDirectory: path.join(
+                  path.dirname(input.localRuntime.stateDirectory),
+                  `${runtime}-${createHash('sha256').update(service.providerId).digest('hex').slice(0, 24)}`,
+                ),
+                runtime,
+                serviceId: service.providerId,
+                configPath: input.localRuntimeConfigPath,
+              })
+            }
+          }
+          if (input.managedRuntime) {
+            const configuredIds = new Set(homeConfig.providers.map(service => service.id))
+            for (const service of await input.managedRuntime.catalog()) {
+              if (
+                configuredIds.has(service.providerId) || !input.managedRuntime.owns(service.providerId)
+                || !/^[A-Za-z0-9][A-Za-z0-9._:-]{0,118}$/u.test(service.providerId)
+                || !Array.isArray(service.models) || service.models.length === 0
+                || localCandidates.some(candidate => candidate.id === `acp-dsh-${service.providerId}`)
+              ) continue
+              localCandidates.push({
+                id: `acp-dsh-${service.providerId}`,
+                displayName: 'DSH',
+                kind: 'local-acp',
+                enabled: true,
+                stateDirectory: path.join(
+                  path.dirname(input.localRuntime.stateDirectory),
+                  `dsh-${createHash('sha256').update(service.providerId).digest('hex').slice(0, 24)}`,
+                ),
+                runtime: 'dsh',
+                serviceId: service.providerId,
+                configPath: input.localRuntimeConfigPath,
+              })
+            }
+          }
+        } catch { /* Invalid optional runtime declarations must not hide Codex. */ }
+        retainedRuntimeScan ??= retainedLocalAcpRuntimes({
+          root: path.dirname(input.localRuntime.stateDirectory),
+          configPath: input.localRuntimeConfigPath,
+        })
+        for (const retained of [...await retainedRuntimeScan, ...localRuntimeConfigs]) {
+          if (retained.runtime && !localCandidates.some(candidate => candidate.id === retained.id)) {
+            localCandidates.push(retained)
+          }
+        }
+      }
+      const admittedLocals = localCandidates.filter(local =>
+        !providers.some(provider => provider.providerId === local.id)
+      )
+      const key = JSON.stringify([providers.map(provider => provider.providerId).sort(), admittedLocals, instance])
       if (!fleet || key !== providerIds) {
-        const configs: LocalCodexProviderConfig[] = providers.map(provider => ({
+        const configs: CodexProviderConfig[] = providers.map((provider): LocalCodexProviderConfig => ({
           id: provider.providerId,
           kind: 'local-codex',
           displayName: provider.providerId,
@@ -161,14 +394,21 @@ export function createServiceCodexPlatform(input: {
           enabled: true,
           timeoutMs: 30_000,
         }))
+        // Do not shadow a model-service provider with the same public identity.
+        const local = admittedLocals.find(candidate => candidate.id === input.localRuntime?.id)
+        configs.push(...admittedLocals)
         if (!fleet) {
-          const candidate = await ProviderFleet.create(configs, { startServer: connection })
+          const candidate = await ProviderFleet.create(configs, {
+            startServer: connection,
+            ...(input.localRuntimeEnvironment ? { appServer: { environment: input.localRuntimeEnvironment } } : {}),
+          })
           if (!current() || closed) {
             await candidate.close()
             throw new Error('SERVICE_RUNTIME_UNAVAILABLE')
           }
           fleet = candidate
         } else {
+          await paired.close()
           const replacement = await fleet.reconfigure(configs)
           if (!current() || closed) {
             await replacement.rollback()
@@ -178,6 +418,85 @@ export function createServiceCodexPlatform(input: {
         }
         providerIds = key
         fleetInstance = instance
+        localRuntimeRegistered = local !== undefined
+          && fleet.providerStatuses().some(provider => provider.providerId === local.id && provider.state === 'ready')
+        localRuntimeConfigs = admittedLocals.filter(candidate =>
+          fleet!.providerStatuses().some(provider => provider.providerId === candidate.id && provider.state === 'ready')
+        )
+        await continuationService?.syncOwners(localRuntimeConfigs)
+      }
+      await paired.sync(fleet, new Set([...providers.map(p => p.providerId), ...admittedLocals.map(c => c.id)]))
+      for (const [id, value] of managedOwners) {
+        if (localRuntimeConfigs.some(config => config.id === id)) continue
+        value.detach()
+        await value.owner.release()
+        managedOwners.delete(id)
+      }
+      for (const local of localRuntimeConfigs) {
+        if (!input.managedRuntime || local.runtime !== 'dsh' || managedOwners.has(local.id)) continue
+        let owner: Awaited<ReturnType<typeof acquireAcpOwner>> | undefined
+        try {
+          owner = await acquireAcpOwner(local.stateDirectory, {
+            ...process.env,
+            ...input.localRuntimeEnvironment,
+          }, { runtime: local.runtime, providerId: local.serviceId!, configPath: local.configPath! })
+          const authority = input.managedRuntime
+          const serviceId = local.serviceId!
+          const detach = owner.setManagedBridge({
+            owns: id => !closed && id === serviceId && authority.owns(id),
+            models: async id => {
+              if (closed || id !== serviceId || !authority.owns(id)) return []
+              const service = (await authority.catalog()).find(provider => provider.providerId === id)
+              if (closed || !authority.owns(id)) return []
+              return service?.models ?? []
+            },
+            connect: async (id, model, signal) => {
+              if (closed || id !== serviceId || !authority.owns(id)) throw new Error('MODEL_SERVICE_UNAVAILABLE')
+              return await authority.connect(id, model, signal)
+            },
+          })
+          managedOwners.set(local.id, { owner, detach })
+        } catch {
+          // No managed authority means this optional runtime cannot start.
+          await owner?.release()
+        }
+      }
+      for (const [id, value] of approvalOwners) {
+        if (localRuntimeConfigs.some(config => config.id === id)) continue
+        value.detach()
+        await value.owner.release()
+        approvalOwners.delete(id)
+      }
+      for (const local of localRuntimeConfigs) {
+        if (!input.approvalRegistry || approvalOwners.has(local.id)) continue
+        let owner: Awaited<ReturnType<typeof acquireAcpOwner>> | undefined
+        try {
+          owner = await acquireAcpOwner(
+            local.stateDirectory,
+            {
+              ...process.env,
+              ...input.localRuntimeEnvironment,
+            },
+            local.runtime
+              ? { runtime: local.runtime, providerId: local.serviceId!, configPath: local.configPath! }
+              : {},
+          )
+          const registry = input.approvalRegistry
+          const detach = owner.setApprovalBridge(event => {
+            registry.observe(event, async value => owner!.runtime.approvals.answer(value))
+            const params = event.params && typeof event.params === 'object'
+              ? event.params as Record<string, unknown>
+              : undefined
+            if (
+              event.event === 'requested' && typeof event.reference === 'string'
+              && typeof params?.threadId === 'string' && !registry.hasPending(event.reference)
+            ) owner!.runtime.approvals.cancelRequest(params.threadId, event.reference)
+          })
+          approvalOwners.set(local.id, { owner, detach })
+        } catch {
+          // Other providers remain available; ACP requests fail closed until an owner can attach.
+          await owner?.release()
+        }
       }
       if (closed || !current()) throw new Error('SERVICE_RUNTIME_UNAVAILABLE')
       result = fleet
@@ -188,7 +507,14 @@ export function createServiceCodexPlatform(input: {
   }
   const external = input.externalTasks && new ServiceExternalTaskPages({
     owner: input.externalTasks,
-    baseProviders: async () => (await catalog()).map(provider => provider.providerId),
+    baseProviders: async () => {
+      await ensure()
+      return [
+        ...(await catalog()).map(provider => provider.providerId),
+        ...localRuntimeConfigs.map(local => local.id),
+        ...paired.available.map(config => config.id),
+      ]
+    },
     listBase: async value => await (await ensure()).listTasks(value),
   })
   const externalWriteUnavailable = () =>
@@ -198,6 +524,7 @@ export function createServiceCodexPlatform(input: {
     value: CordisXTurnSubmitInput,
     fence: CordisXPlatformMutationFence | undefined,
   ) => {
+    if (value.files !== undefined) return externalWriteUnavailable()
     if (!owner?.externalTaskSubmit || !fence || owner !== input.externalTasks?.()) return externalWriteUnavailable()
     return await owner.externalTaskSubmit(value, {
       source: fence.source,
@@ -227,6 +554,26 @@ export function createServiceCodexPlatform(input: {
     })
   }
   const unavailable = async () => failure('adapter-unavailable', 'The task provider is unavailable')
+  const channelSession = (
+    ref: { readonly providerId: string; readonly remoteSessionId: string },
+    owner: ServiceExternalTasks | undefined,
+  ) => {
+    if (!external || !isChannelExternalSession(ref.remoteSessionId)) return false
+    if (!localRuntimeConfigs.some(local => local.id === ref.providerId)) return true
+    // Both owners use ACP session IDs. A Channel record must match the full
+    // provider/session reference before it can take precedence over the Fleet.
+    return owner?.externalTaskSummaries().some(task =>
+      task.ref.providerId === ref.providerId && task.ref.remoteSessionId === ref.remoteSessionId
+    ) === true
+  }
+  const registerLocalFor = async (ref: { readonly providerId: string; readonly remoteSessionId: string }) => {
+    const owner = input.externalTasks?.()
+    const knownChannel =
+      owner?.externalTaskSummaries().some(task =>
+        task.ref.providerId === ref.providerId && task.ref.remoteSessionId === ref.remoteSessionId
+      ) === true
+    if (!knownChannel && isChannelExternalSession(ref.remoteSessionId)) await ensure()
+  }
   const externalOnly: CordisXExactProviderAdapter = {
     listModels: unavailable,
     readTask: unavailable,
@@ -237,8 +584,13 @@ export function createServiceCodexPlatform(input: {
   }
   const withExternal = (base: CordisXExactProviderAdapter, owner: ServiceExternalTasks | undefined) => ({
     ...base,
+    createTask: input.webContinuation?.trackWebCreations(base, () => input.backend.instance?.())
+      ?? base.createTask.bind(base),
     readTask: async (value: Parameters<CordisXExactProviderAdapter['readTask']>[0]) => {
-      if (!isChannelExternalSession(value.session.remoteSessionId)) return await base.readTask(value)
+      if (!channelSession(value.session, owner)) {
+        const read = input.webContinuation?.trackWebReads(base, () => input.backend.instance?.())
+        return await (read ?? base.readTask.bind(base))(value)
+      }
       if (!owner || owner !== input.externalTasks?.()) return unavailable()
       return await external?.read(value.session) ?? await unavailable()
     },
@@ -246,25 +598,52 @@ export function createServiceCodexPlatform(input: {
       value: Parameters<CordisXExactProviderAdapter['controlTask']>[0],
       fence?: CordisXPlatformMutationFence,
     ) =>
-      isChannelExternalSession(value.session.remoteSessionId)
+      channelSession(value.session, owner)
         ? await continueExternal(owner, value, fence)
         : await base.controlTask(value, fence),
     submitTurn: async (
       value: Parameters<CordisXExactProviderAdapter['submitTurn']>[0],
       fence?: CordisXPlatformMutationFence,
     ) =>
-      isChannelExternalSession(value.session.remoteSessionId)
+      channelSession(value.session, owner)
         ? await submitExternal(owner, value, fence)
         : await base.submitTurn(value, fence),
     controlTurn: async (
       value: Parameters<CordisXExactProviderAdapter['controlTurn']>[0],
       fence?: CordisXPlatformMutationFence,
     ) =>
-      isChannelExternalSession(value.session.remoteSessionId)
-        ? await controlExternal(owner, value, fence)
+      channelSession(value.session, owner)
+        ? value.action === 'steer' && value.files
+          ? {
+            ok: false as const,
+            error: { code: 'adapter-read-only' as const, message: 'This provider cannot steer with files' },
+          }
+          : await controlExternal(owner, value, fence)
         : await base.controlTurn(value, fence),
   })
   return {
+    acceptsTurnFiles: true,
+    acceptsSteerFiles: true,
+    ...(input.backend.executionChoices
+      ? {
+        reviewedExecution: async (
+          action: import('../session-execution-review.js').SessionExecutionReviewAction,
+          current: () => boolean,
+          actor: AbortSignal,
+        ) => {
+          if (closed || actor.aborted || !current() || channelSession(action.session, input.externalTasks?.())) {
+            return { status: 'unavailable' as const }
+          }
+          const fleet = await ensure()
+          return await fleet.withExactProviderGeneration(
+            action.session.providerId,
+            adapter =>
+              adapter.reviewedExecution?.(action, current, actor)
+                ?? Promise.resolve({ status: 'unavailable' as const }),
+          )
+        },
+      }
+      : {}),
     status: () => {
       const status = closed || input.backend.instance && (
             !input.backend.instance() || input.backend.instance() !== fleetInstance
@@ -312,9 +691,37 @@ export function createServiceCodexPlatform(input: {
           rawBridgeExposed: false,
         }
     },
-    listModels: async value => await (await ensure()).listModels(value),
+    listModels: async value => {
+      const fleet = await ensure()
+      if (!localRuntimeRegistered || !input.localRuntime || value.providerIds?.length) {
+        return await fleet.listModels(value)
+      }
+      // Legacy model-list consumers do not select a runtime. Avoid probing
+      // optional ACP accounts on this latency-sensitive path.
+      const providers = (await catalog()).map(provider => provider.providerId)
+      return providers.length
+        ? await fleet.listModels({ ...value, providerIds: providers })
+        : {
+          ok: true,
+          value: { contract: 'cordisx.platform-model-page/v1', schemaVersion: 1, providerIds: [], models: [] },
+        }
+    },
+    listRuntimeTargets: async () =>
+      serviceRuntimeModelCatalog(
+        await ensure(),
+        await catalog(),
+        localRuntimeConfigs,
+        paired.available,
+        input.localRuntimeConfigPath,
+        input.managedRuntime,
+      ),
     listTasks: async value => external ? await external.list(value) : await (await ensure()).listTasks(value),
-    readTask: async value => await external?.read(value.session) ?? await (await ensure()).readTask(value),
+    readTask: async value => {
+      await registerLocalFor(value.session)
+      return channelSession(value.session, input.externalTasks?.())
+        ? await external?.read(value.session) ?? await unavailable()
+        : await (await ensure()).readTask(value)
+    },
     createTask: async (value, fence) => {
       const fleet = await ensure()
       return fence
@@ -322,7 +729,8 @@ export function createServiceCodexPlatform(input: {
         : await fleet.createTask(value)
     },
     controlTask: async (value, fence) => {
-      if (isChannelExternalSession(value.session.remoteSessionId)) {
+      await registerLocalFor(value.session)
+      if (channelSession(value.session, input.externalTasks?.())) {
         return await continueExternal(input.externalTasks?.(), value, fence)
       }
       const fleet = await ensure()
@@ -334,7 +742,8 @@ export function createServiceCodexPlatform(input: {
         : await fleet.controlTask(value)
     },
     submitTurn: async (value, fence) => {
-      if (isChannelExternalSession(value.session.remoteSessionId)) {
+      await registerLocalFor(value.session)
+      if (channelSession(value.session, input.externalTasks?.())) {
         return await submitExternal(input.externalTasks?.(), value, fence)
       }
       const fleet = await ensure()
@@ -343,7 +752,11 @@ export function createServiceCodexPlatform(input: {
         : await fleet.submitTurn(value)
     },
     controlTurn: async (value, fence) => {
-      if (isChannelExternalSession(value.session.remoteSessionId)) {
+      await registerLocalFor(value.session)
+      if (channelSession(value.session, input.externalTasks?.())) {
+        if (value.action === 'steer' && value.files) {
+          return { ok: false, error: { code: 'adapter-read-only', message: 'This provider cannot steer with files' } }
+        }
         return await controlExternal(input.externalTasks?.(), value, fence)
       }
       const fleet = await ensure()
@@ -357,6 +770,21 @@ export function createServiceCodexPlatform(input: {
     withExactProviderGeneration: async (providerId, operation) => {
       const owner = input.externalTasks?.()
       const hasExternal = owner?.externalTaskSummaries().some(task => task.ref.providerId === providerId) === true
+      if (
+        providerId === input.localRuntime?.id || providerId.startsWith('acp-dsh-')
+        || providerId.startsWith('acp-claude-code-') || providerId.startsWith('acp-agy-')
+      ) {
+        let fleet: ProviderFleet
+        try {
+          fleet = await ensure()
+        } catch (error) {
+          if (!hasExternal || owner !== input.externalTasks?.()) throw error
+          return await operation(withExternal(externalOnly, owner))
+        }
+        if (localRuntimeConfigs.some(local => local.id === providerId)) {
+          return await fleet.withExactProviderGeneration(providerId, adapter => operation(withExternal(adapter, owner)))
+        }
+      }
       let providers: readonly Provider[]
       try {
         providers = await catalog()
@@ -377,11 +805,43 @@ export function createServiceCodexPlatform(input: {
       }
       return await operation(withExternal(externalOnly, owner))
     },
+    ...(continuationService
+      ? {
+        nativeContinuationToolCall: continuationService.nativeToolCall,
+        ...(input.webContinuation
+          ? { webContinuation: input.webContinuation.authority.bind(continuationService) }
+          : {}),
+        continuation: Object.freeze({
+          preview: continuationService.preview,
+          start: continuationService.start,
+          reconcile: continuationService.reconcile,
+        }),
+      }
+      : {}),
+    sshWorkspaceStatuses: () => paired.statuses(),
     close: async () => {
       closed = true
       external?.close()
-      await transition
-      await fleet?.close()
+      await transition.catch(() => undefined)
+      try {
+        for (const { detach, owner } of approvalOwners.values()) {
+          detach()
+          await owner.release()
+        }
+        approvalOwners.clear()
+        for (const { detach, owner } of managedOwners.values()) {
+          detach()
+          await owner.release()
+        }
+        managedOwners.clear()
+        await continuationService?.close()
+      } finally {
+        try {
+          await paired.close()
+        } finally {
+          await fleet?.close()
+        }
+      }
     },
   }
 }

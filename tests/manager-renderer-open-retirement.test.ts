@@ -1,6 +1,8 @@
 import { randomBytes } from 'node:crypto'
 import { expect, it, vi } from 'vitest'
 import { ManagerRendererSessions } from '../packages/cli/src/cli/manager-renderer-sessions.js'
+import { ManagerRendererWriteLifetimes } from '../packages/cli/src/cli/manager-renderer-write-lifetimes.js'
+import { settledDocumentReplacement } from '../packages/cli/src/cli/manager-document-write-settlement.js'
 
 const secret = () => randomBytes(32).toString('hex')
 
@@ -27,6 +29,68 @@ it('keeps a service-owned renderer until its gateway retires or revokes it', asy
     vi.useRealTimers()
   }
 })
+
+it.each([true, false])(
+  'isolates a retired document write only with a definitive owner receipt (%s)',
+  async confirmed => {
+    const gateway = { pid: 42, processStartedAt: 'fixture', instanceToken: secret() }
+    const browserSessionId = secret()
+    let release!: (reply: object) => void
+    const pending = new Promise<object>(resolve => release = resolve)
+    const started = vi.fn()
+    const owner = new ManagerRendererSessions({
+      profileId: 'fixture',
+      ownerGeneration: 'generation',
+      ownerCurrent: () => true,
+      authenticateGateway: async () => true,
+      channels: new Map([['owner-document', {
+        prepare: () => ({
+          mode: 'write',
+          dispatch: () => {
+            started()
+            return pending
+          },
+        }),
+      }]]),
+    })
+    try {
+      const handle = (await owner.open(gateway, browserSessionId))!
+      const invocation = { handle, gateway, browserSessionId }
+      const call = owner.call(invocation, 'owner-document', '{}')
+      await vi.waitFor(() => expect(started).toHaveBeenCalledOnce())
+      const retired = owner.close(invocation)
+      await vi.waitFor(() => expect(owner.mutationAvailability()).toBe('busy'))
+      const reply = { value: { status: 'accepted' } }
+      release(confirmed ? settledDocumentReplacement(reply) : reply)
+      expect(await call).toEqual({ status: 'unknown' })
+      await retired
+      if (confirmed) expect(await owner.open(gateway, secret())).toBeDefined()
+      else expect(await owner.openResult(gateway, secret())).toBe('write-unconfirmed')
+    } finally {
+      release({})
+      owner.dispose()
+    }
+  },
+)
+
+it.each([true, false])(
+  'retains an unresolved concurrent write in either completion order (document first: %s)',
+  async docFirst => {
+    const lifetimes = new ManagerRendererWriteLifetimes()
+    const document = lifetimes.begin('tab')!
+    const mutation = lifetimes.begin('tab')!
+    const retired = lifetimes.retire('tab')
+    expect(lifetimes.begin('tab')).toBeUndefined()
+    if (docFirst) {
+      document(true)
+      mutation()
+    } else {
+      mutation()
+      document(true)
+    }
+    expect(await retired).toBe(false)
+  },
+)
 
 async function fixture(maxSessions?: number) {
   const gateway = { pid: 42, processStartedAt: 'fixture', instanceToken: secret() }

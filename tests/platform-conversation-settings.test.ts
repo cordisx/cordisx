@@ -145,8 +145,30 @@ it('shows actual tool events without projecting arguments, MCP results, or attac
     ],
   }])
   expect(turns[0]?.items).toEqual([
-    { id: 'm', kind: 'tool', text: 'demo / echo · failed' },
-    { id: 'd', kind: 'tool', text: 'pending · inProgress' },
-    { id: 'u', kind: 'user-message' },
+    {
+      id: 'm',
+      kind: 'tool',
+      text: 'demo / echo · failed',
+      activity: {
+        contract: 'cordisx.platform-history-activity/v1',
+        schemaVersion: 1,
+        kind: 'tool',
+        state: 'failed',
+        name: 'demo / echo',
+      },
+    },
+    {
+      id: 'd',
+      kind: 'tool',
+      text: 'pending · inProgress',
+      activity: {
+        contract: 'cordisx.platform-history-activity/v1',
+        schemaVersion: 1,
+        kind: 'tool',
+        state: 'in-progress',
+        name: 'pending',
+      },
+    },
+    { id: 'u', kind: 'user-message', attachmentSummary: { images: 1 } },
   ])
 })

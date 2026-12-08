@@ -56,13 +56,13 @@ it('connects the independent manager to a real service owner without Channel or 
         '--workspace',
         'cordisx',
         '--ignore-scripts',
-        '--json',
+        '--silent',
         '--pack-destination',
         home,
         '--cache',
         path.join(home, 'npm-cache'),
       ], { env, cwd: process.cwd(), timeout: 30_000 })
-      const filename = (JSON.parse(packed.stdout) as Array<{ filename: string }>)[0]!.filename
+      const filename = packed.stdout.trim()
       if (filename !== path.basename(filename)) throw new Error('invalid package filename')
       await exec('tar', ['-xzf', path.join(home, filename), '-C', home], { env, timeout: 30_000 })
       const packageModules = path.join(home, 'package', 'node_modules')

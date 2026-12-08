@@ -3,6 +3,7 @@ import type { LocalChannelService } from '../launcher/channel-service.js'
 import type { PluginGenerationGraphLease } from '../launcher/plugin-generation-artifact-server.js'
 import type { CordisXPersistedPermissionPolicyRecord } from '../permission-persistence.js'
 import type { CordisXPluginActivationRecordV1 } from '../plugin-lifecycle-contracts.js'
+import type { CordisXPluginActivationItemV1 } from '../plugin-lifecycle-contracts.js'
 import type { OwnerRendererLifecycle } from './owner-renderer-lifecycle.js'
 import type { ManagerRendererChannelContext } from './manager-renderer-sessions.js'
 import type { ManagerRendererCommandPeer } from './manager-renderer-peer.js'
@@ -11,6 +12,7 @@ import type { ServiceRendererConfiguredChannel } from './service-renderer-config
 import type { ServiceRendererConfiguredPlugin } from './service-renderer-configured-plugin.js'
 import type { ServiceRendererIdentityProjection } from './service-renderer-identity.js'
 import type { ServiceRendererManagementPlans } from './service-renderer-management-plans.js'
+import type { ServiceRendererDevelopmentPlugin } from './service-renderer-development-plugin.js'
 
 export type ServiceRendererSnapshot = ReturnType<OwnerRendererLifecycle['snapshot']>
 export type ServiceRendererConfiguredChannelInput = {
@@ -62,11 +64,15 @@ export type ServiceRendererBootstrapEntry = {
   cleanupFailed?: boolean
   configuredChannel?: ServiceRendererConfiguredChannel
   configuredPlugins?: ServiceRendererConfiguredPlugin[]
+  developmentPlugin?: ServiceRendererDevelopmentPlugin
+  developmentDataSource?: string
+  developmentOriginal?: CordisXPluginActivationItemV1
   unavailableConfiguredPlugins?: CordisXConfigPlugin[]
   channelTransition?: { readonly isCurrent: () => boolean }
   lifecycleTransition?: { readonly isCurrent: () => boolean }
   preparing?: Promise<unknown>
   completing?: Promise<unknown>
+  knownRuntimeDigest?: string
   permissionKey?: string
 }
 

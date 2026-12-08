@@ -63,12 +63,89 @@ async function fixture(controlAvailable: boolean, connectedVisibleTrigger = fals
     submissionPrepare: vi.fn(async () => ({ status: 'pass-through' as const })),
     submissionCancel: vi.fn(async () => undefined),
   } as unknown as NativeProviderSelectionCommandChannel
-  const client = new NativeProviderSelectionClient(channel, authority, vi.fn(), vi.fn(async () => {}))
+  const notice = vi.fn()
+  const client = new NativeProviderSelectionClient(channel, authority, notice, vi.fn(async () => {}))
   await client.refresh()
-  return { dom, trigger, layout, authority, channel, client }
+  return { dom, trigger, layout, authority, channel, client, notice }
 }
 
 describe('native selection read admission', () => {
+  it.each(
+    [
+      ['allow-original', false],
+      ['allow-original', true],
+      ['pass-through', false],
+      ['pass-through', true],
+    ] as const,
+  )(
+    'keeps one %s send across a read starting after prepare (prior read %s)',
+    async (status, prior) => {
+      const h = await fixture(true)
+      const grant = Promise.withResolvers<Awaited<ReturnType<typeof h.channel.submissionPrepare>>>()
+      const first = Promise.withResolvers<NativeProviderSelectionProjection>()
+      const second = Promise.withResolvers<NativeProviderSelectionProjection>()
+      const token = 'matching-remote-grant-once'
+      try {
+        vi.mocked(h.channel.submissionPrepare).mockReturnValueOnce(grant.promise)
+        if (prior) vi.mocked(h.channel.selectionRead).mockReturnValueOnce(first.promise)
+        const earlyRead = prior ? h.client.refresh() : undefined
+        const send = h.client.submitHook(action)
+        first.resolve(projection)
+        await earlyRead
+        await vi.waitFor(() => expect(h.channel.submissionPrepare).toHaveBeenCalledOnce())
+        vi.mocked(h.channel.selectionRead).mockReturnValueOnce(second.promise)
+        const lateRead = h.client.refresh()
+        grant.resolve(status === 'allow-original' ? { status, operationToken: token } : { status })
+        await new Promise(resolve => setTimeout(resolve, 10))
+        second.resolve(projection)
+        await lateRead
+        expect(await send).toEqual(
+          status === 'allow-original' ? { allow: true, operationToken: token } : { allow: true },
+        )
+        expect(h.channel.submissionPrepare).toHaveBeenCalledOnce()
+        expect(h.channel.submissionCancel).not.toHaveBeenCalled()
+      } finally {
+        second.resolve(projection)
+        h.client.dispose()
+        h.dom.window.close()
+      }
+    },
+  )
+
+  it.each(['timeout', 'replaced'] as const)(
+    'does not make a Host-bound send wait for a later UI read (%s)',
+    async outcome => {
+      const h = await fixture(true)
+      const grant = Promise.withResolvers<Awaited<ReturnType<typeof h.channel.submissionPrepare>>>()
+      const pending = Promise.withResolvers<NativeProviderSelectionProjection>()
+      const token = 'unused-exact-remote-token'
+      try {
+        vi.useFakeTimers()
+        vi.mocked(h.channel.submissionPrepare).mockReturnValueOnce(grant.promise)
+        const send = h.client.submitHook(action)
+        await vi.advanceTimersByTimeAsync(0)
+        expect(h.channel.submissionPrepare).toHaveBeenCalledOnce()
+        vi.mocked(h.channel.selectionRead).mockReturnValueOnce(pending.promise)
+        const refresh = h.client.refresh()
+        grant.resolve({ status: 'allow-original', operationToken: token })
+        await vi.advanceTimersByTimeAsync(0)
+        if (outcome === 'timeout') await vi.advanceTimersByTimeAsync(2_001)
+        pending.resolve(outcome === 'timeout' ? projection : { ...projection, revision: projection.revision + 1 })
+        await refresh
+        // The Host checks its current revision, target and lease when the token is consumed.
+        expect(await send).toEqual({ allow: true, operationToken: token })
+        expect(h.channel.submissionCancel).not.toHaveBeenCalled()
+        expect(h.notice).not.toHaveBeenCalled()
+        expect(h.channel.submissionPrepare).toHaveBeenCalledOnce()
+      } finally {
+        pending.resolve(projection)
+        vi.useRealTimers()
+        h.client.dispose()
+        h.dom.window.close()
+      }
+    },
+  )
+
   it('fences a changed native model while the transport still reports the old model', async () => {
     const h = await fixture(true)
     try {
@@ -89,6 +166,7 @@ describe('native selection read admission', () => {
       finish(projection)
       await refresh
       expect(await send).toEqual({ allow: false })
+      expect(h.notice).toHaveBeenCalledExactlyOnceWith('CX-SEND-CONTROLS')
       expect(h.channel.submissionPrepare).not.toHaveBeenCalled()
     } finally {
       h.client.dispose()
@@ -164,7 +242,7 @@ describe('native selection read admission', () => {
   })
 
   it.each(['model', 'modal', 'outer-inert'] as const)(
-    'cancels the Send if %s changes while its exact authorization is prepared',
+    'retains the Host-bound Send if %s changes after submission',
     async change => {
       const h = await fixture(true, true)
       try {
@@ -187,10 +265,17 @@ describe('native selection read admission', () => {
           h.dom.window.document.body.append(dialog)
         }
         finish({ status: 'allow-original', operationToken: 'exact-remote-operation-token' })
-        expect(await send).toEqual({ allow: false })
-        expect(h.channel.submissionCancel).toHaveBeenCalledWith(expect.objectContaining({
-          id: 'exact-remote-operation-token',
-        }))
+        if (change === 'model') {
+          // A direct native choice during preparation invalidates the older user intent.
+          expect(await send).toEqual({ allow: false })
+          expect(h.channel.submissionCancel).toHaveBeenCalledWith(expect.objectContaining({
+            id: 'exact-remote-operation-token',
+          }))
+        } else {
+          // A later modal or inert layout alone does not change the bound destination.
+          expect(await send).toEqual({ allow: true, operationToken: 'exact-remote-operation-token' })
+          expect(h.channel.submissionCancel).not.toHaveBeenCalled()
+        }
       } finally {
         h.client.dispose()
         h.dom.window.close()

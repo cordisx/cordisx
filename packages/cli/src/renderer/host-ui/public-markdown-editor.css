@@ -27,12 +27,16 @@
   resize: none;
   overflow-x: hidden;
 }
-.cxr-markdown-editor:focus-within {
+.cxr-markdown-editor:not([data-embedded="true"]):focus-within {
   outline: 2px solid var(--cx-focus, Highlight);
   outline-offset: 1px;
   border-radius: 6px;
 }
-.cxr-markdown-editor__input:focus {
+.cxr-markdown-editor[data-embedded="true"]:focus-within {
+  outline: none;
+}
+.cxr-markdown-editor__input:focus,
+.cxr-markdown-editor__input:focus-visible {
   outline: none;
 }
 .cxr-markdown-editor__input:disabled {

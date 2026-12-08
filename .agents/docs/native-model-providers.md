@@ -143,6 +143,14 @@ and changed resource bytes still reject adaptation. Lazy resources are fenced
 and acknowledged when they load. Each composer uses the runtime's existing
 model registry, including plugin-owned titles, icons and startup state.
 
+Builds that report a confirmed incompatibility at launch show a notice in the
+primary Desktop window (`app://-/index.html`). The notice identifies the
+affected feature, model provider switching, and directs the user to Model
+Services in the CordisX Manager to view their configured providers. Pending
+checks, disabled routing and transient discovery failures leave this notice
+silent. When the selector is missing, check the launch diagnostics described in
+the [native debugging runbook](native-debugging-runbook.md).
+
 ### Selector icons
 
 The Host may infer a provider brand from its structured endpoint and then a
@@ -338,6 +346,14 @@ deleting source members. Explicit authentication/account denials prevent new
 submissions even when retained rows remain visible.
 
 Responses connections use the existing Host-private native credential broker.
+For native configuration catalogs, the Desktop selector and Platform runtime
+targets share their eligible model list. Explicit pins appear first in their
+saved order. Other configured models follow the source catalog order, followed
+by any additional eligible discovery rows. A blocked model or a denied route is
+excluded. The default model is reported separately when eligible and keeps its
+place in the list. The management table retains its own deterministic row order
+for editing preferences.
+
 Management snapshots never include its secret, command or lease. Overlay blocks
 are enforced at submission admission; pinning changes only ordering. A listed
 model is not proof of protocol support. Compatibility, route availability and
@@ -738,6 +754,13 @@ After building the Host, run
 for read-only resource verification, or pass `--resources-dir` for an existing
 initial/primary resource directory. This verifies source compatibility and
 reports resource hashes; it does not prove a native submission or account read.
+
+On macOS, add `--verify-integrity` to check the installed App signature and
+the declared SHA-256 archive headers. Discovery follows the split webview
+archive when present. A structural mismatch identifies a missing or ambiguous
+required capability. An unreadable resource or interrupted analysis leaves
+compatibility undetermined. Verify a send separately using the submission
+receipt and the target thread's turn history.
 
 ## Verification Boundaries
 

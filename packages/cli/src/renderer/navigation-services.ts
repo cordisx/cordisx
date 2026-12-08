@@ -297,6 +297,8 @@ export class CordisXRouteService extends Service implements CordisXRoutes {
     container: HTMLElement,
     managerNavigation?: CordisXPageNavigation,
     headerActions?: HTMLElement,
+    link?: (reference: CordisXRouteReference) => string | undefined,
+    expectedSource?: string,
   ): Promise<ManagedManagerPageMount> {
     return this.registry.mountManagerContent(
       owner,
@@ -305,6 +307,8 @@ export class CordisXRouteService extends Service implements CordisXRoutes {
       container,
       managerNavigation,
       headerActions,
+      link,
+      expectedSource,
     )
   }
 

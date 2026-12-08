@@ -24,6 +24,18 @@ export function ManagerContentPage(
     ? undefined
     : model.managerContentPresentation?.(contributionId, route.reference)
   const activeTab = presentation?.tabs.find(tab => tab.active)
+  const activeMount = useRef<Awaited<ReturnType<NonNullable<ManagerModel['mountManagerContent']>>> | undefined>(
+    undefined,
+  )
+  const source = route.kind === 'manager-content' ? route.sourceKey : undefined
+  useEffect(() => {
+    if (contributionId === undefined || headerActionsSeat === null) return
+    return () => {
+      activeMount.current?.abort()
+      activeMount.current = undefined
+      void model.closeManagerContent?.()
+    }
+  }, [model, contributionId, source, headerActionsSeat])
   useEffect(() => {
     if (route.kind !== 'manager-content' || seat.current === null) return
     // A Host-owned header is still mounting. Do not initialize and immediately
@@ -33,26 +45,29 @@ export function ManagerContentPage(
       setState('error')
       return
     }
-    setState('loading')
+    if (!activeMount.current) setState('loading')
     let disposed = false
-    let mount: Awaited<ReturnType<NonNullable<ManagerModel['mountManagerContent']>>> | undefined
     void model.mountManagerContent(route.id, route.reference, seat.current, {
-      navigate: async reference => router.navigate({ kind: 'manager-content', id: route.id, reference }),
+      navigate: async reference => router.navigate({ ...route, reference }),
+      ...(route.sourceKey ? { sourceKey: route.sourceKey } : {}),
+      ...(router.address
+        ? { link: (reference: typeof route.reference) => router.address?.({ ...route, reference }) }
+        : {}),
       back: async () => router.back(),
       ...(headerActionsSeat == null ? {} : { headerActions: headerActionsSeat }),
     }).then(value => {
-      if (disposed) value.abort()
-      else {
-        mount = value
-        setState('ready')
-      }
+      if (disposed) return
+      activeMount.current = value
+      setState('ready')
     }).catch(() => {
-      if (!disposed) setState('error')
+      if (disposed) return
+      activeMount.current?.abort()
+      activeMount.current = undefined
+      void model.closeManagerContent?.()
+      setState('error')
     })
     return () => {
       disposed = true
-      mount?.abort()
-      void model.closeManagerContent?.()
     }
   }, [model, route, router, headerActionsSeat])
   const activateTab = (index: number) => {

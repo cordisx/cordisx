@@ -285,7 +285,7 @@ describe('discovery contracts', () => {
     const compatible = Array.from({ length: 293 }, (_, index) => ({
       id: index === 0 ? 'openai/o4-mini' : `fixture/compatible-${index}`,
       name: `Compatible ${index}`,
-      architecture: { input_modalities: ['text'], output_modalities: ['text'] },
+      architecture: { input_modalities: index === 1 ? ['text', 'image'] : ['text'], output_modalities: ['text'] },
       supported_parameters: ['tools', 'tool_choice'],
       ...(index === 0
         ? { reasoning: { supported_efforts: ['high', 'low', 'medium'], default_effort: 'medium' } }
@@ -329,6 +329,8 @@ describe('discovery contracts', () => {
       new AbortController().signal,
     )
     expect(models).toHaveLength(458)
+    expect(models.find(model => model.id === 'fixture/compatible-1')?.supportsImageInput).toBe(true)
+    expect(models.find(model => model.id === 'openai/o4-mini')?.supportsImageInput).toBe(false)
     expect(models.filter(model => model.protocolCapabilities?.responses === true)).toHaveLength(0)
     expect(models.find(model => model.id === 'openai/o4-mini')).toMatchObject({
       reasoningCapabilities: { efforts: ['low', 'medium', 'high'], defaultEffort: 'medium' },

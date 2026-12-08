@@ -2,6 +2,7 @@ import type { HomeConfigProfile } from '../config/home-config.js'
 import type { CordisXConfigPlugin } from '../launcher/config.js'
 import { loadStagedPluginPackage } from '../launcher/plugin-package.js'
 import { ManagedServicePluginLifecycleRuntime } from '../launcher/managed-service-plugin-lifecycle.js'
+import { createManagedServiceEnvironmentProjector } from '../launcher/managed-service-environment-policy.js'
 import { managedBackendRuntimeServiceAccess } from '../launcher/packages/managed-backend-service-access.js'
 import { activateManagedServiceCandidate } from '../launcher/managed-service-candidate.js'
 import { loadPluginComposition } from '../launcher/plugin-composition.js'
@@ -22,6 +23,7 @@ export function createProductionManagedServiceLifecycle(input: {
   store: PluginActivationStore
   dryRun: boolean
   startupConfig?: HomeConfigProfile['managedServiceStartupConfig']
+  managedServiceOptions?: HomeConfigProfile['managedServiceOptions']
   requireOwnedProcess?: true
   nativeManagedConsole?: ConstructorParameters<typeof ManagedServicePluginLifecycleRuntime>[0]['nativeManagedConsole']
 }) {
@@ -81,9 +83,14 @@ export function createProductionManagedServiceLifecycle(input: {
         )
       }))
       if (accesses.length === 0) return undefined
+      const projectEnvironment = createManagedServiceEnvironmentProjector({
+        hostEnvironment: input.environment,
+        ...(input.managedServiceOptions === undefined ? {} : { managedServiceOptions: input.managedServiceOptions }),
+      })
       return await activateManagedServiceCandidate(accesses, {
         homeDir: input.homeDir,
         environment: input.environment,
+        projectEnvironment,
         profileId: input.profileId,
         runtimeGeneration: input.generation,
         ...options,

@@ -1,3 +1,4 @@
+import { nativeAdmissionErrorCode } from './native-provider-errors.mjs'
 import { createHash, randomUUID } from 'node:crypto'
 const ref = value => createHash('sha256').update(String(value)).digest('hex').slice(0, 20)
 const name = value => typeof value === 'string' && /^[a-zA-Z0-9_.:/-]{1,128}$/u.test(value) ? value : 'unknown'
@@ -12,6 +13,15 @@ const phases = new Set([
   'queue-authorize',
   'queue-recheck',
   'unmarked-provider',
+  'direct-start-shape',
+  'direct-start-duplicate',
+  'direct-start-read',
+  'direct-start-target',
+  'direct-start-provider',
+  'direct-start-route',
+  'direct-start-scope',
+  'direct-start-revalidate',
+  'direct-start-dispatch',
   'consume',
   'authorize',
 ])
@@ -30,6 +40,8 @@ export class NativeTurnDiagnostics {
       this.emit({
         event,
         requestRef: entry.requestRef,
+        ...(entry.preparationRef ? { preparationRef: entry.preparationRef } : {}),
+        ...(entry.operationRef ? { operationRef: entry.operationRef } : {}),
         threadRef: entry.threadRef,
         turnRef: entry.turnRef,
         provider: entry.provider,
@@ -55,6 +67,10 @@ export class NativeTurnDiagnostics {
     const entry = {
       requestRef: randomUUID(),
       threadRef: thread,
+      ...(typeof message.params?.clientUserMessageId === 'string' && message.params.clientUserMessageId.length > 0
+          && message.params.clientUserMessageId.length <= 512
+        ? { operationRef: ref(message.params.clientUserMessageId) }
+        : {}),
       method: message.method,
       ...(message.method === 'turn/steer' && typeof message.params?.expectedTurnId === 'string'
         ? { turnRef: ref(message.params.expectedTurnId) }
@@ -99,6 +115,12 @@ export class NativeTurnDiagnostics {
   selected(requestId, selection) {
     const entry = this.requests.get(requestId)
     if (entry) {
+      if (
+        typeof selection.preparationRef === 'string'
+        && /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/u.test(selection.preparationRef)
+      ) {
+        entry.preparationRef = selection.preparationRef
+      }
       entry.provider = name(selection.providerId)
       entry.model = name(selection.model)
     }
@@ -122,7 +144,11 @@ export class NativeTurnDiagnostics {
     const entry = message?.method === undefined && message?.error ? this.requests.get(message.id) : undefined
     if (!entry) return
     this.requests.delete(message.id)
-    this.event(entry, 'model-failed', { reason: entry.issued ? 'local-response-error' : 'pre-dispatch-rejected' })
+    const code = !entry.issued && nativeAdmissionErrorCode(message.error)
+    this.event(entry, 'model-failed', {
+      reason: entry.issued ? 'local-response-error' : 'pre-dispatch-rejected',
+      ...(code ? { errorCode: code } : {}),
+    })
   }
   received(message) {
     const result = message?.result

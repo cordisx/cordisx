@@ -140,6 +140,11 @@ export class ServiceRendererLifecycleProjection {
         pluginId: string,
         snapshotItem?: CordisXPluginActivationItemV1,
       ) => { readonly source: string; readonly digest: string }
+      /** Exact Launcher-selected replacement; never received from the renderer. */
+      readonly developmentOverride?: {
+        readonly owner: CordisXPluginActivationItemV1
+        readonly renderer: CordisXPluginActivationItemV1
+      }
     },
   ) {
     this.owner = structuredClone(input.owner)
@@ -167,6 +172,15 @@ export class ServiceRendererLifecycleProjection {
     ) throw new Error('renderer-identity-lifecycle-unavailable')
     for (let index = 0; index < original.length; index++) {
       const snapshotItem = original[index]!
+      if (snapshotItem.id === this.input.developmentOverride?.owner.id) {
+        if (
+          !attachmentEqual(snapshotItem, this.input.developmentOverride.owner)
+          || !attachmentEqual(projected[index], this.input.developmentOverride.renderer)
+        ) {
+          throw new Error('renderer-identity-lifecycle-unavailable')
+        }
+        continue
+      }
       const { canonicalSource: source, ...item } = snapshotItem
       const { canonicalSource: alias, ...other } = projected[index]!
       if (!attachmentEqual(item, other)) throw new Error('renderer-identity-lifecycle-unavailable')

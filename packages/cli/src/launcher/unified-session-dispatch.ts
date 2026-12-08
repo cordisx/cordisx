@@ -1,3 +1,4 @@
+import { attachedMessageCurrent, type NativeMessageScopeCheck } from './attached-codex-messages.js'
 import { callerThreadId, callerTurnId } from './agent-bridge-context.js'
 import type { NativeAgentModelsAuthority } from './native-agent-models.js'
 import { dispatchChannelAgentCodexSession } from './channel-agent-codex-dispatch.js'
@@ -27,6 +28,7 @@ export async function dispatchUnifiedSession(
   metadata: unknown,
   beforeEffect: (() => Promise<boolean>) | undefined,
   selectProvider: (input: Data) => Promise<unknown>,
+  attachedScope?: NativeMessageScopeCheck,
 ): Promise<unknown> {
   const suite = authority.sessionTools
   const args = object(input)
@@ -111,7 +113,17 @@ export async function dispatchUnifiedSession(
       const run = () =>
         external.call(operation, normalized, source!, channelTurn ?? callerTurnId(metadata), check, delegation, channel)
       const result = ['create', 'update', 'manage', 'send', 'interrupt'].includes(operation)
-        ? await once.once(`external-${operation}`, normalized, channel?.owner ?? source, run)
+        ? await once.once(
+          `external-${operation}`,
+          {
+            operationId: args.operationId,
+            request: normalized,
+            sourceThread: source,
+            sourceTurn: channelTurn ?? callerTurnId(metadata),
+          },
+          channel ? `channel:${JSON.stringify([channel.owner, source])}` : `desktop:${source}`,
+          run,
+        )
         : await run()
       const changed = await guard()
       if (changed === undefined) return result
@@ -197,7 +209,13 @@ export async function dispatchUnifiedSession(
       return await suite.read(normalized)
     }
     if (operation === 'interrupt') return await suite.interrupt(normalized, source, check)
-    if (operation === 'send') return await suite.send(normalized, source, check)
+    if (operation === 'send') {
+      // Channel-originated operations already passed through their own owner above.
+      if (!attachedScope) return await suite.send(normalized, source, check)
+      const current = attachedMessageCurrent(attachedScope, target, metadata, beforeEffect && check)
+      if (!await current()) return { status: 'rejected', reason: 'session-scope-unavailable' }
+      return await suite.send(normalized, source, current)
+    }
     if (operation === 'manage') return await suite.manage(normalized, source, check)
     if (operation === 'create') {
       return await suite.once('create', normalized, source, async () => {

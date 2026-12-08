@@ -259,6 +259,8 @@ import type { EntityRegistry } from '@cordisx/protocol/entities/v1'
 import { BrowserPlaygroundAgentSessionPersistence } from './playground-agent-session-persistence.js'
 import type { PlaygroundSessionScenarioCatalogV1 } from '../playground/session-scenario-catalog.js'
 import type { CordisXOwnerDocumentsV1 } from '../durable-document-contracts.js'
+import { runtimeOwnerContinuation } from './platform/runtime-owner-continuation.js'
+import { runtimeOwnerDraftFiles } from './platform/runtime-owner-draft-files.js'
 import type { RuntimeClosureScope } from './runtime-closure-scope.js'
 
 export const createRuntimeAgentSessionRuntime = (
@@ -579,6 +581,9 @@ export const runRuntimeStage4077 = async (runtimeScope: RuntimeClosureScope, sig
       broker: runtimeScope.broker()!,
       console: runtimeScope.pluginConsole()!,
       executionPlatform: runtimeScope.metadata()!.executionPlatform,
+      continuation: (identity, signal, authorizeRead) =>
+        runtimeOwnerContinuation(runtimeScope, identity, signal, authorizeRead),
+      draftFiles: (identity, signal) => runtimeOwnerDraftFiles(runtimeScope, identity, signal),
       ...(runtimeScope.ownerDocumentBroker()!.modelsAvailable()
         ? {
           listOwnerModels: (identity, moduleGeneration, requestId, input) =>
@@ -587,6 +592,8 @@ export const runRuntimeStage4077 = async (runtimeScope: RuntimeClosureScope, sig
         : {}),
       ...(runtimeScope.ownerDocumentBroker()!.tasksAvailable()
         ? {
+          listOwnerRuntimeTargets: (identity, moduleGeneration, requestId) =>
+            runtimeScope.ownerDocumentBroker()!.listRuntimeTargets(identity, moduleGeneration, requestId),
           listOwnerTasks: (identity, moduleGeneration, requestId, input) =>
             runtimeScope.ownerDocumentBroker()!.listTasks(identity, moduleGeneration, requestId, input),
           readOwnerTask: (identity, moduleGeneration, requestId, input) =>
@@ -962,10 +969,10 @@ export const runRuntimeStage4077 = async (runtimeScope: RuntimeClosureScope, sig
         ready: native.__cordisxNativeSubmissionReady,
         current: () => !runtimeScope.disposed && !signal?.aborted,
         unavailable: () =>
-          native.__cordisxNativeProviderCommandChannel !== undefined
-            && document.location.href === 'app://-/index.html'
-            ? reportNativeModelSelectionUnavailable(document, runtimeScope.i18nService?.getSnapshot().locale ?? 'en')
-            : () => {},
+          reportNativeModelSelectionUnavailable(document, runtimeScope.i18nService?.getSnapshot().locale ?? 'en', {
+            compatibility: runtimeScope.metadata()!.nativeModelSelectionCompatibility,
+            hasCommandChannel: native.__cordisxNativeProviderCommandChannel !== undefined,
+          }),
         install: () =>
           installModelProviderSelector(
             document,

@@ -2,14 +2,14 @@ import type { PluginManagementRpcOperation } from '../launcher/management-rpc.js
 import type { createManagerRendererBootstrap } from './manager-renderer-bootstrap.js'
 import type { ManagerRendererGatewayProof } from './manager-renderer-gateway.js'
 import type { createManagerRendererGraphSession } from './manager-renderer-graph-session.js'
-import type { ManagerRendererHandle } from './manager-renderer-sessions.js'
+import type { ManagerWebOpenResult } from './manager-web-renderer-open.js'
 import { ManagerLifecyclePolls } from './manager-lifecycle-polls.js'
 
 type LifecycleSession = {
   readonly id: string
   readonly controller: AbortController
   readonly rendererCommands: boolean
-  readonly rendererOpen?: Promise<ManagerRendererHandle | undefined>
+  readonly rendererOpen?: Promise<ManagerWebOpenResult>
   readonly rendererBootstrap?: ReturnType<typeof createManagerRendererBootstrap>
   readonly graphs?: ReturnType<typeof createManagerRendererGraphSession>
   lifecyclePolls?: ManagerLifecyclePolls
@@ -82,7 +82,7 @@ export async function handleManagerRendererLifecycleHttp(input: {
       input.revoked()
       return true
     }
-    if (handle === undefined) return error(503, 'RENDERER_UNAVAILABLE')
+    if (typeof handle === 'string') return error(503, 'RENDERER_UNAVAILABLE')
     const common = { kind: 'manager-renderer' as const, gateway, browserSessionId: session.id, handle }
     const operation: PluginManagementRpcOperation = action === 'admit'
       ? { ...common, action: 'admit' }

@@ -1,4 +1,5 @@
 import type { SchemaFormOptionsV1 } from '@cordisx/protocol/schema-form/v1'
+import type { BrandIconV1 } from '@cordisx/protocol/brand-icon/v1'
 import type { DialogChromeV1, DialogHandleV1, DialogMountV1, DialogResultV1, DialogsV1 } from './dialog-contracts.js'
 import type * as React from 'react'
 import type { AgentAvatarRef } from '@cordisx/protocol/agent-avatar/v1'
@@ -13,6 +14,17 @@ export interface ButtonProps extends Omit<React.ButtonHTMLAttributes<HTMLButtonE
 /** Host-rendered normalized identity artwork and platform badge, using the public v2 display contract. */
 export interface IdentityVisualProps extends Omit<ManagerCollectionIdentityVisualV2, 'kind'> {
   readonly size?: 32 | 40
+}
+
+export type BrandIconKind = 'runtime' | 'provider' | 'model'
+
+/** Host-resolved brand mark for verified runtimes, model providers, and models, with neutral fallback. */
+export interface BrandIconProps extends Omit<React.HTMLAttributes<HTMLSpanElement>, 'children'> {
+  readonly kind: BrandIconKind
+  readonly id?: string
+  readonly label?: string
+  readonly icon?: BrandIconV1
+  readonly size?: 14 | 16 | 18 | 20
 }
 
 export interface StackProps extends React.HTMLAttributes<HTMLDivElement> {
@@ -109,6 +121,45 @@ export interface HorizontalSplitPaneProps extends Omit<React.HTMLAttributes<HTML
   readonly separatorLabel: string
 }
 
+export type WorkspaceColumnsPane = 'middle' | 'main'
+
+export interface WorkspaceColumnsProps extends Omit<React.HTMLAttributes<HTMLDivElement>, 'children'> {
+  /** Optional middle column content. Omit (or pass null/false) for a single-column workspace. */
+  readonly middle?: React.ReactNode
+  /** Primary workspace body or detail content. */
+  readonly main: React.ReactNode
+  /** Accessible label for the middle column region. */
+  readonly middleLabel?: string
+  /** Accessible label for the primary column region. */
+  readonly mainLabel?: string
+  /** Accessible label for the resizable column separator. */
+  readonly separatorLabel?: string
+  readonly initialMiddleSize?: number
+  readonly minMiddleSize?: number
+  readonly maxMiddleSize?: number
+  /** Container width threshold (px) below which the layout switches to single-pane narrow mode. */
+  readonly narrowBreakpoint?: number
+  /** Controlled active pane when in narrow mode. */
+  readonly narrowView?: WorkspaceColumnsPane
+  /** Initial active pane when uncontrolled in narrow mode. Defaults to 'middle' when middle exists. */
+  readonly defaultNarrowView?: WorkspaceColumnsPane
+  readonly onNarrowViewChange?: (view: WorkspaceColumnsPane) => void
+  readonly onNarrowModeChange?: (narrow: boolean) => void
+  /** Optional Host-rendered back action label when showing the main pane in narrow mode. */
+  readonly narrowBackLabel?: string
+  /** Allow collapsing the middle column in wide mode while preserving its mounted state. */
+  readonly middleCollapsible?: boolean
+  /** Controlled collapsed state for the middle column in wide mode. */
+  readonly middleCollapsed?: boolean
+  /** Initial collapsed state when uncontrolled. */
+  readonly defaultMiddleCollapsed?: boolean
+  readonly onMiddleCollapsedChange?: (collapsed: boolean) => void
+  /** Accessible label for the collapse button in the Host middle-column header. */
+  readonly collapseMiddleLabel?: string
+  /** Accessible label for expanding the middle column. */
+  readonly expandMiddleLabel?: string
+}
+
 export interface HoverCardProps extends
   Omit<
     React.HTMLAttributes<HTMLElement>,
@@ -126,6 +177,60 @@ export interface HoverCardProps extends
   readonly trigger: React.ReactElement
   readonly content: React.ReactNode
   readonly placement?: 'top' | 'bottom'
+}
+
+export type PopoverPlacement = 'top' | 'bottom'
+export type PopoverAlign = 'start' | 'end'
+export type PopoverRole = 'menu' | 'listbox' | 'dialog'
+
+export interface PopoverProps {
+  readonly open: boolean
+  readonly onOpenChange: (open: boolean) => void
+  readonly trigger: React.ReactElement
+  readonly content: React.ReactNode
+  readonly placement?: PopoverPlacement
+  readonly align?: PopoverAlign
+  readonly role?: PopoverRole
+  readonly 'aria-label'?: string
+  readonly className?: string
+  readonly style?: React.CSSProperties
+}
+
+export interface SearchableMenuItem {
+  readonly id: string
+  readonly label: string
+  /** Optional additional search terms (for example providerId or modelId). */
+  readonly searchText?: readonly string[]
+  /** Optional leading icon or visual rendered in the fixed icon column. */
+  readonly leading?: React.ReactNode
+  readonly description?: string
+  readonly title?: string
+  readonly 'aria-label'?: string
+  readonly selected?: boolean
+  readonly disabled?: boolean
+}
+
+/** Public Host-owned searchable selector menu matching the Codex provider menu layout. */
+export interface SearchableMenuProps {
+  readonly open: boolean
+  readonly onOpenChange: (open: boolean) => void
+  readonly trigger: React.ReactElement
+  readonly items: readonly SearchableMenuItem[]
+  readonly onSelect: (id: string) => void
+  readonly 'aria-label': string
+  readonly placement?: PopoverPlacement
+  readonly align?: PopoverAlign
+  readonly className?: string
+  readonly header?: React.ReactNode
+  readonly footer?: React.ReactNode
+  readonly searchable?: 'always' | 'auto' | 'never'
+  readonly searchThreshold?: number
+  readonly searchPlaceholder?: string
+  readonly searchLabel?: string
+  readonly clearSearchLabel?: string
+  readonly emptyLabel?: string
+  readonly noMatchesLabel?: string
+  readonly locale?: string
 }
 
 export interface SelectOption {
@@ -221,6 +326,58 @@ export interface SelectionRailProps {
   readonly layout?: 'responsive' | 'vertical' | 'horizontal'
 }
 
+export interface ReasoningSliderOption {
+  readonly value: string
+  readonly label: string
+}
+
+/** Public Host-owned Codex reasoning effort slider. */
+export interface ReasoningSliderProps {
+  readonly className?: string
+  readonly 'aria-label': string
+  readonly options: readonly ReasoningSliderOption[]
+  readonly value: string
+  readonly disabled?: boolean
+  readonly pending?: boolean
+  readonly fast?: boolean
+  readonly onChange: (value: string) => void | Promise<void>
+}
+
+export type SessionExecutionPolicyObservationRecoveryState =
+  | 'idle'
+  | 'pending'
+  | 'unconfirmed'
+  | 'rejected'
+  | 'unavailable'
+  | 'failed'
+
+/**
+ * Optional observation-only recovery action shown ONLY inside the opened popover when a session
+ * lacks a usable native policy observation and explicitly supports observation recovery.
+ * Never authorizes permission writes or replaces the Host-owned confirmation dialog.
+ */
+export interface SessionExecutionPolicyObservationRecovery {
+  readonly state?: SessionExecutionPolicyObservationRecoveryState
+  readonly message?: string
+  readonly disabled?: boolean
+  readonly hostManaged?: true
+  readonly onRecovered?: () => void | Promise<void>
+  readonly onRequest?: () => void | Promise<void>
+}
+
+/** Public Host-owned trigger for reviewing an authorized session's observed execution & approval policy. */
+export interface SessionExecutionPolicyControlProps {
+  readonly className?: string
+  readonly session?: Readonly<{ readonly providerId: string; readonly remoteSessionId: string }>
+  readonly policy?: import('@cordisx/protocol/platform-execution-policy/v1').PlatformExecutionPolicyV1
+  readonly locale?: string
+  readonly disabled?: boolean
+  readonly 'aria-label'?: string
+  readonly observationRecovery?: SessionExecutionPolicyObservationRecovery
+  /** Optional readback hook invoked after a Host-owned permission write succeeds. */
+  readonly onPolicyUpdated?: () => void | Promise<void>
+}
+
 export interface MarkdownViewerProps {
   readonly source: string
   readonly className?: string
@@ -245,6 +402,9 @@ export interface MarkdownEditorProps {
   readonly onValueChange: (value: string) => void
   readonly placeholder?: string
   readonly disabled?: boolean
+  readonly maxLength?: number
+  /** Omit the outer focus ring when embedded inside a container that owns focus styling. */
+  readonly embedded?: boolean
   readonly className?: string
   readonly style?: React.CSSProperties
   readonly 'aria-label': string
@@ -286,14 +446,22 @@ export const FieldList = HostComponent<FieldListProps>('FieldList')
 export const Disclosure = HostComponent<DisclosureProps>('Disclosure')
 export const Heading = HostComponent<HeadingProps>('Heading')
 export const Icon = HostComponent<IconProps>('Icon')
+export const BrandIcon = HostComponent<BrandIconProps>('BrandIcon')
 export const HorizontalSplitPane = HostComponent<HorizontalSplitPaneProps>('HorizontalSplitPane')
+export const WorkspaceColumns = HostComponent<WorkspaceColumnsProps>('WorkspaceColumns')
 export const HoverCard = HostComponent<HoverCardProps>('HoverCard')
+export const Popover = HostComponent<PopoverProps>('Popover')
+export const SearchableMenu = HostComponent<SearchableMenuProps>('SearchableMenu')
 export const PanZoomCanvas = HostComponent<PanZoomCanvasProps>('PanZoomCanvas')
 export const FilterToolbar = HostComponent<FilterToolbarProps>('FilterToolbar')
 export const SearchField = HostComponent<SearchFieldProps>('SearchField')
 export const IdentityVisual = HostComponent<IdentityVisualProps>('IdentityVisual')
 export const Select = HostComponent<SelectProps>('Select')
 export const SelectionRail = HostComponent<SelectionRailProps>('SelectionRail')
+export const ReasoningSlider = HostComponent<ReasoningSliderProps>('ReasoningSlider')
+export const SessionExecutionPolicyControl = HostComponent<SessionExecutionPolicyControlProps>(
+  'SessionExecutionPolicyControl',
+)
 export const MarkdownEditor = HostComponent<MarkdownEditorProps>('MarkdownEditor')
 export const MarkdownViewer = HostComponent<MarkdownViewerProps>('MarkdownViewer')
 export const AttachmentPlaceholder = HostComponent<AttachmentPlaceholderProps>('AttachmentPlaceholder')

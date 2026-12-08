@@ -49,6 +49,23 @@ function fixture() {
 }
 
 describe('queued native dispatch', () => {
+  it('passes image presence to the authorized queue route and reports a known non-dispatch', async () => {
+    const f = fixture()
+    const message = request()
+    message.params.input[0]!.text = '\n# Files mentioned by the user:\n\n## My request:\nhello\n'
+    message.params.input.push({ type: 'localImage', path: '/synthetic/image.png' } as never)
+    f.controlCall.mockImplementation(async kind =>
+      kind === 'queue-reserve'
+        ? { selection: { threadId: 'thread', providerId: 'provider', model: 'model' }, abandonToken: 'b'.repeat(43) }
+        : kind === 'queue-authorize'
+        ? 'image-unavailable'
+        : true
+    )
+    expect(await dispatchNativeQueue(message, f)).toBe(true)
+    expect(f.controlCall).toHaveBeenCalledWith('queue-reserve', expect.objectContaining({ hasImage: true }))
+    expect(f.forwardNative).not.toHaveBeenCalled()
+    expect(f.reject).toHaveBeenCalledWith(expect.stringContaining('was not sent'), 'CX-SEND-IMAGE')
+  })
   it('fences concurrent thread writes and allows only its reserved request through', () => {
     const f = fixture()
     const token = f.gate.begin('thread')
@@ -122,6 +139,30 @@ describe('queued native dispatch', () => {
     expect(f.desktopCalls.get('request')).toEqual({ queue: true, method: 'turn/steer', expectedTurnId: 'turn-a' })
   })
 
+  it('does not write if the reserved target or service binding cannot be validated', async () => {
+    const wrongTarget = fixture()
+    wrongTarget.controlCall.mockImplementationOnce(async () => ({
+      selection: { threadId: 'different-thread', providerId: 'provider', model: 'model' },
+      abandonToken: 'b'.repeat(43),
+    }))
+    expect(await dispatchNativeQueue(request(), wrongTarget)).toBe(true)
+    expect(wrongTarget.forwardNative).not.toHaveBeenCalled()
+    expect(wrongTarget.reject).toHaveBeenCalledWith(expect.stringContaining('not sent'))
+
+    const unavailable = fixture()
+    unavailable.controlCall.mockImplementation(async kind =>
+      kind === 'queue-reserve'
+        ? {
+          selection: { threadId: 'thread', providerId: 'provider', model: 'model' },
+          abandonToken: 'b'.repeat(43),
+        }
+        : kind !== 'queue-authorize'
+    )
+    expect(await dispatchNativeQueue(request(), unavailable)).toBe(true)
+    expect(unavailable.forwardNative).not.toHaveBeenCalled()
+    expect(unavailable.reject).toHaveBeenCalledWith(expect.stringContaining('not sent'))
+  })
+
   it('forwards exactly the authorized text after the native builder adds a newline', async () => {
     const f = fixture()
     f.logicalWriteFence.complete({ method: 'turn/started', params: { threadId: 'thread', turn: { id: 'turn-a' } } })
@@ -193,6 +234,19 @@ describe('queued native dispatch', () => {
       'queue-authorize',
       'queue-complete',
     ])
+  })
+
+  it('releases an authorized row when its bound native route is known to have changed before the write', async () => {
+    const f = fixture()
+    f.forwardNative.mockRejectedValueOnce(Object.assign(new Error('route changed'), { nativeNotWritten: true }))
+    expect(await dispatchNativeQueue(request(), f)).toBe(true)
+    expect(f.tracking.uncertain).not.toHaveBeenCalled()
+    expect(f.controlCall.mock.calls.map(([kind]) => kind)).toEqual([
+      'queue-reserve',
+      'queue-authorize',
+      'queue-abandon',
+    ])
+    expect(f.reject).toHaveBeenCalledWith(expect.stringContaining('not sent'))
   })
 
   it('rejects stale execution settings before claiming the queued row', async () => {

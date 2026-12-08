@@ -1,3 +1,4 @@
+import { permittedTaskBindingSize } from '../platform-turn-files.js'
 import type { CdpSession } from './cdp-session.js'
 
 export const PLATFORM_TASKS_BINDING = '__cordisxPlatformTasksRequestV1'
@@ -19,8 +20,8 @@ export function installRemotePlatformTasksBinding(input: {
       let value: unknown
       try {
         if (
-          input.signal.aborted || !Number.isInteger(contextId) || Buffer.byteLength(payload) > 256 * 1024
-          || active >= 32
+          input.signal.aborted || !Number.isInteger(contextId) || active >= 32
+          || !permittedTaskBindingSize(payload, Buffer.byteLength(payload), 256 * 1024)
         ) throw new Error()
         const raw: unknown = JSON.parse(payload)
         if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw new Error()

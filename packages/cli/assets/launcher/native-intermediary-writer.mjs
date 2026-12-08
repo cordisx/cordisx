@@ -5,10 +5,10 @@ const blocked = () => Object.assign(new Error('Native continuation pending'), { 
 
 /** Serialize a checkpoint authorization with the owning profile until its native write completes. */
 export function createNativeIntermediaryWriter(input) {
-  return async (stream, value, logicalLease, logicalSourceThreadId) => {
-    if (stream.destroyed) throw new Error('Native transport is closed')
+  return async (stream, value, logicalLease, logicalSourceThreadId, beforeWrite, expectedRoute) => {
+    if (stream.destroyed) throw Object.assign(new Error('Native transport is closed'), { nativeNotWritten: true })
     const native = stream === input.nativeStream()
-    let message, handoffLease, entered = false, writing = false
+    let message, handoffLease, route, entered = false, writing = false
     try {
       if (native) {
         try {
@@ -16,6 +16,9 @@ export function createNativeIntermediaryWriter(input) {
         } catch {}
         if (message?.method === 'initialize') input.initializing(message)
         if (message) {
+          if (guardedTurns.has(message.method) && typeof message.params?.threadId === 'string') {
+            route = expectedRoute ?? input.captureNativeRoute?.(message.params.threadId)
+          }
           if (input.queueGate && !input.queueGate.permits(message, logicalLease, logicalSourceThreadId)) throw blocked()
           input.fence.enter(message, logicalLease, logicalSourceThreadId)
           entered = true
@@ -54,7 +57,14 @@ export function createNativeIntermediaryWriter(input) {
             if (approval?.state !== 'authorized' || approval.lease !== handoffLease) throw blocked()
           }
         }
-        if (message) input.issued(message)
+        if (beforeWrite && !await beforeWrite()) {
+          throw Object.assign(new Error('Delegated Send admission expired before dispatch'), {
+            code: 'DELEGATED_SEND_NOT_WRITTEN',
+          })
+        }
+        if (message && !((route || beforeWrite?.active || beforeWrite?.atDispatch) && input.writeBoundNative)) {
+          input.issued(message)
+        }
       } else if (stream === input.desktopStream && input.rejected) {
         try {
           if (value && typeof value === 'object' && value.error) input.rejected(value)
@@ -62,14 +72,23 @@ export function createNativeIntermediaryWriter(input) {
       }
       await new Promise((resolve, reject) => {
         writing = true
-        stream.write(
-          `${typeof value === 'string' ? value : JSON.stringify(value)}\n`,
-          error => error ? reject(error) : resolve(),
-        )
+        const frame = `${typeof value === 'string' ? value : JSON.stringify(value)}\n`
+        const complete = error => error ? reject(error) : resolve()
+        if (native && (route || beforeWrite?.active || beforeWrite?.atDispatch) && input.writeBoundNative) {
+          input.writeBoundNative(
+            frame,
+            route,
+            beforeWrite?.active,
+            beforeWrite?.atDispatch,
+            () => input.issued(message),
+            complete,
+          )
+        } else stream.write(frame, complete)
       })
     } catch (error) {
       // A guard failure occurred before the native stream saw the request.
-      if (native && entered && !writing && message?.id !== undefined) {
+      if (native && !writing && error && typeof error === 'object') error.nativeNotWritten = true
+      if (native && entered && (!writing || error?.nativeNotWritten) && message?.id !== undefined) {
         input.fence.complete({ id: message.id, error: { code: -32000 } })
       }
       throw error

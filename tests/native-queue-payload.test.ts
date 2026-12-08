@@ -107,7 +107,6 @@ describe('local queue payload association', () => {
   )
 
   it.each([
-    { unknownNativeField: undefined },
     { unknownNativeField: 'unseen context' },
     { imageAttachments: [{ src: 'attachment' }] },
     { fileAttachments: [{ path: 'file' }] },
@@ -118,6 +117,32 @@ describe('local queue payload association', () => {
     { workHomePolicyAcceptance: { accepted: true } },
   ])('fails closed on unexpected or meaningful context: %j', async addition => {
     expect(await nativeQueuePayloadDigest('hello', { prompt: 'hello', ...addition })).toBeUndefined()
+  })
+
+  it.each(['mergeConflictRepair', 'future.optional-field', '__futureOptional'])(
+    'accepts native optional field %s when undefined without changing the row',
+    async key => {
+      const context = {
+        prompt: 'hello',
+        __cordisxQueueAdmission: 'admission',
+        __cordisxQueueKind: 'steer',
+        turnTrigger: 'composer',
+        [key]: undefined,
+      }
+      const before = structuredClone(context)
+      const digest = await nativeQueuePayloadDigest('hello', context)
+      expect(digest).toBe(await nativeQueuePayloadDigest('hello', { prompt: 'hello' }))
+      expect(context).toEqual(before)
+      expect(Object.hasOwn(context, key)).toBe(true)
+      expect(await nativeQueuePayloadDigest('hello', { ...context, [key]: 'meaningful' })).toBeUndefined()
+      expect(await nativeQueuePayloadDigest('changed', context)).toBeUndefined()
+    },
+  )
+
+  it('continues to reject missing mandatory queue markers when they are present', async () => {
+    expect(await nativeQueuePayloadDigest('hello', { prompt: 'hello', __cordisxQueueAdmission: undefined }))
+      .toBeUndefined()
+    expect(await nativeQueuePayloadDigest('hello', { prompt: 'hello', __cordisxQueueKind: undefined })).toBeUndefined()
   })
 
   it('accepts only fixed native metadata and rejects unapproved context', async () => {
@@ -187,7 +212,7 @@ describe('local queue payload association', () => {
     expect(await nativeQueuePayloadDigest('hello', context, { in_space: 'true' })).toBeUndefined()
   })
 
-  it('allows only the native clock context to be regenerated for a queued message', async () => {
+  it('allows only the native clock context to be regenerated for queued messages and follow-ups', async () => {
     const date = new Intl.DateTimeFormat('en-CA', {
       timeZone: 'UTC',
       year: 'numeric',
@@ -202,7 +227,19 @@ describe('local queue payload association', () => {
     const original = { selected_page: { kind: 'untrusted', value: 'original page' } }
     const actual = { ...original, codex_apps_client_time_context: clock }
     expect(await nativeQueueContextDigest(actual, 'queue')).toBe(await nativeQueueContextDigest(original, 'queue'))
-    expect(await nativeQueueContextDigest(actual, 'steer')).not.toBe(await nativeQueueContextDigest(original, 'steer'))
+    expect(await nativeQueueContextDigest(actual, 'steer')).toBe(await nativeQueueContextDigest(original, 'steer'))
+    expect(
+      await nativeQueueContextDigest({
+        ...original,
+        codex_apps_client_time_context: { ...clock, value: clock.value + ' extra instruction' },
+      }, 'steer'),
+    ).toBeUndefined()
+    expect(
+      await nativeQueueContextDigest({
+        ...actual,
+        selected_page: { kind: 'untrusted', value: 'changed page' },
+      }, 'steer'),
+    ).not.toBe(await nativeQueueContextDigest(original, 'steer'))
     expect(
       await nativeQueueContextDigest({
         ...original,

@@ -1,7 +1,11 @@
+import { turnFilesFitBinding, validTurnFiles } from '../../platform-turn-files.js'
+import { isRenameSession } from '../../platform-session-actions.js'
 import { validQuestionAnswer } from '../../platform-question.js'
+import { validRuntimeCatalog } from '../../platform-runtime-catalog.js'
 import {
   completedCreation,
   isConfigureIdleModel,
+  isFastModeChange,
   supportsCreationSettings,
   validCreationSettings,
 } from '../../platform-creation-settings.js'
@@ -16,6 +20,7 @@ import type {
   CordisXPlatformResult,
   CordisXPlatformSessionRef,
   CordisXPluginIdentity,
+  CordisXRuntimeModelCatalog,
   CordisXSessionCreateOutcome,
   CordisXSessionPage,
   CordisXSessionProjection,
@@ -34,6 +39,8 @@ import { generationVisibilityFromContext } from '../generation-visibility.js'
 import { CORDISX_PLUGIN_ID, CORDISX_PLUGIN_SOURCE } from '../service.js'
 import type { PluginConsoleAspect, PluginConsoleInvocation, PluginPrincipalToken } from '../plugin-console.js'
 import type { PermissionBroker } from './platform-permission-broker.js'
+import { type ContinuationFactory, pluginContinuation } from './plugin-continuation.js'
+import { type DraftFilesFactory, pluginDraftFiles } from './plugin-draft-files.js'
 
 import { copy, failure, object, safeAdapterFailure } from './platform-manifest.js'
 import { RequestedScope } from './platform-permission-store.js'
@@ -47,12 +54,17 @@ export interface CordisXPlatformMutationFence {
 }
 
 export interface CordisXPlatformAdapter {
+  readonly acceptsTurnFiles?: true
+  readonly acceptsSteerFiles?: true
+  /** Service-side only. Plugin calls remain bound to their staged principal. */
+  readonly webContinuation?: import('../../cli/service-reviewed-continuation.js').ServiceWebContinuation
   status(): CordisXPlatformAdapterStatus
   /** Host review only; the plugin facade never returns this catalog. */
   reviewMcpCatalog?(
     input: { readonly providerId: string },
   ): Promise<CordisXPlatformResult<readonly import('../../platform-creation-settings.js').HostMcpReviewEntry[]>>
   listModels(input: CordisXModelsListInput): Promise<CordisXPlatformResult<CordisXModelPage>>
+  listRuntimeTargets?(): Promise<CordisXPlatformResult<CordisXRuntimeModelCatalog>>
   listTasks(input: CordisXTasksListInput): Promise<CordisXPlatformResult<CordisXSessionPage>>
   readTask(input: CordisXTaskReadInput): Promise<CordisXPlatformResult<CordisXSessionProjection>>
   createTask(
@@ -78,10 +90,20 @@ export interface CordisXPlatformAdapter {
   ): Promise<Value>
 }
 
-export type CordisXExactProviderAdapter = Pick<
-  CordisXPlatformAdapter,
-  'listModels' | 'readTask' | 'createTask' | 'controlTask' | 'submitTurn' | 'controlTurn' | 'reviewMcpCatalog'
->
+export type CordisXExactProviderAdapter =
+  & Pick<
+    CordisXPlatformAdapter,
+    | 'acceptsTurnFiles'
+    | 'acceptsSteerFiles'
+    | 'listModels'
+    | 'readTask'
+    | 'createTask'
+    | 'controlTask'
+    | 'submitTurn'
+    | 'controlTurn'
+    | 'reviewMcpCatalog'
+  >
+  & { readonly reviewedExecution?: import('../../session-execution-review.js').SessionExecutionReviewer }
 
 export {
   type CordisXPlatformProjection,
@@ -90,6 +112,8 @@ export {
   UnavailablePlatformAdapter,
 } from './platform-projection-adapter.js'
 export interface CordisXPlatformServiceOptions {
+  readonly draftFiles?: DraftFilesFactory
+  readonly continuation?: ContinuationFactory
   readonly mutationSource?: CordisXPlatformMutationFence['source']
   readonly adapter: CordisXPlatformAdapter
   readonly broker: PermissionBroker
@@ -101,6 +125,11 @@ export interface CordisXPlatformServiceOptions {
     requestId: string,
     input: CordisXModelsListInput,
   ) => Promise<CordisXPlatformResult<CordisXModelPage>>
+  readonly listOwnerRuntimeTargets?: (
+    identity: CordisXPluginIdentity,
+    moduleGeneration: string,
+    requestId: string,
+  ) => Promise<CordisXPlatformResult<CordisXRuntimeModelCatalog>>
   readonly listOwnerTasks?: (
     identity: CordisXPluginIdentity,
     moduleGeneration: string,
@@ -207,6 +236,13 @@ export class CordisXPlatformService extends Service implements CordisXPlatform {
     platformServiceOptions.set(this, options)
   }
 
+  get draftFiles(): CordisXPlatform['draftFiles'] {
+    const options = optionsFor(this)
+    const token = options.console?.tokenFromContext(this.ctx)
+    const identity = token === undefined ? pluginIdentity(this.ctx) : options.console?.owner(token)
+    return pluginDraftFiles(this.ctx, identity, options.draftFiles)
+  }
+
   get models(): CordisXPlatform['models'] {
     const options = optionsFor(this)
     const token = options.console?.tokenFromContext(this.ctx)
@@ -216,6 +252,15 @@ export class CordisXPlatformService extends Service implements CordisXPlatform {
           ? await this.listModels(input)
           : await options.console.run(token, 'platform.models.list', input, invocation =>
             this.listModels(input, token, invocation)),
+      ...(options.listOwnerRuntimeTargets || options.adapter.listRuntimeTargets
+        ? {
+          listRuntimeTargets: async () =>
+            token === undefined || options.console === undefined
+              ? await this.listRuntimeTargets(token)
+              : await options.console.run(token, 'platform.models.listRuntimeTargets', {}, invocation =>
+                this.listRuntimeTargets(token, invocation)),
+        }
+        : {}),
     })
   }
 
@@ -231,11 +276,27 @@ export class CordisXPlatformService extends Service implements CordisXPlatform {
         ? operation()
         : options.console.run(token, source, input, operation)
     )
+    const identity = token === undefined ? pluginIdentity(this.ctx) : options.console?.owner(token)
+    const continuation = pluginContinuation(this.ctx, identity, options.continuation, async source => {
+      const grant = await this.authorize(
+        'tasks.content.read',
+        { providerId: source.providerId, session: source },
+        token,
+      )
+      return grant.ok ? grant.value.ownerRequestId : undefined
+    })
     return Object.freeze({
+      ...(continuation ? { continuation } : {}),
       list: async (input = {}) =>
         await instrument('platform.tasks.list', input, invocation => this.listTasks(input, token, invocation)),
       read: async input =>
         await instrument('platform.tasks.read', input, invocation => this.readTask(input, token, invocation)),
+      readIfAuthorized: async input =>
+        await instrument(
+          'platform.tasks.readIfAuthorized',
+          input,
+          invocation => this.readTask(input, token, invocation, options.adapter, false, true),
+        ),
       create: async input =>
         await instrument('platform.tasks.create', input, invocation => this.createTask(input, token, invocation)),
       control: async input =>
@@ -257,9 +318,40 @@ export class CordisXPlatformService extends Service implements CordisXPlatform {
     )
     return Object.freeze({
       submit: async input =>
-        await instrument('platform.turns.submit', input, invocation => this.submitTurn(input, token, invocation)),
+        'files' in input
+          ? failure('invalid-request', 'Use the file submission method for attachments')
+          : await instrument('platform.turns.submit', { session: input.session }, invocation =>
+            this.submitTurn(input, token, invocation)),
+      submitWithFiles: async input => {
+        if (!validTurnFiles(input.files)) return failure('invalid-request', 'Invalid turn files')
+        const request = structuredClone({ session: input.session, message: input.message, files: input.files })
+        if (!turnFilesFitBinding(request)) {
+          return failure('invalid-request', 'The combined message and files are too large')
+        }
+        return await instrument(
+          'platform.turns.submit',
+          { session: request.session },
+          invocation => this.submitTurn(request, token, invocation),
+        )
+      },
       control: async input =>
-        await instrument('platform.turns.control', input, invocation => this.controlTurn(input, token, invocation)),
+        'files' in input
+          ? failure('invalid-request', 'Use the file steering method for attachments')
+          : await instrument('platform.turns.control', input, invocation => this.controlTurn(input, token, invocation)),
+      steerWithFiles: async input => {
+        if (!validTurnFiles(input.files) || !validText(input.turnId)) {
+          return failure('invalid-request', 'Invalid file steering request')
+        }
+        const request = structuredClone({ ...input, action: 'steer' as const })
+        if (!turnFilesFitBinding(request)) {
+          return failure('invalid-request', 'The combined message and files are too large')
+        }
+        return await instrument(
+          'platform.turns.control',
+          { session: request.session },
+          invocation => this.controlTurn(request, token, invocation),
+        )
+      },
     })
   }
 
@@ -271,6 +363,7 @@ export class CordisXPlatformService extends Service implements CordisXPlatform {
     capability: CordisXPlatformCapability,
     requested: RequestedScope,
     token?: PluginPrincipalToken,
+    silent = false,
   ): Promise<CordisXPlatformResult<AuthorizationGrant>> {
     const identity = token === undefined ? pluginIdentity(this.ctx) : optionsFor(this).console?.owner(token)
     if (identity === undefined) {
@@ -281,6 +374,7 @@ export class CordisXPlatformService extends Service implements CordisXPlatform {
       capability,
       requested,
       generationVisibilityFromContext(this.ctx)?.view(this.ctx),
+      silent ? 'silent' : 'interactive',
     )
   }
 
@@ -369,6 +463,37 @@ export class CordisXPlatformService extends Service implements CordisXPlatform {
     }
   }
 
+  private async listRuntimeTargets(
+    token?: PluginPrincipalToken,
+    invocation?: PluginConsoleInvocation,
+  ): Promise<CordisXPlatformResult<CordisXRuntimeModelCatalog>> {
+    const grant = await this.authorize('models.read', {}, token)
+    if (!grant.ok) return grant
+    invocation?.dispatch()
+    const options = optionsFor(this)
+    const identity = token === undefined ? pluginIdentity(this.ctx) : options.console?.owner(token)
+    const result = await this.guarded(async () =>
+      options.listOwnerRuntimeTargets && identity && grant.value.moduleGeneration && grant.value.ownerRequestId
+        ? await options.listOwnerRuntimeTargets(identity, grant.value.moduleGeneration, grant.value.ownerRequestId)
+        : options.adapter.listRuntimeTargets
+        ? await options.adapter.listRuntimeTargets()
+        : failure('adapter-unavailable', 'Runtime catalog is unavailable')
+    )
+    if (!result.ok) return result
+    if (!validRuntimeCatalog(result.value)) return failure('adapter-failure', 'Invalid runtime catalog')
+    return {
+      ok: true,
+      value: {
+        ...result.value,
+        targets: result.value.targets.filter(target =>
+          scopeAllows(grant.value.declaration.scope, {
+            model: target.model.ref,
+          })
+        ),
+      },
+    }
+  }
+
   private async listTasks(
     input: CordisXTasksListInput,
     token?: PluginPrincipalToken,
@@ -424,6 +549,7 @@ export class CordisXPlatformService extends Service implements CordisXPlatform {
     invocation?: PluginConsoleInvocation,
     adapter: CordisXExactProviderAdapter | CordisXPlatformAdapter = optionsFor(this).adapter,
     exactBound = false,
+    silent = false,
   ): Promise<CordisXPlatformResult<CordisXSessionProjection>> {
     if (!validSessionRef(input.session)) {
       return failure('invalid-request', 'session must be a complete Platform session reference')
@@ -433,10 +559,13 @@ export class CordisXPlatformService extends Service implements CordisXPlatform {
     if (exact && !exactBound && !owner) {
       const bound = this.exactGeneration(
         input.session.providerId,
-        async current => await this.readTask(input, token, invocation, current, true),
+        async current => await this.readTask(input, token, invocation, current, true, silent),
       )
       return bound === undefined ? safeAdapterFailure() : await this.guarded(async () => await bound)
     }
+    const requested = { providerId: input.session.providerId, session: input.session }
+    const silentGrant = silent ? await this.authorize('tasks.content.read', requested, token, true) : undefined
+    if (silentGrant && !silentGrant.ok) return silentGrant
     const preflight = exact && !owner
       ? await this.guarded(async () => await adapter.readTask(input))
       : undefined
@@ -446,8 +575,7 @@ export class CordisXPlatformService extends Service implements CordisXPlatform {
       && (!sameSession(preflight.value.ref, input.session)
         || preflight.value.model.providerId !== input.session.providerId)
     ) return safeAdapterFailure()
-    const requested = { providerId: input.session.providerId, session: input.session }
-    const grant = await this.authorize('tasks.content.read', requested, token)
+    const grant = silentGrant ?? await this.authorize('tasks.content.read', requested, token)
     if (!grant.ok) return grant
     invocation?.dispatch()
     const options = optionsFor(this)
@@ -501,6 +629,9 @@ export class CordisXPlatformService extends Service implements CordisXPlatform {
         async current => await this.createTask(input, token, invocation, current, true),
       )
       return bound === undefined ? safeAdapterFailure() : await this.guarded(async () => await bound)
+    }
+    if (input.settings?.schemaVersion === 2 && !exact) {
+      return failure('permission-undeclared', 'Speed selection requires exact task creation')
     }
     if (input.settings?.reviewMcp && (owner || !exact || !adapter.reviewMcpCatalog)) {
       return failure('invalid-request', 'Tool review is unavailable on this connection')
@@ -634,13 +765,17 @@ export class CordisXPlatformService extends Service implements CordisXPlatform {
     if (
       !validSessionRef(input.session)
       || !['continue', 'fork', 'archive', 'restore', 'delete'].includes(input.action) && !isConfigureIdleModel(input)
+        && !isFastModeChange(input) && !isRenameSession(input)
     ) {
       return failure('invalid-request', 'task control input is invalid')
     }
     const owner = optionsFor(this).controlOwnerTask
     const exact = this.runtimeExact('tasks.control', token)
-    if (input.action === 'configure-model-v1' && !exact) {
-      return failure('permission-undeclared', 'Model changes require exact-request task control')
+    if (
+      (input.action === 'configure-model-v1' || input.action === 'configure-fast-mode-v1'
+        || input.action === 'rename-v1') && !exact
+    ) {
+      return failure('permission-undeclared', 'This action requires exact-session task control')
     }
     if (exact && !exactBound && !owner) {
       const bound = this.exactGeneration(
@@ -659,6 +794,8 @@ export class CordisXPlatformService extends Service implements CordisXPlatform {
       session: input.session,
       ...(input.action === 'configure-model-v1'
         ? { model: { providerId: input.session.providerId, modelId: input.modelId } }
+        : input.action === 'configure-fast-mode-v1'
+        ? { model: { providerId: input.session.providerId, modelId: input.expectedModelId } }
         : {}),
     }, token)
     if (!grant.ok) return grant
@@ -682,7 +819,7 @@ export class CordisXPlatformService extends Service implements CordisXPlatform {
     adapter: CordisXExactProviderAdapter | CordisXPlatformAdapter = optionsFor(this).adapter,
     exactBound = false,
   ): Promise<CordisXPlatformResult<CordisXTurnStart>> {
-    if (!validSessionRef(input.session) || !validText(input.message)) {
+    if (!validSessionRef(input.session) || !(validText(input.message) || (input.files && input.message === ''))) {
       return failure('invalid-request', 'session and message must be valid')
     }
     const owner = optionsFor(this).submitOwnerTurn
@@ -713,6 +850,9 @@ export class CordisXPlatformService extends Service implements CordisXPlatform {
         await owner(ownerIdentity, grant.value.moduleGeneration!, grant.value.ownerRequestId!, input)
       )
     }
+    if (input.files && !adapter.acceptsTurnFiles) {
+      return failure('adapter-read-only', 'This provider cannot submit files')
+    }
     const scope = await this.ensureSessionScope(grant.value, input.session)
     if (!scope.ok) return scope
     return await this.guarded(async () => await adapter.submitTurn(input, this.mutationFence(grant.value)))
@@ -730,7 +870,7 @@ export class CordisXPlatformService extends Service implements CordisXPlatform {
     ) {
       return failure('invalid-request', 'turn control input is invalid')
     }
-    if (input.action === 'steer' && !validText(input.message)) {
+    if (input.action === 'steer' && !validText(input.message) && !(input.files && input.message === '')) {
       return failure('invalid-request', 'steer message must be a non-empty string')
     }
     const owner = optionsFor(this).controlOwnerTurn
@@ -762,6 +902,9 @@ export class CordisXPlatformService extends Service implements CordisXPlatform {
       return await this.guarded(async () =>
         await owner(ownerIdentity, grant.value.moduleGeneration!, grant.value.ownerRequestId!, input)
       )
+    }
+    if (input.action === 'steer' && input.files && !adapter.acceptsSteerFiles) {
+      return failure('adapter-read-only', 'This provider cannot steer with files')
     }
     const scope = await this.ensureSessionScope(grant.value, input.session)
     if (!scope.ok) return scope

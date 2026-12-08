@@ -49,6 +49,8 @@ export class NativeAgentTaskRouting {
       reasoningExplicit?: boolean
       fastExplicit?: boolean
     }) => Promise<boolean> = async () => true,
+    private readonly validateImage: (selection: { providerId: string; model: string }) => Promise<boolean> = async () =>
+      false,
   ) {}
 
   async prepare(
@@ -128,28 +130,61 @@ export class NativeAgentTaskRouting {
     }
   }
 
-  async authorize(token: string, requestId: string | number): Promise<boolean | undefined> {
+  async authorize(
+    token: string,
+    requestId: string | number,
+    hasImage = false,
+  ): Promise<boolean | 'image-unavailable' | undefined> {
     const route = this.routes.get(token)
     if (!route) return undefined
     if (this.closed) return false
     if (
       route.requestId !== requestId || route.phase === 'uncertain' || route.authorized || !await this.validate(route)
     ) return false
+    if (hasImage && !await this.validateImage(route).catch(() => false)) return 'image-unavailable'
+    if (this.closed || this.routes.get(token) !== route || route.requestId !== requestId || route.authorized) {
+      return false
+    }
     route.authorized = true
     return true
+  }
+
+  async validateForWrite(token: string, requestId: string | number): Promise<boolean | undefined> {
+    const route = this.routes.get(token)
+    if (!route) return undefined
+    const current = () =>
+      !this.closed && this.routes.get(token) === route && route.requestId === requestId
+      && route.authorized === true && route.phase !== 'uncertain' && route.phase !== 'complete'
+    if (!current()) return false
+    if (
+      route.resumeToken !== undefined && !await this.controller.validateThreadResumeWrite?.({
+        threadId: route.sourceThreadId,
+        resumeToken: route.resumeToken,
+        providerId: route.providerId,
+        model: route.model,
+      })
+    ) return false
+    return current()
   }
 
   async complete(input: {
     operationToken: string
     requestId: string | number
     succeeded: boolean
+    notDispatched?: boolean
     boundThreadId?: string
     providerId?: string
     model?: string
   }): Promise<boolean> {
     const route = this.routes.get(input.operationToken)
     if (!route) return false
-    if (route.requestId !== input.requestId || route.authorized !== true) return true
+    if (route.requestId !== input.requestId) return true
+    if (!input.succeeded && input.notDispatched) {
+      delete route.requestId
+      delete route.authorized
+      return true
+    }
+    if (route.authorized !== true) return true
     if (!input.succeeded) {
       route.phase = 'uncertain'
       return true

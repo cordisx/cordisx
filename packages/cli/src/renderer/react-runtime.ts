@@ -16,9 +16,14 @@ import type {
   CordisXPageMountContext,
   CordisXReactPageComponent,
 } from '../contracts.js'
+import { type PageRouteSnapshot, registerReactPageRouteUpdates } from './react-page-route-updates.js'
 import { HostThemeProjection } from './host-theme.js'
 import { HorizontalSplitPane } from './host-ui/HorizontalSplitPane.js'
+import { WorkspaceColumns } from './host-ui/WorkspaceColumns.js'
 import { HoverCard } from './host-ui/HoverCard.js'
+import { Popover } from './host-ui/Popover.js'
+import { PublicSearchableMenu } from './host-ui/SearchableMenu.js'
+import searchableMenuCss from './host-ui/searchable-menu.css?inline'
 import { PanZoomCanvas } from './host-ui/PanZoomCanvas.js'
 import { FilterToolbar, SearchField } from './host-ui/PublicFilterToolbar.js'
 import searchCss from './host-ui/search.css?inline'
@@ -28,9 +33,15 @@ import { IdentityVisual } from './host-ui/PublicIdentityVisual.js'
 import { PublicMarkdownEditor } from './host-ui/PublicMarkdownEditor.js'
 import { PublicMarkdownViewer } from './host-ui/PublicMarkdownViewer.js'
 import { PublicSelectionRail } from './host-ui/PublicSelectionRail.js'
+import { PUBLIC_REASONING_SLIDER_STYLES, PublicReasoningSlider } from './host-ui/PublicReasoningSlider.js'
+import {
+  SESSION_EXECUTION_POLICY_CONTROL_STYLES,
+  SessionExecutionPolicyControl,
+} from './host-ui/SessionExecutionPolicyControl.js'
 import { HostAgentAvatar } from './host-ui/avatar/AgentAvatar.js'
 import { HOST_DIALOG_STYLES } from './host-ui/HostDialog.js'
 import { HostIcon } from './host-ui/HostIcon.js'
+import { PublicBrandIcon } from './host-ui/PublicBrandIcon.js'
 import { Disclosure, FieldList, PUBLIC_INFORMATION_STYLES, StatusBadge } from './host-ui/PublicInformation.js'
 import type { DisclosureProps, FieldListProps, StatusBadgeProps } from '../ui.js'
 
@@ -72,6 +83,7 @@ interface EmptyStateProps extends Omit<React.HTMLAttributes<HTMLDivElement>, 'ti
 
 type IconName =
   | CordisXConfigFormIcon
+  | `host:${string}`
   | 'search'
   | 'create'
   | 'success'
@@ -134,13 +146,24 @@ ${identityCss}
 .cxr-react-root[data-cordisx-page-content-inset="none"]{padding:0}
 .cxr-react-root[data-cordisx-page-chrome-policy="agent-conversation"]{padding:0}
 [data-cordisx-page-chrome-policy="body-only"]>.cxr-react-root{height:100%;min-height:0;padding:0;overflow:hidden}
-.cxr-react-root:has(.cxr-ui-pan-zoom-canvas[data-fill="true"],.cxr-ui-stack[data-fill="true"]){height:100%;min-height:0;overflow:hidden}
+.cxr-react-root:has(.cxr-ui-pan-zoom-canvas[data-fill="true"],.cxr-ui-stack[data-fill="true"],.cxr-ui-workspace-columns){height:100%;min-height:0;overflow:hidden}
 .cxr-react-root *,.cxr-react-root *::before,.cxr-react-root *::after{box-sizing:border-box}
 .cxr-ui-stack{display:flex;min-width:0}
 .cxr-ui-attachment-placeholder{display:inline-grid;inline-size:30px;block-size:30px;flex:0 0 30px;place-items:center;padding:0;border:1px solid var(--cx-border);border-radius:50%;background:transparent;color:var(--cx-muted);opacity:var(--cx-disabled,.5);cursor:not-allowed}
 .cxr-ui-attachment-placeholder[data-size="32"]{inline-size:32px;block-size:32px;flex-basis:32px}
 .cxr-ui-attachment-placeholder .cordisx-host-icon,.cxr-ui-attachment-placeholder .cordisx-host-icon>svg{inline-size:16px;block-size:16px}
 .cxr-ui-agent-avatar{display:inline-grid;width:32px;height:32px;place-items:center;overflow:hidden;border-radius:50%}.cxr-ui-agent-avatar>.cxa-avatar{width:100%;height:100%}
+.cxr-ui-icon{display:inline-flex;flex:0 0 auto;inline-size:1em;block-size:1em;align-items:center;justify-content:center;line-height:0;vertical-align:middle}
+.cxr-ui-icon>.cordisx-host-icon{display:inline-flex;flex:0 0 100%;inline-size:100%;block-size:100%;align-items:center;justify-content:center;line-height:0}
+.cxr-ui-icon>svg,.cxr-ui-icon>.cordisx-host-icon>:is(svg,img){display:block;inline-size:100%;block-size:100%}
+.cxr-ui-brand-icon{--cxr-brand-size:16px;display:inline-flex;flex:0 0 var(--cxr-brand-size);inline-size:var(--cxr-brand-size);block-size:var(--cxr-brand-size);align-items:center;justify-content:center;color:currentColor;line-height:0;vertical-align:middle;pointer-events:none;user-select:none}
+.cxr-ui-brand-icon[data-size="14"]{--cxr-brand-size:14px}
+.cxr-ui-brand-icon[data-size="16"]{--cxr-brand-size:16px}
+.cxr-ui-brand-icon[data-size="18"]{--cxr-brand-size:18px}
+.cxr-ui-brand-icon[data-size="20"]{--cxr-brand-size:20px}
+.cxr-ui-brand-icon>span{display:inline-flex;flex:0 0 100%;inline-size:100%;block-size:100%;align-items:center;justify-content:center;overflow:hidden;border-radius:3px;color:currentColor;line-height:0}
+.cxr-ui-brand-icon :is(svg,img){display:block;inline-size:100%;block-size:100%;max-inline-size:100%;max-block-size:100%;object-fit:contain;color:currentColor}
+:is([data-cordisx-app-theme="dark"],[data-theme="dark"]) .cxr-ui-brand-icon [data-selector-brand="openai"]>img{filter:invert(1)}
 .cxr-ui-card{min-width:0;padding:16px;border:1px solid var(--cx-border);border-radius:12px;background:var(--cx-surface-raised);color:var(--cx-text)}
 .cxr-ui-text{margin:0;color:var(--cx-text)}
 .cxr-ui-text[data-tone="muted"]{color:var(--cx-muted)}
@@ -156,12 +179,26 @@ ${identityCss}
 .cxr-ui-button:not(:disabled):hover{background-image:linear-gradient(var(--cx-hover),var(--cx-hover))}
 .cxr-ui-horizontal-split-pane{display:grid;width:100%;height:100%;min-width:0;min-height:0;overflow:hidden}
 .cxr-ui-horizontal-split-pane__pane{min-width:0;min-height:0;overflow:hidden}
-.cxr-ui-horizontal-split-pane__separator{position:relative;z-index:1;min-width:9px;min-height:0;cursor:col-resize;touch-action:none;outline:none}
+.cxr-ui-horizontal-split-pane__pane[hidden]{display:none}
+.cxr-ui-horizontal-split-pane__separator{position:relative;z-index:2;min-width:9px;min-height:0;cursor:col-resize;touch-action:none;outline:none}
+.cxr-ui-horizontal-split-pane__separator[data-separator="hairline"]{min-width:1px}
+.cxr-ui-horizontal-split-pane__separator[data-separator="hairline"]::after{position:absolute;inset-block:0;left:50%;width:9px;content:"";transform:translateX(-50%)}
 .cxr-ui-horizontal-split-pane__separator::before{position:absolute;inset-block:0;left:50%;width:1px;background:var(--cx-border);content:"";transform:translateX(-50%);transition:background-color .14s ease,width .14s ease}
 .cxr-ui-horizontal-split-pane__separator:hover::before,.cxr-ui-horizontal-split-pane__separator:focus-visible::before{width:2px;background:var(--cx-focus)}
 @media (pointer:coarse){.cxr-ui-horizontal-split-pane__separator::after{position:absolute;inset-block:0;left:50%;width:15px;content:"";transform:translateX(-50%)}}
+.cxr-ui-workspace-columns{display:flex;width:100%;height:100%;min-width:0;min-height:0;overflow:hidden}
+.cxr-ui-workspace-columns__split{flex:1;min-width:0;min-height:0}
+.cxr-ui-workspace-columns__middle,.cxr-ui-workspace-columns__main{display:flex;flex-direction:column;width:100%;height:100%;min-width:0;min-height:0;overflow:hidden}
+.cxr-ui-workspace-columns__middle:focus,.cxr-ui-workspace-columns__main:focus{outline:none}
+.cxr-ui-workspace-columns[data-workspace-mode="narrow"][data-workspace-pane="middle"] .cxr-ui-workspace-columns__main,.cxr-ui-workspace-columns[data-workspace-mode="narrow"][data-workspace-pane="main"] .cxr-ui-workspace-columns__middle{display:none}
+.cxr-ui-workspace-columns__collapsed-header,.cxr-ui-workspace-columns__narrow-bar{display:flex;align-items:center;gap:8px;min-height:var(--cx-header-height,53px);padding:var(--cx-header-padding-block,10px) var(--cx-page-inset,22px);border-bottom:1px solid var(--cx-border);flex:none}
+.cxr-ui-workspace-columns__middle-bar{display:flex;align-items:center;justify-content:flex-end;gap:2px;min-height:var(--cx-header-height,53px);padding:var(--cx-header-padding-block,10px) var(--cx-column-inset,12px);border-bottom:1px solid var(--cx-border);flex:none}
+.cxr-ui-workspace-columns__collapsed-header .cxr-ui-workspace-columns__expand,.cxr-ui-workspace-columns__middle-bar .cxr-ui-workspace-columns__collapse{width:var(--cx-header-control-size,32px);height:var(--cx-header-control-size,32px);border:0;border-radius:8px;flex:none}
+.cxr-ui-workspace-columns__back{gap:6px}
 .cxr-ui-hover-card__trigger:focus-visible{outline:2px solid var(--cx-focus);outline-offset:2px}
 .cxr-ui-hover-card__content{position:fixed;z-index:2147483600;max-width:min(24rem,calc(100vw - 16px));max-height:calc(100vh - 16px);overflow:auto;border:1px solid var(--cx-border);border-radius:10px;padding:10px 12px;background:var(--cx-surface-raised);color:var(--cx-text);box-shadow:0 8px 28px var(--cx-shadow);visibility:hidden}
+.cxr-ui-popover__anchor{display:inline-flex;align-items:center}
+.cxr-ui-popover__content{position:fixed;z-index:2147483600;max-width:calc(100vw - 16px);max-height:calc(100vh - 16px);overflow:auto;border:1px solid var(--cx-border);border-radius:10px;padding:6px;background:var(--cx-surface-raised);color:var(--cx-text);box-shadow:0 8px 28px var(--cx-shadow);visibility:hidden}
 .cxr-ui-select{position:relative;min-width:0}.cxr-ui-select-trigger{display:flex;width:100%;min-height:38px;align-items:center;gap:8px;border:1px solid var(--cx-border);border-radius:8px;padding:7px 10px;background:var(--cx-surface-raised);color:var(--cx-text);font:inherit;text-align:left;cursor:pointer}.cxr-ui-select[data-density="compact"]{--cx-filter-control-height:30px;--cx-filter-control-gap:6px;--cx-filter-control-radius:7px}.cxr-ui-select[data-density="compact"] .cxr-ui-select-trigger{min-height:var(--cx-filter-control-height);gap:var(--cx-filter-control-gap);border-radius:var(--cx-filter-control-radius);padding:4px 8px}.cxr-ui-select-trigger:focus-visible{border-color:var(--cx-primary);outline:2px solid var(--cx-focus);outline-offset:1px}.cxr-ui-select-trigger:disabled{cursor:not-allowed;opacity:var(--cx-disabled)}.cxr-ui-select-label{min-width:0;flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.cxr-ui-select-caret{inline-size:16px;block-size:16px;flex:0 0 16px;margin-inline-start:auto;color:var(--cx-muted);transition:transform .14s ease}.cxr-ui-select[data-open="true"] .cxr-ui-select-caret{transform:rotate(180deg)}.cxr-ui-select-list{position:absolute;z-index:20;top:calc(100% + 5px);left:0;right:0;display:grid;gap:2px;border:1px solid var(--cx-border);border-radius:8px;padding:4px;background:var(--cx-surface-raised);box-shadow:0 12px 30px var(--cx-shadow)}.cxr-ui-select-option{display:flex;min-height:34px;align-items:center;gap:8px;border:0;border-radius:6px;padding:6px 8px;background:transparent;color:var(--cx-text);font:inherit;text-align:left;cursor:pointer}.cxr-ui-select-option:hover,.cxr-ui-select-option[aria-selected="true"]{background:var(--cx-hover)}
 .cxr-ui-pan-zoom-canvas{position:relative;width:100%;height:100%;min-width:0;min-height:0;overflow:hidden;overscroll-behavior:contain;touch-action:none;cursor:grab;outline:none;user-select:none;-webkit-user-select:none}.cxr-ui-pan-zoom-canvas[data-dragging="true"]{cursor:grabbing}.cxr-ui-pan-zoom-canvas:focus-visible{outline:2px solid var(--cx-focus);outline-offset:-2px}.cxr-ui-pan-zoom-canvas__content{position:absolute;top:0;left:0;width:max-content;height:max-content;min-width:max-content;transform-origin:0 0;will-change:transform;-webkit-user-drag:none}.cxr-ui-pan-zoom-canvas[data-dragging="true"] .cxr-ui-pan-zoom-canvas__content{pointer-events:none}.cxr-ui-action-toolbar{display:flex;align-items:center;overflow:hidden;border:1px solid var(--cx-border);border-radius:7px;background:var(--cx-surface-raised)}.cxr-ui-icon-action{display:grid;width:29px;height:29px;place-items:center;border:0;padding:0;background:transparent;color:var(--cx-muted);cursor:pointer}.cxr-ui-icon-action+.cxr-ui-icon-action{border-inline-start:1px solid var(--cx-border)}.cxr-ui-icon-action:hover:not(:disabled){background:var(--cx-hover);color:var(--cx-text)}.cxr-ui-icon-action:focus-visible{outline:2px solid var(--cx-focus);outline-offset:-2px}.cxr-ui-icon-action:disabled{cursor:not-allowed;opacity:var(--cx-disabled)}.cxr-ui-pan-zoom-canvas__controls{position:absolute;z-index:2;top:10px;right:10px;box-shadow:none}.cxr-ui-canvas-control-icon{inline-size:16px;block-size:16px}.cxr-ui-visually-hidden{position:absolute!important;width:1px!important;height:1px!important;overflow:hidden!important;clip:rect(0 0 0 0)!important;white-space:nowrap!important;clip-path:inset(50%)!important}
 @media (prefers-reduced-motion:reduce){.cxr-ui-select-caret{transition:none}}
@@ -184,7 +221,10 @@ ${identityCss}
 .cxr-ui-markdown a{color:var(--cx-primary);text-decoration-thickness:1px;text-underline-offset:2px}.cxr-ui-markdown code{border-radius:5px;padding:.15em .35em;background:var(--cx-hover);font:.9em/1.45 ui-monospace,SFMono-Regular,Menlo,monospace}.cxr-ui-markdown pre{max-width:100%;overflow:auto;border:1px solid var(--cx-border);border-radius:9px;padding:12px;background:var(--cx-surface-raised)}.cxr-ui-markdown pre code{padding:0;background:transparent;color:inherit;white-space:pre}.cxr-ui-markdown pre code[data-shiki-theme]{display:block}.cxr-ui-markdown .cxm-readme-code-line{display:block;min-height:1.45em}
 .cxr-ui-markdown blockquote{border-left:3px solid var(--cx-border);padding-left:12px;color:var(--cx-muted)}.cxr-ui-markdown table{display:block;max-width:100%;overflow-x:auto;border-collapse:collapse}.cxr-ui-markdown th,.cxr-ui-markdown td{border:1px solid var(--cx-border);padding:6px 9px;text-align:left}.cxr-ui-markdown picture{display:block;max-width:100%;margin:0 0 1em}.cxr-ui-markdown img,.cxr-ui-markdown video{display:block;max-width:100%;height:auto;border-radius:9px;background:var(--cx-surface-raised)}.cxr-ui-markdown picture>img{margin:0 auto}.cxr-ui-markdown video{width:100%}
 ${PUBLIC_INFORMATION_STYLES}
+${PUBLIC_REASONING_SLIDER_STYLES}
+${SESSION_EXECUTION_POLICY_CONTROL_STYLES}
 ${HOST_DIALOG_STYLES}
+${searchableMenuCss}
 `
 
 function joinClassName(...values: (string | undefined)[]): string {
@@ -263,7 +303,9 @@ function EmptyState({ title, description, action, className, ...props }: EmptySt
 }
 
 export function Icon({ name, className, ...props }: IconProps): React.ReactElement {
-  const hostSurfaceToken = name.startsWith('host:')
+  const hostSurfaceToken = name === 'host:copy'
+    ? 'action.copy'
+    : name.startsWith('host:')
     ? name
     : name === 'folder'
     ? 'host:folder'
@@ -499,8 +541,12 @@ export interface SharedReactRuntime {
     Heading: typeof Heading
     IdentityVisual: typeof IdentityVisual
     HorizontalSplitPane: typeof HorizontalSplitPane
+    WorkspaceColumns: typeof WorkspaceColumns
     HoverCard: typeof HoverCard
+    Popover: typeof Popover
+    SearchableMenu: typeof PublicSearchableMenu
     PanZoomCanvas: typeof PanZoomCanvas
+    BrandIcon: typeof PublicBrandIcon
     Icon: typeof Icon
     MarkdownEditor: typeof PublicMarkdownEditor
     MarkdownViewer: typeof PublicMarkdownViewer
@@ -508,6 +554,8 @@ export interface SharedReactRuntime {
     Select: typeof Select
     SchemaForm: typeof SchemaForm
     SelectionRail: typeof PublicSelectionRail
+    ReasoningSlider: typeof PublicReasoningSlider
+    SessionExecutionPolicyControl: typeof SessionExecutionPolicyControl
     Stack: typeof Stack
     StatusBadge: (props: StatusBadgeProps) => React.ReactElement
     Text: typeof Text
@@ -515,6 +563,7 @@ export interface SharedReactRuntime {
   readonly defineReactVisual: typeof defineReactVisual
   readonly defineReactPage: <Messages extends CordisXMessageDefinition<Messages> = CordisXMessageSchema>(
     component: CordisXReactPageComponent<Messages>,
+    options?: { readonly routeUpdates: 'same-page/v1' },
   ) => CordisXPageMount<Messages>
   dispose(): void
 }
@@ -547,7 +596,7 @@ export function installSharedReactRuntime(
   const roots = new Set<Root>()
   let disposed = false
 
-  const defineReactPage: SharedReactRuntime['defineReactPage'] = component => context => {
+  const defineReactPage: SharedReactRuntime['defineReactPage'] = (component, settings) => context => {
     if (disposed) throw new Error('CordisX shared React runtime is disposed')
     const root = createRoot(context.container)
     roots.add(root)
@@ -572,18 +621,26 @@ export function installSharedReactRuntime(
       controls: _controls,
       ...props
     } = context as CordisXPageMountContext
-    const ReactivePage = (): React.ReactElement => {
+    const ReactivePage = (route: PageRouteSnapshot): React.ReactElement => {
       React.useSyncExternalStore(
         listener => props.localization.subscribe(listener),
         () => props.localization.getSnapshot(),
       )
-      return React.createElement(component as CordisXReactPageComponent, props)
+      return React.createElement(component as CordisXReactPageComponent, { ...props, ...route })
     }
-    root.render(React.createElement(
-      SharedReactErrorBoundary,
-      undefined,
-      React.createElement(ReactivePage),
-    ))
+    const render = (route: PageRouteSnapshot) => {
+      if (!context.signal.aborted) {
+        root.render(React.createElement(
+          SharedReactErrorBoundary,
+          undefined,
+          React.createElement(ReactivePage, route),
+        ))
+      }
+    }
+    render(props)
+    if (settings?.routeUpdates === 'same-page/v1' && context.outlet === 'manager.content') {
+      registerReactPageRouteUpdates(unmount, render)
+    }
     return unmount
   }
 
@@ -609,8 +666,12 @@ export function installSharedReactRuntime(
       Heading,
       IdentityVisual,
       HorizontalSplitPane,
+      WorkspaceColumns,
       HoverCard,
+      Popover,
+      SearchableMenu: PublicSearchableMenu,
       PanZoomCanvas,
+      BrandIcon: PublicBrandIcon,
       Icon,
       MarkdownEditor: PublicMarkdownEditor,
       MarkdownViewer: PublicMarkdownViewer,
@@ -618,6 +679,8 @@ export function installSharedReactRuntime(
       Select,
       SchemaForm,
       SelectionRail: PublicSelectionRail,
+      ReasoningSlider: PublicReasoningSlider,
+      SessionExecutionPolicyControl,
       Stack,
       StatusBadge,
       Text,

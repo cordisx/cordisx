@@ -226,7 +226,7 @@ describe('managed service runtime', () => {
     const registration = await binding.registry.register(cliDefinition('recover-service'), {
       revision: 'sha256:9999999999999999999999999999999999999999999999999999999999999999',
     })
-    expect(registration.nativeProviderCapabilities).toEqual({ contextWindow: true })
+    expect(registration.nativeProviderCapabilities).toEqual({ contextWindow: true, supportsImageInput: true })
     const first = await registration.ensureReady()
     expect(first.status).toBe('authentication-required')
     const beforeLogin = await registration.inspect()

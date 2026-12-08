@@ -35,10 +35,13 @@ absent from Host dependencies: both plugin repositories use Host as a build
 dependency, so declaring either plugin as a Host Git dependency creates an
 unbounded prepare cycle for external Git consumers.
 Protocol remains a shared dependency because its unique-symbol types must have
-one module identity across Host and consumer imports. The SDK repacks the exact
-registry Protocol version installed by the Host lockfile; Protocol has no prepare
-hook. Consumers can install the CLI without rebuilding the Git plugins. When
-using the generated Protocol tarball directly, consumers must apply one npm
+one module identity across Host and consumer imports. The standard SDK build
+downloads the official Protocol tarball pinned by the Host, verifies its SHA-512
+integrity, and distributes those exact bytes. To test a local checkout at the
+same package version, add `--experimental-protocol <source>`. The SDK records
+the experimental source digest and distributes that snapshot's tarball.
+Consumers can install the CLI without rebuilding the Git plugins. When
+using the Protocol tarball directly, consumers must apply one npm
 override for that same package throughout the dependency graph.
 `sdk-evidence.json` records the Host commit, all Git inputs, Node/npm versions,
 and SHA-256 and SHA-512 hashes. The retained `host` directory can run the normal

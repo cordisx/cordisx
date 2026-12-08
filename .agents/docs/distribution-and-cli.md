@@ -98,6 +98,19 @@ application. `cordisx app update` refreshes only an existing owned App in place,
 preserves its recorded CordisX and Codex data roots, and leaves the App and Host
 closed. If the App is missing, use `cordisx app` to create it first.
 
+On macOS, starting or restarting a Codex profile refreshes the runtime of its existing private Shared or Isolated shortcut. Its icon can update later when profile artwork becomes available. To update only the launch target, run `cordisx app refresh-shortcut [app] [profile]`. The command selects the profile's configured data mode, verifies the bundle identity, and updates its private registration. The running App and service keep their current processes. Add `--previous` to restore the recorded previous runtime while its descriptor still matches and the original installation remains available. A missing shortcut or changed rollback target produces an error.
+
+If a versioned installation moved and its previous runtime was omitted during refresh, first identify the former private descriptor from a trusted record of the selected shortcut. From a built Host checkout, run the maintenance command below with the observed descriptor IDs, the SHA-256 of the former descriptor file, a published release archive, and its independently verified SHA-512 integrity.
+
+```sh
+node scripts/recover-shortcut-runtime-history.mjs \
+  --home "$cordisx_home" --app codex --profile "$profile" --mode shared \
+  --current "$current_id" --previous "$former_id" --digest "$former_sha256" \
+  --archive "$release_tgz" --integrity "$registry_integrity"
+```
+
+Review the dry-run result before adding `--apply`. The procedure records the canonical descriptor and rollback metadata while keeping the active launch target in place. The ordinary `cordisx app refresh-shortcut codex "$profile" --previous` command can then restore the verified installation. If the original selection cannot be independently established, leave the rollback history untouched.
+
 The bare command is an idempotent background `start`; `cordisx run` retains
 the foreground launcher lifecycle for terminals and development diagnostics.
 One authority exists per app/profile at `~/.cordisx/run/<app>/<profile>/`.
@@ -308,6 +321,20 @@ JS entry does not acquire archive certification from its manifest. Configured
 packages remain separate from Marketplace activation records and reserve their
 plugin ids; the archive path does not create a lifecycle install or grant other
 permissions.
+
+### Install a local archive in one profile
+
+On macOS and Linux, select an existing, stopped profile and supply the exact plugin version, canonical HTTPS source and SHA-256 of the compressed file. Run the preflight with:
+
+```sh
+cordisx plugin install example --profile work --archive /absolute/path/example.tgz \
+  --version 1.0.0 --canonical-source https://github.com/example/plugin \
+  --integrity "sha256:<64 lowercase hexadecimal digits>" --dry-run --json
+```
+
+Replace `--dry-run` with `--yes` to apply. The CLI verifies the file again and holds the selected profile's owner lock through commit. An applied result with `pendingActivation: true` registers the package for the next start. Read it back with `cordisx plugin list --profile work --json`. An identical repeat preserves the activation revision and enabled state. For a newer version from the same canonical source, choose `plugin update` and provide its exact archive details.
+
+This entry uses the configured-archive validators for runtime manifests v12–v16 and the profile's normal installation and permission review. A required permission decision returns `permission-review-required` and leaves the package uninstalled or the previous version in place. Optional on-use permissions retain their existing policies. The source argument is compared with the package manifest. Marketplace membership and certification come from their separate Host authorities. The CLI leaves active owners and other profiles alone.
 
 The persisted document is versioned and strictly validated. Writes use a
 same-directory temporary file, fsync where available, atomic rename, and user-

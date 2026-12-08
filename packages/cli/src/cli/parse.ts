@@ -1,3 +1,4 @@
+import { parseRefreshShortcut, type RefreshShortcutInvocation } from './app-shortcut-parse.js'
 import { type ModelExportInvocation, parseModelExport } from './model-export-parse.js'
 import { type CordisXManagementInvocation, parseManagementCli } from './management-parse.js'
 import { CordisXCliParseError } from './parse-error.js'
@@ -77,16 +78,17 @@ export interface CordisXManagedInvocation {
   readonly thread?: string
   readonly recoverStartup?: true
   readonly createShortcut?: true
+  /** Explicit local-source development composition for a new Web service owner. */
+  readonly webDevelopmentConfig?: string
 }
 
 export interface CordisXSetupInvocation {
   readonly action: 'setup'
 }
 
-export interface CordisXAppInvocation {
-  readonly action: 'app'
-  readonly subcommand?: 'check' | 'update'
-}
+export type CordisXAppInvocation =
+  | { readonly action: 'app'; readonly subcommand?: 'check' | 'update' }
+  | RefreshShortcutInvocation
 
 export interface CordisXConfigInvocation {
   readonly action: 'config'
@@ -163,6 +165,7 @@ type ValueOptionName =
   | 'service'
   | 'model'
   | 'thread'
+  | 'webDevelopmentConfig'
 type ParsedOptionName = BooleanOptionName | ValueOptionName
 
 interface ParsedOptions {
@@ -187,6 +190,7 @@ interface ParsedOptions {
   debugPort?: number
   configPath?: string
   workScopeGuard?: string
+  webDevelopmentConfig?: string
 }
 
 const BOOLEAN_OPTIONS = new Map<string, BooleanOptionName>([
@@ -205,6 +209,7 @@ const BOOLEAN_OPTIONS = new Map<string, BooleanOptionName>([
 ])
 
 const VALUE_OPTIONS = new Map<string, ValueOptionName>([
+  ['--web-dev-config', 'webDevelopmentConfig'],
   ['--data', 'dataMode'],
   ['--profile-dir', 'profileDir'],
   ['--executable', 'executable'],
@@ -430,6 +435,7 @@ function assertNoOptions(options: ParsedOptions, action: 'app' | 'setup' | 'conf
     options.configPath !== undefined && '--config',
     options.workScopeGuard !== undefined && '--work-scope-guard',
     options.thread !== undefined && '--thread',
+    options.webDevelopmentConfig !== undefined && '--web-dev-config',
   ].find((value): value is string => typeof value === 'string')
   if (supplied !== undefined) {
     if (supplied === '--config') {
@@ -583,6 +589,7 @@ function parseFeedbackCli(argv: readonly string[]): CordisXFeedbackInvocation {
 export function parseCordisXCli(argv: readonly string[]): CordisXCliInvocation {
   const mode = normalizeStartMode(argv)
   argv = mode.argv
+  if (argv[0] === 'app' && argv[1] === 'refresh-shortcut') return parseRefreshShortcut(argv.slice(2), PROFILE_ID)
   if (argv[0] === 'cli') return parseTerminalCli(argv)
   if (argv[0] === 'model') return parseModelExport(argv)
   if (argv[0] === 'feedback') return parseFeedbackCli(argv)
@@ -607,13 +614,16 @@ export function parseCordisXCli(argv: readonly string[]): CordisXCliInvocation {
   // The bare command (including its optional app/profile) is intentionally the
   // idempotent background default. `run` is the foreground escape hatch.
   const action: CordisXCliAction = hasCommandPrefix ? first as CordisXCliAction : 'start'
+  if (options.webDevelopmentConfig !== undefined && (action !== 'start' || !mode.service)) {
+    throw new CordisXCliParseError('unsupported-option', '--web-dev-config requires start --mode service')
+  }
   if (options.dryRun && (action === 'restart' || action === 'stop')) {
     throw new CordisXCliParseError('unsupported-option', '--dry-run does not support restart or stop')
   }
-  if (options.thread !== undefined && (action !== 'logs' || options.follow || mode.service || hostArgs.length > 0)) {
+  if (options.thread !== undefined && (action !== 'logs' || options.follow || hostArgs.length > 0)) {
     throw new CordisXCliParseError(
       'unsupported-option',
-      '--thread supports cordisx logs without --follow or service mode',
+      '--thread supports cordisx logs without --follow or Host arguments',
     )
   }
   const selectedApp = positionals[hasCommandPrefix ? 1 : 0]
@@ -656,7 +666,7 @@ export function parseCordisXCli(argv: readonly string[]): CordisXCliInvocation {
       throw new CordisXCliParseError(
         'unexpected-positional',
         action === 'app'
-          ? 'cordisx app accepts only check or update'
+          ? 'cordisx app accepts only check, update, or refresh-shortcut'
           : `cordisx ${action} does not accept positional arguments`,
       )
     }
@@ -784,5 +794,6 @@ export function parseCordisXCli(argv: readonly string[]): CordisXCliInvocation {
     ...(options.thread === undefined ? {} : { thread: options.thread }),
     ...(options.recoverStartup ? { recoverStartup: true as const } : {}),
     ...(options.createShortcut ? { createShortcut: true as const } : {}),
+    ...(options.webDevelopmentConfig === undefined ? {} : { webDevelopmentConfig: options.webDevelopmentConfig }),
   }
 }

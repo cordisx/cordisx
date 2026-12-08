@@ -662,13 +662,13 @@ async function exerciseDesktopOwner(
         await vi.waitFor(async () => {
           expect(
             await page.evaluate(
-              'document.querySelector("[data-settings-navigation-item^=channel]")?.dataset.permissionReview',
+              'document.querySelector("[data-application-id^=channel]")?.getAttribute("aria-label")',
             ),
           )
-            .toBe('pending')
+            .toMatch(/确认权限|Review permissions/u)
         }, { timeout: 20_000 })
       }
-      await first.evaluate('document.querySelector("[data-settings-navigation-item^=channel]").click()')
+      await first.evaluate('document.querySelector("[data-application-id^=channel]").click()')
       await vi.waitFor(async () => {
         expect(
           await first!.evaluate(
@@ -691,10 +691,10 @@ async function exerciseDesktopOwner(
       }, { timeout: 15_000 })
       expect(
         await second.evaluate(
-          'document.querySelector("[data-settings-navigation-item^=channel]")?.dataset.permissionReview',
+          'document.querySelector("[data-application-id^=channel]")?.getAttribute("aria-label")',
         ),
       )
-        .toBe('pending')
+        .toMatch(/确认权限|Review permissions/u)
       const saved = JSON.parse(await readFile(configPath, 'utf8')) as { permissions: unknown[] }
       expect(saved.permissions).toEqual([])
       return
@@ -702,10 +702,10 @@ async function exerciseDesktopOwner(
     if (archive !== undefined) {
       for (const page of [first, second]) {
         await vi.waitFor(async () => {
-          expect(await page.evaluate('Boolean(document.querySelector("[data-settings-navigation-item^=channel]"))'))
+          expect(await page.evaluate('Boolean(document.querySelector("[data-application-id^=channel]"))'))
             .toBe(true)
         }, { timeout: 20_000 })
-        await page.evaluate('document.querySelector("[data-settings-navigation-item^=channel]").click()')
+        await page.evaluate('document.querySelector("[data-application-id^=channel]").click()')
         await vi.waitFor(async () => {
           expect(await page.evaluate('Boolean(document.querySelector("[data-manager-collection-item]"))')).toBe(true)
           expect(
@@ -871,10 +871,10 @@ async function exerciseDesktopOwner(
       await second.send('Page.navigate', { url: url(web.issueUrl()) })
       await ready(second)
       await vi.waitFor(async () => {
-        expect(await second!.evaluate('Boolean(document.querySelector("[data-settings-navigation-item^=channel]"))'))
+        expect(await second!.evaluate('Boolean(document.querySelector("[data-application-id^=channel]"))'))
           .toBe(true)
       }, { timeout: 20_000 })
-      await second.evaluate('document.querySelector("[data-settings-navigation-item^=channel]").click()')
+      await second.evaluate('document.querySelector("[data-application-id^=channel]").click()')
       await vi.waitFor(async () => {
         expect(await second!.evaluate('Boolean(document.querySelector("[data-manager-collection-item]"))')).toBe(true)
       }, { timeout: 20_000 })

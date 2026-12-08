@@ -6,19 +6,7 @@ import type { CodexAppServerRpc } from '../packages/cli/src/providers/codex-app-
 import type { LocalCodexProviderConfig } from '../packages/cli/src/providers/contracts.js'
 import { AgentLoopAuthority } from '../packages/cli/src/launcher/agent-loop-authority.js'
 import { ProviderFleet } from '../packages/cli/src/providers/fleet.js'
-
-function config(root: string, id: string): LocalCodexProviderConfig {
-  return {
-    id,
-    kind: 'local-codex',
-    sourceProviderId: id,
-    displayName: id.toUpperCase(),
-    codexExecutable: 'codex',
-    codexHome: path.join(root, id),
-    enabled: true,
-    timeoutMs: 1_000,
-  }
-}
+import { fleetProviderConfig as config } from './fixtures/provider-fleet-config.js'
 
 function localConfig(root: string): LocalCodexProviderConfig {
   return {

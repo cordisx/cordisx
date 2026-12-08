@@ -7,6 +7,7 @@ import { loadStagedPluginPackage } from '../launcher/plugin-package.js'
 import { managedBackendRuntimeServiceAccess } from '../launcher/packages/managed-backend-service-access.js'
 import { createNativeSubmissionComposition } from '../launcher/native-submission-composition.js'
 import { ManagedServiceRuntime } from '../launcher/managed-service-runtime.js'
+import { createManagedServiceEnvironmentProjector } from '../launcher/managed-service-environment-policy.js'
 import { type ManagedServiceNodeActivation, ManagedServiceNodeHost } from '../launcher/managed-service-node-host.js'
 import type { OwnerDocumentBridgeHandler } from '../launcher/owner-document-rpc.js'
 import type { CodexAgentHistoryHost } from '../launcher/agent-history.js'
@@ -134,9 +135,20 @@ export async function createDevelopmentManagedServiceActivation(input: {
       })()]
       : []
   ))
+  const profileId = input.profileId ?? codex.defaultProfile
+  const profile = codex.profiles[profileId]
   const host = new ManagedServiceNodeHost(
-    new ManagedServiceRuntime({ homeDir: input.homeDir, environment: input.environment }),
-    input.profileId ?? codex.defaultProfile,
+    new ManagedServiceRuntime({
+      homeDir: input.homeDir,
+      environment: input.environment,
+      projectEnvironment: createManagedServiceEnvironmentProjector({
+        hostEnvironment: input.environment,
+        ...(profile?.managedServiceOptions === undefined
+          ? {}
+          : { managedServiceOptions: profile.managedServiceOptions }),
+      }),
+    }),
+    profileId,
     runtimeGeneration,
   )
   try {

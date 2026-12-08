@@ -1,7 +1,11 @@
+import { validTurnFiles } from '../platform-turn-files.js'
+import { isRenameSession } from '../platform-session-actions.js'
 import { validQuestionAnswer } from '../platform-question.js'
+import { validRuntimeCatalog } from '../platform-runtime-catalog.js'
 import {
   completedCreation,
   isConfigureIdleModel,
+  isFastModeChange,
   supportsCreationSettings,
   validCreationSettings,
 } from '../platform-creation-settings.js'
@@ -37,6 +41,12 @@ import { scopeAllows } from '../renderer/platform/platform-permission-types.js'
 import { withDeclaredRuntimeAskPolicies } from './permission-decision-history.js'
 
 export type ServiceTaskRequest =
+  | {
+    readonly kind: 'runtime-targets'
+    readonly capability: 'models.read'
+    readonly input: Record<string, never>
+    readonly requested: RequestedScope
+  }
   | {
     readonly kind: 'models'
     readonly capability: 'models.read'
@@ -105,6 +115,10 @@ const session = (value: unknown): CordisXPlatformSessionRef => {
 /** Validate request shape before touching the owner or native runtime. */
 export function parseServiceTaskRequest(kind: unknown, value: unknown): ServiceTaskRequest {
   const input = object(value)
+  if (kind === 'runtime-targets') {
+    only(input, [])
+    return { kind, capability: 'models.read', input: {}, requested: {} }
+  }
   if (kind === 'models') {
     only(input, ['providerIds'])
     if (
@@ -178,19 +192,36 @@ export function parseServiceTaskRequest(kind: unknown, value: unknown): ServiceT
       kind === 'read'
         ? ['session']
         : kind === 'submit'
-        ? ['session', 'message']
+        ? ['session', 'message', 'files']
         : kind === 'control-task'
         ? input.action === 'configure-model-v1'
           ? ['session', 'action', 'expectedModelId', 'modelId', 'effort']
+          : input.action === 'configure-fast-mode-v1'
+          ? ['session', 'action', 'expectedModelId', 'fastMode']
+          : input.action === 'rename-v1'
+          ? ['session', 'action', 'title']
           : ['session', 'action']
         : input.action === 'answer-question-v1'
         ? ['session', 'action', 'turnId', 'requestKey', 'answers']
-        : ['session', 'action', 'turnId', 'message'],
+        : ['session', 'action', 'turnId', 'message', 'files'],
     )
     const ref = session(input.session)
     const requested = { providerId: ref.providerId, session: ref }
     if (kind === 'read') return { kind, capability: 'tasks.content.read', input: { session: ref }, requested }
     if (kind === 'control-task') {
+      if (input.action === 'rename-v1') {
+        if (!isRenameSession(input)) return invalid()
+        return { kind, capability: 'tasks.control', input: { ...input, session: ref }, requested }
+      }
+      if (input.action === 'configure-fast-mode-v1') {
+        if (!isFastModeChange(input)) return invalid()
+        return {
+          kind,
+          capability: 'tasks.control',
+          input: { ...input, session: ref },
+          requested: { ...requested, model: { providerId: ref.providerId, modelId: input.expectedModelId } },
+        }
+      }
       if (input.action === 'configure-model-v1') {
         if (!isConfigureIdleModel(input)) return invalid()
         return {
@@ -216,21 +247,31 @@ export function parseServiceTaskRequest(kind: unknown, value: unknown): ServiceT
       if (
         !['steer', 'interrupt'].includes(String(input.action))
         || input.turnId !== undefined && !text(input.turnId, 256)
-        || input.action === 'steer' && !text(input.message, 192 * 1024)
-        || input.action === 'interrupt' && input.message !== undefined
+        || input.action === 'steer' && input.files !== undefined
+          && (!validTurnFiles(input.files) || !text(input.turnId, 256))
+        || input.action === 'steer' && !text(input.message, 192 * 1024) && !(input.files && input.message === '')
+        || input.action === 'interrupt' && (input.message !== undefined || input.files !== undefined)
       ) return invalid()
+      const files = validTurnFiles(input.files) ? input.files : undefined
       const turn = { session: ref, ...(input.turnId === undefined ? {} : { turnId: input.turnId as string }) }
       return {
         kind,
         capability: 'turns.control',
         requested,
         input: input.action === 'steer'
-          ? { ...turn, action: 'steer', message: input.message as string }
+          ? { ...turn, action: 'steer', message: input.message as string, ...(files ? { files } : {}) }
           : { ...turn, action: 'interrupt' },
       }
     }
-    if (!text(input.message, 192 * 1024)) return invalid()
-    return { kind, capability: 'turns.submit', input: { session: ref, message: input.message }, requested }
+    const files = input.files
+    if (files !== undefined && !validTurnFiles(files)) return invalid()
+    if (!text(input.message, 192 * 1024) && !(files && input.message === '')) return invalid()
+    return {
+      kind,
+      capability: 'turns.submit',
+      input: { session: ref, message: input.message as string, ...(files ? { files } : {}) },
+      requested,
+    }
   }
   return invalid()
 }
@@ -254,20 +295,46 @@ export async function executeServiceTaskRequest(input: {
   readonly scope: CordisXPermissionScopeV2
   readonly platform: Pick<
     CordisXPlatformAdapter,
-    'listTasks' | 'listModels' | 'readTask' | 'createTask' | 'controlTask' | 'submitTurn' | 'controlTurn'
+    | 'acceptsTurnFiles'
+    | 'acceptsSteerFiles'
+    | 'listTasks'
+    | 'listModels'
+    | 'listRuntimeTargets'
+    | 'readTask'
+    | 'createTask'
+    | 'controlTask'
+    | 'submitTurn'
+    | 'controlTurn'
   >
   readonly current: () => boolean
   readonly markEffect: () => void
   readonly source?: 'web' | 'codex'
 }): Promise<unknown> {
   const { request, scope, platform, current } = input
-  const supportedScope = request.kind === 'models'
+  const supportedScope = request.kind === 'models' || request.kind === 'runtime-targets'
     ? ['providers']
     : request.kind === 'create'
     ? ['providers', 'cwdRoots']
     : ['providers', 'cwdRoots', 'sessions']
   if (Object.keys(scope).some(key => !supportedScope.includes(key))) return unavailable
   if (!scopeAllows(scope, request.requested) || !current()) return unavailable
+  if (request.kind === 'runtime-targets') {
+    const result = await platform.listRuntimeTargets?.()
+    if (!result || !current()) return unavailable
+    if (!result.ok) return result
+    if (!validRuntimeCatalog(result.value)) return unavailable
+    return {
+      ...result,
+      value: {
+        ...result.value,
+        targets: result.value.targets.filter(target =>
+          scopeAllows(scope, {
+            model: target.model.ref,
+          })
+        ),
+      },
+    }
+  }
   if (request.kind === 'models') {
     const result = await platform.listModels(request.input)
     if (!current()) return unavailable
@@ -367,6 +434,31 @@ export async function executeServiceTaskRequest(input: {
     || !scopeAllows(scope, { ...request.requested, cwd: target.value.cwd })
   ) return unavailable
   if (request.kind === 'read') return target
+  if (request.kind === 'submit' && request.input.files) {
+    if (
+      !platform.acceptsTurnFiles || target.value.model.modelId !== request.input.files.expectedModelId
+      || target.value.state !== 'active' || target.value.connectionState === 'resume-required'
+      || target.value.turns.some(turn => turn.state === 'in-progress')
+    ) {
+      return {
+        ok: false,
+        error: { code: 'invalid-request', message: 'The current session cannot start this file turn' },
+      }
+    }
+  }
+  if (request.kind === 'control-turn' && request.input.action === 'steer' && request.input.files) {
+    if (
+      !platform.acceptsSteerFiles || target.value.model.modelId !== request.input.files.expectedModelId
+      || target.value.state !== 'active' || target.value.connectionState === 'resume-required'
+      || !target.value.turns.some(turn => turn.id === request.input.turnId && turn.state === 'in-progress')
+    ) {
+      return { ok: false, error: { code: 'invalid-request', message: 'The current turn cannot accept these files' } }
+    }
+  }
+  if (
+    request.kind === 'control-task' && request.input.action === 'configure-fast-mode-v1'
+    && target.value.model.modelId !== request.input.expectedModelId
+  ) return unavailable
   input.markEffect()
   if (request.kind === 'control-task') {
     const result = await platform.controlTask(
@@ -385,6 +477,9 @@ export async function executeServiceTaskRequest(input: {
       updated.ref.providerId !== request.input.session.providerId
       || updated.model.providerId !== request.input.session.providerId
       || request.input.action !== 'fork' && updated.ref.remoteSessionId !== request.input.session.remoteSessionId
+      || request.input.action === 'rename-v1' && updated.title !== request.input.title
+      || request.input.action === 'configure-fast-mode-v1'
+        && (updated.fastMode !== request.input.fastMode || updated.model.modelId !== request.input.expectedModelId)
       || !scopeAllows(scope, { ...request.requested, cwd: updated.cwd })
     ) return uncertain
     return result
@@ -414,8 +509,13 @@ export function ownerTaskPolicy(input: {
     input.request.kind === 'control-turn' && input.request.input.action === 'answer-question-v1' && staticRecords.length
   ) return invalid()
   if (
-    input.request.kind === 'control-task' && input.request.input.action === 'configure-model-v1' && staticRecords.length
+    input.request.kind === 'control-task'
+    && ['configure-model-v1', 'configure-fast-mode-v1', 'rename-v1'].includes(input.request.input.action)
+    && staticRecords.length
   ) return invalid()
+  if (input.request.kind === 'create' && input.request.input.settings?.schemaVersion === 2 && staticRecords.length) {
+    return invalid()
+  }
   if (staticRecords.length === 1 && isPermissionPolicyRecordV2(staticRecords[0]!)) return staticRecords[0]!
   if (staticRecords.length !== 0) return invalid()
   const manifest = normalizePluginManifest(input.manifest, input.identity.id)

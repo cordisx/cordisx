@@ -3,7 +3,24 @@ import { HELP } from '../packages/cli/src/cli/help.js'
 import { CordisXCliParseError, parseCordisXCli } from '../packages/cli/src/cli/parse.js'
 
 describe('parseCordisXCli', () => {
-  it('accepts a conversation filter only for non-following App logs', () => {
+  it('keeps profile shortcut maintenance separate from launch and app update', () => {
+    expect(parseCordisXCli(['app', 'refresh-shortcut', 'codex', 'work', '--json'])).toEqual({
+      action: 'app',
+      subcommand: 'refresh-shortcut',
+      app: 'codex',
+      profile: 'work',
+      json: true,
+    })
+    expect(parseCordisXCli(['app', 'refresh-shortcut', '--previous', '--json'])).toMatchObject({
+      restorePrevious: true,
+    })
+    expect(parseCordisXCli(['app', 'refresh-shortcut', '--help'])).toEqual({ action: 'help' })
+    for (const option of ['--debug-port', '--attach', '--provider', '../other', '--']) {
+      expect(() => parseCordisXCli(['app', 'refresh-shortcut', option])).toThrow()
+    }
+  })
+
+  it('accepts a conversation filter only for non-following App or service logs', () => {
     expect(parseCordisXCli(['logs', '--thread', 'thread-id', '--json'])).toMatchObject({
       action: 'logs',
       thread: 'thread-id',
@@ -13,9 +30,11 @@ describe('parseCordisXCli', () => {
     expect(() => parseCordisXCli(['logs', '--thread', 'thread-id', '--follow'])).toThrow(
       '--thread supports cordisx logs',
     )
-    expect(() => parseCordisXCli(['logs', '--mode', 'service', '--thread', 'thread-id'])).toThrow(
-      '--thread supports cordisx logs',
-    )
+    expect(parseCordisXCli(['logs', '--mode', 'service', '--thread', 'thread-id'])).toMatchObject({
+      action: 'logs',
+      mode: 'service',
+      thread: 'thread-id',
+    })
     expect(() => parseCordisXCli(['logs', '--thread', 'bad\nthread'])).toThrow('requires a valid ID')
   })
   it('treats -M as --mode while keeping lowercase -m for model selection', () => {

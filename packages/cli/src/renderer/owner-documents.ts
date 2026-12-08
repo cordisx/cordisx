@@ -429,9 +429,21 @@ export class CordisXOwnerDocumentBroker {
     if (!token || !this.#models && !this.#tasks) {
       return { ok: false, error: { code: 'adapter-unavailable', message: 'Service model catalog unavailable' } }
     }
-    return this.#models
-      ? await this.#models.list(token, requestId, input)
-      : await this.#tasks!.run('models', token, requestId, input)
+    // The task provider's catalog reflects the models it can actually create
+    // and resume. The separate model API may expose gateway-only entries that
+    // are not task providers (and omit native Codex models altogether).
+    if (this.#tasks) {
+      const result = await this.#tasks.run<import('../contracts.js').CordisXModelPage>(
+        'models',
+        token,
+        requestId,
+        input,
+      )
+      if (result.ok || !this.#models || result.error.code !== 'adapter-unavailable') return result
+    }
+    // Model-only and candidate renderers can still use the independently
+    // authorized model catalog before a task bridge has been admitted.
+    return await this.#models!.list(token, requestId, input)
   }
 
   registerBindings(bindings: readonly OwnerDocumentPrincipalBinding[]): void {
@@ -442,8 +454,41 @@ export class CordisXOwnerDocumentBroker {
     return this.#models !== undefined || this.#tasks !== undefined
   }
 
+  async listRuntimeTargets(
+    identity: { readonly id: string; readonly source: string },
+    moduleGeneration: string,
+    requestId: string,
+  ): Promise<import('../contracts.js').CordisXPlatformResult<import('../contracts.js').CordisXRuntimeModelCatalog>> {
+    const token = this.#bindings.get(identityKey(identity, moduleGeneration))
+    if (!token || !this.#tasks) {
+      return { ok: false, error: { code: 'adapter-unavailable', message: 'Runtime catalog unavailable' } }
+    }
+    return await this.#tasks.run('runtime-targets', token, requestId, {})
+  }
+
   tasksAvailable(): boolean {
     return this.#tasks !== undefined
+  }
+
+  draftFilesAvailable(): boolean {
+    return this.#bridge !== undefined
+  }
+
+  async runDraftFiles(
+    identity: { readonly id: string; readonly source: string },
+    moduleGeneration: string,
+    command: Record<string, unknown>,
+  ): Promise<unknown> {
+    const token = this.#bindings.get(identityKey(identity, moduleGeneration))
+    if (!token || !this.#bridge) return { status: 'unavailable', code: 'owner-unavailable' }
+    try {
+      return await this.#bridge.request(token, { operation: 'draft-files', command })
+    } catch {
+      // The bridge cannot distinguish a lost write response from a committed write.
+      return command.operation === 'list' || command.operation === 'read'
+        ? { status: 'unavailable', code: 'owner-unavailable' }
+        : { status: 'unknown' }
+    }
   }
 
   async listTasks(
@@ -463,7 +508,14 @@ export class CordisXOwnerDocumentBroker {
     identity: { readonly id: string; readonly source: string },
     moduleGeneration: string,
     requestId: string,
-    operation: 'read' | 'create' | 'control-task' | 'submit' | 'control-turn',
+    operation:
+      | 'continuation-preview'
+      | 'continuation-reconcile'
+      | 'read'
+      | 'create'
+      | 'control-task'
+      | 'submit'
+      | 'control-turn',
     input: unknown,
   ): Promise<import('../contracts.js').CordisXPlatformResult<Value>> {
     const token = this.#bindings.get(identityKey(identity, moduleGeneration))

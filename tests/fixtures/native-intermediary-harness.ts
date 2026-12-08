@@ -38,6 +38,7 @@ export async function harness(
   )
   const complete = vi.fn(async () => undefined)
   const authorize = vi.fn(async () => true)
+  const validateMarkedWrite = vi.fn(async () => true)
   const prepareThreadResume = vi.fn<NativeSubmissionController['prepareThreadResume']>(async input =>
     input.threadId === 'managed-unready'
       ? { kind: 'reject', reason: 'provider-preparation-failed' }
@@ -54,17 +55,24 @@ export async function harness(
       }
   )
   const completeThreadResume = vi.fn(async () => true)
+  const validateThreadResumeWrite = vi.fn(async () => true)
   const taskRouting = new NativeAgentTaskRouting(
-    { prepareThreadResume, completeThreadResume } as unknown as NativeSubmissionController,
+    {
+      prepareThreadResume,
+      completeThreadResume,
+      validateThreadResumeWrite,
+    } as unknown as NativeSubmissionController,
   )
   server.bindTaskRouting(taskRouting)
   server.bindController(
     controller ?? {
       consumeMarkedRequest: consume,
       authorizeMarkedRequest: authorize,
+      validateMarkedWrite,
       completeMarkedRequest: complete,
       prepareThreadResume,
       completeThreadResume,
+      validateThreadResumeWrite,
     } as unknown as NativeSubmissionController,
   )
   const intermediary = path.resolve('packages/cli/assets/launcher/native-app-server-protocol.mjs')
@@ -111,6 +119,7 @@ export async function harness(
     consume,
     complete,
     authorize,
+    validateMarkedWrite,
     prepareThreadResume,
     completeThreadResume,
     taskRouting,
