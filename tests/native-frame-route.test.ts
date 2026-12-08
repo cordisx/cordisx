@@ -1,5 +1,8 @@
 import { expect, it } from 'vitest'
-import { assertManagedNativeRoute, captureIncomingNativeRoute } from '../packages/cli/assets/launcher/native-frame-route.mjs'
+import {
+  assertManagedNativeRoute,
+  captureIncomingNativeRoute,
+} from '../packages/cli/assets/launcher/native-frame-route.mjs'
 
 it('retains an explicit unbound route rather than recapturing a later owner', () => {
   const route = captureIncomingNativeRoute(JSON.stringify({ method: 'turn/start', params: { threadId: 't' } }), {
@@ -13,7 +16,9 @@ it('retains an explicit unbound route rather than recapturing a later owner', ()
 
 it('does not apply existing-thread routing to a new thread', () => {
   const route = captureIncomingNativeRoute(JSON.stringify({ method: 'thread/start', params: {} }), {
-    captureThreadRoute: () => { throw new Error('unexpected capture') },
+    captureThreadRoute: () => {
+      throw new Error('unexpected capture')
+    },
   })
   expect(route).toBeUndefined()
   expect(() => assertManagedNativeRoute({ method: 'thread/start' }, { providerId: 'configured-worker' }, route))

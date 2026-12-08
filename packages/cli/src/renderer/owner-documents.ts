@@ -486,7 +486,8 @@ export class CordisXOwnerDocumentBroker {
     } catch {
       // The bridge cannot distinguish a lost write response from a committed write.
       return command.operation === 'list' || command.operation === 'read'
-        ? { status: 'unavailable', code: 'owner-unavailable' } : { status: 'unknown' }
+        ? { status: 'unavailable', code: 'owner-unavailable' }
+        : { status: 'unknown' }
     }
   }
 

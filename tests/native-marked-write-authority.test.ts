@@ -1,12 +1,19 @@
 import { expect, it } from 'vitest'
-import { nativeMarkedWriteAuthority, validPreparedService } from '../packages/cli/src/launcher/native-marked-write-authority.js'
+import {
+  nativeMarkedWriteAuthority,
+  validPreparedService,
+} from '../packages/cli/src/launcher/native-marked-write-authority.js'
 import { requestKey } from '../packages/cli/src/launcher/native-submission-records.js'
 
 it('revalidates a consumed remote operation without reauthorizing or blocking an unchanged refresh', async () => {
   let revision = 1, valid = true, providerId = 'service'
   const operation: any = {
-    token: 'token', state: 'consumed', request: { key: requestKey('request') }, scope: {},
-    pending: { providerId: 'service', model: 'model' }, serviceSource: 'remote',
+    token: 'token',
+    state: 'consumed',
+    request: { key: requestKey('request') },
+    scope: {},
+    pending: { providerId: 'service', model: 'model' },
+    serviceSource: 'remote',
     credential: { serviceGeneration: 'remote-generation', dispose() {} },
   }
   const operations = new Map([['token', operation]])
@@ -49,7 +56,8 @@ it('checks the selected managed model as well as the retained service generation
       },
     },
     selection: { providerId: 'service', model: 'model' },
-    source: 'managed', credential: { serviceGeneration: 'generation', dispose() {} },
+    source: 'managed',
+    credential: { serviceGeneration: 'generation', dispose() {} },
     validateLease: async () => true,
   }
   expect(await validPreparedService(input)).toBe(true)

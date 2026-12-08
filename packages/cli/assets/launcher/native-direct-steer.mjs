@@ -104,7 +104,6 @@ export async function prepareDirectDesktopSteer(message, ports) {
     }).catch(() => undefined)
     return current === stamp && operations.get(operation) === record && requests.get(message.id) === record
   }
-  authorize.atDispatch.current = () =>
-    operations.get(operation) === record && requests.get(message.id) === record
+  authorize.atDispatch.current = () => operations.get(operation) === record && requests.get(message.id) === record
   return authorize
 }

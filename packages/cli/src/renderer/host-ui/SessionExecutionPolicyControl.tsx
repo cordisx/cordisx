@@ -447,7 +447,6 @@ export function SessionExecutionPolicyControl({
               )}
             </>
           )}
-
       </HostMenuSurface>
     </>
   )

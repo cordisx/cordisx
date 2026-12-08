@@ -8,7 +8,7 @@ import type { NativeSubmissionScope } from './native-submission-controller.js'
 import type { NativeSubmissionController } from './native-submission-controller.js'
 import type { RemoteTerminalProviderClient } from './remote-terminal-provider-client.js'
 import type { NativeProviderSelection } from '../renderer/native-provider-submission-policy.js'
-import { nativeRemoteQueueWriteChecks, type NativeRemoteQueueLease } from './native-remote-queue-write.js'
+import { type NativeRemoteQueueLease, nativeRemoteQueueWriteChecks } from './native-remote-queue-write.js'
 
 type QueueLease = NativeRemoteQueueLease
 
@@ -46,9 +46,10 @@ export function nativeRemoteQueueComposition(input: {
         if (input.source(selection.providerId) !== 'remote' || !await input.validate(selection)) return null
         return remote.queueOwner(selection) ?? null
       },
-      currentRemote: selection => input.source(selection.providerId) === 'remote'
-        ? remote.queueOwner(selection) ?? null
-        : null,
+      currentRemote: selection =>
+        input.source(selection.providerId) === 'remote'
+          ? remote.queueOwner(selection) ?? null
+          : null,
       async prepareLease({ selection, owner }) {
         if (!sameOwner(remote.queueOwner(selection), owner)) throw new Error('Queue owner changed')
         const lease = input.controller.borrowRemoteQueueLease(selection) ?? await remote.prepare(selection)

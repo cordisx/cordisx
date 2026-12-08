@@ -17,9 +17,28 @@ export type CordisXDraftFileResult<T> =
 export interface CordisXPlatformDraftFiles {
   readonly contract: 'cordisx.platform-draft-files/v1'
   readonly schemaVersion: 1
-  list(input: { readonly scope: CordisXDraftFileScope }): Promise<CordisXDraftFileResult<readonly CordisXDraftFileMetadata[]>>
-  put(input: { readonly scope: CordisXDraftFileScope; readonly file: CordisXDraftFileMetadata; readonly bytes: Uint8Array }): Promise<CordisXDraftFileResult<CordisXDraftFileMetadata>>
-  read(input: { readonly scope: CordisXDraftFileScope; readonly id: string }): Promise<CordisXDraftFileResult<{ readonly file: CordisXDraftFileMetadata; readonly bytes: Uint8Array }>>
-  move(input: { readonly from: CordisXDraftFileScope; readonly to: CordisXDraftFileScope; readonly id: string; readonly expectedSha256: string }): Promise<CordisXDraftFileResult<CordisXDraftFileMetadata>>
-  remove(input: { readonly scope: CordisXDraftFileScope; readonly id: string; readonly expectedSha256: string }): Promise<CordisXDraftFileResult<null>>
+  list(
+    input: { readonly scope: CordisXDraftFileScope },
+  ): Promise<CordisXDraftFileResult<readonly CordisXDraftFileMetadata[]>>
+  put(
+    input: {
+      readonly scope: CordisXDraftFileScope
+      readonly file: CordisXDraftFileMetadata
+      readonly bytes: Uint8Array
+    },
+  ): Promise<CordisXDraftFileResult<CordisXDraftFileMetadata>>
+  read(
+    input: { readonly scope: CordisXDraftFileScope; readonly id: string },
+  ): Promise<CordisXDraftFileResult<{ readonly file: CordisXDraftFileMetadata; readonly bytes: Uint8Array }>>
+  move(
+    input: {
+      readonly from: CordisXDraftFileScope
+      readonly to: CordisXDraftFileScope
+      readonly id: string
+      readonly expectedSha256: string
+    },
+  ): Promise<CordisXDraftFileResult<CordisXDraftFileMetadata>>
+  remove(
+    input: { readonly scope: CordisXDraftFileScope; readonly id: string; readonly expectedSha256: string },
+  ): Promise<CordisXDraftFileResult<null>>
 }

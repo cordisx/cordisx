@@ -12,7 +12,8 @@ export function nativeRemoteQueueWriteChecks(input: {
   source(providerId: string): string | undefined
 }) {
   const current = ({ lease }: NativeRemoteQueueLease, {
-    selection, owner,
+    selection,
+    owner,
   }: { selection: NativeQueueReplaySelection; owner: NativeQueueOwner }) => {
     const actual = input.remote.queueOwner(selection)
     return input.source(selection.providerId) === 'remote' && actual?.id === owner.id

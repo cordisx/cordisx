@@ -189,7 +189,14 @@ it('allows the same remote owner after an ordinary thread read completes during 
     const frame = JSON.stringify({ id: 'turn', method: 'turn/start', params: { threadId, input: [] } }) + '\n'
     let issued = 0
     await new Promise<void>((resolve, reject) =>
-      transport.writeBound(frame, route, undefined, undefined, () => issued++, error => error ? reject(error) : resolve())
+      transport.writeBound(
+        frame,
+        route,
+        undefined,
+        undefined,
+        () => issued++,
+        error => error ? reject(error) : resolve(),
+      )
     )
     await viWait(() => replies.some(value => value.id === 'turn'))
     expect(replies.find(value => value.id === 'turn').result.current).toBe('fixture-provider')

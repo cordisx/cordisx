@@ -97,7 +97,9 @@ export async function webContinuationAccess(
       || reviewed.artifactIntegrity !== evidence.artifact.integrity)
   ) throw Error('CONTINUATION_PLUGIN_CHANGED')
   const development = evidence.development
-  const staged = development ? undefined : await (input.loadPackage ?? loadStagedPluginPackage)(input.homeDir, evidence.digest)
+  const staged = development
+    ? undefined
+    : await (input.loadPackage ?? loadStagedPluginPackage)(input.homeDir, evidence.digest)
   const source = development?.candidate.build.identitySource ?? staged?.identitySource
   const digest = development?.candidate.build.digest ?? staged?.digest
   const id = development?.candidate.build.id ?? staged?.manifest.id
@@ -178,11 +180,12 @@ export async function webContinuationAccess(
         return true
       }
       if (!requireReadGrant || record?.policy === 'allow-persistent') return true
-      const granted = 'readGrant' in authorityInput && input.bootstrap.permissionAccess.runtimeOnceGrants.consume(context, {
-        requestId: authorityInput.readGrant,
-        record: candidate,
-        moduleGeneration: evidence.moduleGeneration,
-      })
+      const granted = 'readGrant' in authorityInput
+        && input.bootstrap.permissionAccess.runtimeOnceGrants.consume(context, {
+          requestId: authorityInput.readGrant,
+          record: candidate,
+          moduleGeneration: evidence.moduleGeneration,
+        })
       if (!granted) rejectionReason = 'GRANT'
       return granted
     } catch {

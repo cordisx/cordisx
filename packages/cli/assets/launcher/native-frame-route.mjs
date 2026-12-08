@@ -3,7 +3,11 @@ const guarded = new Set(['turn/start', 'turn/steer', 'turn/addUserMessage'])
 /** Take the route before any asynchronous preparation or authorization. */
 export function captureIncomingNativeRoute(line, transport) {
   let incoming
-  try { incoming = JSON.parse(line) } catch { return undefined }
+  try {
+    incoming = JSON.parse(line)
+  } catch {
+    return undefined
+  }
   return guarded.has(incoming?.method) && typeof incoming.params?.threadId === 'string'
     ? transport.captureThreadRoute(incoming.params.threadId)
     : undefined
@@ -24,7 +28,12 @@ export function markedNativeWriteGuard(controlCall, token, requestId) {
 }
 
 export function failedMarkedCompletion(token, requestId, attempted, error) {
-  return { token, requestId, succeeded: false, ...(!attempted || error?.nativeNotWritten ? { notDispatched: true } : {}) }
+  return {
+    token,
+    requestId,
+    succeeded: false,
+    ...(!attempted || error?.nativeNotWritten ? { notDispatched: true } : {}),
+  }
 }
 
 export function forwardMarkedNative(forward, message, controlCall, token) {

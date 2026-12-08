@@ -8,8 +8,11 @@ export function managerDocumentWrite(payload: string): boolean | undefined {
       const command = (value as Record<string, unknown>).command
       if (!command || typeof command !== 'object' || Array.isArray(command)) return undefined
       const action = (command as Record<string, unknown>).operation
-      return action === 'list' || action === 'read' ? false
-        : action === 'put' || action === 'move' || action === 'remove' ? true : undefined
+      return action === 'list' || action === 'read'
+        ? false
+        : action === 'put' || action === 'move' || action === 'remove'
+        ? true
+        : undefined
     }
     return operation === 'load' ? false : operation === 'replace' ? true : undefined
   } catch {

@@ -126,12 +126,14 @@ it('binds declared development scope to the live owner generation and respects a
       policies: [],
       identityAliases: new Map([[principal.pluginId, alias], ['other-plugin', 'other-alias']]),
     } as unknown as ServiceRendererBootstrapEntry
-    const certification = new ServiceRendererPermissionAccess({
-      profileId: context.profileId,
-      generation: context.ownerGeneration,
-      entries: new Map([[context.rendererId, certificationEntry]]),
-      current: () => true,
-    } as unknown as ConstructorParameters<typeof ServiceRendererPermissionAccess>[0])
+    const certification = new ServiceRendererPermissionAccess(
+      {
+        profileId: context.profileId,
+        generation: context.ownerGeneration,
+        entries: new Map([[context.rendererId, certificationEntry]]),
+        current: () => true,
+      } as unknown as ConstructorParameters<typeof ServiceRendererPermissionAccess>[0],
+    )
     expect(certification.certifiedCandidateIds(context)).toEqual(['other-plugin'])
     const documents = new ServiceRendererDocuments({
       homeDir: root,

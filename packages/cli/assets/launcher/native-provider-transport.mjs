@@ -235,7 +235,8 @@ export function createNativeProviderTransport(
     }
     if (expected?.atDispatch?.current && !expected.atDispatch.current()) {
       throw Object.assign(new Error('Native request changed before dispatch'), {
-        code: 'NATIVE_ROUTE_CHANGED', nativeNotWritten: true,
+        code: 'NATIVE_ROUTE_CHANGED',
+        nativeNotWritten: true,
       })
     }
     if (expected?.route) {
@@ -297,10 +298,13 @@ export function createNativeProviderTransport(
     }
     if (expected?.atDispatch) {
       let current = false
-      try { current = await expected.atDispatch() === true } catch { /* The native request has not been written. */ }
+      try {
+        current = await expected.atDispatch() === true
+      } catch { /* The native request has not been written. */ }
       if (!current) {
         throw Object.assign(new Error('Native service changed before dispatch'), {
-          code: 'NATIVE_ROUTE_CHANGED', nativeNotWritten: true,
+          code: 'NATIVE_ROUTE_CHANGED',
+          nativeNotWritten: true,
         })
       }
     }

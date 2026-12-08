@@ -1,5 +1,5 @@
 import { strict as assert } from 'node:assert'
-import { test } from 'node:test'
+import { test } from 'vitest'
 import {
   prepareDirectDesktopSteer,
   settleDirectDesktopSteer,
@@ -7,9 +7,10 @@ import {
 
 test('a definitely unwritten steer releases its own stable operation, but unknown remains fenced', async () => {
   const ports = {
-    nativeCall: async method => method === 'thread/read'
-      ? { thread: { id: 'unwritten-thread', modelProvider: 'managed', status: { type: 'active' } } }
-      : { data: [{ id: 'turn', status: 'inProgress' }] },
+    nativeCall: async method =>
+      method === 'thread/read'
+        ? { thread: { id: 'unwritten-thread', modelProvider: 'managed', status: { type: 'active' } } }
+        : { data: [{ id: 'turn', status: 'inProgress' }] },
     remoteThreadGeneration: () => 'generation',
     controlCall: async () => 'a'.repeat(64),
   }
@@ -37,9 +38,10 @@ test('a definitely unwritten steer releases its own stable operation, but unknow
 test('direct steer rechecks the existing service scope at the transport handoff', async () => {
   let stamp = 'a'.repeat(64)
   const ports = {
-    nativeCall: async method => method === 'thread/read'
-      ? { thread: { id: 'service-thread', modelProvider: 'managed', status: { type: 'active' } } }
-      : { data: [{ id: 'turn', status: 'inProgress' }] },
+    nativeCall: async method =>
+      method === 'thread/read'
+        ? { thread: { id: 'service-thread', modelProvider: 'managed', status: { type: 'active' } } }
+        : { data: [{ id: 'turn', status: 'inProgress' }] },
     remoteThreadGeneration: () => 'generation',
     controlCall: async () => stamp,
   }

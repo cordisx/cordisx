@@ -9,8 +9,12 @@ it('reads only the selected plugin model and its own blocked preference', () => 
     managed: () => undefined,
     pluginPreferencesEnabled: () => true,
     preferences: () => ({
-      schemaVersion: 3, revision: 1, bindings: [{
-        bindingRef: reference, revision: '1', providerFavorite: false,
+      schemaVersion: 3,
+      revision: 1,
+      bindings: [{
+        bindingRef: reference,
+        revision: '1',
+        providerFavorite: false,
         entries: [{ id: 'model', blocked }, { id: 'other', blocked: true }],
       }],
     }),
@@ -31,7 +35,9 @@ it('honors the target service startup admission and host-owned model authority',
     value: { service: { pluginId: 'plugin' }, models: { aliases: [{ gatewayModelId: 'model' }] } },
   }
   const check = nativeTargetModelCurrent({
-    managed: () => undefined, pluginPreferencesEnabled: () => false, preferences: () => undefined,
+    managed: () => undefined,
+    pluginPreferencesEnabled: () => false,
+    preferences: () => undefined,
     startup: {
       hasProvider: () => true,
       providerReference: () => ({ pluginId: 'plugin' }),
@@ -43,7 +49,8 @@ it('honors the target service startup admission and host-owned model authority',
   expect(check('service', 'model', session)).toBe(false)
   const managed = nativeTargetModelCurrent({
     managed: () => ({ owns: () => true, isCurrentNativeConnection: () => false }) as any,
-    pluginPreferencesEnabled: () => false, preferences: () => undefined,
+    pluginPreferencesEnabled: () => false,
+    preferences: () => undefined,
   })
   expect(managed('service', 'model', session)).toBe(false)
 })

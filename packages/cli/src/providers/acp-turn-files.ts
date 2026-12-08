@@ -19,5 +19,9 @@ export function acpFileInputs(message: string, files: PlatformTurnFilesV1): {
     }
   }
   const filenames = files.items.map(item => `Attachment: ${item.name}`).join('\n')
-  return { prompt: text.filter(Boolean).join('\n\n'), recordInput: [message, filenames].filter(Boolean).join('\n\n'), images }
+  return {
+    prompt: text.filter(Boolean).join('\n\n'),
+    recordInput: [message, filenames].filter(Boolean).join('\n\n'),
+    images,
+  }
 }

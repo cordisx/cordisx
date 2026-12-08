@@ -375,7 +375,12 @@ export interface CordisXTurnControlOutcome {
   readonly turnId?: string
 }
 
-export type { CordisXDraftFileMetadata, CordisXDraftFileResult, CordisXDraftFileScope, CordisXPlatformDraftFiles } from './platform-draft-files.js'
+export type {
+  CordisXDraftFileMetadata,
+  CordisXDraftFileResult,
+  CordisXDraftFileScope,
+  CordisXPlatformDraftFiles,
+} from './platform-draft-files.js'
 
 export interface CordisXPlatform {
   /** Omitted by Hosts that do not provide owner-scoped durable draft files. */

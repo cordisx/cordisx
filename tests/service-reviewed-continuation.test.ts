@@ -108,7 +108,9 @@ function fixture() {
 describe('reviewed Web continuation principal and exact policy lifecycle', () => {
   it('uses the current owner-verified development build for continuation without weakening identity checks', async () => {
     const f = fixture()
-    const loadPackage = vi.fn(async () => { throw new Error('development build is not a staged package') })
+    const loadPackage = vi.fn(async () => {
+      throw new Error('development build is not a staged package')
+    })
     f.config.loadPackage = loadPackage as never
     const build = {
       identitySource: f.evidence.ownerIdentity.source,
@@ -137,7 +139,10 @@ describe('reviewed Web continuation principal and exact policy lifecycle', () =>
     f.setPolicies([])
     permission.evidence = () => ({
       ...f.evidence,
-      development: { ...development, candidate: { ...development.candidate, build: { ...build, identitySource: 'other' } } },
+      development: {
+        ...development,
+        candidate: { ...development.candidate, build: { ...build, identitySource: 'other' } },
+      },
     })
     await expect(webContinuationAccess(f.config, f.context, 'demo', f.selection, { reviewed: f.action }))
       .rejects.toThrow('CONTINUATION_ARTIFACT_CHANGED')

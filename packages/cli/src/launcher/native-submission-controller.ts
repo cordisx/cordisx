@@ -1,8 +1,5 @@
 import { expireNativeOperations } from './native-operation-expiry.js'
-import {
-  adoptLocalEffectiveDraft,
-  prepareNativeEffectiveLocalOperation,
-} from './native-effective-local-operation.js'
+import { adoptLocalEffectiveDraft, prepareNativeEffectiveLocalOperation } from './native-effective-local-operation.js'
 import { nativeMarkedWriteAuthority, validPreparedService } from './native-marked-write-authority.js'
 import { logicalSubmissionConfirmation, prepareLogicalConfirmation } from './native-logical-submission-confirmation.js'
 import { nativeDispatchCorrelation, traceNativeHostStep } from './native-send-host-diagnostics.js'
@@ -302,8 +299,14 @@ export function createNativeSubmissionController(
     }
   }
   const marked = nativeMarkedWriteAuthority({
-    options, operations, disposed: () => disposed, now, release: releaseOperation,
-    validSelection, validateLease, revalidateSelection: revalidateOperationSelection,
+    options,
+    operations,
+    disposed: () => disposed,
+    now,
+    release: releaseOperation,
+    validSelection,
+    validateLease,
+    revalidateSelection: revalidateOperationSelection,
     revalidateRuntime: revalidateOperationRuntime,
   })
   return {
@@ -890,12 +893,16 @@ export function createNativeSubmissionController(
     },
     async validateThreadResumeWrite(input) {
       const resume = threadResumes.get(input.resumeToken)
-      const current = () => !disposed && threadResumes.get(input.resumeToken) === resume && !!resume
+      const current = () =>
+        !disposed && threadResumes.get(input.resumeToken) === resume && !!resume
         && resume.threadId === input.threadId && resume.selection.providerId === input.providerId
         && resume.selection.model === input.model
       return current() && await validPreparedService({
-        options, selection: resume!.selection, source: resume!.serviceSource,
-        credential: resume!.credential, validateLease,
+        options,
+        selection: resume!.selection,
+        source: resume!.serviceSource,
+        credential: resume!.credential,
+        validateLease,
       }) && current()
     },
     async completeThreadResume(input) {

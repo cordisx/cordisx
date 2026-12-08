@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import test from 'node:test'
+import { test } from 'vitest'
 import { NativeObservedSendEvidence } from '../packages/cli/assets/launcher/native-delegation-evidence.mjs'
 
 const event = (itemId = 'call', source = 'source', target = 'target', prompt = 'hello <world> & more') => ({

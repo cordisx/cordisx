@@ -403,51 +403,51 @@ export function SessionExecutionReviewDialog(props: {
             : (
               <>
                 <dl className="cxr-review-facts">
-              <div className="cxr-review-fact">
-                <dt>{zh ? '执行范围' : 'Execution scope'}</dt>
-                <dd data-elevated={currentFullAccess ? 'true' : undefined}>
-                  {executionScopeLabel(readyReview.current.scope, zh)}
-                </dd>
-              </div>
-              <div className="cxr-review-fact">
-                <dt>{zh ? '审批策略' : 'Approval policy'}</dt>
-                <dd>{executionApprovalLabel(readyReview.current.approval, zh)}</dd>
-              </div>
-              <div className="cxr-review-fact">
-                <dt>{zh ? '审批方式' : 'Approval reviewer'}</dt>
-                <dd data-observed-reviewer={readyReview.current.reviewer ?? 'unobserved'}>
-                  {readyReview.current.reviewer !== undefined
-                    ? executionReviewerLabel(readyReview.current.reviewer, zh)
-                    : (zh ? '未观测' : 'Unobserved')}
-                </dd>
-              </div>
-              <div className="cxr-review-fact">
-                <dt>{zh ? '网络策略（当前观测）' : 'Network policy (observed)'}</dt>
-                <dd
-                  data-observed-network={readyReview.current.networkAccess === undefined
-                    ? 'unobserved'
-                    : String(readyReview.current.networkAccess)}
-                >
-                  {executionNetworkLabel(readyReview.current.networkAccess, zh)}
-                </dd>
-              </div>
-              {profileLabel !== undefined && (
-                <div className="cxr-review-fact">
-                  <dt>{zh ? '配置文件' : 'Profile'}</dt>
-                  <dd>{profileLabel}</dd>
-                </div>
-              )}
-              <div className="cxr-review-fact">
-                <dt>{zh ? '生效时机' : 'Effect timing'}</dt>
-                <dd>
-                  {outcome?.kind === 'applied-for-next-turn'
-                    ? (zh ? '新配置将在下次发送生效' : 'Updated setting applies on next turn')
-                    : readyReview.choices.length > 0
-                    ? (zh ? '选择新档位后将于下次发送生效' : 'Selected option applies on next turn')
-                    : (zh ? '只读观察（当前会话不可更改）' : 'Read-only observation (not editable here)')}
-                </dd>
-              </div>
-            </dl>
+                  <div className="cxr-review-fact">
+                    <dt>{zh ? '执行范围' : 'Execution scope'}</dt>
+                    <dd data-elevated={currentFullAccess ? 'true' : undefined}>
+                      {executionScopeLabel(readyReview.current.scope, zh)}
+                    </dd>
+                  </div>
+                  <div className="cxr-review-fact">
+                    <dt>{zh ? '审批策略' : 'Approval policy'}</dt>
+                    <dd>{executionApprovalLabel(readyReview.current.approval, zh)}</dd>
+                  </div>
+                  <div className="cxr-review-fact">
+                    <dt>{zh ? '审批方式' : 'Approval reviewer'}</dt>
+                    <dd data-observed-reviewer={readyReview.current.reviewer ?? 'unobserved'}>
+                      {readyReview.current.reviewer !== undefined
+                        ? executionReviewerLabel(readyReview.current.reviewer, zh)
+                        : (zh ? '未观测' : 'Unobserved')}
+                    </dd>
+                  </div>
+                  <div className="cxr-review-fact">
+                    <dt>{zh ? '网络策略（当前观测）' : 'Network policy (observed)'}</dt>
+                    <dd
+                      data-observed-network={readyReview.current.networkAccess === undefined
+                        ? 'unobserved'
+                        : String(readyReview.current.networkAccess)}
+                    >
+                      {executionNetworkLabel(readyReview.current.networkAccess, zh)}
+                    </dd>
+                  </div>
+                  {profileLabel !== undefined && (
+                    <div className="cxr-review-fact">
+                      <dt>{zh ? '配置文件' : 'Profile'}</dt>
+                      <dd>{profileLabel}</dd>
+                    </div>
+                  )}
+                  <div className="cxr-review-fact">
+                    <dt>{zh ? '生效时机' : 'Effect timing'}</dt>
+                    <dd>
+                      {outcome?.kind === 'applied-for-next-turn'
+                        ? (zh ? '新配置将在下次发送生效' : 'Updated setting applies on next turn')
+                        : readyReview.choices.length > 0
+                        ? (zh ? '选择新档位后将于下次发送生效' : 'Selected option applies on next turn')
+                        : (zh ? '只读观察（当前会话不可更改）' : 'Read-only observation (not editable here)')}
+                    </dd>
+                  </div>
+                </dl>
 
                 <p className="cxr-review-status" role="status">
                   {zh

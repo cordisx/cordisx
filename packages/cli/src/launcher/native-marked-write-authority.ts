@@ -1,7 +1,11 @@
 import { validReservedNativeImage } from './native-submission-runtime-validation.js'
 import { validLocalEffectiveOperation } from './native-effective-local-operation.js'
-import { requestKey, type PreparedOperation, type SubmissionLease } from './native-submission-records.js'
-import type { NativeReservedRequest, NativeSubmissionControllerOptions, NativeSubmissionScope } from './native-submission-controller-contracts.js'
+import { type PreparedOperation, requestKey, type SubmissionLease } from './native-submission-records.js'
+import type {
+  NativeReservedRequest,
+  NativeSubmissionControllerOptions,
+  NativeSubmissionScope,
+} from './native-submission-controller-contracts.js'
 import type { NativeProviderSelection } from '../renderer/native-provider-submission-policy.js'
 
 export async function validPreparedService(input: {
@@ -13,13 +17,21 @@ export async function validPreparedService(input: {
   validateLease(lease: SubmissionLease): Promise<boolean>
 }): Promise<boolean> {
   const { options, selection, source, credential } = input
-  const currentSource = () => selection.providerId === 'openai' ? 'openai' : options.providerSource?.(selection.providerId)
+  const currentSource = () =>
+    selection.providerId === 'openai' ? 'openai' : options.providerSource?.(selection.providerId)
   const matches = () => !source || !options.providerSource || currentSource() === source
   if (!matches() || !await input.validateLease(credential) || !matches()) return false
   if (source === 'managed') {
-    const identity = await options.readManagedIdentity?.(selection.providerId, credential.serviceGeneration, selection.model)
+    const identity = await options.readManagedIdentity?.(
+      selection.providerId,
+      credential.serviceGeneration,
+      selection.model,
+    )
     if (!identity || input.managedIdentity && identity !== input.managedIdentity) return false
-    if (await options.readManagedIdentity?.(selection.providerId, credential.serviceGeneration, selection.model) !== identity) return false
+    if (
+      await options.readManagedIdentity?.(selection.providerId, credential.serviceGeneration, selection.model)
+        !== identity
+    ) return false
   }
   return matches()
 }
@@ -39,7 +51,11 @@ export function nativeMarkedWriteAuthority(input: {
   const { options, operations } = input
   const lookup = (request: NativeReservedRequest, state: 'reserved' | 'consumed') => {
     let key: string
-    try { key = requestKey(request.requestId) } catch { return undefined }
+    try {
+      key = requestKey(request.requestId)
+    } catch {
+      return undefined
+    }
     const operation = operations.get(request.operationToken)
     return operation?.state === state && operation.request?.key === key ? operation : undefined
   }
@@ -81,7 +97,8 @@ export function nativeMarkedWriteAuthority(input: {
       const source = operation.serviceSource ?? operation.localSource
       const current = () => {
         if (input.disposed() || lookup(request, 'consumed') !== operation) return false
-        const currentSource = operation.pending.providerId === 'openai' ? 'openai'
+        const currentSource = operation.pending.providerId === 'openai'
+          ? 'openai'
           : options.providerSource?.(operation.pending.providerId)
         if (source && options.providerSource && currentSource !== source) return false
         try {
@@ -90,11 +107,17 @@ export function nativeMarkedWriteAuthority(input: {
           return (!snapshot.pendingProviderIntent
             || snapshot.pendingProviderIntent.providerId === operation.pending.providerId)
             && selection.providerId === operation.pending.providerId && selection.model === operation.pending.model
-        } catch { return false }
+        } catch {
+          return false
+        }
       }
       return current() && await validPreparedService({
-        options, selection: operation.pending, source, credential: operation.credential,
-        managedIdentity: operation.localServiceIdentity, validateLease: input.validateLease,
+        options,
+        selection: operation.pending,
+        source,
+        credential: operation.credential,
+        managedIdentity: operation.localServiceIdentity,
+        validateLease: input.validateLease,
       }) && current()
     },
   }

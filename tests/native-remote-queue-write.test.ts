@@ -28,7 +28,8 @@ it('keeps the old full-owner check for a legacy lease without a synchronous epoc
   const selection = { threadId: 'thread', providerId: 'service', model: 'model' }
   const owner = { id: 'owner', generation: 'old' }
   const checks = nativeRemoteQueueWriteChecks({
-    remote: { queueOwner: () => ({ id: 'owner', generation: 'new' }) }, source: () => 'remote',
+    remote: { queueOwner: () => ({ id: 'owner', generation: 'new' }) },
+    source: () => 'remote',
   })
   const legacy = { serviceFingerprint: 'a'.repeat(64), lease: { validate: async () => true, dispose: async () => {} } }
   expect(await checks.validateLeaseForWrite(legacy, { selection, owner })).toBe(false)

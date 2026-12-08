@@ -298,7 +298,9 @@ export interface NativeSubmissionController {
   completeThreadResume(
     input: Readonly<{ threadId: string; resumeToken: string; succeeded: boolean; createdThreadId?: string }>,
   ): Promise<boolean>
-  validateThreadResumeWrite?(input: Readonly<{ threadId: string; resumeToken: string; providerId: string; model: string }>): Promise<boolean>
+  validateThreadResumeWrite?(
+    input: Readonly<{ threadId: string; resumeToken: string; providerId: string; model: string }>,
+  ): Promise<boolean>
   validateRemoteBinding(
     input: Readonly<{
       threadId: string
