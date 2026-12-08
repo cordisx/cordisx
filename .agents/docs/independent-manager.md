@@ -1,7 +1,17 @@
 # CordisX Web (independent manager candidate)
 
 Status: implementation candidate. Publication, real Desktop validation and user
-acceptance are separate gates. The existing injected Manager remains unchanged.
+acceptance are separate gates. In Codex Desktop, clicking the bottom-left rail
+CordisX icon (positioned directly above the circular `额度` / usage quota ring)
+embeds this live loopback `webOrigin` Web Manager inside a keep-alive in-app
+modal popup on any route (including `新聊天`), with an **Open in browser**
+(`在浏览器中打开`) action and inline retry/URL fallback. Local loopback listeners
+allow Desktop and loopback `frame-ancestors` for in-app modal framing, whereas
+explicit network deployments (`publicOrigin`) enforce `X-Frame-Options: DENY`
+and `frame-ancestors 'none'`. If the in-app entry is ever unavailable after an
+upstream Host UI change, inspect `webOrigin` via `cordisx status` or
+`cordisx status codex default --json` and open `http://127.0.0.1:<port>/manager`
+directly in a browser.
 The Web gateway supports macOS and Linux. On Windows, service mode still starts,
 but Web is unavailable because private entry-file ACLs have not been verified.
 

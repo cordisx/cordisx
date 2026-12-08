@@ -102,17 +102,24 @@ describe('Manager legacy Host compatibility', () => {
     }
   })
 
-  it('rejects modal fallback when a malformed modern rail marker is present', async () => {
+  it('opens the modal popup on 新聊天 or pages without native pane seats whenever the entry is mounted', async () => {
     const { dom, dispose } = await installFixture(`
-      <nav data-app-navigation-rail="true"></nav>
-      <button aria-haspopup="menu" aria-label="Switch mode, current mode: Codex">Codex</button>
+      <nav data-app-navigation-rail="true">
+        <div><button type="button" data-sidebar-destination="builtin:home" aria-current="page">首页</button></div>
+        <div class="flex flex-col gap-2">
+          <button type="button" aria-label="额度"><svg viewBox="0 0 28 28"></svg></button>
+          <button type="button" aria-label="账户">User</button>
+        </div>
+      </nav>
+      <main data-new-chat-page="true"><h1>新聊天</h1></main>
     `)
     try {
       const managerTrigger = dom.window.document.querySelector<HTMLButtonElement>('[data-cordisx-manager-trigger]')!
       expect(managerTrigger).not.toBeNull()
       await act(async () => managerTrigger.click())
-      expect(dom.window.document.querySelector('[data-cordisx-manager-modal="true"]')).toBeNull()
-      expect(managerTrigger.getAttribute('aria-description')).toBe('CordisX is unavailable on this page')
+      expect(dom.window.document.querySelector('[data-cordisx-manager-modal="true"]')).not.toBeNull()
+      expect(dom.window.document.querySelector('[data-cordisx-manager-pane]')).toBeNull()
+      expect(managerTrigger.getAttribute('aria-description')).toBeNull()
     } finally {
       await act(async () => dispose())
       dom.window.close()

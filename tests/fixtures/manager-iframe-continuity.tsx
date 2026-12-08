@@ -101,17 +101,33 @@ export async function start() {
   setRect(element('[data-native-manager-resizer]'), rect(282, 44, 16, 800))
   setLayout(true)
   replaceRightTab()
-  dispose = installReactCordisXManager(document, model, { presentationMode: 'workspace', nativeRouteHistory: source })
+  dispose = installReactCordisXManager(document, model, {
+    presentationMode: 'workspace',
+    nativeRouteHistory: source,
+    webManager: {
+      resolve: async () => ({
+        status: 'ready',
+        webOrigin: window.location.origin,
+        url: `${window.location.origin}/embedded`,
+        path: '/manager/plugins',
+      }),
+    },
+  })
   element('[data-cordisx-manager-trigger]').click()
   await settle()
-  frame = document.createElement('iframe')
-  frame.addEventListener('load', () => loads++)
-  await new Promise<void>(resolve => {
-    frame.addEventListener('load', () => resolve(), { once: true })
-    frame.src = '/embedded'
-    element('[data-cordisx-react-manager]').append(frame)
-  })
-  originalDocument = frame.contentDocument!
+  frame = document.querySelector<HTMLIFrameElement>('[data-cordisx-web-manager-iframe]') ?? undefined
+  if (frame && frame.contentDocument?.querySelector('input') !== null) {
+    loads = 1
+  } else if (frame) {
+    await new Promise<void>(resolve => {
+      frame!.addEventListener('load', () => {
+        loads++
+        resolve()
+      }, { once: true })
+    })
+  }
+  frame?.addEventListener('load', () => loads++)
+  originalDocument = frame!.contentDocument!
   originalDocument.querySelector<HTMLInputElement>('input')!.value = 'retained iframe draft'
   return state()
 }
@@ -143,14 +159,11 @@ export function toggleSidebar(expanded: boolean) {
 }
 
 export function state() {
-  const sidebar = element('[data-cordisx-manager-sidebar-root]')
   return {
-    open: document.querySelector('[data-cordisx-manager-pane="true"]') !== null,
+    open: document.querySelector('[data-cordisx-manager-modal="true"]') !== null,
     loads,
     sameDocument: frame?.contentDocument === originalDocument,
     draft: frame?.contentDocument?.querySelector<HTMLInputElement>('input')?.value,
-    sidebarHidden: sidebar?.hidden,
-    sidebarDisplay: sidebar === null ? undefined : window.getComputedStyle(sidebar).display,
   }
 }
 

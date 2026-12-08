@@ -9,6 +9,27 @@ documentation or public contract says so.
 For installation and launch failures, use the existing
 [startup Q&A](startup-qa.md) instead of duplicating it here.
 
+## How do I open CordisX Manager in Codex Desktop, or fall back to the browser if the in-app entry is unavailable?
+
+**Answer:** Click the CordisX sphere icon in the **bottom-left navigation rail
+footer, directly above the circular usage quota (`额度`) indicator** (above your
+account avatar). It opens the active profile's live CordisX Web Manager
+(`webOrigin`) in a fixed in-app modal popup on any screen—including `新聊天`
+("New chat")—with `Escape` / backdrop / `×` dismissal, keep-alive instant
+reopen, and an **Open in browser** (`在浏览器中打开`) button. If an upstream
+Host UI update or local environment issue ever prevents the bottom-left button
+from appearing or opening, check the live `webOrigin` URL with `cordisx status`
+or `cordisx status codex default --json` and open
+`http://127.0.0.1:<port>/manager` (or run `cordisx web` /
+`cordisx manager open --profile default`) directly in your browser.
+
+**Applies when:** Managing plugins, Marketplace sources, or model services for a
+running `codex` profile on macOS or Linux.
+
+**Basis:** [Open CordisX Manager in Codex Desktop or a browser](getting-started.md#open-cordisx-manager-in-codex-desktop-or-a-browser),
+[Startup Q&A](startup-qa.md#where-is-the-cordisx-entry-in-codex-desktop-and-what-if-it-cannot-open),
+and [CordisX Web](independent-manager.md).
+
 ## How do I create tasks, send follow-ups, or steer active turns from a terminal or external agent without a source session?
 
 **Answer:** Use `cordisx task <list|get|create|send|steer|interrupt|resume|events|runtimes> [--json]` (or `cordisx codex chats <send|steer|turn-status> --session <id> ...`) against a running profile service. Local profile owners authenticate automatically through `<CORDISX_HOME>/run/control-plane/<app>/<profile>/access-token` (`0600`) and `server.json` on `127.0.0.1`, so no `--source-session`, `CODEX_THREAD_ID`, or renderer `observationId` is needed. `tasks.send` automatically resumes unloaded Codex sessions, and `tasks.steer` guards the exact or currently active Codex turn without falling back to starting a new turn.

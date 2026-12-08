@@ -5,6 +5,20 @@ first: older releases may not have the independent Manager command. Consult the
 [Host documentation index](https://raw.githubusercontent.com/cordisx/cordisx/main/.agents/docs/README.md)
 and the matching release's guides when a command or capability is absent.
 
+In a CordisX-launched Codex Desktop window, the CordisX sphere button sits in
+the **bottom-left navigation rail footer, immediately above the circular usage
+quota (`额度`) indicator** (above the account avatar). Clicking it opens the
+active profile's live CordisX Web Manager (`webOrigin`, e.g.
+`http://127.0.0.1:<port>/manager/plugins`) inside an in-app modal popup on any
+page (including `新聊天` / New chat), keeping the frame alive when dismissed for
+instant reopening and providing an **Open in browser** (`在浏览器中打开`) action.
+If an upstream Host UI update or environment restriction ever prevents the
+bottom-left Desktop entry from appearing or opening, instruct the user to check
+the live `webOrigin` URL via `cordisx status` or
+`cordisx status codex default --json` and open
+`http://127.0.0.1:<port>/manager` (or `/manager/plugins`) directly in their
+browser.
+
 Open the local management address shown as `webOrigin` in service status or
 `webEntry` on service startup directly in a browser; it needs no temporary entry.
 To open it through the CLI when the selected profile has a running owner, use

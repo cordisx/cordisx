@@ -11,6 +11,7 @@ import managerCollectionCss from './manager-collection.css?inline'
 import managerBrowseCss from './manager-browse.css?inline'
 import managerSessionReviewCss from './manager-session-review.css?inline'
 import managerCompactShellCss from './manager-compact-shell.css?inline'
+import desktopWebManagerModalCss from './desktop-web-manager-modal.css?inline'
 import managerStandaloneCss from './manager-standalone.css?inline'
 import searchCss from '../host-ui/search.css?inline'
 import actionGroupCss from '../host-ui/action-group.css?inline'
@@ -47,6 +48,7 @@ export const REACT_MANAGER_CORE_STYLES = [
   managerCompactShellCss,
   managerBrowseCss,
   managerSessionReviewCss,
+  desktopWebManagerModalCss,
   PLUGIN_CONSOLE_REACT_STYLES,
   HOST_FORM_REACT_STYLES,
   HOST_COLLECTION_STYLES,

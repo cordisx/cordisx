@@ -11,9 +11,16 @@ export function installNativeManagerShell(dom: JSDOM, options: { readonly legacy
   if (rail === null) {
     rail = document.createElement('nav')
     rail.dataset.appNavigationRail = 'true'
-    rail.innerHTML = `<div><div><button data-sidebar-destination="builtin:home" aria-current="page"${
-      options.legacySelection ? '' : ' data-selected=""'
-    }>Home</button></div><div><button data-sidebar-destination="builtin:automations">Automations</button></div></div>`
+    rail.innerHTML =
+      `<div class="flex-1"><div><button data-sidebar-destination="builtin:home" aria-current="page"${
+        options.legacySelection ? '' : ' data-selected=""'
+      }>Home</button></div><div><button data-sidebar-destination="builtin:automations">Automations</button></div></div>`
+      + '<div class="relative shrink-0 w-9"><div class="flex items-center flex-col gap-2">'
+      + '<div class="flex items-center empty:hidden flex-col gap-2">'
+      + '<button type="button" aria-label="Usage" data-sidebar-usage="true"><svg viewBox="0 0 28 28"></svg></button>'
+      + '</div>'
+      + '<div class="flex w-full"><button type="button" aria-label="Account" data-testid="user-menu-trigger">User</button></div>'
+      + '</div></div>'
   }
   if (!options.legacySelection) {
     const selected = rail.querySelectorAll<HTMLButtonElement>('button[data-sidebar-destination][aria-current="page"]')

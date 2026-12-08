@@ -586,6 +586,7 @@ export async function runDevelopment(
       profileId: managementProfileId,
       generation: composition.generation,
       service: pluginManagementService,
+      homeDir: cordisxHomeDir,
     }
     const permissionPersistence = composition.permissionBridgeToken === undefined ? undefined : {
       configPath: homeConfigPath,

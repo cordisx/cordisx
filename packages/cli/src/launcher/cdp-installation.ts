@@ -225,7 +225,10 @@ export async function install(
         error: support.pluginLifecycleBridgeError,
       })
     }
-    managementBinding = await installManagementCdpBinding(session, management, lifecycleRequests)
+    managementBinding = await installManagementCdpBinding(session, management, lifecycleRequests, {
+      target,
+      loopbackModules,
+    })
     let activeProviderRequests = 0
     if (provider !== undefined) {
       removeProviderBindingListener = session.onEvent('Runtime.bindingCalled', (params) => {

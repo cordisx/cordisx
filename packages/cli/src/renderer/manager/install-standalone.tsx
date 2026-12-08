@@ -1,10 +1,12 @@
 import { createRoot } from 'react-dom/client'
 import { flushSync } from 'react-dom'
+import { isManagerDocumentAddress, readManagerAddress } from '../../independent-manager/manager-document-address.js'
 import type { ManagerModel } from '../manager.js'
 import type { PluginManagementBinding } from '../management-binding.js'
 import { HostThemeProjection } from '../host-theme.js'
 import { ManagerApp } from './ManagerApp.js'
 import { createManagerMarketplaceStore } from './model/marketplace-store.js'
+import type { ManagerRoute } from './model/routes.js'
 import type { HostManagerNavigationController } from './navigation-controller.js'
 import { standaloneStartupFor } from './standalone-startup-contract.js'
 import { REACT_MANAGER_STYLES } from './styles.js'
@@ -45,9 +47,12 @@ export function installStandaloneManager(document: Document, model: ManagerModel
   const root = createRoot(rootSeat)
   let disposed = false
   let unstage: (() => void) | undefined
+  let detachEmbeddedBridge: (() => void) | undefined
+  let pendingEmbeddedRoute: ManagerRoute | undefined
   const dispose = () => {
     if (disposed) return
     disposed = true
+    detachEmbeddedBridge?.()
     unstage?.()
     root.unmount()
     marketplace.dispose()
@@ -71,11 +76,54 @@ export function installStandaloneManager(document: Document, model: ManagerModel
         />,
       )
     )
+    const view = document.defaultView
+    if (view !== null && view.parent !== null && view.parent !== view) {
+      const onFrameKeyDown = (event: KeyboardEvent) => {
+        if (event.key !== 'Escape' || event.defaultPrevented) return
+        if (
+          document.querySelector(
+            '.t-dialog__ctx, .t-popup__content, [role="alertdialog"], [role="listbox"], [role="menu"]',
+          )
+            !== null
+        ) {
+          return
+        }
+        view.parent.postMessage({ type: 'cordisx:manager-escape' }, '*')
+      }
+      const onFrameMessage = (event: MessageEvent) => {
+        if (event.source !== view.parent || options.navigationController === undefined) return
+        const payload = event.data as { readonly type?: unknown; readonly address?: unknown } | null
+        if (!payload || typeof payload !== 'object' || payload.type !== 'cordisx:manager-navigate') return
+        if (typeof payload.address !== 'string' || !isManagerDocumentAddress(payload.address)) return
+        const route: ManagerRoute = readManagerAddress(payload.address) ?? { kind: 'primary', page: 'plugins' }
+        if (route.kind === 'unavailable') return
+        try {
+          if (view.location.pathname + view.location.search !== payload.address) {
+            view.history.replaceState(null, '', payload.address)
+          }
+        } catch {
+          // Synthetic test documents may restrict history updates.
+        }
+        if (rootSeat.hidden) {
+          pendingEmbeddedRoute = route
+          return
+        }
+        flushSync(() => options.navigationController?.openRoute(route))
+      }
+      view.addEventListener('keydown', onFrameKeyDown)
+      view.addEventListener('message', onFrameMessage)
+      detachEmbeddedBridge = () => {
+        view.removeEventListener('keydown', onFrameKeyDown)
+        view.removeEventListener('message', onFrameMessage)
+      }
+    }
     if (startup !== undefined) {
       const navigation = options.navigationController!
       unstage = startup.stage(route => {
         const focusWasInStartup = Boolean(document.activeElement?.closest('[data-cordisx-manager-startup]'))
-        flushSync(() => navigation.openRoute(route))
+        const resolvedRoute = pendingEmbeddedRoute ?? route
+        pendingEmbeddedRoute = undefined
+        flushSync(() => navigation.openRoute(resolvedRoute))
         rootSeat.hidden = false
         if (focusWasInStartup) rootSeat.querySelector<HTMLElement>('.cxr-nav-destination[aria-current=page]')?.focus()
       })

@@ -103,6 +103,28 @@ An explicit provider/model request waits for its applicable requirements within
 the caller's time budget. Cancelling that request ends its wait without stopping
 shared preparation. See [progressive startup](progressive-startup.md).
 
+## Where is the CordisX entry in Codex Desktop, and what if it cannot open?
+
+Look in the **bottom-left navigation rail footer, immediately above the circular
+usage quota (`额度`) ring** (above your account avatar). Clicking the CordisX
+sphere icon opens the live CordisX Web Manager (`webOrigin`) in an in-app modal
+popup on any page—including **New chat** (`新聊天`), threads, and Settings—and
+keeps the embedded frame alive when closed (`Escape`, outside backdrop click, or
+`×`) so reopening is instant.
+
+If an upstream Codex Desktop UI change or local environment issue ever prevents
+the in-app button from appearing or opening, open the Web Manager directly in
+your browser instead:
+
+```bash
+cordisx status
+cordisx status codex default --json
+```
+
+Copy the reported `webOrigin` address and open `http://127.0.0.1:<port>/manager`
+(or `/manager/plugins`) in your browser, or run `cordisx web` /
+`cordisx manager open --profile default`.
+
 ## Will CordisX require another sign-in?
 
 The default launch opens an independent Codex window while retaining the
