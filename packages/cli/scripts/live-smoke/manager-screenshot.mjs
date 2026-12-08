@@ -286,7 +286,7 @@ export async function runManagerScreenshot({
       || channel.route.page !== 'settings'
       || channel.route.diagnostics !== 0
       || channel.page?.chrome !== 'standard'
-      || channel.page.icon !== 'host:layers'
+      || channel.page.icon !== 'host:hierarchy'
       || channel.page.diagnostics !== 0
       || channel.outlet?.available !== true
       || channel.outlet.mounted !== true
@@ -299,7 +299,7 @@ export async function runManagerScreenshot({
         'channel:create',
       ].includes(channel.outlet.activeRoute)
       || channel.navigationItem?.label !== channelNavigationTitle
-      || channel.navigationItem.icon !== 'host:layers'
+      || channel.navigationItem.icon !== 'host:hierarchy'
       || typeof channel.pageTitle !== 'string' || channel.pageTitle.trim() === ''
       || channel.mounted !== true
     ) {
