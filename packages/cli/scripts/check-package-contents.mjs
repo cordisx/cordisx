@@ -306,6 +306,7 @@ try {
       ...preservedRendererStyles.map(relative => `dist/src/${relative}`),
       'dist/skills/cordisx/SKILL.md',
       'dist/skills/cordisx/agents/openai.yaml',
+      'dist/skills/cordisx/references/control-plane.md',
       'dist/skills/cordisx-docs/SKILL.md',
       'dist/skills/cordisx-docs/agents/openai.yaml',
       'dist/skills/cordisx-docs/upstream.json',

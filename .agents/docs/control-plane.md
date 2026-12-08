@@ -1,6 +1,6 @@
 # Unified Agent Control Plane
 
-The Unified Agent Control Plane (`@cordisx/protocol/control-plane/v1`) provides one symmetrical, authenticated Host interface across local HTTP/JSON+SSE and the `cordisx` CLI for managing multi-runtime agent tasks, live runtime/model catalogs, model service providers, and profile plugins.
+The Unified Agent Control Plane ([`@cordisx/protocol/control-plane/v1`](https://github.com/cordisx/cordisx-protocol/blob/main/.agents/docs/control-plane/v1.md)) provides one symmetrical, authenticated Host interface across local HTTP/JSON+SSE and the `cordisx` CLI for managing multi-runtime agent tasks, paired SSH remote workspaces, live runtime/model catalogs, model service providers, and profile plugins.
 
 ## Control Plane versus execution transports
 
@@ -81,6 +81,51 @@ Every operation returns a versioned `control-plane/v1` envelope (`ok: true`) or 
   - Pre-dispatch validation failures (`invalid-request`, `task-not-found`, `turn-not-active`, `task-busy`) do not consume or poison the `operationId`, whereas uncertain post-dispatch transport failures retain a `409 reconciliation-required` fence so callers inspect task state rather than duplicating turns.
 - **Sending to idle or unloaded chats (`tasks.send`)**: Rejects with `409 task-busy` if a turn is already `in-progress`. When targeting an unloaded Codex thread (`connectionState: "resume-required"`), `ControlPlaneService` resumes the thread automatically before submitting the prompt.
 - **Steering active turns (`tasks.steer`)**: Injects guidance into an `in-progress` Codex turn using the native `expectedTurnId` guard. Callers may pass `--turn <turnId>` for exact-turn fencing or omit `--turn` to target the currently observed active turn; if the turn finishes or changes before native dispatch, `tasks.steer` rejects with `409 turn-not-active` or `409 turn-changed` and never falls back to starting a new turn. Runtimes without mid-turn steering (`claude-code`, `agy`, `dsh`, `aiden`) report `capabilities.steer: false` and return `400 unsupported-operation`.
+
+### CLI quickstart (`cordisx task` and `cordisx codex chats`)
+
+```bash
+cordisx task runtimes --json
+cordisx task create --runtime codex --model gpt-5.4 --effort high --fast true --cwd /path/to/repo --message "Inspect service-owner" --operation op_1 --json
+cordisx task create --runtime agy --cwd /path/to/repo --message "Audit UI layout" --json
+cordisx task create --runtime aiden --cwd /path/to/repo --message "Summarize changes" --json
+cordisx task list [--runtime <id>] [--cwd <path>] [--search <text>] --json
+cordisx task get <task-id|session-id> --json
+cordisx task send <task-id|session-id> --message "Run focused tests" --operation op_2 --json
+cordisx task steer <task-id|session-id> [--turn <turn-id>] --message "Keep files <= 1000 lines" --operation op_3 --json
+cordisx task interrupt <task-id|session-id> [--turn <turn-id>] --json
+cordisx task resume <task-id|session-id> --json
+cordisx task events [<task-id|session-id>] [--after <seq>] [--count <n>] --json
+
+# Codex-specific CLI aliases
+cordisx codex chats turn-status --session <session-id> [--turn <turn-id>] --json
+cordisx codex chats send --session <session-id> --message "Follow-up prompt" --operation op_4 --json
+cordisx codex chats steer --session <session-id> [--turn <turn-id>] --message "Revised instruction" --operation op_5 --json
+```
+
+## Paired remote SSH workspaces (`cordisx ssh-workspace`)
+
+Operators can pair remote POSIX directories over OpenSSH using pinned Ed25519 host and client public keys so Codex tasks run remotely through the profile's Control Plane:
+
+```bash
+cordisx ssh-workspace list [--app <id>] [--profile <id>] [--verify] [--json]
+cordisx ssh-workspace verify [--app <id>] [--profile <id>] [--id <id> | --label <label>] [--json]
+cordisx ssh-workspace add --label <name> --host <host> --user <user> --cwd <posix-path> \
+  --host-key "<ssh-ed25519 ...>" --client-public-key "<ssh-ed25519 ...>" \
+  [--port <22>] [--model-provider <openai>] [--agent-socket <path>] \
+  [--app <id>] [--profile <id>] [--json]
+cordisx ssh-workspace remove (--id <id> | --label <label>) [--app <id>] [--profile <id>] [--json]
+```
+
+Verification connects over OpenSSH with pinned keys, validates the remote directory and `codex app-server`, confirms `model_provider`, and queries available models. Once paired, create remote tasks via `cordisx task create --ssh-workspace <workspace-id> --message "..."` or `tasks.create({ sshWorkspaceId, ... })`. Disconnected or unreachable SSH workspaces are reported with `state: "unavailable"` in `runtimes.list` and rejected with `503 workspace-unavailable`.
+
+## Managed-service Host environment policy (`managedServiceOptions`)
+
+Host-owned launch policy for managed backend plugins is configured separately from plugin-declared config schemas so operators can enforce runtime telemetry rules without modifying or resigning signed plugin packages:
+
+- **Profile configuration (`<CORDISX_HOME>/config.json`)**: Under `apps.<appId>.profiles.<profileId>.managedServiceOptions.aiden.backgroundTrace`, set `false` to disable Aiden background request/response tracing (`AIDEN_X_LOCAL_GATEWAY_CLAUDE_TRACE=0`), or omit / set `true` to preserve Aiden's default tracing behavior. Apply profile config edits with `cordisx restart --mode service`.
+- **Environment override**: Set `CORDISX_AIDEN_BACKGROUND_TRACE=0` (or `false`) on the service environment to disable tracing immediately, or `CORDISX_AIDEN_BACKGROUND_TRACE=1` (or `true`) for zero-config rollback.
+- **Precedence and enforcement**: `CORDISX_AIDEN_BACKGROUND_TRACE` overrides `managedServiceOptions.aiden.backgroundTrace`, which defaults to `true`. When disabled, `enforceManagedServiceHostEnvironment` re-applies `AIDEN_X_LOCAL_GATEWAY_CLAUDE_TRACE=0` after plugin-declared environment variables are materialized.
 
 ## Convergence and legacy schema deprecation roadmap
 
