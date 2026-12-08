@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { parseAgySubcommand } from '../packages/cli/src/cli/agy-provider-command.js'
 import { HELP } from '../packages/cli/src/cli/help.js'
 import { CordisXCliParseError, parseCordisXCli } from '../packages/cli/src/cli/parse.js'
 
@@ -452,5 +453,62 @@ describe('parseCordisXCli', () => {
     expect(() => parseCordisXCli(['../codex'])).toThrow(
       'app must match [a-z0-9][a-z0-9._-]{0,63}',
     )
+  })
+
+  it('parses managed agy lifecycle, agy provider hot-switch, and agy mcp-serve commands', () => {
+    expect(parseCordisXCli(['start', 'agy', 'work', '--service', 'aiden', '--model', 'gpt-5.4', '--json']))
+      .toMatchObject({
+        action: 'start',
+        app: 'agy',
+        profile: 'work',
+        options: { service: 'aiden', model: 'gpt-5.4', json: true },
+      })
+    expect(parseCordisXCli(['status', 'agy', '--json'])).toMatchObject({
+      action: 'status',
+      app: 'agy',
+      options: { json: true },
+    })
+    expect(parseCordisXCli(['stop', 'agy', 'default', '--json'])).toMatchObject({
+      action: 'stop',
+      app: 'agy',
+      profile: 'default',
+      options: { json: true },
+    })
+    expect(parseCordisXCli(['restart', 'agy', 'default'])).toMatchObject({
+      action: 'restart',
+      app: 'agy',
+      profile: 'default',
+    })
+    expect(parseCordisXCli(['agy', 'work'])).toMatchObject({
+      action: 'start',
+      app: 'agy',
+      profile: 'work',
+    })
+    expect(parseAgySubcommand(['provider', 'get', '--profile', 'work', '--json'])).toEqual({
+      kind: 'provider-get',
+      profileId: 'work',
+      json: true,
+    })
+    expect(parseAgySubcommand(['provider', 'list'])).toEqual({
+      kind: 'provider-list',
+      profileId: 'default',
+      json: false,
+    })
+    expect(
+      parseAgySubcommand(['provider', 'set', '--service', 'fm-ark', '--model', 'glm-5.1', '--json']),
+    ).toEqual({
+      kind: 'provider-set',
+      profileId: 'default',
+      serviceId: 'fm-ark',
+      modelId: 'glm-5.1',
+      json: true,
+    })
+    expect(parseAgySubcommand(['mcp-serve', '--profile', 'default'])).toEqual({
+      kind: 'mcp-serve',
+      profileId: 'default',
+      json: false,
+    })
+    expect(() => parseAgySubcommand(['provider', 'set'])).toThrow('--service')
+    expect(() => parseAgySubcommand(['provider', 'get', '--service', 'aiden'])).toThrow('unknown cordisx agy option')
   })
 })

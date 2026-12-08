@@ -83,15 +83,21 @@ it('requires a known App version with enterprise gateway support', () => {
   expect(supportsAgyAppGatewayVersion('unknown')).toBe(false)
 })
 
-it('rejects an unrecognized App shell environment contract', () => {
-  const audited = [
+it('rejects an unrecognized App shell environment contract while accepting audited 2.15..2.38 digests', () => {
+  const audited236 = [
     'a6cd83287d7d1eaeab7af450e5af3eff960a2869e7eabd5ce1d8ce8459e87dcd',
     'bd08603ee9c210dd0eebb5e5eb2124522660f198b2e12f53a4fbd2c9763a6e44',
     '8d5c6ec4ff5c5f879a01b4275fc91c91fb5797ffa2f92af9c94ebda30c2da3f8',
   ]
-  expect(supportsAgyAppShellCaptureContract(audited)).toBe(true)
-  expect(supportsAgyAppShellCaptureContract([audited[0]!, 'changed', audited[2]!])).toBe(false)
-  expect(supportsAgyAppShellCaptureContract(audited.slice(0, 2))).toBe(false)
+  const audited238 = [
+    'a2b074868d01f1203cacce1dd351e7f4c0d5f991dbcedab58f03b9c5fdfd95bb',
+    'bd08603ee9c210dd0eebb5e5eb2124522660f198b2e12f53a4fbd2c9763a6e44',
+    '8d5c6ec4ff5c5f879a01b4275fc91c91fb5797ffa2f92af9c94ebda30c2da3f8',
+  ]
+  expect(supportsAgyAppShellCaptureContract(audited236)).toBe(true)
+  expect(supportsAgyAppShellCaptureContract(audited238)).toBe(true)
+  expect(supportsAgyAppShellCaptureContract([audited236[0]!, 'changed', audited236[2]!])).toBe(false)
+  expect(supportsAgyAppShellCaptureContract(audited236.slice(0, 2))).toBe(false)
 })
 
 it('allows an App gateway without a model catalog and refuses to alter a running App', async () => {

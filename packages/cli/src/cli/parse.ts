@@ -640,8 +640,8 @@ export function parseCordisXCli(argv: readonly string[]): CordisXCliInvocation {
         'DeepSeek Harness Desktop manages its model services in the App',
       )
     }
-    if (selectedApp === 'agy' && options.model !== undefined) {
-      throw new CordisXCliParseError('unsupported-option', 'Antigravity App selects its model in the App')
+    if (selectedApp === 'agy' && options.model !== undefined && options.service === undefined) {
+      throw new CordisXCliParseError('conflicting-options', '--model requires --service when launching Antigravity')
     }
     if (selectedApp !== 'agy' && (options.service === undefined) !== (options.model === undefined)) {
       throw new CordisXCliParseError('conflicting-options', '--service and --model must be selected together')

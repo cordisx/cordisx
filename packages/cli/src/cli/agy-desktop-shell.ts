@@ -173,9 +173,31 @@ export async function prepareAgyDesktopShell(
       'AGY_LLM_GATEWAY_API_KEY',
       'AGY_LLM_GATEWAY_WIRE_PROTOCOL',
       'AGY_LLM_GATEWAY_MODELS',
+      'AGY_LLM_GATEWAY_CA_CERT',
+      'SSL_CERT_FILE',
+      'NODE_EXTRA_CA_CERTS',
+      'ANTIGRAVITY_GEMINI_DIR',
     ]
   ) {
     if (env[name] !== undefined) merged[name] = env[name]
+  }
+  for (const proxyBypassKey of ['NO_PROXY', 'no_proxy'] as const) {
+    if (env[proxyBypassKey] !== undefined) {
+      const combined = [merged[proxyBypassKey] ?? '', env[proxyBypassKey]!]
+        .flatMap(raw => raw.split(','))
+        .map(item => item.trim())
+        .filter(Boolean)
+      const deduped: string[] = []
+      const seen = new Set<string>()
+      for (const host of combined) {
+        const lower = host.toLowerCase()
+        if (!seen.has(lower)) {
+          seen.add(lower)
+          deduped.push(host)
+        }
+      }
+      merged[proxyBypassKey] = deduped.join(',')
+    }
   }
   const originalShell = login?.SHELL || shell
   if (/[\r\n\0]/u.test(originalShell)) throw new Error('Invalid Antigravity login shell path')

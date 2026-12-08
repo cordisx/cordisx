@@ -26,6 +26,7 @@ question about CordisX, use the task routes below without performing adoption.
 ## Read Only What The Task Needs
 
 - Install, launch, select a profile, open the Codex Desktop bottom-left Web Manager modal (above `额度` / usage quota) or its direct browser `webOrigin` fallback (`cordisx status`), or manage the running instance: [Getting started](.agents/docs/getting-started.md).
+- Manage Antigravity Desktop (`cordisx start|status|restart|stop agy`), hot-switch multi-provider gateway routes (`cordisx agy provider`), or open CordisX inside Antigravity (native MCP App + CDP modal/switcher): [Managed Antigravity Desktop](.agents/docs/agy-managed-desktop.md).
 - Drive tasks (`create`, `send`, `steer`, `interrupt`, `resume`, `events`) across Codex, Claude Code, AGY, DSH, and Aiden, pair SSH workspaces, manage model-service providers/plugins via `/control-plane/v1`, or configure managed-service policy (`managedServiceOptions`): [Unified Agent Control Plane](.agents/docs/control-plane.md).
 - Diagnose a startup failure: [Startup Q&A](.agents/docs/startup-qa.md).
 - Configure a source or install an existing plugin: [Marketplace entry](https://raw.githubusercontent.com/cordisx/marketplace/main/llms.txt).

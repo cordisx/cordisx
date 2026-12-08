@@ -29,6 +29,7 @@ implementation of those contracts, not a second public specification.
 
 - [Export model services from the CLI](model-service-cli-export.md): portable service/model selection, private output, and target Manager import.
 - [Use native runtimes with CordisX model services](terminal-model-services.md): supported native clients, installation, launch-time service selection, and per-run instructions.
+- [Managed Antigravity Desktop](agy-managed-desktop.md): managed `agy` Desktop profile lifecycle, local multi-provider HTTPS gateway with live hot-switching, native MCP App (`CordisX`), and CDP modal/provider switcher.
 - [Unified Agent Control Plane](control-plane.md): symmetrical loopback HTTP/JSON+SSE and `cordisx task` / `cordisx codex chats send|steer` CLI across Codex and ACP runtimes, two-tier trust boundary, and legacy schema convergence roadmap.
 - [Supplemental Codex CLI and tools](codex-cli.md): session execution settings, explicit creation defaults, provider-aware operations and shared service management.
 - [Independent manager](independent-manager.md): local browser management, owner scope, lifecycle, and candidate limitations.

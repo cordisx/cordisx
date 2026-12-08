@@ -85,20 +85,27 @@ key or unknown model is rejected before the client starts.
 Antigravity CLI supports Gemini and OpenAI Chat Completions gateways; its ACP
 mode supports the Gemini protocol only. Gateway launches require CLI 1.2.15 or
 later, or 1.3.0 or later for ACP, an HTTPS endpoint and a compatible policy.
-The App requires version 2.15.0 or later. App mode accepts a service without a
-model: select the model inside Antigravity. An already-running App is not
-restarted. Administrator gateway policy takes precedence; conflicting policy
-prevents an explicitly selected service from starting.
+The App requires version 2.15.0 or later. Managed App profiles (`cordisx start | status | restart | stop agy [profile]`)
+pair with the background `service-owner`, run a profile-scoped local multi-provider
+HTTPS gateway (`cordisx/active` plus `<serviceId>/<modelId>`), support live
+hot-switching via `cordisx agy provider get|set|list`, and provide in-app
+CordisX Web Manager and provider-switcher entrypoints via both a native MCP App
+and loopback Electron CDP injection; see [Managed Antigravity Desktop](agy-managed-desktop.md).
+Legacy single-service launches remain available via `cordisx run agy -s SERVICE`.
+An already-running unmanaged App is never killed or restarted. Administrator gateway
+policy takes precedence; conflicting policy prevents an explicitly selected service
+from starting.
 
-For a selected App service, CordisX preserves the login-shell environment and
-pins the gateway after reading it so that older shell exports cannot override the
-selected service. `PATH` and proxy settings remain available to the App, and
-changes to the shell environment take effect on the next launch. CordisX also
-keeps a non-secret shell helper in its runtime directory while the App may need
-it. If the App's shell-environment contract cannot be verified, service
-selection fails before launch rather than silently using another gateway.
-This revision audits the shell integration shipped with Antigravity App 2.36.0;
-to use a selected service, other builds must contain the same audited integration.
+For a selected App service or managed profile gateway, CordisX preserves the
+login-shell environment and pins the gateway (along with local CA trust variables
+for managed loopback HTTPS gateways) after reading it so that older shell exports
+cannot override the selected service. `PATH` and proxy settings remain available
+to the App, and changes to the shell environment take effect on the next launch.
+CordisX also keeps a non-secret shell helper in its runtime directory while the
+App may need it. If the App's shell-environment contract cannot be verified,
+service selection fails before launch rather than silently using another gateway.
+This revision audits the shell integration shipped with Antigravity App 2.36.0
+through 2.38.0; other builds must contain a matching audited integration.
 
 DeepSeek Harness accepts the supported declared provider protocols through its
 `headless` and `acp` profiles, and an explicit `--patch` cannot override a

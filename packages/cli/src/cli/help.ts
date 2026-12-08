@@ -2,7 +2,8 @@ export const HELP = `Usage:
   cordisx [app] [profile] [--data shared|host-isolated] [options] [-- host-arguments...]
   cordisx start|status|logs|stop|restart [app] [profile] [options]
   cordisx start --mode cli [codex|claude-code|agy|dsh] [-s SERVICE -m MODEL] [-- client-arguments...]
-  cordisx start --mode app agy [--service SERVICE]
+  cordisx start --mode app agy [profile] [--service SERVICE] [--model MODEL]
+  cordisx agy provider <get|set|list> [--service SERVICE] [--model MODEL] [--profile <id>] [--json]
   cordisx start --mode app dsh
   cordisx app [check|update]
   cordisx app refresh-shortcut [app] [profile] [--previous] [--json]   Update or restore an existing macOS profile shortcut

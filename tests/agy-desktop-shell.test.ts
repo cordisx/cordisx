@@ -135,3 +135,46 @@ it.skipIf(process.platform === 'win32' || !existsSync('/bin/zsh'))(
     expect(env).not.toHaveProperty('AGY_LLM_GATEWAY_MODELS')
   },
 )
+
+it.skipIf(process.platform === 'win32' || !existsSync('/bin/zsh'))(
+  'preserves loopback CA trust variables and merges NO_PROXY across login-shell capture',
+  async () => {
+    await access('/bin/zsh')
+    const root = await mkdtemp(path.join(os.tmpdir(), 'cx-agy-shell-'))
+    roots.push(root)
+    await writeFile(
+      path.join(root, '.zshrc'),
+      [
+        'export SSL_CERT_FILE=/stale/cert.pem',
+        'export NODE_EXTRA_CA_CERTS=/stale/node-ca.pem',
+        'export NO_PROXY=corp.internal',
+      ].join('\n'),
+    )
+    const env = await prepareAgyDesktopShell(
+      {
+        HOME: root,
+        PATH: '/usr/bin:/bin',
+        SHELL: '/bin/zsh',
+        AGY_LLM_GATEWAY_URL: 'https://127.0.0.1:49999',
+        AGY_LLM_GATEWAY_API_KEY: 'LOCAL_GW_TOKEN',
+        AGY_LLM_GATEWAY_WIRE_PROTOCOL: 'openai',
+        AGY_LLM_GATEWAY_MODELS: 'cordisx/active,fm-ark/glm-5.1',
+        AGY_LLM_GATEWAY_CA_CERT: '/managed/ca.pem',
+        SSL_CERT_FILE: '/managed/ca-bundle.pem',
+        NODE_EXTRA_CA_CERTS: '/managed/ca.pem',
+        ANTIGRAVITY_GEMINI_DIR: '/managed/gemini',
+        NO_PROXY: 'localhost,127.0.0.1,::1',
+        no_proxy: 'localhost,127.0.0.1,::1',
+      },
+      root,
+      root,
+    )
+    expect(env.AGY_LLM_GATEWAY_CA_CERT).toBe('/managed/ca.pem')
+    expect(env.SSL_CERT_FILE).toBe('/managed/ca-bundle.pem')
+    expect(env.NODE_EXTRA_CA_CERTS).toBe('/managed/ca.pem')
+    expect(env.ANTIGRAVITY_GEMINI_DIR).toBe('/managed/gemini')
+    expect(env.NO_PROXY).toContain('corp.internal')
+    expect(env.NO_PROXY).toContain('127.0.0.1')
+    expect(env.NO_PROXY).toContain('localhost')
+  },
+)
