@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto'
 import { access, readFile } from 'node:fs/promises'
 import path from 'node:path'
 
-const CHANNEL_COMMIT = '5cf52ce9b59fdc1e6ad03067cf736c83c638f6d7'
+const CHANNEL_COMMIT = 'f00e66d6a45b598a44ece362d1d7171f57b22949'
 const CHANNEL_DEPENDENCY = `github:cordisx/plugin-channel#${CHANNEL_COMMIT}`
 
 export function enableInstalledChannel(config) {
