@@ -30,7 +30,11 @@ import type {
 import { ProviderFleet } from '../providers/fleet.js'
 import { acquireAcpOwner } from '../providers/local-acp-owner.js'
 import { retainedLocalAcpRuntimes } from '../providers/local-acp-retained.js'
-import { nativeAidenRuntime, nativeClaudeCodeRuntime } from '../providers/native-cli-acp-provider.js'
+import {
+  acquireNativeCliAcpOwner,
+  nativeAidenRuntime,
+  nativeClaudeCodeRuntime,
+} from '../providers/native-cli-acp-provider.js'
 import type { ServiceApprovalRegistry } from '../launcher/service-approval-registry.js'
 import type { ChannelMemoryModelConnection } from '../launcher/channel-user-memory-model.js'
 import { loadHomeConfig } from '../config/home-config.js'
@@ -174,7 +178,7 @@ export function createServiceCodexPlatform(input: {
   let localRuntimeConfigs: AnyLocalRuntimeConfig[] = []
   let retainedRuntimeScan: Promise<LocalPlatformRuntimeConfig[]> | undefined
   const approvalOwners = new Map<string, {
-    owner: Awaited<ReturnType<typeof acquireAcpOwner>>
+    release: () => Promise<void>
     detach: () => void
   }>()
   const managedOwners = new Map<string, {
@@ -505,24 +509,43 @@ export function createServiceCodexPlatform(input: {
       for (const [id, value] of approvalOwners) {
         if (localRuntimeConfigs.some(config => config.id === id)) continue
         value.detach()
-        await value.owner.release()
+        await value.release()
         approvalOwners.delete(id)
       }
       for (const local of localRuntimeConfigs) {
-        if (!input.approvalRegistry || local.kind !== 'local-acp' || approvalOwners.has(local.id)) continue
+        if (!input.approvalRegistry || approvalOwners.has(local.id)) continue
+        const env = { ...process.env, ...input.localRuntimeEnvironment }
+        const registry = input.approvalRegistry
+        if (local.kind === 'native-cli-acp') {
+          let lease: Awaited<ReturnType<typeof acquireNativeCliAcpOwner>> | undefined
+          try {
+            lease = await acquireNativeCliAcpOwner(local, env)
+            const approvals = lease.owner.approvals
+            const detach = lease.owner.setApprovalBridge(event => {
+              registry.observe(event, async value => approvals.answer(value))
+              const params = event.params && typeof event.params === 'object'
+                ? event.params as Record<string, unknown>
+                : undefined
+              if (
+                event.event === 'requested' && typeof event.reference === 'string'
+                && typeof params?.threadId === 'string' && !registry.hasPending(event.reference)
+              ) approvals.cancelRequest(params.threadId, event.reference)
+            })
+            approvalOwners.set(local.id, { release: lease.release, detach })
+          } catch {
+            await lease?.release()
+          }
+          continue
+        }
         let owner: Awaited<ReturnType<typeof acquireAcpOwner>> | undefined
         try {
           owner = await acquireAcpOwner(
             local.stateDirectory,
-            {
-              ...process.env,
-              ...input.localRuntimeEnvironment,
-            },
+            env,
             local.runtime
               ? { runtime: local.runtime, providerId: local.serviceId!, configPath: local.configPath! }
               : {},
           )
-          const registry = input.approvalRegistry
           const detach = owner.setApprovalBridge(event => {
             registry.observe(event, async value => owner!.runtime.approvals.answer(value))
             const params = event.params && typeof event.params === 'object'
@@ -533,7 +556,7 @@ export function createServiceCodexPlatform(input: {
               && typeof params?.threadId === 'string' && !registry.hasPending(event.reference)
             ) owner!.runtime.approvals.cancelRequest(params.threadId, event.reference)
           })
-          approvalOwners.set(local.id, { owner, detach })
+          approvalOwners.set(local.id, { release: owner.release, detach })
         } catch {
           // Other providers remain available; ACP requests fail closed until an owner can attach.
           await owner?.release()
@@ -931,9 +954,9 @@ export function createServiceCodexPlatform(input: {
       external?.close()
       await transition.catch(() => undefined)
       try {
-        for (const { detach, owner } of approvalOwners.values()) {
+        for (const { detach, release } of approvalOwners.values()) {
           detach()
-          await owner.release()
+          await release()
         }
         approvalOwners.clear()
         for (const { detach, owner } of managedOwners.values()) {

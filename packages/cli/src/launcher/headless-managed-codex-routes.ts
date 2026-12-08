@@ -63,7 +63,7 @@ export function createHeadlessManagedCodexRoutes(
   declaredProviders: readonly NativeModelProviderCatalogEntry[] | undefined,
 ) {
   const declaredIds = new Set((declaredProviders ?? []).map(provider => provider.providerId))
-  const leases = new Set<{ dispose(): void }>()
+  const leases = new Map<string, { dispose(): void }>()
   let closed = false
 
   return {
@@ -192,7 +192,28 @@ export function createHeadlessManagedCodexRoutes(
         throw new Error('MODEL_SERVICE_UNAVAILABLE')
       }
 
-      leases.add(connection)
+      const leaseKey = typeof params.threadId === 'string' && params.threadId
+        ? `thread:${params.threadId}`
+        : `provider:${providerId}`
+      const previous = leases.get(leaseKey)
+      if (previous) {
+        leases.delete(leaseKey)
+        try {
+          previous.dispose()
+        } catch {
+          // Ignore stale lease disposal errors on replacement.
+        }
+      } else if (leases.size >= 128) {
+        const oldestKey = leases.keys().next().value as string
+        const oldest = leases.get(oldestKey)
+        leases.delete(oldestKey)
+        try {
+          oldest?.dispose()
+        } catch {
+          // Ignore bounded eviction disposal errors.
+        }
+      }
+      leases.set(leaseKey, connection)
       const providerOverride: Record<string, unknown> = {
         name: service.title?.trim() || providerId,
         base_url: connection.baseUrl,
@@ -207,7 +228,7 @@ export function createHeadlessManagedCodexRoutes(
 
     close(): void {
       closed = true
-      for (const lease of leases) {
+      for (const lease of leases.values()) {
         try {
           lease.dispose()
         } catch {

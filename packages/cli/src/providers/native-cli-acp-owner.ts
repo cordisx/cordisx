@@ -5,6 +5,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { promisify } from 'node:util'
 import { AcpTransport } from '../launcher/acp-transport.js'
+import { ChannelAcpApprovals } from '../launcher/channel-acp-approvals.js'
 import {
   type PlatformContinuationAcpMcpHandle,
   startPlatformContinuationAcpMcp,
@@ -155,6 +156,7 @@ function extractTextChunk(notification: unknown): string | undefined {
 interface ActiveWorker {
   readonly transport: AcpTransport
   readonly canLoad: boolean
+  readonly tools: Map<string, Record<string, unknown>>
   readonly effortConfigId?: string
   readonly continuationMcp?: PlatformContinuationAcpMcpHandle
   activeTurnId?: string
@@ -162,10 +164,13 @@ interface ActiveWorker {
 }
 
 export class NativeCliAcpSharedOwner {
+  readonly approvals = new ChannelAcpApprovals()
   readonly sessions = new Map<string, StoredNativeCliSession>()
   private readonly workers = new Map<string, ActiveWorker>()
   private discoveryCache?: { expiresAt: number; promise: Promise<ParsedNativeCliModelCatalog> }
   private continuationBridge: AcpContinuationHistoryBridge | undefined
+  private approvalBridge: ((event: Record<string, unknown>) => void) | undefined
+  private readonly unsubscribeApprovals = this.approvals.subscribe(event => this.approvalBridge?.(event))
   private persistQueue: Promise<void> = Promise.resolve()
   private loaded = false
   private closed = false
@@ -254,6 +259,16 @@ export class NativeCliAcpSharedOwner {
     }
   }
 
+  setApprovalBridge(bridge: (event: Record<string, unknown>) => void): () => void {
+    if (this.approvalBridge) throw new Error('PLATFORM_APPROVAL_OWNER_ALREADY_ATTACHED')
+    this.approvalBridge = bridge
+    return () => {
+      if (this.approvalBridge !== bridge) return
+      this.approvals.cancelOutstanding()
+      this.approvalBridge = undefined
+    }
+  }
+
   async discover(): Promise<ParsedNativeCliModelCatalog> {
     if (this.closed) throw new Error('NATIVE_CLI_ACP_CLOSED')
     if (this.discoveryCache && this.discoveryCache.expiresAt > Date.now()) {
@@ -320,23 +335,45 @@ export class NativeCliAcpSharedOwner {
         env: this.env,
         handlers: {
           update: notification => {
+            const params = asObject(notification)
+            const live = this.workers.get(record.id)
+            if (!live?.activeTurnId || params.sessionId !== record.nativeId) return
+            const update = asObject(params.update)
+            if (
+              (update.sessionUpdate === 'tool_call' || update.sessionUpdate === 'tool_call_update')
+              && typeof update.toolCallId === 'string'
+            ) {
+              const previous = live.tools.get(update.toolCallId)
+              if (previous || live.tools.size < 256) {
+                live.tools.set(update.toolCallId, { ...previous, ...update })
+              }
+            }
+            if (
+              update.sessionUpdate === 'tool_call_update'
+              && typeof update.toolCallId === 'string'
+              && update.status
+              && update.status !== 'pending'
+            ) {
+              this.approvals.observed(record.id, live.activeTurnId, update.toolCallId)
+            }
             const chunk = extractTextChunk(notification)
             if (!chunk) return
-            const live = this.workers.get(record.id)
-            const turn = record.turns.find(item => item.id === live?.activeTurnId)
+            const turn = record.turns.find(item => item.id === live.activeTurnId)
             if (!turn) return
             turn.outputText = `${turn.outputText}${chunk}`.slice(0, 1_000_000)
             record.updatedAt = new Date().toISOString()
           },
-          permission: async request => {
-            const options = Array.isArray((request as { options?: unknown }).options)
-              ? (request as { options: unknown[] }).options.map(asObject)
-              : []
-            const allow = options.find(o => o.kind === 'allow_once' || o.kind === 'allow_always') ?? options[0]
-            if (allow && typeof allow.optionId === 'string') {
-              return { outcome: { outcome: 'selected', optionId: allow.optionId } }
+          permission: async (request, signal) => {
+            if (!this.approvalBridge) return { outcome: { outcome: 'cancelled' } }
+            const live = this.workers.get(record.id)
+            if (!live?.activeTurnId || request.sessionId !== record.nativeId) {
+              return { outcome: { outcome: 'cancelled' } }
             }
-            return { outcome: { outcome: 'cancelled' } }
+            const observed = live.tools.get(request.toolCall.toolCallId)
+            return await this.approvals.request(record.id, live.activeTurnId, {
+              ...request,
+              toolCall: { ...observed, ...request.toolCall },
+            }, signal)
           },
         },
         initializationTimeoutMs: 12_000,
@@ -391,6 +428,7 @@ export class NativeCliAcpSharedOwner {
       const worker: ActiveWorker = {
         transport,
         canLoad,
+        tools: new Map(),
         ...(parsed?.effortConfigId ? { effortConfigId: parsed.effortConfigId } : {}),
         ...(continuationMcp ? { continuationMcp } : {}),
       }
@@ -530,17 +568,22 @@ export class NativeCliAcpSharedOwner {
       prompt: promptBlocks,
     }).then(res => {
       if (worker.activeTurnId === turn.id) delete worker.activeTurnId
+      worker.tools.clear()
       const cancelled = worker.cancelled === true || asObject(res).stopReason === 'cancelled'
       turn.state = cancelled ? 'interrupted' : 'completed'
+      this.approvals.finishTurn(record.id, turn.id, false)
       record.updatedAt = new Date().toISOString()
       this.persist()
     }).catch(error => {
       if (worker.activeTurnId === turn.id) delete worker.activeTurnId
+      worker.tools.clear()
       if (worker.cancelled) {
         turn.state = 'interrupted'
+        this.approvals.finishTurn(record.id, turn.id, false)
       } else {
         turn.state = 'failed'
         turn.errorMessage = error instanceof Error ? error.message : String(error)
+        this.approvals.finishTurn(record.id, turn.id, true)
       }
       record.updatedAt = new Date().toISOString()
       this.persist()
@@ -561,6 +604,7 @@ export class NativeCliAcpSharedOwner {
       if (worker.activeTurnId === turnId) delete worker.activeTurnId
     }
     activeTurn.state = 'interrupted'
+    this.approvals.finishTurn(record.id, turnId, false)
     record.updatedAt = new Date().toISOString()
     this.persist()
     return true
@@ -568,6 +612,9 @@ export class NativeCliAcpSharedOwner {
 
   async close(): Promise<void> {
     this.closed = true
+    this.approvalBridge = undefined
+    this.unsubscribeApprovals()
+    this.approvals.dispose()
     const active = [...this.workers.values()]
     this.workers.clear()
     await Promise.all(active.map(async w => {
