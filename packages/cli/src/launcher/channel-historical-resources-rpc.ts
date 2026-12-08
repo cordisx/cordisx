@@ -15,6 +15,7 @@ export async function channelHistoricalResourcesRpc(input: Record<string, unknow
       authorize: () => void,
       range?: { offset: number; length: number },
       signal?: AbortSignal,
+      onProgress?: () => void,
     ): Promise<unknown>
     accounts(): readonly { ref: ChannelTenantRef; state: string }[]
   }
@@ -83,13 +84,18 @@ export async function channelHistoricalResourcesRpc(input: Record<string, unknow
   if (!current.readMessage || !current.historicalResource) {
     return { status: 'unavailable', code: 'HISTORICAL_RESOURCE_UNAVAILABLE' }
   }
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const progress = () => {
+    authorize()
+    timer?.refresh()
+  }
   const work = async () => {
     let candidate: string | undefined = source.messageId
     const seen = new Set<string>()
     for (let depth = 0; candidate && depth < 16 && !seen.has(candidate); depth += 1) {
       seen.add(candidate)
       const result = await current.readMessage!(source, candidate)
-      authorize()
+      progress()
       if (result.status !== 'ok') return result
       if (candidate === input.messageId) {
         const resource = await current.historicalResource!(
@@ -101,6 +107,7 @@ export async function channelHistoricalResourcesRpc(input: Record<string, unknow
           authorize,
           range,
           controller.signal,
+          progress,
         )
         authorize()
         return resource
@@ -109,7 +116,6 @@ export async function channelHistoricalResourcesRpc(input: Record<string, unknow
     }
     return { status: 'rejected', code: 'CHANNEL_MESSAGE_NOT_IN_REPLY_CHAIN' }
   }
-  let timer: ReturnType<typeof setTimeout> | undefined
   try {
     return await Promise.race([
       work(),
@@ -118,7 +124,7 @@ export async function channelHistoricalResourcesRpc(input: Record<string, unknow
           expired = true
           controller.abort()
           reject(new Error('HISTORICAL_RESOURCE_TIMEOUT'))
-        }, 2500)
+        }, 75_000)
       }),
     ])
   } finally {

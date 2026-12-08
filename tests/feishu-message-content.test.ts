@@ -206,7 +206,7 @@ describe('unified Feishu message content', () => {
       const result = feishuMessageContent(message, event, resources, {
         resourceClient: { get: () => new Promise(() => {}) },
       })
-      await vi.advanceTimersByTimeAsync(2501)
+      await vi.advanceTimersByTimeAsync(60_001)
       expect(JSON.stringify(await result)).toContain('unavailable')
       expect(ingest).not.toHaveBeenCalled()
     } finally {

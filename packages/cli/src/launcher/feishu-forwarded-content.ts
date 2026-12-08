@@ -37,7 +37,7 @@ export async function feishuForwardedContent(
     const response = await Promise.race([
       client.get({ path: { message_id: message.messageId } }),
       new Promise<undefined>(resolve => {
-        timer = setTimeout(() => resolve(undefined), 2500)
+        timer = setTimeout(() => resolve(undefined), 15_000)
       }),
     ])
     if (!response || response.code !== 0) return unavailable

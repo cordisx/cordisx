@@ -139,6 +139,9 @@ export interface PluginManagementRpcServer {
 
 /** Manager observation waits are bounded by the owning renderer session, not the ordinary RPC deadline. */
 function managementRpcDeadline(operation: PluginManagementRpcOperation): number {
+  // Historical downloads have an inactivity deadline in the Channel owner.
+  // Do not cut off a transfer that is still making progress at the RPC layer.
+  if (operation.kind === 'channel' && operation.operation === 'resource-refetch') return Infinity
   if (
     operation.kind === 'owner-adapter'
     && (operation.action === 'lifecycle' || operation.action === 'management' || operation.action === 'artifact')
@@ -641,7 +644,9 @@ export async function requestPluginManagementRpc(
     const deadline = options.timeoutMs === undefined || !Number.isFinite(options.timeoutMs)
       ? normalDeadline
       : Math.max(1, Math.min(normalDeadline, options.timeoutMs))
-    const timer = setTimeout(() => socket.destroy(new Error('plugin management request timed out')), deadline)
+    const timer = Number.isFinite(deadline)
+      ? setTimeout(() => socket.destroy(new Error('plugin management request timed out')), deadline)
+      : undefined
     const abort = () => socket.destroy(new Error('MANAGER_SESSION_REVOKED'))
     options.signal?.addEventListener('abort', abort, { once: true })
     if (options.signal?.aborted) abort()
@@ -700,6 +705,9 @@ export async function requestNamespacedManagementRpc(
   return requestManagementMailbox({
     directory: managementMailboxPath(managementMailboxRoot(paths), endpoint.mailboxId),
     token: endpoint.token,
+    ...(operation.kind === 'channel' && operation.operation === 'resource-refetch'
+      ? { timeoutMs: Infinity }
+      : {}),
     value: {
       version: 1,
       requestId: `management-${randomBytes(12).toString('hex')}`,

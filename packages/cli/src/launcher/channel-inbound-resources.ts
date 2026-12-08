@@ -41,7 +41,6 @@ export type ChannelInboundResourceStatus = {
 export class ChannelInboundResources {
   private readonly outbound = new Map<string, { attachment: string; target: string }>()
   private disposed = false
-  private totalBytes = 0
   private readonly active = new Set<Readable>()
   private readonly handles = new Set<string>()
   private readonly expiredHandles = new Map<string, { scope: string; expiredAt: number }>()
@@ -80,9 +79,8 @@ export class ChannelInboundResources {
       ? 'binary'
       : undefined
     if (!format) throw new Error('RESOURCE_OUTBOUND_FORMAT_UNSUPPORTED')
-    const bytes = await boundedResourceBytes(entry.file, entry.size)
     const token = `media:${randomUUID()}`
-    const media = validateOutboundMedia({
+    const metadata = {
       type: format === 'opus'
         ? 'audio'
         : format === 'mp4'
@@ -93,11 +91,15 @@ export class ChannelInboundResources {
       handle: token,
       format,
       size: entry.size,
-      sha256: createHash('sha256').update(bytes).digest('hex'),
+      sha256: '0'.repeat(64),
       ...(format === 'pdf' || format === 'mp4' || format === 'binary'
         ? { filename: entry.name ?? (format === 'binary' ? 'attachment.bin' : `attachment.${format}`) }
         : {}),
-    })
+    }
+    // Validate outbound limits before allocating an inbound file in memory.
+    validateOutboundMedia(metadata)
+    const bytes = await boundedResourceBytes(entry.file, entry.size)
+    const media = validateOutboundMedia({ ...metadata, sha256: createHash('sha256').update(bytes).digest('hex') })
     this.outbound.set(token, { attachment: handle, target: threadScope(target) })
     return media
   }
@@ -171,7 +173,6 @@ export class ChannelInboundResources {
       if (entries.get(current.attachment.handle) === entry && this.handles.has(current.attachment.handle)) {
         entries.delete(current.attachment.handle)
         this.handles.delete(current.attachment.handle)
-        this.totalBytes -= entry.size
         await rm(entry.file, { force: true })
       }
       return { state: 'unavailable' }
@@ -184,15 +185,18 @@ export class ChannelInboundResources {
     kind: string,
     name?: string,
     resourceKey = '',
+    onProgress?: () => void,
   ): Promise<ChannelContentBlock> {
     if (this.disposed || this.active.size >= 4 || this.handles.size >= 128) {
       stream.destroy()
       throw new Error('RESOURCE_CAPACITY_UNAVAILABLE')
     }
     this.active.add(stream)
-    const timeout = setTimeout(() => stream.destroy(new Error('RESOURCE_TIMEOUT')), 30_000)
+    // A stalled transfer still times out, but a progressing transfer has no
+    // fixed total download deadline or ordinary-file size limit.
+    const timeout = setTimeout(() => stream.destroy(new Error('RESOURCE_TIMEOUT')), 60_000)
     timeout.unref()
-    const maximum = kind === 'image' ? 10_000_000 : 30_000_000
+    const maximum = kind === 'image' ? 10_000_000 : Infinity
     const handle = resourceHandle(event, resourceKey)
     const existing = entries.get(handle)
     if (existing && existing.expires > Date.now()) {
@@ -215,17 +219,16 @@ export class ChannelInboundResources {
       throw error
     })
     let size = 0
-    let reserved = 0
     let header = Buffer.alloc(0)
     try {
       for await (const chunk of stream) {
         const bytes = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk)
         size += bytes.length
-        if (size > maximum || this.totalBytes + bytes.length > 100_000_000 || this.disposed) {
+        if (size > maximum || this.disposed) {
           throw new Error('RESOURCE_TOO_LARGE')
         }
-        this.totalBytes += bytes.length
-        reserved += bytes.length
+        timeout.refresh()
+        onProgress?.()
         if (header.length < 64) header = Buffer.concat([header, bytes.subarray(0, 64 - header.length)])
         await output.writeFile(bytes)
       }
@@ -269,7 +272,6 @@ export class ChannelInboundResources {
       }
     } catch (error) {
       stream.destroy()
-      this.totalBytes -= reserved
       await rm(file, { force: true })
       throw error
     } finally {
@@ -289,7 +291,6 @@ export class ChannelInboundResources {
         }
         entries.delete(handle)
         this.handles.delete(handle)
-        this.totalBytes -= entry.size
         await rm(entry.file, { force: true })
       }
     }
