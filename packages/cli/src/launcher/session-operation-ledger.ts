@@ -43,7 +43,8 @@ export class SessionOperationLedger {
       entry.settled = true
       if (
         this.store && value.reason === 'operation-storage-unavailable'
-        || (kind === 'send' || kind === 'fresh-send' || kind === 'create' && args.kind === 'native')
+        || (kind === 'send' || kind === 'fresh-send' || kind === 'turn-control'
+          || kind === 'create' && args.kind === 'native')
           && (value.status === 'rejected' || value.status === 'unavailable') && value.dispatch === 'not-dispatched'
       ) {
         this.operations.delete(key)

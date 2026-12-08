@@ -115,6 +115,7 @@ export class SessionNativeOperations {
       undefined,
       undefined,
       allowObservedTurns ? (thread, turn) => events.turnStatus(thread, turn) : undefined,
+      storage ? { root: storage.root, namespace: `${storage.namespace}-turns` } : undefined,
     )
   }
 

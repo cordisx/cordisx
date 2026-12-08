@@ -311,7 +311,7 @@ export class SessionOperationStore {
     }
     // Only an explicit, trusted not-dispatched result can be revoked for retry.
     if (
-      (kind === 'send' || kind === 'fresh-send' || kind === 'create' && args.kind === 'native')
+      (kind === 'send' || kind === 'fresh-send' || kind === 'turn-control' || kind === 'create' && args.kind === 'native')
       && (result.status === 'rejected' || result.status === 'unavailable')
       && result.dispatch === 'not-dispatched'
     ) {
@@ -336,7 +336,9 @@ export class SessionOperationStore {
     }
     const status = result.status === 'rejected'
       ? 'rejected'
-      : ['accepted', 'started', 'submitted', 'interrupted', 'observed'].includes(String(result.status))
+      : ['accepted', 'started', 'submitted', 'interrupted', 'already-completed', 'observed'].includes(
+          String(result.status),
+        )
       ? 'accepted'
       : 'unknown'
     const target = result.sessionId ?? object(object(result.value).thread).id

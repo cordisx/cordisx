@@ -896,7 +896,7 @@ export async function prepareNativeSubmissionBootstrap(
           channelModelSelection: (input, metadata) =>
             completeOptions.channel?.('task-model-select', input, metadata) ?? Promise.resolve(undefined),
           sessionExecutionGuard: async (a, m) => completeOptions.chatSettingsGuard?.('session-start-execution', a, m),
-          ...sessionTurnAuthority(delegated, completeOptions),
+          ...sessionTurnAuthority(delegated, completeOptions, clientScope),
           ...nativeSessions.desktop,
           channelCodexSessionTools: channelAgentCodexComposition({
             home: completeOptions.managedCatalog,

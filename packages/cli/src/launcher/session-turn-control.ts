@@ -1,14 +1,14 @@
 import { observeDelegatedTarget } from './delegated-send-diagnostics.js'
-import { createHash } from 'node:crypto'
 import { NativeExactTurnControl } from './native-turn-interrupt.js'
 import { codexTurn } from './agent-bridge-codex-history.js'
 import type { NativeBridgeMethod } from './native-submission-control-server.js'
+import { SessionOperationLedger } from './session-operation-ledger.js'
+import { sessionOperationStorage } from './session-operation-store.js'
 
 type Native = { nativeRequest(method: NativeBridgeMethod, params: Readonly<Record<string, unknown>>): Promise<unknown> }
 type Action = 'steer' | 'interrupt'
 type EffectCheck = () => Promise<boolean>
 type Result = Readonly<Record<string, unknown>>
-type RecordOfOperation = { readonly fingerprint: string; readonly result: Promise<Result> }
 type Guard = (operation: string, args: Record<string, unknown>, metadata?: unknown) => Promise<unknown | undefined>
 
 const object = (value: unknown): Record<string, unknown> | undefined =>
@@ -22,7 +22,7 @@ const active = (status: unknown): boolean => status === 'inProgress' || status =
 
 /** A launch-scoped, exact-turn capability. It never resumes a target or falls back to a new turn. */
 export class SessionTurnControl {
-  private readonly operations = new Map<string, RecordOfOperation>()
+  private readonly operations: SessionOperationLedger
   private readonly interrupt: NativeExactTurnControl
 
   constructor(
@@ -33,7 +33,9 @@ export class SessionTurnControl {
       threadId: string,
       turnId?: string,
     ) => { turnId: string; status: string } | undefined,
+    storage?: { root: string; namespace: string },
   ) {
+    this.operations = new SessionOperationLedger(storage)
     this.interrupt = new NativeExactTurnControl(native, pause, attempts, observedTurn)
   }
 
@@ -155,17 +157,13 @@ export class SessionTurnControl {
       ...(typeof args.message === 'string' ? { message: args.message } : {}),
       sourceSessionId,
     }
-    const fingerprint = createHash('sha256').update(JSON.stringify(request)).digest('hex')
-    const prior = this.operations.get(args.operationId)
-    if (prior) {
-      if (prior.fingerprint !== fingerprint) return { status: 'rejected', reason: 'operation-id-conflict' }
-      return { ...await prior.result, repeated: true }
-    }
-    // Retain the result for this launch, including uncertain outcomes, so a
-    // repeated operation cannot silently submit the same input again.
-    const result = this.perform(request, beforeEffect)
-    this.operations.set(args.operationId, { fingerprint, result })
-    return await result
+    return await this.operations.once(
+      'turn-control',
+      request,
+      sourceSessionId,
+      markDispatch => this.perform(request, beforeEffect, markDispatch),
+      true,
+    )
   }
 
   private async perform(
@@ -178,6 +176,7 @@ export class SessionTurnControl {
       readonly sourceSessionId: string
     },
     beforeEffect: EffectCheck,
+    markDispatch: () => Promise<void>,
   ): Promise<Result> {
     const base = {
       runtime: 'codex',
@@ -189,15 +188,18 @@ export class SessionTurnControl {
     const state = await this.status({ runtime: 'codex', sessionId: input.sessionId })
     if (state.status !== 'active' || state.turnId !== input.turnId) {
       return state.status === 'unavailable'
-        ? { ...base, status: 'unavailable', reason: 'turn-state-unavailable' }
-        : { ...base, status: 'rejected', reason: 'turn-changed' }
+        ? { ...base, status: 'unavailable', reason: 'turn-state-unavailable', dispatch: 'not-dispatched' }
+        : { ...base, status: 'rejected', reason: 'turn-changed', dispatch: 'not-dispatched' }
     }
     try {
-      if (!await beforeEffect()) return { ...base, status: 'rejected', reason: 'session-turn-authority-changed' }
+      if (!await beforeEffect()) {
+        return { ...base, status: 'rejected', reason: 'session-turn-authority-changed', dispatch: 'not-dispatched' }
+      }
     } catch {
-      return { ...base, status: 'rejected', reason: 'session-turn-authority-unavailable' }
+      return { ...base, status: 'rejected', reason: 'session-turn-authority-unavailable', dispatch: 'not-dispatched' }
     }
     if (input.action === 'interrupt') {
+      await markDispatch()
       try {
         const result = await this.interrupt.interruptExact(input.sessionId, input.turnId, beforeEffect)
         if (result === 'interrupted') return { ...base, status: 'interrupted' }
@@ -215,6 +217,7 @@ export class SessionTurnControl {
       sessionId: input.sourceSessionId,
       operationId: input.operationId,
     })
+    await markDispatch()
     try {
       const result = object(
         await this.native.nativeRequest('turn/steer', {
@@ -245,11 +248,13 @@ export class SessionTurnControl {
 export function sessionTurnAuthority(
   native: Native,
   options: { readonly channel?: unknown; readonly chatSettingsGuard?: Guard },
+  scope?: { homeDir: string; profileId: string; appId?: string },
 ) {
+  const storage = sessionOperationStorage(scope, 'turn-control')
   return {
     ...(options.channel !== undefined && options.chatSettingsGuard === undefined
       ? {}
-      : { sessionTurns: new SessionTurnControl(native) }),
+      : { sessionTurns: new SessionTurnControl(native, undefined, undefined, undefined, storage) }),
     sessionTurnGuard: async (args: Record<string, unknown>, metadata?: unknown) =>
       options.chatSettingsGuard
         ? await options.chatSettingsGuard('session-turn-control', args, metadata)
