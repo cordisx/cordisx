@@ -10,6 +10,7 @@ import {
   ManagerBrowseSearch,
   type ManagerBrowseSearchKind,
 } from '../renderer/manager/components/ManagerBrowseSearch.js'
+import { PluginsViewSwitch } from '../renderer/manager/components/PluginsViewSwitch.js'
 import { StandaloneNavigation, standaloneRailOnly } from '../renderer/manager/components/StandaloneNavigation.js'
 import { useManagerRouter } from '../renderer/manager/hooks/useManagerRouter.js'
 import type { ManagerRoute } from '../renderer/manager/model/routes.js'
@@ -95,7 +96,22 @@ function StartingManager({ document, state, reportRoute }: {
       ? skeleton
       : (
         <section className="cxr-page cxr-browse-page" data-manager-starting-page={browsePage}>
-          <ManagerBrowseSearch kind={browsePage} locale={locale} value="" disabled onChange={() => {}} />
+          <ManagerBrowseSearch
+            kind={browsePage}
+            locale={locale}
+            value=""
+            disabled
+            onChange={() => {}}
+            trailing={browsePage === 'plugins' || browsePage === 'marketplace'
+              ? (
+                <PluginsViewSwitch
+                  view={browsePage === 'marketplace' ? 'marketplace' : 'installed'}
+                  locale={locale}
+                  router={router}
+                />
+              )
+              : undefined}
+          />
           <ManagerBrowseResults className="cxr-list">{skeleton}</ManagerBrowseResults>
         </section>
       )

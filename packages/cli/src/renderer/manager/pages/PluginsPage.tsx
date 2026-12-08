@@ -5,7 +5,8 @@ import { IconButton } from '../../host-ui/IconButton.js'
 import { ActionGroup } from '../../host-ui/ActionGroup.js'
 import { MoreMenu } from '../../host-ui/MoreMenu.js'
 import { ManagerBrowseSearch } from '../components/ManagerBrowseSearch.js'
-import type { ManagerModel, ManagerPluginSnapshot, ManagerSnapshot } from '../../manager.js'
+import { PluginsViewSwitch } from '../components/PluginsViewSwitch.js'
+import type { ManagerModel, ManagerSnapshot } from '../../manager.js'
 import { managerCopy, productLocale } from '../../ui-copy.js'
 import { PluginIdentityIcon } from '../components/PluginIdentityIcon.js'
 import type { ManagerRouter } from '../model/routes.js'
@@ -60,14 +61,7 @@ export function PluginsPage(
         locale={snapshot.localization.locale}
         value={query}
         onChange={setQuery}
-        actions={
-          <IconButton
-            icon="marketplace"
-            label={zh ? '插件商店' : 'Plugin Store'}
-            description={zh ? '浏览和安装插件' : 'Browse and install plugins'}
-            onClick={() => router.navigate({ kind: 'primary', page: 'marketplace' })}
-          />
-        }
+        trailing={<PluginsViewSwitch view="installed" locale={snapshot.localization.locale} router={router} />}
       />
 
       <ManagerBrowseResults className="cxr-list cxr-plugins-results" role="list" data-installed-plugin-results="true">

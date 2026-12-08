@@ -110,16 +110,17 @@ it('consolidates bottom rail utilities into one Settings entry while preserving 
     expect(settingsBtn.getAttribute('aria-current')).toBe('page')
     expect(settingsBtn.querySelector('[data-host-icon-key="settings"]')).not.toBeNull()
 
-    // Unified Settings nav keeps Model Services and Plugin Store as single entries, groups Plugins + Store together,
-    // and excludes app/about leakage.
+    // Unified Settings nav merges Installed Plugins + Plugin Store into one single Plugins entry,
+    // keeps Model Services as a single entry, and excludes app/about leakage.
     const settingsPanel = dom.window.document.querySelector('.cxr-standalone-settings')!
     expect(settingsPanel).not.toBeNull()
     expect(settingsPanel.querySelector('.cxr-nav-title')?.textContent).toBe('设置')
     expect(settingsPanel.textContent).toContain('模型服务')
     expect(settingsPanel.textContent).not.toContain('全部模型服务')
     expect(settingsPanel.textContent).not.toContain('执行配置与审批')
-    expect(settingsPanel.textContent).toContain('插件管理')
-    expect(settingsPanel.textContent).toContain('插件商店')
+    expect(settingsPanel.textContent).toContain('插件')
+    expect(settingsPanel.textContent).not.toContain('插件管理')
+    expect(settingsPanel.textContent).not.toContain('插件商店')
     expect(settingsPanel.textContent).not.toContain('全部插件')
     expect(settingsPanel.textContent).not.toContain('商店来源')
     expect(settingsPanel.textContent).toContain('通知规则')
@@ -131,13 +132,12 @@ it('consolidates bottom rail utilities into one Settings entry while preserving 
     expect(pluginGroup).not.toBeNull()
     expect(
       [...pluginGroup.querySelectorAll<HTMLButtonElement>('.cxr-nav-destination')].map(b => b.getAttribute('data-tab')),
-    ).toEqual(['plugins', 'marketplace'])
+    ).toEqual(['plugins'])
 
     const navTabs = [...settingsPanel.querySelectorAll<HTMLButtonElement>('.cxr-nav-destination')]
     expect(navTabs.map(b => b.getAttribute('data-tab')).filter(Boolean)).toEqual([
       'model-services',
       'plugins',
-      'marketplace',
       'notification-rules',
       'extension-points',
       'routes',
@@ -165,8 +165,8 @@ it('consolidates bottom rail utilities into one Settings entry while preserving 
     // Clicking destinations inside Settings routes directly to the original Host routes.
     await act(async () => settingsPanel.querySelector<HTMLButtonElement>('[data-tab="model-services"]')!.click())
     expect(navigate).toHaveBeenLastCalledWith({ kind: 'primary', page: 'model-services' })
-    await act(async () => settingsPanel.querySelector<HTMLButtonElement>('[data-tab="marketplace"]')!.click())
-    expect(navigate).toHaveBeenLastCalledWith({ kind: 'primary', page: 'marketplace' })
+    await act(async () => settingsPanel.querySelector<HTMLButtonElement>('[data-tab="plugins"]')!.click())
+    expect(navigate).toHaveBeenLastCalledWith({ kind: 'primary', page: 'plugins' })
     await act(async () => settingsPanel.querySelector<HTMLButtonElement>('[data-tab="notification-rules"]')!.click())
     expect(navigate).toHaveBeenLastCalledWith({ kind: 'notification-rules' })
 
@@ -222,6 +222,40 @@ it('consolidates bottom rail utilities into one Settings entry while preserving 
     expect(dom.window.document.querySelector('[aria-label="设置"]')?.getAttribute('aria-current')).toBe('page')
     expect(dom.window.document.querySelector('[data-tab="notification-rules"]')?.getAttribute('aria-current'))
       .toBe('page')
+
+    // Marketplace routes keep the unified Plugins Settings entry active, and Desktop pane mode expands the app rail on app pages.
+    const storeRouter = { ...router, route: { kind: 'primary', page: 'marketplace' } as const }
+    await act(async () =>
+      root.render(
+        <StandaloneNavigation
+          surface="pane"
+          snapshot={snapshot}
+          router={storeRouter}
+          filters={filters}
+          onFiltersChange={onFiltersChange}
+        />,
+      )
+    )
+    expect(dom.window.document.querySelector('[data-tab="plugins"]')?.getAttribute('aria-current')).toBe('page')
+    expect(dom.window.document.querySelector('.cxr-standalone-navigation')?.getAttribute('data-rail-expanded'))
+      .toBeNull()
+
+    const paneAppRouter = { ...router, route: { kind: 'manager-content', id: one.id, reference: one.route } as const }
+    await act(async () =>
+      root.render(
+        <StandaloneNavigation
+          surface="pane"
+          snapshot={snapshot}
+          router={paneAppRouter}
+          filters={filters}
+          onFiltersChange={onFiltersChange}
+        />,
+      )
+    )
+    expect(dom.window.document.querySelector('.cxr-standalone-navigation')?.getAttribute('data-rail-expanded'))
+      .toBe('true')
+    expect(dom.window.document.querySelector('[data-application-id="first:page"] .cxr-application-label')?.textContent)
+      .toBe('first:page')
 
     // About remains rail-only.
     const aboutRouter = { ...router, route: { kind: 'primary', page: 'about' } as const }
@@ -458,12 +492,14 @@ it('unifies standalone header inset, static icon seat, and action sizing across 
   )
   expect(standaloneCss).toContain('--cx-page-inset: var(--cx-column-inset, 12px);')
   expect(standaloneCss).toContain('--cx-content-inset: var(--cx-page-inset);')
-  expect(standaloneCss).toContain('.cxr-standalone-layer .cxr-content {\n  scrollbar-gutter: auto;\n}')
-  expect(standaloneCss).toContain('.cxr-standalone-layer .cxr-header')
+  expect(standaloneCss).toContain(
+    '.cxr-standalone-layer .cxr-content,\n.cxr-backdrop .cxr-content {\n  scrollbar-gutter: auto;\n}',
+  )
+  expect(standaloneCss).toContain(':is(.cxr-standalone-layer, .cxr-backdrop) .cxr-header')
   expect(standaloneCss).toContain('.cxr-header:has(> .cxr-header-seat[data-leading-group="true"])')
   expect(standaloneCss).toContain('padding: var(--cx-header-padding-block, 10px) var(--cx-column-inset, 12px);')
   expect(standaloneCss).toContain(
-    '.cxr-standalone-layer\n  .cxr-header\n  > .cxr-header-seat:not(:has(> button, > .t-button))',
+    '.cxr-standalone-settings\n  .cxr-header\n  > .cxr-header-seat:not(:has(> button, > .t-button))',
   )
   expect(contentCss).toContain('.cxr-content:has(> .cxmp-management, > .cxms-transfer-page-host)')
   expect(contentCss).toContain('.cxr-titlebar-actions .cxr-ui-icon-action')

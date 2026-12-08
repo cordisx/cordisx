@@ -6,13 +6,14 @@ import { managerCopy, productLocale } from '../../ui-copy.js'
 export type ManagerBrowseSearchKind = 'plugins' | 'model-services' | 'marketplace' | 'extension-points' | 'routes'
 
 /** The same Host search toolbar is used before and after a Manager connects. */
-export function ManagerBrowseSearch({ kind, locale, value, onChange, disabled, actions }: {
+export function ManagerBrowseSearch({ kind, locale, value, onChange, disabled, actions, trailing }: {
   readonly kind: ManagerBrowseSearchKind
   readonly locale: string
   readonly value: string
   readonly onChange: (value: string) => void
   readonly disabled?: boolean
   readonly actions?: ReactNode
+  readonly trailing?: ReactNode
 }) {
   const field = kind === 'plugins'
     ? {
@@ -48,6 +49,7 @@ export function ManagerBrowseSearch({ kind, locale, value, onChange, disabled, a
       onChange={onChange}
       disabled={disabled}
       actions={actions}
+      trailing={trailing}
     />
   )
 }

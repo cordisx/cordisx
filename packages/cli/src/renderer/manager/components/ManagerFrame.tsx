@@ -44,8 +44,8 @@ export function ManagerFrame({
     >
       <section
         className={surface === 'pane' ? 'cxr-pane-shell' : 'cxr-dialog'}
-        data-standalone-application={standaloneMode && standaloneApplication ? 'true' : undefined}
-        data-standalone-nav-collapsed={standaloneMode && !standaloneApplication && standaloneNavigationCollapsed
+        data-standalone-application={surface === 'modal' && standaloneApplication ? 'true' : undefined}
+        data-standalone-nav-collapsed={surface === 'modal' && !standaloneApplication && standaloneNavigationCollapsed
           ? 'true'
           : undefined}
         role={surface === 'modal' && !standaloneMode ? 'dialog' : undefined}

@@ -243,18 +243,20 @@ export function ManagerColumnHeader({
   leading,
   leadingGroup = false,
   heading,
+  headingClassName = 'cxr-heading',
   actions,
 }: {
   readonly surface?: 'pane' | 'modal'
   readonly leading: ReactNode
   readonly leadingGroup?: boolean
   readonly heading: ReactNode
+  readonly headingClassName?: 'cxr-heading' | 'cxr-column-heading'
   readonly actions?: ReactNode
 }) {
   return (
     <header className="cxr-header" data-manager-surface={surface}>
       <span className="cxr-header-seat" data-leading-group={leadingGroup ? 'true' : undefined}>{leading}</span>
-      <div className="cxr-heading">{heading}</div>
+      <div className={headingClassName}>{heading}</div>
       {actions === undefined ? null : <div className="cxr-titlebar-actions">{actions}</div>}
     </header>
   )
@@ -340,7 +342,7 @@ export function ManagerHeader({
     ? <HostBrandIcon icon={contributionIcon} />
     : <BrandMark />
   const expandLabel = managerCopy(snapshot.localization.locale, 'manager.nav.expand')
-  const showExpandNavigation = standaloneMode && navigationCollapsed && onExpandNavigation !== undefined
+  const showExpandNavigation = navigationCollapsed && onExpandNavigation !== undefined
   const expandButton = showExpandNavigation
     ? (
       <button

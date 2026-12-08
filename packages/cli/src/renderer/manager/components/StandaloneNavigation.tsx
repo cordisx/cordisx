@@ -48,11 +48,12 @@ function rememberableSettingsRoute(route: ManagerRoute): ManagerRoute {
   return page === 'about' ? { kind: 'primary', page: 'model-services' } : { kind: 'primary', page }
 }
 
-/** Standalone navigation uses Host-owned chrome, contributed app rail entries, and one unified Settings entry. */
+/** Unified navigation using Host-owned chrome, contributed app rail entries, and one bottom-left Settings entry. */
 export function StandaloneNavigation({
   snapshot,
   router,
   onSelect,
+  surface = 'standalone',
   filters = { officialOnly: false, certifiedOnly: false },
   onFiltersChange = () => {},
   navigationCollapsed = false,
@@ -62,6 +63,7 @@ export function StandaloneNavigation({
   readonly snapshot: ManagerSnapshot
   readonly router: ManagerRouter
   readonly onSelect?: (route: ManagerRoute) => void
+  readonly surface?: 'standalone' | 'pane' | 'modal'
   readonly filters?: StandaloneMarketplaceFilters
   readonly onFiltersChange?: (filters: StandaloneMarketplaceFilters) => void
   readonly navigationCollapsed?: boolean
@@ -138,11 +140,17 @@ export function StandaloneNavigation({
     }
   }
   const settingsLabel = zh ? '设置' : 'Settings'
+  const aboutLabel = managerCopy(locale, 'manager.nav.about')
+  const railExpanded = surface === 'pane' && (!inSettings || (!compact && navigationCollapsed))
   return (
-    <div className="cxr-standalone-navigation">
+    <div
+      className="cxr-standalone-navigation"
+      data-navigation-surface={surface}
+      data-rail-expanded={railExpanded ? 'true' : undefined}
+    >
       <nav
         ref={rail}
-        className="cxr-application-rail"
+        className={railExpanded ? 'cxr-application-rail cxr-nav' : 'cxr-application-rail'}
         aria-label={zh ? '应用' : 'Applications'}
         onKeyDown={event => {
           if (!['ArrowUp', 'ArrowDown', 'Home', 'End'].includes(event.key)) return
@@ -163,8 +171,9 @@ export function StandaloneNavigation({
         <button
           type="button"
           className="cxr-application-action cxr-application-brand"
-          aria-label={managerCopy(locale, 'manager.nav.about')}
-          title={managerCopy(locale, 'manager.nav.about')}
+          data-tab="about"
+          aria-label={aboutLabel}
+          title={aboutLabel}
           {...(about ? { 'aria-current': 'page' as const } : {})}
           onClick={() => {
             setMobileOpen(false)
@@ -172,6 +181,7 @@ export function StandaloneNavigation({
           }}
         >
           <BrandMark />
+          {railExpanded ? <span className="cxr-application-label">CordisX</span> : null}
         </button>
         <div className="cxr-application-list">
           {items.map(item => (
@@ -188,10 +198,12 @@ export function StandaloneNavigation({
                 : item.title)}
               disabled={item.disabled}
               data-application-id={item.id}
+              data-settings-navigation-item={item.id}
               {...(application?.id === item.id ? { 'aria-current': 'page' as const } : {})}
               onClick={() => openApplication(item)}
             >
               <HostBrandIcon icon={item.icon} state={application?.id === item.id ? 'active' : 'default'} />
+              {railExpanded ? <span className="cxr-application-label">{item.title}</span> : null}
               {item.permissionReview ? <span className="cxr-application-review" aria-hidden="true" /> : null}
             </button>
           ))}
@@ -209,6 +221,7 @@ export function StandaloneNavigation({
             onClick={event => openSettings(event.currentTarget)}
           >
             <HostIcon token="settings" state={inSettings ? 'active' : 'default'} />
+            {railExpanded ? <span className="cxr-application-label">{settingsLabel}</span> : null}
           </button>
         </div>
       </nav>
@@ -227,6 +240,7 @@ export function StandaloneNavigation({
               route={router.route}
               filters={filters}
               onFiltersChange={onFiltersChange}
+              headingClassName={surface === 'standalone' ? 'cxr-heading' : 'cxr-column-heading'}
               {...(!compact && onCollapseNavigation !== undefined ? { onCollapse: onCollapseNavigation } : {})}
               onSelect={route => {
                 setMobileOpen(false)

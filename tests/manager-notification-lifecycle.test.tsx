@@ -74,20 +74,21 @@ describe('Manager-owned notification surfaces', () => {
         <ManagerApp model={managerModel()} marketplace={marketplace()} triggerSeat={seat} />,
       )
       await fixture.click('[data-cordisx-manager-trigger]')
-      await fixture.click('[data-tab="notifications"]')
+      await fixture.click('[data-tab="notification-rules"]')
       expect(fixture.document.querySelector('[data-cordisx-manager-modal] [data-notification-rules-page]'))
         .not.toBeNull()
       expect(fixture.document.querySelector('[data-notification-rules-page]')?.textContent)
         .toContain('No muted notifications')
       expect(fixture.document.querySelector('dialog.cxn-rules')).toBeNull()
-      expect(fixture.document.querySelector('[data-tab="notifications"]')?.getAttribute('aria-current')).toBe('page')
+      expect(fixture.document.querySelector('[data-tab="notification-rules"]')?.getAttribute('aria-current'))
+        .toBe('page')
 
       await fixture.click('.cxr-header [aria-label="Back"]')
       expect(fixture.document.querySelector('[data-notification-rules-page]')).toBeNull()
       expect(fixture.document.querySelector('[data-unified-plugins-page="true"]')).not.toBeNull()
 
       await act(async () => {
-        fixture.document.querySelector<HTMLElement>('[data-tab="notifications"]')!.click()
+        fixture.document.querySelector<HTMLElement>('[data-tab="notification-rules"]')!.click()
         await Promise.resolve()
       })
       await fixture.click('.cxr-header [aria-label="Close CordisX Manager"]')
@@ -137,7 +138,7 @@ describe('Manager-owned notification surfaces', () => {
         />,
       )
       await fixture.click('[data-cordisx-manager-trigger]')
-      await fixture.click('[data-tab="marketplace"]')
+      await fixture.click('[data-plugins-view="marketplace"]')
       await fixture.click('[data-marketplace-plugin="example"] [aria-label="Install"]')
       expect(pending[0]?.signal.aborted).toBe(false)
 

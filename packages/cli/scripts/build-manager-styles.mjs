@@ -9,7 +9,7 @@ const root = fileURLToPath(new URL('../', import.meta.url))
 export async function buildManagerStyles(output = path.join(root, 'dist/assets/manager/manager-host.css')) {
   const result = await build({
     stdin: {
-      contents: `export { REACT_MANAGER_STYLES } from './src/renderer/manager/styles.ts';
+      contents: `export { REACT_MANAGER_CORE_STYLES } from './src/renderer/manager/styles.ts';
 export { SHARED_REACT_STYLES } from './src/renderer/react-runtime.ts';
 export { EMPTY_STATE_ILLUSTRATION_STYLES, EMPTY_STATE_STYLES } from './src/renderer/host-ui/empty-state-styles.ts';
 export { HOST_TDESIGN_REACT_STYLES } from './src/renderer/host-ui/tdesign-styles.ts';
@@ -27,7 +27,7 @@ export { PERMISSION_AUTHORIZATION_STYLES } from './src/renderer/permission-autho
   })
   const moduleUrl = `data:text/javascript;base64,${Buffer.from(result.outputFiles[0].contents).toString('base64')}`
   const {
-    REACT_MANAGER_STYLES,
+    REACT_MANAGER_CORE_STYLES,
     SHARED_REACT_STYLES,
     EMPTY_STATE_ILLUSTRATION_STYLES,
     EMPTY_STATE_STYLES,
@@ -35,7 +35,7 @@ export { PERMISSION_AUTHORIZATION_STYLES } from './src/renderer/permission-autho
     PERMISSION_AUTHORIZATION_STYLES,
   } = await import(moduleUrl)
   if (
-    typeof REACT_MANAGER_STYLES !== 'string' || typeof SHARED_REACT_STYLES !== 'string'
+    typeof REACT_MANAGER_CORE_STYLES !== 'string' || typeof SHARED_REACT_STYLES !== 'string'
     || typeof EMPTY_STATE_ILLUSTRATION_STYLES !== 'string'
     || typeof EMPTY_STATE_STYLES !== 'string' || typeof HOST_TDESIGN_REACT_STYLES !== 'string'
     || typeof PERMISSION_AUTHORIZATION_STYLES !== 'string'
@@ -55,7 +55,7 @@ export { PERMISSION_AUTHORIZATION_STYLES } from './src/renderer/permission-autho
     output,
     [
       SHARED_REACT_STYLES,
-      REACT_MANAGER_STYLES,
+      REACT_MANAGER_CORE_STYLES,
       pageHeaderActions,
       EMPTY_STATE_ILLUSTRATION_STYLES,
       EMPTY_STATE_STYLES,

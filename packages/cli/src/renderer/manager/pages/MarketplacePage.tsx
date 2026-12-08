@@ -2,6 +2,7 @@ import { ManagerBrowseResults } from '../components/ManagerBrowseResults.js'
 import { EmptyState } from '../../host-ui/EmptyState.js'
 import { managerCopy } from '../../ui-copy.js'
 import { ManagerBrowseSearch } from '../components/ManagerBrowseSearch.js'
+import { PluginsViewSwitch } from '../components/PluginsViewSwitch.js'
 import { useMemo, useState } from 'react'
 import type { PluginManagementSnapshot } from '../../../management/contracts.js'
 import type { MarketplaceModel } from '../../marketplace.js'
@@ -196,16 +197,9 @@ export function MarketplacePage(
               description={copy.sourcesDescription}
               onClick={() => router.navigate({ kind: 'marketplace-sources' })}
             />
-            <IconButton
-              icon="plugins"
-              label={productLocale(snapshot.localization.locale) === 'zh-CN' ? '插件管理' : 'Installed plugins'}
-              description={productLocale(snapshot.localization.locale) === 'zh-CN'
-                ? '管理已安装插件'
-                : 'Manage installed plugins'}
-              onClick={() => router.navigate({ kind: 'primary', page: 'plugins' })}
-            />
           </>
         }
+        trailing={<PluginsViewSwitch view="marketplace" locale={snapshot.localization.locale} router={router} />}
       />
       <ManagerBrowseResults className="cxr-marketplace-grid" role="list">
         {results.map(result => {

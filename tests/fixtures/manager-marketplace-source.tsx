@@ -301,12 +301,15 @@ export async function openMarketplacePermissionSearch() {
 }
 
 export async function openCollectionSearch() {
-  await openSearchRoute({ kind: 'primary', page: 'about' })
+  await openSearchRoute({ kind: 'notification-rules' })
+  const content = document.querySelector('.cxr-content')!
+  const hiddenChildren = [...content.children] as HTMLElement[]
+  for (const child of hiddenChildren) child.hidden = true
   const container = document.createElement('div')
   if (document.querySelector('.cxr-root[data-manager-surface="pane"]')) {
     container.className = 'cxr-manager-content-panel'
   }
-  document.querySelector('.cxr-content')!.append(container)
+  content.append(container)
   const host = mountManagerCollectionHost(container, {
     document,
     owner: 'fixture',
@@ -359,6 +362,7 @@ export async function openCollectionSearch() {
   return () => {
     host.dispose()
     container.remove()
+    for (const child of hiddenChildren) child.hidden = false
   }
 }
 

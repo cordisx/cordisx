@@ -11,6 +11,7 @@ import managerCollectionCss from './manager-collection.css?inline'
 import managerBrowseCss from './manager-browse.css?inline'
 import managerSessionReviewCss from './manager-session-review.css?inline'
 import managerCompactShellCss from './manager-compact-shell.css?inline'
+import managerStandaloneCss from './manager-standalone.css?inline'
 import searchCss from '../host-ui/search.css?inline'
 import actionGroupCss from '../host-ui/action-group.css?inline'
 import accountIdentityCss from '../host-ui/account-identity.css?inline'
@@ -27,7 +28,7 @@ const scopedTDesignReactCss = tdesignReactCss.replace(
 
 // Keep responsibility modules in the original cascade order, including the
 // compact shell overrides after collection styles and before embedded Host styles.
-export const REACT_MANAGER_STYLES = [
+export const REACT_MANAGER_CORE_STYLES = [
   scopedTDesignReactCss,
   HOST_ICON_16PX_CSS,
   searchCss,
@@ -50,3 +51,5 @@ export const REACT_MANAGER_STYLES = [
   HOST_FORM_REACT_STYLES,
   HOST_COLLECTION_STYLES,
 ].join('\n')
+
+export const REACT_MANAGER_STYLES = `${REACT_MANAGER_CORE_STYLES}\n${managerStandaloneCss}`

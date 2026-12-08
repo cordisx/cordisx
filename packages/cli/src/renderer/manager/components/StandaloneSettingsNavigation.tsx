@@ -13,6 +13,7 @@ export function StandaloneSettingsNavigation({
   onSelect,
   onCollapse,
   collapseLabel,
+  headingClassName = 'cxr-heading',
 }: {
   readonly locale: string
   readonly route: ManagerRoute
@@ -21,6 +22,7 @@ export function StandaloneSettingsNavigation({
   readonly onSelect: (route: ManagerRoute) => void
   readonly onCollapse?: () => void
   readonly collapseLabel?: string
+  readonly headingClassName?: 'cxr-heading' | 'cxr-column-heading'
 }) {
   const navigation = useRef<HTMLElement>(null)
   const zh = locale.toLowerCase().startsWith('zh')
@@ -30,8 +32,7 @@ export function StandaloneSettingsNavigation({
       modelsGroup: '模型',
       modelServices: '模型服务',
       pluginsGroup: '插件',
-      pluginsManage: '插件管理',
-      marketplace: '插件商店',
+      plugins: '插件',
       notificationsGroup: '通知',
       notificationRules: '通知规则',
       manageGroup: '管理',
@@ -41,8 +42,7 @@ export function StandaloneSettingsNavigation({
       modelsGroup: 'Models',
       modelServices: 'Model services',
       pluginsGroup: 'Plugins',
-      pluginsManage: 'Installed plugins',
-      marketplace: 'Plugin Store',
+      plugins: 'Plugins',
       notificationsGroup: 'Notifications',
       notificationRules: 'Notification rules',
       manageGroup: 'Manage',
@@ -115,6 +115,7 @@ export function StandaloneSettingsNavigation({
       <ManagerColumnHeader
         leading={<HostIcon token="settings" />}
         heading={<h1 className="cxr-nav-title">{copy.title}</h1>}
+        headingClassName={headingClassName}
         actions={onCollapse === undefined
           ? undefined
           : (
@@ -147,19 +148,11 @@ export function StandaloneSettingsNavigation({
           <div className="cxr-nav-group-label">{copy.pluginsGroup}</div>
           {item({
             key: 'plugins',
-            label: copy.pluginsManage,
+            label: copy.plugins,
             icon: 'plugins',
             dataTab: 'plugins',
-            active: pluginsActive ? 'current' : undefined,
+            active: pluginsActive || marketplaceActive ? 'current' : undefined,
             onClick: () => onSelect({ kind: 'primary', page: 'plugins' }),
-          })}
-          {item({
-            key: 'marketplace',
-            label: copy.marketplace,
-            icon: 'marketplace',
-            dataTab: 'marketplace',
-            active: marketplaceActive ? 'current' : undefined,
-            onClick: () => onSelect({ kind: 'primary', page: 'marketplace' }),
           })}
         </div>
 
