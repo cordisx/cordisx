@@ -1,8 +1,10 @@
-import { createHash } from 'node:crypto'
-import { open } from 'node:fs/promises'
+import { createHash, randomUUID } from 'node:crypto'
+import { chmod, mkdir, open, rename, rm, writeFile } from 'node:fs/promises'
 import { constants } from 'node:fs'
 import path from 'node:path'
 import type { LocalCodexProviderConfig } from './contracts.js'
+
+export const SSH_WORKSPACES_FILENAME = 'ssh-workspaces.v1.json'
 
 export interface SshWorkspace {
   readonly host: string
@@ -12,6 +14,43 @@ export interface SshWorkspace {
   readonly clientPublicKey: string
   readonly agentSocket?: string
   readonly cwd: string
+}
+
+export interface SshWorkspaceEntry {
+  readonly label: string
+  readonly host: string
+  readonly port: number
+  readonly user: string
+  readonly hostKey: string
+  readonly clientPublicKey: string
+  readonly agentSocket?: string
+  readonly cwd: string
+  readonly modelProvider: string
+}
+
+export interface SshWorkspacesFile {
+  readonly version: 1
+  readonly workspaces: readonly SshWorkspaceEntry[]
+}
+
+export function sshWorkspacesPath(directory: string): string {
+  return path.join(directory, SSH_WORKSPACES_FILENAME)
+}
+
+export function toSshWorkspaceEntry(config: LocalCodexProviderConfig): SshWorkspaceEntry {
+  const remote = config.remoteWorkspace
+  if (!remote) throw invalid()
+  return {
+    label: config.displayName,
+    host: remote.host,
+    port: remote.port,
+    user: remote.user,
+    hostKey: remote.hostKey,
+    clientPublicKey: remote.clientPublicKey,
+    ...(remote.agentSocket ? { agentSocket: remote.agentSocket } : {}),
+    cwd: remote.cwd,
+    modelProvider: config.sourceProviderId,
+  }
 }
 
 const invalid = () => new Error('Invalid Host SSH workspace configuration')
@@ -86,7 +125,7 @@ export function parseSshWorkspaces(raw: unknown, directory: string): LocalCodexP
 
 /** Read only the operator-owned profile file. Renderer and plugin requests cannot supply connection parameters. */
 export async function readSshWorkspaces(directory: string): Promise<LocalCodexProviderConfig[]> {
-  const file = await open(path.join(directory, 'ssh-workspaces.v1.json'), constants.O_RDONLY | constants.O_NOFOLLOW)
+  const file = await open(sshWorkspacesPath(directory), constants.O_RDONLY | constants.O_NOFOLLOW)
     .catch((error: NodeJS.ErrnoException) => {
       if (error.code !== 'ENOENT') throw error
     })
@@ -101,4 +140,30 @@ export async function readSshWorkspaces(directory: string): Promise<LocalCodexPr
   } finally {
     await file.close()
   }
+}
+
+/** Validate and atomically write the operator-owned SSH workspaces configuration with owner-only permissions. */
+export async function writeSshWorkspaces(
+  directory: string,
+  raw: SshWorkspacesFile,
+): Promise<LocalCodexProviderConfig[]> {
+  const parsed = parseSshWorkspaces(raw, directory)
+  const canonical: SshWorkspacesFile = {
+    version: 1,
+    workspaces: parsed.map(toSshWorkspaceEntry),
+  }
+  const serialized = `${JSON.stringify(canonical, null, 2)}\n`
+  if (Buffer.byteLength(serialized, 'utf8') > 65536) throw invalid()
+  await mkdir(directory, { recursive: true, mode: 0o700 })
+  const target = sshWorkspacesPath(directory)
+  const temp = path.join(directory, `.${SSH_WORKSPACES_FILENAME}.${randomUUID()}.tmp`)
+  try {
+    await writeFile(temp, serialized, { flag: 'wx', mode: 0o600 })
+    await chmod(temp, 0o600)
+    await rename(temp, target)
+  } catch (error) {
+    await rm(temp, { force: true }).catch(() => undefined)
+    throw error
+  }
+  return parsed
 }

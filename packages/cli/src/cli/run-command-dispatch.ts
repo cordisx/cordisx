@@ -129,6 +129,11 @@ export async function prepareCliCommand(
     await runSkillsCommand(argv.slice(1), runtime)
     return
   }
+  if (argv[0] === 'ssh-workspace') {
+    const { runSshWorkspaceCommand } = await import('./ssh-workspace-command.js')
+    await runSshWorkspaceCommand(argv.slice(1), runtime)
+    return
+  }
   if (argv[0] === 'service-owner') {
     const { runServiceOwner } = await import('./service-owner.js')
     await runServiceOwner(runtime)

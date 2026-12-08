@@ -1,6 +1,10 @@
 import { SessionExecutionNotDispatched } from '../launcher/headless-session-policy-fence.js'
 import { nativeImageSupport } from '../providers/model-image-support.js'
-import { ServiceSshWorkspaces } from './service-ssh-workspaces.js'
+import {
+  ServiceSshWorkspaces,
+  type ServiceSshWorkspacesOptions,
+  type SshWorkspacesSnapshot,
+} from './service-ssh-workspaces.js'
 import { serviceRuntimeModelCatalog } from './service-runtime-model-catalog.js'
 import { createHash } from 'node:crypto'
 import path from 'node:path'
@@ -134,15 +138,17 @@ export function createServiceCodexPlatform(input: {
   readonly webContinuation?: ReturnType<typeof import('./headless-web-continuation.js').headlessWebContinuation>
   readonly continuationOwner?: import('./service-continuation-source-owner.js').ServiceContinuationSourceOwner
   readonly continuation?: ServicePlatformContinuationAuthority
+  readonly sshWorkspaces?: ServiceSshWorkspacesOptions
 }): CordisXPlatformAdapter & {
   close(): Promise<void>
+  sshWorkspaceStatuses(): SshWorkspacesSnapshot
   readonly reviewedExecution?: import('../session-execution-review.js').SessionExecutionReviewer
   readonly webContinuation?: import('./service-reviewed-continuation.js').ServiceWebContinuation
   readonly continuation?: ServiceCodexPlatformContinuationFacade
 } {
   let fleet: ProviderFleet | undefined
   let providerIds = ''
-  const paired = new ServiceSshWorkspaces(input.stateDirectory, input.localRuntimeEnvironment)
+  const paired = new ServiceSshWorkspaces(input.stateDirectory, input.localRuntimeEnvironment, input.sshWorkspaces)
   let fleetInstance: string | undefined
   let localRuntimeRegistered = false
   let localRuntimeConfigs: LocalPlatformRuntimeConfig[] = []
@@ -809,6 +815,7 @@ export function createServiceCodexPlatform(input: {
         }),
       }
       : {}),
+    sshWorkspaceStatuses: () => paired.statuses(),
     close: async () => {
       closed = true
       external?.close()

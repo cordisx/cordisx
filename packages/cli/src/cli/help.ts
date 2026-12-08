@@ -20,6 +20,7 @@ export const HELP = `Usage:
   cordisx cli [runtime] [options] [-- client-arguments...]
   cordisx plugin <command> [options]
   cordisx source <command> [options]
+  cordisx ssh-workspace <list|verify|add|remove> [options]
   cordisx adapter [status|install|use|pin|unpin|revoke|prune]
 
 Restart scope (selected App and profile):
