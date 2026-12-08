@@ -134,7 +134,7 @@ export function parseServiceTaskRequest(kind: unknown, value: unknown): ServiceT
     }
   }
   if (kind === undefined || kind === 'list') {
-    only(input, ['providerIds', 'cwd', 'searchTerm', 'cursor', 'limit'])
+    only(input, ['providerIds', 'cwd', 'searchTerm', 'cursor', 'limit', 'includeArchived', 'includePinned'])
     if (
       input.providerIds !== undefined && (!Array.isArray(input.providerIds) || input.providerIds.length > 32
         || input.providerIds.some(id => !provider(id)) || new Set(input.providerIds).size !== input.providerIds.length)
@@ -149,6 +149,10 @@ export function parseServiceTaskRequest(kind: unknown, value: unknown): ServiceT
     if (
       input.limit !== undefined
       && (!Number.isInteger(input.limit) || Number(input.limit) < 1 || Number(input.limit) > 500)
+    ) invalid()
+    if (
+      input.includeArchived !== undefined && typeof input.includeArchived !== 'boolean'
+      || input.includePinned !== undefined && typeof input.includePinned !== 'boolean'
     ) invalid()
     const list = input as CordisXTasksListInput
     return {
@@ -190,7 +194,7 @@ export function parseServiceTaskRequest(kind: unknown, value: unknown): ServiceT
     only(
       input,
       kind === 'read'
-        ? ['session']
+        ? ['session', 'limit', 'beforeCursor']
         : kind === 'submit'
         ? ['session', 'message', 'files']
         : kind === 'control-task'
@@ -207,7 +211,23 @@ export function parseServiceTaskRequest(kind: unknown, value: unknown): ServiceT
     )
     const ref = session(input.session)
     const requested = { providerId: ref.providerId, session: ref }
-    if (kind === 'read') return { kind, capability: 'tasks.content.read', input: { session: ref }, requested }
+    if (kind === 'read') {
+      if (
+        input.limit !== undefined
+        && (!Number.isInteger(input.limit) || Number(input.limit) < 1 || Number(input.limit) > 200)
+      ) return invalid()
+      if (input.beforeCursor !== undefined && !text(input.beforeCursor, 512)) return invalid()
+      return {
+        kind,
+        capability: 'tasks.content.read',
+        input: {
+          session: ref,
+          ...(input.limit === undefined ? {} : { limit: Number(input.limit) }),
+          ...(input.beforeCursor === undefined ? {} : { beforeCursor: input.beforeCursor as string }),
+        },
+        requested,
+      }
+    }
     if (kind === 'control-task') {
       if (input.action === 'rename-v1') {
         if (!isRenameSession(input)) return invalid()
@@ -426,7 +446,7 @@ export async function executeServiceTaskRequest(input: {
         },
       }
   }
-  const target = await platform.readTask({ session: request.input.session })
+  const target = await platform.readTask(request.kind === 'read' ? request.input : { session: request.input.session })
   if (
     !target.ok || !current() || target.value.ref.providerId !== request.input.session.providerId
     || target.value.ref.remoteSessionId !== request.input.session.remoteSessionId

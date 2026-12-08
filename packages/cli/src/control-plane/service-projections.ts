@@ -164,8 +164,8 @@ export async function resolveControlPlaneTaskReference(
   }
 
   const platform = deps.platform
-  if (platform && lookup.runtimeId !== 'aiden') {
-    const page = await platform.listTasks({ limit: 200 })
+  if (platform) {
+    const page = await platform.listTasks({ searchTerm: sessionId, includeArchived: true, limit: 50 })
     if (page.ok) {
       for (const item of page.value.sessions) {
         const itemRuntime = inferRuntimeId(item.ref.providerId, item.runtimeId)
@@ -215,9 +215,12 @@ export async function resolveControlPlaneTaskReference(
 
 export function inferRuntimeId(providerId: string, declaredRuntimeId?: string): ControlPlaneRuntimeIdV1 {
   if (isControlPlaneRuntimeId(declaredRuntimeId)) return declaredRuntimeId
-  if (providerId === 'acp-aiden') return 'aiden'
-  if (providerId === 'agy-local' || providerId.startsWith('acp-agy-')) return 'agy'
-  if (providerId.startsWith('acp-claude-code-')) return 'claude-code'
+  if (providerId === 'acp-aiden' || providerId === 'aiden-local') return 'aiden'
+  if (providerId === 'agy-local' || providerId === 'agy' || providerId.startsWith('acp-agy-')) return 'agy'
+  if (
+    providerId === 'claude-code-local' || providerId === 'claude-code'
+    || providerId.startsWith('acp-claude-code-')
+  ) return 'claude-code'
   if (providerId.startsWith('acp-dsh-')) return 'dsh'
   return 'codex'
 }

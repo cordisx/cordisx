@@ -228,6 +228,23 @@ export interface CordisXRuntimeModelCatalog {
 
 export type CordisXSessionState = 'active' | 'archived' | 'deleted' | 'unknown'
 
+export type CordisXLocalRuntimeId = 'codex' | 'agy' | 'claude-code' | 'aiden' | 'dsh' | 'codex-ssh'
+
+export interface CordisXNativeGroupSummary {
+  readonly id: string
+  readonly name: string
+  readonly runtime: string
+  readonly position?: number
+}
+
+export interface CordisXNativeProjectSummary {
+  readonly id: string
+  readonly name: string
+  readonly rootPath?: string
+  readonly pinned?: boolean
+  readonly position?: number
+}
+
 export interface CordisXSessionSummary {
   /** Current runtime-projected setting, when known for this model and session. */
   readonly reasoningEffort?: string
@@ -239,13 +256,23 @@ export interface CordisXSessionSummary {
   readonly ref: CordisXPlatformSessionRef
   readonly hostId: string
   /** Runtime identity remains available even when its model service is offline or removed. */
+  readonly runtime?: string
   readonly runtimeId?: string
   readonly runtimeLabel?: string
   readonly accountId?: string
   readonly model: CordisXPlatformModelRef
   readonly cwd: string
   readonly title?: string
+  readonly preview?: string
   readonly state: CordisXSessionState
+  readonly pinned?: boolean
+  readonly pinnedOrder?: number
+  readonly archived?: boolean
+  readonly projectId?: string
+  readonly projectName?: string
+  readonly groupId?: string
+  readonly groupName?: string
+  readonly groupOrder?: number
   readonly createdAt?: string
   readonly updatedAt?: string
 }
@@ -277,6 +304,10 @@ export interface CordisXSessionProjection extends CordisXSessionSummary {
   readonly connectionState?: 'resume-required'
   readonly pendingQuestions?: readonly import('./platform-question.js').PendingQuestionV1[]
   readonly turns: readonly CordisXTurnProjection[]
+  readonly hasOlderTurns?: boolean
+  readonly nextBeforeCursor?: string
+  readonly totalTurnCount?: number
+  readonly historySource?: 'live' | 'raw-transcript'
 }
 
 export type CordisXPlatformInputReceiptV1 = import('@cordisx/protocol/platform-input-receipt/v1').PlatformInputReceiptV1
@@ -310,6 +341,8 @@ export interface CordisXTasksListInput {
   readonly searchTerm?: string
   readonly cursor?: string
   readonly limit?: number
+  readonly includeArchived?: boolean
+  readonly includePinned?: boolean
 }
 
 export interface CordisXSessionPage {
@@ -318,11 +351,16 @@ export interface CordisXSessionPage {
   readonly query: Omit<CordisXTasksListInput, 'cursor'>
   readonly snapshotId: string
   readonly nextCursor?: string
+  readonly totalCount?: number
+  readonly nativeGroups?: readonly CordisXNativeGroupSummary[]
+  readonly nativeProjects?: readonly CordisXNativeProjectSummary[]
   readonly sessions: readonly CordisXSessionSummary[]
 }
 
 export interface CordisXTaskReadInput {
   readonly session: CordisXPlatformSessionRef
+  readonly limit?: number
+  readonly beforeCursor?: string
 }
 
 export interface CordisXTaskCreateInput {

@@ -46,6 +46,14 @@ import {
   type ServicePlatformContinuationAuthority,
 } from './service-codex-platform-continuation.js'
 import { ServiceExternalTaskPages, type ServiceExternalTasks } from './service-external-tasks.js'
+import {
+  createReadOnlyLocalHistoryAdapter,
+  listTasksViaLocalHistory,
+  mergeLocalHistoryStatus,
+  readTaskWithLocalHistoryFallback,
+  wrapExactAdapterWithLocalHistory,
+} from './service-local-history-router.js'
+import { type LocalHistoryDiscoveryOptions, LocalMultiRuntimeHistoryCatalog } from '../local-history/index.js'
 import { parseModelReasoningCapabilities } from '../model-reasoning-capabilities.js'
 
 export type { ServicePlatformContinuationAuthority } from './service-codex-platform-continuation.js'
@@ -139,6 +147,8 @@ export function createServiceCodexPlatform(input: {
   readonly continuationOwner?: import('./service-continuation-source-owner.js').ServiceContinuationSourceOwner
   readonly continuation?: ServicePlatformContinuationAuthority
   readonly sshWorkspaces?: ServiceSshWorkspacesOptions
+  readonly localHistory?: LocalMultiRuntimeHistoryCatalog
+  readonly localHistoryOptions?: LocalHistoryDiscoveryOptions
 }): CordisXPlatformAdapter & {
   close(): Promise<void>
   sshWorkspaceStatuses(): SshWorkspacesSnapshot
@@ -150,6 +160,10 @@ export function createServiceCodexPlatform(input: {
 } {
   let fleet: ProviderFleet | undefined
   let providerIds = ''
+  const ownedLocalHistory = !input.localHistory && input.localHistoryOptions
+    ? new LocalMultiRuntimeHistoryCatalog(input.localHistoryOptions)
+    : undefined
+  const localHistory = input.localHistory ?? ownedLocalHistory
   const paired = new ServiceSshWorkspaces(input.stateDirectory, input.localRuntimeEnvironment, input.sshWorkspaces)
   let fleetInstance: string | undefined
   let localRuntimeRegistered = false
@@ -582,45 +596,48 @@ export function createServiceCodexPlatform(input: {
     submitTurn: unavailable,
     controlTurn: unavailable,
   }
-  const withExternal = (base: CordisXExactProviderAdapter, owner: ServiceExternalTasks | undefined) => ({
-    ...base,
-    createTask: input.webContinuation?.trackWebCreations(base, () => input.backend.instance?.())
-      ?? base.createTask.bind(base),
-    readTask: async (value: Parameters<CordisXExactProviderAdapter['readTask']>[0]) => {
-      if (!channelSession(value.session, owner)) {
-        const read = input.webContinuation?.trackWebReads(base, () => input.backend.instance?.())
-        return await (read ?? base.readTask.bind(base))(value)
-      }
-      if (!owner || owner !== input.externalTasks?.()) return unavailable()
-      return await external?.read(value.session) ?? await unavailable()
-    },
-    controlTask: async (
-      value: Parameters<CordisXExactProviderAdapter['controlTask']>[0],
-      fence?: CordisXPlatformMutationFence,
-    ) =>
-      channelSession(value.session, owner)
-        ? await continueExternal(owner, value, fence)
-        : await base.controlTask(value, fence),
-    submitTurn: async (
-      value: Parameters<CordisXExactProviderAdapter['submitTurn']>[0],
-      fence?: CordisXPlatformMutationFence,
-    ) =>
-      channelSession(value.session, owner)
-        ? await submitExternal(owner, value, fence)
-        : await base.submitTurn(value, fence),
-    controlTurn: async (
-      value: Parameters<CordisXExactProviderAdapter['controlTurn']>[0],
-      fence?: CordisXPlatformMutationFence,
-    ) =>
-      channelSession(value.session, owner)
-        ? value.action === 'steer' && value.files
-          ? {
-            ok: false as const,
-            error: { code: 'adapter-read-only' as const, message: 'This provider cannot steer with files' },
-          }
-          : await controlExternal(owner, value, fence)
-        : await base.controlTurn(value, fence),
-  })
+  const withExternal = (base: CordisXExactProviderAdapter, owner: ServiceExternalTasks | undefined) => {
+    const historyWrapped = wrapExactAdapterWithLocalHistory(base, localHistory, () => fleet !== undefined)
+    return {
+      ...historyWrapped,
+      createTask: input.webContinuation?.trackWebCreations(historyWrapped, () => input.backend.instance?.())
+        ?? historyWrapped.createTask.bind(historyWrapped),
+      readTask: async (value: Parameters<CordisXExactProviderAdapter['readTask']>[0]) => {
+        if (!channelSession(value.session, owner)) {
+          const read = input.webContinuation?.trackWebReads(historyWrapped, () => input.backend.instance?.())
+          return await (read ?? historyWrapped.readTask.bind(historyWrapped))(value)
+        }
+        if (!owner || owner !== input.externalTasks?.()) return unavailable()
+        return await external?.read(value.session) ?? await unavailable()
+      },
+      controlTask: async (
+        value: Parameters<CordisXExactProviderAdapter['controlTask']>[0],
+        fence?: CordisXPlatformMutationFence,
+      ) =>
+        channelSession(value.session, owner)
+          ? await continueExternal(owner, value, fence)
+          : await historyWrapped.controlTask(value, fence),
+      submitTurn: async (
+        value: Parameters<CordisXExactProviderAdapter['submitTurn']>[0],
+        fence?: CordisXPlatformMutationFence,
+      ) =>
+        channelSession(value.session, owner)
+          ? await submitExternal(owner, value, fence)
+          : await historyWrapped.submitTurn(value, fence),
+      controlTurn: async (
+        value: Parameters<CordisXExactProviderAdapter['controlTurn']>[0],
+        fence?: CordisXPlatformMutationFence,
+      ) =>
+        channelSession(value.session, owner)
+          ? value.action === 'steer' && value.files
+            ? {
+              ok: false as const,
+              error: { code: 'adapter-read-only' as const, message: 'This provider cannot steer with files' },
+            }
+            : await controlExternal(owner, value, fence)
+          : await historyWrapped.controlTurn(value, fence),
+    }
+  }
   return {
     acceptsTurnFiles: true,
     acceptsSteerFiles: true,
@@ -658,7 +675,7 @@ export function createServiceCodexPlatform(input: {
         if (owner.externalTaskSubmit) externalCapabilities.push('turns.submit')
         if (owner.externalTaskControl) externalCapabilities.push('turns.control')
       }
-      const capabilities = [
+      const baseCapabilities = [
         ...new Set([
           ...(status?.supportedCapabilities ?? []).filter(value =>
             value !== 'turns.introduce' && value !== 'approvals.decide'
@@ -666,13 +683,14 @@ export function createServiceCodexPlatform(input: {
           ...externalCapabilities,
         ]),
       ]
-      const mode = externalCapabilities.length > 1
+      const baseMode = externalCapabilities.length > 1
         ? 'read-write' as const
         : status?.mode !== undefined && status.mode !== 'unavailable'
         ? status.mode
         : externalCapabilities.length
         ? 'read-only' as const
         : 'unavailable' as const
+      const { capabilities, mode } = mergeLocalHistoryStatus(localHistory, closed, baseCapabilities, baseMode)
       return status
         ? {
           ...status,
@@ -715,12 +733,31 @@ export function createServiceCodexPlatform(input: {
         input.localRuntimeConfigPath,
         input.managedRuntime,
       ),
-    listTasks: async value => external ? await external.list(value) : await (await ensure()).listTasks(value),
+    listTasks: async value =>
+      localHistory
+        ? await listTasksViaLocalHistory({
+          localHistory,
+          query: value,
+          externalSummaries: () => input.externalTasks?.()?.externalTaskSummaries() ?? [],
+          warmFleetInBackground: () => {
+            if (!fleet && !closed) void ensure().catch(() => undefined)
+          },
+          fallbackList: async q => external ? await external.list(q) : await (await ensure()).listTasks(q),
+        })
+        : external
+        ? await external.list(value)
+        : await (await ensure()).listTasks(value),
     readTask: async value => {
       await registerLocalFor(value.session)
-      return channelSession(value.session, input.externalTasks?.())
-        ? await external?.read(value.session) ?? await unavailable()
-        : await (await ensure()).readTask(value)
+      if (channelSession(value.session, input.externalTasks?.())) {
+        return await external?.read(value.session) ?? await unavailable()
+      }
+      return await readTaskWithLocalHistoryFallback({
+        localHistory,
+        request: value,
+        fleetWarm: fleet !== undefined,
+        liveRead: async req => await (await ensure()).readTask({ session: req.session }),
+      })
     },
     createTask: async (value, fence) => {
       const fleet = await ensure()
@@ -778,21 +815,27 @@ export function createServiceCodexPlatform(input: {
         try {
           fleet = await ensure()
         } catch (error) {
-          if (!hasExternal || owner !== input.externalTasks?.()) throw error
-          return await operation(withExternal(externalOnly, owner))
+          if (hasExternal && owner === input.externalTasks?.()) {
+            return await operation(withExternal(externalOnly, owner))
+          }
+          if (localHistory) return await operation(createReadOnlyLocalHistoryAdapter(localHistory))
+          throw error
         }
         if (localRuntimeConfigs.some(local => local.id === providerId)) {
           return await fleet.withExactProviderGeneration(providerId, adapter => operation(withExternal(adapter, owner)))
         }
+        if (localHistory) return await operation(createReadOnlyLocalHistoryAdapter(localHistory))
       }
       let providers: readonly Provider[]
       try {
         providers = await catalog()
       } catch (error) {
-        // Existing external tasks retain their own owner and do not need the
-        // Codex catalog to be available. Non-external operations still fail.
-        if (!hasExternal || owner !== input.externalTasks?.()) throw error
-        return await operation(withExternal(externalOnly, owner))
+        // Existing external tasks and local disk history remain readable even when the Codex catalog is offline.
+        if (hasExternal && owner === input.externalTasks?.()) {
+          return await operation(withExternal(externalOnly, owner))
+        }
+        if (localHistory) return await operation(createReadOnlyLocalHistoryAdapter(localHistory))
+        throw error
       }
       if (providers.some(provider => provider.providerId === providerId)) {
         return await (await ensure()).withExactProviderGeneration(
@@ -801,6 +844,16 @@ export function createServiceCodexPlatform(input: {
         )
       }
       if (!hasExternal || owner !== input.externalTasks?.()) {
+        if (localHistory) {
+          // Check paired SSH workspaces first if already connected, otherwise serve directly from local history.
+          if (paired.available.some(ws => ws.id === providerId)) {
+            return await (await ensure()).withExactProviderGeneration(
+              providerId,
+              adapter => operation(withExternal(adapter, owner)),
+            )
+          }
+          return await operation(createReadOnlyLocalHistoryAdapter(localHistory))
+        }
         return await (await ensure()).withExactProviderGeneration(providerId, operation)
       }
       return await operation(withExternal(externalOnly, owner))
@@ -821,6 +874,7 @@ export function createServiceCodexPlatform(input: {
     sshWorkspaceStatuses: () => paired.statuses(),
     close: async () => {
       closed = true
+      ownedLocalHistory?.close()
       external?.close()
       await transition.catch(() => undefined)
       try {

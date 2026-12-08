@@ -261,8 +261,8 @@ export function createServiceRendererTasks(input: {
               }
             }
             if (initialRead && !await initialRead.verifyCurrent()) throw new Error('renderer-tasks-unavailable')
-            if (Buffer.byteLength(JSON.stringify(result)) > 512 * 1024) {
-              if (!beforeEvents || Buffer.byteLength(JSON.stringify(beforeEvents)) > 512 * 1024) {
+            if (Buffer.byteLength(JSON.stringify(result)) > 2 * 1024 * 1024) {
+              if (!beforeEvents || Buffer.byteLength(JSON.stringify(beforeEvents)) > 2 * 1024 * 1024) {
                 throw new Error('renderer-tasks-unavailable')
               }
               result = beforeEvents
