@@ -3,6 +3,22 @@ import { createInterface } from 'node:readline'
 createInterface({ input: process.stdin }).on('line', line => {
   const message = JSON.parse(line)
   if (message.method === 'initialized') return
+  if (message.method === 'thread/resume') {
+    process.stdout.write(
+      JSON.stringify({
+        id: message.id,
+        result: {
+          thread: {
+            id: message.params?.threadId,
+            modelProvider: message.params?.modelProvider,
+            model: message.params?.model,
+          },
+          received: message.params,
+        },
+      }) + '\n',
+    )
+    return
+  }
   if (message.method !== 'model/list') {
     process.stdout.write(JSON.stringify({ id: message.id, result: { received: message.params } }) + '\n')
     return

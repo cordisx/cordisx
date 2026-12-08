@@ -646,6 +646,13 @@ it('requires both provider admission and logical identity for the first continue
     const target = await h.server.nativeRequest('thread/start', { modelProvider: 'openai' }) as {
       thread: { id: string }
     }
+    h.consume.mockResolvedValueOnce({
+      kind: 'dispatch',
+      providerId: 'openai',
+      model: 'model-b',
+      serviceGeneration: 'generation',
+      configOverrides: { model_provider: 'openai', model: 'model-b' },
+    })
     const authority = new DesktopLogicalTurnAuthority(async () => 'desktop:fixture')
     h.server.bindLogicalTurns(authority)
     const ticket = 'provider-operation-ticket-0123456789'

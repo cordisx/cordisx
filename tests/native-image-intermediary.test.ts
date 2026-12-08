@@ -61,12 +61,18 @@ it('rejects inconsistent native model selectors before an image can be forwarded
 it('binds the presence of an image to the final marked authorization', async () => {
   const h = await harness()
   try {
+    h.send({
+      id: 'image-thread',
+      method: 'thread/start',
+      params: { config: { 'cordisx.operation_token': 'allowed-operation-token' } },
+    })
+    expect(JSON.parse(await h.read()).result.thread.id).toBe('created-thread')
     h.authorize.mockResolvedValueOnce('image-unavailable' as never)
     h.send({
       id: 'image-turn',
       method: 'turn/start',
       params: {
-        threadId: 'thread',
+        threadId: 'created-thread',
         input: [{ type: 'localImage', path: '/synthetic/image.png' }],
         config: { 'cordisx.operation_token': 'allowed-operation-token' },
       },

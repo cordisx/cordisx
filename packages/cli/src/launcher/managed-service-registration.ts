@@ -75,6 +75,17 @@ export async function registerManagedService(input: {
     }
     const registration = (async (): Promise<ManagedServiceRecord> => {
       input.signal?.throwIfAborted()
+      const reserveEndpoints = () => {
+        const exclusive = definition.discovery.kind !== 'host-assigned-loopback'
+        if (exclusive) {
+          input.endpointReservations?.reserve(access, `service:${access.owner.pluginId}:${definition.serviceId}`)
+        }
+        if (definition.discovery.kind === 'fixed-loopback') {
+          input.endpointReservations?.reserve(access, `port:${definition.discovery.port}`)
+        }
+      }
+      const existingPrior = input.records.get(key)
+      if (existingPrior === undefined) reserveEndpoints()
       const serviceHome = managedServiceHome(input.homeDir, access.owner.pluginId, definition.serviceId)
       const projectedEnvironment = {
         ...await input.projectEnvironment?.({
@@ -111,13 +122,7 @@ export async function registerManagedService(input: {
           throw new Error('managed service operation authorization references an invalid secret slot')
         }
       }
-      const exclusive = definition.discovery.kind !== 'host-assigned-loopback'
-      if (exclusive) {
-        input.endpointReservations?.reserve(access, `service:${access.owner.pluginId}:${definition.serviceId}`)
-      }
-      if (definition.discovery.kind === 'fixed-loopback') {
-        input.endpointReservations?.reserve(access, `port:${definition.discovery.port}`)
-      }
+      reserveEndpoints()
       const registrationHandle = managedHandle('msr') as `msr_${string}`
       const runtimeResources = access.runtimeResources
         ?? access.declaration.runtimeResources.filter(resource => managedServiceResourceMatchesTarget(resource))

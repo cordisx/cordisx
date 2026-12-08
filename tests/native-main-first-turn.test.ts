@@ -94,7 +94,12 @@ describe('main-process first-turn Send carrier', () => {
       await send('rejected', 'rejected-operation-token')
       h.authorize.mockResolvedValueOnce(false)
       await send('expired', token)
-      expect(h.complete).toHaveBeenLastCalledWith({ operationToken: token, requestId: 'expired', succeeded: false })
+      expect(h.complete).toHaveBeenLastCalledWith({
+        operationToken: token,
+        requestId: 'expired',
+        succeeded: false,
+        notDispatched: true,
+      })
       h.send({ id: 'native', method: 'thread/read', params: {} })
       expect(JSON.parse(await h.read())).toMatchObject({ id: 'native', result: { method: 'thread/read' } })
     } finally {

@@ -62,7 +62,7 @@ export function createDesktopPrebinding(ports) {
       }
       const { prebound, attempted } = await request
       const failure = !prebound
-        ? (scopeDenied ? 'CX-SEND-SCOPE' : attempted ? 'CX-SEND-PROVIDER' : undefined)
+        ? (source && scopeDenied ? 'CX-SEND-SCOPE' : attempted ? 'CX-SEND-PROVIDER' : undefined)
         : undefined
       // If recovery never attempted a native resume, leave the original send
       // unchanged (including local-provider and unavailable-target behavior).

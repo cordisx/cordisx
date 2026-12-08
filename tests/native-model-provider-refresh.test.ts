@@ -227,7 +227,7 @@ it('keeps a confirmed provider, model and effort while refreshing the same nativ
     expect(observed.length).toBeGreaterThan(0)
     expect(observed.every(state => state.modelProvider === 'provider-b' && state.model === 'model-b')).toBe(true)
     expect(h.transport.getSnapshot()).toMatchObject({ available: true, modelProvider: 'provider-b', model: 'model-b' })
-    expect(replacement.selectModel).toHaveBeenCalledWith('model-b', undefined)
+    expect(replacement.selectModel).not.toHaveBeenCalled()
   } finally {
     h.transport.dispose()
     h.dom.window.close()
@@ -476,7 +476,7 @@ it('reconciles an existing Composer with a committed selection changed in anothe
     await settle()
     await settle()
     expect(h.transport.getSnapshot()).toMatchObject({ available: true, modelProvider: 'provider-b', model: 'model-b' })
-    expect(h.selectModel.mock.calls.at(-1)?.[0]).toBe('model-b')
+    expect(h.selectModel).not.toHaveBeenCalled()
   } finally {
     h.transport.dispose()
     h.dom.window.close()
@@ -515,7 +515,7 @@ it('updates the native Composer after another bound scope commits its model', as
     await settle()
     await settle()
     expect(h.transport.getSnapshot()).toMatchObject({ available: true, modelProvider: 'provider-a', model: 'model-b' })
-    expect(h.selectModel.mock.calls.at(-1)?.[0]).toBe('model-b')
+    expect(h.selectModel).not.toHaveBeenCalled()
   } finally {
     await channel.installed.dispose()
     h.transport.dispose()

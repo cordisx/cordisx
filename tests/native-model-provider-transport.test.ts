@@ -288,7 +288,7 @@ describe('native model provider transport', () => {
       message: { method: 'turn/completed', params: { threadId: 'thread-1' } },
     })
     await settle()
-    expect(selectModel).toHaveBeenCalledWith('model-b', undefined)
+    expect(selectModel).not.toHaveBeenCalled()
     expect(transport.getSnapshot()).toMatchObject({ modelProvider: 'provider-b', model: 'model-b' })
     transport.dispose()
     dom.window.close()
@@ -313,18 +313,8 @@ describe('native model provider transport', () => {
     dom.window.close()
   })
 
-  it('keeps overlapping terminal refreshes fenced until the native optimistic update completes', async () => {
-    const { dom, transport, channel, selectModel, trigger } = await harness()
-    let finish!: () => void
-    const completion = new Promise<void>(resolve => {
-      finish = resolve
-    })
-    selectModel.mockImplementationOnce(async (model, effort) => {
-      const props = (trigger as any).__reactFiber$test.return.memoizedProps
-      props.model = model
-      props.reasoningEffort = effort ?? 'none'
-      await completion
-    })
+  it('updates overlapping terminal refreshes without passive Composer model writes', async () => {
+    const { dom, transport, channel, selectModel } = await harness()
     channel.selectionRead.mockResolvedValue({
       available: true,
       revision: 10,
@@ -340,7 +330,8 @@ describe('native model provider transport', () => {
     await settle()
     terminal()
     await settle()
-    expect((globalThis as any).__cordisxNativeSubmissionAuthority.snapshot().idle).toBe(false)
+    expect(selectModel).not.toHaveBeenCalled()
+    expect((globalThis as any).__cordisxNativeSubmissionAuthority.snapshot().idle).toBe(true)
     const hook = (globalThis as any).__cordisxNativeSubmitHook
     const action = {
       target: 'local',
@@ -351,14 +342,14 @@ describe('native model provider transport', () => {
       defaultAction: 'steer',
       promptOverride: false,
     }
-    await expect(hook(action)).resolves.toEqual({ allow: false })
-    expect(channel.submissionPrepare).not.toHaveBeenCalled()
-    expect(selectModel).toHaveBeenCalledTimes(1)
-    finish()
-    await settle()
-    expect((globalThis as any).__cordisxNativeSubmissionAuthority.snapshot().idle).toBe(true)
     channel.submissionPrepare.mockResolvedValueOnce({ status: 'pass-through' })
-    await expect(hook(action)).resolves.toEqual({ allow: true })
+    await expect(hook(action)).resolves.toEqual({ allow: false })
+    channel.submissionPrepare.mockResolvedValueOnce({
+      status: 'allow-original',
+      operationToken: 'terminal-admitted-token',
+    })
+    await expect(hook(action)).resolves.toEqual({ allow: true, operationToken: 'terminal-admitted-token' })
+    expect(selectModel).not.toHaveBeenCalled()
     expect(transport.getSnapshot()).toMatchObject({ modelProvider: 'provider-b', model: 'model-b' })
     transport.dispose()
     dom.window.close()
@@ -510,7 +501,6 @@ describe('native model provider transport', () => {
         modelProvider: 'provider-b',
       })
       const hook = (globalThis as any).__cordisxNativeSubmitHook
-      selectModel.mockRejectedValueOnce(new Error('native control still not ready'))
       const action = {
         target: 'local',
         thread: 'thread-1',
@@ -519,9 +509,9 @@ describe('native model provider transport', () => {
         response: false,
         promptOverride: false,
       }
+      channel.submissionPrepare.mockResolvedValueOnce({ status: 'pass-through' })
       await expect(hook(action))
         .resolves.toEqual({ allow: false })
-      expect(channel.submissionPrepare).not.toHaveBeenCalled()
       expect(await transport.select({ providerId: 'provider-a', model: 'model-a' })).toBe('accepted')
       expect(transport.getSnapshot()).toMatchObject({
         busy: false,
@@ -538,31 +528,34 @@ describe('native model provider transport', () => {
     }
   })
 
-  it('keeps the selected provider and retries its Composer synchronization on Send', async () => {
+  it('keeps the selected provider and fences pass-through Send while allowing host-admitted sends', async () => {
     const { dom, transport, channel, selectModel } = await harness()
     try {
       selectModel.mockRejectedValueOnce(new Error('native control not ready'))
       expect(await transport.select({ providerId: 'provider-b', model: 'model-b' })).toBe('accepted')
       const hook = (globalThis as any).__cordisxNativeSubmitHook
+      const action = {
+        target: 'local',
+        thread: 'thread-1',
+        followUp: 'local',
+        followUpThread: 'thread-1',
+        response: false,
+        promptOverride: false,
+      }
       channel.submissionPrepare.mockResolvedValueOnce({ status: 'pass-through' })
-      await expect(
-        hook({
-          target: 'local',
-          thread: 'thread-1',
-          followUp: 'local',
-          followUpThread: 'thread-1',
-          response: false,
-          promptOverride: false,
-        }),
-      )
-        .resolves.toEqual({ allow: true })
+      await expect(hook(action)).resolves.toEqual({ allow: false })
+      channel.submissionPrepare.mockResolvedValueOnce({
+        status: 'allow-original',
+        operationToken: 'host-admitted-token',
+      })
+      await expect(hook(action)).resolves.toEqual({ allow: true, operationToken: 'host-admitted-token' })
       expect(transport.getSnapshot()).toMatchObject({
         modelProvider: 'provider-b',
         model: 'model-b',
         selectionLocked: false,
       })
       expect(channel.submissionConfirm).not.toHaveBeenCalled()
-      expect(selectModel).toHaveBeenLastCalledWith('model-b', undefined)
+      expect(selectModel).toHaveBeenCalledTimes(1)
     } finally {
       transport.dispose()
       dom.window.close()

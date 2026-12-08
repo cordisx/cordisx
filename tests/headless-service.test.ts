@@ -21,6 +21,7 @@ vi.mock('../packages/cli/src/launcher/chat-execution-preferences.js', () => ({
   ChatExecutionPreferences: class {
     static async open() {
       return {
+        refresh: async () => {},
         read: (_host: string, id: string) => f.executionRecords.get(id),
         set: async (_host: string, id: string, settings: unknown, revision: number) => {
           const result = { revision: revision + 1, application: 'saved', override: settings }

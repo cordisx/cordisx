@@ -62,13 +62,14 @@ it('holds only the target chat settings during the write and releases the pin', 
   }
 })
 
-it('does not pin a capture when an earlier native effect is uncertain', async () => {
+it('allows pinning a recovery capture when an earlier native effect is uncertain', async () => {
   const f = await fixture()
   try {
     const first = await f.preferences.prepare('turn/start', { threadId: 'chat' })
     await f.preferences.uncertain(first.captureId!)
     const next = await f.preferences.prepare('turn/start', { threadId: 'chat' })
-    expect(await f.preferences.pinQueueDispatch(next.captureId!)).toBe(false)
+    expect(await f.preferences.pinQueueDispatch(next.captureId!)).toBe(true)
+    await f.preferences.unpinQueueDispatch(next.captureId!)
     await f.preferences.abandon(next.captureId!)
   } finally {
     await f.close()

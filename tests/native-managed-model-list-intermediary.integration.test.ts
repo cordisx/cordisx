@@ -60,9 +60,9 @@ it('recovers the native missing-provider error only from the authenticated local
     ])
 
     h.send({ id: 'native-success', method: 'model/list', params: { modelProvider: 'native-success' } })
-    expect(JSON.parse(await h.read()).result.data).toEqual([{ id: 'native' }])
+    expect(JSON.parse(await h.read()).result.data).toEqual([{ id: 'native', inputModalities: ['text', 'image'] }])
     h.send({ id: 'unscoped', method: 'model/list', params: {} })
-    expect(JSON.parse(await h.read()).result.data).toEqual([{ id: 'native' }])
+    expect(JSON.parse(await h.read()).result.data).toEqual([{ id: 'native', inputModalities: ['text', 'image'] }])
     expect(lookup).toHaveBeenCalledTimes(3)
   } finally {
     await h.close()

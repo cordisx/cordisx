@@ -184,6 +184,14 @@ test('reports precise scope and provider failures and correlates observed source
   const deniedResult = await denied.coordinator.prepare(JSON.stringify(channelInput))
   assert.equal(deniedResult.failure, 'CX-SEND-SCOPE')
 
+  const localUnloaded = fixture(), ordinaryInput = message()
+  delete ordinaryInput.params.toolOutput
+  ordinaryInput.params.input = [{ type: 'text', text: 'synthetic', text_elements: [] }]
+  localUnloaded.deny()
+  const ordinaryResult = await localUnloaded.coordinator.prepare(JSON.stringify(ordinaryInput))
+  assert.equal(ordinaryResult.prebound, undefined)
+  assert.equal(ordinaryResult.failure, undefined)
+
   const failedResume = fixture()
   failedResume.loseResumeResponse()
   failedResume.coordinator.observe(event())

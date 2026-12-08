@@ -801,6 +801,15 @@ describe('remote native provider consumer over private management RPC', () => {
       id: 'models',
       result: { data: [expect.objectContaining({ id: selection.model, defaultReasoningEffort: 'high' })] },
     })
+    intermediary.send({
+      id: 'bind-remote-thread',
+      method: 'thread/resume',
+      params: { threadId: scope.threadId, modelProvider: selection.providerId, model: selection.model },
+    })
+    expect(JSON.parse(await intermediary.read())).toMatchObject({
+      id: 'bind-remote-thread',
+      result: { thread: { id: scope.threadId, modelProvider: selection.providerId, model: selection.model } },
+    })
     const admitted = await renderer.submitHook({
       target: 'local',
       thread: scope.threadId,
