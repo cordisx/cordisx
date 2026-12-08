@@ -31,7 +31,7 @@ async function makeTempDir(prefix: string): Promise<string> {
 afterEach(async () => {
   while (tempDirs.length > 0) {
     const dir = tempDirs.pop()!
-    await rm(dir, { recursive: true, force: true })
+    await rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 })
   }
 })
 
@@ -707,6 +707,7 @@ describe('LocalMultiRuntimeHistoryCatalog & streaming raw transcript reader', ()
     } finally {
       await platform.close()
       catalog.close()
+      await catalog.flush()
     }
   })
 

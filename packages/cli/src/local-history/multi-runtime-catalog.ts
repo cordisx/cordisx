@@ -134,6 +134,7 @@ export class LocalMultiRuntimeHistoryCatalog {
   private diskHydrated = false
   private activeRefresh: Promise<void> | undefined
   private persistQueue: Promise<void> = Promise.resolve()
+  private closed = false
 
   constructor(private readonly options: LocalHistoryDiscoveryOptions) {
     this.now = options.now ?? Date.now
@@ -202,9 +203,10 @@ export class LocalMultiRuntimeHistoryCatalog {
     projects: readonly CordisXNativeProjectSummary[],
   ): void {
     const file = this.cacheFilePath
-    if (!file) return
+    if (!file || this.closed) return
     const payload: PersistedIndexFileV1 = { version: 1, fingerprint, sessions, groups, projects }
     this.persistQueue = this.persistQueue.then(async () => {
+      if (this.closed) return
       await mkdir(path.dirname(file), { recursive: true, mode: 0o700 })
       const tmp = `${file}.${process.pid}.${Date.now()}.tmp`
       await writeFile(tmp, JSON.stringify(payload), { mode: 0o600 })
@@ -640,7 +642,12 @@ export class LocalMultiRuntimeHistoryCatalog {
     }
   }
 
+  async flush(): Promise<void> {
+    await this.persistQueue
+  }
+
   close(): void {
+    this.closed = true
     this.cursors.clear()
   }
 }
