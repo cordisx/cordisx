@@ -155,7 +155,7 @@ describe('settings navigation demo bundle', () => {
       dom.window.document.querySelector('[data-settings-navigation-item="settings-tab-demo:navigation"]')
     expect(dom.window.document.querySelector('[data-tab="settings"]')).toBeNull()
     expect(dom.window.document.querySelector('[data-settings-tab]')).toBeNull()
-    expect(item()?.textContent).toContain('Demo plugin settings')
+    expect(item()?.getAttribute('aria-label')).toBe('Demo plugin settings')
     expect(item()?.querySelector('[data-host-icon="host:settings"]')).not.toBeNull()
     expect(item()?.querySelector('section,style')).toBeNull()
 
@@ -193,7 +193,8 @@ describe('settings navigation demo bundle', () => {
       ])
 
     expect(item()?.tabIndex).toBe(0)
-    expect(dom.window.document.querySelector<HTMLButtonElement>('[data-tab="routes"]')?.tabIndex).toBe(0)
+    expect(dom.window.document.querySelector<HTMLButtonElement>('[data-standalone-settings-trigger="true"]')?.tabIndex)
+      .toBe(0)
 
     await runtime.setExtensionPointPolicy(
       initial.plugins[0]!.source,
@@ -226,7 +227,7 @@ describe('settings navigation demo bundle', () => {
     await waitFor(() => item() !== null)
 
     dom.window.document.documentElement.lang = 'zh-CN'
-    await waitFor(() => item()?.textContent?.includes('演示插件设置') === true)
+    await waitFor(() => item()?.getAttribute('aria-label') === '演示插件设置')
     expect(runtime.snapshot().settingsNavigationItems[0]?.title).toBe('演示插件设置')
     expect(runtime.snapshot().navigation.routes[0]?.productMetadata.title).toBe('演示插件设置')
     expect(runtime.snapshot().navigation.routes[0]?.productMetadata.description).toBe(

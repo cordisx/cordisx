@@ -12,7 +12,7 @@ import { nativeSubmissionTransformsForApp } from '../packages/cli/src/launcher/n
 import { resources } from './fixtures/native-submission-structure.js'
 import { createBuiltinSkillsFixture } from './helpers/cli-run-fixtures.js'
 import { createDefaultHomeConfig } from '../packages/cli/src/config/home-config.js'
-import { LauncherMarketplaceCertifiedAuthority } from '../packages/cli/src/launcher/marketplace-certified-authority.js'
+import { OfficialPluginProvenanceAuthority } from '../packages/cli/src/launcher/official-plugin-provenance.js'
 import { PluginActivationStore } from '../packages/cli/src/launcher/plugin-activation.js'
 import { stagePluginPackageSourceV1 } from '../packages/cli/src/launcher/packages/index.js'
 import { PLUGIN_PACKAGE_SCHEMA_V11 } from '../packages/cli/src/launcher/packages/manifest.js'
@@ -376,8 +376,8 @@ describe('Vite development native submission assembly', () => {
       snapshot: vi.fn(() => ({ revision: 1, projections: [] })),
       subscribe: vi.fn(() => () => undefined),
       dispose: vi.fn(async () => undefined),
-    } as unknown as LauncherMarketplaceCertifiedAuthority
-    vi.spyOn(LauncherMarketplaceCertifiedAuthority, 'open').mockResolvedValue(authority)
+    } as unknown as OfficialPluginProvenanceAuthority
+    vi.spyOn(OfficialPluginProvenanceAuthority, 'open').mockResolvedValue(authority)
     const runHost = vi.fn(async input => {
       expect(input.newDocumentSource).toEqual(expect.any(String))
       expect(input.permissionPersistence).toMatchObject({ profileId: 'default', identities: expect.any(Array) })
@@ -424,7 +424,7 @@ describe('Vite development native submission assembly', () => {
       stdout: () => undefined,
     })
 
-    expect(LauncherMarketplaceCertifiedAuthority.open).toHaveBeenCalledWith({
+    expect(OfficialPluginProvenanceAuthority.open).toHaveBeenCalledWith({
       homeDir: f.home,
       configPath: path.join(f.home, 'config.json'),
       profileId: 'default',
