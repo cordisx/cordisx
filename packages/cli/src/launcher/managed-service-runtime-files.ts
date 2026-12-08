@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto'
 import { chmod } from 'node:fs/promises'
 import path from 'node:path'
+import { enforceManagedServiceHostEnvironment } from './managed-service-environment-policy.js'
 import { managedServiceResourceMatchesTarget } from './managed-service-package-resources.js'
 import type { ManagedServiceRecord } from './managed-service-runtime-record.js'
 import { managedContainedFile, readManagedContainedFile } from './managed-service-runtime-support.js'
@@ -38,6 +39,7 @@ export async function resolveManagedServiceEnvironment(record: ManagedServiceRec
     if (value.includes('\u0000')) throw new Error('managed service environment declaration is invalid')
     record.environment[declaration.variable] = value
   }
+  enforceManagedServiceHostEnvironment(record.environment, record.projectedEnvironment)
 }
 
 export function declaredManagedRuntimeResource(
