@@ -6,7 +6,7 @@ import type { NormalizedNativeSubmissionAction } from './native-provider-submiss
 import type { ModelReasoningEffort } from '../model-reasoning-capabilities.js'
 import { logComposerTiming } from './native-composer-diagnostics.js'
 import { effectiveSendFailure } from './native-effective-send-grant.js'
-import { nativeSendFailureCode } from './native-send-failure.js'
+import { nativeSendFailureCode, preDispatchPrepareFailureCode } from './native-send-failure.js'
 import {
   beginNativeProviderPrepareTrace,
   traceNativeQueueMetadata,
@@ -398,12 +398,14 @@ export class NativeProviderSelectionClient {
     let released = false
     let stagedPending = true
     let nativeModelChanged = false
+    let stage: 'validate' | 'select' | 'sync' | 'submit' = 'validate'
     try {
       if (!await this.validateNextSend(draft)) return this.deny(descriptor, 'CX-SEND-MODEL', current())
       if (!current() || this.projection.revision !== revision) {
         return this.deny(descriptor, 'CX-SEND-PROJECTION', current())
       }
       stagedRevision = revision + 1
+      stage = 'select'
       const selected = await this.channel.selectionSelect({
         scope: before.scope,
         providerId: draft.providerId,
@@ -430,12 +432,14 @@ export class NativeProviderSelectionClient {
       })
       this.submittedEffort = draft.reasoningEffort
       if (selected.pending?.providerId === selected.effective.providerId) {
+        stage = 'sync'
         nativeModelChanged = true
         if (before.scope.threadId) this.unsynchronized.add(before.scope.threadId)
         await this.synchronizeEffective(draft, draft.reasoningEffort)
         if (!current()) return this.deny(descriptor, 'CX-SEND-SCOPE', this.scopeCurrent(before.scope, lifetime))
         if (before.scope.threadId) this.unsynchronized.delete(before.scope.threadId)
       }
+      stage = 'submit'
       const result = await this.submitCurrent(descriptor)
       if (!this.scopeCurrent(before.scope, lifetime)) return this.deny(descriptor, 'CX-SEND-SCOPE', false)
       if (
@@ -446,8 +450,13 @@ export class NativeProviderSelectionClient {
       ) this.nextSend = undefined
       released = result.allow
       return result
-    } catch {
-      return this.deny(descriptor, 'CX-SEND-UNKNOWN', this.scopeCurrent(before.scope, lifetime))
+    } catch (error) {
+      const code = stage === 'sync'
+        ? 'CX-SEND-SYNC'
+        : stage === 'submit'
+        ? 'CX-SEND-UNKNOWN'
+        : preDispatchPrepareFailureCode(error)
+      return this.deny(descriptor, code, this.scopeCurrent(before.scope, lifetime))
     } finally {
       if (
         !released && stagedPending && stagedRevision !== undefined
@@ -542,6 +551,7 @@ export class NativeProviderSelectionClient {
     }
     let cancelId: string | undefined
     let logicalConfirmationInFlight = false
+    let dispatchBoundaryReached = false
     try {
       if (['queue', 'steer'].includes(action.intent)) traceNativeQueueMetadata(descriptor)
       const queueTextDigest = ['queue', 'steer'].includes(action.intent)
@@ -741,6 +751,7 @@ export class NativeProviderSelectionClient {
         if (confirmed !== true || !this.managedCurrent(before.scope, lifetime, sequence, revision, pending, action)) {
           return { allow: false }
         }
+        dispatchBoundaryReached = true
         const result = await this.channel.submissionConfirm({
           scope: before.scope,
           confirmationId: prepared.confirmationId,
@@ -779,6 +790,7 @@ export class NativeProviderSelectionClient {
         }
       }
       if (committed !== undefined) {
+        dispatchBoundaryReached = true
         const effective = committed.effective
         if (
           !committed.available || !Number.isSafeInteger(committed.revision) || committed.revision <= revision
@@ -808,9 +820,12 @@ export class NativeProviderSelectionClient {
         operationToken: token,
         ...(action.reasoningEffort === undefined ? {} : { reasoningEffort: action.reasoningEffort }),
       }
-    } catch {
+    } catch (error) {
       if (logicalConfirmationInFlight) rejected({ reason: 'provider-switch-reconciliation-required' })
-      else this.deny(descriptor, 'CX-SEND-UNKNOWN', this.scopeCurrent(before.scope, lifetime))
+      else {
+        const code = dispatchBoundaryReached ? 'CX-SEND-UNKNOWN' : preDispatchPrepareFailureCode(error)
+        this.deny(descriptor, code, this.scopeCurrent(before.scope, lifetime))
+      }
       return { allow: false }
     } finally {
       // The successful path has no await after its last mutable-state check.

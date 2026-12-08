@@ -16,13 +16,18 @@ export async function compactRetryImageDigest(
 ) {
   const o = object(options), mode = object(o.collaborationMode), settings = object(mode.settings)
   const roots = context.workspaceRoots, attachments = context.imageAttachments
+  const effort = settings.reasoning_effort == null
+    ? null
+    : typeof settings.reasoning_effort === 'string' && /^[a-zA-Z0-9_-]{1,64}$/u.test(settings.reasoning_effort)
+    ? settings.reasoning_effort
+    : undefined
   if (
     o.executionHostId !== 'local' || o.agentMode !== 'custom' || o.permissionProfileId != null
     || o.shouldSendPermissionOverrides !== false || o.usePermissionSelection !== false || o.permissionSelection != null
     || o.serviceTier != null || context.__cordisxServiceTier != null && context.__cordisxServiceTier !== 'default'
     || mode.mode !== 'default' || Object.keys(mode).sort().join(',') !== 'mode,settings'
     || Object.keys(settings).sort().join(',') !== 'developer_instructions,model,reasoning_effort'
-    || settings.developer_instructions != null || settings.reasoning_effort != null
+    || settings.developer_instructions != null || effort === undefined
     || typeof settings.model !== 'string'
     || typeof cwd !== 'string' || !Array.isArray(roots) || roots.length !== 1 || roots[0] !== cwd
     || !Array.isArray(attachments) || !attachments.length || attachments.length > 32
@@ -48,7 +53,7 @@ export async function compactRetryImageDigest(
     }
   }
   const header = enriched.text.slice(0, -text.length - 1)
-  const proof = compactQueueImageProof(cwd, settings.model, context.additionalContext, header, enriched.imagePaths)
+  const proof = compactQueueImageProof(cwd, settings.model, context.additionalContext, header, enriched.imagePaths, effort)
   if (!proof) return undefined
   const encode = (value: string) => new TextEncoder().encode(value)
   return { shape: await hex(encode(proof)), bytes: await hex(encode(JSON.stringify(images))) }

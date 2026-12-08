@@ -4,4 +4,5 @@ export function compactQueueImageProof(
   context: unknown,
   header: string,
   paths: readonly string[],
+  effort?: string | null,
 ): string | undefined

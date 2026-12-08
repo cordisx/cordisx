@@ -220,6 +220,9 @@ export function validNativeQueueTurn(message, providerModel, compactImage = fals
       if (key === 'turnTrigger' && value === 'composer') continue
       if (key === 'multiAgentMode' && value === 'explicitRequestOnly') continue
       if ((key === 'summary' || key === 'personality') && typeof value === 'string') continue
+      if (key === 'effort' && (value == null || typeof value === 'string' && /^[a-zA-Z0-9_-]{1,64}$/u.test(value))) {
+        continue
+      }
     }
     if (!steer && key === 'model' && (value == null || value === providerModel)) continue
     if (emptyArrays.has(key) && (value == null || Array.isArray(value) && value.length === 0)) continue

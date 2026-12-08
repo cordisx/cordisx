@@ -81,6 +81,7 @@ const control = net.connect(socketPath)
 const controlCalls = new Map()
 const privateCalls = new Map()
 const desktopCalls = new Map()
+const queueAbandonTokens = new Map()
 const controlCall = (type, input = {}) => call(control, controlCalls, { type, ...input })
 const resumeCalls = new NativeRequestTracker()
 const managedModelLists = createNativeManagedModelListRecovery({
@@ -205,6 +206,7 @@ function stop(reason = 'transport-closed') {
   rejectAll(controlCalls)
   rejectAll(privateCalls)
   desktopCalls.clear()
+  queueAbandonTokens.clear()
   resumeCalls.clear()
   managedModelLists.clear()
   preparedResumes.clear()
@@ -414,6 +416,7 @@ async function forwardPrepared(line, tracking) {
       readThread: threadId => nativeCall('thread/read', { threadId, includeTurns: false }),
       controlCall,
       desktopCalls,
+      queueAbandonTokens,
       tracking,
       forwardNative,
       writeResponse: reply => write(process.stdout, reply),
@@ -882,8 +885,18 @@ readLines(nativeTransport.stdout, line => {
   }
   desktopCalls.delete(message.id)
   if (operation.queue) {
+    const abandonToken = queueAbandonTokens.get(message.id)
+    queueAbandonTokens.delete(message.id)
     const reply = nativeQueueResponse(message, operation, line)
-    void controlCall('queue-complete', { requestId: message.id }).then(() => write(process.stdout, reply)).catch(stop)
+    // Only release a queued claim when app-server proves a structured pre-turn
+    // provider failure (never on timeout, disconnect, or unknown outcomes).
+    const preTurnProviderRejection = message.result === undefined && nativeProviderFailure(message) !== undefined
+    const settleQueue = preTurnProviderRejection && abandonToken !== undefined
+      ? controlCall('queue-abandon', { requestId: message.id, abandonToken })
+        .catch(() => false)
+        .then(released => released === true ? undefined : controlCall('queue-complete', { requestId: message.id }))
+      : controlCall('queue-complete', { requestId: message.id })
+    void settleQueue.then(() => write(process.stdout, reply)).catch(stop)
     return
   }
   if (

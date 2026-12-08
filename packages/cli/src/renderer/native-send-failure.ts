@@ -34,8 +34,10 @@ export function nativeSendFailureCode(reason: unknown): NativeSendFailureCode {
     case 'provider-switch-unsupported':
       return 'CX-SEND-SWITCH'
     case 'provider-preparation-failed':
+    case 'queue-authority-unavailable':
       return 'CX-SEND-PROVIDER'
     case 'scope-mismatch':
+    case 'queue-thread-unavailable':
       return 'CX-SEND-SCOPE'
     case 'unknown-token':
     case 'request-mismatch':
@@ -47,4 +49,11 @@ export function nativeSendFailureCode(reason: unknown): NativeSendFailureCode {
     default:
       return 'CX-SEND-UNKNOWN'
   }
+}
+
+/** Classify a thrown error proven to have failed before any native write or switch commit. */
+export function preDispatchPrepareFailureCode(error: unknown): NativeSendFailureCode {
+  const message = error instanceof Error ? error.message : typeof error === 'string' ? error : ''
+  if (/queue thread unavailable|scope/iu.test(message)) return 'CX-SEND-SCOPE'
+  return 'CX-SEND-PROVIDER'
 }
