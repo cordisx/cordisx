@@ -25,6 +25,57 @@ function message() {
 }
 
 describe('queued native request boundary', () => {
+  it('binds a 33981 native steer with an undefined optional row field to its original wire payload', async () => {
+    const context = {
+      prompt: 'hello',
+      __cordisxQueueKind: 'steer',
+      __cordisxQueueAdmission: 'admission',
+      turnTrigger: 'composer',
+      mergeConflictRepair: undefined,
+    }
+    const metadata = {
+      source: 'codex',
+      client_type: 'desktop_app',
+      browser_preview_history_requested: 'true',
+      message_submission_source: undefined,
+    }
+    const binding = await prepareNativeQueueBinding({
+      threadId: 'thread',
+      queueId: 'queue',
+      text: 'hello',
+      context,
+      metadata,
+      admission: 'admission',
+    })
+    expect(binding).toBeDefined()
+    const initial = message()
+    const steer = {
+      ...initial,
+      method: 'turn/steer',
+      params: {
+        ...initial.params,
+        expectedTurnId: 'turn-a',
+        responsesapiClientMetadata: { ...metadata, 'cordisx.queue_intent': ticket },
+      },
+    }
+    delete (steer.params as { model?: string }).model
+    const wire = inspectNativeQueueWire(steer)
+    expect(wire.payloadDigest).toBe(binding?.payloadDigest)
+    expect(wire.contextDigest).toBe(binding?.contextDigest)
+    expect(validNativeQueueTurn(steer, 'model')).toBe(true)
+    expect(Object.hasOwn(context, 'mergeConflictRepair')).toBe(true)
+    expect(
+      await prepareNativeQueueBinding({
+        threadId: 'thread',
+        queueId: 'queue',
+        text: 'hello',
+        context: { ...context, mergeConflictRepair: { synthetic: true } },
+        metadata,
+        admission: 'admission',
+      }),
+    ).toBeUndefined()
+  })
+
   it('binds a direct annotation steer to the comment and selected response', async () => {
     const initial = message()
     const direct = {
@@ -141,6 +192,7 @@ describe('queued native request boundary', () => {
     expect(inspectNativeQueueWire(request)).toMatchObject({
       payloadDigest: binding!.payloadDigest,
       contextDigest: binding!.contextDigest,
+      hasImage: true,
     })
     const changed = structuredClone(request)
     Object.assign(changed.params.input[1]!, { path: '/test/other.png' })
@@ -468,6 +520,63 @@ describe('queued native request boundary', () => {
     expect(validNativeQueueTurn({ ...request, params: { ...request.params, approvalPolicy: 'on-request' } }, 'model'))
       .toBe(false)
     expect(validNativeQueueTurn(request, 'other-model')).toBe(false)
+  })
+
+  it('binds inherited permissions, effort and the current project without granting permission overrides', async () => {
+    const collaborationMode = {
+      mode: 'default',
+      settings: { developer_instructions: null, model: 'model', reasoning_effort: null },
+    }
+    const options = {
+      executionHostId: 'local',
+      agentMode: 'custom',
+      shouldSendPermissionOverrides: false,
+      usePermissionSelection: false,
+      permissionSelection: null,
+      permissionProfileId: null,
+      collaborationMode,
+      serviceTier: null,
+    }
+    const context = {
+      prompt: 'hello',
+      localProjectId: 'desktop-project',
+      __cordisxQueueKind: 'queue',
+      workspaceRoots: ['/project'],
+    }
+    const input = {
+      context,
+      text: 'hello',
+      cwd: '/project',
+      threadId: 'thread',
+      queueId: 'row',
+      admission: 'admission',
+      options,
+      submissionOptions: options,
+    }
+    const binding = await prepareNativeQueueBinding(input)
+    expect(binding).toBeDefined()
+    const wire = message()
+    Object.assign(wire.params, {
+      environments: [{ environmentId: 'local', cwd: '/project', runtimeWorkspaceRoots: ['/project'] }],
+      collaborationMode,
+    })
+    expect(inspectNativeQueueWire(wire).contextDigest).toBe(binding!.contextDigest)
+    expect(validNativeQueueTurn(wire, 'model')).toBe(true)
+    expect(validNativeQueueTurn({ ...wire, params: { ...wire.params, approvalPolicy: 'never' } }, 'model')).toBe(false)
+    expect(
+      validNativeQueueTurn(
+        { ...wire, params: { ...wire.params, sandboxPolicy: { type: 'dangerFullAccess' } } },
+        'model',
+      ),
+    ).toBe(false)
+    for (const change of [{ permissions: ':danger-full-access' }, { serviceTier: 'priority' }]) {
+      expect(inspectNativeQueueWire({ ...wire, params: { ...wire.params, ...change } }).contextDigest).not.toBe(
+        binding!.contextDigest,
+      )
+    }
+    expect(await prepareNativeQueueBinding({ ...input, options: { ...options, permissionProfileId: ':read-only' } }))
+      .toBeUndefined()
+    expect(await nativeQueuePayloadDigest('hello', context)).toBeUndefined()
   })
 
   it('offers only a one-newline native representation as an alternate payload', async () => {

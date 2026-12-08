@@ -1,7 +1,7 @@
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { processStartIdentity } from '../packages/cli/src/cli/supervisor-state.js'
 import {
   pluginManagementRpcPaths,
@@ -16,6 +16,7 @@ import {
   nativeRoutedModelList,
 } from '../packages/cli/src/launcher/native-remote-provider-source.js'
 import { harness } from './fixtures/native-intermediary-harness.js'
+import { nativeImageSelectionGuard } from '../packages/cli/src/launcher/native-image-capability.js'
 
 const cleanups: (() => Promise<unknown>)[] = []
 afterEach(async () => {
@@ -163,6 +164,64 @@ describe('service-owned native model-list recovery', () => {
     })
     f.setCatalog(models(104))
     expect(await f.recover({ providerId: 'aiden', cursor: page.nextCursor })).toBeUndefined()
+  })
+
+  it('refreshes exact image capability through owner RPC and invalidates stale selection and cursors', async () => {
+    const f = await fixture()
+    const selection = { providerId: 'aiden', model: 'model-0' }
+    const catalog = (capability?: boolean): NativeModelProviderCatalogEntry => ({
+      ...models(105),
+      models: models(105).models.map(model => ({
+        ...model,
+        ...(capability === undefined ? {} : { supportsImageInput: capability }),
+      })),
+    })
+    const allowed = nativeImageSelectionGuard({
+      catalog: f.client.catalog,
+      source: () => 'remote',
+      refreshRemote: () => f.client.refresh(),
+    })
+    f.setCatalog(catalog(false))
+    await f.client.refresh()
+    expect(await allowed(selection)).toBe(true)
+    expect((await f.client.catalog())[0]!.models[0]!.supportsImageInput).toBe(false)
+    const ownerFalse = f.client.queueOwner(selection)
+    const first = await f.recover({ providerId: 'aiden', limit: 100 }) as {
+      data: { inputModalities: string[] }[]
+      nextCursor: string
+    }
+    expect(first.data[0]!.inputModalities).toEqual(['text', 'image'])
+    f.setCatalog(catalog(true))
+    await f.client.refresh()
+    expect(await allowed(selection)).toBe(true)
+    expect((await f.client.catalog())[0]!.models[0]!.supportsImageInput).toBe(true)
+    expect(f.client.queueOwner(selection)?.generation).not.toBe(ownerFalse?.generation)
+    // Input permission no longer changes when only the image declaration does.
+    expect(await f.recover({ providerId: 'aiden', cursor: first.nextCursor })).toBeDefined()
+    expect(await f.recover({ providerId: 'aiden', limit: 1 })).toMatchObject({
+      data: [{ inputModalities: ['text', 'image'] }],
+    })
+    f.setCatalog(catalog())
+    await f.client.refresh()
+    expect(await allowed(selection)).toBe(true)
+    expect((await f.client.catalog())[0]!.models[0]).not.toHaveProperty('supportsImageInput')
+    await f.changeOwner()
+    expect(await allowed(selection)).toBe(true)
+  })
+
+  it('does not let an unrelated remote outage block a native model', async () => {
+    const refreshRemote = vi.fn(async () => {
+      throw new Error('offline')
+    })
+    const allowed = nativeImageSelectionGuard({
+      catalog: async () => [],
+      source: id => id === 'openai' ? 'config' : 'remote',
+      refreshRemote,
+    })
+    expect(await allowed({ providerId: 'openai', model: 'native' })).toBe(true)
+    expect(refreshRemote).not.toHaveBeenCalled()
+    expect(await allowed({ providerId: 'remote', model: 'model' })).toBe(true)
+    expect(refreshRemote).not.toHaveBeenCalled()
   })
 
   it('does not fabricate reasoning capabilities when an older owner omits them', async () => {

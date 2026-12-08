@@ -10,6 +10,7 @@ export interface DshProjectionService {
   readonly baseUrl: string
   readonly protocol: HomeConfigProviderProtocol
   readonly model: string
+  readonly headers?: Readonly<Record<string, string>>
 }
 
 /** A launch-scoped DSH patch contains environment references, never keys. */

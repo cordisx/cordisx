@@ -47,6 +47,12 @@ export interface NativeSubmissionSelectionSnapshot {
 export interface NativeSubmissionSelectionAuthority {
   snapshot(scope: NativeSubmissionScope): NativeSubmissionSelectionSnapshot
   adoptScope(source: NativeSubmissionScope, target: NativeSubmissionScope): boolean
+  adoptCreated?(
+    source: NativeSubmissionScope,
+    target: NativeSubmissionScope,
+    revision: number,
+    selection: NativeProviderSelection,
+  ): boolean
   commitEffective(
     input: Readonly<{
       scope: NativeSubmissionScope
@@ -191,12 +197,14 @@ export interface NativeMarkedRequest {
 export interface NativeReservedRequest {
   readonly operationToken: string
   readonly requestId: string | number
+  readonly hasImage?: boolean
 }
 
 /** Host-internal result for the eventual pre-dispatch request mutator. */
 export type NativeMarkedRequestConsumption =
   | Readonly<{
     kind: 'dispatch'
+    preparationRef?: string
     providerSource?: 'managed' | 'config' | 'remote'
     configOverrides: Readonly<Record<string, unknown>>
     providerId: string
@@ -269,7 +277,8 @@ export interface NativeSubmissionController {
   logicalPrevious(scope: NativeSubmissionScope): Promise<string | undefined>
   logicalNext(scope: NativeSubmissionScope): Promise<string | undefined>
   consumeMarkedRequest(request: NativeMarkedRequest): Promise<NativeMarkedRequestConsumption>
-  authorizeMarkedRequest(request: NativeReservedRequest): Promise<boolean>
+  authorizeMarkedRequest(request: NativeReservedRequest): Promise<boolean | 'image-unavailable'>
+  validateMarkedWrite?(request: NativeReservedRequest): Promise<boolean>
   completeMarkedRequest(
     input: Readonly<{
       operationToken: string
@@ -289,6 +298,7 @@ export interface NativeSubmissionController {
   completeThreadResume(
     input: Readonly<{ threadId: string; resumeToken: string; succeeded: boolean; createdThreadId?: string }>,
   ): Promise<boolean>
+  validateThreadResumeWrite?(input: Readonly<{ threadId: string; resumeToken: string; providerId: string; model: string }>): Promise<boolean>
   validateRemoteBinding(
     input: Readonly<{
       threadId: string
@@ -297,6 +307,7 @@ export interface NativeSubmissionController {
       serviceFingerprint: string
     }>,
   ): Promise<boolean>
+  boundRemoteIdentity(threadId: string, providerId: string): Readonly<{ model: string; generation: string }> | undefined
   /** Borrow a thread's existing remote lease without taking ownership of its lifetime. */
   borrowRemoteQueueLease(input: Readonly<{ threadId: string; providerId: string; model: string }>):
     | Readonly<{
@@ -326,8 +337,11 @@ export interface NativeSubmissionControllerOptions {
     selection: NativeProviderSelection,
     signal: AbortSignal,
   ) => Promise<RemotePreparedProvider>
+  readonly readThreadProvider?: (threadId: string) => Promise<string | undefined>
+  readonly readManagedIdentity?: (providerId: string, generation: string, model?: string) => Promise<string | undefined>
   readonly providerSource?: (providerId: string) => 'managed' | 'config' | 'remote' | undefined
   readonly validateSelection?: (selection: NativeProviderSelection) => Promise<boolean>
+  readonly validateImageSelection?: (selection: NativeProviderSelection) => Promise<boolean>
   readonly operationTtlMs?: number
   readonly confirmationTtlMs?: number
   readonly now?: () => number

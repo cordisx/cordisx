@@ -64,6 +64,7 @@ export function createNativeChatControl({ controlCall, readNative, writeNative, 
       )
       if (Object.keys(config).length) safe.config = config
       let prepared = object(await controlCall('execution-prepare', { method, params: safe }))
+      if (prepared.executionError === 'EXECUTION_STATE_UNCONFIRMED') throw new Error('EXECUTION_STATE_UNCONFIRMED')
       if (
         prepared.contextRequired && ['thread/resume', 'turn/start'].includes(method)
         && typeof params.threadId === 'string' && readNative
@@ -76,6 +77,7 @@ export function createNativeChatControl({ controlCall, readNative, writeNative, 
           if (thread[field] !== undefined) context[field] = thread[field]
         }
         prepared = object(await controlCall('execution-prepare', { method, params: safe, context }))
+        if (prepared.executionError === 'EXECUTION_STATE_UNCONFIRMED') throw new Error('EXECUTION_STATE_UNCONFIRMED')
       }
       if (prepared.contextRequired) throw new Error('EXECUTION_CONTEXT_UNAVAILABLE')
       const fields = object(prepared.fields)
@@ -135,6 +137,11 @@ export function createNativeChatControl({ controlCall, readNative, writeNative, 
       const captureId = captures.get(key(id))
       captures.delete(key(id))
       await this.abandonCapture(captureId)
+    },
+    async completeTracked(id, accepted, value) {
+      const captureId = captures.get(key(id))
+      captures.delete(key(id))
+      await this.complete(captureId, accepted, value)
     },
     async complete(captureId, accepted, value) {
       if (typeof captureId !== 'string') return

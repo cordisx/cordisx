@@ -1,0 +1,357 @@
+import * as React from 'react'
+import { createPortal } from 'react-dom'
+import type { WorkspaceColumnsPane, WorkspaceColumnsProps } from '../../ui.js'
+import { ControlledHorizontalSplitPane } from './HorizontalSplitPane.js'
+import { HostIcon } from './HostIcon.js'
+
+const WORKSPACE_LAYOUT_CONTRACT = 'workspace-columns/v1'
+const DEFAULT_INITIAL_MIDDLE_SIZE = 280
+const DEFAULT_MIN_MIDDLE_SIZE = 220
+const DEFAULT_MAX_MIDDLE_SIZE = 440
+const DEFAULT_NARROW_BREAKPOINT = 696
+const DEFAULT_SEPARATOR_LABEL = 'Resize workspace columns'
+const DEFAULT_COLLAPSE_MIDDLE_LABEL = 'Collapse list'
+const DEFAULT_EXPAND_MIDDLE_LABEL = 'Expand list'
+const STANDALONE_BLOCKING_CHROME_SELECTOR = '.cxr-tabs, .cxr-manager-record-summary'
+const FORBIDDEN_HEADER_PROPS = [
+  'middleHeaderTitle',
+  'middleHeaderActions',
+  'middleHeader',
+  'headerTitle',
+  'headerActions',
+  'renderMiddleHeader',
+  'onMiddleHeaderAction',
+] as const
+
+function joinClassName(...values: readonly (string | undefined)[]): string {
+  return values.filter((value): value is string => value !== undefined && value !== '').join(' ')
+}
+
+function hasRenderableNode(node: React.ReactNode): boolean {
+  return node !== undefined && node !== null && node !== false && node !== ''
+}
+
+function initialNarrowState(breakpoint: number): boolean {
+  if (typeof window === 'undefined') return false
+  if (typeof window.matchMedia === 'function') {
+    return window.matchMedia(`(max-width: ${breakpoint}px)`).matches
+  }
+  return window.innerWidth > 0 && window.innerWidth <= breakpoint
+}
+
+function canShareStandaloneHeader(mainElement: HTMLElement | null): mainElement is HTMLElement {
+  return mainElement !== null
+    && mainElement.closest('.cxr-standalone-layer') !== null
+    && mainElement.getAttribute('data-cordisx-standalone-has-header') === 'true'
+    && mainElement.querySelector(STANDALONE_BLOCKING_CHROME_SELECTOR) === null
+}
+
+function assertNoForbiddenHeaderProps(props: Readonly<Record<string, unknown>>): void {
+  for (const key of FORBIDDEN_HEADER_PROPS) {
+    if (Reflect.get(props, key) !== undefined) {
+      throw new TypeError(
+        `WorkspaceColumns does not accept arbitrary header prop "${key}". Declare serializable page.headerActions with registered commands instead.`,
+      )
+    }
+  }
+}
+
+export function WorkspaceColumns({
+  middle,
+  main,
+  middleLabel,
+  mainLabel,
+  separatorLabel = DEFAULT_SEPARATOR_LABEL,
+  initialMiddleSize = DEFAULT_INITIAL_MIDDLE_SIZE,
+  minMiddleSize = DEFAULT_MIN_MIDDLE_SIZE,
+  maxMiddleSize = DEFAULT_MAX_MIDDLE_SIZE,
+  narrowBreakpoint = DEFAULT_NARROW_BREAKPOINT,
+  narrowView,
+  defaultNarrowView,
+  onNarrowViewChange,
+  onNarrowModeChange,
+  narrowBackLabel,
+  middleCollapsible = false,
+  middleCollapsed,
+  defaultMiddleCollapsed = false,
+  onMiddleCollapsedChange,
+  collapseMiddleLabel = DEFAULT_COLLAPSE_MIDDLE_LABEL,
+  expandMiddleLabel = DEFAULT_EXPAND_MIDDLE_LABEL,
+  className,
+  ...props
+}: WorkspaceColumnsProps): React.ReactElement {
+  assertNoForbiddenHeaderProps(props as Readonly<Record<string, unknown>>)
+
+  const hasMiddle = hasRenderableNode(middle)
+  const rootRef = React.useRef<HTMLDivElement>(null)
+  const middleRef = React.useRef<HTMLDivElement>(null)
+  const mainRef = React.useRef<HTMLDivElement>(null)
+  const persistedMiddleSizeRef = React.useRef(initialMiddleSize)
+  const onNarrowModeChangeRef = React.useRef(onNarrowModeChange)
+  onNarrowModeChangeRef.current = onNarrowModeChange
+
+  const [narrow, setNarrow] = React.useState<boolean>(() => initialNarrowState(760))
+  const [headerOverlayActive, setHeaderOverlayActive] = React.useState(false)
+  const [headerOffset, setHeaderOffset] = React.useState(0)
+  const [headerCollapseSeat, setHeaderCollapseSeat] = React.useState<HTMLElement | null>(null)
+  const [uncontrolledView, setUncontrolledView] = React.useState<WorkspaceColumnsPane>(() =>
+    defaultNarrowView ?? (hasMiddle ? 'middle' : 'main')
+  )
+  const [uncontrolledCollapsed, setUncontrolledCollapsed] = React.useState<boolean>(defaultMiddleCollapsed)
+
+  React.useLayoutEffect(() => {
+    onNarrowModeChangeRef.current?.(narrow)
+  }, [narrow])
+
+  React.useLayoutEffect(() => {
+    const element = rootRef.current
+    if (element === null) return
+    const view = element.ownerDocument.defaultView
+    const media = view?.matchMedia?.('(max-width: 760px)')
+    const measureNarrow = () => {
+      const rect = element.getBoundingClientRect()
+      const hasLayoutBox = element.getClientRects().length > 0 && rect.width > 0
+      const nextNarrow = hasLayoutBox
+        ? rect.width <= narrowBreakpoint
+        : media?.matches ?? (view !== null && view !== undefined && view.innerWidth > 0 && view.innerWidth <= 760)
+      setNarrow(current => (current === nextNarrow ? current : nextNarrow))
+    }
+    measureNarrow()
+    const ResizeObserverConstructor = view?.ResizeObserver
+    const observer = ResizeObserverConstructor === undefined ? undefined : new ResizeObserverConstructor(measureNarrow)
+    observer?.observe(element)
+    view?.addEventListener('resize', measureNarrow)
+    media?.addEventListener?.('change', measureNarrow)
+    return () => {
+      observer?.disconnect()
+      view?.removeEventListener('resize', measureNarrow)
+      media?.removeEventListener?.('change', measureNarrow)
+    }
+  }, [narrowBreakpoint])
+
+  const activePane: WorkspaceColumnsPane = !hasMiddle ? 'main' : narrowView ?? uncontrolledView
+  const isMiddleCollapsed = hasMiddle && middleCollapsible && !narrow && (middleCollapsed ?? uncontrolledCollapsed)
+  const wideMiddleVisible = hasMiddle && !narrow && !isMiddleCollapsed
+
+  const setMiddleCollapsed = React.useCallback((next: boolean) => {
+    if (middleCollapsed === undefined) setUncontrolledCollapsed(next)
+    onMiddleCollapsedChange?.(next)
+  }, [middleCollapsed, onMiddleCollapsedChange])
+
+  const syncMiddleSize = React.useCallback((size: number) => {
+    persistedMiddleSizeRef.current = size
+    const element = rootRef.current
+    if (element === null) return
+    const mainElement = element.closest('.cxr-main') as HTMLElement | null
+    if (!canShareStandaloneHeader(mainElement)) return
+    if (wideMiddleVisible) {
+      mainElement.style.setProperty('--cxr-workspace-middle-size', `${size}px`)
+    }
+  }, [wideMiddleVisible])
+
+  React.useLayoutEffect(() => {
+    const element = rootRef.current
+    if (element === null) return
+    const mainElement = element.closest('.cxr-main') as HTMLElement | null
+    if (!canShareStandaloneHeader(mainElement) || !wideMiddleVisible) {
+      setHeaderOverlayActive(false)
+      setHeaderOffset(0)
+      setHeaderCollapseSeat(null)
+      mainElement?.style.removeProperty('--cxr-workspace-middle-size')
+      return
+    }
+    const firstChild = mainElement.firstElementChild as HTMLElement | null
+    const headerElement = firstChild === null || firstChild.classList.contains('cxr-content')
+      ? null
+      : firstChild
+    if (headerElement === null) {
+      setHeaderOverlayActive(false)
+      setHeaderOffset(0)
+      setHeaderCollapseSeat(null)
+      mainElement.style.removeProperty('--cxr-workspace-middle-size')
+      return
+    }
+    const collapseSeat = headerElement.querySelector<HTMLElement>('[data-manager-workspace-collapse="true"]')
+      ?? headerElement.querySelector<HTMLElement>('[data-manager-page-header-actions="true"]')
+    setHeaderCollapseSeat(collapseSeat)
+    mainElement.style.setProperty('--cxr-workspace-middle-size', `${persistedMiddleSizeRef.current}px`)
+    setHeaderOverlayActive(true)
+    const measureHeader = () => {
+      const height = Math.round(headerElement.getBoundingClientRect().height)
+      setHeaderOffset(current => (current === height ? current : height))
+    }
+    measureHeader()
+    const view = element.ownerDocument.defaultView
+    const ResizeObserverConstructor = view?.ResizeObserver
+    const observer = ResizeObserverConstructor === undefined ? undefined : new ResizeObserverConstructor(measureHeader)
+    observer?.observe(headerElement)
+    view?.addEventListener('resize', measureHeader)
+    return () => {
+      observer?.disconnect()
+      view?.removeEventListener('resize', measureHeader)
+      setHeaderOverlayActive(false)
+      setHeaderCollapseSeat(null)
+      mainElement.style.removeProperty('--cxr-workspace-middle-size')
+    }
+  }, [wideMiddleVisible])
+
+  const handleCollapseMiddle = (): void => {
+    setMiddleCollapsed(true)
+    queueMicrotask(() => {
+      const mainElement = mainRef.current
+      if (mainElement === null) return
+      const expandControl = mainElement.querySelector<HTMLElement>(
+        '.cxr-ui-workspace-columns__expand, button[aria-expanded="false"]',
+      )
+      ;(expandControl ?? mainElement).focus({ preventScroll: true })
+    })
+  }
+
+  const handleExpandMiddle = (): void => {
+    setMiddleCollapsed(false)
+    queueMicrotask(() => {
+      const hostCollapse = rootRef.current?.closest('.cxr-main')?.querySelector<HTMLElement>(
+        '.cxr-ui-workspace-columns__collapse',
+      )
+      const localCollapse = middleRef.current?.querySelector<HTMLElement>('.cxr-ui-workspace-columns__collapse')
+      ;(hostCollapse ?? localCollapse ?? middleRef.current)?.focus({ preventScroll: true })
+    })
+  }
+
+  const handleNarrowBack = (): void => {
+    if (narrowView === undefined) setUncontrolledView('middle')
+    onNarrowViewChange?.('middle')
+    queueMicrotask(() => middleRef.current?.focus({ preventScroll: true }))
+  }
+
+  const layoutMode = hasMiddle && narrow ? 'narrow' : 'wide'
+  const showCollapseButton = middleCollapsible && wideMiddleVisible
+  const portalCollapseActive = showCollapseButton && headerCollapseSeat !== null
+  const renderLocalCollapseBar = showCollapseButton && !headerOverlayActive && headerCollapseSeat === null
+
+  const collapseButtonElement = showCollapseButton
+    ? (
+      <button
+        type="button"
+        className="cxr-ui-icon-action cxr-ui-workspace-columns__collapse"
+        aria-label={collapseMiddleLabel}
+        title={collapseMiddleLabel}
+        aria-expanded="true"
+        onClick={handleCollapseMiddle}
+      >
+        <HostIcon token="host:sidebar-collapse" surfaceToken="host:sidebar-collapse" size={16} />
+      </button>
+    )
+    : null
+
+  const middleTopPadding = headerOverlayActive
+    ? (headerOffset > 0 ? `${headerOffset}px` : 'var(--cx-header-height, 53px)')
+    : undefined
+
+  const renderMiddlePane = (hidden: boolean): React.ReactElement => (
+    <div
+      ref={middleRef}
+      className="cxr-ui-workspace-columns__middle"
+      role={middleLabel ? 'region' : undefined}
+      aria-label={middleLabel}
+      hidden={hidden || undefined}
+      aria-hidden={hidden ? true : undefined}
+      tabIndex={hidden ? undefined : -1}
+      style={!hidden && middleTopPadding !== undefined ? { paddingTop: middleTopPadding } : undefined}
+    >
+      {renderLocalCollapseBar
+        ? (
+          <div className="cxr-ui-workspace-columns__middle-bar" data-workspace-local-collapse="true">
+            {collapseButtonElement}
+          </div>
+        )
+        : null}
+      {middle}
+    </div>
+  )
+
+  const renderMainPane = (hidden: boolean): React.ReactElement => (
+    <div
+      ref={mainRef}
+      className="cxr-ui-workspace-columns__main"
+      role={mainLabel ? 'region' : undefined}
+      aria-label={mainLabel}
+      hidden={hidden || undefined}
+      aria-hidden={hidden ? true : undefined}
+      tabIndex={hidden ? undefined : -1}
+    >
+      {isMiddleCollapsed && middleCollapsed === undefined
+        ? (
+          <div className="cxr-ui-workspace-columns__collapsed-header">
+            <button
+              type="button"
+              className="cxr-ui-icon-action cxr-ui-workspace-columns__expand"
+              aria-label={expandMiddleLabel}
+              title={expandMiddleLabel}
+              aria-expanded="false"
+              onClick={handleExpandMiddle}
+            >
+              <HostIcon token="host:sidebar-expand" surfaceToken="host:sidebar-expand" size={16} />
+            </button>
+          </div>
+        )
+        : null}
+      {narrowBackLabel !== undefined && hasMiddle && narrow && activePane === 'main'
+        ? (
+          <div className="cxr-ui-workspace-columns__narrow-bar">
+            <button
+              type="button"
+              className="cxr-ui-button cxr-ui-workspace-columns__back"
+              data-variant="ghost"
+              onClick={handleNarrowBack}
+            >
+              <HostIcon token="action.back" surfaceToken="host:back" />
+              <span>{narrowBackLabel}</span>
+            </button>
+          </div>
+        )
+        : null}
+      {main}
+    </div>
+  )
+
+  const singlePane = !hasMiddle
+    ? 'right'
+    : narrow
+    ? (activePane === 'middle' ? 'left' : 'right')
+    : isMiddleCollapsed
+    ? 'right'
+    : undefined
+
+  const portaledCollapse = portalCollapseActive
+    ? createPortal(collapseButtonElement, headerCollapseSeat)
+    : null
+
+  return (
+    <div
+      {...props}
+      ref={rootRef}
+      className={joinClassName('cxr-ui-workspace-columns', className)}
+      data-cordisx-layout={WORKSPACE_LAYOUT_CONTRACT}
+      data-workspace-middle={hasMiddle ? 'true' : 'false'}
+      data-workspace-middle-collapsed={isMiddleCollapsed ? 'true' : undefined}
+      data-workspace-mode={layoutMode}
+      data-workspace-pane={hasMiddle ? (isMiddleCollapsed ? 'main' : activePane) : 'main'}
+    >
+      {portaledCollapse}
+      <ControlledHorizontalSplitPane
+        className="cxr-ui-workspace-columns__split"
+        left={hasMiddle ? renderMiddlePane((narrow && activePane !== 'middle') || isMiddleCollapsed) : null}
+        right={renderMainPane(hasMiddle && narrow && activePane !== 'main')}
+        initialLeftSize={persistedMiddleSizeRef.current}
+        minLeftSize={minMiddleSize}
+        maxLeftSize={maxMiddleSize}
+        separatorLabel={separatorLabel}
+        separatorSize={1}
+        onLeftSizeChange={syncMiddleSize}
+        mountLeft={hasMiddle}
+        {...(singlePane !== undefined ? { singlePane } : {})}
+      />
+    </div>
+  )
+}

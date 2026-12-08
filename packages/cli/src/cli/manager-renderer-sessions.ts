@@ -1,3 +1,6 @@
+import { permittedTaskBindingSize } from '../platform-turn-files.js'
+import { isSettledDocumentReplacement } from './manager-document-write-settlement.js'
+import type { ManagerOwnerOpenFailure } from './manager-renderer-open-failure.js'
 import { randomBytes, timingSafeEqual } from 'node:crypto'
 import { AsyncLocalStorage } from 'node:async_hooks'
 import type { ManagerRendererGatewayProof } from './manager-renderer-gateway.js'
@@ -37,6 +40,7 @@ export interface ManagerRendererChannelContext {
 export interface ManagerRendererChannel {
   prepare(payload: unknown, context: ManagerRendererChannelContext): {
     readonly mode: 'read' | 'write'
+    readonly requiresIdleMutationFence?: true
     /** Owner-validated reads outside the configured Channel graph still drain at retirement. */
     readonly channelConfigurationIndependent?: true
     /** A bounded owner-controlled observation may wait without occupying an ordinary request slot. */
@@ -309,36 +313,58 @@ export class ManagerRendererSessions {
     gateway: ManagerRendererGatewayProof,
     browserSessionId: string,
   ): Promise<ManagerRendererHandle | undefined> {
-    if (typeof browserSessionId !== 'string' || !/^[a-f0-9]{64}$/u.test(browserSessionId)) return undefined
-    if (!await this.authenticated(gateway)) return undefined
-    if (this.pendingOpens.has(browserSessionId)) return undefined
+    const result = await this.openResult(gateway, browserSessionId)
+    return typeof result === 'string' ? undefined : result
+  }
+
+  private openFenceFailure(): ManagerOwnerOpenFailure | undefined {
+    if (this.mutationUncertain) return 'write-unconfirmed'
+    if (this.retirementUncertain) return 'retirement-unconfirmed'
+    if (this.mutationsFenced) return 'mutation-fenced'
+    if (this.mutationFence !== undefined) return 'mutation-reserved'
+    return undefined
+  }
+
+  async openResult(
+    gateway: ManagerRendererGatewayProof,
+    browserSessionId: string,
+  ): Promise<ManagerRendererHandle | ManagerOwnerOpenFailure> {
+    if (typeof browserSessionId !== 'string' || !/^[a-f0-9]{64}$/u.test(browserSessionId)) {
+      return 'browser-identity-invalid'
+    }
+    if (!await this.authenticated(gateway)) return this.alive() ? 'gateway-unconfirmed' : 'owner-unavailable'
+    if (this.pendingOpens.has(browserSessionId)) return 'open-in-flight'
+    const denial = () =>
+      this.openFenceFailure() ?? this.usedBrowserSessions.openFailure(gateway, browserSessionId)
+        ?? (this.sessions.size >= (this.input.maxSessions ?? 16) ? 'renderer-capacity' : undefined)
     if (this.pendingRetirements.size > 0) {
-      if (
-        this.pendingOpens.size >= Math.min(this.input.maxSessions ?? 16, 16)
-        || !this.usedBrowserSessions.canOpen(gateway, browserSessionId)
-        || this.sessions.size >= (this.input.maxSessions ?? 16)
-        || this.mutationsFenced || this.mutationUncertain || this.mutationFence !== undefined
-        || this.retirementUncertain
-      ) return undefined
+      const blocked = denial()
+      if (blocked) return blocked
+      if (this.pendingOpens.size >= Math.min(this.input.maxSessions ?? 16, 16)) return 'pending-open-capacity'
       this.pendingOpens.add(browserSessionId)
       try {
-        // Admission still requires a confirmed retirement and a current gateway.
-        if (!await this.waitForRetirements(OPEN_RETIREMENT_WAIT_MS) || !await this.authenticated(gateway)) {
-          return undefined
+        const deadline = performance.now() + OPEN_RETIREMENT_WAIT_MS
+        // Another peer can begin retiring during gateway reauthentication. Keep the same
+        // bounded admission slot and deadline; never admit across an unfinished retirement.
+        while (this.pendingRetirements.size > 0) {
+          const remaining = Math.ceil(deadline - performance.now())
+          if (remaining < 100 || !await this.waitForRetirements(remaining)) {
+            return this.alive() ? this.openFenceFailure() ?? 'retirement-pending' : 'owner-unavailable'
+          }
+          if (!await this.authenticated(gateway)) return this.alive() ? 'gateway-unconfirmed' : 'owner-unavailable'
+          const blocked = denial()
+          if (blocked) return blocked
         }
       } finally {
         this.pendingOpens.delete(browserSessionId)
       }
     }
-    // All admission checks are synchronous after authentication, so concurrent
-    // opens cannot create two renderer identities for one browser session.
-    if (
-      !this.usedBrowserSessions.canOpen(gateway, browserSessionId)
-      || this.sessions.size >= (this.input.maxSessions ?? 16)
-      || this.mutationsFenced || this.mutationUncertain || this.mutationFence !== undefined || this.retirementUncertain
-      || this.pendingRetirements.size > 0
-    ) return undefined
-    if (!this.usedBrowserSessions.consume(gateway, browserSessionId)) return undefined
+    // From the final synchronous checks through allocation, no competing open can claim the same ID.
+    const blocked = denial()
+    if (blocked) return blocked
+    if (!this.usedBrowserSessions.consume(gateway, browserSessionId)) {
+      return this.usedBrowserSessions.openFailure(gateway, browserSessionId) ?? 'browser-identity-invalid'
+    }
     const handle: ManagerRendererHandle = {
       rendererId: randomBytes(32).toString('hex'),
       ownerGeneration: this.input.ownerGeneration,
@@ -377,7 +403,7 @@ export class ManagerRendererSessions {
         peer.onDisconnect(() => this.retire(session))
       } catch {
         this.retire(session)
-        return undefined
+        return 'peer-unavailable'
       }
     }
     this.startMonitor()
@@ -515,7 +541,8 @@ export class ManagerRendererSessions {
     let dispatched: 'read' | 'write' | undefined
     let trackedWrite = false
     let write: ActiveWriteContext | undefined
-    let finishWrite: (() => void) | undefined
+    let finishWrite: ((confirmedDocumentReplacement?: boolean) => void) | undefined
+    let confirmedDocumentReplacement = false
     let finishRead: (() => void) | undefined
     let longLivedRead = false
     const unknown = (): ManagerRendererCallResult => {
@@ -530,7 +557,13 @@ export class ManagerRendererSessions {
       }
       if (!this.current(session)) return unavailable
       const encoded = JSON.stringify(payload)
-      if (encoded === undefined || Buffer.byteLength(encoded) > 256 * 1024) return unavailable
+      if (encoded === undefined) return unavailable
+      const bytes = Buffer.byteLength(encoded)
+      if (
+        channel === 'platform-tasks' && typeof payload === 'string'
+          ? !permittedTaskBindingSize(payload, bytes, 256 * 1024)
+          : bytes > 256 * 1024
+      ) return unavailable
       const prepared = target.prepare(payload, {
         profileId: this.input.profileId,
         rendererId: session.handle.rendererId,
@@ -545,11 +578,13 @@ export class ManagerRendererSessions {
         session.longLivedReads++
         longLivedRead = true
       }
-      if (prepared.mode === 'write') {
+      if (prepared.mode === 'write' || prepared.requiresIdleMutationFence) {
         if (
           this.mutationsFenced || this.mutationUncertain || this.mutationFence !== undefined
           || this.retirementUncertain || this.pendingRetirements.size > 0
         ) return unavailable
+      }
+      if (prepared.mode === 'write') {
         finishWrite = this.writeLifetimes.begin(session.handle.rendererId)
         if (!finishWrite) return unavailable
         this.writesInFlight++
@@ -580,12 +615,22 @@ export class ManagerRendererSessions {
       }
       // A caller must settle its reservation before its receipt can be trusted.
       if (write && this.mutationFenceOrigin === write.token) return unknown()
-      if (!this.current(session)) return dispatched === 'write' ? unknown() : unavailable
+      // A retiring tab cannot receive a document snapshot. A confirmed owner-store CAS
+      // still releases its own write lifetime; the next tab reads the committed revision.
+      confirmedDocumentReplacement = write !== undefined && channel === 'owner-document'
+        && isSettledDocumentReplacement(value)
+      const retiredReply = (): ManagerRendererCallResult => {
+        if (!write) return unavailable
+        return confirmedDocumentReplacement
+          ? { status: 'unknown' }
+          : unknown()
+      }
+      if (!this.current(session)) return retiredReply()
       if (!await this.authenticated(session.gateway)) {
         this.retireGateway(session.gateway)
         return dispatched === 'write' ? unknown() : unavailable
       }
-      if (!this.current(session)) return dispatched === 'write' ? unknown() : unavailable
+      if (!this.current(session)) return retiredReply()
       return { status: 'ok', value }
     } catch {
       // An in-flight write can have committed even if its result was lost.
@@ -595,7 +640,7 @@ export class ManagerRendererSessions {
         if (write) this.activeWrites.delete(write.token)
         this.writesInFlight--
         for (const notify of this.writeWaiters) notify()
-        finishWrite?.()
+        finishWrite?.(confirmedDocumentReplacement)
       }
       finishRead?.()
       if (longLivedRead) session.longLivedReads--

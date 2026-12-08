@@ -28,6 +28,8 @@ import type {
 import type { PluginManagementService } from '../management/service.js'
 import { resolveMarketplaceSourceReference } from '../management/source-reference.js'
 import { confirmManagementMutation } from './management-confirmation.js'
+import { ProfileRuntimeOwnerBusyError } from '../launcher/profile-runtime-owner.js'
+import { openOfflineArchivePlan } from './management-local-archive.js'
 import { openCliPluginManagementClient } from './management-client.js'
 import { PLUGIN_MANAGEMENT_HELP, SOURCE_MANAGEMENT_HELP } from './management-help.js'
 import type {
@@ -325,6 +327,7 @@ function printJson(stdout: (line: string) => void, value: unknown): void {
 }
 
 function errorCode(error: unknown): string {
+  if (error instanceof ProfileRuntimeOwnerBusyError) return 'operation-unavailable'
   if (error instanceof CordisXManagementCommandError) return error.code
   if (error instanceof Error && 'code' in error && typeof error.code === 'string') return error.code
   return 'management-command-failed'
@@ -396,6 +399,10 @@ function printMutationResult(
     return
   }
   if (result.status === 'applied') {
+    if (result.alreadyInstalled) {
+      stdout('Already installed; activation is unchanged.')
+      return
+    }
     stdout(`Applied: ${result.request.kind}${result.pendingActivation ? ' (runtime activation pending)' : ''}`)
     return
   }
@@ -482,6 +489,27 @@ export async function runManagementCommand(
   let context: ManagementConfigContext | undefined
   let service: PluginManagementService | undefined
   try {
+    if (invocation.namespace === 'plugin' && invocation.archive) {
+      const archive = await openOfflineArchivePlan(invocation, homeConfigOptions)
+      service = archive.service
+      const result = await runMutation(invocation, service, runtime, archive.request)
+      if (invocation.options.json) printJson(stdout, result)
+      else {
+        stdout(
+          `${archive.request.pluginId}@${archive.request.version} ${archive.request.canonicalSource} ${archive.request.integrity} (staged ${archive.request.digest})`,
+        )
+        printMutationResult(stdout, result)
+      }
+      if (result.status === 'permission-review-required') {
+        throw new CordisXManagementCommandError(
+          'permission-review-required',
+          'Plugin permission review is required.',
+          2,
+          true,
+        )
+      }
+      return
+    }
     context = await managementConfigContext(invocation, homeConfigOptions)
     const selection = await resolveProfileSelection({
       config: context.config,

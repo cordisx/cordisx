@@ -2,6 +2,39 @@ import { describe, expect, it, vi } from 'vitest'
 import { dispatchNativeBridgeRequest } from '../packages/cli/assets/launcher/native-bridge-methods.mjs'
 
 describe('native insertion bridge', () => {
+  it.each([true, false])('distinguishes a bound route rejection from an unknown write result (%s)', async known => {
+    const write = vi.fn(async () => {})
+    const nativeCall = vi.fn(async (_method, _params, _lease, _reserve, _source, beforeWrite) => {
+      expect(await beforeWrite()).toBe(true)
+      throw known
+        ? Object.assign(new Error('route changed'), { code: 'NATIVE_ROUTE_CHANGED', nativeNotWritten: true })
+        : new Error('write outcome unknown')
+    })
+    const ports = {
+      object: value => value,
+      logicalWriteFence: { owns: () => true },
+      uncertainSwitches: new Map(),
+      configuredOverrides: value => value,
+      nativeCall,
+      write,
+      control: {},
+      controlCall: async () => false,
+      delegationEvidence: { claimSameOwner: async () => async () => true },
+      stop: () => {},
+    }
+    dispatchNativeBridgeRequest({
+      type: 'native-delegated-turn',
+      id: 'request',
+      method: 'turn/start',
+      params: { threadId: 'session' },
+    }, ports)
+    await vi.waitFor(() => expect(write).toHaveBeenCalled())
+    expect(write.mock.calls[0]![1]).toEqual(
+      known
+        ? { id: 'request', ok: true, value: { cordisxSendRejected: 'CX-SEND-PROVIDER' } }
+        : { id: 'request', ok: false },
+    )
+  })
   it.each(['uncertain', 'switching', 'recovering'])('does not steer while provider state is %s', async state => {
     const write = vi.fn(async () => {})
     const nativeCall = vi.fn(async () => ({}))

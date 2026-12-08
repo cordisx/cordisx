@@ -1,3 +1,4 @@
+import type { PluginPackageReadbackProof } from './plugin-package-readback-proof.js'
 import type { CordisXConfigPlugin } from './config.js'
 import type { CordisXPluginActivationRecordV1 } from '../plugin-lifecycle-contracts.js'
 import { PluginActivationStore, topologicalPluginOrder } from './plugin-activation.js'
@@ -16,13 +17,14 @@ export async function loadActivatedPluginComposition(
 export async function loadPluginComposition(
   store: PluginActivationStore,
   active: CordisXPluginActivationRecordV1,
+  proofs?: ReadonlyMap<string, PluginPackageReadbackProof>,
 ): Promise<readonly CordisXConfigPlugin[]> {
   const configs = new PackagePluginConfigStore(store.homeDir, store.profileId, store.runtimeGeneration)
   const byId = new Map(active.plugins.map(item => [item.id, item]))
   const output: CordisXConfigPlugin[] = []
   for (const id of topologicalPluginOrder(active.plugins)) {
     const item = byId.get(id)!
-    const staged = await loadStagedPluginPackage(store.homeDir, item.digest)
+    const staged = await loadStagedPluginPackage(store.homeDir, item.digest, proofs?.get(item.digest))
     const configuration = await configs.load(item.id)
     if (
       staged.manifest.id !== item.id

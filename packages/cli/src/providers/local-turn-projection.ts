@@ -21,6 +21,50 @@ function turnState(value: unknown): CordisXTurnProjection['state'] {
     : 'unknown'
 }
 
+const errorCodes = new Set([
+  'contextWindowExceeded',
+  'sessionBudgetExceeded',
+  'usageLimitExceeded',
+  'apiKeySpendLimitExceeded',
+  'projectSpendLimitExceeded',
+  'organizationSpendLimitExceeded',
+  'rateLimitExceeded',
+  'flexUnavailable',
+  'serverOverloaded',
+  'modelNotFound',
+  'policyCapacityUnavailable',
+  'cyberPolicy',
+  'bioPolicy',
+  'misalignmentPolicyViolation',
+  'tooManyDenials',
+  'internalServerError',
+  'unauthorized',
+  'badRequest',
+  'threadRollbackFailed',
+  'sandboxError',
+  'other',
+  'inferenceHookDenied',
+  'httpConnectionFailed',
+  'responseStreamConnectionFailed',
+  'responseStreamDisconnected',
+  'responseTooManyFailedAttempts',
+  'activeTurnNotSteerable',
+])
+
+function nativeFailureCode(error: unknown): string | undefined {
+  const info = object(error)?.codexErrorInfo
+  if (typeof info === 'string') return errorCodes.has(info) ? info : undefined
+  const fields = object(info)
+  if (!fields) return undefined
+  const keys = Object.keys(fields)
+  if (keys.length !== 1 || !errorCodes.has(keys[0]!)) return undefined
+  const code = keys[0]!
+  const status = object(fields[code])?.httpStatusCode
+  return typeof status === 'number' && Number.isInteger(status) && status >= 100 && status <= 599
+    ? code + ' (HTTP ' + status + ')'
+    : code
+}
+
 function textFromUserInput(value: unknown): string | undefined {
   if (!Array.isArray(value)) return undefined
   const text = value.flatMap(item => {
@@ -30,13 +74,38 @@ function textFromUserInput(value: unknown): string | undefined {
   return text === '' ? undefined : text
 }
 
-function projectItem(value: unknown, fallback: number): CordisXTaskContentItem {
+type Activity = NonNullable<CordisXTaskContentItem['activity']>
+const activity = (kind: Activity['kind'], state: Activity['state']): Activity => ({
+  contract: 'cordisx.platform-history-activity/v1',
+  schemaVersion: 1,
+  kind,
+  state,
+})
+
+function toolState(value: unknown): Activity['state'] {
+  if (value === 'inProgress') return 'in-progress'
+  if (value === 'completed' || value === 'failed' || value === 'declined') return value
+  return 'unknown'
+}
+
+export function projectItem(value: unknown, fallback: number): CordisXTaskContentItem {
   const item = object(value)
   const id = string(item?.id) ?? `unknown-${fallback}`
   switch (item?.type) {
     case 'userMessage': {
       const text = textFromUserInput(item.content)
-      return { id, kind: 'user-message', ...(text === undefined ? {} : { text }) }
+      const images = Array.isArray(item.content)
+        ? item.content.filter(entry => {
+          const type = object(entry)?.type
+          return type === 'image' || type === 'localImage'
+        }).length
+        : 0
+      return {
+        id,
+        kind: 'user-message',
+        ...(text === undefined ? {} : { text }),
+        ...(images ? { attachmentSummary: { images } } : {}),
+      }
     }
     case 'agentMessage':
       return { id, kind: 'assistant-message', ...(typeof item.text === 'string' ? { text: item.text } : {}) }
@@ -48,6 +117,8 @@ function projectItem(value: unknown, fallback: number): CordisXTaskContentItem {
         .filter((entry): entry is string => typeof entry === 'string')
       return { id, kind: 'reasoning', ...(parts.length === 0 ? {} : { text: parts.join('\n') }) }
     }
+    case 'contextCompaction':
+      return { id, kind: 'unknown', activity: activity('compaction', 'unknown') }
     case 'mcpToolCall':
     case 'dynamicToolCall':
     case 'fileChange':
@@ -59,12 +130,25 @@ function projectItem(value: unknown, fallback: number): CordisXTaskContentItem {
         typeof item.status === 'string' && ['inProgress', 'completed', 'failed', 'declined'].includes(item.status)
           ? item.status
           : undefined
-      return { id, kind: 'tool', text: [name, state].filter(Boolean).join(' · ') }
+      return {
+        id,
+        kind: 'tool',
+        text: [name, state].filter(Boolean).join(' · '),
+        activity: { ...activity('tool', toolState(state)), name },
+      }
     }
     case 'commandExecution':
       return {
         id,
         kind: 'tool',
+        activity: {
+          ...activity('tool', toolState(item.status)),
+          name: 'commandExecution',
+          ...(typeof item.exitCode === 'number' && Number.isInteger(item.exitCode)
+              && item.exitCode >= -2147483648 && item.exitCode <= 2147483647
+            ? { exitCode: item.exitCode }
+            : {}),
+        },
         ...(typeof item.aggregatedOutput === 'string'
           ? { text: item.aggregatedOutput }
           : typeof item.command === 'string'
@@ -94,6 +178,18 @@ export function projectTurns(
           items[existing]?.kind === 'assistant-message' && partial.startsWith(items[existing]?.text ?? '')
         ) items[existing] = { id: itemId, kind: 'assistant-message', text: partial }
       }
+    }
+    if (state === 'failed' && object(turn?.error)) {
+      let errorId = 'turn-error'
+      const ids = new Set(items.map(item => item.id))
+      while (ids.has(errorId)) errorId += '-'
+      const code = nativeFailureCode(turn?.error)
+      items.push({
+        id: errorId,
+        kind: 'unknown',
+        activity: activity('error', 'failed'),
+        ...(code ? { text: code } : {}),
+      })
     }
     return { id, state, items }
   })

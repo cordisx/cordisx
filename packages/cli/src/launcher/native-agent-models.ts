@@ -3,6 +3,10 @@ import type { StartupProviderAdmission } from './startup-provider-admission.js'
 import { parseModelReasoningCapabilities } from '../model-reasoning-capabilities.js'
 import { callerThreadId } from './agent-bridge-context.js'
 import { dispatchCodexSettings } from './codex-settings-dispatch.js'
+import { withNativeToolCall } from './native-delegated-tool-call.js'
+import { discoverNativeMessageSend } from './native-message-discovery.js'
+import { delegatedSendStage, observeDelegatedSends } from './delegated-send-diagnostics.js'
+import { AttachedCodexMessages } from './attached-codex-messages.js'
 import { dispatchUnifiedSession } from './unified-session-dispatch.js'
 import type { SessionNativeOperations } from './session-native-operations.js'
 import { bridgeFailure } from './agent-bridge-contract.js'
@@ -44,6 +48,7 @@ export interface NativeAgentModelsAuthority {
   commit(input: Selection): void
   release(threadId: string): void
   createTask?(input: unknown, metadata: unknown): Promise<unknown>
+  readonly attachedCodexMessages?: import('./attached-codex-messages.js').NativeMessageScopeCheck | undefined
   /** Cross-app session tools through the CordisX agent bridge; `app` names the target. */
   sessions?(app: SessionApp, operation: SessionOperation, input: unknown, metadata?: unknown): Promise<unknown>
   /** Exact-turn control on this Desktop's native connection; never resumes a target. */
@@ -51,6 +56,9 @@ export interface NativeAgentModelsAuthority {
     status(input: unknown): Promise<unknown>
     control(input: unknown, sourceSessionId: string, beforeEffect: () => Promise<boolean>): Promise<unknown>
   }
+  inspectMessageRoute?:
+    | import('./native-submission-control-contracts.js').NativeSubmissionControlServer['inspectMessageRoute']
+    | undefined
   sessionTools?: SessionNativeOperations
   externalSessionOnce?: import('./session-operation-ledger.js').SessionOperationLedger
   externalSessionTools?: () => Promise<import('./session-acp-operations.js').SessionAcpOperations | undefined>
@@ -79,6 +87,12 @@ const text = (value: unknown, max = 512): value is string =>
 
 /** Uses the UI's admitted catalog and credential leases; tool callers never supply a connection or secret. */
 export function createNativeAgentModelsHandler(authority: NativeAgentModelsAuthority) {
+  const attached = authority.attachedCodexMessages
+    && new AttachedCodexMessages(
+      (operation, args, metadata, beforeEffect) =>
+        dispatchUnifiedSession(authority, operation, args, metadata, beforeEffect, async () => undefined),
+      authority.attachedCodexMessages,
+    )
   return async (
     operation: unknown,
     input: unknown,
@@ -125,15 +139,27 @@ export function createNativeAgentModelsHandler(authority: NativeAgentModelsAutho
         metadata,
         beforeEffect,
         selection => createNativeAgentModelsHandler(authority)('select', selection, metadata, beforeEffect),
+        authority.attachedCodexMessages,
       )
     }
     const supplemental = await dispatchCodexSettings(authority, operation, input, metadata)
     if (supplemental !== undefined) return supplemental
     if (operation === 'capabilities') {
+      const args = input === undefined ? {} : object(input)
+      if (
+        !args || Object.keys(args).some(key => key !== 'sessionId')
+        || args.sessionId !== undefined && !text(args.sessionId)
+      ) return bridgeFailure('invalid-arguments')
       const externalSessions = authority.externalSessionToolsAvailable?.() === true
       return {
         status: 'ok',
         capabilities: {
+          messageSend: await discoverNativeMessageSend(
+            authority,
+            args.sessionId as string | undefined,
+            metadata,
+            beforeEffect,
+          ),
           providerCatalog: true,
           providerSelection: true,
           providerCreation: await authority.taskCreationAvailable?.() === true,
@@ -191,7 +217,12 @@ export function createNativeAgentModelsHandler(authority: NativeAgentModelsAutho
         const guarded = await authority.sessionExecutionGuard?.(args, metadata)
         if (guarded !== undefined) return guarded
       }
+      if (attached && app === 'codex' && (session === 'send_message' || session === 'check_operation')) {
+        if (session === 'send_message') delegatedSendStage('attached-route')
+        return await attached.call(session, args, metadata, beforeEffect)
+      }
       if (authority.sessions === undefined) {
+        if (session === 'send_message') delegatedSendStage('bridge-unavailable')
         return bridgeFailure('agent-bridge-unavailable', {
           status: 'unavailable',
           message: 'The CordisX agent bridge is not running',
@@ -207,6 +238,7 @@ export function createNativeAgentModelsHandler(authority: NativeAgentModelsAutho
       try {
         // The bridge answers with the whole result: a value, or its structured failure.
         const caller = session === 'start_session' ? callerThreadId(metadata) : undefined
+        if (session === 'send_message') delegatedSendStage('bridge-request')
         return await authority.sessions(
           app as SessionApp,
           session,
@@ -355,7 +387,15 @@ export async function startNativeAgentModelsServer() {
         try {
           const request = object(JSON.parse(buffer.slice(0, newline)))
           if (closed || !handler || request?.token !== token) throw new Error('unavailable')
-          const value = await handler(request.operation, request.input, request.metadata)
+          const dispatch = handler
+          const socketLive = () => !closed && !socket.destroyed && dispatch === handler
+          const value = await withNativeToolCall(
+            request.operation,
+            request.input,
+            request.metadata,
+            socketLive,
+            () => dispatch(request.operation, request.input, request.metadata, async () => socketLive()),
+          )
           if (closed) throw new Error('unavailable')
           const response = JSON.stringify({ ok: true, value })
           if (Buffer.byteLength(response) > 8 * 1024 * 1024) throw new Error('too-large')
@@ -386,12 +426,12 @@ export async function startNativeAgentModelsServer() {
         : { status: 'unavailable', code: 'CODEX_RUNTIME_UNAVAILABLE' }
     },
     bind(authority: NativeAgentModelsAuthority) {
-      handler = createNativeAgentModelsHandler(authority)
+      handler = observeDelegatedSends(createNativeAgentModelsHandler(authority))
       const { channelModelSelection: _guard, ...trusted } = authority
-      return createNativeAgentModelsHandler(trusted)
+      return observeDelegatedSends(createNativeAgentModelsHandler(trusted))
     },
     bindHandler(next: NonNullable<typeof handler>) {
-      handler = next
+      handler = observeDelegatedSends(next)
     },
     async close() {
       if (closed) return

@@ -179,6 +179,9 @@ export function operationState(record: BridgeOperationRecord): Record<string, un
         'The turn is still running in the app; call check_operation again later, then read_session for its output.',
     }
   }
+  if (record.state === 'failed' && record.reason === 'turn-delivery-unknown') {
+    return { ...record.result, ...base }
+  }
   if (record.state === 'failed') {
     const failure = bridgeFailure(record.reason ?? 'turn-failed', {
       status: 'failed',
@@ -303,7 +306,9 @@ export function createTurnRunner(app: BridgeApp, options: TurnRunnerOptions) {
             ...(record.link === undefined ? {} : { link: record.link }),
             operationId,
             repeated: true,
-            howToContinue: record.state === 'running'
+            howToContinue: record.reason === 'turn-delivery-unknown'
+              ? bridgeFailure(record.reason).howToContinue
+              : record.state === 'running'
               ? 'This operation is still running; call check_operation with this operationId for its result.'
               : 'This operation already ran; call check_operation with this operationId for its result, or use a new operationId for a new start.',
           }

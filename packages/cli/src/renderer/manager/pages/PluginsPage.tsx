@@ -60,6 +60,14 @@ export function PluginsPage(
         locale={snapshot.localization.locale}
         value={query}
         onChange={setQuery}
+        actions={
+          <IconButton
+            icon="marketplace"
+            label={zh ? '插件商店' : 'Plugin Store'}
+            description={zh ? '浏览和安装插件' : 'Browse and install plugins'}
+            onClick={() => router.navigate({ kind: 'primary', page: 'marketplace' })}
+          />
+        }
       />
 
       <ManagerBrowseResults className="cxr-list cxr-plugins-results" role="list" data-installed-plugin-results="true">

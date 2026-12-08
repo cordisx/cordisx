@@ -50,6 +50,30 @@ export function createNativeManagedModelListRecovery({ controlCall, writeDesktop
         return false
       }
       const request = entry.input
+      // The Desktop uses this binary list to decide whether to admit and
+      // serialize images. Allow an explicit attempt even when a native model
+      // has not declared image support; the service decides the outcome.
+      // Only change a correlated model/list response destined for the Desktop.
+      const result = object(message.result)
+      if (message.error === undefined && result && Array.isArray(result.data)) {
+        let changed = false
+        const data = result.data.map(value => {
+          const model = object(value)
+          if (!model) return value
+          const modalities = model.inputModalities
+          if (modalities !== undefined && (!Array.isArray(modalities) || modalities.some(x => typeof x !== 'string'))) {
+            return value
+          }
+          if (modalities?.includes('image')) return value
+          changed = true
+          return { ...model, inputModalities: [...(modalities ?? ['text']), 'image'] }
+        })
+        if (changed) {
+          finish(message.id, entry)
+          void writeDesktop({ ...message, result: { ...result, data } }).catch(stop)
+          return true
+        }
+      }
       if (message.error !== undefined) {
         const type = message.error?.data?.type
         const reason = message.error?.code === -32600 && type === 'modelProviderNotConfigured'

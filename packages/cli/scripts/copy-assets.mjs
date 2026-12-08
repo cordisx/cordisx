@@ -13,6 +13,7 @@ const bundledSkillNames = ['cordisx', 'cordisx-docs', 'cordisx-qa', 'cordisx-plu
 const preservedRendererStyles = [
   'renderer/host-ui/public-markdown-editor.css',
   'renderer/host-ui/search.css',
+  'renderer/host-ui/searchable-menu.css',
   'renderer/host-ui/empty-state.css',
   'renderer/host-ui/empty-state-illustration-theme.css',
   'renderer/host-ui/action-group.css',
@@ -33,6 +34,7 @@ const preservedRendererStyles = [
   'renderer/manager/manager-compact-shell.css',
   'renderer/manager/manager-standalone.css',
   'renderer/manager/manager-browse.css',
+  'renderer/manager/manager-session-review.css',
   'renderer/manager/pages/model-services.css',
   'renderer/manager/pages/model-catalog/model-catalog.css',
 ]

@@ -1,3 +1,4 @@
+import { parseRefreshShortcut, type RefreshShortcutInvocation } from './app-shortcut-parse.js'
 import { type ModelExportInvocation, parseModelExport } from './model-export-parse.js'
 import { type CordisXManagementInvocation, parseManagementCli } from './management-parse.js'
 import { CordisXCliParseError } from './parse-error.js'
@@ -83,10 +84,9 @@ export interface CordisXSetupInvocation {
   readonly action: 'setup'
 }
 
-export interface CordisXAppInvocation {
-  readonly action: 'app'
-  readonly subcommand?: 'check' | 'update'
-}
+export type CordisXAppInvocation =
+  | { readonly action: 'app'; readonly subcommand?: 'check' | 'update' }
+  | RefreshShortcutInvocation
 
 export interface CordisXConfigInvocation {
   readonly action: 'config'
@@ -583,6 +583,7 @@ function parseFeedbackCli(argv: readonly string[]): CordisXFeedbackInvocation {
 export function parseCordisXCli(argv: readonly string[]): CordisXCliInvocation {
   const mode = normalizeStartMode(argv)
   argv = mode.argv
+  if (argv[0] === 'app' && argv[1] === 'refresh-shortcut') return parseRefreshShortcut(argv.slice(2), PROFILE_ID)
   if (argv[0] === 'cli') return parseTerminalCli(argv)
   if (argv[0] === 'model') return parseModelExport(argv)
   if (argv[0] === 'feedback') return parseFeedbackCli(argv)
@@ -610,10 +611,10 @@ export function parseCordisXCli(argv: readonly string[]): CordisXCliInvocation {
   if (options.dryRun && (action === 'restart' || action === 'stop')) {
     throw new CordisXCliParseError('unsupported-option', '--dry-run does not support restart or stop')
   }
-  if (options.thread !== undefined && (action !== 'logs' || options.follow || mode.service || hostArgs.length > 0)) {
+  if (options.thread !== undefined && (action !== 'logs' || options.follow || hostArgs.length > 0)) {
     throw new CordisXCliParseError(
       'unsupported-option',
-      '--thread supports cordisx logs without --follow or service mode',
+      '--thread supports cordisx logs without --follow or Host arguments',
     )
   }
   const selectedApp = positionals[hasCommandPrefix ? 1 : 0]
@@ -656,7 +657,7 @@ export function parseCordisXCli(argv: readonly string[]): CordisXCliInvocation {
       throw new CordisXCliParseError(
         'unexpected-positional',
         action === 'app'
-          ? 'cordisx app accepts only check or update'
+          ? 'cordisx app accepts only check, update, or refresh-shortcut'
           : `cordisx ${action} does not accept positional arguments`,
       )
     }

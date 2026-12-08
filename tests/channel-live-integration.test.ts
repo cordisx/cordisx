@@ -57,7 +57,9 @@ describe('Channel live continuation integration', () => {
         }
       })
       const observations = new ContextObservations(() => 100)
-      let token = '', interrupted = false, preparationCompleted = false, historyReads = 0
+      const preparing = Promise.withResolvers<string>()
+      const releasePreparation = Promise.withResolvers<void>()
+      let interrupted = false, preparationCompleted = false, historyReads = 0
       const configuration = {
         providerId: 'openai',
         model: 'model',
@@ -84,7 +86,8 @@ describe('Channel live continuation integration', () => {
         }),
         startContinuation: vi.fn(async (_id, _brief, prep, _source, options) => {
           expect(prep.sandbox).toEqual({ type: 'readOnly', networkAccess: false })
-          token = options.token
+          preparing.resolve(options.token)
+          await releasePreparation.promise
           return { state: 'running', sessionId: 'target', turnId: 'prepare' }
         }),
         liveTurnControl: () => ({
@@ -114,10 +117,15 @@ describe('Channel live continuation integration', () => {
           ...epoch,
         })
       }
-      for (let attempt = 0; attempt < 50 && !token; attempt++) await new Promise(resolve => setTimeout(resolve, 2))
-      for (let attempt = 0; attempt < 50 && store.snapshot().liveTakeovers.source?.state !== 'ready'; attempt++) {
-        await new Promise(resolve => setTimeout(resolve, 2))
-      }
+      const token = await preparing.promise
+      await expect(manager.history('target', { limit: 8 })).rejects.toThrow('CHANNEL_TARGET_NOT_BOUND')
+      releasePreparation.resolve()
+      await vi.waitFor(() =>
+        expect(store.snapshot().liveTakeovers.source).toMatchObject({
+          state: 'ready',
+          target: 'target',
+          targetTurn: 'prepare',
+        }), { timeout: 5_000 })
       expect(interrupted).toBe(false)
       expect(await manager.history('target', { limit: 8 })).toMatchObject({ source: 'source' })
       expect(await manager.liveReady('target', 'prepare', token)).toEqual({ status: 'accepted' })

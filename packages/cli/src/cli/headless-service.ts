@@ -24,6 +24,7 @@ import { createConfiguredChannelConsumer } from './channel-consumer-composition.
 import { startHeadlessCodexBackend } from '../launcher/headless-codex-backend.js'
 import type { AgentBridge } from '../launcher/agent-bridge.js'
 import { ChatExecutionPreferences } from '../launcher/chat-execution-preferences.js'
+import { nativeExecutionControl } from '../launcher/native-execution-control.js'
 import { createHeadlessNativeAuthority } from '../launcher/headless-native-authority.js'
 import { headlessKnownNewThreadDefault } from '../launcher/headless-work-mode.js'
 import { headlessModelSelection } from '../launcher/headless-model-selection.js'
@@ -39,16 +40,20 @@ import { withoutLauncherSecrets } from '../launcher/secret-resolver.js'
 import { parseChannelServiceConfig } from '@cordisx/channel-runtime'
 import { ManagerChannelDraftJournal } from '../launcher/manager-channel-draft-journal.js'
 import { LauncherSecretStore } from '../launcher/secret-store.js'
-import { availableHeadlessModelServices, prepareHeadlessModelServices } from '../launcher/headless-model-services.js'
+import {
+  availableHeadlessModelServices,
+  channelCredentialReferences,
+  prepareHeadlessModelServices,
+} from '../launcher/headless-model-services.js'
 import { declarationCatalogEntry, projectModelServicesToCodex } from '../launcher/model-service-projection.js'
 import { modelServiceRuntimeEnvironment } from '../launcher/model-service-runtime.js'
 import { nativeOpenAiRecoveryEnabled, startResponsesRecovery } from '../launcher/responses-recovery-composition.js'
 import { prepareResponsesRecoveryRequest } from '../../assets/launcher/native-responses-recovery.mjs'
+import { headlessPlatformOwners } from './headless-platform-owners.js'
 import { createServiceCodexPlatform } from './service-codex-platform.js'
 import { ChannelExternalInputJournal } from '../launcher/channel-external-input-journal.js'
 import { codexThreadMetadata } from '../launcher/agent-bridge-codex-history.js'
-import { createServiceApprovalObserver, ServiceApprovalRegistry } from '../launcher/service-approval-registry.js'
-import { RuntimeApprovalJournal } from './runtime-approval-journal.js'
+import { createServiceApprovalObserver } from '../launcher/service-approval-registry.js'
 import type { NativeBridgeMethod } from '../launcher/native-submission-control-server.js'
 import { headlessAgentSessions } from '../launcher/headless-agent-sessions.js'
 import { HeadlessSessionEvents } from '../launcher/headless-session-events.js'
@@ -57,15 +62,6 @@ import { HEADLESS_SESSION_TOOLS, headlessSessionToolCall } from '../launcher/hea
 import { headlessDynamicToolsAvailable } from '../launcher/headless-dynamic-capability.js'
 
 const execFileAsync = promisify(execFile)
-
-function channelCredentialReferences(configuration: ReturnType<typeof parseChannelServiceConfig>) {
-  return [
-    ...configuration.connections.map(connection => connection.secretRef),
-    ...(configuration.schemaVersion === 3
-      ? configuration.pendingConnections.map(connection => connection.secretRef)
-      : []),
-  ]
-}
 
 /** Native approval and execution are supplied by the shared Host authority, never recreated here. */
 export interface HeadlessNativeAuthority {
@@ -96,15 +92,15 @@ export async function startHeadlessService(input: {
   readonly cwd: string
   readonly environment: NodeJS.ProcessEnv
   readonly generation: string
+  readonly managedRuntime?: Parameters<typeof createServiceCodexPlatform>[0]['managedRuntime']
   readonly profileOwnerVerified?: boolean
   readonly serviceOwnerBundledChannel?: boolean
   readonly report: (code: string) => void
 }) {
   const cleanup: (() => Promise<void>)[] = []
-  const approvals = new ServiceApprovalRegistry(
-    new RuntimeApprovalJournal({ homeDir: input.homeDir, profileId: input.profileId }),
-  )
-  cleanup.push(async () => approvals.close())
+  const platformOwners = headlessPlatformOwners(input)
+  const { approvals } = platformOwners
+  cleanup.push(() => platformOwners.close())
   let closing: Promise<void> | undefined
   const close = () =>
     closing ??= (async () => {
@@ -176,10 +172,22 @@ export async function startHeadlessService(input: {
             await retiredBackend
             if (closing) throw new Error('HEADLESS_SERVICE_CLOSED')
             const homeConfig = await loadHomeConfig(input.configPath)
-            const prepared = prepareHeadlessModelServices(homeConfig, input.environment)
+            const prepared = prepareHeadlessModelServices(
+              homeConfig,
+              input.environment,
+              await input.managedRuntime?.nativeCodexCredentialNames?.().catch(() => []),
+            )
             const available = availableHeadlessModelServices(prepared, prepared.environment, input.report)
             const environment = { ...modelServiceRuntimeEnvironment(available, prepared.environment) }
             delete environment.CORDISX_EXPERIMENTAL_NATIVE_OPENAI_RECOVERY
+            // The lazy runtime must project the same saved services as the
+            // Channel-backed runtime before Codex reads its configuration.
+            if (available.length > 0) {
+              const projection = await projectModelServicesToCodex(available, input.codexHome)
+              if (projection.providerIds.length !== available.length) {
+                throw new Error('HEADLESS_MODEL_SERVICE_PROJECTION_FAILED')
+              }
+            }
             const version = await execFileAsync(input.codexExecutable, ['--version'], {
               env: environment,
               timeout: 5_000,
@@ -199,10 +207,13 @@ export async function startHeadlessService(input: {
             ))
             try {
               const backend = await startHeadlessCodexBackend({
+                reviewSessionExecution: true,
+                sourceFence: platformOwners.sourceFence,
                 codexExecutable: input.codexExecutable,
                 codexHome: input.codexHome,
                 home: input.userHome,
                 environment,
+                nativePlatformCatalog: input.managedRuntime?.nativeCodexCatalog,
                 declaredProviders: available.map(service => declarationCatalogEntry(service, 'codex')),
                 onRequest: (method, params, id) => authority.authority.request(method, params, id),
                 ...(authority.authority.notification ? { onNotification: authority.authority.notification } : {}),
@@ -263,13 +274,34 @@ export async function startHeadlessService(input: {
       )
       const platform = createServiceCodexPlatform({
         backend: {
-          models,
+          models: async (_operation, options) =>
+            (await ensureBackend()).backend.listPlatformModels(options.includeSpeed),
           nativeRequest: async (method, params, beforeEffect) =>
             await (await ensureBackend()).backend.nativeRequest(method, params, beforeEffect),
           instance: () => activeBackend?.instance,
+          executionChoices: async (cwd: string) => (await ensureBackend()).backend.executionChoices(cwd),
+          get sessionActions() {
+            return activeBackend?.backend.sessionActions ?? []
+          },
+          get exactArchiveLookup() {
+            return activeBackend?.backend.exactArchiveLookup === true
+          },
+          get subscribeNotifications() {
+            const current = activeBackend
+            const subscribe = current?.backend.subscribeNotifications
+            return subscribe
+              ? (listener: (method: string, params: unknown) => void) =>
+                subscribe((method, params) => {
+                  if (activeBackend === current) listener(method, params)
+                })
+              : undefined
+          },
         },
-        stateDirectory: path.join(input.homeDir, 'apps', input.appId, 'profiles', input.profileId, 'platform-runtime'),
-        generation: input.generation,
+        ...platformOwners.options(() => ({
+          preferences: execution,
+          backend: activeBackend?.instance,
+          workMode: id => activeBackend?.authority.authority.confirmedWorkMode?.(id),
+        })),
         taskApproval: async () => (await execution.defaults()).settings.approval,
       })
       cleanup.push(async () => {
@@ -289,6 +321,7 @@ export async function startHeadlessService(input: {
         channel: undefined,
         channelTasks: undefined,
         approvals,
+        executionControl: async (value: Record<string, unknown>) => await nativeExecutionControl(value, execution),
         platform,
         managerChannelOwner: undefined,
         channelLifecycle: undefined,
@@ -335,7 +368,11 @@ export async function startHeadlessService(input: {
     }, input.configPath)
     const channelConfiguration = parseChannelServiceConfig(state.config)
     const homeConfig = await loadHomeConfig(input.configPath)
-    const modelServices = prepareHeadlessModelServices(homeConfig, input.environment)
+    const modelServices = prepareHeadlessModelServices(
+      homeConfig,
+      input.environment,
+      await input.managedRuntime?.nativeCodexCredentialNames?.().catch(() => []),
+    )
     const credentialEnvironment = withoutLauncherSecrets(
       modelServices.environment,
       channelCredentialReferences(channelConfiguration),
@@ -537,11 +574,13 @@ export async function startHeadlessService(input: {
           }
           await prepareBackendResources()
           const started = await startHeadlessCodexBackend({
+            sourceFence: platformOwners.sourceFence,
             codexExecutable: input.codexExecutable,
             codexHome: input.codexHome,
             home: input.userHome,
             environment: backendEnvironment,
             channelSessionMcpBinding: sessionMcp.bindingPath,
+            nativePlatformCatalog: input.managedRuntime?.nativeCodexCatalog,
             declaredProviders: availableServices.map(service => declarationCatalogEntry(service, 'codex')),
             ...(catalog ? { modelCatalogPath: catalog.path } : {}),
             ...(reviewCatalog ? { modelCatalogPath: reviewCatalog.path, modelCatalogPreserveProvider: true } : {}),
@@ -682,9 +721,35 @@ export async function startHeadlessService(input: {
     } as unknown as AgentBridge
     let externalTasks: import('./service-external-tasks.js').ServiceExternalTasks | undefined
     const platform = createServiceCodexPlatform({
-      backend: { models, nativeRequest, instance: () => backendInstance },
-      stateDirectory: path.join(input.homeDir, 'apps', input.appId, 'profiles', input.profileId, 'platform-runtime'),
-      generation: input.generation,
+      backend: {
+        models: async (_operation, options) => (await ensureBackend()).listPlatformModels(options.includeSpeed),
+        nativeRequest,
+        instance: () => backendInstance,
+        get sessionActions() {
+          return backend?.sessionActions ?? []
+        },
+        get exactArchiveLookup() {
+          return backend?.exactArchiveLookup === true
+        },
+        get subscribeNotifications() {
+          const current = backend
+          const subscribe = current?.subscribeNotifications
+          return subscribe
+            ? (listener: (method: string, params: unknown) => void) =>
+              subscribe((method, params) => {
+                if (backend === current) listener(method, params)
+              })
+            : undefined
+        },
+      },
+      ...platformOwners.options(
+        () => ({
+          preferences: authority.execution,
+          backend: backendInstance,
+          workMode: id => authority.confirmedWorkMode?.(id),
+        }),
+        () => channel.logicalOwner?.store,
+      ),
       taskApproval: async () => (await authority.execution!.defaults()).settings.approval,
       externalTasks: () => channelEnabled() ? externalTasks : undefined,
     })
@@ -913,6 +978,10 @@ export async function startHeadlessService(input: {
         )
       },
       approvals,
+      executionControl: async (value: Record<string, unknown>) => {
+        if (!authority.execution) throw new Error('EXECUTION_SETTINGS_UNAVAILABLE')
+        return await nativeExecutionControl(value, authority.execution)
+      },
       codex,
       platform,
       managerChannelOwner: { plugin, service },

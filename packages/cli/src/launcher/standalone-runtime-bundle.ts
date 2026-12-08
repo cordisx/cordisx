@@ -1,4 +1,6 @@
+import { StandaloneRendererSource } from './standalone-renderer-source.js'
 import path from 'node:path'
+import { readFile } from 'node:fs/promises'
 import { build, transform } from 'esbuild'
 import { createStandaloneMarketplaceTrustFilter } from './standalone-marketplace-trust.js'
 
@@ -7,8 +9,14 @@ const MAX_RUNTIME_BYTES = 64 * 1024 * 1024
 
 /** Cache only immutable Host code for this owner. Per-renderer composition never enters the cache. */
 export class StandaloneRuntimeBundleCache {
-  private runtime: { readonly path: string; readonly value: Promise<string> } | undefined
+  private runtime: { readonly path: string; readonly revision: string; readonly value: Promise<string> } | undefined
   private closed = false
+
+  constructor(private readonly development?: { readonly bundleDirectory: string; readonly revisionFile: string }) {
+    if (development && (!path.isAbsolute(development.bundleDirectory) || !path.isAbsolute(development.revisionFile))) {
+      throw new Error('standalone-runtime-bundle-unavailable')
+    }
+  }
 
   /** Start compiling immutable Host code without creating a renderer session. */
   async prewarm(runtimeImport: string): Promise<void> {
@@ -17,7 +25,19 @@ export class StandaloneRuntimeBundleCache {
     if (this.closed) throw new Error('standalone-runtime-bundle-unavailable')
   }
 
+  /** Compile an immutable Host-only development candidate before publication. */
+  async snapshot(runtimeImport: string): Promise<string> {
+    if (!path.isAbsolute(runtimeImport) || this.development) throw new Error('standalone-runtime-bundle-unavailable')
+    const value = await this.sharedRuntime(runtimeImport)
+    if (this.closed) throw new Error('standalone-runtime-bundle-unavailable')
+    return value
+  }
+
   async compose(source: string, runtimeImport: string): Promise<string> {
+    return (await this.composeParts(source, runtimeImport)).combined()
+  }
+
+  async composeParts(source: string, runtimeImport: string): Promise<StandaloneRendererSource> {
     const header = 'import { installCordisX, installCordisXComposition } from ' + JSON.stringify(runtimeImport)
     if (this.closed || !path.isAbsolute(runtimeImport) || !source.startsWith(header + '\n')) {
       throw new Error('standalone-runtime-bundle-unavailable')
@@ -37,7 +57,12 @@ export class StandaloneRuntimeBundleCache {
       }),
     ])
     if (this.closed) throw new Error('standalone-runtime-bundle-unavailable')
-    return runtime + '\n' + composition.code
+    return new StandaloneRendererSource(runtime, '\n' + composition.code)
+  }
+
+  /** Return only the immutable Host-only output, never a launch composition. */
+  async currentCode(): Promise<string | undefined> {
+    return this.closed ? undefined : await this.runtime?.value
   }
 
   close(): void {
@@ -45,18 +70,29 @@ export class StandaloneRuntimeBundleCache {
     this.runtime = undefined
   }
 
-  private sharedRuntime(runtimeImport: string): Promise<string> {
+  private async sharedRuntime(runtimeImport: string): Promise<string> {
     if (this.closed || this.runtime && this.runtime.path !== runtimeImport) {
       throw new Error('standalone-runtime-bundle-unavailable')
     }
-    if (this.runtime) return this.runtime.value
-    const value = this.compile(runtimeImport)
-    const current = { path: runtimeImport, value }
+    const revision = this.development ? (await readFile(this.development.revisionFile, 'utf8')).trim() : ''
+    if (this.closed || this.development && !/^[a-f0-9]{64}$/u.test(revision)) {
+      throw new Error('standalone-runtime-bundle-unavailable')
+    }
+    if (this.runtime?.revision === revision) return this.runtime.value
+    const previous = this.runtime
+    const value = this.development ? this.readDevelopmentBundle(revision) : this.compile(runtimeImport)
+    const current = { path: runtimeImport, revision, value }
     this.runtime = current
     void value.catch(() => {
-      if (this.runtime === current) this.runtime = undefined
+      if (this.runtime === current) this.runtime = previous
     })
     return value
+  }
+
+  private async readDevelopmentBundle(revision: string): Promise<string> {
+    const value = await readFile(path.join(this.development!.bundleDirectory, `${revision}.js`))
+    if (this.closed || value.byteLength > MAX_RUNTIME_BYTES) throw new Error('standalone-runtime-bundle-unavailable')
+    return value.toString('utf8')
   }
 
   private async compile(runtimeImport: string): Promise<string> {
@@ -78,6 +114,8 @@ export class StandaloneRuntimeBundleCache {
       platform: 'browser',
       target: ['chrome120'],
       sourcemap: false,
+      // Select the same React runtime as the standalone document shell.
+      define: { 'process.env.NODE_ENV': '"production"' },
       minifyWhitespace: true,
       minifySyntax: true,
       minifyIdentifiers: false,

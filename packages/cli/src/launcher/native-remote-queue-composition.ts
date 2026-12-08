@@ -1,18 +1,19 @@
+import { bindDelegatedProviderStamp } from './native-delegated-binding.js'
+import type { NativeMessageScopeCheck } from './attached-codex-messages.js'
 import { createHash } from 'node:crypto'
 import { NativeQueueAuthority } from '../../assets/launcher/native-queue-authority.mjs'
 import type { NativeSubmissionCdpAuthority } from './native-submission-cdp-channel.js'
 import type { NativeSubmissionControlServer } from './native-submission-control-server.js'
 import type { NativeSubmissionScope } from './native-submission-controller.js'
 import type { NativeSubmissionController } from './native-submission-controller.js'
-import type { RemotePreparedProvider, RemoteTerminalProviderClient } from './remote-terminal-provider-client.js'
+import type { RemoteTerminalProviderClient } from './remote-terminal-provider-client.js'
 import type { NativeProviderSelection } from '../renderer/native-provider-submission-policy.js'
+import { nativeRemoteQueueWriteChecks, type NativeRemoteQueueLease } from './native-remote-queue-write.js'
 
-interface QueueLease {
-  readonly lease: Pick<RemotePreparedProvider, 'validate' | 'dispose' | 'serviceFingerprint'>
-  readonly serviceFingerprint: string
-}
+type QueueLease = NativeRemoteQueueLease
 
 export function nativeRemoteQueueComposition(input: {
+  readonly attachedCodexMessages?: NativeMessageScopeCheck | undefined
   readonly directory: string
   readonly remote: RemoteTerminalProviderClient
   readonly cdp: NativeSubmissionCdpAuthority
@@ -20,10 +21,12 @@ export function nativeRemoteQueueComposition(input: {
   readonly controller: NativeSubmissionController
   readonly source: (id: string) => string | undefined
   readonly validate: (selection: NativeProviderSelection) => Promise<boolean>
+  readonly validateImage: (selection: NativeProviderSelection) => Promise<boolean>
 }) {
   const { remote, cdp, control } = input
   const sameOwner = (left: { id: string; generation: string } | undefined, right: { id: string; generation: string }) =>
     left?.id === right.id && left.generation === right.generation
+  if (input.attachedCodexMessages) bindDelegatedProviderStamp(input)
   const authority = new NativeQueueAuthority<NativeSubmissionScope, QueueLease>({
     directory: input.directory,
     dependencies: {
@@ -43,6 +46,9 @@ export function nativeRemoteQueueComposition(input: {
         if (input.source(selection.providerId) !== 'remote' || !await input.validate(selection)) return null
         return remote.queueOwner(selection) ?? null
       },
+      currentRemote: selection => input.source(selection.providerId) === 'remote'
+        ? remote.queueOwner(selection) ?? null
+        : null,
       async prepareLease({ selection, owner }) {
         if (!sameOwner(remote.queueOwner(selection), owner)) throw new Error('Queue owner changed')
         const lease = input.controller.borrowRemoteQueueLease(selection) ?? await remote.prepare(selection)
@@ -61,6 +67,8 @@ export function nativeRemoteQueueComposition(input: {
       },
       validateLease: ({ lease }, { selection, owner }) =>
         sameOwner(remote.queueOwner(selection), owner) && lease.validate(),
+      validateImage: selection => input.validateImage(selection),
+      ...nativeRemoteQueueWriteChecks({ remote, source: input.source }),
       disposeLease: ({ lease }) => lease.dispose(),
       async readThread(threadId) {
         const value = await control.nativeRequest('thread/read', { threadId, includeTurns: false }) as {
@@ -106,8 +114,30 @@ export function nativeRemoteQueueComposition(input: {
   cdp.bindQueueAuthority({
     isRemote: selection => input.source(selection.providerId) === 'remote',
     prepare: (scope, action) => authority.prepare(scope, action),
-    bind: (scope, admission, threadId, queueId, digest, textDigest, contextDigest, previous) =>
-      authority.bind(scope, admission, threadId, queueId, digest, textDigest, contextDigest, previous),
+    bind: (
+      scope,
+      admission,
+      threadId,
+      queueId,
+      digest,
+      textDigest,
+      contextDigest,
+      previous,
+      diagnostic,
+      compactImage,
+    ) =>
+      authority.bind(
+        scope,
+        admission,
+        threadId,
+        queueId,
+        digest,
+        textDigest,
+        contextDigest,
+        previous,
+        diagnostic,
+        compactImage,
+      ),
   })
   control.bindQueueAuthority(authority)
   return authority

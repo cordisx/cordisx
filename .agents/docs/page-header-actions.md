@@ -115,9 +115,10 @@ write its internal projection attributes. Earlier experimental v4 Hosts reject
 this field, and versions 1–3 cannot declare it.
 
 Use `host:log-out` for a leave/sign-out action requiring a door frame and
-outward arrow. The Host compiles the existing Reicon `Logout4` Outline/ Filled
-variants through its normalized descriptor backend; ordinary header actions
-use the same regular weight and adapter-projected size as other icons. This
+outward arrow, and `host:search` for a search/filter toggle action. The Host
+compiles the existing Reicon `Logout4` and `Search` Outline/Filled variants
+through its normalized descriptor backend; ordinary header actions use the same
+regular weight and adapter-projected size as other icons. This
 is a glyph token only. Keep the product command, localized label/ariaLabel,
 tooltip and confirmation semantics with the consumer. `host:close` retains its
 X glyph, including a details-pane close action. Older Hosts without this token

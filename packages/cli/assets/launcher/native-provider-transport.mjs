@@ -20,6 +20,7 @@ export function createNativeProviderTransport(
   const stdout = new PassThrough()
   const workers = new Map()
   const owners = new Map()
+  const guardedFrames = new WeakMap()
   const serverRequests = new Map()
   const primaryWrite = primary.stdin.write.bind(primary.stdin)
   const observe = details => {
@@ -56,6 +57,7 @@ export function createNativeProviderTransport(
           const previous = owners.get(thread.id)
           owners.set(thread.id, {
             ...(pending.method === 'thread/read' ? previous : {}),
+            generation: pending.method === 'thread/read' && previous ? previous.generation : randomUUID(),
             connection: pending.method === 'thread/read' && previous ? previous.connection : connection,
             status: thread.status,
             model: message.result.model ?? thread.model,
@@ -224,7 +226,36 @@ export function createNativeProviderTransport(
     return worker
   }
 
-  const route = async (message, original) => {
+  const checkBound = (message, expected) => {
+    if (expected?.current && !expected.current()) {
+      throw Object.assign(new Error('Native request ended before dispatch'), {
+        code: 'NATIVE_CALL_CANCELLED',
+        nativeNotWritten: true,
+      })
+    }
+    if (expected?.atDispatch?.current && !expected.atDispatch.current()) {
+      throw Object.assign(new Error('Native request changed before dispatch'), {
+        code: 'NATIVE_ROUTE_CHANGED', nativeNotWritten: true,
+      })
+    }
+    if (expected?.route) {
+      const binding = expected.route
+      const owner = owners.get(binding.threadId)
+      if (
+        message.params?.threadId !== binding.threadId
+        || (binding.unbound ? owner !== undefined : owner?.connection !== binding.connection
+          || owner?.generation !== binding.generation || owner?.providerId !== binding.providerId
+          || owner?.connection?.closed)
+      ) {
+        throw Object.assign(new Error('Conversation service changed before dispatch'), {
+          code: 'NATIVE_ROUTE_CHANGED',
+          nativeNotWritten: true,
+        })
+      }
+    }
+  }
+  const route = async (message, original, expected) => {
+    checkBound(message, expected)
     if (message.method === 'initialize') initializeParams = message.params
     if (message.method === undefined && serverRequests.has(message.id)) {
       const request = serverRequests.get(message.id)
@@ -264,17 +295,38 @@ export function createNativeProviderTransport(
       if (id && id !== 'openai' && table?.wire_api === 'responses') connection = await workerFor(id)
       else if (id === 'openai') connection = primary
     }
-    if (disposed || connection.closed) throw new Error('Native provider connection closed')
+    if (expected?.atDispatch) {
+      let current = false
+      try { current = await expected.atDispatch() === true } catch { /* The native request has not been written. */ }
+      if (!current) {
+        throw Object.assign(new Error('Native service changed before dispatch'), {
+          code: 'NATIVE_ROUTE_CHANGED', nativeNotWritten: true,
+        })
+      }
+    }
+    if (disposed || connection.closed) {
+      throw Object.assign(new Error('Native provider connection closed'), { nativeNotWritten: true })
+    }
+    checkBound(message, expected)
     if (message.id !== undefined && message.method !== undefined) {
       connection.pending.set(key(message.id), { id: message.id, method: message.method, threadId: params?.threadId })
     }
     const write = connection === primary ? primaryWrite : connection.write
+    expected?.issued()
     await new Promise((resolve, reject) => write(original + '\n', error => error ? reject(error) : resolve()))
   }
   let fragments = []
   const stdin = new Writable({
     write(chunk, _encoding, callback) {
+      const guarded = guardedFrames.get(chunk)
+      guardedFrames.delete(chunk)
+      const expected = guarded?.expected
       const input = chunk.toString('utf8')
+      if (expected && (fragments.length || !input.endsWith('\n') || input.indexOf('\n') !== input.length - 1)) {
+        guarded.settle(Object.assign(new Error('Invalid bound native frame'), { nativeNotWritten: true }))
+        callback()
+        return
+      }
       const frames = []
       let start = 0
       for (;;) {
@@ -288,14 +340,23 @@ export function createNativeProviderTransport(
         try {
           frames.push({ message: JSON.parse(line), original: line })
         } catch {
+          if (expected) {
+            guarded.settle(Object.assign(new Error('Invalid bound native frame'), { nativeNotWritten: true }))
+            callback()
+            return
+          }
           primaryWrite(line + '\n')
         }
       }
       void (async () => {
         for (const { message: frame, original } of frames) {
           try {
-            await route(frame, original)
+            await route(frame, original, expected)
           } catch (error) {
+            if (expected && error?.nativeNotWritten) {
+              guarded.settle(error)
+              return
+            }
             if (frame.id !== undefined) {
               uncertain?.(frame.id)
               emit({
@@ -310,6 +371,7 @@ export function createNativeProviderTransport(
             }
           }
         }
+        if (expected) guarded.settle()
       })().then(() => callback(), callback)
     },
     final(callback) {
@@ -333,11 +395,40 @@ export function createNativeProviderTransport(
   primary.once('exit', close)
   return {
     stdin,
+    /** Internal-only frame identity; the native JSON payload is unchanged. */
+    captureThreadRoute(threadId) {
+      const owner = owners.get(threadId)
+      if (!owner) return { threadId, unbound: true }
+      return {
+        threadId,
+        providerId: owner.providerId,
+        generation: owner.generation,
+        connection: owner.connection,
+        remote: owner.connection !== primary,
+      }
+    },
+    writeBound(frame, route, current, atDispatch, issued, callback) {
+      let settled = false
+      const settle = error => {
+        if (settled) return
+        settled = true
+        callback(error)
+      }
+      const chunk = Buffer.from(frame, 'utf8')
+      guardedFrames.set(chunk, { expected: { route, current, atDispatch, issued }, settle })
+      return stdin.write(chunk, error => {
+        if (error) settle(error)
+      })
+    },
     stdout,
     close,
     hasRemoteThread(threadId, providerId) {
       const owner = owners.get(threadId)
       return !!owner && owner.providerId === providerId && owner.connection !== primary && !owner.connection.closed
+    },
+    remoteThreadGeneration(threadId, providerId) {
+      const owner = owners.get(threadId)
+      return this.hasRemoteThread(threadId, providerId) ? owner.generation : undefined
     },
     workers: () => [...workers.values()].map(w => ({ providerId: w.providerId, pid: w.child.pid })),
   }

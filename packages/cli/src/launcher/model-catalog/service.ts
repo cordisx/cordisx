@@ -215,6 +215,9 @@ export class ModelCatalogService {
                 }),
               }
               : {}),
+            ...(typeof byId.get(model.id)?.supportsImageInput === 'boolean'
+              ? { supportsImageInput: byId.get(model.id)!.supportsImageInput! }
+              : {}),
             ...(byId.get(model.id)?.reasoningCapabilities
               ? { reasoningCapabilities: byId.get(model.id)!.reasoningCapabilities }
               : {}),

@@ -46,11 +46,16 @@ it('holds only the target chat settings during the write and releases the pin', 
   try {
     const prepared = await f.preferences.prepare('turn/start', { threadId: 'chat' })
     expect(await f.preferences.pinQueueDispatch(prepared.captureId!)).toBe(true)
-    await expect(f.preferences.set('local', 'chat', { execution: 'read-only' }, 0))
-      .rejects.toThrow('EXECUTION_CAPTURE_BUSY')
+    let settled = false
+    const setting = f.preferences.set('local', 'chat', { execution: 'read-only' }, 0).then(value => {
+      settled = true
+      return value
+    })
+    await new Promise(resolve => setTimeout(resolve, 25))
+    expect(settled).toBe(false)
     await f.preferences.set('local', 'other', { execution: 'read-only' }, 0)
-    f.preferences.unpinQueueDispatch(prepared.captureId!)
-    await f.preferences.set('local', 'chat', { execution: 'read-only' }, 0)
+    await f.preferences.unpinQueueDispatch(prepared.captureId!)
+    expect((await setting).revision).toBe(1)
     await f.preferences.abandon(prepared.captureId!)
   } finally {
     await f.close()
@@ -65,6 +70,80 @@ it('does not pin a capture when an earlier native effect is uncertain', async ()
     const next = await f.preferences.prepare('turn/start', { threadId: 'chat' })
     expect(await f.preferences.pinQueueDispatch(next.captureId!)).toBe(false)
     await f.preferences.abandon(next.captureId!)
+  } finally {
+    await f.close()
+  }
+})
+
+it('rechecks creation defaults and serializes their changes only during the native write', async () => {
+  const f = await fixture()
+  try {
+    const old = await f.preferences.prepare('thread/start', { model: 'synthetic' })
+    await f.preferences.setDefaults({ execution: 'read-only' }, 0)
+    expect(await f.preferences.pinQueueDispatch(old.captureId!)).toBe(false)
+    await f.preferences.abandon(old.captureId!)
+    const current = await f.preferences.prepare('thread/start', { model: 'synthetic' })
+    expect(await f.preferences.pinQueueDispatch(current.captureId!)).toBe(true)
+    let settled = false
+    const setting = f.preferences.setDefaults({ execution: 'full-access' }, 1).then(value => {
+      settled = true
+      return value
+    })
+    await new Promise(resolve => setTimeout(resolve, 25))
+    expect(settled).toBe(false)
+    await f.preferences.unpinQueueDispatch(current.captureId!)
+    expect((await setting).revision).toBe(2)
+    await f.preferences.abandon(current.captureId!)
+  } finally {
+    await f.close()
+  }
+})
+
+it('detects creation defaults changed while configuration preparation is still in flight', async () => {
+  const f = await fixture()
+  let release!: () => void
+  let started!: () => void
+  const begin = new Promise<void>(resolve => {
+    started = resolve
+  })
+  const pending = new Promise<void>(resolve => {
+    release = resolve
+  })
+  f.preferences.bindConfiguration(async (_method, params) => {
+    started()
+    await pending
+    return params
+  }, async () => {})
+  try {
+    const prepare = f.preferences.prepare('thread/start', { model: 'synthetic' })
+    await begin
+    await f.preferences.setCreationDefaults({ model: 'new-model' }, 0)
+    release()
+    const capture = await prepare
+    expect(await f.preferences.pinQueueDispatch(capture.captureId!)).toBe(false)
+    await f.preferences.abandon(capture.captureId!)
+  } finally {
+    release()
+    await f.close()
+  }
+})
+
+it('serializes a native observation with the short in-flight write without extending the turn', async () => {
+  const f = await fixture()
+  try {
+    await f.preferences.set('local', 'chat', { execution: 'read-only' }, 0)
+    const prepared = await f.preferences.prepare('turn/start', { threadId: 'chat' })
+    expect(await f.preferences.pinQueueDispatch(prepared.captureId!)).toBe(true)
+    let settled = false
+    const observation = f.preferences.observe('chat', { sandboxPolicy: { type: 'readOnly' } }).then(() => {
+      settled = true
+    })
+    await new Promise(resolve => setTimeout(resolve, 25))
+    expect(settled).toBe(false)
+    await f.preferences.unpinQueueDispatch(prepared.captureId!)
+    await observation
+    expect(settled).toBe(true)
+    await f.preferences.abandon(prepared.captureId!)
   } finally {
     await f.close()
   }

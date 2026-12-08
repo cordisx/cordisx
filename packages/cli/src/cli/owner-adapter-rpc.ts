@@ -14,7 +14,7 @@ export function parseOwnerAdapterRpcOperation(value: unknown): OwnerAdapterRpcOp
     : action === 'acknowledge'
     ? ['kind', 'action', 'sessionId', 'grant', 'receipt']
     : action === 'lifecycle' || action === 'management' || action === 'document' || action === 'artifact'
-        || action === 'platform-tasks'
+        || action === 'platform-tasks' || action === 'native-message-scope' || action === 'native-execution'
     ? ['kind', 'action', 'sessionId', 'grant', 'payload']
     : action === 'admit' || action === 'close' || action === 'model-services-read' || action === 'certified-snapshot'
     ? ['kind', 'action', 'sessionId', 'grant']
@@ -64,6 +64,14 @@ export async function dispatchOwnerAdapterRpcOperation(
   }
   if (operation.action === 'platform-tasks') {
     const result = await sessions.requestPlatformTasks(operation.sessionId, operation.grant, operation.payload)
+    return result.available ? { status: 'ok', value: result.value } : { status: 'unavailable' }
+  }
+  if (operation.action === 'native-message-scope') {
+    const result = await sessions.requestNativeMessageScope(operation.sessionId, operation.grant, operation.payload)
+    return result.available ? { status: 'ok', value: result.value } : { status: 'unavailable' }
+  }
+  if (operation.action === 'native-execution') {
+    const result = await sessions.requestNativeExecution(operation.sessionId, operation.grant, operation.payload)
     return result.available ? { status: 'ok', value: result.value } : { status: 'unavailable' }
   }
   if (operation.action === 'model-services-read') {

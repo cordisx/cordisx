@@ -28,9 +28,28 @@ export interface NativeModelProviderCatalogEntry {
     readonly reasoningCapabilities?: ModelReasoningCapabilities
     /** Declared context limit, not proof of the upstream's actual limit. */
     readonly contextWindow?: number
+    readonly supportsImageInput?: boolean
     readonly supportsFastMode?: boolean
   }[]
   readonly defaultModelId?: string
+}
+
+/** Keep explicit pin precedence and the provider's order within the eligible selection. */
+export function orderedNativeSelectionRows<T extends { readonly id: string; readonly pinned: boolean }>(
+  eligible: readonly T[],
+  source: readonly { readonly id: string }[],
+): T[] {
+  const ordered = eligible.filter(row => row.pinned)
+  const remaining = new Map(eligible.filter(row => !row.pinned).map(row => [row.id, row]))
+  for (const { id } of source) {
+    const row = remaining.get(id)
+    if (row) {
+      ordered.push(row)
+      remaining.delete(id)
+    }
+  }
+  // Additional discovery-only rows retain the management authority's relative order.
+  return [...ordered, ...remaining.values()]
 }
 
 export function combinedNativeModelProviderCatalog(
@@ -60,6 +79,7 @@ function projectProvider(
       aliases: string[]
       reasoningCapabilities: ModelReasoningCapabilities | undefined
       contextWindow: number | undefined
+      supportsImageInput: boolean | undefined
     }
   >()
   for (const alias of connection.models.aliases) {
@@ -75,8 +95,11 @@ function projectProvider(
         aliases: [alias.alias],
         reasoningCapabilities: reasoning,
         contextWindow: window,
+        supportsImageInput: alias.supportsImageInput,
       })
     } else {
+      if (current.supportsImageInput === false || alias.supportsImageInput === false) current.supportsImageInput = false
+      else if (current.supportsImageInput !== alias.supportsImageInput) current.supportsImageInput = undefined
       if (!current.aliases.includes(alias.alias)) current.aliases.push(alias.alias)
       current.contextWindow = current.contextWindow === undefined || window === undefined
         ? undefined
@@ -121,6 +144,7 @@ function projectProvider(
         label: model.label,
         aliases: Object.freeze([...model.aliases]),
         ...(model.reasoningCapabilities === undefined ? {} : { reasoningCapabilities: model.reasoningCapabilities }),
+        ...(model.supportsImageInput === undefined ? {} : { supportsImageInput: model.supportsImageInput }),
         ...(model.contextWindow === undefined ? {} : { contextWindow: model.contextWindow }),
         ...(selectorIcons?.models[providerId]?.[id] === undefined
           ? {}

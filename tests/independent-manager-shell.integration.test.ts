@@ -15,6 +15,7 @@ it('composes the shared navigation with the existing manager and preserves draft
     entryPoints: ['packages/cli/src/independent-manager/shell.tsx'],
     bundle: true,
     write: false,
+    outfile: 'manager-shell.js',
     format: 'iife',
     platform: 'browser',
     jsx: 'automatic',
@@ -86,7 +87,7 @@ it('composes the shared navigation with the existing manager and preserves draft
     return { ok: true, json: async () => value } as Response
   }) as typeof fetch
   try {
-    window.eval(bundled.outputFiles[0]!.text)
+    window.eval(bundled.outputFiles.find(output => output.path.endsWith('/manager-shell.js'))!.text)
     await window.eval(
       `(async()=>{const safeServiceConfigEdit=window.__schemaCheck;const createChannelCredentialsUI=window.__channelUI;${source}\n;window.__managerReview=reviewPermissions})()`,
     )

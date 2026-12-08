@@ -80,7 +80,101 @@ service. Header/footer remain structured Host chrome. See [plugin dialogs](dialo
 for this experimental capability's provider version, JSX context behavior and
 lifecycle contract.
 
+### `WorkspaceColumns`
+
+`WorkspaceColumns` is an experimental public `cordisx/ui` component in the
+current development candidate; it has not yet been merged, released, or verified
+across all scenarios. It renders `main` React content alongside optional
+`middle` React content, using `middleLabel`, `mainLabel`, and `separatorLabel`
+for accessibility and allowing users to resize the split with the keyboard.
+`narrowView` and `onNarrowViewChange` control narrow-viewport display, with an
+optional `narrowBackLabel`; on narrow viewports, the hidden side stays mounted.
+
+```tsx
+import { defineReactPage } from 'cordisx/react'
+import { Card, Text, WorkspaceColumns } from 'cordisx/ui'
+
+const mount = defineReactPage(() => (
+  <WorkspaceColumns
+    middleLabel="Navigation pane"
+    mainLabel="Detail pane"
+    separatorLabel="Resize columns"
+    middle={
+      <Card>
+        <Text>Example item</Text>
+      </Card>
+    }
+    main={
+      <Card>
+        <Text>Example details</Text>
+      </Card>
+    }
+  />
+))
+```
+
+In the standalone Manager, the Host uses this shared component layout to place
+its own page header above the middle column; other hosts preserve their normal
+header layout. Plugins may enable `middleCollapsible` (controlled via
+`middleCollapsed` / `onMiddleCollapsedChange` or uncontrolled via
+`defaultMiddleCollapsed`) while the Host retains header rendering, layout,
+focus, lifecycle cleanup, and collapse-control ownership. To place actions
+beside the Host collapse control, declare serializable `page.headerActions` on
+`CORDISX_PAGE_SCHEMA_V4` referencing plugin-registered `ctx.commands`;
+`WorkspaceColumns` rejects arbitrary header React nodes, DOM handles, styles, or
+render/event callbacks at runtime. `WorkspaceColumns` provides layout only—it
+does not supply session data, routing, permissions, or execution capabilities,
+which plugins still manage through the appropriate public APIs without modifying
+Host-private DOM or CSS.
+
+### `Popover` and `MarkdownEditor`
+
+`Popover` is a local development candidate in `cordisx/ui` and has not been
+released; plugins targeting older Hosts should feature-detect it and provide a
+fallback. It accepts controlled `open` and `onOpenChange`, `trigger` and
+`content`, optional `placement` (`'top' | 'bottom'`) and `align`
+(`'start' | 'end'`), and `role` (`'menu' | 'listbox' | 'dialog'`) with
+`aria-label`. The Host manages the popover container, projects the active Host
+theme, clamps and flips positioning within the viewport, and dismisses on
+`Escape` (restoring focus to the trigger) or outside pointer interaction.
+
+`MarkdownEditor` in `cordisx/ui` also accepts an optional `maxLength` prop,
+which is forwarded to the underlying `<textarea>`. Older Hosts may ignore this
+prop, and `maxLength` support cannot be feature-detected from the component
+function; when support cannot be confirmed, plugins requiring a strict
+character limit should use a fallback that preserves the limit.
+
+### `BrandIcon`
+
+`BrandIcon` is a local development candidate in `cordisx/ui` and has not been
+released; plugins targeting older Hosts should feature-detect it and fall back
+to `Icon` or inline neutral marks. It accepts `kind`
+(`'runtime' | 'provider' | 'model'`), optional `id`, `label` (checked only by
+the Host's strict model matcher, never used to infer provider or runtime
+brands from custom display names), optional `icon` (`BrandIconV1`), and `size`
+(`14 | 16 | 18 | 20`, defaulting to `16`). The Host renders verified brand
+artwork with automatic light/dark adaptation and falls back to neutral Host
+icons when no brand identity can be established cleanly.
+
 ## Search controls
+
+`SearchableMenu` is a controlled selector from `cordisx/ui`. Supply an accessible
+trigger and ordered items with stable IDs. Mark the selected item and handle
+`onSelect(id)` in the consumer. Each search term matches against labels, IDs
+and additional `searchText` terms. Filtering preserves the order supplied by
+the catalog. Localize the search, clear and empty-state labels.
+`searchable="always"` keeps the search row visible. With `searchable="auto"`,
+the row appears when the item count exceeds `searchThreshold`, which defaults
+to five. The Host provides the scrollable list, keyboard navigation and focus
+return. The native provider and model menus use the same choice buttons,
+leading icon slot and selected checkmark as the public menu. Each surface
+retains its own disabled conditions and selection handler.
+
+Build with an SDK that exports `SearchableMenu` and run on a Host generation
+that provides it. For a plugin supporting older Hosts, check the public export
+before rendering and keep a usable selection control available when it is absent.
+Model discovery, authorization and submission use their respective Platform
+contracts independently of this React component.
 
 The public `SearchField` from `cordisx/ui` accepts controlled `value` and
 `onChange`. Opt into `clearable` to replace the browser cancel glyph with the

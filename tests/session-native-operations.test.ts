@@ -62,6 +62,49 @@ function fixture() {
 }
 
 describe('unified native session operations', () => {
+  it('forwards image bytes on start, steer and fresh send while retaining target model validation', async () => {
+    const f = fixture()
+    const image = {
+      type: 'image',
+      url:
+        'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAIAAAD8GO2jAAAAKklEQVR4nGP4qJZAU8QwasGoBaMWjFowasGoBaMWjFowasGoBaMWDBULACU23EzyKFLPAAAAAElFTkSuQmCC',
+    }
+    const base = { runtime: 'codex', sessionId: 'target', mode: 'start', params: { model: 'model', input: [image] } }
+    expect(
+      await f.suite.send(
+        { ...base, operationId: 'image-wrong', params: { ...base.params, model: 'other' } },
+        'source',
+        async () => true,
+      ),
+    )
+      .toMatchObject({ status: 'rejected', reason: 'selection-outside-catalog' })
+    expect(f.nativeRequest.mock.calls.some(([method]) => method === 'turn/start')).toBe(false)
+    expect(await f.suite.send({ ...base, operationId: 'image-start' }, 'source', async () => true))
+      .toMatchObject({ status: 'accepted' })
+    expect(f.nativeRequest.mock.calls.find(([method]) => method === 'turn/start')?.[1].input)
+      .toEqual([expect.anything(), image])
+    f.setState('active')
+    expect(
+      await f.suite.send(
+        { ...base, mode: 'steer', turnId: 'turn', operationId: 'image-steer' },
+        'source',
+        async () => true,
+      ),
+    )
+      .toMatchObject({ status: 'accepted', turnId: 'turn' })
+    expect(f.nativeRequest.mock.calls.find(([method]) => method === 'turn/steer')?.[1].input)
+      .toEqual([expect.anything(), image])
+    f.setState('idle')
+    expect(
+      await f.suite.sendFresh(
+        { ...base, operationId: 'image-fresh', params: { input: [image] } },
+        'source',
+        async () => true,
+      ),
+    )
+      .toMatchObject({ status: 'accepted' })
+    f.events.close()
+  })
   it('forwards list filters and removes inaccessible data and read states', async () => {
     const f = fixture()
     const response = await f.suite.list({
@@ -79,7 +122,7 @@ describe('unified native session operations', () => {
     f.events.close()
   })
 
-  it('forwards all native input and turn settings, marks delegated origin and never repeats an uncertain send', async () => {
+  it('forwards native text and turn settings, marks delegated origin and never repeats an uncertain send', async () => {
     const f = fixture()
     const args = {
       runtime: 'codex',
@@ -87,15 +130,26 @@ describe('unified native session operations', () => {
       operationId: 'send-1',
       mode: 'start',
       params: {
-        input: [{ type: 'text', text: 'hello', text_elements: [] }, {
-          type: 'image',
-          url: 'https://example.test/image',
-        }],
+        input: [{ type: 'text', text: 'hello', text_elements: [] }],
         model: 'model',
         effort: 'high',
         serviceTier: 'priority',
       },
     }
+    const external = {
+      ...args,
+      operationId: 'external-image',
+      params: {
+        ...args.params,
+        input: [{ type: 'image', url: 'https://example.test/image' }],
+      },
+    }
+    expect(await f.suite.send(external, 'source', async () => true)).toMatchObject({
+      status: 'rejected',
+      reason: 'session-image-input-unsupported',
+      dispatch: 'not-dispatched',
+    })
+    expect(f.nativeRequest.mock.calls.some(([method]) => method === 'turn/start')).toBe(false)
     expect(await f.suite.send(args, 'source', async () => true)).toMatchObject({
       status: 'accepted',
       turnId: 'new-turn',
@@ -129,6 +183,47 @@ describe('unified native session operations', () => {
       additionalContext: { source: 'test' },
     })
     f.events.close()
+  })
+
+  it.each([
+    ['CX-SEND-EXACT-AUTH', 'send-association-unavailable'],
+    ['CX-SEND-PROVIDER', 'provider-state-unavailable'],
+    ['CX-SEND-CONFIRM', 'provider-switch-unconfirmed'],
+    ['CX-SEND-BUSY', 'provider-switch-in-progress'],
+  ])('preserves the specific pre-dispatch refusal %s instead of reporting uncertain delivery', async (code, reason) => {
+    const f = fixture()
+    const native = f.nativeRequest.getMockImplementation()!
+    f.nativeRequest.mockImplementation(async (method, params, overrides) =>
+      method === 'turn/start' ? { cordisxSendRejected: code } : await native(method, params, overrides)
+    )
+    const args = {
+      mode: 'start',
+      runtime: 'codex',
+      sessionId: 'target',
+      operationId: 'op1',
+      params: { input: [{ type: 'text', text: 'synthetic' }] },
+    }
+    const expected = { status: 'rejected', reason, code }
+    expect(await f.suite.send(args, 'source', async () => true)).toEqual(expected)
+    expect(await f.suite.send(args, 'source', async () => true)).toEqual({ ...expected, repeated: true })
+    expect(f.nativeRequest.mock.calls.filter(([method]) => method === 'turn/start')).toHaveLength(1)
+    f.events.close()
+  })
+
+  it('keeps a bounded association diagnosis and rejects injected details', async () => {
+    const { delegatedTurnRefusal } = await import('../packages/cli/src/launcher/session-turn-control.js')
+    expect(delegatedTurnRefusal({
+      cordisxSendRejected: 'CX-SEND-EXACT-AUTH',
+      cordisxSendRejectedDetail: 'desktop-decision-unavailable',
+    })).toMatchObject({ associationDetail: 'desktop-decision-unavailable' })
+    expect(delegatedTurnRefusal({
+      cordisxSendRejected: 'CX-SEND-EXACT-AUTH',
+      cordisxSendRejectedDetail: 'synthetic sensitive content',
+    })).not.toHaveProperty('associationDetail')
+    expect(delegatedTurnRefusal({
+      cordisxSendRejected: 'CX-SEND-PROVIDER',
+      cordisxSendRejectedDetail: 'same-owner-or-provider-unavailable',
+    })).toMatchObject({ reason: 'session-scope-or-provider-unavailable' })
   })
 
   it('prepares the configured provider and binds the native creation to its returned session', async () => {

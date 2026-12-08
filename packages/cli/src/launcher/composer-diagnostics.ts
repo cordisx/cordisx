@@ -1,3 +1,5 @@
+import { nativeSubmitIssues } from '../renderer/adapter/native-submission-action-normalizer.js'
+import { isNativeSendFailureCode } from '../renderer/native-send-failure.js'
 import type { CdpSession } from './cdp-session.js'
 import { bindDiagnostic } from '../diagnostics/context.js'
 import {
@@ -37,6 +39,13 @@ export function observeComposerDiagnostics(session: Pick<CdpSession, 'onEvent'>)
           threadRef: value.threadRef,
           requestRef: value.requestRef,
           elapsedMs: value.elapsedMs,
+          ...(value.phase === 'submission-refusal' && value.state === 'failed' && isNativeSendFailureCode(value.reason)
+            ? { reason: value.reason }
+            : {}),
+          ...(value.phase === 'submission-refusal' && value.state === 'failed' && value.reason === 'CX-SEND-INTENT'
+              && nativeSubmitIssues.some(issue => issue === value.outcome)
+            ? { outcome: value.outcome as string }
+            : {}),
         })
       } catch { /* Ignore unrelated or invalid console content. */ }
       return

@@ -11,6 +11,79 @@ import {
 import { composer } from './fixtures/native-model-provider-composer.js'
 
 describe('native model provider seat', () => {
+  it('recognizes a unified model owner when the optional effort-controls flag is absent', async () => {
+    const dom = new JSDOM('<!doctype html><body></body>')
+    const { trigger, selectModel } = composer(dom.window.document)
+    delete trigger.dataset.codexIntelligenceTrigger
+    trigger.dataset.composerNavigationTarget = 'reasoning'
+    trigger.dataset.selectedReasoningEffort = 'high'
+    const fiber = (trigger as unknown as Record<string, unknown>)['__reactFiber$test'] as {
+      return: { memoizedProps: Record<string, unknown> }
+    }
+    const props = fiber.return.memoizedProps
+    delete props.showReasoningEffortControls
+    delete props.onSelectReasoningEffort
+    props.onSelectComplete = () => {}
+    props.onBeforeSelectModel = () => true
+    try {
+      expect(locateNativeModelProviderSeat(dom.window.document)?.trigger).toBe(trigger)
+      await locateNativeModelSelectionControl(trigger)!.selectModel('model-b', 'high')
+      expect(selectModel).toHaveBeenCalledWith('model-b', 'high')
+      props.showReasoningEffortControls = false
+      expect(locateNativeModelProviderSeat(dom.window.document)).toBeUndefined()
+      delete props.showReasoningEffortControls
+      delete props.onBeforeSelectModel
+      expect(locateNativeModelProviderSeat(dom.window.document)).toBeUndefined()
+      props.onBeforeSelectModel = () => true
+      const currentModel = props.model
+      props.model = undefined
+      expect(locateNativeModelProviderSeat(dom.window.document)).toBeUndefined()
+      props.model = currentModel
+      props.menuView = 'unrecognized'
+      expect(locateNativeModelProviderSeat(dom.window.document)).toBeUndefined()
+    } finally {
+      dom.window.close()
+    }
+  })
+  it('keeps unified model seats scoped to each composer and refuses duplicate candidates', () => {
+    const dom = new JSDOM('<!doctype html><body></body>')
+    const { trigger } = composer(dom.window.document)
+    delete trigger.dataset.codexIntelligenceTrigger
+    trigger.dataset.composerNavigationTarget = 'reasoning'
+    trigger.dataset.selectedReasoningEffort = 'high'
+    const owner = trigger.closest<HTMLElement>('[data-codex-composer-root]')!
+    const footer = trigger.closest<HTMLElement>('[data-composer-footer-responsive]')!
+    const fiber = (trigger as unknown as Record<string, unknown>)['__reactFiber$test'] as {
+      return: { memoizedProps: Record<string, unknown> }
+    }
+    delete fiber.return.memoizedProps.showReasoningEffortControls
+    delete fiber.return.memoizedProps.onSelectReasoningEffort
+    fiber.return.memoizedProps.onSelectComplete = () => {}
+    fiber.return.memoizedProps.onBeforeSelectModel = () => true
+    const duplicate = trigger.cloneNode(true) as HTMLElement
+    Object.defineProperty(duplicate, '__reactFiber$test', { value: fiber })
+    duplicate.getBoundingClientRect = trigger.getBoundingClientRect
+    try {
+      trigger.after(duplicate)
+      expect(locateNativeModelProviderMountSeat(dom.window.document, owner)).toBeUndefined()
+      duplicate.remove()
+
+      const other = owner.cloneNode(true) as HTMLElement
+      const otherFooter = other.querySelector<HTMLElement>('[data-composer-footer-responsive]')!
+      const otherTrigger = other.querySelector<HTMLElement>('[data-composer-navigation-target]')!
+      Object.defineProperty(otherTrigger, '__reactFiber$test', { value: fiber })
+      other.getBoundingClientRect = owner.getBoundingClientRect
+      otherFooter.getBoundingClientRect = footer.getBoundingClientRect
+      otherTrigger.getBoundingClientRect = trigger.getBoundingClientRect
+      dom.window.document.body.append(other)
+      expect(locateNativeModelProviderMountSeat(dom.window.document, owner)?.trigger).toBe(trigger)
+      expect(locateNativeModelProviderMountSeat(dom.window.document, other)?.trigger).toBe(otherTrigger)
+      expect(locateNativeModelProviderMountSeat(dom.window.document)).toBeUndefined()
+      expect(nativeModelProviderComposers(dom.window.document)).toEqual([owner, other])
+    } finally {
+      dom.window.close()
+    }
+  })
   it('keeps the same thread identifiable when its question card collapses the model picker', () => {
     const dom = new JSDOM('<!doctype html><body></body>')
     const { trigger } = composer(dom.window.document, 'question-thread')

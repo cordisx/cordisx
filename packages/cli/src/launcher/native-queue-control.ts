@@ -2,7 +2,7 @@ import type { NativeQueueAuthority } from '../../assets/launcher/native-queue-au
 
 type Authority = Pick<
   NativeQueueAuthority<never, { serviceFingerprint: string }>,
-  'reserve' | 'authorize' | 'abandonUnsent' | 'complete' | 'close'
+  'reserve' | 'authorize' | 'validateForWrite' | 'abandonUnsent' | 'complete' | 'close'
 >
 
 export interface NativeQueueControl {
@@ -21,7 +21,13 @@ export function nativeQueueControl(): NativeQueueControl {
     async handle(value) {
       if (!authority || !['string', 'number'].includes(typeof value.requestId)) throw new Error('Queue unavailable')
       const requestId = value.requestId as string | number
-      if (value.type === 'queue-authorize') return await authority.authorize(requestId)
+      if (value.type === 'queue-authorize') {
+        if (value.imageBytesDigest !== undefined && typeof value.imageBytesDigest !== 'string') {
+          throw new Error('Invalid queued image binding')
+        }
+        return await authority.authorize(requestId, value.imageBytesDigest as string | undefined)
+      }
+      if (value.type === 'queue-validate-write') return await authority.validateForWrite(requestId)
       if (value.type === 'queue-abandon') {
         if (typeof value.abandonToken !== 'string') throw new Error('Invalid queue abandonment')
         return await authority.abandonUnsent(requestId, value.abandonToken)
@@ -34,6 +40,8 @@ export function nativeQueueControl(): NativeQueueControl {
         value.type !== 'queue-reserve' || typeof value.ticket !== 'string' || typeof value.threadId !== 'string'
         || typeof value.queueId !== 'string' || typeof value.payloadDigest !== 'string'
         || typeof value.contextDigest !== 'string'
+        || value.hasImage !== undefined && typeof value.hasImage !== 'boolean'
+        || value.compactImageDigest !== undefined && typeof value.compactImageDigest !== 'string'
         || value.newlinePayloadDigest !== undefined && typeof value.newlinePayloadDigest !== 'string'
         || value.kind !== undefined && value.kind !== 'steer'
         || value.kind === 'steer' && typeof value.expectedTurnId !== 'string'
@@ -47,6 +55,8 @@ export function nativeQueueControl(): NativeQueueControl {
         contextDigest: value.contextDigest,
         ...(typeof value.newlinePayloadDigest === 'string' ? { newlinePayloadDigest: value.newlinePayloadDigest } : {}),
         requestId,
+        ...(value.hasImage === true ? { hasImage: true } : {}),
+        ...(typeof value.compactImageDigest === 'string' ? { compactImageDigest: value.compactImageDigest } : {}),
         ...(value.kind === 'steer' ? { kind: 'steer' as const, expectedTurnId: value.expectedTurnId as string } : {}),
       })
     },

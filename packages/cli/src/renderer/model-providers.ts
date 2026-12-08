@@ -38,6 +38,7 @@ export interface HostModelProviderModel extends ModelProviderModelV1 {
   readonly provenance?: readonly ('auto' | 'native' | 'manual' | 'manual-supplement' | 'script' | 'script-supplement')[]
   readonly notListed?: boolean
   readonly reasoningCapabilities?: ModelReasoningCapabilities
+  readonly supportsImageInput?: boolean
 }
 
 export interface HostModelProvider extends Omit<ModelProviderV1, 'models'> {
@@ -340,6 +341,9 @@ export class ModelProviderRegistry {
                 ),
               }),
               ...(model.notListed === true ? { notListed: true } : {}),
+              ...(typeof model.supportsImageInput === 'boolean'
+                ? { supportsImageInput: model.supportsImageInput }
+                : {}),
               ...(() => {
                 const reasoning = parseModelReasoningCapabilities(model.reasoningCapabilities)
                 return reasoning === undefined ? {} : { reasoningCapabilities: reasoning }

@@ -39,6 +39,7 @@ export type TerminalProviderResult =
         readonly label: string
         readonly reasoningCapabilities?: ModelReasoningCapabilities
         readonly supportsFastMode?: boolean
+        readonly supportsImageInput?: boolean
       }[]
     }[]
   }
@@ -271,6 +272,9 @@ export function createTerminalProviderAuthority(options: {
                   ...(reasoningCapabilities === undefined ? {} : { reasoningCapabilities }),
                   ...(managed && typeof model.supportsFastMode === 'boolean'
                     ? { supportsFastMode: model.supportsFastMode }
+                    : {}),
+                  ...(managed && typeof model.supportsImageInput === 'boolean'
+                    ? { supportsImageInput: model.supportsImageInput }
                     : {}),
                 }
               }),

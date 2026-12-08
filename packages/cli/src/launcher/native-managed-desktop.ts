@@ -15,7 +15,7 @@ interface NativeManagedModelCatalogEntry {
   readonly description: string
   readonly context_window?: number
   readonly max_context_window?: number
-  readonly input_modalities: readonly ['text']
+  readonly input_modalities: readonly ['text', 'image']
   readonly supported_in_api: true
   readonly visibility: 'list'
   readonly priority: number
@@ -123,7 +123,7 @@ function modelEntry(providerId: string, alias: string, gatewayModelId: string, p
     slug: gatewayModelId,
     display_name: `${providerId}: ${alias}`,
     description: `CordisX managed ${providerId} model`,
-    input_modalities: Object.freeze(['text'] as const),
+    input_modalities: Object.freeze(['text', 'image'] as const),
     supported_in_api: true as const,
     visibility: 'list' as const,
     priority,
@@ -246,7 +246,8 @@ function buildNativeManagedDesktopFiles(
     ].join('\n'),
     catalogJson: `${
       JSON.stringify({
-        models: models.map(model => {
+        models: models.map(base => {
+          const model = base
           const windows = modelWindows.get(model.slug) ?? []
           if (windows.length === 0 || windows.some(value => !Number.isSafeInteger(value) || value! < 1)) return model
           const window = (windows as number[]).reduce((smallest, value) => Math.min(smallest, value))

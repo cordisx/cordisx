@@ -1,3 +1,4 @@
+import { PluginPackageReadbackProof } from '../packages/cli/src/launcher/plugin-package-readback-proof.js'
 import { createHash } from 'node:crypto'
 import { chmod, lstat, mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from 'node:fs/promises'
 import path from 'node:path'
@@ -178,6 +179,42 @@ describe('local plugin package store', () => {
     )
     const loaded = await loadStagedPluginPackage(home, staged.digest)
     expect(loaded.browserArtifact?.manifest).toEqual(graph?.manifest)
+  })
+
+  it('rechecks current package bytes and the complete graph on a warm Manager read', async () => {
+    const { home, source } = await fixture('export function apply(){ return "fixture-a" }')
+    const staged = await stageLocalPluginPackage(home, source)
+    const proof = new PluginPackageReadbackProof()
+    const read = () => loadStagedPluginPackage(home, staged.digest, proof)
+    const first = await read()
+    expect((await read()).browserArtifact?.manifest).toEqual(first.browserArtifact?.manifest)
+    const directory = path.join(home, 'packages', 'sha256', staged.digest.slice(7))
+    const graph = path.join(directory, 'browser')
+    const entry = path.join(graph, staged.browserArtifact!.manifest.entry.slice(2))
+    const bytes = await readFile(entry)
+    await chmod(entry, 0o600)
+    const changed = Buffer.from(bytes)
+    changed[0] = changed[0]! ^ 1
+    await writeFile(entry, changed)
+    await expect(read()).rejects.toThrow('integrity')
+    await writeFile(entry, bytes)
+    await chmod(graph, 0o700)
+    const extra = path.join(graph, 'undeclared.js')
+    await writeFile(extra, '')
+    await expect(read()).rejects.toThrow('undeclared')
+    await rm(extra)
+    const module = path.join(directory, 'module.js')
+    await chmod(module, 0o600)
+    const moduleBytes = await readFile(module)
+    const changedModule = Buffer.from(moduleBytes)
+    changedModule[0] = changedModule[0]! ^ 1
+    await writeFile(module, changedModule)
+    await expect(read()).rejects.toThrow('integrity')
+    await writeFile(module, moduleBytes)
+    const readme = path.join(directory, 'README.md')
+    await chmod(readme, 0o600)
+    await writeFile(readme, '# Changed fixture')
+    expect((await read()).readme).toBe('# Changed fixture')
   })
 
   it('ingests an adjacent author-built graph exactly without recompiling away lazy CSS', async () => {

@@ -1,3 +1,4 @@
+import { managerRouteSource } from './manager-route-source.js'
 import path from 'node:path'
 import type { CordisXConfig, CordisXConfigPlugin } from '../launcher/config.js'
 import { createStandaloneRuntimeGraph } from '../launcher/standalone-runtime-graph.js'
@@ -217,7 +218,10 @@ export function projectInstalledPermissionSettings(input: {
     const permissionManifest = unavailable && unavailablePolicyPlugins.has(plugin.id) && item
       ? input.identity.unavailablePolicyManifest(input.context, alias, item)
       : undefined
-    return projectInstalledPlugin(plugin, alias, unavailable, permissionManifest)
+    const projected = projectInstalledPlugin(plugin, alias, unavailable, permissionManifest)
+    if (unavailable || !item) return projected
+    const owner = input.identity.resolveHistory(input.context, alias, item)
+    return { ...projected, navigationSourceKey: managerRouteSource(input.context.profileId, owner.id, owner.source) }
   })
   return { policies, plugins, unavailablePolicyPlugins }
 }

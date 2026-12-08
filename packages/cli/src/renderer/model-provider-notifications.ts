@@ -2,6 +2,7 @@ import { type RefObject, useCallback, useEffect, useRef } from 'react'
 import type { NotificationHandleV1, NotificationsV1 } from '../notification-contracts.js'
 import type { NativeSubmissionRejection } from './native-provider-selection-client.js'
 import { modelProviderCopy, nativeSubmissionFeedback } from './model-provider-copy.js'
+import { type NativeSendFailureCode, nativeSendFailureCode } from './native-send-failure.js'
 import { notificationCenterForDocument } from './notifications/host.js'
 import { managerCopy } from './ui-copy.js'
 
@@ -53,46 +54,52 @@ export function useModelProviderNotifications(
     notices.current.get(channel)?.handle.dismiss()
     notices.current.delete(channel)
   }, [])
-  const show = useCallback((notice: Notice, rejection?: NativeSubmissionRejection) => {
-    const api = notifications.current
-    if (!api) return
-    const channel: Channel = notice === 'catalog.failed'
-      ? 'catalog'
-      : notice === 'routing.unavailable'
-      ? 'availability'
-      : notice === 'submission.rejected'
-      ? 'submission'
-      : 'selection'
-    const key = `${notice}:${rejection ?? ''}`
-    // Reconciliations and repeated catalog polls do not repeat the same notice.
-    if (notices.current.get(channel)?.key === key) return
-    clear(channel)
-    const copy = modelProviderCopy(locale)
-    const messages: Record<Notice, string> = {
-      'selection.pending': copy.switching,
-      'selection.synchronizing': copy.accepted,
-      'selection.queued': copy.nextSend,
-      'selection.busy': copy.busy,
-      'selection.failed': copy.failed,
-      'source.failed': copy.sourceUnavailable,
-      'reasoning.updated': copy.updated,
-      'intent.pending': managerCopy(locale, 'catalog.startup.intent'),
-      'submission.rejected': nativeSubmissionFeedback(copy, rejection),
-      'catalog.failed': copy.loadFailed,
-      'routing.unavailable': copy.unavailable,
-    }
-    const handle = api.show({
-      kind: `model.provider.${notice}`,
-      type: notice.endsWith('.failed') || notice === 'submission.rejected'
-        ? 'error'
-        : notice === 'selection.busy' || notice === 'routing.unavailable'
-        ? 'warning'
-        : notice === 'reasoning.updated'
-        ? 'success'
-        : 'info',
-      message: messages[notice],
-    })
-    notices.current.set(channel, { key, handle })
-  }, [clear, locale])
+  const show = useCallback(
+    (notice: Notice, rejection?: NativeSubmissionRejection | NativeSendFailureCode | (string & {})) => {
+      const api = notifications.current
+      if (!api) return
+      const channel: Channel = notice === 'catalog.failed'
+        ? 'catalog'
+        : notice === 'routing.unavailable'
+        ? 'availability'
+        : notice === 'submission.rejected'
+        ? 'submission'
+        : 'selection'
+      const failureCode = notice === 'submission.rejected' ? nativeSendFailureCode(rejection) : undefined
+      const key = notice === 'submission.rejected' ? `${notice}:${failureCode}` : `${notice}:${rejection ?? ''}`
+      // Reconciliations and repeated catalog polls do not repeat the same notice.
+      if (notices.current.get(channel)?.key === key) return
+      clear(channel)
+      const copy = modelProviderCopy(locale)
+      const messages: Record<Notice, string> = {
+        'selection.pending': copy.switching,
+        'selection.synchronizing': copy.accepted,
+        'selection.queued': copy.nextSend,
+        'selection.busy': copy.busy,
+        'selection.failed': copy.failed,
+        'source.failed': copy.sourceUnavailable,
+        'reasoning.updated': copy.updated,
+        'intent.pending': managerCopy(locale, 'catalog.startup.intent'),
+        'submission.rejected': nativeSubmissionFeedback(copy, failureCode ?? rejection),
+        'catalog.failed': copy.loadFailed,
+        'routing.unavailable': copy.unavailable,
+      }
+      const handle = api.show({
+        kind: `model.provider.${notice}`,
+        type: notice === 'submission.rejected' && failureCode === 'CX-SEND-BUSY'
+          ? 'warning'
+          : notice.endsWith('.failed') || notice === 'submission.rejected'
+          ? 'error'
+          : notice === 'selection.busy' || notice === 'routing.unavailable'
+          ? 'warning'
+          : notice === 'reasoning.updated'
+          ? 'success'
+          : 'info',
+        message: messages[notice],
+      })
+      notices.current.set(channel, { key, handle })
+    },
+    [clear, locale],
+  )
   return { show, clear }
 }

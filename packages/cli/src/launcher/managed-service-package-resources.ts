@@ -102,10 +102,18 @@ async function readResource(
     if (!metadata.isFile() || metadata.size > MAX_RESOURCE_BYTES) {
       throw new Error('managed service resource is not a bounded regular file')
     }
-    const contents = new Uint8Array(await handle.readFile())
-    if (contents.byteLength !== metadata.size) throw new Error('managed service resource changed during readback')
+    if (metadata.size !== declaration.byteLength) throw new Error('managed service resource failed integrity readback')
+    const contents = new Uint8Array(metadata.size)
+    let offset = 0
+    while (offset < contents.byteLength) {
+      const { bytesRead } = await handle.read(contents, offset, contents.byteLength - offset, offset)
+      if (bytesRead === 0) throw new Error('managed service resource changed during readback')
+      offset += bytesRead
+    }
+    const end = await handle.read(Buffer.allocUnsafe(1), 0, 1, offset)
+    if (end.bytesRead !== 0) throw new Error('managed service resource changed during readback')
     const actualDigest = digest(contents)
-    if (contents.byteLength !== declaration.byteLength || actualDigest !== declaration.digest) {
+    if (actualDigest !== declaration.digest) {
       throw new Error('managed service resource failed integrity readback')
     }
     return Object.freeze({

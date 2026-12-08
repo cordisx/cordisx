@@ -5,6 +5,8 @@ export const PLUGIN_MANAGEMENT_HELP = `Usage:
   cordisx plugin info <plugin-id> [--source <url-or-name>] [--profile <profile>] [--json]
   cordisx plugin install <plugin-id> [--source <url-or-name>] [--version <version>] [options]
   cordisx plugin update <plugin-id> [--source <url-or-name>] [--version <version>] [options]
+  cordisx plugin install|update <plugin-id> --archive <absolute-.tgz-or-.tar.gz> --version <version>
+      --canonical-source <https-url> --integrity sha256:<hex> --profile <stopped-profile> [--dry-run|--yes] [--json]
   cordisx plugin enable|disable|uninstall <plugin-id> [options]
   cordisx plugin hide|unhide <plugin-id> [--source <source-url>] [options]
 

@@ -55,6 +55,16 @@ export class NativeLogicalWriteFence {
       && turns?.size === 1 && turns.has(turnId)
       && ![...this.#writes.values()].some(write => write.threadId === threadId)
   }
+  /** Permit only this already-registered queue frame while it is waiting to write. */
+  canWriteQueued(threadId, turnId, requestId) {
+    const ownKey = key(requestId), write = this.#writes.get(ownKey), turns = this.#turns.get(threadId)
+    if (
+      this.#uncertain || this.#leases.has(threadId) || this.#persisted.has(threadId)
+      || write?.threadId !== threadId || write.method !== (turnId === undefined ? 'turn/start' : 'turn/steer')
+      || [...this.#writes].some(([id, value]) => id !== ownKey && value.threadId === threadId)
+    ) return false
+    return turnId === undefined ? !turns?.size : turns?.size === 1 && turns.has(turnId)
+  }
   canAbandon(sources) {
     return !this.#uncertain && Array.isArray(sources) && sources.length > 0 && sources.length <= 2
       && new Set(sources).size === sources.length

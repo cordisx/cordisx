@@ -1,7 +1,9 @@
+import { imageAdmission } from './session-image-admission.js'
+import { delegatedSendStage } from './delegated-send-diagnostics.js'
 import type { NativeBridgeMethod, NativeSubmissionControlServer } from './native-submission-control-server.js'
 import type { NativeSubmissionController } from './native-submission-controller.js'
 import type { NativeModelProviderCatalogEntry } from './native-model-provider-catalog.js'
-import { SessionTurnControl } from './session-turn-control.js'
+import { delegatedTurnRefusal, SessionTurnControl } from './session-turn-control.js'
 import { SessionEventLog } from './session-event-log.js'
 import { SessionOperationLedger } from './session-operation-ledger.js'
 
@@ -37,7 +39,9 @@ const reads: Record<string, NativeBridgeMethod> = {
 }
 
 export function sessionNativeAuthority(
-  native: Pick<NativeSubmissionControlServer, 'nativeRequest'>,
+  native:
+    & Pick<NativeSubmissionControlServer, 'nativeRequest'>
+    & Partial<Pick<NativeSubmissionControlServer, 'inspectMessageRoute'>>,
   controller: Pick<NativeSubmissionController, 'prepareThreadResume' | 'completeThreadResume'>,
   catalog: () => Promise<readonly NativeModelProviderCatalogEntry[]>,
   events: SessionEventLog,
@@ -45,6 +49,7 @@ export function sessionNativeAuthority(
   allowObservedTurns = false,
 ) {
   return {
+    inspectMessageRoute: native.inspectMessageRoute,
     sessionTools: new SessionNativeOperations(
       native,
       controller,
@@ -219,7 +224,11 @@ export class SessionNativeOperations {
       if (args.mode === 'start' ? state.status !== 'idle' : state.status !== 'active' || state.turnId !== args.turnId) {
         return { status: state.status === 'unavailable' ? 'unavailable' : 'rejected', reason: 'session-state-changed' }
       }
-      if (args.mode === 'start' && !await this.modelAllowed(args.sessionId as string, params.model)) {
+      const imageRefusal = await imageAdmission(this.native, this.catalog, args.sessionId as string, params, args.mode)
+      if (imageRefusal) return { status: 'rejected', reason: imageRefusal, dispatch: 'not-dispatched' }
+      if (
+        args.mode === 'start' && !await this.modelAllowed(args.sessionId as string, params.model)
+      ) {
         return { status: 'rejected', reason: 'selection-outside-catalog' }
       }
       if (!await beforeEffect()) return { status: 'rejected', reason: 'session-authority-changed' }
@@ -235,9 +244,12 @@ export class SessionNativeOperations {
         ],
       }
       try {
+        delegatedSendStage('native-request')
         const response = object(
           await this.native.nativeRequest(args.mode === 'steer' ? 'turn/steer' : 'turn/start', request),
         )
+        const refused = delegatedTurnRefusal(response)
+        if (refused) return refused
         if (response?.cordisxSteerRejected === true) return { status: 'rejected', reason: 'turn-changed' }
         const turnId = args.mode === 'steer' ? response?.turnId : object(response?.turn)?.id
         if (!id(turnId) || args.mode === 'steer' && turnId !== args.turnId) {
@@ -259,6 +271,8 @@ export class SessionNativeOperations {
       || Object.keys(params).some(key => key !== 'input')
     ) return { status: 'rejected', reason: 'invalid-session-send' }
     return await this.once('fresh-send', args, source, async () => {
+      const imageRefusal = await imageAdmission(this.native, this.catalog, args.sessionId as string, params, 'start')
+      if (imageRefusal) return { status: 'rejected', reason: imageRefusal, dispatch: 'not-dispatched' }
       try {
         const read = object(
           await this.native.nativeRequest('thread/read', { threadId: args.sessionId, includeTurns: false }),
@@ -279,6 +293,8 @@ export class SessionNativeOperations {
             ],
           }),
         )
+        const refused = delegatedTurnRefusal(response)
+        if (refused) return refused
         const turnId = object(response?.turn)?.id
         return id(turnId)
           ? { status: 'accepted', runtime: 'codex', sessionId: args.sessionId, turnId, origin: 'agent-delegated' }

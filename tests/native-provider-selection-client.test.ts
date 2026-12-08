@@ -195,7 +195,7 @@ describe('native provider selection client', () => {
     expect(await h.client.submitHook(action)).toEqual({ allow: false })
     expect(h.channel.submissionConfirmLogical).toHaveBeenCalledOnce()
     expect(h.channel.submissionPrepare).toHaveBeenCalledOnce()
-    expect(h.notice).toHaveBeenLastCalledWith('provider-switch-reconciliation-required')
+    expect(h.notice).toHaveBeenLastCalledWith('CX-SEND-CONFIRM')
     h.client.dispose()
   })
   it('retains a native rejection of the next Send when an older channel returns no projection', async () => {
@@ -221,7 +221,7 @@ describe('native provider selection client', () => {
     expect(h.channel.selectionSelect).toHaveBeenCalledTimes(1)
     expect(h.channel.submissionPrepare).toHaveBeenCalledTimes(1)
     expect(h.channel.selectionDiscard).not.toHaveBeenCalled()
-    expect(h.notice).toHaveBeenLastCalledWith('provider-switch-unsupported')
+    expect(h.notice).toHaveBeenLastCalledWith('CX-SEND-SWITCH')
     h.client.dispose()
   })
 
@@ -239,7 +239,7 @@ describe('native provider selection client', () => {
     expect(await h.client.select({ providerId: 'b', model: 'b-model' })).toBe('unavailable')
     expect(h.client.snapshot()).toMatchObject({ effective: { providerId: 'a' }, pending: { providerId: 'b' } })
     expect(await h.client.submitHook({ ...descriptor, thread: 'thread-1' })).toEqual({ allow: false })
-    expect(h.notice).toHaveBeenLastCalledWith('provider-switch-unsupported')
+    expect(h.notice).toHaveBeenLastCalledWith('CX-SEND-SWITCH')
     expect(h.channel.submissionPrepare).not.toHaveBeenCalled()
     expect(h.synchronizeEffective).not.toHaveBeenCalled()
     expect(await h.client.select({ providerId: 'a', model: 'a-model' })).toBe('accepted')
@@ -341,7 +341,7 @@ describe('native provider selection client', () => {
     h.client.dispose()
   })
 
-  it.each(['navigation', 'busy', 'model', 'effort', 'tier', 'selection'] as const)(
+  it.each(['navigation', 'control', 'busy', 'model', 'effort', 'tier', 'selection'] as const)(
     'cancels an unchanged remote-provider authorization when %s changes',
     async change => {
       const h = await harness(false, true)
@@ -360,6 +360,7 @@ describe('native provider selection client', () => {
       await vi.waitFor(() => expect(h.channel.submissionPrepare).toHaveBeenCalledTimes(1))
       if (change === 'navigation') h.setAuthority({ ...initial, scope: { ...initial.scope, threadId: 'thread-2' } })
       if (change === 'busy') h.setAuthority({ ...initial, idle: false })
+      if (change === 'control') h.setAuthority({ ...initial, nativeControlSignature: 'different-controls' })
       if (change === 'model') h.setAuthority({ ...initial, effective: { providerId: 'a', model: 'other' } })
       if (change === 'effort') h.setAuthority({ ...initial, reasoningEffort: 'low' })
       if (change === 'tier') h.setAuthority({ ...initial, serviceTier: 'priority' })
@@ -368,8 +369,22 @@ describe('native provider selection client', () => {
         await h.client.refresh()
       }
       prepare.resolve({ status: 'allow-original', operationToken: token })
-      expect(await result).toEqual({ allow: false })
-      expect(h.channel.submissionCancel).toHaveBeenCalledWith({ scope: initial.scope, id: token })
+      if (change === 'control') {
+        // The signature alone is not evidence that the submitted setting changed.
+        expect(await result).toEqual({ allow: true, operationToken: token })
+        expect(h.channel.submissionCancel).not.toHaveBeenCalled()
+      } else {
+        expect(await result).toEqual({ allow: false })
+        expect(h.channel.submissionCancel).toHaveBeenCalledWith({ scope: initial.scope, id: token })
+        if (change !== 'navigation') {
+          const code = change === 'control' ? 'CX-SEND-CONTROLS' : change === 'busy'
+            ? 'CX-SEND-BUSY'
+            : change === 'selection'
+            ? 'CX-SEND-PROJECTION'
+            : 'CX-SEND-MODEL'
+          expect(h.notice).toHaveBeenCalledWith(code)
+        }
+      }
       h.client.dispose()
     },
   )
@@ -383,7 +398,7 @@ describe('native provider selection client', () => {
   ])('notifies and rejects unsupported pending-provider submission %j without side effects', async changes => {
     const h = await harness()
     await expect(h.client.submitHook({ ...descriptor, ...changes })).resolves.toEqual({ allow: false })
-    expect(h.notice).toHaveBeenCalledWith('unsupported-submission-intent')
+    expect(h.notice).toHaveBeenCalledWith('CX-SEND-INTENT')
     expect(h.client.snapshot().pending).toEqual(pending)
     expect(h.channel.submissionPrepare).not.toHaveBeenCalled()
     expect(h.channel.submissionConfirm).not.toHaveBeenCalled()
@@ -489,10 +504,8 @@ describe('native provider selection client', () => {
     expect(h.client.snapshot().available).toBe(false)
   })
 
-  it('retries a failed committed model synchronization on the next ordinary Send', async () => {
+  it('uses a Host token on the next ordinary Send after a failed native synchronization', async () => {
     const h = await harness(true, true)
-    const locked: boolean[] = []
-    h.client.subscribe(() => locked.push(h.client.submissionActive()))
     h.channel.submissionPrepare.mockResolvedValueOnce({
       status: 'confirm',
       confirmationId: 'confirmation-token',
@@ -504,38 +517,30 @@ describe('native provider selection client', () => {
     await Promise.resolve()
     h.client.confirmSubmission(true)
     await expect(send).resolves.toEqual({ allow: false })
-    h.channel.submissionPrepare.mockResolvedValueOnce({ status: 'pass-through' })
-    await expect(h.client.submitHook(action)).resolves.toEqual({ allow: true })
-    expect(h.channel.submissionPrepare).toHaveBeenCalledTimes(2)
-    expect(h.channel.submissionCancel).toHaveBeenCalledWith({ scope: { ...scope, threadId: 'thread-1' }, id: token })
-    expect(locked).toContain(true)
-    expect(locked.at(-1)).toBe(false)
+    const syncCalls = h.synchronizeEffective.mock.calls.length
+    h.channel.submissionPrepare.mockResolvedValueOnce({ status: 'allow-original', operationToken: token })
+    await expect(h.client.submitHook(action)).resolves.toEqual({ allow: true, operationToken: token })
+    expect(h.synchronizeEffective).toHaveBeenCalledTimes(syncCalls)
   })
 
-  it('recovers a failed synchronization from a fresh authoritative projection', async () => {
+  it('does not write the native control during a passive authoritative refresh', async () => {
     const h = await harness(false, true)
-    h.synchronizeEffective.mockRejectedValueOnce(new Error('control not ready'))
-    await h.client.refresh()
-    const action = { ...descriptor, target: 'local', thread: 'thread-1', followUp: 'local', followUpThread: 'thread-1' }
-    h.synchronizeEffective.mockRejectedValueOnce(new Error('still not ready'))
-    await expect(h.client.submitHook(action)).resolves.toEqual({ allow: false })
-    expect(h.channel.submissionPrepare).not.toHaveBeenCalled()
-    await h.client.refresh()
-    await expect(h.client.submitHook(action)).resolves.toEqual({ allow: true })
-  })
-
-  it('keeps the Send fence after a failed refresh while allowing a subsequent provider selection', async () => {
-    const h = await harness(false, true)
-    h.synchronizeEffective.mockRejectedValueOnce(new Error('control not ready'))
+    h.synchronizeEffective.mockClear()
     await h.client.refresh()
     expect(h.client.snapshot()).toMatchObject({ available: true, effective: { providerId: 'a', model: 'a-model' } })
-    expect(h.client.selectionActive()).toBe(false)
+    expect(h.synchronizeEffective).not.toHaveBeenCalled()
+  })
+
+  it('uses Host binding after an explicit selection cannot update the native control', async () => {
+    const h = await harness(false, true)
+    h.synchronizeEffective.mockRejectedValueOnce(new Error('control not ready'))
+    expect(await h.client.select({ providerId: 'b', model: 'b-model' })).toBe('accepted')
     expect(h.client.synchronizationActive()).toBe(true)
-    h.synchronizeEffective.mockRejectedValueOnce(new Error('still not ready'))
-    await expect(h.client.submitHook(descriptor)).resolves.toEqual({ allow: false })
-    await expect(h.client.select({ providerId: 'b', model: 'b-model' })).resolves.toBe('accepted')
-    expect(h.client.synchronizationActive()).toBe(false)
-    await expect(h.client.submitHook(descriptor)).resolves.toEqual({ allow: true })
+    const syncCalls = h.synchronizeEffective.mock.calls.length
+    const action = { ...descriptor, target: 'local', thread: 'thread-1', followUp: 'local', followUpThread: 'thread-1' }
+    h.channel.submissionPrepare.mockResolvedValueOnce({ status: 'allow-original', operationToken: token })
+    expect(await h.client.submitHook(action)).toEqual({ allow: true, operationToken: token })
+    expect(h.synchronizeEffective).toHaveBeenCalledTimes(syncCalls)
   })
 
   it('locks an in-flight native acknowledgement but permits retry after it fails', async () => {
@@ -566,34 +571,23 @@ describe('native provider selection client', () => {
     await h.client.refresh()
     expect(h.client.snapshot().available).toBe(false)
     expect(h.client.selectionActive()).toBe(false)
-    expect(h.client.synchronizationActive()).toBe(true)
+    expect(h.client.synchronizationActive()).toBe(false)
     await expect(h.client.select({ providerId: 'b', model: 'b-model' })).resolves.toBe('unavailable')
     expect(h.channel.selectionSelect).not.toHaveBeenCalled()
     await expect(h.client.submitHook(descriptor)).resolves.toEqual({ allow: false })
   })
 
-  it('keeps a failed choice, retries only on ordinary Send and releases failed retry locks', async () => {
+  it('keeps an accepted choice after its native setter fails and does not retry that setter on Send', async () => {
     const h = await harness(false, true)
     const action = { ...descriptor, target: 'local', thread: 'thread-1', followUp: 'local', followUpThread: 'thread-1' }
     h.synchronizeEffective.mockRejectedValueOnce(new Error('control not ready'))
-    await expect(h.client.select({ providerId: 'b', model: 'b-model' })).resolves.toBe('accepted')
-    expect(h.notice).not.toHaveBeenCalled()
+    expect(await h.client.select({ providerId: 'b', model: 'b-model' })).toBe('accepted')
     const calls = h.synchronizeEffective.mock.calls.length
-    await expect(h.client.submitHook({ ...action, response: true })).resolves.toEqual({ allow: false })
+    h.channel.submissionPrepare.mockResolvedValueOnce({ status: 'allow-original', operationToken: token })
+    expect(await h.client.submitHook(action)).toEqual({ allow: true, operationToken: token })
     expect(h.synchronizeEffective).toHaveBeenCalledTimes(calls)
-    h.synchronizeEffective.mockRejectedValueOnce(new Error('still not ready'))
-    await expect(h.client.submitHook(action)).resolves.toEqual({ allow: false })
-    expect(h.channel.submissionPrepare).not.toHaveBeenCalled()
     expect(h.client.snapshot().effective).toEqual({ providerId: 'b', model: 'b-model' })
     expect(h.client.selectionActive()).toBe(false)
-    const wait = deferred<void>()
-    h.synchronizeEffective.mockReturnValueOnce(wait.promise)
-    const retry = h.client.submitHook(action)
-    await expect(h.client.submitHook(action)).resolves.toEqual({ allow: false })
-    await expect(h.client.select({ providerId: 'c', model: 'c-model' })).resolves.toBe('unavailable')
-    wait.resolve()
-    await expect(retry).resolves.toEqual({ allow: true })
-    expect(h.client.synchronizationActive()).toBe(false)
   })
 
   it('sends a retained native transition through preparation without requesting another confirmation', async () => {
@@ -620,18 +614,18 @@ describe('native provider selection client', () => {
     expect(h.client.snapshot().effective?.providerId).toBe('b')
   })
 
-  it('rejects a synchronization retry when navigation changes while it waits', async () => {
+  it('cancels a Host-bound send when navigation changes during preparation', async () => {
     const h = await harness(false, true)
-    h.synchronizeEffective.mockRejectedValueOnce(new Error('control not ready'))
-    await h.client.select({ providerId: 'b', model: 'b-model' })
-    const wait = deferred<void>()
-    h.synchronizeEffective.mockReturnValueOnce(wait.promise)
-    const retry = h.client.submitHook({ ...descriptor, target: 'local', thread: 'thread-1' })
+    const wait = deferred<Awaited<ReturnType<NativeProviderSelectionCommandChannel['submissionPrepare']>>>()
+    h.channel.submissionPrepare.mockReturnValueOnce(wait.promise)
+    const action = { ...descriptor, target: 'local', thread: 'thread-1', followUp: 'local', followUpThread: 'thread-1' }
+    const send = h.client.submitHook(action)
+    await vi.waitFor(() => expect(h.channel.submissionPrepare).toHaveBeenCalledOnce())
     h.setAuthority({ scope: { ...scope, navigationGeneration: 2, threadId: 'thread-2' }, idle: true })
     h.client.invalidateScope()
-    wait.resolve()
-    await expect(retry).resolves.toEqual({ allow: false })
-    expect(h.channel.submissionPrepare).not.toHaveBeenCalled()
+    wait.resolve({ status: 'allow-original', operationToken: token })
+    expect(await send).toEqual({ allow: false })
+    expect(h.channel.submissionCancel).toHaveBeenCalledOnce()
   })
 
   it('blocks Send before the Host acknowledges an in-flight provider selection', async () => {
@@ -662,23 +656,21 @@ describe('native provider selection client', () => {
     expect(h.client.snapshot().available).toBe(false)
   })
 
-  it('keeps overlapping selection reads locked until all native acknowledgements finish', async () => {
+  it('tracks overlapping selection reads without writing native controls', async () => {
     const h = await harness(false, true)
-    const first = deferred<void>()
-    const second = deferred<void>()
-    h.synchronizeEffective.mockImplementationOnce(() => first.promise).mockImplementationOnce(() => second.promise)
+    const first = deferred<NativeProviderSelectionProjection>()
+    const second = deferred<NativeProviderSelectionProjection>()
+    h.synchronizeEffective.mockClear()
+    h.channel.selectionRead.mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise)
     const a = h.client.refresh()
-    await Promise.resolve()
     const b = h.client.refresh()
-    await Promise.resolve()
-    first.resolve()
+    first.resolve(h.client.snapshot())
     await a
     expect(h.client.selectionActive()).toBe(true)
-    expect(h.client.synchronizationActive()).toBe(true)
-    second.resolve()
+    second.resolve(h.client.snapshot())
     await b
     expect(h.client.selectionActive()).toBe(false)
-    expect(h.client.synchronizationActive()).toBe(false)
+    expect(h.synchronizeEffective).not.toHaveBeenCalled()
   })
 
   it('fences Send before the asynchronous selection read returns', async () => {
@@ -911,7 +903,6 @@ describe('native provider selection client', () => {
       'service-tier',
       'selection',
       'read-failure',
-      'sync-failure',
     ] as const,
   )(
     'does not dispatch after %s during an in-flight read',
@@ -926,7 +917,6 @@ describe('native provider selection client', () => {
       h.setAuthority(initial)
       const read = deferred<NativeProviderSelectionProjection>()
       h.channel.selectionRead.mockReturnValueOnce(read.promise)
-      if (change === 'sync-failure') h.synchronizeEffective.mockRejectedValueOnce(new Error('not acknowledged'))
       const refresh = h.client.refresh()
       const action = {
         ...descriptor,
@@ -951,27 +941,29 @@ describe('native provider selection client', () => {
     },
   )
 
-  it('rejects stale native model state before an unchanged Send and starts recovery', async () => {
+  it('hands a stale native model to the Host-bound send without invoking the native setter', async () => {
     const h = await harness(false, true)
     h.setAuthority({
       scope: { ...scope, threadId: 'thread-1' },
       idle: true,
       effective: { providerId: 'a', model: 'stale-model' },
     })
-    await expect(h.client.submitHook(descriptor)).resolves.toEqual({ allow: false })
-    expect(h.channel.submissionPrepare).not.toHaveBeenCalled()
-    expect(h.notice).toHaveBeenCalledWith('submission-rejected')
-    expect(h.channel.selectionRead).toHaveBeenCalledTimes(2)
+    h.synchronizeEffective.mockClear()
+    h.channel.submissionPrepare.mockResolvedValueOnce({ status: 'allow-original', operationToken: token })
+    const action = { ...descriptor, target: 'local', thread: 'thread-1', followUp: 'local', followUpThread: 'thread-1' }
+    await expect(h.client.submitHook(action)).resolves.toEqual({ allow: true, operationToken: token })
+    expect(h.channel.submissionPrepare).toHaveBeenCalledOnce()
+    expect(h.synchronizeEffective).not.toHaveBeenCalled()
   })
 
-  it('does not release a captured Send after a concurrent model refresh has finished', async () => {
+  it('keeps a captured Send after an unchanged background refresh', async () => {
     const h = await harness(false, true)
     const prepare = deferred<Awaited<ReturnType<NativeProviderSelectionCommandChannel['submissionPrepare']>>>()
     h.channel.submissionPrepare.mockReturnValueOnce(prepare.promise)
     const send = h.client.submitHook(descriptor)
     await h.client.refresh()
     prepare.resolve({ status: 'pass-through' })
-    await expect(send).resolves.toEqual({ allow: false })
-    expect(h.notice).toHaveBeenCalledWith('submission-rejected')
+    await expect(send).resolves.toEqual({ allow: true })
+    expect(h.notice).not.toHaveBeenCalled()
   })
 })

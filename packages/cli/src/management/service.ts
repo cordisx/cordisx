@@ -1,3 +1,4 @@
+import { type OfflineArchiveSelection, planArchive, stageArchiveForPlan } from './offline-archive.js'
 import { randomUUID } from 'node:crypto'
 import { noDeferredPermissionDecision } from '../permission-deferral.js'
 import { deferredLifecycleReview } from '../launcher/plugin-lifecycle-deferred.js'
@@ -60,6 +61,7 @@ export interface ActivePluginManagementLifecycle {
 export interface OpenPluginManagementServiceOptions extends PluginManagementPersistenceOptions {
   readonly homeDir?: string
   readonly lifecycle?: ActivePluginManagementLifecycle
+  readonly offlineArchive?: OfflineArchiveSelection
   readonly watch?: boolean
 }
 
@@ -131,7 +133,7 @@ function lifecycleOperation(
   if (request.kind === 'plugin-plan-local') {
     return { kind: 'inspect-local', sourceDirectory: request.sourceDirectory }
   }
-  if (request.kind === 'plugin-plan-marketplace') {
+  if (request.kind === 'plugin-plan-marketplace' || request.kind === 'plugin-plan-archive') {
     throw new Error('Marketplace planning requires catalog artifact resolution.')
   }
   if (request.kind === 'plugin-enable') {
@@ -511,8 +513,8 @@ export async function openPluginManagementService(
         executionRequest: { kind: 'plugin-execute-plan', executionToken },
       }
     }
-    if (request.kind === 'plugin-plan-local') {
-      if (!path.isAbsolute(request.sourceDirectory)) {
+    if (request.kind === 'plugin-plan-local' || request.kind === 'plugin-plan-archive') {
+      if (request.kind === 'plugin-plan-local' && !path.isAbsolute(request.sourceDirectory)) {
         return {
           status: 'rejected',
           request,
@@ -521,6 +523,10 @@ export async function openPluginManagementService(
         }
       }
       const snapshot = await query()
+      if (request.kind === 'plugin-plan-archive') {
+        const result = await planArchive(options.lifecycle ? undefined : options.offlineArchive, request, snapshot)
+        if (result) return result
+      }
       const executionToken = `management-execution-${randomUUID()}`
       executionPlans.set(executionToken, { request, activationRevision: snapshot.activationRevision })
       return {
@@ -640,10 +646,16 @@ export async function openPluginManagementService(
         }
       }
     }
+    // Verify the bytes and current profile again while holding its kernel owner lock.
+    const localArchive = planned.request.kind === 'plugin-plan-archive'
+      ? await stageArchiveForPlan(options.lifecycle ? undefined : options.offlineArchive, planned.request, before)
+      : undefined
     if (options.lifecycle === undefined) await initialStore.bindRuntimeGeneration()
     let lifecycle: CordisXPluginLifecycleResultV1
     try {
-      lifecycle = await lifecycleRequest(planned.request, planned.impactToken, selectedPlugin)
+      lifecycle = localArchive
+        ? await (await coordinator()).inspectStagedPackage(localArchive)
+        : await lifecycleRequest(planned.request, planned.impactToken, selectedPlugin)
     } catch (error) {
       // Marketplace inspection only stages a candidate. No activation has been dispatched yet.
       if (planned.request.kind !== 'plugin-plan-marketplace') throw error

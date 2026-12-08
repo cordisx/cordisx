@@ -63,6 +63,24 @@ describe('independent adapter combinations', () => {
     expect(plan.modules.map(m => m.id)).toEqual(['submission'])
     expect(plan.transforms).toHaveLength(2)
   })
+  it('reports a structural mismatch only if every available submission candidate proved it', () => {
+    const unknownInput = { ...input(), resources: [{ url: 'app://-/assets/unknown.js', source: 'export const x=1' }] }
+    const broken = candidate('failed', [module('submission', () => {
+      throw new Error('unrelated failure')
+    })])
+    expect(() => selectAdapterModules([candidate('base')], unknownInput))
+      .toThrow(expect.objectContaining({ code: 'unsupported' }))
+    for (const candidates of [[], [broken], [candidate('base'), broken]]) {
+      try {
+        selectAdapterModules(candidates, unknownInput)
+        expect.unreachable('incompatible input unexpectedly admitted')
+      } catch (error) {
+        expect(error).toBeInstanceOf(Error)
+        expect(error).not.toHaveProperty('code', 'unsupported')
+        expect((error as Error).message).toContain('no compatible adapter')
+      }
+    }
+  })
   it('does not apply any adapter when every structure is incompatible', () => {
     expect(() =>
       selectAdapterModules([candidate('base')], {

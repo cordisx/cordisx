@@ -29,11 +29,11 @@ import type { ChannelRuntimeContextV4 } from '@cordisx/protocol/channel-runtime/
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 const protocolVersion = '0.1.0-beta.24'
-const protocolSpec = 'github:cordisx/cordisx-protocol#214e775cf5cf6fb2a0fad37ff99f85513367917f'
+const protocolSpec = 'github:cordisx/cordisx-protocol#1237c1bcca69d69196e90e9780c051fc9df2bf2d'
 const protocolResolvedSource =
-  'git+ssh://git@github.com/cordisx/cordisx-protocol.git#214e775cf5cf6fb2a0fad37ff99f85513367917f'
+  'git+ssh://git@github.com/cordisx/cordisx-protocol.git#1237c1bcca69d69196e90e9780c051fc9df2bf2d'
 const protocolIntegrity =
-  'sha512-xdKFiWHkYSF/VvY2zrNNDoA0oZP3kocFzSY5R7TGkVGSReztd2bYSaOxPdMDxjNpsmG2AeHxZL/PvwJX+E1zjw=='
+  'sha512-hcz+k9dLlyPmaWyjBmy056/BuIn4k1ZUU0VBkE1Qf1zETfHhRLOrA77F511C9S+v21MmZbb07PqiSRgHGpH9zw=='
 const staleProtocolVersion = '0.1.0-beta.2'
 
 interface PackageManifest {

@@ -112,6 +112,11 @@ export class ServiceApprovalRegistry {
     }
   }
 
+  /** Host-only acknowledgement that an exact native request was registered. */
+  hasPending(reference: string) {
+    return !this.closed && this.byReference.get(reference)?.state === 'pending'
+  }
+
   /** The caller must separately prove that this client may view the selected task. */
   list(threadId: string) {
     if (this.closed || !bounded(threadId)) return []

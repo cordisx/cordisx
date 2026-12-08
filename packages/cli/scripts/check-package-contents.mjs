@@ -20,7 +20,7 @@ try {
   const output = execFileSync(
     'npm',
     ['pack', '--json', '--workspace=cordisx', '--ignore-scripts', '--pack-destination', packRoot],
-    { cwd: repositoryRoot, encoding: 'utf8' },
+    { cwd: repositoryRoot, encoding: 'utf8', maxBuffer: 20 * 1024 * 1024 },
   )
   const report = JSON.parse(output)
   const packItem = npmPackItem(report, 'cordisx')
@@ -53,6 +53,7 @@ try {
   const preservedRendererStyles = [
     'renderer/host-ui/public-markdown-editor.css',
     'renderer/host-ui/search.css',
+    'renderer/host-ui/searchable-menu.css',
     'renderer/host-ui/action-group.css',
     'renderer/host-ui/empty-state.css',
     'renderer/host-ui/empty-state-illustration-theme.css',
@@ -60,6 +61,7 @@ try {
     'renderer/page-header-actions.css',
     'renderer/native-logical-continuation-dialog.css',
     'renderer/manager/manager-browse.css',
+    'renderer/manager/manager-session-review.css',
     'renderer/manager/manager-navigation.css',
     'renderer/manager/manager-content.css',
     'renderer/manager/manager-record-summary.css',
@@ -333,6 +335,10 @@ try {
       'dist/assets/launcher/native-app-server-intermediary.mjs',
       'dist/assets/launcher/native-app-server-protocol.mjs',
       'dist/assets/launcher/native-bridge-methods.mjs',
+      'dist/assets/launcher/native-delegation-evidence.mjs',
+      'dist/assets/launcher/native-direct-steer.mjs',
+      'dist/assets/launcher/native-direct-start.mjs',
+      'dist/assets/launcher/native-lifecycle-diagnostics.mjs',
       'dist/assets/launcher/native-intermediary-writer.mjs',
       'dist/assets/launcher/native-logical-destination-reservations.mjs',
       'dist/assets/launcher/native-logical-history.mjs',

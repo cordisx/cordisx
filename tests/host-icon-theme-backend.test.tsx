@@ -109,6 +109,46 @@ describe('Host Reicon normalized backend', () => {
     }
   })
 
+  it('accepts the public host:search page action and renders a regular Reicon search glyph at header size', () => {
+    const pages = new PageRegistry()
+    const dom = new JSDOM('<!doctype html>')
+    try {
+      expect(() =>
+        pages.register('demo', {
+          $schema: 'https://raw.githubusercontent.com/cordisx/cordisx-protocol/main/schemas/page.v4.schema.json',
+          schemaVersion: 4,
+          id: 'chats',
+          title: { key: 'chats' },
+          description: { key: 'description' },
+          contentInset: 'none',
+          headerActions: [{
+            id: 'search',
+            label: { key: 'search', fallback: 'Search' },
+            icon: 'host:search',
+            command: { id: 'toggle-search' },
+          }],
+        }, () => undefined)
+      ).not.toThrow()
+      for (const theme of ['light', 'dark'] as const) {
+        const { svg, resolution } = renderHostSurfaceIconSvg(dom.window.document, 'host:search', { theme, size: 16 })
+        expect(resolution).toMatchObject({
+          key: 'host:search',
+          provider: 'builtin:reicon',
+          fallback: 'none',
+          variant: 'regular',
+          theme,
+        })
+        expect(svg.getAttribute('width')).toBe('16')
+        expect(svg.getAttribute('height')).toBe('16')
+        expect(svg.querySelectorAll('path').length).toBeGreaterThan(0)
+        expect(svg.outerHTML).not.toContain('neutral')
+      }
+    } finally {
+      pages.dispose()
+      dom.window.close()
+    }
+  })
+
   it('privately compiles and validates all 1,536 formal Protocol tuples', () => {
     let tuples = 0
     for (const key of SEMANTIC_ICON_KEYS) {
@@ -240,13 +280,45 @@ describe('Host Reicon normalized backend', () => {
     dom.window.close()
   })
 
-  it('renders dedicated login and loader Host surface glyphs', () => {
+  it('renders dedicated login, loader and bell Host surface glyphs', () => {
     const dom = new JSDOM('<!doctype html>')
     const login = renderHostSurfaceIconSvg(dom.window.document, 'host:log-in')
     const loader = renderHostSurfaceIconSvg(dom.window.document, 'host:loader')
+    const bellLight = renderHostSurfaceIconSvg(dom.window.document, 'host:bell', { theme: 'light' })
+    const bellDark = renderHostSurfaceIconSvg(dom.window.document, 'host:bell', { theme: 'dark' })
     expect(login.resolution).toMatchObject({ key: 'host:log-in', provider: 'builtin:reicon', fallback: 'none' })
     expect(loader.resolution).toMatchObject({ key: 'host:loader', provider: 'builtin:reicon', fallback: 'none' })
+    expect(bellLight.resolution).toMatchObject({
+      key: 'host:bell',
+      provider: 'builtin:reicon',
+      fallback: 'none',
+      variant: 'regular',
+      theme: 'light',
+    })
+    expect(bellDark.resolution).toMatchObject({
+      key: 'host:bell',
+      provider: 'builtin:reicon',
+      fallback: 'none',
+      variant: 'regular',
+      theme: 'dark',
+    })
     expect(login.svg.innerHTML).not.toBe(loader.svg.innerHTML)
+    expect(bellLight.svg.innerHTML).not.toBe(login.svg.innerHTML)
+    expect(bellLight.svg.querySelector('path')).not.toBeNull()
+    for (
+      const token of [
+        'host:sidebar-collapse',
+        'host:sidebar-expand',
+        'host:edit',
+        'host:delete',
+        'host:pin',
+        'host:pinned',
+      ] as const
+    ) {
+      const rendered = renderHostSurfaceIconSvg(dom.window.document, token)
+      expect(rendered.resolution, token).toMatchObject({ key: token, provider: 'builtin:reicon', fallback: 'none' })
+      expect(rendered.svg.querySelector('path'), token).not.toBeNull()
+    }
     dom.window.close()
   })
 

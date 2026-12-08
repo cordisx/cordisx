@@ -1,5 +1,11 @@
+import { assertAgyGatewayPolicy } from '../cli/terminal-agy-policy.js'
 import { createHash, randomUUID } from 'node:crypto'
 import { channelClaudeEffort } from '../launcher/channel-acp-effort.js'
+import { CHANNEL_CLAUDE_EFFORTS } from '../launcher/channel-acp-effort.js'
+import { loadHomeConfig } from '../config/home-config.js'
+import { channelExternalServices } from '../launcher/channel-external-catalog.js'
+import { checkTerminalClient } from '../cli/terminal-client-check.js'
+import { prepareSharedTerminalService } from '../cli/terminal-shared-service.js'
 import { acquireAcpOwner } from './local-acp-owner.js'
 import path from 'node:path'
 import type {
@@ -15,7 +21,7 @@ import type {
 import { ChannelAcpSessions } from '../launcher/channel-acp-sessions.js'
 import { AGY_NATIVE_PROVIDER, probeAgyNativeModels } from '../launcher/channel-agy-native.js'
 import { ChannelConversationStore } from '../launcher/channel-conversation-store.js'
-import type { ChannelExternalSession } from '../launcher/channel-external-records.js'
+import { channelExternalRuntimeLabel, type ChannelExternalSession } from '../launcher/channel-external-records.js'
 import type { ConfigureIdleModelV1 } from '../platform-creation-settings.js'
 import type { LocalPlatformRuntimeConfig, ProviderConnection } from './contracts.js'
 
@@ -36,7 +42,7 @@ export function localPlatformRuntime(profile: string, composition: string, home:
 }
 /** Separately owned Platform sessions. No Channel bindings, delegated agent identities or ambient tool grants. */
 export class LocalAcpProvider implements ProviderConnection {
-  readonly providerId = 'agy-local'
+  readonly providerId: string
   readonly generation = randomUUID()
   private readonly lifetime = new AbortController()
   private discovery?: { expires: number; result: ReturnType<typeof probeAgyNativeModels> }
@@ -45,16 +51,29 @@ export class LocalAcpProvider implements ProviderConnection {
     private readonly runtime: ChannelAcpSessions,
     private readonly release: () => Promise<void>,
     private readonly env: NodeJS.ProcessEnv,
-  ) {}
+    private readonly config: LocalPlatformRuntimeConfig,
+    private readonly managedModels: (
+      id: string,
+    ) => Promise<readonly { readonly id: string; readonly label: string }[] | undefined>,
+  ) {
+    this.providerId = config.id
+  }
   static async open(config: LocalPlatformRuntimeConfig, env: NodeJS.ProcessEnv) {
-    const owner = await acquireAcpOwner(config.stateDirectory, env)
-    return new LocalAcpProvider(owner.store, owner.runtime, owner.release, env)
+    if (config.runtime && (!config.serviceId || !config.configPath)) throw Error('LOCAL_RUNTIME_CONFIG_INVALID')
+    const owner = await acquireAcpOwner(
+      config.stateDirectory,
+      env,
+      config.runtime
+        ? { runtime: config.runtime, providerId: config.serviceId!, configPath: config.configPath! }
+        : {},
+    )
+    return new LocalAcpProvider(owner.store, owner.runtime, owner.release, env, config, owner.managedModels)
   }
   status() {
     return {
       providerId: this.providerId,
       generation: this.generation,
-      displayName: 'AGY',
+      displayName: this.config.displayName,
       state: 'ready' as const,
       external: false,
       nativeCurrentConnection: false as const,
@@ -84,6 +103,56 @@ export class LocalAcpProvider implements ProviderConnection {
   }
   async listModels(): Promise<CordisXPlatformResult<readonly CordisXModelDescriptor[]>> {
     try {
+      if (this.config.runtime && this.config.serviceId && this.config.configPath) {
+        const runtime = this.config.runtime
+        const config = await loadHomeConfig(this.config.configPath)
+        const selected = channelExternalServices(config, runtime).find(service =>
+          service.providerId === this.config.serviceId
+        )
+        const managed = !selected && runtime === 'dsh' ? await this.managedModels(this.config.serviceId) : undefined
+        if (!selected && !managed) return fail('adapter-unavailable', 'The runtime service is not configured')
+        await checkTerminalClient(runtime === 'claude-code' ? 'claude-agent-acp' : runtime, {
+          cwd: this.config.stateDirectory,
+          env: this.env,
+          client: runtime,
+          ...(runtime === 'dsh' ? { requireDshProjection: true } : {}),
+          ...(runtime === 'agy' ? { requireAgyAcpGateway: true } : {}),
+        })
+        if (runtime === 'agy') {
+          await assertAgyGatewayPolicy({
+            platform: process.platform,
+            homeDir: this.env.HOME ?? '',
+            env: this.env,
+            surface: 'acp',
+          })
+        }
+        const models = managed ?? selected!.models.filter(model => {
+          try {
+            return !!prepareSharedTerminalService(config, runtime, this.config.serviceId!, model.id, this.env, 'acp')
+          } catch {
+            return false
+          }
+        })
+        return {
+          ok: true,
+          value: models.map((model, index) => ({
+            contract: 'cordisx.platform-model/v1' as const,
+            schemaVersion: 1 as const,
+            ref: { providerId: this.providerId, modelId: model.id },
+            hostId: this.providerId,
+            label: model.label,
+            isDefault: index === 0,
+            features: [
+              'text',
+              'configure-idle-model/v1',
+              'interrupt-only/v1',
+              ...(runtime === 'claude-code'
+                ? ['creation-settings/v1', ...CHANNEL_CLAUDE_EFFORTS.map(e => 'reasoning-effort/' + e)]
+                : []),
+            ],
+          })),
+        }
+      }
       const catalog = await this.catalog()
       return {
         ok: true,
@@ -105,15 +174,18 @@ export class LocalAcpProvider implements ProviderConnection {
         })),
       }
     } catch {
-      return fail('adapter-unavailable', 'AGY did not return a usable model catalog')
+      return fail('adapter-unavailable', `${this.config.displayName} did not return a usable model catalog`)
     }
   }
   private summary(s: ChannelExternalSession, first?: string): CordisXSessionSummary {
     return {
       contract: 'cordisx.platform-session/v1',
       schemaVersion: 1,
+      ...(s.effort ? { reasoningEffort: s.effort } : {}),
       ref: this.ref(s.id),
-      hostId: 'agy-local',
+      hostId: this.providerId,
+      runtimeId: s.runtime,
+      runtimeLabel: channelExternalRuntimeLabel(s.runtime),
       model: { providerId: this.providerId, modelId: s.model },
       state: s.state === 'ready' ? 'active' : 'unknown',
       cwd: s.cwd,
@@ -177,14 +249,15 @@ export class LocalAcpProvider implements ProviderConnection {
     if (
       input.model.providerId !== this.providerId || !path.isAbsolute(input.cwd)
       || input.settings
-        && (!input.settings.reasoningEffort || input.settings.disableMcp || input.settings.disableTools
+        && (input.settings.schemaVersion !== 1 || !input.settings.reasoningEffort || input.settings.disableMcp
+          || input.settings.disableTools
           || input.settings.reviewMcp)
       || input.developerInstructions || input.effort || input.approvalPolicy
     ) return unavailable()
     const catalog = await this.listModels()
     if (!catalog.ok) return catalog
     if (!catalog.value.some(m => m.ref.modelId === input.model.modelId)) {
-      return fail('invalid-model', 'AGY no longer advertises the model')
+      return fail('invalid-model', 'The runtime no longer advertises the model')
     }
     const effort = input.settings?.reasoningEffort
     if (
@@ -197,8 +270,8 @@ export class LocalAcpProvider implements ProviderConnection {
     const current = () => this.current(before)
     const result = await this.runtime.prepareSwitch({
       platformOwned: true,
-      runtime: 'agy',
-      providerId: AGY_NATIVE_PROVIDER,
+      runtime: this.config.runtime ?? 'agy',
+      providerId: this.config.serviceId ?? AGY_NATIVE_PROVIDER,
       model: input.model.modelId,
       ...(channelClaudeEffort(effort) ? { effort } : {}),
       cwd: input.cwd,
@@ -218,7 +291,7 @@ export class LocalAcpProvider implements ProviderConnection {
             : {}),
         },
       }
-      : fail('adapter-failure', 'AGY creation could not be confirmed')
+      : fail('adapter-failure', 'Runtime creation could not be confirmed')
   }
   async configureModel(
     input: ConfigureIdleModelV1,
@@ -230,12 +303,12 @@ export class LocalAcpProvider implements ProviderConnection {
       input.effort && !channelClaudeEffort(input.effort) || c.value.model.modelId !== input.expectedModelId
       || c.value.state !== 'active'
     ) {
-      return fail('invalid-request', 'AGY cannot apply the requested settings')
+      return fail('invalid-request', 'The runtime cannot apply the requested settings')
     }
     const result = await this.runtime.select(
       input.session.remoteSessionId,
       {
-        providerId: AGY_NATIVE_PROVIDER,
+        providerId: this.config.serviceId ?? AGY_NATIVE_PROVIDER,
         model: input.modelId,
         ...(channelClaudeEffort(input.effort) ? { effort: input.effort } : {}),
       },
@@ -252,7 +325,7 @@ export class LocalAcpProvider implements ProviderConnection {
           ...(input.effort ? { effort: input.effort } : {}),
         },
       }
-      : fail('adapter-failure', 'AGY model change could not be confirmed')
+      : fail('adapter-failure', 'Runtime model change could not be confirmed')
   }
   async controlSession(
     input: Parameters<ProviderConnection['controlSession']>[0],
@@ -268,7 +341,7 @@ export class LocalAcpProvider implements ProviderConnection {
         ok: true,
         value: { action: 'continue', session: this.summary(this.runtime.record(input.session.remoteSessionId)!) },
       }
-      : fail('adapter-failure', 'AGY could not restore the session')
+      : fail('adapter-failure', 'The runtime could not restore the session')
   }
   async submitTurn(input: Parameters<ProviderConnection['submitTurn']>[0], before?: () => boolean) {
     if (input.operationId || input.operationDigest) return unavailable()
@@ -289,7 +362,7 @@ export class LocalAcpProvider implements ProviderConnection {
       signal: this.lifetime.signal,
     })
     if (res.state !== 'running' || res.sessionId !== input.session.remoteSessionId || !res.turnId) {
-      return fail('adapter-failure', 'AGY submission could not be confirmed')
+      return fail('adapter-failure', 'Runtime submission could not be confirmed')
     }
     return {
       ok: true as const,
@@ -317,7 +390,7 @@ export class LocalAcpProvider implements ProviderConnection {
     const r = await this.runtime.interrupt(input.session.remoteSessionId, input.turnId, () => this.current(before))
     return r.status === 'interrupted'
       ? { ok: true, value: { action: 'interrupt', session: input.session, turnId: r.turnId } }
-      : fail('adapter-failure', 'AGY interruption could not be confirmed')
+      : fail('adapter-failure', 'Runtime interruption could not be confirmed')
   }
   async decideApproval() {
     return unavailable()

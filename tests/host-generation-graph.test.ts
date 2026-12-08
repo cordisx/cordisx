@@ -86,6 +86,24 @@ describe('Host generation graph', () => {
     expect(newLaunch.hostGraphLaunchSource).toContain('future-document-token')
   })
 
+  it('projects completed Desktop compatibility analysis without granting native routing', async () => {
+    const unsupported = await buildRendererCompositionSource(config, {
+      nativeModelSelectionCompatibility: 'unsupported',
+    })
+    expect(unsupported.metadataSource).toContain('nativeModelSelectionCompatibility: "unsupported"')
+    expect(unsupported.metadataSource).not.toContain('nativeManagedModelRoutingAvailable')
+    expect((await buildRendererCompositionSource(config)).metadataSource).not.toContain(
+      'nativeModelSelectionCompatibility',
+    )
+    expect(
+      (await buildRendererCompositionSource(config, {
+        playground: true,
+        nativeModelSelectionCompatibility: 'unsupported',
+      }))
+        .metadataSource,
+    ).not.toContain('nativeModelSelectionCompatibility')
+  })
+
   it('serves only a bounded manifest bootloader and an exact entry graph', async () => {
     const root = await cacheRoot()
     const composition = await buildRendererCompositionSource(config)

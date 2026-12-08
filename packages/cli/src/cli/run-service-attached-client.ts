@@ -5,6 +5,7 @@ import { codexHomeOfPlan, modelServiceLaunchHook } from '../launcher/model-servi
 import type { NativeSubmissionComposition } from '../launcher/native-submission-composition.js'
 import { cleanupPrelaunch } from './injected-host-cleanup.js'
 import { ensureClientService } from './client-service-owner.js'
+import { createAttachedExecutionControl } from './attached-execution-control.js'
 import { nativeSubmissionCatalogOptions } from './native-submission-catalog-options.js'
 import type { OwnerAdapterCdpClient } from './owner-adapter-cdp-client.js'
 import { OwnerAdapterClient } from './owner-adapter-client.js'
@@ -39,6 +40,7 @@ export async function runServiceAttachedClient(
   const managedClient = environment.CORDISX_SUPERVISOR_CLIENT === '1'
   let bootstrap: ProductionHostBootstrap | undefined
   let submission: NativeSubmissionComposition | undefined
+  let ownerExecutionControl: ReturnType<typeof createAttachedExecutionControl> | undefined
   let activeSession: OwnerReconnectionSession | undefined
   let currentOwner: OwnerAdapterClient | undefined
   let disconnected = Promise.resolve(false)
@@ -124,6 +126,9 @@ export async function runServiceAttachedClient(
         owner: link.owner,
         ownerSignal: link.signal,
         prepared: refreshed,
+        ...(bootstrap?.nativeSubmissionBootstrap === undefined ? {} : {
+          modelSelectionCompatibility: bootstrap.nativeSubmissionBootstrap.modelSelectionCompatibility,
+        }),
         runtime,
         homeDir,
         launch,
@@ -195,6 +200,11 @@ export async function runServiceAttachedClient(
         )
       void _managedCatalog
       void _providerBindings
+      ownerExecutionControl = createAttachedExecutionControl({
+        homeDir,
+        profileId: selection.profileId,
+        owner: () => currentOwner?.nativeExecutionAvailable() ? currentOwner : undefined,
+      })
       submission = await bootstrap.nativeSubmissionBootstrap.complete(
         {
           nativeProviderIds: [],
@@ -206,6 +216,12 @@ export async function runServiceAttachedClient(
         {
           ...catalog,
           nativeClientScope: { homeDir, profileId: selection.profileId },
+          ownerExecutionControl,
+          attachedCodexMessages: async (scope, matchesOwner) => {
+            const owner = currentOwner
+            const current = () => !!owner && currentOwner === owner && (matchesOwner?.(owner.ownerIdentity) ?? true)
+            return !!owner && current() && await owner.nativeMessageScope(scope) && current()
+          },
           ownerModelServicesRead: async () =>
             await currentOwner?.modelServicesRead()
               ?? { status: 'rejected' as const, code: 'unavailable' as const },
@@ -291,6 +307,7 @@ export async function runServiceAttachedClient(
     await activeSession?.close().catch(() => undefined)
     await currentOwner?.close().catch(() => undefined)
     await bootstrap?.nativeSubmissionBootstrap?.close().catch(() => undefined)
+    await ownerExecutionControl?.close().catch(() => undefined)
     if (!handedOff) await cleanupPrelaunch(undefined, bootstrap?.profile, bootstrap?.profileLease?.release)
     await submission?.close().catch(() => undefined)
     await supervisor.close()

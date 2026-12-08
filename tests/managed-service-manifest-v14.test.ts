@@ -1,5 +1,6 @@
+import { PluginPackageReadbackProof } from '../packages/cli/src/launcher/plugin-package-readback-proof.js'
 import { createHash } from 'node:crypto'
-import { chmod, lstat, mkdir, mkdtemp, writeFile } from 'node:fs/promises'
+import { chmod, lstat, mkdir, mkdtemp, readFile, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { describe, expect, it } from 'vitest'
@@ -271,7 +272,9 @@ describe('plugin manifest v14 managed backend admission', () => {
       './config/gateway.json',
       'data',
     )).rejects.toThrow('undeclared')
-    const reloaded = await loadStagedPluginPackage(home, staged.digest)
+    const proof = new PluginPackageReadbackProof()
+    await loadStagedPluginPackage(home, staged.digest, proof)
+    const reloaded = await loadStagedPluginPackage(home, staged.digest, proof)
     const resourceSnapshot = (resources: typeof staged.managedServiceResources) =>
       resources.map(({ path, mode, byteLength, digest, contents }) => ({
         path,
@@ -297,8 +300,10 @@ describe('plugin manifest v14 managed backend admission', () => {
       'models.v1.schema.json',
     )
     if (process.platform !== 'win32') await chmod(storedResource, 0o600)
-    await writeFile(storedResource, '{}\n')
-    await expect(loadStagedPluginPackage(home, staged.digest)).rejects.toThrow('integrity')
+    const changed = Buffer.from(await readFile(storedResource))
+    changed[0] = changed[0]! ^ 1
+    await writeFile(storedResource, changed)
+    await expect(loadStagedPluginPackage(home, staged.digest, proof)).rejects.toThrow('integrity')
   })
 
   it('stages and reloads a selected resource union larger than one service quota', async () => {

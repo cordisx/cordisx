@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   type NativeSubmissionOrchestratorDescriptor,
+  nativeSubmitIssue,
   normalizeNativeSubmissionAction,
 } from '../packages/cli/src/renderer/adapter/native-submission-action-normalizer.js'
 
@@ -47,9 +48,21 @@ describe('native submit orchestrator normalization', () => {
     expect(action({ response: true, defaultAction: 'steer' }).intent).toBe('steer')
   })
 
-  it('classifies queued-message editing before queue policy', () => {
-    expect(action({ edit: 0 }).intent).toBe('edit-retry')
-    expect(action({ edit: 1, explicitAction: 'queue' }).intent).toBe('edit-retry')
+  it('matches the native non-null queued-edit decision for numbers and objects', () => {
+    expect(action({ edit: 0 }).intent).toBe('queue')
+    expect(action({ edit: 1, explicitAction: 'steer' }).intent).toBe('queue')
+    expect(action({ edit: { position: 1 }, response: false }).intent).toBe('queue')
+    expect(action({ edit: false }).intent).toBe('queue')
+  })
+
+  it('identifies the structural reason without returning the input, thread or unknown action', () => {
+    expect(nativeSubmitIssue({ ...ordinaryDescriptor, promptOverride: true })).toBe('prompt-override')
+    expect(nativeSubmitIssue({ ...ordinaryDescriptor, edit: 0 })).toBeUndefined()
+    expect(nativeSubmitIssue({ ...ordinaryDescriptor, thread: 'private-thread' })).toBe('followup-target-missing')
+    expect(nativeSubmitIssue({ ...ordinaryDescriptor, explicitAction: 'private string' })).toBe(
+      'unknown-explicit-action',
+    )
+    expect(nativeSubmitIssue(ordinaryDescriptor)).toBeUndefined()
   })
 
   it('rejects ambiguous targets, mismatched threads, overrides, and unknown state', () => {
@@ -62,6 +75,6 @@ describe('native submit orchestrator normalization', () => {
     expect(action({ response: undefined }).intent).toBe('unknown-submission')
     expect(action({ promptOverride: true }).intent).toBe('unknown-submission')
     expect(action({ explicitAction: 'send-now' }).intent).toBe('unknown-submission')
-    expect(action({ edit: 'unknown' }).intent).toBe('unknown-submission')
+    expect(action({ edit: 'unknown' }).intent).toBe('queue')
   })
 })

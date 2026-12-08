@@ -32,6 +32,7 @@ export class ManagerObservationPolls {
     requestId: string,
     payload: string,
     start: () => Promise<unknown>,
+    respondAsync = false,
   ): Promise<{ readonly status: 'pending' } | { readonly status: 'complete'; readonly value: unknown }> {
     if (this.closed) throw new Error('manager-observation-unavailable')
     let entry = this.entries.get(requestId)
@@ -59,9 +60,12 @@ export class ManagerObservationPolls {
       entry = created
       this.entries.set(requestId, entry)
     }
+    // A client that schedules its own next check must not occupy an HTTP connection
+    // or attach another waiter to a potentially long-lived owner subscription.
+    if (respondAsync && !entry.settled) return { status: 'pending' }
     let timer: ReturnType<typeof setTimeout> | undefined
     try {
-      const result = await Promise.race([
+      const result = entry.settled ? await entry.result : await Promise.race([
         entry.result,
         new Promise<undefined>(resolve => {
           timer = setTimeout(() => resolve(undefined), this.waitMs)

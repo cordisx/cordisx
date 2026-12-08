@@ -53,6 +53,7 @@ export class ChannelAcpWorker {
     private readonly mcpServers: Awaited<ReturnType<typeof channelAcpMcp>>,
     private readonly cleanup: () => Promise<void>,
     private readonly isolatedPlatform = false,
+    private readonly historyOnly = false,
   ) {}
 
   static async start(input: {
@@ -68,7 +69,16 @@ export class ChannelAcpWorker {
     readonly agyAppDataDir?: string
     readonly previousSelection?: { readonly providerId: string; readonly model: string }
     readonly additionalMcp?: McpServer
+    readonly continuationPolicy?: 'claude-history-only/v1'
+    readonly continuationEgressCurrent?: () => Promise<boolean>
   }) {
+    const historyOnly = input.continuationPolicy === 'claude-history-only/v1'
+    if (
+      historyOnly && (input.runtime !== 'claude-code' || !input.isolatedPlatform
+        || input.additionalMcp?.name !== 'cordisx-continuation' || !input.continuationEgressCurrent)
+    ) {
+      throw new Error('CONTINUATION_POLICY_UNAVAILABLE')
+    }
     const nativeAgy = input.runtime === 'agy' && input.providerId === AGY_NATIVE_PROVIDER
     const selected = nativeAgy ? undefined : prepareSharedTerminalService(
       input.config,
@@ -114,6 +124,10 @@ export class ChannelAcpWorker {
       env.ANTHROPIC_MODEL = input.model
       env.ANTHROPIC_CUSTOM_MODEL_OPTION = input.model
       env.CLAUDE_AGENT_ACP_PROTOCOL = 'v1'
+      if (historyOnly) {
+        env.ENABLE_TOOL_SEARCH = 'false'
+        env.ENABLE_CLAUDEAI_MCP_SERVERS = 'false'
+      }
     }
     if (input.runtime === 'agy' && !nativeAgy) {
       await assertAgyGatewayPolicy({
@@ -162,10 +176,12 @@ export class ChannelAcpWorker {
     let dsh: Awaited<ReturnType<typeof prepareDshTerminalService>> | undefined
     let auth: Awaited<ReturnType<typeof prepareAgyAcpGatewayAuth>> | undefined
     let relay: Awaited<ReturnType<typeof startChannelClaudeRoute>> | undefined
+    const dshRelays: Awaited<ReturnType<typeof startChannelClaudeRoute>>[] = []
     const cleanup = async () => {
       await dsh?.close()
       await auth?.close()
       await relay?.close()
+      for (const route of dshRelays.splice(0)) await route.close()
     }
     try {
       if (input.runtime === 'dsh') {
@@ -182,11 +198,25 @@ export class ChannelAcpWorker {
           : undefined
         if (input.previousSelection && !previous?.dsh) throw new Error('PREVIOUS_MODEL_SERVICE_UNAVAILABLE')
         if (previous?.dsh) env.CORDISX_DSH_PREVIOUS_KEY = previous.environment.CORDISX_DSH_SERVICE_KEY
+        const scopedDsh = async (
+          service: NonNullable<typeof selected.dsh>,
+          key: string | undefined,
+        ) => {
+          if (!service.headers || !Object.keys(service.headers).length) return service
+          if (!key) throw new Error('MODEL_SERVICE_UNAVAILABLE')
+          const route = await startChannelClaudeRoute(service.baseUrl, key, service.headers)
+          dshRelays.push(route)
+          return { ...service, baseUrl: route.baseUrl }
+        }
+        const activeDsh = await scopedDsh(selected.dsh, selected.environment.CORDISX_DSH_SERVICE_KEY)
+        const previousDsh = previous?.dsh
+          ? await scopedDsh(previous.dsh, previous.environment.CORDISX_DSH_SERVICE_KEY)
+          : undefined
         dsh = await prepareDshTerminalService(
-          selected.dsh,
+          activeDsh,
           'acp',
-          previous?.dsh
-            ? { service: previous.dsh, keyEnv: 'CORDISX_DSH_PREVIOUS_KEY' }
+          previousDsh
+            ? { service: previousDsh, keyEnv: 'CORDISX_DSH_PREVIOUS_KEY' }
             : undefined,
         )
       } else if (input.runtime === 'agy' && !nativeAgy) {
@@ -197,7 +227,12 @@ export class ChannelAcpWorker {
         auth = await prepareAgyAcpGatewayAuth(env.HOME ?? os.homedir(), env)
         env.GEMINI_HOME = auth.directory
       } else if (claudeRoute) {
-        relay = await startChannelClaudeRoute(claudeRoute.baseUrl, claudeRoute.key)
+        const recipient = input.continuationEgressCurrent && historyOnly
+          ? { kind: 'reviewed-history' as const, model: input.model, current: input.continuationEgressCurrent }
+          : input.isolatedPlatform
+          ? { kind: 'platform-session' as const, model: input.model }
+          : undefined
+        relay = await startChannelClaudeRoute(claudeRoute.baseUrl, claudeRoute.key, {}, recipient)
       }
       if (input.agyAppDataDir !== undefined && !/^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/u.test(input.agyAppDataDir)) {
         throw new Error('ACP_APP_DATA_DIRECTORY_INVALID')
@@ -233,6 +268,7 @@ export class ChannelAcpWorker {
           ) {
             throw new Error('CLAUDE_ACP_ADAPTER_UNSUPPORTED')
           }
+          if (historyOnly && info.version !== '0.113.0') throw new Error('CONTINUATION_POLICY_UNVERIFIED')
           await transport.request('authenticate', {
             methodId: 'gateway',
             _meta: {
@@ -256,6 +292,7 @@ export class ChannelAcpWorker {
           input.cwd,
           object(capabilities.mcpCapabilities),
         )
+        if (historyOnly && mcpServers.length) throw new Error('CONTINUATION_UNEXPECTED_TOOLS')
         if (input.additionalMcp) {
           if (mcpServers.some(server => server.name === input.additionalMcp!.name)) {
             throw new Error('ACP_MCP_RESERVED_NAME')
@@ -272,6 +309,7 @@ export class ChannelAcpWorker {
           mcpServers,
           cleanup,
           input.isolatedPlatform === true,
+          historyOnly,
         )
       } catch (error) {
         await transport.close()
@@ -333,14 +371,14 @@ export class ChannelAcpWorker {
       current = mode(options)
     }
     options = await applyChannelAcpEffort({
-      platformThoughtLevel: this.isolatedPlatform,
+      platformThoughtLevel: this.isolatedPlatform && this.runtime === 'agy',
       runtime: this.runtime,
       effort: this.effort,
       options,
       set: value =>
         this.transport.request('session/set_config_option', {
           sessionId,
-          configId: this.isolatedPlatform ? 'thought_level' : 'effort',
+          configId: this.isolatedPlatform && this.runtime === 'agy' ? 'thought_level' : 'effort',
           value,
         }, 15_000),
     })
@@ -353,8 +391,31 @@ export class ChannelAcpWorker {
     }
   }
 
+  private sessionOptions(cwd: string) {
+    return {
+      cwd,
+      mcpServers: this.mcpServers,
+      ...(this.historyOnly
+        ? {
+          _meta: {
+            claudeCode: {
+              options: {
+                tools: [],
+                settingSources: [],
+                strictMcpConfig: true,
+                allowDangerouslySkipPermissions: false,
+                agents: {},
+                plugins: [],
+              },
+            },
+          },
+        }
+        : {}),
+    }
+  }
+
   async create(cwd: string): Promise<string> {
-    const response = object(await this.transport.request('session/new', { cwd, mcpServers: this.mcpServers }, 30_000))
+    const response = object(await this.transport.request('session/new', this.sessionOptions(cwd), 30_000))
     if (typeof response.sessionId !== 'string' || !response.sessionId || response.sessionId.length > 512) {
       throw new Error('ACP_SESSION_ID_UNAVAILABLE')
     }
@@ -373,7 +434,7 @@ export class ChannelAcpWorker {
     if (!method) throw new Error('ACP_RESUME_UNAVAILABLE')
     const response = await this.transport.request(
       method,
-      { sessionId: nativeId, cwd, mcpServers: this.mcpServers },
+      { ...this.sessionOptions(cwd), sessionId: nativeId },
       30_000,
     )
     await this.verifySelection(nativeId, response)

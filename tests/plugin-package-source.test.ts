@@ -90,6 +90,19 @@ const runtimeValidators = {
 }
 
 describe('formal source-v1 and package-v2 edge adapter', () => {
+  it('keeps the staged digest stable when an archive has a lazy module', async () => {
+    const { root, homeDir, source } = await fixture()
+    await writeFile(path.join(source, 'src/index.ts'), "export async function apply() { return import('./lazy.js') }\n")
+    await writeFile(path.join(source, 'src/lazy.js'), 'export const value = 42\n')
+    const archive = path.join(root, 'lazy.tgz')
+    await createTar({ cwd: source, file: archive, gzip: true }, ['.'])
+    const sourceSpec = { kind: 'local-package' as const, location: pathToFileURL(archive).href }
+    const first = await stagePluginPackageSourceV1(sourceSpec, { homeDir, runtimeValidators })
+    const second = await stagePluginPackageSourceV1(sourceSpec, { homeDir, runtimeValidators })
+    expect(second.digest).toBe(first.digest)
+    expect(second.artifactSource).toBe(first.artifactSource)
+  })
+
   it.each(['local-directory', 'local-package', 'downloaded-tarball'] as const)(
     'snapshots and stages %s into the single immutable #73 package store',
     async (kind) => {

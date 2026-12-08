@@ -355,7 +355,7 @@ it('routes an authenticated session over the real production owner RPC to its re
     const browserSessionId = secret()
     const open = { kind: 'manager-renderer' as const, action: 'open' as const, gateway, browserSessionId }
     expect(await requestPluginManagementRpc(rpcPaths, endpoint, { ...open, gateway: { ...gateway, pid: 999999 } }))
-      .toEqual({ status: 'unavailable' })
+      .toEqual({ status: 'unavailable', reason: 'gateway-unconfirmed' })
     await expect(requestPluginManagementRpc(rpcPaths, endpoint, { ...open, unexpected: 'ignored?' } as typeof open))
       .rejects.toThrow('MANAGER_RENDERER_INVALID')
     const opened = await requestPluginManagementRpc(rpcPaths, endpoint, open) as {
@@ -443,7 +443,8 @@ it('routes an authenticated session over the real production owner RPC to its re
       .toEqual({ status: 'ok' })
     const fence = await fencing
     const other = { ...open, browserSessionId: secret() }
-    expect(await requestPluginManagementRpc(rpcPaths, endpoint, other)).toEqual({ status: 'unavailable' })
+    expect(await requestPluginManagementRpc(rpcPaths, endpoint, other))
+      .toEqual({ status: 'unavailable', reason: 'mutation-reserved' })
     expect(fence.release()).toBe(true)
     expect(await requestPluginManagementRpc(rpcPaths, endpoint, other)).toMatchObject({ status: 'ok' })
     expect(await requestPluginManagementRpc(rpcPaths, endpoint, { ...other, action: 'revoke' }))
@@ -451,7 +452,8 @@ it('routes an authenticated session over the real production owner RPC to its re
     expect(await requestPluginManagementRpc(rpcPaths, endpoint, { ...open, action: 'revoke' }))
       .toEqual({ status: 'ok' })
     expect(await requestPluginManagementRpc(rpcPaths, endpoint, call)).toEqual({ status: 'unavailable' })
-    expect(await requestPluginManagementRpc(rpcPaths, endpoint, open)).toEqual({ status: 'unavailable' })
+    expect(await requestPluginManagementRpc(rpcPaths, endpoint, open))
+      .toEqual({ status: 'unavailable', reason: 'browser-identity-used' })
     await composition.close()
     await expect(requestPluginManagementRpc(rpcPaths, endpoint, call)).rejects.toThrow()
   } finally {
@@ -578,7 +580,8 @@ it('coordinates sidecar Channel writes with the service renderer fleet before di
     const changing = requestPluginManagementRpc(rpcPaths, endpoint, { ...mutation, sessionId: secret() })
     await vi.waitFor(() => expect(handle).toHaveBeenCalledOnce())
     const other = { ...open, browserSessionId: secret() }
-    expect(await requestPluginManagementRpc(rpcPaths, endpoint, other)).toEqual({ status: 'unavailable' })
+    expect(await requestPluginManagementRpc(rpcPaths, endpoint, other))
+      .toEqual({ status: 'unavailable', reason: 'mutation-reserved' })
     expect(() => lifecycle.prepare('blocked')).toThrow('service renderer fence is active')
     finish.resolve({ status: 'applied' })
     expect(await changing).toEqual({ status: 'applied' })
@@ -594,7 +597,7 @@ it('coordinates sidecar Channel writes with the service renderer fleet before di
     })
     expect(() => lifecycle.snapshot()).toThrow('service renderer lifecycle is unavailable')
     expect(await requestPluginManagementRpc(rpcPaths, endpoint, { ...open, browserSessionId: secret() }))
-      .toEqual({ status: 'unavailable' })
+      .toEqual({ status: 'unavailable', reason: 'mutation-fenced' })
   } finally {
     finish.resolve({ status: 'unknown' })
     await composition?.close()

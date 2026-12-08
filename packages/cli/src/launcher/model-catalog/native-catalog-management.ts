@@ -15,7 +15,7 @@ import {
   projectManagementOverlay,
 } from '../../model-catalog/management-overlay.js'
 import type { CodexConfigModelProviderProjection } from '../codex-config-model-providers.js'
-import type { NativeModelProviderCatalogEntry } from '../native-model-provider-catalog.js'
+import { type NativeModelProviderCatalogEntry, orderedNativeSelectionRows } from '../native-model-provider-catalog.js'
 import { resolveNativeModelEligibility } from '../../renderer/native-provider-submission-policy.js'
 import type { CatalogSnapshot } from './contracts.js'
 import { type PortableConnection, portableConnection, PortableTransferError } from './portable-transfer-codec.js'
@@ -525,7 +525,8 @@ export class NativeCatalogManagement implements CatalogManagementAuthority {
     if (this.#closed || this.#projection.sourceAvailable === false) return []
     return Object.freeze(this.#projection.providers.flatMap(provider => {
       if (this.options.shadowed?.(provider.providerId)) return []
-      const rows = this.rows(provider).filter(row => row.present && row.selectable)
+      const eligible = this.rows(provider).filter(row => row.present && row.selectable)
+      const rows = orderedNativeSelectionRows(eligible, provider.models)
       const { defaultModelId: sourceDefaultModelId, ...base } = provider
       const defaultModelId = rows.some(row => row.id === sourceDefaultModelId) ? sourceDefaultModelId : undefined
       return [Object.freeze({

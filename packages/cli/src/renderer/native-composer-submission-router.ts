@@ -6,6 +6,10 @@ import {
   linkNativeSendTrace,
   traceNativeQuestionStatus,
   traceNativeQueueBind,
+  traceNativeQueueRetryAction,
+  traceNativeQueueRetryButton,
+  traceNativeQueueRetryEntry,
+  traceNativeQueueRetryPrepare,
   traceNativeSubmit,
 } from './native-send-diagnostics.js'
 
@@ -13,6 +17,7 @@ interface ComposerSubmission extends NativeContinuationOwner {
   submit: NativeProviderSelectionClient['submitHook']
   bindQueue?: NativeProviderSelectionClient['bindQueue']
   refreshQuestionTurn?(threadId: string): Promise<boolean>
+  retryActivity?(threadId: string): Promise<'active' | 'idle' | undefined>
   serviceTier(): 'priority' | 'default' | undefined
   sourceConfiguration?():
     | Readonly<{ providerId: string; model: string; reasoningEffort: string; serviceTier: 'priority' | null }>
@@ -55,6 +60,10 @@ type NativePage = typeof globalThis & {
   __cordisxNativeSubmitHook?: Hook
   __cordisxNativeQueueBind?: NativeProviderSelectionClient['bindQueue']
   __cordisxNativeQueuePromote?: typeof promoteQueue
+  __cordisxNativeQueueRetry?: typeof retryQueue
+  __cordisxNativeQueueRetryAcquire?: typeof acquireQueueRetry
+  __cordisxNativeQueueRetryAction?: typeof traceNativeQueueRetryAction
+  __cordisxNativeQueueRetryButton?: typeof traceNativeQueueRetryButton
   __cordisxNativeSubmissionAuthority?: SubmissionAuthority
   __cordisxNativeServiceTierOverride?: 'priority' | 'default'
 }
@@ -62,6 +71,7 @@ type NativePage = typeof globalThis & {
 /** Renderer-local dispatcher; each composer retains its own authoritative selection and lifetime. */
 const owners = new Set<ComposerSubmission>()
 const continuations = createNativeContinuationCompletion()
+const activeQueueRetries = new Set<string>()
 const queueAdmissions = new Map<
   string,
   { owner: ComposerSubmission; scope: NativeSubmissionScope; expiresAt: number }
@@ -127,16 +137,127 @@ const submitOwned: Hook = async descriptor => {
 const submit: Hook = descriptor => traceNativeSubmit(descriptor, () => submitOwned(descriptor))
 
 const bindQueue: NonNullable<NativePage['__cordisxNativeQueueBind']> = input =>
-  traceNativeQueueBind(input.threadId, input.context, async () => {
+  traceNativeQueueBind(input.threadId, input.context, async step => {
     const admission = queueAdmissions.get(input.admission)
     queueAdmissions.delete(input.admission)
-    if (
-      !admission || admission.expiresAt <= Date.now() || !owners.has(admission.owner)
-      || !admission.owner.composer()?.isConnected || input.threadId !== admission.scope.threadId
-      || !sameNativeSubmissionScope(admission.owner.snapshot().scope, admission.scope)
-    ) return undefined
-    return await admission.owner.bindQueue?.(input)
+    const ownerValid = !!admission && admission.expiresAt > Date.now() && owners.has(admission.owner)
+      && admission.owner.composer()?.isConnected === true
+    step('queue-bind-owner', ownerValid ? 'ready' : 'failed')
+    if (!ownerValid || !admission) return undefined
+    const scopeValid = input.threadId === admission.scope.threadId
+      && sameNativeSubmissionScope(admission.owner.snapshot().scope, admission.scope)
+    step('queue-bind-scope', scopeValid ? 'ready' : 'failed')
+    if (!scopeValid) return undefined
+    return await admission.owner.bindQueue?.(input, step)
   })
+
+/** Serialize an explicit native Send now until its actual dispatch settles. */
+function acquireQueueRetry(thread: unknown, row: unknown): () => void {
+  return traceNativeQueueRetryEntry(thread, () => {
+    if (typeof thread !== 'string' || !thread || typeof row !== 'string' || !row) {
+      throw new Error('Queued message retry unavailable')
+    }
+    const key = JSON.stringify([thread, row])
+    if (activeQueueRetries.has(key)) throw new Error('Queued message retry already running')
+    activeQueueRetries.add(key)
+    return () => activeQueueRetries.delete(key)
+  })
+}
+
+/** Rebind an unmarked row only in the native, explicitly selected Send now action. */
+async function retryQueue(request: unknown, mode: unknown, thread: unknown, rowId: unknown): Promise<unknown> {
+  return traceNativeQueueRetryPrepare(thread, mode, () => retryQueueOwned(request, mode, thread, rowId))
+}
+
+async function retryQueueOwned(request: unknown, mode: unknown, thread: unknown, rowId: unknown): Promise<unknown> {
+  if (
+    (mode !== 'start' && mode !== 'steer') || typeof thread !== 'string' || !thread
+    || typeof rowId !== 'string' || !rowId || request === null || typeof request !== 'object'
+    || Array.isArray(request)
+  ) throw new Error('Queued message retry unavailable')
+  const value = request as Record<string, unknown>
+  const message = value.message
+  if (
+    value.conversationId !== thread || value.queueModeOverride !== 'send-now' || message === null
+    || typeof message !== 'object' || Array.isArray(message)
+  ) throw new Error('Queued message retry unavailable')
+  const row = message as Record<string, unknown>
+  const context = row.context
+  const metadata = row.responsesapiClientMetadata
+  if (
+    row.id !== rowId || typeof row.text !== 'string' || context === null || typeof context !== 'object'
+    || Array.isArray(context) || (metadata !== undefined && (metadata === null || typeof metadata !== 'object'
+      || Array.isArray(metadata)))
+    || (metadata !== undefined && Object.hasOwn(metadata, 'cordisx.queue_intent'))
+  ) throw new Error('Queued message retry unavailable')
+  // A queue row can change while model selection and authorization are
+  // asynchronous. Bind only the exact request observed at the native action.
+  const original = JSON.stringify(value)
+  if (!original || original.length > 24_000_000) throw new Error('Queued message retry unavailable')
+  const unchanged = () => JSON.stringify(value) === original
+  const cleanMetadata = metadata === undefined ? {} : { ...metadata as Record<string, unknown> }
+  // Native Send now prepares a steer draft before deciding whether it needs a
+  // start. Bind a ticket for the actual thread state. The native write still
+  // checks method, row, payload, and (on steer) the exact active turn.
+  const candidates = liveOwners().filter(owner => owner.snapshot().scope.threadId === thread)
+  const owner = candidates.length === 1 ? candidates[0] : undefined
+  const scope = owner?.snapshot().scope
+  const activity = await owner?.retryActivity?.(thread)
+  if (
+    !owner || !scope || !owners.has(owner) || !owner.composer()?.isConnected || !unchanged()
+    || !sameNativeSubmissionScope(scope, owner.snapshot().scope) || !activity
+    || mode === 'start' && activity !== 'idle'
+  ) throw new Error('Queued message retry activity unavailable')
+  const kind = activity === 'idle' ? 'queue' : 'steer'
+  const decision = await submit({
+    target: 'local',
+    thread,
+    response: true,
+    followUp: 'local',
+    followUpThread: thread,
+    defaultAction: kind,
+    explicitAction: kind,
+    edit: null,
+    promptOverride: false,
+    queueText: row.text,
+    queueMetadata: cleanMetadata,
+    continuationAvailable: false,
+  })
+  if (!decision.allow || !unchanged()) throw new Error('Queued message retry unavailable')
+  // Native providers need no CordisX queue admission.
+  if (decision.queueAdmission === undefined && decision.queueKind === undefined) return request
+  if (decision.queueKind !== kind || typeof decision.queueAdmission !== 'string') {
+    throw new Error('Queued message retry unavailable')
+  }
+  // A failed original Send can leave its spent operation token on Desktop's
+  // row. This click has a fresh row admission; never replay the old token.
+  const { __cordisxOperationToken: _previousOperation, ...retryContext } = context as Record<string, unknown>
+  const ticket = await bindQueue({
+    threadId: thread,
+    queueId: rowId,
+    text: row.text,
+    context: {
+      ...retryContext,
+      __cordisxQueueAdmission: decision.queueAdmission,
+      __cordisxQueueKind: kind,
+    },
+    metadata: cleanMetadata,
+    cwd: row.cwd,
+    options: value.options,
+    submissionOptions: row.submissionOptions,
+    explicitRetry: true,
+    admission: decision.queueAdmission,
+  })
+  if (!ticket || !unchanged()) throw new Error('Queued message retry unavailable')
+  return {
+    ...value,
+    message: {
+      ...row,
+      context: retryContext,
+      responsesapiClientMetadata: { ...cleanMetadata, 'cordisx.queue_intent': ticket },
+    },
+  }
+}
 
 /** A user-selected queued row must be reauthorized for the active turn. */
 async function promoteQueue(request: unknown, mode: unknown): Promise<unknown> {
@@ -239,12 +360,20 @@ export function registerNativeComposerSubmission(owner: ComposerSubmission): () 
     const previousHook = page.__cordisxNativeSubmitHook
     const previousQueueBind = page.__cordisxNativeQueueBind
     const previousQueuePromote = page.__cordisxNativeQueuePromote
+    const previousQueueRetry = page.__cordisxNativeQueueRetry
+    const previousQueueRetryAcquire = page.__cordisxNativeQueueRetryAcquire
+    const previousQueueRetryAction = page.__cordisxNativeQueueRetryAction
+    const previousQueueRetryButton = page.__cordisxNativeQueueRetryButton
     const previousAuthority = page.__cordisxNativeSubmissionAuthority
     const previousTier = page.__cordisxNativeServiceTierOverride
     const restoreContinuations = continuations.install()
     page.__cordisxNativeSubmitHook = submit
     page.__cordisxNativeQueueBind = bindQueue
     page.__cordisxNativeQueuePromote = promoteQueue
+    page.__cordisxNativeQueueRetry = retryQueue
+    page.__cordisxNativeQueueRetryAcquire = acquireQueueRetry
+    page.__cordisxNativeQueueRetryAction = traceNativeQueueRetryAction
+    page.__cordisxNativeQueueRetryButton = traceNativeQueueRetryButton
     page.__cordisxNativeSubmissionAuthority = authority
     restore = () => {
       restoreContinuations()
@@ -259,6 +388,22 @@ export function registerNativeComposerSubmission(owner: ComposerSubmission): () 
       if (page.__cordisxNativeQueuePromote === promoteQueue) {
         if (previousQueuePromote) page.__cordisxNativeQueuePromote = previousQueuePromote
         else delete page.__cordisxNativeQueuePromote
+      }
+      if (page.__cordisxNativeQueueRetry === retryQueue) {
+        if (previousQueueRetry) page.__cordisxNativeQueueRetry = previousQueueRetry
+        else delete page.__cordisxNativeQueueRetry
+      }
+      if (page.__cordisxNativeQueueRetryAcquire === acquireQueueRetry) {
+        if (previousQueueRetryAcquire) page.__cordisxNativeQueueRetryAcquire = previousQueueRetryAcquire
+        else delete page.__cordisxNativeQueueRetryAcquire
+      }
+      if (page.__cordisxNativeQueueRetryAction === traceNativeQueueRetryAction) {
+        if (previousQueueRetryAction) page.__cordisxNativeQueueRetryAction = previousQueueRetryAction
+        else delete page.__cordisxNativeQueueRetryAction
+      }
+      if (page.__cordisxNativeQueueRetryButton === traceNativeQueueRetryButton) {
+        if (previousQueueRetryButton) page.__cordisxNativeQueueRetryButton = previousQueueRetryButton
+        else delete page.__cordisxNativeQueueRetryButton
       }
       if (page.__cordisxNativeSubmissionAuthority === authority) {
         if (previousAuthority) page.__cordisxNativeSubmissionAuthority = previousAuthority

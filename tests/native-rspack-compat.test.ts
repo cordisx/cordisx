@@ -8,6 +8,10 @@ it('resolves finite native chunk tables without running application code', () =>
     .toEqual(['assets/async/12.abc.js', 'assets/async/34.def.js'])
   expect(nativeChunkPaths(`r.u=id=>'assets/async/'+runCode(id)+'.js'`)).toEqual([])
   expect(nativeChunkPaths(`r.u=id=>'assets/async/'+id+'.'+({12:'../../escape'})[id]+'.js'`)).toEqual([])
+  expect(nativeChunkPaths('r.u=id=>`assets/async/${id}.${({12:"abc",34:"def"})[id]}.js`'))
+    .toEqual(['assets/async/12.abc.js', 'assets/async/34.def.js'])
+  expect(nativeChunkPaths('r.u=id=>`assets/async/${call(id)}.${({12:"abc"})[id]}.js`')).toEqual([])
+  expect(nativeChunkPaths('r.u=id=>`assets/async/${id}.${({12:"../../outside"})[id]}.js`')).toEqual([])
 })
 
 const factory = (id: string, source: string) =>

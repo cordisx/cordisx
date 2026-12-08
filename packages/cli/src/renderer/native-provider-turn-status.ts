@@ -22,8 +22,28 @@ export class NativeProviderTurnStatus {
 
   constructor(private readonly owner: TurnStatusOwner) {}
 
+  currentGeneration(): number {
+    return this.generation
+  }
+
   advance(): void {
     this.generation += 1
+  }
+
+  /** Resolve the current native activity for explicit Send now preparation only. */
+  async retryActivity(threadId: string): Promise<'active' | 'idle' | undefined> {
+    const scope = this.owner.scope()
+    const composer = this.owner.composer()
+    const generation = this.generation
+    if (scope.threadId !== threadId || !composer?.isConnected || this.owner.disposed()) return undefined
+    const result = record(await this.owner.read(threadId))
+    const thread = record(result?.thread)
+    const status = record(thread?.status)?.type
+    if (
+      this.owner.disposed() || !composer.isConnected || generation !== this.generation
+      || !sameNativeSubmissionScope(scope, this.owner.scope()) || thread?.id !== threadId
+    ) return undefined
+    return status === 'idle' || status === 'active' ? status : undefined
   }
 
   /** Question replies can arrive before the renderer receives the active-turn event. */
@@ -78,6 +98,7 @@ export class NativeProviderTurnStatus {
       current: () => this.busy && turn === this.generation && this.owner.current(navigation, threadId),
       read: () => this.owner.read(threadId),
       update: async busy => {
+        if (this.busy !== busy) this.advance()
         this.busy = busy
         this.owner.publish()
         if (!busy) await this.owner.refreshSelection()

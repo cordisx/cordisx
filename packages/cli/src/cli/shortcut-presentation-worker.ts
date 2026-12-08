@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url'
 import type { CordisXManagedInvocation } from './parse.js'
 import { requestDockRefresh, requestShortcutPresentation } from './supervisor-control.js'
 import { hasMatchingProcessIdentity, readSupervisorState, type SupervisorPaths } from './supervisor-state.js'
+import { refreshShortcutRuntime } from '../shortcuts/runtime-registration.js'
 import { createShortcut, reuseShortcut } from '../shortcuts/create.js'
 import type { ShortcutLaunchIdentity, ShortcutOutputOptions } from '../shortcuts/model.js'
 import { privateDirectory, readPrivateJson, writePrivateJson } from '../shortcuts/store.js'
@@ -65,6 +66,16 @@ export async function updateShortcutPresentation(job: ShortcutPresentationJob): 
     launchIdentity: job.launchIdentity,
   }
   if (job.updateShortcut) {
+    let preserveRegisteredRuntime = false
+    if (job.output?.registry) {
+      const status = await refreshShortcutRuntime({
+        ...shortcutInput,
+        registry: job.output.registry,
+        current: () => currentGeneration(job),
+      })
+      if (status === 'stale') return
+      preserveRegisteredRuntime = status === 'current' || status === 'updated'
+    }
     // Reuse is limited to an avatar entry stamped with this exact live Host
     // generation. A record from any other process identity is regenerated.
     let shortcut: Awaited<ReturnType<typeof createShortcut>> | undefined = job.reuseExistingAvatar
@@ -80,6 +91,8 @@ export async function updateShortcutPresentation(job: ShortcutPresentationJob): 
       }
       if (!await currentGeneration(job)) return
       shortcut = await createShortcut({
+        current: () => currentGeneration(job),
+        preserveRegisteredRuntime,
         avatar: displayProfile.avatar,
         ...shortcutInput,
       })

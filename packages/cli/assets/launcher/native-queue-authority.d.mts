@@ -32,6 +32,8 @@ export interface NativeQueueAuthorityDependencies<Scope, Lease> {
   resolveRemote(
     selection: Pick<NativeQueueReplaySelection, 'providerId' | 'model'>,
   ): MaybePromise<NativeQueueOwner | null>
+  /** Synchronous owner snapshot after a lease check; it must not refresh unrelated catalogs. */
+  currentRemote?(selection: Pick<NativeQueueReplaySelection, 'providerId' | 'model'>): NativeQueueOwner | null
   /** On failure this function must dispose any lease that it did not return. */
   prepareLease(input: {
     selection: NativeQueueReplaySelection
@@ -41,6 +43,9 @@ export interface NativeQueueAuthorityDependencies<Scope, Lease> {
     selection: NativeQueueReplaySelection
     owner: NativeQueueOwner
   }): MaybePromise<boolean>
+  /** Late check for the same pinned owner and model; older implementations use validateLease. */
+  validateLeaseForWrite?(lease: Lease, input: { selection: NativeQueueReplaySelection; owner: NativeQueueOwner }): MaybePromise<boolean>
+  currentLeaseForWrite?(lease: Lease, input: { selection: NativeQueueReplaySelection; owner: NativeQueueOwner }): boolean
   /** Must settle and report failures; completion may be retried after rejection. */
   disposeLease(lease: Lease): MaybePromise<void>
   /** Read without resuming or sending. Provider/model/idle must be current native readback. */
@@ -61,6 +66,8 @@ export interface NativeQueueAuthorityDependencies<Scope, Lease> {
     owner: NativeQueueOwner
     serviceFingerprint: string
   }): MaybePromise<boolean>
+  /** Check the exact selected route against its current, authoritative model catalog. */
+  validateImage?(selection: NativeQueueReplaySelection): MaybePromise<boolean>
   onDisposeError?(error: Error): void
 }
 
@@ -99,6 +106,8 @@ export class NativeQueueAuthority<Scope, Lease extends { serviceFingerprint: str
     textDigest: string,
     contextDigest?: string,
     previous?: { readonly ticket: string; readonly contextDigest: string },
+    diagnostic?: (check: 'admission' | 'text' | 'payload', valid: boolean) => void,
+    compactImage?: { readonly shape: string; readonly bytes: string },
   ): Promise<{
     ticket: string
     expiresAt: number
@@ -113,9 +122,15 @@ export class NativeQueueAuthority<Scope, Lease extends { serviceFingerprint: str
     readonly requestId: string | number
     readonly kind?: 'queue' | 'steer'
     readonly expectedTurnId?: string
-  }): Promise<{ selection: NativeQueueReplaySelection; abandonToken: string; stripFinalNewline?: true }>
+    readonly hasImage?: boolean
+    readonly compactImageDigest?: string
+  }): Promise<
+    { selection: NativeQueueReplaySelection; abandonToken: string; stripFinalNewline?: true; compactImage?: true }
+  >
   /** A true result is only valid for the immediate dispatch of this request. */
-  authorize(requestId: string | number): Promise<boolean>
+  authorize(requestId: string | number, imageBytesDigest?: string): Promise<boolean | 'image-unavailable'>
+  /** Validate the existing authorized lease without claiming or consuming the queue row again. */
+  validateForWrite(requestId: string | number): Promise<boolean>
   /** Only the authenticated intermediary may attest that it attempted no native write. */
   abandonUnsent(requestId: string | number, abandonToken: string): Promise<boolean>
   complete(requestId: string | number): Promise<void>

@@ -1,26 +1,27 @@
+import type { ServiceRendererBootstrapOptions } from './service-renderer-bootstrap-options.js'
 import { type HomeConfigProfile } from '../config/home-config.js'
 import { loadServicePermissionPolicies } from '../launcher/permission-rpc.js'
 import { SharedProfilePermissionFence } from '../config/profile-permission-fence.js'
 import { SharedProfilePluginConfigFence } from '../config/profile-plugin-config-fence.js'
 import { ServiceRendererLifecycle } from '../launcher/service-renderer-lifecycle.js'
-import { buildRendererBundle } from '../launcher/bundle.js'
+import { buildStandaloneRendererParts } from '../launcher/bundle.js'
 import { ServiceRendererRuntime } from './service-renderer-runtime.js'
-import type { CordisXConfig, CordisXConfigPlugin } from '../launcher/config.js'
+import type { CordisXConfig } from '../launcher/config.js'
 import { loadServiceRendererConfig } from './service-renderer-config.js'
-import { PluginActivationStore } from '../launcher/plugin-activation.js'
-import { loadPluginComposition } from '../launcher/plugin-composition.js'
+
+import { ServiceRendererCompositionReads } from './service-renderer-composition-reads.js'
 import type { PluginGenerationGraphLease } from '../launcher/plugin-generation-artifact-server.js'
 import { attachmentEqual, type RendererAttachmentIdentity } from '../launcher/renderer-lifecycle-peer.js'
 import type { PluginRuntimeMutation } from '../launcher/plugin-lifecycle-model.js'
 import type { PluginManagementRpcOperation } from '../launcher/management-rpc.js'
-import type { OwnerRendererLifecycle } from './owner-renderer-lifecycle.js'
+
 import type { CordisXPersistedPermissionPolicyRecord } from '../permission-persistence.js'
 import { STANDALONE_PERMISSION_BINDING_MARKER } from '../standalone-permission-contract.js'
 import type { ManagerRendererChannel, ManagerRendererChannelContext } from './manager-renderer-sessions.js'
-import type { ManagerRendererCommandPeer } from './manager-renderer-peer.js'
+
 import type { createManagerManagedServiceUIBridge } from './manager-managed-service-ui.js'
-import { encodeManagerRendererBundle, MANAGER_BUNDLE_RPC_LIMIT } from './manager-renderer-bundle-codec.js'
-import { ServiceRendererParticipants } from './service-renderer-participant.js'
+import { MANAGER_BUNDLE_RPC_LIMIT } from './manager-renderer-bundle-codec.js'
+
 import { ManagerRendererWriteLifetimes } from './manager-renderer-write-lifetimes.js'
 import { ManagerRendererReadLifetimes } from './manager-renderer-read-lifetimes.js'
 import { prepareServiceRendererConfiguredGraphs } from './service-renderer-configured-graphs.js'
@@ -36,7 +37,7 @@ import {
   unavailableConfiguredPlugin,
 } from './service-renderer-configured-plugin.js'
 import { ServiceRendererIdentityProjection } from './service-renderer-identity.js'
-import { type InstalledChannelOwner, installedChannelOwnerMatches } from './service-renderer-installed-channel.js'
+import { installedChannelOwnerMatches } from './service-renderer-installed-channel.js'
 import { allowsManagementWrite } from './service-renderer-management-projection.js'
 import { serviceRendererManagementEntry } from './service-renderer-management-entry.js'
 import type { ManagerOriginFence } from './manager-origin-fence.js'
@@ -49,7 +50,7 @@ import { readOwnerProfileInputs } from './service-renderer-profile-inputs.js'
 import { ServiceRendererLifecycleHandoff } from './service-renderer-lifecycle-handoff.js'
 import { ServiceRendererPermissionAccess } from './service-renderer-permission-access.js'
 import type { ManagerPermissionProofAuthority } from './manager-permission-proof-authority.js'
-import type { DesktopConfigurationReservation } from '../launcher/desktop-configuration-reservation.js'
+
 import { restrictedLifecycleIds } from './service-renderer-management-eligibility.js'
 import { createServiceRendererManagementPlans } from './service-renderer-management-plans.js'
 import { serviceRendererBootstrapStatus } from './service-renderer-bootstrap-status.js'
@@ -58,13 +59,12 @@ import { createServiceRendererBootstrapChannel } from './service-renderer-bootst
 import { projectAgentSessions, projectManagementWithSessions } from './service-renderer-agent-policy-sessions.js'
 import { projectInitialManagedServiceUI } from './service-renderer-managed-initial.js'
 import { ServiceRendererDocuments } from './service-renderer-documents.js'
-import type { createCertifiedWebSigner } from './certified-web-signer.js'
+
 import {
   type ConfiguredChannelHandoffResult,
   mutateServiceRendererConfiguredChannel,
 } from './service-renderer-channel-handoff.js'
 import {
-  type DesktopConfigProjector,
   DesktopConfiguredSelection,
   desktopPackageConfigBundleOptions,
   emptyPluginConfig,
@@ -90,6 +90,7 @@ export class ServiceRendererBootstrap extends ServiceRendererRuntime {
   readonly writeLifetimes = new ManagerRendererWriteLifetimes()
   readonly readLifetimes = new ManagerRendererReadLifetimes()
   private readonly entries = new Map<string, Entry>()
+  private readonly composition: ServiceRendererCompositionReads
   private readonly retirements = new Map<string, Promise<boolean>>()
   private readonly unsubscribeFinalization: () => void
   private readonly permissionFence: SharedProfilePermissionFence | undefined
@@ -106,62 +107,10 @@ export class ServiceRendererBootstrap extends ServiceRendererRuntime {
   private closing: Promise<boolean> | undefined
 
   constructor(
-    private readonly input: {
-      readonly homeDir: string
-      readonly configPath: string
-      readonly appId: string
-      readonly profileId: string
-      readonly generation: string
-      readonly certifiedWebSigner?: ReturnType<typeof createCertifiedWebSigner>
-      /** Exact Host-only startup input selected by this owner before launching managed services. */
-      readonly ownerStartupConfig?: HomeConfigProfile['managedServiceStartupConfig']
-      readonly lifecycle: OwnerRendererLifecycle
-      readonly participants: ServiceRendererParticipants
-      readonly store: PluginActivationStore
-      readonly managedServiceUI?: ReturnType<typeof createManagerManagedServiceUIBridge>
-      /** Desktop owner-selected configured graphs; never replaced by a later file edit. */
-      readonly selectedConfiguredPlugins?: readonly CordisXConfigPlugin[]
-      /** Fence cooperative Home policy and configured-plugin writers while snapshots are active. */
-      readonly protectProfileInputs?: boolean
-      /** Service owner may resolve its own bundled Channel archive. */
-      readonly serviceOwnerBundledChannel?: boolean
-      readonly dynamicManagedServiceUI?: boolean
-      /** Owner-selected experimental, read-only configured Channel composition. */
-      readonly experimentalConfiguredChannel?: ConfiguredChannel
-      /** Installed Channel may remain service-owned when its Web graph is unavailable. */
-      readonly installedChannelOwner?: () => InstalledChannelOwner | undefined
-      readonly detachedChannelSwitch?: (active: Snapshot['active']) => boolean
-      /** The production owner also supplied the coordinated Channel configuration bridge. */
-      readonly experimentalChannelServiceConfig?: boolean
-      readonly experimentalChannelControl?: boolean
-      readonly experimentalChannelReconnect?: boolean
-      readonly experimentalChannelCredentials?: boolean
-      /** Owner-created verifier, enabled only with an independently coordinated policy channel. */
-      readonly permissionProof?:
-        & Pick<ManagerPermissionProofAuthority, 'register'>
-        & Partial<Pick<ManagerPermissionProofAuthority, 'authorizeLifecycle'>>
-      /** Service owner has a coordinated policy channel for configured Channel UI. */
-      readonly experimentalConfiguredPermissionPolicy?: boolean
-      /** Service owner has the same policy handoff for eligible configured plugin graphs. */
-      readonly experimentalConfiguredPluginPermissionPolicy?: boolean
-      /** Service owner has a coordinated policy channel for installed Manager UI graphs. */
-      readonly experimentalInstalledPermissionPolicy?: boolean
-      /** Service owner only: the full lifecycle federation and owner plan cleanup are available. */
-      readonly restrictedManagement?: {
-        readonly available: () => boolean
-        readonly discardPlan: (token: string) => void
-      }
-      /** Desktop owner only: read schema-redacted values from its existing authorized seat. */
-      readonly projectPluginConfig?: DesktopConfigProjector
-      /** Reprove configuration after a coordinated Desktop generation change. */
-      readonly reserveDesktopConfig?: (
-        peers: readonly ManagerRendererCommandPeer[],
-      ) => Promise<DesktopConfigurationReservation>
-      /** Available only after the Desktop owner's native config bridge is installed. */
-      readonly desktopPackageConfigEnabled?: () => boolean
-    },
+    private readonly input: ServiceRendererBootstrapOptions,
   ) {
     super()
+    this.composition = new ServiceRendererCompositionReads(input.store)
     if (
       (input.experimentalInstalledPermissionPolicy === true
         || input.experimentalConfiguredPluginPermissionPolicy === true)
@@ -316,7 +265,7 @@ export class ServiceRendererBootstrap extends ServiceRendererRuntime {
         if (!attachmentEqual(this.input.lifecycle.snapshot(), entry.snapshot)) return false
         const [configRead, pluginsRead, policiesRead, inputsRead] = await Promise.allSettled([
           loadServiceRendererConfig(this.input),
-          loadPluginComposition(this.input.store, entry.snapshot.active),
+          this.composition.read(entry.snapshot.active),
           this.policies(),
           this.profileInputs(entry.snapshot),
         ])
@@ -529,7 +478,7 @@ export class ServiceRendererBootstrap extends ServiceRendererRuntime {
         const snapshot = this.input.lifecycle.snapshot()
         const [configRead, pluginsRead, policiesRead, inputsRead] = await Promise.allSettled([
           loadServiceRendererConfig(this.input),
-          loadPluginComposition(this.input.store, snapshot.active),
+          this.composition.read(snapshot.active),
           this.policies(),
           this.profileInputs(snapshot),
         ])
@@ -658,6 +607,7 @@ export class ServiceRendererBootstrap extends ServiceRendererRuntime {
         return {
           status: 'ok',
           snapshot,
+          sharedHostCode: 1,
           // Never send this object to the browser; the sidecar rewrites it.
           privateGraphs: leases.map(serviceRendererPrivateGraph),
         }
@@ -674,6 +624,7 @@ export class ServiceRendererBootstrap extends ServiceRendererRuntime {
     managerOrigin: string,
     rawGraphs: unknown,
     permissionPublicKey?: unknown,
+    knownDigest?: string,
   ): Promise<unknown> {
     const rendererId = context.rendererId
     const entry = this.entries.get(rendererId)
@@ -692,11 +643,14 @@ export class ServiceRendererBootstrap extends ServiceRendererRuntime {
     }
     await entry.preparing
     if (entry.completing) {
-      if (entry.permissionKey !== permissionKey) throw new Error('renderer-bootstrap-unavailable')
+      if (entry.permissionKey !== permissionKey || entry.knownRuntimeDigest !== knownDigest) {
+        throw new Error('renderer-bootstrap-unavailable')
+      }
       const result = await entry.completing
       if (!await this.unchanged(rendererId, entry)) throw new Error('renderer-bootstrap-stale')
       return result
     }
+    if (knownDigest !== undefined) entry.knownRuntimeDigest = knownDigest
     if (permissionKey !== undefined) entry.permissionKey = permissionKey
     entry.completing = (async () => {
       try {
@@ -809,7 +763,7 @@ export class ServiceRendererBootstrap extends ServiceRendererRuntime {
             entry.managedOwners!.get(capability.pluginId) !== capability.pluginGeneration
           )
         ) throw new Error('renderer-bootstrap-plugin-unsupported')
-        const bundle = await buildRendererBundle(config, {
+        const bundle = await buildStandaloneRendererParts(config, {
           managerPresentationMode: 'standalone',
           ...(this.input.certifiedWebSigner
             && { standaloneCertifiedPublicKey: this.input.certifiedWebSigner.publicKey }),
@@ -873,13 +827,7 @@ export class ServiceRendererBootstrap extends ServiceRendererRuntime {
         if (entry.leases.some(lease => bundle.includes(lease.baseUrl)) || !await this.unchanged(rendererId, entry)) {
           throw new Error('renderer-bootstrap-unavailable')
         }
-        const bytes = Buffer.from(bundle)
-        let encoded: Awaited<ReturnType<typeof encodeManagerRendererBundle>>
-        try {
-          encoded = await encodeManagerRendererBundle(bytes)
-        } finally {
-          bytes.fill(0)
-        }
+        const encoded = await this.encodeComposition(bundle, knownDigest)
         if (entry.managedContext) this.managedServiceUI?.assertBundleSafe(context, bundle)
         // Check the largest permitted request ID and complete RPC envelope.
         const result = { status: 'ok', bundle: encoded, initialGraphs: graphs }
@@ -963,7 +911,8 @@ export class ServiceRendererBootstrap extends ServiceRendererRuntime {
       generation: this.input.generation,
       permissionProof: this.input.permissionProof !== undefined,
       prepare: async rendererId => await this.prepare(rendererId),
-      complete: async (context, origin, graphs, key) => await this.complete(context, origin, graphs, key),
+      complete: async (context, origin, graphs, key, digest) =>
+        await this.complete(context, origin, graphs, key, digest),
       status: async context =>
         await serviceRendererBootstrapStatus({
           entry: this.entries.get(context.rendererId),

@@ -1,3 +1,6 @@
+import type { NativeSubmissionCdpAuthority } from './native-submission-cdp-contract.js'
+export type { NativeSubmissionCdpAuthority } from './native-submission-cdp-contract.js'
+import { nativeMainDocumentUrl } from '../native-main-document.js'
 import { createNativeTaskCreationReadiness } from './native-task-creation-readiness.js'
 import { traceNativeHostPrepare } from './native-send-host-diagnostics.js'
 import { desktopLogicalIdentity } from './desktop-logical-identity.js'
@@ -37,7 +40,7 @@ import {
   EnvironmentGeneratorExecutor,
 } from './model-catalog/environment-generator-executor.js'
 import type { NativeModelProviderCatalogEntry } from './native-model-provider-catalog.js'
-import type { CdpSession, CdpTarget } from './cdp-session.js'
+import type { CdpSession } from './cdp-session.js'
 import type {
   NativeSubmissionController,
   NativeSubmissionRuntimeAuthority,
@@ -46,7 +49,7 @@ import type {
 } from './native-submission-controller.js'
 import type { NativeProviderSelection } from '../renderer/native-provider-submission-policy.js'
 import { actionOf, record, scopeOf, selectionOf, text } from './native-submission-cdp-validation.js'
-import { key, projection, type State } from './native-submission-cdp-state.js'
+import { adoptCreatedEffective, key, projection, type State } from './native-submission-cdp-state.js'
 import type {
   ModelServicesReadResult,
   ModelServicesSaveRequest,
@@ -60,25 +63,6 @@ interface DocumentOwner {
   session: CdpSession
   disposed: boolean
   executionContextId?: number
-}
-export interface NativeSubmissionCdpAuthority {
-  readonly selection: NativeSubmissionSelectionAuthority
-  readonly runtime: NativeSubmissionRuntimeAuthority
-  readonly agentSelection: {
-    reserve(threadId: string): Promise<boolean>
-    commit(input: Readonly<{ threadId: string; providerId: string; model: string }>): void
-    release(threadId: string): void
-  }
-  bindController(controller: NativeSubmissionController): void
-  bindQueueAuthority(authority: NativeQueueCdpAuthority): void
-  queueReplayAllowed(threadId: string, selection: NativeProviderSelection): boolean
-  sourceConfiguration(threadId: string): ReturnType<typeof readNativeSourceConfiguration>
-  desktopIdentity(scope: NativeSubmissionScope): Promise<string | undefined>
-  desktopOwnerIdentity(scope: NativeSubmissionScope): Promise<string | undefined>
-  taskCreationAvailable(): Promise<boolean>
-  taskCreationStatus(): Promise<NativeTaskCreationStatus>
-  providerDisplays(): Promise<readonly ModelProviderDisplay[]>
-  install(session: CdpSession, target: CdpTarget): Promise<{ dispose(session?: CdpSession): Promise<void> }>
 }
 
 /** Each binding belongs to one native renderer generation, never a shared global request queue. */
@@ -128,6 +112,9 @@ export function createNativeSubmissionCdpAuthority(options: {
   let controller: NativeSubmissionController | undefined
   let queueAuthority: NativeQueueCdpAuthority | undefined
   const selection: NativeSubmissionSelectionAuthority = {
+    adoptCreated(source, target, revision, selected) {
+      return adoptCreatedEffective(states, threadSelections, source, target, revision, selected)
+    },
     adoptScope(source, target) {
       if (key(source) === key(target)) return states.has(key(source))
       if (
@@ -384,7 +371,8 @@ export function createNativeSubmissionCdpAuthority(options: {
     },
     async install(session, target) {
       if (
-        target.url !== 'app://-/index.html' || (options.submissionAvailable !== false && !controller)
+        target.type !== 'page' || !nativeMainDocumentUrl(target.url)
+        || (options.submissionAvailable !== false && !controller)
         || documents.has(target.id)
       ) {
         throw new Error('Invalid native channel owner')
@@ -782,15 +770,19 @@ export function createNativeSubmissionCdpAuthority(options: {
           } else if (envelope.operation === 'submissionPrepare') {
             const action = actionOf(input?.action)
             const preference = state?.draftPreference
-            if (action.intent === 'ordinary-send' && preference !== undefined) {
-              await respond(requestId, { status: 'reject', kind: 'reject', reason: 'provider-preparation-failed' })
-              return
-            }
             const beforePending = state?.pending
             const result = await traceNativeHostPrepare(
               scope,
               action.intent,
-              () => controller!.prepareSubmission(scope, action),
+              () =>
+                action.intent === 'ordinary-send' && preference !== undefined
+                  ? Promise.resolve({ kind: 'reject' as const, reason: 'provider-preparation-failed' as const })
+                  : controller!.prepareSubmission(scope, action),
+              {
+                action,
+                requestRef: input?.diagnosticRequestRef,
+                providerId: beforePending?.providerId ?? state?.effective?.providerId,
+              },
             )
             let rejectedProjection
             if (

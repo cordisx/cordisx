@@ -375,7 +375,7 @@ describe('native catalog management', () => {
         reason: 'unconfirmed',
       }),
     ]))
-    expect((await native.catalog())[0]?.models.map(model => model.id)).toEqual(['a', 'b', 'deepseek-flash'])
+    expect((await native.catalog())[0]?.models.map(model => model.id)).toEqual(['b', 'a', 'deepseek-flash'])
     expect(changed).toHaveBeenCalled()
 
     fail = true

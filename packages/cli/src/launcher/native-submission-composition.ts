@@ -1,4 +1,5 @@
 import { nativeSubmissionEnvironment } from './native-submission-environment.js'
+import { nativeImageSelectionGuard } from './native-image-capability.js'
 import {
   nativeReadThreadProvider,
   nativeRemoteProviderSource,
@@ -17,7 +18,7 @@ import {
 } from './native-bundled-runtime-paths.js'
 export { resolveBundledCodexCliPath, resolveBundledCodexNodePath } from './native-bundled-runtime-paths.js'
 import type { ModelProviderDisplay } from '../model-provider-display.js'
-import { createNativeCliEntry } from './native-cli-entry.js'
+import { createNativeCliEntry, nativeAppServerIntermediaryPath } from './native-cli-entry.js'
 import { RemoteTerminalProviderClient } from './remote-terminal-provider-client.js'
 import type { ExistingTerminalProviderSource } from './existing-terminal-provider-rpc.js'
 import { StartupRequirementsCoordinator } from '../cli/startup-requirements.js'
@@ -27,28 +28,20 @@ import { resolveHomeConfigPath } from '../config/home-config.js'
 import { defaultNativeSubmissionCacheDirectory, startNativeAdapterPreparation } from './native-adapter-analysis.js'
 import { selectNativeRecovery, startResponsesRecovery } from './responses-recovery-composition.js'
 import { loadHomeConfig } from '../config/home-config.js'
-import { type CliModelExportResult, exportCliModelCatalog } from './model-catalog/cli-export.js'
-import type { ModelExportRequest } from '../cli/model-export-parse.js'
-import {
-  createTerminalProviderAuthority,
-  type TerminalProviderRequest,
-  type TerminalProviderResult,
-} from './terminal-provider.js'
+import { exportCliModelCatalog } from './model-catalog/cli-export.js'
+import { createTerminalProviderAuthority } from './terminal-provider.js'
 import { constants } from 'node:fs'
 import { access, realpath } from 'node:fs/promises'
 import { createHash, randomUUID } from 'node:crypto'
 import os from 'node:os'
 import path from 'node:path'
-import { fileURLToPath } from 'node:url'
-import type { ManagedServiceNodeActivation } from './managed-service-node-host.js'
 import { nativeModelProviderCatalog, type NativeModelProviderCatalogEntry } from './native-model-provider-catalog.js'
 import { createNativeProviderCredentialBroker } from './native-provider-credential-broker.js'
-import { nativeSubmissionCredentialBroker } from './native-submission-credentials.js'
+import { nativeManagedIdentityReader, nativeSubmissionCredentialBroker } from './native-submission-credentials.js'
+import { nativeTargetModelCurrent } from './native-target-model-current.js'
 import { createNativeSubmissionController, type NativeSubmissionController } from './native-submission-controller.js'
-import {
-  createNativeSubmissionCdpAuthority,
-  type NativeSubmissionCdpAuthority,
-} from './native-submission-cdp-channel.js'
+import { createNativeSubmissionCdpAuthority } from './native-submission-cdp-channel.js'
+import { closeNativeSubmissionResources } from './native-submission-close.js'
 import { startNativeSubmissionControlServer } from './native-submission-control-server.js'
 import { startNativeAgentModelsServer } from './native-agent-models.js'
 import { sessionTurnAuthority } from './session-turn-control.js'
@@ -62,9 +55,7 @@ import { createChannelNativeSession } from './channel-native-composition.js'
 import { sessionAcpComposition } from './session-acp-composition.js'
 import * as desktopContext from './desktop-native-context-observer.js'
 import type { DesktopStaticCatalogLease } from './desktop-static-catalog.js'
-import type { NativeResourceTransform } from './native-predispatch-interception.js'
 export { nativeSubmissionTransformsForApp } from './native-adapter-analysis.js'
-import type { NativeAccountCapabilityDescriptor } from '../native-account-capability.js'
 import { combinedNativeModelProviderCatalog } from './native-model-provider-catalog.js'
 import { dynamicConfiguredCatalog } from './model-catalog/configured-source.js'
 import { mergeDeclaredIntoCodexProjection } from './model-service-projection.js'
@@ -84,7 +75,6 @@ import { parseModelServicesSaveRequest, readModelServices, saveModelServices } f
 import { ManagedCatalogComposition } from './model-catalog/managed-catalog-composition.js'
 import { CompositeCatalogManagement, NativeCatalogManagement } from './model-catalog/native-catalog-management.js'
 import { NativeConfigCatalogDiscovery } from './model-catalog/native-config-catalog-discovery.js'
-import type { NativeSubmissionCatalogOptions } from './native-submission-options.js'
 export type { NativeSubmissionCatalogOptions, NativeSubmissionCompletionStage } from './native-submission-options.js'
 import { providerSyncCredentialEnvironmentKey, syncCodexProviderProfile } from './provider-profile-sync-codex.js'
 import type { ProviderSyncBindingDefinition } from './provider-profile-sync-contracts.js'
@@ -95,57 +85,21 @@ import {
   PluginPreferenceAuthority,
   PluginPreferenceManagementAdapter,
 } from '../model-catalog/plugin-preference-authority.js'
-export type NativeSubmissionActivation =
-  & Pick<ManagedServiceNodeActivation, 'nativeProviderIds' | 'prepareNativeConnection'>
-  & {
-    readonly startup?: ManagedServiceNativeActivation['startup']
-    readonly startupObserver?: ManagedServiceNativeActivation['startupObserver']
-    subscribeNativeProviders?(listener: () => void): () => void
-  }
+import type {
+  NativeSubmissionBootstrap,
+  NativeSubmissionComposition,
+  NativeSubmissionInstallation,
+} from './native-submission-composition-contracts.js'
+export type {
+  NativeSubmissionActivation,
+  NativeSubmissionBootstrap,
+  NativeSubmissionComposition,
+  NativeSubmissionInstallation,
+} from './native-submission-composition-contracts.js'
 
 const attachDesktopContext = desktopContext.attachDesktopNativeContextObserver
-export interface NativeSubmissionInstallation {
-  readonly authority: NativeSubmissionCdpAuthority
-  readonly adapterLifecycle?: {
-    lifecycle(target: string, status: 'active' | 'unavailable'): Promise<void>
-    close(): Promise<void>
-  }
-  readonly transforms: readonly NativeResourceTransform[]
-  readonly accountCapability?: NativeAccountCapabilityDescriptor
-}
-export interface NativeSubmissionComposition {
-  readonly codex?: (operation: string, input: unknown, metadata?: unknown) => Promise<unknown>
-  readonly chatExecution?: ChatExecutionPreferences
-  readonly channelSession?: import('./channel-native-sessions.js').ChannelNativeSessions
-  readonly terminalProvider?: (request: TerminalProviderRequest) => Promise<TerminalProviderResult>
-  readonly modelExport?: (request: ModelExportRequest) => Promise<CliModelExportResult>
-  readonly installation: NativeSubmissionInstallation
-  readonly environment: Readonly<Record<string, string>>
-  readonly suspendRemoteProvider?: () => void
-  readonly reconnectRemoteProvider?: (
-    owner: NonNullable<ExistingTerminalProviderSource['expectedOwner']>,
-  ) => Promise<void>
-  close(): Promise<void>
-}
-export interface NativeSubmissionBootstrap {
-  readonly environment: Readonly<Record<string, string>>
-  bindLogicalFenceOwner(owner: import('./profile-logical-conversation-owner.js').ProfileLogicalConversationOwner): void
-  complete(
-    activation: NativeSubmissionActivation,
-    codexHome: string,
-    options?: NativeSubmissionCatalogOptions,
-  ): Promise<NativeSubmissionComposition>
-  close(): Promise<void>
-}
-export class NativeSubmissionCompatibilityError extends Error {
-  constructor(cause: unknown) {
-    super(cause instanceof Error ? cause.message : String(cause), { cause })
-    this.name = 'NativeSubmissionCompatibilityError'
-  }
-}
-export function nativeAppServerIntermediaryPath(): string {
-  return fileURLToPath(new URL('../../assets/launcher/native-app-server-intermediary.mjs', import.meta.url))
-}
+export { NativeSubmissionCompatibilityError } from './codex-adapter/preparation-error.js'
+export { nativeAppServerIntermediaryPath } from './native-cli-entry.js'
 
 export { createNativeSubmissionComposition } from './native-submission-convenience.js'
 
@@ -178,6 +132,7 @@ export async function prepareNativeSubmissionBootstrap(
     options.requireLogicalFences ? { requireLogicalFences: true } : {},
   )
   const sessionEvents = new SessionEventLog(control)
+  const delegated = { nativeRequest: control.delegatedSessionRequest, inspectMessageRoute: control.inspectMessageRoute }
   const nativeEntry = await createNativeCliEntry(node, nativeAppServerIntermediaryPath()).catch(async error => {
     await control.close()
     throw error
@@ -234,50 +189,43 @@ export async function prepareNativeSubmissionBootstrap(
     closePromise ??= (async () => {
       lifetime.abort()
       options.signal?.removeEventListener('abort', abort)
-      await preparation.close()
-      const completed = await completion?.catch(() => undefined)
-      await externalAgentSessions?.close()
-      await completed?.channelSession?.close()
-      await modelApi?.close()
-      unsubscribeContext?.()
-      contextObserver?.dispose()
-      apiAgentCredentials.forEach(lease => lease.dispose())
-      apiAgentCredentials.clear()
-      await agentBridge?.close()
-      await chatConfiguration?.close()
-      await chatExecution?.close()
-      await agentModels.close()
-      sessionEvents.close()
-      await taskRouting?.close()
-      dynamic?.dispose()
-      nativeDiscovery?.dispose()
-      management?.close?.()
-      try {
-        try {
-          await remoteQueue?.close()
-        } finally {
-          await controller?.dispose()
-        }
-      } finally {
-        try {
-          await remote?.close()
-          terminalProviders?.close()
-          await credentials?.close()
-          await encryptedReplay?.close()
-        } finally {
-          try {
-            await managed?.close()
-          } finally {
-            try {
-              await control.close()
-            } finally {
-              await nativeEntry.close().finally(() => options.staticCatalog?.close()).finally(() =>
-                options.reviewCatalog?.close()
-              )
-            }
-          }
-        }
-      }
+      let completed: NativeSubmissionComposition | undefined
+      await closeNativeSubmissionResources([
+        () => preparation.close(),
+        async () => {
+          completed = await completion?.catch(() => undefined)
+        },
+        () => externalAgentSessions?.close(),
+        () => completed?.channelSession?.close(),
+        () => modelApi?.close(),
+        () => unsubscribeContext?.(),
+        () => contextObserver?.dispose(),
+        async () => {
+          const leases = [...apiAgentCredentials.values()]
+          apiAgentCredentials.clear()
+          await closeNativeSubmissionResources(leases.map(lease => () => lease.dispose()))
+        },
+        () => agentBridge?.close(),
+        () => chatConfiguration?.close(),
+        () => chatExecution?.close(),
+        () => agentModels.close(),
+        () => sessionEvents.close(),
+        () => taskRouting?.close(),
+        () => dynamic?.dispose(),
+        () => nativeDiscovery?.dispose(),
+        () => management?.close?.(),
+        () => remoteQueue?.close(),
+        () => controller?.dispose(),
+        () => remote?.close(),
+        () => terminalProviders?.close(),
+        () => credentials?.close(),
+        () => encryptedReplay?.close(),
+        () => managed?.close(),
+        () => control.close(),
+        () => nativeEntry.close(),
+        () => options.staticCatalog?.close(),
+        () => options.reviewCatalog?.close(),
+      ])
     })()
   const recovery = selectNativeRecovery(
     { ...process.env, ...options.environment },
@@ -286,6 +234,7 @@ export async function prepareNativeSubmissionBootstrap(
   const environment = nativeSubmissionEnvironment({ nativeEntry, cli, node, control, agentModels, options, recovery })
   return {
     environment,
+    modelSelectionCompatibility: preparation.modelSelectionCompatibility,
     bindLogicalFenceOwner: owner => control.bindLogicalFenceOwner(owner),
     complete(activation, codexHome, completeOptions = {}) {
       if (closePromise !== undefined) return Promise.reject(new Error('Native submission bootstrap was closed'))
@@ -556,6 +505,14 @@ export async function prepareNativeSubmissionBootstrap(
             const defaultModelId = models.find(model => model.id === provider.defaultModelId)?.id ?? models[0]!.id
             return [{ ...provider, models, defaultModelId }]
           })
+        const imageAllowed = nativeImageSelectionGuard({
+          catalog,
+          source: providerSources.source,
+          ...(remote === undefined ? {} : { refreshRemote: () => remote!.refresh() }),
+        })
+        // The normal provider guard already binds the request. A second,
+        // image-specific capability lookup must not block the user's attempt.
+        control.bindUnmarkedImageGuard(async () => true)
         control.bindManagedModelList(nativeRoutedModelList({
           catalog,
           source: providerSources.source,
@@ -687,6 +644,7 @@ export async function prepareNativeSubmissionBootstrap(
               current: () => cdp.runtime.revalidate(scope, false),
               readNativeOwner: () => control.nativeOwnerIdentity(),
             }),
+          imageAllowed: async () => true,
           channelHistory: completeOptions.logicalHistory,
           native: () => channelSession,
           targetAllowed: desktopLogicalTargetAdmission(
@@ -720,6 +678,16 @@ export async function prepareNativeSubmissionBootstrap(
           }),
           selection: cdp.selection,
           runtime: cdp.runtime,
+          readThreadProvider,
+          readManagedIdentity: nativeManagedIdentityReader(
+            resolveConnection,
+            nativeTargetModelCurrent({
+              managed: () => managed,
+              pluginPreferencesEnabled: () => pluginManagement !== undefined,
+              preferences: () => nativeManagement?.preferenceStore.snapshot(),
+              startup: startupAuthority,
+            }),
+          ),
           existingThread: control.existingThread,
           credentials: nativeSubmissionCredentialBroker({
             credentials,
@@ -728,6 +696,7 @@ export async function prepareNativeSubmissionBootstrap(
           }),
           providerSource: providerSources.source,
           validateSelection: providerSources.validate,
+          validateImageSelection: imageAllowed,
         })
         lifetime.signal.throwIfAborted()
         control.bindController(controller)
@@ -737,6 +706,7 @@ export async function prepareNativeSubmissionBootstrap(
           async selection =>
             selection.providerId === 'openai' && !selection.reasoningExplicit && !selection.fastExplicit
             || nativeTaskSelectionAllowed(await (chatConfiguration?.catalog() ?? catalog()), selection),
+          imageAllowed,
         )
         lifetime.signal.throwIfAborted()
         control.bindTaskRouting(taskRouting)
@@ -760,6 +730,7 @@ export async function prepareNativeSubmissionBootstrap(
         cdp.bindController(controller)
         if (remote) {
           remoteQueue = nativeRemoteQueueComposition({
+            attachedCodexMessages: completeOptions.attachedCodexMessages,
             directory: path.join(codexHome, '.cordisx-remote-queue'),
             remote,
             cdp,
@@ -767,9 +738,13 @@ export async function prepareNativeSubmissionBootstrap(
             controller,
             source: providerSources.source,
             validate: providerSources.validate,
+            validateImage: imageAllowed,
           })
         }
         terminalProviderDisplays = () => cdp.providerDisplays()
+        if (completeOptions.ownerExecutionControl) {
+          control.bindRemoteChatExecution(completeOptions.ownerExecutionControl)
+        }
         if (completeOptions.managedCatalog !== undefined) {
           const managedHome = completeOptions.managedCatalog
           chatExecution = await openNativeCodexExecution(managedHome)
@@ -901,6 +876,7 @@ export async function prepareNativeSubmissionBootstrap(
           agentCall: (operation, input, metadata) => agentModels.call(operation, input, metadata),
         })
         const modelHandler = agentModels.bind({
+          attachedCodexMessages: completeOptions.attachedCodexMessages,
           preparing: metadata => {
             const threadId = callerThreadId(metadata)
             return threadId ? channelSession?.isPreparing(threadId) === true : channelSession?.hasPreparation() === true
@@ -912,14 +888,14 @@ export async function prepareNativeSubmissionBootstrap(
           channelModelSelection: (input, metadata) =>
             completeOptions.channel?.('task-model-select', input, metadata) ?? Promise.resolve(undefined),
           sessionExecutionGuard: async (a, m) => completeOptions.chatSettingsGuard?.('session-start-execution', a, m),
-          ...sessionTurnAuthority(control, completeOptions),
-          ...sessionNativeAuthority(control, controller, catalog, sessionEvents, chatConfiguration),
+          ...sessionTurnAuthority(delegated, completeOptions),
+          ...sessionNativeAuthority(delegated, controller, catalog, sessionEvents, chatConfiguration),
           channelCodexSessionTools: channelAgentCodexComposition({
             home: completeOptions.managedCatalog,
             configuration: () => closePromise === undefined ? chatConfiguration : undefined,
             execution: () => chatExecution,
-            suite:
-              sessionNativeAuthority(control, controller, catalog, sessionEvents, chatConfiguration, true).sessionTools,
+            suite: sessionNativeAuthority(delegated, controller, catalog, sessionEvents, chatConfiguration, true)
+              .sessionTools,
             catalog,
           }),
           externalSessionTools: () => externalAgentSessions!.sessions(),

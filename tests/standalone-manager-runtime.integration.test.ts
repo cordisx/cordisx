@@ -164,7 +164,7 @@ it('mounts the original Manager and registered plugin in an owner-scoped standal
     expect(root.querySelector('[data-unified-plugins-page="true"]')).not.toBeNull()
     expect(doc.querySelector('link[href="/manager-host.css"]')).not.toBeNull()
     const navigation = root.querySelector<HTMLButtonElement>(
-      '[data-settings-navigation-item="settings-tab-demo:navigation"]',
+      '[data-application-id="settings-tab-demo:navigation"]',
     )!
     expect(navigation.disabled).toBe(false)
     navigation.click()
@@ -188,7 +188,7 @@ it('mounts the original Manager and registered plugin in an owner-scoped standal
       'manager.settings.navigation-items',
       'deny',
     )).rejects.toThrow('Owner permission writes are unavailable')
-    expect(root.querySelector('[data-settings-navigation-item="settings-tab-demo:navigation"]')).not.toBeNull()
+    expect(root.querySelector('[data-application-id="settings-tab-demo:navigation"]')).not.toBeNull()
     await runtime.dispose()
   } finally {
     dom.window.close()
@@ -242,7 +242,7 @@ it('mounts the existing Manager and an actual registered plugin page without a n
       expect(outlets.find(outlet => outlet.id === id)).toMatchObject({ id, available: false })
     }
     const navigation = root.querySelector<HTMLButtonElement>(
-      '[data-settings-navigation-item="settings-tab-demo:navigation"]',
+      '[data-application-id="settings-tab-demo:navigation"]',
     )!
     expect(navigation).not.toBeNull()
     expect(navigation.disabled).toBe(false)

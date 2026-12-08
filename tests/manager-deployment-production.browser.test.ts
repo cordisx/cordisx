@@ -267,12 +267,12 @@ it.skipIf(chrome === undefined)(
             { timeout: 15_000 },
           ).toBe(true)
           await expect.poll(
-            () => page.evaluate('Boolean(document.querySelector("[data-settings-navigation-item^=fixture-service]"))'),
+            () => page.evaluate('Boolean(document.querySelector("[data-application-id^=fixture-service]"))'),
             { timeout: 15_000 },
           ).toBe(true)
           await page.evaluate(
             'if (!document.querySelector("[data-fixture-console-seat]")) '
-              + 'document.querySelector("[data-settings-navigation-item^=fixture-service]").click()',
+              + 'document.querySelector("[data-application-id^=fixture-service]").click()',
           )
           await expect.poll(
             () => page.evaluate('Boolean(document.querySelector("[data-fixture-console-seat]"))'),
@@ -288,8 +288,8 @@ it.skipIf(chrome === undefined)(
             '({ status: globalThis.__fixtureConsoleStatus, hasHandle: globalThis.__fixtureConsoleHasHandle,'
               + ' reason: globalThis.__fixtureConsoleReason, hasOrigin: !!globalThis.__fixtureConsoleOrigin,'
               + ' signals: globalThis.__fixtureConsoleSignals, frames: document.querySelectorAll("iframe").length,'
-              + ' navigation: [...document.querySelectorAll("[data-settings-navigation-item]")].map(item => ({'
-              + ' id: item.getAttribute("data-settings-navigation-item"), current: item.getAttribute("aria-current") })), '
+              + ' navigation: [...document.querySelectorAll("[data-application-id]")].map(item => ({'
+              + ' id: item.getAttribute("data-application-id"), current: item.getAttribute("aria-current") })), '
               + ' plugins: globalThis.__cordisxRuntime?.snapshot?.().plugins?.map(({ id, status }) => ({ id, status })), '
               + ' events: globalThis.__publicFixtureEvents })',
           )

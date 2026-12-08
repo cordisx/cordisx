@@ -2,10 +2,16 @@ import { createHash } from 'node:crypto'
 import type { NativeResourceTransform } from './contracts.js'
 import { modelReasoningEfforts } from './reasoning.js'
 import { resolveNativeVariable } from './native-source-bindings.js'
+import { assertPreparedOperationOrigin } from './native-prepared-operation.js'
+import { indirectTurnDispatch } from './native-indirect-turn-dispatch.js'
 import { nativeLazyRequestSource, resolveNativeLazyWireRequest } from './native-lazy-wire-request.js'
 import { nativeModuleFactories } from './native-chunk-structure.js'
 import { continuationComposerSend, continuationLocalSend } from './native-provider-continuation-structure.js'
-import { queueLocalSubmission, queueSendNowSubmission } from './native-queue-submission-structure.js'
+import {
+  queueLocalSubmission,
+  queueRetryButtonObservation,
+  queueSendNowSubmission,
+} from './native-queue-submission-structure.js'
 import { directAnnotationSubmission } from './native-direct-annotation-structure.js'
 import { asyncQuestionSubmission } from './native-async-question-submission.js'
 import { nativeQueueMetadataFactory } from './native-queue-metadata-structure.js'
@@ -208,7 +214,8 @@ function submitGuard(
   const raw = plan.binding(declaration.id, 'promptRawOverride')
   const persisted = plan.binding(declaration.id, 'persistedPromptRawOverride')
   const composer = properties(input).has('composerController') ? plan.binding(input, 'composerController') : undefined
-  const followUpIntent = `${raw}==null&&${persisted}==null&&(['queue','steer'].includes(${options}.followUpSubmitAction)
+  const followUpIntent = `${raw}==null&&${persisted}==null&&(${bind('editingQueuedMessagePosition')}!=null
+    ||['queue','steer'].includes(${options}.followUpSubmitAction)
     ||${options}.followUpSubmitAction===void 0&&${bind('isResponseInProgress')}===true
       &&['queue','steer'].includes(${bind('defaultFollowUpSubmitAction')}))`
   const factory = plan.factoriesByFunction.get(fn)
@@ -279,10 +286,26 @@ function submitGuard(
 }
 
 function draftRequest(plan: ResourcePlan, fn: SyntaxNode): void {
-  const context = plan.binding(inputPattern(plan, fn, ['context', 'prompt', 'serviceTier'])!, 'context')
+  const input = inputPattern(plan, fn, ['context', 'prompt', 'serviceTier'])!
+  const context = plan.binding(input, 'context')
+  const prompt = plan.binding(input, 'prompt')
+  const opening = properties(input).has('openingInput') ? plan.binding(input, 'openingInput') : undefined
   const request = plan.require(fn.body, n =>
     n.type === 'ObjectExpression'
-    && has(n, ['configOverrides', 'requiresThreadReferences', 'input', 'serviceTier']), 'draft-request')
+    && has(n, ['configOverrides', 'requiresThreadReferences', 'serviceTier'])
+    && (has(n, ['input']) || (
+      opening !== undefined
+      && has(n, ['responsesapiClientMetadata', 'turnTrigger'])
+      && n.properties.some((property: SyntaxNode) => {
+        const branch = property.type === 'SpreadElement' ? property.argument : undefined
+        return branch?.type === 'ConditionalExpression'
+          && branch.consequent?.type === 'Identifier' && branch.consequent.name === opening
+          && branch.alternate?.type === 'CallExpression'
+          && branch.alternate.arguments[0]?.type === 'Identifier' && branch.alternate.arguments[0].name === context
+          && branch.alternate.arguments[1]?.type === 'Identifier' && branch.alternate.arguments[1].name === prompt
+          && plan.nodes(branch.test, item => item.type === 'Identifier' && item.name === opening).length > 0
+      })
+    )), 'draft-request')
   const overrides = properties(request).get('configOverrides')!
   const token = valid(`${context}.${carrier}`)
   const effort = `${context}.${reasoningCarrier}`
@@ -347,7 +370,13 @@ function normalizedRequest(plan: ResourcePlan, fn: SyntaxNode): void {
     fn.body,
     n =>
       n.type === 'ObjectExpression'
-      && has(n, ['input', 'model', 'effort', 'multiAgentMode', 'serviceTier', 'cyberAccessProgram']),
+      && has(n, ['input', 'multiAgentMode', 'serviceTier', 'cyberAccessProgram'])
+      && (has(n, ['model', 'effort']) || n.properties.some((property: SyntaxNode) => {
+        const branch = property.type === 'SpreadElement' ? property.argument : undefined
+        return branch?.type === 'ConditionalExpression'
+          && (has(branch.consequent, ['model', 'effort']) && has(branch.alternate, ['collaborationMode'])
+            || has(branch.alternate, ['model', 'effort']) && has(branch.consequent, ['collaborationMode']))
+      })),
     'normalized-request',
   )
   const token = valid(`${operation}.request.config?.[${JSON.stringify(TOKEN)}]`)
@@ -388,9 +417,9 @@ function sameRequestReference(left: SyntaxNode, right: SyntaxNode): boolean {
     && sameRequestReference(left.object, right.object)
 }
 
-function finalDispatch(plan: ResourcePlan, fn: SyntaxNode): void {
-  plan.binding(inputPattern(plan, fn, ['manager', 'operation'])!, 'operation')
-  const call = plan.require(fn.body, n =>
+function finalDispatch(plan: ResourcePlan, fn: SyntaxNode, helperCall?: SyntaxNode): void {
+  const operation = plan.binding(inputPattern(plan, fn, ['manager', 'operation'])!, 'operation')
+  const call = helperCall ?? plan.require(fn.body, n =>
     n.type === 'CallExpression'
     && member(n.callee, 'sendRequest') && literal(n.arguments[0]) === 'turn/start', 'turn-dispatch')
   const argument = call.arguments[1]
@@ -398,6 +427,7 @@ function finalDispatch(plan: ResourcePlan, fn: SyntaxNode): void {
     const lazy = resolveNativeLazyWireRequest(fn, argument)
     const requests = wireRequestInputs(lazy.expression, true)
     const origins = requests.map(request => nativeLazyRequestSource(lazy.factory, lazy.statement, request))
+    if (helperCall) { for (const origin of origins) assertPreparedOperationOrigin(fn, origin, operation) }
     if (
       !requests.every(request => sameRequestReference(requests[0]!, request))
       || !origins.every(origin => sameRequestReference(origins[0]!, origin))
@@ -559,6 +589,7 @@ export function analyzeNativeSubmissionTransforms(
     continuationLocalSend(plan)
     queueLocalSubmission(plan)
     queueSendNowSubmission(plan)
+    queueRetryButtonObservation(plan)
     asyncQuestionSubmission(plan, fn => queueMetadataReader(plan, fn, metadataHelper))
     directAnnotationSubmission(plan, fn => {
       const input = inputPattern(plan, fn, ['scope'])
@@ -584,13 +615,14 @@ export function analyzeNativeSubmissionTransforms(
       ) {
         existingRequest(plan, fn)
       }
-      if (
-        inputPattern(plan, fn, ['manager', 'operation'])
-        && plan.nodes(fn.body, node =>
-            node.type === 'CallExpression' && member(node.callee, 'sendRequest')
-            && literal(node.arguments[0]) === 'turn/start').length > 0
-      ) {
-        finalDispatch(plan, fn)
+      const dispatchInput = inputPattern(plan, fn, ['manager', 'operation'])
+      if (dispatchInput) {
+        const direct = plan.nodes(fn.body, node =>
+          node.type === 'CallExpression' && member(node.callee, 'sendRequest')
+          && literal(node.arguments[0]) === 'turn/start')
+        const helper = indirectTurnDispatch(plan, fn, plan.binding(dispatchInput, 'manager'))
+        if (direct.length > 0 && helper) throw new Error('Native capability turn-dispatch: ambiguous dispatch paths')
+        if (direct.length > 0 || helper) finalDispatch(plan, fn, helper)
       }
       const declarations = plan.declarations.get(fn) ?? []
       if (

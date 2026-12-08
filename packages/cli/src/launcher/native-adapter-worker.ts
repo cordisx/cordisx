@@ -5,6 +5,7 @@ import { pathToFileURL } from 'node:url'
 import { type AdapterBundle, bundle as builtin } from '@cordisx/codex-adapter'
 import { readNativeSubmissionResources } from './native-app-resources.js'
 import { discoverNativeAdapterAnalysis } from './native-adapter-cache.js'
+import { NativeAdapterPreparationError } from './codex-adapter/preparation-error.js'
 import type { AdapterWorkerCandidate } from './codex-adapter/runtime.js'
 
 export interface NativeAdapterWorkerInput {
@@ -56,7 +57,13 @@ async function analyze(input: NativeAdapterWorkerInput) {
     input.cacheDirectory,
     input.adapterIdentity,
     candidates,
-  )
+  ).catch(error => {
+    // A candidate that could not be read may still support this release.
+    if (rejected.length && error instanceof NativeAdapterPreparationError && error.code === 'unsupported') {
+      throw new Error('Native adapter candidate could not be evaluated', { cause: error })
+    }
+    throw error
+  })
   const message = {
     ...result,
     analysis: {
@@ -86,6 +93,12 @@ export type NativeAdapterWorkerResult = Awaited<ReturnType<typeof analyze>>
 if (parentPort) {
   analyze(workerData as NativeAdapterWorkerInput).then(
     result => parentPort!.postMessage({ result }),
-    error => parentPort!.postMessage({ error: error instanceof Error ? error.message : String(error) }),
+    error =>
+      parentPort!.postMessage({
+        error: error instanceof Error ? error.message : String(error),
+        unsupported: error instanceof NativeAdapterPreparationError && error.code === 'unsupported',
+        generation: (workerData as NativeAdapterWorkerInput).generation,
+        adapterIdentity: (workerData as NativeAdapterWorkerInput).adapterIdentity,
+      }),
   ).finally(() => parentPort!.close())
 }

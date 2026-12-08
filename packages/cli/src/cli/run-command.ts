@@ -429,7 +429,9 @@ async function runPreparedCordisXCli(prepared: PreparedRunCommand, runtime: Cord
       void nativeSubmissionCompletion.catch(() => undefined)
     }
     const nativeAppVersion = await managerNativeAppVersion(environment, plan?.executable)
+    const compatibility = await nativeSubmissionBootstrap?.modelSelectionCompatibility
     rendererComposition = await buildRendererComposition(composition, stdout, {
+      ...(compatibility === undefined ? {} : { nativeModelSelectionCompatibility: compatibility }),
       ...(environment.CORDISX_EXPERIMENTAL_MANAGER_WORKSPACE === '1'
         ? { managerPresentationMode: 'workspace' as const }
         : {}),

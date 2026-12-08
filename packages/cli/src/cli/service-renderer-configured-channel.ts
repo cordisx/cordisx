@@ -1,3 +1,4 @@
+import { managerRouteSource } from './manager-route-source.js'
 import { randomBytes } from 'node:crypto'
 import type { CordisXPersistedPermissionPolicyRecord } from '../permission-persistence.js'
 import type { LocalChannelService } from '../launcher/channel-service.js'
@@ -187,6 +188,11 @@ export class ServiceRendererConfiguredChannel {
           id: this.input.plugin.id,
           entry: this.input.plugin.entry,
           source,
+          navigationSourceKey: managerRouteSource(
+            context.profileId,
+            this.input.plugin.id,
+            identity.resolve(context, source, this.input.plugin.id).source,
+          ),
           enabled: true,
           config: {},
           revision: this.input.plugin.revision ?? 0,

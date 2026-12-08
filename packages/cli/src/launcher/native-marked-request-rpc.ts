@@ -41,17 +41,31 @@ export async function nativeMarkedRequestRpc(
     return await tasks?.consume(request) ?? await controller.consumeMarkedRequest(request)
   }
   if (value.type === 'authorize') {
+    if (value.hasImage !== undefined && typeof value.hasImage !== 'boolean') throw new Error('Invalid image indicator')
+    const request = {
+      operationToken: value.token,
+      requestId: value.requestId,
+      ...(value.hasImage === true ? { hasImage: true } : {}),
+    }
     const authorized = attached
-      ? await controller.authorizeMarkedRequest({ operationToken: value.token, requestId: value.requestId })
-      : await tasks?.authorize(value.token, value.requestId)
-        ?? await controller.authorizeMarkedRequest({ operationToken: value.token, requestId: value.requestId })
-    return authorized && (!attached || await turns!.authorize(value.token, value.requestId))
+      ? await controller.authorizeMarkedRequest(request)
+      : await tasks?.authorize(value.token, value.requestId, value.hasImage === true)
+        ?? await controller.authorizeMarkedRequest(request)
+    if (authorized !== true) return authorized
+    return !attached || await turns!.authorize(value.token, value.requestId)
+  }
+  if (value.type === 'validate-write') {
+    return attached
+      ? await controller.validateMarkedWrite?.({ operationToken: value.token, requestId: value.requestId }) ?? false
+      : await tasks?.validateForWrite(value.token, value.requestId)
+        ?? await controller.validateMarkedWrite?.({ operationToken: value.token, requestId: value.requestId }) ?? false
   }
   if (value.type === 'complete' && typeof value.succeeded === 'boolean') {
     const completion = {
       operationToken: value.token,
       requestId: value.requestId,
       succeeded: value.succeeded,
+      ...(value.notDispatched === true ? { notDispatched: true } : {}),
       ...(typeof value.threadId === 'string' ? { boundThreadId: value.threadId } : {}),
       ...(typeof value.providerId === 'string' ? { providerId: value.providerId } : {}),
       ...(typeof value.model === 'string' ? { model: value.model } : {}),

@@ -258,6 +258,8 @@ export interface CordisXPluginBrandIcon {
 }
 
 export interface CordisXBrowserPlugin {
+  /** Host-issued opaque locator for deep links across fresh standalone renderers. */
+  readonly navigationSourceKey?: string
   readonly id: string
   /** Launcher-owned canonical source; module code cannot replace it. */
   readonly source: string

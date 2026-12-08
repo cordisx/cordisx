@@ -338,7 +338,7 @@ export async function releaseHeldConfigReplyAfterAdoption(page: CdpClient): Prom
 }
 
 export async function openConfiguredChannel(page: CdpClient): Promise<void> {
-  await page.evaluate('document.querySelector("[data-settings-navigation-item^=channel]").click()')
+  await page.evaluate('document.querySelector("[data-application-id^=channel]").click()')
   await vi.waitFor(async () => {
     expect(await page.evaluate('Boolean(document.querySelector("[data-manager-collection-item]"))')).toBe(true)
     expect(
