@@ -67,6 +67,7 @@ export function createContinuationCodexReader(input: {
       readonly turns: readonly PlatformContinuationNativeTurn[]
       readonly configFingerprint: string
       readonly eligible: readonly string[]
+      readonly codexConfiguration?: import('../launcher/channel-continuation-config.js').ContinuationConfiguration
       readonly sourceVersion: string
     }
     | undefined
@@ -110,6 +111,7 @@ export function createContinuationCodexReader(input: {
     const eligible = [
       ...(proof?.compatibleWithAgy ? ['agy'] : []),
       ...(proof?.compatibleWithClaudeHistoryOnly ? ['claude-code'] : []),
+      ...(proof?.codexConfiguration ? ['codex'] : []),
     ]
     const configFingerprint = eligible.length && proof?.configFingerprint.trim()
       ? createHash('sha256').update(JSON.stringify([proof.configFingerprint, eligible])).digest('hex')
@@ -133,6 +135,7 @@ export function createContinuationCodexReader(input: {
       turns: parsedTurns.turns,
       configFingerprint,
       eligible,
+      ...(proof?.codexConfiguration ? { codexConfiguration: proof.codexConfiguration } : {}),
       sourceVersion,
     }
   }

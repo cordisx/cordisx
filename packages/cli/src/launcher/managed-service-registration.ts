@@ -1,5 +1,6 @@
 import type { ManagedServiceEndpointReservations } from './managed-service-endpoint-reservations.js'
 import type { ManagedServiceDefinitionV1, ManagedServiceOwnerV1 } from '@cordisx/protocol/managed-service-runtime/v1'
+import { isDeepStrictEqual } from 'node:util'
 import { managedServiceResourceMatchesTarget } from './managed-service-package-resources.js'
 import { managedServiceEnvironment, managedServiceHome } from './managed-service-process.js'
 import type { ManagedServiceSchemaRegistry } from './managed-service-schema.js'
@@ -74,11 +75,22 @@ export async function registerManagedService(input: {
     }
     const registration = (async (): Promise<ManagedServiceRecord> => {
       input.signal?.throwIfAborted()
+      const serviceHome = managedServiceHome(input.homeDir, access.owner.pluginId, definition.serviceId)
+      const projectedEnvironment = {
+        ...await input.projectEnvironment?.({
+          owner: access.owner,
+          serviceId: definition.serviceId,
+          serviceHome,
+        }),
+      }
+      input.signal?.throwIfAborted()
       const prior = input.records.get(key)
       if (prior !== undefined) {
         if (
           prior.access.owner.pluginGeneration === access.owner.pluginGeneration
-          && prior.revision === revision && !prior.disposed
+          && prior.revision === revision
+          && !prior.disposed
+          && isDeepStrictEqual(prior.projectedEnvironment, projectedEnvironment)
         ) return prior
         await input.disposeRecord(prior)
       }
@@ -107,13 +119,6 @@ export async function registerManagedService(input: {
         input.endpointReservations?.reserve(access, `port:${definition.discovery.port}`)
       }
       const registrationHandle = managedHandle('msr') as `msr_${string}`
-      const serviceHome = managedServiceHome(input.homeDir, access.owner.pluginId, definition.serviceId)
-      const projectedEnvironment = await input.projectEnvironment?.({
-        owner: access.owner,
-        serviceId: definition.serviceId,
-        serviceHome,
-      })
-      input.signal?.throwIfAborted()
       const runtimeResources = access.runtimeResources
         ?? access.declaration.runtimeResources.filter(resource => managedServiceResourceMatchesTarget(resource))
       const packageSchemas = runtimeResources
@@ -132,6 +137,7 @@ export async function registerManagedService(input: {
             resources: packageSchemas,
           }),
         environment: managedServiceEnvironment(serviceHome, input.environment ?? process.env, projectedEnvironment),
+        projectedEnvironment,
         registrationHandle,
         ownerHandle: access.owner.ownerHandle,
         lifecycle: new AbortController(),

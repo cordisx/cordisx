@@ -1,6 +1,7 @@
 import { createHash, createHmac, randomBytes } from 'node:crypto'
 import { stat } from 'node:fs/promises'
 import path from 'node:path'
+import { isDeepStrictEqual } from 'node:util'
 import { loadHomeConfig } from '../config/home-config.js'
 import type { ChatExecutionPreferences } from '../launcher/chat-execution-preferences.js'
 import { continuationConfiguration } from '../launcher/channel-continuation-config.js'
@@ -18,6 +19,10 @@ export interface HeadlessContinuationSource {
   readonly preferences: ChatExecutionPreferences | undefined
   readonly backend: string | undefined
   readonly workMode: (id: string) => 'default' | 'plan' | undefined
+  /** In-memory evidence captured from the actual Codex backend launch, never a plugin input. */
+  readonly codexRoute?: (
+    id: string,
+  ) => { readonly provider: unknown; readonly credentials: Record<string, string> } | undefined
 }
 
 /** Bind Web-created or exactly read native sources to the current backend; Channel ownership is checked separately. */
@@ -37,7 +42,35 @@ export function headlessWebContinuation(input: {
     actual?: { serviceId: string; baseUrl: string; key: string },
     source = false,
   ) => {
-    if (!target.providerId.startsWith('acp-claude-code-')) return undefined
+    if (!target.providerId.startsWith('acp-claude-code-')) {
+      // The current Codex backend projects these declarations before it starts. Bind the
+      // reviewed destination to the same service, credential and backend generation.
+      if (actual || source || !input.source().backend) return undefined
+      try {
+        const backend = input.source().backend
+        const config = await loadHomeConfig(input.configPath)
+        const declared = config.providers.find(p => p.id === target.providerId && p.kind === 'model-service')
+        if (!declared || declared.kind !== 'model-service') return undefined
+        const service = prepareSharedTerminalService(config, 'codex', target.providerId, target.modelId, input.env)
+        const names = [declared.apiKeyEnv, ...Object.values(declared.runtimeOptions?.codex?.env_http_headers ?? {})]
+        const credentials = Object.fromEntries(names.map(name => [name, service?.environment[name] ?? '']))
+        const actualRoute = input.source().codexRoute?.(target.providerId)
+        if (
+          !service?.provider || names.some(name => !credentials[name]) || !actualRoute || !backend
+          || !isDeepStrictEqual(actualRoute, { provider: service.provider, credentials })
+          || input.source().backend !== backend
+        ) return undefined
+        return createHmac('sha256', routeKey).update(JSON.stringify([
+          'codex',
+          backend,
+          target.providerId,
+          target.modelId,
+          actualRoute,
+        ])).digest('hex')
+      } catch {
+        return undefined
+      }
+    }
     const serviceId = target.providerId.slice('acp-claude-code-'.length)
     try {
       if (actual && actual.serviceId !== serviceId) return undefined
@@ -98,6 +131,7 @@ export function headlessWebContinuation(input: {
       return {
         compatibleWithAgy: false,
         compatibleWithClaudeHistoryOnly: true,
+        codexConfiguration: cfg,
         configFingerprint: createHash('sha256').update(JSON.stringify([backend, record.revision, cfg])).digest('hex'),
       }
     },

@@ -126,7 +126,31 @@ export class ServiceWebContinuationAuthority implements ServicePlatformContinuat
         if (renewed.current() && prior.access.policyCurrent()) this.receivers.set(key, { ...prior, access: renewed })
       },
       preview: (access, input) => this.active.run({ access }, () => service.preview(access.actor, input)),
-      reconcile: (actor, input) => service.reconcile(actor, input),
+      reconcile: async (actor, input) => {
+        const result = await service.reconcile(actor, input)
+        if (!result.ok || result.value.state !== 'applied') return result
+        const value = result.value
+        const permit = this.receivers.get(
+          JSON.stringify([value.destination.providerId, value.destination.remoteSessionId]),
+        )
+        const sameActor = permit?.access.actor.actorKey === actor.actorKey
+          && permit.access.actor.pluginId === actor.pluginId && permit.access.actor.profileId === actor.profileId
+        if (
+          permit && sameActor && permit.operationId === value.operationId && permit.access.current()
+          && permit.access.policyCurrent() && permit.route === await this.routeRevision(permit.access.selection.target)
+        ) {
+          return result
+        }
+        return {
+          ok: true,
+          value: {
+            contract: value.contract,
+            state: 'unknown',
+            operationId: value.operationId,
+            destination: value.destination,
+          },
+        }
+      },
       start: async (access, input) => {
         const route = await this.routeRevision(input.target)
         if (!route || !access.current()) {
@@ -146,10 +170,18 @@ export class ServiceWebContinuationAuthority implements ServicePlatformContinuat
           { access: operationAccess, reviewedId: input.operationId, route },
           () => service.start(access.actor, input),
         )
-        if (
-          result.ok && result.value.state === 'applied' && approvedCwd
-          && route === await this.routeRevision(input.target) && access.current()
-        ) {
+        if (result.ok && result.value.state === 'applied') {
+          if (!approvedCwd || route !== await this.routeRevision(input.target) || !access.current()) {
+            return {
+              ok: true,
+              value: {
+                contract: result.value.contract,
+                state: 'unknown',
+                operationId: result.value.operationId,
+                destination: result.value.destination,
+              },
+            }
+          }
           for (const [key, entry] of this.receivers) if (!entry.access.policyCurrent()) this.receivers.delete(key)
           const dest = result.value.destination
           this.receivers.set(JSON.stringify([dest.providerId, dest.remoteSessionId]), {

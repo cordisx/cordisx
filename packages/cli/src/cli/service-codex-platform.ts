@@ -145,6 +145,8 @@ export function createServiceCodexPlatform(input: {
   readonly reviewedExecution?: import('../session-execution-review.js').SessionExecutionReviewer
   readonly webContinuation?: import('./service-reviewed-continuation.js').ServiceWebContinuation
   readonly continuation?: ServiceCodexPlatformContinuationFacade
+  readonly nativeContinuationToolCall?:
+    import('./service-codex-platform-continuation.js').ServiceCodexPlatformContinuation['nativeToolCall']
 } {
   let fleet: ProviderFleet | undefined
   let providerIds = ''
@@ -805,6 +807,7 @@ export function createServiceCodexPlatform(input: {
     },
     ...(continuationService
       ? {
+        nativeContinuationToolCall: continuationService.nativeToolCall,
         ...(input.webContinuation
           ? { webContinuation: input.webContinuation.authority.bind(continuationService) }
           : {}),

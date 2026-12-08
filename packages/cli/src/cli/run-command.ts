@@ -270,13 +270,13 @@ async function runPreparedCordisXCli(prepared: PreparedRunCommand, runtime: Cord
       environment: runtime.env ?? process.env,
       store: lifecycleStore,
       startupConfig: selection.profile.managedServiceStartupConfig,
+      managedServiceOptions: selection.profile.managedServiceOptions,
       nativeManagedConsole: supervisorRuntime.managedConsole,
       dryRun: invocation.options.dryRun,
     })
     const lifecycleTransactionRuntime = managedServiceLifecycleRuntime
-    startupLifetime.signal.addEventListener('abort', () => {
-      void lifecycleTransactionRuntime.dispose().catch(() => undefined)
-    }, { once: true })
+    const disposeLifecycle = () => void lifecycleTransactionRuntime.dispose().catch(() => undefined)
+    startupLifetime.signal.addEventListener('abort', disposeLifecycle, { once: true })
     startupLifetime.signal.throwIfAborted()
     const configuredIds = new Set(configuredComposition.plugins.map(plugin => plugin.id))
     const pluginLifecycleCoordinator = new PluginLifecycleCoordinator({

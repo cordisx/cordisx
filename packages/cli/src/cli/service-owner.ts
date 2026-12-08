@@ -241,6 +241,7 @@ export async function runServiceOwner(runtime: CordisXCliRuntime): Promise<void>
           environment,
           store,
           startupConfig: config.apps[appId]?.profiles[profileId]?.managedServiceStartupConfig,
+          managedServiceOptions: config.apps[appId]?.profiles[profileId]?.managedServiceOptions,
           dryRun: false,
           requireOwnedProcess: true,
         })

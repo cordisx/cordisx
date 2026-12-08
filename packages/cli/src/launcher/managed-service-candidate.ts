@@ -1,7 +1,7 @@
 import type { ManagedServiceEndpointReservations } from './managed-service-endpoint-reservations.js'
 import type { ManagedServiceStartupAuthority } from './managed-service-startup-authority.js'
 import { ManagedServiceNodeHost } from './managed-service-node-host.js'
-import { ManagedServiceRuntime } from './managed-service-runtime.js'
+import { ManagedServiceRuntime, type ManagedServiceRuntimeOptions } from './managed-service-runtime.js'
 import type { ManagedBackendRuntimeServiceModuleAccess } from './packages/authority-access.js'
 
 /** Same production candidate activation path for cold startup and durable mutations. */
@@ -13,6 +13,7 @@ export async function activateManagedServiceCandidate(
     readonly startupAuthority?: ManagedServiceStartupAuthority
     readonly homeDir: string
     readonly environment: NodeJS.ProcessEnv
+    readonly projectEnvironment?: NonNullable<ManagedServiceRuntimeOptions['projectEnvironment']>
     readonly profileId: string
     readonly runtimeGeneration: string
     readonly isolateStartupFailures: boolean

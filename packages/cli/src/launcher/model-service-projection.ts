@@ -4,6 +4,7 @@ import type { HomeConfigApp, HomeConfigModelServiceProvider, HomeConfigProvider 
 import type { CodexConfigModelProviderProjection } from './codex-config-model-providers.js'
 import type { NativeModelProviderCatalogEntry } from './native-model-provider-catalog.js'
 import { projectModelServiceCodexOptions } from './model-service-codex-options-projection.js'
+import { collectSelfModelApiPorts, isSelfLoopingModelServiceEndpoint } from './model-service-validation.js'
 import { applyCodexProviderTargetPlans, readCodexProviderTarget } from './provider-profile-sync-codex-target.js'
 
 /**
@@ -138,6 +139,7 @@ export interface ModelServiceProjectionDiagnostic {
     | 'codex-config-unavailable'
     | 'codex-config-unwritable'
     | 'no-models'
+    | 'self-loop-endpoint'
 }
 
 export interface ModelServiceProjectionResult {
@@ -272,11 +274,23 @@ export function modelServiceLaunchHook(
 export async function projectModelServicesToCodex(
   providers: readonly HomeConfigProvider[],
   codexHome: string,
-  options: { readonly selectedId?: string } = {},
+  options: {
+    readonly selectedId?: string
+    readonly environment?: Readonly<Record<string, string | undefined>>
+    readonly selfModelApiPorts?: readonly number[]
+  } = {},
 ): Promise<ModelServiceProjectionResult> {
   const diagnostics: ModelServiceProjectionDiagnostic[] = []
+  const selfPorts = collectSelfModelApiPorts({
+    ...(options.selfModelApiPorts === undefined ? {} : { explicitPorts: options.selfModelApiPorts }),
+    ...(options.environment === undefined ? {} : { environment: options.environment }),
+  })
   const selected = servicesForApp(providers, 'codex')
   const applicable = selected.filter(provider => {
+    if (isSelfLoopingModelServiceEndpoint(provider.baseUrl, selfPorts)) {
+      diagnostics.push({ appId: 'codex', providerId: provider.id, code: 'self-loop-endpoint' })
+      return false
+    }
     if (modelsForApp(provider, 'codex').length > 0) return true
     diagnostics.push({ appId: 'codex', providerId: provider.id, code: 'no-models' })
     return false
