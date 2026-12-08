@@ -93,4 +93,26 @@ describe('read-only native send discovery', () => {
     p.ordinary.mockResolvedValueOnce('provider-unavailable')
     expect(await inspectNativeMessageRoute(scope, p)).toBe('unavailable')
   })
+  it('admits resumable notLoaded persisted threads as ordinary while rejecting unavailable providers or state drift', async () => {
+    const p = ports()
+    const notLoaded = { thread: { ...idle.thread, status: { type: 'notLoaded' } } }
+    p.read.mockResolvedValue(notLoaded)
+    p.route.mockResolvedValue(false)
+    p.binding.mockResolvedValue(undefined)
+    // Remote provider persisted thread on disk (not loaded yet -> no active transport route yet)
+    expect(await inspectNativeMessageRoute(scope, p)).toBe('ordinary')
+    expect(p.route).not.toHaveBeenCalled()
+    expect(p.binding).not.toHaveBeenCalled()
+    // Ordinary/local provider persisted thread on disk
+    p.ordinary.mockResolvedValueOnce(true)
+    expect(await inspectNativeMessageRoute(scope, p)).toBe('ordinary')
+    // Unavailable provider still rejected
+    p.ordinary.mockResolvedValueOnce('provider-unavailable')
+    expect(await inspectNativeMessageRoute(scope, p)).toBe('unavailable')
+    // Concurrent transition to active between reads still rejected
+    p.read.mockResolvedValueOnce(notLoaded).mockResolvedValueOnce({
+      thread: { ...idle.thread, status: { type: 'active' } },
+    })
+    expect(await inspectNativeMessageRoute(scope, p)).toBe('unavailable')
+  })
 })

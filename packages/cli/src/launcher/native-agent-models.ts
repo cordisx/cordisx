@@ -1,12 +1,13 @@
 import type { NativeTaskCreationStatus } from './native-task-creation-readiness.js'
 import type { StartupProviderAdmission } from './startup-provider-admission.js'
 import { parseModelReasoningCapabilities } from '../model-reasoning-capabilities.js'
-import { callerThreadId } from './agent-bridge-context.js'
+import { callerThreadId, callerTurnId } from './agent-bridge-context.js'
 import { dispatchCodexSettings } from './codex-settings-dispatch.js'
 import { withNativeToolCall } from './native-delegated-tool-call.js'
 import { discoverNativeMessageSend } from './native-message-discovery.js'
 import { delegatedSendStage, observeDelegatedSends } from './delegated-send-diagnostics.js'
-import { AttachedCodexMessages } from './attached-codex-messages.js'
+import { AttachedCodexMessages, attachedMessageCurrent } from './attached-codex-messages.js'
+import { codexThreadLink } from './agent-bridge.js'
 import { dispatchUnifiedSession } from './unified-session-dispatch.js'
 import type { SessionNativeOperations } from './session-native-operations.js'
 import { bridgeFailure } from './agent-bridge-contract.js'
@@ -84,6 +85,94 @@ const object = (value: unknown): Record<string, unknown> | undefined =>
   value !== null && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : undefined
 const text = (value: unknown, max = 512): value is string =>
   typeof value === 'string' && value.length > 0 && value.length <= max && !/[\0\r\n]/u.test(value)
+
+/** Serve `list_sessions` for Codex directly through `sessionTools` in service-attached Desktop mode. */
+async function listAttachedCodexSessions(
+  authority: Pick<NativeAgentModelsAuthority, 'sessionTools' | 'attachedCodexMessages' | 'sessionTurnGuard'>,
+  args: Record<string, unknown>,
+  metadata: unknown,
+  beforeEffect: (() => Promise<boolean>) | undefined,
+): Promise<unknown> {
+  if (object(metadata)?.['cordisx/channelContext'] !== undefined) {
+    return { status: 'rejected', reason: 'session-source-unavailable' }
+  }
+  if (args.searchTerm !== undefined && typeof args.searchTerm !== 'string') {
+    return bridgeFailure('invalid-arguments', { detail: 'searchTerm' })
+  }
+  const search = typeof args.searchTerm === 'string' && args.searchTerm.trim().length > 0
+      && args.searchTerm.length <= 256
+    ? args.searchTerm.trim()
+    : undefined
+  const limit = Number.isInteger(args.limit) ? Math.min(Math.max(args.limit as number, 1), 50) : 20
+  const cursor = typeof args.cursor === 'string' && args.cursor.trim().length > 0 && args.cursor.length <= 512
+    ? args.cursor
+    : undefined
+  const source = callerThreadId(metadata)
+  const turn = callerTurnId(metadata)
+  if (authority.attachedCodexMessages && (!source || !turn || !beforeEffect)) {
+    return { status: 'rejected', reason: 'session-source-unavailable' }
+  }
+  const denied = await authority.sessionTurnGuard?.({ runtime: 'codex' }, metadata)
+  if (denied !== undefined) return denied
+  const listed = await authority.sessionTools!.list(
+    {
+      view: 'all',
+      params: {
+        sortKey: 'updated_at',
+        sortDirection: 'desc',
+        modelProviders: [],
+        limit: search === undefined ? limit : Math.max(limit, 50),
+        ...(cursor === undefined ? {} : { cursor }),
+      },
+    },
+    async target => {
+      if (await authority.sessionTurnGuard?.({ runtime: 'codex', sessionId: target }, metadata) !== undefined) {
+        return false
+      }
+      if (!authority.attachedCodexMessages) return beforeEffect === undefined || await beforeEffect()
+      if (target === source) return await beforeEffect!()
+      return await attachedMessageCurrent(authority.attachedCodexMessages, target, metadata, beforeEffect)()
+    },
+  )
+  const record = object(listed)
+  if (record?.status !== 'observed' || !Array.isArray(record.data)) {
+    return bridgeFailure('agent-bridge-unavailable', {
+      status: 'unavailable',
+      message: 'The CordisX session list is unavailable',
+    })
+  }
+  const needle = search?.toLowerCase()
+  const sessions = record.data
+    .map((entry: unknown) => object(entry))
+    .filter((thread): thread is Record<string, unknown> => thread !== undefined && text(thread.id))
+    .map(thread => {
+      const id = thread.id as string
+      const name = typeof thread.name === 'string' && thread.name.trim().length > 0 ? thread.name : undefined
+      const preview = typeof thread.preview === 'string' && thread.preview.trim().length > 0
+        ? thread.preview
+        : undefined
+      return {
+        summary: {
+          sessionId: id,
+          title: (name ?? preview ?? '').slice(0, 1024),
+          cwd: typeof thread.cwd === 'string' ? thread.cwd : undefined,
+          modelProvider: typeof thread.modelProvider === 'string' ? thread.modelProvider : undefined,
+          status: object(thread.status)?.type,
+          updatedAt: typeof thread.updatedAt === 'number' ? thread.updatedAt : undefined,
+          link: codexThreadLink(id),
+        },
+        searchable: `${id}\n${name ?? ''}\n${preview ?? ''}\n${typeof thread.cwd === 'string' ? thread.cwd : ''}`
+          .toLowerCase(),
+      }
+    })
+    .filter(item => needle === undefined || item.searchable.includes(needle))
+    .slice(0, limit)
+    .map(item => item.summary)
+  return {
+    sessions,
+    ...(typeof record.nextCursor === 'string' ? { nextCursor: record.nextCursor } : {}),
+  }
+}
 
 /** Uses the UI's admitted catalog and credential leases; tool callers never supply a connection or secret. */
 export function createNativeAgentModelsHandler(authority: NativeAgentModelsAuthority) {
@@ -222,6 +311,9 @@ export function createNativeAgentModelsHandler(authority: NativeAgentModelsAutho
         return await attached.call(session, args, metadata, beforeEffect)
       }
       if (authority.sessions === undefined) {
+        if (app === 'codex' && session === 'list_sessions' && authority.sessionTools) {
+          return await listAttachedCodexSessions(authority, args, metadata, beforeEffect)
+        }
         if (session === 'send_message') delegatedSendStage('bridge-unavailable')
         return bridgeFailure('agent-bridge-unavailable', {
           status: 'unavailable',

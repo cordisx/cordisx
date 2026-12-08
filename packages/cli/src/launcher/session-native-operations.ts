@@ -281,7 +281,16 @@ export class SessionNativeOperations {
     }
     return await this.once('send', args, source, async markDispatch => {
       try {
-        const state = await this.turns.status({ runtime: 'codex', sessionId: args.sessionId })
+        let state = await this.turns.status({ runtime: 'codex', sessionId: args.sessionId })
+        if (args.mode === 'start' && state.status === 'unavailable' && state.reason === 'session-not-loaded') {
+          const resumed = await this.nativeEffect('thread/resume', { sessionId: args.sessionId }, source, beforeEffect)
+          if (resumed.status !== 'accepted') {
+            return resumed.status === 'reconciliation-required'
+              ? resumed
+              : { ...resumed, dispatch: 'not-dispatched' }
+          }
+          state = await this.turns.status({ runtime: 'codex', sessionId: args.sessionId })
+        }
         if (
           args.mode === 'start'
             ? state.status !== 'idle'

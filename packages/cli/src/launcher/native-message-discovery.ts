@@ -20,11 +20,12 @@ export async function inspectNativeMessageRoute(
   const observe = async () => (await ports.read(scope.target) as FromNative | null)?.thread
   const thread = await observe()
   if (thread?.id !== scope.target || !thread.modelProvider) return 'unavailable'
-  if (thread.status?.type === 'active') return 'busy'
-  if (thread.status?.type !== 'idle') return 'unavailable'
+  const status = thread.status?.type
+  if (status === 'active') return 'busy'
+  if (status !== 'idle' && status !== 'notLoaded') return 'unavailable'
   const allowed = await ports.ordinary(scope.target, thread.modelProvider)
   if (allowed !== true && allowed !== false) return 'unavailable'
-  if (!allowed) {
+  if (!allowed && status === 'idle') {
     if (!await ports.route(scope.target, thread.modelProvider)) return 'unavailable'
     const stamp = await ports.binding({
       threadId: scope.target,
@@ -38,7 +39,7 @@ export async function inspectNativeMessageRoute(
   const latest = await observe()
   if (
     latest?.id !== thread.id || latest.modelProvider !== thread.modelProvider || latest.model !== thread.model
-    || latest.status?.type !== 'idle'
+    || latest.status?.type !== status
   ) return 'unavailable'
   return 'ordinary'
 }
