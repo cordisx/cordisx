@@ -63,7 +63,30 @@ it('recovers the native missing-provider error only from the authenticated local
     expect(JSON.parse(await h.read()).result.data).toEqual([{ id: 'native' }])
     h.send({ id: 'unscoped', method: 'model/list', params: {} })
     expect(JSON.parse(await h.read()).result.data).toEqual([{ id: 'native' }])
-    expect(lookup).toHaveBeenCalledTimes(3)
+    expect(lookup).toHaveBeenCalledTimes(4)
+  } finally {
+    await h.close()
+  }
+})
+
+it('uses the authenticated managed catalog when native modelProvider is ignored on a successful response', async () => {
+  const h = await harness(undefined, 'native-model-list-app-server.mjs')
+  const managed = { ...provider, providerId: 'native-success' }
+  const lookup = vi.fn(nativeManagedModelList({
+    owns: id => id === managed.providerId,
+    catalog: async () => [managed],
+  }))
+  h.server.bindManagedModelList(lookup)
+  try {
+    h.send({ id: 'managed-success', method: 'model/list', params: { modelProvider: 'native-success' } })
+    expect(JSON.parse(await h.read())).toMatchObject({
+      id: 'managed-success',
+      result: { data: [{ id: 'model-a', model: 'model-a', defaultReasoningEffort: 'high' }], nextCursor: null },
+    })
+    expect(lookup).toHaveBeenCalledWith({ providerId: 'native-success' })
+    h.send({ id: 'official', method: 'model/list', params: {} })
+    expect(JSON.parse(await h.read()).result.data).toEqual([{ id: 'native' }])
+    expect(lookup).toHaveBeenCalledTimes(1)
   } finally {
     await h.close()
   }
@@ -110,6 +133,41 @@ it('preserves the native failure when the managed provider has no authoritative 
   } finally {
     await h.close()
   }
+})
+
+it('recovers a mixed provider through the native intermediary and reports the unrepresentable subset', async () => {
+  const events: DiagnosticEvent[] = []
+  const catalog: NativeModelProviderCatalogEntry = {
+    ...provider,
+    models: [...provider.models, { id: 'unknown-seed', label: 'Unknown Seed', aliases: [] }],
+  }
+  await withDiagnostics({ emit: event => events.push(event) }, async () => {
+    const h = await harness(undefined, 'native-model-list-app-server.mjs')
+    h.server.bindManagedModelList(nativeManagedModelList({
+      owns: id => id === 'plugin-a',
+      catalog: async () => [catalog],
+    }))
+    try {
+      h.send({ id: 'mixed', method: 'model/list', params: { modelProvider: 'plugin-a' } })
+      expect(JSON.parse(await h.read())).toMatchObject({
+        id: 'mixed',
+        result: { data: [{ id: 'model-a', defaultReasoningEffort: 'high' }], nextCursor: null },
+      })
+      await vi.waitFor(() =>
+        expect(events).toContainEqual(expect.objectContaining({
+          event: 'model-list-native-partial-projection',
+          catalogCount: 2,
+          projectedCount: 1,
+          omittedCount: 1,
+          hostCatalogPreserved: true,
+        }))
+      )
+      expect(catalog.models).toHaveLength(2)
+      expect(JSON.stringify(events)).not.toContain('unknown-seed')
+    } finally {
+      await h.close()
+    }
+  })
 })
 
 it('records only bounded native error categories for troubleshooting', async () => {

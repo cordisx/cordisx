@@ -1,7 +1,12 @@
 import type { NativeProviderSelection } from '../renderer/native-provider-submission-policy.js'
 import type { NativeModelProviderCatalogEntry } from './native-model-provider-catalog.js'
 
-export type NativeDraftModelPreferenceValue = Readonly<{ providerId: string; model?: string; generation: number }>
+export type NativeDraftModelPreferenceValue = Readonly<{
+  providerId: string
+  model?: string
+  generation: number
+  reasoningEffort?: string
+}>
 
 /** Launch-scoped user preference; catalog membership is rechecked for each new draft. */
 export class NativeDraftModelPreference {
@@ -15,7 +20,7 @@ export class NativeDraftModelPreference {
       catalog(): Promise<readonly NativeModelProviderCatalogEntry[]>
       defaultProviderId?: string
       defaultModelId?: string
-      defaults?(): Promise<{ providerId?: string; model?: string }>
+      defaults?(): Promise<{ providerId?: string; model?: string; reasoningEffort?: string; pinned?: boolean }>
       isStartupProvider?(providerId: string): boolean
     }>,
   ) {}
@@ -46,7 +51,7 @@ export class NativeDraftModelPreference {
     }
     // Read the latest explicit choice after the catalog await, so an older read
     // cannot restore the model that the user has just replaced.
-    const remembered = this.remembered
+    const remembered = defaults?.pinned ? undefined : this.remembered
     const candidates = [
       ...new Set([remembered?.providerId, defaultProviderId].filter(
         (candidate): candidate is string => candidate !== undefined,
@@ -72,6 +77,13 @@ export class NativeDraftModelPreference {
       providerId === defaultProviderId && defaultModelId !== undefined
       && (explicitStartupModel || entry?.models.some(candidate => candidate.id === defaultModelId))
     ) model = defaultModelId
-    return Object.freeze({ providerId, generation: this.nextGeneration++, ...(model === undefined ? {} : { model }) })
+    return Object.freeze({
+      providerId,
+      generation: this.nextGeneration++,
+      ...(model === undefined ? {} : { model }),
+      ...(providerId === defaultProviderId && model === defaultModelId && defaults?.reasoningEffort !== undefined
+        ? { reasoningEffort: defaults.reasoningEffort }
+        : {}),
+    })
   }
 }

@@ -48,6 +48,7 @@ export type NativeProviderSelectionDecision =
 
 export type NativeSubmissionIntent =
   | 'ordinary-send'
+  | 'resume-interrupted'
   | 'steer'
   | 'queue'
   | 'edit-retry'
@@ -62,6 +63,8 @@ export interface NormalizedNativeSubmissionAction {
   readonly operationId: string
   readonly operationGeneration: number
   readonly intent: NativeSubmissionIntent
+  /** Exact interrupted turn observed by the user-selected native Resume action. */
+  readonly resumeTurnId?: string
   readonly threadId?: string
   readonly reasoningEffort?: ModelReasoningEffort
   readonly continuationAvailable?: boolean

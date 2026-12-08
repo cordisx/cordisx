@@ -1,6 +1,6 @@
 const object = value => value !== null && typeof value === 'object' && !Array.isArray(value) ? value : undefined
 
-/** Recover only an exactly correlated missing-provider model/list response. */
+/** Project an explicitly requested managed provider only through its current authenticated Host. */
 export function createNativeManagedModelListRecovery({ controlCall, writeDesktop, emitDiagnostic, stop }) {
   const requests = new Map()
   const retire = id => {
@@ -50,6 +50,7 @@ export function createNativeManagedModelListRecovery({ controlCall, writeDesktop
         return false
       }
       const request = entry.input
+      const nativeSuccess = message.error === undefined && object(message.result) !== undefined
       if (message.error !== undefined) {
         const type = message.error?.data?.type
         const reason = message.error?.code === -32600 && type === 'modelProviderNotConfigured'
@@ -60,9 +61,10 @@ export function createNativeManagedModelListRecovery({ controlCall, writeDesktop
         emitDiagnostic({ event: 'model-list-native-error', reason })
       }
       if (
-        !request?.providerId || request.providerId === 'openai' || message.error?.code !== -32600
-        || message.error.data?.type !== 'modelProviderNotConfigured'
-        || message.error.data.modelProvider !== request.providerId
+        !request?.providerId || request.providerId === 'openai'
+        || (!nativeSuccess && (message.error?.code !== -32600
+          || message.error.data?.type !== 'modelProviderNotConfigured'
+          || message.error.data.modelProvider !== request.providerId))
       ) {
         finish(message.id, entry)
         return false
@@ -73,12 +75,21 @@ export function createNativeManagedModelListRecovery({ controlCall, writeDesktop
           && object(result) && Array.isArray(result.data) && result.data.length <= 100
           && (result.nextCursor === null || typeof result.nextCursor === 'string')
         ) {
-          emitDiagnostic({ event: 'model-list-recovered', reason: 'managed-provider-not-configured' })
+          // Some native versions ignore modelProvider and return the official
+          // catalog successfully. A successful response is not proof of that
+          // catalog's ownership. The private Host lookup rechecks ownership.
+          emitDiagnostic({
+            event: 'model-list-recovered',
+            reason: nativeSuccess ? 'managed-provider-catalog' : 'managed-provider-not-configured',
+          })
           const recovered = { ...message, result }
           delete recovered.error
           return writeDesktop(recovered).catch(stop)
         }
-        emitDiagnostic({ event: 'model-list-recovery-unavailable', reason: 'managed-provider-not-configured' })
+        emitDiagnostic({
+          event: 'model-list-recovery-unavailable',
+          reason: nativeSuccess ? 'managed-provider-catalog' : 'managed-provider-not-configured',
+        })
         return writeDesktop(line).catch(stop)
       }).finally(() => finish(message.id, entry))
       return true

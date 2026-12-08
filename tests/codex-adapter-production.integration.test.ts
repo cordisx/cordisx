@@ -63,7 +63,10 @@ it('uses an independent npm artifact through compiled production analysis, parti
     cwd: path.join(store, 'packages', id, 'payload'),
     encoding: 'utf8',
   })
-  expect(shippedChecks).toContain('# pass 5')
+  // The shipped suite can grow; assert successful execution, not its historical test count.
+  const passed = shippedChecks.match(/^# pass (\d+)$/mu)
+  expect(Number(passed?.[1])).toBeGreaterThan(0)
+  expect(shippedChecks).toMatch(/^# fail 0$/mu)
 
   await writePrivateJson(path.join(store, 'state.json'), {
     schema: 1,

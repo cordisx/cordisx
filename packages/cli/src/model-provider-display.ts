@@ -1,6 +1,11 @@
 import { type BrandIconV1, cloneBrandIconV1 } from '@cordisx/protocol/brand-icon/v1'
 import { isProviderBrandChoice, type ProviderBrandChoice } from './model-selector-branding.js'
 
+/** Optional Host-private presentation identity; never conveys execution or management ownership. */
+export function modelProviderPresentationPluginId(value: unknown): string | undefined {
+  return typeof value === 'string' && /^[a-z0-9][a-z0-9._-]{0,95}$/u.test(value) ? value : undefined
+}
+
 /** Effective, read-only selector presentation. This never conveys service ownership. */
 export interface ModelProviderDisplay {
   readonly providerId: string

@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
 import { NativeDraftModelPreference } from '../packages/cli/src/launcher/native-draft-model-preference.js'
 import { harness } from './fixtures/native-submission-channel-harness.js'
+import { codexDraftDefaults, readCodexDraftDefaults } from '../packages/cli/src/launcher/codex-creation-selection.js'
 
 const provider = (models = ['model-default', 'model-chosen', 'model-next']) => ({
   providerId: 'provider-b',
@@ -10,6 +11,46 @@ const provider = (models = ['model-default', 'model-chosen', 'model-next']) => (
 })
 
 describe('last explicit model for a new native conversation', () => {
+  it('keeps explicit launch flags ahead of persisted defaults and carries only the saved effort', async () => {
+    const catalog = [provider(), { ...provider(), providerId: 'other' }]
+    expect(codexDraftDefaults(
+      { providerId: 'provider-b', model: 'model-default' },
+      { providerId: 'other', model: 'model-next' },
+      catalog,
+      'high',
+    )).toEqual({ providerId: 'other', model: 'model-next', pinned: true, reasoningEffort: 'high' })
+    const preferences = {
+      creationDefaults: async () => ({ settings: { providerId: 'provider-b', model: 'model-default' } }),
+      defaults: async () => ({ settings: { effort: 'high' } }),
+    }
+    expect(await readCodexDraftDefaults(preferences as any, {}, async () => catalog)).toEqual({
+      providerId: 'provider-b',
+      model: 'model-default',
+      pinned: true,
+      reasoningEffort: 'high',
+    })
+    expect(codexDraftDefaults({ providerId: 'provider-b', model: 'model-default' }, {}, catalog, 'inherit')).not
+      .toHaveProperty(
+        'reasoningEffort',
+      )
+  })
+  it('uses pinned creation defaults instead of a prior conversation choice and carries effort only for that pair', async () => {
+    const memory = new NativeDraftModelPreference({
+      catalog: async () => [provider(), { ...provider(), providerId: 'other' }],
+      defaults: async () => ({
+        providerId: 'provider-b',
+        model: 'model-default',
+        reasoningEffort: 'high',
+        pinned: true,
+      }),
+    })
+    memory.remember({ providerId: 'other', model: 'model-chosen' })
+    expect(await memory.read()).toMatchObject({
+      providerId: 'provider-b',
+      model: 'model-default',
+      reasoningEffort: 'high',
+    })
+  })
   it('refreshes persistent defaults between drafts while preserving a newer explicit user choice', async () => {
     let defaults = { providerId: 'provider-b', model: 'model-default' }
     const memory = new NativeDraftModelPreference({ catalog: async () => [provider()], defaults: async () => defaults })

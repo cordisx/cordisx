@@ -16,13 +16,19 @@ import type { StartupObserverV1, StartupProjectionV1 } from '@cordisx/protocol/s
 import { type ModelStartupState, ModelStartupStore, startupExecutionAvailable } from './model-startup-store.js'
 import { applyCatalogManagementPreferences } from './model-provider-preferences.js'
 import { type ModelReasoningCapabilities, parseModelReasoningCapabilities } from '../model-reasoning-capabilities.js'
-import { type ModelProviderDisplay, modelProviderDisplays } from '../model-provider-display.js'
+import {
+  type ModelProviderDisplay,
+  modelProviderDisplays,
+  modelProviderPresentationPluginId,
+} from '../model-provider-display.js'
 
 export interface NativeProviderProjection {
   readonly providerId: string
   readonly pluginId: string
   readonly readOnly?: boolean
   readonly managementOwner?: 'remote'
+  /** Display-only attestation from the remote Host; execution pluginId stays unchanged. */
+  readonly presentationPluginId?: string
   /** Exact Host-private management identity for plugin-owned catalog sources. */
   readonly managementBindingRef?: string
   readonly providerFavorite?: boolean
@@ -308,6 +314,12 @@ export class ModelProviderRegistry {
           pluginId: label(provider.pluginId),
           ...(provider.readOnly === true ? { readOnly: true } : {}),
           ...(provider.managementOwner === 'remote' ? { managementOwner: 'remote' as const } : {}),
+          ...(() => {
+            const pluginId = provider.managementOwner === 'remote' && provider.pluginId === 'remote-terminal-provider'
+              ? modelProviderPresentationPluginId(provider.presentationPluginId)
+              : undefined
+            return pluginId === undefined ? {} : { presentationPluginId: pluginId }
+          })(),
           ...(provider.managementBindingRef === undefined
             ? {}
             : { managementBindingRef: label(provider.managementBindingRef, 512) }),
@@ -532,7 +544,7 @@ export class ModelProviderRegistry {
             && entry.identity.pluginId === provider.pluginId
           )
           const progress = matches.length === 1 ? matches[0] : undefined
-          const key = JSON.stringify([provider.pluginId, provider.providerId])
+          const key = JSON.stringify([provider.presentationPluginId ?? provider.pluginId, provider.providerId])
           const presentation = [...this.presentations.values()].find(item =>
             item.key === key && (this.visibility?.visible(item.generation) ?? true)
           )?.value

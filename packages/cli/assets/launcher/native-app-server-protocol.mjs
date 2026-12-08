@@ -27,7 +27,7 @@ import { dispatchNativeBridgeRequest, dispatchNativeIdle } from './native-bridge
 import { dispatchNativeOwnerIdentity, dispatchNativeRecoveryAccount } from './native-owner-account.mjs'
 import { NativeLogicalDestinationReservations } from './native-logical-destination-reservations.mjs'
 import { createLogicalTurnEvents } from './native-logical-turn-events.mjs'
-import { prepareManagedNativeDispatch } from './native-managed-dispatch.mjs'
+import { nativeResumeWitness, prepareManagedNativeDispatch } from './native-managed-dispatch.mjs'
 import { createNativeIntermediaryWriter } from './native-intermediary-writer.mjs'
 import { createNativeQueueGate, dispatchNativeQueue, nativeQueueResponse } from './native-queue-dispatch.mjs'
 import { createNativePrivateCalls } from './native-private-calls.mjs'
@@ -591,6 +591,7 @@ async function forwardPrepared(line, tracking) {
         method: message.method,
         requestId: message.id,
         ...(typeof params.threadId === 'string' ? { threadId: params.threadId } : {}),
+        ...nativeResumeWitness(message, params),
       }))
     if (dispatch?.kind === 'logical-turn' && message.method === 'turn/start' && typeof params.threadId === 'string') {
       admitted = true

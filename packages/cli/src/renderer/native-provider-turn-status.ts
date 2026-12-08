@@ -3,6 +3,13 @@ import { nativeProviderTiming, record, refreshNativeTurnStatus } from './native-
 import { sameNativeSubmissionScope } from './native-provider-read-admission.js'
 import type { NativeSubmissionScope } from './native-provider-selection-contracts.js'
 
+export const nativeLatestTurnParameters = (threadId: string) => ({
+  threadId,
+  limit: 1,
+  itemsView: 'notLoaded',
+  sortDirection: 'desc',
+})
+
 interface TurnStatusOwner {
   disposed(): boolean
   composer(): HTMLElement | undefined
@@ -10,6 +17,7 @@ interface TurnStatusOwner {
   navigation(): number
   current(navigation: number, threadId: string): boolean
   read(threadId: string): Promise<unknown>
+  readLatestTurn?(threadId: string): Promise<unknown>
   publish(): void
   refreshSelection(): Promise<unknown>
 }
@@ -24,6 +32,36 @@ export class NativeProviderTurnStatus {
 
   advance(): void {
     this.generation += 1
+  }
+
+  /** Read metadata only; a stopped run must still be this composer's latest idle turn. */
+  async refreshInterrupted(threadId: string): Promise<string | undefined> {
+    const scope = this.owner.scope(), generation = this.generation
+    const composer = this.owner.composer()
+    if (
+      this.owner.disposed() || !composer?.isConnected || scope.threadId !== threadId
+      || !nativeModelProviderInteractionAllowed(composer, { allowSubmitInertComposer: true })
+      || !this.owner.readLatestTurn
+    ) return undefined
+    try {
+      const turns = record(await this.owner.readLatestTurn(threadId))
+      const latest = Array.isArray(turns?.data) && turns.data.length === 1 ? record(turns.data[0]) : undefined
+      const thread = record(record(await this.owner.read(threadId))?.thread)
+      if (
+        this.owner.disposed() || !composer.isConnected || generation !== this.generation
+        || !sameNativeSubmissionScope(scope, this.owner.scope()) || thread?.id !== threadId
+        || record(thread.status)?.type !== 'idle' || latest?.status !== 'interrupted'
+        || typeof latest.id !== 'string' || !latest.id || latest.id.length > 512
+        || /[\0\r\n]/u.test(latest.id)
+      ) return undefined
+      this.clearRetry()
+      this.advance()
+      this.busy = false
+      this.owner.publish()
+      return latest.id
+    } catch {
+      return undefined
+    }
   }
 
   /** Question replies can arrive before the renderer receives the active-turn event. */
