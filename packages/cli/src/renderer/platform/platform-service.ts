@@ -40,6 +40,7 @@ import { CORDISX_PLUGIN_ID, CORDISX_PLUGIN_SOURCE } from '../service.js'
 import type { PluginConsoleAspect, PluginConsoleInvocation, PluginPrincipalToken } from '../plugin-console.js'
 import type { PermissionBroker } from './platform-permission-broker.js'
 import { type ContinuationFactory, pluginContinuation } from './plugin-continuation.js'
+import { type DraftFilesFactory, pluginDraftFiles } from './plugin-draft-files.js'
 
 import { copy, failure, object, safeAdapterFailure } from './platform-manifest.js'
 import { RequestedScope } from './platform-permission-store.js'
@@ -54,6 +55,7 @@ export interface CordisXPlatformMutationFence {
 
 export interface CordisXPlatformAdapter {
   readonly acceptsTurnFiles?: true
+  readonly acceptsSteerFiles?: true
   /** Service-side only. Plugin calls remain bound to their staged principal. */
   readonly webContinuation?: import('../../cli/service-reviewed-continuation.js').ServiceWebContinuation
   status(): CordisXPlatformAdapterStatus
@@ -92,6 +94,7 @@ export type CordisXExactProviderAdapter =
   & Pick<
     CordisXPlatformAdapter,
     | 'acceptsTurnFiles'
+    | 'acceptsSteerFiles'
     | 'listModels'
     | 'readTask'
     | 'createTask'
@@ -109,6 +112,7 @@ export {
   UnavailablePlatformAdapter,
 } from './platform-projection-adapter.js'
 export interface CordisXPlatformServiceOptions {
+  readonly draftFiles?: DraftFilesFactory
   readonly continuation?: ContinuationFactory
   readonly mutationSource?: CordisXPlatformMutationFence['source']
   readonly adapter: CordisXPlatformAdapter
@@ -232,6 +236,13 @@ export class CordisXPlatformService extends Service implements CordisXPlatform {
     platformServiceOptions.set(this, options)
   }
 
+  get draftFiles(): CordisXPlatform['draftFiles'] {
+    const options = optionsFor(this)
+    const token = options.console?.tokenFromContext(this.ctx)
+    const identity = token === undefined ? pluginIdentity(this.ctx) : options.console?.owner(token)
+    return pluginDraftFiles(this.ctx, identity, options.draftFiles)
+  }
+
   get models(): CordisXPlatform['models'] {
     const options = optionsFor(this)
     const token = options.console?.tokenFromContext(this.ctx)
@@ -324,7 +335,23 @@ export class CordisXPlatformService extends Service implements CordisXPlatform {
         )
       },
       control: async input =>
-        await instrument('platform.turns.control', input, invocation => this.controlTurn(input, token, invocation)),
+        'files' in input
+          ? failure('invalid-request', 'Use the file steering method for attachments')
+          : await instrument('platform.turns.control', input, invocation => this.controlTurn(input, token, invocation)),
+      steerWithFiles: async input => {
+        if (!validTurnFiles(input.files) || !validText(input.turnId)) {
+          return failure('invalid-request', 'Invalid file steering request')
+        }
+        const request = structuredClone({ ...input, action: 'steer' as const })
+        if (!turnFilesFitBinding(request)) {
+          return failure('invalid-request', 'The combined message and files are too large')
+        }
+        return await instrument(
+          'platform.turns.control',
+          { session: request.session },
+          invocation => this.controlTurn(request, token, invocation),
+        )
+      },
     })
   }
 
@@ -843,7 +870,7 @@ export class CordisXPlatformService extends Service implements CordisXPlatform {
     ) {
       return failure('invalid-request', 'turn control input is invalid')
     }
-    if (input.action === 'steer' && !validText(input.message)) {
+    if (input.action === 'steer' && !validText(input.message) && !(input.files && input.message === '')) {
       return failure('invalid-request', 'steer message must be a non-empty string')
     }
     const owner = optionsFor(this).controlOwnerTurn
@@ -875,6 +902,9 @@ export class CordisXPlatformService extends Service implements CordisXPlatform {
       return await this.guarded(async () =>
         await owner(ownerIdentity, grant.value.moduleGeneration!, grant.value.ownerRequestId!, input)
       )
+    }
+    if (input.action === 'steer' && input.files && !adapter.acceptsSteerFiles) {
+      return failure('adapter-read-only', 'This provider cannot steer with files')
     }
     const scope = await this.ensureSessionScope(grant.value, input.session)
     if (!scope.ok) return scope

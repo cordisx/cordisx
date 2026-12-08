@@ -24,6 +24,7 @@ import { ChannelConversationStore } from '../launcher/channel-conversation-store
 import { channelExternalRuntimeLabel, type ChannelExternalSession } from '../launcher/channel-external-records.js'
 import type { ConfigureIdleModelV1 } from '../platform-creation-settings.js'
 import type { LocalPlatformRuntimeConfig, ProviderConnection } from './contracts.js'
+import { acpFileInputs } from './acp-turn-files.js'
 
 const fail = (code: CordisXPlatformDiagnostic['code'], message: string): CordisXPlatformResult<never> => ({
   ok: false,
@@ -42,6 +43,7 @@ export function localPlatformRuntime(profile: string, composition: string, home:
 }
 /** Separately owned Platform sessions. No Channel bindings, delegated agent identities or ambient tool grants. */
 export class LocalAcpProvider implements ProviderConnection {
+  readonly acceptsTurnFiles = true as const
   readonly providerId: string
   readonly generation = randomUUID()
   private readonly lifetime = new AbortController()
@@ -144,6 +146,8 @@ export class LocalAcpProvider implements ProviderConnection {
             isDefault: index === 0,
             features: [
               'text',
+              'turn-input-files/v1',
+              'turn-input-images-attempt/v1',
               'configure-idle-model/v1',
               'interrupt-only/v1',
               ...(runtime === 'claude-code'
@@ -165,6 +169,8 @@ export class LocalAcpProvider implements ProviderConnection {
           isDefault: m.id === catalog.defaultModelId,
           features: [
             'text',
+            'turn-input-files/v1',
+            'turn-input-images-attempt/v1',
             'configure-idle-model/v1',
             'interrupt-only/v1',
             ...(catalog.efforts?.[m.id]?.length
@@ -350,13 +356,19 @@ export class LocalAcpProvider implements ProviderConnection {
     if (c.value.state !== 'active' || c.value.turns.some(t => t.state === 'in-progress' || t.state === 'unknown')) {
       return fail('invalid-request', 'The runtime session is busy or requires reconciliation')
     }
+    if (input.files && c.value.model.modelId !== input.files.expectedModelId) {
+      return fail('invalid-request', 'The selected model changed before file submission')
+    }
+    const prepared = input.files ? acpFileInputs(input.message, input.files) : undefined
+    if (input.files && !prepared) return fail('invalid-request', 'Invalid turn files')
     const operationId = randomUUID()
     const res = await this.runtime.start({
       operationId,
       sessionId: input.session.remoteSessionId,
       cwd: c.value.cwd,
-      prompt: input.message,
-      recordInput: input.message,
+      prompt: prepared?.prompt ?? input.message,
+      recordInput: prepared?.recordInput ?? input.message,
+      ...(prepared?.images.length ? { images: prepared.images, attemptImages: true as const } : {}),
       beforeEffect: async () => this.current(before),
       beforeDispatch: () => this.current(before),
       signal: this.lifetime.signal,

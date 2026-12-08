@@ -579,7 +579,10 @@ export function createServiceCodexPlatform(input: {
     createTask: input.webContinuation?.trackWebCreations(base, () => input.backend.instance?.())
       ?? base.createTask.bind(base),
     readTask: async (value: Parameters<CordisXExactProviderAdapter['readTask']>[0]) => {
-      if (!channelSession(value.session, owner)) return await base.readTask(value)
+      if (!channelSession(value.session, owner)) {
+        const read = input.webContinuation?.trackWebReads(base, () => input.backend.instance?.())
+        return await (read ?? base.readTask.bind(base))(value)
+      }
       if (!owner || owner !== input.externalTasks?.()) return unavailable()
       return await external?.read(value.session) ?? await unavailable()
     },
@@ -602,11 +605,17 @@ export function createServiceCodexPlatform(input: {
       fence?: CordisXPlatformMutationFence,
     ) =>
       channelSession(value.session, owner)
-        ? await controlExternal(owner, value, fence)
+        ? value.action === 'steer' && value.files
+          ? {
+            ok: false as const,
+            error: { code: 'adapter-read-only' as const, message: 'This provider cannot steer with files' },
+          }
+          : await controlExternal(owner, value, fence)
         : await base.controlTurn(value, fence),
   })
   return {
     acceptsTurnFiles: true,
+    acceptsSteerFiles: true,
     ...(input.backend.executionChoices
       ? {
         reviewedExecution: async (
@@ -737,6 +746,9 @@ export function createServiceCodexPlatform(input: {
     controlTurn: async (value, fence) => {
       await registerLocalFor(value.session)
       if (channelSession(value.session, input.externalTasks?.())) {
+        if (value.action === 'steer' && value.files) {
+          return { ok: false, error: { code: 'adapter-read-only', message: 'This provider cannot steer with files' } }
+        }
         return await controlExternal(input.externalTasks?.(), value, fence)
       }
       const fleet = await ensure()

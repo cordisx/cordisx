@@ -5,6 +5,8 @@ import { startHeadlessService } from './headless-service.js'
 import { loadHomeConfig } from '../config/home-config.js'
 import { loadServicePermissionPolicies } from '../launcher/permission-rpc.js'
 import { loadConfig } from '../launcher/config.js'
+import type { WebDevelopmentGeneration } from '../launcher/web-development-generation.js'
+import { prepareOwnerWebDevelopment } from './service-web-development-launch.js'
 import { mergeHomeEnvironment } from '../config/home-config-environment.js'
 import { diagnostic, diagnosticError, diagnosticId, withDiagnostics } from '../diagnostics/context.js'
 import { journalDirectory, SendJournal } from '../diagnostics/send-journal.js'
@@ -26,8 +28,6 @@ import { ServiceRendererParticipants } from './service-renderer-participant.js'
 import { createServiceRendererProjector } from './service-renderer-projection.js'
 import { ServiceRendererBootstrap } from './service-renderer-bootstrap.js'
 import { ReadonlyChannelRendererBridge } from './readonly-channel-renderer-bridge.js'
-import { createManagerRendererModelServicesChannel } from './manager-renderer-model-services.js'
-import { createManagerRendererNativeCatalogChannel } from './manager-renderer-native-catalog.js'
 import { createManagerManagedServiceUIBridge } from './manager-managed-service-ui.js'
 import { startServiceModelApi } from '../launcher/service-model-api.js'
 import { createServiceRendererPlatformChannels } from './service-renderer-platform-channels.js'
@@ -46,6 +46,7 @@ import { createProductionManagedServiceLifecycle } from './production-managed-se
 import { openProductionPluginManagementComposition } from './production-plugin-management.js'
 import { createManagerChannelCredentials } from './manager-channel-credentials-composition.js'
 import { startServiceManager } from './manager-supervisor.js'
+import * as ownerWeb from './service-owner-web.js'
 import { createConfiguredChannelOwner } from './configured-channel-owner.js'
 import {
   includeClientLifecycleFence,
@@ -118,6 +119,7 @@ export async function runServiceOwner(runtime: CordisXCliRuntime): Promise<void>
       let channel: Awaited<ReturnType<typeof startHeadlessService>> | undefined
       let managerChannel: ReturnType<typeof createManagerChannelCredentials> = undefined
       let serviceManager: Awaited<ReturnType<typeof startServiceManager>> | undefined
+      let webDevelopmentOwner: WebDevelopmentGeneration | undefined
       let releaseRuntimeOwner: (() => Promise<void>) | undefined
       let certified: LauncherMarketplaceCertifiedAuthority | undefined
       const certifiedPermissionForArtifact: NonNullable<CoordinatorOptions['certifiedPermissionForArtifact']> =
@@ -685,12 +687,22 @@ export async function runServiceOwner(runtime: CordisXCliRuntime): Promise<void>
           })
         }
         const certifiedWebSigner = certified === undefined ? undefined : createCertifiedWebSigner()
+        const webDevelopment = await prepareOwnerWebDevelopment({
+          environment,
+          homeDir,
+          profileId,
+          generation,
+          server: async () => await rendererLifecycle!.artifactServer(),
+          current: () => ownerOpen && !lifetime.signal.aborted,
+        })
+        webDevelopmentOwner = webDevelopment?.owner
         rendererBootstrap = new ServiceRendererBootstrap({
           homeDir,
           configPath,
           appId,
           profileId,
           generation,
+          ...(webDevelopment === undefined ? {} : { webDevelopment }),
           ...(certifiedWebSigner === undefined ? {} : { certifiedWebSigner }),
           ownerStartupConfig: config.apps[appId]?.profiles[profileId]?.managedServiceStartupConfig,
           lifecycle: rendererLifecycle,
@@ -740,25 +752,19 @@ export async function runServiceOwner(runtime: CordisXCliRuntime): Promise<void>
           environment,
           closed: () => lifetime.signal.aborted,
         })
-        const rendererModelServices = createManagerRendererModelServicesChannel({
+        const { rendererModelServices, rendererNativeCatalog } = ownerWeb.createOwnerModelChannels({
           profileId,
           generation,
-          isCurrent: context =>
+          appId,
+          configPath,
+          codexHome: environment.CODEX_HOME || path.join(environment.HOME || os.homedir(), '.codex'),
+          current: (rendererId, requireOpen) =>
             ownerOpen && !lifetime.signal.aborted
-            && rendererParticipants?.peer(context.rendererId) !== undefined,
+            && (requireOpen
+              ? rendererParticipants?.peer(rendererId)?.closed === false
+              : rendererParticipants?.peer(rendererId) !== undefined),
           call: codex,
         })
-        const rendererNativeCatalog = appId === 'codex'
-          ? createManagerRendererNativeCatalogChannel({
-            configPath,
-            codexHome: environment.CODEX_HOME || path.join(environment.HOME || os.homedir(), '.codex'),
-            profileId,
-            generation,
-            isCurrent: context =>
-              ownerOpen && !lifetime.signal.aborted
-              && rendererParticipants?.peer(context.rendererId)?.closed === false,
-          })
-          : undefined
         management = await openProductionPluginManagementComposition({
           homeDir,
           profileId,
@@ -904,28 +910,20 @@ export async function runServiceOwner(runtime: CordisXCliRuntime): Promise<void>
             }),
           codex,
         })
-        if (webEnabled !== '0' && process.platform !== 'win32') {
-          serviceManager = await startServiceManager({
-            homeDir,
-            profileId,
-            appId,
-            generation,
-            environment,
-            onUnavailable: () => {
-              webUnavailable = true
-              if (serviceReady) retireUnavailableWeb()
-            },
-          })
-        }
-        const webStatus = webEnabled === '0'
-          ? 'disabled'
-          : webUnavailable || serviceManager === undefined
-          ? 'unavailable'
-          : 'ready'
-        await supervisor.markServiceReady(api.baseUrl, lifetime.signal, {
-          status: webStatus,
-          ...(webStatus === 'ready' ? { origin: serviceManager!.origin } : {}),
+        serviceManager = await ownerWeb.startOwnerWebManager({
+          enabled: webEnabled !== '0',
+          homeDir,
+          profileId,
+          appId,
+          generation,
+          environment,
+          onUnavailable: () => {
+            webUnavailable = true
+            if (serviceReady) retireUnavailableWeb()
+          },
         })
+        const webStatus = ownerWeb.ownerWebStatus(webEnabled !== '0', webUnavailable, serviceManager)
+        await ownerWeb.markOwnerWebReady(supervisor, api.baseUrl, lifetime.signal, webStatus, serviceManager)
         serviceReady = true
         if (webStatus === 'ready') rendererBootstrap?.prewarmRuntime()
         if (webUnavailable) retireUnavailableWeb()
@@ -948,6 +946,7 @@ export async function runServiceOwner(runtime: CordisXCliRuntime): Promise<void>
               }
             },
             () => rendererReadonlyChannel?.close(),
+            () => webDevelopmentOwner?.close(),
             () => rendererManagedServiceUI?.dispose(),
             () => services?.browserConsoleLaunch.close(),
             () => rendererParticipants?.close(),

@@ -1,4 +1,4 @@
-import { type KeyboardEvent, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { RuntimeApprovalAction } from '../../../runtime-approval-proof.js'
 import type {
   SessionExecutionChoice,
@@ -6,8 +6,8 @@ import type {
   SessionExecutionReviewResult,
 } from '../../../session-execution-review.js'
 import type { ManagerModel } from '../../manager.js'
-import { HostDialog, HostDialogAction } from '../../host-ui/HostDialog.js'
 import { HostIcon } from '../../host-ui/HostIcon.js'
+import { HostMenuSurface } from '../../host-ui/HostMenu.js'
 import {
   executionApprovalLabel,
   executionChoiceDisplay,
@@ -45,36 +45,80 @@ function sameSessionRef(
   return left.providerId === right.providerId && left.remoteSessionId === right.remoteSessionId
 }
 
-function ConfirmExecutionButton(props: {
-  readonly handle: object
+function ChoiceActionButton(props: {
+  readonly handle: object | undefined
   readonly action: SetAction
+  readonly choice: SessionExecutionChoice
+  readonly zh: boolean
+  readonly isCurrent: boolean
+  readonly isPending: boolean
+  readonly isAppliedNextTurn: boolean
   readonly disabled: boolean
-  readonly elevated: boolean
-  readonly label: string
-  readonly onConfirm: (action: SetAction, event: Event) => void
+  readonly onSelect: (choice: SessionExecutionChoice, action: SetAction, event: Event) => void
 }) {
   const buttonRef = useRef<HTMLButtonElement | null>(null)
   useLayoutEffect(() => {
     const button = buttonRef.current
-    if (!button) return
+    if (!button || !props.handle) return
     return registerRuntimeApprovalButton(props.handle, button, props.action)
   }, [props.action, props.handle])
+  const display = executionChoiceDisplay(props.choice, props.zh)
+  const isChecked = props.isAppliedNextTurn || props.isCurrent
   return (
-    <HostDialogAction
+    <button
       ref={buttonRef}
-      variant="primary"
+      type="button"
+      role="menuitemradio"
+      aria-checked={isChecked}
+      aria-busy={props.isPending || undefined}
+      data-choice-id={props.choice.id}
+      data-choice-kind={props.choice.labelKind}
+      data-current-choice={props.isCurrent ? 'true' : undefined}
+      data-applied-next-turn={props.isAppliedNextTurn ? 'true' : undefined}
+      data-elevated={display.elevated ? 'true' : undefined}
+      data-menu-initial={isChecked ? 'true' : undefined}
+      className="cxr-review-choice"
       disabled={props.disabled}
-      data-session-execution-confirm="true"
-      {...(props.elevated ? { className: 'cxr-review-confirm-elevated', 'data-elevated': 'true' } : {})}
-      onClick={event => props.onConfirm(props.action, event.nativeEvent)}
+      onClick={event => props.onSelect(props.choice, props.action, event.nativeEvent)}
     >
-      {props.label}
-    </HostDialogAction>
+      <HostIcon token={display.iconToken} className="cxr-review-choice-icon" size={16} />
+      <span className="cxr-review-choice-body">
+        <span className="cxr-review-choice-head">
+          <span className="cxr-review-choice-title">{display.title}</span>
+          {props.isAppliedNextTurn
+            ? (
+              <span className="cxr-review-badge" data-tone="success">
+                {props.zh ? '下次生效' : 'Next turn'}
+              </span>
+            )
+            : props.isCurrent
+            ? <span className="cxr-review-badge">{props.zh ? '当前' : 'Current'}</span>
+            : null}
+        </span>
+        <span className="cxr-review-choice-desc">{display.description}</span>
+        <span className="cxr-review-choice-detail">{display.detail}</span>
+      </span>
+      <span className="cxr-review-choice-check" aria-hidden="true">
+        {isChecked
+          ? (
+            <svg width="15" height="15" viewBox="0 0 16 16" fill="none">
+              <path
+                d="M3.25 8.5L6.5 11.5L12.75 4.75"
+                stroke="currentColor"
+                strokeWidth="1.7"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              />
+            </svg>
+          )
+          : null}
+      </span>
+    </button>
   )
 }
 
 /**
- * First-party Host overlay mounted in ManagerApp's DOM for reviewing and confirming
+ * First-party Host anchored menu mounted in ManagerApp's DOM for inspecting and directly setting
  * per-session execution & approval policy changes via signed Host actions.
  */
 export function SessionExecutionReviewDialog(props: {
@@ -86,27 +130,51 @@ export function SessionExecutionReviewDialog(props: {
   const [request, setRequest] = useState<SessionExecutionDialogRequest | undefined>(undefined)
   const [reloadSeq, setReloadSeq] = useState(0)
   const [loadState, setLoadState] = useState<ReviewLoadState>({ kind: 'loading' })
-  const [selectedChoiceId, setSelectedChoiceId] = useState<string | undefined>(undefined)
-  const [submitting, setSubmitting] = useState(false)
+  const [pendingChoiceId, setPendingChoiceId] = useState<string | undefined>(undefined)
   const [outcome, setOutcome] = useState<SubmitOutcome | undefined>(undefined)
   const [handle, setHandle] = useState<object | undefined>(undefined)
   const panelRef = useRef<HTMLDivElement | null>(null)
+  const triggerAnchorRef = useRef<HTMLElement | null>(null)
   const returnFocusRef = useRef<HTMLElement | null>(null)
   const readyRef = useRef<ReadyReview | undefined>(undefined)
   const activeSignalRef = useRef<AbortSignal | undefined>(undefined)
+  const requestRef = useRef<SessionExecutionDialogRequest | undefined>(undefined)
+  const submittingRef = useRef(false)
   const runRef = useRef(props.model.runtimeApprovals)
   runRef.current = props.model.runtimeApprovals
+  requestRef.current = request
+  submittingRef.current = pendingChoiceId !== undefined
 
   useEffect(() => {
-    return registerSessionExecutionReviewOutlet(props.document, nextRequest => {
-      returnFocusRef.current = nextRequest.trigger
-      setRequest(nextRequest)
-      setOutcome(undefined)
-      setSubmitting(false)
-      setSelectedChoiceId(undefined)
-      setLoadState({ kind: 'loading' })
-      setReloadSeq(seq => seq + 1)
-    })
+    return registerSessionExecutionReviewOutlet(
+      props.document,
+      nextRequest => {
+        const current = requestRef.current
+        if (
+          current
+          && current.trigger === nextRequest.trigger
+          && sameSessionRef(current.session, nextRequest.session)
+          && current.observationId === nextRequest.observationId
+        ) {
+          if (!submittingRef.current) {
+            setRequest(undefined)
+            setOutcome(undefined)
+          }
+          return
+        }
+        returnFocusRef.current = nextRequest.trigger
+        triggerAnchorRef.current = nextRequest.trigger
+        setRequest(nextRequest)
+        setOutcome(undefined)
+        setPendingChoiceId(undefined)
+        setLoadState({ kind: 'loading' })
+        setReloadSeq(seq => seq + 1)
+      },
+      (action, handle, event) =>
+        runRef.current
+          ? runRef.current(action, handle, event)
+          : Promise.resolve({ status: 'unavailable' as const }),
+    )
   }, [props.document])
 
   useEffect(() => {
@@ -179,8 +247,6 @@ export function SessionExecutionReviewDialog(props: {
         return
       }
       readyRef.current = review
-      const exactCurrentId = findCurrentExecutionChoiceId(review.current, review.choices)
-      setSelectedChoiceId(exactCurrentId)
       setLoadState({ kind: 'ready', review })
     }).catch(() => {
       if (!controller.signal.aborted) setLoadState({ kind: 'error', status: 'unavailable' })
@@ -200,38 +266,34 @@ export function SessionExecutionReviewDialog(props: {
     () => (readyReview ? findCurrentExecutionChoiceId(readyReview.current, readyReview.choices) : undefined),
     [readyReview],
   )
-  const selectedChoice = useMemo(
-    () => readyReview?.choices.find(choice => choice.id === selectedChoiceId),
-    [readyReview, selectedChoiceId],
-  )
-  const confirmAction = useMemo<SetAction | undefined>(() => {
-    if (!readyReview || !selectedChoice) return undefined
-    return {
-      kind: 'set-session-execution-v1',
-      session: readyReview.session,
-      observationId: readyReview.observationId,
-      choice: selectedChoice.id,
-    }
-  }, [readyReview, selectedChoice])
+  const submitting = pendingChoiceId !== undefined
 
-  const closeDialog = () => {
+  const closeMenu = () => {
     if (submitting) return
     setRequest(undefined)
     setOutcome(undefined)
   }
 
-  const handleConfirm = async (action: SetAction, nativeEvent: Event) => {
+  const handleSelectChoice = async (
+    choice: SessionExecutionChoice,
+    action: SetAction,
+    nativeEvent: Event,
+  ) => {
     const run = runRef.current
     const signal = activeSignalRef.current
-    if (!nativeEvent.isTrusted || !handle || !run || submitting || !selectedChoice || signal?.aborted) return
-    setSubmitting(true)
+    if (!nativeEvent.isTrusted || !handle || !run || submitting || signal?.aborted) return
+    if (choice.id === currentChoiceId && outcome?.kind !== 'applied-for-next-turn') {
+      closeMenu()
+      return
+    }
+    setPendingChoiceId(choice.id)
     setOutcome(undefined)
     try {
       const result = await run(action, handle, nativeEvent)
       if (signal?.aborted) return
       const review = result.status === 'applied' ? result.sessionExecutionReview : undefined
       if (review?.status === 'applied-for-next-turn') {
-        setOutcome({ kind: 'applied-for-next-turn', choice: selectedChoice })
+        setOutcome({ kind: 'applied-for-next-turn', choice })
       } else if (review?.status === 'changed' || review?.status === 'unavailable' || review?.status === 'unconfirmed') {
         setOutcome({ kind: review.status })
       } else {
@@ -240,287 +302,207 @@ export function SessionExecutionReviewDialog(props: {
     } catch {
       if (!signal?.aborted) setOutcome({ kind: 'unconfirmed' })
     } finally {
-      if (!signal?.aborted) setSubmitting(false)
+      if (!signal?.aborted) setPendingChoiceId(undefined)
     }
-  }
-
-  const handleChoicesKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
-    if (!readyReview || readyReview.choices.length === 0) return
-    if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) return
-    const radios = [...event.currentTarget.querySelectorAll<HTMLButtonElement>('[role="radio"]:not(:disabled)')]
-    if (radios.length === 0) return
-    event.preventDefault()
-    const activeIndex = radios.indexOf(props.document.activeElement as HTMLButtonElement)
-    const nextIndex = event.key === 'Home'
-      ? 0
-      : event.key === 'End'
-      ? radios.length - 1
-      : event.key === 'ArrowDown'
-      ? (activeIndex < 0 ? 0 : (activeIndex + 1) % radios.length)
-      : (activeIndex <= 0 ? radios.length - 1 : activeIndex - 1)
-    const nextButton = radios[nextIndex]
-    const nextId = nextButton?.dataset.choiceId
-    if (nextId !== undefined) setSelectedChoiceId(nextId)
-    nextButton?.focus()
   }
 
   const currentFullAccess = isObservedFullAccess(readyReview?.current)
   const profileLabel = readyReview ? executionProfileLabel(readyReview.current, zh) : undefined
-  const selectedIsCurrent = selectedChoice !== undefined && selectedChoice.id === currentChoiceId
   const appliedChoiceDisplay = outcome?.kind === 'applied-for-next-turn'
     ? executionChoiceDisplay(outcome.choice, zh)
     : undefined
 
   return (
-    <HostDialog
+    <HostMenuSurface
       open={request !== undefined}
-      title={zh ? '应如何批准此会话操作？' : "How should this session's actions be approved?"}
-      description={zh
-        ? '由 CordisX Host 直接向当前会话所有者读取并确认执行与审批策略。'
-        : 'CordisX Host reads and confirms execution and approval policies directly with the session owner.'}
-      width="medium"
-      className="cxr-review-dialog"
+      label={zh ? '执行与审批权限' : 'Execution and approval permissions'}
+      anchorRef={triggerAnchorRef}
       returnFocusRef={returnFocusRef}
-      closeOnBackdrop={!submitting}
-      onClose={() => closeDialog()}
+      align="end"
+      className="cxr-review-menu"
+      onClose={() => closeMenu()}
     >
-      <div ref={panelRef} className="cxr-review-panel" data-session-execution-review="true">
-        <div className="cxr-review-scroll">
-          {request && (
-            <div className="cxr-review-identity">
-              <div className="cxr-review-identity-meta">
-                <span>{zh ? '目标会话' : 'Target session'}</span>
-                <code>{readyReview?.session.providerId ?? request.session.providerId}</code>
-                <code>{readyReview?.session.remoteSessionId ?? request.session.remoteSessionId}</code>
-              </div>
-              <span
-                className="cxr-review-badge"
-                data-tone={outcome?.kind === 'applied-for-next-turn'
-                  ? 'success'
-                  : currentFullAccess
-                  ? 'warning'
-                  : undefined}
-              >
-                {outcome?.kind === 'applied-for-next-turn'
-                  ? (zh ? '下次发送生效' : 'Applies next turn')
-                  : (zh ? '当前生效观察' : 'Current observation')}
-              </span>
-            </div>
-          )}
+      <div ref={panelRef} className="cxr-review-panel" data-session-execution-review="true" role="none">
+        <div className="cxr-review-pop-head">
+          <span className="cxr-review-pop-title">
+            {zh ? '执行与审批权限' : 'Execution and approval permissions'}
+          </span>
+          <span
+            className="cxr-review-badge"
+            data-tone={outcome?.kind === 'applied-for-next-turn'
+              ? 'success'
+              : currentFullAccess
+              ? 'warning'
+              : undefined}
+          >
+            {outcome?.kind === 'applied-for-next-turn'
+              ? (zh ? '下次发送生效' : 'Applies next turn')
+              : (zh ? '当前生效观察' : 'Current observation')}
+          </span>
+        </div>
 
-          {loadState.kind === 'loading' && (
-            <p className="cxr-review-status" role="status">
-              {zh ? '正在向会话所有者核验当前权限…' : 'Verifying current permissions with the session owner…'}
-            </p>
-          )}
+        {loadState.kind === 'loading' && (
+          <p className="cxr-review-status" role="status">
+            {zh ? '正在向会话所有者核验当前权限…' : 'Verifying current permissions with the session owner…'}
+          </p>
+        )}
 
-          {loadState.kind === 'error' && (
-            <p className="cxr-review-status" role="alert" data-tone="warning">
-              {loadState.status === 'changed'
-                ? (zh
-                  ? '目标会话或权限观察已变更或过期，未加载可写选项；请重新读取会话后再核对。'
-                  : 'The target session or observation changed or expired. No writable options were loaded; refresh the session first.')
-                : loadState.status === 'unconfirmed'
-                ? (zh
-                  ? '暂时无法确认此会话的当前权限状态。'
-                  : 'Could not confirm the current permission state for this session.')
-                : (zh
-                  ? '当前会话暂不支持权限核验或修改（只读）。'
-                  : 'Permission review or updates are unavailable for this session (read-only).')}
-            </p>
-          )}
+        {loadState.kind === 'error' && (
+          <p className="cxr-review-status" role="alert" data-tone="warning">
+            {loadState.status === 'changed'
+              ? (zh
+                ? '目标会话或权限观察已变更或过期，未加载可写选项；请重新读取会话后再核对。'
+                : 'The target session or observation changed or expired. No writable options were loaded; refresh the session first.')
+              : loadState.status === 'unconfirmed'
+              ? (zh
+                ? '暂时无法确认此会话的当前权限状态。'
+                : 'Could not confirm the current permission state for this session.')
+              : (zh
+                ? '当前会话暂不支持权限核验或修改（只读）。'
+                : 'Permission review or updates are unavailable for this session (read-only).')}
+          </p>
+        )}
 
-          {readyReview && (
-            <>
-              <dl className="cxr-review-facts">
-                <div className="cxr-review-fact">
-                  <dt>{zh ? '执行范围' : 'Execution scope'}</dt>
-                  <dd data-elevated={currentFullAccess ? 'true' : undefined}>
-                    {executionScopeLabel(readyReview.current.scope, zh)}
-                  </dd>
-                </div>
-                <div className="cxr-review-fact">
-                  <dt>{zh ? '审批策略' : 'Approval policy'}</dt>
-                  <dd>{executionApprovalLabel(readyReview.current.approval, zh)}</dd>
-                </div>
-                <div className="cxr-review-fact">
-                  <dt>{zh ? '审批方式' : 'Approval reviewer'}</dt>
-                  <dd data-observed-reviewer={readyReview.current.reviewer ?? 'unobserved'}>
-                    {readyReview.current.reviewer !== undefined
-                      ? executionReviewerLabel(readyReview.current.reviewer, zh)
-                      : (zh ? '未观测' : 'Unobserved')}
-                  </dd>
-                </div>
-                <div className="cxr-review-fact">
-                  <dt>{zh ? '网络策略（当前观测）' : 'Network policy (observed)'}</dt>
-                  <dd
-                    data-observed-network={readyReview.current.networkAccess === undefined
-                      ? 'unobserved'
-                      : String(readyReview.current.networkAccess)}
-                  >
-                    {executionNetworkLabel(readyReview.current.networkAccess, zh)}
-                  </dd>
-                </div>
-                {profileLabel !== undefined && (
-                  <div className="cxr-review-fact">
-                    <dt>{zh ? '配置文件' : 'Profile'}</dt>
-                    <dd>{profileLabel}</dd>
-                  </div>
-                )}
-                <div className="cxr-review-fact">
-                  <dt>{zh ? '生效时机' : 'Effect timing'}</dt>
-                  <dd>
-                    {outcome?.kind === 'applied-for-next-turn'
-                      ? (zh ? '新配置将在下次发送生效' : 'Updated setting applies on next turn')
-                      : readyReview.choices.length > 0
-                      ? (zh ? '确认修改后将于下次发送生效' : 'Confirmed changes apply on next turn')
-                      : (zh ? '只读观察（当前会话不可更改）' : 'Read-only observation (not editable here)')}
-                  </dd>
-                </div>
-              </dl>
-
-              {readyReview.choices.length > 0
-                ? (
-                  <>
-                    {currentChoiceId === undefined && (
-                      <p className="cxr-review-note" role="status" data-choice-unmatched="true">
-                        {zh
-                          ? '当前会话配置未与下列选项建立确切回读匹配；如需更改，请主动选择目标档位并确认。'
-                          : 'Current session policy has no exact matched preset; choose a target option below to apply on next turn.'}
-                      </p>
-                    )}
-                    <div
-                      className="cxr-review-choices"
-                      role="radiogroup"
-                      aria-label={zh ? '可选执行与审批档位' : 'Available execution and approval modes'}
-                      onKeyDown={handleChoicesKeyDown}
-                    >
-                      {readyReview.choices.map((choice, index) => {
-                        const display = executionChoiceDisplay(choice, zh)
-                        const isChecked = selectedChoiceId === choice.id
-                        const isCurrent = currentChoiceId === choice.id
-                        return (
-                          <button
-                            key={choice.id}
-                            type="button"
-                            role="radio"
-                            tabIndex={isChecked || (selectedChoiceId === undefined && index === 0) ? 0 : -1}
-                            aria-checked={isChecked}
-                            data-choice-id={choice.id}
-                            data-choice-kind={choice.labelKind}
-                            data-current-choice={isCurrent ? 'true' : undefined}
-                            data-elevated={display.elevated ? 'true' : undefined}
-                            className="cxr-review-choice"
-                            disabled={submitting}
-                            onClick={() => {
-                              setSelectedChoiceId(choice.id)
-                              setOutcome(undefined)
-                            }}
-                          >
-                            <HostIcon token={display.iconToken} className="cxr-review-choice-icon" size={18} />
-                            <span className="cxr-review-choice-body">
-                              <span className="cxr-review-choice-head">
-                                <span className="cxr-review-choice-title">{display.title}</span>
-                                {isCurrent && <span className="cxr-review-badge">{zh ? '当前' : 'Current'}</span>}
-                              </span>
-                              <span className="cxr-review-choice-desc">{display.description}</span>
-                              <span className="cxr-review-choice-detail">{display.detail}</span>
-                            </span>
-                            <span className="cxr-review-choice-check" aria-hidden="true">
-                              {isChecked
-                                ? (
-                                  <svg width="16" height="16" viewBox="0 0 16 16" fill="none">
-                                    <path
-                                      d="M3.25 8.5L6.5 11.5L12.75 4.75"
-                                      stroke="currentColor"
-                                      strokeWidth="1.7"
-                                      strokeLinecap="round"
-                                      strokeLinejoin="round"
-                                    />
-                                  </svg>
-                                )
-                                : null}
-                            </span>
-                          </button>
-                        )
-                      })}
-                    </div>
-                  </>
-                )
-                : (
-                  <p className="cxr-review-status" role="status">
+        {readyReview && (
+          readyReview.choices.length > 0
+            ? (
+              <div className="cxr-review-choices" role="none">
+                {currentChoiceId === undefined && (
+                  <p className="cxr-review-note" role="status" data-choice-unmatched="true">
                     {zh
-                      ? '当前会话所有者未提供可写权限选项（例如 SSH 远端或只读会话），此处仅展示只读观察结果。'
-                      : 'The session owner provides no writable permission modes for this session (for example, SSH or read-only sessions). Showing read-only observation only.'}
+                      ? '当前会话配置未与下列选项建立确切回读匹配；选择目标档位后将于下次发送生效。'
+                      : 'Current session policy has no exact matched preset; select an option below to apply on next turn.'}
                   </p>
                 )}
-            </>
-          )}
+                {readyReview.choices.map(choice => {
+                  const action: SetAction = {
+                    kind: 'set-session-execution-v1',
+                    session: readyReview.session,
+                    observationId: readyReview.observationId,
+                    choice: choice.id,
+                  }
+                  return (
+                    <ChoiceActionButton
+                      key={choice.id}
+                      handle={handle}
+                      action={action}
+                      choice={choice}
+                      zh={zh}
+                      isCurrent={currentChoiceId === choice.id}
+                      isPending={pendingChoiceId === choice.id}
+                      isAppliedNextTurn={outcome?.kind === 'applied-for-next-turn'
+                        && outcome.choice.id === choice.id}
+                      disabled={submitting || !handle}
+                      onSelect={(picked, nextAction, nativeEvent) =>
+                        void handleSelectChoice(picked, nextAction, nativeEvent)}
+                    />
+                  )
+                })}
+              </div>
+            )
+            : (
+              <>
+                <dl className="cxr-review-facts">
+              <div className="cxr-review-fact">
+                <dt>{zh ? '执行范围' : 'Execution scope'}</dt>
+                <dd data-elevated={currentFullAccess ? 'true' : undefined}>
+                  {executionScopeLabel(readyReview.current.scope, zh)}
+                </dd>
+              </div>
+              <div className="cxr-review-fact">
+                <dt>{zh ? '审批策略' : 'Approval policy'}</dt>
+                <dd>{executionApprovalLabel(readyReview.current.approval, zh)}</dd>
+              </div>
+              <div className="cxr-review-fact">
+                <dt>{zh ? '审批方式' : 'Approval reviewer'}</dt>
+                <dd data-observed-reviewer={readyReview.current.reviewer ?? 'unobserved'}>
+                  {readyReview.current.reviewer !== undefined
+                    ? executionReviewerLabel(readyReview.current.reviewer, zh)
+                    : (zh ? '未观测' : 'Unobserved')}
+                </dd>
+              </div>
+              <div className="cxr-review-fact">
+                <dt>{zh ? '网络策略（当前观测）' : 'Network policy (observed)'}</dt>
+                <dd
+                  data-observed-network={readyReview.current.networkAccess === undefined
+                    ? 'unobserved'
+                    : String(readyReview.current.networkAccess)}
+                >
+                  {executionNetworkLabel(readyReview.current.networkAccess, zh)}
+                </dd>
+              </div>
+              {profileLabel !== undefined && (
+                <div className="cxr-review-fact">
+                  <dt>{zh ? '配置文件' : 'Profile'}</dt>
+                  <dd>{profileLabel}</dd>
+                </div>
+              )}
+              <div className="cxr-review-fact">
+                <dt>{zh ? '生效时机' : 'Effect timing'}</dt>
+                <dd>
+                  {outcome?.kind === 'applied-for-next-turn'
+                    ? (zh ? '新配置将在下次发送生效' : 'Updated setting applies on next turn')
+                    : readyReview.choices.length > 0
+                    ? (zh ? '选择新档位后将于下次发送生效' : 'Selected option applies on next turn')
+                    : (zh ? '只读观察（当前会话不可更改）' : 'Read-only observation (not editable here)')}
+                </dd>
+              </div>
+            </dl>
 
-          {outcome?.kind === 'applied-for-next-turn' && appliedChoiceDisplay && (
-            <p className="cxr-review-status" role="status" data-tone="success">
-              {zh
-                ? `已确认「${appliedChoiceDisplay.title}」，将在该会话下次发送时生效。`
-                : `Confirmed "${appliedChoiceDisplay.title}". It will take effect on the next turn in this session.`}
-            </p>
-          )}
-          {outcome && outcome.kind !== 'applied-for-next-turn' && (
-            <p className="cxr-review-status" role="alert" data-tone="warning">
-              {outcome.kind === 'changed'
-                ? (zh
-                  ? '会话权限观察已过期或发生变更，已保留原显示且未应用新配置；请重新读取后再确认。'
-                  : 'The permission observation expired or changed. Original display preserved without applying; refresh and review again.')
-                : outcome.kind === 'unavailable'
-                ? (zh
-                  ? '当前会话不支持修改此项权限，已保留原显示。'
-                  : 'Permission updates are unavailable for this session. Original display preserved.')
-                : (zh
-                  ? '未能确认权限修改结果，已保留原显示且不会自动重试；请核对原生会话状态。'
-                  : 'Could not confirm the permission update. Original display preserved without automatic retry; check the native session.')}
-            </p>
-          )}
+                <p className="cxr-review-status" role="status">
+                  {zh
+                    ? '当前会话所有者未提供可写权限选项（例如 SSH 远端或只读会话），此处仅展示只读观察结果。'
+                    : 'The session owner provides no writable permission modes for this session (for example, SSH or read-only sessions). Showing read-only observation only.'}
+                </p>
+              </>
+            )
+        )}
 
-          <p className="cxr-review-note">
-            {zh
-              ? '审批策略与执行范围独立生效；「不询问」不会扩大执行范围。此处更改仅作用于当前会话的权限配置，不授权跨运行时接续。'
-              : 'Approval policy is separate from execution scope; never asking does not grant full access. This confirmation applies only to execution permissions, never cross-runtime continuation.'}
+        {submitting && (
+          <p className="cxr-review-status" role="status">
+            {zh ? '正在应用权限设置…' : 'Applying permission setting…'}
           </p>
-        </div>
+        )}
 
-        <div className="cxhd-actions">
-          {(loadState.kind === 'error' || outcome?.kind === 'changed' || outcome?.kind === 'unconfirmed') && (
-            <HostDialogAction
-              variant="secondary"
-              disabled={submitting}
-              onClick={() => {
-                setOutcome(undefined)
-                setReloadSeq(seq => seq + 1)
-              }}
-            >
-              {zh ? '重新读取' : 'Refresh'}
-            </HostDialogAction>
-          )}
-          <HostDialogAction variant="secondary" disabled={submitting} onClick={() => closeDialog()}>
-            {outcome?.kind === 'applied-for-next-turn'
-              ? (zh ? '完成' : 'Done')
-              : (zh ? '关闭' : 'Close')}
-          </HostDialogAction>
-          {readyReview && handle && confirmAction && selectedChoice && readyReview.choices.length > 0 && (
-            <ConfirmExecutionButton
-              handle={handle}
-              action={confirmAction}
-              disabled={submitting || selectedIsCurrent || outcome?.kind === 'applied-for-next-turn'}
-              elevated={selectedChoice.scope === 'full-access'}
-              label={submitting
-                ? (zh ? '正在确认…' : 'Confirming…')
-                : selectedChoice.scope === 'full-access'
-                ? (zh ? '确认授予完全访问权限' : 'Confirm full access')
-                : (zh ? '确认并用于下次发送' : 'Apply for next turn')}
-              onConfirm={(action, event) => void handleConfirm(action, event)}
-            />
-          )}
-        </div>
+        {outcome?.kind === 'applied-for-next-turn' && appliedChoiceDisplay && (
+          <p className="cxr-review-status" role="status" data-tone="success">
+            {zh
+              ? `已设置「${appliedChoiceDisplay.title}」，将在该会话下次发送时生效。`
+              : `Set "${appliedChoiceDisplay.title}". It will take effect on the next turn in this session.`}
+          </p>
+        )}
+        {outcome && outcome.kind !== 'applied-for-next-turn' && (
+          <p className="cxr-review-status" role="alert" data-tone="warning">
+            {outcome.kind === 'changed'
+              ? (zh
+                ? '会话权限观察已过期或发生变更，已保留原显示且未应用新配置；请重新读取。'
+                : 'The permission observation expired or changed. Original display preserved without applying; refresh to retry.')
+              : outcome.kind === 'unavailable'
+              ? (zh
+                ? '当前会话不支持修改此项权限，已保留原显示。'
+                : 'Permission updates are unavailable for this session. Original display preserved.')
+              : (zh
+                ? '未能确认权限修改结果，已保留原显示且不会自动重试；请核对原生会话状态。'
+                : 'Could not confirm the permission update. Original display preserved without automatic retry; check the native session.')}
+          </p>
+        )}
+
+        {(loadState.kind === 'error' || outcome?.kind === 'changed' || outcome?.kind === 'unconfirmed') && (
+          <button
+            type="button"
+            role="menuitem"
+            className="cxr-exec-policy-action"
+            data-session-execution-refresh="true"
+            disabled={submitting}
+            onClick={() => {
+              setOutcome(undefined)
+              setReloadSeq(seq => seq + 1)
+            }}
+          >
+            {zh ? '重新读取' : 'Refresh'}
+          </button>
+        )}
       </div>
-    </HostDialog>
+    </HostMenuSurface>
   )
 }

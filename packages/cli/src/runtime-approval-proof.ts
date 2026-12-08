@@ -21,7 +21,10 @@ export function normalizeRuntimeApprovalAction(value: unknown): RuntimeApprovalA
   if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('approval-proof-invalid')
   const item = value as Record<string, unknown>
   if (item.kind === 'start-session-continuation-v1') return normalizePlatformContinuationReview(item)
-  if (item.kind === 'get-session-execution-v1' || item.kind === 'set-session-execution-v1') {
+  if (
+    item.kind === 'get-session-execution-v1' || item.kind === 'set-session-execution-v1'
+    || item.kind === 'recover-session-execution-v1'
+  ) {
     return normalizeSessionExecutionReview(item)
   }
   if (item.kind === 'list' && Object.keys(item).length === 1) return { kind: 'list' }
@@ -86,6 +89,7 @@ export function runtimeApprovalProofBytes(value: unknown, target: 'standalone' |
   const domain = proof.action.kind === 'start-session-continuation-v1'
     ? 'session-continuation-review'
     : proof.action.kind === 'get-session-execution-v1' || proof.action.kind === 'set-session-execution-v1'
+        || proof.action.kind === 'recover-session-execution-v1'
     ? 'session-execution-review'
     : 'runtime-approval'
   return new TextEncoder().encode(`cordisx.${domain}-proof/v1\n${JSON.stringify(proof)}`)

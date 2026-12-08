@@ -253,6 +253,11 @@ export interface CordisXSessionSummary {
 export interface CordisXTaskContentItem {
   readonly activity?: import('@cordisx/protocol/platform-history-activity/v1').PlatformHistoryActivityV1
   readonly attachmentSummary?: import('@cordisx/protocol/platform-history-activity/v1').PlatformImageAttachmentSummaryV1
+  readonly inputAssociation?: {
+    readonly contract: 'cordisx.platform-history-input-association/v1'
+    readonly schemaVersion: 1
+    readonly inputId: string
+  }
   readonly id: string
   readonly kind: 'user-message' | 'assistant-message' | 'reasoning' | 'tool' | 'unknown'
   readonly text?: string
@@ -358,6 +363,7 @@ export type CordisXTurnControlInput =
     readonly session: CordisXPlatformSessionRef
     readonly turnId?: string
     readonly message: string
+    readonly files?: import('@cordisx/protocol/platform-turn-files/v1').PlatformTurnFilesV1
   }
   | { readonly action: 'interrupt'; readonly session: CordisXPlatformSessionRef; readonly turnId?: string }
 
@@ -369,7 +375,11 @@ export interface CordisXTurnControlOutcome {
   readonly turnId?: string
 }
 
+export type { CordisXDraftFileMetadata, CordisXDraftFileResult, CordisXDraftFileScope, CordisXPlatformDraftFiles } from './platform-draft-files.js'
+
 export interface CordisXPlatform {
+  /** Omitted by Hosts that do not provide owner-scoped durable draft files. */
+  readonly draftFiles?: import('./platform-draft-files.js').CordisXPlatformDraftFiles | undefined
   status(): CordisXPlatformAdapterStatus
   readonly models: {
     list(input?: CordisXModelsListInput): Promise<CordisXPlatformResult<CordisXModelPage>>
@@ -390,7 +400,15 @@ export interface CordisXPlatform {
       input: CordisXTurnSubmitInput & Required<Pick<CordisXTurnSubmitInput, 'files'>>,
     ): Promise<CordisXPlatformResult<CordisXTurnStart>>
     submit(input: Omit<CordisXTurnSubmitInput, 'files'>): Promise<CordisXPlatformResult<CordisXTurnStart>>
-    control(input: CordisXTurnControlInput): Promise<CordisXPlatformResult<CordisXTurnControlOutcome>>
+    steerWithFiles?(input: {
+      readonly session: CordisXPlatformSessionRef
+      readonly turnId: string
+      readonly message: string
+      readonly files: import('@cordisx/protocol/platform-turn-files/v1').PlatformTurnFilesV1
+    }): Promise<CordisXPlatformResult<CordisXTurnControlOutcome>>
+    control(
+      input: CordisXTurnControlInput & { readonly files?: never },
+    ): Promise<CordisXPlatformResult<CordisXTurnControlOutcome>>
   }
 }
 

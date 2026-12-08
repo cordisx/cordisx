@@ -79,7 +79,24 @@ export function prepareContinuationObservation(
           )
         }
         return { requestId, ok: true, value: result }
-      } catch {
+      } catch (error) {
+        const safeReasons = new Set([
+          'CONTINUATION_PLUGIN_UNAVAILABLE',
+          'CONTINUATION_ARTIFACT_CHANGED',
+          'CONTINUATION_SOURCE_READ_UNAVAILABLE',
+          'CONTINUATION_UNAVAILABLE',
+          'CONTINUATION_PLUGIN_CHANGED',
+          ...['READ', 'CONTROL'].flatMap(operation =>
+            ['DECLARATION', 'POLICY', 'STALE', 'GRANT', 'ERROR'].map(reason =>
+              `CONTINUATION_SOURCE_${operation}_${reason}`
+            )
+          ),
+        ])
+        const reason = error instanceof Error && safeReasons.has(error.message)
+          ? error.message
+          : error instanceof Error && 'code' in error && error.code === 'ENOENT'
+          ? 'MISSING_RESOURCE'
+          : 'OTHER'
         return {
           requestId,
           ok: true,
@@ -87,7 +104,7 @@ export function prepareContinuationObservation(
             ok: false,
             error: {
               code: 'adapter-unavailable',
-              message: 'The current plugin, source permission or continuation owner is unavailable.',
+              message: `The current plugin, source permission or continuation owner is unavailable. (${reason})`,
             },
           },
         }

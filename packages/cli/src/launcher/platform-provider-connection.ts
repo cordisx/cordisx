@@ -280,6 +280,7 @@ export function providerConnection(input: {
     },
     controlTurn: async (request, beforeEffect) => {
       if (request.action === 'answer-question-v1') return unsupported('turns.control')
+      if (request.action === 'steer' && request.files) return unsupported('turns.control')
       if (!supports('turns.control')) return unsupported('turns.control')
       try {
         if (beforeEffect && !beforeEffect()) {

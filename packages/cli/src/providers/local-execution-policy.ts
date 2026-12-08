@@ -143,7 +143,8 @@ export class LocalExecutionPolicy {
     const observed = this.observations.get(thread.id)
     return observed?.policy && observed.cwd === thread.cwd && observed.model === thread.model
       ? {
-        executionPolicy: reviewable && observed.sequence <= readStarted && record(thread.status)?.type === 'idle'
+        executionPolicy: reviewable && observed.sequence <= readStarted
+            && ['idle', 'active'].includes(String(record(thread.status)?.type))
           ? { ...observed.policy, review: { observationId: observed.id } }
           : observed.policy,
       }

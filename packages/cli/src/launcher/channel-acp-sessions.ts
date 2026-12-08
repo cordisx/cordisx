@@ -2,6 +2,7 @@ import { observedAcpSourceRoute } from './platform-acp-source-fence.js'
 import { createHash, randomUUID } from 'node:crypto'
 import { mergeHomeEnvironment } from '../config/home-config-environment.js'
 import { DEFAULT_RUNTIME_VARIABLE } from '../config/default-runtime.js'
+import { diagnostic, diagnosticError, diagnosticRef } from '../diagnostics/context.js'
 import { prepareSharedTerminalService } from '../cli/terminal-shared-service.js'
 import type { HomeConfig } from '../config/home-config.js'
 import { ChannelAcpApprovals } from './channel-acp-approvals.js'
@@ -16,6 +17,40 @@ import type { ChannelMemoryModelConnection } from './channel-user-memory-model.j
 import { startChannelAcpScopedMcp } from './channel-acp-scoped-mcp.js'
 import { AGY_NATIVE_PROVIDER, agyNativeEnvironment } from './channel-agy-native.js'
 export { channelAcpScopedToolAuthority } from './channel-acp-scoped-mcp.js'
+
+type PreparationPhase = 'reservation' | 'route' | 'initialize' | 'session-new' | 'save'
+const PREPARATION_ERRORS = new Set([
+  'EXTERNAL_AUTHORITY_CHANGED',
+  'EXTERNAL_OPERATION_ALREADY_RESERVED',
+  'EXTERNAL_EFFECT_UNCERTAIN',
+  'CONTINUATION_HISTORY_UNAVAILABLE',
+  'CONTINUATION_RECEIVER_CHANGED',
+  'MODEL_SERVICE_UNAVAILABLE',
+  'CLAUDE_ACP_ADAPTER_UNAVAILABLE',
+  'CLAUDE_ACP_ADAPTER_UNSUPPORTED',
+  'CLAUDE_ACP_MANAGED_POLICY_UNAVAILABLE',
+  'CLAUDE_ACP_MANAGED_POLICY_CONFLICT',
+  'CLAUDE_ACP_ROUTE_READBACK_MISMATCH',
+  'CONTINUATION_POLICY_UNVERIFIED',
+  'ACP_MODEL_NOT_ADVERTISED',
+  'ACP_MODEL_READBACK_UNAVAILABLE',
+  'ACP_MCP_RESERVED_NAME',
+  'ACP_FRAME_TOO_LARGE',
+  'ACP_RUNTIME_START_FAILED',
+  'ACP_RUNTIME_FAILED',
+  'ACP_RUNTIME_EXITED',
+  'ACP_VERSION_UNSUPPORTED',
+  'ACP_REQUEST_TIMEOUT',
+  'AGY_ACP_UNAVAILABLE',
+  'DSH_ACP_UNAVAILABLE',
+])
+
+function preparationError(error: unknown): string {
+  try {
+    if (error instanceof Error && PREPARATION_ERRORS.has(error.message)) return error.message
+  } catch { /* Unknown thrown values must not affect preparation. */ }
+  return diagnosticError(error).errorCode
+}
 
 interface ActiveTurn {
   readonly id: string
@@ -177,6 +212,13 @@ export class ChannelAcpSessions {
     }
     this.claims.add(id)
     let reserved = false, entry: ActiveSession | undefined
+    let phase: PreparationPhase = 'reservation'
+    const operationRef = diagnosticRef(input.operationId)
+    const progress = (next: PreparationPhase) => {
+      phase = next
+      diagnostic({ event: 'acp-continuation-preparation', operationRef, phase, outcome: 'started' })
+    }
+    progress(phase)
     try {
       await this.input.store.mutate(state => {
         if (!input.current(state) || input.signal.aborted) throw new Error('EXTERNAL_AUTHORITY_CHANGED')
@@ -188,8 +230,10 @@ export class ChannelAcpSessions {
         state.externalSessions[id] = session
       })
       reserved = true
-      entry = await this.worker(id, session, undefined, input.allowed, 'EXTERNAL_AUTHORITY_CHANGED')
+      progress('route')
+      entry = await this.worker(id, session, undefined, input.allowed, 'EXTERNAL_AUTHORITY_CHANGED', progress)
       if (input.signal.aborted || !await input.allowed()) throw new Error('EXTERNAL_EFFECT_UNCERTAIN')
+      progress('save')
       await this.input.store.mutate(state => {
         const current = state.externalSessions?.[id]
         if (!input.current(state) || !current || current.state !== 'creating') {
@@ -198,8 +242,16 @@ export class ChannelAcpSessions {
         current.nativeId = entry!.nativeId
         current.state = 'ready'
       })
+      diagnostic({ event: 'acp-continuation-preparation', operationRef, phase, outcome: 'prepared' })
       return { state: 'prepared', sessionId: id }
-    } catch {
+    } catch (error) {
+      diagnostic({
+        event: 'acp-continuation-preparation',
+        operationRef,
+        phase,
+        outcome: reserved ? 'unknown' : 'failed',
+        errorCode: preparationError(error),
+      })
       if (reserved) {
         await this.input.store.mutate(state => {
           const current = state.externalSessions?.[id]
@@ -383,6 +435,7 @@ export class ChannelAcpSessions {
     previousSelection?: { readonly providerId: string; readonly model: string },
     beforeResume?: () => Promise<boolean>,
     rejectionCode = 'EXTERNAL_SELECTION_REJECTED',
+    preparationProgress?: (phase: PreparationPhase) => void,
   ): Promise<ActiveSession> {
     const guard = async (code = rejectionCode) => {
       if (beforeResume && !await beforeResume()) throw new Error(code)
@@ -513,6 +566,7 @@ export class ChannelAcpSessions {
           }
           : {}),
         cwd: session.cwd,
+        ...(preparationProgress ? { preparationProgress } : {}),
         env: this.input.env,
         ...(session.runtime === 'agy' && (session.agyAppDataDir ?? this.input.agyAppDataDir)
           ? { agyAppDataDir: session.agyAppDataDir ?? this.input.agyAppDataDir }
@@ -555,6 +609,7 @@ export class ChannelAcpSessions {
         },
       })
       await guard()
+      preparationProgress?.('session-new')
       if (session.nativeId) await instance.resume(session.cwd, session.nativeId)
       const nativeId = session.nativeId ?? await instance.create(session.cwd)
       await guard('EXTERNAL_EFFECT_UNCERTAIN')
@@ -610,6 +665,8 @@ export class ChannelAcpSessions {
     readonly recordInput?: string
     readonly beforeEffect?: () => Promise<boolean>
     readonly images?: readonly { readonly type: 'image'; readonly data: string; readonly mimeType: string }[]
+    /** A user explicitly submitted images; let the ACP runtime report unsupported inputs. */
+    readonly attemptImages?: true
     readonly signal?: AbortSignal
     readonly beforePrompt?: () => Promise<ChannelExternalAuthority | undefined>
     /** Check the caller's live authorization immediately before invoking the native runtime. */
@@ -670,7 +727,7 @@ export class ChannelAcpSessions {
           : undefined,
         'EXTERNAL_AUTHORITY_CHANGED',
       )
-      if (input.images?.length && !entry.worker.supportsImageInput()) {
+      if (input.images?.length && !input.attemptImages && !entry.worker.supportsImageInput()) {
         throw new Error('EXTERNAL_IMAGE_INPUT_UNAVAILABLE')
       }
       if (creationStarted) {

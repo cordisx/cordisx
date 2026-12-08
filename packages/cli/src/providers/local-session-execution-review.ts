@@ -7,6 +7,8 @@ import type { LocalExecutionPolicy } from './local-execution-policy.js'
 import type { CodexAppServerRpc } from './codex-app-server.js'
 import { HeadlessSettingsObserver } from '../launcher/headless-settings-observer.js'
 
+type ObservedAction = Exclude<SessionExecutionReviewAction, { readonly kind: 'recover-session-execution-v1' }>
+
 type Offer = {
   readonly actorId: string
   readonly option: NativeExecutionChoice
@@ -40,7 +42,7 @@ export class LocalSessionExecutionReview {
   }
 
   async run(
-    action: SessionExecutionReviewAction,
+    action: ObservedAction,
     current: () => boolean,
     actor: AbortSignal,
     read: () => Promise<CordisXPlatformResult<CordisXSessionProjection>>,
@@ -69,7 +71,7 @@ export class LocalSessionExecutionReview {
   }
 
   private async dispatch(
-    action: SessionExecutionReviewAction,
+    action: ObservedAction,
     current: () => boolean,
     actor: AbortSignal,
     read: () => Promise<CordisXPlatformResult<CordisXSessionProjection>>,
@@ -84,7 +86,7 @@ export class LocalSessionExecutionReview {
       !session.ok || !active() || session.value.ref.providerId !== action.session.providerId
       || session.value.ref.remoteSessionId !== threadId || session.value.state !== 'active'
       || session.value.connectionState === 'resume-required'
-      || session.value.turns.some(t => t.state === 'in-progress' || t.state === 'unknown')
+      || session.value.turns.some(t => t.state === 'unknown')
       || session.value.executionPolicy?.review?.observationId !== action.observationId
     ) return { status: 'changed' }
     const selected = action.kind === 'set-session-execution-v1' ? this.offers.get(action.choice) : undefined

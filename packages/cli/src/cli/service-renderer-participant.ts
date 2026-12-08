@@ -107,6 +107,10 @@ export class ServiceRendererParticipants {
       snapshotItem?: CordisXPluginActivationItemV1,
     ) => { readonly source: string; readonly digest: string },
     dynamicManagedServiceUI = false,
+    developmentOverride?: {
+      readonly owner: CordisXPluginActivationItemV1
+      readonly renderer: CordisXPluginActivationItemV1
+    },
   ): void {
     const entry = this.entries.get(rendererId)
     if (
@@ -121,6 +125,7 @@ export class ServiceRendererParticipants {
         renderer: projected,
         rendererId,
         dynamicManagedServiceUI,
+        ...(developmentOverride === undefined ? {} : { developmentOverride }),
         current: () => !this.closed && !this.fenced && this.entries.get(rendererId) === entry && !entry.peer.closed,
         resolve,
       })

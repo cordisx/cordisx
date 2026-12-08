@@ -95,6 +95,8 @@ function fixture() {
     record,
     sourcePolicy,
     action,
+    evidence,
+    manifest,
     selection,
     grants,
     start,
@@ -104,6 +106,42 @@ function fixture() {
   }
 }
 describe('reviewed Web continuation principal and exact policy lifecycle', () => {
+  it('uses the current owner-verified development build for continuation without weakening identity checks', async () => {
+    const f = fixture()
+    const loadPackage = vi.fn(async () => { throw new Error('development build is not a staged package') })
+    f.config.loadPackage = loadPackage as never
+    const build = {
+      identitySource: f.evidence.ownerIdentity.source,
+      digest: f.evidence.digest,
+      id: 'demo',
+      version: f.evidence.artifact.version,
+      manifest: f.manifest,
+    }
+    const permission = (f.config.bootstrap as any).permissionAccess
+    const development = {
+      owner: { acceptsContext: () => true, isCurrent: () => true },
+      candidate: { build, generation: f.evidence.moduleGeneration },
+      dataSource: 'https://example.test/installed',
+    }
+    permission.evidence = () => ({ ...f.evidence, development })
+    const access = await webContinuationAccess(f.config, f.context, 'demo', f.selection, { reviewed: f.action })
+    expect(await access.allowsTarget('/fixture')).toBe(true)
+    expect(loadPackage).not.toHaveBeenCalled()
+    f.setPolicies([{
+      ...f.sourcePolicy,
+      key: { ...f.sourcePolicy.key, identity: { ...f.sourcePolicy.key.identity, source: development.dataSource } },
+      policy: 'deny-persistent',
+    }])
+    await expect(webContinuationAccess(f.config, f.context, 'demo', f.selection, { reviewed: f.action })).rejects
+      .toThrow('CONTINUATION_SOURCE_READ_GRANT')
+    f.setPolicies([])
+    permission.evidence = () => ({
+      ...f.evidence,
+      development: { ...development, candidate: { ...development.candidate, build: { ...build, identitySource: 'other' } } },
+    })
+    await expect(webContinuationAccess(f.config, f.context, 'demo', f.selection, { reviewed: f.action }))
+      .rejects.toThrow('CONTINUATION_ARTIFACT_CHANGED')
+  })
   it('requires a real source-read grant before inspecting history; one use cannot be replayed', async () => {
     const f = fixture()
     const preview = () => webContinuationAccess(f.config, f.context, 'demo', f.selection, { readGrant: 'read-1' })
@@ -115,7 +153,7 @@ describe('reviewed Web continuation principal and exact policy lifecycle', () =>
       current: () => true,
     })
     const access = await preview()
-    expect(access.allowsTarget('/fixture')).toBe(true)
+    expect(await access.allowsTarget('/fixture')).toBe(true)
     await expect(preview()).rejects.toThrow('SOURCE_READ')
     const unrelated = f.record('read', { session: { providerId: 'codex', remoteSessionId: 'other' } })
     f.grants.invalidateForPolicyMutation([unrelated])
@@ -148,7 +186,7 @@ describe('reviewed Web continuation principal and exact policy lifecycle', () =>
     const target = f.record('create', { model: f.selection.target, cwd: '/fixture' })
     f.setPolicies([{ ...target, policy: 'deny-persistent' }])
     const access = await webContinuationAccess(f.config, f.context, 'demo', f.selection, { reviewed: f.action })
-    expect(access.allowsTarget('/fixture')).toBe(false)
+    expect(await access.allowsTarget('/fixture')).toBe(false)
     f.setPolicies([{ ...f.sourcePolicy, policy: 'deny-persistent' }])
     await expect(webContinuationAccess(f.config, f.context, 'demo', f.selection, { reviewed: f.action })).rejects
       .toThrow()

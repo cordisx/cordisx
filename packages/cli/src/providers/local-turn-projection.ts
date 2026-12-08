@@ -94,6 +94,9 @@ export function projectItem(value: unknown, fallback: number): CordisXTaskConten
   switch (item?.type) {
     case 'userMessage': {
       const text = textFromUserInput(item.content)
+      const clientId = typeof item.clientId === 'string' && /^[A-Za-z0-9._:-]{1,160}$/u.test(item.clientId)
+        ? item.clientId
+        : undefined
       const images = Array.isArray(item.content)
         ? item.content.filter(entry => {
           const type = object(entry)?.type
@@ -104,6 +107,15 @@ export function projectItem(value: unknown, fallback: number): CordisXTaskConten
         id,
         kind: 'user-message',
         ...(text === undefined ? {} : { text }),
+        ...(clientId
+          ? {
+            inputAssociation: {
+              contract: 'cordisx.platform-history-input-association/v1' as const,
+              schemaVersion: 1 as const,
+              inputId: clientId,
+            },
+          }
+          : {}),
         ...(images ? { attachmentSummary: { images } } : {}),
       }
     }

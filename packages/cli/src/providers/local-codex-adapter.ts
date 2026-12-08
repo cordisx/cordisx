@@ -1,6 +1,7 @@
 import { diagnostic, failure } from './local-provider-diagnostic.js'
 import { LocalHistoryActivity } from './local-history-activity.js'
 import { prepareFileTurn } from './local-turn-files.js'
+import { acceptedInput } from './local-input-receipt.js'
 import { LocalSessionExecutionReview } from './local-session-execution-review.js'
 import type { SessionExecutionReviewAction } from '../session-execution-review.js'
 import {
@@ -11,6 +12,7 @@ import {
 } from './local-session-summary.js'
 import { isRenameSession } from '../platform-session-actions.js'
 import { LocalExecutionPolicy } from './local-execution-policy.js'
+import { recoverLocalExecutionPolicy } from './local-execution-policy-recovery.js'
 import { LocalUserQuestions } from './local-user-questions.js'
 import { validQuestionAnswer } from '../platform-question.js'
 import { existingSessions, SessionMcpPolicies } from './local-session-mcp-policy.js'
@@ -31,7 +33,6 @@ import { SessionModelIndex } from './session-model-index.js'
 import { projectTurns } from './local-turn-projection.js'
 import type {
   CordisXModelDescriptor,
-  CordisXPlatformInputReceiptV1,
   CordisXPlatformResult,
   CordisXPlatformSessionRef,
   CordisXSessionProjection,
@@ -81,26 +82,9 @@ function object(value: unknown): Record<string, unknown> | undefined {
     : undefined
 }
 
-function acceptedInput(
-  session: CordisXPlatformSessionRef,
-  turnId: string,
-  action: 'submit' | 'steer',
-  inputId: string,
-): CordisXPlatformInputReceiptV1 {
-  // Legacy turn history assigns independent item IDs. The native RPC only proves acceptance.
-  return {
-    contract: 'cordisx.platform-input-receipt/v1',
-    schemaVersion: 1,
-    session,
-    turnId,
-    action,
-    inputId,
-    status: 'accepted',
-  }
-}
-
 export class LocalCodexProviderAdapter implements ProviderConnection {
   readonly acceptsTurnFiles = true
+  readonly acceptsSteerFiles = true
   readonly providerId: string
   readonly generation: string
   private readonly speed = new SessionSpeedObservations()
@@ -195,6 +179,7 @@ export class LocalCodexProviderAdapter implements ProviderConnection {
             'turn-input-files/v1',
             // This denotes transport support only; the selected model may still reject the image.
             'turn-input-images-attempt/v1',
+            'turn-steer-files/v1',
             ...(imageSupport === true ? ['turn-input-images/v1'] : []),
             ...(imageSupport === false ? ['turn-input-images-unsupported/v1'] : []),
             ...(this.rpc.subscribeNotifications ? ['configure-idle-model/v1'] : []),
@@ -281,7 +266,7 @@ export class LocalCodexProviderAdapter implements ProviderConnection {
       const observed = this.executionPolicy.read(thread)
       const nativeState = object(thread.status)?.type
       const dormant = nativeState === 'notLoaded' && !this.config.remoteWorkspace && !observed.executionPolicy
-      const reviewable = nativeState === 'idle' && observed.executionPolicy !== undefined
+      const reviewable = (nativeState === 'idle' || nativeState === 'active') && observed.executionPolicy !== undefined
       const available = state === 'active' && (reviewable || dormant)
         && await this.sessionPolicyReview.available(summary.cwd, threadId)
       const recoverable = available && dormant && (this.rpc.exactArchiveLookup === true
@@ -420,6 +405,16 @@ export class LocalCodexProviderAdapter implements ProviderConnection {
 
   async reviewedExecution(action: SessionExecutionReviewAction, current: () => boolean, actor: AbortSignal) {
     if (this.checkRef(action.session) || !this.rpc.executionChoices) return { status: 'unavailable' as const }
+    if (action.kind === 'recover-session-execution-v1') {
+      return await recoverLocalExecutionPolicy({
+        session: action.session,
+        current: () => this.state === 'ready' && current(),
+        actor,
+        read: async () => await this.readSession(action.session),
+        resume: async beforeEffect =>
+          await this.controlSession({ session: action.session, action: 'continue' }, beforeEffect),
+      })
+    }
     return await this.sessionPolicyReview.run(
       action,
       () => this.state === 'ready' && current(),
@@ -715,6 +710,15 @@ export class LocalCodexProviderAdapter implements ProviderConnection {
         if (policy && !await this.mcpPolicies.enforced(this.rpc, input.session.remoteSessionId, policy)) {
           return failure('adapter-read-only', 'The current session tool restrictions could not be confirmed')
         }
+        const prepared = input.files && await prepareFileTurn(
+          this,
+          input.session,
+          input.message,
+          input.files,
+          this.config.modelMappings,
+          turnId,
+        )
+        if (prepared && !prepared.ok) return prepared
         const inputId = randomUUID()
         const response = await this.rpc.request<{ turnId?: unknown }>(
           'turn/steer',
@@ -722,7 +726,7 @@ export class LocalCodexProviderAdapter implements ProviderConnection {
             threadId: input.session.remoteSessionId,
             expectedTurnId: turnId,
             clientUserMessageId: inputId,
-            input: [{ type: 'text', text: input.message, text_elements: [] }],
+            input: prepared ? prepared.value.input : [{ type: 'text', text: input.message, text_elements: [] }],
           },
           undefined,
           beforeEffect,

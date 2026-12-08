@@ -15,6 +15,7 @@ import { ownerTaskPolicy, parseServiceTaskRequest } from './service-renderer-tas
 import type { ManagerRendererChannelContext } from './manager-renderer-sessions.js'
 import type { ServiceRendererBootstrap } from './service-renderer-bootstrap.js'
 import { runtimeGrantPolicyRevision } from './service-renderer-runtime-grants.js'
+import { captureWebDevelopmentRuntime } from './service-web-development-permission.js'
 
 type Selection = Pick<CordisXPlatformContinuationPreviewRequestV1, 'source' | 'target'>
 export interface ReviewedContinuationAccess {
@@ -24,7 +25,7 @@ export interface ReviewedContinuationAccess {
   readonly reviewed?: PlatformContinuationReviewAction
   readonly policyCurrent: () => boolean
   readonly current: () => boolean
-  readonly allowsTarget: (cwd: string) => boolean
+  readonly allowsTarget: (cwd: string) => boolean | Promise<boolean>
 }
 
 export interface ServiceWebContinuation {
@@ -95,14 +96,18 @@ export async function webContinuationAccess(
     reviewed && (reviewed.sourceLocator !== sourceLocator || reviewed.moduleGeneration !== evidence.moduleGeneration
       || reviewed.artifactIntegrity !== evidence.artifact.integrity)
   ) throw Error('CONTINUATION_PLUGIN_CHANGED')
-  const staged = await (input.loadPackage ?? loadStagedPluginPackage)(input.homeDir, evidence.digest)
+  const development = evidence.development
+  const staged = development ? undefined : await (input.loadPackage ?? loadStagedPluginPackage)(input.homeDir, evidence.digest)
+  const source = development?.candidate.build.identitySource ?? staged?.identitySource
+  const digest = development?.candidate.build.digest ?? staged?.digest
+  const id = development?.candidate.build.id ?? staged?.manifest.id
+  const version = development?.candidate.build.version ?? staged?.manifest.version
+  const integrity = development?.candidate.build.digest ?? staged?.artifactIntegrity ?? staged?.digest
+  const manifest = development?.candidate.build.manifest ?? staged?.manifest.runtimeManifest
   if (
-    staged.identitySource !== evidence.ownerIdentity.source || staged.digest !== evidence.digest
-    || staged.manifest.id !== pluginId
-    || staged.manifest.version !== evidence.artifact.version
-    || (staged.artifactIntegrity ?? staged.digest) !== evidence.artifact.integrity
+    !manifest || source !== evidence.ownerIdentity.source || digest !== evidence.digest
+    || id !== pluginId || version !== evidence.artifact.version || integrity !== evidence.artifact.integrity
   ) throw Error('CONTINUATION_ARTIFACT_CHANGED')
-  const manifest = staged.manifest.runtimeManifest
   const snapshot = () => input.bootstrap.permissionAccess.snapshot(context)
   const revision = runtimeGrantPolicyRevision(snapshot())
   const fences = new Map<string, () => boolean>()
@@ -115,7 +120,8 @@ export async function webContinuationAccess(
       return false
     }
   }
-  const allowed = (request: ReturnType<typeof parseServiceTaskRequest>, requireReadGrant = false) => {
+  let rejectionReason = 'ERROR'
+  const allowed = async (request: ReturnType<typeof parseServiceTaskRequest>, requireReadGrant = false) => {
     try {
       const candidate = ownerTaskPolicy({
         request,
@@ -123,32 +129,71 @@ export async function webContinuationAccess(
         identity: evidence.ownerIdentity,
         manifest,
       })
-      if (!ownerRuntimeDeclaration({ record: candidate, manifest, pluginId }).exact) return false
+      if (!ownerRuntimeDeclaration({ record: candidate, manifest, pluginId }).exact) {
+        rejectionReason = 'DECLARATION'
+        return false
+      }
       const key = persistedPermissionRecordKey(candidate)
+      if (development?.dataSource) {
+        const originalKey = persistedPermissionRecordKey({
+          ...candidate,
+          key: { ...candidate.key, identity: { ...candidate.key.identity, source: development.dataSource } },
+        })
+        if (!fences.has(originalKey)) {
+          fences.set(originalKey, input.bootstrap.permissionAccess.runtimeOnceGrants.observePolicyKey(originalKey))
+        }
+      }
       const records = snapshot().filter(record => persistedPermissionRecordKey(record) === key)
       const record = records[0]
       if (
         records.length > 1
         || record && (!isPermissionPolicyRecordV2(record) || !ownerDeclaredRuntimePolicy({ manifest, pluginId, record })
             || record.policy !== 'allow-persistent' && record.policy !== 'ask')
-      ) return false
+      ) {
+        rejectionReason = 'POLICY'
+        return false
+      }
       if (!fences.has(key)) fences.set(key, input.bootstrap.permissionAccess.runtimeOnceGrants.observePolicyKey(key))
-      if (!current()) return false
+      if (!current()) {
+        rejectionReason = 'STALE'
+        return false
+      }
+      if (development) {
+        const developmentCurrent = await captureWebDevelopmentRuntime({
+          ...development,
+          context,
+          principal: {
+            pluginId: evidence.ownerIdentity.id,
+            source: evidence.ownerIdentity.source,
+            moduleGeneration: evidence.moduleGeneration,
+          },
+          request,
+          current,
+          loadPolicies: async () => snapshot(),
+        })
+        if (!developmentCurrent || !await developmentCurrent() || !current()) {
+          rejectionReason = 'GRANT'
+          return false
+        }
+        return true
+      }
       if (!requireReadGrant || record?.policy === 'allow-persistent') return true
-      return 'readGrant' in authorityInput && input.bootstrap.permissionAccess.runtimeOnceGrants.consume(context, {
+      const granted = 'readGrant' in authorityInput && input.bootstrap.permissionAccess.runtimeOnceGrants.consume(context, {
         requestId: authorityInput.readGrant,
         record: candidate,
         moduleGeneration: evidence.moduleGeneration,
       })
+      if (!granted) rejectionReason = 'GRANT'
+      return granted
     } catch {
       return false
     }
   }
-  if (
-    !allowed(parseServiceTaskRequest('read', { session: selection.source }), !reviewed)
-    || !allowed(parseServiceTaskRequest('control-task', { session: selection.source, action: 'continue' }))
-  ) {
-    throw Error('CONTINUATION_SOURCE_READ_UNAVAILABLE')
+  if (!await allowed(parseServiceTaskRequest('read', { session: selection.source }), !reviewed)) {
+    throw Error(`CONTINUATION_SOURCE_READ_${rejectionReason}`)
+  }
+  if (!await allowed(parseServiceTaskRequest('control-task', { session: selection.source, action: 'continue' }))) {
+    throw Error(`CONTINUATION_SOURCE_CONTROL_${rejectionReason}`)
   }
   return {
     actor,

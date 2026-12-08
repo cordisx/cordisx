@@ -3,6 +3,10 @@ import type { PlatformExecutionPolicyV1 } from '@cordisx/protocol/platform-execu
 
 export type SessionExecutionReviewAction =
   | {
+    readonly kind: 'recover-session-execution-v1'
+    readonly session: CordisXPlatformSessionRef
+  }
+  | {
     readonly kind: 'get-session-execution-v1'
     readonly session: CordisXPlatformSessionRef
     readonly observationId: string
@@ -29,6 +33,10 @@ export type SessionExecutionReviewResult = {
   readonly observationId: string
   readonly current: PlatformExecutionPolicyV1
   readonly choices: readonly SessionExecutionChoice[]
+} | {
+  readonly status: 'recovered'
+  readonly session: CordisXPlatformSessionRef
+  readonly policy: PlatformExecutionPolicyV1
 } | { readonly status: 'applied-for-next-turn' | 'unconfirmed' | 'unavailable' | 'changed' }
 const object = (v: unknown): Record<string, unknown> | undefined =>
   v && typeof v === 'object' && !Array.isArray(v) ? v as Record<string, unknown> : undefined
@@ -41,8 +49,11 @@ export function normalizeSessionExecutionReview(value: unknown): SessionExecutio
   const row = object(value), ref = object(row?.session)
   if (
     !row || !ref || Object.keys(ref).length !== 2 || !identifier(ref.providerId) || !identifier(ref.remoteSessionId)
-    || !nonce(row.observationId)
   ) throw Error('session-execution-review-invalid')
+  if (row.kind === 'recover-session-execution-v1' && Object.keys(row).length === 2) {
+    return { kind: row.kind, session: { providerId: ref.providerId, remoteSessionId: ref.remoteSessionId } }
+  }
+  if (!nonce(row.observationId)) throw Error('session-execution-review-invalid')
   const base = {
     session: { providerId: ref.providerId, remoteSessionId: ref.remoteSessionId },
     observationId: row.observationId,

@@ -1,8 +1,12 @@
 import { describe, expect, it, vi } from 'vitest'
 import { nativeFileInputs, permittedTaskBindingSize } from '../packages/cli/src/platform-turn-files.js'
-import { parseServiceTaskRequest } from '../packages/cli/src/cli/service-renderer-task-operations.js'
-import { dispatchProviderTurn } from '../packages/cli/src/providers/fleet-exact-provider.js'
-import { projectTurns } from '../packages/cli/src/providers/local-turn-projection.js'
+import {
+  executeServiceTaskRequest,
+  parseServiceTaskRequest,
+} from '../packages/cli/src/cli/service-renderer-task-operations.js'
+import { dispatchProviderControl, dispatchProviderTurn } from '../packages/cli/src/providers/fleet-exact-provider.js'
+import { prepareFileTurn } from '../packages/cli/src/providers/local-turn-files.js'
+import { projectItem, projectTurns } from '../packages/cli/src/providers/local-turn-projection.js'
 import type { ProviderConnection } from '../packages/cli/src/providers/contracts.js'
 
 const session = { providerId: 'provider', remoteSessionId: 'session' }
@@ -51,6 +55,65 @@ describe('turn files', () => {
     expect(() => parseServiceTaskRequest('control-turn', { session, action: 'steer', message: 'message', files }))
       .toThrow()
   })
+  it('preserves files and exact active-turn identity for steering, and refuses legacy providers', async () => {
+    const input = { session, action: 'steer' as const, turnId: 'active', message: '', files }
+    expect(parseServiceTaskRequest('control-turn', input)).toMatchObject({ input })
+    const controlTurn = vi.fn(async () => ({ ok: true as const, value: { action: 'steer' as const, session } }))
+    const legacy = { controlTurn } as unknown as ProviderConnection
+    expect((await dispatchProviderControl(legacy, input)).ok).toBe(false)
+    expect(controlTurn).not.toHaveBeenCalled()
+    const capable = { controlTurn, acceptsSteerFiles: true } as unknown as ProviderConnection
+    expect((await dispatchProviderControl(capable, input)).ok).toBe(true)
+    expect(controlTurn).toHaveBeenCalledExactlyOnceWith(input, undefined)
+    const connection = {
+      readSession: async () => ({
+        ok: true as const,
+        value: {
+          ref: session,
+          state: 'active',
+          model: { modelId: 'model' },
+          turns: [{ id: 'active', state: 'in-progress' }],
+        },
+      }),
+    } as unknown as Pick<ProviderConnection, 'readSession'>
+    const prepared = await prepareFileTurn(connection, session, '', files, undefined, 'active')
+    expect(prepared.ok && prepared.value.input).toEqual(nativeFileInputs(files))
+    expect((await prepareFileTurn(connection, session, '', files, undefined, 'wrong-turn')).ok).toBe(false)
+  })
+  it('service routes files only to the matching active turn, model and session scope', async () => {
+    const input = { session, action: 'steer' as const, turnId: 'active', message: '', files }
+    const request = parseServiceTaskRequest('control-turn', input)
+    const send = vi.fn(async () => ({ ok: true, value: { action: 'steer', session, turnId: 'active' } }))
+    const markEffect = vi.fn()
+    const projection = {
+      ref: session,
+      cwd: '/workspace',
+      model: { providerId: 'provider', modelId: 'model' },
+      state: 'active',
+      turns: [{ id: 'active', state: 'in-progress' }],
+    }
+    const run = async (changes: Record<string, unknown> = {}, scope = { sessions: [session] }) =>
+      await executeServiceTaskRequest({
+        request,
+        scope,
+        current: () => true,
+        markEffect,
+        platform: {
+          acceptsSteerFiles: true,
+          readTask: async () => ({ ok: true, value: { ...projection, ...changes } }),
+          controlTurn: send,
+        } as never,
+      })
+    expect(await run()).toMatchObject({ ok: true })
+    expect(send).toHaveBeenCalledExactlyOnceWith(input, undefined)
+    send.mockClear()
+    markEffect.mockClear()
+    expect(await run({ model: { providerId: 'provider', modelId: 'other' } })).toMatchObject({ ok: false })
+    expect(await run({ turns: [{ id: 'other', state: 'in-progress' }] })).toMatchObject({ ok: false })
+    expect(await run({}, { sessions: [{ ...session, remoteSessionId: 'other' }] })).toMatchObject({ ok: false })
+    expect(send).not.toHaveBeenCalled()
+    expect(markEffect).not.toHaveBeenCalled()
+  })
   it('admits the largest valid file pair only for a bounded task submit envelope', () => {
     const max = {
       ...files,
@@ -59,6 +122,11 @@ describe('turn files', () => {
     const envelope = { operation: 'submit', input: { session, message: '', files: max } }
     const payload = JSON.stringify(envelope)
     expect(permittedTaskBindingSize(payload, Buffer.byteLength(payload) + 512, 200 * 1024)).toBe(true)
+    const steer = JSON.stringify({
+      operation: 'control-turn',
+      input: { session, action: 'steer', turnId: 't', message: '', files: max },
+    })
+    expect(permittedTaskBindingSize(steer, Buffer.byteLength(steer), 200 * 1024)).toBe(true)
     expect(
       permittedTaskBindingSize(
         JSON.stringify({ ...envelope, operation: 'read' }),
@@ -75,6 +143,17 @@ describe('turn files', () => {
     expect(provider.submitTurn).not.toHaveBeenCalled()
     await dispatchProviderTurn(provider, { session, message: 'message' })
     expect(provider.submitTurn).toHaveBeenCalledTimes(1)
+  })
+  it('projects only a bounded runtime-echoed clientId from user history', () => {
+    const association = { contract: 'cordisx.platform-history-input-association/v1', schemaVersion: 1, inputId: 'op-1' }
+    expect(projectItem({ type: 'userMessage', id: 'item-1', clientId: 'op-1', content: [] }, 0))
+      .toMatchObject({ inputAssociation: association })
+    for (const clientId of [undefined, '', 'bad\nvalue', 'x'.repeat(161), 1]) {
+      expect(projectItem({ type: 'userMessage', id: 'item-1', clientId, content: [] }, 0))
+        .not.toHaveProperty('inputAssociation')
+    }
+    expect(projectItem({ type: 'agentMessage', id: 'item-1', clientId: 'op-1' }, 0))
+      .not.toHaveProperty('inputAssociation')
   })
   it('projects native error and compaction separately without exposing provider error bodies or attachment paths', () => {
     const [turn] = projectTurns([{

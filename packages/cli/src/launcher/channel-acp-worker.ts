@@ -71,6 +71,7 @@ export class ChannelAcpWorker {
     readonly additionalMcp?: McpServer
     readonly continuationPolicy?: 'claude-history-only/v1'
     readonly continuationEgressCurrent?: () => Promise<boolean>
+    readonly preparationProgress?: (phase: 'route' | 'initialize') => void
   }) {
     const historyOnly = input.continuationPolicy === 'claude-history-only/v1'
     if (
@@ -237,6 +238,7 @@ export class ChannelAcpWorker {
       if (input.agyAppDataDir !== undefined && !/^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/u.test(input.agyAppDataDir)) {
         throw new Error('ACP_APP_DATA_DIRECTORY_INVALID')
       }
+      input.preparationProgress?.('initialize')
       const { transport, initialization } = await AcpTransport.start({
         executable,
         args: input.runtime === 'dsh'
@@ -269,6 +271,7 @@ export class ChannelAcpWorker {
             throw new Error('CLAUDE_ACP_ADAPTER_UNSUPPORTED')
           }
           if (historyOnly && info.version !== '0.113.0') throw new Error('CONTINUATION_POLICY_UNVERIFIED')
+          input.preparationProgress?.('route')
           await transport.request('authenticate', {
             methodId: 'gateway',
             _meta: {
@@ -401,6 +404,9 @@ export class ChannelAcpWorker {
             claudeCode: {
               options: {
                 tools: [],
+                // This session exposes only the Host-owned history reader, whose
+                // source, target and active turn are checked again on each call.
+                allowedTools: ['mcp__cordisx-continuation__cordisx_continuation_history'],
                 settingSources: [],
                 strictMcpConfig: true,
                 allowDangerouslySkipPermissions: false,

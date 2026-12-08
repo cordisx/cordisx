@@ -360,6 +360,8 @@ export interface SessionExecutionPolicyObservationRecovery {
   readonly state?: SessionExecutionPolicyObservationRecoveryState
   readonly message?: string
   readonly disabled?: boolean
+  readonly hostManaged?: true
+  readonly onRecovered?: () => void | Promise<void>
   readonly onRequest?: () => void | Promise<void>
 }
 

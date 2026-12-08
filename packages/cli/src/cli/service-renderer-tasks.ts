@@ -18,6 +18,7 @@ import type { ServiceRendererBootstrap } from './service-renderer-bootstrap.js'
 import type { ServiceRendererDocuments } from './service-renderer-documents.js'
 import { runtimeGrantPolicyRevision } from './service-renderer-runtime-grants.js'
 import { captureServiceCertifiedRuntime } from './service-certified-runtime.js'
+import { captureWebDevelopmentRuntime } from './service-web-development-permission.js'
 import type { CoordinatorOptions } from '../launcher/plugin-lifecycle-model.js'
 
 /** Route task operations under the current service-owned plugin policy or one-use grant. */
@@ -98,17 +99,26 @@ export function createServiceRendererTasks(input: {
           let effectDispatched = false
           try {
             if (initialRead && !await initialRead.verifyCurrent()) throw new Error('renderer-tasks-unavailable')
-            const staged = await (input.loadPackage ?? loadStagedPluginPackage)(input.homeDir, digest)
+            const development = evidence?.development
+            const staged = development
+              ? undefined
+              : await (input.loadPackage ?? loadStagedPluginPackage)(input.homeDir, digest)
+            const source = development?.candidate.build.identitySource ?? staged?.identitySource
+            const manifest = development?.candidate.build.manifest ?? staged?.manifest.runtimeManifest
+            const actualDigest = development?.candidate.build.digest ?? staged?.digest
+            const actualId = development?.candidate.build.id ?? staged?.manifest.id
+            const actualVersion = development?.candidate.build.version ?? staged?.manifest.version
+            const integrity = development?.candidate.build.digest ?? staged?.artifactIntegrity ?? staged?.digest
             if (
-              !current() || staged.digest !== digest || staged.identitySource !== principal.ownerIdentity.source
-              || staged.manifest.id !== principal.identity.id || staged.manifest.version !== version
-              || evidence && (staged.artifactIntegrity ?? staged.digest) !== evidence.artifact.integrity
+              !current() || !manifest || actualDigest !== digest || source !== principal.ownerIdentity.source
+              || actualId !== principal.identity.id || actualVersion !== version
+              || evidence && integrity !== evidence.artifact.integrity
             ) throw new Error('renderer-tasks-unavailable')
             const record = ownerTaskPolicy({
               request,
               profileId: input.profileId,
               identity: principal.ownerIdentity,
-              manifest: staged.manifest.runtimeManifest,
+              manifest,
             })
             const policies = snapshot.filter(policy =>
               persistedPermissionRecordKey(policy) === persistedPermissionRecordKey(record)
@@ -118,7 +128,7 @@ export function createServiceRendererTasks(input: {
             if (
               policy && (!isPermissionPolicyRecordV2(policy)
                 || !ownerDeclaredRuntimePolicy({
-                  manifest: staged.manifest.runtimeManifest,
+                  manifest,
                   pluginId: principal.identity.id,
                   record: policy,
                 }))
@@ -126,17 +136,43 @@ export function createServiceRendererTasks(input: {
               throw new Error('renderer-tasks-unavailable')
             }
             let certifiedCurrent: (() => Promise<boolean>) | undefined
-            if (policy?.policy !== 'allow-persistent') {
-              if (policy !== undefined && policy.policy !== 'ask') throw new Error('renderer-tasks-unavailable')
-              certifiedCurrent = await captureServiceCertifiedRuntime(staged, input.certifiedPermissionForArtifact)
-              const runtimeGrant = certifiedCurrent === undefined && principal.kind !== 'candidate'
+            let developmentCurrent: (() => Promise<boolean>) | undefined
+            if (policy?.policy !== 'allow-persistent' || development !== undefined) {
+              if (policy !== undefined && !['ask', 'allow-persistent'].includes(policy.policy)) {
+                throw new Error('renderer-tasks-unavailable')
+              }
+              if (development) {
+                developmentCurrent = await captureWebDevelopmentRuntime({
+                  ...development,
+                  context,
+                  principal: {
+                    pluginId: principal.ownerIdentity.id,
+                    source: principal.ownerIdentity.source,
+                    moduleGeneration: principal.moduleGeneration,
+                  },
+                  request,
+                  current,
+                  loadPolicies: async () => {
+                    if (initialRead) {
+                      if (!await initialRead.verifyCurrent()) throw new Error('renderer-tasks-unavailable')
+                      return snapshot
+                    }
+                    return input.bootstrap.permissionAccess.snapshot(context)
+                  },
+                })
+                if (!developmentCurrent) throw new Error('renderer-tasks-unavailable')
+              } else if (staged) {
+                certifiedCurrent = await captureServiceCertifiedRuntime(staged, input.certifiedPermissionForArtifact)
+              }
+              const runtimeGrant = certifiedCurrent === undefined && developmentCurrent === undefined
+                && principal.kind !== 'candidate'
                 && input.bootstrap.permissionAccess.runtimeOnceGrants.consume(context, {
                   requestId: authorizationRequestId,
                   record,
                   moduleGeneration: principal.moduleGeneration,
                   ...(initial ? { initial: true as const } : {}),
                 })
-              const activationGrant = certifiedCurrent !== undefined || runtimeGrant
+              const activationGrant = certifiedCurrent !== undefined || developmentCurrent !== undefined || runtimeGrant
                 || input.bootstrap.permissionAccess.runtimeOnceGrants.consumeActivation({
                   ...(principal.kind === 'candidate' ? { transactionId: principal.transactionId } : {}),
                   record,
@@ -147,11 +183,17 @@ export function createServiceRendererTasks(input: {
                 })
               if (!activationGrant) throw new Error('renderer-tasks-unavailable')
             }
-            if (!current() || certifiedCurrent && !await certifiedCurrent()) {
+            if (
+              !current() || certifiedCurrent && !await certifiedCurrent()
+              || developmentCurrent && !await developmentCurrent()
+            ) {
               throw new Error('renderer-tasks-unavailable')
             }
             const execute = async (platform: Parameters<typeof executeServiceTaskRequest>[0]['platform']) => {
-              if (!current() || certifiedCurrent && !await certifiedCurrent()) {
+              if (
+                !current() || certifiedCurrent && !await certifiedCurrent()
+                || developmentCurrent && !await developmentCurrent()
+              ) {
                 throw new Error('renderer-tasks-unavailable')
               }
               return await executeServiceTaskRequest({

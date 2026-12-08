@@ -13,7 +13,7 @@ function pending() {
 }
 const settings = { threadId: 'one', permissions: ':read-only', approvalPolicy: 'on-request', approvalsReviewer: 'user' }
 
-it('does the final idle read before a permission write and queues an ordinary send with its original authorization', async () => {
+it('does the final session-state read before a permission write and queues an ordinary send with its original authorization', async () => {
   const checking = pending(), update = pending(), afterIdle = pending(), dispatchStarted = pending()
   const events: string[] = []
   const fence = new HeadlessSessionPolicyFence(async () => {
@@ -55,7 +55,7 @@ it('does the final idle read before a permission write and queues an ordinary se
   await expect(fence.run('thread/settings/update', settings, async () => 1)).resolves.toBe(1)
 })
 
-it('refuses a permission write for an active or uncertain thread and leaves ordinary conversations usable', async () => {
+it('refuses a permission write for an unavailable or uncertain thread and leaves ordinary conversations usable', async () => {
   const reading = vi.fn(async () => false),
     fence = new HeadlessSessionPolicyFence(reading),
     write = vi.fn(async () => 1)
