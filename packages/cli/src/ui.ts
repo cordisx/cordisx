@@ -374,6 +374,8 @@ export interface SessionExecutionPolicyControlProps {
   readonly disabled?: boolean
   readonly 'aria-label'?: string
   readonly observationRecovery?: SessionExecutionPolicyObservationRecovery
+  /** Optional readback hook invoked after a Host-owned permission write succeeds. */
+  readonly onPolicyUpdated?: () => void | Promise<void>
 }
 
 export interface MarkdownViewerProps {
