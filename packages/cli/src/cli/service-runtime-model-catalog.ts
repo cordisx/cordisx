@@ -1,5 +1,5 @@
 import type { ProviderFleet } from '../providers/fleet.js'
-import type { LocalCodexProviderConfig, LocalPlatformRuntimeConfig } from '../providers/contracts.js'
+import type { AnyLocalRuntimeConfig, LocalCodexProviderConfig } from '../providers/contracts.js'
 import type { CordisXRuntimeModelTarget } from '../platform-contracts.js'
 import { loadHomeConfig } from '../config/home-config.js'
 
@@ -8,7 +8,7 @@ type Service = { readonly providerId: string; readonly title?: string }
 export async function serviceRuntimeModelCatalog(
   fleet: ProviderFleet,
   providers: readonly Service[],
-  locals: readonly LocalPlatformRuntimeConfig[],
+  locals: readonly AnyLocalRuntimeConfig[],
   remote: readonly LocalCodexProviderConfig[],
   configPath?: string,
   managedRuntime?: { readonly catalog: () => Promise<readonly Service[]> },
@@ -54,7 +54,11 @@ export async function serviceRuntimeModelCatalog(
       runtimeId: config.runtime ?? 'agy',
       runtimeLabel: config.displayName,
       serviceId: config.serviceId ?? 'native:agy',
-      serviceLabel: config.serviceId ? serviceLabels.get(config.serviceId) ?? config.serviceId : 'AGY',
+      serviceLabel: config.kind === 'native-cli-acp'
+        ? config.serviceLabel
+        : config.serviceId
+        ? serviceLabels.get(config.serviceId) ?? config.serviceId
+        : 'AGY',
       model,
     })))
   }

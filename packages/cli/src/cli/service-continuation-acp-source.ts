@@ -1,5 +1,7 @@
 import { createHash } from 'node:crypto'
+import path from 'node:path'
 import type { ServiceContinuationAcpTargets } from './service-continuation-acp-targets.js'
+import { defaultCodexContinuationConfiguration } from './service-continuation-external-helper.js'
 import type { CordisXPlatformContinuationSessionRefV1 } from '../platform-continuation.js'
 import { computeSourceVersion, type PlatformContinuationNativeTurn } from '../launcher/platform-continuation-history.js'
 import {
@@ -67,7 +69,16 @@ export class ServiceContinuationAcpSources {
       configFingerprint,
       hasActiveOrUncertainWork: observation.busy()
         || rows.some(row => row.state !== 'completed' && row.state !== 'failed'),
-      eligible: ['claude-code'],
+      eligible: ['codex', 'agy', 'claude-code', 'aiden'],
+      ...(path.isAbsolute(session.cwd)
+        ? {
+          codexConfiguration: defaultCodexContinuationConfiguration({
+            cwd: session.cwd,
+            providerId: source.providerId,
+            model: session.model,
+          }),
+        }
+        : {}),
       // The ACP ledger does not persist the full native transcript.
       extraOmissions: ['unsupported', 'attachment', 'raw-reasoning', 'encrypted-reasoning'] as const,
     }

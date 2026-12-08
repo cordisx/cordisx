@@ -75,11 +75,15 @@ export async function readTaskWithLocalHistoryFallback(input: {
 
   await localHistory.ensureFresh()
   const indexed = localHistory.findSummary(request.session)
+  const isAcpProvider = request.session.providerId === 'agy-local'
+    || request.session.providerId === 'claude-code-local'
+    || request.session.providerId === 'acp-aiden'
+    || request.session.providerId.startsWith('acp-')
   const preferDirectRaw = request.beforeCursor !== undefined
     || request.limit !== undefined
     || !fleetWarm
     || !liveRead
-    || localHistory.shouldPreferRawRead(request.session, LARGE_TRANSCRIPT_THRESHOLD_BYTES)
+    || (!isAcpProvider && localHistory.shouldPreferRawRead(request.session, LARGE_TRANSCRIPT_THRESHOLD_BYTES))
 
   if (preferDirectRaw) {
     const direct = await localHistory.read(request)

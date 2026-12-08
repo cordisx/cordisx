@@ -27,12 +27,17 @@ import type {
   CordisXPlatformContinuationSessionRefV1,
 } from '../platform-continuation.js'
 import { validPlatformContinuationRequest } from '../platform-continuation.js'
+import type { LocalMultiRuntimeHistoryCatalog } from '../local-history/index.js'
 import type { CordisXPlatformResult, CordisXRuntimeModelTarget } from '../platform-contracts.js'
-import type { LocalPlatformRuntimeConfig } from '../providers/contracts.js'
+import type { AnyLocalRuntimeConfig, LocalPlatformRuntimeConfig } from '../providers/contracts.js'
 import type { AcpContinuationHistoryBridge } from '../providers/local-acp-owner.js'
 import { createContinuationCodexReader } from './service-continuation-codex-source.js'
 import { ServiceContinuationAcpSources } from './service-continuation-acp-source.js'
 import { ServiceContinuationAcpTargets } from './service-continuation-acp-targets.js'
+import {
+  readMultiRuntimeContinuationSource,
+  ServiceContinuationNativeCliTargets,
+} from './service-continuation-external-helper.js'
 import type { ServiceExternalTasks } from './service-external-tasks.js'
 
 /**
@@ -102,7 +107,7 @@ export interface ServicePlatformContinuationAuthority {
 }
 
 export interface ServiceCodexPlatformContinuation {
-  syncOwners(configurations: readonly LocalPlatformRuntimeConfig[]): Promise<void>
+  syncOwners(configurations: readonly AnyLocalRuntimeConfig[]): Promise<void>
   preview(
     actor: PlatformContinuationHostActor,
     input: unknown,
@@ -149,12 +154,15 @@ export function createServiceCodexPlatformContinuation(input: {
   ) => Promise<unknown>
   readonly findTarget: (target: CordisXPlatformContinuationModelRefV1) => Promise<CordisXRuntimeModelTarget | undefined>
   readonly externalTasks?: () => ServiceExternalTasks | undefined
+  readonly localHistory?: LocalMultiRuntimeHistoryCatalog | undefined
+  readonly ensureReady?: () => Promise<void>
 }): ServiceCodexPlatformContinuation {
   const storePath = path.join(input.stateDirectory, 'platform-continuations.json')
   let storePromise: Promise<PlatformContinuationStore> | undefined
   let controller: PlatformContinuationController | undefined
   let historyReader: PlatformContinuationHistoryReader | undefined
   const owners = new ServiceContinuationAcpTargets()
+  const nativeCliOwners = new ServiceContinuationNativeCliTargets()
   const ownerLifetime = new AbortController()
   const activeSourceCreations = new Set<string>()
   const activeSourceFences = new Map<string, () => boolean>()
@@ -242,10 +250,22 @@ export function createServiceCodexPlatformContinuation(input: {
 
   const acpSources = new ServiceContinuationAcpSources(owners, openStore, input.authority.inspectAcpWebSource)
   const readCodexThreadSnapshot = createContinuationCodexReader(input, isClosed)
-  const readSource = (source: CordisXPlatformContinuationSessionRefV1) =>
-    isChannelExternalSession(source.remoteSessionId)
-      ? acpSources.read(source)
-      : readCodexThreadSnapshot(source)
+  const usesClaudeGatewayFence = (source: CordisXPlatformContinuationSessionRefV1) =>
+    isChannelExternalSession(source.remoteSessionId) && owners.get(source.providerId)?.runtime === 'claude-code'
+  const readSource = async (source: CordisXPlatformContinuationSessionRefV1) => {
+    if (usesClaudeGatewayFence(source)) return await acpSources.read(source)
+    if (!isChannelExternalSession(source.remoteSessionId)) {
+      const codex = await readCodexThreadSnapshot(source)
+      if (codex) return codex
+    }
+    return await readMultiRuntimeContinuationSource({
+      source,
+      acpOwners: owners,
+      nativeCliOwners,
+      localHistory: input.localHistory,
+      ...(input.authority.inspectAcpWebSource ? { inspectAcpWebSource: input.authority.inspectAcpWebSource } : {}),
+    })
+  }
   const authorizeHistoryRead = async (request: PlatformHistoryReadAuthorityRequest) => {
     const codex = codexReceivers.get(platformContinuationSessionKey(request.destination))
     if (codex) {
@@ -254,6 +274,19 @@ export function createServiceCodexPlatformContinuation(input: {
         || !await readCodexReceiver(request.destination, false)
       ) return false
       return await input.authority.authorizeHistoryRead(request)
+    }
+    const nativeCli = nativeCliOwners.get(request.destination.providerId)
+    if (nativeCli) {
+      const receiver = nativeCli.owner.record(request.destination.remoteSessionId)
+      if (
+        !receiver || receiver.state !== 'ready'
+        || request.target.providerId !== nativeCli.config.id || receiver.runtime !== nativeCli.runtime
+        || receiver.serviceId !== nativeCli.serviceId || receiver.model !== request.target.modelId
+      ) return false
+      return await input.authority.authorizeHistoryRead({
+        ...request,
+        ...(receiver.effort ? { receiverEffort: receiver.effort } : {}),
+      })
     }
     const route = owners.get(request.destination.providerId)
     const receiver = route?.owner.runtime.record(request.destination.remoteSessionId)
@@ -290,8 +323,12 @@ export function createServiceCodexPlatformContinuation(input: {
                 historyCategories: relation.historyCategories,
               })
           }
+          const nativeCli = nativeCliOwners.get(session.providerId)?.owner
           const owner = owners.get(session.providerId)?.owner
-          if (!owner || !owner.runtime.running(session.remoteSessionId, turnId)) return false
+          const running = nativeCli
+            ? nativeCli.running(session.remoteSessionId, turnId)
+            : Boolean(owner?.runtime.running(session.remoteSessionId, turnId))
+          if (!running) return false
           const state = await store.load()
           const relation = store.relationFor(state, session)
           if (!relation || relation.mode !== 'linked' || !relation.historyCategories) return false
@@ -342,9 +379,11 @@ export function createServiceCodexPlatformContinuation(input: {
               supportsFork: false,
             }
           }
-          if (!isChannelExternalSession(source.remoteSessionId)) {
+          if (!isChannelExternalSession(source.remoteSessionId) && !nativeCliOwners.get(source.providerId)) {
             const providers = await input.catalogProviders().catch(() => undefined)
-            if (!providers?.some(provider => provider.providerId === source.providerId)) return undefined
+            const inCatalog = providers?.some(provider => provider.providerId === source.providerId) === true
+            const inLocalHistory = input.localHistory?.findSummary(source) !== undefined
+            if (!inCatalog && !inLocalHistory) return undefined
           }
           const snapshot = await readSource(source)
           if (!snapshot) return undefined
@@ -380,6 +419,8 @@ export function createServiceCodexPlatformContinuation(input: {
         ): Promise<PlatformContinuationResolvedTarget | undefined> => {
           const model = await input.findTarget(target)
           const route = owners.get(target.providerId)
+          const nativeCliRoute = nativeCliOwners.get(target.providerId)
+          const activeAcpTarget = route ?? nativeCliRoute
           if (
             !model || model.model.ref.modelId !== target.modelId || model.model.ref.providerId !== target.providerId
           ) return undefined
@@ -440,7 +481,7 @@ export function createServiceCodexPlatformContinuation(input: {
                 : {}),
             }
           }
-          if (mode !== 'linked' || !route || route.runtime !== model.runtimeId) {
+          if (mode !== 'linked' || !activeAcpTarget || activeAcpTarget.runtime !== model.runtimeId) {
             return {
               destination: baseDestination,
               supported: false,
@@ -452,7 +493,7 @@ export function createServiceCodexPlatformContinuation(input: {
           }
           const effort = settings?.reasoningEffort
           if (
-            settings && (!channelClaudeEffort(effort) || effort === 'inherit'
+            settings && (!effort || effort === 'inherit' || (route && !channelClaudeEffort(effort))
               || !supportsCreationSettings(model.model.features, settings))
           ) {
             return {
@@ -483,10 +524,10 @@ export function createServiceCodexPlatformContinuation(input: {
           }
 
           const targetConfigFingerprint = createHash('sha256').update(JSON.stringify({
-            runtime: route.runtime,
-            providerId: route.config.id,
-            serviceId: route.serviceId,
-            ...(route.runtime === 'claude-code' ? { continuationPolicy: 'claude-history-only/v1' } : {}),
+            runtime: activeAcpTarget.runtime,
+            providerId: activeAcpTarget.config.id,
+            serviceId: activeAcpTarget.serviceId,
+            ...(route?.runtime === 'claude-code' ? { continuationPolicy: 'claude-history-only/v1' } : {}),
             modelId: target.modelId,
             ...(effort ? { reasoningEffort: effort } : {}),
             cwd: source.cwd,
@@ -498,7 +539,7 @@ export function createServiceCodexPlatformContinuation(input: {
           return {
             destination: baseDestination,
             supported: true,
-            preservesConfiguration: sourceCtx.eligible.includes(route.runtime),
+            preservesConfiguration: sourceCtx.eligible.includes(activeAcpTarget.runtime),
             permissionRevision: auth.permissionRevision,
             targetConfigFingerprint,
             ...(effort ? { reasoningEffort: effort } : {}),
@@ -509,12 +550,13 @@ export function createServiceCodexPlatformContinuation(input: {
         createDestination: async (createInput) => {
           const route = owners.get(createInput.request.target.providerId)
           const owner = route?.owner
+          const nativeCliRoute = nativeCliOwners.get(createInput.request.target.providerId)
           const sourceFence = activeSourceFences.get(createInput.request.operationId)
           const model = await input.findTarget(createInput.request.target)
           const codex = model?.runtimeId === 'codex'
           if (
             isClosed() || !sourceFence?.() || createInput.request.mode !== 'linked'
-            || !codex && (!route || !owner)
+            || (!codex && !nativeCliRoute && (!route || !owner))
           ) {
             return { state: 'rejected', code: 'ADAPTER_UNAVAILABLE' }
           }
@@ -528,7 +570,11 @@ export function createServiceCodexPlatformContinuation(input: {
           const baselinePermission = createInput.target.permissionRevision
 
           const checkAuthorityAndSource = async (): Promise<boolean> => {
-            if (isClosed() || !sourceFence() || !codex && (!route || owners.get(route.config.id) !== route)) {
+            const targetStillValid = codex
+              || (nativeCliRoute
+                ? nativeCliOwners.get(nativeCliRoute.config.id) === nativeCliRoute
+                : Boolean(route && owners.get(route.config.id) === route))
+            if (isClosed() || !sourceFence() || !targetStillValid) {
               return false
             }
             const currentInstance = input.backendInstance()
@@ -558,8 +604,25 @@ export function createServiceCodexPlatformContinuation(input: {
             if (!await checkAuthorityAndSource()) {
               return { state: 'rejected', code: 'SOURCE_OR_AUTHORITY_CHANGED' }
             }
-            if (isChannelExternalSession(createInput.request.source.remoteSessionId)) {
+            if (usesClaudeGatewayFence(createInput.request.source)) {
               await acpSources.beforeTargetCreation(createInput.request.source, createInput.request.operationId)
+            }
+            if (nativeCliRoute) {
+              const prepared = await nativeCliRoute.owner.prepareSession({
+                operationId: createInput.request.operationId,
+                modelId: createInput.request.target.modelId,
+                ...(createInput.target.reasoningEffort ? { effort: createInput.target.reasoningEffort } : {}),
+                cwd: createInput.source.cwd,
+                allowed: checkAuthorityAndSource,
+              })
+              if (prepared.state === 'prepared') {
+                return {
+                  state: 'created',
+                  destination: { providerId: nativeCliRoute.config.id, remoteSessionId: prepared.sessionId },
+                }
+              }
+              if (prepared.state === 'failed') return { state: 'rejected', code: 'ADAPTER_UNAVAILABLE' }
+              throw new Error('NATIVE_CLI_PREPARATION_UNCONFIRMED')
             }
             if (codex) {
               const cfg = sourceContexts.get(createInput.source)?.codexConfiguration
@@ -634,6 +697,21 @@ export function createServiceCodexPlatformContinuation(input: {
             ) return 'unconfirmed'
             return await readCodexReceiver(confirmInput.destination, false) ? 'confirmed' : 'uncertain'
           }
+          const nativeCliRoute = nativeCliOwners.get(confirmInput.request.target.providerId)
+          if (nativeCliRoute) {
+            if (isClosed() || confirmInput.destination.providerId !== nativeCliRoute.config.id) return 'unconfirmed'
+            const rec = nativeCliRoute.owner.record(confirmInput.destination.remoteSessionId)
+            const ok = rec !== undefined
+              && rec.state === 'ready'
+              && rec.runtime === nativeCliRoute.runtime
+              && rec.serviceId === nativeCliRoute.serviceId
+              && rec.model === confirmInput.request.target.modelId
+              && rec.cwd === confirmInput.source.cwd
+              && rec.creationOperationId === confirmInput.request.operationId
+              && (!confirmInput.request.settings || rec.effort === confirmInput.request.settings.reasoningEffort)
+              && rec.nativeId.length > 0
+            return ok ? 'confirmed' : 'unconfirmed'
+          }
           const route = owners.get(confirmInput.request.target.providerId)
           const owner = route?.owner
           if (
@@ -674,6 +752,15 @@ export function createServiceCodexPlatformContinuation(input: {
               && codex.target.modelId === inspectInput.target.modelId
               && !!await readCodexReceiver(inspectInput.destination, false)
           }
+          const nativeCliRoute = nativeCliOwners.get(inspectInput.target.providerId)
+          if (nativeCliRoute) {
+            if (inspectInput.destination.providerId !== nativeCliRoute.config.id) return false
+            const rec = nativeCliRoute.owner.record(inspectInput.destination.remoteSessionId)
+            return Boolean(
+              rec && rec.state === 'ready' && rec.runtime === nativeCliRoute.runtime
+                && rec.serviceId === nativeCliRoute.serviceId && rec.model === inspectInput.target.modelId,
+            )
+          }
           const route = owners.get(inspectInput.target.providerId)
           const owner = route?.owner
           if (!route || !owner || inspectInput.destination.providerId !== route.config.id) {
@@ -706,7 +793,8 @@ export function createServiceCodexPlatformContinuation(input: {
           ...effective,
         }) === true,
     isContinuationSession: async (sessionId, creationOperationId) => {
-      if (isClosed() || !isChannelExternalSession(sessionId)) return false
+      const isNativeCli = Boolean(nativeCliOwners.get(providerId))
+      if (isClosed() || (!isNativeCli && !isChannelExternalSession(sessionId))) return false
       try {
         const store = await openStore()
         const state = await store.load()
@@ -740,11 +828,20 @@ export function createServiceCodexPlatformContinuation(input: {
     },
 
     readHistory: async (readInput) => {
+      const nativeCliOwner = nativeCliOwners.get(providerId)?.owner
       const acpOwner = owners.get(providerId)?.owner
-      if (isClosed() || !acpOwner) return { status: 'unavailable' }
+      if (isClosed() || (!acpOwner && !nativeCliOwner)) return { status: 'unavailable' }
+      const isRunning = () =>
+        nativeCliOwner
+          ? nativeCliOwner.running(readInput.sessionId, readInput.turnId)
+          : Boolean(acpOwner?.runtime.running(readInput.sessionId, readInput.turnId))
+      const isSameOwner = () =>
+        nativeCliOwner
+          ? nativeCliOwners.get(providerId)?.owner === nativeCliOwner
+          : owners.get(providerId)?.owner === acpOwner
       try {
         const { store, historyReader: reader } = await ensureComponents()
-        if (!readInput.verifyActiveTurn() || !acpOwner.runtime.running(readInput.sessionId, readInput.turnId)) {
+        if (!readInput.verifyActiveTurn() || !isRunning()) {
           return { status: 'unavailable' }
         }
         const destRef: CordisXPlatformContinuationSessionRefV1 = {
@@ -779,12 +876,7 @@ export function createServiceCodexPlatformContinuation(input: {
           destination: relation.destination,
           historyCategories: relation.historyCategories,
         })
-        if (
-          !authorizedAfter
-          || !readInput.verifyActiveTurn()
-          || owners.get(providerId)?.owner !== acpOwner
-          || !acpOwner.runtime.running(readInput.sessionId, readInput.turnId)
-        ) {
+        if (!authorizedAfter || !readInput.verifyActiveTurn() || !isSameOwner() || !isRunning()) {
           return { status: 'unavailable' }
         }
         return page
@@ -796,22 +888,23 @@ export function createServiceCodexPlatformContinuation(input: {
 
   return {
     syncOwners: async configurations => {
-      await owners.sync(
-        configurations,
-        { ...process.env, ...input.localRuntimeEnvironment },
-        createHistoryBridge,
-        target => acpSources.recover(target),
-      )
+      const env = { ...process.env, ...input.localRuntimeEnvironment }
+      await Promise.all([
+        owners.sync(configurations, env, createHistoryBridge, target => acpSources.recover(target)),
+        nativeCliOwners.sync(configurations, env, createHistoryBridge),
+      ])
     },
 
     preview: async (actor, rawInput) => {
       if (isClosed()) return unavailable('The continuation service is closed.')
+      await input.ensureReady?.().catch(() => undefined)
       const { controller: activeController } = await ensureComponents()
       return await activeController.preview(actor, rawInput)
     },
 
     start: async (actor, rawInput) => {
       if (isClosed()) return unavailable('The continuation service is closed.')
+      await input.ensureReady?.().catch(() => undefined)
       const { controller: activeController } = await ensureComponents()
       if (!validPlatformContinuationRequest(rawInput)) return await activeController.start(actor, rawInput)
       if (typeof input.authority.runWithSourceFence !== 'function') {
@@ -835,7 +928,7 @@ export function createServiceCodexPlatformContinuation(input: {
             activeSourceFences.delete(rawInput.operationId)
           }
         }
-        return isChannelExternalSession(rawInput.source.remoteSessionId)
+        return usesClaudeGatewayFence(rawInput.source)
           ? await acpSources.withFence(
             rawInput.source,
             rawInput.operationId,
@@ -873,7 +966,7 @@ export function createServiceCodexPlatformContinuation(input: {
 
     close: async () => {
       ownerLifetime.abort()
-      await owners.close()
+      await Promise.all([owners.close(), nativeCliOwners.close()])
       if (storePromise) {
         const store = await storePromise.catch(() => undefined)
         await store?.close().catch(() => undefined)

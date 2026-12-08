@@ -64,6 +64,9 @@ export function headlessPlatformOwners(input: {
         localRuntime: localPlatformRuntime(input.profileId, input.configPath, input.homeDir),
         localRuntimeEnvironment: input.environment,
         localRuntimeConfigPath: input.configPath,
+        ...(input.environment.CORDISX_DISABLE_HOST_RUNTIME_DISCOVERY === '1'
+          ? {}
+          : { nativeExternalRuntimes: true as const }),
         ...(localHistory ? { localHistory } : {}),
         ...(input.managedRuntime ? { managedRuntime: input.managedRuntime } : {}),
         approvalRegistry: approvals,

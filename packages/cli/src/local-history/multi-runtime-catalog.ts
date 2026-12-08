@@ -210,6 +210,7 @@ export class LocalMultiRuntimeHistoryCatalog {
       await mkdir(path.dirname(file), { recursive: true, mode: 0o700 })
       const tmp = `${file}.${process.pid}.${Date.now()}.tmp`
       await writeFile(tmp, JSON.stringify(payload), { mode: 0o600 })
+      if (this.closed) return
       await rename(tmp, file)
     }).catch(() => undefined)
   }

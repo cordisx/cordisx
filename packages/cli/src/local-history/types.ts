@@ -96,11 +96,12 @@ export function toSessionSummary(
   overrideProviderId?: string,
 ): CordisXSessionSummary {
   const providerId = overrideProviderId ?? entry.providerId
+  const hostId = entry.runtime === 'codex' && overrideProviderId ? `codex-local:${providerId}` : entry.hostId
   return {
     contract: 'cordisx.platform-session/v1',
     schemaVersion: 1,
     ref: { providerId, remoteSessionId: entry.remoteSessionId },
-    hostId: entry.hostId,
+    hostId,
     runtime: entry.runtime,
     runtimeId: entry.runtime,
     runtimeLabel: entry.runtimeLabel,

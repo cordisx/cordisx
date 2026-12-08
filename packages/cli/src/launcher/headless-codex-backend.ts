@@ -14,6 +14,10 @@ import { bindHeadlessCatalog } from './headless-catalog-binding.js'
 import { HeadlessContextCapture } from './headless-context-capture.js'
 import { HeadlessSettingsObserver } from './headless-settings-observer.js'
 import { nativeOwnerIdentity } from '../../assets/launcher/native-owner-account.mjs'
+import {
+  createHeadlessManagedCodexRoutes,
+  type HeadlessManagedCodexAuthority,
+} from './headless-managed-codex-routes.js'
 import type { NativeModelProviderCatalogEntry } from './native-model-provider-catalog.js'
 import { fileURLToPath } from 'node:url'
 import { randomUUID } from 'node:crypto'
@@ -37,6 +41,7 @@ export async function startHeadlessCodexBackend(input: {
   readonly environment?: NodeJS.ProcessEnv
   readonly declaredProviders?: readonly NativeModelProviderCatalogEntry[]
   readonly nativePlatformCatalog?: NativePlatformCatalog | undefined
+  readonly managedCodexRuntime?: HeadlessManagedCodexAuthority | undefined
   readonly modelCatalogPath?: string
   readonly modelCatalogPreserveProvider?: boolean
   readonly forceNativeOpenAiForRecovery?: boolean
@@ -125,6 +130,8 @@ export async function startHeadlessCodexBackend(input: {
     const unsubscribeNotifications = input.onNotification === undefined
       ? undefined
       : server.subscribeNotifications?.(input.onNotification)
+    const managedRoutes = createHeadlessManagedCodexRoutes(input.managedCodexRuntime, input.declaredProviders)
+    const nativeConfigProviderIds = new Set<string>()
     const authority: AgentBridgeCodexAuthority = {
       ...(input.onDispatch ? { observedDispatch: input.onDispatch } : {}),
       ...(input.preparationTools ? { preparationTools: input.preparationTools } : {}),
@@ -132,8 +139,19 @@ export async function startHeadlessCodexBackend(input: {
       ...(input.bindCreatedProject ? { bindCreatedProject: input.bindCreatedProject } : {}),
       nativeRequest: async (method: NativeBridgeMethod, params, beforeEffect) => {
         const dispatch = async (value: Readonly<Record<string, unknown>>) => {
-          let selected = value
-          if (method === 'thread/start' && value.model == null && value.modelProvider == null) {
+          let selected = await managedRoutes.prepareRequest(
+            method,
+            value,
+            async threadId => {
+              const res = await server.request<{ thread?: { modelProvider?: unknown } }>(
+                'thread/read',
+                { threadId, includeTurns: false },
+              )
+              return typeof res.thread?.modelProvider === 'string' ? res.thread.modelProvider : undefined
+            },
+            nativeConfigProviderIds,
+          )
+          if (method === 'thread/start' && selected.model == null && selected.modelProvider == null) {
             const config = await server.request<{ config?: Record<string, unknown> }>('config/read', {
               includeLayers: false,
               ...(typeof value.cwd === 'string' ? { cwd: value.cwd } : {}),
@@ -146,7 +164,7 @@ export async function startHeadlessCodexBackend(input: {
               }
               if (native.model == null) {
                 if (!provider?.defaultModelId) throw new Error('NATIVE_DEFAULT_MODEL_UNAVAILABLE')
-                selected = { ...value, model: provider.defaultModelId }
+                selected = { ...selected, model: provider.defaultModelId }
               }
             }
           }
@@ -325,23 +343,34 @@ export async function startHeadlessCodexBackend(input: {
         const base = includeSpeed
           ? { ...listed, providers: await platformNativeSpeedCatalog(listed.providers ?? [], server) }
           : listed
-        if (!input.nativePlatformCatalog || input.staticCatalog || input.modelCatalogPath) return base
-        try {
-          const result = await server.request<{ config?: { model_providers?: Parameters<NativePlatformCatalog>[0] } }>(
-            'config/read',
-            { includeLayers: false, cwd: input.codexHome },
-          )
-          if (!result.config?.model_providers) return base
-          const configured = await input.nativePlatformCatalog(
-            result.config.model_providers,
-            input.environment ?? process.env,
-          )
-          const existing = new Set(base.providers?.map(provider => provider.providerId))
-          return {
-            providers: [...base.providers ?? [], ...configured.filter(provider => !existing.has(provider.providerId))],
+        if (input.staticCatalog || input.modelCatalogPath) return base
+        let merged = [...(base.providers ?? [])]
+        if (input.nativePlatformCatalog) {
+          try {
+            const result = await server.request<
+              { config?: { model_providers?: Parameters<NativePlatformCatalog>[0] } }
+            >(
+              'config/read',
+              { includeLayers: false, cwd: input.codexHome },
+            )
+            if (result.config?.model_providers) {
+              const configured = await input.nativePlatformCatalog(
+                result.config.model_providers,
+                input.environment ?? process.env,
+              )
+              nativeConfigProviderIds.clear()
+              for (const provider of configured) nativeConfigProviderIds.add(provider.providerId)
+              const existing = new Set(merged.map(provider => provider.providerId))
+              merged = [...merged, ...configured.filter(provider => !existing.has(provider.providerId))]
+            }
+          } catch {
+            // Preserve base catalog when config/read is unavailable.
           }
-        } catch {
-          return base
+        }
+        const existingAfterNative = new Set(merged.map(provider => provider.providerId))
+        const managedProviders = await managedRoutes.listProviders(existingAfterNative)
+        return {
+          providers: [...merged, ...managedProviders],
         }
       },
       prepareChannelSession: (
@@ -354,7 +383,13 @@ export async function startHeadlessCodexBackend(input: {
         return handler(operation, args)
       },
       close: () =>
-        closed ??= closeServer(server, unsubscribeRequests, unsubscribeNotifications, () => settingsObserver.close()),
+        closed ??= closeServer(
+          server,
+          unsubscribeRequests,
+          unsubscribeNotifications,
+          () => settingsObserver.close(),
+          () => managedRoutes.close(),
+        ),
     }
   } catch (error) {
     await server.close().catch(() => undefined)

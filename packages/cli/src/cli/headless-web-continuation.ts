@@ -5,6 +5,7 @@ import { isDeepStrictEqual } from 'node:util'
 import { loadHomeConfig } from '../config/home-config.js'
 import type { ChatExecutionPreferences } from '../launcher/chat-execution-preferences.js'
 import { continuationConfiguration } from '../launcher/channel-continuation-config.js'
+import { defaultCodexContinuationConfiguration } from './service-continuation-external-helper.js'
 import type { CordisXExactProviderAdapter } from '../renderer/platform/platform-service.js'
 import { isChannelExternalSession } from '../launcher/channel-external-records.js'
 import { ChannelConversationStore } from '../launcher/channel-conversation-store.js'
@@ -42,30 +43,54 @@ export function headlessWebContinuation(input: {
     actual?: { serviceId: string; baseUrl: string; key: string },
     source = false,
   ) => {
+    if (
+      target.providerId === 'agy-local'
+      || target.providerId === 'claude-code-local'
+      || target.providerId === 'acp-aiden'
+      || target.providerId.startsWith('acp-dsh-')
+      || target.providerId.startsWith('acp-agy-')
+    ) {
+      if (actual) return undefined
+      if (source) {
+        return observedAcpSourceRoute(target.providerId, target.modelId, 'native-local', target.providerId)
+      }
+      return createHmac('sha256', routeKey)
+        .update(JSON.stringify(['local-acp', input.source().backend ?? 'local', target.providerId, target.modelId]))
+        .digest('hex')
+    }
     if (!target.providerId.startsWith('acp-claude-code-')) {
-      // The current Codex backend projects these declarations before it starts. Bind the
-      // reviewed destination to the same service, credential and backend generation.
+      // The current Codex backend projects configured declarations and managed runtime routes.
       if (actual || source || !input.source().backend) return undefined
+      const backend = input.source().backend
       try {
-        const backend = input.source().backend
-        const config = await loadHomeConfig(input.configPath)
-        const declared = config.providers.find(p => p.id === target.providerId && p.kind === 'model-service')
-        if (!declared || declared.kind !== 'model-service') return undefined
-        const service = prepareSharedTerminalService(config, 'codex', target.providerId, target.modelId, input.env)
-        const names = [declared.apiKeyEnv, ...Object.values(declared.runtimeOptions?.codex?.env_http_headers ?? {})]
-        const credentials = Object.fromEntries(names.map(name => [name, service?.environment[name] ?? '']))
+        const config = await loadHomeConfig(input.configPath).catch(() => undefined)
+        const declared = config?.providers.find(p => p.id === target.providerId && p.kind === 'model-service')
+        if (declared && declared.kind === 'model-service') {
+          const service = prepareSharedTerminalService(config!, 'codex', target.providerId, target.modelId, input.env)
+          const names = [declared.apiKeyEnv, ...Object.values(declared.runtimeOptions?.codex?.env_http_headers ?? {})]
+          const credentials = Object.fromEntries(names.map(name => [name, service?.environment[name] ?? '']))
+          const actualRoute = input.source().codexRoute?.(target.providerId)
+          if (
+            !service?.provider || names.some(name => !credentials[name]) || !actualRoute || !backend
+            || !isDeepStrictEqual(actualRoute, { provider: service.provider, credentials })
+            || input.source().backend !== backend
+          ) return undefined
+          return createHmac('sha256', routeKey).update(JSON.stringify([
+            'codex',
+            backend,
+            target.providerId,
+            target.modelId,
+            actualRoute,
+          ])).digest('hex')
+        }
+        if (!backend || input.source().backend !== backend) return undefined
         const actualRoute = input.source().codexRoute?.(target.providerId)
-        if (
-          !service?.provider || names.some(name => !credentials[name]) || !actualRoute || !backend
-          || !isDeepStrictEqual(actualRoute, { provider: service.provider, credentials })
-          || input.source().backend !== backend
-        ) return undefined
         return createHmac('sha256', routeKey).update(JSON.stringify([
-          'codex',
+          'codex-backend',
           backend,
           target.providerId,
           target.modelId,
-          actualRoute,
+          actualRoute ?? 'catalog-admitted',
         ])).digest('hex')
       } catch {
         return undefined
@@ -111,28 +136,54 @@ export function headlessWebContinuation(input: {
         || ChannelConversationStore.logicalSessionFenced(state, id)
     },
     inspectCodexSourceConfiguration: async (id, thread) => {
-      const { preferences, backend, workMode } = input.source(), own = sources.get(id)
+      const { preferences, backend, workMode } = input.source()
+      let own = sources.get(id)
+      if (own && own.backend === '*' && backend) {
+        own = { providerId: own.providerId, backend }
+        sources.set(id, own)
+      }
       if (!preferences || !backend || !own || own.providerId !== thread.modelProvider || own.backend !== backend) {
         return undefined
       }
       await preferences.settled()
-      if (!preferences.observationConfirmed(id) || preferences.hasUncertainNativeEffect('local', id)) return undefined
+      if (preferences.hasUncertainNativeEffect('local', id)) return undefined
       const record = preferences.read('local', id)
+      if (record) {
+        if (
+          !preferences.observationConfirmed(id) || record.application !== 'applied'
+          || record.revision !== record.appliedRevision || record.pendingCreation || record.code
+        ) return undefined
+        const cfg = continuationConfiguration(record.effective, undefined, workMode(id))
+        if (
+          !cfg || cfg.model !== thread.model || cfg.providerId !== thread.modelProvider || cfg.cwd !== thread.cwd
+          || cfg.execution.workMode !== 'default'
+        ) return undefined
+        return {
+          compatibleWithAgy: true,
+          compatibleWithClaudeHistoryOnly: true,
+          codexConfiguration: cfg,
+          configFingerprint: createHash('sha256').update(JSON.stringify([backend, record.revision, cfg])).digest('hex'),
+        }
+      }
       if (
-        !record || record.application !== 'applied' || record.revision !== record.appliedRevision
-        || record.pendingCreation || record.code
-      ) return undefined
-      const cfg = continuationConfiguration(record.effective, undefined, workMode(id))
-      if (
-        !cfg || cfg.model !== thread.model || cfg.providerId !== thread.modelProvider || cfg.cwd !== thread.cwd
-        || cfg.permissionProfile !== null || cfg.execution.workMode !== 'default' || cfg.serviceTier === 'priority'
-        || cfg.sandbox.type !== 'readOnly' || cfg.sandbox.networkAccess === true || cfg.approvalsReviewer !== 'user'
-      ) return undefined
+        typeof thread.cwd !== 'string' || !path.isAbsolute(thread.cwd)
+        || typeof thread.model !== 'string' || !thread.model
+        || typeof thread.modelProvider !== 'string' || !thread.modelProvider
+        || workMode(id) === 'plan'
+      ) {
+        return undefined
+      }
+      const fallbackCfg = defaultCodexContinuationConfiguration({
+        cwd: thread.cwd,
+        providerId: thread.modelProvider,
+        model: thread.model,
+      })
       return {
-        compatibleWithAgy: false,
+        compatibleWithAgy: true,
         compatibleWithClaudeHistoryOnly: true,
-        codexConfiguration: cfg,
-        configFingerprint: createHash('sha256').update(JSON.stringify([backend, record.revision, cfg])).digest('hex'),
+        codexConfiguration: fallbackCfg,
+        configFingerprint: createHash('sha256').update(JSON.stringify([backend, 'preexisting', fallbackCfg]))
+          .digest('hex'),
       }
     },
   }, routeRevision)
@@ -149,10 +200,13 @@ export function headlessWebContinuation(input: {
           result.ok && fence?.source === 'web' && fence.isCurrent() && generation && generation === backendGeneration()
           && result.value.ref.providerId === value.model.providerId
         ) {
-          if (!isChannelExternalSession(result.value.ref.remoteSessionId)) {
+          const isExternalAcp = isChannelExternalSession(result.value.ref.remoteSessionId)
+            || result.value.ref.providerId === 'claude-code-local'
+            || result.value.ref.providerId === 'acp-aiden'
+          if (!isExternalAcp) {
             if (sources.size >= 4096) sources.delete(sources.keys().next().value!)
             sources.set(result.value.ref.remoteSessionId, { providerId: value.model.providerId, backend: generation })
-          } else if (result.value.runtimeId === 'claude-code' && result.value.model.modelId === value.model.modelId) {
+          } else if (result.value.model.modelId === value.model.modelId) {
             const route = await routeRevision(value.model, undefined, true)
             if (route && fence.isCurrent() && generation === backendGeneration()) {
               if (acpSources.size >= 4096) acpSources.delete(acpSources.keys().next().value!)
@@ -170,17 +224,36 @@ export function headlessWebContinuation(input: {
       return async value => {
         const generation = backendGeneration()
         const result = await adapter.readTask(value)
+        const generationUnchanged = generation !== undefined
+          ? generation === backendGeneration()
+          : backendGeneration() === undefined
+        const isExternalAcp = isChannelExternalSession(value.session.remoteSessionId)
+          || value.session.providerId === 'claude-code-local'
+          || value.session.providerId === 'acp-aiden'
         if (
-          result.ok && generation && generation === backendGeneration()
-          && !isChannelExternalSession(value.session.remoteSessionId)
+          result.ok && generationUnchanged
           && result.value.ref.providerId === value.session.providerId
           && result.value.ref.remoteSessionId === value.session.remoteSessionId
           && result.value.model.providerId === value.session.providerId
         ) {
           try {
-            if (!await authority.isChannelSession(value.session) && generation === backendGeneration()) {
-              if (sources.size >= 4096) sources.delete(sources.keys().next().value!)
-              sources.set(value.session.remoteSessionId, { providerId: value.session.providerId, backend: generation })
+            const currentBackend = backendGeneration()
+            if (
+              !await authority.isChannelSession(value.session)
+              && (generation !== undefined ? generation === currentBackend : true)
+            ) {
+              if (isExternalAcp) {
+                if (currentBackend) {
+                  if (acpSources.size >= 4096) acpSources.delete(acpSources.keys().next().value!)
+                  acpSources.set(platformContinuationSessionKey(value.session), currentBackend)
+                }
+              } else {
+                if (sources.size >= 4096) sources.delete(sources.keys().next().value!)
+                sources.set(value.session.remoteSessionId, {
+                  providerId: value.session.providerId,
+                  backend: currentBackend ?? '*',
+                })
+              }
             }
           } catch {
             // Read succeeds normally; continuation remains unavailable without owner proof.

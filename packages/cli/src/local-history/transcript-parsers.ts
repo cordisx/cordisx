@@ -311,6 +311,13 @@ export async function readCodexRolloutTail(filePath: string, options: TailReadOp
           t.seenUserTexts.add(text.trim())
           t.items.push({ id: `user-${startOffset}`, kind: 'user-message', text })
         }
+      } else if (pt === 'agent_message' && typeof payload.message === 'string' && payload.message.trim()) {
+        const t = ensureTurn(turnId, startOffset)
+        const text = payload.message
+        if (!t.seenAssistantTexts.has(text.trim())) {
+          t.seenAssistantTexts.add(text.trim())
+          t.items.push({ id: `agent-${startOffset}`, kind: 'assistant-message', text })
+        }
       } else if (pt === 'item_completed') {
         const item = asObj(payload.item)
         if (!item) continue

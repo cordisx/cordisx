@@ -15,12 +15,14 @@ import type {
 } from '../renderer/platform/platform-service.js'
 import type {
   CordisXPlatformCapability,
+  CordisXSessionSummary,
   CordisXTaskControlInput,
   CordisXTurnControlInput,
   CordisXTurnSubmitInput,
 } from '../contracts.js'
 import type { CodexAppServerRpc } from '../providers/codex-app-server.js'
 import type {
+  AnyLocalRuntimeConfig,
   CodexProviderConfig,
   LocalCodexProviderConfig,
   LocalPlatformRuntimeConfig,
@@ -28,6 +30,7 @@ import type {
 import { ProviderFleet } from '../providers/fleet.js'
 import { acquireAcpOwner } from '../providers/local-acp-owner.js'
 import { retainedLocalAcpRuntimes } from '../providers/local-acp-retained.js'
+import { nativeAidenRuntime, nativeClaudeCodeRuntime } from '../providers/native-cli-acp-provider.js'
 import type { ServiceApprovalRegistry } from '../launcher/service-approval-registry.js'
 import type { ChannelMemoryModelConnection } from '../launcher/channel-user-memory-model.js'
 import { loadHomeConfig } from '../config/home-config.js'
@@ -149,6 +152,7 @@ export function createServiceCodexPlatform(input: {
   readonly sshWorkspaces?: ServiceSshWorkspacesOptions
   readonly localHistory?: LocalMultiRuntimeHistoryCatalog
   readonly localHistoryOptions?: LocalHistoryDiscoveryOptions
+  readonly nativeExternalRuntimes?: boolean
 }): CordisXPlatformAdapter & {
   close(): Promise<void>
   sshWorkspaceStatuses(): SshWorkspacesSnapshot
@@ -167,7 +171,7 @@ export function createServiceCodexPlatform(input: {
   const paired = new ServiceSshWorkspaces(input.stateDirectory, input.localRuntimeEnvironment, input.sshWorkspaces)
   let fleetInstance: string | undefined
   let localRuntimeRegistered = false
-  let localRuntimeConfigs: LocalPlatformRuntimeConfig[] = []
+  let localRuntimeConfigs: AnyLocalRuntimeConfig[] = []
   let retainedRuntimeScan: Promise<LocalPlatformRuntimeConfig[]> | undefined
   const approvalOwners = new Map<string, {
     owner: Awaited<ReturnType<typeof acquireAcpOwner>>
@@ -179,6 +183,18 @@ export function createServiceCodexPlatform(input: {
   }>()
   let transition = Promise.resolve()
   let closed = false
+  const recentLiveSummaries = new Map<string, CordisXSessionSummary>()
+  const rememberLiveSummary = (summary: CordisXSessionSummary) => {
+    const key = `${summary.ref.providerId}\0${summary.ref.remoteSessionId}`
+    recentLiveSummaries.delete(key)
+    recentLiveSummaries.set(key, {
+      ...summary,
+      ...(summary.updatedAt ? {} : { updatedAt: new Date().toISOString() }),
+    })
+    if (recentLiveSummaries.size > 128) {
+      recentLiveSummaries.delete(recentLiveSummaries.keys().next().value!)
+    }
+  }
 
   const continuationAuthority = input.continuation ?? input.webContinuation?.authority
   const continuationService = continuationAuthority && input.localRuntime && input.backend.instance
@@ -206,10 +222,15 @@ export function createServiceCodexPlatform(input: {
           local ? [local] : [],
           remote,
           input.localRuntimeConfigPath,
+          input.managedRuntime,
         )
         return page.ok ? page.value.targets.find(item => item.model.ref.modelId === target.modelId) : undefined
       },
       ...(input.externalTasks ? { externalTasks: input.externalTasks } : {}),
+      ...(localHistory ? { localHistory } : {}),
+      ensureReady: async () => {
+        await ensure()
+      },
     })
     : undefined
 
@@ -335,7 +356,11 @@ export function createServiceCodexPlatform(input: {
       const instance = input.backend.instance?.()
       if (input.backend.instance && !instance) throw new Error('SERVICE_RUNTIME_UNAVAILABLE')
       const current = () => !input.backend.instance || input.backend.instance() === instance
-      const localCandidates: LocalPlatformRuntimeConfig[] = input.localRuntime ? [input.localRuntime] : []
+      const localCandidates: AnyLocalRuntimeConfig[] = input.localRuntime ? [input.localRuntime] : []
+      if (input.localRuntime && input.nativeExternalRuntimes) {
+        const ownerRoot = path.dirname(input.localRuntime.stateDirectory)
+        localCandidates.push(nativeClaudeCodeRuntime(ownerRoot), nativeAidenRuntime(ownerRoot))
+      }
       if (input.localRuntime && input.localRuntimeConfigPath) {
         try {
           const homeConfig = await loadHomeConfig(input.localRuntimeConfigPath)
@@ -447,7 +472,9 @@ export function createServiceCodexPlatform(input: {
         managedOwners.delete(id)
       }
       for (const local of localRuntimeConfigs) {
-        if (!input.managedRuntime || local.runtime !== 'dsh' || managedOwners.has(local.id)) continue
+        if (
+          !input.managedRuntime || local.kind !== 'local-acp' || local.runtime !== 'dsh' || managedOwners.has(local.id)
+        ) continue
         let owner: Awaited<ReturnType<typeof acquireAcpOwner>> | undefined
         try {
           owner = await acquireAcpOwner(local.stateDirectory, {
@@ -482,7 +509,7 @@ export function createServiceCodexPlatform(input: {
         approvalOwners.delete(id)
       }
       for (const local of localRuntimeConfigs) {
-        if (!input.approvalRegistry || approvalOwners.has(local.id)) continue
+        if (!input.approvalRegistry || local.kind !== 'local-acp' || approvalOwners.has(local.id)) continue
         let owner: Awaited<ReturnType<typeof acquireAcpOwner>> | undefined
         try {
           owner = await acquireAcpOwner(
@@ -586,7 +613,14 @@ export function createServiceCodexPlatform(input: {
       owner?.externalTaskSummaries().some(task =>
         task.ref.providerId === ref.providerId && task.ref.remoteSessionId === ref.remoteSessionId
       ) === true
-    if (!knownChannel && isChannelExternalSession(ref.remoteSessionId)) await ensure()
+    if (
+      !knownChannel
+      && (isChannelExternalSession(ref.remoteSessionId)
+        || (input.nativeExternalRuntimes === true
+          && (ref.providerId === 'claude-code-local' || ref.providerId === 'acp-aiden')))
+    ) {
+      await ensure().catch(() => undefined)
+    }
   }
   const externalOnly: CordisXExactProviderAdapter = {
     listModels: unavailable,
@@ -598,14 +632,27 @@ export function createServiceCodexPlatform(input: {
   }
   const withExternal = (base: CordisXExactProviderAdapter, owner: ServiceExternalTasks | undefined) => {
     const historyWrapped = wrapExactAdapterWithLocalHistory(base, localHistory, () => fleet !== undefined)
+    const baseCreate = input.webContinuation?.trackWebCreations(historyWrapped, () => input.backend.instance?.())
+      ?? historyWrapped.createTask.bind(historyWrapped)
     return {
       ...historyWrapped,
-      createTask: input.webContinuation?.trackWebCreations(historyWrapped, () => input.backend.instance?.())
-        ?? historyWrapped.createTask.bind(historyWrapped),
+      createTask: async (
+        value: Parameters<CordisXExactProviderAdapter['createTask']>[0],
+        fence?: CordisXPlatformMutationFence,
+      ) => {
+        const created = await baseCreate(value, fence)
+        if (created.ok) rememberLiveSummary(created.value)
+        return created
+      },
       readTask: async (value: Parameters<CordisXExactProviderAdapter['readTask']>[0]) => {
         if (!channelSession(value.session, owner)) {
           const read = input.webContinuation?.trackWebReads(historyWrapped, () => input.backend.instance?.())
-          return await (read ?? historyWrapped.readTask.bind(historyWrapped))(value)
+          const out = await (read ?? historyWrapped.readTask.bind(historyWrapped))(value)
+          if (out.ok && out.value.historySource !== 'raw-transcript') {
+            const { turns: _t, hasOlderTurns: _h, nextBeforeCursor: _n, totalTurnCount: _c, ...sum } = out.value
+            rememberLiveSummary(sum)
+          }
+          return out
         }
         if (!owner || owner !== input.externalTasks?.()) return unavailable()
         return await external?.read(value.session) ?? await unavailable()
@@ -738,7 +785,10 @@ export function createServiceCodexPlatform(input: {
         ? await listTasksViaLocalHistory({
           localHistory,
           query: value,
-          externalSummaries: () => input.externalTasks?.()?.externalTaskSummaries() ?? [],
+          externalSummaries: () => [
+            ...(input.externalTasks?.()?.externalTaskSummaries() ?? []),
+            ...recentLiveSummaries.values(),
+          ],
           warmFleetInBackground: () => {
             if (!fleet && !closed) void ensure().catch(() => undefined)
           },
@@ -761,9 +811,11 @@ export function createServiceCodexPlatform(input: {
     },
     createTask: async (value, fence) => {
       const fleet = await ensure()
-      return fence
+      const created = fence
         ? await fleet.withExactProviderGeneration(value.model.providerId, adapter => adapter.createTask(value, fence))
         : await fleet.createTask(value)
+      if (created.ok) rememberLiveSummary(created.value)
+      return created
     },
     controlTask: async (value, fence) => {
       await registerLocalFor(value.session)
@@ -808,8 +860,9 @@ export function createServiceCodexPlatform(input: {
       const owner = input.externalTasks?.()
       const hasExternal = owner?.externalTaskSummaries().some(task => task.ref.providerId === providerId) === true
       if (
-        providerId === input.localRuntime?.id || providerId.startsWith('acp-dsh-')
-        || providerId.startsWith('acp-claude-code-') || providerId.startsWith('acp-agy-')
+        providerId === input.localRuntime?.id || providerId === 'claude-code-local' || providerId === 'acp-aiden'
+        || providerId.startsWith('acp-dsh-') || providerId.startsWith('acp-claude-code-')
+        || providerId.startsWith('acp-agy-')
       ) {
         let fleet: ProviderFleet
         try {
