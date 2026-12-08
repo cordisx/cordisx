@@ -62,7 +62,11 @@ self.addEventListener('message', event => {
     if (!port) return
     if (value.kind === 'check' && Object.keys(value).length === 2) {
       // A health check never touches the sequence or aborts active reads.
-      port.postMessage({ version: 1, ok: typeof clientsState.get(client.id)?.token === 'string' })
+      port.postMessage({
+        version: 1,
+        ok: typeof clientsState.get(client.id)?.token === 'string',
+        bundleGeneration: true,
+      })
       return
     }
     if (!Number.isSafeInteger(value.sequence) || value.sequence < 1) return
@@ -105,9 +109,13 @@ self.addEventListener('fetch', event => {
   event.respondWith((async () => {
     const state = event.clientId && clientsState.get(event.clientId)
     const token = state?.token
+    // A fresh module identity lets a recovered document import a new owner
+    // generation without reloading the page or exposing credentials in a URL.
+    const validGeneration = url.pathname === '/api/renderer/bundle.js'
+      && /^#cxg-[a-f0-9]{32}$/u.test(url.hash)
     if (
       !token || event.request.method !== 'GET' || event.request.mode === 'navigate'
-      || !allowedDestinations.has(event.request.destination) || url.search || url.hash
+      || !allowedDestinations.has(event.request.destination) || url.search || (url.hash && !validGeneration)
       || (url.pathname !== '/api/renderer/bundle.js' && !graphPath.test(url.pathname))
       || state.controllers.size >= maxClientRequests
     ) return unavailable(403)

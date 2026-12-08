@@ -174,6 +174,18 @@ export function SessionExecutionReviewDialog(props: {
         runRef.current
           ? runRef.current(action, handle, event)
           : Promise.resolve({ status: 'unavailable' as const }),
+      (trigger, session, nextObservationId) => {
+        const current = requestRef.current
+        if (
+          !current
+          || current.trigger !== trigger
+          || !sameSessionRef(current.session, session)
+          || current.observationId === nextObservationId
+          || submittingRef.current
+        ) return
+        setRequest({ ...current, observationId: nextObservationId })
+        setReloadSeq(seq => seq + 1)
+      },
     )
   }, [props.document])
 
@@ -187,6 +199,7 @@ export function SessionExecutionReviewDialog(props: {
     if (!root) return
     const controller = new AbortController()
     activeSignalRef.current = controller.signal
+    const previousReady = readyRef.current
     readyRef.current = undefined
     const accepts = (action: RuntimeApprovalAction): boolean => {
       if (action.kind === 'get-session-execution-v1') {
@@ -203,7 +216,9 @@ export function SessionExecutionReviewDialog(props: {
     }
     const panel = registerSessionReviewPanel(root, controller.signal, accepts)
     setHandle(panel.handle)
-    setLoadState({ kind: 'loading' })
+    if (!previousReady || !sameSessionRef(previousReady.session, request.session)) {
+      setLoadState({ kind: 'loading' })
+    }
 
     const run = runRef.current
     if (!run) {
@@ -294,6 +309,7 @@ export function SessionExecutionReviewDialog(props: {
       const review = result.status === 'applied' ? result.sessionExecutionReview : undefined
       if (review?.status === 'applied-for-next-turn') {
         setOutcome({ kind: 'applied-for-next-turn', choice })
+        void Promise.resolve(requestRef.current?.onApplied?.()).catch(() => undefined)
       } else if (review?.status === 'changed' || review?.status === 'unavailable' || review?.status === 'unconfirmed') {
         setOutcome({ kind: review.status })
       } else {

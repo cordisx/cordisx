@@ -1,7 +1,11 @@
 /** @jsxImportSource react */
 import { type MouseEvent as ReactMouseEvent, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { SessionExecutionPolicyControlProps, SessionExecutionPolicyObservationRecoveryState } from '../../ui.js'
-import { bindSessionExecutionRecovery, requestSessionExecutionReview } from '../session-execution-review-outlet.js'
+import {
+  bindSessionExecutionRecovery,
+  requestSessionExecutionReview,
+  syncSessionExecutionObservation,
+} from '../session-execution-review-outlet.js'
 import { HostIcon } from './HostIcon.js'
 import { HostMenuSurface } from './HostMenu.js'
 import {
@@ -91,6 +95,7 @@ export function SessionExecutionPolicyControl({
   disabled = false,
   'aria-label': ariaLabel,
   observationRecovery,
+  onPolicyUpdated,
 }: SessionExecutionPolicyControlProps) {
   const triggerRef = useRef<HTMLButtonElement | null>(null)
   const recoveryBtnRef = useRef<HTMLButtonElement | null>(null)
@@ -170,6 +175,16 @@ export function SessionExecutionPolicyControl({
       if (recoveryBindingRef.current === binding) recoveryBindingRef.current = undefined
     }
   }, [canRecover, hostManagedRecovery, sessionProviderId, sessionRemoteId])
+
+  useEffect(() => {
+    const trigger = triggerRef.current
+    if (!trigger || !sessionProviderId || !sessionRemoteId || !observationId) return
+    syncSessionExecutionObservation(
+      trigger,
+      { providerId: sessionProviderId, remoteSessionId: sessionRemoteId },
+      observationId,
+    )
+  }, [observationId, sessionProviderId, sessionRemoteId])
   const summary = executionTriggerSummary(validPolicy, zh)
   const badgeText = validPolicy
     ? canRequestHostReview
@@ -246,6 +261,7 @@ export function SessionExecutionPolicyControl({
                 remoteSessionId: recoveredSession.remoteSessionId!,
               },
               recoveredObservationId,
+              onPolicyUpdated,
             )
           ) {
             setLocalRecoveryOutcome('unconfirmed')
@@ -280,7 +296,7 @@ export function SessionExecutionPolicyControl({
     if (disabled) return
     const trigger = triggerRef.current
     if (trigger && canRequestHostReview && session && observationId) {
-      if (requestSessionExecutionReview(trigger, session, observationId)) {
+      if (requestSessionExecutionReview(trigger, session, observationId, onPolicyUpdated)) {
         setReadOnlyOpen(false)
         return
       }
@@ -316,7 +332,7 @@ export function SessionExecutionPolicyControl({
   const handleOpenHostReview = () => {
     if (disabled || !canRequestHostReview || !session || !observationId) return
     const trigger = triggerRef.current
-    if (trigger && requestSessionExecutionReview(trigger, session, observationId)) {
+    if (trigger && requestSessionExecutionReview(trigger, session, observationId, onPolicyUpdated)) {
       setReadOnlyOpen(false)
     }
   }

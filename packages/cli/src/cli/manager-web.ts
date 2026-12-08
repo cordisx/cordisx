@@ -93,6 +93,8 @@ export async function startManagerWeb(owner: ManagerOwner, options: {
   readonly publicConsoleOriginTemplates?: readonly string[]
   /** A service-owned gateway reports a failed listener to its owner. */
   readonly onUnavailable?: () => void
+  /** Local-only source development revision feed. */
+  readonly development?: development.ManagerWebDevelopmentSource
 } = {}) {
   type BrowserSession = development.ManagerWebDevelopmentSession & {
     id: string
@@ -118,6 +120,7 @@ export async function startManagerWeb(owner: ManagerOwner, options: {
   const publicOrigin = options.publicOrigin === undefined
     ? undefined
     : canonicalManagerBrowserOrigin(options.publicOrigin)
+  const devChannel = new development.ManagerWebDevelopmentChannel(options.development)
   const hostCode = options.publicOrigin === undefined ? new ManagerHostCodeReader() : undefined
   const sessions = new Map<string, BrowserSession>()
   const browserSessionId = createManagerBrowserSessionIdIssuer(options.rendererGateway)
@@ -274,7 +277,7 @@ export async function startManagerWeb(owner: ManagerOwner, options: {
     } catch {
       return json(response, 400, { error: 'INVALID_REQUEST' })
     }
-    if (await development.managerDevelopmentRead(request, response, url, publicOrigin, sessions)) return
+    if (await devChannel.read(request, response, url, publicOrigin, sessions)) return
     const document = isManagerDocumentAddress(url.pathname + url.search)
     const file = document ? files['/'] : url.pathname === '/' ? undefined : files[url.pathname]
     const shared = sharedStyles[url.pathname]
@@ -379,7 +382,7 @@ export async function startManagerWeb(owner: ManagerOwner, options: {
     if (request.method === 'POST' && origin !== managerOrigin) {
       return json(response, 403, { error: 'INVALID_ORIGIN' })
     }
-    if (await development.managerDevelopmentWrite(request, response, url, publicOrigin, session)) return
+    if (await devChannel.write(request, response, url, publicOrigin, session)) return
     bootstraps.finalizeSession(token)
     directAttempts.finalizeSession(token)
     const finalizedResumes = resumes.finalizeSession(token)
@@ -937,6 +940,7 @@ export async function startManagerWeb(owner: ManagerOwner, options: {
     issueUrl,
     revokeUrl,
     async close(input: { readonly preserveResume?: boolean } = {}) {
+      devChannel.close()
       publicConsoles?.close()
       await bootstraps.close()
       directAttempts.close()

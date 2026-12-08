@@ -24,7 +24,10 @@ export interface ServiceRendererBootstrapOptions {
   readonly profileId: string
   readonly generation: string
   /** Launcher-owned source generation; never accepted from a renderer or plugin. */
-  readonly webDevelopment?: { readonly owner: WebDevelopmentGeneration; readonly candidate: WebDevelopmentCandidate }
+  readonly webDevelopment?: {
+    readonly owner: WebDevelopmentGeneration
+    readonly candidate?: WebDevelopmentCandidate
+  }
   readonly certifiedWebSigner?: ReturnType<typeof createCertifiedWebSigner>
   /** Exact Host-only startup input selected by this owner before launching managed services. */
   readonly ownerStartupConfig?: HomeConfigProfile['managedServiceStartupConfig']

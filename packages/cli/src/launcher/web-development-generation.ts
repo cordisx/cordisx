@@ -1,9 +1,11 @@
-import { randomBytes } from 'node:crypto'
+import { createHash, randomBytes } from 'node:crypto'
 import { type FSWatcher, watch } from 'node:fs'
 import { mkdir, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { buildLocalDevelopmentPlugin, type LocalDevelopmentBuild } from './development.js'
 import type { PluginGenerationArtifactServer, PluginGenerationGraphLease } from './plugin-generation-artifact-server.js'
+
+const IGNORED_WATCH_BASENAMES = new Set(['.git', 'node_modules', 'dist'])
 
 function freezeValue<T>(value: T): T {
   if (value && typeof value === 'object' && !Object.isFrozen(value)) {
@@ -18,6 +20,8 @@ export interface WebDevelopmentCandidate {
   readonly build: LocalDevelopmentBuild
   readonly lease: PluginGenerationGraphLease
   readonly generation: string
+  /** Deterministic non-secret 64-hex revision identifying this published graph. */
+  readonly revision: string
   /** Owner-private on-disk immutable graph; never projected to a browser. */
   readonly artifactDirectory: string
 }
@@ -38,6 +42,17 @@ export class WebDevelopmentGeneration {
   >()
   private readonly publishWatchers = new Map<WebDevelopmentCandidate, () => void>()
   private readonly rendererLeases = new Map<WebDevelopmentCandidate, Set<PluginGenerationGraphLease>>()
+  private readonly listeners = new Set<(candidate: WebDevelopmentCandidate) => void>()
+  private autoRebuild:
+    | {
+      readonly debounceMs: number
+      readonly onPublished?: (candidate: WebDevelopmentCandidate) => void
+      readonly onError?: (error: unknown) => void
+      timer?: ReturnType<typeof setTimeout> | undefined
+      running: boolean
+      dirty: boolean
+    }
+    | undefined
 
   constructor(
     private readonly input: {
@@ -83,28 +98,44 @@ export class WebDevelopmentGeneration {
       closeUnownedWatchers = () => {
         for (const watcher of watchers) watcher.close()
       }
-      let changed = false
+      let stagedInvalidated = false
       let published = false
-      const onChange = () => {
-        if (changed) return
-        changed = true
-        if (published && this.current()) {
+      const onChange = (filename?: string | Buffer | null) => {
+        if (typeof filename === 'string' && IGNORED_WATCH_BASENAMES.has(filename)) return
+        if (!published) {
+          stagedInvalidated = true
+          return
+        }
+        if (this.current()) {
           try {
             this.input.onSourceChanged?.()
           } catch { /* the owner retains the last published generation */ }
+          this.scheduleAutoRebuild()
         }
       }
       try {
         for (const file of build.watchFiles) {
-          const observer = watch(file, { persistent: false }, onChange)
-          observer.on('error', onChange)
+          const observer = watch(file, { persistent: false }, (_event, name) => onChange(name))
+          observer.on('error', () => onChange())
+          watchers.push(observer)
+        }
+        // Watch parent directories so atomic rename saves and newly created modules
+        // inside source directories also trigger rebuilds on macOS/Linux.
+        const directories = new Set(
+          build.watchFiles
+            .map(file => path.dirname(file))
+            .filter(dir => dir === build.sourceRoot || dir.startsWith(build.sourceRoot + path.sep)),
+        )
+        for (const directory of directories) {
+          const observer = watch(directory, { persistent: false }, (_event, name) => onChange(name))
+          observer.on('error', () => onChange())
           watchers.push(observer)
         }
         const verified = await buildLocalDevelopmentPlugin(this.input.entry, {
           browserGraphOnly: true,
           sourcemap: false,
         })
-        if (changed || !this.current() || verified.digest !== build.digest) {
+        if (stagedInvalidated || !this.current() || verified.digest !== build.digest) {
           throw new Error('web-development-build-invalid')
         }
       } catch (error) {
@@ -112,6 +143,7 @@ export class WebDevelopmentGeneration {
         throw error
       }
       const generation = `web-dev-${randomBytes(24).toString('hex')}`
+      const revision = createHash('sha256').update(generation).update('\0').update(build.digest).digest('hex')
       const root = path.join(this.input.graphRoot, generation)
       await mkdir(root, { mode: 0o700 })
       for (const [file, contents] of build.browserArtifact.files) {
@@ -145,17 +177,17 @@ export class WebDevelopmentGeneration {
         throw new Error('web-development-unavailable')
       }
       const immutableBuild = Object.freeze({ ...build, manifest: freezeValue(structuredClone(build.manifest)) })
-      const candidate = Object.freeze({ build: immutableBuild, lease, generation, artifactDirectory: root })
+      const candidate = Object.freeze({ build: immutableBuild, lease, generation, revision, artifactDirectory: root })
       this.watchers.set(candidate, {
         close: () => {
           for (const watcher of watchers) watcher.close()
         },
-        stale: () => changed,
+        stale: () => stagedInvalidated,
       })
       closeUnownedWatchers = undefined
       unownedLease = undefined
       // A source change during staging invalidates this candidate before publication.
-      if (changed) {
+      if (stagedInvalidated) {
         this.watchers.get(candidate)?.close()
         this.watchers.delete(candidate)
         lease.retire()
@@ -193,6 +225,87 @@ export class WebDevelopmentGeneration {
       this.rendererLeases.delete(previous)
     }
     previous?.lease.retire()
+    for (const listener of [...this.listeners]) {
+      try {
+        listener(candidate)
+      } catch { /* listeners cannot invalidate a published generation */ }
+    }
+  }
+
+  currentCandidate(): WebDevelopmentCandidate | undefined {
+    const candidate = this.active
+    return candidate && this.isCurrent(candidate) ? candidate : undefined
+  }
+
+  currentRevision(): string | undefined {
+    return this.currentCandidate()?.revision
+  }
+
+  subscribe(listener: (candidate: WebDevelopmentCandidate) => void): () => void {
+    if (this.closed) return () => {}
+    this.listeners.add(listener)
+    return () => {
+      this.listeners.delete(listener)
+    }
+  }
+
+  /** Enable single-flight debounced source rebuilds; failed builds retain the last good generation. */
+  startAutoRebuild(options: {
+    readonly debounceMs?: number
+    readonly onPublished?: (candidate: WebDevelopmentCandidate) => void
+    readonly onError?: (error: unknown) => void
+  } = {}): void {
+    if (this.closed || this.autoRebuild) return
+    this.autoRebuild = {
+      debounceMs: Math.max(20, options.debounceMs ?? 120),
+      ...(options.onPublished === undefined ? {} : { onPublished: options.onPublished }),
+      ...(options.onError === undefined ? {} : { onError: options.onError }),
+      running: false,
+      dirty: false,
+    }
+  }
+
+  private scheduleAutoRebuild(): void {
+    const state = this.autoRebuild
+    if (!state || !this.current()) return
+    state.dirty = true
+    if (state.running) return
+    if (state.timer !== undefined) clearTimeout(state.timer)
+    state.timer = setTimeout(() => {
+      state.timer = undefined
+      void this.runAutoRebuild()
+    }, state.debounceMs)
+    state.timer.unref?.()
+  }
+
+  private async runAutoRebuild(): Promise<void> {
+    const state = this.autoRebuild
+    if (!state || state.running || !this.current()) return
+    state.running = true
+    try {
+      while (state.dirty && this.current()) {
+        state.dirty = false
+        let candidate: WebDevelopmentCandidate | undefined
+        try {
+          candidate = await this.prepare()
+          if (!this.current()) {
+            this.discard(candidate)
+            break
+          }
+          if (this.active && this.active.build.digest === candidate.build.digest) {
+            this.discard(candidate)
+            continue
+          }
+          this.publish(candidate)
+          state.onPublished?.(candidate)
+        } catch (error) {
+          if (candidate && this.pending === candidate) this.discard(candidate)
+          state.onError?.(error)
+        }
+      }
+    } finally {
+      state.running = false
+    }
   }
 
   discard(candidate: WebDevelopmentCandidate): void {
@@ -253,6 +366,9 @@ export class WebDevelopmentGeneration {
 
   close(): void {
     this.closed = true
+    if (this.autoRebuild?.timer !== undefined) clearTimeout(this.autoRebuild.timer)
+    this.autoRebuild = undefined
+    this.listeners.clear()
     for (const item of this.watchers.values()) item.close()
     this.watchers.clear()
     this.publishWatchers.clear()

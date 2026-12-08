@@ -3,7 +3,18 @@ import path from 'node:path'
 import { loadConfig, resolveCordisXProjectConfig } from '../launcher/config.js'
 import { WebDevelopmentGeneration } from '../launcher/web-development-generation.js'
 import type { PluginGenerationArtifactServer } from '../launcher/plugin-generation-artifact-server.js'
-import { diagnostic } from '../diagnostics/context.js'
+import { diagnostic, diagnosticError } from '../diagnostics/context.js'
+import type { ManagerWebDevelopmentSource } from './manager-web-development.js'
+
+export function ownerWebDevelopmentSource(
+  owner: WebDevelopmentGeneration | undefined,
+): ManagerWebDevelopmentSource | undefined {
+  if (!owner) return undefined
+  return {
+    currentRevision: () => owner.currentRevision(),
+    subscribe: listener => owner.subscribe(candidate => listener(candidate.revision)),
+  }
+}
 
 export async function prepareOwnerWebDevelopment(input: {
   readonly environment: NodeJS.ProcessEnv
@@ -13,12 +24,22 @@ export async function prepareOwnerWebDevelopment(input: {
   readonly server: () => Promise<PluginGenerationArtifactServer>
   readonly current: () => boolean
 }) {
-  return await prepareServiceWebDevelopment({
+  const prepared = await prepareServiceWebDevelopment({
     ...input,
     configPath: input.environment.CORDISX_WEB_DEVELOPMENT_CONFIG,
     deployment: input.environment.CORDISX_WEB_DEPLOYMENT,
     onSourceChanged: () => diagnostic({ event: 'web-development-source-changed' }),
   })
+  prepared?.owner.startAutoRebuild({
+    onPublished: candidate =>
+      diagnostic({
+        event: 'web-development-rebuilt',
+        generation: candidate.generation,
+        revision: candidate.revision,
+      }),
+    onError: error => diagnostic({ event: 'web-development-rebuild-failed', ...diagnosticError(error) }),
+  })
+  return prepared
 }
 
 /** Only the local Launcher may supply this explicit source composition. */

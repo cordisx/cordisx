@@ -10,7 +10,9 @@ export function startStandaloneDevReload(input: {
   let revision: string | undefined
   let pending: string | undefined
   let timer: ReturnType<typeof setTimeout> | undefined
+  let events: EventSource | undefined
   let enabled = false
+  let triggered = false
   const markBusy = () => void input.reportSafety?.(false).catch(() => undefined)
   const notifyState = () => {
     try {
@@ -18,14 +20,6 @@ export function startStandaloneDevReload(input: {
       input.window.dispatchEvent(new EventConstructor('cordisx:standalone-dev-reload-changed'))
     } catch { /* Non-DOM test windows may not construct Event. */ }
   }
-  const stop = () => {
-    if (timer !== undefined) clearTimeout(timer)
-    delete input.window.document.documentElement.dataset.cordisxStandaloneDevReload
-    notifyState()
-    input.window.document.removeEventListener('beforeinput', markBusy)
-    input.window.document.removeEventListener('focusin', markBusy)
-  }
-  input.signal.addEventListener('abort', stop, { once: true })
   const hasDraft = () => {
     const document = input.window.document
     const active = document.activeElement
@@ -35,8 +29,60 @@ export function startStandaloneDevReload(input: {
       return (element.textContent ?? '').trim() !== ''
     })
   }
+  const maybeReload = async () => {
+    if (input.signal.aborted || triggered) return false
+    const safe = input.canReload() && !hasDraft()
+    await input.reportSafety?.(safe).catch(() => undefined)
+    if (pending && safe && !input.signal.aborted && !triggered && input.canReload() && !hasDraft()) {
+      triggered = true
+      input.reload()
+      return true
+    }
+    return false
+  }
+  const onIdleCandidate = () => {
+    if (pending && !triggered) void maybeReload()
+  }
+  const acceptRevision = (value: unknown) => {
+    if (typeof value !== 'string' || !/^[a-f0-9]{64}$/u.test(value)) return
+    if (revision === undefined) {
+      revision = value
+      input.window.document.documentElement.dataset.cordisxStandaloneDevRevision = value
+    } else if (revision !== value) {
+      pending = value
+    }
+  }
+  const stop = () => {
+    if (timer !== undefined) clearTimeout(timer)
+    events?.close()
+    events = undefined
+    delete input.window.document.documentElement.dataset.cordisxStandaloneDevReload
+    delete input.window.document.documentElement.dataset.cordisxStandaloneDevRevision
+    notifyState()
+    input.window.document.removeEventListener('beforeinput', markBusy)
+    input.window.document.removeEventListener('focusin', markBusy)
+    input.window.document.removeEventListener('focusout', onIdleCandidate)
+    input.window.document.removeEventListener('input', onIdleCandidate)
+  }
+  input.signal.addEventListener('abort', stop, { once: true })
+  const openEvents = () => {
+    if (events || input.signal.aborted) return
+    const Source = (input.window as unknown as { readonly EventSource?: typeof EventSource }).EventSource
+    if (typeof Source !== 'function') return
+    try {
+      const source = new Source('/api/dev/events')
+      events = source
+      source.addEventListener('revision', event => {
+        try {
+          const parsed = JSON.parse((event as MessageEvent).data as string) as { revision?: unknown }
+          acceptRevision(parsed.revision)
+          if (pending) void maybeReload()
+        } catch { /* ignore malformed event payloads */ }
+      })
+    } catch { /* EventSource unavailable; polling remains active */ }
+  }
   const poll = async () => {
-    if (input.signal.aborted) return
+    if (input.signal.aborted || triggered) return
     try {
       const response = await input.window.fetch('/api/dev/revision', {
         cache: 'no-store',
@@ -57,21 +103,16 @@ export function startStandaloneDevReload(input: {
           notifyState()
           input.window.document.addEventListener('beforeinput', markBusy)
           input.window.document.addEventListener('focusin', markBusy)
+          input.window.document.addEventListener('focusout', onIdleCandidate)
+          input.window.document.addEventListener('input', onIdleCandidate)
+          openEvents()
         }
         const value = await response.json() as { revision?: unknown }
-        if (typeof value.revision === 'string' && /^[a-f0-9]{64}$/u.test(value.revision)) {
-          if (revision === undefined) revision = value.revision
-          else if (revision !== value.revision) pending = value.revision
-        }
+        acceptRevision(value.revision)
       }
-      const safe = input.canReload() && !hasDraft()
-      await input.reportSafety?.(safe)
-      if (pending && safe && input.canReload() && !hasDraft()) {
-        input.reload()
-        return
-      }
+      if (await maybeReload()) return
     } catch { /* Keep the current page and retry when the local watcher recovers. */ }
-    if (!input.signal.aborted) timer = setTimeout(() => void poll(), 1_000)
+    if (!input.signal.aborted && !triggered) timer = setTimeout(() => void poll(), 1_000)
   }
   void poll()
 }
