@@ -1,4 +1,4 @@
-import { createHash, randomUUID } from 'node:crypto'
+import { createHmac, randomBytes, randomUUID } from 'node:crypto'
 import { bridgeFailure } from './agent-bridge-contract.js'
 import { callerThreadId, callerTurnId } from './agent-bridge-context.js'
 import { codexThreadLink } from './agent-bridge.js'
@@ -30,6 +30,7 @@ type Receipt = {
   readonly sessionId: string
   readonly fingerprint: string
   readonly result: Promise<Data>
+  settled: boolean
 }
 const object = (value: unknown): Data =>
   value && typeof value === 'object' && !Array.isArray(value) ? value as Data : {}
@@ -58,6 +59,7 @@ export function attachedMessageCurrent(
 /** The attached Desktop owns this app-server, even when the cross-app bridge is elsewhere. */
 export class AttachedCodexMessages {
   private readonly receipts = new Map<string, Receipt>()
+  private readonly fingerprintKey = randomBytes(32)
   constructor(private readonly invoke: Invoke, private readonly scopeCheck: NativeMessageScopeCheck) {}
 
   async call(
@@ -74,7 +76,8 @@ export class AttachedCodexMessages {
     if (typeof operationId !== 'string' || !/^[a-zA-Z0-9._:-]{1,128}$/u.test(operationId)) {
       return bridgeFailure('invalid-arguments', { detail: 'operationId' })
     }
-    const prior = this.receipts.get(operationId)
+    const receiptKey = JSON.stringify([source, operationId])
+    const prior = this.receipts.get(receiptKey)
     const target = operation === 'check_operation' && prior?.source === source ? prior.sessionId : args.sessionId
     const current = attachedMessageCurrent(this.scopeCheck, target, metadata, beforeEffect)
     if (operation === 'check_operation') {
@@ -123,9 +126,12 @@ export class AttachedCodexMessages {
     }
     if (!await current()) return bridgeFailure('session-scope-unavailable')
     // Admission can await an owner round trip. Look up again before claiming the operation ID.
-    const existing = this.receipts.get(operationId)
+    const existing = this.receipts.get(receiptKey)
     const sessionId = args.sessionId
-    const fingerprint = createHash('sha256').update(JSON.stringify([source, sessionId, args.prompt])).digest('hex')
+    const fingerprint = createHmac('sha256', this.fingerprintKey).update(
+      JSON.stringify([source, sessionId, args.prompt]),
+    )
+      .digest('hex')
     if (existing) {
       if (existing.fingerprint !== fingerprint) return bridgeFailure('operation-id-conflict')
       const previous = await existing.result
@@ -147,15 +153,42 @@ export class AttachedCodexMessages {
       if (
         reply.status === 'accepted' && reply.sessionId === sessionId && typeof reply.turnId === 'string' && reply.turnId
       ) {
-        return { status: 'sent', operationId, sessionId, turnId: reply.turnId, link: codexThreadLink(sessionId) }
+        return {
+          status: 'sent',
+          operationId,
+          sessionId,
+          turnId: reply.turnId,
+          link: codexThreadLink(sessionId),
+          ...(reply.repeated === true ? { repeated: true } : {}),
+        }
       }
       if (
         reply.status === 'rejected'
         || reply.status === 'unavailable' && reply.reason !== 'session-operations-unavailable'
       ) return { ...reply, operationId }
-      return { ...bridgeFailure('turn-delivery-unknown', { status: 'unavailable' }), operationId, sessionId }
+      return {
+        ...bridgeFailure('turn-delivery-unknown', { status: 'unavailable' }),
+        operationId,
+        sessionId,
+        ...(reply.repeated === true ? { repeated: true } : {}),
+      }
     }).catch(() => ({ ...bridgeFailure('turn-delivery-unknown', { status: 'unavailable' }), operationId, sessionId }))
-    this.receipts.set(operationId, { source, sessionId, fingerprint, result })
+    const receipt = { source, sessionId, fingerprint, result, settled: false }
+    this.receipts.set(receiptKey, receipt)
+    void result.then(reply => {
+      receipt.settled = true
+      const state = object(reply)
+      if ((state.status === 'rejected' || state.status === 'unavailable') && state.dispatch === 'not-dispatched') {
+        this.receipts.delete(receiptKey)
+        return
+      }
+      // The underlying session ledger retains each operation and its outcome.
+      // Retire only settled display receipts; never evict an in-flight call.
+      for (const [key, item] of this.receipts) {
+        if (this.receipts.size <= 128) break
+        if (item.settled) this.receipts.delete(key)
+      }
+    })
     return await result
   }
 }

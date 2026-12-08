@@ -97,6 +97,19 @@ test('does not guess between repeated call IDs or indistinguishable concurrent c
   assert.equal(calls.claim(frame()), undefined)
 })
 
+test('accepts explicit local hostId while rejecting remote hosts', () => {
+  const calls = new NativeObservedSendEvidence(), local = event()
+  local.params.item.arguments.hostId = 'local'
+  calls.observe(local)
+  const witness = calls.claim(frame())
+  assert.equal(witness?.source, 'source')
+  assert.equal(witness?.turn, 'source-turn')
+  const remote = event('call-remote')
+  remote.params.item.arguments.hostId = 'remote-host'
+  calls.observe(remote)
+  assert.equal(calls.claim(frame()), undefined)
+})
+
 test('many unrelated active calls do not exhaust a global operation limit', () => {
   const calls = new NativeObservedSendEvidence()
   for (let index = 0; index < 1100; index++) {

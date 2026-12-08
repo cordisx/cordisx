@@ -35,7 +35,6 @@ export async function prepareCompactQueueImage(message, parsed, readThread) {
       p.config,
       p.cwd,
       p.collaborationMode,
-      p.effort,
       p.serviceTier,
     ].some(value => value != null)
   ) return undefined
@@ -49,7 +48,14 @@ export async function prepareCompactQueueImage(message, parsed, readThread) {
   }
   const cwd = await currentCwd()
   if (!inherited && materializedCwd !== cwd) return undefined
-  const proof = compactQueueImageProof(cwd, p.model, p.additionalContext, images.header, images.paths)
+  const proof = compactQueueImageProof(
+    cwd,
+    p.model,
+    p.additionalContext,
+    images.header,
+    images.paths,
+    inherited ? (p.effort ?? null) : null,
+  )
   if (!proof) return undefined
   return {
     // A materialized request must match the signed full execution context in

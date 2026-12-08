@@ -26,7 +26,9 @@ describe('session operations after many requests', () => {
     expect(await ledger.once('send', { operationId: 'op-0', changed: true }, 'source', () => invoke()))
       .toMatchObject({ status: 'rejected', reason: 'operation-id-conflict' })
     expect(await ledger.once('send', { operationId: 'op-0' }, 'other-source', () => invoke()))
-      .toMatchObject({ status: 'rejected', reason: 'operation-id-conflict' })
+      .toMatchObject({ status: 'accepted' })
+    expect(await ledger.once('send', { operationId: 'op-0' }, 'other-source', () => invoke()))
+      .toMatchObject({ status: 'accepted', repeated: true })
     let release!: () => void
     const pending = new Promise<void>(resolve => {
       release = resolve
@@ -42,17 +44,28 @@ describe('session operations after many requests', () => {
     expect(await one).toMatchObject({ status: 'accepted' })
     expect(await two).toMatchObject({ status: 'accepted', repeated: true })
     expect(concurrentEffect).toHaveBeenCalledTimes(1)
-    expect(invoke).toHaveBeenCalledTimes(1101)
+    expect(invoke).toHaveBeenCalledTimes(1102)
   })
 
   it('retains attached receipts and shares concurrent calls after 1024 operations', async () => {
     const meta = { 'openai/threadId': 'source', 'openai/turnId': 'source-turn' }
     const allow = async () => true
+    const ledger = new SessionOperationLedger()
     const invoke = vi.fn(async (_operation, request) => {
       if (request.operationId === 'unknown') throw new Error('disconnected after possible dispatch')
       return { status: 'accepted', sessionId: 'target', turnId: 'turn' }
     })
-    const bridge = new AttachedCodexMessages(invoke, allow)
+    const bridge = new AttachedCodexMessages(
+      async (operation, request) =>
+        await ledger.once('send', request, meta['openai/threadId'], async () => {
+          try {
+            return await invoke(operation, request)
+          } catch {
+            return { status: 'reconciliation-required', reason: 'send-unconfirmed' }
+          }
+        }),
+      allow,
+    )
     const args = { app: 'codex', sessionId: 'target', prompt: 'synthetic', operationId: 'unknown' }
     expect(await bridge.call('send_message', args, meta, allow)).toMatchObject({ reason: 'turn-delivery-unknown' })
     for (let index = 0; index < 1100; index++) {
@@ -101,8 +114,10 @@ describe('session operations after many requests', () => {
       .toMatchObject({ status: 'reconciliation-required', repeated: true })
     expect(await control.control({ ...args, operationId: 'op-0' }, 'source', allow))
       .toMatchObject({ status: 'accepted', repeated: true })
-    expect(await control.control({ ...args, operationId: 'op-0' }, 'other-source', allow))
+    expect(await control.control({ ...args, operationId: 'op-0', message: 'changed' }, 'source', allow))
       .toMatchObject({ status: 'rejected', reason: 'operation-id-conflict' })
-    expect(nativeRequest.mock.calls.filter(([method]) => method === 'turn/steer')).toHaveLength(1101)
+    expect(await control.control({ ...args, operationId: 'op-0' }, 'other-source', allow))
+      .toMatchObject({ status: 'accepted' })
+    expect(nativeRequest.mock.calls.filter(([method]) => method === 'turn/steer')).toHaveLength(1102)
   })
 })

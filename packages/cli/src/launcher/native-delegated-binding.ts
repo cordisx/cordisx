@@ -55,7 +55,12 @@ export function bindDelegatedProviderStamp(input: Input) {
   input.control.bindDelegatedScope(stamp)
   input.control.bindDirectSteerScope?.(value => stamp({ ...value, source: value.threadId, direct: true }))
   input.control.bindDirectStartScope?.(value =>
-    stamp({ ...value, source: value.threadId, direct: true, starting: true })
+    stamp({
+      ...value,
+      source: value.source ?? value.threadId,
+      direct: value.source === undefined,
+      starting: true,
+    })
   )
   // A native caller can supply its observed source; without one this checks
   // only the Desktop input's target and does not claim caller attribution.

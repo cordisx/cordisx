@@ -250,3 +250,155 @@ it.each(['same-row', 'changed-file', 'changed-project'] as const)(
     }
   },
 )
+
+it('binds compact image retries with explicit reasoning effort and rejects mismatched effort', async () => {
+  const { bind, message, read } = await setup()
+  const withEffort = {
+    ...bind.options,
+    collaborationMode: {
+      mode: 'default',
+      settings: { model: 'model-a', reasoning_effort: 'high', developer_instructions: null },
+    },
+  }
+  const row = await prepareNativeQueueBinding({ ...bind, options: withEffort, submissionOptions: withEffort })
+  expect(row?.compactImage).toBeDefined()
+  const matching = { ...message, params: { ...message.params, effort: 'high' } }
+  const shape = await prepareCompactQueueImage(matching, inspectNativeQueueWire(matching), read)
+  expect(shape?.digest).toBe(row!.compactImage!.shape)
+  const mismatched = { ...message, params: { ...message.params, effort: 'low' } }
+  const wrongShape = await prepareCompactQueueImage(mismatched, inspectNativeQueueWire(mismatched), read)
+  expect(wrongShape?.digest).not.toBe(row!.compactImage!.shape)
+})
+
+it('allows failed-image retry across restart after proven pre-turn rejection while keeping unknown outcomes fenced', async () => {
+  const { bind, message, read } = await setup()
+  const dir = await mkdtemp(path.join(tmpdir(), 'cordisx-image-restart-'))
+  const f1 = fixture(() => path.join(dir, 'ledger'))
+  const first = f1.create()
+  const f2 = fixture(() => path.join(dir, 'ledger'))
+  f2.state.owner = { id: 'owner-1', generation: 'generation-2' }
+  const restarted = f2.create()
+  const row = (await prepareNativeQueueBinding(bind))!
+  try {
+    // 1. Before restart: reserve, authorize, then abandon after proven pre-turn native provider failure.
+    const prep1 = await first.prepare(scope, {
+      kind: 'queue',
+      threadId,
+      textDigest: row.textDigest,
+      payloadDigest: row.payloadDigest,
+    })
+    const bound1 = await first.bind(
+      scope,
+      prep1.admission,
+      threadId,
+      queueId,
+      row.payloadDigest,
+      row.textDigest,
+      row.contextDigest,
+      undefined,
+      undefined,
+      row.compactImage,
+    )
+    const res1 = await first.reserve({
+      ticket: bound1.ticket,
+      threadId,
+      queueId,
+      payloadDigest: row.payloadDigest,
+      contextDigest: row.contextDigest,
+      requestId: 'before-restart',
+      hasImage: true,
+      compactImageDigest: row.compactImage!.shape,
+    })
+    expect(await first.authorize('before-restart', row.compactImage!.bytes)).toBe(true)
+    expect(await first.abandonUnsent('before-restart', res1.abandonToken)).toBe(true)
+
+    // 2. After restart (new ownerGeneration): explicit user retry rebinds cleanly and delivers the exact image.
+    const prep2 = await restarted.prepare(scope, {
+      kind: 'queue',
+      threadId,
+      textDigest: row.textDigest,
+      payloadDigest: row.payloadDigest,
+    })
+    const bound2 = await restarted.bind(
+      scope,
+      prep2.admission,
+      threadId,
+      queueId,
+      row.payloadDigest,
+      row.textDigest,
+      row.contextDigest,
+      undefined,
+      undefined,
+      row.compactImage,
+    )
+    message.params.responsesapiClientMetadata['cordisx.queue_intent'] = bound2.ticket
+    const write = vi.fn(async (_line: string) => undefined)
+    const reject = vi.fn()
+    await dispatchNativeQueue(message, {
+      readThread: read,
+      gate: { begin: () => 1, current: () => true, end: () => {} },
+      desktopCalls: new Map(),
+      queueAbandonTokens: new Map(),
+      tracking: { pinQueue: async () => true, unpinQueue: async () => {}, uncertain: async () => {} },
+      forwardNative: write,
+      reject,
+      controlCall: (
+        method: string,
+        params: Parameters<typeof restarted.reserve>[0] & { imageBytesDigest?: string; abandonToken: string },
+      ) => {
+        if (method === 'queue-reserve') return restarted.reserve(params)
+        if (method === 'queue-authorize') return restarted.authorize(params.requestId, params.imageBytesDigest)
+        if (method === 'queue-abandon') return restarted.abandonUnsent(params.requestId, params.abandonToken)
+        return restarted.complete(params.requestId)
+      },
+    })
+    expect(reject).not.toHaveBeenCalled()
+    expect(write).toHaveBeenCalledTimes(1)
+    expect(JSON.parse(write.mock.calls[0]![0]).params.input[1]).toEqual({
+      type: 'image',
+      url: bind.context.imageAttachments[0]!.src,
+    })
+
+    // 3. Unknown outcome (no abandon): claim remains spent across another restart and refuses replay.
+    const f3 = fixture(() => path.join(dir, 'ledger'))
+    f3.state.owner = { id: 'owner-1', generation: 'generation-3' }
+    const afterUnknown = f3.create()
+    try {
+      const prep3 = await afterUnknown.prepare(scope, {
+        kind: 'queue',
+        threadId,
+        textDigest: row.textDigest,
+        payloadDigest: row.payloadDigest,
+      })
+      const bound3 = await afterUnknown.bind(
+        scope,
+        prep3.admission,
+        threadId,
+        queueId,
+        row.payloadDigest,
+        row.textDigest,
+        row.contextDigest,
+        undefined,
+        undefined,
+        row.compactImage,
+      )
+      await afterUnknown.reserve({
+        ticket: bound3.ticket,
+        threadId,
+        queueId,
+        payloadDigest: row.payloadDigest,
+        contextDigest: row.contextDigest,
+        requestId: 'after-unknown',
+        hasImage: true,
+        compactImageDigest: row.compactImage!.shape,
+      })
+      expect(await afterUnknown.authorize('after-unknown', row.compactImage!.bytes)).toBe(false)
+    } finally {
+      await afterUnknown.close()
+    }
+  } finally {
+    await first.close()
+    await restarted.close()
+    await rm(dir, { recursive: true, force: true })
+  }
+})

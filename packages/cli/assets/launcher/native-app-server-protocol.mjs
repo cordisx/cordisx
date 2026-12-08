@@ -81,6 +81,7 @@ const control = net.connect(socketPath)
 const controlCalls = new Map()
 const privateCalls = new Map()
 const desktopCalls = new Map()
+const queueAbandonTokens = new Map()
 const controlCall = (type, input = {}) => call(control, controlCalls, { type, ...input })
 const resumeCalls = new NativeRequestTracker()
 const managedModelLists = createNativeManagedModelListRecovery({
@@ -205,6 +206,7 @@ function stop(reason = 'transport-closed') {
   rejectAll(controlCalls)
   rejectAll(privateCalls)
   desktopCalls.clear()
+  queueAbandonTokens.clear()
   resumeCalls.clear()
   managedModelLists.clear()
   preparedResumes.clear()
@@ -332,7 +334,12 @@ const desktopPrebinding = createDesktopPrebinding({
 const forward = createNativeExecutionForward(chatControl, nativeTransport.stdin, write, forwardPrepared)
 async function forwardPrepared(line, tracking) {
   if (closed) return
-  const { prebound, source, allowed } = await desktopPrebinding.prepare(line)
+  const { prebound, source, allowed, failure: prebindFailure } = await desktopPrebinding.prepare(line)
+  if (prebindFailure) {
+    const incoming = JSON.parse(line)
+    await write(process.stdout, { id: incoming.id, error: nativeAdmissionError(prebindFailure) })
+    return
+  }
   const { expectedRoute, forwardNative } = nativeFrameRoute.bindIncomingNativeRoute(line, nativeTransport, tracking)
   if (prebound && nativeTransport.remoteThreadGeneration(prebound.threadId, prebound.providerId) !== prebound.route) {
     const incoming = JSON.parse(line)
@@ -409,6 +416,7 @@ async function forwardPrepared(line, tracking) {
       readThread: threadId => nativeCall('thread/read', { threadId, includeTurns: false }),
       controlCall,
       desktopCalls,
+      queueAbandonTokens,
       tracking,
       forwardNative,
       writeResponse: reply => write(process.stdout, reply),
@@ -456,9 +464,12 @@ async function forwardPrepared(line, tracking) {
           })
         }
         if (admissionError === 'CX-SEND-EXACT-AUTH' && message.method === 'turn/start') {
+          const observedSource = source
+            ?? (params?.toolOutput === undefined ? undefined : desktopPrebinding.claimSource(message))
           directSteer = await prepareDirectDesktopStart(message, {
             nativeCall,
             controlCall,
+            ...(observedSource ? { source: observedSource } : {}),
             onRefusal: reason => turnDiagnostics.stage(message, reason, 'failed'),
             remoteThreadGeneration: (threadId, providerId) =>
               nativeTransport.remoteThreadGeneration(threadId, providerId),
@@ -875,8 +886,18 @@ readLines(nativeTransport.stdout, line => {
   }
   desktopCalls.delete(message.id)
   if (operation.queue) {
+    const abandonToken = queueAbandonTokens.get(message.id)
+    queueAbandonTokens.delete(message.id)
     const reply = nativeQueueResponse(message, operation, line)
-    void controlCall('queue-complete', { requestId: message.id }).then(() => write(process.stdout, reply)).catch(stop)
+    // Only release a queued claim when app-server proves a structured pre-turn
+    // provider failure (never on timeout, disconnect, or unknown outcomes).
+    const preTurnProviderRejection = message.result === undefined && nativeProviderFailure(message) !== undefined
+    const settleQueue = preTurnProviderRejection && abandonToken !== undefined
+      ? controlCall('queue-abandon', { requestId: message.id, abandonToken })
+        .catch(() => false)
+        .then(released => released === true ? undefined : controlCall('queue-complete', { requestId: message.id }))
+      : controlCall('queue-complete', { requestId: message.id })
+    void settleQueue.then(() => write(process.stdout, reply)).catch(stop)
     return
   }
   if (

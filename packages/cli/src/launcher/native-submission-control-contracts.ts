@@ -73,7 +73,7 @@ export interface NativeSubmissionControlServer {
   ): void
   bindDirectStartScope(
     check: (
-      input: { threadId: string; providerId: string; model?: string; turn: string },
+      input: { threadId: string; providerId: string; model?: string; turn: string; source?: string },
     ) => Promise<string | undefined>,
   ): void
   bindDirectTargetScope?(check: (input: { threadId: string; turn: string; source?: string }) => Promise<boolean>): void

@@ -1,4 +1,8 @@
+import { mkdtemp, rm } from 'node:fs/promises'
+import os from 'node:os'
+import path from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
+import { SessionOperationStore } from '../packages/cli/src/launcher/session-operation-store.js'
 import { sessionTurnAuthority, SessionTurnControl } from '../packages/cli/src/launcher/session-turn-control.js'
 
 const source = 'source-chat'
@@ -188,5 +192,66 @@ describe('session turn control', () => {
     expect(await protectedAuthority.sessionTurnGuard(status, { 'openai/threadId': source }))
       .toMatchObject({ code: 'CHANNEL_SESSION_TURN_CONTROL_UNAVAILABLE' })
     expect(guard).toHaveBeenCalledExactlyOnceWith('session-turn-control', status, { 'openai/threadId': source })
+  })
+
+  it('persists steer and interrupt deduplication across restarts while preserving pre-dispatch retries', async () => {
+    const root = await mkdtemp(path.join(process.env.CORDISX_TEST_TEMP_ROOT ?? os.tmpdir(), 'cx-turn-persist-'))
+    const storage = { root, namespace: 'turn-control' }
+    const f = fixture()
+    const makeControl = () =>
+      new SessionTurnControl({ nativeRequest: f.nativeRequest }, async () => {}, 3, undefined, storage)
+    try {
+      // Proven pre-dispatch rejection does not poison the operationId.
+      f.setThread('idle')
+      f.setTurn('completed')
+      expect(await makeControl().control({ ...steer, operationId: 'retry-after-idle' }, source, allow))
+        .toMatchObject({ status: 'rejected', reason: 'turn-changed', dispatch: 'not-dispatched' })
+      expect(f.nativeRequest.mock.calls.filter(call => call[0] === 'turn/steer')).toHaveLength(0)
+
+      f.setThread('active')
+      f.setTurn('inProgress')
+      expect(await makeControl().control({ ...steer, operationId: 'retry-after-idle' }, source, allow))
+        .toMatchObject({ status: 'accepted' })
+      expect(f.nativeRequest.mock.calls.filter(call => call[0] === 'turn/steer')).toHaveLength(1)
+
+      // Fresh instance (simulating process restart) deduplicates the same operationId
+      // and rejects conflicting payloads without issuing a second native steer.
+      expect(await makeControl().control({ ...steer, operationId: 'retry-after-idle' }, source, allow))
+        .toMatchObject({
+          status: 'reconciliation-required',
+          reason: 'completed-result-not-retained',
+          repeated: true,
+          sessionId: target,
+        })
+      expect(
+        await makeControl().control({ ...steer, operationId: 'retry-after-idle', message: 'Changed' }, source, allow),
+      )
+        .toMatchObject({ status: 'rejected', reason: 'operation-id-conflict' })
+      // Independent source session does not collide on the same operationId.
+      expect(await makeControl().control({ ...steer, operationId: 'retry-after-idle' }, 'other-source', allow))
+        .toMatchObject({ status: 'accepted' })
+      expect(f.nativeRequest.mock.calls.filter(call => call[0] === 'turn/steer')).toHaveLength(2)
+
+      // Uncertain steer outcome remains fenced across restarts and never auto-resends.
+      f.nativeRequest.mockImplementationOnce(async (method, params) => {
+        if (method === 'thread/read') return { thread: { id: params.threadId, status: { type: 'active' } } }
+        throw new Error('unexpected')
+      })
+      f.nativeRequest.mockImplementationOnce(async (method) => {
+        if (method === 'thread/turns/list') return { data: [{ id: turn, status: 'inProgress' }] }
+        throw new Error('unexpected')
+      })
+      f.nativeRequest.mockImplementationOnce(async () => {
+        throw new Error('lost ack')
+      })
+      expect(await makeControl().control({ ...steer, operationId: 'uncertain-steer' }, source, allow))
+        .toMatchObject({ status: 'reconciliation-required', reason: 'steer-unconfirmed' })
+      expect(await makeControl().control({ ...steer, operationId: 'uncertain-steer' }, source, allow))
+        .toMatchObject({ status: 'reconciliation-required', reason: 'operation-outcome-unknown', repeated: true })
+      expect(f.nativeRequest.mock.calls.filter(call => call[0] === 'turn/steer')).toHaveLength(3)
+    } finally {
+      await SessionOperationStore.waitForMaintenance()
+      await rm(root, { recursive: true, force: true })
+    }
   })
 })

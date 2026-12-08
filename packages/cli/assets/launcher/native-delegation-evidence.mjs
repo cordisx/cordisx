@@ -48,7 +48,8 @@ export class NativeObservedSendEvidence {
     if (
       message.method !== 'item/started' || item.status !== 'inProgress' || !text(item.server)
       || !text(item.tool) || !isObject(args) || !text(args.threadId)
-      || typeof args.prompt !== 'string' || args.hostId !== undefined || args.threadId === p.threadId
+      || typeof args.prompt !== 'string' || (args.hostId !== undefined && args.hostId !== 'local')
+      || args.threadId === p.threadId
     ) return
     // Never retain prompt text, attachment bytes or the raw tool arguments.
     if (this.#calls.has(key)) {
@@ -158,7 +159,8 @@ export class NativeDelegationEvidence {
       existing.ambiguous = true
       return
     }
-    if (this.#calls.size >= 128) return
+    const target = item.arguments.sessionId
+    if (!text(target) || [...this.#calls.values()].filter(call => call.target === target).length >= 128) return
     const digest = argumentDigest(item.arguments)
     const duplicates = [...this.#calls.values()].filter(call =>
       call.source === p.threadId && call.turn === p.turnId && call.tool === item.tool && call.digest === digest
@@ -167,6 +169,7 @@ export class NativeDelegationEvidence {
     this.#calls.set(id, {
       source: p.threadId,
       turn: p.turnId,
+      target,
       tool: item.tool,
       digest,
       expires: Date.now() + 90_000,
@@ -189,7 +192,9 @@ export class NativeDelegationEvidence {
     if (!call) return fail('native-call-unavailable')
     if (call.claimed || call.ambiguous) return fail('native-call-consumed-or-ambiguous')
     if (call.tool !== witness.tool || call.digest !== witness.digest) return fail('native-call-mismatch')
-    if (!text(target) || !['turn/start', 'turn/steer'].includes(method)) return fail('native-call-mismatch')
+    if (!text(target) || call.target !== target || !['turn/start', 'turn/steer'].includes(method)) {
+      return fail('native-call-mismatch')
+    }
     call.claimed = true
     const input = { source: call.source, turn: call.turn, target, expectedModel }
     const initial = await this.scope(input, targetState(method), witness.checkRef).catch(() => undefined)

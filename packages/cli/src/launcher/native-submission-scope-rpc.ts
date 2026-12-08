@@ -57,10 +57,13 @@ export async function nativeSubmissionScopeResult(value: Record<string, unknown>
     : value.type === 'direct-steer-scope' || value.type === 'direct-start-scope'
     ? valid(value.threadId, 512) && valid(value.providerId, 128)
       && (value.model === undefined || valid(value.model, 512)) && valid(value.turn, 512)
+      && (value.type !== 'direct-start-scope' || value.source === undefined
+        || valid(value.source, 512) && value.source !== value.threadId)
       && await (value.type === 'direct-start-scope' ? ports.directStart : ports.directSteer)?.({
         threadId: String(value.threadId),
         providerId: String(value.providerId),
         ...(value.model === undefined ? {} : { model: String(value.model) }),
+        ...(value.type === 'direct-start-scope' && value.source !== undefined ? { source: String(value.source) } : {}),
         turn: String(value.turn),
       })
     : value.type === 'delegated-scope'

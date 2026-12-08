@@ -174,6 +174,7 @@ export async function dispatchNativeQueue(message, ports) {
       method: message.method,
       ...(parsed.kind === 'steer' ? { expectedTurnId: parsed.expectedTurnId } : {}),
     })
+    ports.queueAbandonTokens?.set(message.id, abandonToken)
     attempted = true
     const guard = async () => true
     const current = () =>
@@ -187,6 +188,7 @@ export async function dispatchNativeQueue(message, ports) {
     if (error?.nativeNotWritten) attempted = false
     if (attempted) await ports.tracking.uncertain()
     ports.desktopCalls.delete(message.id)
+    ports.queueAbandonTokens?.delete(message.id)
     let releaseUncertain = false
     if (reserved) {
       const released = !attempted && authorized && abandonToken !== undefined

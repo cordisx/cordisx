@@ -104,6 +104,7 @@ export function exactNativeToolWitness(method: string, params: Readonly<Data>) {
 /** Keep the socket liveness test inside its own launch; only an opaque lookup leaves this process. */
 export class NativeDelegatedCalls {
   private readonly requests = new Map<string, (scope: Readonly<Data>) => boolean>()
+  private readonly activeByTarget = new Map<string, number>()
 
   current(scope: Readonly<Data>) {
     return typeof scope.checkRef === 'string' && this.requests.get(scope.checkRef)?.(scope) === true
@@ -111,9 +112,11 @@ export class NativeDelegatedCalls {
 
   async send(method: string, params: Readonly<Data>, dispatch: (witness?: Data) => Promise<unknown>) {
     const grant = exactNativeToolWitness(method, params)
-    if (!grant || this.requests.size >= 128) return await dispatch()
+    const target = params.threadId
+    if (!grant || typeof target !== 'string' || (this.activeByTarget.get(target) ?? 0) >= 128) return await dispatch()
     const { socketLive, ...identifiers } = grant
     const checkRef = randomUUID()
+    this.activeByTarget.set(target, (this.activeByTarget.get(target) ?? 0) + 1)
     this.requests.set(checkRef, scope =>
       socketLive() && scope.threadId === params.threadId
       && scope.source === grant.source && scope.turn === grant.turn)
@@ -121,6 +124,9 @@ export class NativeDelegatedCalls {
       return await dispatch({ ...identifiers, checkRef })
     } finally {
       this.requests.delete(checkRef)
+      const remaining = (this.activeByTarget.get(target) ?? 1) - 1
+      if (remaining > 0) this.activeByTarget.set(target, remaining)
+      else this.activeByTarget.delete(target)
     }
   }
 }
