@@ -16,6 +16,7 @@ import type { StartupObserverV1, StartupProjectionV1 } from '@cordisx/protocol/s
 import { type ModelStartupState, ModelStartupStore, startupExecutionAvailable } from './model-startup-store.js'
 import { applyCatalogManagementPreferences } from './model-provider-preferences.js'
 import { type ModelReasoningCapabilities, parseModelReasoningCapabilities } from '../model-reasoning-capabilities.js'
+import { managedProviderDisplay } from '../managed-provider-display.js'
 import { type ModelProviderDisplay, modelProviderDisplays } from '../model-provider-display.js'
 
 export interface NativeProviderProjection {
@@ -553,12 +554,25 @@ export class ModelProviderRegistry {
           )
           const progress = matches.length === 1 ? matches[0] : undefined
           const key = JSON.stringify([provider.pluginId, provider.providerId])
-          const presentation = [...this.presentations.values()].find(item =>
+          const exactPresentation = [...this.presentations.values()].find(item =>
             item.key === key && (this.visibility?.visible(item.generation) ?? true)
           )?.value
+          const remotePresentation = exactPresentation === undefined && provider.pluginId === 'remote-terminal-provider'
+            ? (() => {
+              const candidates = [...this.presentations.values()].filter(item =>
+                item.value.providerId === provider.providerId && (this.visibility?.visible(item.generation) ?? true)
+              )
+              return candidates.length === 1 ? candidates[0]!.value : undefined
+            })()
+            : undefined
+          const presentation = exactPresentation ?? remotePresentation
+          const managedPluginProjection = provider.pluginId === 'remote-terminal-provider'
+            || provider.pluginId === 'model-services'
+            || provider.pluginId === 'aiden' && provider.providerId === 'aiden'
+            || provider.pluginId === 'traex' && provider.providerId === 'traex'
           const display = modelProviderDisplays([provider.display]).find(display =>
             display.providerId === provider.providerId
-          )
+          ) ?? (managedPluginProjection ? managedProviderDisplay(provider.providerId) : undefined)
           const projectedBrand = isProviderBrandChoice(provider.selectorBrand?.brand)
               && (provider.selectorBrand?.source === 'override' || provider.selectorBrand?.source === 'inferred')
             ? provider.selectorBrand

@@ -8,6 +8,16 @@ import {
   isSelfLoopingModelServiceEndpoint,
   selfLoopEndpointError,
 } from '../launcher/model-service-validation.js'
+import { isDeepSeekOfficialEndpoint } from '../launcher/model-catalog/deepseek.js'
+import { isOpenCodeGoEndpoint } from '../launcher/model-catalog/opencode-go.js'
+import { isOpenRouterEndpoint } from '../launcher/model-catalog/openrouter.js'
+
+export function anthropicBaseUrlForService(baseUrl: string): string {
+  if (isDeepSeekOfficialEndpoint(baseUrl)) return 'https://api.deepseek.com/anthropic'
+  if (isOpenRouterEndpoint(baseUrl)) return 'https://openrouter.ai/api'
+  if (isOpenCodeGoEndpoint(baseUrl)) return 'https://opencode.ai/zen/go'
+  return baseUrl
+}
 
 /** Antigravity appends its wire protocol's versioned path to a gateway root. */
 export function agyGatewayRoot(baseUrl: string, protocol: 'openai-completions' | 'google-generative-ai'): string {
@@ -75,7 +85,7 @@ export function prepareSharedTerminalService(
     [service.apiKeyEnv]: key,
   }
   if (client === 'claude-code') {
-    environment.ANTHROPIC_BASE_URL = service.baseUrl
+    environment.ANTHROPIC_BASE_URL = anthropicBaseUrlForService(service.baseUrl)
     environment.ANTHROPIC_AUTH_TOKEN = key
     delete environment.ANTHROPIC_API_KEY
   }

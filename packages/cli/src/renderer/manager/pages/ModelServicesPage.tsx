@@ -1,11 +1,8 @@
-import { EmptyStateIllustration, EmptyStateIllustrationStyles } from '../../host-ui/EmptyStateIllustration.js'
-import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
-import { Checkbox } from 'tdesign-react'
-import { inferModelBrand } from '../../../model-selector-branding.js'
+import { EmptyStateIllustrationStyles } from '../../host-ui/EmptyStateIllustration.js'
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
+import { Button, Checkbox } from 'tdesign-react'
 import type { ModelProviderRegistry, ModelProviderSnapshot } from '../../model-providers.js'
 import { EmptyState } from '../../host-ui/EmptyState.js'
-import { HostBrandIcon } from '../../host-ui/HostBrandIcon.js'
-import { ModelBrandIcon } from '../../host-ui/ModelBrandIcon.js'
 import { IconButton } from '../../host-ui/IconButton.js'
 import { HostIcon } from '../../host-ui/HostIcon.js'
 import { HostMenuSurface } from '../../host-ui/HostMenu.js'
@@ -25,11 +22,12 @@ import {
 } from './model-catalog/CatalogBinding.js'
 import { managerCopy } from '../../ui-copy.js'
 import type { CatalogClientState } from '../../model-catalog-client.js'
-import { ModelStartupIcon, modelStartupLabel } from '../../model-startup-status.js'
+import { modelStartupLabel } from '../../model-startup-status.js'
 import { startupPageActionAvailable } from '../../model-startup-store.js'
-import { useProgressiveModelRows } from './model-catalog/model-service-list.js'
 import { useModelTransfer } from './model-catalog/useModelTransfer.js'
-import { SharedModelServices } from './model-catalog/SharedModelServices.js'
+import { ServiceEditor } from './model-catalog/SharedModelServices.js'
+import { useSharedModelServicesController } from './model-catalog/useSharedModelServices.js'
+import { sharedServiceToProviderSnapshot, UnifiedProviderCard } from './model-catalog/UnifiedProviderCards.js'
 import {
   type ModelServicesSecondaryPage,
   modelServicesSecondaryPage,
@@ -49,11 +47,23 @@ export function ModelServicesPage({ registry, locale, onCreate, onOpenExecution,
 }) {
   const state = useSyncExternalStore(registry?.subscribe ?? noop, registry?.snapshot ?? (() => empty))
   const client = registry?.management
+  const sharedClient = registry?.standaloneModelServices ?? client
   const catalog = useSyncExternalStore(client?.subscribe ?? noop, client?.snapshot ?? (() => emptyCatalog))
   const [query, setQuery] = useState('')
   const [filters, setFilters] = useState<ReadonlySet<CatalogFilter>>(() => new Set(['selectable']))
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(() => new Set())
   const [sharedAvailable, setSharedAvailable] = useState(false)
+  const shared = useSharedModelServicesController({
+    client: sharedClient,
+    locale,
+    reconcile: registry?.standaloneModelServices !== undefined || client?.modelServicesWritable === false,
+    onAvailabilityChange: setSharedAvailable,
+    onMutated: () => {
+      void registry?.refresh()
+      void client?.refresh()
+    },
+  })
+  const sharedById = useMemo(() => new Map(shared.services.map(item => [item.id, item])), [shared.services])
   const transfer = useModelTransfer(client, locale, () => {
     setFilters(new Set())
     void registry?.refresh()
@@ -67,6 +77,7 @@ export function ModelServicesPage({ registry, locale, onCreate, onOpenExecution,
   }, [onSecondaryPageChange, secondaryPage?.id, secondaryPage?.title])
   const copy = modelProviderCopy(locale)
   const t = (key: Parameters<typeof managerCopy>[1]) => managerCopy(locale, key)
+  const zh = locale.startsWith('zh')
   useEffect(() => {
     void registry?.refresh()
   }, [registry])
@@ -79,14 +90,28 @@ export function ModelServicesPage({ registry, locale, onCreate, onOpenExecution,
   const managedIds = new Set(catalog.views.map(view => view.providerId))
   const providers = state.providers.flatMap(provider => {
     if (managedIds.has(provider.providerId)) return []
-    const matchesProvider = catalogQuery(`${provider.providerId} ${provider.title}`).includes(normalized)
+    const sharedService = sharedById.get(provider.providerId)
+    const effectiveTitle = sharedService?.displayName ?? provider.title
+    const matchesProvider = catalogQuery(`${provider.providerId} ${effectiveTitle}`).includes(normalized)
     const models = filters.size === 0 || filters.has('selectable')
       ? provider.models.filter(model =>
         matchesProvider || catalogQuery(`${model.id} ${model.label}`).includes(normalized)
       )
       : []
-    return [{ provider: { ...provider, models }, sourceModelCount: provider.models.length }]
+    return [{ provider: { ...provider, title: effectiveTitle, models }, sourceModelCount: provider.models.length }]
   })
+  const renderedIds = new Set([
+    ...catalog.views.map(view => view.providerId),
+    ...state.providers.map(provider => provider.providerId),
+  ])
+  const standaloneSharedCards = shared.services.flatMap(service => {
+    if (renderedIds.has(service.id)) return []
+    const matchesService = catalogQuery(`${service.id} ${service.displayName} ${service.baseUrl}`).includes(normalized)
+    const snap = sharedServiceToProviderSnapshot(service, normalized, matchesService)
+    const models = filters.size === 0 || filters.has('selectable') ? snap.provider.models : []
+    return [{ service, provider: { ...snap.provider, models }, sourceModelCount: snap.sourceModelCount }]
+  })
+
   const transferableModelIds = (view: CatalogClientState['views'][number]) =>
     view.rows.filter(row =>
       row.present && !row.provenance.some(value => value === 'script' || value === 'script-supplement')
@@ -111,25 +136,33 @@ export function ModelServicesPage({ registry, locale, onCreate, onOpenExecution,
   const someVisibleSelected = visibleSelectedCount > 0 && !allVisibleSelected
   const loading = state.loading || catalog.loading || Boolean(state.startup && !state.startup.snapshot)
   const refreshing = loading || state.refreshing === true || catalog.refreshing === true
-  const unavailable = !registry || !client && !state.startup && !registry.hasLiveSource()
+  const unavailable = !registry || !client && !state.startup && !registry.hasLiveSource() && !sharedAvailable
   const failed = Boolean(state.error) || Boolean(client && !catalog.connected && !catalog.loading)
+  const canAddSharedService = shared.available && shared.canMutate && !transfer.exporting
   const canCreate = Boolean(onCreate && client && catalog.connected && catalog.canCreateConnection && !loading)
   const refresh = () => {
     void registry?.refresh()
     void client?.refresh()
+    void shared.reload()
   }
-  const noConnections = state.providers.length === 0 && catalog.views.length === 0
-  const showCatalogState = registry?.standaloneModelServices === undefined || !sharedAvailable || !noConnections
+  const noConnections = state.providers.length === 0 && catalog.views.length === 0 && shared.services.length === 0
+  const showCatalogState = shared.editing === undefined
+    && (registry?.standaloneModelServices === undefined || !sharedAvailable || !noConnections)
   const filtering = filters.size !== 1 || !filters.has('selectable')
   const noMatches = normalized.length > 0
     && !providers.some(({ provider }) =>
       catalogQuery(`${provider.providerId} ${provider.title}`).includes(normalized) || provider.models.length > 0
+    )
+    && !standaloneSharedCards.some(({ service, provider }) =>
+      catalogQuery(`${service.id} ${service.displayName} ${service.baseUrl}`).includes(normalized)
+      || provider.models.length > 0
     )
     && !views.some(view =>
       catalogBindingMatches(view, normalized) || catalogMatchingRows(view, normalized, filters).length > 0
     )
   const noFilterMatches = !normalized && filtering && !noConnections
     && providers.every(({ provider }) => provider.models.length === 0)
+    && standaloneSharedCards.every(({ provider }) => provider.models.length === 0)
     && views.every(view => catalogMatchingRows(view, normalized, filters).length === 0)
   const clearSearch = () => {
     setQuery('')
@@ -143,6 +176,15 @@ export function ModelServicesPage({ registry, locale, onCreate, onOpenExecution,
       return next
     })
   }
+  const openAddService = () => {
+    if (shared.okState && shared.canMutate) {
+      shared.changeEditing({ base: shared.okState })
+    } else if (canCreate) {
+      onCreate?.()
+    }
+  }
+  const addServiceLabel = zh ? '添加模型服务' : 'Add model service'
+
   return (
     <div className="cxms-transfer-page-host">
       <section
@@ -172,12 +214,12 @@ export function ModelServicesPage({ registry, locale, onCreate, onOpenExecution,
                   <IconButton
                     tag="button"
                     icon="turns-control"
-                    label={locale.startsWith('zh') ? '执行配置与审批' : 'Execution settings and approvals'}
+                    label={zh ? '执行配置与审批' : 'Execution settings and approvals'}
                     onClick={onOpenExecution}
                   />
                 )
                 : null}
-              {catalog.canCreateConnection && client && onCreate
+              {catalog.canCreateConnection && client && onCreate && !shared.available
                 ? (
                   <IconButton
                     tag="button"
@@ -200,21 +242,21 @@ export function ModelServicesPage({ registry, locale, onCreate, onOpenExecution,
                   },
                   {
                     id: 'environment',
-                    label: locale.startsWith('zh') ? '环境变量' : 'Environment variables',
+                    label: zh ? '环境变量' : 'Environment variables',
                     icon: 'configuration',
                     disabled: !client || !catalog.connected || transfer.busy || transfer.exporting,
                     onSelect: () => void transfer.openEnvironment(),
                   },
                   {
                     id: 'import',
-                    label: locale.startsWith('zh') ? '从剪贴板导入' : 'Import from clipboard',
+                    label: zh ? '从剪贴板导入' : 'Import from clipboard',
                     icon: 'add',
                     disabled: !client || !catalog.connected || transfer.busy || transfer.exporting,
                     onSelect: () => void transfer.importClipboard(),
                   },
                   {
                     id: 'export',
-                    label: locale.startsWith('zh') ? '导出模型配置' : 'Export model configuration',
+                    label: zh ? '导出模型配置' : 'Export model configuration',
                     icon: 'copy',
                     disabled: !client || !catalog.connected || transfer.busy || transfer.exporting
                       || exportableViews.length === 0,
@@ -224,31 +266,46 @@ export function ModelServicesPage({ registry, locale, onCreate, onOpenExecution,
               />
             </>
           }
+          trailing={shared.available && sharedClient?.modelServicesWritable !== false && !transfer.exporting
+            ? (
+              <div className="cxms-shared-header cxms-toolbar-add">
+                <button
+                  type="button"
+                  className="cxms-add-service-button"
+                  disabled={!canAddSharedService || shared.editing !== undefined}
+                  onClick={openAddService}
+                >
+                  <HostIcon token="add" />
+                  <span>{addServiceLabel}</span>
+                </button>
+              </div>
+            )
+            : null}
         />
         {transfer.exporting
           ? (
             <div
               className="cxms-export-toolbar"
               role="group"
-              aria-label={locale.startsWith('zh') ? '导出模型' : 'Export models'}
+              aria-label={zh ? '导出模型' : 'Export models'}
             >
               <Checkbox
                 className="cxms-export-select-all"
-                aria-label={locale.startsWith('zh') ? '选择全部可见模型服务' : 'Select all visible model services'}
+                aria-label={zh ? '选择全部可见模型服务' : 'Select all visible model services'}
                 checked={allVisibleSelected}
                 indeterminate={someVisibleSelected}
                 disabled={visibleExportRefs.length === 0 || transfer.busy}
                 onChange={() => transfer.setProviders(visibleExportRefs, !allVisibleSelected)}
               />
               <span className="cxms-export-count">
-                {locale.startsWith('zh')
+                {zh
                   ? `已选 ${transfer.selectedCount} 个模型服务`
                   : `${transfer.selectedCount} model services selected`}
               </span>
               <IconButton
                 tag="button"
                 icon="copy"
-                label={locale.startsWith('zh') ? '复制所选模型服务配置' : 'Copy selected model service configuration'}
+                label={zh ? '复制所选模型服务配置' : 'Copy selected model service configuration'}
                 disabled={!transfer.selectedCount || transfer.busy}
                 loading={transfer.busy}
                 onClick={() => void transfer.finish(selectedExports)}
@@ -256,7 +313,7 @@ export function ModelServicesPage({ registry, locale, onCreate, onOpenExecution,
               <IconButton
                 tag="button"
                 icon="close"
-                label={locale.startsWith('zh') ? '退出导出选择' : 'Exit export selection'}
+                label={zh ? '退出导出选择' : 'Exit export selection'}
                 disabled={transfer.busy}
                 onClick={transfer.cancel}
               />
@@ -266,20 +323,33 @@ export function ModelServicesPage({ registry, locale, onCreate, onOpenExecution,
         <div
           className="cxmp-results"
           aria-busy={refreshing}
-          data-empty-layout={noConnections ? 'hero' : undefined}
+          data-empty-layout={noConnections && shared.editing === undefined ? 'hero' : undefined}
         >
-          {transfer.exporting
-            ? null
-            : (
-              <SharedModelServices
-                client={registry?.standaloneModelServices ?? client}
+          {!transfer.exporting && shared.readUnavailable && shared.available
+            ? (
+              <div role="status" className="cxms-shared-notice cxms-inline-banner">
+                <span>{t('catalog.sharedServiceReadUnavailable')}</span>
+                <Button tag="button" size="small" variant="text" onClick={() => void shared.reload()}>
+                  {t('catalog.sharedServiceRetryRead')}
+                </Button>
+              </div>
+            )
+            : null}
+          {!transfer.exporting && shared.notice !== undefined
+            ? <p role="status" className="cxms-shared-notice cxms-inline-banner">{shared.notice}</p>
+            : null}
+          {!transfer.exporting && shared.editing !== undefined
+            ? (
+              <ServiceEditor
+                key={shared.editing.id ?? 'new'}
+                service={shared.editingService}
                 locale={locale}
-                showWhenEmpty={registry?.standaloneModelServices !== undefined
-                  || client?.modelServicesWritable === false}
-                reconcile={registry?.standaloneModelServices !== undefined || client?.modelServicesWritable === false}
-                onAvailabilityChange={setSharedAvailable}
+                save={shared.saveOne}
+                close={() => shared.changeEditing(undefined)}
+                canSave={shared.canMutate}
               />
-            )}
+            )
+            : null}
           {transfer.exporting || state.entries.length === 0
             ? null
             : (
@@ -309,67 +379,116 @@ export function ModelServicesPage({ registry, locale, onCreate, onOpenExecution,
             )
             : null}
           {client
-            ? views.map(view => (
-              <CatalogBinding
-                key={view.bindingRef}
-                view={view}
-                client={client}
-                provider={state.providers.find(provider => provider.providerId === view.providerId)}
-                locale={locale}
-                query={normalized}
-                filters={filters}
-                connected={catalog.connected}
-                startupState={state.startup}
-                expanded={normalized.length > 0 || expanded.has(view.bindingRef)}
-                onExpandedChange={open => {
-                  if (!normalized) setProviderExpanded(view.bindingRef, open)
-                }}
-                {...(transfer.exporting
-                  ? {
-                    exportSelection: {
-                      selected: transfer.selected.has(view.bindingRef),
-                      disabled: transferableModelIds(view).length === 0,
-                      toggle: () => transfer.toggleProvider(view.bindingRef),
-                    },
-                  }
-                  : {
-                    onShare: (id: string) => transfer.shareModel(view.bindingRef, id),
-                    onShareProvider: () => void transfer.shareProvider(view.bindingRef, transferableModelIds(view)),
-                  })}
-              />
-            ))
+            ? views.map(view => {
+              const sharedService = sharedById.get(view.providerId)
+              return (
+                <CatalogBinding
+                  key={view.bindingRef}
+                  view={view}
+                  client={client}
+                  provider={state.providers.find(provider => provider.providerId === view.providerId)}
+                  sharedService={sharedService}
+                  canMutateShared={shared.canMutate}
+                  editingLocked={shared.editing !== undefined}
+                  onEditShared={sharedService && shared.okState
+                    ? () => shared.changeEditing({ id: sharedService.id, base: shared.okState! })
+                    : undefined}
+                  onDeleteShared={sharedService ? () => void shared.removeOne(sharedService.id) : undefined}
+                  locale={locale}
+                  query={normalized}
+                  filters={filters}
+                  connected={catalog.connected}
+                  startupState={state.startup}
+                  expanded={normalized.length > 0 || expanded.has(view.bindingRef)}
+                  onExpandedChange={open => {
+                    if (!normalized) setProviderExpanded(view.bindingRef, open)
+                  }}
+                  {...(transfer.exporting
+                    ? {
+                      exportSelection: {
+                        selected: transfer.selected.has(view.bindingRef),
+                        disabled: transferableModelIds(view).length === 0,
+                        toggle: () => transfer.toggleProvider(view.bindingRef),
+                      },
+                    }
+                    : {
+                      onShare: (id: string) => transfer.shareModel(view.bindingRef, id),
+                      onShareProvider: () => void transfer.shareProvider(view.bindingRef, transferableModelIds(view)),
+                    })}
+                />
+              )
+            })
             : null}
-          {transfer.exporting ? null : providers.map(({ provider, sourceModelCount }) => (
-            <LegacyProvider
-              key={provider.providerId}
-              provider={provider}
-              modelsLabel={copy.models}
-              {...(catalog.connected || provider.readOnly ? { readOnly: t('catalog.readOnly') } : {})}
-              bindingState={catalog.connected ? 'unbound' : managementState}
-              startupState={state.startup}
-              locale={locale}
-              emptyLabel={provider.startup
-                ? modelStartupLabel(provider.startup, locale)
-                : state.loading
-                ? copy.loading
-                : state.error
-                ? copy.loadFailed
-                : sourceModelCount === 0
-                ? copy.emptyModels
-                : normalized
-                ? copy.noMatches
-                : filters.has('selectable')
-                ? t('catalog.noSelectableModels')
-                : copy.noMatches}
-              expanded={normalized.length > 0 || expanded.has(provider.providerId)}
-              onExpandedChange={open => {
-                if (!normalized) setProviderExpanded(provider.providerId, open)
-              }}
-              resetKey={`${normalized}:${[...filters].sort().join(',')}`}
-            />
-          ))}
+          {transfer.exporting
+            ? null
+            : providers.map(({ provider, sourceModelCount }) => {
+              const sharedService = sharedById.get(provider.providerId)
+              return (
+                <UnifiedProviderCard
+                  key={provider.providerId}
+                  provider={provider}
+                  sharedService={sharedService}
+                  sourceModelCount={sourceModelCount}
+                  modelsLabel={copy.models}
+                  {...(catalog.connected || provider.readOnly ? { readOnly: t('catalog.readOnly') } : {})}
+                  bindingState={catalog.connected ? 'unbound' : managementState}
+                  startupState={state.startup}
+                  locale={locale}
+                  canMutateShared={shared.canMutate}
+                  editingLocked={shared.editing !== undefined}
+                  onEditShared={sharedService && shared.okState
+                    ? () => shared.changeEditing({ id: sharedService.id, base: shared.okState! })
+                    : undefined}
+                  onDeleteShared={sharedService ? () => void shared.removeOne(sharedService.id) : undefined}
+                  emptyLabel={provider.startup
+                    ? modelStartupLabel(provider.startup, locale)
+                    : state.loading
+                    ? copy.loading
+                    : state.error
+                    ? copy.loadFailed
+                    : sourceModelCount === 0
+                    ? copy.emptyModels
+                    : normalized
+                    ? copy.noMatches
+                    : filters.has('selectable')
+                    ? t('catalog.noSelectableModels')
+                    : copy.noMatches}
+                  expanded={normalized.length > 0 || expanded.has(provider.providerId)}
+                  onExpandedChange={open => {
+                    if (!normalized) setProviderExpanded(provider.providerId, open)
+                  }}
+                  resetKey={`${normalized}:${[...filters].sort().join(',')}`}
+                />
+              )
+            })}
+          {transfer.exporting
+            ? null
+            : standaloneSharedCards.map(({ service, provider, sourceModelCount }) => (
+              <UnifiedProviderCard
+                key={`shared:${service.id}`}
+                provider={provider}
+                sharedService={service}
+                sourceModelCount={sourceModelCount}
+                modelsLabel={copy.models}
+                bindingState={managementState}
+                startupState={state.startup}
+                locale={locale}
+                canMutateShared={shared.canMutate}
+                editingLocked={shared.editing !== undefined}
+                onEditShared={shared.okState
+                  ? () => shared.changeEditing({ id: service.id, base: shared.okState! })
+                  : undefined}
+                onDeleteShared={() => void shared.removeOne(service.id)}
+                emptyLabel={sourceModelCount === 0 ? copy.emptyModels : copy.noMatches}
+                expanded={normalized.length > 0 || expanded.has(`shared:${service.id}`)}
+                onExpandedChange={open => {
+                  if (!normalized) setProviderExpanded(`shared:${service.id}`, open)
+                }}
+                resetKey={`${normalized}:${[...filters].sort().join(',')}`}
+              />
+            ))}
           {transfer.exporting && views.length === 0
-            ? <p className="cxr-empty">{locale.startsWith('zh') ? '没有可导出的连接' : 'No exportable connections'}</p>
+            ? <p className="cxr-empty">{zh ? '没有可导出的连接' : 'No exportable connections'}</p>
             : null}
           {!transfer.exporting && showCatalogState && (noConnections
               || (noMatches || noFilterMatches) && !loading && !failed)
@@ -410,6 +529,8 @@ export function ModelServicesPage({ registry, locale, onCreate, onOpenExecution,
                   ? registry ? { label: copy.refresh, onClick: refresh } : undefined
                   : noMatches || noFilterMatches
                   ? { label: t(normalized ? 'empty.clearSearch' : 'empty.clearFilters'), onClick: clearSearch }
+                  : canAddSharedService
+                  ? { label: addServiceLabel, onClick: openAddService, disabled: refreshing, variant: 'primary' }
                   : canCreate
                   ? { label: t('catalog.addConnection'), onClick: onCreate!, disabled: refreshing, variant: 'primary' }
                   : undefined}
@@ -509,102 +630,5 @@ function CatalogFilterMenu({ label, filters, disabled, copy, onChange }: {
         ))}
       </HostMenuSurface>
     </span>
-  )
-}
-
-function LegacyProvider({
-  provider,
-  modelsLabel,
-  readOnly,
-  bindingState,
-  emptyLabel,
-  expanded,
-  onExpandedChange,
-  resetKey,
-  startupState,
-  locale,
-}: {
-  readonly provider: ModelProviderSnapshot['providers'][number]
-  readonly modelsLabel: string
-  readonly readOnly?: string
-  readonly bindingState: string
-  readonly emptyLabel: string
-  readonly expanded: boolean
-  readonly onExpandedChange: (open: boolean) => void
-  readonly resetKey: string
-  readonly startupState?: ModelProviderSnapshot['startup']
-  readonly locale: string
-}) {
-  const canExpand = provider.models.length > 0
-  const effectiveExpanded = canExpand && expanded
-  const rows = useProgressiveModelRows(provider.models.length, resetKey)
-  const contentId = `cxms-provider-${provider.providerId.replace(/[^a-zA-Z0-9_-]/g, '-')}`
-  return (
-    <section
-      className="cxmp-provider-detail cxms-provider"
-      data-catalog-binding={bindingState}
-      data-expanded={effectiveExpanded}
-    >
-      <header className="cxms-provider-header">
-        <button
-          type="button"
-          className="cxms-provider-toggle"
-          aria-expanded={effectiveExpanded}
-          aria-controls={contentId}
-          disabled={!canExpand}
-          onClick={() => onExpandedChange(!effectiveExpanded)}
-        >
-          <span className="cxms-disclosure-mark" aria-hidden="true" />
-          {provider.startup
-            ? (
-              <ModelStartupIcon entry={provider.startup} state={startupState} locale={locale}>
-                {provider.selectorBrand
-                  ? <ModelBrandIcon brand={provider.selectorBrand} kind="provider" />
-                  : <HostBrandIcon icon={provider.icon} />}
-              </ModelStartupIcon>
-            )
-            : (
-              <>
-                {provider.selectorBrand
-                  ? <ModelBrandIcon brand={provider.selectorBrand} kind="provider" />
-                  : <HostBrandIcon icon={provider.icon} />}
-              </>
-            )}
-          <span className="cxms-provider-identity">
-            <strong>{provider.title}</strong>
-            {provider.title.toLocaleLowerCase() === provider.providerId.toLocaleLowerCase()
-              ? null
-              : <code>{provider.providerId}</code>}
-          </span>
-          <span className="cxms-model-count">
-            {canExpand
-              ? `${modelsLabel}: ${provider.models.length}`
-              : provider.startup
-              ? null
-              : (
-                <span className="cxms-model-empty">
-                  <EmptyStateIllustration family="model-services" compact />
-                  {emptyLabel}
-                </span>
-              )}
-          </span>
-        </button>
-      </header>
-      <div id={contentId} hidden={!effectiveExpanded}>
-        {readOnly ? <p className="cxmc-muted">{readOnly}</p> : null}
-        <ul aria-label={`${provider.title} · ${modelsLabel}`}>
-          {provider.models.slice(0, rows.limit).map(model => (
-            <li key={model.id}>
-              <ModelBrandIcon brand={model.selectorBrand ?? inferModelBrand(model.id, model.label)} kind="model" />
-              <span className="cxms-model-identity">
-                <strong>{model.label}</strong>
-              </span>
-              {model.group ? <small>{model.group}</small> : null}
-            </li>
-          ))}
-          {rows.sentinel ? <li ref={rows.sentinel} className="cxms-list-sentinel" aria-hidden="true" /> : null}
-        </ul>
-      </div>
-    </section>
   )
 }

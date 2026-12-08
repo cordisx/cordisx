@@ -18,7 +18,7 @@ export type TerminalProviderRequest =
     readonly kind: 'prepare'
     readonly providerId: string
     readonly model: string
-    readonly client?: 'claude-code'
+    readonly client?: 'claude-code' | 'agy' | 'dsh'
     readonly waiterId?: string
   }
   | { readonly kind: 'renew' | 'release'; readonly leaseId: string }
@@ -71,7 +71,9 @@ export function parseTerminalProviderRequest(value: unknown): TerminalProviderRe
     ? ['kind', 'providerId', 'model', 'client', 'waiterId']
     : ['kind', 'leaseId']
   if (Object.keys(item).some(key => !keys.includes(key))) throw new Error('Invalid terminal provider request fields')
-  if (item.client !== undefined && item.client !== 'claude-code') throw new Error('Invalid terminal client')
+  if (item.client !== undefined && !['claude-code', 'agy', 'dsh'].includes(String(item.client))) {
+    throw new Error('Invalid terminal client')
+  }
   if (item.waiterId !== undefined && !text('waiterId')) throw new Error('Invalid terminal waiter')
   if (
     item.kind === 'wait' && (item.providerId === undefined || text('providerId'))
@@ -321,11 +323,13 @@ export function createTerminalProviderAuthority(options: {
             // Claude Code may use a loopback gateway with the same scoped
             // credential command as Codex. It must not receive remote endpoints.
             if (
-              request.client === 'claude-code'
+              (request.client === 'claude-code' || request.client === 'agy' || request.client === 'dsh')
               && !String(provider.base_url).startsWith('http://127.0.0.1:')
             ) {
               throw new Error(
-                'This managed gateway is not a local Claude Code endpoint; select an anthropic-messages service',
+                request.client === 'claude-code'
+                  ? 'This managed gateway is not a local Claude Code endpoint; select an anthropic-messages service'
+                  : 'This managed gateway is not a local endpoint; select a compatible shared model service',
               )
             }
             const leaseId = randomUUID()

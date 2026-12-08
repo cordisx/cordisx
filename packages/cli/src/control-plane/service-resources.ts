@@ -2,6 +2,7 @@ import { loadHomeConfig } from '../config/home-config.js'
 import { mergeHomeEnvironment } from '../config/home-config-environment.js'
 import { readModelServices, saveModelServices } from '../launcher/model-service-store.js'
 import type { NativeModelProviderCatalogEntry } from '../launcher/native-model-provider-catalog.js'
+import { managedProviderDisplay } from '../managed-provider-display.js'
 import type { PluginManagementService } from '../management/service.js'
 import type { ModelServicesSaveRequest } from '../model-service-contracts.js'
 import {
@@ -92,7 +93,7 @@ export async function listControlPlaneProviders(
     .map(entry => ({
       providerId: entry.providerId,
       pluginId: entry.pluginId,
-      title: entry.title ?? entry.providerId,
+      title: entry.title ?? managedProviderDisplay(entry.providerId)?.title ?? entry.providerId,
       models: entry.models.map(model => ({ id: model.id, label: model.label })),
     }))
   return {

@@ -1,0 +1,59 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="28" height="28" fill="none" viewBox="0 0 28 28">
+  <g clip-path="url(#arkIcon_svg__a)">
+    <path fill="url(#arkIcon_svg__b)" d="M13.751 0c-.438 0-.807.306-.851.71q-.013.11-.025.22c-.294 2.92-.457 5.844-.31 8.771.075 1.461.579 15.824.647 17.835.009.29.249.52.54.517a.533.533 0 0 0 .532-.517c.077-2.267.579-16.374.653-17.835.148-2.93-.015-5.852-.31-8.77q-.012-.11-.024-.22C14.559.306 14.187 0 13.751 0"/>
+    <path fill="url(#arkIcon_svg__c)" d="M7.46 14.98c-.074-.531-.122-1.044-.254-1.541a.71.71 0 0 0-.698-.513.71.71 0 0 0-.697.513c-.132.5-.18 1.012-.253 1.54-.146.955.02 1.902.105 2.846.062.71.214 2.355.304 3.061q.024.187.05.379a.493.493 0 0 0 .982 0l.05-.379c.091-.706.243-2.35.304-3.061.086-.944.251-1.89.106-2.846"/>
+    <path fill="url(#arkIcon_svg__d)" d="M18.41 6.256c-.013-.123-.037-.242-.057-.365-.053-.33-.356-.573-.715-.573h-.048c-.36 0-.66.245-.716.573-.02.12-.044.242-.057.365-.306 2.971-.363 3.761-.282 6.589.02.673.315 8.526.538 11.882a.513.513 0 0 0 .512.478q.015-.002.031-.003.016.002.03.003c.272 0 .496-.21.514-.478.222-3.356.517-11.208.537-11.882.081-2.828.022-3.618-.282-6.59z"/>
+    <path fill="url(#arkIcon_svg__e)" d="M21.944 14.98c-.073-.531-.121-1.044-.254-1.541a.71.71 0 0 0-.697-.513.71.71 0 0 0-.698.513c-.132.5-.18 1.012-.253 1.54-.145.955.02 1.902.106 2.846.061.71.213 2.355.303 3.061l.051.379c.02.255.231.457.49.457.26 0 .474-.202.491-.457l.051-.379c.09-.706.242-2.35.304-3.061.086-.944.25-1.89.105-2.846"/>
+    <path fill="url(#arkIcon_svg__f)" d="M10.686 6.256c-.013-.123-.037-.242-.057-.365-.053-.33-.357-.573-.716-.573h-.048c-.359 0-.66.245-.715.573-.02.12-.044.242-.057.365-.306 2.971-.364 3.761-.282 6.589.02.673.315 8.526.537 11.882a.513.513 0 0 0 .513.478l.03-.003q.015.002.031.003c.271 0 .495-.21.513-.478.222-3.356.517-11.208.537-11.882.082-2.828.022-3.618-.282-6.59z"/>
+  </g>
+  <defs>
+    <linearGradient id="arkIcon_svg__b" x1="13.751" x2="13.751" y1="31.863" y2="0.927" gradientUnits="userSpaceOnUse">
+      <stop offset="0.12" stop-color="#CB63FF"/>
+      <stop offset="0.24" stop-color="#936CFF"/>
+      <stop offset="0.38" stop-color="#5476FF"/>
+      <stop offset="0.5" stop-color="#267DFF"/>
+      <stop offset="0.6" stop-color="#0A82FF"/>
+      <stop offset="0.65" stop-color="#0084FF"/>
+      <stop offset="0.96" stop-color="#25DFF7"/>
+    </linearGradient>
+    <linearGradient id="arkIcon_svg__c" x1="6.508" x2="6.508" y1="31.863" y2="0.927" gradientUnits="userSpaceOnUse">
+      <stop offset="0.12" stop-color="#CB63FF"/>
+      <stop offset="0.24" stop-color="#936CFF"/>
+      <stop offset="0.38" stop-color="#5476FF"/>
+      <stop offset="0.5" stop-color="#267DFF"/>
+      <stop offset="0.6" stop-color="#0A82FF"/>
+      <stop offset="0.65" stop-color="#0084FF"/>
+      <stop offset="0.96" stop-color="#25DFF7"/>
+    </linearGradient>
+    <linearGradient id="arkIcon_svg__d" x1="17.614" x2="17.614" y1="31.862" y2="0.926" gradientUnits="userSpaceOnUse">
+      <stop offset="0.12" stop-color="#CB63FF"/>
+      <stop offset="0.24" stop-color="#936CFF"/>
+      <stop offset="0.38" stop-color="#5476FF"/>
+      <stop offset="0.5" stop-color="#267DFF"/>
+      <stop offset="0.6" stop-color="#0A82FF"/>
+      <stop offset="0.65" stop-color="#0084FF"/>
+      <stop offset="0.96" stop-color="#25DFF7"/>
+    </linearGradient>
+    <linearGradient id="arkIcon_svg__e" x1="20.993" x2="20.993" y1="31.863" y2="0.927" gradientUnits="userSpaceOnUse">
+      <stop offset="0.12" stop-color="#CB63FF"/>
+      <stop offset="0.24" stop-color="#936CFF"/>
+      <stop offset="0.38" stop-color="#5476FF"/>
+      <stop offset="0.5" stop-color="#267DFF"/>
+      <stop offset="0.6" stop-color="#0A82FF"/>
+      <stop offset="0.65" stop-color="#0084FF"/>
+      <stop offset="0.96" stop-color="#25DFF7"/>
+    </linearGradient>
+    <linearGradient id="arkIcon_svg__f" x1="9.889" x2="9.889" y1="31.862" y2="0.926" gradientUnits="userSpaceOnUse">
+      <stop offset="0.12" stop-color="#CB63FF"/>
+      <stop offset="0.24" stop-color="#936CFF"/>
+      <stop offset="0.38" stop-color="#5476FF"/>
+      <stop offset="0.5" stop-color="#267DFF"/>
+      <stop offset="0.6" stop-color="#0A82FF"/>
+      <stop offset="0.65" stop-color="#0084FF"/>
+      <stop offset="0.96" stop-color="#25DFF7"/>
+    </linearGradient>
+    <clipPath id="arkIcon_svg__a">
+      <path fill="#fff" d="M0 0h28v28H0z"/>
+    </clipPath>
+  </defs>
+</svg>

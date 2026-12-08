@@ -1,0 +1,447 @@
+import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises'
+import os from 'node:os'
+import path from 'node:path'
+import React, { act } from 'react'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { createDefaultHomeConfig, loadHomeConfig } from '../packages/cli/src/config/home-config.js'
+import { prepareSharedTerminalService } from '../packages/cli/src/cli/terminal-shared-service.js'
+import { codexConfigModelProviders } from '../packages/cli/src/launcher/codex-config-model-providers.js'
+import type { ManagedServiceNativeActivation } from '../packages/cli/src/launcher/managed-service-plugin-lifecycle.js'
+import { mergeDeclaredIntoCodexProjection } from '../packages/cli/src/launcher/model-service-projection.js'
+import { readModelServices, saveModelServices } from '../packages/cli/src/launcher/model-service-store.js'
+import { createServiceTerminalProvider } from '../packages/cli/src/launcher/service-terminal-provider.js'
+import { managedProviderDisplay } from '../packages/cli/src/managed-provider-display.js'
+import type { ModelServicesReadResult } from '../packages/cli/src/model-service-contracts.js'
+import { modelBrandAssetUrl, ModelBrandIcon } from '../packages/cli/src/renderer/host-ui/ModelBrandIcon.js'
+import { ModelProviderRegistry } from '../packages/cli/src/renderer/model-providers.js'
+import { ModelServicesPage } from '../packages/cli/src/renderer/manager/pages/ModelServicesPage.js'
+import { reactManagerFixture } from './helpers/react-manager.js'
+
+const tempDirs: string[] = []
+afterEach(async () => {
+  await Promise.all(tempDirs.splice(0).map(dir => rm(dir, { recursive: true, force: true })))
+})
+
+async function makeTempDir(prefix: string): Promise<string> {
+  const dir = await mkdtemp(path.join(os.tmpdir(), prefix))
+  tempDirs.push(dir)
+  return dir
+}
+
+describe('Unified Cross-App Model Services, ByteCloud Ark Projection, ModelHub Archival & UI Redesign', () => {
+  it('encodes ark.svg and propagates brand icons & friendly titles across service-terminal-provider and remote-terminal-provider', async () => {
+    const arkSvg = await readFile(new URL('../packages/cli/assets/model-brands/ark.svg', import.meta.url), 'utf8')
+    const encoded = modelBrandAssetUrl(arkSvg)
+    expect(encoded).toMatch(/^data:image\/svg\+xml;charset=utf-8,/u)
+    expect(managedProviderDisplay('fm-bytedance-ark')).toMatchObject({
+      providerId: 'fm-bytedance-ark',
+      title: '字节云方舟（fakemodel）',
+      selectorBrand: 'ark',
+    })
+    expect(managedProviderDisplay('fm-doubao')?.title).toBe('豆包工作（fakemodel）')
+    expect(managedProviderDisplay('fm-aiden')?.title).toBe('Aiden（fakemodel）')
+    expect(managedProviderDisplay('aiden')?.title).toBe('Aiden')
+
+    const activation = {
+      startup: {
+        hasProvider: () => false,
+        providerReference: () => undefined,
+        targets: () => [],
+      },
+      startupObserver: { read: async () => ({ entries: [] }) },
+      revision: 1,
+      nativeProviderIds: ['fm-bytedance-ark', 'aiden'],
+      subscribeNativeProviders: () => () => {},
+      prepareNativeConnection: (providerId: string) => ({
+        value: {
+          service: { pluginId: providerId === 'aiden' ? 'aiden' : 'model-services', serviceId: 'gw', generation: 'g1' },
+          endpoint: { origin: 'http://127.0.0.1:50123', apiPath: '/v1' as const, auth: { scheme: 'none' as const } },
+          models: {
+            generation: 'm1',
+            defaultAlias: 'azure-gpt-6-2-sol',
+            aliases: [
+              { alias: 'azure-gpt-6-2-sol', gatewayModelId: 'fm-ns/bytedance-ark/ai/gpt-6.2-sol' },
+            ],
+          },
+          cleanup: { authorityId: 'test' },
+        },
+        dispose: () => {},
+      }),
+    } as unknown as ManagedServiceNativeActivation
+
+    const terminal = createServiceTerminalProvider({ activation })
+    try {
+      const listed = await terminal.request({ kind: 'list' })
+      expect(listed.kind).toBe('list')
+      if (listed.kind !== 'list') throw new Error('expected list')
+      const ark = listed.providers.find(p => p.providerId === 'fm-bytedance-ark')
+      const aiden = listed.providers.find(p => p.providerId === 'aiden')
+      expect(ark?.title).toBe('字节云方舟（fakemodel）')
+      expect(ark?.display?.selectorBrand).toBe('ark')
+      expect(aiden?.title).toBe('Aiden')
+      expect(aiden?.display?.icon).toMatchObject({ kind: 'raster-image' })
+
+      // Cross-runtime prepare leases for dsh and agy
+      const dshPrepared = await terminal.request({
+        kind: 'prepare',
+        providerId: 'fm-bytedance-ark',
+        model: 'fm-ns/bytedance-ark/ai/gpt-6.2-sol',
+        client: 'dsh',
+      })
+      expect(dshPrepared.kind).toBe('prepared')
+
+      // Desktop App RemoteTerminalProviderClient rewrites pluginId -> 'remote-terminal-provider'
+      const registry = new ModelProviderRegistry(async () => [
+        {
+          providerId: 'fm-bytedance-ark',
+          pluginId: 'remote-terminal-provider',
+          display: ark?.display,
+          models: [{ id: 'bytedance-ark/ai/gpt-6.2-sol', label: 'azure-gpt-6-2-sol' }],
+        },
+        {
+          providerId: 'fm-doubao',
+          pluginId: 'remote-terminal-provider',
+          models: [{ id: 'doubao/seed-2.0', label: 'Doubao-Seed-2.0-pro' }],
+        },
+        {
+          providerId: 'aiden',
+          pluginId: 'remote-terminal-provider',
+          models: [{ id: 'claude-sonnet-4-6', label: 'Claude Sonnet 4.6' }],
+        },
+      ])
+      await registry.refresh()
+      const snap = registry.snapshot()
+      expect(snap.providers.map(p => [p.providerId, p.title, p.selectorBrand, typeof p.icon])).toEqual([
+        ['fm-bytedance-ark', '字节云方舟（fakemodel）', 'ark', 'object'],
+        ['fm-doubao', '豆包工作（fakemodel）', undefined, 'object'],
+        ['aiden', 'Aiden', undefined, 'object'],
+      ])
+    } finally {
+      await terminal.close()
+    }
+
+    const fixture = reactManagerFixture()
+    try {
+      await fixture.render(<ModelBrandIcon brand="ark" kind="provider" />)
+      expect(fixture.element('[data-selector-brand="ark"] img').getAttribute('src')).toMatch(
+        /(?:ark\.svg$|^data:image\/svg\+xml)/u,
+      )
+    } finally {
+      await fixture.dispose()
+    }
+  })
+
+  it('promotes Codex providers (deepseek, opencode-go, openrouter) across all runtimes, archives ModelHub (Native Direct), and respects subsequent deletions', async () => {
+    const cordisxHome = await makeTempDir('cx-promote-home-')
+    const codexHome = await makeTempDir('cx-promote-codex-')
+    const catalogsDir = path.join(codexHome, 'catalogs')
+    await mkdir(catalogsDir, { recursive: true })
+
+    await writeFile(
+      path.join(catalogsDir, 'deepseek.json'),
+      JSON.stringify({
+        models: [
+          {
+            slug: 'deepseek-v4-pro',
+            display_name: 'DeepSeek V4 Pro',
+            default_reasoning_level: 'medium',
+            supported_reasoning_levels: [{ effort: 'low' }, { effort: 'medium' }, { effort: 'high' }],
+          },
+          { slug: 'deepseek-flash', display_name: 'DeepSeek Flash' },
+        ],
+      }),
+    )
+    await writeFile(
+      path.join(catalogsDir, 'opencode-go.json'),
+      JSON.stringify({ models: [{ slug: 'glm-5.1', display_name: 'GLM-5.1' }] }),
+    )
+    await writeFile(
+      path.join(catalogsDir, 'openrouter.json'),
+      JSON.stringify({ models: [{ slug: 'openai/gpt-5.4', display_name: 'OpenAI: GPT-5.4' }] }),
+    )
+    await writeFile(
+      path.join(catalogsDir, 'modelhub.json'),
+      JSON.stringify({ models: [{ slug: 'ep-retired', display_name: 'Retired ModelHub' }] }),
+    )
+
+    await writeFile(
+      path.join(codexHome, 'config.toml'),
+      [
+        'model_provider = "openai"',
+        'model = "gpt-5.4"',
+        '',
+        '[model_providers.deepseek]',
+        'name = "deepseek"',
+        'base_url = "https://api.deepseek.com/"',
+        'wire_api = "responses"',
+        'experimental_bearer_token = "fixture-deepseek-secret"',
+        'requires_openai_auth = false',
+        '',
+        '[model_providers.opencode-go]',
+        'name = "OpenCode Go"',
+        'base_url = "https://opencode.ai/zen/go/v1"',
+        'wire_api = "responses"',
+        'experimental_bearer_token = "fixture-opencode-secret"',
+        'supports_websockets = false',
+        'request_max_retries = 2',
+        '',
+        '[model_providers.openrouter]',
+        'name = "OpenRouter (Native Responses)"',
+        'base_url = "https://openrouter.ai/api/v1"',
+        'wire_api = "responses"',
+        'env_key = "OPENROUTER_API_KEY"',
+        '',
+        '[model_providers.modelhub]',
+        'name = "ModelHub (Native Direct)"',
+        'base_url = "https://aidp.bytedance.net/api/modelhub/online"',
+        'wire_api = "responses"',
+        'experimental_bearer_token = "fixture-modelhub-secret"',
+        '[model_providers.modelhub.http_headers]',
+        'X-Legacy = "1"',
+      ].join('\n'),
+    )
+
+    const baseConfig = createDefaultHomeConfig()
+    const configPath = path.join(cordisxHome, 'config.json')
+    await writeFile(
+      configPath,
+      JSON.stringify({
+        ...baseConfig,
+        environmentVariables: [{ name: 'OPENROUTER_API_KEY', value: 'fixture-openrouter-secret', enabled: true }],
+        apps: {
+          ...baseConfig.apps,
+          codex: {
+            defaultProfile: 'default',
+            profiles: {
+              default: {
+                displayName: 'Default',
+                dataMode: 'shared',
+                configModelCatalogs: {
+                  deepseek: path.join(catalogsDir, 'deepseek.json'),
+                  'opencode-go': path.join(catalogsDir, 'opencode-go.json'),
+                  openrouter: path.join(catalogsDir, 'openrouter.json'),
+                  modelhub: path.join(catalogsDir, 'modelhub.json'),
+                },
+              },
+            },
+          },
+        },
+      }),
+      { mode: 0o600 },
+    )
+
+    const env = { CODEX_HOME: codexHome }
+    const firstRead = await readModelServices(configPath, env)
+    expect(firstRead.status).toBe('ok')
+    if (firstRead.status !== 'ok') throw new Error('expected ok')
+
+    expect(firstRead.services.map(s => [s.id, s.displayName, s.keyConfigured])).toEqual([
+      ['deepseek', 'DeepSeek', true],
+      ['opencode-go', 'OpenCode Go', true],
+      ['openrouter', 'OpenRouter', true],
+    ])
+    // Never leaks tokens in read result
+    expect(JSON.stringify(firstRead)).not.toMatch(/fixture-(?:deepseek|opencode|openrouter|modelhub)-secret/u)
+
+    // Verify ModelHub archival backup & removal from active projections
+    const backupPath = path.join(cordisxHome, 'backups', 'archived-model-providers', 'modelhub.json')
+    const backupStat = await stat(backupPath)
+    expect(backupStat.mode & 0o777).toBe(0o600)
+    const backupText = await readFile(backupPath, 'utf8')
+    expect(backupText).toContain('deprecated-modelhub-native-direct')
+    expect(backupText).not.toContain('fixture-modelhub-secret')
+
+    const updatedHomeConfig = await loadHomeConfig(configPath)
+    expect(updatedHomeConfig.apps.codex?.profiles.default?.configModelCatalogs).not.toHaveProperty('modelhub')
+    const updatedToml = await readFile(path.join(codexHome, 'config.toml'), 'utf8')
+    expect(updatedToml).not.toContain('[model_providers.modelhub]')
+
+    const codexProjection = await codexConfigModelProviders(
+      codexHome,
+      updatedHomeConfig.apps.codex?.profiles.default?.configModelCatalogs,
+    )
+    expect(codexProjection.providers.some(p => p.providerId === 'modelhub')).toBe(false)
+
+    // Verify mergeDeclaredIntoCodexProjection preserves brand icons, display labels, and reasoning capabilities
+    const merged = mergeDeclaredIntoCodexProjection(codexProjection, updatedHomeConfig.providers)
+    const mergedDeepSeek = merged.providers.find(p => p.providerId === 'deepseek')
+    expect(mergedDeepSeek?.selectorBrand).toEqual({ brand: 'deepseek', source: 'inferred' })
+    expect(mergedDeepSeek?.models[0]).toMatchObject({
+      id: 'deepseek-v4-pro',
+      label: 'DeepSeek V4 Pro',
+      reasoningCapabilities: { efforts: ['low', 'medium', 'high'], defaultEffort: 'medium' },
+    })
+
+    // Verify all 4 runtimes (codex, claude-code, agy, dsh) can prepare promoted services
+    const claudeDeepSeek = prepareSharedTerminalService(
+      updatedHomeConfig,
+      'claude-code',
+      'deepseek',
+      'deepseek-v4-pro',
+      {},
+    )
+    expect(claudeDeepSeek?.environment.ANTHROPIC_BASE_URL).toBe('https://api.deepseek.com/anthropic')
+    const claudeOpenRouter = prepareSharedTerminalService(
+      updatedHomeConfig,
+      'claude-code',
+      'openrouter',
+      'openai/gpt-5.4',
+      {},
+    )
+    expect(claudeOpenRouter?.environment.ANTHROPIC_BASE_URL).toBe('https://openrouter.ai/api')
+    const agyDeepSeek = prepareSharedTerminalService(updatedHomeConfig, 'agy', 'deepseek', 'deepseek-flash', {})
+    expect(agyDeepSeek?.environment.AGY_LLM_GATEWAY_URL).toBe('https://api.deepseek.com')
+    expect(agyDeepSeek?.environment.AGY_LLM_GATEWAY_WIRE_PROTOCOL).toBe('openai')
+    const dshOpenCode = prepareSharedTerminalService(updatedHomeConfig, 'dsh', 'opencode-go', 'glm-5.1', {})
+    expect(dshOpenCode?.dsh?.baseUrl).toBe('https://opencode.ai/zen/go/v1')
+
+    // Deleting a promoted service must NOT resurrect it on subsequent reads
+    const remaining = firstRead.services.filter(s => s.id !== 'opencode-go').map(s => ({
+      id: s.id,
+      displayName: s.displayName,
+      baseUrl: s.baseUrl,
+      protocols: s.protocols,
+      ...(s.runtimeProtocols === undefined ? {} : { runtimeProtocols: s.runtimeProtocols }),
+      codexModels: s.codexModels,
+      claudeModels: s.claudeModels,
+      sharedModels: s.sharedModels,
+      enabled: s.enabled,
+    }))
+    const saved = await saveModelServices(configPath, { expectedRevision: firstRead.revision, services: remaining })
+    expect(saved.status).toBe('applied')
+    const secondRead = await readModelServices(configPath, env)
+    expect(secondRead.status === 'ok' && secondRead.services.map(s => s.id)).toEqual(['deepseek', 'openrouter'])
+  })
+
+  it('renders ONE unified deduplicated Model Services card list without the empty cross-app banner and supports top-bar Add/Edit/Delete', async () => {
+    let sharedServices: ModelServicesReadResult = {
+      status: 'ok',
+      revision: 'rev-1',
+      services: [
+        {
+          id: 'deepseek',
+          displayName: 'DeepSeek',
+          baseUrl: 'https://api.deepseek.com',
+          apiKeyEnv: 'CORDISX_MODEL_SERVICE_DEEPSEEK_KEY',
+          protocols: ['openai-responses', 'openai-completions', 'anthropic-messages'],
+          codexModels: ['deepseek-v4-pro', 'deepseek-flash'],
+          claudeModels: ['deepseek-v4-pro', 'deepseek-flash'],
+          sharedModels: ['deepseek-v4-pro', 'deepseek-flash'],
+          enabled: true,
+          keyConfigured: true,
+        },
+        {
+          id: 'anthropic-direct',
+          displayName: 'Anthropic Direct',
+          baseUrl: 'https://api.anthropic.com',
+          apiKeyEnv: 'ANTHROPIC_KEY',
+          protocols: ['anthropic-messages'],
+          codexModels: [],
+          claudeModels: ['claude-sonnet-4-6'],
+          sharedModels: ['claude-sonnet-4-6'],
+          enabled: true,
+          keyConfigured: true,
+        },
+      ],
+    }
+    const modelServicesSave = vi.fn(async () => ({
+      status: 'applied' as const,
+      applies: 'app-restart' as const,
+      revision: 'rev-2',
+    }))
+    const snapshot = {
+      loading: false,
+      entries: [],
+      providers: [
+        {
+          providerId: 'fm-bytedance-ark',
+          title: '字节云方舟（fakemodel）',
+          icon: 'host:settings' as const,
+          selectorBrand: 'ark' as const,
+          defaultModelId: 'bytedance-ark/ai/gpt-6.2-sol',
+          models: [
+            { id: 'bytedance-ark/ai/gpt-5.6-sol', label: 'azure-gpt-5-6-sol', group: '字节云方舟' },
+            { id: 'bytedance-ark/ai/gpt-6-astra', label: 'azure-gpt-6-astra', group: '字节云方舟' },
+            { id: 'bytedance-ark/ai/gpt-6.2-sol', label: 'azure-gpt-6-2-sol', group: '字节云方舟' },
+          ],
+        },
+        {
+          providerId: 'deepseek',
+          title: 'deepseek',
+          icon: 'host:settings' as const,
+          selectorBrand: 'deepseek' as const,
+          models: [
+            { id: 'deepseek-v4-pro', label: 'DeepSeek V4 Pro' },
+            { id: 'deepseek-flash', label: 'DeepSeek Flash' },
+          ],
+        },
+      ],
+    }
+    const registry = {
+      snapshot: () => snapshot,
+      subscribe: () => () => {},
+      refresh: async () => {},
+      hasLiveSource: () => true,
+      standaloneModelServices: {
+        modelServicesAvailable: true,
+        modelServicesWritable: true,
+        modelServicesRead: vi.fn(async () => sharedServices),
+        modelServicesSave,
+      },
+    } as unknown as ModelProviderRegistry
+
+    const fixture = reactManagerFixture()
+    try {
+      await fixture.render(<ModelServicesPage registry={registry} locale="zh-CN" />)
+      await vi.waitFor(() =>
+        expect(fixture.document.querySelector('[data-shared-model-service="deepseek"]')).not.toBeNull()
+      )
+
+      // 1. Legacy split box "跨应用模型服务 / 还没有跨应用模型服务" is completely gone
+      expect(fixture.document.querySelector('[data-shared-model-services]')).toBeNull()
+      expect(fixture.document.body.textContent).not.toContain('还没有跨应用模型服务')
+
+      // 2. Top SearchToolbar has "添加模型服务" button
+      const addBtn = fixture.element('.cxh-search-toolbar .cxms-add-service-button') as HTMLButtonElement
+      expect(addBtn.textContent).toContain('添加模型服务')
+
+      // 3. Deduplicated: 3 unified cards total (fm-bytedance-ark, deepseek merged once, anthropic-direct)
+      const cards = [...fixture.document.querySelectorAll('.cxms-card')]
+      expect(cards).toHaveLength(3)
+      expect(cards[0]?.textContent).toContain('字节云方舟（fakemodel）')
+      expect(cards[0]?.textContent).toContain('3 个模型')
+      expect(cards[0]?.textContent).toContain('FakeModel')
+      expect(cards[1]?.getAttribute('data-shared-model-service')).toBe('deepseek')
+      expect(cards[1]?.textContent).toContain('DeepSeek')
+      expect(cards[1]?.textContent).toContain('跨应用')
+      expect(cards[2]?.getAttribute('data-shared-model-service')).toBe('anthropic-direct')
+
+      // 4. Expand 字节云方舟（fakemodel） card and verify model rows, slug chips & default pill
+      const arkToggle = cards[0]!.querySelector('.cxms-provider-toggle') as HTMLButtonElement
+      await act(async () => arkToggle.click())
+      expect(arkToggle.getAttribute('aria-expanded')).toBe('true')
+      expect(cards[0]!.querySelectorAll('.cxms-model-list > li')).toHaveLength(3)
+      expect(cards[0]!.textContent).toContain('azure-gpt-6-2-sol')
+      expect(cards[0]!.textContent).toContain('bytedance-ark/ai/gpt-6.2-sol')
+      expect(cards[0]!.textContent).toContain('默认')
+
+      // 5. Clicking top-bar "添加模型服务" opens inline ServiceEditor
+      await act(async () => addBtn.click())
+      expect(fixture.element('.cxmc-editor')).not.toBeNull()
+      await act(async () => (fixture.element('.cxmc-editor-actions button:first-child') as HTMLButtonElement).click())
+      expect(fixture.document.querySelector('.cxmc-editor')).toBeNull()
+
+      // 6. Deleting anthropic-direct saves remaining declarations cleanly
+      sharedServices = { ...sharedServices, services: sharedServices.services.slice(0, 1) }
+      const deleteBtn = [
+        ...fixture.element('[data-shared-model-service="anthropic-direct"] .cxms-shared-actions').querySelectorAll(
+          'button',
+        ),
+      ].find(btn => btn.textContent?.includes('删除'))!
+      await act(async () => deleteBtn.click())
+      expect(modelServicesSave).toHaveBeenCalledOnce()
+    } finally {
+      await fixture.dispose()
+    }
+  })
+})
