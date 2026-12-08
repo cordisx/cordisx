@@ -1,14 +1,13 @@
-import { mkdtemp } from 'node:fs/promises'
+import { mkdtemp, rm } from 'node:fs/promises'
+import os from 'node:os'
 import path from 'node:path'
 import { expect, it } from 'vitest'
 import { ensureHomeConfig } from '../packages/cli/src/config/home-config.js'
 import { ChatExecutionPreferences } from '../packages/cli/src/launcher/chat-execution-preferences.js'
 import { ThreadObservationFence } from '../packages/cli/src/launcher/thread-observation-fence.js'
 
-// These fixtures are intentionally retained for inspection, not cleaned up.
 async function fixture() {
-  const parent = process.env.CORDISX_TEST_TEMP_ROOT
-  if (!parent) throw new Error('CORDISX_TEST_TEMP_ROOT is required')
+  const parent = process.env.CORDISX_TEST_TEMP_ROOT ?? os.tmpdir()
   const root = await mkdtemp(path.join(parent, 'execution-equivalence-'))
   const configPath = path.join(root, 'config.json')
   await ensureHomeConfig(configPath)
@@ -18,6 +17,14 @@ async function fixture() {
     appId: 'codex',
     profileId: 'default',
   })
+  const close = preferences.close.bind(preferences)
+  preferences.close = async () => {
+    try {
+      await close()
+    } finally {
+      if (!process.env.CORDISX_PRESERVED_TEST_ROOT) await rm(root, { recursive: true, force: true })
+    }
+  }
   return preferences
 }
 
