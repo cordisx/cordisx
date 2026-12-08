@@ -160,7 +160,7 @@ const activeMigrations = new Map<string, Promise<void>>()
 export async function reconcileCodexProvidersToModelServices(
   configPath: string,
   environment: Readonly<Record<string, string | undefined>> = process.env,
-  options: { readonly codexHome?: string | undefined; readonly archiveCodexToml?: boolean | undefined } = {},
+  options: { readonly codexHome?: string | undefined } = {},
 ): Promise<void> {
   const resolvedConfigPath = path.resolve(configPath)
   const inflight = activeMigrations.get(resolvedConfigPath)
@@ -175,7 +175,7 @@ export async function reconcileCodexProvidersToModelServices(
 async function reconcileOnce(
   configPath: string,
   environment: Readonly<Record<string, string | undefined>>,
-  options: { readonly codexHome?: string | undefined; readonly archiveCodexToml?: boolean | undefined },
+  options: { readonly codexHome?: string | undefined },
 ): Promise<void> {
   let config: HomeConfig
   try {
@@ -202,11 +202,13 @@ async function reconcileOnce(
     const profile = config.apps.codex?.profiles[profileId]
     const mappings = profile?.configModelCatalogs ?? {}
     const tomlPath = path.join(codexHome, 'config.toml')
+    let rawTomlText = ''
     let parsedToml: Record<string, unknown> = {}
     try {
       const info = await stat(tomlPath)
       if (!info.isFile() || info.size > MAX_CONFIG_BYTES) continue
-      parsedToml = record(parse(await readFile(tomlPath, 'utf8'))) ?? {}
+      rawTomlText = await readFile(tomlPath, 'utf8')
+      parsedToml = record(parse(rawTomlText)) ?? {}
     } catch {
       continue
     }
@@ -230,8 +232,7 @@ async function reconcileOnce(
           wireApi: text(table.wire_api, 64),
           envKey: text(table.env_key, 128),
           catalogPath: mappings[id],
-          codexHome,
-          archiveCodexToml: options.archiveCodexToml !== false,
+          rawToml: rawTomlText,
         })
         if (Object.hasOwn(mappings, id)) {
           const drop = catalogsToDropByProfile.get(profileId) ?? new Set<string>()

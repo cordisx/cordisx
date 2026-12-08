@@ -192,6 +192,7 @@ describe('Unified Cross-App Model Services, ByteCloud Ark Projection, ModelHub A
         'env_key = "OPENROUTER_API_KEY"',
         '',
         '[model_providers.modelhub]',
+        '# preserved legacy comment inside modelhub block',
         'name = "ModelHub (Native Direct)"',
         'base_url = "https://aidp.bytedance.net/api/modelhub/online"',
         'wire_api = "responses"',
@@ -200,6 +201,7 @@ describe('Unified Cross-App Model Services, ByteCloud Ark Projection, ModelHub A
         'X-Legacy = "1"',
       ].join('\n'),
     )
+    const originalTomlBytes = await readFile(path.join(codexHome, 'config.toml'))
 
     const baseConfig = createDefaultHomeConfig()
     const configPath = path.join(cordisxHome, 'config.json')
@@ -243,24 +245,32 @@ describe('Unified Cross-App Model Services, ByteCloud Ark Projection, ModelHub A
     // Never leaks tokens in read result
     expect(JSON.stringify(firstRead)).not.toMatch(/fixture-(?:deepseek|opencode|openrouter|modelhub)-secret/u)
 
-    // Verify ModelHub archival backup & removal from active projections
+    // Verify ModelHub archival backup & read-only config.toml guarantee (byte-for-byte unchanged)
+    const afterReadTomlBytes = await readFile(path.join(codexHome, 'config.toml'))
+    expect(Buffer.compare(afterReadTomlBytes, originalTomlBytes)).toBe(0)
+
     const backupPath = path.join(cordisxHome, 'backups', 'archived-model-providers', 'modelhub.json')
     const backupStat = await stat(backupPath)
     expect(backupStat.mode & 0o777).toBe(0o600)
-    const backupText = await readFile(backupPath, 'utf8')
-    expect(backupText).toContain('deprecated-modelhub-native-direct')
-    expect(backupText).not.toContain('fixture-modelhub-secret')
+    const backupJson = JSON.parse(await readFile(backupPath, 'utf8')) as {
+      reason: string
+      rawTomlTable: string
+    }
+    expect(backupJson.reason).toBe('deprecated-modelhub-native-direct')
+    expect(backupJson.rawTomlTable).toContain('[model_providers.modelhub]')
+    expect(backupJson.rawTomlTable).toContain('# preserved legacy comment inside modelhub block')
+    expect(backupJson.rawTomlTable).toContain('[model_providers.modelhub.http_headers]')
+    expect(backupJson.rawTomlTable).toContain('X-Legacy = "1"')
 
     const updatedHomeConfig = await loadHomeConfig(configPath)
     expect(updatedHomeConfig.apps.codex?.profiles.default?.configModelCatalogs).not.toHaveProperty('modelhub')
-    const updatedToml = await readFile(path.join(codexHome, 'config.toml'), 'utf8')
-    expect(updatedToml).not.toContain('[model_providers.modelhub]')
 
     const codexProjection = await codexConfigModelProviders(
       codexHome,
       updatedHomeConfig.apps.codex?.profiles.default?.configModelCatalogs,
     )
     expect(codexProjection.providers.some(p => p.providerId === 'modelhub')).toBe(false)
+    expect(codexProjection.providerIds.has('modelhub')).toBe(false)
 
     // Verify mergeDeclaredIntoCodexProjection preserves brand icons, display labels, and reasoning capabilities
     const merged = mergeDeclaredIntoCodexProjection(codexProjection, updatedHomeConfig.providers)
