@@ -379,22 +379,50 @@ async function readOnlineJournalDigests(homeDir: string, profileId: string): Pro
   return digests
 }
 
-async function readBundledChannelArtifact(): Promise<
-  | {
-    readonly source: string
-    readonly pluginId: 'channel'
-    readonly version: string
-    readonly integrity: `sha256:${string}`
+async function fileStatFingerprint(filePath: string): Promise<string> {
+  try {
+    const metadata = await lstat(filePath, { bigint: true })
+    if (metadata.isSymbolicLink() || !metadata.isFile()) return 'non-regular'
+    return `${metadata.dev}:${metadata.ino}:${metadata.mode}:${metadata.size}:${metadata.mtimeNs}:${metadata.ctimeNs}`
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return 'missing'
+    return 'error'
   }
+}
+
+type BundledChannelArtifact = {
+  readonly source: string
+  readonly pluginId: 'channel'
+  readonly version: string
+  readonly integrity: `sha256:${string}`
+}
+
+let cachedBundledChannel:
+  | { readonly fingerprint: string; readonly value: BundledChannelArtifact | undefined }
   | undefined
-> {
+
+async function readBundledChannelArtifact(): Promise<BundledChannelArtifact | undefined> {
   try {
     const root = bundledPluginRoot('channel')
     const parent = path.dirname(root)
+    const packagePath = path.join(root, 'package.json')
+    const metadataPath = path.join(parent, 'channel-archive.json')
+    const archivePath = path.join(parent, 'channel.archive')
+    const fingerprint = (await Promise.all([
+      fileStatFingerprint(packagePath),
+      fileStatFingerprint(metadataPath),
+      fileStatFingerprint(archivePath),
+    ])).join('|')
+    if (
+      cachedBundledChannel !== undefined && cachedBundledChannel.fingerprint === fingerprint
+      && !fingerprint.includes('missing') && !fingerprint.includes('error') && !fingerprint.includes('non-regular')
+    ) {
+      return cachedBundledChannel.value
+    }
     const [packageBytes, metadataBytes, archiveBytes] = await Promise.all([
-      readFile(path.join(root, 'package.json'), 'utf8'),
-      readFile(path.join(parent, 'channel-archive.json'), 'utf8'),
-      readFile(path.join(parent, 'channel.archive')),
+      readFile(packagePath, 'utf8'),
+      readFile(metadataPath, 'utf8'),
+      readFile(archivePath),
     ])
     const pkg = JSON.parse(packageBytes) as {
       readonly name?: unknown
@@ -403,12 +431,15 @@ async function readBundledChannelArtifact(): Promise<
     }
     const meta = JSON.parse(metadataBytes) as { readonly source?: unknown; readonly integrity?: unknown }
     const integrity = `sha256:${createHash('sha256').update(archiveBytes).digest('hex')}` as const
-    if (
-      pkg.name !== '@cordisx/channel' || typeof pkg.version !== 'string' || !SEMVER.test(pkg.version)
-      || !isOfficialCordisXCanonicalSource(meta.source) || pkg.cordisxSource !== meta.source
-      || meta.integrity !== integrity
-    ) return undefined
-    return { source: meta.source, pluginId: 'channel', version: pkg.version, integrity }
+    const value = (
+        pkg.name !== '@cordisx/channel' || typeof pkg.version !== 'string' || !SEMVER.test(pkg.version)
+        || !isOfficialCordisXCanonicalSource(meta.source) || pkg.cordisxSource !== meta.source
+        || meta.integrity !== integrity
+      )
+      ? undefined
+      : Object.freeze({ source: meta.source, pluginId: 'channel' as const, version: pkg.version, integrity })
+    cachedBundledChannel = { fingerprint, value }
+    return value
   } catch {
     return undefined
   }
@@ -526,9 +557,12 @@ export class OfficialPluginProvenanceAuthority implements CertifiedPermissionSna
   private readonly receiptPath: string
   private readonly statePath: string
   private readonly activePath: string
+  private readonly journalPath: string
   private readonly unsubscribeMarketplace: () => void
   private state: PersistedAuthorityStateV1
   private projections: readonly CordisXCertifiedPermissionProjectionV1[] = Object.freeze([])
+  private lastWatermark: string | undefined
+  private lastHadPublisherGrantIssuers = false
   private operationTail: Promise<void> = Promise.resolve()
   private disposed = false
   private readonly watchPaths: readonly string[]
@@ -546,6 +580,14 @@ export class OfficialPluginProvenanceAuthority implements CertifiedPermissionSna
     this.receiptPath = receiptStorePath(options.homeDir, options.profileId)
     this.statePath = authorityStatePath(options.homeDir, options.profileId)
     this.activePath = path.join(options.homeDir, 'state', 'profiles', options.profileId, 'plugins', 'active.json')
+    this.journalPath = path.join(
+      options.homeDir,
+      'state',
+      'profiles',
+      options.profileId,
+      'package-authority',
+      'journal.v1.json',
+    )
     this.watchPaths = [this.receiptPath, this.activePath]
     this.unsubscribeMarketplace = marketplace.subscribe(() => {
       void this.refreshLocal().catch(() => undefined)
@@ -688,13 +730,32 @@ export class OfficialPluginProvenanceAuthority implements CertifiedPermissionSna
     const nowMs = this.now()
     const nowDate = new Date(nowMs)
     const baseSnapshot = this.marketplace.snapshot()
+    const enabledFeeds = this.marketplace.enabledFeedTexts()
+    const [receiptStat, activeStat, configStat, journalStat] = await Promise.all([
+      fileStatFingerprint(this.receiptPath),
+      fileStatFingerprint(this.activePath),
+      fileStatFingerprint(this.options.configPath),
+      fileStatFingerprint(this.journalPath),
+    ])
+    const watermark = [
+      String(baseSnapshot.revision),
+      String(Math.floor(nowMs / 60_000)),
+      enabledFeeds.map(feed => `${feed.root}:${feed.generatedAt}:${feed.feedText.length}`).join(','),
+      receiptStat,
+      activeStat,
+      configStat,
+      journalStat,
+    ].join('\u0000')
+    if (this.lastWatermark === watermark && !this.lastHadPublisherGrantIssuers) {
+      return this.snapshot()
+    }
     const byKey = new Map<string, CordisXCertifiedPermissionProjectionV1>()
     for (const rawProjection of baseSnapshot.projections) {
       const projection = rawProjection as unknown as CordisXCertifiedPermissionProjectionV1
       byKey.set(projectionKey(projection), projection)
     }
 
-    const feedFacts = extractTrustedFeedFacts(this.marketplace.enabledFeedTexts())
+    const feedFacts = extractTrustedFeedFacts(enabledFeeds)
     const isRevoked = (source: string, pluginId: string, version: string, integrity: string): boolean =>
       feedFacts.revokedArtifacts.has(artifactKey(source, pluginId, version, integrity))
       || feedFacts.revokedVersions.has(`${source}\u0000${pluginId}\u0000${version}`)
@@ -816,6 +877,7 @@ export class OfficialPluginProvenanceAuthority implements CertifiedPermissionSna
         admit(bundled.source, bundled.pluginId, bundled.version, bundled.integrity, 'bundled-official')
       }
     }
+    this.lastHadPublisherGrantIssuers = Boolean(homeConfig && homeConfig.publisherGrantIssuers.length > 0)
     if (homeConfig && homeConfig.publisherGrantIssuers.length > 0 && active) {
       const grantStore = await DirectPublisherGrantStore.open(this.options.homeDir).catch(() => undefined)
       const records = await grantStore?.records().catch(() => []) ?? []
@@ -858,6 +920,7 @@ export class OfficialPluginProvenanceAuthority implements CertifiedPermissionSna
       && JSON.stringify(nextIssuedAt) === JSON.stringify(this.state.issuedAtByKey)
     ) {
       this.projections = projections
+      this.lastWatermark = watermark
       return this.snapshot()
     }
     const nextRevision = digest === this.state.projectionDigest && this.state.revision === 0 && minRevision > 0
@@ -875,6 +938,7 @@ export class OfficialPluginProvenanceAuthority implements CertifiedPermissionSna
     const revisionAdvanced = nextState.revision !== this.state.revision
     this.state = nextState
     this.projections = projections
+    this.lastWatermark = watermark
     if (revisionAdvanced) {
       for (const listener of [...this.listeners]) {
         try {

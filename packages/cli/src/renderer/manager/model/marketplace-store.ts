@@ -119,13 +119,17 @@ export function createManagerMarketplaceStore(
   const model = new BrowserMarketplaceModel(
     pluginManagement === undefined ? browserStorage : undefined,
     transport.fetcher,
+    undefined,
+    { feedCacheStorage: browserStorage },
   )
   let disposed = false
   let unsubscribe = () => {}
   if (pluginManagement !== undefined) {
     const apply = async (snapshot: Awaited<ReturnType<PluginManagementBinding['query']>>): Promise<void> => {
       if (disposed) return
-      await model.setExternalSourceRecords(snapshot.sources)
+      await model.setExternalSourceRecords(snapshot.sources, {
+        revalidate: hasActiveMarketplaceConsumer(model),
+      })
     }
     unsubscribe = pluginManagement.subscribe(snapshot => void apply(snapshot))
     void (async () => {
@@ -175,8 +179,13 @@ interface MarketplaceReactStore {
 }
 
 const reactStores = new WeakMap<MarketplaceModel, MarketplaceReactStore>()
+const activeConsumerCounts = new WeakMap<MarketplaceModel, number>()
 const swrKeys = new WeakMap<MarketplaceModel, string>()
 let swrSequence = 0
+
+function hasActiveMarketplaceConsumer(model: MarketplaceModel): boolean {
+  return (activeConsumerCounts.get(model) ?? 0) > 0
+}
 
 function marketplaceSWRKey(model: MarketplaceModel): string {
   const existing = swrKeys.get(model)
@@ -192,11 +201,18 @@ function marketplaceReactStore(model: MarketplaceModel): MarketplaceReactStore {
   let current = model.snapshot()
   const store: MarketplaceReactStore = {
     getSnapshot: () => current,
-    subscribe: listener =>
-      model.subscribe(() => {
+    subscribe: listener => {
+      activeConsumerCounts.set(model, (activeConsumerCounts.get(model) ?? 0) + 1)
+      const unsubscribe = model.subscribe(() => {
         current = model.snapshot()
         listener()
-      }),
+      })
+      return () => {
+        const nextCount = Math.max(0, (activeConsumerCounts.get(model) ?? 1) - 1)
+        activeConsumerCounts.set(model, nextCount)
+        unsubscribe()
+      }
+    },
   }
   reactStores.set(model, store)
   return store

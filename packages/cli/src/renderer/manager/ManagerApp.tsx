@@ -15,6 +15,7 @@ import { managerCopy, productLocale } from '../ui-copy.js'
 import { StandaloneNavigation, standaloneRailOnly } from './components/StandaloneNavigation.js'
 import type { StandaloneMarketplaceFilters } from './components/StandaloneUtilityNavigation.js'
 import { ManagerFrame } from './components/ManagerFrame.js'
+import { canKeepManagerContentWarm, ManagerContentKeepAlive } from './components/ManagerContentKeepAlive.js'
 import { ManagerHeader } from './components/ManagerHeader.js'
 import { SessionReviewSurfaces } from './components/SessionReviewSurfaces.js'
 import { managerAddress } from './model/browser-route.js'
@@ -327,6 +328,7 @@ function Content(
         </div>
       )
     }
+    if (canKeepManagerContentWarm(current, snapshot)) return null
     return (
       <ManagerContentPage
         model={model}
@@ -934,6 +936,13 @@ export function ManagerApp(
                     ? { binding: pluginManagement, snapshot: management.snapshot }
                     : undefined}
                 >
+                  <ManagerContentKeepAlive
+                    open={open}
+                    model={model}
+                    snapshot={snapshot}
+                    router={router}
+                    headerActionsSeat={headerActionsSeat}
+                  />
                   <Content
                     model={model}
                     marketplace={marketplace}

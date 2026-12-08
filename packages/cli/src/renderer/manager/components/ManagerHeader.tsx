@@ -396,7 +396,13 @@ export function ManagerHeader({
         )}
       actions={
         <>
-          <div className="cxr-titlebar-actions" ref={setHeaderActionsSeat} data-manager-page-header-actions="true" />
+          <div
+            className="cxr-titlebar-actions"
+            ref={setHeaderActionsSeat}
+            data-manager-page-header-actions="true"
+            hidden={router.route.kind !== 'manager-content'}
+            style={router.route.kind === 'manager-content' ? undefined : { display: 'none' }}
+          />
           <div className="cxr-titlebar-actions" data-manager-workspace-collapse="true" />
           {actionsEnabled && router.route.kind === 'primary' && router.route.page === 'model-services'
               && modelServicesSecondaryPage === undefined

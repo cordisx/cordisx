@@ -60,9 +60,14 @@ export async function prepareServiceRendererInstalledGraphs(input: {
 }> {
   const inspected = new Map<string, Awaited<ReturnType<typeof inspectServiceRendererInitialPackage>>>()
   const unavailable = new Set<string>()
-  for (const item of input.plugins) {
-    const value = await inspectServiceRendererInitialPackage(input.homeDir, item)
-    if (!input.current()) throw new Error('renderer-bootstrap-stale')
+  const inspectedEntries = await Promise.all(
+    input.plugins.map(async item => ({
+      item,
+      value: await inspectServiceRendererInitialPackage(input.homeDir, item),
+    })),
+  )
+  if (!input.current()) throw new Error('renderer-bootstrap-stale')
+  for (const { item, value } of inspectedEntries) {
     inspected.set(item.id, value)
     if (!value.supported || input.unprojectedConfigIds.has(item.id)) {
       // A supported managed backend remains owned and running independently;

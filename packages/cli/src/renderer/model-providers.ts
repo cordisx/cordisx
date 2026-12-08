@@ -68,6 +68,18 @@ interface ProviderLoadResult {
   readonly error?: string
 }
 
+function coalesceInFlight<T>(load: () => Promise<T>): () => Promise<T> {
+  let inFlight: Promise<T> | undefined
+  return () => {
+    if (inFlight !== undefined) return inFlight
+    const task = load().finally(() => {
+      if (inFlight === task) inFlight = undefined
+    })
+    inFlight = task
+    return task
+  }
+}
+
 export function nativeModelProviderRegistry(managed?: {
   nativeProviders(): Promise<readonly NativeProviderProjection[]>
 }, standalone?: {
@@ -78,15 +90,19 @@ export function nativeModelProviderRegistry(managed?: {
     __cordisxNativeProviderCommandChannel?:
       import('./native-provider-selection-client.js').NativeProviderSelectionCommandChannel
   }).__cordisxNativeProviderCommandChannel
-  const loadExisting = async () =>
+  const loadExisting = coalesceInFlight(async () =>
     channel?.catalogSnapshotRead !== undefined
       ? (await channel.catalogSnapshotRead()).providers
       : channel?.catalogRead === undefined
       ? await managed?.nativeProviders() ?? []
       : await channel.catalogRead()
+  )
+  const loadStandalone = standalone === undefined
+    ? undefined
+    : coalesceInFlight(() => standalone.nativeProviders())
   const registry = new ModelProviderRegistry(async () => {
-    if (!standalone) return await loadExisting()
-    const [base, catalog] = await Promise.allSettled([loadExisting(), standalone.nativeProviders()])
+    if (!loadStandalone) return await loadExisting()
+    const [base, catalog] = await Promise.allSettled([loadExisting(), loadStandalone()])
     const existing = base.status === 'fulfilled' ? base.value : []
     const configured = catalog.status === 'fulfilled' ? catalog.value : []
     const existingIds = new Set(existing.map(provider => provider.providerId))

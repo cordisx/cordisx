@@ -582,14 +582,14 @@ export class BrowserMarketplaceModel implements MarketplaceModel {
     options: MarketplaceModelOptions = {},
   ) {
     this.sourceStore = new BrowserMarketplaceSourceStore(storage)
-    this.cache = new BrowserMarketplaceFeedCache(storage)
+    this.cache = new BrowserMarketplaceFeedCache(options.feedCacheStorage ?? storage)
     this.sourceRecords = [...this.sourceStore.snapshot()]
     this.sourceStates = []
     this.now = options.now ?? Date.now
     this.sleep = options.sleep ?? abortableSleep
     this.retryDelays = options.retryDelays ?? DEFAULT_RETRY_DELAYS
     this.staleAfterMs = options.staleAfterMs ?? DEFAULT_STALE_AFTER_MS
-    this.cache.prune(this.sourceRecords.map(source => source.url))
+    if (storage !== undefined) this.cache.prune(this.sourceRecords.map(source => source.url))
     this.hydrate()
   }
 
@@ -632,10 +632,12 @@ export class BrowserMarketplaceModel implements MarketplaceModel {
     await this.replaceRecords(this.sourceStore.replace(sources))
   }
 
-  /** Host-owned shared configuration projection. This path never writes browser storage. */
-  async setExternalSourceRecords(sources: readonly MarketplaceSourceRecord[]): Promise<void> {
-    const records = sources.map(normalizeMarketplaceSourceRecord)
-    await this.replaceRecords(records)
+  /** Host-owned shared configuration projection. This path never writes source-list browser storage. */
+  async setExternalSourceRecords(
+    sources: readonly MarketplaceSourceRecord[],
+    options?: { readonly revalidate?: boolean },
+  ): Promise<void> {
+    await this.replaceRecords(sources.map(normalizeMarketplaceSourceRecord), options?.revalidate !== false)
   }
 
   async upsertSource(source: MarketplaceSourceRecord): Promise<void> {
@@ -759,7 +761,7 @@ export class BrowserMarketplaceModel implements MarketplaceModel {
     this.listeners.clear()
   }
 
-  private async replaceRecords(records: readonly MarketplaceSourceRecord[]): Promise<void> {
+  private async replaceRecords(records: readonly MarketplaceSourceRecord[], revalidate = true): Promise<void> {
     this.generation += 1
     this.controller?.abort()
     this.controller = undefined
@@ -768,7 +770,7 @@ export class BrowserMarketplaceModel implements MarketplaceModel {
     this.cache.prune(this.sourceRecords.map(source => source.url))
     this.hydrate()
     this.notify()
-    await this.reload()
+    if (revalidate) await this.reload()
   }
 
   private hydrate(): void {

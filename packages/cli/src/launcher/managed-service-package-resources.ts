@@ -8,6 +8,22 @@ const MAX_RESOURCE_BYTES = 64 * 1024 * 1024
 const MAX_RESOURCE_COUNT = 128
 const MAX_TOTAL_BYTES = 256 * 1024 * 1024
 const RESOURCE_PATH = /^\.\/[A-Za-z0-9._-]+(?:\/[A-Za-z0-9._-]+)*$/
+const LARGE_RESOURCE_CACHE_MIN_BYTES = 65_536
+const MAX_CACHED_LARGE_RESOURCES = 16
+const MAX_CACHED_LARGE_BYTES = 192 * 1024 * 1024
+
+interface CachedVerifiedResource {
+  readonly dev: bigint
+  readonly ino: bigint
+  readonly mode: number
+  readonly size: bigint
+  readonly mtimeNs: bigint
+  readonly ctimeNs: bigint
+  readonly resource: ManagedServicePackageResource
+}
+
+const verifiedLargeResourceCache = new Map<string, CachedVerifiedResource>()
+let verifiedLargeResourceBytes = 0
 
 export interface ManagedServicePackageResource {
   readonly path: `./${string}`
@@ -98,12 +114,34 @@ async function readResource(
   }
   const handle = await open(target, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0))
   try {
-    const metadata = await handle.stat()
-    if (!metadata.isFile() || metadata.size > MAX_RESOURCE_BYTES) {
+    const metadata = await handle.stat({ bigint: true })
+    if (!metadata.isFile() || metadata.size > BigInt(MAX_RESOURCE_BYTES)) {
       throw new Error('managed service resource is not a bounded regular file')
     }
-    if (metadata.size !== declaration.byteLength) throw new Error('managed service resource failed integrity readback')
-    const contents = new Uint8Array(metadata.size)
+    if (Number(metadata.size) !== declaration.byteLength) {
+      throw new Error('managed service resource failed integrity readback')
+    }
+    const useLargeCache = declaration.byteLength >= LARGE_RESOURCE_CACHE_MIN_BYTES && process.platform !== 'win32'
+    const expectedMode = declaration.mode === 'executable' ? 0o500 : 0o444
+    const actualMode = Number(metadata.mode) & 0o7777
+    const cacheKey = useLargeCache
+      ? `${resolved}\u0000${declaration.digest}\u0000${declaration.mode}\u0000${declaration.byteLength}`
+      : undefined
+    if (cacheKey !== undefined && actualMode === expectedMode) {
+      const cached = verifiedLargeResourceCache.get(cacheKey)
+      if (
+        cached !== undefined
+        && cached.dev === metadata.dev
+        && cached.ino === metadata.ino
+        && cached.mode === actualMode
+        && cached.size === metadata.size
+        && cached.mtimeNs === metadata.mtimeNs
+        && cached.ctimeNs === metadata.ctimeNs
+      ) {
+        return cached.resource
+      }
+    }
+    const contents = new Uint8Array(declaration.byteLength)
     let offset = 0
     while (offset < contents.byteLength) {
       const { bytesRead } = await handle.read(contents, offset, contents.byteLength - offset, offset)
@@ -116,13 +154,41 @@ async function readResource(
     if (actualDigest !== declaration.digest) {
       throw new Error('managed service resource failed integrity readback')
     }
-    return Object.freeze({
+    const resource = Object.freeze({
       path: declaration.path,
       mode: declaration.mode,
       byteLength: contents.byteLength,
       digest: actualDigest,
       contents,
     })
+    if (cacheKey !== undefined && actualMode === expectedMode) {
+      const existing = verifiedLargeResourceCache.get(cacheKey)
+      if (existing !== undefined) {
+        verifiedLargeResourceCache.delete(cacheKey)
+        verifiedLargeResourceBytes -= existing.resource.byteLength
+      }
+      while (
+        verifiedLargeResourceCache.size >= MAX_CACHED_LARGE_RESOURCES
+        || (verifiedLargeResourceCache.size > 0
+          && verifiedLargeResourceBytes + resource.byteLength > MAX_CACHED_LARGE_BYTES)
+      ) {
+        const oldest = verifiedLargeResourceCache.entries().next().value
+        if (oldest === undefined) break
+        verifiedLargeResourceCache.delete(oldest[0])
+        verifiedLargeResourceBytes -= oldest[1].resource.byteLength
+      }
+      verifiedLargeResourceCache.set(cacheKey, {
+        dev: metadata.dev,
+        ino: metadata.ino,
+        mode: actualMode,
+        size: metadata.size,
+        mtimeNs: metadata.mtimeNs,
+        ctimeNs: metadata.ctimeNs,
+        resource,
+      })
+      verifiedLargeResourceBytes += resource.byteLength
+    }
+    return resource
   } finally {
     await handle.close()
   }

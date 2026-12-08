@@ -149,6 +149,10 @@ export interface MarketplaceModel {
   snapshot(): MarketplaceSnapshot
   setSources(sources: readonly string[]): Promise<void>
   setSourceRecords(sources: readonly MarketplaceSourceRecord[]): Promise<void>
+  setExternalSourceRecords?(
+    sources: readonly MarketplaceSourceRecord[],
+    options?: { readonly revalidate?: boolean },
+  ): Promise<void>
   upsertSource(source: MarketplaceSourceRecord): Promise<void>
   removeSource(url: string): Promise<void>
   setSourceEnabled(url: string, enabled: boolean): Promise<void>
@@ -195,4 +199,5 @@ export interface MarketplaceModelOptions {
   readonly sleep?: (milliseconds: number, signal: AbortSignal) => Promise<void>
   readonly retryDelays?: readonly number[]
   readonly staleAfterMs?: number
+  readonly feedCacheStorage?: import('./marketplace-source.js').MarketplaceStorage | undefined
 }
