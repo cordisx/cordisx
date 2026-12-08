@@ -907,16 +907,18 @@ export function startStandaloneManager(input: {
         },
       })
       const admitted = await pump.admitted
+      if (admitted && !closed && certifiedVerifier) {
+        await refreshCertified()
+        if (!closed) {
+          const poll = () => {
+            if (!certifiedPollRunning) void refreshCertified()
+          }
+          certifiedTimer = setInterval(poll, 5_000)
+        }
+      }
       settleRendererAdmission(admitted && !closed)
       if (!admitted || closed) throw new Error('manager-admission-unavailable')
       admissionConfirmed = true
-      if (certifiedVerifier) {
-        const poll = () => {
-          if (!certifiedPollRunning) void refreshCertified()
-        }
-        poll()
-        certifiedTimer = setInterval(poll, 5_000)
-      }
       startStandaloneDevReload({
         window: browser,
         signal: lifetime.signal,

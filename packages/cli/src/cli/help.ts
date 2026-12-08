@@ -15,6 +15,7 @@ export const HELP = `Usage:
   cordisx feedback <collect|inspect|export> [options]
   cordisx dev [plugin-path | --config path] [options] [-- host-arguments...]
   cordisx model export [options]
+  cordisx task <list|get|create|send|steer|interrupt|resume> [options]
   cordisx codex <command> [options]
   cordisx models services <list|save> [options]
   cordisx cli [runtime] [options] [-- client-arguments...]

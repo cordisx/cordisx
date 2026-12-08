@@ -5,11 +5,12 @@ import type { SearchFieldProps } from './SearchField.js'
 
 export interface SearchToolbarProps extends Omit<SearchFieldProps, 'embedded'> {
   readonly actions?: ReactNode
+  readonly trailing?: ReactNode
   readonly toolbarLabel?: string
 }
 
 /** The Marketplace search shell, shared by every Manager list toolbar. */
-export function SearchToolbar({ className, actions, toolbarLabel, ...search }: SearchToolbarProps) {
+export function SearchToolbar({ className, actions, trailing, toolbarLabel, ...search }: SearchToolbarProps) {
   return (
     <div
       className={['cxh-search-toolbar', className].filter(Boolean).join(' ')}
@@ -24,6 +25,7 @@ export function SearchToolbar({ className, actions, toolbarLabel, ...search }: S
             {actions}
           </ActionGroup>
         )}
+      {trailing ?? null}
     </div>
   )
 }

@@ -8,6 +8,7 @@ import {
   resolveHomeConfigPath,
 } from '../config/home-config.js'
 import { stageLocalPluginArchive } from '../launcher/configured-plugin-archive.js'
+import { recordOfficialOwnerArchiveReceipt } from '../launcher/official-plugin-provenance.js'
 import { removeStagedPluginPackage } from '../launcher/plugin-package.js'
 import { acquireProfileRuntimeOwner } from '../launcher/profile-runtime-owner.js'
 import { type ArchiveRequest, checkArchiveSelection } from '../management/offline-archive.js'
@@ -52,7 +53,19 @@ export async function openOfflineArchivePlan(
       offlineArchive: {
         request,
         check: snapshot => checkArchiveSelection(request, snapshot, configPath),
-        stage: () => stageLocalPluginArchive(homeDir, archive.path, pluginId, identity),
+        stage: async () => {
+          const staged = await stageLocalPluginArchive(homeDir, archive.path, pluginId, identity)
+          await recordOfficialOwnerArchiveReceipt({
+            homeDir,
+            profileId,
+            pluginId,
+            canonicalSource: identity.canonicalSource,
+            version: identity.version,
+            digest: staged.digest,
+            integrity: staged.artifactIntegrity,
+          })
+          return staged
+        },
       },
     })
     return { request, service }

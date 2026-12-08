@@ -89,7 +89,11 @@ export async function createOwnerAdapterNativeSession(input: {
   }
   try {
     const [configured, config] = await Promise.all([
-      loadConfig(configPath, { profileId: selection.profileId, projectRoot: homeDir }),
+      loadConfig(configPath, {
+        profileId: selection.profileId,
+        projectRoot: homeDir,
+        serviceOwnerBundledChannel: process.platform === 'darwin' || process.platform === 'linux',
+      }),
       readNativeOwnerConfig(configPath),
     ])
     input.ownerSignal.throwIfAborted()

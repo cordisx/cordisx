@@ -12,19 +12,14 @@ import { useWorkspacePaneActivation } from './use-workspace-pane-activation.js'
 import { notificationCenterForDocument } from '../notifications/host.js'
 import type { NotificationCenter } from '../notifications/model.js'
 import { managerCopy, productLocale } from '../ui-copy.js'
-import { Navigation } from './components/Navigation.js'
-import {
-  StandaloneNavigation,
-  type StandaloneNavigationSection,
-  standaloneNavigationSection,
-  standaloneRailOnly,
-} from './components/StandaloneNavigation.js'
+import { StandaloneNavigation, standaloneRailOnly } from './components/StandaloneNavigation.js'
 import type { StandaloneMarketplaceFilters } from './components/StandaloneUtilityNavigation.js'
 import { ManagerFrame } from './components/ManagerFrame.js'
 import { ManagerHeader } from './components/ManagerHeader.js'
 import { SessionReviewSurfaces } from './components/SessionReviewSurfaces.js'
 import { managerAddress } from './model/browser-route.js'
 import { useManagerRouter } from './hooks/useManagerRouter.js'
+import { useUnifiedNavigationState } from './hooks/useUnifiedNavigationState.js'
 import { useManagerSnapshot } from './model/store.js'
 import { MarketplaceInstallerProvider, useMarketplaceInstaller } from './model/use-marketplace-installer.js'
 import { type ManagerPluginManagementBinding, usePluginManagementSnapshot } from './model/plugin-management.js'
@@ -495,51 +490,17 @@ export function ManagerApp(
   const [seatUnavailable, setSeatUnavailable] = useState(false)
   const [headerActionsSeat, setHeaderActionsSeat] = useState<HTMLElement | null>(null)
   const [modelServicesSecondaryPage, setModelServicesSecondaryPage] = useState<ModelServicesSecondaryPage>()
-  const [standaloneFilters, setStandaloneFilters] = useState<StandaloneMarketplaceFilters>({
-    officialOnly: false,
-    certifiedOnly: false,
+  const managerMain = useRef<HTMLElement>(null)
+  const unifiedNav = useUnifiedNavigationState({
+    triggerSeat,
+    snapshot,
+    route: router.route,
+    surface,
+    standaloneMode,
+    managerMain,
+    titlebarSeat,
+    navigationSeat,
   })
-  const [standaloneCompact, setStandaloneCompact] = useState(() => {
-    if (!standaloneMode) return false
-    const view = triggerSeat.ownerDocument.defaultView
-    return view?.matchMedia?.('(max-width: 760px)').matches ?? false
-  })
-  const [collapsedNavSections, setCollapsedNavSections] = useState<
-    Readonly<Record<StandaloneNavigationSection, boolean>>
-  >({ settings: false })
-  useEffect(() => {
-    if (!standaloneMode) return
-    const media = triggerSeat.ownerDocument.defaultView?.matchMedia?.('(max-width: 760px)')
-    if (media === undefined) return
-    const update = () => setStandaloneCompact(media.matches)
-    update()
-    media.addEventListener('change', update)
-    return () => media.removeEventListener('change', update)
-  }, [standaloneMode, triggerSeat])
-  const activeStandaloneNavSection = standaloneMode ? standaloneNavigationSection(snapshot, router.route) : undefined
-  const standaloneNavCollapsed = activeStandaloneNavSection !== undefined
-    && !standaloneCompact
-    && collapsedNavSections[activeStandaloneNavSection]
-  const collapseStandaloneNav = activeStandaloneNavSection === undefined
-    ? undefined
-    : () => {
-      setCollapsedNavSections(current => ({ ...current, [activeStandaloneNavSection]: true }))
-      queueMicrotask(() => {
-        managerMain.current?.querySelector<HTMLElement>('.cxr-header .cxr-column-expand')?.focus({
-          preventScroll: true,
-        })
-      })
-    }
-  const expandStandaloneNav = activeStandaloneNavSection === undefined
-    ? undefined
-    : () => {
-      setCollapsedNavSections(current => ({ ...current, [activeStandaloneNavSection]: false }))
-      queueMicrotask(() => {
-        triggerSeat.ownerDocument.querySelector<HTMLElement>(
-          '.cxr-standalone-settings .cxr-header .cxr-column-collapse',
-        )?.focus({ preventScroll: true })
-      })
-    }
   const restoreTriggerFocus = useRef(true)
   const showSeatUnavailable = () => {
     deactivatePane?.()
@@ -613,7 +574,6 @@ export function ManagerApp(
       : {}),
   })
   const previousOpen = useRef(open)
-  const managerMain = useRef<HTMLElement>(null)
   useEffect(() => {
     if (router.route.kind !== 'primary' || router.route.page !== 'model-services') {
       setModelServicesSecondaryPage(undefined)
@@ -870,8 +830,8 @@ export function ManagerApp(
       workspaceMode={workspaceMode}
       setHeaderActionsSeat={setHeaderActionsSeat}
       onClose={closeManager}
-      navigationCollapsed={standaloneNavCollapsed}
-      {...(expandStandaloneNav === undefined ? {} : { onExpandNavigation: expandStandaloneNav })}
+      navigationCollapsed={unifiedNav.navCollapsed}
+      {...(unifiedNav.expandNav === undefined ? {} : { onExpandNavigation: unifiedNav.expandNav })}
     />
   )
   return (
@@ -912,7 +872,17 @@ export function ManagerApp(
             className="cxr-sidebar cxr-native-navigation"
             aria-label={managerCopy(snapshot.localization.locale, 'manager.dialog')}
           >
-            <Navigation snapshot={snapshot} router={router} onSelect={route => router.restore([route])} />
+            <StandaloneNavigation
+              surface="pane"
+              snapshot={snapshot}
+              router={router}
+              onSelect={route => router.restore([route])}
+              filters={unifiedNav.filters}
+              onFiltersChange={unifiedNav.setFilters}
+              navigationCollapsed={unifiedNav.navCollapsed}
+              {...(unifiedNav.collapseNav === undefined ? {} : { onCollapseNavigation: unifiedNav.collapseNav })}
+              {...(unifiedNav.expandNav === undefined ? {} : { onExpandNavigation: unifiedNav.expandNav })}
+            />
           </aside>,
           navigationSeat,
         )
@@ -924,25 +894,24 @@ export function ManagerApp(
         ? (
           <ManagerFrame
             standaloneMode={standaloneMode}
-            standaloneApplication={standaloneMode && standaloneRailOnly(snapshot, router.route)}
-            standaloneNavigationCollapsed={standaloneNavCollapsed}
+            standaloneApplication={standaloneRailOnly(snapshot, router.route)}
+            standaloneNavigationCollapsed={unifiedNav.navCollapsed}
             workspaceMode={workspaceMode}
             open={open}
             surface={surface}
             locale={snapshot.localization.locale}
-            sidebar={standaloneMode
-              ? (
-                <StandaloneNavigation
-                  snapshot={snapshot}
-                  router={router}
-                  filters={standaloneFilters}
-                  onFiltersChange={setStandaloneFilters}
-                  navigationCollapsed={standaloneNavCollapsed}
-                  {...(collapseStandaloneNav === undefined ? {} : { onCollapseNavigation: collapseStandaloneNav })}
-                  {...(expandStandaloneNav === undefined ? {} : { onExpandNavigation: expandStandaloneNav })}
-                />
-              )
-              : <Navigation snapshot={snapshot} router={router} />}
+            sidebar={
+              <StandaloneNavigation
+                surface={standaloneMode ? 'standalone' : 'modal'}
+                snapshot={snapshot}
+                router={router}
+                filters={unifiedNav.filters}
+                onFiltersChange={unifiedNav.setFilters}
+                navigationCollapsed={unifiedNav.navCollapsed}
+                {...(unifiedNav.collapseNav === undefined ? {} : { onCollapseNavigation: unifiedNav.collapseNav })}
+                {...(unifiedNav.expandNav === undefined ? {} : { onExpandNavigation: unifiedNav.expandNav })}
+              />
+            }
             header={header}
             mainRef={managerMain}
             onClose={closeManager}
@@ -976,9 +945,7 @@ export function ManagerApp(
                     pluginManagementError={management.error}
                     headerActionsSeat={headerActionsSeat}
                     onModelServicesSecondaryPageChange={setModelServicesSecondaryPage}
-                    standaloneFilters={standaloneMode
-                      ? { value: standaloneFilters, onChange: setStandaloneFilters }
-                      : undefined}
+                    standaloneFilters={{ value: unifiedNav.filters, onChange: unifiedNav.setFilters }}
                   />
                 </StandalonePluginLifecycleContext.Provider>
               </MarketplaceInstallerProvider>

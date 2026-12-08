@@ -88,7 +88,7 @@ import {
 import type { CordisXPluginIdentity } from '../platform-contracts.js'
 import type { CordisXCertifiedPermissionProjectionV1 } from '../permission-contracts.js'
 import { type PermissionPersistenceContext, PluginPermissionIdentityRegistry } from '../launcher/permission-rpc.js'
-import { LauncherMarketplaceCertifiedAuthority } from '../launcher/marketplace-certified-authority.js'
+import { OfficialPluginProvenanceAuthority } from '../launcher/official-plugin-provenance.js'
 import { PluginActivationStore } from '../launcher/plugin-activation.js'
 import { loadPluginComposition } from '../launcher/plugin-composition.js'
 import { PluginLifecycleCoordinator } from '../launcher/plugin-lifecycle.js'
@@ -334,7 +334,7 @@ export async function runDevelopment(
   let managedServiceProjection: Awaited<ReturnType<typeof createNativeViteManagedServiceProjection>> | undefined
   let nativeSubmission: NativeSubmissionComposition | undefined
   let pluginManagementService: PluginManagementService | undefined
-  let certifiedPermissionAuthority: LauncherMarketplaceCertifiedAuthority | undefined
+  let certifiedPermissionAuthority: OfficialPluginProvenanceAuthority | undefined
   try {
     const developmentHome = invocation.options.dryRun
       ? undefined
@@ -430,7 +430,7 @@ export async function runDevelopment(
     } = developmentHome
     const permissionPolicies = homeConfig.permissions.filter(policy => policy.key.profileId === nativeProfileId)
     const permissionIdentities = new PluginPermissionIdentityRegistry(pluginIdentities(rendererConfig))
-    certifiedPermissionAuthority = await LauncherMarketplaceCertifiedAuthority.open({
+    certifiedPermissionAuthority = await OfficialPluginProvenanceAuthority.open({
       homeDir: cordisxHomeDir,
       configPath: homeConfigPath,
       profileId: nativeProfileId,

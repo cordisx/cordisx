@@ -36,6 +36,46 @@
     pointer-events: auto;
   }
 }
+.cxr-plugins-view-switch {
+  display: inline-flex;
+  height: 28px;
+  flex: none;
+  align-items: center;
+  gap: 2px;
+  border: 1px solid var(--cx-border, #353a42);
+  border-radius: 9px;
+  padding: 2px;
+  background: var(--cx-surface-raised, #20242b);
+}
+.cxr-plugins-view-option {
+  display: inline-flex;
+  height: 22px;
+  align-items: center;
+  gap: 5px;
+  border: 0;
+  border-radius: 6px;
+  padding: 0 8px;
+  background: transparent;
+  color: var(--cx-muted, #9ca5b5);
+  cursor: pointer;
+  font: 500 12px/1 system-ui, sans-serif;
+  white-space: nowrap;
+}
+.cxr-plugins-view-option .cordisx-host-icon {
+  width: 14px;
+  height: 14px;
+}
+.cxr-plugins-view-option:hover:not([aria-pressed="true"]) {
+  color: var(--cx-text, #edf0f4);
+}
+.cxr-plugins-view-option[aria-pressed="true"] {
+  background: var(--cx-hover, rgb(255 255 255 / 10%));
+  color: var(--cx-text, #edf0f4);
+}
+.cxr-plugins-view-option:focus-visible {
+  outline: 2px solid var(--cx-focus, #8aa8ff);
+  outline-offset: -1px;
+}
 .cxr-plugins-results {
   grid-template-columns: repeat(auto-fill, minmax(min(100%, 300px), 1fr));
 }

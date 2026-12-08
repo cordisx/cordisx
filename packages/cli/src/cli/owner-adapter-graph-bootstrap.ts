@@ -29,7 +29,11 @@ export function createOwnerAdapterGraphBootstrap(input: {
     const active = await input.store.loadActive()
     const registryEpoch = input.cdp.currentRegistryEpoch()
     const [configured, plugins, policies] = await Promise.all([
-      loadConfig(input.configPath, { profileId: input.profileId, projectRoot: path.dirname(input.configPath) }),
+      loadConfig(input.configPath, {
+        profileId: input.profileId,
+        projectRoot: path.dirname(input.configPath),
+        serviceOwnerBundledChannel: process.platform === 'darwin' || process.platform === 'linux',
+      }),
       loadPluginComposition(input.store, active),
       loadServicePermissionPolicies(input.configPath, input.profileId),
     ])

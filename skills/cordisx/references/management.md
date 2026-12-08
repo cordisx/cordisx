@@ -53,3 +53,9 @@ preview may offer user-entered Feishu/Lark credentials, tenant confirmation and
 connection enablement. Let the user enter the secret and confirm the operation in
 the page. Check the actual Host state before claiming the controls are available;
 connection deletion is not provided by this preview.
+
+For programmatic loopback administration of runtimes, tasks, model-service
+providers, plugins, paired SSH workspaces (`cordisx ssh-workspace`), and
+Host-enforced managed-service policies such as
+`managedServiceOptions.aiden.backgroundTrace` / `CORDISX_AIDEN_BACKGROUND_TRACE`,
+follow [the Unified Control Plane guide](control-plane.md).

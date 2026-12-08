@@ -41,18 +41,16 @@ export async function verifyManagerShell(context: Awaited<ReturnType<typeof veri
   expect(dom.window.document.querySelector('.sidebar-header')?.getAttribute('aria-hidden')).toBe('true')
   expect(dom.window.document.querySelector('[data-app-action-sidebar-scroll]')?.getAttribute('aria-hidden'))
     .toBe('true')
-  expect(managerNavigation?.querySelector('.cxr-nav')?.getAttribute('aria-label')).toBe('CordisX 管理器页面')
+  expect(managerNavigation?.querySelector('.cxr-nav')?.getAttribute('aria-label')).toBe('设置')
   expect([...managerNavigation!.querySelectorAll<HTMLElement>('.cxr-nav [data-tab]')].map(item => item.dataset.tab))
     .toEqual([
-      'plugins',
       'model-services',
-      'marketplace',
+      'plugins',
+      'notification-rules',
       'extension-points',
       'routes',
-      'notifications',
-      'about',
     ])
-  managerNavigation?.querySelector<HTMLButtonElement>('[data-tab="notifications"]')?.click()
+  managerNavigation?.querySelector<HTMLButtonElement>('[data-tab="notification-rules"]')?.click()
   await settle()
   expect(managerCard?.querySelector('[data-notification-rules-page="true"]')?.textContent).toContain('没有屏蔽规则')
   expect(dom.window.document.querySelector('dialog.cxn-rules')).toBeNull()

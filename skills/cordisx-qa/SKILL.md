@@ -17,7 +17,9 @@ bundled revision and owning source are recorded in
 1. Identify the relevant CordisX version, Host, operating mode, project shape,
    and action when they materially affect the answer. Reuse facts already in
    context instead of asking for them again.
-2. For product commands, compatibility, configuration, architecture, security,
+2. For product commands (including `cordisx task`, `cordisx codex chats`,
+   `cordisx ssh-workspace`, and `/control-plane/v1`), compatibility,
+   configuration (including `managedServiceOptions`), architecture, security,
    or public contracts, read [cordisx-docs](../cordisx-docs/SKILL.md) first.
 3. Search the owning Host user guides before inventing a new answer. Start with
    the [user experience Q&A](https://github.com/cordisx/cordisx/blob/main/.agents/docs/user-experience-qa.md)

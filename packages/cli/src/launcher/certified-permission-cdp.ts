@@ -1,6 +1,6 @@
 import type {
+  CertifiedPermissionAuthoritySnapshot,
   CertifiedPermissionSnapshotSource,
-  LauncherMarketplaceCertifiedSnapshot,
 } from './marketplace-certified-authority.js'
 import {
   CERTIFIED_PERMISSION_CHANNEL_CONTRACT,
@@ -10,7 +10,7 @@ import {
 const TOKEN = /^[a-f0-9]{64}$/u
 const EPOCH = /^[A-Za-z0-9_-]{16,128}$/u
 const HEARTBEAT_MS = 5_000
-const HANDSHAKE_TIMEOUT_MS = 5_000
+const HANDSHAKE_TIMEOUT_MS = 30_000
 const HANDSHAKE_POLL_MS = 25
 
 export interface CertifiedPermissionCdpSession {
@@ -258,7 +258,7 @@ export class CdpCertifiedPermissionChannel {
 
   private async deliver(
     endpoint: CertifiedPermissionDocumentEndpoint,
-    snapshot: LauncherMarketplaceCertifiedSnapshot,
+    snapshot: CertifiedPermissionAuthoritySnapshot,
     requireCurrent: boolean,
   ): Promise<void> {
     if (this.disposed || (requireCurrent && (this.current !== endpoint || endpoint.fence !== this.fence))) return

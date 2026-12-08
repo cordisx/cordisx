@@ -563,4 +563,82 @@ describe('Agent model-provider tools', () => {
     }
     await expect(readFile(server.bindingPath)).rejects.toThrow()
   })
+
+  it('serves list_sessions via sessionTools in service-attached Desktop mode without agent bridge', async () => {
+    const list = vi.fn(async (_args: unknown, allowed: (target: string) => Promise<boolean>) => {
+      const all = [
+        {
+          id: 'caller-thread',
+          name: 'Caller Thread',
+          cwd: '/work/caller',
+          modelProvider: 'openai',
+          status: { type: 'active' },
+          updatedAt: 300,
+        },
+        {
+          id: 'pmo-thread',
+          name: '实现 PMO 任务看板',
+          cwd: '/work/pmo',
+          modelProvider: 'aiden',
+          status: { type: 'notLoaded' },
+          updatedAt: 200,
+        },
+        {
+          id: 'foreign-thread',
+          name: 'Foreign Owner PMO',
+          cwd: '/work/foreign',
+          modelProvider: 'openai',
+          status: { type: 'idle' },
+          updatedAt: 100,
+        },
+      ]
+      const data = []
+      for (const entry of all) {
+        if (await allowed(entry.id)) data.push(entry)
+      }
+      return { status: 'observed', data, nextCursor: 'cursor-1' }
+    })
+    const attachedCodexMessages = vi.fn(async ({ target }: { target: string }) => target === 'pmo-thread')
+    const handler = createNativeAgentModelsHandler({
+      ...fixture().authority,
+      sessions: undefined,
+      attachedCodexMessages,
+      sessionTools: { list } as any,
+    })
+    const meta = { 'openai/threadId': 'caller-thread', 'openai/turnId': 'turn-1' }
+    const filtered = await handler(
+      'session:list_sessions',
+      { app: 'codex', searchTerm: 'PMO', limit: 5 },
+      meta,
+      async () => true,
+    )
+    expect(filtered).toEqual({
+      sessions: [{
+        sessionId: 'pmo-thread',
+        title: '实现 PMO 任务看板',
+        cwd: '/work/pmo',
+        modelProvider: 'aiden',
+        status: 'notLoaded',
+        updatedAt: 200,
+        link: 'codex://threads/pmo-thread',
+      }],
+      nextCursor: 'cursor-1',
+    })
+    const allVisible = await handler('session:list_sessions', { app: 'codex', limit: 10 }, meta, async () => true) as {
+      sessions: { sessionId: string }[]
+    }
+    expect(allVisible.sessions.map(item => item.sessionId)).toEqual(['caller-thread', 'pmo-thread'])
+    expect(
+      await handler(
+        'session:list_sessions',
+        { app: 'codex' },
+        { ...meta, 'cordisx/channelContext': 'bound' },
+        async () => true,
+      ),
+    ).toEqual({ status: 'rejected', reason: 'session-source-unavailable' })
+    expect(await handler('session:list_sessions', { app: 'claude' }, meta, async () => true)).toMatchObject({
+      status: 'unavailable',
+      reason: 'agent-bridge-unavailable',
+    })
+  })
 })

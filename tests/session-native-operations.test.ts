@@ -181,7 +181,7 @@ describe('unified native session operations', () => {
       params: { input: [{ type: 'text', text: 'synthetic', text_elements: [] }], model: 'model' },
     }
     try {
-      f.setState('notLoaded')
+      f.setState('systemError')
       expect(await f.makeSuite(storage).send(args, 'source', async () => true)).toMatchObject({
         status: 'unavailable',
         reason: 'session-state-changed',
@@ -191,6 +191,61 @@ describe('unified native session operations', () => {
       f.setState('idle')
       expect(await f.makeSuite(storage).send(args, 'source', async () => true)).toMatchObject({ status: 'accepted' })
       expect(f.nativeRequest.mock.calls.filter(([method]) => method === 'turn/start')).toHaveLength(1)
+    } finally {
+      f.events.close()
+      await SessionOperationStore.waitForMaintenance()
+      await rm(root, { recursive: true, force: true })
+    }
+  })
+
+  it('auto-resumes a notLoaded thread on send(start) and keeps not-dispatched on pre-resume failure', async () => {
+    const root = await mkdtemp(path.join(process.env.CORDISX_TEST_TEMP_ROOT ?? os.tmpdir(), 'cx-native-auto-resume-'))
+    const f = fixture(), storage = { root, namespace: 'desktop' }
+    const original = f.nativeRequest.getMockImplementation()!
+    f.nativeRequest.mockImplementation(async (method, params, overrides) => {
+      if (method === 'thread/resume') {
+        f.setState('idle')
+        return {
+          thread: { id: params.threadId, status: { type: 'idle' } },
+          modelProvider: 'configured',
+          model: 'model',
+        }
+      }
+      return await original(method, params, overrides)
+    })
+    const args = {
+      runtime: 'codex',
+      sessionId: 'target',
+      operationId: 'auto-resume-op',
+      mode: 'start',
+      params: { input: [{ type: 'text', text: 'hello unloaded', text_elements: [] }], model: 'model' },
+    }
+    try {
+      f.setState('notLoaded')
+      f.controller.prepareThreadResume.mockResolvedValueOnce({
+        kind: 'reject' as never,
+        reason: 'unavailable' as never,
+      })
+      expect(await f.makeSuite(storage).send(args, 'source', async () => true)).toMatchObject({
+        status: 'unavailable',
+        reason: 'provider-preparation-failed',
+        dispatch: 'not-dispatched',
+      })
+      expect(f.nativeRequest.mock.calls.filter(([method]) => method === 'turn/start')).toHaveLength(0)
+
+      // Retry same operationId once provider preparation is healthy -> auto-resumes and starts turn
+      expect(await f.makeSuite(storage).send(args, 'source', async () => true)).toMatchObject({
+        status: 'accepted',
+        sessionId: 'target',
+        turnId: 'new-turn',
+      })
+      expect(f.nativeRequest.mock.calls.filter(([method]) => method === 'thread/resume')).toHaveLength(1)
+      expect(f.nativeRequest.mock.calls.filter(([method]) => method === 'turn/start')).toHaveLength(1)
+      expect(f.controller.completeThreadResume).toHaveBeenCalledWith({
+        threadId: 'target',
+        resumeToken: 'lease',
+        succeeded: true,
+      })
     } finally {
       f.events.close()
       await SessionOperationStore.waitForMaintenance()

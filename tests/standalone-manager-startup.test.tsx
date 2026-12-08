@@ -93,13 +93,14 @@ it('shows the matching browse toolbar while each primary page is waiting', async
       startup = createStandaloneStartup(fixture.document)
     })
     for (
-      const [page, label] of [
-        ['marketplace', '搜索插件…'],
-        ['extension-points', managerCopy('zh-CN', 'extension.search-label')],
-        ['routes', managerCopy('zh-CN', 'routes.search-label')],
+      const [trigger, page, label] of [
+        ['[data-tab=plugins]', 'plugins', managerCopy('zh-CN', 'plugins.collection-search-label')],
+        ['[data-plugins-view=marketplace]', 'marketplace', '搜索插件…'],
+        ['[data-tab=extension-points]', 'extension-points', managerCopy('zh-CN', 'extension.search-label')],
+        ['[data-tab=routes]', 'routes', managerCopy('zh-CN', 'routes.search-label')],
       ] as const
     ) {
-      await fixture.click(`[data-cordisx-manager-startup] [data-tab=${page}]`)
+      await fixture.click(`[data-cordisx-manager-startup] ${trigger}`)
       const surface = fixture.element(`[data-manager-starting-page=${page}]`)
       const input = surface.querySelector<HTMLInputElement>('input[type=search]')
       expect(input?.getAttribute('aria-label')).toBe(label)

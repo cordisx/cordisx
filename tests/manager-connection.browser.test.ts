@@ -143,7 +143,7 @@ it.skipIf(!executable)(
           ).toBe(true)
           expect(
             await evaluate(
-              'Math.abs(document.querySelector(".cxr-header-seat").getBoundingClientRect().x-document.querySelector(".cxf-form-subpage-header-seat").getBoundingClientRect().x)<1',
+              'Math.abs(document.querySelector(".cxr-main .cxr-header-seat").getBoundingClientRect().x-document.querySelector(".cxf-form-subpage-header-seat").getBoundingClientRect().x)<1',
             ),
           ).toBe(true)
           if (process.env.CATALOG_SCREENSHOT_DIR) {
@@ -224,7 +224,7 @@ it.skipIf(!executable)(
             await checkFooter()
             expect(
               await evaluate(
-                `Math.abs(document.querySelector('.cxr-header-seat').getBoundingClientRect().x-document.querySelector('.cxf-form-page-layer:not([hidden]) .cxf-form-subpage-header-seat').getBoundingClientRect().x)<1`,
+                `Math.abs(document.querySelector('.cxr-main .cxr-header-seat').getBoundingClientRect().x-document.querySelector('.cxf-form-page-layer:not([hidden]) .cxf-form-subpage-header-seat').getBoundingClientRect().x)<1`,
               ),
             ).toBe(true)
             expect(

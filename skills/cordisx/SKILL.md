@@ -1,6 +1,6 @@
 ---
 name: cordisx
-description: Route and complete CordisX user requests from one goal-oriented entry point. Use for installation, startup, configuration, portable model-service export, Marketplace sources, installing or managing plugins, Channel connection listening/binding/sending, current CordisX documentation, experience-based Q&A, and creating, updating, debugging, or verifying a CordisX plugin. Select the relevant bundled guidance without asking the user to choose a lower-level Skill.
+description: Route and complete CordisX user requests from one goal-oriented entry point. Use for installation, startup, configuration, Unified Agent Control Plane tasks (create, send, steer, interrupt, resume, SSE events across Codex, Claude Code, AGY, DSH, and Aiden), paired SSH remote workspaces, managed-service policy (including Aiden background trace toggles), portable model-service export, Marketplace sources, installing or managing plugins, Channel connection listening/binding/sending, current CordisX documentation, experience-based Q&A, and creating, updating, debugging, or verifying a CordisX plugin. Select the relevant bundled guidance without asking the user to choose a lower-level Skill.
 ---
 
 # CordisX
@@ -48,8 +48,17 @@ debugging; it does not prohibit Computer Use for unrelated tasks. Follow the
   [the Host-owned methodology](https://github.com/cordisx/cordisx/blob/main/.agents/docs/channel-memory-model-validation.md#durable-methodology-and-scenario-matrix).
   Separate persona core, style delivery and project CI/Protocol release evidence;
   use synthetic fixtures and existing authorized model configuration only.
+- For creating, listing, inspecting, sending follow-ups to, steering active turns on,
+  interrupting, resuming, or streaming events from tasks across Codex, Claude Code,
+  AGY, DSH, and Aiden (`cordisx task`, `cordisx codex chats send|steer|turn-status`,
+  or authenticated loopback `/control-plane/v1` RPC/HTTP+SSE for tasks, model-service
+  providers, and plugins), pairing remote SSH workspaces (`cordisx ssh-workspace`),
+  or configuring managed-service Host policy (`managedServiceOptions.aiden.backgroundTrace`
+  and `CORDISX_AIDEN_BACKGROUND_TRACE`), read
+  [the Unified Control Plane guide](references/control-plane.md) and
+  [the Host Control Plane specification](https://raw.githubusercontent.com/cordisx/cordisx/main/.agents/docs/control-plane.md).
 - For supplemental chat settings, explicit creation defaults, shared model-service
-  commands, or cross-session controls and pending questions, read
+  commands, or MCP cross-session controls and pending questions, read
   [the bundled session guide](references/sessions.md) and
   [the Codex CLI guide](https://raw.githubusercontent.com/cordisx/cordisx/main/.agents/docs/codex-cli.md).
   Prefer native tools for ordinary chat operations; an omitted session never means

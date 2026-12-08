@@ -8,7 +8,6 @@ import { createManagerMarketplaceStore } from './model/marketplace-store.js'
 import type { HostManagerNavigationController } from './navigation-controller.js'
 import { standaloneStartupFor } from './standalone-startup-contract.js'
 import { REACT_MANAGER_STYLES } from './styles.js'
-import standaloneStyle from './manager-standalone.css?inline'
 
 /** Mount the same Manager and plugin-owned page seats without a native application anchor. */
 export function installStandaloneManager(document: Document, model: ManagerModel, options: {
@@ -37,7 +36,7 @@ export function installStandaloneManager(document: Document, model: ManagerModel
   if (options.standaloneStyleHref !== undefined) {
     ;(style as HTMLLinkElement).rel = 'stylesheet'
     ;(style as HTMLLinkElement).href = options.standaloneStyleHref
-  } else style.textContent = `${REACT_MANAGER_STYLES}\n${standaloneStyle}`
+  } else style.textContent = REACT_MANAGER_STYLES
   ;(document.head ?? document.documentElement).append(style)
   ;(document.body ?? document.documentElement).append(rootSeat)
   const theme = new HostThemeProjection(document)

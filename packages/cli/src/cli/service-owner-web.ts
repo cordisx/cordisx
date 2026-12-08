@@ -1,7 +1,73 @@
+import os from 'node:os'
+import path from 'node:path'
+import { startControlPlaneHttpServer } from '../control-plane/http-server.js'
+import { type ControlPlanePlatformSource, ControlPlaneService } from '../control-plane/service.js'
+import type { NativeModelProviderCatalogEntry } from '../launcher/native-model-provider-catalog.js'
+import type { PluginManagementService } from '../management/service.js'
 import { startServiceManager } from './manager-supervisor.js'
 import { createManagerRendererModelServicesChannel } from './manager-renderer-model-services.js'
 import { createManagerRendererNativeCatalogChannel } from './manager-renderer-native-catalog.js'
 import type { createSupervisorRuntime } from './supervisor-runtime.js'
+
+export interface RunningOwnerControlPlane {
+  readonly baseUrl: string
+  readonly port: number
+  readonly tokenFile: string
+  close(): Promise<void>
+}
+
+export async function startOwnerControlPlane(input: {
+  readonly homeDir: string
+  readonly appId: string
+  readonly profileId: string
+  readonly configPath: string
+  readonly generation: string
+  readonly environment: NodeJS.ProcessEnv
+  readonly modelApiUrl?: string
+  readonly managedCatalog?: () => Promise<readonly NativeModelProviderCatalogEntry[]>
+  readonly platform: () => ControlPlanePlatformSource | undefined
+  readonly pluginManagement: () => PluginManagementService | undefined
+}): Promise<RunningOwnerControlPlane> {
+  const configuredPortRaw = input.environment.CORDISX_CONTROL_PLANE_PORT?.trim()
+  const port = configuredPortRaw ? Number(configuredPortRaw) : 0
+  const modelApiPort = input.modelApiUrl ? Number(new URL(input.modelApiUrl).port) : undefined
+  const service = new ControlPlaneService({
+    stateDirectory: path.join(input.homeDir, 'apps', input.appId, 'profiles', input.profileId, 'control-plane'),
+    configPath: input.configPath,
+    defaultCwd: input.environment.HOME || os.homedir(),
+    environment: input.environment,
+    platform: input.platform,
+    ...(input.managedCatalog ? { managedCatalog: input.managedCatalog } : {}),
+    pluginManagement: input.pluginManagement,
+    ...(modelApiPort && Number.isInteger(modelApiPort) ? { selfModelApiPorts: () => [modelApiPort] } : {}),
+  })
+  try {
+    const server = await startControlPlaneHttpServer({
+      homeDir: input.homeDir,
+      appId: input.appId,
+      profileId: input.profileId,
+      configPath: input.configPath,
+      generation: input.generation,
+      port: Number.isInteger(port) && port >= 0 && port <= 65535 ? port : 0,
+      service,
+    })
+    return {
+      baseUrl: server.baseUrl,
+      port: server.port,
+      tokenFile: server.tokenFile,
+      async close() {
+        try {
+          await server.close()
+        } finally {
+          await service.close()
+        }
+      },
+    }
+  } catch (error) {
+    await service.close().catch(() => undefined)
+    throw error
+  }
+}
 
 export async function markOwnerWebReady(
   supervisor: Awaited<ReturnType<typeof createSupervisorRuntime>>,

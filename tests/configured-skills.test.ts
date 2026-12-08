@@ -116,4 +116,29 @@ describe('configured Git skills', () => {
       await rm(root, { recursive: true, force: true })
     }
   })
+
+  it('synchronizes bundled CordisX Skills (including control-plane reference) via `cordisx skills update` even when config.skills is empty', async () => {
+    const root = await mkdtemp(path.join(os.tmpdir(), 'cordisx-bundled-skills-update-'))
+    try {
+      const cordisxHome = path.join(root, 'cordisx-home')
+      const sourceRootDir = path.resolve(process.cwd(), 'skills')
+      const lines: string[] = []
+      await runCordisXCli(['skills', 'update'], {
+        homedir: root,
+        env: { CORDISX_HOME: cordisxHome },
+        internalBuiltinSkillsSourceRootDir: sourceRootDir,
+        stdout: line => lines.push(line),
+      })
+      const deployedRef = await readFile(
+        path.join(root, '.agents', 'skills', 'cordisx', 'references', 'control-plane.md'),
+        'utf8',
+      )
+      expect(deployedRef).toContain('cordisx task')
+      expect(deployedRef).toContain('cordisx ssh-workspace')
+      expect(deployedRef).toContain('CORDISX_AIDEN_BACKGROUND_TRACE')
+      expect(lines.join('\n')).toContain('Bundled CordisX Skills synchronized')
+    } finally {
+      await rm(root, { recursive: true, force: true })
+    }
+  })
 })

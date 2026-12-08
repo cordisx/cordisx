@@ -1,4 +1,6 @@
+import type { CoordinatorOptions } from '../launcher/plugin-lifecycle-model.js'
 import { loadStagedPluginPackage } from '../launcher/plugin-package.js'
+import { captureServiceCertifiedRuntime } from './service-certified-runtime.js'
 import type { PlatformContinuationHostActor } from '../launcher/platform-conversation-continuation.js'
 import { isPermissionPolicyRecordV2, persistedPermissionRecordKey } from '../permission-persistence.js'
 import type { PlatformContinuationReviewAction } from '../platform-continuation-review.js'
@@ -63,6 +65,7 @@ type Options = {
   readonly bootstrap: Pick<ServiceRendererBootstrap, 'permissionAccess'>
   readonly platform: ServiceWebContinuationPlatform
   readonly loadPackage?: typeof loadStagedPluginPackage
+  readonly certifiedPermissionForArtifact?: CoordinatorOptions['certifiedPermissionForArtifact']
 }
 
 export function webContinuationPrincipal(input: Options, context: ManagerRendererChannelContext, pluginId: string) {
@@ -180,6 +183,10 @@ export async function webContinuationAccess(
         return true
       }
       if (!requireReadGrant || record?.policy === 'allow-persistent') return true
+      if (staged) {
+        const certifiedCurrent = await captureServiceCertifiedRuntime(staged, input.certifiedPermissionForArtifact)
+        if (certifiedCurrent && await certifiedCurrent() && current()) return true
+      }
       const granted = 'readGrant' in authorityInput
         && input.bootstrap.permissionAccess.runtimeOnceGrants.consume(context, {
           requestId: authorityInput.readGrant,

@@ -65,7 +65,7 @@ import type { CordisXPluginIdentity } from '../platform-contracts.js'
 import type { CordisXPersistedPermissionPolicyRecord } from '../permission-persistence.js'
 import type { CordisXCertifiedPermissionProjectionV1 } from '../permission-contracts.js'
 import { type PermissionPersistenceContext, PluginPermissionIdentityRegistry } from '../launcher/permission-rpc.js'
-import { LauncherMarketplaceCertifiedAuthority } from '../launcher/marketplace-certified-authority.js'
+import { OfficialPluginProvenanceAuthority } from '../launcher/official-plugin-provenance.js'
 import type { IconThemePreferencePersistenceContext } from '../launcher/icon-theme-rpc.js'
 import { PluginActivationStore } from '../launcher/plugin-activation.js'
 import { PluginLifecycleCoordinator } from '../launcher/plugin-lifecycle.js'
@@ -167,7 +167,7 @@ async function runPreparedCordisXCli(prepared: PreparedRunCommand, runtime: Cord
   let plan: ProductionHostBootstrap['plan']
   let debugPort: ProductionHostBootstrap['debugPort']
   let profile: ProductionHostBootstrap['profile']
-  let certifiedPermissionAuthority: LauncherMarketplaceCertifiedAuthority | undefined
+  let certifiedPermissionAuthority: OfficialPluginProvenanceAuthority | undefined
   let certifiedPermissionChannelToken: string | undefined
   let pluginGenerationArtifactServer: PluginGenerationArtifactServer | undefined
   let managedServiceLifecycleRuntime: ManagedServicePluginLifecycleRuntime | undefined
@@ -211,7 +211,7 @@ async function runPreparedCordisXCli(prepared: PreparedRunCommand, runtime: Cord
       nativeSubmissionBootstrap,
     } = bootstrap)
     nativeSubmissionUnavailable = bootstrap.nativeSubmissionUnavailable === true
-    certifiedPermissionAuthority = await LauncherMarketplaceCertifiedAuthority.open({
+    certifiedPermissionAuthority = await OfficialPluginProvenanceAuthority.open({
       homeDir: rootFromConfigPath(configPath),
       configPath,
       profileId: selection.profileId,
@@ -301,7 +301,7 @@ async function runPreparedCordisXCli(prepared: PreparedRunCommand, runtime: Cord
         ) => {
           try {
             // Marketplace validates sha256 at its Launcher boundary; the public type is wider.
-            return (await activeCertifiedPermissionAuthority.lookup(artifact)).projection as
+            return (await activeCertifiedPermissionAuthority.lookupCurrent(artifact)).projection as
               | CordisXCertifiedPermissionProjectionV1
               | undefined
           } catch (error) {

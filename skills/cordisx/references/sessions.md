@@ -1,6 +1,14 @@
 # Unified session operations
 
-When available, check `codex_capabilities.unifiedSessions` on the running Host;
+For local profile-owner operations from a terminal or external coding agent
+(creating tasks across `codex`, `claude-code`, `agy`, `dsh`, and `aiden`, sending
+messages to idle chats, steering active Codex turns, pairing SSH workspaces, or
+calling loopback `/control-plane/v1` without fabricating `--source-session`),
+prefer [the Unified Control Plane guide](control-plane.md) (`cordisx task` and
+`cordisx codex chats send|steer|turn-status`).
+
+Inside an agent session using the Host MCP bridge, check
+`codex_capabilities.unifiedSessions` on the running Host;
 scoped external runtime tool servers may expose only the session and Channel
 tools. Use `session_*` only for the user-requested task and keep a stable unique
 `operationId` for each mutation. Inspect the same operation and session after

@@ -57,6 +57,11 @@ export abstract class PlatformCertifiedWebBroker extends PlatformAgentRuntimeBro
           registration.artifact,
         )
         if (JSON.stringify(previous.get(key)) === JSON.stringify(this.certifiedWebReferences.get(key))) continue
+        if (this.certifiedWebReferences.has(key)) {
+          this.pendingDomReviews.delete(
+            this.domPendingReviewKey(registration.identity, registration.generation.moduleGeneration),
+          )
+        }
         this.clearCertifiedDomLeases(registration)
         this.clearCertifiedHostDomLeases(registration)
         this.retireCertifiedAgentRuntimeLeases(registration)

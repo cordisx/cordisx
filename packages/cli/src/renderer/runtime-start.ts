@@ -502,6 +502,7 @@ export async function start(
     policyRuntime.register(broker, options.signal, permissionWriteUncertain)
     if (certifiedPermissionChannel !== undefined) {
       certifiedPermissionChannel.replaceSink(broker)
+      await certifiedPermissionChannel.ready
     } else if (metadata.certifiedPermissionChannelToken !== undefined && window.top === window) {
       certifiedPermissionChannel = createCertifiedPermissionDocumentChannel({
         token: metadata.certifiedPermissionChannelToken,

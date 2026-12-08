@@ -9,6 +9,14 @@ documentation or public contract says so.
 For installation and launch failures, use the existing
 [startup Q&A](startup-qa.md) instead of duplicating it here.
 
+## How do I create tasks, send follow-ups, or steer active turns from a terminal or external agent without a source session?
+
+**Answer:** Use `cordisx task <list|get|create|send|steer|interrupt|resume|events|runtimes> [--json]` (or `cordisx codex chats <send|steer|turn-status> --session <id> ...`) against a running profile service. Local profile owners authenticate automatically through `<CORDISX_HOME>/run/control-plane/<app>/<profile>/access-token` (`0600`) and `server.json` on `127.0.0.1`, so no `--source-session`, `CODEX_THREAD_ID`, or renderer `observationId` is needed. `tasks.send` automatically resumes unloaded Codex sessions, and `tasks.steer` guards the exact or currently active Codex turn without falling back to starting a new turn.
+
+**Applies when:** Driving `codex`, `claude-code`, `agy`, `dsh`, or `aiden` sessions (including paired `cordisx ssh-workspace` targets) as the local workstation owner. Channel callers (`--context`) and sandboxed renderer plugins remain on their scoped Channel and `PermissionBroker` boundaries.
+
+**Basis:** [Unified Agent Control Plane](control-plane.md) and [`@cordisx/protocol/control-plane/v1`](https://github.com/cordisx/cordisx-protocol/blob/main/.agents/docs/control-plane/v1.md).
+
 ## How can I answer a question waiting in another conversation?
 
 **Answer:** Provide the answer or approval decision explicitly in the calling

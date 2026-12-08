@@ -2,6 +2,13 @@ import { createApprovalReviewConfiguration } from '../launcher/approval-review-c
 import path from 'node:path'
 import { loadHomeConfig, resolveHomeConfigPath } from '../config/home-config.js'
 import {
+  controlPlaneError,
+  type ControlPlaneTaskSendRequestV1,
+  type ControlPlaneTaskSteerRequestV1,
+  createControlPlaneHttpClient,
+  discoverControlPlaneEndpoint,
+} from '../control-plane/index.js'
+import {
   pluginManagementRpcPaths,
   readPluginManagementRpcEndpoint,
   requestNamespacedManagementRpc,
@@ -19,13 +26,17 @@ cordisx codex chats provider set [--session <id>] --provider <id> --model <id>
 cordisx codex chats settings get [--session <id>]
 cordisx codex chats settings set [--session <id>] --revision <n> [--effort <value>] [--work-mode <default|plan|inherit>] [--execution <mode>] [--approval <mode>] [--network <true|false>]
 cordisx codex chats settings reset [--session <id>] --revision <n>
+cordisx codex chats send --session <id> --message <text> --operation <id> [--provider <id>] [--json]
+cordisx codex chats steer --session <id> [--turn <id>] --message <text> --operation <id> [--provider <id>] [--json]
+cordisx codex chats turn-status --session <id> [--turn <id>] [--provider <id>] [--json]
 cordisx codex defaults get
 cordisx codex defaults set --revision <n> [settings flags or --input-file <JSON-file|->]
 cordisx codex chats create [--provider <id>] [--model <id>] [--fast <true|false>] [--effort <value>] --message <text> --operation <id> [--project <project-id>] [--title <text>]
   [--environment <local|worktree>] [--starting-state <working-tree|branch>] [--branch <ref>] [--on-missing <error|create-branch>] [--directory-name <name>]
 cordisx models services list
 cordisx models services save --input-file <JSON-file|->
-All commands accept --profile <id>. Chat targets use --session or CODEX_THREAD_ID; no target never changes global defaults.
+All commands accept --profile <id>. Chat targets use --session or CODEX_THREAD_ID; send, steer, and turn-status require an explicit --session and never change global defaults.
+Chat send and steer authenticate via the local profile owner Control Plane token without requiring --source-session; steer checks the exact or active turn and never falls back to starting a new turn.
 Settings set replaces the saved override; read its revision first. Defaults affect future chats, settings affect the next turn.
 Provider-aware create uses the existing native create_thread path and requires an actual source session/turn (--source-session, --source-turn or CODEX_THREAD_ID, CODEX_TURN_ID). No fabricated source or fallback creation.
 Creation effort must be supported by the selected model. Worktree options require an explicit project; --branch requires --starting-state branch. Directory name applies to projectless tasks only.
@@ -63,15 +74,97 @@ export async function runCodexCommand(
   args: readonly string[],
   models = false,
   stdout: (line: string) => void = console.log,
+  env: NodeJS.ProcessEnv = process.env,
 ) {
   if (!args.length || args[0] === 'help' || args.includes('--help')) return stdout(help)
   const command = await parseCodexCommand(args, models)
-  const configPath = resolveHomeConfigPath({ env: process.env })
+  const configPath = resolveHomeConfigPath({ env })
   const config = await loadHomeConfig(configPath), appId = 'codex'
   const profileId = command.profile ?? config.apps[appId]?.defaultProfile
   if (!profileId || !config.apps[appId]?.profiles[profileId]) throw new Error('PROFILE_UNAVAILABLE')
+  if (command.operation.startsWith('control-plane:')) {
+    if (command.context) {
+      stdout(
+        JSON.stringify(
+          controlPlaneError(
+            'unsupported-operation',
+            'Channel context tokens cannot invoke local owner Control Plane chat send, steer, or turn-status',
+          ),
+        ),
+      )
+      throw new CodexCommandRejected()
+    }
+    const discovered = await discoverControlPlaneEndpoint({
+      homeDir: path.dirname(configPath),
+      configPath,
+      appId,
+      profileId,
+    })
+    if (!discovered) throw new Error('CODEX_RUNTIME_NOT_RUNNING')
+    const client = createControlPlaneHttpClient({
+      baseUrl: discovered.baseUrl,
+      token: discovered.token,
+    })
+    if (command.operation === 'control-plane:turn-status') {
+      const detailRes = await client.tasks.get({
+        runtimeId: 'codex',
+        sessionId: String(command.input.sessionId),
+        ...(typeof command.input.providerId === 'string' ? { providerId: command.input.providerId } : {}),
+      })
+      if (!detailRes.ok) {
+        stdout(JSON.stringify(detailRes))
+        throw new CodexCommandRejected()
+      }
+      const requestedTurnId = typeof command.input.turnId === 'string' ? command.input.turnId : undefined
+      if (requestedTurnId) {
+        const isActive = detailRes.task.turnState === 'in-progress' && detailRes.task.activeTurnId === requestedTurnId
+        const turn = detailRes.task.turns.find(item => item.id === requestedTurnId)
+        if (!isActive && !turn) {
+          stdout(
+            JSON.stringify(
+              controlPlaneError(
+                'turn-not-active',
+                `Turn "${requestedTurnId}" was not found on session "${detailRes.task.sessionId}"`,
+              ),
+            ),
+          )
+          throw new CodexCommandRejected()
+        }
+        stdout(
+          JSON.stringify({
+            ok: true,
+            status: isActive ? 'active' : 'observed',
+            taskId: detailRes.task.taskId,
+            providerId: detailRes.task.providerId,
+            sessionId: detailRes.task.sessionId,
+            turnId: requestedTurnId,
+            turnState: isActive ? 'in-progress' : (turn?.state ?? 'unknown'),
+          }),
+        )
+        return
+      }
+      const isActive = detailRes.task.turnState === 'in-progress'
+      stdout(
+        JSON.stringify({
+          ok: true,
+          status: isActive ? 'active' : 'idle',
+          taskId: detailRes.task.taskId,
+          providerId: detailRes.task.providerId,
+          sessionId: detailRes.task.sessionId,
+          ...(detailRes.task.activeTurnId ? { turnId: detailRes.task.activeTurnId } : {}),
+        }),
+      )
+      return
+    }
+    const cpResult = command.operation === 'control-plane:send'
+      ? await client.tasks.send(command.input as unknown as ControlPlaneTaskSendRequestV1)
+      : await client.tasks.steer(command.input as unknown as ControlPlaneTaskSteerRequestV1)
+    stdout(JSON.stringify(cpResult))
+    if (!cpResult.ok) throw new CodexCommandRejected()
+    return
+  }
   if (command.operation.startsWith('review:')) {
-    const callerThreadId = command.sourceSession ?? process.env.CODEX_THREAD_ID
+    const callerThreadId = command.sourceSession ?? env.CODEX_THREAD_ID
     const result = await createApprovalReviewConfiguration({ configPath, profileId })(
       command.operation.slice('review:'.length),
       command.input,
@@ -99,8 +192,8 @@ export async function runCodexCommand(
   }
   let result: unknown
   try {
-    const callerThreadId = command.sourceSession ?? process.env.CODEX_THREAD_ID
-    const callerTurnId = command.sourceTurn ?? process.env.CODEX_TURN_ID
+    const callerThreadId = command.sourceSession ?? env.CODEX_THREAD_ID
+    const callerTurnId = command.sourceTurn ?? env.CODEX_TURN_ID
     result = await (namespaced ? requestNamespacedManagementRpc : requestPluginManagementRpc)(paths, endpoint, {
       kind: 'codex',
       operation: command.operation,
