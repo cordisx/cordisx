@@ -3,7 +3,9 @@ import { bindDelegatedProviderStamp } from '../packages/cli/src/launcher/native-
 
 it('binds a direct start to the current remote owner, target, model and credential lease', async () => {
   let check:
-    | ((value: { threadId: string; providerId: string; model?: string; turn: string }) => Promise<string | undefined>)
+    | ((
+      value: { threadId: string; providerId: string; model?: string; turn: string; source?: string },
+    ) => Promise<string | undefined>)
     | undefined
   let ownerCurrent = true, validLease = true, source = 'remote', model = 'model'
   let targetCheck: ((value: { threadId: string; turn: string }) => Promise<boolean>) | undefined
@@ -49,4 +51,7 @@ it('binds a direct start to the current remote owner, target, model and credenti
   model = 'model'
   source = 'config'
   expect(await check!(request)).toBeUndefined()
+  source = 'remote'
+  expect(await check!({ ...request, source: 'caller-chat', turn: 'caller-turn' })).toMatch(/^[a-f0-9]{64}$/u)
+  expect(seenTargets.at(-1)).toEqual({ source: 'caller-chat', target: 'target', turn: 'caller-turn' })
 })

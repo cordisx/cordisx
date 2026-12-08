@@ -9,6 +9,7 @@ export function createDesktopPrebinding(ports) {
   const pending = new Map()
   return {
     observe: message => observed.observe(message),
+    claimSource: message => observed.claim(message),
     async prepare(line) {
       let message
       try {
@@ -26,14 +27,20 @@ export function createDesktopPrebinding(ports) {
       const source = params.toolOutput === undefined ? undefined : observed.claim(message)
       // Preserve the existing send path if its actual source event was not observed.
       if (params.toolOutput !== undefined && !source) return {}
+      let scopeDenied = false
       const allowed = async () => {
-        if (source && !source.current()) return false
+        if (source && !source.current()) {
+          scopeDenied = true
+          return false
+        }
         const result = await ports.controlCall('direct-target-scope', {
           threadId,
           turn: source?.turn ?? `direct-start:${String(message.id)}`,
           ...(source ? { source: source.source } : {}),
         }).catch(() => false)
-        return result === true && (!source || source.current())
+        const ok = result === true && (!source || source.current())
+        if (!ok) scopeDenied = true
+        return ok
       }
       let request = pending.get(threadId)
       if (!request) {
@@ -54,9 +61,17 @@ export function createDesktopPrebinding(ports) {
         })
       }
       const { prebound, attempted } = await request
+      const failure = !prebound
+        ? (scopeDenied ? 'CX-SEND-SCOPE' : attempted ? 'CX-SEND-PROVIDER' : undefined)
+        : undefined
       // If recovery never attempted a native resume, leave the original send
       // unchanged (including local-provider and unavailable-target behavior).
-      return { prebound, source: attempted ? source : undefined, allowed }
+      return {
+        prebound,
+        source: attempted ? source : undefined,
+        allowed,
+        ...(failure ? { failure } : {}),
+      }
     },
   }
 }

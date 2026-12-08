@@ -48,7 +48,8 @@ export class NativeObservedSendEvidence {
     if (
       message.method !== 'item/started' || item.status !== 'inProgress' || !text(item.server)
       || !text(item.tool) || !isObject(args) || !text(args.threadId)
-      || typeof args.prompt !== 'string' || args.hostId !== undefined || args.threadId === p.threadId
+      || typeof args.prompt !== 'string' || (args.hostId !== undefined && args.hostId !== 'local')
+      || args.threadId === p.threadId
     ) return
     // Never retain prompt text, attachment bytes or the raw tool arguments.
     if (this.#calls.has(key)) {

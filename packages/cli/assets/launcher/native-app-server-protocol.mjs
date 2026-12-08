@@ -332,7 +332,12 @@ const desktopPrebinding = createDesktopPrebinding({
 const forward = createNativeExecutionForward(chatControl, nativeTransport.stdin, write, forwardPrepared)
 async function forwardPrepared(line, tracking) {
   if (closed) return
-  const { prebound, source, allowed } = await desktopPrebinding.prepare(line)
+  const { prebound, source, allowed, failure: prebindFailure } = await desktopPrebinding.prepare(line)
+  if (prebindFailure) {
+    const incoming = JSON.parse(line)
+    await write(process.stdout, { id: incoming.id, error: nativeAdmissionError(prebindFailure) })
+    return
+  }
   const { expectedRoute, forwardNative } = nativeFrameRoute.bindIncomingNativeRoute(line, nativeTransport, tracking)
   if (prebound && nativeTransport.remoteThreadGeneration(prebound.threadId, prebound.providerId) !== prebound.route) {
     const incoming = JSON.parse(line)
@@ -456,9 +461,11 @@ async function forwardPrepared(line, tracking) {
           })
         }
         if (admissionError === 'CX-SEND-EXACT-AUTH' && message.method === 'turn/start') {
+          const observedSource = source ?? (params?.toolOutput === undefined ? undefined : desktopPrebinding.claimSource(message))
           directSteer = await prepareDirectDesktopStart(message, {
             nativeCall,
             controlCall,
+            ...(observedSource ? { source: observedSource } : {}),
             onRefusal: reason => turnDiagnostics.stage(message, reason, 'failed'),
             remoteThreadGeneration: (threadId, providerId) =>
               nativeTransport.remoteThreadGeneration(threadId, providerId),

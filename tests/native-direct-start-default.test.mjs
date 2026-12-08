@@ -171,3 +171,27 @@ test('correlates a refusal without recording the message or attachment', async (
   assert.equal(JSON.stringify(events).includes('synthetic'), false)
   assert.equal(JSON.stringify(events).includes('data:image'), false)
 })
+
+test('forwards observed cross-session source and turn to direct-start-scope and blocks if source ends', async () => {
+  const f = fixture(), scopes = []
+  let active = true
+  f.ports.controlCall = async (type, input) => {
+    scopes.push({ type, input })
+    return 'a'.repeat(64)
+  }
+  const original = message('official-observed-source')
+  original.params.input = []
+  original.params.toolOutput = { namespace: 'codex_app', name: 'send_message_to_thread', output: 'synthetic' }
+  const permit = await prepareDirectDesktopStart(original, {
+    ...f.ports,
+    source: { source: 'caller-thread', turn: 'caller-turn', current: () => active },
+  })
+  assert.ok(permit)
+  assert.equal(scopes[0].type, 'direct-start-scope')
+  assert.equal(scopes[0].input.source, 'caller-thread')
+  assert.equal(scopes[0].input.turn, 'caller-turn')
+  assert.equal(await permit(), true)
+  active = false
+  assert.equal(await permit.atDispatch(), false)
+  permit.notWritten()
+})

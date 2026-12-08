@@ -73,10 +73,12 @@ export async function prepareDirectDesktopStart(message, ports) {
     if (explicitProvider != null && explicitProvider !== thread.modelProvider) return refusal('direct-start-provider')
     const route = ports.remoteThreadGeneration(thread.id, thread.modelProvider)
     if (!route) return refusal('direct-start-route')
+    if (ports.source && !ports.source.current()) return refusal('direct-start-scope')
     const input = {
       threadId: thread.id,
       providerId: thread.modelProvider,
-      turn: `direct-start:${String(message.id)}`,
+      turn: ports.source?.turn ?? `direct-start:${String(message.id)}`,
+      ...(ports.source ? { source: ports.source.source } : {}),
       ...(typeof params.model === 'string' ? { model: params.model } : {}),
     }
     let stamp
@@ -86,6 +88,7 @@ export async function prepareDirectDesktopStart(message, ports) {
       return refusal('direct-start-scope')
     }
     if (typeof stamp !== 'string' || !/^[a-f0-9]{64}$/u.test(stamp)) return refusal('direct-start-scope')
+    if (ports.source && !ports.source.current()) return refusal('direct-start-scope')
     return { key: JSON.stringify([thread.id, thread.modelProvider, route, stamp]), input, stamp }
   }
   const initial = await observe().catch(() => undefined)
@@ -106,12 +109,18 @@ export async function prepareDirectDesktopStart(message, ports) {
   }
   authorize.notWritten = notWritten
   authorize.atDispatch = async () => {
-    if (operations.get(key) !== record || requests.get(message.id) !== record) return false
+    if (
+      operations.get(key) !== record || requests.get(message.id) !== record
+      || ports.source && !ports.source.current()
+    ) return false
     const stamp = await ports.controlCall('direct-start-scope', initial.input).catch(() => undefined)
     const current = stamp === initial.stamp && operations.get(key) === record && requests.get(message.id) === record
+      && (!ports.source || ports.source.current())
     if (!current) refusal('direct-start-dispatch')
     return current
   }
-  authorize.atDispatch.current = () => operations.get(key) === record && requests.get(message.id) === record
+  authorize.atDispatch.current = () =>
+    operations.get(key) === record && requests.get(message.id) === record
+    && (!ports.source || ports.source.current())
   return authorize
 }

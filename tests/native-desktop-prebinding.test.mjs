@@ -172,3 +172,31 @@ test('source changes prevent the final write and release the original reservatio
   assert.equal(await guard.atDispatch(), false)
   assert.equal(releases, 1)
 })
+
+test('reports precise scope and provider failures and correlates observed sources for already-bound targets', async () => {
+  const denied = fixture(), channelEvent = event('channel'), channelInput = message()
+  channelEvent.params.item.arguments.hostId = 'local'
+  channelInput.params.toolOutput.output = channelInput.params.toolOutput.output.replace(
+    '>source</source_thread_id>',
+    '>channel</source_thread_id>',
+  )
+  denied.coordinator.observe(channelEvent)
+  const deniedResult = await denied.coordinator.prepare(JSON.stringify(channelInput))
+  assert.equal(deniedResult.failure, 'CX-SEND-SCOPE')
+
+  const failedResume = fixture()
+  failedResume.loseResumeResponse()
+  failedResume.coordinator.observe(event())
+  const resumeResult = await failedResume.coordinator.prepare(JSON.stringify(message()))
+  assert.equal(resumeResult.failure, 'CX-SEND-PROVIDER')
+
+  const bound = fixture(), localEvent = event()
+  localEvent.params.item.arguments.hostId = 'local'
+  bound.useBoundRoute()
+  bound.coordinator.observe(localEvent)
+  assert.deepEqual(await bound.coordinator.prepare(JSON.stringify(message())), {})
+  const claimed = bound.coordinator.claimSource(message())
+  assert.equal(claimed?.source, 'source')
+  assert.equal(claimed?.turn, 'turn')
+  assert.equal(claimed?.current(), true)
+})
