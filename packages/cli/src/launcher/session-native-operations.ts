@@ -6,6 +6,7 @@ import type { NativeModelProviderCatalogEntry } from './native-model-provider-ca
 import { delegatedTurnRefusal, SessionTurnControl } from './session-turn-control.js'
 import { SessionEventLog } from './session-event-log.js'
 import { SessionOperationLedger } from './session-operation-ledger.js'
+import { sessionOperationStorage } from './session-operation-store.js'
 
 type Data = Record<string, unknown>
 type Result = Readonly<Record<string, unknown>>
@@ -47,6 +48,7 @@ export function sessionNativeAuthority(
   events: SessionEventLog,
   configuration?: CreationConfiguration,
   allowObservedTurns = false,
+  storage?: { root: string; namespace: string },
 ) {
   return {
     inspectMessageRoute: native.inspectMessageRoute,
@@ -57,13 +59,46 @@ export function sessionNativeAuthority(
       events,
       params => configuration?.prepare('thread/start', params) ?? Promise.resolve(params),
       allowObservedTurns,
+      storage,
     ),
+  }
+}
+
+/** Build the Desktop and Channel authorities with separate, profile-scoped operation journals. */
+export function sessionNativeAuthorities(
+  native: Parameters<typeof sessionNativeAuthority>[0],
+  controller: Parameters<typeof sessionNativeAuthority>[1],
+  catalog: Parameters<typeof sessionNativeAuthority>[2],
+  events: SessionEventLog,
+  configuration: CreationConfiguration | undefined,
+  scope: { homeDir: string; profileId: string; appId?: string } | undefined,
+) {
+  return {
+    desktop: sessionNativeAuthority(
+      native,
+      controller,
+      catalog,
+      events,
+      configuration,
+      false,
+      sessionOperationStorage(scope, 'desktop'),
+    ),
+    channel: sessionNativeAuthority(
+      native,
+      controller,
+      catalog,
+      events,
+      configuration,
+      true,
+      sessionOperationStorage(scope, 'channel-native'),
+    ).sessionTools,
+    external: new SessionOperationLedger(sessionOperationStorage(scope, 'external')),
   }
 }
 
 /** Native session requests use this Desktop's authenticated app-server connection. */
 export class SessionNativeOperations {
-  private readonly operations = new SessionOperationLedger()
+  private readonly operations: SessionOperationLedger
   private readonly turns: SessionTurnControl
   constructor(
     private readonly native: Pick<NativeSubmissionControlServer, 'nativeRequest'>,
@@ -72,7 +107,9 @@ export class SessionNativeOperations {
     readonly events: SessionEventLog,
     private readonly prepareCreation: (params: Data) => Promise<Data> = async params => params,
     allowObservedTurns = false,
+    storage?: { root: string; namespace: string },
   ) {
+    this.operations = new SessionOperationLedger(storage)
     this.turns = new SessionTurnControl(
       native,
       undefined,
@@ -94,8 +131,14 @@ export class SessionNativeOperations {
   }
 
   /** Keep the exact request and outcome for the launch, including uncertain effects. */
-  async once(kind: string, args: Data, source: string, effect: () => Promise<Result>): Promise<Result> {
-    return await this.operations.once(kind, args, source, effect)
+  async once(
+    kind: string,
+    args: Data,
+    source: string,
+    effect: (markDispatch: () => Promise<void>) => Promise<Result>,
+    deferDispatch = false,
+  ): Promise<Result> {
+    return await this.operations.once(kind, args, source, effect, deferDispatch)
   }
 
   async list(args: Data, allowed: (target: string) => Promise<boolean>) {
@@ -219,19 +262,38 @@ export class SessionNativeOperations {
     ) {
       return { status: 'rejected', reason: 'invalid-session-send' }
     }
-    return await this.once('send', args, source, async () => {
-      const state = await this.turns.status({ runtime: 'codex', sessionId: args.sessionId })
-      if (args.mode === 'start' ? state.status !== 'idle' : state.status !== 'active' || state.turnId !== args.turnId) {
-        return { status: state.status === 'unavailable' ? 'unavailable' : 'rejected', reason: 'session-state-changed' }
+    return await this.once('send', args, source, async markDispatch => {
+      try {
+        const state = await this.turns.status({ runtime: 'codex', sessionId: args.sessionId })
+        if (
+          args.mode === 'start'
+            ? state.status !== 'idle'
+            : state.status !== 'active' || state.turnId !== args.turnId
+        ) {
+          return {
+            status: state.status === 'unavailable' ? 'unavailable' : 'rejected',
+            reason: 'session-state-changed',
+            dispatch: 'not-dispatched',
+          }
+        }
+        const imageRefusal = await imageAdmission(
+          this.native,
+          this.catalog,
+          args.sessionId as string,
+          params,
+          args.mode,
+        )
+        if (imageRefusal) return { status: 'rejected', reason: imageRefusal, dispatch: 'not-dispatched' }
+        if (
+          args.mode === 'start'
+          && !await this.modelAllowed(args.sessionId as string, params.model)
+        ) return { status: 'rejected', reason: 'selection-outside-catalog', dispatch: 'not-dispatched' }
+        if (!await beforeEffect()) {
+          return { status: 'rejected', reason: 'session-authority-changed', dispatch: 'not-dispatched' }
+        }
+      } catch {
+        return { status: 'unavailable', reason: 'session-preparation-unavailable', dispatch: 'not-dispatched' }
       }
-      const imageRefusal = await imageAdmission(this.native, this.catalog, args.sessionId as string, params, args.mode)
-      if (imageRefusal) return { status: 'rejected', reason: imageRefusal, dispatch: 'not-dispatched' }
-      if (
-        args.mode === 'start' && !await this.modelAllowed(args.sessionId as string, params.model)
-      ) {
-        return { status: 'rejected', reason: 'selection-outside-catalog' }
-      }
-      if (!await beforeEffect()) return { status: 'rejected', reason: 'session-authority-changed' }
       const marker = JSON.stringify({ kind: 'agent-delegated', sessionId: source, operationId: args.operationId })
       const request = {
         ...params,
@@ -243,6 +305,7 @@ export class SessionNativeOperations {
           ...params.input as unknown[],
         ],
       }
+      await markDispatch()
       try {
         delegatedSendStage('native-request')
         const response = object(
@@ -259,7 +322,7 @@ export class SessionNativeOperations {
       } catch {
         return { status: 'reconciliation-required', reason: 'send-unconfirmed' }
       }
-    })
+    }, true)
   }
 
   /** Start the first turn of a just-created thread, whose rollout may not exist yet. */
@@ -270,19 +333,26 @@ export class SessionNativeOperations {
       || !params || !Array.isArray(params.input) || !params.input.length
       || Object.keys(params).some(key => key !== 'input')
     ) return { status: 'rejected', reason: 'invalid-session-send' }
-    return await this.once('fresh-send', args, source, async () => {
-      const imageRefusal = await imageAdmission(this.native, this.catalog, args.sessionId as string, params, 'start')
-      if (imageRefusal) return { status: 'rejected', reason: imageRefusal, dispatch: 'not-dispatched' }
+    return await this.once('fresh-send', args, source, async markDispatch => {
       try {
+        const imageRefusal = await imageAdmission(this.native, this.catalog, args.sessionId as string, params, 'start')
+        if (imageRefusal) return { status: 'rejected', reason: imageRefusal, dispatch: 'not-dispatched' }
         const read = object(
           await this.native.nativeRequest('thread/read', { threadId: args.sessionId, includeTurns: false }),
         )
         const thread = object(read?.thread)
         if (
           thread?.id !== args.sessionId || object(thread?.status)?.type !== 'idle'
-        ) return { status: 'rejected', reason: 'session-state-changed' }
-        if (!await beforeEffect()) return { status: 'rejected', reason: 'session-authority-changed' }
-        const marker = JSON.stringify({ kind: 'agent-delegated', sessionId: source, operationId: args.operationId })
+        ) return { status: 'rejected', reason: 'session-state-changed', dispatch: 'not-dispatched' }
+        if (!await beforeEffect()) {
+          return { status: 'rejected', reason: 'session-authority-changed', dispatch: 'not-dispatched' }
+        }
+      } catch {
+        return { status: 'unavailable', reason: 'session-preparation-unavailable', dispatch: 'not-dispatched' }
+      }
+      const marker = JSON.stringify({ kind: 'agent-delegated', sessionId: source, operationId: args.operationId })
+      await markDispatch()
+      try {
         const response = object(
           await this.native.nativeRequest('turn/start', {
             threadId: args.sessionId,
@@ -302,12 +372,16 @@ export class SessionNativeOperations {
       } catch {
         return { status: 'reconciliation-required', reason: 'send-unconfirmed' }
       }
-    })
+    }, true)
   }
 
   async nativeEffect(method: NativeBridgeMethod, args: Data, source: string, beforeEffect: Check): Promise<Result> {
+    const beforeDispatch = (result: Result): Result =>
+      method === 'thread/start' ? { ...result, dispatch: 'not-dispatched' } : result
     let params = object(args.params) ?? {}
-    if (args.params !== undefined && !object(args.params)) return { status: 'rejected', reason: 'invalid-parameters' }
+    if (args.params !== undefined && !object(args.params)) {
+      return beforeDispatch({ status: 'rejected', reason: 'invalid-parameters' })
+    }
     const target = method === 'thread/start' ? undefined : args.sessionId
     if (method !== 'thread/start' && (!id(target) || params.threadId !== undefined && params.threadId !== target)) {
       return { status: 'rejected', reason: 'session-target-mismatch' }
@@ -320,7 +394,7 @@ export class SessionNativeOperations {
         || key.startsWith('model_providers.') || key === 'model'
       )
     ) {
-      return { status: 'rejected', reason: 'reserved-native-config' }
+      return beforeDispatch({ status: 'rejected', reason: 'reserved-native-config' })
     }
     let resumeToken: string | undefined
     let attempted = false
@@ -333,14 +407,14 @@ export class SessionNativeOperations {
           const read = object(await this.native.nativeRequest('thread/read', { threadId: source, includeTurns: false }))
           const sourceThread = object(read?.thread)
           if (!sourceThread || sourceThread.id !== source) {
-            return { status: 'unavailable', reason: 'session-source-unavailable' }
+            return beforeDispatch({ status: 'unavailable', reason: 'session-source-unavailable' })
           }
           const selectedProvider = params.modelProvider ?? sourceThread.modelProvider
           const selectedModel = params.model
             ?? (selectedProvider === sourceThread.modelProvider ? sourceThread.model : undefined)
             ?? (await this.catalog()).find(entry => entry.providerId === selectedProvider)?.defaultModelId
           if (!id(selectedProvider, 128) || !id(selectedModel)) {
-            return { status: 'unavailable', reason: 'session-default-model-unavailable' }
+            return beforeDispatch({ status: 'unavailable', reason: 'session-default-model-unavailable' })
           }
           params = {
             ...params,
@@ -376,17 +450,19 @@ export class SessionNativeOperations {
           || !(await this.catalog()).some(entry =>
             entry.providerId === provider && entry.models.some(candidate => candidate.id === model)
           )
-        ) return { status: 'rejected', reason: 'selection-outside-catalog' }
+        ) return beforeDispatch({ status: 'rejected', reason: 'selection-outside-catalog' })
         const prepared = await this.controller.prepareThreadResume({
           threadId: leaseSource,
           providerId: provider,
           model,
         })
-        if (prepared.kind !== 'resume') return { status: 'unavailable', reason: 'provider-preparation-failed' }
+        if (prepared.kind !== 'resume') {
+          return beforeDispatch({ status: 'unavailable', reason: 'provider-preparation-failed' })
+        }
         resumeToken = prepared.resumeToken
         overrides = prepared.configOverrides
       }
-      if (!await beforeEffect()) return { status: 'rejected', reason: 'session-authority-changed' }
+      if (!await beforeEffect()) return beforeDispatch({ status: 'rejected', reason: 'session-authority-changed' })
       attempted = true
       const value = await this.native.nativeRequest(method, {
         ...params,
@@ -417,10 +493,11 @@ export class SessionNativeOperations {
       }
       return { status: 'accepted', value }
     } catch {
-      return {
+      const failure = {
         status: attempted ? 'reconciliation-required' : 'unavailable',
         reason: 'native-session-operation-unavailable',
       }
+      return attempted ? failure : beforeDispatch(failure)
     } finally {
       // A timed-out native request may have created a session. Keep its lease until this launch ends.
       if (resumeToken && !attempted) {

@@ -46,7 +46,7 @@ import { startNativeSubmissionControlServer } from './native-submission-control-
 import { startNativeAgentModelsServer } from './native-agent-models.js'
 import { sessionTurnAuthority } from './session-turn-control.js'
 import { SessionEventLog } from './session-event-log.js'
-import { sessionNativeAuthority } from './session-native-operations.js'
+import { sessionNativeAuthorities } from './session-native-operations.js'
 import { channelAgentCodexComposition } from './channel-agent-codex-composition.js'
 import { NativeAgentTaskRouting } from './native-agent-task-routing.js'
 import { nativeTaskSelectionAllowed } from './native-agent-task-effort.js'
@@ -875,6 +875,14 @@ export async function prepareNativeSubmissionBootstrap(
           channel: () => channelSession,
           agentCall: (operation, input, metadata) => agentModels.call(operation, input, metadata),
         })
+        const nativeSessions = sessionNativeAuthorities(
+          delegated,
+          controller,
+          catalog,
+          sessionEvents,
+          chatConfiguration,
+          clientScope,
+        )
         const modelHandler = agentModels.bind({
           attachedCodexMessages: completeOptions.attachedCodexMessages,
           preparing: metadata => {
@@ -889,16 +897,16 @@ export async function prepareNativeSubmissionBootstrap(
             completeOptions.channel?.('task-model-select', input, metadata) ?? Promise.resolve(undefined),
           sessionExecutionGuard: async (a, m) => completeOptions.chatSettingsGuard?.('session-start-execution', a, m),
           ...sessionTurnAuthority(delegated, completeOptions),
-          ...sessionNativeAuthority(delegated, controller, catalog, sessionEvents, chatConfiguration),
+          ...nativeSessions.desktop,
           channelCodexSessionTools: channelAgentCodexComposition({
             home: completeOptions.managedCatalog,
             configuration: () => closePromise === undefined ? chatConfiguration : undefined,
             execution: () => chatExecution,
-            suite: sessionNativeAuthority(delegated, controller, catalog, sessionEvents, chatConfiguration, true)
-              .sessionTools,
+            suite: nativeSessions.channel,
             catalog,
           }),
           externalSessionTools: () => externalAgentSessions!.sessions(),
+          externalSessionOnce: nativeSessions.external,
           externalSessionToolsAvailable: () => externalAgentSessions!.available(),
           sessions: async (app, operation, input) => {
             if (agentBridge === undefined) throw new Error('The CordisX agent bridge is unavailable')

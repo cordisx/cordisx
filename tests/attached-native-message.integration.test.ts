@@ -1,5 +1,5 @@
 import { createServer } from 'node:http'
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { expect, it, vi } from 'vitest'
@@ -12,6 +12,7 @@ import {
 } from '../packages/cli/src/launcher/native-remote-provider-source.js'
 import { SessionEventLog } from '../packages/cli/src/launcher/session-event-log.js'
 import { sessionNativeAuthority } from '../packages/cli/src/launcher/session-native-operations.js'
+import { SessionOperationStore } from '../packages/cli/src/launcher/session-operation-store.js'
 import { bindDelegatedProviderStamp } from '../packages/cli/src/launcher/native-delegated-binding.js'
 import { messageServiceFixture } from './fixtures/native-message-service.js'
 import { harness } from './fixtures/native-intermediary-harness.js'
@@ -334,6 +335,9 @@ it.skipIf(!executable).each(
             },
           ],
           events,
+          undefined,
+          false,
+          { root: path.join(root, 'operations'), namespace: 'desktop' },
         ),
       }))
     app.send({
@@ -538,6 +542,14 @@ it.skipIf(!executable).each(
     expect(JSON.stringify(targetEvents)).not.toMatch(
       /TARGET_SYNTHETIC_MARKER|PROBE_REMOTE|remote-fixture|remote-operation/u,
     )
+    const operationDirectory = path.join(root, 'operations', 'desktop')
+    const files = (await readdir(operationDirectory)).filter(file => /^[a-f0-9]{64}\.json$/u.test(file))
+    expect(files.length).toBeGreaterThan(0)
+    const durableEntries = await Promise.all(
+      files.map(async file => await readFile(path.join(operationDirectory, file), 'utf8')),
+    )
+    expect(durableEntries.some(entry => JSON.parse(entry).phase === 'accepted')).toBe(true)
+    expect(durableEntries.join('\n')).not.toMatch(/TARGET_SYNTHETIC_MARKER|one-operation|remote-operation/u)
     completed = true
   } finally {
     events?.close()
@@ -547,6 +559,7 @@ it.skipIf(!executable).each(
     await owner?.close()
     model.closeAllConnections()
     await new Promise<void>(resolve => model.close(() => resolve()))
+    await SessionOperationStore.waitForMaintenance()
     if (completed) await rm(root, { recursive: true, force: true })
     else console.warn(`Synthetic failure evidence retained at ${root}`)
   }

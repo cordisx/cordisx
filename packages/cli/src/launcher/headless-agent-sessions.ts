@@ -2,6 +2,7 @@ import { loadHomeConfig } from '../config/home-config.js'
 import { dispatchUnifiedSession } from './unified-session-dispatch.js'
 import { SessionAcpOperations } from './session-acp-operations.js'
 import { SessionOperationLedger } from './session-operation-ledger.js'
+import { sessionOperationStorage } from './session-operation-store.js'
 import { SessionNativeOperations } from './session-native-operations.js'
 import { ChannelAgentCodexSessions } from './channel-agent-codex-sessions.js'
 import { ChannelAgentCodexStore } from './channel-agent-codex-store.js'
@@ -29,7 +30,8 @@ export function headlessAgentSessions(input: {
   tools(): ChannelConversationTools | undefined
   closed(): boolean
 }) {
-  const ledger = new SessionOperationLedger()
+  const operationScope = { homeDir: input.home, profileId: input.profile, appId: input.appId }
+  const ledger = new SessionOperationLedger(sessionOperationStorage(operationScope, 'external'))
   let pending: Promise<SessionAcpOperations> | undefined
   let codexStore: Promise<ChannelAgentCodexStore> | undefined
   let codexSessions: Promise<ChannelAgentCodexSessions> | undefined
@@ -54,6 +56,7 @@ export function headlessAgentSessions(input: {
     input.events,
     params => input.configuration.prepare('thread/start', params),
     true,
+    sessionOperationStorage(operationScope, 'channel-native'),
   )
   const nativeSessions = () =>
     codexSessions ??= store().then(value =>

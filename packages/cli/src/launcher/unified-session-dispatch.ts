@@ -113,7 +113,17 @@ export async function dispatchUnifiedSession(
       const run = () =>
         external.call(operation, normalized, source!, channelTurn ?? callerTurnId(metadata), check, delegation, channel)
       const result = ['create', 'update', 'manage', 'send', 'interrupt'].includes(operation)
-        ? await once.once(`external-${operation}`, normalized, channel?.owner ?? source, run)
+        ? await once.once(
+          `external-${operation}`,
+          {
+            operationId: args.operationId,
+            request: normalized,
+            sourceThread: source,
+            sourceTurn: channelTurn ?? callerTurnId(metadata),
+          },
+          channel ? `channel:${JSON.stringify([channel.owner, source])}` : `desktop:${source}`,
+          run,
+        )
         : await run()
       const changed = await guard()
       if (changed === undefined) return result
