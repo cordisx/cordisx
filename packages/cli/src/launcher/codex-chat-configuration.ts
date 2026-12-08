@@ -36,6 +36,7 @@ export class CodexChatConfiguration {
   private readonly confirmingProjects = new Set<string>()
   private readonly nativeWriters = new Map<string, number>()
   private readonly uncertainNativeWrites = new Set<string>()
+  private readonly uncertainWriteVersion = new Map<string, number>()
   private readonly hydrating = new Set<string>()
   private tail: Promise<void> = Promise.resolve()
   private closed = false
@@ -443,7 +444,10 @@ export class CodexChatConfiguration {
       const count = this.nativeWriters.get(id) ?? 0
       if (count <= 1) this.nativeWriters.delete(id)
       else this.nativeWriters.set(id, count - 1)
-      if (outcome === 'rejected') this.uncertainNativeWrites.add(id)
+      if (outcome === 'rejected') {
+        this.uncertainNativeWrites.add(id)
+        this.uncertainWriteVersion.set(id, (this.uncertainWriteVersion.get(id) ?? 0) + 1)
+      } else if (outcome === 'accepted') this.uncertainNativeWrites.delete(id)
     }
   }
   private async save(id: string, value: Configuration, guard?: () => boolean | Promise<boolean>) {
@@ -485,9 +489,11 @@ export class CodexChatConfiguration {
   }
   async observe(threadId: string, value: unknown) {
     this.observationGeneration++
+    const observed = object(value)
+    if (Object.keys(observed).length > 0) this.uncertainNativeWrites.delete(threadId)
     this.observations.set(threadId, {
       revision: (this.observations.get(threadId)?.revision ?? 0) + 1,
-      value: object(value),
+      value: observed,
     })
     if (this.observations.size > 512) this.observations.delete(this.observations.keys().next().value!)
   }
@@ -615,10 +621,9 @@ export class CodexChatConfiguration {
     if (!project) return params
     if (record.fullAccessProject) {
       const threadId = params.threadId
-      if (this.hasUncertainNativeWrite(threadId)) throw new Error('NATIVE_EFFECT_UNCERTAIN')
       if (this.persistedRecords[threadId]?.application !== 'applied') throw new Error('PROJECT_EXECUTION_UNCONFIRMED')
       const current = () =>
-        !this.hasUncertainNativeWrite(threadId)
+        !this.confirmingProjects.has(threadId)
         && this.records[threadId] === record
       const beforeResume = async () =>
         current()
@@ -776,9 +781,6 @@ export class CodexChatConfiguration {
         : await this.authority.guard?.(operation, { ...args, ...(id ? { sessionId: id } : {}) }, metadata)
       if (guard !== undefined) return guard
       if (id && this.confirmingProjects.has(id)) throw new Error('PROJECT_ASSOCIATION_UNCONFIRMED')
-      if (id && operation.endsWith('-set') && this.hasUncertainNativeWrite(id)) {
-        throw new Error('NATIVE_EFFECT_UNCERTAIN')
-      }
       if (id && this.records[id]?.projectAssociation === 'pending') {
         if (operation === 'project') {
           return { status: 'ok', sessionId: id, ...visibleConfiguration(this.records[id]!, operation), effective: {} }
@@ -819,6 +821,7 @@ export class CodexChatConfiguration {
         this.active.add(id!)
         claimed = true
       }
+      const startUncertainVersion = this.uncertainWriteVersion.get(id!) ?? 0
       let native = await this.nativeThread(id!)
       const current = structuredClone(this.records[id!] ?? { revision: 0, application: 'unknown' as const })
       if (!operation.endsWith('-set')) {
@@ -896,14 +899,13 @@ export class CodexChatConfiguration {
         next,
         async () =>
           this.active.has(id!) && !this.confirmingProjects.has(id!) && !this.nativeWriters.has(id!)
-          && !this.hasUncertainNativeWrite(id!)
+          && (this.uncertainWriteVersion.get(id!) ?? 0) === startUncertainVersion
           && isDeepStrictEqual(this.records[id!] ?? { revision: 0, application: 'unknown' }, current)
           && (!beforeEffect || await this.revalidate(id!, beforeEffect)),
       )
       const before = this.observations.get(id!)?.revision ?? 0
       try {
         if (beforeEffect && !await this.revalidate(id!, beforeEffect)) throw new Error('CHANNEL_CHANGE_REVOKED')
-        if (this.hasUncertainNativeWrite(id!)) throw new Error('NATIVE_EFFECT_UNCERTAIN')
         if (operation === 'project-set' && !this.authority.headlessProjects) {
           toolResult(
             await this.authority.tool!({
@@ -926,6 +928,7 @@ export class CodexChatConfiguration {
             && await this.membership(id!, next.project!.projectId, metadata))
         next = { ...next, application: confirmed ? 'applied' : 'submitted' }
         if (operation === 'project-set' && confirmed) delete next.fullAccessProject
+        if (confirmed) this.uncertainNativeWrites.delete(id!)
         await this.save(id!, next)
         return {
           status: next.application === 'applied' ? 'applied' : 'pending',

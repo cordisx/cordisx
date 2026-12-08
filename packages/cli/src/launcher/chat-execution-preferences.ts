@@ -6,6 +6,11 @@ import path from 'node:path'
 import { type CodexCreationSettings, parseCodexCreationSettings } from '../codex-creation-settings.js'
 import { loadHomeConfig, updateHomeConfigAtomic } from '../config/home-config.js'
 import { legacyNarrowNativeResume, nativeExplicitExecution } from './chat-execution-native-explicit.js'
+import {
+  applyNativeObservationRecord,
+  collectObservationFields,
+  invalidateObservationRecord,
+} from './chat-execution-observation.js'
 import { updateExecutionModelSelection, validateExecutionModelSelection } from './chat-execution-model-selection.js'
 import {
   ChatExecutionDispatchJournal,
@@ -318,7 +323,6 @@ export class ChatExecutionPreferences {
       return await this.mutate(() => {
         const id = key(hostId, threadId)
         const current = this.records.records[id]
-        if (current?.code === 'NATIVE_EFFECT_UNCERTAIN') throw new Error('NATIVE_EFFECT_UNCERTAIN')
         if ((current?.revision ?? 0) !== expectedRevision) throw new Error('REVISION_CONFLICT')
         // Editing an existing chat never captures today's defaults retroactively.
         const next: ChatExecutionRecord = {
@@ -432,8 +436,12 @@ export class ChatExecutionPreferences {
       && !persisted.nativeObservationUnknown
       && persisted.code !== 'NATIVE_EFFECT_UNCERTAIN'
       && legacyNarrowNativeResume(persisted.override ?? {}, params)
+    const resumeMutatesExecution = method === 'thread/resume' && (
+      params.sandbox !== undefined || params.sandboxPolicy !== undefined
+      || params.approvalPolicy !== undefined || params.collaborationMode !== undefined
+    )
     if (
-      !legacyNarrow && ['turn/start', 'thread/resume'].includes(method) && current?.nativeObservationUnknown
+      !legacyNarrow && (method === 'turn/start' || resumeMutatesExecution) && current?.nativeObservationUnknown
       && (current.application === 'saved' || current.application === 'submitted'
         || current.application === 'unknown' && current.verifiedAppliedRevision !== current.revision)
     ) {
@@ -698,7 +706,6 @@ export class ChatExecutionPreferences {
         this.captures.get(captureId) !== capture || this.queueDispatchPins.has(threadId) && !alreadyPinned
         || this.observationFence.hasPending(threadId)
         || this.unconfirmedObservations.has(threadId)
-        || capture.record?.code === 'NATIVE_EFFECT_UNCERTAIN'
         || (this.materialObservationVersions.get(threadId) ?? 0) !== capture.observationVersion
         || !isDeepStrictEqual(this.readSnapshot('local', threadId, records), capture.record)
       ) return false
@@ -831,10 +838,14 @@ export class ChatExecutionPreferences {
           ? { ...record.capturedDefaults, ...record.pendingCreation }
           : capture.settings
         record.submittedSettings = requested
-        if (!unresolved && record.nativeObservationUnknown) {
+        const reconcilesUncertain = !unresolved
+          || capture.record?.code === 'NATIVE_EFFECT_UNCERTAIN'
+          || capture.method === 'thread/resume'
+          || Object.keys(fresh).length > 0
+        if (reconcilesUncertain && record.nativeObservationUnknown) {
           record.application = 'unknown'
           record.code = 'NATIVE_OBSERVATION_UNCONFIRMED'
-        } else if (!unresolved) {
+        } else if (reconcilesUncertain) {
           // A receipt cannot borrow missing dimensions from an older display snapshot.
           record.application = executionSettingsMatch(requested, fresh) ? 'applied' : 'submitted'
           if (record.application === 'applied') {
@@ -854,41 +865,14 @@ export class ChatExecutionPreferences {
   async invalidateObservation(threadId: string, value: unknown) {
     if (!identity(threadId)) return
     const native = object(value)
-    const fields: NonNullable<ChatExecutionRecord['nativeObservationFields']> = []
-    if (native.sandboxPolicy != null || native.sandbox != null || native.activePermissionProfile != null) {
-      fields.push('sandbox')
-    }
-    if (native.approvalPolicy != null) fields.push('approvalPolicy')
-    if (native.effort != null || native.reasoningEffort != null) fields.push('reasoningEffort')
-    if (object(native.collaborationMode).mode != null) fields.push('workMode')
-    for (const field of ['model', 'modelProvider', 'cwd', 'serviceTier', 'approvalsReviewer'] as const) {
-      if (native[field] !== undefined) fields.push(field)
-    }
+    const fields = collectObservationFields(native)
     if (!fields.length) return
     const unlock = await lockChatExecutionThread(this.input.file, 'local', threadId)
     try {
       await this.mutate(() => {
         const record = this.records.records[key('local', threadId)]
         if (!record) return
-        record.nativeObservationUnknown = true
-        record.nativeObservationFields = [...new Set([...(record.nativeObservationFields ?? []), ...fields])]
-        const effective = { ...record.effective }
-        if (native.sandboxPolicy != null || native.sandbox != null || native.activePermissionProfile != null) {
-          delete effective.sandbox
-          delete effective.activePermissionProfile
-        }
-        if (native.approvalPolicy != null) delete effective.approvalPolicy
-        if (native.effort != null || native.reasoningEffort != null) delete effective.reasoningEffort
-        if (object(native.collaborationMode).mode != null) delete effective.workMode
-        for (const field of ['model', 'modelProvider', 'cwd', 'serviceTier', 'approvalsReviewer'] as const) {
-          if (native[field] !== undefined) delete effective[field]
-        }
-        if (record.modelSelection && (native.model !== undefined || native.modelProvider !== undefined)) {
-          record.modelSelection = { status: 'unknown' }
-        }
-        record.effective = effective
-        if (record.application === 'applied') record.application = 'unknown'
-        if (record.code !== 'NATIVE_EFFECT_UNCERTAIN') record.code = 'NATIVE_OBSERVATION_UNCONFIRMED'
+        invalidateObservationRecord(record, native, fields)
       })
     } finally {
       await unlock()
@@ -942,90 +926,7 @@ export class ChatExecutionPreferences {
         if (this.observationVersions.get(threadId) !== observation) return
         const record = this.records.records[key('local', threadId)]
         if (!record) return
-        const before = structuredClone(record)
-        const observedFields = new Set<NonNullable<ChatExecutionRecord['nativeObservationFields']>[number]>()
-        if (native.sandboxPolicy != null || native.sandbox != null || native.activePermissionProfile != null) {
-          observedFields.add('sandbox')
-        }
-        if (native.approvalPolicy != null) observedFields.add('approvalPolicy')
-        if (native.effort != null || native.reasoningEffort != null) observedFields.add('reasoningEffort')
-        if (object(native.collaborationMode).mode != null) observedFields.add('workMode')
-        for (const field of ['model', 'modelProvider', 'cwd', 'serviceTier', 'approvalsReviewer'] as const) {
-          if (native[field] !== undefined) observedFields.add(field)
-        }
-        if (record.nativeObservationFields) {
-          const observedEffort = native.reasoningEffort ?? native.effort
-          if (
-            record.nativeObservationFields.includes('reasoningEffort') && record.override?.effort !== undefined
-            && typeof observedEffort === 'string' && /^[a-z][a-z0-9-]{0,31}$/u.test(observedEffort)
-            && record.code !== 'NATIVE_EFFECT_UNCERTAIN'
-          ) {
-            // The authenticated native observation replaces the stale saved
-            // effort; it must not be replayed on the following send.
-            record.override = { ...record.override, effort: observedEffort }
-          }
-          record.nativeObservationFields = record.nativeObservationFields.filter(field => !observedFields.has(field))
-          if (!record.nativeObservationFields.length) {
-            delete record.nativeObservationFields
-            delete record.nativeObservationUnknown
-            if (record.code === 'NATIVE_OBSERVATION_UNCONFIRMED') delete record.code
-          }
-        }
-        const effective = { ...record.effective }
-        for (
-          const field of [
-            'model',
-            'modelProvider',
-            'cwd',
-            'approvalPolicy',
-            'approvalsReviewer',
-            'activePermissionProfile',
-            'serviceTier',
-          ]
-        ) {
-          if (native[field] !== undefined) effective[field] = native[field]
-        }
-        if (native.sandboxPolicy !== undefined) effective.sandbox = native.sandboxPolicy
-        if (native.sandbox !== undefined) effective.sandbox = native.sandbox
-        if (native.effort !== undefined) effective.reasoningEffort = native.effort
-        if (native.reasoningEffort !== undefined) effective.reasoningEffort = native.reasoningEffort
-        if (object(native.collaborationMode).mode) effective.workMode = object(native.collaborationMode).mode
-        record.effective = effective
-        if (record.modelSelection && (native.model !== undefined || native.modelProvider !== undefined)) {
-          if (typeof native.model === 'string' && typeof native.modelProvider === 'string') {
-            record.modelSelection = { status: 'confirmed', providerId: native.modelProvider, model: native.model }
-          } else if (
-            record.modelSelection.status === 'confirmed' && (
-              native.model !== undefined && native.model !== record.modelSelection.model
-              || native.modelProvider !== undefined && native.modelProvider !== record.modelSelection.providerId
-            )
-          ) record.modelSelection = { status: 'unknown' }
-        }
-        if (!record.override) {
-          record.capturedDefaults = { ...record.capturedDefaults, ...observedExecutionSettings(effective) }
-        }
-        if (
-          record.application !== 'saved' && record.code !== 'NATIVE_EFFECT_UNCERTAIN'
-          && !record.nativeObservationUnknown
-          && executionSettingsMatch(
-            record.submittedSettings ?? { ...record.pendingCreation, ...record.override },
-            confirmation,
-          )
-        ) {
-          record.application = 'applied'
-          record.appliedRevision = record.revision
-          if (hasExecutionTarget(record.submittedSettings ?? { ...record.pendingCreation, ...record.override })) {
-            record.verifiedAppliedRevision = record.revision
-          }
-          delete record.code
-        }
-        // Only identical, execution-only observations are harmless. Unknown
-        // fields and changes to model, provider, cwd or named profiles remain
-        // material even when their display projection did not change.
-        const safeFields = new Set(['sandboxPolicy', 'sandbox', 'approvalPolicy', 'effort', 'reasoningEffort'])
-        unchanged = Object.keys(native).length > 0
-          && Object.entries(native).every(([field, entry]) => entry === undefined || safeFields.has(field))
-          && isDeepStrictEqual(before, record)
+        unchanged = applyNativeObservationRecord(record, native, confirmation)
       })
       if (this.observationVersions.get(threadId) === observation && this.records.records[key('local', threadId)]) {
         const observed = this.observedNativeDimensions.get(threadId) ?? new Set<keyof ChatExecutionSettings>()

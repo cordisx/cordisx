@@ -402,3 +402,92 @@ it('allows failed-image retry across restart after proven pre-turn rejection whi
     await rm(dir, { recursive: true, force: true })
   }
 })
+
+it.each(
+  [
+    ['jpg', 'image/jpeg', Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46])],
+    [
+      'webp',
+      'image/webp',
+      Buffer.concat([Buffer.from('RIFF'), Buffer.from([0x10, 0, 0, 0]), Buffer.from('WEBP'), Buffer.from('VP8 ')]),
+    ],
+    ['gif', 'image/gif', Buffer.from('GIF89a\x01\x00\x01\x00', 'binary')],
+  ] as const,
+)('supports %s clipboard images on compact retry while rejecting magic-byte mismatches', async (ext, mime, bytes) => {
+  const file = path.join(await realpath(tmpdir()), `codex-clipboard-${randomUUID()}.${ext}`)
+  await writeFile(file, bytes, { flag: 'wx', mode: 0o600 })
+  paths.push(file)
+  const dataUrl = `data:${mime};base64,${bytes.toString('base64')}`
+  const context = {
+    prompt: 'shape',
+    __cordisxQueueKind: 'queue',
+    turnTrigger: 'composer',
+    workspaceRoots: ['/project'],
+    imageAttachments: [{
+      id: 'img',
+      filename: `attachment.${ext}`,
+      localPath: file,
+      uploadStatus: 'idle',
+      src: dataUrl,
+    }],
+    attachmentOrder: [JSON.stringify(['image', 'img'])],
+  }
+  const options = {
+    executionHostId: 'local',
+    agentMode: 'custom',
+    permissionProfileId: null,
+    shouldSendPermissionOverrides: false,
+    usePermissionSelection: false,
+    permissionSelection: null,
+    serviceTier: null,
+    collaborationMode: {
+      mode: 'default',
+      settings: { model: 'model-a', reasoning_effort: null, developer_instructions: null },
+    },
+  }
+  const bind = {
+    threadId,
+    queueId,
+    cwd: '/project',
+    options,
+    submissionOptions: options,
+    context,
+    text: context.prompt,
+    admission: 'admission',
+    explicitRetry: true,
+  }
+  const message = {
+    id: 24,
+    method: 'turn/start',
+    params: {
+      threadId,
+      clientUserMessageId: queueId,
+      model: 'model-a',
+      input: [{ type: 'text', text: nativeEnrichedText('shape', context, true)!.text }, {
+        type: 'localImage',
+        path: file,
+      }],
+      personality: 'friendly',
+      summary: 'detailed',
+      multiAgentMode: 'explicitRequestOnly',
+      turnTrigger: 'composer',
+      permissions: null,
+      sandboxPolicy: null,
+      approvalPolicy: null,
+      cwd: null,
+      effort: null,
+      responsesapiClientMetadata: { 'cordisx.queue_intent': 'a'.repeat(43), workspace_kind: 'project' },
+    },
+  }
+  const read = async () => ({ thread: { id: threadId, cwd: '/project', status: { type: 'idle' } } })
+  const row = await prepareNativeQueueBinding(bind)
+  expect(row?.compactImage).toBeDefined()
+  const shape = await prepareCompactQueueImage(message, inspectNativeQueueWire(message), read)
+  expect(shape?.digest).toBe(row!.compactImage!.shape)
+  const frozen = await shape!.freeze()
+  expect(frozen?.digest).toBe(row!.compactImage!.bytes)
+  expect(frozen?.input).toEqual([{ type: 'image', url: dataUrl }])
+  // Corrupt magic bytes -> freeze must reject the mismatched file.
+  await writeFile(file, Buffer.from('not-an-image-payload'))
+  expect(await shape!.freeze()).toBeUndefined()
+})

@@ -7,6 +7,14 @@ const hex = async (bytes: Uint8Array<ArrayBuffer>) =>
   Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', bytes)), value => value.toString(16).padStart(2, '0'))
     .join('')
 
+const CLIPBOARD_IMAGE_MIME: Readonly<Record<string, string>> = {
+  png: 'image/png',
+  jpg: 'image/jpeg',
+  jpeg: 'image/jpeg',
+  webp: 'image/webp',
+  gif: 'image/gif',
+}
+
 /** Recognize the native compact image retry without discarding an explicit execution choice. */
 export async function compactRetryImageDigest(
   text: string,
@@ -39,12 +47,15 @@ export async function compactRetryImageDigest(
   const images: [string, string][] = []
   let length = 0
   for (const path of enriched.imagePaths) {
-    if (!/^.*\/codex-clipboard-[a-fA-F0-9-]{16,64}\.png$/u.test(path)) return undefined
+    const match = /^.*\/codex-clipboard-[a-fA-F0-9-]{16,64}\.(png|jpe?g|webp|gif)$/iu.exec(path)
+    const mime = match ? CLIPBOARD_IMAGE_MIME[match[1]!.toLowerCase()] : undefined
+    if (!mime) return undefined
+    const prefix = `data:${mime};base64,`
     const src = byPath.get(path)
-    if (typeof src !== 'string' || !src.startsWith('data:image/png;base64,')) return undefined
+    if (typeof src !== 'string' || !src.startsWith(prefix)) return undefined
     length += src.length
     if (length > 24_000_000) return undefined
-    const data = src.slice('data:image/png;base64,'.length)
+    const data = src.slice(prefix.length)
     try {
       const bytes = Uint8Array.from(atob(data), c => c.charCodeAt(0))
       images.push([path, await hex(bytes)])

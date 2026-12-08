@@ -28,7 +28,16 @@ import {
 import type { NativeManagedModelListRequest } from './native-managed-model-list.js'
 import { createDesktopLogicalHandoffControl } from './desktop-logical-handoff-control.js'
 import type { ChannelLogicalHandoffPermits } from './channel-logical-handoff-permits.js'
-import { MAX_LINE, processId, record, rejectionReason, requestId, TIMEOUT, valid } from './native-control-validation.js'
+import {
+  MAX_LINE,
+  nativeControlRejectionError,
+  processId,
+  record,
+  rejectionReason,
+  requestId,
+  TIMEOUT,
+  valid,
+} from './native-control-validation.js'
 import { callConfiguredProvider, type ConfiguredProviderPreparation } from './native-configured-recovery.js'
 import { nativeAccountBridge } from '../../assets/launcher/native-owner-account.mjs'
 import { createNativeSessionListeners, dispatchNativePeerEvent } from './native-session-listeners.js'
@@ -310,11 +319,7 @@ export async function startNativeSubmissionControlServer(
           : item.reject(
             value.reason === 'provider-switch-unsupported' || value.reason === 'provider-switch-reconciliation-required'
               ? new NativeThreadSwitchError(value.reason)
-              : item.taskCreation && value.reason === 'native-source-thread-not-loaded'
-              ? Object.assign(new Error('Native source thread not loaded'), {
-                code: 'NATIVE_TASK_SOURCE_THREAD_NOT_LOADED',
-              })
-              : new Error('Native switch rejected'),
+              : nativeControlRejectionError(value.reason, item.taskCreation),
           )
         return
       }

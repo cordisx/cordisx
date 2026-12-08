@@ -5,6 +5,7 @@ import type { NativeSubmissionController } from './native-submission-controller.
 import type { NativeModelProviderCatalogEntry } from './native-model-provider-catalog.js'
 import { delegatedTurnRefusal, SessionTurnControl } from './session-turn-control.js'
 import { SessionEventLog } from './session-event-log.js'
+import { BRIDGE_FAILURE_REASONS } from './native-control-validation.js'
 import { SessionOperationLedger } from './session-operation-ledger.js'
 import { sessionOperationStorage } from './session-operation-store.js'
 
@@ -37,6 +38,21 @@ const reads: Record<string, NativeBridgeMethod> = {
   turns: 'thread/turns/list',
   items: 'thread/items/list',
   goal: 'thread/goal/get',
+}
+
+function nativeEffectFailureReason(error: unknown): string {
+  const reason = error && typeof error === 'object' ? (error as { reason?: unknown }).reason : undefined
+  if (
+    typeof reason === 'string'
+    && (reason === 'provider-switch-unsupported' || reason === 'provider-switch-reconciliation-required'
+      || BRIDGE_FAILURE_REASONS.has(reason))
+  ) return reason
+  const message = error instanceof Error ? error.message : ''
+  if (message === 'Native switch timed out' || message === 'Native request timed out') return 'native-request-timeout'
+  if (message === 'Native intermediary unavailable' || message === 'Native intermediary disconnected') {
+    return 'native-intermediary-unavailable'
+  }
+  return 'native-session-operation-unavailable'
 }
 
 export function sessionNativeAuthority(
@@ -493,10 +509,10 @@ export class SessionNativeOperations {
         if (!completed) return { status: 'reconciliation-required', reason: 'provider-binding-unconfirmed' }
       }
       return { status: 'accepted', value }
-    } catch {
+    } catch (error) {
       const failure = {
         status: attempted ? 'reconciliation-required' : 'unavailable',
-        reason: 'native-session-operation-unavailable',
+        reason: nativeEffectFailureReason(error),
       }
       return attempted ? failure : beforeDispatch(failure)
     } finally {

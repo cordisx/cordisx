@@ -652,4 +652,40 @@ describe('unified native session operations', () => {
     expect(execution).toHaveBeenCalledOnce()
     f.events.close()
   })
+  it('preserves allowlisted native failure reasons instead of masking them as native-session-operation-unavailable', async () => {
+    const f = fixture()
+    const baseImpl = f.nativeRequest.getMockImplementation()!
+    for (
+      const [index, error, expectedReason] of [
+        [
+          1,
+          Object.assign(new Error('Native request rejected: thread-not-found'), { reason: 'thread-not-found' }),
+          'thread-not-found',
+        ],
+        [
+          2,
+          Object.assign(new Error('Native request rejected: execution-settings-changed'), {
+            reason: 'execution-settings-changed',
+          }),
+          'execution-settings-changed',
+        ],
+        [3, new Error('Native switch timed out'), 'native-request-timeout'],
+        [4, new Error('Native intermediary unavailable'), 'native-intermediary-unavailable'],
+        [5, new Error('unrecognized internal failure'), 'native-session-operation-unavailable'],
+      ] as const
+    ) {
+      f.nativeRequest.mockImplementation(async (method, params, overrides) => {
+        if (method === 'thread/resume') throw error
+        return await baseImpl(method, params, overrides)
+      })
+      const outcome = await f.suite.manage(
+        { runtime: 'codex', action: 'resume', sessionId: 'target', operationId: `resume-reason-${index}` },
+        'source',
+        async () => true,
+      )
+      expect(outcome).toMatchObject({ status: 'reconciliation-required', reason: expectedReason })
+    }
+    f.nativeRequest.mockImplementation(baseImpl)
+    f.events.close()
+  })
 })

@@ -89,8 +89,71 @@ describe('native insertion bridge', () => {
     expect(write.mock.calls[0]![1]).toEqual(
       rejected
         ? { id: 'request', ok: true, value: { cordisxSteerRejected: true } }
+        : nativeError
+        ? { id: 'request', ok: false, reason: 'native-rpc-rejected' }
         : { id: 'request', ok: false },
     )
+  })
+  it('surfaces allowlisted failure reasons instead of dropping bridge errors', async () => {
+    for (
+      const [error, expectedReason] of [
+        [
+          Object.assign(new Error('not found'), { nativeError: { code: -32600, message: 'thread not found: s1' } }),
+          'thread-not-found',
+        ],
+        [new Error('Execution settings changed before dispatch'), 'execution-settings-changed'],
+        [new Error('EXECUTION_STATE_UNCONFIRMED'), 'execution-state-unconfirmed'],
+        [new Error('Native request timed out'), 'native-request-timeout'],
+      ] as const
+    ) {
+      const write = vi.fn(async () => {})
+      const ports = {
+        object: (value: unknown) => value,
+        logicalWriteFence: { owns: () => true },
+        uncertainSwitches: new Map(),
+        configuredOverrides: (value: unknown) => value,
+        nativeCall: async () => {
+          throw error
+        },
+        write,
+        control: {},
+        stop: () => {},
+      }
+      expect(dispatchNativeBridgeRequest({
+        type: 'native-request',
+        id: 'request',
+        method: 'thread/resume',
+        params: { threadId: 's1' },
+      }, ports)).toBe(true)
+      await vi.waitFor(() => expect(write).toHaveBeenCalled())
+      expect(write.mock.calls[0]![1]).toEqual({ id: 'request', ok: false, reason: expectedReason })
+    }
+  })
+  it('clears uncertainSwitches after an acknowledged thread/resume over the bridge', async () => {
+    const write = vi.fn(async () => {})
+    const uncertainSwitches = new Map<string, unknown>([['session', undefined]])
+    const ports = {
+      object: (value: unknown) => value,
+      logicalWriteFence: { owns: () => true },
+      uncertainSwitches,
+      configuredOverrides: (value: unknown) => value,
+      nativeCall: async () => ({
+        thread: { id: 'session', status: { type: 'idle' } },
+        modelProvider: 'openai',
+        model: 'gpt-5',
+      }),
+      write,
+      control: {},
+      stop: () => {},
+    }
+    expect(dispatchNativeBridgeRequest({
+      type: 'native-request',
+      id: 'resume-reconcile',
+      method: 'thread/resume',
+      params: { threadId: 'session' },
+    }, ports)).toBe(true)
+    await vi.waitFor(() => expect(write).toHaveBeenCalled())
+    expect(uncertainSwitches.has('session')).toBe(false)
   })
   it('reports an unsupported optional session method without claiming a mutation occurred', async () => {
     const write = vi.fn(async () => {})

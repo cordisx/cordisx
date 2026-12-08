@@ -23,3 +23,32 @@ export function rejectionReason(error: unknown): string {
   }
   return error instanceof Error ? reasons[error.message] ?? 'protocol-validation' : 'protocol-validation'
 }
+
+export const BRIDGE_FAILURE_REASONS: ReadonlySet<string> = new Set([
+  'thread-not-found',
+  'no-active-turn',
+  'thread-recovery-in-progress',
+  'execution-state-unconfirmed',
+  'execution-settings-changed',
+  'execution-route-changed',
+  'execution-owner-unavailable',
+  'execution-context-unavailable',
+  'native-effect-uncertain',
+  'project-association-unconfirmed',
+  'project-execution-unconfirmed',
+  'project-roots-changed',
+  'native-request-timeout',
+  'native-rpc-rejected',
+])
+
+export function nativeControlRejectionError(reason: unknown, taskCreation?: boolean): Error {
+  if (taskCreation && reason === 'native-source-thread-not-loaded') {
+    return Object.assign(new Error('Native source thread not loaded'), {
+      code: 'NATIVE_TASK_SOURCE_THREAD_NOT_LOADED',
+    })
+  }
+  if (typeof reason === 'string' && BRIDGE_FAILURE_REASONS.has(reason)) {
+    return Object.assign(new Error(`Native request rejected: ${reason}`), { reason })
+  }
+  return new Error('Native switch rejected')
+}
