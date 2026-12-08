@@ -349,6 +349,18 @@ export type CordisXCertifiedPermissionProjection =
       readonly authority: 'cordisx.marketplace.codeowners/v1'
     }
   }
+  | Omit<CordisXCertifiedPermissionProjectionBase, 'reviewPolicy' | 'evidence' | 'feed'> & {
+    readonly $schema: typeof CORDISX_CERTIFIED_PERMISSION_PROJECTION_SCHEMA_V1
+    readonly schemaVersion: 1
+    readonly source: string
+    readonly reviewPolicy: Readonly<{ readonly id: 'cordisx-official-provenance'; readonly version: string }>
+    readonly evidence: Readonly<{ readonly kind: 'host-verified-official-provenance'; readonly reference: string }>
+    readonly feed: Readonly<{
+      readonly generatedAt: string
+      readonly root: 'https://cordisx.local/official-provenance'
+      readonly authority: 'cordisx.host.official-provenance/v1'
+    }>
+  }
   | CordisXCertifiedPermissionProjectionBase & {
     readonly $schema: typeof CORDISX_CERTIFIED_PERMISSION_PROJECTION_SCHEMA_V2
     readonly schemaVersion: 2

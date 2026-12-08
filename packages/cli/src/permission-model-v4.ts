@@ -149,20 +149,37 @@ export function normalizeCertifiedPermissionProjectionV1(
 ): CordisXCertifiedPermissionProjectionV1 | undefined {
   if (value === undefined || value === null || typeof value !== 'object' || Array.isArray(value)) return undefined
   const input = value as Record<string, unknown>
+  const inputFeed = input.feed !== null && typeof input.feed === 'object' && !Array.isArray(input.feed)
+    ? input.feed as Record<string, unknown>
+    : undefined
   const profile = input.schemaVersion === 1 && input.$schema === CORDISX_CERTIFIED_PERMISSION_PROJECTION_SCHEMA_V1
-    ? {
-      schema: CORDISX_CERTIFIED_PERMISSION_PROJECTION_SCHEMA_V1,
-      version: 1 as const,
-      authority: 'cordisx.marketplace.codeowners/v1' as const,
-      evidence: /^https:\/\/github\.com\/cordisx\/marketplace\/(?:pull\/[1-9][0-9]*|commit\/[a-f0-9]{40})$/u,
-    }
-    : typeof __CORDISX_STANDALONE_PUBLIC_TRUST__ !== 'undefined' && __CORDISX_STANDALONE_PUBLIC_TRUST__
+    ? inputFeed?.authority === 'cordisx.host.official-provenance/v1'
+      ? {
+        schema: CORDISX_CERTIFIED_PERMISSION_PROJECTION_SCHEMA_V1,
+        version: 1 as const,
+        authority: 'cordisx.host.official-provenance/v1' as const,
+        policyId: 'cordisx-official-provenance' as const,
+        evidenceKind: 'host-verified-official-provenance' as const,
+        evidence:
+          /^https:\/\/cordisx\.local\/provenance\/(?:trusted-marketplace|owner-cli-archive|publisher-grant|bundled-official)\/[a-z0-9][a-z0-9._-]{0,95}$/u,
+      }
+      : {
+        schema: CORDISX_CERTIFIED_PERMISSION_PROJECTION_SCHEMA_V1,
+        version: 1 as const,
+        authority: 'cordisx.marketplace.codeowners/v1' as const,
+        policyId: 'cordisx-marketplace-review' as const,
+        evidenceKind: 'protected-marketplace-review' as const,
+        evidence: /^https:\/\/github\.com\/cordisx\/marketplace\/(?:pull\/[1-9][0-9]*|commit\/[a-f0-9]{40})$/u,
+      }
+    : (typeof __CORDISX_STANDALONE_PUBLIC_TRUST__ !== 'undefined' && __CORDISX_STANDALONE_PUBLIC_TRUST__)
     ? undefined
     : input.schemaVersion === 2 && input.$schema === CORDISX_CERTIFIED_PERMISSION_PROJECTION_SCHEMA_V2
     ? {
       schema: CORDISX_CERTIFIED_PERMISSION_PROJECTION_SCHEMA_V2,
       version: 2 as const,
       authority: 'byted.cordisx-marketplace.codeowners/v1' as const,
+      policyId: 'cordisx-marketplace-review' as const,
+      evidenceKind: 'protected-marketplace-review' as const,
       evidence:
         /^https:\/\/code\.byted\.org\/fe\/cordisx-marketplace\/(?:merge_requests\/[1-9][0-9]*|commit\/[a-f0-9]{40})$/u,
     }
@@ -217,8 +234,16 @@ export function normalizeCertifiedPermissionProjectionV1(
     || input.version !== artifact.version
     || input.integrity !== artifact.integrity
     || !isHttpsUri(source)
-    || (!(typeof __CORDISX_STANDALONE_PUBLIC_TRUST__ !== 'undefined' && __CORDISX_STANDALONE_PUBLIC_TRUST__)
-      && profile.version === 2 && source !== INTERNAL_MARKETPLACE_SOURCE)
+    || (profile.authority === 'cordisx.host.official-provenance/v1'
+      && !/^https:\/\/github\.com\/cordisx\/(?!\.\.?$)[A-Za-z0-9_.-]+$/u.test(source)
+      && (
+        (typeof __CORDISX_STANDALONE_PUBLIC_TRUST__ !== 'undefined' && __CORDISX_STANDALONE_PUBLIC_TRUST__)
+        || source !== INTERNAL_MARKETPLACE_SOURCE
+      ))
+    || (
+      !(typeof __CORDISX_STANDALONE_PUBLIC_TRUST__ !== 'undefined' && __CORDISX_STANDALONE_PUBLIC_TRUST__)
+      && profile.version === 2 && source !== INTERNAL_MARKETPLACE_SOURCE
+    )
     || typeof input.pluginId !== 'string' || !PROJECTION_LOCAL_ID.test(input.pluginId)
     || !isSemanticVersion(input.version)
     || typeof input.integrity !== 'string' || !FINGERPRINT.test(input.integrity)
@@ -252,11 +277,14 @@ export function normalizeCertifiedPermissionProjectionV1(
   if (
     reviewPolicy === undefined || evidence === undefined || feed === undefined
     || Object.keys(reviewPolicy).some(key => !['id', 'version'].includes(key))
-    || reviewPolicy.id !== 'cordisx-marketplace-review' || !isSemanticVersion(reviewPolicy.version)
+    || reviewPolicy.id !== profile.policyId || !isSemanticVersion(reviewPolicy.version)
     || Object.keys(evidence).some(key => !['kind', 'reference'].includes(key))
-    || evidence.kind !== 'protected-marketplace-review' || typeof evidence.reference !== 'string'
+    || evidence.kind !== profile.evidenceKind || typeof evidence.reference !== 'string'
     || evidence.reference.length > 2_048 || !isHttpsUri(evidence.reference)
     || !profile.evidence.test(evidence.reference)
+    || (profile.authority === 'cordisx.host.official-provenance/v1'
+      && (feed.root !== 'https://cordisx.local/official-provenance'
+        || !evidence.reference.endsWith(`/${input.pluginId as string}`)))
     || Object.keys(feed).some(key => !['generatedAt', 'root', 'authority'].includes(key))
     || dateTimeEpoch(feed.generatedAt) === undefined || !isHttpsUri(feed.root) || feed.root.includes('?')
     || feed.root.includes('#')
@@ -301,10 +329,10 @@ export function normalizeCertifiedPermissionProjectionV1(
     pluginId: input.pluginId as string,
     version: input.version as string,
     integrity: input.integrity as `sha256:${string}`,
-    reviewPolicy: { id: reviewPolicy.id as 'cordisx-marketplace-review', version: reviewPolicy.version as string },
+    reviewPolicy: { id: reviewPolicy.id as typeof profile.policyId, version: reviewPolicy.version as string },
     reviewedAt: input.reviewedAt as string,
     expiresAt: input.expiresAt as string,
-    evidence: { kind: evidence.kind as 'protected-marketplace-review', reference: evidence.reference as string },
+    evidence: { kind: evidence.kind as typeof profile.evidenceKind, reference: evidence.reference as string },
     feed: {
       generatedAt: feed.generatedAt as string,
       root: feed.root as string,

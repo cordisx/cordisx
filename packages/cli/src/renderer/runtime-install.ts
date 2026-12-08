@@ -8,6 +8,25 @@ import {
 } from './runtime-shared.js'
 import { start } from './runtime-start.js'
 import { prepareNativePermissionBootstrap } from './native-permission-bootstrap.js'
+import {
+  type CertifiedPermissionDocumentChannel,
+  createCertifiedPermissionDocumentChannel,
+} from './certified-permission-channel.js'
+
+function preopenCertifiedPermissionChannel(
+  metadata: CordisXRuntimeMetadata,
+): CertifiedPermissionDocumentChannel | undefined {
+  if (
+    metadata.certifiedPermissionChannelToken === undefined || metadata.generation === undefined
+    || typeof window === 'undefined' || window.top !== window
+  ) return undefined
+  return createCertifiedPermissionDocumentChannel({
+    token: metadata.certifiedPermissionChannelToken,
+    profileId: metadata.profileId,
+    runtimeGeneration: metadata.generation,
+    sink: { replaceCertifiedPermissionSnapshot() {}, clearCertifiedPermissionSnapshot() {} },
+  })
+}
 
 export function prepareCordisXViteReactRuntime(document: Document, externalStyles = false): () => void {
   const runtime = globalThis.__cordisxSharedReactRuntime ?? installSharedReactRuntime(document, { externalStyles })
@@ -107,16 +126,21 @@ export function installCordisX(
     metadata,
     async () => {
       await globalThis.__cordisxRuntime?.dispose()
-      const prepared = await prepareNativePermissionBootstrap(metadata, signal)
+      const preopenedChannel = options.certifiedPermissionChannel ?? preopenCertifiedPermissionChannel(metadata)
+      let handedOffChannel = false
+      const prepared = await prepareNativePermissionBootstrap(metadata, signal).catch(error => {
+        if (options.certifiedPermissionChannel === undefined) preopenedChannel?.dispose()
+        throw error
+      })
       try {
+        handedOffChannel = true
         return await start(plugins, prepared, internalBootstrap, {
           previousRuntimeDisposed: true,
           signal,
-          ...(options.certifiedPermissionChannel === undefined
-            ? {}
-            : { certifiedPermissionChannel: options.certifiedPermissionChannel }),
+          ...(preopenedChannel === undefined ? {} : { certifiedPermissionChannel: preopenedChannel }),
         })
       } catch (error) {
+        if (!handedOffChannel && options.certifiedPermissionChannel === undefined) preopenedChannel?.dispose()
         if (metadata.nativeOwnerPermissionReview) prepared.standalonePermissionSigner?.close()
         throw error
       }
@@ -137,9 +161,12 @@ export function installCordisXComposition(
     let disposeSharedReactRuntime: (() => void) | undefined
     let runtime: CordisXRuntimeHandle | undefined
     let prepared: CordisXRuntimeMetadata | undefined
+    let preopenedChannel: CertifiedPermissionDocumentChannel | undefined
+    let handedOffChannel = false
     try {
       await globalThis.__cordisxRuntime?.dispose()
       signal?.throwIfAborted()
+      preopenedChannel = preopenCertifiedPermissionChannel(metadata)
       prepared = await prepareNativePermissionBootstrap(metadata, signal)
       const preparedSharedReactRuntimeDisposer = prepareCordisXViteReactRuntime(
         document,
@@ -149,15 +176,18 @@ export function installCordisXComposition(
       const plugins = await loadPlugins()
       signal?.throwIfAborted()
       assertRequestedGeneration(metadata)
+      handedOffChannel = true
       runtime = await start(plugins, prepared, internalBootstrap, {
         previousRuntimeDisposed: true,
         disposePreparedSharedReactRuntime: preparedSharedReactRuntimeDisposer,
         signal,
+        ...(preopenedChannel === undefined ? {} : { certifiedPermissionChannel: preopenedChannel }),
       })
       signal?.throwIfAborted()
       publish()
       return runtime
     } catch (error) {
+      if (!handedOffChannel) preopenedChannel?.dispose()
       if (metadata.nativeOwnerPermissionReview) prepared?.standalonePermissionSigner?.close()
       try {
         retire()

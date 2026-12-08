@@ -13,6 +13,7 @@ import {
   marketplaceCertifiedProjectionSource,
 } from '../renderer/marketplace-trust.js'
 import { fetchMarketplaceFeed, type MarketplaceFetchResult } from './marketplace.js'
+import type { CordisXCertifiedPermissionProjectionV1 } from '../permission-contracts.js'
 
 export type { MarketplaceCertifiedPermissionProjectionV1 } from '../renderer/marketplace-trust.js'
 
@@ -44,9 +45,14 @@ export interface LauncherMarketplaceCertifiedSnapshot {
   readonly projections: readonly MarketplaceCertifiedPermissionProjectionV1[]
 }
 
+export interface CertifiedPermissionAuthoritySnapshot {
+  readonly revision: number
+  readonly projections: readonly (MarketplaceCertifiedPermissionProjectionV1 | CordisXCertifiedPermissionProjectionV1)[]
+}
+
 /** Read-only projection supplied by the authority that owns the selected profile. */
 export interface CertifiedPermissionSnapshotSource {
-  snapshot(): LauncherMarketplaceCertifiedSnapshot | Promise<LauncherMarketplaceCertifiedSnapshot>
+  snapshot(): CertifiedPermissionAuthoritySnapshot | Promise<CertifiedPermissionAuthoritySnapshot>
   subscribe(listener: (revision: number) => void): () => void
 }
 
@@ -280,6 +286,10 @@ function feedGeneratedAt(text: string): string | undefined {
   }
 }
 
+function compareCodeUnits(left: string, right: string): number {
+  return left < right ? -1 : left > right ? 1 : 0
+}
+
 function projectionsFromSources(
   sources: Readonly<Record<string, PersistedSourceState>>,
   now: number,
@@ -300,7 +310,7 @@ function projectionsFromSources(
     [...candidates.entries()]
       .filter(([, values]) => values.length === 1)
       .map(([, values]) => values[0] as MarketplaceCertifiedPermissionProjectionV1)
-      .sort((left, right) => identityKey(left).localeCompare(identityKey(right))),
+      .sort((left, right) => compareCodeUnits(identityKey(left), identityKey(right))),
   )
 }
 
@@ -435,6 +445,17 @@ export class LauncherMarketplaceCertifiedAuthority {
       revision: this.state.revision,
       projections: Object.freeze(this.projections.filter(projection => Date.parse(projection.expiresAt) > now)),
     })
+  }
+
+  /** Verified enabled feed texts retained in private Host state, without triggering remote fetches. */
+  enabledFeedTexts(): readonly Readonly<{ root: string; generatedAt: string; feedText: string }>[] {
+    return Object.freeze(
+      Object.entries(this.state.sources).flatMap(([root, source]) =>
+        source.enabled && source.feedText !== undefined && source.generatedAt !== undefined
+          ? [Object.freeze({ root, generatedAt: source.generatedAt, feedText: source.feedText })]
+          : []
+      ),
+    )
   }
 
   /** Revision-only invalidation. Consumers re-read snapshot()/lookup(); no payload is retained. */

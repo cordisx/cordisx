@@ -7,6 +7,7 @@ import {
   webContinuationAccess,
   webContinuationPrincipal,
 } from './service-reviewed-continuation.js'
+import type { CoordinatorOptions } from '../launcher/plugin-lifecycle-model.js'
 import type { ManagerRendererChannelContext } from './manager-renderer-sessions.js'
 import type { ServiceRendererBootstrap } from './service-renderer-bootstrap.js'
 import type { ServiceRendererDocuments } from './service-renderer-documents.js'
@@ -19,6 +20,7 @@ export function prepareContinuationObservation(
     readonly documents: ServiceRendererDocuments
     readonly bootstrap: ServiceRendererBootstrap
     readonly platform: ServiceWebContinuationPlatform
+    readonly certifiedPermissionForArtifact?: CoordinatorOptions['certifiedPermissionForArtifact']
   },
   context: ManagerRendererChannelContext,
   operation: unknown,

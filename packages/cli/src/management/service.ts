@@ -13,6 +13,11 @@ import {
 } from '../plugin-lifecycle-contracts.js'
 import { PluginActivationStore } from '../launcher/plugin-activation.js'
 import { PluginLifecycleCoordinator } from '../launcher/plugin-lifecycle.js'
+import {
+  OfficialPluginProvenanceAuthority,
+  recordOfficialOwnerArchiveReceipt,
+} from '../launcher/official-plugin-provenance.js'
+import type { CordisXCertifiedPermissionProjectionV1 } from '../permission-contracts.js'
 import { acquireProfileRuntimeOwner, ProfileRuntimeOwnerBusyError } from '../launcher/profile-runtime-owner.js'
 import {
   allowedDecision,
@@ -228,6 +233,7 @@ export async function openPluginManagementService(
   ])
   const runtimeGeneration = options.lifecycle?.runtimeGeneration ?? inactiveRuntimeGeneration
   let inactiveCoordinator: PluginLifecycleCoordinator | undefined
+  let inactiveProvenance: OfficialPluginProvenanceAuthority | undefined
   const coordinator = async (): Promise<PluginLifecycleCoordinator> => {
     if (options.lifecycle !== undefined) return options.lifecycle.coordinator
     if (inactiveCoordinator !== undefined) return inactiveCoordinator
@@ -241,6 +247,15 @@ export async function openPluginManagementService(
         return []
       }
     }
+    inactiveProvenance = await OfficialPluginProvenanceAuthority.open({
+      homeDir,
+      configPath: options.configPath,
+      profileId: options.profileId,
+      watchConfig: false,
+      ...(options.offlineArchive === undefined
+        ? {}
+        : { fetcher: async url => ({ url, status: 503, text: '' }) }),
+    }).catch(() => undefined)
     inactiveCoordinator = new PluginLifecycleCoordinator({
       homeDir,
       profileId: options.profileId,
@@ -248,6 +263,12 @@ export async function openPluginManagementService(
       permissionPolicies: await permissionPolicies(),
       loadPermissionPolicies: permissionPolicies,
       runtime: new InactivePluginLifecycleRuntime(),
+      ...(inactiveProvenance === undefined ? {} : {
+        certifiedPermissionForArtifact: async artifact =>
+          (await inactiveProvenance!.lookupCurrent(artifact).catch(() => undefined))?.projection as
+            | CordisXCertifiedPermissionProjectionV1
+            | undefined,
+      }),
     })
     return inactiveCoordinator
   }
@@ -650,6 +671,17 @@ export async function openPluginManagementService(
     const localArchive = planned.request.kind === 'plugin-plan-archive'
       ? await stageArchiveForPlan(options.lifecycle ? undefined : options.offlineArchive, planned.request, before)
       : undefined
+    if (localArchive?.artifactIntegrity && localArchive.manifest.canonicalSource) {
+      await recordOfficialOwnerArchiveReceipt({
+        homeDir,
+        profileId: options.profileId,
+        pluginId: localArchive.manifest.id,
+        canonicalSource: localArchive.manifest.canonicalSource,
+        version: localArchive.manifest.version,
+        digest: localArchive.digest,
+        integrity: localArchive.artifactIntegrity,
+      })
+    }
     if (options.lifecycle === undefined) await initialStore.bindRuntimeGeneration()
     let lifecycle: CordisXPluginLifecycleResultV1
     try {
@@ -836,6 +868,7 @@ export async function openPluginManagementService(
       poller = undefined
       listeners.clear()
       executionPlans.clear()
+      void inactiveProvenance?.dispose()
     },
   }
 }

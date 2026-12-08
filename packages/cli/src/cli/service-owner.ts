@@ -43,8 +43,7 @@ import { createServiceTerminalProvider } from '../launcher/service-terminal-prov
 import { serviceRuntimeSources } from './service-runtime-sources.js'
 import { reserveManagedServiceClients } from '../launcher/managed-service-client-reservation.js'
 import { createHeadlessCodexOperations } from '../launcher/headless-codex-operations.js'
-import { LauncherMarketplaceCertifiedAuthority } from '../launcher/marketplace-certified-authority.js'
-import type { CordisXCertifiedPermissionProjectionV1 } from '../permission-contracts.js'
+import { OfficialPluginProvenanceAuthority } from '../launcher/official-plugin-provenance.js'
 import { createProductionManagedServiceLifecycle } from './production-managed-services.js'
 import { openProductionPluginManagementComposition } from './production-plugin-management.js'
 import { createManagerChannelCredentials } from './manager-channel-credentials-composition.js'
@@ -125,12 +124,9 @@ export async function runServiceOwner(runtime: CordisXCliRuntime): Promise<void>
       let serviceManager: Awaited<ReturnType<typeof startServiceManager>> | undefined
       let webDevelopmentOwner: WebDevelopmentGeneration | undefined
       let releaseRuntimeOwner: (() => Promise<void>) | undefined
-      let certified: LauncherMarketplaceCertifiedAuthority | undefined
+      let certified: OfficialPluginProvenanceAuthority | undefined
       const certifiedPermissionForArtifact: NonNullable<CoordinatorOptions['certifiedPermissionForArtifact']> =
-        async artifact =>
-          (await certified?.lookup(artifact).catch(() => undefined))?.projection as
-            | CordisXCertifiedPermissionProjectionV1
-            | undefined
+        async artifact => (await certified?.lookupCurrent(artifact).catch(() => undefined))?.projection
       let rendererLifecycle: ServiceRendererLifecycle | undefined
       let rendererParticipants: ServiceRendererParticipants | undefined
       let nativeAdapters: OwnerAdapterSessions | undefined
@@ -174,6 +170,8 @@ export async function runServiceOwner(runtime: CordisXCliRuntime): Promise<void>
           throw new Error('invalid CordisX Web setting')
         }
         releaseRuntimeOwner = await acquireProfileRuntimeOwner(homeDir, profileId)
+        const protectProfileInputs = process.platform === 'darwin' || process.platform === 'linux'
+        const serviceOwnerBundledChannel = protectProfileInputs && releaseRuntimeOwner !== undefined
         const loadPolicies = async () => await loadServicePermissionPolicies(configPath, profileId)
         const decisionJournal = new PermissionDecisionJournal({ homeDir, profileId })
         const permissionHistory = createOwnerAdapterPermissionHistory({
@@ -253,7 +251,7 @@ export async function runServiceOwner(runtime: CordisXCliRuntime): Promise<void>
           ...(managerConsoleOrigins === undefined ? {} : { browserConsoleOrigins: managerConsoleOrigins }),
           runtime: services,
         })
-        certified = await LauncherMarketplaceCertifiedAuthority.open({ homeDir, configPath, profileId })
+        certified = await OfficialPluginProvenanceAuthority.open({ homeDir, configPath, profileId })
           .catch(() => undefined)
         const coordinatorRuntime = new ServiceOwnerLifecycleRuntime({
           runtime: services,
@@ -446,9 +444,7 @@ export async function runServiceOwner(runtime: CordisXCliRuntime): Promise<void>
             loadPolicies,
             journal: decisionJournal,
             proof: nativePermissionProof,
-            ...(certified === undefined ? {} : {
-              certifiedPermissionForArtifact,
-            }),
+            ...(certified === undefined ? {} : { certifiedPermissionForArtifact }),
             configured: () =>
               ownerConfigured === undefined ? undefined : { config: ownerConfigured, signal: lifetime.signal },
             runtime: () => {
@@ -457,7 +453,11 @@ export async function runServiceOwner(runtime: CordisXCliRuntime): Promise<void>
               return { bootstrap: rendererBootstrap, consumers: rendererPermissionConsumers, fence }
             },
           })
-          const configured = await loadConfig(configPath, { profileId, projectRoot: homeDir })
+          const configured = await loadConfig(configPath, {
+            profileId,
+            projectRoot: homeDir,
+            serviceOwnerBundledChannel,
+          })
           ownerConfigured = configured
           const documents = createOwnerAdapterDocuments({
             homeDir,
@@ -579,8 +579,6 @@ export async function runServiceOwner(runtime: CordisXCliRuntime): Promise<void>
         })
         lifetime.signal.removeEventListener('abort', stopServices)
         lifetime.signal.throwIfAborted()
-        const protectProfileInputs = process.platform === 'darwin' || process.platform === 'linux'
-        const serviceOwnerBundledChannel = protectProfileInputs && releaseRuntimeOwner !== undefined
         if (appId === 'codex') {
           const userHome = environment.HOME || os.homedir()
           channel = await startHeadlessService({
@@ -811,6 +809,7 @@ export async function runServiceOwner(runtime: CordisXCliRuntime): Promise<void>
                   profileId,
                   bootstrap: rendererBootstrap,
                   platform: channel.platform,
+                  ...(certified === undefined ? {} : { certifiedPermissionForArtifact }),
                 })(action, context, current)
               },
               channelTasks: () => channel?.channelTasks,

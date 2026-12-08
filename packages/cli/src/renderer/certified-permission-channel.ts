@@ -10,7 +10,7 @@ const TOKEN = /^[a-f0-9]{64}$/u
 const EPOCH = /^[A-Za-z0-9_-]{16,128}$/u
 const MAX_ENVELOPE_BYTES = 512 * 1024
 const MAX_PROJECTIONS = 1024
-const INITIAL_HANDSHAKE_TIMEOUT_MS = 5_000
+const INITIAL_HANDSHAKE_TIMEOUT_MS = 30_000
 const HEARTBEAT_TIMEOUT_MS = 15_000
 
 interface CertifiedPermissionSnapshotV1 {

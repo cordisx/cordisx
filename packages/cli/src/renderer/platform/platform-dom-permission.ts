@@ -70,6 +70,11 @@ export abstract class PlatformDomPermissionBroker extends PlatformCertifiedWebBr
     })
     this.registrations.set(key, next)
     this.scheduleDomCertificationExpiry(key, next)
+    if (normalized !== undefined) {
+      this.pendingDomReviews.delete(
+        this.domPendingReviewKey(registration.identity, registration.generation.moduleGeneration),
+      )
+    }
     this.clearCertifiedDomLeases(registration)
     this.clearCertifiedHostDomLeases(registration)
     this.retireCertifiedAgentRuntimeLeases(registration)
