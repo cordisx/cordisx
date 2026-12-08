@@ -57,6 +57,7 @@ import { ServiceRendererDocuments } from './service-renderer-documents.js'
 import {
   prepareServiceRendererDevelopment,
   projectServiceDevelopmentOverlay,
+  resolveServiceDevelopmentCandidate,
   selectedRendererPluginIds,
   selectServiceDevelopment,
 } from './service-renderer-development-prepare.js'
@@ -504,7 +505,7 @@ export class ServiceRendererBootstrap extends ServiceRendererRuntime {
         // independently checked before their graph can join this projection.
         const activeConfigured = config.plugins.filter(plugin => plugin.enabled)
         const channelPlugin = activeConfigured.find(plugin => plugin.id === 'channel')
-        const development = this.input.webDevelopment
+        const development = resolveServiceDevelopmentCandidate(this.input.webDevelopment)
         const { original: developmentOriginal, configured: configuredPlugins } = selectServiceDevelopment(
           snapshot,
           activeConfigured,
@@ -703,7 +704,7 @@ export class ServiceRendererBootstrap extends ServiceRendererRuntime {
           policies: entry.policies,
         })
         const development = entry.developmentPlugin
-        const developmentGraph = development && byPlugin.get(this.input.webDevelopment!.candidate.build.id)
+        const developmentGraph = development && byPlugin.get(development.pluginId)
         if (development && !developmentGraph) throw new Error('renderer-bootstrap-graphs-invalid')
         const developmentPlugin = development
           ? await development.project(context, developmentGraph!, managerOrigin, entry.policies)

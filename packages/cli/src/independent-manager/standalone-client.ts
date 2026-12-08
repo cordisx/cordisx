@@ -150,10 +150,12 @@ function verifyInitialGraphs(
  */
 export function startStandaloneManager(input: {
   readonly window: Window
+  readonly freshBundleGeneration?: boolean
   readonly onUnavailable?: (
     reason?:
       | 'result-unknown'
       | 'refresh'
+      | 'dev-reload'
       | 'insecure-context'
       | 'open-refused'
       | 'open-interrupted'
@@ -461,7 +463,7 @@ export function startStandaloneManager(input: {
     return closing
   }
   const fail = (
-    reason?: 'result-unknown' | 'insecure-context',
+    reason?: 'result-unknown' | 'insecure-context' | 'dev-reload',
     interruptedTransport = false,
     openUnavailable = false,
     startupTransport?: 'open' | 'bootstrap' | 'resume',
@@ -501,7 +503,7 @@ export function startStandaloneManager(input: {
             : retryableResumeTransport
             ? 'resume-interrupted'
             : refresh
-            ? 'refresh'
+            ? (reason === 'dev-reload' ? 'dev-reload' : 'refresh')
             : undefined,
         )
       } catch { /* presentation cannot keep an invalid session alive */ }
@@ -529,7 +531,7 @@ export function startStandaloneManager(input: {
     void close(event.isTrusted && canPreserveResume())
   }
   const onControllerChange = () => {
-    if (watchWorker) fail()
+    if (watchWorker) fail(undefined, true)
   }
   browser.addEventListener('beforeunload', onBeforeUnload)
   browser.addEventListener('pagehide', onPageHide, { once: true })
@@ -748,7 +750,12 @@ export function startStandaloneManager(input: {
         onSessionLost: fail,
       })
       const importBundle = input.importBundle ?? (async (path: string) => await import(/* @vite-ignore */ path))
-      const composition = await bounded(importBundle(bundleUrl), lifetime.signal, bootMilliseconds)
+      const bundleTarget = input.freshBundleGeneration && resourceAuth.supportsBundleGeneration?.() === true
+        ? `${bundleUrl}#cxg-${
+          Array.from(browser.crypto.getRandomValues(new Uint8Array(16)), b => b.toString(16).padStart(2, '0')).join('')
+        }`
+        : bundleUrl
+      const composition = await bounded(importBundle(bundleTarget), lifetime.signal, bootMilliseconds)
       if (typeof composition?.startStandaloneManagerComposition !== 'function' || !await isSessionCurrent() || closed) {
         throw new Error('manager-owner-unavailable')
       }
@@ -926,7 +933,7 @@ export function startStandaloneManager(input: {
             signal: lifetime.signal,
           })
         },
-        reload: () => fail(undefined, true),
+        reload: () => fail(resourceAuth?.supportsBundleGeneration?.() === true ? 'dev-reload' : undefined, true),
       })
       return true
     } catch (error) {

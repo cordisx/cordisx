@@ -615,6 +615,10 @@ export const createRuntimeDispose = async (runtimeScope: RuntimeClosureScope): P
   runtimeScope.extensionContributionProjectionSites.clear()
   if (globalThis.__cordisxRuntime === runtimeScope.handle()!) {
     globalThis.__cordisxRuntime = undefined
+    if (globalThis.__cordisxBootGeneration === runtimeScope.metadata()!.generation) {
+      globalThis.__cordisxBoot = undefined
+      globalThis.__cordisxBootGeneration = undefined
+    }
   }
   document.documentElement.removeAttribute('data-cordisx-ready')
 }

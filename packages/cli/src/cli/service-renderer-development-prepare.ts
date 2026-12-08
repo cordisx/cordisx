@@ -5,6 +5,16 @@ import { loadServiceConfiguredArchive, loadServiceRendererInitialPackage } from 
 import { ServiceRendererDevelopmentPlugin } from './service-renderer-development-plugin.js'
 import type { ServiceRendererSnapshot } from './service-renderer-bootstrap-state.js'
 
+export function resolveServiceDevelopmentCandidate(
+  development:
+    | { readonly owner: WebDevelopmentGeneration; readonly candidate?: WebDevelopmentCandidate }
+    | undefined,
+): { readonly owner: WebDevelopmentGeneration; readonly candidate: WebDevelopmentCandidate } | undefined {
+  if (!development) return undefined
+  const candidate = development.owner.currentCandidate() ?? development.candidate
+  return candidate ? { owner: development.owner, candidate } : undefined
+}
+
 export function selectServiceDevelopment(
   snapshot: ServiceRendererSnapshot,
   configured: readonly CordisXConfigPlugin[],

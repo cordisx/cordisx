@@ -11,6 +11,8 @@ export interface ManagerResourceAuthClient {
   start(): Promise<boolean>
   /** Read the binding; undefined means the worker did not give a valid answer. */
   isBound(): Promise<boolean | undefined>
+  /** True only when the active controlling worker confirmed #cxg-<32hex> bundle generation support. */
+  supportsBundleGeneration?(): boolean
   /** Rebind after worker memory is lost, only after rechecking the server session. */
   recover(): Promise<boolean>
   /** Erase the local token and abort worker requests; the caller must also revoke server authority. */
@@ -64,7 +66,7 @@ async function send(
     readonly sequence: number
     readonly kind: 'unbind'
   } | { readonly version: 1; readonly kind: 'check' },
-): Promise<boolean> {
+): Promise<{ readonly ok: boolean; readonly bundleGeneration: boolean }> {
   const worker = await currentController(container, expectedUrl)
   const channel = new MessageChannel()
   return await new Promise((resolve, reject) => {
@@ -79,7 +81,7 @@ async function send(
         reject(new Error('manager-resource-worker-unavailable'))
         return
       }
-      resolve(event.data.ok)
+      resolve({ ok: event.data.ok, bundleGeneration: event.data.bundleGeneration === true })
     }
     try {
       worker.postMessage(message, [channel.port2])
@@ -115,6 +117,7 @@ export function createManagerResourceAuthClient(input: {
   const expectedUrl = new URL(script, origin.origin).href
   let token: string | undefined = input.sessionToken
   let disposed = false
+  let bundleGenerationSupported = false
   const nextSequence = () => {
     const sequence = documentSequences.get(input.window) ?? 0
     if (sequence >= Number.MAX_SAFE_INTEGER) throw new Error('manager-resource-session-exhausted')
@@ -125,8 +128,8 @@ export function createManagerResourceAuthClient(input: {
   const bind = async (): Promise<boolean> => {
     try {
       if (disposed || !container || !await input.isSessionCurrent() || disposed || !token) return false
-      const accepted = await send(container, expectedUrl, { version: 1, kind: 'bind', token, sequence: nextSequence() })
-      return !disposed && accepted
+      const reply = await send(container, expectedUrl, { version: 1, kind: 'bind', token, sequence: nextSequence() })
+      return !disposed && reply.ok
     } catch {
       return false
     }
@@ -155,11 +158,15 @@ export function createManagerResourceAuthClient(input: {
     async isBound(): Promise<boolean | undefined> {
       if (disposed || !container) return undefined
       try {
-        const bound = await send(container, expectedUrl, { version: 1, kind: 'check' })
-        return disposed ? undefined : bound
+        const reply = await send(container, expectedUrl, { version: 1, kind: 'check' })
+        if (reply.bundleGeneration) bundleGenerationSupported = true
+        return disposed ? undefined : reply.ok
       } catch {
         return undefined
       }
+    },
+    supportsBundleGeneration(): boolean {
+      return !disposed && bundleGenerationSupported
     },
     async recover(): Promise<boolean> {
       return await bind()
@@ -170,7 +177,8 @@ export function createManagerResourceAuthClient(input: {
       token = undefined
       if (!container) return false
       try {
-        return await send(container, expectedUrl, { version: 1, kind: 'unbind', sequence: nextSequence() })
+        const reply = await send(container, expectedUrl, { version: 1, kind: 'unbind', sequence: nextSequence() })
+        return reply.ok
       } catch {
         return false
       }

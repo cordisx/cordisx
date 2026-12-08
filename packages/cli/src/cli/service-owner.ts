@@ -6,7 +6,7 @@ import { loadHomeConfig } from '../config/home-config.js'
 import { loadServicePermissionPolicies } from '../launcher/permission-rpc.js'
 import { loadConfig } from '../launcher/config.js'
 import type { WebDevelopmentGeneration } from '../launcher/web-development-generation.js'
-import { prepareOwnerWebDevelopment } from './service-web-development-launch.js'
+import { ownerWebDevelopmentSource, prepareOwnerWebDevelopment } from './service-web-development-launch.js'
 import { mergeHomeEnvironment } from '../config/home-config-environment.js'
 import { diagnostic, diagnosticError, diagnosticId, withDiagnostics } from '../diagnostics/context.js'
 import { journalDirectory, SendJournal } from '../diagnostics/send-journal.js'
@@ -917,6 +917,7 @@ export async function runServiceOwner(runtime: CordisXCliRuntime): Promise<void>
           appId,
           generation,
           environment,
+          development: ownerWebDevelopmentSource(webDevelopmentOwner),
           onUnavailable: () => {
             webUnavailable = true
             if (serviceReady) retireUnavailableWeb()
