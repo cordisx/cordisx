@@ -249,7 +249,7 @@ it('does not infer an unknown authority from a request that matches an older sav
   }
 })
 
-it('does not pin a later request while the previous dispatch outcome is unknown', async () => {
+it('allows a later explicit request to pin and reconcile after a previous dispatch outcome is unknown', async () => {
   const preferences = await fixture()
   try {
     await preferences.set('local', 'synthetic', { execution: 'full-access', approval: 'never' }, 0)
@@ -257,9 +257,19 @@ it('does not pin a later request while the previous dispatch outcome is unknown'
     const first = await preferences.prepare('turn/start', params)
     expect(await preferences.pinQueueDispatch(first.captureId!)).toBe(true)
     await preferences.uncertain(first.captureId!)
+    expect(preferences.read('local', 'synthetic')).toMatchObject({
+      application: 'unknown',
+      code: 'NATIVE_EFFECT_UNCERTAIN',
+    })
     const later = await preferences.prepare('turn/start', params)
-    expect(await preferences.pinQueueDispatch(later.captureId!)).toBe(false)
-    await preferences.abandon(later.captureId!)
+    expect(await preferences.pinQueueDispatch(later.captureId!)).toBe(true)
+    await preferences.complete(later.captureId!, true, {
+      turn: { id: 'later-turn' },
+      sandbox: { type: 'dangerFullAccess' },
+      approvalPolicy: 'never',
+    })
+    expect(preferences.read('local', 'synthetic')?.code).toBeUndefined()
+    expect(preferences.read('local', 'synthetic')).toMatchObject({ application: 'applied' })
   } finally {
     await preferences.close()
   }

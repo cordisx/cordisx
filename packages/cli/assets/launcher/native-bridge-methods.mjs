@@ -129,7 +129,15 @@ export function dispatchNativeBridgeRequest(message, ports) {
   const result = message.type === 'native-delegated-turn'
     ? authorizeDelegatedTurn(message, ports, dispatch)
     : dispatch()
-  void result.then(value => write(control, { id: message.id, ok: true, value }))
+  void result.then(value => {
+    if (
+      message.method === 'thread/resume' && uncertainSwitches.has(params.threadId)
+      && value?.thread?.id === params.threadId && value.thread.status?.type === 'idle'
+      && typeof value.modelProvider === 'string' && typeof value.model === 'string'
+      && (value.modelProvider === 'openai' || overrides !== undefined)
+    ) uncertainSwitches.delete(params.threadId)
+    return write(control, { id: message.id, ok: true, value })
+  })
     .catch(error => {
       const native = error?.nativeError
       const expected = params.expectedTurnId
@@ -140,16 +148,49 @@ export function dispatchNativeBridgeRequest(message, ports) {
             'expected active turn id ' + String.fromCharCode(96) + expected
               + String.fromCharCode(96) + ' but found ',
           ))
+      const reason = nativeBridgeFailureReason(error)
       return write(
         control,
         rejected
           ? { id: message.id, ok: true, value: { cordisxSteerRejected: true } }
           : native?.code === -32601 && OPTIONAL_SESSION_METHODS.has(message.method)
           ? { id: message.id, ok: true, value: { cordisxMethodUnavailable: true } }
+          : reason
+          ? { id: message.id, ok: false, reason }
           : { id: message.id, ok: false },
       ).catch(stop)
     })
   return true
+}
+
+function nativeBridgeFailureReason(error) {
+  const native = error?.nativeError
+  if (native?.code === -32600 && typeof native.message === 'string') {
+    if (native.message.startsWith('thread not found:')) return 'thread-not-found'
+    if (native.message === 'no active turn to steer' || native.message.startsWith('no active turn')) {
+      return 'no-active-turn'
+    }
+  }
+  const code = typeof error?.code === 'string' ? error.code : undefined
+  const text = typeof error?.message === 'string' ? error.message : ''
+  if (code === 'EXECUTION_STATE_UNCONFIRMED_NOT_WRITTEN' || text === 'EXECUTION_STATE_UNCONFIRMED') {
+    return 'execution-state-unconfirmed'
+  }
+  if (code === 'EXECUTION_SETTINGS_NOT_WRITTEN' || text === 'Execution settings changed before dispatch') {
+    return 'execution-settings-changed'
+  }
+  if (code === 'NATIVE_ROUTE_CHANGED' || text === 'Execution route changed before dispatch') {
+    return 'execution-route-changed'
+  }
+  if (text === 'NATIVE_EFFECT_UNCERTAIN') return 'native-effect-uncertain'
+  if (text === 'PROJECT_ASSOCIATION_UNCONFIRMED') return 'project-association-unconfirmed'
+  if (text === 'PROJECT_EXECUTION_UNCONFIRMED') return 'project-execution-unconfirmed'
+  if (text === 'PROJECT_ROOTS_CHANGED') return 'project-roots-changed'
+  if (text === 'EXECUTION_OWNER_UNAVAILABLE') return 'execution-owner-unavailable'
+  if (text === 'EXECUTION_CONTEXT_UNAVAILABLE') return 'execution-context-unavailable'
+  if (text === 'Native request timed out') return 'native-request-timeout'
+  if (native && typeof native.code === 'number') return 'native-rpc-rejected'
+  return undefined
 }
 
 /** A source label is attribution. Admission comes from the same Host policy as the native composer. */

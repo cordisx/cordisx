@@ -40,12 +40,13 @@ test('restores the precise uncertain-effect fence after restart without blocking
   })
   try {
     expect(await service.call('project', { sessionId: 'chat' })).toMatchObject({ status: 'ok' })
+    // Implicit automatic project binding stays cautious while prior native effect is uncertain.
     expect(await service.bindCreatedProject('chat', 'p')).toBe(false)
-    expect(await service.call('project-set', { sessionId: 'chat', projectId: 'p', expectedRevision: 0 }))
-      .toMatchObject({ status: 'rejected', code: 'NATIVE_EFFECT_UNCERTAIN' })
-    expect(request.mock.calls.map(([method]) => method)).not.toContain('thread/resume')
-    expect(request.mock.calls.map(([method]) => method)).not.toContain('thread/settings/update')
     expect(preferences.read('local', 'chat')).toMatchObject({ application: 'unknown', code: 'NATIVE_EFFECT_UNCERTAIN' })
+    // Explicit user settings edits are NOT bricked across restarts and reconcile once observed.
+    expect(await service.call('fast-set', { sessionId: 'chat', fast: false, expectedRevision: 0 }))
+      .toMatchObject({ status: 'applied' })
+    expect(preferences.read('local', 'chat')?.code).toBeUndefined()
 
     await preferences.recordModelSelection('ordinary')
     expect(preferences.read('local', 'ordinary')).toMatchObject({ application: 'unknown' })

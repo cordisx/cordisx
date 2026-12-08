@@ -8,13 +8,41 @@ import { validNativeQueueTurn } from './native-queue-wire.mjs'
 
 const sha = value => createHash('sha256').update(value).digest('hex')
 const png = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10])
+const jpeg = Buffer.from([0xff, 0xd8, 0xff])
+const riff = Buffer.from('RIFF', 'ascii')
+const webp = Buffer.from('WEBP', 'ascii')
+const gif87a = Buffer.from('GIF87a', 'ascii')
+const gif89a = Buffer.from('GIF89a', 'ascii')
+const CLIPBOARD_IMAGE_FORMAT = {
+  png: { mime: 'image/png', valid: bytes => bytes.length >= png.length && bytes.subarray(0, png.length).equals(png) },
+  jpg: {
+    mime: 'image/jpeg',
+    valid: bytes => bytes.length >= jpeg.length && bytes.subarray(0, jpeg.length).equals(jpeg),
+  },
+  jpeg: {
+    mime: 'image/jpeg',
+    valid: bytes => bytes.length >= jpeg.length && bytes.subarray(0, jpeg.length).equals(jpeg),
+  },
+  webp: {
+    mime: 'image/webp',
+    valid: bytes => bytes.length >= 12 && bytes.subarray(0, 4).equals(riff) && bytes.subarray(8, 12).equals(webp),
+  },
+  gif: {
+    mime: 'image/gif',
+    valid: bytes => bytes.length >= 6 && (bytes.subarray(0, 6).equals(gif87a) || bytes.subarray(0, 6).equals(gif89a)),
+  },
+}
+const clipboardImageFormat = basename => {
+  const match = /^codex-clipboard-[a-fA-F0-9-]{16,64}\.(png|jpe?g|webp|gif)$/iu.exec(basename)
+  return match ? CLIPBOARD_IMAGE_FORMAT[match[1].toLowerCase()] : undefined
+}
 
-/** Freeze only Desktop-owned clipboard PNGs; a queue request never grants arbitrary filesystem reads. */
+/** Freeze only Desktop-owned clipboard images; a queue request never grants arbitrary filesystem reads. */
 export async function prepareCompactQueueImage(message, parsed, readThread) {
   const p = message.params, images = parsed.localImages
   const validPaths = images?.paths.every(file =>
     path.isAbsolute(file) && path.normalize(file) === file
-    && /^codex-clipboard-[a-fA-F0-9-]{16,64}\.png$/u.test(path.basename(file))
+    && clipboardImageFormat(path.basename(file)) !== undefined
   )
   const inherited = p.environments == null || Array.isArray(p.environments) && p.environments.length === 0
   const materializedCwd = !inherited && p.environments?.[0]?.cwd
@@ -73,6 +101,8 @@ async function freezeImages(paths) {
   let total = 0
   for (const file of paths) {
     const basename = path.basename(file)
+    const format = clipboardImageFormat(basename)
+    if (!format) return undefined
     if (await realpath(path.dirname(file)) !== temp) throw new Error('Queued image directory changed')
     // Open by basename under the verified directory, not the original ancestor chain.
     const handle = await open(
@@ -84,7 +114,7 @@ async function freezeImages(paths) {
       total += stat.size
       if (
         !stat.isFile() || stat.uid !== process.getuid() || stat.nlink !== 1 || (stat.mode & 0o022) !== 0
-        || stat.size < png.length || total > 18_000_000
+        || stat.size < 3 || total > 18_000_000
       ) return undefined
       const bytes = Buffer.alloc(stat.size)
       let offset = 0
@@ -93,9 +123,9 @@ async function freezeImages(paths) {
         if (!bytesRead) return undefined
         offset += bytesRead
       }
-      if ((await handle.stat()).size !== bytes.length || !bytes.subarray(0, png.length).equals(png)) return undefined
+      if ((await handle.stat()).size !== bytes.length || !format.valid(bytes)) return undefined
       digests.push([file, sha(bytes)])
-      input.push({ type: 'image', url: 'data:image/png;base64,' + bytes.toString('base64') })
+      input.push({ type: 'image', url: `data:${format.mime};base64,` + bytes.toString('base64') })
     } finally {
       await handle.close()
     }

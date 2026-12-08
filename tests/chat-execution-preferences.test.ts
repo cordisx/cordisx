@@ -29,20 +29,53 @@ describe('user-owned chat execution preferences', () => {
     services.push(reopened)
     expect(reopened.read('local', 'chat')).toMatchObject({ application: 'unknown', code: 'NATIVE_EFFECT_UNCERTAIN' })
   })
-  it('retains an uncertain effect across unrelated acknowledgements, observations, and settings edits', async () => {
+  it('keeps uncertain effect on unrelated empty ack, but self-heals on observe, explicit resume/send, and settings edit', async () => {
     const { service, file, configPath } = await fixture()
     const first = await service.prepare('turn/start', { threadId: 'chat' })
     const second = await service.prepare('turn/start', { threadId: 'chat' })
     await service.uncertain(first.captureId!)
+    // An unrelated concurrent ack prepared before uncertainty without native state must not falsely clear it.
     await service.complete(second.captureId!, true, { turn: { id: 'other-turn' } })
-    await service.observe('chat', { cwd: '/tmp', sandbox: { type: 'dangerFullAccess' } })
-    await expect(service.set('local', 'chat', { execution: 'full-access' }, 0)).rejects.toThrow(
-      'NATIVE_EFFECT_UNCERTAIN',
-    )
     expect(service.read('local', 'chat')).toMatchObject({ application: 'unknown', code: 'NATIVE_EFFECT_UNCERTAIN' })
     const reopened = await ChatExecutionPreferences.open({ file, configPath, appId: 'codex', profileId: 'default' })
     services.push(reopened)
     expect(reopened.read('local', 'chat')).toMatchObject({ application: 'unknown', code: 'NATIVE_EFFECT_UNCERTAIN' })
+
+    // Explicit thread/resume after restart is never bricked by NATIVE_EFFECT_UNCERTAIN and reconciles it.
+    const resumed = await reopened.prepare('thread/resume', { threadId: 'chat' })
+    expect(await reopened.pinQueueDispatch(resumed.captureId!)).toBe(true)
+    await reopened.complete(resumed.captureId!, true, {
+      thread: { id: 'chat', cwd: '/tmp', sandbox: { type: 'dangerFullAccess' } },
+    })
+    expect(reopened.read('local', 'chat')?.code).toBeUndefined()
+    expect(reopened.read('local', 'chat')).toMatchObject({ application: 'applied' })
+
+    // Authoritative native observation reconciles NATIVE_EFFECT_UNCERTAIN too.
+    const third = await reopened.prepare('turn/start', { threadId: 'chat' })
+    await reopened.uncertain(third.captureId!)
+    expect(reopened.read('local', 'chat')).toMatchObject({ application: 'unknown', code: 'NATIVE_EFFECT_UNCERTAIN' })
+    await reopened.observe('chat', { cwd: '/tmp', sandbox: { type: 'dangerFullAccess' } })
+    expect(reopened.read('local', 'chat')?.code).toBeUndefined()
+    expect(reopened.read('local', 'chat')).toMatchObject({ application: 'applied' })
+
+    // Explicit user settings edit supersedes NATIVE_EFFECT_UNCERTAIN instead of throwing.
+    const fourth = await reopened.prepare('turn/start', { threadId: 'chat' })
+    await reopened.uncertain(fourth.captureId!)
+    await expect(reopened.set('local', 'chat', { execution: 'full-access' }, 0)).resolves.toMatchObject({
+      revision: 1,
+      application: 'saved',
+      override: { execution: 'full-access' },
+    })
+    expect(reopened.read('local', 'chat')?.code).toBeUndefined()
+  })
+  it('allows plain thread/resume to load and observe state even when nativeObservationUnknown is set', async () => {
+    const { service } = await fixture()
+    await service.set('local', 'chat', { execution: 'full-access', approval: 'never' }, 0)
+    await service.invalidateObservation('chat', { sandboxPolicy: { type: 'readOnly' } })
+    await expect(service.prepare('turn/start', { threadId: 'chat' })).rejects.toThrow('EXECUTION_STATE_UNCONFIRMED')
+    const resumed = await service.prepare('thread/resume', { threadId: 'chat' })
+    expect(await service.pinQueueDispatch(resumed.captureId!)).toBe(true)
+    await service.abandon(resumed.captureId!)
   })
   it('records an uncertain effect even if a newer settings revision was saved first', async () => {
     const { service } = await fixture()

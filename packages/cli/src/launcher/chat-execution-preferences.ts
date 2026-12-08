@@ -6,13 +6,12 @@ import path from 'node:path'
 import { type CodexCreationSettings, parseCodexCreationSettings } from '../codex-creation-settings.js'
 import { loadHomeConfig, updateHomeConfigAtomic } from '../config/home-config.js'
 import { legacyNarrowNativeResume, nativeExplicitExecution } from './chat-execution-native-explicit.js'
-import { updateExecutionModelSelection, validateExecutionModelSelection } from './chat-execution-model-selection.js'
 import {
-  applyInvalidatedObservation,
-  applyNativeObservation,
-  collectNativeObservationFields,
-  hasExecutionTarget,
+  applyNativeObservationRecord,
+  collectObservationFields,
+  invalidateObservationRecord,
 } from './chat-execution-observation.js'
+import { updateExecutionModelSelection, validateExecutionModelSelection } from './chat-execution-model-selection.js'
 import {
   ChatExecutionDispatchJournal,
   markRecoveredExecution,
@@ -78,6 +77,8 @@ interface Document {
 const object = (value: unknown): Record<string, unknown> =>
   value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : {}
 const key = (hostId: string, threadId: string) => JSON.stringify([hostId, threadId])
+const hasExecutionTarget = (settings: ChatExecutionSettings) =>
+  Object.values(settings).some(value => value !== undefined && value !== 'inherit')
 /** Profile-owned chat preferences. No shared Codex database and no Channel binding is a settings owner. */
 export class ChatExecutionPreferences {
   private readonly dispatchJournal: ChatExecutionDispatchJournal
@@ -322,7 +323,6 @@ export class ChatExecutionPreferences {
       return await this.mutate(() => {
         const id = key(hostId, threadId)
         const current = this.records.records[id]
-        if (current?.code === 'NATIVE_EFFECT_UNCERTAIN') throw new Error('NATIVE_EFFECT_UNCERTAIN')
         if ((current?.revision ?? 0) !== expectedRevision) throw new Error('REVISION_CONFLICT')
         // Editing an existing chat never captures today's defaults retroactively.
         const next: ChatExecutionRecord = {
@@ -436,8 +436,12 @@ export class ChatExecutionPreferences {
       && !persisted.nativeObservationUnknown
       && persisted.code !== 'NATIVE_EFFECT_UNCERTAIN'
       && legacyNarrowNativeResume(persisted.override ?? {}, params)
+    const resumeMutatesExecution = method === 'thread/resume' && (
+      params.sandbox !== undefined || params.sandboxPolicy !== undefined
+      || params.approvalPolicy !== undefined || params.collaborationMode !== undefined
+    )
     if (
-      !legacyNarrow && ['turn/start', 'thread/resume'].includes(method) && current?.nativeObservationUnknown
+      !legacyNarrow && (method === 'turn/start' || resumeMutatesExecution) && current?.nativeObservationUnknown
       && (current.application === 'saved' || current.application === 'submitted'
         || current.application === 'unknown' && current.verifiedAppliedRevision !== current.revision)
     ) {
@@ -702,7 +706,6 @@ export class ChatExecutionPreferences {
         this.captures.get(captureId) !== capture || this.queueDispatchPins.has(threadId) && !alreadyPinned
         || this.observationFence.hasPending(threadId)
         || this.unconfirmedObservations.has(threadId)
-        || capture.record?.code === 'NATIVE_EFFECT_UNCERTAIN'
         || (this.materialObservationVersions.get(threadId) ?? 0) !== capture.observationVersion
         || !isDeepStrictEqual(this.readSnapshot('local', threadId, records), capture.record)
       ) return false
@@ -835,10 +838,14 @@ export class ChatExecutionPreferences {
           ? { ...record.capturedDefaults, ...record.pendingCreation }
           : capture.settings
         record.submittedSettings = requested
-        if (!unresolved && record.nativeObservationUnknown) {
+        const reconcilesUncertain = !unresolved
+          || capture.record?.code === 'NATIVE_EFFECT_UNCERTAIN'
+          || capture.method === 'thread/resume'
+          || Object.keys(fresh).length > 0
+        if (reconcilesUncertain && record.nativeObservationUnknown) {
           record.application = 'unknown'
           record.code = 'NATIVE_OBSERVATION_UNCONFIRMED'
-        } else if (!unresolved) {
+        } else if (reconcilesUncertain) {
           // A receipt cannot borrow missing dimensions from an older display snapshot.
           record.application = executionSettingsMatch(requested, fresh) ? 'applied' : 'submitted'
           if (record.application === 'applied') {
@@ -858,14 +865,14 @@ export class ChatExecutionPreferences {
   async invalidateObservation(threadId: string, value: unknown) {
     if (!identity(threadId)) return
     const native = object(value)
-    const fields = collectNativeObservationFields(native)
+    const fields = collectObservationFields(native)
     if (!fields.length) return
     const unlock = await lockChatExecutionThread(this.input.file, 'local', threadId)
     try {
       await this.mutate(() => {
         const record = this.records.records[key('local', threadId)]
         if (!record) return
-        applyInvalidatedObservation(record, native, fields)
+        invalidateObservationRecord(record, native, fields)
       })
     } finally {
       await unlock()
@@ -919,7 +926,7 @@ export class ChatExecutionPreferences {
         if (this.observationVersions.get(threadId) !== observation) return
         const record = this.records.records[key('local', threadId)]
         if (!record) return
-        unchanged = applyNativeObservation(record, native, confirmation)
+        unchanged = applyNativeObservationRecord(record, native, confirmation)
       })
       if (this.observationVersions.get(threadId) === observation && this.records.records[key('local', threadId)]) {
         const observed = this.observedNativeDimensions.get(threadId) ?? new Set<keyof ChatExecutionSettings>()

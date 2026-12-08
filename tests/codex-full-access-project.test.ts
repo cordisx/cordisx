@@ -109,9 +109,15 @@ test('persists an explicitly authorized full-access project and fences inconsist
       await restored.observe('chat', f.native())
       const uncertain = await f.preferences.prepare('turn/start', { threadId: 'chat' })
       await f.preferences.uncertain(uncertain.captureId!)
-      await expect(f.preferences.prepare('turn/start', { threadId: 'chat' })).rejects.toThrow(
-        'NATIVE_EFFECT_UNCERTAIN',
-      )
+      // Prior uncertain outcome does not brick a full-access project thread once live native readback matches.
+      const recovered = await f.preferences.prepare('turn/start', { threadId: 'chat' })
+      expect(recovered.params).toMatchObject({ sandboxPolicy: { type: 'dangerFullAccess' } })
+      expect(await f.preferences.pinQueueDispatch(recovered.captureId!)).toBe(true)
+      await f.preferences.complete(recovered.captureId!, true, {
+        turn: { id: 'recovered-turn' },
+        sandbox: { type: 'dangerFullAccess' },
+      })
+      expect(f.preferences.read('local', 'chat')?.code).toBeUndefined()
     } finally {
       await restored.close()
     }

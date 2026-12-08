@@ -151,7 +151,11 @@ it('holds only the affected thread while retrying the unknown-state write', asyn
     release.resolve()
     await pending
     await same
-    expect(f.prefs.read('local', 'synthetic-thread')).toMatchObject({ code: 'NATIVE_EFFECT_UNCERTAIN' })
+    expect(f.prefs.read('local', 'synthetic-thread')).toMatchObject({
+      revision: 1,
+      application: 'saved',
+      override: { execution: 'read-only' },
+    })
   } finally {
     release.resolve()
     await f.close()

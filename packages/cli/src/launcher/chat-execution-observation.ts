@@ -6,42 +6,47 @@ import {
 } from '../chat-execution-settings.js'
 import type { ChatExecutionRecord } from './chat-execution-preferences.js'
 
-type NativeObservationField = NonNullable<ChatExecutionRecord['nativeObservationFields']>[number]
+type ObservationField = NonNullable<ChatExecutionRecord['nativeObservationFields']>[number]
 
-const DIRECT_OBSERVATION_FIELDS = ['model', 'modelProvider', 'cwd', 'serviceTier', 'approvalsReviewer'] as const
-const SAFE_EQUIVALENT_OBSERVATION_FIELDS = new Set([
-  'sandboxPolicy',
-  'sandbox',
-  'approvalPolicy',
-  'effort',
-  'reasoningEffort',
-])
-
-const asRecord = (value: unknown): Record<string, unknown> =>
+const object = (value: unknown): Record<string, unknown> =>
   value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : {}
 
-export const hasExecutionTarget = (settings: ChatExecutionSettings) =>
+const hasExecutionTarget = (settings: ChatExecutionSettings) =>
   Object.values(settings).some(value => value !== undefined && value !== 'inherit')
 
-export function collectNativeObservationFields(native: Record<string, unknown>): NativeObservationField[] {
-  const fields: NativeObservationField[] = []
+const DIRECT_FIELDS = ['model', 'modelProvider', 'cwd', 'serviceTier', 'approvalsReviewer'] as const
+
+const EFFECTIVE_FIELDS = [
+  'model',
+  'modelProvider',
+  'cwd',
+  'approvalPolicy',
+  'approvalsReviewer',
+  'activePermissionProfile',
+  'serviceTier',
+] as const
+
+const SAFE_OBSERVATION_FIELDS = new Set(['sandboxPolicy', 'sandbox', 'approvalPolicy', 'effort', 'reasoningEffort'])
+
+export function collectObservationFields(native: Record<string, unknown>): ObservationField[] {
+  const fields: ObservationField[] = []
   if (native.sandboxPolicy != null || native.sandbox != null || native.activePermissionProfile != null) {
     fields.push('sandbox')
   }
   if (native.approvalPolicy != null) fields.push('approvalPolicy')
   if (native.effort != null || native.reasoningEffort != null) fields.push('reasoningEffort')
-  if (asRecord(native.collaborationMode).mode != null) fields.push('workMode')
-  for (const field of DIRECT_OBSERVATION_FIELDS) {
+  if (object(native.collaborationMode).mode != null) fields.push('workMode')
+  for (const field of DIRECT_FIELDS) {
     if (native[field] !== undefined) fields.push(field)
   }
   return fields
 }
 
-export function applyInvalidatedObservation(
+export function invalidateObservationRecord(
   record: ChatExecutionRecord,
   native: Record<string, unknown>,
-  fields: readonly NativeObservationField[],
-): void {
+  fields: readonly ObservationField[],
+) {
   record.nativeObservationUnknown = true
   record.nativeObservationFields = [...new Set([...(record.nativeObservationFields ?? []), ...fields])]
   const effective = { ...record.effective }
@@ -51,8 +56,8 @@ export function applyInvalidatedObservation(
   }
   if (native.approvalPolicy != null) delete effective.approvalPolicy
   if (native.effort != null || native.reasoningEffort != null) delete effective.reasoningEffort
-  if (asRecord(native.collaborationMode).mode != null) delete effective.workMode
-  for (const field of DIRECT_OBSERVATION_FIELDS) {
+  if (object(native.collaborationMode).mode != null) delete effective.workMode
+  for (const field of DIRECT_FIELDS) {
     if (native[field] !== undefined) delete effective[field]
   }
   if (record.modelSelection && (native.model !== undefined || native.modelProvider !== undefined)) {
@@ -63,19 +68,19 @@ export function applyInvalidatedObservation(
   if (record.code !== 'NATIVE_EFFECT_UNCERTAIN') record.code = 'NATIVE_OBSERVATION_UNCONFIRMED'
 }
 
-export function applyNativeObservation(
+/** Apply an authoritative native settings observation, reconciling prior uncertain state. */
+export function applyNativeObservationRecord(
   record: ChatExecutionRecord,
   native: Record<string, unknown>,
   confirmation: Record<string, unknown>,
 ): boolean {
   const before = structuredClone(record)
-  const observedFields = new Set(collectNativeObservationFields(native))
+  const observedFields = new Set(collectObservationFields(native))
   if (record.nativeObservationFields) {
     const observedEffort = native.reasoningEffort ?? native.effort
     if (
       record.nativeObservationFields.includes('reasoningEffort') && record.override?.effort !== undefined
       && typeof observedEffort === 'string' && /^[a-z][a-z0-9-]{0,31}$/u.test(observedEffort)
-      && record.code !== 'NATIVE_EFFECT_UNCERTAIN'
     ) {
       // The authenticated native observation replaces the stale saved
       // effort; it must not be replayed on the following send.
@@ -89,24 +94,14 @@ export function applyNativeObservation(
     }
   }
   const effective = { ...record.effective }
-  for (
-    const field of [
-      'model',
-      'modelProvider',
-      'cwd',
-      'approvalPolicy',
-      'approvalsReviewer',
-      'activePermissionProfile',
-      'serviceTier',
-    ]
-  ) {
+  for (const field of EFFECTIVE_FIELDS) {
     if (native[field] !== undefined) effective[field] = native[field]
   }
   if (native.sandboxPolicy !== undefined) effective.sandbox = native.sandboxPolicy
   if (native.sandbox !== undefined) effective.sandbox = native.sandbox
   if (native.effort !== undefined) effective.reasoningEffort = native.effort
   if (native.reasoningEffort !== undefined) effective.reasoningEffort = native.reasoningEffort
-  if (asRecord(native.collaborationMode).mode) effective.workMode = asRecord(native.collaborationMode).mode
+  if (object(native.collaborationMode).mode) effective.workMode = object(native.collaborationMode).mode
   record.effective = effective
   if (record.modelSelection && (native.model !== undefined || native.modelProvider !== undefined)) {
     if (typeof native.model === 'string' && typeof native.modelProvider === 'string') {
@@ -116,34 +111,33 @@ export function applyNativeObservation(
         native.model !== undefined && native.model !== record.modelSelection.model
         || native.modelProvider !== undefined && native.modelProvider !== record.modelSelection.providerId
       )
-    ) {
-      record.modelSelection = { status: 'unknown' }
-    }
+    ) record.modelSelection = { status: 'unknown' }
   }
   if (!record.override) {
     record.capturedDefaults = { ...record.capturedDefaults, ...observedExecutionSettings(effective) }
   }
+  const target = record.submittedSettings ?? { ...record.pendingCreation, ...record.override }
   if (
-    record.application !== 'saved' && record.code !== 'NATIVE_EFFECT_UNCERTAIN'
+    record.application !== 'saved'
     && !record.nativeObservationUnknown
-    && executionSettingsMatch(
-      record.submittedSettings ?? { ...record.pendingCreation, ...record.override },
-      confirmation,
-    )
+    && observedFields.size > 0
+    && executionSettingsMatch(target, confirmation)
   ) {
     record.application = 'applied'
     record.appliedRevision = record.revision
-    if (hasExecutionTarget(record.submittedSettings ?? { ...record.pendingCreation, ...record.override })) {
-      record.verifiedAppliedRevision = record.revision
-    }
+    if (hasExecutionTarget(target)) record.verifiedAppliedRevision = record.revision
+    delete record.code
+  } else if (
+    record.code === 'NATIVE_EFFECT_UNCERTAIN'
+    && !record.nativeObservationUnknown
+    && observedFields.size > 0
+  ) {
     delete record.code
   }
   // Only identical, execution-only observations are harmless. Unknown
   // fields and changes to model, provider, cwd or named profiles remain
   // material even when their display projection did not change.
   return Object.keys(native).length > 0
-    && Object.entries(native).every(([field, entry]) =>
-      entry === undefined || SAFE_EQUIVALENT_OBSERVATION_FIELDS.has(field)
-    )
+    && Object.entries(native).every(([field, entry]) => entry === undefined || SAFE_OBSERVATION_FIELDS.has(field))
     && isDeepStrictEqual(before, record)
 }

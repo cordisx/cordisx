@@ -500,16 +500,16 @@ test('does not verify or hand off a project while a native effect is uncertain',
   }
 })
 
-test('does not use the legacy project settings path after an uncertain native effect', async () => {
+test('keeps implicit project binding cautious after an uncertain native effect while allowing explicit project-set', async () => {
   const f = await fixture()
   try {
     const prepared = await f.preferences.prepare('turn/start', { threadId: 'chat' })
     await f.preferences.uncertain(prepared.captureId!)
     expect(await f.service.bindCreatedProject('chat', 'p')).toBe(false)
     expect(await f.service.call('project-set', { sessionId: 'chat', projectId: 'p', expectedRevision: 0 }))
-      .toMatchObject({ status: 'rejected', code: 'NATIVE_EFFECT_UNCERTAIN' })
-    expect(f.request.mock.calls.map(([method]) => method)).not.toContain('thread/settings/update')
-    expect(f.tool.mock.calls.some(([input]) => input.tool === 'move_thread_to_project')).toBe(false)
+      .toMatchObject({ status: 'applied' })
+    expect(f.request.mock.calls.map(([method]) => method)).toContain('thread/settings/update')
+    expect(f.tool.mock.calls.some(([input]) => input.tool === 'move_thread_to_project')).toBe(true)
   } finally {
     await f.service.close()
     await f.preferences.close()

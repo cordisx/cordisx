@@ -43,7 +43,7 @@ export async function attachedExecutionWithoutOwner(
     } else if (typeof params.threadId === 'string') {
       const current = preferences.read('local', params.threadId)
       if (
-        current?.code === 'NATIVE_EFFECT_UNCERTAIN' || hasSelection(current?.pendingCreation)
+        hasSelection(current?.pendingCreation)
         || current?.application !== 'applied' && hasSelection(current?.override)
       ) {
         throw new Error('EXECUTION_OWNER_UNAVAILABLE')

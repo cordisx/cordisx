@@ -520,3 +520,34 @@ it('fences an offline resume and rechecks the owner before the native write', as
     await rm(homeDir, { recursive: true, force: true })
   }
 })
+
+it('does not block fallback resume or turn when only NATIVE_EFFECT_UNCERTAIN is persisted without pending settings', async () => {
+  const homeDir = await mkdtemp(path.join(process.env.CORDISX_TEST_TEMP_ROOT ?? os.tmpdir(), 'cx-fallback-unbrick-'))
+  const configPath = path.join(homeDir, 'config.json')
+  await ensureHomeConfig(configPath)
+  const file = path.join(homeDir, 'apps', 'codex', 'profiles', 'default', 'chat-execution.json')
+  const preferences = await ChatExecutionPreferences.open({ file, configPath, appId: 'codex', profileId: 'default' })
+  try {
+    const first = await preferences.prepare('turn/start', { threadId: 'fixture' })
+    await preferences.uncertain(first.captureId!)
+    expect(preferences.read('local', 'fixture')).toMatchObject({
+      application: 'unknown',
+      code: 'NATIVE_EFFECT_UNCERTAIN',
+    })
+    await expect(
+      attachedExecutionWithoutOwner(
+        { homeDir, profileId: 'default' },
+        { type: 'execution-prepare', method: 'thread/resume', params: { threadId: 'fixture' } },
+      ),
+    ).resolves.toEqual({ fields: {} })
+    await expect(
+      attachedExecutionWithoutOwner(
+        { homeDir, profileId: 'default' },
+        { type: 'execution-prepare', method: 'turn/start', params: { threadId: 'fixture' } },
+      ),
+    ).resolves.toEqual({ fields: {} })
+  } finally {
+    await preferences.close()
+    await rm(homeDir, { recursive: true, force: true })
+  }
+})
