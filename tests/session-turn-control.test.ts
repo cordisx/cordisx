@@ -198,7 +198,8 @@ describe('session turn control', () => {
     const root = await mkdtemp(path.join(process.env.CORDISX_TEST_TEMP_ROOT ?? os.tmpdir(), 'cx-turn-persist-'))
     const storage = { root, namespace: 'turn-control' }
     const f = fixture()
-    const makeControl = () => new SessionTurnControl({ nativeRequest: f.nativeRequest }, async () => {}, 3, undefined, storage)
+    const makeControl = () =>
+      new SessionTurnControl({ nativeRequest: f.nativeRequest }, async () => {}, 3, undefined, storage)
     try {
       // Proven pre-dispatch rejection does not poison the operationId.
       f.setThread('idle')
@@ -222,7 +223,9 @@ describe('session turn control', () => {
           repeated: true,
           sessionId: target,
         })
-      expect(await makeControl().control({ ...steer, operationId: 'retry-after-idle', message: 'Changed' }, source, allow))
+      expect(
+        await makeControl().control({ ...steer, operationId: 'retry-after-idle', message: 'Changed' }, source, allow),
+      )
         .toMatchObject({ status: 'rejected', reason: 'operation-id-conflict' })
       // Independent source session does not collide on the same operationId.
       expect(await makeControl().control({ ...steer, operationId: 'retry-after-idle' }, 'other-source', allow))

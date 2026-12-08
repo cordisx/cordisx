@@ -53,7 +53,14 @@ export async function compactRetryImageDigest(
     }
   }
   const header = enriched.text.slice(0, -text.length - 1)
-  const proof = compactQueueImageProof(cwd, settings.model, context.additionalContext, header, enriched.imagePaths, effort)
+  const proof = compactQueueImageProof(
+    cwd,
+    settings.model,
+    context.additionalContext,
+    header,
+    enriched.imagePaths,
+    effort,
+  )
   if (!proof) return undefined
   const encode = (value: string) => new TextEncoder().encode(value)
   return { shape: await hex(encode(proof)), bytes: await hex(encode(JSON.stringify(images))) }

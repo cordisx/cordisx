@@ -970,10 +970,14 @@ describe('native provider selection client', () => {
   it('classifies proven pre-dispatch queue preparation throws instead of CX-SEND-UNKNOWN', async () => {
     const h = await harness(false, true)
     h.channel.submissionPrepare.mockRejectedValueOnce(new Error('Queue authority unavailable'))
-    expect(await h.client.submitHook({ ...descriptor, explicitAction: 'queue', queueText: 'hi' })).toEqual({ allow: false })
+    expect(await h.client.submitHook({ ...descriptor, explicitAction: 'queue', queueText: 'hi' })).toEqual({
+      allow: false,
+    })
     expect(h.notice).toHaveBeenLastCalledWith('CX-SEND-PROVIDER')
     h.channel.submissionPrepare.mockRejectedValueOnce(new Error('Queue thread unavailable'))
-    expect(await h.client.submitHook({ ...descriptor, explicitAction: 'queue', queueText: 'hi' })).toEqual({ allow: false })
+    expect(await h.client.submitHook({ ...descriptor, explicitAction: 'queue', queueText: 'hi' })).toEqual({
+      allow: false,
+    })
     expect(h.notice).toHaveBeenLastCalledWith('CX-SEND-SCOPE')
   })
 })

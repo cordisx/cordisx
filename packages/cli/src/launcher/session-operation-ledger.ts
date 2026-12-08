@@ -44,7 +44,7 @@ export class SessionOperationLedger {
       if (
         this.store && value.reason === 'operation-storage-unavailable'
         || (kind === 'send' || kind === 'fresh-send' || kind === 'turn-control'
-          || kind === 'create' && args.kind === 'native')
+            || kind === 'create' && args.kind === 'native')
           && (value.status === 'rejected' || value.status === 'unavailable') && value.dispatch === 'not-dispatched'
       ) {
         this.operations.delete(key)

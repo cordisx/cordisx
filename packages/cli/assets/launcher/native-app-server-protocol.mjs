@@ -464,7 +464,8 @@ async function forwardPrepared(line, tracking) {
           })
         }
         if (admissionError === 'CX-SEND-EXACT-AUTH' && message.method === 'turn/start') {
-          const observedSource = source ?? (params?.toolOutput === undefined ? undefined : desktopPrebinding.claimSource(message))
+          const observedSource = source
+            ?? (params?.toolOutput === undefined ? undefined : desktopPrebinding.claimSource(message))
           directSteer = await prepareDirectDesktopStart(message, {
             nativeCall,
             controlCall,

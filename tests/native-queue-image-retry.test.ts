@@ -281,8 +281,24 @@ it('allows failed-image retry across restart after proven pre-turn rejection whi
   const row = (await prepareNativeQueueBinding(bind))!
   try {
     // 1. Before restart: reserve, authorize, then abandon after proven pre-turn native provider failure.
-    const prep1 = await first.prepare(scope, { kind: 'queue', threadId, textDigest: row.textDigest, payloadDigest: row.payloadDigest })
-    const bound1 = await first.bind(scope, prep1.admission, threadId, queueId, row.payloadDigest, row.textDigest, row.contextDigest, undefined, undefined, row.compactImage)
+    const prep1 = await first.prepare(scope, {
+      kind: 'queue',
+      threadId,
+      textDigest: row.textDigest,
+      payloadDigest: row.payloadDigest,
+    })
+    const bound1 = await first.bind(
+      scope,
+      prep1.admission,
+      threadId,
+      queueId,
+      row.payloadDigest,
+      row.textDigest,
+      row.contextDigest,
+      undefined,
+      undefined,
+      row.compactImage,
+    )
     const res1 = await first.reserve({
       ticket: bound1.ticket,
       threadId,
@@ -297,8 +313,24 @@ it('allows failed-image retry across restart after proven pre-turn rejection whi
     expect(await first.abandonUnsent('before-restart', res1.abandonToken)).toBe(true)
 
     // 2. After restart (new ownerGeneration): explicit user retry rebinds cleanly and delivers the exact image.
-    const prep2 = await restarted.prepare(scope, { kind: 'queue', threadId, textDigest: row.textDigest, payloadDigest: row.payloadDigest })
-    const bound2 = await restarted.bind(scope, prep2.admission, threadId, queueId, row.payloadDigest, row.textDigest, row.contextDigest, undefined, undefined, row.compactImage)
+    const prep2 = await restarted.prepare(scope, {
+      kind: 'queue',
+      threadId,
+      textDigest: row.textDigest,
+      payloadDigest: row.payloadDigest,
+    })
+    const bound2 = await restarted.bind(
+      scope,
+      prep2.admission,
+      threadId,
+      queueId,
+      row.payloadDigest,
+      row.textDigest,
+      row.contextDigest,
+      undefined,
+      undefined,
+      row.compactImage,
+    )
     message.params.responsesapiClientMetadata['cordisx.queue_intent'] = bound2.ticket
     const write = vi.fn(async (_line: string) => undefined)
     const reject = vi.fn()
@@ -332,8 +364,24 @@ it('allows failed-image retry across restart after proven pre-turn rejection whi
     f3.state.owner = { id: 'owner-1', generation: 'generation-3' }
     const afterUnknown = f3.create()
     try {
-      const prep3 = await afterUnknown.prepare(scope, { kind: 'queue', threadId, textDigest: row.textDigest, payloadDigest: row.payloadDigest })
-      const bound3 = await afterUnknown.bind(scope, prep3.admission, threadId, queueId, row.payloadDigest, row.textDigest, row.contextDigest, undefined, undefined, row.compactImage)
+      const prep3 = await afterUnknown.prepare(scope, {
+        kind: 'queue',
+        threadId,
+        textDigest: row.textDigest,
+        payloadDigest: row.payloadDigest,
+      })
+      const bound3 = await afterUnknown.bind(
+        scope,
+        prep3.admission,
+        threadId,
+        queueId,
+        row.payloadDigest,
+        row.textDigest,
+        row.contextDigest,
+        undefined,
+        undefined,
+        row.compactImage,
+      )
       await afterUnknown.reserve({
         ticket: bound3.ticket,
         threadId,

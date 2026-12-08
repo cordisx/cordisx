@@ -311,7 +311,8 @@ export class SessionOperationStore {
     }
     // Only an explicit, trusted not-dispatched result can be revoked for retry.
     if (
-      (kind === 'send' || kind === 'fresh-send' || kind === 'turn-control' || kind === 'create' && args.kind === 'native')
+      (kind === 'send' || kind === 'fresh-send' || kind === 'turn-control'
+        || kind === 'create' && args.kind === 'native')
       && (result.status === 'rejected' || result.status === 'unavailable')
       && result.dispatch === 'not-dispatched'
     ) {
