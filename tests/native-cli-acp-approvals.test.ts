@@ -318,4 +318,63 @@ describe('NativeCliAcpProvider permission security & managed Codex lease lifecyc
     routes.close()
     expect(disposals).toEqual(['lease-1', 'lease-2', 'lease-3'])
   })
+
+  it('keeps concurrent thread/start leases on the same managed provider alive and re-keys them to created thread IDs', async () => {
+    const disposals: string[] = []
+    let leaseSeq = 0
+    const routes = createHeadlessManagedCodexRoutes(
+      {
+        owns: id => id === 'fm-bytedance-ark',
+        catalog: async () => [
+          {
+            providerId: 'fm-bytedance-ark',
+            title: '字节云方舟（fakemodel）',
+            models: [{ id: 'doubao-seed-2.0', label: 'Doubao Seed 2.0' }],
+          },
+        ],
+        connect: async () => {
+          const leaseId = `start-lease-${++leaseSeq}`
+          return {
+            baseUrl: 'http://127.0.0.1:18398/fm-bytedance-ark',
+            headers: { authorization: `Bearer ${leaseId}` },
+            protocols: ['openai-responses'],
+            dispose: () => {
+              disposals.push(leaseId)
+            },
+          }
+        },
+      },
+      [],
+    )
+
+    // Two consecutive Web Chat `新建对话` (`thread/start`) on the exact same managed provider:
+    // neither disposes the other!
+    const startA = await routes.prepareRequest(
+      'thread/start',
+      { modelProvider: 'fm-bytedance-ark', model: 'doubao-seed-2.0', cwd: '/work' },
+      async () => undefined,
+    )
+    const startB = await routes.prepareRequest(
+      'thread/start',
+      { modelProvider: 'fm-bytedance-ark', model: 'doubao-seed-2.0', cwd: '/work' },
+      async () => undefined,
+    )
+    expect(disposals).toEqual([])
+
+    // Once app-server responds with created thread IDs, each lease is re-keyed to `thread:<id>`
+    routes.bindCreatedThread(startA, { thread: { id: 'created-thread-a' } })
+    routes.bindCreatedThread(startB, { thread: { id: 'created-thread-b' } })
+    expect(disposals).toEqual([])
+
+    // Subsequent resume on `created-thread-a` replaces ONLY `start-lease-1`, leaving `start-lease-2` alive!
+    await routes.prepareRequest(
+      'thread/resume',
+      { threadId: 'created-thread-a', modelProvider: 'fm-bytedance-ark' },
+      async () => 'fm-bytedance-ark',
+    )
+    expect(disposals).toEqual(['start-lease-1'])
+
+    routes.close()
+    expect(disposals).toEqual(['start-lease-1', 'start-lease-2', 'start-lease-3'])
+  })
 })

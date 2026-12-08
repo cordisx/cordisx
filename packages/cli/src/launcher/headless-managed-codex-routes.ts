@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto'
 import { validateChannelServiceHeaders } from './channel-claude-route.js'
 import type { ChannelMemoryModelConnection } from './channel-user-memory-model.js'
 import type { NativeModelProviderCatalogEntry } from './native-model-provider-catalog.js'
@@ -64,7 +65,30 @@ export function createHeadlessManagedCodexRoutes(
 ) {
   const declaredIds = new Set((declaredProviders ?? []).map(provider => provider.providerId))
   const leases = new Map<string, { dispose(): void }>()
+  const pendingStarts = new WeakMap<object, string>()
   let closed = false
+
+  const safeDispose = (lease: { dispose(): void } | undefined) => {
+    try {
+      lease?.dispose()
+    } catch {
+      // Ignore individual lease disposal errors.
+    }
+  }
+
+  const storeLease = (key: string, lease: { dispose(): void }) => {
+    const previous = leases.get(key)
+    if (previous) {
+      leases.delete(key)
+      if (previous !== lease) safeDispose(previous)
+    } else if (leases.size >= 128) {
+      const oldestKey = leases.keys().next().value as string
+      const oldest = leases.get(oldestKey)
+      leases.delete(oldestKey)
+      safeDispose(oldest)
+    }
+    leases.set(key, lease)
+  }
 
   return {
     async listProviders(existingIds: ReadonlySet<string>): Promise<readonly NativeModelProviderCatalogEntry[]> {
@@ -192,49 +216,51 @@ export function createHeadlessManagedCodexRoutes(
         throw new Error('MODEL_SERVICE_UNAVAILABLE')
       }
 
-      const leaseKey = typeof params.threadId === 'string' && params.threadId
-        ? `thread:${params.threadId}`
-        : `provider:${providerId}`
-      const previous = leases.get(leaseKey)
-      if (previous) {
-        leases.delete(leaseKey)
-        try {
-          previous.dispose()
-        } catch {
-          // Ignore stale lease disposal errors on replacement.
-        }
-      } else if (leases.size >= 128) {
-        const oldestKey = leases.keys().next().value as string
-        const oldest = leases.get(oldestKey)
-        leases.delete(oldestKey)
-        try {
-          oldest?.dispose()
-        } catch {
-          // Ignore bounded eviction disposal errors.
-        }
-      }
-      leases.set(leaseKey, connection)
+      const isResume = method === 'thread/resume' && typeof params.threadId === 'string' && params.threadId.length > 0
+      const leaseKey = isResume ? `thread:${params.threadId as string}` : `start:${randomUUID()}`
+      storeLease(leaseKey, connection)
       const providerOverride: Record<string, unknown> = {
         name: service.title?.trim() || providerId,
         base_url: connection.baseUrl,
         wire_api: 'responses',
         ...(Object.keys(headers).length > 0 ? { http_headers: headers } : {}),
       }
-      return {
+      const prepared = {
         ...params,
         config: mergeManagedProviderOverride(existingConfig, providerId, providerOverride),
       }
+      if (!isResume) {
+        pendingStarts.set(prepared, leaseKey)
+      }
+      return prepared
+    },
+
+    bindCreatedThread(preparedParams: object, response: unknown): void {
+      const startKey = pendingStarts.get(preparedParams)
+      if (!startKey) return
+      pendingStarts.delete(preparedParams)
+      const lease = leases.get(startKey)
+      if (!lease) return
+      const thread = asObject(asObject(response)?.thread)
+      const createdId = typeof thread?.id === 'string' && thread.id ? thread.id : undefined
+      if (!createdId) return
+      leases.delete(startKey)
+      storeLease(`thread:${createdId}`, lease)
+    },
+
+    releasePendingStart(preparedParams: object): void {
+      const startKey = pendingStarts.get(preparedParams)
+      if (!startKey) return
+      pendingStarts.delete(preparedParams)
+      const lease = leases.get(startKey)
+      if (!lease) return
+      leases.delete(startKey)
+      safeDispose(lease)
     },
 
     close(): void {
       closed = true
-      for (const lease of leases.values()) {
-        try {
-          lease.dispose()
-        } catch {
-          // Ignore individual lease disposal errors on shutdown.
-        }
-      }
+      for (const lease of leases.values()) safeDispose(lease)
       leases.clear()
     },
   }

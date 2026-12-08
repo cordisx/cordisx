@@ -139,7 +139,7 @@ export async function startHeadlessCodexBackend(input: {
       ...(input.bindCreatedProject ? { bindCreatedProject: input.bindCreatedProject } : {}),
       nativeRequest: async (method: NativeBridgeMethod, params, beforeEffect) => {
         const dispatch = async (value: Readonly<Record<string, unknown>>) => {
-          let selected = await managedRoutes.prepareRequest(
+          const preparedManaged = await managedRoutes.prepareRequest(
             method,
             value,
             async threadId => {
@@ -151,6 +151,7 @@ export async function startHeadlessCodexBackend(input: {
             },
             nativeConfigProviderIds,
           )
+          let selected = preparedManaged
           if (method === 'thread/start' && selected.model == null && selected.modelProvider == null) {
             const config = await server.request<{ config?: Record<string, unknown> }>('config/read', {
               includeLayers: false,
@@ -168,19 +169,28 @@ export async function startHeadlessCodexBackend(input: {
               }
             }
           }
+          let sent = false
           const run = (markDispatched: () => void) => {
             const send = (params: Readonly<Record<string, unknown>>) => {
               const write = (markSent: () => void) => {
                 if (beforeEffect && !beforeEffect()) throw new Error('PROVIDER_AUTHORIZATION_CHANGED')
                 markDispatched()
                 markSent()
+                sent = true
                 return server.request(method, params)
               }
               return policyFence ? policyFence.run(method, params, write) : write(() => {})
             }
             return contextCapture ? contextCapture.dispatch(method, selected, send) : send(selected)
           }
-          return input.sourceFence ? await input.sourceFence(method, selected, run) : await run(() => {})
+          try {
+            const result = input.sourceFence ? await input.sourceFence(method, selected, run) : await run(() => {})
+            managedRoutes.bindCreatedThread(preparedManaged, result)
+            return result
+          } catch (error) {
+            if (!sent) managedRoutes.releasePendingStart(preparedManaged)
+            throw error
+          }
         }
         return input.nativeRequest ? input.nativeRequest(method, params, dispatch) : dispatch(params)
       },
