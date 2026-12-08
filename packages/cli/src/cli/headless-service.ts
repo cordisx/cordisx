@@ -46,7 +46,7 @@ import {
   prepareHeadlessModelServices,
 } from '../launcher/headless-model-services.js'
 import { declarationCatalogEntry, projectModelServicesToCodex } from '../launcher/model-service-projection.js'
-import { modelServiceRuntimeEnvironment } from '../launcher/model-service-runtime.js'
+import { buildCodexRouteEvidence, modelServiceRuntimeEnvironment } from '../launcher/model-service-runtime.js'
 import { nativeOpenAiRecoveryEnabled, startResponsesRecovery } from '../launcher/responses-recovery-composition.js'
 import { prepareResponsesRecoveryRequest } from '../../assets/launcher/native-responses-recovery.mjs'
 import { headlessPlatformOwners } from './headless-platform-owners.js'
@@ -161,6 +161,7 @@ export async function startHeadlessService(input: {
           backend: Awaited<ReturnType<typeof startHeadlessCodexBackend>>
           authority: Awaited<ReturnType<typeof createHeadlessNativeAuthority>>
           instance: string
+          codexRoute: (id: string) => { provider: unknown; credentials: Record<string, string> } | undefined
         }>
         | undefined
       let activeBackend: Awaited<NonNullable<typeof backendStart>> | undefined
@@ -179,6 +180,7 @@ export async function startHeadlessService(input: {
             )
             const available = availableHeadlessModelServices(prepared, prepared.environment, input.report)
             const environment = { ...modelServiceRuntimeEnvironment(available, prepared.environment) }
+            const codexRoute = buildCodexRouteEvidence(available, environment)
             delete environment.CORDISX_EXPERIMENTAL_NATIVE_OPENAI_RECOVERY
             // The lazy runtime must project the same saved services as the
             // Channel-backed runtime before Codex reads its configuration.
@@ -215,7 +217,9 @@ export async function startHeadlessService(input: {
                 environment,
                 nativePlatformCatalog: input.managedRuntime?.nativeCodexCatalog,
                 declaredProviders: available.map(service => declarationCatalogEntry(service, 'codex')),
-                onRequest: (method, params, id) => authority.authority.request(method, params, id),
+                onRequest: async (method, params, id) =>
+                  (method === 'item/tool/call' ? await platform.nativeContinuationToolCall?.(params) : undefined)
+                    ?? await authority.authority.request(method, params, id),
                 ...(authority.authority.notification ? { onNotification: authority.authority.notification } : {}),
                 nativeRequest: async (method, params, next) =>
                   authority.authority.nativeRequest
@@ -227,7 +231,7 @@ export async function startHeadlessService(input: {
                 throw new Error('HEADLESS_SERVICE_CLOSED')
               }
               authority.setReader(backend.nativeRequest)
-              const started = { backend, authority, instance: randomUUID() }
+              const started = { backend, authority, instance: randomUUID(), codexRoute }
               activeBackend = started
               void backend.disconnected?.then(() => {
                 if (closing || activeBackend !== started) return
@@ -238,13 +242,7 @@ export async function startHeadlessService(input: {
                 } catch {
                   input.report('CODEX_BACKEND_DISCONNECT_NOTIFY_FAILED')
                 }
-                retiredBackend = (async () => {
-                  try {
-                    await backend.close()
-                  } finally {
-                    await authority.close()
-                  }
-                })().catch(error => {
+                retiredBackend = backend.close().finally(() => authority.close()).catch(error => {
                   input.report('CODEX_BACKEND_CLEANUP_FAILED')
                   throw error
                 })
@@ -266,10 +264,8 @@ export async function startHeadlessService(input: {
       // Keep one selection fence across calls, including calls made through the
       // settings API and through the Platform router.
       const models = headlessModelSelection(
-        async (operation: string, value: unknown, beforeEffect?: () => Promise<boolean>) => {
-          const current = await ensureBackend()
-          return await current.backend.models(operation, value, beforeEffect)
-        },
+        async (operation: string, value: unknown, beforeEffect?: () => Promise<boolean>) =>
+          await (await ensureBackend()).backend.models(operation, value, beforeEffect),
         () => execution,
       )
       const platform = createServiceCodexPlatform({
@@ -300,6 +296,7 @@ export async function startHeadlessService(input: {
         ...platformOwners.options(() => ({
           preferences: execution,
           backend: activeBackend?.instance,
+          ...(activeBackend?.codexRoute ? { codexRoute: activeBackend.codexRoute } : {}),
           workMode: id => activeBackend?.authority.authority.confirmedWorkMode?.(id),
         })),
         taskApproval: async () => (await execution.defaults()).settings.approval,
@@ -601,6 +598,7 @@ export async function startHeadlessService(input: {
                         activeChannelTools()?.call(operation, value, metadata)
                           ?? Promise.resolve({ status: 'unavailable', reason: 'channel-operations-unavailable' }),
                     )
+                      ?? await platform.nativeContinuationToolCall?.(params)
                       ?? (channelEnabled() ? await logicalHistory?.(params) : undefined)
                       ?? { success: false, contentItems: [{ type: 'inputText', text: '{"status":"unavailable"}' }] })()
                 : (async () => {
@@ -746,6 +744,7 @@ export async function startHeadlessService(input: {
         () => ({
           preferences: authority.execution,
           backend: backendInstance,
+          codexRoute: buildCodexRouteEvidence(availableServices, backendEnvironment),
           workMode: id => authority.confirmedWorkMode?.(id),
         }),
         () => channel.logicalOwner?.store,

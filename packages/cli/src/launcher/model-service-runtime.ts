@@ -61,3 +61,21 @@ export function modelServiceRuntimeEnvironment(
   }
   return Object.freeze(result)
 }
+
+/** Capture in-memory provider and credential evidence from a launched Codex backend. */
+export function buildCodexRouteEvidence(
+  services: readonly HomeConfigModelServiceProvider[],
+  environment: Readonly<Record<string, string | undefined>>,
+): (id: string) => { readonly provider: unknown; readonly credentials: Record<string, string> } | undefined {
+  const routes = new Map(services.map(service => {
+    const names = [service.apiKeyEnv, ...Object.values(service.runtimeOptions?.codex?.env_http_headers ?? {})]
+    return [
+      service.id,
+      {
+        provider: modelServiceCodexProvider(service),
+        credentials: Object.fromEntries(names.map(name => [name, environment[name] ?? ''])),
+      },
+    ] as const
+  }))
+  return id => routes.get(id)
+}

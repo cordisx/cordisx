@@ -861,7 +861,7 @@ export class ChannelAcpSessions {
       } else {
         const request = entry.worker.transport.request<{ stopReason?: string }>('session/prompt', {
           sessionId: entry.nativeId,
-          prompt: [{ type: 'text', text }, ...images],
+          prompt: text || images.length === 0 ? [{ type: 'text', text }, ...images] : [...images],
         })
         signal?.addEventListener('abort', cancel, { once: true })
         if (signal?.aborted) cancel()
