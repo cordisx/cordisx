@@ -4,6 +4,12 @@ import type { ManagedServiceNativeActivation } from './managed-service-plugin-li
 import type { NativeManagedGatewayConnectionSession } from './managed-service-native-connection.js'
 import { nativeModelProviderCatalog } from './native-model-provider-catalog.js'
 import { modelServicesOf } from './model-service-projection.js'
+import {
+  collectSelfModelApiPorts,
+  isSelfLoopingModelServiceEndpoint,
+  requiredModelServiceEnvironmentVariables,
+  selfLoopEndpointError,
+} from './model-service-validation.js'
 import { startModelApiServer } from './model-api-server.js'
 import { ModelApiLifecycleClients } from './model-api-lifecycle-clients.js'
 import type { ManagedCatalogComposition } from './model-catalog/managed-catalog-composition.js'
@@ -18,6 +24,12 @@ export async function startServiceModelApi(input: {
 }) {
   const clients = new ModelApiLifecycleClients()
   const pluginCatalog = nativeModelProviderCatalog(input.activation)
+  let listeningPort: number | undefined
+  const selfPorts = () =>
+    collectSelfModelApiPorts({
+      ...(listeningPort === undefined ? {} : { explicitPorts: [listeningPort] }),
+      environment: input.environment,
+    })
   const declarations = async () => {
     const config = await loadHomeConfig(input.configPath)
     return {
@@ -55,8 +67,11 @@ export async function startServiceModelApi(input: {
     const plugins = await pluginCatalog()
     const managed = input.managed?.catalog() ?? []
     const ids = new Set([...managed, ...plugins].map(provider => provider.providerId))
-    const shared = (await declarations().catch(() => undefined))?.providers.filter(provider => !ids.has(provider.id))
-      ?? []
+    const shared =
+      (await declarations().catch(() => undefined))?.providers.filter(provider =>
+        !ids.has(provider.id) && !isSelfLoopingModelServiceEndpoint(provider.baseUrl, selfPorts())
+      )
+        ?? []
     return [
       ...managed,
       ...plugins.filter(provider => !input.managed?.owns(provider.providerId)),
@@ -105,8 +120,16 @@ export async function startServiceModelApi(input: {
           (provider.appliesTo === undefined || provider.appliesTo.includes(app)) && models.includes(modelId)
         )
       ) throw new Error('Model service is unavailable')
-      const key = configured.environment[provider.apiKeyEnv]
-      if (!key) throw new Error(`Provider credential is unavailable: ${provider.apiKeyEnv}`)
+      if (isSelfLoopingModelServiceEndpoint(provider.baseUrl, selfPorts())) {
+        throw selfLoopEndpointError(provider.id, provider.baseUrl)
+      }
+      const missing = requiredModelServiceEnvironmentVariables(provider).filter(name =>
+        !configured.environment[name]?.trim()
+      )
+      if (missing.length > 0) {
+        throw new Error(`Provider credential is unavailable: ${missing.join(', ')}`)
+      }
+      const key = configured.environment[provider.apiKeyEnv]!
       return {
         connection: {
           baseUrl: provider.baseUrl,
@@ -125,6 +148,7 @@ export async function startServiceModelApi(input: {
     connect,
     invocation: () => 'model',
   })
+  listeningPort = Number(new URL(server.baseUrl).port)
   return {
     ...server,
     catalog,

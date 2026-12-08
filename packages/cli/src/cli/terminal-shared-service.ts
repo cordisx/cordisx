@@ -3,6 +3,11 @@ import { mergeHomeEnvironment } from '../config/home-config-environment.js'
 import { modelServiceCodexProvider, modelServiceRuntimeEnvironment } from '../launcher/model-service-runtime.js'
 import { modelsForApp, servicesForApp } from '../launcher/model-service-projection.js'
 import { selectRuntimeServiceProtocol } from '../launcher/model-service-runtime-protocol.js'
+import {
+  collectSelfModelApiPorts,
+  isSelfLoopingModelServiceEndpoint,
+  selfLoopEndpointError,
+} from '../launcher/model-service-validation.js'
 
 /** Antigravity appends its wire protocol's versioned path to a gateway root. */
 export function agyGatewayRoot(baseUrl: string, protocol: 'openai-completions' | 'google-generative-ai'): string {
@@ -51,9 +56,20 @@ export function prepareSharedTerminalService(
   if (!modelsForApp(service, app).includes(model)) {
     throw new Error('Model is not in the selected service catalog; use --list')
   }
+  const selfPorts = collectSelfModelApiPorts({ environment: base })
+  if (isSelfLoopingModelServiceEndpoint(service.baseUrl, selfPorts)) {
+    throw selfLoopEndpointError(service.id, service.baseUrl)
+  }
   const merged = mergeHomeEnvironment(base, config.environmentVariables)
   const key = merged[service.apiKeyEnv]
   if (!key) throw new Error(`Service ${id} requires configured environment variable ${service.apiKeyEnv}`)
+  if (client === 'codex') {
+    for (const reference of Object.values(service.runtimeOptions?.codex?.env_http_headers ?? {})) {
+      if (!merged[reference]?.trim()) {
+        throw new Error(`Service ${id} requires configured environment variable ${reference}`)
+      }
+    }
+  }
   const environment = {
     ...(client === 'codex' ? modelServiceRuntimeEnvironment([service], merged) : base),
     [service.apiKeyEnv]: key,

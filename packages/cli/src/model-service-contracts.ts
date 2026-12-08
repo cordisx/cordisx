@@ -49,6 +49,12 @@ export interface ModelServiceView {
   readonly httpHeaderNames?: readonly string[]
   /** Whether CordisX can supply the key: a stored environment entry or the launch environment has it. */
   readonly keyConfigured: boolean
+  /** Non-secret configuration diagnostics such as self-looping endpoints or missing required env vars. */
+  readonly validationIssues?: readonly {
+    readonly code: 'self-loop-endpoint' | 'missing-environment-variable'
+    readonly message: string
+    readonly variable?: string
+  }[]
 }
 
 export interface ModelServiceInput {

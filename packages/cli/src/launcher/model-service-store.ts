@@ -1,4 +1,5 @@
 import { createHmac, randomBytes } from 'node:crypto'
+import path from 'node:path'
 import {
   type HomeConfig,
   type HomeConfigModelServiceProvider,
@@ -21,6 +22,12 @@ import {
   parseModelServiceRuntimeOptions,
 } from '../config/model-service-runtime-options.js'
 import { modelServicesOf } from './model-service-projection.js'
+import {
+  collectSelfModelApiPorts,
+  isSelfLoopingModelServiceEndpoint,
+  readRecordedModelApiPorts,
+  validateModelServiceConfiguration,
+} from './model-service-validation.js'
 
 /**
  * Reads and writes the top-level `model-service` providers for the manager
@@ -52,7 +59,9 @@ function view(
   config: HomeConfig,
   provider: HomeConfigModelServiceProvider,
   environment: Readonly<Record<string, string | undefined>>,
+  selfPorts: readonly number[],
 ): ModelServiceView {
+  const validationIssues = validateModelServiceConfiguration({ provider, config, environment, selfPorts })
   return {
     id: provider.id,
     displayName: provider.displayName,
@@ -68,19 +77,27 @@ function view(
     enabled: provider.enabled !== false,
     ...modelServiceRuntimeOptionsView(provider.runtimeOptions),
     keyConfigured: keyConfigured(config, provider.apiKeyEnv, environment),
+    ...(validationIssues.length === 0 ? {} : { validationIssues }),
   }
 }
 
 export async function readModelServices(
   configPath: string,
   environment: Readonly<Record<string, string | undefined>> = process.env,
+  options: { readonly selfModelApiPorts?: readonly number[] } = {},
 ): Promise<ModelServicesReadResult> {
   try {
     const config = await loadHomeConfig(configPath)
+    const recordedPorts = await readRecordedModelApiPorts(path.dirname(path.resolve(configPath)))
+    const selfPorts = collectSelfModelApiPorts({
+      ...(options.selfModelApiPorts === undefined ? {} : { explicitPorts: options.selfModelApiPorts }),
+      environment,
+      recordedPorts,
+    })
     return {
       status: 'ok',
       revision: revisionOf(config),
-      services: modelServicesOf(config.providers).map(provider => view(config, provider, environment)),
+      services: modelServicesOf(config.providers).map(provider => view(config, provider, environment, selfPorts)),
     }
   } catch {
     return { status: 'rejected', code: 'unavailable' }
@@ -270,13 +287,31 @@ export function parseModelServicesSaveRequest(value: unknown): ModelServicesSave
 export async function saveModelServices(
   configPath: string,
   request: ModelServicesSaveRequest,
+  options: {
+    readonly environment?: Readonly<Record<string, string | undefined>>
+    readonly selfModelApiPorts?: readonly number[]
+  } = {},
 ): Promise<ModelServicesSaveResult> {
   const parsed = parseModelServicesSaveRequest(request)
   if (!parsed) return { status: 'rejected', code: 'invalid' }
   request = parsed
+  const recordedPorts = await readRecordedModelApiPorts(path.dirname(path.resolve(configPath)))
+  const selfPorts = collectSelfModelApiPorts({
+    ...(options.selfModelApiPorts === undefined ? {} : { explicitPorts: options.selfModelApiPorts }),
+    environment: options.environment ?? process.env,
+    recordedPorts,
+  })
   const ids = new Set<string>()
   for (const service of request.services) {
     if (ids.has(service.id)) return { status: 'rejected', code: 'invalid', message: `duplicate id: ${service.id}` }
+    if (service.enabled && isSelfLoopingModelServiceEndpoint(service.baseUrl, selfPorts)) {
+      return {
+        status: 'rejected',
+        code: 'invalid',
+        message:
+          `model service ${service.id} baseUrl cannot point to this CordisX model API endpoint (${service.baseUrl})`,
+      }
+    }
     ids.add(service.id)
   }
   let saved: HomeConfig
