@@ -151,3 +151,28 @@ export function selfLoopEndpointError(providerId: string, baseUrl: string): Erro
     `Model service ${providerId} points back to this CordisX model API endpoint (${baseUrl}); configure an upstream endpoint or use the managed provider directly`,
   )
 }
+
+/** Validate a declared model-service endpoint against self-loops and missing required credentials. */
+export function assertDeclaredModelServiceReady(input: {
+  readonly provider: Pick<HomeConfigModelServiceProvider, 'id' | 'baseUrl' | 'apiKeyEnv' | 'runtimeOptions'>
+  readonly config: Pick<HomeConfig, 'environmentVariables'>
+  readonly modelApiBaseUrl?: string | undefined
+  readonly environment: Readonly<Record<string, string | undefined>>
+  readonly discoveryEnvironment?: Readonly<Record<string, string | undefined>> | undefined
+}): void {
+  const selfPorts = collectSelfModelApiPorts({
+    ...(input.modelApiBaseUrl ? { explicitPorts: [Number(new URL(input.modelApiBaseUrl).port)] } : {}),
+    environment: input.environment,
+  })
+  if (isSelfLoopingModelServiceEndpoint(input.provider.baseUrl, selfPorts)) {
+    throw selfLoopEndpointError(input.provider.id, input.provider.baseUrl)
+  }
+  const missing = requiredModelServiceEnvironmentVariables(input.provider).filter(name => {
+    const stored = input.config.environmentVariables.find(entry => entry.name === name)
+    const value = input.discoveryEnvironment?.[name]
+      ?? (stored?.enabled ? stored.value : undefined)
+      ?? process.env[name]
+    return !value?.trim()
+  })
+  if (missing.length > 0) throw new Error(`Provider credential is unavailable: ${missing.join(', ')}`)
+}

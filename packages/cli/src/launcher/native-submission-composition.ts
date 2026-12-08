@@ -62,12 +62,7 @@ import { mergeDeclaredIntoCodexProjection } from './model-service-projection.js'
 import { type AgentBridge, startAgentBridge } from './agent-bridge.js'
 import { callerThreadId } from './agent-bridge-context.js'
 import { startModelApiServer } from './model-api-server.js'
-import {
-  collectSelfModelApiPorts,
-  isSelfLoopingModelServiceEndpoint,
-  requiredModelServiceEnvironmentVariables,
-  selfLoopEndpointError,
-} from './model-service-validation.js'
+import { assertDeclaredModelServiceReady } from './model-service-validation.js'
 import type { ChatExecutionPreferences } from './chat-execution-preferences.js'
 import {
   nativeCodexSettings,
@@ -847,22 +842,14 @@ export async function prepareNativeSubmissionBootstrap(
               if (declared?.kind !== 'model-service') {
                 throw new Error('This provider is available through /agents, with the app account and tools')
               }
-              const selfPorts = collectSelfModelApiPorts({
-                ...(modelApi ? { explicitPorts: [Number(new URL(modelApi.baseUrl).port)] } : {}),
-                environment: options.environment ?? process.env,
-              })
-              if (isSelfLoopingModelServiceEndpoint(declared.baseUrl, selfPorts)) {
-                throw selfLoopEndpointError(declared.id, declared.baseUrl)
-              }
               const home = await loadHomeConfig(path.join(completeOptions.managedCatalog!.homeDir, 'config.json'))
-              const missing = requiredModelServiceEnvironmentVariables(declared).filter(name => {
-                const stored = home.environmentVariables.find(entry => entry.name === name)
-                const value = completeOptions.nativeDiscoveryEnvironment?.[name]
-                  ?? (stored?.enabled ? stored.value : undefined)
-                  ?? process.env[name]
-                return !value?.trim()
+              assertDeclaredModelServiceReady({
+                provider: declared,
+                config: home,
+                modelApiBaseUrl: modelApi?.baseUrl,
+                environment: options.environment ?? process.env,
+                discoveryEnvironment: completeOptions.nativeDiscoveryEnvironment,
               })
-              if (missing.length > 0) throw new Error(`Provider credential is unavailable: ${missing.join(', ')}`)
               const token = completeOptions.nativeDiscoveryEnvironment?.[declared.apiKeyEnv]
                 ?? home.environmentVariables.find(entry => entry.name === declared.apiKeyEnv && entry.enabled)?.value
                 ?? process.env[declared.apiKeyEnv]
