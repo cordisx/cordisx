@@ -14,7 +14,11 @@ import { safeDiagnosticMessage } from '../launcher/diagnostic-redaction.js'
 import { acquireProfileRuntimeOwner } from '../launcher/profile-runtime-owner.js'
 import { PluginActivationStore } from '../launcher/plugin-activation.js'
 import { PluginLifecycleCoordinator } from '../launcher/plugin-lifecycle.js'
-import { ModelApiLifecycleUnavailable, TerminalLifecycleUnavailable } from '../launcher/plugin-lifecycle-model.js'
+import {
+  type CoordinatorOptions,
+  ModelApiLifecycleUnavailable,
+  TerminalLifecycleUnavailable,
+} from '../launcher/plugin-lifecycle-model.js'
 import { ManagedCatalogComposition } from '../launcher/model-catalog/managed-catalog-composition.js'
 import { resolveOwningPackageVersion } from '../launcher/package-version.js'
 import { ServiceRendererLifecycle } from '../launcher/service-renderer-lifecycle.js'
@@ -41,7 +45,6 @@ import { reserveManagedServiceClients } from '../launcher/managed-service-client
 import { createHeadlessCodexOperations } from '../launcher/headless-codex-operations.js'
 import { LauncherMarketplaceCertifiedAuthority } from '../launcher/marketplace-certified-authority.js'
 import type { CordisXCertifiedPermissionProjectionV1 } from '../permission-contracts.js'
-import type { CoordinatorOptions } from '../launcher/plugin-lifecycle-model.js'
 import { createProductionManagedServiceLifecycle } from './production-managed-services.js'
 import { openProductionPluginManagementComposition } from './production-plugin-management.js'
 import { createManagerChannelCredentials } from './manager-channel-credentials-composition.js'
@@ -936,50 +939,39 @@ export async function runServiceOwner(runtime: CordisXCliRuntime): Promise<void>
       } finally {
         ownerOpen = false
         lifetime.signal.removeEventListener('abort', stopServices)
-        for (
-          const close of [
-            () => webRetirement,
-            () => serviceManager?.close(),
-            () => api?.close(),
-            () => nativeAdapters?.close(),
-            async () => {
-              if (rendererBootstrap && !await rendererBootstrap.close()) {
-                throw new Error('renderer-bootstrap-retirement-unconfirmed')
-              }
-            },
-            () => rendererReadonlyChannel?.close(),
-            () => webDevelopmentOwner?.close(),
-            () => rendererManagedServiceUI?.dispose(),
-            () => services?.browserConsoleLaunch.close(),
-            () => rendererParticipants?.close(),
-            () => rendererLifecycle?.close(),
-            () => management?.close(),
-            () => rendererPermissionConsumers?.close(),
-            () => rendererPermissionProof?.close(),
-            () => nativePermissionProof?.close(),
-            () => managerChannel?.close(),
-            () => terminalProvider?.close(),
-            () => channel?.close(),
-            () => services?.dispose(),
-            () => managed?.close(),
-            () => certified?.dispose(),
-            () => releaseRuntimeOwner?.(),
-          ]
-        ) {
-          try {
-            await close()
-          } catch (error) {
-            failure ??= error ?? new Error('service cleanup failed')
-          }
-        }
+        failure = await ownerWeb.runOwnerCloseSteps([
+          () => webRetirement,
+          () => serviceManager?.close(),
+          () => api?.close(),
+          () => nativeAdapters?.close(),
+          () =>
+            rendererBootstrap?.close().then(closed => {
+              if (!closed) throw new Error('renderer-bootstrap-retirement-unconfirmed')
+            }),
+          () => rendererReadonlyChannel?.close(),
+          () => webDevelopmentOwner?.close(),
+          () => rendererManagedServiceUI?.dispose(),
+          () => services?.browserConsoleLaunch.close(),
+          () => rendererParticipants?.close(),
+          () => rendererLifecycle?.close(),
+          () => management?.close(),
+          () => rendererPermissionConsumers?.close(),
+          () => rendererPermissionProof?.close(),
+          () => nativePermissionProof?.close(),
+          () => managerChannel?.close(),
+          () => terminalProvider?.close(),
+          () => channel?.close(),
+          () => services?.dispose(),
+          () => managed?.close(),
+          () => certified?.dispose(),
+          () => releaseRuntimeOwner?.(),
+        ], failure)
         if (webRetirementFailure !== undefined) failure ??= webRetirementFailure
         let cleanupRecorded = false
         if (serviceReady) {
           try {
             cleanupRecorded = await supervisor.markServiceCleanup(
-              failure === undefined
-                ? { ok: true }
-                : { ok: false, failure: safeDiagnosticMessage(failure) },
+              failure === undefined ? { ok: true } : { ok: false, failure: safeDiagnosticMessage(failure) },
             )
           } catch (error) {
             failure ??= error ?? new Error('service cleanup receipt unavailable')

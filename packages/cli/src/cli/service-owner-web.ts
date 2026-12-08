@@ -58,3 +58,18 @@ export function ownerWebStatus(enabled: boolean, unavailable: boolean, manager: 
     ? 'unavailable' as const
     : 'ready' as const
 }
+
+export async function runOwnerCloseSteps(
+  steps: readonly (() => unknown)[],
+  initialFailure: unknown,
+): Promise<unknown> {
+  let failure = initialFailure
+  for (const close of steps) {
+    try {
+      await close()
+    } catch (error) {
+      failure ??= error ?? new Error('service cleanup failed')
+    }
+  }
+  return failure
+}
