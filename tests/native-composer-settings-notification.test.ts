@@ -10,6 +10,7 @@ describe('native composer settings notification', () => {
     const observer = new NativeComposerRequestObserver(dom.window as unknown as Window, 'local', {
       threadId: () => 'thread',
       navigationGeneration: () => 1,
+      turnGeneration: () => 0,
       snapshot: () => ({
         available: true,
         busy: false,

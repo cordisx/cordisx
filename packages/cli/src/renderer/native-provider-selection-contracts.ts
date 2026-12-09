@@ -177,6 +177,7 @@ export interface NativeProviderSelectionOwner {
 }
 
 export interface MutableNativeSubmitAuthority {
+  readonly restoredReasoningEffort?: ModelReasoningEffort
   readonly scope: NativeSubmissionScope
   readonly idle: boolean
   readonly effective?: NativeProviderSelection

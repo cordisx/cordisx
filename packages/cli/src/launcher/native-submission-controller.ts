@@ -1,4 +1,5 @@
 import { expireNativeOperations } from './native-operation-expiry.js'
+import { clearNativeMismatchedPending, releaseNativeSubmissionScope } from './native-submission-scope-release.js'
 import { adoptLocalEffectiveDraft, prepareNativeEffectiveLocalOperation } from './native-effective-local-operation.js'
 import { nativeMarkedWriteAuthority, validPreparedService } from './native-marked-write-authority.js'
 import { revalidateNativeOperationSelection } from './native-operation-selection-readback.js'
@@ -213,15 +214,8 @@ export function createNativeSubmissionController(
       return undefined
     }
   }
-  const clearMismatchedPending = (scope: NativeSubmissionScope, snapshot: NativeSubmissionSelectionSnapshot): void => {
-    const pending = snapshot.pending
-    if (pending === undefined || pending.threadId === scope.threadId) return
-    options.selection.clearPending({
-      scope,
-      expectedRevision: snapshot.revision,
-      pendingGeneration: pending.selectionGeneration,
-    })
-  }
+  const clearMismatchedPending = (scope: NativeSubmissionScope, snapshot: NativeSubmissionSelectionSnapshot): void =>
+    clearNativeMismatchedPending(options, scope, snapshot)
 
   const prepareContinuation = (
     prepared: PreparedBase,
@@ -982,32 +976,8 @@ export function createNativeSubmissionController(
       await releaseOperation(operation)
       return true
     },
-    async releaseScope(scope) {
-      options.logicalTurns?.releaseScope(scope)
-      for (const [abort, owner] of preparations) if (sameScope(owner, scope)) abort.abort()
-      const key = scopeKey(scope)
-      for (const [id, confirmation] of confirmations) {
-        if (confirmation.scopeKey === key) confirmations.delete(id)
-      }
-      await Promise.allSettled(
-        [...operations.values()].filter(operation =>
-          operation.scopeKey === key || (operation.boundScope !== undefined && sameScope(operation.boundScope, scope))
-        ).map(releaseOperation),
-      )
-      let snapshot: NativeSubmissionSelectionSnapshot
-      try {
-        snapshot = options.selection.snapshot(scope)
-      } catch {
-        return
-      }
-      if (snapshot.pending !== undefined) {
-        options.selection.clearPending({
-          scope,
-          expectedRevision: snapshot.revision,
-          pendingGeneration: snapshot.pending.selectionGeneration,
-        })
-      }
-    },
+    releaseScope: scope =>
+      releaseNativeSubmissionScope(scope, { options, preparations, confirmations, operations, releaseOperation }),
     releaseThread: threadId => releaseNativeThreadBinding(threadId, { preparations, bindings }),
     async dispose() {
       if (disposed) return

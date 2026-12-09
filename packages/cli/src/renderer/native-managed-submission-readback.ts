@@ -86,6 +86,38 @@ export function createNativeManagedReadback(
     })
 }
 
+export async function recheckNativeReadOnlyRefresh(
+  before: MutableNativeSubmitAuthority,
+  revision: number,
+  projectionGeneration: number,
+  ports: {
+    selectionActive(): boolean
+    scopeCurrent(): boolean
+    generation(): number
+    read(
+      input: { scope: NativeSubmissionScope; effective?: { providerId: string; model: string } },
+    ): Promise<NativeProviderSelectionProjection>
+    projection(): NativeProviderSelectionProjection
+  },
+): Promise<number> {
+  if (ports.selectionActive() || !ports.scopeCurrent()) return projectionGeneration
+  const currentGeneration = ports.generation()
+  try {
+    const observed = await ports.read({
+      scope: before.scope,
+      ...(before.effective === undefined ? {} : { effective: before.effective }),
+    })
+    return currentGeneration === ports.generation() && observed.available && observed.revision === revision
+        && observed.pending === undefined && observed.pendingProviderIntent === undefined
+        && observed.effective?.providerId === ports.projection().effective?.providerId
+        && observed.effective?.model === ports.projection().effective?.model
+      ? currentGeneration
+      : projectionGeneration
+  } catch {
+    return projectionGeneration
+  }
+}
+
 export function validNativeDraftStage(
   generation: number,
   draftGeneration: number,

@@ -1,4 +1,6 @@
-import { validNativeDraftStage } from './native-managed-submission-readback.js'
+import { recheckNativeReadOnlyRefresh, validNativeDraftStage } from './native-managed-submission-readback.js'
+import { refreshNativeProviderProjection } from './native-provider-projection-readback.js'
+import { nativePassThroughReadback } from './native-pass-through-readback.js'
 import { resolveNativeLogicalChoice } from './native-provider-confirmation-types.js'
 import { createNativeSelectionRetryPorts, retryNativeSelectionSynchronization } from './native-selection-retry.js'
 import { createNativeManagedReadback } from './native-managed-submission-readback.js'
@@ -7,16 +9,11 @@ import {
   type NativeSubmissionOrchestratorDescriptor,
   normalizeNativeSubmissionAction,
 } from './adapter/native-submission-action-normalizer.js'
-import type { NormalizedNativeSubmissionAction } from './native-provider-submission-policy.js'
 import type { ModelReasoningEffort } from '../model-reasoning-capabilities.js'
-import { logComposerTiming } from './native-composer-diagnostics.js'
 import { effectiveSendFailure } from './native-effective-send-grant.js'
-import { nativeSendFailureCode, preDispatchPrepareFailureCode } from './native-send-failure.js'
-import {
-  beginNativeProviderPrepareTrace,
-  traceNativeQueueMetadata,
-  traceNativeSendRefusal,
-} from './native-send-diagnostics.js'
+import { preDispatchPrepareFailureCode } from './native-send-failure.js'
+import { createNativeSubmissionRefusal } from './native-submission-refusal.js'
+import { beginNativeProviderPrepareTrace, traceNativeQueueMetadata } from './native-send-diagnostics.js'
 import {
   cancelNativeSubmissionQuietly,
   NativeProviderReadAdmission,
@@ -31,7 +28,8 @@ import type {
   NativeProviderSubmitConfirmation,
 } from './native-provider-confirmation-types.js'
 import { nativeQueuePayloadDigest, nativeQueueTextDigest } from './native-queue-payload.js'
-import { type NativeQueueBindInput, prepareNativeQueueBinding } from './native-queue-bind-prepare.js'
+import type { NativeQueueBindInput } from './native-queue-bind-prepare.js'
+import { bindNativeQueueClient } from './native-queue-bind-client.js'
 import type { QueueBindDiagnostic } from './native-send-diagnostics.js'
 import type {
   MutableNativeSubmitAuthority,
@@ -154,46 +152,25 @@ export class NativeProviderSelectionClient {
   }
   refresh = (authority = this.authority(), ready?: () => void): Promise<void> =>
     this.refreshProjection(authority, ++this.projectionGeneration, ready)
-  private async refreshProjection(
+  private refreshProjection(
     authority: MutableNativeSubmitAuthority,
     generation: number,
     ready?: () => void,
   ): Promise<void> {
-    if (this.disposed || generation !== this.projectionGeneration) return
-    const scope = authority.scope
-    let settleRead!: () => void
-    const settled = new Promise<void>(resolve => {
-      settleRead = resolve
-    })
-    const operation = { scope, read: true as const, settled }
-    this.selectionOperations.add(operation)
-    this.emit()
-    try {
-      const startedAt = performance.now()
-      const next = await this.channel.selectionRead({
-        scope,
-        ...(authority.effective === undefined ? {} : { effective: authority.effective }),
-      }).then(next => {
-        logComposerTiming('selection/read', next.available ? 'ready' : 'failed', startedAt)
-        return next
-      }, error => {
-        logComposerTiming('selection/read', 'failed', startedAt)
-        throw error
-      })
-      if (this.projectionCurrent(scope, generation, next.revision)) {
-        this.replace(next)
-        if (!this.projectionCurrent(scope, generation, next.revision)) return
-        ready?.()
-      }
-    } catch {
-      if (this.projectionCurrent(scope, generation, this.projection.revision)) {
-        this.replace({ ...this.projection, available: false })
-      }
-    } finally {
-      this.selectionOperations.delete(operation)
-      this.emit()
-      settleRead()
-    }
+    return refreshNativeProviderProjection(authority, generation, {
+      disposed: () => this.disposed,
+      generation: () => this.projectionGeneration,
+      operations: this.selectionOperations,
+      read: input => this.channel.selectionRead(input),
+      current: (scope, generation, revision) => this.projectionCurrent(scope, generation, revision),
+      replace: next => this.replace(next),
+      submitting: () => this.submissionActive(),
+      unsynchronized: this.unsynchronized,
+      synchronize: (selection, effort) => this.synchronizeEffective(selection, effort),
+      reject: reason => this.notice(reason),
+      emit: () => this.emit(),
+      projection: () => this.projection,
+    }, ready)
   }
   async selectProviderIntent(providerId: string): Promise<'accepted' | 'unavailable'> {
     this.cancelReadAdmission()
@@ -591,24 +568,14 @@ export class NativeProviderSelectionClient {
       }
       this.deny(descriptor, result.reason, this.scopeCurrent(before.scope, lifetime))
     }
-    const recheckReadOnlyRefresh = async (): Promise<number> => {
-      if (this.selectionActive() || !this.scopeCurrent(before.scope, lifetime)) return projectionGeneration
-      const currentGeneration = this.projectionGeneration
-      try {
-        const observed = await this.channel.selectionRead({
-          scope: before.scope,
-          ...(before.effective === undefined ? {} : { effective: before.effective }),
-        })
-        return currentGeneration === this.projectionGeneration && observed.available && observed.revision === revision
-            && observed.pending === undefined && observed.pendingProviderIntent === undefined
-            && observed.effective?.providerId === this.projection.effective?.providerId
-            && observed.effective?.model === this.projection.effective?.model
-          ? currentGeneration
-          : projectionGeneration
-      } catch {
-        return projectionGeneration
-      }
-    }
+    const recheckReadOnlyRefresh = () =>
+      recheckNativeReadOnlyRefresh(before, revision, projectionGeneration, {
+        selectionActive: () => this.selectionActive(),
+        scopeCurrent: () => this.scopeCurrent(before.scope, lifetime),
+        generation: () => this.projectionGeneration,
+        read: input => this.channel.selectionRead(input),
+        projection: () => this.projection,
+      })
     let cancelId: string | undefined
     let logicalConfirmationInFlight = false
     let dispatchBoundaryReached = false
@@ -662,36 +629,20 @@ export class NativeProviderSelectionClient {
         return { allow: true, operationToken: prepared.operationToken }
       }
       if (prepared.status === 'pass-through') {
-        if (resume || descriptor.editTurnId !== undefined) return this.deny(descriptor, 'CX-SEND-ADMISSION')
-        // No idle restriction for unchanged-provider steer, queue or other native actions.
-        const synchronizationChanged = idleSend && before.scope.threadId !== undefined
-          && this.unsynchronized.has(before.scope.threadId)
-        if (synchronizationChanged) return this.deny(descriptor, 'CX-SEND-SYNC')
-        if (!this.scopeCurrent(before.scope, lifetime)) return this.deny(descriptor, 'CX-SEND-SCOPE', false)
-        if (idleSend) {
-          const live = this.authority(true, descriptor.questionReply === true)
-          if (
-            live.effective?.providerId !== before.effective?.providerId
-            || live.effective?.model !== before.effective?.model
-            || live.reasoningEffort !== before.reasoningEffort
-            || live.serviceTier !== before.serviceTier
-          ) {
-            return this.deny(descriptor, 'CX-SEND-MODEL')
-          }
-          if (
-            this.projection.effective !== undefined && live.effective !== undefined
-            && live.effective.model !== this.projection.effective.model
-          ) {
-            return this.deny(descriptor, 'CX-SEND-SYNC')
-          }
-        }
-        return !needsQueueProof && this.projection.available && this.projection.revision === revision
-            && !this.intentUnacknowledged
-            && this.projection.pendingProviderIntent === undefined && !this.mutationActive(before.scope)
-            && (this.projection.pending === undefined
-              || this.projection.pending.sendOnly && action.intent !== 'ordinary-send')
-          ? { allow: true }
-          : this.deny(descriptor, 'CX-SEND-PROJECTION')
+        return nativePassThroughReadback({
+          special: resume || descriptor.editTurnId !== undefined,
+          idleSend,
+          needsQueueProof,
+          before,
+          live: this.authority(true, descriptor.questionReply === true),
+          unsynchronized: before.scope.threadId !== undefined && this.unsynchronized.has(before.scope.threadId),
+          scopeCurrent: this.scopeCurrent(before.scope, lifetime),
+          projection: this.projection,
+          revision,
+          intentUnacknowledged: this.intentUnacknowledged,
+          mutationActive: this.mutationActive(before.scope),
+          intent: action.intent,
+        }, (reason, visible) => this.deny(descriptor, reason, visible))
       }
       if (prepared.status === 'reject') {
         rejected(prepared)
@@ -704,9 +655,6 @@ export class NativeProviderSelectionClient {
           : await recheckReadOnlyRefresh()
         const live = this.authority(true, descriptor.questionReply === true)
         const effective = this.projection.effective
-        const modelUnchanged = needsQueueProof
-          ? before.effective?.model !== undefined && live.effective?.model === before.effective.model
-          : before.effective?.model === effective?.model && live.effective?.model === effective?.model
         const valid = effectiveQueue && prepared.kind === action.intent && this.admission === undefined
           && validToken(prepared.queueAdmission)
           && this.scopeCurrent(before.scope, lifetime) && action.threadId === live.scope.threadId
@@ -717,8 +665,7 @@ export class NativeProviderSelectionClient {
           && !this.selectionActive() && !this.mutationActive(before.scope)
           && this.unsynchronized.has(before.scope.threadId!) === needsQueueProof
           && effective !== undefined && before.effective?.providerId === effective.providerId
-          && live.effective?.providerId === effective.providerId && modelUnchanged
-          && (before.idle || !live.idle)
+          && live.effective?.providerId === effective.providerId
           && live.reasoningEffort === before.reasoningEffort
           && live.serviceTier === before.serviceTier && live.nativeControlSignature === before.nativeControlSignature
           && (before.scope.composerId === undefined || before.nativeControlSignature !== undefined)
@@ -814,7 +761,7 @@ export class NativeProviderSelectionClient {
       if (prepared.status === 'confirm-logical') {
         cancelId = prepared.confirmationId
         if (
-          !this.managedReadback(before.scope, lifetime, sequence, revision, pending, action)
+          !this.managedCurrent(before.scope, lifetime, sequence, revision, pending, action)
           || !before.scope.threadId || !pending || this.waiter || !this.channel.submissionConfirmLogical
         ) {
           return { allow: false }
@@ -842,7 +789,7 @@ export class NativeProviderSelectionClient {
         })
         if (
           choice === false || choice === true
-          || !this.managedReadback(before.scope, lifetime, sequence, revision, pending, action)
+          || !this.managedCurrent(before.scope, lifetime, sequence, revision, pending, action)
         ) return { allow: false }
         logicalConfirmationInFlight = true
         const result = await this.channel.submissionConfirmLogical({
@@ -863,7 +810,7 @@ export class NativeProviderSelectionClient {
         if (
           !validToken(result.operationToken) || result.continuation.sourceThreadId !== before.scope.threadId
           || !result.continuation.threadId || result.continuation.threadId === before.scope.threadId
-          || !this.managedReadback(before.scope, lifetime, sequence, revision, pending, action)
+          || !this.managedCurrent(before.scope, lifetime, sequence, revision, pending, action)
         ) {
           rejected({ reason: 'provider-switch-reconciliation-required' })
           return { allow: false }
@@ -878,7 +825,7 @@ export class NativeProviderSelectionClient {
         }
       }
       cancelId = prepared.status === 'confirm' ? prepared.confirmationId : prepared.operationToken
-      if (!this.managedReadback(before.scope, lifetime, sequence, revision, pending, action)) return { allow: false }
+      if (!this.managedCurrent(before.scope, lifetime, sequence, revision, pending, action)) return { allow: false }
       let token: string
       let committed: NativeProviderSelectionProjection | undefined
       if (prepared.status === 'confirm') {
@@ -897,7 +844,7 @@ export class NativeProviderSelectionClient {
           }
           this.emit()
         })
-        if (confirmed !== true || !this.managedReadback(before.scope, lifetime, sequence, revision, pending, action)) {
+        if (confirmed !== true || !this.managedCurrent(before.scope, lifetime, sequence, revision, pending, action)) {
           return { allow: false }
         }
         dispatchBoundaryReached = true
@@ -984,57 +931,27 @@ export class NativeProviderSelectionClient {
       }
     }
   }
-  readonly bindQueue = async (
+  readonly bindQueue = (
     input: Readonly<NativeQueueBindInput>,
     step?: QueueBindDiagnostic,
-  ): Promise<string | undefined> => {
-    const before = this.authority(true)
-    const lifetime = this.lifetimeGeneration
-    if (
-      this.disposed || !this.channel.queueBind || input.threadId !== before.scope.threadId
-      || !validToken(input.admission) || !input.queueId || input.queueId.length > 512
-      || !this.projection.available
-      || (this.projection.pending !== undefined && !this.projection.pending.sendOnly)
-      || this.projection.pendingProviderIntent !== undefined || this.intentUnacknowledged
-    ) {
-      step?.('queue-bind-client', 'failed')
-      return undefined
-    }
-    step?.('queue-bind-client', 'ready')
-    const binding = await prepareNativeQueueBinding(input, step)
-    if (!binding || !this.scopeCurrent(before.scope, lifetime)) return undefined
-    let ticket: string | undefined
-    try {
-      ticket = await this.channel.queueBind({
-        scope: before.scope,
-        admission: input.admission,
-        threadId: input.threadId,
-        queueId: input.queueId,
-        ...binding,
-        ...(step?.requestRef ? { diagnosticRequestRef: step.requestRef } : {}),
-        ...(input.context && typeof input.context === 'object'
-            && ['queue', 'steer'].includes(
-              String((input.context as { __cordisxQueueKind?: unknown }).__cordisxQueueKind),
-            )
-          ? { diagnosticKind: (input.context as { __cordisxQueueKind: 'queue' | 'steer' }).__cordisxQueueKind }
-          : {}),
-      })
-    } catch (error) {
-      step?.('queue-bind-host', 'failed')
-      throw error
-    }
-    step?.('queue-bind-host', validToken(ticket) ? 'ready' : 'failed')
-    return validToken(ticket) && this.scopeCurrent(before.scope, lifetime) ? ticket : undefined
-  }
+  ): Promise<string | undefined> =>
+    bindNativeQueueClient(input, {
+      authority: () => this.authority(true),
+      lifetime: this.lifetimeGeneration,
+      disposed: this.disposed,
+      channel: this.channel,
+      projection: this.projection,
+      intentUnacknowledged: this.intentUnacknowledged,
+      scopeCurrent: (scope, lifetime) => this.scopeCurrent(scope, lifetime),
+    }, step)
   dispose(): void {
     if (this.disposed) return
     this.invalidateScope()
     this.disposed = true
     this.listeners.clear()
   }
-  private async retrySynchronization(scope: NativeSubmissionScope): Promise<boolean> {
-    return retryNativeSelectionSynchronization(scope, this.retryPorts())
-  }
+  private retrySynchronization = (scope: NativeSubmissionScope): Promise<boolean> =>
+    retryNativeSelectionSynchronization(scope, this.retryPorts())
   private retryPorts = createNativeSelectionRetryPorts(
     () => this.projection,
     () => this.projectionGeneration,
@@ -1059,7 +976,7 @@ export class NativeProviderSelectionClient {
     return !this.disposed && lifetime === this.lifetimeGeneration && sameScope(scope, this.authority().scope)
   }
 
-  private managedReadback = createNativeManagedReadback(
+  private managedCurrent = createNativeManagedReadback(
     () => this.authority(),
     (scope, lifetime) => this.scopeCurrent(scope, lifetime),
     () => this.admission,
@@ -1067,38 +984,12 @@ export class NativeProviderSelectionClient {
     () => this.intentUnacknowledged,
   )
 
-  private managedCurrent(
-    scope: NativeSubmissionScope,
-    lifetime: number,
-    sequence: number,
-    revision: number,
-    pending: PendingNativeProviderSelection | undefined,
-    action: NormalizedNativeSubmissionAction,
-  ): boolean {
-    const live = this.authority()
-    return pending !== undefined && this.scopeCurrent(scope, lifetime) && this.admission === sequence
-      && live.idle && live.scope.threadId === action.threadId && action.intent === 'ordinary-send'
-      && this.projection.available && !this.intentUnacknowledged && this.projection.pendingProviderIntent === undefined
-      && this.projection.revision === revision
-      && samePending(this.projection.pending, pending)
-  }
-
   private cancelQuietly = (scope: NativeSubmissionScope, id: string): Promise<void> =>
     cancelNativeSubmissionQuietly(this.channel, scope, id)
 
-  private deny(
-    descriptor: NativeSubmissionOrchestratorDescriptor,
-    reason: string,
-    visible = true,
-  ): NativeSubmitHookResult {
-    traceNativeSendRefusal(descriptor, nativeSendFailureCode(reason))
-    if (visible) this.notice(reason)
-    return { allow: false }
-  }
-
-  private notice(reason: string): void {
-    if (!this.disposed) this.rejected(nativeSendFailureCode(reason))
-  }
+  private readonly refusal = createNativeSubmissionRefusal(() => this.disposed, reason => this.rejected(reason))
+  private deny = this.refusal.deny
+  private notice = this.refusal.notice
   private replace(next: NativeProviderSelectionProjection): void {
     this.projection = Object.freeze(next)
     this.emit()
