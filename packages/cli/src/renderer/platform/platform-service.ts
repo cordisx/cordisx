@@ -1,3 +1,4 @@
+import { validateTurnAttachmentFields } from '../../platform-attachments.js'
 import { turnFilesFitBinding, validTurnFiles } from '../../platform-turn-files.js'
 import { isRenameSession } from '../../platform-session-actions.js'
 import { validQuestionAnswer } from '../../platform-question.js'
@@ -39,6 +40,12 @@ import { generationVisibilityFromContext } from '../generation-visibility.js'
 import { CORDISX_PLUGIN_ID, CORDISX_PLUGIN_SOURCE } from '../service.js'
 import type { PluginConsoleAspect, PluginConsoleInvocation, PluginPrincipalToken } from '../plugin-console.js'
 import type { PermissionBroker } from './platform-permission-broker.js'
+import {
+  type AttachmentsFactory,
+  pluginAttachments,
+  pluginWorkspace,
+  type WorkspaceFactory,
+} from './plugin-attachments.js'
 import { type ContinuationFactory, pluginContinuation } from './plugin-continuation.js'
 import { type DraftFilesFactory, pluginDraftFiles } from './plugin-draft-files.js'
 import { type McpAppsFactory, pluginMcpApps } from './plugin-mcp-apps.js'
@@ -46,7 +53,11 @@ import { type McpAppsFactory, pluginMcpApps } from './plugin-mcp-apps.js'
 import { copy, failure, object, safeAdapterFailure } from './platform-manifest.js'
 import { RequestedScope } from './platform-permission-store.js'
 import { AuthorizationGrant, scopeAllows } from './platform-permission-types.js'
-import { normalizeAbsoluteCwd, type PlatformExecutionPlatform } from './platform-runtime-exact-scope.js'
+import {
+  defaultNoWorkspaceCwd,
+  normalizeAbsoluteCwd,
+  type PlatformExecutionPlatform,
+} from './platform-runtime-exact-scope.js'
 
 /** Host-private evidence for a write that may await runtime readiness before dispatch. */
 export interface CordisXPlatformMutationFence {
@@ -69,7 +80,7 @@ export interface CordisXPlatformAdapter {
   listTasks(input: CordisXTasksListInput): Promise<CordisXPlatformResult<CordisXSessionPage>>
   readTask(input: CordisXTaskReadInput): Promise<CordisXPlatformResult<CordisXSessionProjection>>
   createTask(
-    input: Omit<CordisXTaskCreateInput, 'initialMessage'>,
+    input: Omit<CordisXTaskCreateInput, 'initialMessage' | 'cwd'> & { readonly cwd: string },
     fence?: CordisXPlatformMutationFence,
   ): Promise<CordisXPlatformResult<CordisXSessionSummary>>
   controlTask(
@@ -114,6 +125,8 @@ export {
 } from './platform-projection-adapter.js'
 export interface CordisXPlatformServiceOptions {
   readonly draftFiles?: DraftFilesFactory
+  readonly attachments?: AttachmentsFactory
+  readonly workspace?: WorkspaceFactory
   readonly mcpApps?: McpAppsFactory
   readonly continuation?: ContinuationFactory
   readonly mutationSource?: CordisXPlatformMutationFence['source']
@@ -238,18 +251,29 @@ export class CordisXPlatformService extends Service implements CordisXPlatform {
     platformServiceOptions.set(this, options)
   }
 
+  private ownerIdentity(options: CordisXPlatformServiceOptions): CordisXPluginIdentity | undefined {
+    const token = options.console?.tokenFromContext(this.ctx)
+    return token === undefined ? pluginIdentity(this.ctx) : options.console?.owner(token)
+  }
+
   get draftFiles(): CordisXPlatform['draftFiles'] {
     const options = optionsFor(this)
-    const token = options.console?.tokenFromContext(this.ctx)
-    const identity = token === undefined ? pluginIdentity(this.ctx) : options.console?.owner(token)
-    return pluginDraftFiles(this.ctx, identity, options.draftFiles)
+    return pluginDraftFiles(this.ctx, this.ownerIdentity(options), options.draftFiles)
+  }
+
+  get attachments(): CordisXPlatform['attachments'] {
+    const options = optionsFor(this)
+    return pluginAttachments(this.ctx, this.ownerIdentity(options), options.attachments)
+  }
+
+  get workspace(): CordisXPlatform['workspace'] {
+    const options = optionsFor(this)
+    return pluginWorkspace(this.ctx, this.ownerIdentity(options), options.workspace)
   }
 
   get mcpApps(): CordisXPlatform['mcpApps'] {
     const options = optionsFor(this)
-    const token = options.console?.tokenFromContext(this.ctx)
-    const identity = token === undefined ? pluginIdentity(this.ctx) : options.console?.owner(token)
-    return pluginMcpApps(this.ctx, identity, options.mcpApps)
+    return pluginMcpApps(this.ctx, this.ownerIdentity(options), options.mcpApps)
   }
 
   get models(): CordisXPlatform['models'] {
@@ -640,14 +664,24 @@ export class CordisXPlatformService extends Service implements CordisXPlatform {
     if (!validModelRef(input.model)) {
       return failure('invalid-request', 'model must be a complete Platform model reference')
     }
-    if (!validText(input.cwd) || !absolutePath(input.cwd)) {
+    const executionPlatform = optionsFor(this).executionPlatform ?? 'posix'
+    const noWorkspace = input.cwd === undefined || input.cwd === ''
+    const requestedCwd = noWorkspace ? defaultNoWorkspaceCwd(executionPlatform) : input.cwd
+    if (!noWorkspace && (!validText(requestedCwd) || !absolutePath(requestedCwd))) {
       return failure('invalid-request', 'cwd must be an absolute path')
     }
-    if (input.initialMessage !== undefined && !validText(input.initialMessage)) {
+    const attachmentError = validateTurnAttachmentFields(input)
+    if (attachmentError) return failure('invalid-request', attachmentError)
+    const hasCreateAttachments = input.stagedAttachments !== undefined || input.fileReferences !== undefined
+    if (
+      input.initialMessage !== undefined && !validText(input.initialMessage)
+      && !(hasCreateAttachments && input.initialMessage === '')
+    ) {
       return failure('invalid-request', 'initialMessage must be a non-empty string')
     }
     if (
-      input.settings !== undefined && (!validCreationSettings(input.settings) || input.initialMessage !== undefined)
+      input.settings !== undefined
+      && (!validCreationSettings(input.settings) || input.initialMessage !== undefined || hasCreateAttachments)
     ) {
       return failure('invalid-request', 'Creation settings require a valid empty-session request')
     }
@@ -667,8 +701,8 @@ export class CordisXPlatformService extends Service implements CordisXPlatform {
       return failure('invalid-request', 'Tool review is unavailable on this connection')
     }
     const normalizedCwd = exact
-      ? normalizeAbsoluteCwd(input.cwd, optionsFor(this).executionPlatform ?? 'posix')
-      : input.cwd
+      ? normalizeAbsoluteCwd(requestedCwd, executionPlatform)
+      : requestedCwd
     if (normalizedCwd === undefined) return failure('invalid-request', 'cwd is invalid for the Host execution platform')
     const preflightModels = exact && !owner
       ? await this.guarded(async () => await adapter.listModels({ providerIds: [input.model.providerId] }))
@@ -762,10 +796,16 @@ export class CordisXPlatformService extends Service implements CordisXPlatform {
       created.value.ref.providerId !== input.model.providerId
       || created.value.model.providerId !== input.model.providerId
     ) return safeAdapterFailure()
-    if (input.initialMessage === undefined) return { ok: true, value: completedCreation(created.value, input.settings) }
+    const hasInitialTurn = input.initialMessage !== undefined || hasCreateAttachments
+    if (!hasInitialTurn) return { ok: true, value: completedCreation(created.value, input.settings) }
     const turn = await this.guarded(async () =>
       await adapter.submitTurn(
-        { session: created.value.ref, message: input.initialMessage as string },
+        {
+          session: created.value.ref,
+          message: input.initialMessage ?? '',
+          ...(input.stagedAttachments ? { stagedAttachments: input.stagedAttachments } : {}),
+          ...(input.fileReferences ? { fileReferences: input.fileReferences } : {}),
+        },
         this.mutationFence(grant.value),
       )
     )
@@ -849,7 +889,12 @@ export class CordisXPlatformService extends Service implements CordisXPlatform {
     adapter: CordisXExactProviderAdapter | CordisXPlatformAdapter = optionsFor(this).adapter,
     exactBound = false,
   ): Promise<CordisXPlatformResult<CordisXTurnStart>> {
-    if (!validSessionRef(input.session) || !(validText(input.message) || (input.files && input.message === ''))) {
+    const attachmentError = validateTurnAttachmentFields(input)
+    if (attachmentError) return failure('invalid-request', attachmentError)
+    const hasSubmitAttachments = Boolean(input.files || input.stagedAttachments?.length || input.fileReferences?.length)
+    if (
+      !validSessionRef(input.session) || !(validText(input.message) || (hasSubmitAttachments && input.message === ''))
+    ) {
       return failure('invalid-request', 'session and message must be valid')
     }
     const owner = optionsFor(this).submitOwnerTurn
@@ -900,8 +945,15 @@ export class CordisXPlatformService extends Service implements CordisXPlatform {
     ) {
       return failure('invalid-request', 'turn control input is invalid')
     }
-    if (input.action === 'steer' && !validText(input.message) && !(input.files && input.message === '')) {
-      return failure('invalid-request', 'steer message must be a non-empty string')
+    if (input.action === 'steer') {
+      const attachmentError = validateTurnAttachmentFields(input)
+      if (attachmentError) return failure('invalid-request', attachmentError)
+      const hasSteerAttachments = Boolean(
+        input.files || input.stagedAttachments?.length || input.fileReferences?.length,
+      )
+      if (!validText(input.message) && !(hasSteerAttachments && input.message === '')) {
+        return failure('invalid-request', 'steer message must be a non-empty string')
+      }
     }
     const owner = optionsFor(this).controlOwnerTurn
     const exact = this.runtimeExact('turns.control', token)

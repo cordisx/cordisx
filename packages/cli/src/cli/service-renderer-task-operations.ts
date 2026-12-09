@@ -1,3 +1,5 @@
+import { AttachmentStagingError, verifyStagedAttachments } from '../launcher/attachment-staging.js'
+import { type CordisXStagedAttachment, validFileReferences, validStagedAttachments } from '../platform-attachments.js'
 import { validTurnFiles } from '../platform-turn-files.js'
 import { isRenameSession } from '../platform-session-actions.js'
 import { validQuestionAnswer } from '../platform-question.js'
@@ -33,6 +35,7 @@ import { isRuntimeExactRequestDeclaration } from '../runtime-exact-request-permi
 import type { CordisXPlatformAdapter } from '../renderer/platform/platform-service.js'
 import type { RequestedScope } from '../renderer/platform/platform-permission-store.js'
 import {
+  defaultNoWorkspaceCwd,
   materializeRuntimeExactScope,
   normalizeAbsoluteCwd,
 } from '../renderer/platform/platform-runtime-exact-scope.js'
@@ -68,7 +71,7 @@ export type ServiceTaskRequest =
   | {
     readonly kind: 'create'
     readonly capability: 'tasks.create'
-    readonly input: CordisXTaskCreateInput
+    readonly input: CordisXTaskCreateInput & { readonly cwd: string }
     readonly requested: RequestedScope
   }
   | {
@@ -180,16 +183,26 @@ export function parseServiceTaskRequest(kind: unknown, value: unknown): ServiceT
     }
   }
   if (kind === 'create') {
-    only(input, ['model', 'cwd', 'initialMessage', 'settings'])
+    only(input, ['model', 'cwd', 'initialMessage', 'stagedAttachments', 'fileReferences', 'settings'])
+    const stagedAttachments = input.stagedAttachments
+    if (stagedAttachments !== undefined && !validStagedAttachments(stagedAttachments)) return invalid()
+    const fileReferences = input.fileReferences
+    if (fileReferences !== undefined && !validFileReferences(fileReferences)) return invalid()
+    const hasAttachments = stagedAttachments !== undefined || fileReferences !== undefined
     if (
-      input.settings !== undefined && (!validCreationSettings(input.settings) || input.initialMessage !== undefined)
+      input.settings !== undefined
+      && (!validCreationSettings(input.settings) || input.initialMessage !== undefined || hasAttachments)
     ) return invalid()
     const model = object(input.model)
     only(model, ['providerId', 'modelId'])
-    const cwd = normalizeAbsoluteCwd(input.cwd, process.platform === 'win32' ? 'win32' : 'posix')
+    const platform = process.platform === 'win32' ? 'win32' : 'posix'
+    const cwd = input.cwd === undefined || input.cwd === ''
+      ? defaultNoWorkspaceCwd(platform)
+      : normalizeAbsoluteCwd(input.cwd, platform)
     if (
       !provider(model.providerId) || !text(model.modelId, 256) || cwd === undefined || cwd.length > 4096
       || input.initialMessage !== undefined && !text(input.initialMessage, 192 * 1024)
+        && !(hasAttachments && input.initialMessage === '')
     ) return invalid()
     const modelRef = { providerId: model.providerId, modelId: model.modelId }
     return {
@@ -200,6 +213,8 @@ export function parseServiceTaskRequest(kind: unknown, value: unknown): ServiceT
         cwd,
         ...(input.settings ? { settings: input.settings } : {}),
         ...(input.initialMessage === undefined ? {} : { initialMessage: input.initialMessage as string }),
+        ...(stagedAttachments ? { stagedAttachments } : {}),
+        ...(fileReferences ? { fileReferences } : {}),
       },
       requested: { providerId: modelRef.providerId, model: modelRef, cwd },
     }
@@ -210,7 +225,7 @@ export function parseServiceTaskRequest(kind: unknown, value: unknown): ServiceT
       kind === 'read'
         ? ['session', 'limit', 'beforeCursor']
         : kind === 'submit'
-        ? ['session', 'message', 'files']
+        ? ['session', 'message', 'files', 'stagedAttachments', 'fileReferences']
         : kind === 'control-task'
         ? input.action === 'configure-model-v1'
           ? ['session', 'action', 'expectedModelId', 'modelId', 'effort']
@@ -221,7 +236,7 @@ export function parseServiceTaskRequest(kind: unknown, value: unknown): ServiceT
           : ['session', 'action']
         : input.action === 'answer-question-v1'
         ? ['session', 'action', 'turnId', 'requestKey', 'answers']
-        : ['session', 'action', 'turnId', 'message', 'files'],
+        : ['session', 'action', 'turnId', 'message', 'files', 'stagedAttachments', 'fileReferences'],
     )
     const ref = session(input.session)
     const requested = { providerId: ref.providerId, session: ref }
@@ -278,13 +293,22 @@ export function parseServiceTaskRequest(kind: unknown, value: unknown): ServiceT
         if (!validQuestionAnswer(input)) return invalid()
         return { kind, capability: 'turns.control', input: { ...input, session: ref }, requested }
       }
+      const stagedAttachments = input.stagedAttachments
+      if (stagedAttachments !== undefined && !validStagedAttachments(stagedAttachments)) return invalid()
+      const fileReferences = input.fileReferences
+      if (fileReferences !== undefined && !validFileReferences(fileReferences)) return invalid()
+      if (input.files !== undefined && stagedAttachments !== undefined) return invalid()
+      const hasAttachments = input.files !== undefined || stagedAttachments !== undefined
+        || fileReferences !== undefined
       if (
         !['steer', 'interrupt'].includes(String(input.action))
         || input.turnId !== undefined && !text(input.turnId, 256)
         || input.action === 'steer' && input.files !== undefined
           && (!validTurnFiles(input.files) || !text(input.turnId, 256))
-        || input.action === 'steer' && !text(input.message, 192 * 1024) && !(input.files && input.message === '')
-        || input.action === 'interrupt' && (input.message !== undefined || input.files !== undefined)
+        || input.action === 'steer' && !text(input.message, 192 * 1024) && !(hasAttachments && input.message === '')
+        || input.action === 'interrupt'
+          && (input.message !== undefined || input.files !== undefined || stagedAttachments !== undefined
+            || fileReferences !== undefined)
       ) return invalid()
       const files = validTurnFiles(input.files) ? input.files : undefined
       const turn = { session: ref, ...(input.turnId === undefined ? {} : { turnId: input.turnId as string }) }
@@ -293,17 +317,36 @@ export function parseServiceTaskRequest(kind: unknown, value: unknown): ServiceT
         capability: 'turns.control',
         requested,
         input: input.action === 'steer'
-          ? { ...turn, action: 'steer', message: input.message as string, ...(files ? { files } : {}) }
+          ? {
+            ...turn,
+            action: 'steer',
+            message: input.message as string,
+            ...(files ? { files } : {}),
+            ...(stagedAttachments ? { stagedAttachments } : {}),
+            ...(fileReferences ? { fileReferences } : {}),
+          }
           : { ...turn, action: 'interrupt' },
       }
     }
     const files = input.files
     if (files !== undefined && !validTurnFiles(files)) return invalid()
-    if (!text(input.message, 192 * 1024) && !(files && input.message === '')) return invalid()
+    const stagedAttachments = input.stagedAttachments
+    if (stagedAttachments !== undefined && !validStagedAttachments(stagedAttachments)) return invalid()
+    const fileReferences = input.fileReferences
+    if (fileReferences !== undefined && !validFileReferences(fileReferences)) return invalid()
+    if (files !== undefined && stagedAttachments !== undefined) return invalid()
+    const hasAttachments = files !== undefined || stagedAttachments !== undefined || fileReferences !== undefined
+    if (!text(input.message, 192 * 1024) && !(hasAttachments && input.message === '')) return invalid()
     return {
       kind,
       capability: 'turns.submit',
-      input: { session: ref, message: input.message as string, ...(files ? { files } : {}) },
+      input: {
+        session: ref,
+        message: input.message as string,
+        ...(files ? { files } : {}),
+        ...(stagedAttachments ? { stagedAttachments } : {}),
+        ...(fileReferences ? { fileReferences } : {}),
+      },
       requested,
     }
   }
@@ -321,6 +364,30 @@ const uncertain = {
     message: 'The service could not confirm whether the task operation completed.',
     retryable: false,
   },
+}
+
+async function verifyRequestStaged(
+  staged: readonly CordisXStagedAttachment[] | undefined,
+  scope: { readonly homeDir: string; readonly profileId: string } | undefined,
+): Promise<
+  | { readonly ok: true; readonly value: readonly CordisXStagedAttachment[] | undefined }
+  | { readonly ok: false; readonly error: { readonly code: 'invalid-request'; readonly message: string } }
+> {
+  if (!staged?.length) return { ok: true, value: undefined }
+  try {
+    return {
+      ok: true,
+      value: await verifyStagedAttachments({ attachments: staged, ...(scope ?? {}) }),
+    }
+  } catch (error) {
+    return {
+      ok: false,
+      error: {
+        code: 'invalid-request',
+        message: error instanceof AttachmentStagingError ? error.message : 'Invalid staged attachments',
+      },
+    }
+  }
 }
 
 /** The owner rechecks target, policy scope and generation before returning data or dispatching effects. */
@@ -343,6 +410,7 @@ export async function executeServiceTaskRequest(input: {
   readonly current: () => boolean
   readonly markEffect: () => void
   readonly source?: 'web' | 'codex'
+  readonly attachmentScope?: { readonly homeDir: string; readonly profileId: string }
 }): Promise<unknown> {
   const { request, scope, platform, current } = input
   const supportedScope = request.kind === 'models' || request.kind === 'runtime-targets'
@@ -422,6 +490,8 @@ export async function executeServiceTaskRequest(input: {
         request.input.settings,
       )
     ) return unavailable
+    const verifiedCreateStaged = await verifyRequestStaged(request.input.stagedAttachments, input.attachmentScope)
+    if (!verifiedCreateStaged.ok) return verifiedCreateStaged
     input.markEffect()
     const fence = input.source === undefined ? undefined : { isCurrent: current, source: input.source }
     const created = await platform.createTask({
@@ -435,7 +505,10 @@ export async function executeServiceTaskRequest(input: {
       || created.value.model.providerId !== request.input.model.providerId
       || !scopeAllows(scope, { ...request.requested, cwd: created.value.cwd })
     ) return uncertain
-    if (!request.input.initialMessage) {
+    const hasInitialTurn = Boolean(
+      request.input.initialMessage || verifiedCreateStaged.value?.length || request.input.fileReferences?.length,
+    )
+    if (!hasInitialTurn) {
       return { ok: true, value: completedCreation(created.value, request.input.settings) }
     }
     if (!current()) {
@@ -448,7 +521,12 @@ export async function executeServiceTaskRequest(input: {
         },
       }
     }
-    const turn = await platform.submitTurn({ session: created.value.ref, message: request.input.initialMessage }, fence)
+    const turn = await platform.submitTurn({
+      session: created.value.ref,
+      message: request.input.initialMessage ?? '',
+      ...(verifiedCreateStaged.value ? { stagedAttachments: verifiedCreateStaged.value } : {}),
+      ...(request.input.fileReferences ? { fileReferences: request.input.fileReferences } : {}),
+    }, fence)
     return turn.ok
       ? { ok: true, value: { status: 'created', session: created.value, initialTurn: turn.value } }
       : {
@@ -493,6 +571,13 @@ export async function executeServiceTaskRequest(input: {
     request.kind === 'control-task' && request.input.action === 'configure-fast-mode-v1'
     && target.value.model.modelId !== request.input.expectedModelId
   ) return unavailable
+  const stagedToVerify = request.kind === 'submit'
+    ? request.input.stagedAttachments
+    : request.kind === 'control-turn' && request.input.action === 'steer'
+    ? request.input.stagedAttachments
+    : undefined
+  const verifiedTurnStaged = await verifyRequestStaged(stagedToVerify, input.attachmentScope)
+  if (!verifiedTurnStaged.ok) return verifiedTurnStaged
   input.markEffect()
   if (request.kind === 'control-task') {
     const result = await platform.controlTask(
@@ -520,11 +605,13 @@ export async function executeServiceTaskRequest(input: {
   }
   const result = request.kind === 'submit'
     ? await platform.submitTurn(
-      request.input,
+      verifiedTurnStaged.value ? { ...request.input, stagedAttachments: verifiedTurnStaged.value } : request.input,
       input.source === undefined ? undefined : { isCurrent: current, source: input.source },
     )
     : await platform.controlTurn(
-      request.input,
+      request.input.action === 'steer' && verifiedTurnStaged.value
+        ? { ...request.input, stagedAttachments: verifiedTurnStaged.value }
+        : request.input,
       input.source === undefined ? undefined : { isCurrent: current, source: input.source },
     )
   return result.ok ? result : uncertain

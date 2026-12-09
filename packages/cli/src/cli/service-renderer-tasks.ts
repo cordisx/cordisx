@@ -221,6 +221,7 @@ export function createServiceRendererTasks(input: {
                 platform,
                 current,
                 source: 'web',
+                attachmentScope: { homeDir: input.homeDir, profileId: input.profileId },
                 markEffect: () => {
                   effectDispatched = true
                 },

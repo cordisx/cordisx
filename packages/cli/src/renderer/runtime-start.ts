@@ -174,9 +174,7 @@ export async function start(
   const ownerDocumentBroker = new CordisXOwnerDocumentBroker(
     ownerDocumentBridge,
     metadata.ownerDocumentBindings,
-    standalone.models,
-    standalone.tasks,
-    standalone.mcpApps,
+    standalone,
   )
   const { bindings: entityPrincipalBindings, register: registerEntityBindings } = createEntityPrincipalBindings(
     metadata.ownerDocumentBindings,

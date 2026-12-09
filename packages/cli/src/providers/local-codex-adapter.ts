@@ -1,6 +1,6 @@
 import { diagnostic, failure } from './local-provider-diagnostic.js'
 import { LocalHistoryActivity } from './local-history-activity.js'
-import { prepareFileTurn } from './local-turn-files.js'
+import { prepareCodexTurnInput } from './local-turn-files.js'
 import { acceptedInput } from './local-input-receipt.js'
 import { LocalSessionExecutionReview } from './local-session-execution-review.js'
 import type { SessionExecutionReviewAction } from '../session-execution-review.js'
@@ -590,20 +590,13 @@ export class LocalCodexProviderAdapter implements ProviderConnection {
       if (policy && !await this.mcpPolicies.enforced(this.rpc, input.session.remoteSessionId, policy)) {
         return failure('adapter-read-only', 'The current session tool restrictions could not be confirmed')
       }
-      const prepared = input.files
-        && await prepareFileTurn(
-          this,
-          input.session,
-          input.message,
-          input.files,
-          this.config.modelMappings,
-        )
-      if (prepared && !prepared.ok) return prepared
+      const prepared = await prepareCodexTurnInput(this, input, this.config.modelMappings)
+      if (!prepared.ok) return prepared
       const response = await this.rpc.request<{ turn?: unknown }>(
         'turn/start',
         {
           threadId: input.session.remoteSessionId,
-          ...(prepared ? prepared.value : { input: [{ type: 'text', text: input.message, text_elements: [] }] }),
+          ...prepared.value,
           clientUserMessageId: input.operationId ?? inputId,
         },
         undefined,
@@ -710,15 +703,8 @@ export class LocalCodexProviderAdapter implements ProviderConnection {
         if (policy && !await this.mcpPolicies.enforced(this.rpc, input.session.remoteSessionId, policy)) {
           return failure('adapter-read-only', 'The current session tool restrictions could not be confirmed')
         }
-        const prepared = input.files && await prepareFileTurn(
-          this,
-          input.session,
-          input.message,
-          input.files,
-          this.config.modelMappings,
-          turnId,
-        )
-        if (prepared && !prepared.ok) return prepared
+        const prepared = await prepareCodexTurnInput(this, input, this.config.modelMappings, turnId)
+        if (!prepared.ok) return prepared
         const inputId = randomUUID()
         const response = await this.rpc.request<{ turnId?: unknown }>(
           'turn/steer',
@@ -726,7 +712,7 @@ export class LocalCodexProviderAdapter implements ProviderConnection {
             threadId: input.session.remoteSessionId,
             expectedTurnId: turnId,
             clientUserMessageId: inputId,
-            input: prepared ? prepared.value.input : [{ type: 'text', text: input.message, text_elements: [] }],
+            input: prepared.value.input,
           },
           undefined,
           beforeEffect,

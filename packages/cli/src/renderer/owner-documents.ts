@@ -407,18 +407,36 @@ export class CordisXOwnerDocumentBroker {
   #models: import('./platform-models-binding.js').BrowserPlatformModelsBridge | undefined
   #tasks: import('./platform-tasks-binding.js').BrowserPlatformTasksBridge | undefined
   #mcpApps: import('./platform-mcp-apps-binding.js').BrowserPlatformMcpAppsBridge | undefined
+  #attachments: import('./platform-attachments-binding.js').BrowserPlatformAttachmentsBridge | undefined
+  #workspace: import('./platform-attachments-binding.js').BrowserPlatformWorkspaceBridge | undefined
 
   constructor(
     bridge?: BrowserOwnerDocumentBridge,
     bindings: readonly OwnerDocumentPrincipalBinding[] = [],
-    models?: import('./platform-models-binding.js').BrowserPlatformModelsBridge,
+    models?:
+      | import('./platform-models-binding.js').BrowserPlatformModelsBridge
+      | {
+        readonly models?: import('./platform-models-binding.js').BrowserPlatformModelsBridge | undefined
+        readonly tasks?: import('./platform-tasks-binding.js').BrowserPlatformTasksBridge | undefined
+        readonly mcpApps?: import('./platform-mcp-apps-binding.js').BrowserPlatformMcpAppsBridge | undefined
+        readonly attachments?: import('./platform-attachments-binding.js').BrowserPlatformAttachmentsBridge | undefined
+        readonly workspace?: import('./platform-attachments-binding.js').BrowserPlatformWorkspaceBridge | undefined
+      },
     tasks?: import('./platform-tasks-binding.js').BrowserPlatformTasksBridge,
     mcpApps?: import('./platform-mcp-apps-binding.js').BrowserPlatformMcpAppsBridge,
   ) {
     this.#bridge = bridge
-    this.#models = models
-    this.#tasks = tasks
-    this.#mcpApps = mcpApps
+    if (models && typeof models === 'object' && !('list' in models)) {
+      this.#models = models.models
+      this.#tasks = models.tasks
+      this.#mcpApps = models.mcpApps
+      this.#attachments = models.attachments
+      this.#workspace = models.workspace
+    } else {
+      this.#models = models
+      this.#tasks = tasks
+      this.#mcpApps = mcpApps
+    }
     this.registerBindings(bindings)
   }
 
@@ -479,6 +497,41 @@ export class CordisXOwnerDocumentBroker {
 
   mcpAppsAvailable(): boolean {
     return this.#mcpApps !== undefined
+  }
+
+  attachmentsAvailable(): boolean {
+    return this.#attachments !== undefined
+  }
+
+  workspaceAvailable(): boolean {
+    return this.#workspace !== undefined
+  }
+
+  async uploadAttachment(
+    input: import('../platform-attachments.js').CordisXAttachmentUploadInput,
+  ): Promise<import('../platform-attachments.js').CordisXAttachmentUploadResult> {
+    if (!this.#attachments) {
+      return { ok: false, error: 'Attachment staging unavailable', code: 'unavailable' }
+    }
+    return await this.#attachments.upload(input)
+  }
+
+  async removeAttachment(
+    input: { readonly id: string },
+  ): Promise<import('../platform-attachments.js').CordisXAttachmentRemoveResult> {
+    if (!this.#attachments) {
+      return { ok: false, error: 'Attachment staging unavailable', code: 'unavailable' }
+    }
+    return await this.#attachments.remove(input)
+  }
+
+  async searchWorkspaceEntries(
+    input: import('../platform-attachments.js').CordisXWorkspaceSearchEntriesInput,
+  ): Promise<import('../platform-attachments.js').CordisXWorkspaceSearchEntriesResult> {
+    if (!this.#workspace) {
+      return { ok: false, error: 'Workspace search unavailable', code: 'unavailable' }
+    }
+    return await this.#workspace.searchEntries(input)
   }
 
   async runMcpApps(
@@ -562,6 +615,10 @@ export class CordisXOwnerDocumentBroker {
     this.#models?.dispose()
     this.#tasks?.dispose()
     this.#mcpApps?.dispose()
+    this.#attachments?.dispose()
+    this.#workspace?.dispose()
+    this.#workspace = undefined
+    this.#attachments = undefined
     this.#mcpApps = undefined
     this.#tasks = undefined
     this.#models = undefined

@@ -1,3 +1,10 @@
+import { AttachmentStagingError, verifyStagedAttachments } from '../launcher/attachment-staging.js'
+import {
+  type CordisXFileReference,
+  type CordisXStagedAttachment,
+  formatTurnAttachmentReferences,
+  validFileReferences,
+} from '../platform-attachments.js'
 import { nativeFileInputs, type PlatformTurnFilesV1 } from '../platform-turn-files.js'
 
 /** Convert only explicitly supplied, validated bytes to ACP prompt parts; no paths are accepted. */
@@ -24,4 +31,50 @@ export function acpFileInputs(message: string, files: PlatformTurnFilesV1): {
     recordInput: [message, filenames].filter(Boolean).join('\n\n'),
     images,
   }
+}
+
+/**
+ * Format path-based staged attachments (images + arbitrary files) and workspace `@file`/`@folder` references
+ * for ACP runtimes (Claude Code, AGY, Aiden) using verified local file paths on disk.
+ */
+export async function acpStagedInputs(options: {
+  readonly message: string
+  readonly stagedAttachments?: readonly CordisXStagedAttachment[]
+  readonly fileReferences?: readonly CordisXFileReference[]
+  readonly stagingDir?: string
+}): Promise<
+  | { readonly ok: true; readonly prompt: string; readonly recordInput: string }
+  | { readonly ok: false; readonly message: string }
+> {
+  let verified: readonly CordisXStagedAttachment[] = []
+  if (options.stagedAttachments !== undefined && options.stagedAttachments.length > 0) {
+    try {
+      verified = await verifyStagedAttachments({
+        attachments: options.stagedAttachments,
+        ...(options.stagingDir === undefined ? {} : { stagingDir: options.stagingDir }),
+      })
+    } catch (error) {
+      return {
+        ok: false,
+        message: error instanceof AttachmentStagingError ? error.message : 'Invalid staged attachments',
+      }
+    }
+  }
+  if (
+    options.fileReferences !== undefined && options.fileReferences.length > 0
+    && !validFileReferences(options.fileReferences)
+  ) {
+    return { ok: false, message: 'Invalid workspace file references' }
+  }
+  const refs = formatTurnAttachmentReferences(verified, options.fileReferences, { includeImages: true })
+  const prompt = [options.message, refs].filter(Boolean).join('\n\n')
+  const summaryLines = [
+    ...verified.map(item => `Attachment: ${item.name}`),
+    ...(options.fileReferences ?? []).map(ref =>
+      ref.kind === 'directory' ? `Folder: ${ref.relativePath}/` : `File: ${ref.relativePath}`
+    ),
+  ].join('\n')
+  const recordInput = [options.message, summaryLines].filter(Boolean).join('\n\n')
+  if (!prompt) return { ok: false, message: 'Turn input must not be empty' }
+  return { ok: true, prompt, recordInput }
 }

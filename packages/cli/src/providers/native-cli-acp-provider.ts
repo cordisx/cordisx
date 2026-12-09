@@ -11,7 +11,7 @@ import type {
   CordisXTurnProjection,
 } from '../contracts.js'
 import type { ConfigureIdleModelV1 } from '../platform-creation-settings.js'
-import { acpFileInputs } from './acp-turn-files.js'
+import { acpFileInputs, acpStagedInputs } from './acp-turn-files.js'
 import type { NativeCliRuntimeConfig, ProviderConnection } from './contracts.js'
 import {
   acquireNativeCliAcpOwner,
@@ -251,17 +251,36 @@ export class NativeCliAcpProvider implements ProviderConnection {
     ) {
       return fail('invalid-request', 'The runtime session is busy or requires reconciliation')
     }
+    if (input.files && input.stagedAttachments?.length) {
+      return fail('invalid-request', 'Cannot combine legacy files with staged attachments')
+    }
     if (input.files && current.value.model.modelId !== input.files.expectedModelId) {
       return fail('invalid-request', 'The selected model changed before file submission')
     }
     const prepared = input.files ? acpFileInputs(input.message, input.files) : undefined
     if (input.files && !prepared) return fail('invalid-request', 'Invalid turn files')
+    const staged = !input.files && (input.stagedAttachments?.length || input.fileReferences?.length)
+      ? await acpStagedInputs({
+        message: input.message,
+        ...(input.stagedAttachments ? { stagedAttachments: input.stagedAttachments } : {}),
+        ...(input.fileReferences ? { fileReferences: input.fileReferences } : {}),
+      })
+      : undefined
+    if (staged && !staged.ok) return fail('invalid-request', staged.message)
+    const legacyWithRefs = prepared && input.fileReferences?.length
+      ? await acpStagedInputs({ message: prepared.prompt, fileReferences: input.fileReferences })
+      : undefined
+    if (legacyWithRefs && !legacyWithRefs.ok) return fail('invalid-request', legacyWithRefs.message)
     const operationId = randomUUID()
     const started = await this.owner.startTurn({
       operationId,
       sessionId: input.session.remoteSessionId,
-      prompt: prepared?.prompt ?? input.message,
-      recordInput: prepared?.recordInput ?? input.message,
+      prompt: legacyWithRefs?.ok
+        ? legacyWithRefs.prompt
+        : staged?.ok
+        ? staged.prompt
+        : prepared?.prompt ?? input.message,
+      recordInput: staged?.ok ? staged.recordInput : prepared?.recordInput ?? input.message,
       ...(prepared?.images.length ? { images: prepared.images } : {}),
       beforeDispatch: () => this.current(before),
     })

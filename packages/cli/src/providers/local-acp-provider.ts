@@ -24,7 +24,7 @@ import { ChannelConversationStore } from '../launcher/channel-conversation-store
 import { channelExternalRuntimeLabel, type ChannelExternalSession } from '../launcher/channel-external-records.js'
 import type { ConfigureIdleModelV1 } from '../platform-creation-settings.js'
 import type { LocalPlatformRuntimeConfig, ProviderConnection } from './contracts.js'
-import { acpFileInputs } from './acp-turn-files.js'
+import { acpFileInputs, acpStagedInputs } from './acp-turn-files.js'
 
 const fail = (code: CordisXPlatformDiagnostic['code'], message: string): CordisXPlatformResult<never> => ({
   ok: false,
@@ -356,18 +356,37 @@ export class LocalAcpProvider implements ProviderConnection {
     if (c.value.state !== 'active' || c.value.turns.some(t => t.state === 'in-progress' || t.state === 'unknown')) {
       return fail('invalid-request', 'The runtime session is busy or requires reconciliation')
     }
+    if (input.files && input.stagedAttachments?.length) {
+      return fail('invalid-request', 'Cannot combine legacy files with staged attachments')
+    }
     if (input.files && c.value.model.modelId !== input.files.expectedModelId) {
       return fail('invalid-request', 'The selected model changed before file submission')
     }
     const prepared = input.files ? acpFileInputs(input.message, input.files) : undefined
     if (input.files && !prepared) return fail('invalid-request', 'Invalid turn files')
+    const staged = !input.files && (input.stagedAttachments?.length || input.fileReferences?.length)
+      ? await acpStagedInputs({
+        message: input.message,
+        ...(input.stagedAttachments ? { stagedAttachments: input.stagedAttachments } : {}),
+        ...(input.fileReferences ? { fileReferences: input.fileReferences } : {}),
+      })
+      : undefined
+    if (staged && !staged.ok) return fail('invalid-request', staged.message)
+    const legacyWithRefs = prepared && input.fileReferences?.length
+      ? await acpStagedInputs({ message: prepared.prompt, fileReferences: input.fileReferences })
+      : undefined
+    if (legacyWithRefs && !legacyWithRefs.ok) return fail('invalid-request', legacyWithRefs.message)
     const operationId = randomUUID()
     const res = await this.runtime.start({
       operationId,
       sessionId: input.session.remoteSessionId,
       cwd: c.value.cwd,
-      prompt: prepared?.prompt ?? input.message,
-      recordInput: prepared?.recordInput ?? input.message,
+      prompt: legacyWithRefs?.ok
+        ? legacyWithRefs.prompt
+        : staged?.ok
+        ? staged.prompt
+        : prepared?.prompt ?? input.message,
+      recordInput: staged?.ok ? staged.recordInput : prepared?.recordInput ?? input.message,
       ...(prepared?.images.length ? { images: prepared.images, attemptImages: true as const } : {}),
       beforeEffect: async () => this.current(before),
       beforeDispatch: () => this.current(before),

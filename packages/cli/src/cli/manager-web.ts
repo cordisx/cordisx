@@ -27,6 +27,7 @@ import { createManagerBrowserSessionIdIssuer } from './manager-browser-session-i
 import { ManagerObservationPolls, observationRequestId } from './manager-observation-polls.js'
 import type { ManagerLifecyclePolls } from './manager-lifecycle-polls.js'
 import { handleManagerRendererLifecycleHttp } from './manager-renderer-lifecycle-http.js'
+import { handleManagerWebAttachmentHttp } from './manager-web-attachments.js'
 import { canonicalManagedConsoleBrowserOrigins } from '../launcher/managed-console-browser-gateway.js'
 import { canonicalManagerBrowserOrigin } from '../independent-manager/manager-browser-origin.js'
 import { managerWebBody as body, managerWebJson as json, managerWebObject as object } from './manager-web-http.js'
@@ -95,6 +96,8 @@ export async function startManagerWeb(owner: ManagerOwner, options: {
   readonly onUnavailable?: () => void
   /** Local-only source development revision feed. */
   readonly development?: development.ManagerWebDevelopmentSource
+  /** Optional CordisX home directory override for attachment staging. */
+  readonly homeDir?: string
 } = {}) {
   type BrowserSession = development.ManagerWebDevelopmentSession & {
     id: string
@@ -476,6 +479,18 @@ export async function startManagerWeb(owner: ManagerOwner, options: {
           rendererPlugins: rendererPlugins.status === 'fulfilled' ? rendererPlugins.value : { status: 'unavailable' },
         })
       }
+      if (
+        await handleManagerWebAttachmentHttp({
+          request,
+          response,
+          url,
+          owner,
+          ...(options.homeDir === undefined ? {} : { homeDir: options.homeDir }),
+          session,
+          activeSession,
+          revoked,
+        })
+      ) return
       if (request.method !== 'POST' || !request.headers['content-type']?.startsWith('application/json')) {
         return json(response, 405, { error: 'METHOD_NOT_ALLOWED' })
       }

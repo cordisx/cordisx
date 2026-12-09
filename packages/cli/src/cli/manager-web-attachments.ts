@@ -1,0 +1,201 @@
+import type { IncomingMessage, ServerResponse } from 'node:http'
+import path from 'node:path'
+import { resolveHomeConfigPath } from '../config/home-config.js'
+import {
+  AttachmentStagingError,
+  parseMultipartSingleFile,
+  removeStagedAttachment,
+  stageAttachmentBuffer,
+  stageAttachmentStream,
+} from '../launcher/attachment-staging.js'
+import { searchWorkspaceEntries } from '../launcher/workspace-entries.js'
+import type { ManagerOwner } from './manager-owner.js'
+import type { ManagerWebOpenResult } from './manager-web-renderer-open.js'
+import { managerWebBody as body, managerWebJson as json, managerWebObject as object } from './manager-web-http.js'
+
+interface AttachmentHttpSession {
+  readonly controller: AbortController
+  readonly rendererOpen?: Promise<ManagerWebOpenResult>
+}
+
+function decodeHeaderFilename(rawHeader: string | string[] | undefined, queryName: string | null): string {
+  const headerValue = Array.isArray(rawHeader) ? rawHeader[0] : rawHeader
+  const candidate = headerValue?.trim() || queryName?.trim() || ''
+  if (!candidate) return 'attachment'
+  try {
+    return decodeURIComponent(candidate)
+  } catch {
+    return candidate
+  }
+}
+
+function resolveAttachmentHomeDir(owner: ManagerOwner, configuredHomeDir?: string): string {
+  if (configuredHomeDir) return configuredHomeDir
+  if (owner.homeDir) return owner.homeDir
+  return path.dirname(resolveHomeConfigPath())
+}
+
+/**
+ * Authenticated local HTTP routes for binary attachment staging and fast workspace file/folder search.
+ * Called inside `startManagerWeb` AFTER Host, Origin, Bearer token, and active session verification.
+ */
+export async function handleManagerWebAttachmentHttp(input: {
+  readonly request: IncomingMessage
+  readonly response: ServerResponse
+  readonly url: URL
+  readonly owner: ManagerOwner
+  readonly homeDir?: string
+  readonly session: AttachmentHttpSession
+  readonly activeSession: () => boolean
+  readonly revoked: () => void
+}): Promise<boolean> {
+  const { request, response, url, owner, session, activeSession, revoked } = input
+  const pathname = url.pathname
+  if (
+    pathname !== '/api/renderer/attachments/upload'
+    && pathname !== '/api/renderer/attachments/remove'
+    && pathname !== '/api/renderer/workspace/entries'
+  ) {
+    return false
+  }
+  if (request.method !== 'POST') {
+    json(response, 405, { ok: false, error: 'Method not allowed', code: 'method-not-allowed' })
+    return true
+  }
+  if (session.rendererOpen === undefined) {
+    json(response, 503, { ok: false, error: 'Renderer session is not open', code: 'renderer-unavailable' })
+    return true
+  }
+  const handle = await session.rendererOpen
+  if (!activeSession()) {
+    revoked()
+    return true
+  }
+  if (typeof handle === 'string') {
+    json(response, 503, { ok: false, error: 'Renderer session is unavailable', code: 'renderer-unavailable' })
+    return true
+  }
+  if (!await owner.isCurrent().catch(() => false) || !activeSession()) {
+    revoked()
+    return true
+  }
+
+  const homeDir = resolveAttachmentHomeDir(owner, input.homeDir)
+
+  if (pathname === '/api/renderer/attachments/upload') {
+    const contentType = String(request.headers['content-type'] ?? 'application/octet-stream')
+    try {
+      let attachment
+      if (contentType.toLowerCase().startsWith('multipart/form-data')) {
+        const parsed = await parseMultipartSingleFile(request, contentType)
+        if (!activeSession()) {
+          revoked()
+          return true
+        }
+        attachment = await stageAttachmentBuffer({
+          homeDir,
+          profileId: owner.profileId,
+          name: parsed.name,
+          ...(parsed.mediaType === undefined ? {} : { mediaType: parsed.mediaType }),
+          bytes: parsed.bytes,
+        })
+      } else {
+        const name = decodeHeaderFilename(request.headers['x-cordisx-attachment-name'], url.searchParams.get('name'))
+        const declaredMediaType = typeof request.headers['x-cordisx-attachment-media-type'] === 'string'
+          ? request.headers['x-cordisx-attachment-media-type']
+          : contentType
+        attachment = await stageAttachmentStream({
+          homeDir,
+          profileId: owner.profileId,
+          name,
+          mediaType: declaredMediaType,
+          stream: request as AsyncIterable<Buffer>,
+        })
+      }
+      if (!activeSession()) {
+        revoked()
+        return true
+      }
+      json(response, 200, { ok: true, attachment })
+      return true
+    } catch (error) {
+      if (error instanceof AttachmentStagingError) {
+        const status = error.code === 'file-too-large' ? 413 : error.code === 'staging-failed' ? 500 : 400
+        json(response, status, { ok: false, error: error.message, code: error.code })
+        return true
+      }
+      json(response, 500, { ok: false, error: 'Failed to stage attachment', code: 'staging-failed' })
+      return true
+    }
+  }
+
+  if (!request.headers['content-type']?.startsWith('application/json')) {
+    json(response, 405, { ok: false, error: 'Expected application/json', code: 'method-not-allowed' })
+    return true
+  }
+  let payload: Record<string, unknown> | undefined
+  try {
+    payload = object(await body(request))
+  } catch {
+    json(response, 400, { ok: false, error: 'Invalid JSON request body', code: 'invalid-request' })
+    return true
+  }
+  if (!activeSession()) {
+    revoked()
+    return true
+  }
+  if (!payload) {
+    json(response, 400, { ok: false, error: 'Invalid request payload', code: 'invalid-request' })
+    return true
+  }
+
+  if (pathname === '/api/renderer/attachments/remove') {
+    if (Object.keys(payload).some(key => key !== 'id') || typeof payload.id !== 'string') {
+      json(response, 400, { ok: false, error: 'Invalid attachment remove request', code: 'invalid-request' })
+      return true
+    }
+    try {
+      const removed = await removeStagedAttachment({
+        homeDir,
+        profileId: owner.profileId,
+        id: payload.id,
+      })
+      if (!activeSession()) {
+        revoked()
+        return true
+      }
+      json(response, 200, { ok: true, removed })
+      return true
+    } catch (error) {
+      const message = error instanceof AttachmentStagingError ? error.message : 'Invalid attachment id'
+      const code = error instanceof AttachmentStagingError ? error.code : 'invalid-request'
+      json(response, 400, { ok: false, error: message, code })
+      return true
+    }
+  }
+
+  // POST /api/renderer/workspace/entries
+  if (
+    Object.keys(payload).some(key => !['cwd', 'query', 'limit'].includes(key))
+    || typeof payload.cwd !== 'string'
+    || (payload.query !== undefined && typeof payload.query !== 'string')
+    || (payload.limit !== undefined && typeof payload.limit !== 'number')
+  ) {
+    json(response, 400, { ok: false, error: 'Invalid workspace search request', code: 'invalid-request' })
+    return true
+  }
+  const result = await searchWorkspaceEntries(
+    {
+      cwd: payload.cwd,
+      ...(payload.query === undefined ? {} : { query: payload.query }),
+      ...(payload.limit === undefined ? {} : { limit: payload.limit }),
+    },
+    { signal: session.controller.signal },
+  )
+  if (!activeSession()) {
+    revoked()
+    return true
+  }
+  json(response, result.ok ? 200 : 400, result)
+  return true
+}

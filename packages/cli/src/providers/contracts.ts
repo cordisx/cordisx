@@ -135,6 +135,8 @@ export interface ProviderConnection {
   readonly acceptsSteerFiles?: true
   submitTurn(input: {
     readonly files?: import('../platform-turn-files.js').PlatformTurnFilesV1
+    readonly stagedAttachments?: readonly import('../platform-attachments.js').CordisXStagedAttachment[]
+    readonly fileReferences?: readonly import('../platform-attachments.js').CordisXFileReference[]
     readonly session: CordisXPlatformSessionRef
     readonly message: string
     readonly operationId?: string

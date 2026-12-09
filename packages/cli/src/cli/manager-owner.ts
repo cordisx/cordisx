@@ -32,7 +32,7 @@ export async function resolveManagerProfile(profile?: string, env: NodeJS.Proces
 }
 
 export async function openManagerOwner(profile?: string, env: NodeJS.ProcessEnv = process.env) {
-  const { configPath, config, profileId } = await resolveManagerProfile(profile, env)
+  const { configPath, config, profileId, homeDir } = await resolveManagerProfile(profile, env)
   const candidates = await Promise.all(
     Object.entries(config.apps).flatMap(([appId, app]) => {
       if (!app.profiles[profileId]) return []
@@ -68,6 +68,7 @@ export async function openManagerOwner(profile?: string, env: NodeJS.ProcessEnv 
   return {
     appId,
     profileId,
+    homeDir,
     generation: endpoint.generation,
     pid: endpoint.pid,
     processStartedAt: endpoint.processStartedAt,
