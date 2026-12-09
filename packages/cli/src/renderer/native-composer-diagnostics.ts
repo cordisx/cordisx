@@ -19,12 +19,21 @@ export const composerDiagnosticStates = [
   'pending',
   'cached',
   'stale',
+  'degraded-last-good',
+  'config-read-stalled',
 ] as const
+
+export interface ConfigReadStallDetails {
+  readonly consecutiveTimeouts: number
+  readonly hasLastGood: boolean
+  readonly threadReadHealthy: boolean
+}
 
 export function logComposerTiming(
   phase: typeof composerDiagnosticPhases[number],
   state: typeof composerDiagnosticStates[number],
   startedAt = performance.now(),
+  details?: ConfigReadStallDetails,
 ): void {
   try {
     console.debug(
@@ -33,7 +42,19 @@ export function logComposerTiming(
         phase,
         state,
         elapsedMs: Math.max(0, Math.round(performance.now() - startedAt)),
+        ...(details === undefined ? {} : {
+          consecutiveTimeouts: details.consecutiveTimeouts,
+          hasLastGood: details.hasLastGood,
+          threadReadHealthy: details.threadReadHealthy,
+        }),
       }),
     )
   } catch { /* Diagnostics never affect composer readiness. */ }
+}
+
+export function logConfigReadStall(
+  details: ConfigReadStallDetails,
+  startedAt = performance.now(),
+): void {
+  logComposerTiming('config/read', 'config-read-stalled', startedAt, details)
 }

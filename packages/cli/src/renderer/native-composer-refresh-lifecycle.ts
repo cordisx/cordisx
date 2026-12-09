@@ -11,8 +11,12 @@ import { nativeComposerCreationPending } from './adapter/native-composer-creatio
 import type { NativeModelSource } from './adapter/native-model-list.js'
 import type { NativeProviderSelectionClient } from './native-provider-selection-client.js'
 import type { NativeMcpRequestClient } from './native-mcp-request-client.js'
-import { logComposerTiming } from './native-composer-diagnostics.js'
-import { type nativeComposerConfigCache, reconcileNativeComposerConfig } from './native-composer-config-cache.js'
+import { logComposerTiming, logConfigReadStall } from './native-composer-diagnostics.js'
+import {
+  isConfigReadTimeoutError,
+  type nativeComposerConfigCache,
+  reconcileNativeComposerConfig,
+} from './native-composer-config-cache.js'
 import {
   nativeComposerBaselineRouting,
   nativeComposerConfirmedControl,
@@ -26,6 +30,7 @@ import {
   type EffectiveSelection,
   nativeProviderTiming,
   nativeThreadBusy as threadBusy,
+  sameSnapshot,
   type SelectionSnapshot,
   string,
 } from './native-model-provider-state.js'
@@ -72,17 +77,20 @@ export class NativeComposerRefreshLifecycle {
   private suppressedGenerationValue: number | undefined
   private pendingControl: { generation: number; control: string } | undefined
   private discoveryRetry?: ReturnType<typeof setTimeout>
+  private recoveryProbeTimer?: ReturnType<typeof setTimeout>
   private controlPending = false
 
   constructor(private readonly owner: RefreshLifecycleOwner) {}
 
   invalidate(): void {
     this.generation += 1
+    this.clearRecoveryProbe()
   }
 
   dispose(): void {
     this.generation += 1
     this.clearRetry()
+    this.clearRecoveryProbe()
     this.suppressedGenerationValue = undefined
     this.pendingControl = undefined
   }
@@ -91,6 +99,52 @@ export class NativeComposerRefreshLifecycle {
     if (this.discoveryRetry === undefined) return
     clearTimeout(this.discoveryRetry)
     delete this.discoveryRetry
+  }
+
+  private clearRecoveryProbe(): void {
+    if (this.recoveryProbeTimer === undefined) return
+    clearTimeout(this.recoveryProbeTimer)
+    delete this.recoveryProbeTimer
+  }
+
+  private scheduleConfigRecoveryProbe(
+    generation: number,
+    threadId: string | undefined,
+    baselineConfig: Record<string, unknown> | undefined,
+    threadReadHealthy: boolean,
+    attempt: number,
+  ): void {
+    const delayMs = nativeProviderTiming.configRecoveryBackoffMs[attempt]
+    if (delayMs === undefined || !this.isCurrent(generation, threadId)) return
+    this.clearRecoveryProbe()
+    const { configCache, requestClient } = this.owner
+    this.recoveryProbeTimer = setTimeout(() => {
+      delete this.recoveryProbeTimer
+      if (!this.isCurrent(generation, threadId)) return
+      const probeStartedAt = performance.now()
+      const probe = configCache.read(
+        () => requestClient.request('config/read', { includeLayers: false, cwd: null }),
+        false,
+        { isDisposed: () => this.owner.disposed() || requestClient.isDisposed() },
+      )
+      void probe.config.then(freshConfig => {
+        if (!this.isCurrent(generation, threadId)) return
+        if (baselineConfig === undefined || !sameSnapshot(freshConfig, baselineConfig)) {
+          void this.run(0, freshConfig)
+        }
+      }, error => {
+        if (!this.isCurrent(generation, threadId) || !isConfigReadTimeoutError(error)) return
+        const consecutiveTimeouts = configCache.consecutiveTimeouts
+        if (consecutiveTimeouts >= 2) {
+          logConfigReadStall({
+            consecutiveTimeouts,
+            hasLastGood: configCache.lastGoodConfig() !== undefined,
+            threadReadHealthy,
+          }, probeStartedAt)
+        }
+        this.scheduleConfigRecoveryProbe(generation, threadId, baselineConfig, threadReadHealthy, attempt + 1)
+      })
+    }, delayMs)
   }
 
   suppressed(): boolean {
@@ -113,6 +167,7 @@ export class NativeComposerRefreshLifecycle {
 
   async run(controlDiscoveryAttempt = 0, refreshedConfig?: Record<string, unknown>): Promise<void> {
     this.clearRetry()
+    this.clearRecoveryProbe()
     const generation = ++this.generation
     const { document, composer, selectionClient, configCache, requestClient, nativeModelSource } = this.owner
     const threadId = currentThreadId(document, composer)
@@ -172,18 +227,59 @@ export class NativeComposerRefreshLifecycle {
     const track = background || threadId !== undefined && confirmed !== undefined
     const focusRead = track ? selectionClient.beginBackgroundRead(this.owner.currentSubmissionScope()) : undefined
     let reconciled: SelectionSnapshot | undefined
+    const isClientDisposed = (): boolean => this.owner.disposed() || requestClient.isDisposed()
     const configRead = refreshedConfig
       ? { config: Promise.resolve(refreshedConfig) }
       : configCache.read(
         () => requestClient.request('config/read', { includeLayers: false, cwd: null }),
         background,
+        {
+          isDisposed: isClientDisposed,
+          ...(background
+            ? {
+              onTimeout: consecutiveTimeouts => {
+                if (!this.isCurrent(generation, threadId)) return
+                const lastGood = configCache.lastGoodConfig()
+                if (consecutiveTimeouts >= 2) {
+                  logConfigReadStall({
+                    consecutiveTimeouts,
+                    hasLastGood: lastGood !== undefined,
+                    threadReadHealthy: true,
+                  }, startedAt)
+                }
+                this.scheduleConfigRecoveryProbe(generation, threadId, lastGood, true, 0)
+              },
+            }
+            : {}),
+        },
       )
+    let coldBootThreadReadHealthy = false
     try {
       const baseline = await readNativeComposerBaseline(
         (method, params) => requestClient.request(method, params),
         threadId,
         () => this.isCurrent(generation, threadId),
         configRead.config,
+        {
+          onConfigTimeout: ({ error, threadReadHealthy }) => {
+            if (!this.isCurrent(generation, threadId)) return undefined
+            coldBootThreadReadHealthy = threadReadHealthy
+            const consecutiveTimeouts = configCache.consecutiveTimeouts
+            const fallback = threadReadHealthy ? configCache.fallbackConfigOnTimeout(error) : undefined
+            const hasLastGood = fallback !== undefined || configCache.lastGoodConfig() !== undefined
+            if (fallback !== undefined) {
+              logComposerTiming('config/read', 'degraded-last-good', startedAt, {
+                consecutiveTimeouts: Math.max(1, consecutiveTimeouts),
+                hasLastGood: true,
+                threadReadHealthy,
+              })
+            }
+            if (consecutiveTimeouts >= 2) {
+              logConfigReadStall({ consecutiveTimeouts, hasLastGood, threadReadHealthy }, startedAt)
+            }
+            return fallback
+          },
+        },
       )
       if (!baseline) return
       const { config, thread } = baseline
@@ -249,16 +345,29 @@ export class NativeComposerRefreshLifecycle {
         }
       }
       refreshState = this.isCurrent(generation, threadId) ? 'ready' : 'stale'
+      if (baseline.degradedLastGood && this.isCurrent(generation, threadId)) {
+        this.scheduleConfigRecoveryProbe(generation, threadId, config, true, 0)
+      }
       reconcileNativeComposerConfig(
         configRead.refreshed,
         config,
         () => this.isCurrent(generation, threadId),
         config => this.run(0, config),
       )
-    } catch {
+    } catch (error) {
       refreshState = 'failed'
+      const configReadTimeout = isConfigReadTimeoutError(error)
       if (!background && this.isCurrent(generation, threadId)) {
-        this.owner.replaceState({ ...this.owner.state(), available: false, busy: false })
+        const { unavailableReason: _previousReason, ...currentState } = this.owner.state()
+        this.owner.replaceState({
+          ...currentState,
+          available: false,
+          busy: false,
+          ...(configReadTimeout ? { unavailableReason: 'config-read-timeout' as const } : {}),
+        })
+      }
+      if (configReadTimeout && this.isCurrent(generation, threadId)) {
+        this.scheduleConfigRecoveryProbe(generation, threadId, undefined, coldBootThreadReadHealthy, 0)
       }
     } finally {
       const superseded = !this.isCurrent(generation, threadId)

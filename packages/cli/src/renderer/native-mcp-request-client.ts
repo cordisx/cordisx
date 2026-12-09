@@ -23,6 +23,10 @@ export class NativeMcpRequestClient {
 
   constructor(private readonly bridge: Required<NativeMcpBridge>, private readonly hostId: string) {}
 
+  isDisposed(): boolean {
+    return this.disposed
+  }
+
   async request(method: string, params: Record<string, unknown>): Promise<unknown> {
     if (this.disposed) throw new Error('Native model provider transport unavailable')
     const startedAt = performance.now()

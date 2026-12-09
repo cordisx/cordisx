@@ -92,4 +92,100 @@ describe('native composer config cache', () => {
     await Promise.resolve()
     expect(reconcile).toHaveBeenCalledWith({ model: 'new' })
   })
+
+  it('retries on a live caller when a coalesced originating client disposes without poisoning peers', async () => {
+    const cache = new NativeComposerConfigCache()
+    const pendingA = deferred<unknown>()
+    const requestA = vi.fn(() => pendingA.promise)
+    const requestB = vi.fn(async () => ({ config: { model: 'from-b' } }))
+
+    const readA = cache.read(requestA, false, { isDisposed: () => true })
+    const readB = cache.read(requestB, false, { isDisposed: () => false })
+    await Promise.resolve()
+    expect(requestA).toHaveBeenCalledTimes(1)
+    expect(requestB).not.toHaveBeenCalled()
+
+    pendingA.reject(new Error('Native model provider transport disposed'))
+    await expect(readA.config).rejects.toThrow('Native model provider transport disposed')
+    await expect(readB.config).resolves.toEqual({ model: 'from-b' })
+    expect(requestB).toHaveBeenCalledTimes(1)
+    expect(cache.lastGoodConfig()).toEqual({ model: 'from-b' })
+    expect(cache.consecutiveTimeouts).toBe(0)
+  })
+
+  it('bounds disposed-client retries when joining callers are also disposed', async () => {
+    const cache = new NativeComposerConfigCache()
+    const pendingA = deferred<unknown>()
+    const requestA = vi.fn(() => pendingA.promise)
+    const requestB = vi.fn(async () => {
+      throw new Error('Native model provider transport disposed')
+    })
+
+    const readA = cache.read(requestA, false, { isDisposed: () => true })
+    const readB = cache.read(requestB, false, { isDisposed: () => true })
+    pendingA.reject(new Error('Native model provider transport disposed'))
+
+    await expect(readA.config).rejects.toThrow('Native model provider transport disposed')
+    await expect(readB.config).rejects.toThrow('Native model provider transport disposed')
+    expect(requestB).not.toHaveBeenCalled()
+
+    const pendingC = deferred<unknown>()
+    const requestC = vi.fn(() => pendingC.promise)
+    const requestD = vi.fn(async () => {
+      throw new Error('Native model provider transport disposed')
+    })
+    const readC = cache.read(requestC)
+    const readD = cache.read(requestD)
+    pendingC.reject(new Error('Native model provider transport disposed'))
+    await expect(readC.config).rejects.toThrow('Native model provider transport disposed')
+    await expect(readD.config).rejects.toThrow('Native model provider transport disposed')
+    expect(requestD).toHaveBeenCalledTimes(1)
+  })
+
+  it('tracks consecutive timeouts, preserves lastGood across transient errors, and resets on success', async () => {
+    const cache = new NativeComposerConfigCache()
+    expect(cache.lastGoodConfig()).toBeUndefined()
+    expect(cache.consecutiveTimeouts).toBe(0)
+
+    await expect(cache.read(async () => ({ config: { model: 'verified' } })).config).resolves.toEqual({
+      model: 'verified',
+    })
+    expect(cache.lastGoodConfig()).toEqual({ model: 'verified' })
+
+    const timeoutError = new Error('Codex Desktop config/read timed out')
+    await expect(
+      cache.read(async () => {
+        throw timeoutError
+      }).config,
+    ).rejects.toThrow('timed out')
+    expect(cache.consecutiveTimeouts).toBe(1)
+    expect(cache.lastGoodConfig()).toEqual({ model: 'verified' })
+    expect(cache.fallbackConfigOnTimeout(timeoutError)).toEqual({ model: 'verified' })
+    expect(cache.fallbackConfigOnTimeout(new Error('offline'))).toBeUndefined()
+
+    await expect(
+      cache.read(async () => {
+        throw new Error('Native model provider transport disposed')
+      }).config,
+    ).rejects.toThrow('disposed')
+    expect(cache.consecutiveTimeouts).toBe(1)
+    expect(cache.lastGoodConfig()).toEqual({ model: 'verified' })
+
+    await expect(
+      cache.read(async () => {
+        throw timeoutError
+      }).config,
+    ).rejects.toThrow('timed out')
+    expect(cache.consecutiveTimeouts).toBe(2)
+    expect(cache.lastGoodConfig()).toEqual({ model: 'verified' })
+
+    await expect(cache.read(async () => ({ config: { model: 'recovered' } })).config).resolves.toEqual({
+      model: 'recovered',
+    })
+    expect(cache.consecutiveTimeouts).toBe(0)
+    expect(cache.lastGoodConfig()).toEqual({ model: 'recovered' })
+
+    cache.invalidate()
+    expect(cache.lastGoodConfig()).toBeUndefined()
+  })
 })

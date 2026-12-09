@@ -12,6 +12,8 @@ const ZH_NATIVE_SEND_FAILURES: Readonly<Record<NativeSendFailureCode, string>> =
     '未发出：无法识别或暂不支持当前入口的提交方式。请核对当前输入内容，改用常规发送入口。（CX-SEND-INTENT）',
   'CX-SEND-BUSY': '已有发送或切换正在进行，请稍候，无需重复点击。（CX-SEND-BUSY）',
   'CX-SEND-READ-TIMEOUT': '读取模型状态超时，请检查当前会话与模型服务状态后再试。（CX-SEND-READ-TIMEOUT）',
+  'CX-SEND-CONFIG-TIMEOUT':
+    '未发出：Codex Desktop 配置读取（config/read）超时无响应，暂无法核实模型配置。请稍候重试或重启 Codex Desktop。（CX-SEND-CONFIG-TIMEOUT）',
   'CX-SEND-PROJECTION': '路由或模型状态尚未就绪，请检查或刷新模型服务状态后再试。（CX-SEND-PROJECTION）',
   'CX-SEND-CONTROLS': '消息未发送，输入框当前的模型设置已不匹配或无法读取，请核对后重试。（CX-SEND-CONTROLS）',
   'CX-SEND-SCOPE': '当前会话或输入框已改变，请确认所在对话后再提交。（CX-SEND-SCOPE）',
@@ -37,6 +39,8 @@ const EN_NATIVE_SEND_FAILURES: Readonly<Record<NativeSendFailureCode, string>> =
   'CX-SEND-BUSY': 'Another send or switch is already in progress. Please wait without clicking again. (CX-SEND-BUSY)',
   'CX-SEND-READ-TIMEOUT':
     'Timed out reading model status. Check the current conversation and model service status before trying again. (CX-SEND-READ-TIMEOUT)',
+  'CX-SEND-CONFIG-TIMEOUT':
+    'Not sent: Codex Desktop config/read timed out and is unresponsive, so model configuration could not be verified. Wait a moment and retry, or restart Codex Desktop. (CX-SEND-CONFIG-TIMEOUT)',
   'CX-SEND-PROJECTION':
     'Routing or model state is not ready. Check or refresh model service status before trying again. (CX-SEND-PROJECTION)',
   'CX-SEND-CONTROLS':
@@ -97,6 +101,8 @@ export function modelProviderCopy(locale: string) {
       loading: '正在加载…',
       loadFailed: '加载失败，请重试',
       unavailable: '模型服务暂不可用',
+      configReadTimeout:
+        'Codex Desktop 配置读取（config/read）超时无响应，暂无法确认模型状态；请稍候重试或重启 Codex Desktop。',
       sourceUnavailable: '无法打开关联会话，请检查当前账号和对话状态。',
       choose: '选择模型',
       back: '返回服务列表',
@@ -147,6 +153,8 @@ export function modelProviderCopy(locale: string) {
       loading: 'Loading…',
       loadFailed: 'Could not load. Try again.',
       unavailable: 'Model services unavailable',
+      configReadTimeout:
+        'Codex Desktop config/read timed out and is unresponsive, so model state could not be verified. Wait a moment and retry, or restart Codex Desktop.',
       sourceUnavailable: 'Could not open the related session. Check the current account and conversation state.',
       choose: 'Choose model',
       back: 'Back to providers',

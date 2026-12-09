@@ -15,6 +15,7 @@ import { isModelReasoningEffort } from '../model-reasoning-capabilities.js'
 import { locateNativeComposerCreationSelection } from './adapter/native-composer-creation.js'
 import { locateNativeModelProviderMountSeat } from './adapter/native-model-provider-seat.js'
 import type { NativeComposerCreationHandoff } from './native-composer-creation-handoff.js'
+import { isConfigReadTimeoutError } from './native-composer-config-cache.js'
 
 /** Creation display expires only after the exact live native binding is acknowledged. */
 export function nativeComposerCreationDisplay(
@@ -79,22 +80,56 @@ export function nativeComposerSelectionPresentation(
   }
 }
 
+export interface NativeComposerBaselineOptions {
+  readonly onConfigTimeout?: (info: {
+    readonly error: unknown
+    readonly threadReadHealthy: boolean
+  }) => Record<string, unknown> | undefined
+}
+
 /** Read native defaults without publishing them as the Host's selected provider. */
 export async function readNativeComposerBaseline(
   request: (method: string, params: Record<string, unknown>) => Promise<unknown>,
   threadId: string | undefined,
   current: () => boolean,
   configRead?: Promise<Record<string, unknown>>,
-): Promise<{ thread: Record<string, unknown> | undefined; config: Record<string, unknown> } | undefined> {
-  const [response, result] = await Promise.all([
-    threadId === undefined ? undefined : request('thread/read', { threadId, includeTurns: false }),
-    configRead
-      ?? request('config/read', { includeLayers: false, cwd: null }).then(result =>
-        record(record(result)?.config) ?? {}
-      ),
-  ])
+  options?: NativeComposerBaselineOptions,
+): Promise<
+  {
+    thread: Record<string, unknown> | undefined
+    config: Record<string, unknown>
+    degradedLastGood?: boolean
+  } | undefined
+> {
+  const threadPromise = threadId === undefined
+    ? Promise.resolve(undefined)
+    : request('thread/read', { threadId, includeTurns: false })
+  const configPromise = configRead
+    ?? request('config/read', { includeLayers: false, cwd: null }).then(result => record(record(result)?.config) ?? {})
+  let degradedLastGood = false
+  const resolvedConfigPromise = configPromise.catch(async error => {
+    if (!isConfigReadTimeoutError(error) || !options?.onConfigTimeout) throw error
+    let threadReadHealthy = false
+    try {
+      await threadPromise
+      threadReadHealthy = true
+    } catch {
+      threadReadHealthy = false
+    }
+    const fallback = options.onConfigTimeout({ error, threadReadHealthy })
+    if (threadReadHealthy && fallback !== undefined) {
+      degradedLastGood = true
+      return fallback
+    }
+    throw error
+  })
+  const [response, result] = await Promise.all([threadPromise, resolvedConfigPromise])
   if (!current()) return undefined
-  return { thread: record(record(response)?.thread), config: result }
+  return {
+    thread: record(record(response)?.thread),
+    config: result,
+    ...(degradedLastGood ? { degradedLastGood: true } : {}),
+  }
 }
 
 /** A live same-thread tuple can survive presentation recreation; a changed native control must revalidate. */

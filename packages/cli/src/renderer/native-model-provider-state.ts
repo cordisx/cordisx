@@ -1,7 +1,12 @@
 import type { ProviderSelectionSnapshot } from './model-provider-selector.js'
 import type { NativeSubmissionRejection } from './native-provider-selection-client.js'
 
-export const nativeProviderTiming = { controlRetryMs: 50, controlAttempts: 20, turnRetryMs: 500 } as const
+export const nativeProviderTiming = {
+  controlRetryMs: 50,
+  controlAttempts: 20,
+  turnRetryMs: 500,
+  configRecoveryBackoffMs: [5_000, 15_000, 30_000, 60_000],
+} as const
 
 export interface SelectionSnapshot extends ProviderSelectionSnapshot {
   readonly error?: string
@@ -17,6 +22,7 @@ export interface SelectionPatch {
   readonly serviceTier?: 'priority' | null
   readonly nativeModelsScope?: ProviderSelectionSnapshot['nativeModelsScope']
   readonly error?: string | null
+  readonly unavailableReason?: 'config-read-timeout' | null
   readonly submissionError?: NativeSubmissionRejection | null
   readonly draftPreference?: ProviderSelectionSnapshot['draftPreference'] | null
 }
@@ -80,8 +86,14 @@ export function patchNativeSelection(
     ? next.draftPreference ?? undefined
     : state.draftPreference
   const error = Object.hasOwn(next, 'error') ? next.error ?? undefined : state.error
+  const available = next.available ?? suspendedAvailability ?? state.available
+  const unavailableReason = available
+    ? undefined
+    : Object.hasOwn(next, 'unavailableReason')
+    ? next.unavailableReason ?? undefined
+    : state.unavailableReason
   return {
-    available: next.available ?? suspendedAvailability ?? state.available,
+    available,
     busy,
     ...(state.providerSwitchAvailable === undefined ? {} : { providerSwitchAvailable: state.providerSwitchAvailable }),
     ...(threadId === undefined ? {} : { threadId }),
@@ -93,6 +105,7 @@ export function patchNativeSelection(
     ...(nativeModelsScope === undefined ? {} : { nativeModelsScope }),
     ...(draftPreference === undefined ? {} : { draftPreference }),
     ...(error === undefined ? {} : { error }),
+    ...(unavailableReason === undefined ? {} : { unavailableReason }),
   }
 }
 

@@ -18,6 +18,7 @@ type Notice =
   | 'submission.rejected'
   | 'catalog.failed'
   | 'routing.unavailable'
+  | 'routing.config-read-timeout'
 type Channel = 'selection' | 'submission' | 'catalog' | 'availability'
 
 /**
@@ -60,7 +61,7 @@ export function useModelProviderNotifications(
       if (!api) return
       const channel: Channel = notice === 'catalog.failed'
         ? 'catalog'
-        : notice === 'routing.unavailable'
+        : notice === 'routing.unavailable' || notice === 'routing.config-read-timeout'
         ? 'availability'
         : notice === 'submission.rejected'
         ? 'submission'
@@ -83,6 +84,7 @@ export function useModelProviderNotifications(
         'submission.rejected': nativeSubmissionFeedback(copy, failureCode ?? rejection),
         'catalog.failed': copy.loadFailed,
         'routing.unavailable': copy.unavailable,
+        'routing.config-read-timeout': copy.configReadTimeout,
       }
       const handle = api.show({
         kind: `model.provider.${notice}`,
@@ -90,7 +92,7 @@ export function useModelProviderNotifications(
           ? 'warning'
           : notice.endsWith('.failed') || notice === 'submission.rejected'
           ? 'error'
-          : notice === 'selection.busy' || notice === 'routing.unavailable'
+          : notice === 'selection.busy' || notice === 'routing.unavailable' || notice === 'routing.config-read-timeout'
           ? 'warning'
           : notice === 'reasoning.updated'
           ? 'success'

@@ -369,7 +369,12 @@ export class NativeProviderSelectionClient {
     if (
       !this.projection.available || this.intentUnacknowledged || this.projection.pendingProviderIntent !== undefined
     ) {
-      return this.deny(descriptor, 'CX-SEND-PROJECTION')
+      return this.deny(
+        descriptor,
+        !this.projection.available && this.authority().unavailableReason === 'config-read-timeout'
+          ? 'CX-SEND-CONFIG-TIMEOUT'
+          : 'CX-SEND-PROJECTION',
+      )
     }
     if (descriptor.questionReply === true) return this.submitCurrent(descriptor)
     const draft = this.nextSend

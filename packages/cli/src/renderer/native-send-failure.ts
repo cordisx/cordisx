@@ -3,6 +3,7 @@ export const nativeSendFailureCodes = [
   'CX-SEND-INTENT',
   'CX-SEND-BUSY',
   'CX-SEND-READ-TIMEOUT',
+  'CX-SEND-CONFIG-TIMEOUT',
   'CX-SEND-PROJECTION',
   'CX-SEND-SCOPE',
   'CX-SEND-CONTROLS',
@@ -46,6 +47,8 @@ export function nativeSendFailureCode(reason: unknown): NativeSendFailureCode {
       return 'CX-SEND-ADMISSION'
     case 'unknown-provider':
       return 'CX-SEND-MODEL'
+    case 'config-read-timeout':
+      return 'CX-SEND-CONFIG-TIMEOUT'
     default:
       return 'CX-SEND-UNKNOWN'
   }

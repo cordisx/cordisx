@@ -38,9 +38,45 @@ it('journals only allowlisted timing fields even when launcher stdout is discard
     state: 'timeout',
     elapsedMs: 2000,
   })
+  send({
+    phase: 'config/read',
+    state: 'config-read-stalled',
+    elapsedMs: 30000,
+    consecutiveTimeouts: 2,
+    hasLastGood: true,
+    threadReadHealthy: true,
+    token: 'secret',
+  })
+  expect(emit).toHaveBeenLastCalledWith({
+    event: 'composer-readiness',
+    phase: 'config/read',
+    state: 'config-read-stalled',
+    elapsedMs: 30000,
+    consecutiveTimeouts: 2,
+    hasLastGood: true,
+    threadReadHealthy: true,
+  })
+  send({
+    phase: 'config/read',
+    state: 'degraded-last-good',
+    elapsedMs: 30000,
+    consecutiveTimeouts: 1,
+    hasLastGood: true,
+    threadReadHealthy: true,
+    params: 'private',
+  })
+  expect(emit).toHaveBeenLastCalledWith({
+    event: 'composer-readiness',
+    phase: 'config/read',
+    state: 'degraded-last-good',
+    elapsedMs: 30000,
+    consecutiveTimeouts: 1,
+    hasLastGood: true,
+    threadReadHealthy: true,
+  })
   send({ phase: 'secret', state: 'ready', elapsedMs: 5 })
   send({ phase: 'refresh', state: 'ready', elapsedMs: -1 })
-  expect(emit).toHaveBeenCalledTimes(3)
+  expect(emit).toHaveBeenCalledTimes(5)
   receive({
     args: [{ value: SEND_DIAGNOSTIC_CHANNEL }, {
       value: JSON.stringify({
@@ -75,7 +111,7 @@ it('journals only allowlisted timing fields even when launcher stdout is discard
       }),
     }],
   })
-  expect(emit).toHaveBeenCalledTimes(4)
+  expect(emit).toHaveBeenCalledTimes(6)
   receive({
     args: [{ value: SEND_DIAGNOSTIC_CHANNEL }, {
       value: JSON.stringify({
