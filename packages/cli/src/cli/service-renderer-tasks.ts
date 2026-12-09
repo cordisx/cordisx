@@ -280,8 +280,9 @@ export function createServiceRendererTasks(input: {
               }
             }
             if (initialRead && !await initialRead.verifyCurrent()) throw new Error('renderer-tasks-unavailable')
-            if (Buffer.byteLength(JSON.stringify(result)) > 2 * 1024 * 1024) {
-              if (!beforeEvents || Buffer.byteLength(JSON.stringify(beforeEvents)) > 2 * 1024 * 1024) {
+            const maxResponseBytes = request.kind === 'runtime-targets' ? 8 * 1024 * 1024 : 2 * 1024 * 1024
+            if (Buffer.byteLength(JSON.stringify(result)) > maxResponseBytes) {
+              if (!beforeEvents || Buffer.byteLength(JSON.stringify(beforeEvents)) > maxResponseBytes) {
                 throw new Error('renderer-tasks-unavailable')
               }
               result = beforeEvents

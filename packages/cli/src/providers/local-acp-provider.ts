@@ -31,6 +31,28 @@ const fail = (code: CordisXPlatformDiagnostic['code'], message: string): CordisX
   error: { code, message },
 })
 const unavailable = () => fail('adapter-read-only', 'This operation is unavailable for this runtime')
+
+const inFlightClientChecks = new Map<string, Promise<string>>()
+
+function checkTerminalClientCoalesced(
+  executable: string,
+  options: Parameters<typeof checkTerminalClient>[1],
+): Promise<string> {
+  const key = JSON.stringify([
+    executable,
+    options.client ?? '',
+    options.requireDshProjection === true,
+    options.requireAgyAcpGateway === true,
+    options.env.PATH ?? options.env.Path ?? '',
+  ])
+  const existing = inFlightClientChecks.get(key)
+  if (existing) return existing
+  const pending = checkTerminalClient(executable, options).finally(() => {
+    if (inFlightClientChecks.get(key) === pending) inFlightClientChecks.delete(key)
+  })
+  inFlightClientChecks.set(key, pending)
+  return pending
+}
 export function localPlatformRuntime(profile: string, composition: string, home: string): LocalPlatformRuntimeConfig {
   const owner = createHash('sha256').update(JSON.stringify([path.resolve(composition), profile])).digest('hex')
   return {
@@ -113,7 +135,7 @@ export class LocalAcpProvider implements ProviderConnection {
         )
         const managed = !selected && runtime === 'dsh' ? await this.managedModels(this.config.serviceId) : undefined
         if (!selected && !managed) return fail('adapter-unavailable', 'The runtime service is not configured')
-        await checkTerminalClient(runtime === 'claude-code' ? 'claude-agent-acp' : runtime, {
+        await checkTerminalClientCoalesced(runtime === 'claude-code' ? 'claude-agent-acp' : runtime, {
           cwd: this.config.stateDirectory,
           env: this.env,
           client: runtime,

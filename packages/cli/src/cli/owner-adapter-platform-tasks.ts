@@ -166,7 +166,8 @@ export function createOwnerAdapterPlatformTasks(input: {
           async adapter => await execute({ ...adapter, listTasks: list => runtime.platform.listTasks(list) }),
         )
       }
-      if (Buffer.byteLength(JSON.stringify(result)) > 2 * 1024 * 1024) throw new Error()
+      const maxResponseBytes = request.kind === 'runtime-targets' ? 8 * 1024 * 1024 : 2 * 1024 * 1024
+      if (Buffer.byteLength(JSON.stringify(result)) > maxResponseBytes) throw new Error()
       return result
     } catch {
       return effectDispatched

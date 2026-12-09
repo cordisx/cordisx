@@ -190,7 +190,7 @@ export class ControlPlaneAidenRuntime {
       readonly models: readonly ControlPlaneModelCapabilityV1[]
     }> => {
       try {
-        await execFileAsync(this.executable, ['--version'], { env: this.env, timeout: 4_000 })
+        await execFileAsync(this.executable, ['--version'], { env: this.env, timeout: 8_000 })
       } catch {
         return { available: false, diagnostic: 'Aiden CLI executable is not installed on PATH', models: [] }
       }
@@ -203,13 +203,13 @@ export class ControlPlaneAidenRuntime {
           cwd,
           env: this.env,
           handlers: { update: () => {} },
-          initializationTimeoutMs: 8_000,
+          initializationTimeoutMs: 15_000,
         })
         transport = started.transport
         const session = await transport.request<{ configOptions?: unknown }>(
           'session/new',
           { cwd, mcpServers: [] },
-          8_000,
+          15_000,
         )
         const models = parseAidenModels(session.configOptions)
         return models.length > 0
