@@ -12,6 +12,7 @@ interface TurnStatusOwner {
   read(threadId: string): Promise<unknown>
   publish(): void
   refreshSelection(): Promise<unknown>
+  reconcileUnavailable?(): Promise<unknown>
 }
 
 /** Track the visible turn and fence asynchronous status reads to its lifetime. */
@@ -102,6 +103,7 @@ export class NativeProviderTurnStatus {
         this.busy = busy
         this.owner.publish()
         if (!busy) await this.owner.refreshSelection()
+        else await this.owner.reconcileUnavailable?.()
       },
       retry: () => this.schedule(threadId),
     })

@@ -84,6 +84,10 @@ export class CodexDesktopNativeModelProviderTransport implements ProviderSelecti
     read: threadId => this.requestClient.request('thread/read', { threadId, includeTurns: false }),
     publish: () => this.publishPatch(),
     refreshSelection: () => this.selectionClient.refresh(),
+    reconcileUnavailable: () =>
+      this.suspendedAvailability !== undefined || this.hasActiveSubmission()
+        ? Promise.resolve()
+        : this.refreshLifecycle.reconcileWhileBusy(),
   })
   private readonly refreshLifecycle: NativeComposerRefreshLifecycle
   private readonly settingsReconciliation = new NativeSettingsReconciliation({
@@ -234,6 +238,7 @@ export class CodexDesktopNativeModelProviderTransport implements ProviderSelecti
             ? { providerId: this.state.modelProvider, model: this.state.model }
             : undefined,
         ),
+      () => this.refreshLifecycle.ensureAvailable(currentThreadId(this.document, this.composer)),
     )
     this.selectionClient.subscribe(() => {
       const projection = this.selectionClient.snapshot()
@@ -297,7 +302,7 @@ export class CodexDesktopNativeModelProviderTransport implements ProviderSelecti
       composer: () => this.composer ?? this.visibleTrigger?.closest<HTMLElement>('[data-codex-composer-root]'),
       submit: descriptor => this.mutationGate.submit(descriptor, () => this.selectionClient.submitHook(descriptor)),
       bindQueue: this.selectionClient.bindQueue,
-      refreshQuestionTurn: threadId => this.turn.refreshQuestion(threadId),
+      refreshQuestionTurn: threadId => this.refreshQuestionTurn(threadId),
       retryActivity: threadId => this.turn.retryActivity(threadId),
       serviceTier: () => nativeSubmissionServiceTier(this.state),
       sourceConfiguration: () =>
@@ -748,6 +753,15 @@ export class CodexDesktopNativeModelProviderTransport implements ProviderSelecti
     }
     if (threadId === this.visibleThreadId && questionTrigger !== undefined) {
       this.visibleTrigger = questionTrigger
+      if (this.suspendedAvailability !== undefined) {
+        const available = this.suspendedAvailability
+        this.suspendedAvailability = undefined
+        this.publishPatch({ available })
+      }
+      if (!this.hasActiveSubmission() && (!this.state.available || !this.selectionClient.snapshot().available)) {
+        const control = locateNativeModelSelectionControl(questionTrigger)
+        if (control !== undefined && this.refreshLifecycle.needsControlRefresh(control)) void this.refreshComposer()
+      }
       return
     }
     // Keep the last confirmed labels during modal isolation, but never authorize interaction from this cache.
@@ -795,7 +809,7 @@ export class CodexDesktopNativeModelProviderTransport implements ProviderSelecti
       void this.refreshComposer()
       return
     }
-    if (!this.state.available && trigger !== undefined) {
+    if ((!this.state.available || !this.selectionClient.snapshot().available) && trigger !== undefined) {
       const control = this.modelControl()
       if (control !== undefined && this.refreshLifecycle.needsControlRefresh(control)) {
         void this.refreshComposer()
@@ -803,6 +817,15 @@ export class CodexDesktopNativeModelProviderTransport implements ProviderSelecti
       }
     }
     this.syncControl()
+  }
+
+  private async refreshQuestionTurn(threadId: string): Promise<boolean> {
+    if (!await this.turn.refreshQuestion(threadId)) return false
+    if (
+      (!this.selectionClient.snapshot().available || !this.state.available || this.refreshLifecycle.active())
+      && !this.selecting && !this.hasActiveSubmission()
+    ) await this.refreshLifecycle.ensureAvailable(threadId)
+    return true
   }
 
   private refreshComposer(): Promise<void> {

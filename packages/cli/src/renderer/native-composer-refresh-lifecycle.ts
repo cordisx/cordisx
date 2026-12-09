@@ -78,6 +78,19 @@ export class NativeComposerRefreshLifecycle {
   private pendingControl: { generation: number; control: string } | undefined
   private discoveryRetry?: ReturnType<typeof setTimeout>
   private recoveryProbeTimer?: ReturnType<typeof setTimeout>
+  private inFlight:
+    | {
+      readonly generation: number
+      readonly threadId: string | undefined
+      readonly optimistic: boolean
+      readonly promise: Promise<void>
+    }
+    | undefined
+  private activeFocusRead:
+    | { readonly generation: number; readonly finish: (complete: boolean | 'superseded') => void }
+    | undefined
+  private busyReconcileAttempts = 0
+  private busyReconcileAfter = 0
   private controlPending = false
 
   constructor(private readonly owner: RefreshLifecycleOwner) {}
@@ -85,14 +98,81 @@ export class NativeComposerRefreshLifecycle {
   invalidate(): void {
     this.generation += 1
     this.clearRecoveryProbe()
+    this.resetBusyReconcile()
   }
 
   dispose(): void {
     this.generation += 1
     this.clearRetry()
     this.clearRecoveryProbe()
+    this.retireFocusRead('superseded')
+    this.resetBusyReconcile()
     this.suppressedGenerationValue = undefined
     this.pendingControl = undefined
+    this.inFlight = undefined
+  }
+
+  private retireFocusRead(complete: boolean | 'superseded', generation?: number): void {
+    const active = this.activeFocusRead
+    if (active === undefined || (generation !== undefined && active.generation !== generation)) return
+    this.activeFocusRead = undefined
+    active.finish(complete)
+  }
+
+  active(): boolean {
+    return this.inFlight !== undefined
+  }
+
+  hasRecoveryProbe(): boolean {
+    return this.recoveryProbeTimer !== undefined
+  }
+
+  private resetBusyReconcile(): void {
+    this.busyReconcileAttempts = 0
+    this.busyReconcileAfter = 0
+  }
+
+  async ensureAvailable(threadId: string | undefined): Promise<void> {
+    const running = this.inFlight
+    if (
+      running !== undefined && running.threadId === threadId
+      && (running.optimistic || this.owner.configCache.lastGoodConfig() === undefined)
+    ) await running.promise
+    if (
+      this.owner.disposed() || currentThreadId(this.owner.document, this.owner.composer) !== threadId
+      || this.owner.selecting()
+      || (this.owner.selectionClient.snapshot().available && this.owner.state().available)
+    ) return
+    await this.run(0, undefined, true)
+  }
+
+  async reconcileWhileBusy(): Promise<void> {
+    const { document, composer, selectionClient } = this.owner
+    const state = this.owner.state()
+    if (
+      this.owner.disposed() || this.inFlight !== undefined || this.recoveryProbeTimer !== undefined
+      || this.owner.selecting() || selectionClient.selectionActive() || selectionClient.submissionActive()
+      || state.pendingCreation !== undefined || state.unavailableReason === 'config-read-timeout'
+      || (selectionClient.snapshot().available && state.available)
+    ) return
+    const now = Date.now()
+    if (now < this.busyReconcileAfter) return
+    const seat = locateNativeModelProviderSeat(document, composer)
+    const questionTrigger = locateNativeQuestionModelTrigger(document, composer)
+    const control = (seat === undefined ? undefined : locateNativeModelSelectionControl(seat.trigger))
+      ?? (questionTrigger === undefined ? undefined : locateNativeModelSelectionControl(questionTrigger))
+    if (control === undefined) return
+    const generation = this.generation
+    await this.run(0, undefined, true)
+    if (this.owner.disposed()) return
+    if (selectionClient.snapshot().available && this.owner.state().available) {
+      this.resetBusyReconcile()
+    } else if (generation !== this.generation) {
+      const backoff = [2_000, 5_000, 15_000]
+      const delay = backoff[Math.min(this.busyReconcileAttempts, backoff.length - 1)]!
+      this.busyReconcileAttempts += 1
+      this.busyReconcileAfter = Date.now() + delay
+    }
   }
 
   clearRetry(): void {
@@ -165,19 +245,52 @@ export class NativeComposerRefreshLifecycle {
       || this.pendingControl.control !== JSON.stringify(control)
   }
 
-  async run(controlDiscoveryAttempt = 0, refreshedConfig?: Record<string, unknown>): Promise<void> {
+  run(
+    controlDiscoveryAttempt = 0,
+    refreshedConfig?: Record<string, unknown>,
+    optimisticConfig = false,
+  ): Promise<void> {
     this.clearRetry()
     this.clearRecoveryProbe()
     const generation = ++this.generation
+    const threadId = currentThreadId(this.owner.document, this.owner.composer)
+    const promise = this.runGeneration(generation, threadId, controlDiscoveryAttempt, refreshedConfig, optimisticConfig)
+      .finally(() => {
+        if (this.inFlight?.generation === generation) this.inFlight = undefined
+      })
+    this.inFlight = { generation, threadId, optimistic: optimisticConfig, promise }
+    return promise
+  }
+
+  private async runGeneration(
+    generation: number,
+    threadId: string | undefined,
+    controlDiscoveryAttempt: number,
+    refreshedConfig: Record<string, unknown> | undefined,
+    optimisticConfig: boolean,
+  ): Promise<void> {
     const { document, composer, selectionClient, configCache, requestClient, nativeModelSource } = this.owner
-    const threadId = currentThreadId(document, composer)
     const seat = locateNativeModelProviderMountSeat(document, composer)
     const questionTrigger = locateNativeQuestionModelTrigger(document, composer)
-    const trigger = seat?.trigger ?? questionTrigger
-    const control = trigger === undefined ? undefined : locateNativeModelSelectionControl(trigger)
+    const seatControl = seat === undefined ? undefined : locateNativeModelSelectionControl(seat.trigger)
+    const questionControl = questionTrigger === undefined
+      ? undefined
+      : locateNativeModelSelectionControl(questionTrigger)
+    const trigger = seatControl !== undefined
+      ? seat!.trigger
+      : questionControl !== undefined
+      ? questionTrigger
+      : seat?.trigger ?? questionTrigger
+    const control = seatControl ?? questionControl
     const initialState = this.owner.state()
     const confirmed = initialState.threadId === threadId ? initialState : undefined
-    if (trigger && trigger !== questionTrigger && !nativeModelProviderInteractionAllowed(trigger)) {
+    const waitingOnOwnLayout = selectionClient.waitingForSubmitRead()
+      && trigger !== undefined
+      && nativeModelProviderInteractionAllowed(trigger, { allowSubmitInertComposer: true })
+    if (
+      trigger && trigger !== questionTrigger && !waitingOnOwnLayout
+      && !nativeModelProviderInteractionAllowed(trigger)
+    ) {
       this.owner.suspendAvailability(initialState.available)
     }
     this.owner.setVisible(threadId, trigger)
@@ -195,6 +308,7 @@ export class NativeComposerRefreshLifecycle {
       this.owner.state().pendingCreation !== undefined
       || threadId === undefined && nativeComposerCreationPending(composer)
     ) {
+      this.retireFocusRead('superseded')
       await selectionClient.refresh({ scope: this.owner.currentSubmissionScope(), idle: false }, () => {
         if (this.isCurrent(generation, threadId)) {
           this.owner.replaceState(pendingNativeComposerSelection(selectionClient.snapshot()))
@@ -203,6 +317,7 @@ export class NativeComposerRefreshLifecycle {
       return
     }
     if (control === undefined) {
+      this.retireFocusRead('superseded')
       if (!this.controlPending) logComposerTiming('control', this.owner.state().cachedDisplay ? 'cached' : 'pending')
       this.controlPending = true
       if (trigger !== undefined && controlDiscoveryAttempt < nativeProviderTiming.controlAttempts) {
@@ -210,8 +325,9 @@ export class NativeComposerRefreshLifecycle {
           delete this.discoveryRetry
           if (
             this.isCurrent(generation, threadId)
-            && locateNativeModelProviderSeat(document, composer)?.trigger === trigger
-          ) void this.run(controlDiscoveryAttempt + 1)
+            && (locateNativeModelProviderSeat(document, composer)?.trigger === trigger
+              || locateNativeQuestionModelTrigger(document, composer) === trigger)
+          ) void this.run(controlDiscoveryAttempt + 1, refreshedConfig, optimisticConfig)
         }, nativeProviderTiming.controlRetryMs)
       }
       return
@@ -225,14 +341,17 @@ export class NativeComposerRefreshLifecycle {
     // still starts a new generation through observeComposer's earlier branches.
     this.pendingControl = { generation, control: JSON.stringify(control) }
     const track = background || threadId !== undefined && confirmed !== undefined
+    const previousFocusRead = this.activeFocusRead
     const focusRead = track ? selectionClient.beginBackgroundRead(this.owner.currentSubmissionScope()) : undefined
+    this.activeFocusRead = focusRead === undefined ? undefined : { generation, finish: focusRead.finish }
+    previousFocusRead?.finish('superseded')
     let reconciled: SelectionSnapshot | undefined
     const isClientDisposed = (): boolean => this.owner.disposed() || requestClient.isDisposed()
     const configRead = refreshedConfig
       ? { config: Promise.resolve(refreshedConfig) }
       : configCache.read(
         () => requestClient.request('config/read', { includeLayers: false, cwd: null }),
-        background,
+        background || optimisticConfig,
         {
           isDisposed: isClientDisposed,
           ...(background
@@ -344,6 +463,11 @@ export class NativeComposerRefreshLifecycle {
           ))
         }
       }
+      if (
+        this.isCurrent(generation, threadId) && selectionClient.snapshot().available && this.owner.state().available
+      ) {
+        this.resetBusyReconcile()
+      }
       refreshState = this.isCurrent(generation, threadId) ? 'ready' : 'stale'
       if (baseline.degradedLastGood && this.isCurrent(generation, threadId)) {
         this.scheduleConfigRecoveryProbe(generation, threadId, config, true, 0)
@@ -371,7 +495,10 @@ export class NativeComposerRefreshLifecycle {
       }
     } finally {
       const superseded = !this.isCurrent(generation, threadId)
-      focusRead?.finish(refreshState === 'ready' && reconciled !== undefined ? true : superseded ? 'superseded' : false)
+      this.retireFocusRead(
+        refreshState === 'ready' && reconciled !== undefined ? true : superseded ? 'superseded' : false,
+        generation,
+      )
       logComposerTiming('refresh', refreshState, startedAt)
       if (this.suppressedGenerationValue === generation) this.suppressedGenerationValue = undefined
       if (this.pendingControl?.generation === generation) this.pendingControl = undefined

@@ -78,6 +78,7 @@ export class NativeProviderSelectionClient {
     private readonly validateNextSend: (
       selection: NonNullable<NativeProviderSelectionProjection['nextSend']>,
     ) => Promise<boolean> = async () => true,
+    private readonly ensureQuestionProjection?: () => Promise<void>,
   ) {
     this.readAdmission = new NativeProviderReadAdmission({
       // The native Composer may make its own layout inert while this Send waits.
@@ -366,17 +367,32 @@ export class NativeProviderSelectionClient {
 
   readonly submitHook = async (descriptor: NativeSubmissionOrchestratorDescriptor): Promise<NativeSubmitHookResult> => {
     if (this.nextSendActive || this.readAdmission.active) return this.deny(descriptor, 'CX-SEND-BUSY')
-    if (
-      !this.projection.available || this.intentUnacknowledged || this.projection.pendingProviderIntent !== undefined
-    ) {
+    if (this.intentUnacknowledged || this.projection.pendingProviderIntent !== undefined) {
+      return this.deny(descriptor, 'CX-SEND-PROJECTION')
+    }
+    if (descriptor.questionReply === true) {
+      if (this.disposed) return { allow: false }
+      const before = this.authority(true, true)
+      const lifetime = this.lifetimeGeneration
+      if (!this.projection.available || this.readAdmission.hasScopeOperations(before.scope)) {
+        const failure = await this.readAdmission.awaitQuestionProjection(
+          before.scope,
+          lifetime,
+          () =>
+            this.ensureQuestionProjection ? this.ensureQuestionProjection() : this.refresh(this.authority(true, true)),
+        )
+        if (failure) return this.deny(descriptor, failure, this.scopeCurrent(before.scope, lifetime))
+      }
+      return this.submitCurrent(descriptor)
+    }
+    if (!this.projection.available) {
       return this.deny(
         descriptor,
-        !this.projection.available && this.authority().unavailableReason === 'config-read-timeout'
+        this.authority().unavailableReason === 'config-read-timeout'
           ? 'CX-SEND-CONFIG-TIMEOUT'
           : 'CX-SEND-PROJECTION',
       )
     }
-    if (descriptor.questionReply === true) return this.submitCurrent(descriptor)
     const draft = this.nextSend
     if (!draft) return this.readAdmission.run(descriptor)
     const before = this.authority()
@@ -644,7 +660,9 @@ export class NativeProviderSelectionClient {
           return this.deny(descriptor, 'CX-SEND-SCOPE', false)
         }
         const projectionCurrent = this.projection.available && this.projection.revision === revision
-          && this.projection.pending === undefined && this.projection.pendingProviderIntent === undefined
+          && (this.projection.pending === undefined
+            || this.projection.pending.sendOnly && action.intent !== 'ordinary-send')
+          && this.projection.pendingProviderIntent === undefined
           && !this.intentUnacknowledged && !this.mutationActive(before.scope)
         if (!projectionCurrent) {
           return this.deny(descriptor, 'CX-SEND-PROJECTION')
@@ -851,7 +869,8 @@ export class NativeProviderSelectionClient {
     if (
       this.disposed || !this.channel.queueBind || input.threadId !== before.scope.threadId
       || !validToken(input.admission) || !input.queueId || input.queueId.length > 512
-      || !this.projection.available || this.projection.pending !== undefined
+      || !this.projection.available
+      || (this.projection.pending !== undefined && !this.projection.pending.sendOnly)
       || this.projection.pendingProviderIntent !== undefined || this.intentUnacknowledged
     ) {
       step?.('queue-bind-client', 'failed')
