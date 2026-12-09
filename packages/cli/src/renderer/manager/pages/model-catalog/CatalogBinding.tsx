@@ -24,6 +24,7 @@ import {
   formatModelCountBadge,
   ProviderCapabilityPills,
   ProviderIconBadge,
+  SharedServiceIconActions,
 } from './UnifiedProviderCards.js'
 
 type Intent = Exclude<CatalogManagementCommand, { operation: 'createConnection' }> extends infer C
@@ -252,6 +253,7 @@ export function CatalogBinding(
     && view.supplement.length > 0
   const displayTitle = sharedService?.displayName ?? provider?.title ?? view.title
   const idLabel = view.scopeLabel ?? view.providerId
+  const showCountBadge = view.credentialState !== 'unset' && rows.length > 0 && view.sourceCount > 0
   const bindingIdentity = (
     <>
       <ProviderIconBadge
@@ -263,6 +265,10 @@ export function CatalogBinding(
         startup={provider?.startup}
         startupState={startupState}
         locale={locale}
+        modelCount={showCountBadge ? view.sourceCount : undefined}
+        modelCountLabel={showCountBadge
+          ? formatModelCountBadge(view.sourceCount, t('catalog.sourceCount'), locale)
+          : undefined}
       />
       <span className="cxms-provider-title-block">
         <span className="cxms-provider-identity">
@@ -276,18 +282,18 @@ export function CatalogBinding(
         />
       </span>
       <span className="cxms-provider-trailing">
-        <span className="cxms-model-count">
-          {view.credentialState === 'unset'
-            ? t('catalog.credentialRequired')
-            : rows.length > 0
-            ? formatModelCountBadge(view.sourceCount, t('catalog.sourceCount'), locale)
-            : (
+        {view.credentialState === 'unset'
+          ? <span className="cxms-model-count">{t('catalog.credentialRequired')}</span>
+          : rows.length === 0
+          ? (
+            <span className="cxms-model-count">
               <span className="cxms-model-empty">
                 <EmptyStateIllustration family="model-services" compact search={query !== ''} />
                 {emptyLabel}
               </span>
-            )}
-        </span>
+            </span>
+          )
+          : null}
         {exportSelection === undefined ? <span className="cxms-disclosure-mark" aria-hidden="true" /> : null}
       </span>
     </>
@@ -334,28 +340,14 @@ export function CatalogBinding(
             <>
               {sharedService
                 ? (
-                  <div className="cxms-shared-actions">
-                    <Button
-                      tag="button"
-                      size="small"
-                      variant="text"
-                      aria-label={`${t('catalog.sharedServiceEdit')} ${sharedService.displayName}`}
-                      disabled={!canMutateShared || editingLocked}
-                      onClick={() => onEditShared?.()}
-                    >
-                      {t('catalog.sharedServiceEditShort')}
-                    </Button>
-                    <Button
-                      tag="button"
-                      size="small"
-                      variant="text"
-                      theme="danger"
-                      disabled={!canMutateShared || editingLocked}
-                      onClick={() => onDeleteShared?.()}
-                    >
-                      {t('catalog.sharedServiceDelete')}
-                    </Button>
-                  </div>
+                  <SharedServiceIconActions
+                    sharedService={sharedService}
+                    locale={locale}
+                    canMutateShared={canMutateShared}
+                    editingLocked={editingLocked}
+                    onEditShared={onEditShared}
+                    onDeleteShared={onDeleteShared}
+                  />
                 )
                 : null}
               {view.sourceKind === 'auto' && sourceCapabilities.includes('setAutoPaused')

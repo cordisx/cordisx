@@ -225,7 +225,9 @@ describe('Manager shared list states', () => {
       expect(fixture.document.querySelector('.cxms-provider')).not.toBeNull()
       await fixture.click('[data-empty-state="search"] button')
       expect(fixture.document.querySelector('[data-empty-state="search"]')).toBeNull()
-      expect(fixture.element('.cxms-model-count').textContent).toBe('Models: 1')
+      const countBadge = fixture.element('.cxms-model-count-badge')
+      expect(countBadge.textContent).toBe('1')
+      expect(countBadge.getAttribute('aria-label')).toBe('Models: 1')
     } finally {
       await fixture.dispose()
     }

@@ -1,4 +1,5 @@
 import type { CordisXRuntimeModelCatalog } from './contracts.js'
+import { isValidRuntimeDefaultExecutionPolicy } from './providers/runtime-default-execution-policy-contract.js'
 
 const object = (value: unknown): value is Record<string, unknown> =>
   !!value && typeof value === 'object' && !Array.isArray(value)
@@ -12,10 +13,18 @@ const id = (value: unknown): value is string => text(value, 128) && /^[A-Za-z0-9
 /** Reject ambiguous or malformed owner data before it enters the plugin-facing catalog. */
 export function validRuntimeCatalog(value: unknown): value is CordisXRuntimeModelCatalog {
   if (
-    !object(value) || !exact(value, ['contract', 'schemaVersion', 'targets'])
+    !object(value) || !exact(value, ['contract', 'schemaVersion', 'targets', 'runtimeDefaultPolicies'])
     || value.contract !== 'cordisx.platform-runtime-catalog/v1' || value.schemaVersion !== 1
     || !Array.isArray(value.targets) || value.targets.length > 1000
   ) return false
+  if (value.runtimeDefaultPolicies !== undefined) {
+    if (!object(value.runtimeDefaultPolicies)) return false
+    const policyEntries = Object.entries(value.runtimeDefaultPolicies)
+    if (policyEntries.length > 32) return false
+    for (const [runtimeKey, policy] of policyEntries) {
+      if (!id(runtimeKey) || !isValidRuntimeDefaultExecutionPolicy(policy)) return false
+    }
+  }
   const seen = new Set<string>()
   for (const target of value.targets) {
     if (

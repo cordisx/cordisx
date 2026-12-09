@@ -35,7 +35,8 @@ describe('Manager model services catalog', () => {
       await act(async () => toggle.click())
       expect(toggle.getAttribute('aria-expanded')).toBe('true')
       expect(provider.querySelector('.cxms-provider-identity')?.textContent).toContain('Provider Aprovider-a')
-      expect(provider.querySelector('.cxms-model-count')?.textContent).toBe('Models: 2')
+      expect(provider.querySelector('.cxms-model-count-badge')?.textContent).toBe('2')
+      expect(provider.querySelector('.cxms-model-count-badge')?.getAttribute('aria-label')).toBe('Models: 2')
       const models = [...provider.querySelectorAll('.cxms-model-identity')]
       expect(models[0]?.querySelector('code')).toBeNull()
       expect(models[1]?.querySelector('code')).toBeNull()

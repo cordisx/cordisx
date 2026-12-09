@@ -1,6 +1,10 @@
 /** @jsxImportSource react */
 import { type MouseEvent as ReactMouseEvent, useEffect, useLayoutEffect, useRef, useState } from 'react'
-import type { SessionExecutionPolicyControlProps, SessionExecutionPolicyObservationRecoveryState } from '../../ui.js'
+import type {
+  SessionExecutionPolicyControlProps,
+  SessionExecutionPolicyObservationRecoveryState,
+  SessionExecutionPresetId,
+} from '../../ui.js'
 import {
   bindSessionExecutionRecovery,
   requestSessionExecutionReview,
@@ -10,13 +14,17 @@ import { HostIcon } from './HostIcon.js'
 import { HostMenuSurface } from './HostMenu.js'
 import {
   executionApprovalLabel,
+  executionChoiceDisplay,
   executionNetworkLabel,
   executionProfileLabel,
   executionReviewerLabel,
   executionScopeLabel,
   executionTriggerSummary,
-  isValidObservedExecutionPolicy,
   isValidUuidNonce,
+  presetToExecutionPolicy,
+  resolveEffectiveExecutionPolicy,
+  UNIFIED_CODEX_EXECUTION_PRESETS,
+  writeLastUsedExecutionPreset,
 } from './session-execution-policy-display.js'
 
 export const SESSION_EXECUTION_POLICY_CONTROL_STYLES = `
@@ -48,6 +56,17 @@ export const SESSION_EXECUTION_POLICY_CONTROL_STYLES = `
 .cxr-exec-policy-feedback[data-tone="warning"]{border-color:color-mix(in srgb,var(--cx-warning,#e7b75b) 50%,var(--cx-border));color:var(--cx-warning,#e7b75b)}
 .cxr-exec-policy-feedback[data-tone="danger"]{border-color:color-mix(in srgb,var(--cx-danger,#e06c75) 50%,var(--cx-border));color:var(--cx-danger,#e06c75)}
 .cxr-exec-policy-note{margin:0;color:var(--cx-muted);font-size:11.5px;line-height:1.45}
+.cxr-exec-policy-presets{display:grid;gap:4px;margin:0 0 6px}
+.cxr-exec-policy-preset{appearance:none;display:grid;width:100%;grid-template-columns:16px minmax(0,1fr) 15px;align-items:start;gap:8px;padding:7px 8px;border:1px solid transparent;border-radius:8px;background:transparent;color:var(--cx-text);font:inherit;text-align:left;cursor:pointer;touch-action:manipulation;transition:background-color 120ms ease,border-color 120ms ease}
+.cxr-exec-policy-preset:hover:not(:disabled),.cxr-exec-policy-preset:focus-visible{background:var(--cx-hover)}
+.cxr-exec-policy-preset:focus-visible{outline:2px solid var(--cx-focus);outline-offset:-1px}
+.cxr-exec-policy-preset[aria-checked="true"]{border-color:color-mix(in srgb,var(--cx-text) 16%,var(--cx-border));background:color-mix(in srgb,var(--cx-text) 4%,transparent)}
+.cxr-exec-policy-preset[data-elevated="true"] .cxr-exec-policy-preset-icon,.cxr-exec-policy-preset[data-elevated="true"] .cxr-exec-policy-preset-title{color:var(--cx-warning,#e7b75b)}
+.cxr-exec-policy-preset-icon{width:15px;height:15px;margin-top:1px;color:var(--cx-muted)}
+.cxr-exec-policy-preset-body{display:grid;gap:2px;min-width:0}
+.cxr-exec-policy-preset-title{font-size:12.5px;font-weight:600;line-height:1.3}
+.cxr-exec-policy-preset-desc{color:var(--cx-muted);font-size:11px;line-height:1.35}
+.cxr-exec-policy-preset-check{display:grid;place-items:center;width:15px;height:15px;margin-top:1px;color:var(--cx-primary,#4c8dff)}
 @media(pointer:coarse){.cxr-exec-policy-trigger{min-height:34px}.cxr-exec-policy-action{min-height:38px}}
 `
 
@@ -91,6 +110,11 @@ export function SessionExecutionPolicyControl({
   className,
   session,
   policy,
+  runtimeId,
+  defaultPolicy,
+  selectedPreset,
+  onPresetChange,
+  readOnly = false,
   locale,
   disabled = false,
   'aria-label': ariaLabel,
@@ -105,6 +129,7 @@ export function SessionExecutionPolicyControl({
   const sessionKeyRef = useRef('')
   const [readOnlyOpen, setReadOnlyOpen] = useState(false)
   const [localPending, setLocalPending] = useState(false)
+  const [localPreset, setLocalPreset] = useState<SessionExecutionPresetId | undefined>(undefined)
   const [localRecoveryOutcome, setLocalRecoveryOutcome] = useState<
     SessionExecutionPolicyObservationRecoveryState | undefined
   >(undefined)
@@ -119,17 +144,25 @@ export function SessionExecutionPolicyControl({
   const sessionProviderId = session?.providerId
   const sessionRemoteId = session?.remoteSessionId
   const sessionKey = `${sessionProviderId ?? ''}\u0000${sessionRemoteId ?? ''}`
+  const effectiveRuntimeId = runtimeId ?? sessionProviderId
   sessionKeyRef.current = sessionKey
   useEffect(() => {
     setReadOnlyOpen(false)
     localPendingRef.current = false
     setLocalPending(false)
     setLocalRecoveryOutcome(undefined)
-  }, [sessionProviderId, sessionRemoteId])
+    setLocalPreset(undefined)
+  }, [sessionProviderId, sessionRemoteId, effectiveRuntimeId])
 
   const resolvedLocale = locale ?? (typeof document !== 'undefined' ? document.documentElement.lang : '')
   const zh = resolvedLocale.toLowerCase().startsWith('zh')
-  const validPolicy = isValidObservedExecutionPolicy(policy) ? policy : undefined
+  const effective = resolveEffectiveExecutionPolicy({
+    observedPolicy: policy,
+    selectedPreset: selectedPreset ?? localPreset,
+    runtimeId: effectiveRuntimeId,
+    defaultPolicy,
+  })
+  const validPolicy = effective.observedPolicy
   const observationId = isValidUuidNonce(validPolicy?.review?.observationId)
     ? validPolicy.review.observationId
     : undefined
@@ -155,6 +188,7 @@ export function SessionExecutionPolicyControl({
       : observationRecovery?.message?.trim() || defaultRecoveryMessage(recoveryState, zh))
     : undefined
   const showRecoveryBlock = !validPolicy && hasSessionRef && (canRecover || recoveryMessage !== undefined)
+  const canSelectPreset = !validPolicy && !readOnly
   const popoverOpen = readOnlyOpen && (!disabled || recoveryPending)
 
   useLayoutEffect(() => {
@@ -185,20 +219,29 @@ export function SessionExecutionPolicyControl({
       observationId,
     )
   }, [observationId, sessionProviderId, sessionRemoteId])
-  const summary = executionTriggerSummary(validPolicy, zh)
-  const badgeText = validPolicy
+  const summary = executionTriggerSummary(effective.policy, zh)
+  const badgeText = effective.source === 'observed'
     ? canRequestHostReview
       ? (zh ? '当前原生观察' : 'Native observation')
-      : (zh ? '最近一次原生观察 · 只读' : 'Last native observation · Read-only')
-    : canRecover
-    ? (zh ? '未观测 · 需恢复连接' : 'Unobserved · Resume required')
-    : (zh ? '未观测 · 只读' : 'Unobserved · Read-only')
-  const titleText = ariaLabel ?? (validPolicy
-    ? `${zh ? '执行范围' : 'Execution scope'}: ${executionScopeLabel(validPolicy.scope, zh)} · ${
+      : (zh ? '最近一次原生观察' : 'Last native observation')
+    : effective.source === 'last-used'
+    ? (zh ? '上次使用' : 'Last used')
+    : effective.source === 'runtime-default'
+    ? (zh ? '运行时默认' : 'Runtime default')
+    : (zh ? '默认配置' : 'Default policy')
+  const titleText = ariaLabel
+    ?? `${zh ? '执行范围' : 'Execution scope'}: ${executionScopeLabel(effective.policy.scope, zh)} · ${
       zh ? '审批策略' : 'Approval policy'
-    }: ${executionApprovalLabel(validPolicy.approval, zh)}${canRequestHostReview ? '' : ` (${badgeText})`}`
-    : `${zh ? '执行与审批权限' : 'Execution and approval permissions'}: ${summary.label} (${badgeText})`)
+    }: ${executionApprovalLabel(effective.policy.approval, zh)}${canRequestHostReview ? '' : ` (${badgeText})`}`
   const profileLabel = validPolicy ? executionProfileLabel(validPolicy, zh) : undefined
+
+  const handleSelectPreset = (presetId: SessionExecutionPresetId) => {
+    if (disabled || !canSelectPreset) return
+    writeLastUsedExecutionPreset(presetId, effectiveRuntimeId)
+    if (selectedPreset === undefined) setLocalPreset(presetId)
+    onPresetChange?.(presetId, presetToExecutionPolicy(presetId))
+    setReadOnlyOpen(false)
+  }
 
   const runHostManagedRecovery = (nativeEvent: Event) => {
     if (disabled || recoveryPending || observationRecovery?.disabled === true || localPendingRef.current) return
@@ -344,6 +387,7 @@ export function SessionExecutionPolicyControl({
         type="button"
         className={joinClassName('cxr-exec-policy-trigger', className)}
         data-permission-preset={summary.category}
+        data-permission-source={effective.source}
         data-full-access={summary.fullAccess ? 'true' : undefined}
         data-review-available={canRequestHostReview ? 'true' : undefined}
         aria-label={titleText}
@@ -431,6 +475,79 @@ export function SessionExecutionPolicyControl({
           )
           : (
             <>
+              {canSelectPreset
+                ? (
+                  <div className="cxr-exec-policy-presets" role="none">
+                    {UNIFIED_CODEX_EXECUTION_PRESETS.map(preset => {
+                      const display = executionChoiceDisplay(
+                        {
+                          id: preset.id,
+                          labelKind: preset.labelKind,
+                          scope: preset.scope,
+                          approval: preset.approval,
+                          reviewer: preset.reviewer,
+                        },
+                        zh,
+                      )
+                      const isChecked = effective.presetId === preset.id
+                      return (
+                        <button
+                          key={preset.id}
+                          type="button"
+                          role="menuitemradio"
+                          aria-checked={isChecked}
+                          data-preset-id={preset.id}
+                          data-elevated={display.elevated ? 'true' : undefined}
+                          data-menu-initial={isChecked ? 'true' : undefined}
+                          className="cxr-exec-policy-preset"
+                          disabled={disabled}
+                          onClick={() => handleSelectPreset(preset.id)}
+                        >
+                          <HostIcon token={display.iconToken} className="cxr-exec-policy-preset-icon" size={15} />
+                          <span className="cxr-exec-policy-preset-body">
+                            <span className="cxr-exec-policy-preset-title">{display.title}</span>
+                            <span className="cxr-exec-policy-preset-desc">{display.description}</span>
+                          </span>
+                          <span className="cxr-exec-policy-preset-check" aria-hidden="true">
+                            {isChecked
+                              ? (
+                                <svg width="14" height="14" viewBox="0 0 16 16" fill="none">
+                                  <path
+                                    d="M3.25 8.5L6.5 11.5L12.75 4.75"
+                                    stroke="currentColor"
+                                    strokeWidth="1.7"
+                                    strokeLinecap="round"
+                                    strokeLinejoin="round"
+                                  />
+                                </svg>
+                              )
+                              : null}
+                          </span>
+                        </button>
+                      )
+                    })}
+                  </div>
+                )
+                : (
+                  <dl className="cxr-exec-policy-axes">
+                    <div className="cxr-exec-policy-axis">
+                      <dt>{zh ? '执行范围' : 'Execution scope'}</dt>
+                      <dd data-full-access={summary.fullAccess ? 'true' : undefined}>
+                        {executionScopeLabel(effective.policy.scope, zh)}
+                      </dd>
+                    </div>
+                    <div className="cxr-exec-policy-axis">
+                      <dt>{zh ? '审批策略' : 'Approval policy'}</dt>
+                      <dd>{executionApprovalLabel(effective.policy.approval, zh)}</dd>
+                    </div>
+                    {effective.policy.reviewer !== undefined && (
+                      <div className="cxr-exec-policy-axis">
+                        <dt>{zh ? '审批方式' : 'Approval reviewer'}</dt>
+                        <dd>{executionReviewerLabel(effective.policy.reviewer, zh)}</dd>
+                      </div>
+                    )}
+                  </dl>
+                )}
               {showRecoveryBlock && (
                 <div className="cxr-exec-policy-action-wrap">
                   {!hostManagedRecovery && canRecover && (

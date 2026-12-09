@@ -374,7 +374,9 @@ describe('binding catalog Manager', () => {
       [...fixture.document.querySelectorAll('[data-model-id]')].map(row => row.getAttribute('data-model-id'))
     try {
       await render(new Set())
-      expect(fixture.element('.cxms-model-count').textContent?.trim()).toBe('Models: 3')
+      const countBadge = fixture.element('.cxms-model-count-badge')
+      expect(countBadge.textContent?.trim()).toBe('3')
+      expect(countBadge.getAttribute('aria-label')).toBe('Models: 3')
       expect(visibleIds()).toEqual(['supported-ready', 'supported-blocked', 'supported-offline'])
 
       await render(new Set(['blocked']))

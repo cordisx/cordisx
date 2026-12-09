@@ -686,7 +686,8 @@ describe('LocalMultiRuntimeHistoryCatalog & streaming raw transcript reader', ()
       })
       await controlPlane.close()
 
-      // Touch `.codex-global-state.json` mtime to verify incremental cache invalidation.
+      // Touch `.codex-global-state.json` mtime to verify incremental cache invalidation AND
+      // confirm SQLite `thread_sections` Pinned remains authoritative over stale `pinned-thread-ids`.
       const future = new Date(Date.now() + 5000)
       await writeFile(
         path.join(codexHome, '.codex-global-state.json'),
@@ -695,13 +696,22 @@ describe('LocalMultiRuntimeHistoryCatalog & streaming raw transcript reader', ()
             '01a222ae-8954-7a72-aad3-dc0467ec7bc1',
             '01a23af7-859e-74b0-a5f1-48f2a0ffb9a4',
           ],
+          'thread-titles': {
+            titles: {
+              '01a23af7-859e-74b0-a5f1-48f2a0ffb9a4': 'miniapp agent refreshed',
+            },
+          },
         }),
       )
       await utimes(path.join(codexHome, '.codex-global-state.json'), future, future)
       const relisted = await catalog.list({ limit: 30 })
+      const relistedMiniapp = relisted.ok
+        ? relisted.value.sessions.find(s => s.ref.remoteSessionId === '01a23af7-859e-74b0-a5f1-48f2a0ffb9a4')
+        : undefined
+      expect(relistedMiniapp?.pinned).toBe(false)
       expect(
         relisted.ok
-          && relisted.value.sessions.find(s => s.ref.remoteSessionId === '01a23af7-859e-74b0-a5f1-48f2a0ffb9a4')
+          && relisted.value.sessions.find(s => s.ref.remoteSessionId === '01a222ae-8954-7a72-aad3-dc0467ec7bc1')
             ?.pinned,
       ).toBe(true)
     } finally {
@@ -709,6 +719,134 @@ describe('LocalMultiRuntimeHistoryCatalog & streaming raw transcript reader', ()
       catalog.close()
       await catalog.flush()
     }
+  })
+
+  it('treats SQLite thread_sections Pinned as authoritative over stale .codex-global-state.json pinned-thread-ids and preserves section_position ASC order', async () => {
+    const tmp = await mkdtemp(path.join(os.tmpdir(), 'cordisx-codex-pins-'))
+    tempDirs.push(tmp)
+    const dbPath = path.join(tmp, 'state_5.sqlite')
+    const db = new DatabaseSync(dbPath)
+    db.exec(`
+      CREATE TABLE thread_sections (id TEXT PRIMARY KEY, name TEXT NOT NULL);
+      CREATE TABLE threads (
+        id TEXT PRIMARY KEY,
+        rollout_path TEXT NOT NULL,
+        created_at INTEGER NOT NULL,
+        updated_at INTEGER NOT NULL,
+        model_provider TEXT NOT NULL,
+        cwd TEXT NOT NULL,
+        title TEXT NOT NULL,
+        archived INTEGER NOT NULL DEFAULT 0,
+        model TEXT,
+        reasoning_effort TEXT,
+        first_user_message TEXT NOT NULL DEFAULT '',
+        recency_at_ms INTEGER,
+        name TEXT,
+        is_pinned INTEGER NOT NULL DEFAULT 0,
+        thread_section_id TEXT,
+        section_position INTEGER,
+        project_id TEXT
+      );
+    `)
+    db.prepare('INSERT INTO thread_sections VALUES (?, ?)').run('sec-pinned', 'Pinned')
+    db.prepare('INSERT INTO thread_sections VALUES (?, ?)').run('sec-other', 'Other')
+    const insert = db.prepare(
+      'INSERT INTO threads VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+    )
+    insert.run(
+      'pin-second',
+      '/tmp/r1.jsonl',
+      1000,
+      2000,
+      'openai',
+      '/tmp',
+      'Second Pin',
+      0,
+      'gpt-5',
+      null,
+      '',
+      2000000,
+      'Second Pin',
+      0,
+      'sec-pinned',
+      20,
+      null,
+    )
+    insert.run(
+      'pin-first',
+      '/tmp/r2.jsonl',
+      1000,
+      1500,
+      'openai',
+      '/tmp',
+      'First Pin',
+      0,
+      'gpt-5',
+      null,
+      '',
+      1500000,
+      'First Pin',
+      0,
+      'sec-pinned',
+      10,
+      null,
+    )
+    insert.run(
+      'stale-unpinned',
+      '/tmp/r3.jsonl',
+      1000,
+      3000,
+      'openai',
+      '/tmp',
+      'Stale Unpinned',
+      0,
+      'gpt-5',
+      null,
+      '',
+      3000000,
+      'Stale Unpinned',
+      0,
+      'sec-other',
+      1,
+      null,
+    )
+    insert.run(
+      'archived-pin',
+      '/tmp/r4.jsonl',
+      1000,
+      2500,
+      'openai',
+      '/tmp',
+      'Archived Pin',
+      1,
+      'gpt-5',
+      null,
+      '',
+      2500000,
+      'Archived Pin',
+      1,
+      'sec-pinned',
+      5,
+      null,
+    )
+    db.close()
+
+    await writeFile(
+      path.join(tmp, '.codex-global-state.json'),
+      JSON.stringify({ 'pinned-thread-ids': ['stale-unpinned', 'pin-second', 'pin-first'] }),
+    )
+
+    const { CodexLocalDiscovery } = await import('../packages/cli/src/local-history/codex-discovery.js')
+    const batch = await new CodexLocalDiscovery(tmp).discover()
+    const pinned = batch.sessions
+      .filter(s => s.pinned)
+      .sort((a, b) => (a.pinnedOrder ?? 999) - (b.pinnedOrder ?? 999))
+    expect(pinned.map(s => [s.remoteSessionId, s.pinnedOrder])).toEqual([
+      ['pin-first', 10],
+      ['pin-second', 20],
+    ])
+    expect(batch.sessions.find(s => s.remoteSessionId === 'stale-unpinned')?.pinned).toBe(false)
+    expect(batch.sessions.find(s => s.remoteSessionId === 'archived-pin')?.pinned).toBe(false)
   })
 
   it('decodes octal UTF-8 pbtxt annotations and task URI search targets cleanly', () => {

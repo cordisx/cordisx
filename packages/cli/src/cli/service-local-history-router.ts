@@ -9,6 +9,7 @@ import type {
 } from '../contracts.js'
 import type { LocalMultiRuntimeHistoryCatalog } from '../local-history/index.js'
 import { failure } from '../providers/fleet-results.js'
+import { readRuntimeDefaultExecutionPolicy } from '../providers/runtime-default-execution-policy.js'
 import type { CordisXExactProviderAdapter } from '../renderer/platform/platform-service.js'
 
 const LARGE_TRANSCRIPT_THRESHOLD_BYTES = 512 * 1024
@@ -60,6 +61,21 @@ export async function listTasksViaLocalHistory(input: {
   return page
 }
 
+async function withDefaultExecutionPolicy(
+  result: CordisXPlatformResult<CordisXSessionProjection>,
+): Promise<CordisXPlatformResult<CordisXSessionProjection>> {
+  if (!result.ok || result.value.executionPolicy || result.value.defaultExecutionPolicy) return result
+  const runtimeKey = result.value.runtimeId ?? result.value.runtime ?? result.value.ref.providerId
+  const defaultExecutionPolicy = await readRuntimeDefaultExecutionPolicy(runtimeKey)
+  return {
+    ok: true,
+    value: {
+      ...result.value,
+      defaultExecutionPolicy,
+    },
+  }
+}
+
 export async function readTaskWithLocalHistoryFallback(input: {
   readonly localHistory: LocalMultiRuntimeHistoryCatalog | undefined
   readonly request: CordisXTaskReadInput
@@ -87,7 +103,7 @@ export async function readTaskWithLocalHistoryFallback(input: {
 
   if (preferDirectRaw) {
     const direct = await localHistory.read(request)
-    if (direct) return direct
+    if (direct) return await withDefaultExecutionPolicy(direct)
     if (!liveRead) return failure('task-not-found', `Session ${request.session.remoteSessionId} was not found`)
   }
 
@@ -114,17 +130,19 @@ export async function readTaskWithLocalHistoryFallback(input: {
           : { hasOlderTurns: false }),
       }
       if (Buffer.byteLength(JSON.stringify(enriched)) <= SAFE_RPC_PROJECTION_BYTES) {
-        return { ok: true, value: enriched }
+        return await withDefaultExecutionPolicy({ ok: true, value: enriched })
       }
     }
 
     const fallbackRaw = await localHistory.read(request)
-    if (fallbackRaw) return fallbackRaw
-    if (liveResult) return liveResult
+    if (fallbackRaw) return await withDefaultExecutionPolicy(fallbackRaw)
+    if (liveResult) return await withDefaultExecutionPolicy(liveResult)
   }
 
-  return await localHistory.read(request)
-    ?? failure('task-not-found', `Session ${request.session.remoteSessionId} was not found`)
+  const fallback = await localHistory.read(request)
+  return fallback
+    ? await withDefaultExecutionPolicy(fallback)
+    : failure('task-not-found', `Session ${request.session.remoteSessionId} was not found`)
 }
 
 export function wrapExactAdapterWithLocalHistory(

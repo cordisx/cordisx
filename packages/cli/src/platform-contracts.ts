@@ -220,10 +220,16 @@ export interface CordisXRuntimeModelTarget {
   readonly model: CordisXModelDescriptor
 }
 
+export type { RuntimeDefaultExecutionPolicy } from './providers/runtime-default-execution-policy-contract.js'
+
 export interface CordisXRuntimeModelCatalog {
   readonly contract: 'cordisx.platform-runtime-catalog/v1'
   readonly schemaVersion: 1
   readonly targets: readonly CordisXRuntimeModelTarget[]
+  /** Host-read runtime configured default execution policies (e.g. from config.toml / settings.json). */
+  readonly runtimeDefaultPolicies?: Readonly<
+    Record<string, import('./providers/runtime-default-execution-policy-contract.js').RuntimeDefaultExecutionPolicy>
+  >
 }
 
 export type CordisXSessionState = 'active' | 'archived' | 'deleted' | 'unknown'
@@ -299,6 +305,8 @@ export interface CordisXTurnProjection {
 export interface CordisXSessionProjection extends CordisXSessionSummary {
   readonly continuationEvents?: import('./platform-continuation.js').CordisXPlatformContinuationEventsV1
   readonly executionPolicy?: import('@cordisx/protocol/platform-execution-policy/v1').PlatformExecutionPolicyV1
+  readonly defaultExecutionPolicy?:
+    import('./providers/runtime-default-execution-policy-contract.js').RuntimeDefaultExecutionPolicy
   readonly executionPolicyRecovery?:
     import('@cordisx/protocol/platform-execution-policy/v1').PlatformExecutionPolicyRecoveryV1
   readonly connectionState?: 'resume-required'
