@@ -28,7 +28,11 @@ debugging; it does not prohibit Computer Use for unrelated tasks. Follow the
   before final export: handle the preparation's `choice-required` A/B response,
   honor the user's explicit include/exclude decision, and report missing values.
 - For Claude Code, Antigravity, or DeepSeek Harness startup and Channel runtime
-  selection, read the [native runtime guide](https://raw.githubusercontent.com/cordisx/cordisx/main/.agents/docs/terminal-model-services.md).
+  selection, read the [native runtime guide](https://raw.githubusercontent.com/cordisx/cordisx/main/.agents/docs/terminal-model-services.md);
+  for managed Antigravity Desktop (`cordisx start|status|restart|stop agy`),
+  live multi-provider HTTPS gateway hot-switching (`cordisx agy provider`), and
+  in-app CordisX MCP App / CDP modal & provider switcher, read
+  [Managed Antigravity Desktop](https://raw.githubusercontent.com/cordisx/cordisx/main/.agents/docs/agy-managed-desktop.md).
   Check the installed executable and version; when the user requests setup,
   install a missing runtime or adapter using its official instructions. Preserve
   working installations and credentials, and explain any unsupported surface.

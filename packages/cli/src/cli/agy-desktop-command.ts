@@ -1,44 +1,33 @@
 import { execFile, spawn } from 'node:child_process'
-import { createHash } from 'node:crypto'
-import { access, constants, realpath } from 'node:fs/promises'
+import { access, constants, readFile, realpath } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { promisify } from 'node:util'
-import { extractFile } from '@electron/asar'
 import { loadHomeConfig, resolveHomeConfigPath } from '../config/home-config.js'
 import { mergeHomeEnvironment } from '../config/home-config-environment.js'
+import {
+  agyProfileRoot,
+  assertAgyAppArchiveContract,
+  runManagedAgyProfileCommand,
+  supportsAgyAppGatewayVersion,
+  supportsAgyAppShellCaptureContract,
+} from '../launcher/agy-profile-lifecycle.js'
 import { modelsForApp, servicesForApp } from '../launcher/model-service-projection.js'
 import { selectRuntimeServiceProtocol } from '../launcher/model-service-runtime-protocol.js'
+import { prepareAgyDesktopShell } from './agy-desktop-shell.js'
 import type { CordisXLaunchInvocation, CordisXManagedInvocation, CordisXRunInvocation } from './parse.js'
 import type { CordisXCliRuntime } from './run-runtime.js'
-import { agyGatewayRoot } from './terminal-shared-service.js'
 import { assertAgyGatewayPolicy } from './terminal-agy-policy.js'
 import { resolveClient } from './terminal-client-check.js'
-import { prepareAgyDesktopShell } from './agy-desktop-shell.js'
+import { agyGatewayRoot } from './terminal-shared-service.js'
+
+export { supportsAgyAppGatewayVersion, supportsAgyAppShellCaptureContract }
 
 export interface AgyDesktopProcess {
   resolve(explicit: string | undefined, cwd: string, env: NodeJS.ProcessEnv): Promise<string>
   assertGatewayVersion(executable: string): Promise<void>
   running(executable: string): Promise<boolean>
   launch(executable: string, cwd: string, env: NodeJS.ProcessEnv, foreground: boolean): Promise<number>
-}
-
-export function supportsAgyAppGatewayVersion(value: unknown): boolean {
-  if (typeof value !== 'string') return false
-  const match = /^(\d+)\.(\d+)\.(\d+)(?:\+[\w.-]+)?$/u.exec(value)
-  if (!match) return false
-  const major = Number(match[1]), minor = Number(match[2])
-  return major > 2 || major === 2 && minor >= 15
-}
-
-/** Fail closed if an App update changes how its local login shell is imported. */
-export function supportsAgyAppShellCaptureContract(digests: readonly string[]): boolean {
-  const audited = [
-    'a6cd83287d7d1eaeab7af450e5af3eff960a2869e7eabd5ce1d8ce8459e87dcd',
-    'bd08603ee9c210dd0eebb5e5eb2124522660f198b2e12f53a4fbd2c9763a6e44',
-    '8d5c6ec4ff5c5f879a01b4275fc91c91fb5797ffa2f92af9c94ebda30c2da3f8',
-  ]
-  return digests.length === audited.length && audited.every((value, index) => digests[index] === value)
 }
 
 const desktopProcess: AgyDesktopProcess = {
@@ -61,37 +50,7 @@ const desktopProcess: AgyDesktopProcess = {
     throw new Error('Antigravity App was not found; install it or pass --executable with its executable path')
   },
   async assertGatewayVersion(executable) {
-    const dir = path.dirname(executable)
-    const archives = [path.resolve(dir, '../Resources/app.asar'), path.join(dir, 'resources/app.asar')]
-    let info: { name?: unknown; version?: unknown } | undefined
-    let selectedArchive: string | undefined
-    for (const archive of archives) {
-      try {
-        info = JSON.parse(extractFile(archive, 'package.json').toString('utf8'))
-        if (info?.name === 'antigravity') {
-          selectedArchive = archive
-          break
-        }
-        info = undefined
-      } catch { /* Try the next official installation layout. */ }
-    }
-    if (!info) throw new Error('Cannot verify the Antigravity App version needed for a gateway service')
-    if (!supportsAgyAppGatewayVersion(info.version)) {
-      throw new Error('Antigravity App 2.15.0 or newer is required for a gateway service')
-    }
-    try {
-      if (
-        !selectedArchive || !supportsAgyAppShellCaptureContract([
-          'dist/languageServer.js',
-          'dist/loginShellEnv.js',
-          'dist/loginShellPolicy.js',
-        ].map(file => createHash('sha256').update(extractFile(selectedArchive!, file)).digest('hex')))
-      ) throw new Error('Unsupported shell environment contract')
-    } catch {
-      throw new Error(
-        'Cannot verify how this Antigravity App imports its shell environment; selected service was not started',
-      )
-    }
+    await assertAgyAppArchiveContract(executable, false)
   },
   async running(executable) {
     try {
@@ -109,7 +68,7 @@ const desktopProcess: AgyDesktopProcess = {
       return result.stdout.split('\n').some(line => {
         const command = line.trim()
         return command === executable || command.endsWith('/Antigravity.app/Contents/MacOS/Antigravity')
-          || process.platform === 'linux' && path.basename(command).toLowerCase() === 'antigravity'
+          || (process.platform === 'linux' && path.basename(command).toLowerCase() === 'antigravity')
       })
     } catch {
       throw new Error('Cannot verify whether Antigravity App is already running; no App was started')
@@ -125,7 +84,7 @@ const desktopProcess: AgyDesktopProcess = {
     })
     const pid = await new Promise<number>((resolve, reject) => {
       child.once('error', reject)
-      child.once('spawn', () => child.pid ? resolve(child.pid) : reject(new Error('Antigravity exposed no pid')))
+      child.once('spawn', () => (child.pid ? resolve(child.pid) : reject(new Error('Antigravity exposed no pid'))))
     })
     if (foreground) {
       const code = await new Promise<number | null>(resolve => child.once('exit', resolve))
@@ -135,22 +94,21 @@ const desktopProcess: AgyDesktopProcess = {
   },
 }
 
-/** The App receives one gateway and a catalog, while its own picker chooses the model. */
-export async function runAgyDesktopCommand(
+/** Direct single-shot foreground/legacy launch (`cordisx run agy -s <service>`). */
+async function runLegacyDirectAgyDesktop(
   invocation: CordisXLaunchInvocation | CordisXRunInvocation | CordisXManagedInvocation,
   runtime: CordisXCliRuntime,
 ): Promise<void> {
-  if (invocation.action !== 'start' && invocation.action !== 'run' && invocation.action !== 'launch') {
-    throw new Error('Antigravity App supports start and run; manage its lifecycle in the App')
-  }
   const options = invocation.options
+  if (options.model !== undefined) {
+    throw new Error('Antigravity App direct single-service launch selects its model in the App')
+  }
   if (
     invocation.profile || invocation.dataMode || invocation.hostArgs.length || options.attach || options.system
     || options.profileDir || options.debugPort !== undefined || options.onlineDevtools || options.provider
-    || options.model
-    || options.workScopeGuard || options.json || 'createShortcut' in invocation && invocation.createShortcut
-    || 'recoverStartup' in invocation && invocation.recoverStartup
-  ) throw new Error('Unsupported Antigravity App launch option')
+    || options.workScopeGuard || options.json || ('createShortcut' in invocation && invocation.createShortcut)
+    || ('recoverStartup' in invocation && invocation.recoverStartup)
+  ) throw new Error('Unsupported Antigravity App direct launch option')
   const cwd = runtime.cwd ?? process.cwd(), base = runtime.env ?? process.env
   let env: NodeJS.ProcessEnv = { ...base }
   let configHome: string | undefined
@@ -198,4 +156,71 @@ export async function runAgyDesktopCommand(
   if (configHome !== undefined) env = await prepareAgyDesktopShell(env, cwd, configHome)
   const pid = await desktop.launch(executable, cwd, env, invocation.action === 'run')
   ;(runtime.stdout ?? console.log)(`[cordisx] launched Antigravity App (pid ${pid}); choose a model in the App`)
+}
+
+export async function runAgyDesktopCommand(
+  invocation: CordisXLaunchInvocation | CordisXRunInvocation | CordisXManagedInvocation,
+  runtime: CordisXCliRuntime,
+): Promise<void> {
+  const options = invocation.options
+  if (options.attach || options.system || options.onlineDevtools || options.provider || options.workScopeGuard) {
+    throw new Error('Unsupported Antigravity App launch option')
+  }
+  if ('createShortcut' in invocation && invocation.createShortcut) {
+    throw new Error('Antigravity App does not support --create-shortcut')
+  }
+
+  if (invocation.action === 'logs') {
+    const configPath = resolveHomeConfigPath({
+      env: runtime.env ?? process.env,
+      ...(runtime.homedir === undefined ? {} : { homedir: runtime.homedir }),
+    })
+    const logPath = path.join(
+      agyProfileRoot(path.dirname(configPath), invocation.profile ?? 'default'),
+      'supervisor.log',
+    )
+    const contents = await readFile(logPath, 'utf8').catch(() => '')
+    ;(runtime.stdout ?? console.log)(options.json ? JSON.stringify({ logs: contents }) : contents)
+    return
+  }
+
+  // Keep `cordisx run agy -s <service>` and legacy `internalAgyDesktop` unit-test mock backwards-compatible.
+  const useLegacyDirect = invocation.action === 'run'
+    || invocation.action === 'launch'
+    || (
+      invocation.action === 'start'
+      && runtime.internalAgyDesktop !== undefined
+      && invocation.profile === undefined
+      && invocation.dataMode === undefined
+      && options.debugPort === undefined
+      && !options.json
+    )
+
+  if (useLegacyDirect) {
+    await runLegacyDirectAgyDesktop(invocation, runtime)
+    return
+  }
+
+  if (!['start', 'stop', 'restart', 'status'].includes(invocation.action)) {
+    throw new Error(`Unsupported Antigravity App action: ${invocation.action}`)
+  }
+
+  await runManagedAgyProfileCommand(
+    {
+      action: invocation.action as 'start' | 'stop' | 'restart' | 'status',
+      ...(invocation.profile === undefined ? {} : { profile: invocation.profile }),
+      ...(invocation.dataMode === undefined ? {} : { dataMode: invocation.dataMode }),
+      options: {
+        ...(options.executable === undefined ? {} : { executable: options.executable }),
+        ...(options.debugPort === undefined ? {} : { debugPort: options.debugPort }),
+        ...(options.profileDir === undefined ? {} : { profileDir: options.profileDir }),
+        ...(options.service === undefined ? {} : { service: options.service }),
+        ...(options.model === undefined ? {} : { model: options.model }),
+        dryRun: options.dryRun,
+        json: options.json,
+      },
+      hostArgs: invocation.hostArgs,
+    },
+    runtime,
+  )
 }

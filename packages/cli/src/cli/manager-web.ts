@@ -295,7 +295,10 @@ export async function startManagerWeb(owner: ManagerOwner, options: {
           return await readFile(new URL(`../../dist/assets/manager/${file}`, import.meta.url))
         })
         const extension = document ? '.html' : url.pathname.slice(url.pathname.lastIndexOf('.'))
-        if (document) response.setHeader('x-cordisx-manager-document', '1')
+        if (document) {
+          response.setHeader('x-cordisx-manager-document', '1')
+          if (publicOrigin === undefined) response.setHeader('x-cordisx-manager-nested-allowed', '1')
+        }
         response.writeHead(200, { 'content-type': mime[extension] ?? 'application/octet-stream' })
         response.end(request.method === 'HEAD' ? undefined : contents)
       } catch {

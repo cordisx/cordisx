@@ -101,8 +101,9 @@
   width: 36px;
   height: 36px;
   margin: 0;
-  border-radius: var(--radius-token-row, 12.5px);
-  opacity: 0.86;
+  border-radius: 8px;
+  background: transparent;
+  opacity: 1;
   transition: background-color 140ms ease, opacity 140ms ease;
 }
 [data-cordisx-manager-rail-item][data-cordisx-rail-anchor="rail-tail"]
@@ -110,8 +111,8 @@
   margin-top: auto;
 }
 [data-cordisx-manager-rail-item] .cxr-trigger > .cxr-trigger-mark {
-  width: 20px;
-  height: 20px;
+  width: 28px;
+  height: 28px;
 }
 [data-cordisx-manager-rail-item]
   .cxr-trigger:is(:hover, :focus-visible, [aria-expanded="true"], [aria-current="page"]) {

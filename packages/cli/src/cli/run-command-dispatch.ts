@@ -144,6 +144,25 @@ export async function prepareCliCommand(
     await runServiceOwner(runtime)
     return
   }
+  if (
+    argv[0] === 'agy'
+    && (
+      argv[1] === 'provider'
+      || argv[1] === 'mcp-serve'
+      || argv[1] === 'help'
+      || argv[1] === '--help'
+      || argv[1] === '-h'
+    )
+  ) {
+    const { runAgySubcommand } = await import('./agy-provider-command.js')
+    await runAgySubcommand(argv.slice(1), runtime)
+    return
+  }
+  if (argv[0] === 'agy-supervisor') {
+    const { runAgySupervisorDaemon } = await import('../launcher/agy-profile-lifecycle.js')
+    await runAgySupervisorDaemon(runtime)
+    return
+  }
   if (argv[0] === 'adapter') {
     const { runAdapterCommand } = await import('./adapter-command.js')
     await runAdapterCommand(argv.slice(1), {

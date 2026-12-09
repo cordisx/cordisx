@@ -406,10 +406,12 @@ async function readBundledChannelArtifact(): Promise<BundledChannelArtifact | un
     const root = bundledPluginRoot('channel')
     const parent = path.dirname(root)
     const packagePath = path.join(root, 'package.json')
+    const cordisxPackagePath = path.join(root, 'cordisx-package.json')
     const metadataPath = path.join(parent, 'channel-archive.json')
     const archivePath = path.join(parent, 'channel.archive')
     const fingerprint = (await Promise.all([
       fileStatFingerprint(packagePath),
+      fileStatFingerprint(cordisxPackagePath),
       fileStatFingerprint(metadataPath),
       fileStatFingerprint(archivePath),
     ])).join('|')
@@ -419,25 +421,38 @@ async function readBundledChannelArtifact(): Promise<BundledChannelArtifact | un
     ) {
       return cachedBundledChannel.value
     }
-    const [packageBytes, metadataBytes, archiveBytes] = await Promise.all([
+    const [packageBytes, cordisxPackageBytes, metadataBytes, archiveBytes] = await Promise.all([
       readFile(packagePath, 'utf8'),
+      readFile(cordisxPackagePath, 'utf8'),
       readFile(metadataPath, 'utf8'),
       readFile(archivePath),
     ])
     const pkg = JSON.parse(packageBytes) as {
       readonly name?: unknown
       readonly version?: unknown
-      readonly cordisxSource?: unknown
+    }
+    const cordisxPkg = JSON.parse(cordisxPackageBytes) as {
+      readonly id?: unknown
+      readonly version?: unknown
+      readonly canonicalSource?: unknown
     }
     const meta = JSON.parse(metadataBytes) as { readonly source?: unknown; readonly integrity?: unknown }
     const integrity = `sha256:${createHash('sha256').update(archiveBytes).digest('hex')}` as const
+    const validMetaSource = typeof meta.source === 'string'
+      && /^github:cordisx\/plugin-channel#[a-f0-9]{40}$/u.test(meta.source)
     const value = (
         pkg.name !== '@cordisx/channel' || typeof pkg.version !== 'string' || !SEMVER.test(pkg.version)
-        || !isOfficialCordisXCanonicalSource(meta.source) || pkg.cordisxSource !== meta.source
-        || meta.integrity !== integrity
+        || cordisxPkg.id !== 'channel' || cordisxPkg.version !== pkg.version
+        || !isOfficialCordisXCanonicalSource(cordisxPkg.canonicalSource)
+        || !validMetaSource || meta.integrity !== integrity
       )
       ? undefined
-      : Object.freeze({ source: meta.source, pluginId: 'channel' as const, version: pkg.version, integrity })
+      : Object.freeze({
+        source: cordisxPkg.canonicalSource,
+        pluginId: 'channel' as const,
+        version: pkg.version,
+        integrity,
+      })
     cachedBundledChannel = { fingerprint, value }
     return value
   } catch {

@@ -45,3 +45,19 @@ it('requires the exact owner worker and scope', async () => {
   await expect(prepareManagerDocumentWorker(h.browser)).rejects.toThrow('scope')
   expect(h.reload).not.toHaveBeenCalled()
 })
+
+it('unregisters and reloads once in a nested frame when a newer worker is stuck waiting', async () => {
+  const h = harness()
+  const unregister = vi.fn().mockResolvedValue(true)
+  Object.assign(h.registration, {
+    waiting: { state: 'installed', scriptURL: h.scriptURL },
+    unregister,
+  })
+  Object.assign(h.browser, { top: {} })
+  h.worker.controller.scriptURL = h.scriptURL
+  expect(await prepareManagerDocumentWorker(h.browser)).toBe('reloading')
+  expect(unregister).toHaveBeenCalledOnce()
+  expect(h.reload).toHaveBeenCalledOnce()
+  delete (h.registration as { waiting?: unknown }).waiting
+  expect(await prepareManagerDocumentWorker(h.browser)).toBe('ready')
+})
