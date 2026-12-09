@@ -58,5 +58,6 @@ export function nativeSendFailureCode(reason: unknown): NativeSendFailureCode {
 export function preDispatchPrepareFailureCode(error: unknown): NativeSendFailureCode {
   const message = error instanceof Error ? error.message : typeof error === 'string' ? error : ''
   if (/queue thread unavailable|scope/iu.test(message)) return 'CX-SEND-SCOPE'
+  if (/queue steer requires an active turn/iu.test(message)) return 'CX-SEND-ADMISSION'
   return 'CX-SEND-PROVIDER'
 }

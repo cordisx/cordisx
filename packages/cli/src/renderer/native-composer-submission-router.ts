@@ -259,9 +259,19 @@ async function retryQueueOwned(request: unknown, mode: unknown, thread: unknown,
   }
 }
 
-/** A user-selected queued row must be reauthorized for the active turn. */
-async function promoteQueue(request: unknown, mode: unknown): Promise<unknown> {
-  if (mode !== 'steer' || request === null || typeof request !== 'object' || Array.isArray(request)) return request
+/** A user-selected queued row must match the live thread state before Send now. */
+async function promoteQueue(
+  request: unknown,
+  mode: unknown,
+  thread?: unknown,
+  rowId?: unknown,
+): Promise<unknown> {
+  if (
+    (mode !== 'steer' && mode !== 'start') || request === null || typeof request !== 'object'
+    || Array.isArray(request)
+  ) return request
+  const explicitRetry = thread !== undefined || rowId !== undefined
+  if (mode === 'start' && !explicitRetry) return request
   const value = request as Record<string, unknown>
   const message = value.message
   if (
@@ -278,47 +288,89 @@ async function promoteQueue(request: unknown, mode: unknown): Promise<unknown> {
   const previousTicket = original['cordisx.queue_intent']
   const context = row.context
   if (
-    typeof value.conversationId !== 'string' || typeof row.id !== 'string' || typeof row.text !== 'string'
-    || typeof previousTicket !== 'string' || context === null || typeof context !== 'object' || Array.isArray(context)
+    typeof value.conversationId !== 'string' || !value.conversationId || typeof row.id !== 'string' || !row.id
+    || typeof row.text !== 'string' || typeof previousTicket !== 'string'
+    || context === null || typeof context !== 'object' || Array.isArray(context)
+    || explicitRetry && (value.conversationId !== thread || row.id !== rowId)
   ) {
     throw new Error('Queued message promotion unavailable')
   }
+  const snapshot = JSON.stringify(value)
+  if (!snapshot || snapshot.length > 24_000_000) throw new Error('Queued message promotion unavailable')
+  const unchanged = () => JSON.stringify(value) === snapshot
+  const candidates = liveOwners().filter(owner => owner.snapshot().scope.threadId === value.conversationId)
+  const owner = candidates.length === 1 ? candidates[0] : undefined
+  const scope = owner?.snapshot().scope
+  const activity = owner?.retryActivity
+    ? await owner.retryActivity(value.conversationId)
+    : owner
+    ? owner.snapshot().idle ? 'idle' : 'active'
+    : undefined
+  if (
+    !owner || !scope || !owners.has(owner) || !owner.composer()?.isConnected || !unchanged()
+    || !sameNativeSubmissionScope(scope, owner.snapshot().scope) || !activity
+  ) throw new Error('Queued message promotion unavailable')
+  // Desktop always prepares Send now as steer before checking whether the
+  // thread is idle and transitioning to start. Never request steer authority
+  // for an idle thread; let Desktop fall through to start preparation.
+  if (mode === 'steer' && activity === 'idle') return request
+  if (mode === 'start' && activity !== 'idle') throw new Error('Queued message promotion unavailable')
   const cleanMetadata = { ...original }
   delete cleanMetadata['cordisx.queue_intent']
-  const { requiresLocalPreparation: _previousPreparation, ...cleanContext } = context as Record<string, unknown>
+  const {
+    requiresLocalPreparation: _previousPreparation,
+    __cordisxOperationToken: _previousOperation,
+    ...cleanContext
+  } = context as Record<string, unknown>
+  const kind = mode === 'start' ? 'queue' : 'steer'
   const decision = await submit({
     target: 'local',
     thread: value.conversationId,
     response: true,
     followUp: 'local',
     followUpThread: value.conversationId,
-    defaultAction: 'steer',
-    explicitAction: 'steer',
+    defaultAction: kind,
+    explicitAction: kind,
     edit: null,
     promptOverride: false,
     queueText: row.text,
     queueMetadata: cleanMetadata,
     continuationAvailable: false,
   })
-  if (!decision.allow || decision.queueKind !== 'steer' || typeof decision.queueAdmission !== 'string') {
+  if (!decision.allow || !unchanged()) throw new Error('Queued message promotion unavailable')
+  if (mode === 'start' && decision.queueAdmission === undefined && decision.queueKind === undefined) {
+    return {
+      ...value,
+      message: {
+        ...row,
+        context: cleanContext,
+        responsesapiClientMetadata: cleanMetadata,
+      },
+    }
+  }
+  if (decision.queueKind !== kind || typeof decision.queueAdmission !== 'string') {
     throw new Error('Queued message promotion unavailable')
   }
   const ticket = await bindQueue({
     threadId: value.conversationId,
     queueId: row.id,
     text: row.text,
-    context: { ...cleanContext, __cordisxQueueAdmission: decision.queueAdmission, __cordisxQueueKind: 'steer' },
+    context: { ...cleanContext, __cordisxQueueAdmission: decision.queueAdmission, __cordisxQueueKind: kind },
     metadata: cleanMetadata,
     cwd: row.cwd,
     options: value.options,
     submissionOptions: row.submissionOptions,
     admission: decision.queueAdmission,
-    previousTicket,
+    ...(kind === 'steer' ? { previousTicket } : { explicitRetry: true }),
   })
-  if (!ticket) throw new Error('Queued message promotion unavailable')
+  if (!ticket || !unchanged()) throw new Error('Queued message promotion unavailable')
   return {
     ...value,
-    message: { ...row, responsesapiClientMetadata: { ...cleanMetadata, 'cordisx.queue_intent': ticket } },
+    message: {
+      ...row,
+      ...(kind === 'queue' ? { context: cleanContext } : {}),
+      responsesapiClientMetadata: { ...cleanMetadata, 'cordisx.queue_intent': ticket },
+    },
   }
 }
 

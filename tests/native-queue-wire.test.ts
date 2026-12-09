@@ -590,4 +590,117 @@ describe('queued native request boundary', () => {
     expect(inspectNativeQueueWire({ ...steer, method: 'turn/start' }).newlinePayloadDigest)
       .toBe(parsed.newlinePayloadDigest)
   })
+
+  it('binds default-mode queued turns when Desktop omits collaborationMode and sends model + effort + summary', async () => {
+    const collaborationMode = {
+      mode: 'default',
+      settings: { developer_instructions: null, model: 'gpt-6.1-terra', reasoning_effort: 'xhigh' },
+    }
+    const options = {
+      agentMode: 'full-access',
+      executionHostId: 'local',
+      permissionProfileId: ':danger-full-access',
+      shouldSendPermissionOverrides: false,
+      usePermissionSelection: false,
+      permissionSelection: null,
+      serviceTier: null,
+      collaborationMode,
+    }
+    const context = {
+      prompt: 'hello',
+      __cordisxQueueKind: 'queue',
+      turnTrigger: 'composer',
+      workspaceRoots: ['/project'],
+    }
+    const binding = await prepareNativeQueueBinding({
+      threadId: 'thread',
+      queueId: 'queue',
+      text: 'hello',
+      cwd: '/project',
+      context,
+      options,
+      submissionOptions: options,
+      metadata: {
+        source: 'codex',
+        client_type: 'desktop_app',
+        browser_preview_history_requested: 'true',
+        message_submission_source: undefined,
+      },
+      admission: 'admission',
+    })
+    expect(binding).toBeDefined()
+    const request = {
+      id: 'turn/start:1',
+      method: 'turn/start',
+      params: {
+        threadId: 'thread',
+        clientUserMessageId: 'queue',
+        input: [{ type: 'text', text: 'hello', text_elements: [] }],
+        environments: [{ environmentId: 'local', cwd: '/project', runtimeWorkspaceRoots: ['/project'] }],
+        cwd: null,
+        permissions: ':danger-full-access',
+        approvalPolicy: 'never',
+        approvalsReviewer: 'user',
+        sandboxPolicy: null,
+        runtimeWorkspaceRoots: null,
+        model: 'gpt-6.1-terra',
+        effort: 'xhigh',
+        serviceTier: null,
+        multiAgentMode: 'explicitRequestOnly',
+        summary: 'concise',
+        personality: 'friendly',
+        turnTrigger: 'composer_queue',
+        outputSchema: null,
+        responsesapiClientMetadata: {
+          source: 'codex',
+          client_type: 'desktop_app',
+          browser_preview_history_requested: 'true',
+          workspace_kind: 'project',
+          'cordisx.queue_intent': ticket,
+        },
+      },
+    }
+    const wire = inspectNativeQueueWire(request)
+    expect(wire.hasExecution).toBe(true)
+    expect(wire.payloadDigest).toBe(binding!.payloadDigest)
+    expect(wire.contextDigest).toBe(binding!.contextDigest)
+    expect(validNativeQueueTurn(request, 'gpt-6.1-terra')).toBe(true)
+    // Fail-closed security invariants:
+    const tamperedEffort = structuredClone(request)
+    tamperedEffort.params.effort = 'low'
+    expect(inspectNativeQueueWire(tamperedEffort).contextDigest).not.toBe(binding!.contextDigest)
+    const tamperedModel = structuredClone(request)
+    tamperedModel.params.model = 'other-model'
+    expect(validNativeQueueTurn(tamperedModel, 'gpt-6.1-terra')).toBe(false)
+    expect(inspectNativeQueueWire(tamperedModel).contextDigest).not.toBe(binding!.contextDigest)
+    // Cannot silently downgrade a plan-mode binding by omitting collaborationMode:
+    const planOptions = { ...options, collaborationMode: { ...collaborationMode, mode: 'plan' } }
+    const planBinding = await prepareNativeQueueBinding({
+      threadId: 'thread',
+      queueId: 'queue',
+      text: 'hello',
+      cwd: '/project',
+      context,
+      options: planOptions,
+      submissionOptions: planOptions,
+      metadata: { source: 'codex', client_type: 'desktop_app', browser_preview_history_requested: 'true' },
+      admission: 'admission',
+    })
+    expect(planBinding).toBeDefined()
+    expect(wire.contextDigest).not.toBe(planBinding!.contextDigest)
+    // Conflicting effort alongside explicit collaborationMode must be rejected:
+    const conflicting = structuredClone(request)
+    Object.assign(conflicting.params, { collaborationMode })
+    expect(() => inspectNativeQueueWire(conflicting)).toThrow('Unsupported queued execution')
+    expect(validNativeQueueTurn(conflicting, 'gpt-6.1-terra')).toBe(false)
+    // Invalid summary/personality values or unproved approval overrides remain rejected:
+    expect(validNativeQueueTurn({ ...request, params: { ...request.params, summary: 'bad value' } }, 'gpt-6.1-terra'))
+      .toBe(false)
+    expect(
+      validNativeQueueTurn(
+        { ...request, params: { ...request.params, permissions: ':workspace', approvalPolicy: 'never' } },
+        'gpt-6.1-terra',
+      ),
+    ).toBe(false)
+  })
 })

@@ -1,6 +1,7 @@
 import { JSDOM } from 'jsdom'
 import { expect, it, vi } from 'vitest'
 import { registerNativeComposerSubmission } from '../packages/cli/src/renderer/native-composer-submission-router.js'
+import { preDispatchPrepareFailureCode } from '../packages/cli/src/renderer/native-send-failure.js'
 import type { NativeSubmissionOrchestratorDescriptor } from '../packages/cli/src/renderer/adapter/native-submission-action-normalizer.js'
 
 const descriptor = (thread?: string): NativeSubmissionOrchestratorDescriptor => ({
@@ -106,6 +107,77 @@ it('reauthorizes the exact queued row when the user sends it to the active turn'
     expect(result.message.responsesapiClientMetadata['cordisx.queue_intent']).toBe('new-steer-ticket')
     expect(request.message.responsesapiClientMetadata['cordisx.queue_intent']).toBe('old-queue-ticket')
     expect(await (globalThis as any).__cordisxNativeQueuePromote(request, 'start')).toBe(request)
+  } finally {
+    detach()
+    dom.window.close()
+  }
+})
+
+it('does not request steer authority when retrying a marked queued row in an idle thread, and rebinds on start', async () => {
+  const dom = new JSDOM('<main></main>')
+  let activity: 'active' | 'idle' | undefined = 'idle'
+  const submit = vi.fn(async (descriptor: { explicitAction: unknown }) => ({
+    allow: true as const,
+    queueAdmission: 'retry-admission-token',
+    queueKind: descriptor.explicitAction === 'steer' ? 'steer' as const : 'queue' as const,
+  }))
+  const bind = vi.fn(async () => 'fresh-queue-ticket')
+  const detach = registerNativeComposerSubmission({
+    snapshot: () => ({
+      scope: { targetId: 't', rendererGeneration: 'r', navigationGeneration: 0, composerId: 'c', threadId: 'thread' },
+      idle: activity === 'idle',
+    }),
+    composer: () => dom.window.document.querySelector('main'),
+    submit,
+    bindQueue: bind,
+    retryActivity: async () => activity,
+    serviceTier: () => undefined,
+  })
+  try {
+    const page = globalThis as any
+    const request = {
+      conversationId: 'thread',
+      queueModeOverride: 'send-now',
+      options: {},
+      message: {
+        id: 'row',
+        text: 'retry me',
+        context: { prompt: 'retry me', requiresLocalPreparation: true, __cordisxOperationToken: 'old-op' },
+        responsesapiClientMetadata: { source: 'codex', 'cordisx.queue_intent': 'stale-ticket' },
+      },
+    }
+    // 1. Desktop first prepares Send now in steer mode; on an idle thread, skip steer authority cleanly:
+    expect(await page.__cordisxNativeQueuePromote(request, 'steer', 'thread', 'row')).toBe(request)
+    expect(await page.__cordisxNativeQueuePromote(request, 'steer')).toBe(request)
+    expect(submit).not.toHaveBeenCalled()
+    expect(bind).not.toHaveBeenCalled()
+
+    // 2. Desktop transitions via needs-start-preparation to start mode; rebind a fresh queue ticket:
+    const rebound = await page.__cordisxNativeQueuePromote(request, 'start', 'thread', 'row')
+    expect(submit).toHaveBeenCalledWith(expect.objectContaining({ explicitAction: 'queue', queueText: 'retry me' }))
+    expect(bind).toHaveBeenCalledWith(
+      expect.objectContaining({
+        threadId: 'thread',
+        queueId: 'row',
+        explicitRetry: true,
+        context: expect.objectContaining({ __cordisxQueueKind: 'queue' }),
+      }),
+      expect.any(Function),
+    )
+    expect(rebound.message.responsesapiClientMetadata['cordisx.queue_intent']).toBe('fresh-queue-ticket')
+    expect(rebound.message.context).not.toHaveProperty('__cordisxOperationToken')
+    expect(rebound.message.context).not.toHaveProperty('requiresLocalPreparation')
+
+    // 3. Fail-closed checks on explicit retry start:
+    await expect(page.__cordisxNativeQueuePromote(request, 'start', 'other', 'row')).rejects.toThrow()
+    await expect(page.__cordisxNativeQueuePromote(request, 'start', 'thread', 'other')).rejects.toThrow()
+    activity = 'active'
+    await expect(page.__cordisxNativeQueuePromote(request, 'start', 'thread', 'row')).rejects.toThrow()
+    activity = undefined
+    await expect(page.__cordisxNativeQueuePromote(request, 'steer', 'thread', 'row')).rejects.toThrow()
+
+    // 4. Steer-on-idle authority error maps to CX-SEND-ADMISSION, not CX-SEND-PROVIDER:
+    expect(preDispatchPrepareFailureCode(new Error('Queue steer requires an active turn'))).toBe('CX-SEND-ADMISSION')
   } finally {
     detach()
     dom.window.close()

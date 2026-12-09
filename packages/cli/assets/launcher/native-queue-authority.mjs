@@ -335,10 +335,12 @@ export class NativeQueueAuthority {
     if (
       thread?.threadId !== threadId || thread.exists !== true
       || thread.providerId !== picked.providerId || thread.model !== picked.model
-      || kind === 'steer' && (thread.idle !== false || !opaque(thread.activeTurnId))
       || await this.#call(() => this.#deps.checkScope(scope)) !== true
       || this.#deps.scopeIdentity(scope) !== scopeId
     ) throw unavailable()
+    if (kind === 'steer' && (thread.idle !== false || !opaque(thread.activeTurnId))) {
+      throw new Error('Queue steer requires an active turn')
+    }
     this.#checkOpen()
     return {
       scopeId,
@@ -519,6 +521,7 @@ export class NativeQueueAuthority {
     payloadDigest,
     newlinePayloadDigest,
     contextDigest = EMPTY_CONTEXT_DIGEST,
+    compactContextDigests,
     requestId,
     kind = 'queue',
     expectedTurnId,
@@ -530,6 +533,11 @@ export class NativeQueueAuthority {
       typeof ticket !== 'string' || !TOKEN.test(ticket) || !opaque(threadId) || !opaque(queueId)
       || typeof payloadDigest !== 'string' || !HASH.test(payloadDigest) || !['queue', 'steer'].includes(kind)
       || typeof contextDigest !== 'string' || !HASH.test(contextDigest)
+      || compactContextDigests !== undefined && (
+          kind !== 'queue' || !Array.isArray(compactContextDigests) || compactContextDigests.length === 0
+          || compactContextDigests.length > 2
+          || !compactContextDigests.every(digest => typeof digest === 'string' && HASH.test(digest))
+        )
       || newlinePayloadDigest !== undefined && (typeof newlinePayloadDigest !== 'string'
           || !HASH.test(newlinePayloadDigest))
       || (kind === 'steer' ? !opaque(expectedTurnId) : expectedTurnId !== undefined)
@@ -545,11 +553,15 @@ export class NativeQueueAuthority {
       const record = await readRecord(this.directory, ticket)
       const exactPayload = sameHash(record.payloadDigest, payloadDigest)
       const stripFinalNewline = !exactPayload && sameHash(record.payloadDigest, newlinePayloadDigest)
+      const exactContext = sameHash(record.contextDigest, contextDigest)
       const compactImage = record.version === 5 && hasImage && kind === 'queue' && compactImageDigest !== undefined
-        && (sameHash(record.imageShapeDigest, compactImageDigest) || sameHash(record.contextDigest, contextDigest))
+        && (sameHash(record.imageShapeDigest, compactImageDigest) || exactContext)
+      const compactExecution = record.version !== 5 && !exactContext && kind === 'queue'
+        && compactContextDigests !== undefined
+        && compactContextDigests.some(digest => sameHash(record.contextDigest, digest))
       if (
         !sameHash(record.rowHash, rowHash(threadId, queueId)) || !exactPayload && !stripFinalNewline
-        || (record.version === 5 ? !compactImage : !sameHash(record.contextDigest, contextDigest))
+        || (record.version === 5 ? !compactImage : !exactContext && !compactExecution)
         || record.kind !== kind || kind === 'steer' && !sameHash(record.turnHash, sha(expectedTurnId))
         || Date.now() >= record.expiresAt
       ) throw unavailable()
@@ -610,6 +622,7 @@ export class NativeQueueAuthority {
         selection: entry.picked,
         abandonToken: entry.claimId,
         ...(compactImage ? { compactImage: true } : {}),
+        ...(compactExecution ? { compactExecution: true } : {}),
         ...(stripFinalNewline ? { stripFinalNewline } : {}),
       }
     } finally {

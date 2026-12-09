@@ -192,9 +192,13 @@ export function queueSendNowSubmission(plan: QueuePlan): void {
       ?globalThis.__cordisxNativeQueueRetryAcquire(__cxActionThread,__cxActionRow?.id):void 0;
     try{`
         : ''
-    }if(${mode}==='steer'&&${request}?.message?.responsesapiClientMetadata?.['cordisx.queue_intent']!==void 0){
+    }if((${mode}==='steer'${
+      thread && row ? `||${mode}==='start'` : ''
+    })&&${request}?.message?.responsesapiClientMetadata?.['cordisx.queue_intent']!==void 0){
     if(typeof globalThis.__cordisxNativeQueuePromote!=='function')throw new Error('Queue promotion unavailable');
-    ${request}=await globalThis.__cordisxNativeQueuePromote(${request},${mode});
+    ${request}=await globalThis.__cordisxNativeQueuePromote(${request},${mode}${
+      thread && row ? ',__cxActionThread,__cxActionRow?.id' : ''
+    });
   }${
       thread && row
         ? `else if((${mode}==='start'||${mode}==='steer')

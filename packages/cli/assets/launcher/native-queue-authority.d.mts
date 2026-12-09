@@ -124,6 +124,7 @@ export class NativeQueueAuthority<Scope, Lease extends { serviceFingerprint: str
     readonly queueId: string
     readonly payloadDigest: string
     readonly contextDigest?: string
+    readonly compactContextDigests?: readonly string[]
     readonly newlinePayloadDigest?: string
     readonly requestId: string | number
     readonly kind?: 'queue' | 'steer'
@@ -131,7 +132,13 @@ export class NativeQueueAuthority<Scope, Lease extends { serviceFingerprint: str
     readonly hasImage?: boolean
     readonly compactImageDigest?: string
   }): Promise<
-    { selection: NativeQueueReplaySelection; abandonToken: string; stripFinalNewline?: true; compactImage?: true }
+    {
+      selection: NativeQueueReplaySelection
+      abandonToken: string
+      stripFinalNewline?: true
+      compactImage?: true
+      compactExecution?: true
+    }
   >
   /** A true result is only valid for the immediate dispatch of this request. */
   authorize(requestId: string | number, imageBytesDigest?: string): Promise<boolean | 'image-unavailable'>
