@@ -409,6 +409,7 @@ export class CordisXOwnerDocumentBroker {
   #mcpApps: import('./platform-mcp-apps-binding.js').BrowserPlatformMcpAppsBridge | undefined
   #attachments: import('./platform-attachments-binding.js').BrowserPlatformAttachmentsBridge | undefined
   #workspace: import('./platform-attachments-binding.js').BrowserPlatformWorkspaceBridge | undefined
+  #taskStream: import('./platform-task-stream-binding.js').BrowserPlatformTaskStreamBridge | undefined
 
   constructor(
     bridge?: BrowserOwnerDocumentBridge,
@@ -421,6 +422,7 @@ export class CordisXOwnerDocumentBroker {
         readonly mcpApps?: import('./platform-mcp-apps-binding.js').BrowserPlatformMcpAppsBridge | undefined
         readonly attachments?: import('./platform-attachments-binding.js').BrowserPlatformAttachmentsBridge | undefined
         readonly workspace?: import('./platform-attachments-binding.js').BrowserPlatformWorkspaceBridge | undefined
+        readonly taskStream?: import('./platform-task-stream-binding.js').BrowserPlatformTaskStreamBridge | undefined
       },
     tasks?: import('./platform-tasks-binding.js').BrowserPlatformTasksBridge,
     mcpApps?: import('./platform-mcp-apps-binding.js').BrowserPlatformMcpAppsBridge,
@@ -432,6 +434,7 @@ export class CordisXOwnerDocumentBroker {
       this.#mcpApps = models.mcpApps
       this.#attachments = models.attachments
       this.#workspace = models.workspace
+      this.#taskStream = models.taskStream
     } else {
       this.#models = models
       this.#tasks = tasks
@@ -505,6 +508,37 @@ export class CordisXOwnerDocumentBroker {
 
   workspaceAvailable(): boolean {
     return this.#workspace !== undefined
+  }
+
+  taskStreamAvailable(): boolean {
+    return this.#taskStream !== undefined
+  }
+
+  async subscribeTaskStream(
+    identity: { readonly id: string; readonly source: string },
+    moduleGeneration: string,
+    authorizationRequestId: string,
+    request: import('../platform-task-stream.js').CordisXTaskStreamSubscribeRequest,
+    listener: (event: import('../platform-task-stream.js').CordisXTaskStreamEvent) => void,
+    refreshAuthorizationRequestId?: () => Promise<string | undefined>,
+  ): Promise<import('../platform-task-stream.js').CordisXTaskStreamSubscribeResult> {
+    const token = this.#bindings.get(identityKey(identity, moduleGeneration))
+    if (!token || !this.#taskStream) {
+      return { ok: false, error: { code: 'unavailable', message: 'Task stream unavailable' } }
+    }
+    return await this.#taskStream.subscribe({
+      request,
+      listener,
+      auth: { token, authorizationRequestId },
+      ...(refreshAuthorizationRequestId
+        ? {
+          refreshAuth: async () => {
+            const nextRequestId = await refreshAuthorizationRequestId()
+            return nextRequestId ? { token, authorizationRequestId: nextRequestId } : undefined
+          },
+        }
+        : {}),
+    })
   }
 
   async uploadAttachment(
@@ -617,6 +651,8 @@ export class CordisXOwnerDocumentBroker {
     this.#mcpApps?.dispose()
     this.#attachments?.dispose()
     this.#workspace?.dispose()
+    this.#taskStream?.dispose()
+    this.#taskStream = undefined
     this.#workspace = undefined
     this.#attachments = undefined
     this.#mcpApps = undefined

@@ -11,7 +11,7 @@ import {
   startPlatformContinuationAcpMcp,
 } from '../launcher/platform-continuation-mcp.js'
 import type { NativeCliRuntimeConfig } from './contracts.js'
-import type { AcpContinuationHistoryBridge } from './local-acp-owner.js'
+import type { AcpContinuationHistoryBridge, AcpRealtimeEvent } from './local-acp-owner.js'
 
 const execFileAsync = promisify(execFile)
 
@@ -170,6 +170,7 @@ export class NativeCliAcpSharedOwner {
   private discoveryCache?: { expiresAt: number; promise: Promise<ParsedNativeCliModelCatalog> }
   private continuationBridge: AcpContinuationHistoryBridge | undefined
   private approvalBridge: ((event: Record<string, unknown>) => void) | undefined
+  private readonly realtimeListeners = new Set<(event: AcpRealtimeEvent) => void>()
   private readonly unsubscribeApprovals = this.approvals.subscribe(event => this.approvalBridge?.(event))
   private persistQueue: Promise<void> = Promise.resolve()
   private loaded = false
@@ -259,6 +260,21 @@ export class NativeCliAcpSharedOwner {
     }
   }
 
+  private emitRealtime(event: AcpRealtimeEvent): void {
+    for (const listener of [...this.realtimeListeners]) {
+      try {
+        listener(event)
+      } catch { /* isolate observer failures */ }
+    }
+  }
+
+  subscribeRealtime(listener: (event: AcpRealtimeEvent) => void): () => void {
+    this.realtimeListeners.add(listener)
+    return () => {
+      this.realtimeListeners.delete(listener)
+    }
+  }
+
   setApprovalBridge(bridge: (event: Record<string, unknown>) => void): () => void {
     if (this.approvalBridge) throw new Error('PLATFORM_APPROVAL_OWNER_ALREADY_ATTACHED')
     this.approvalBridge = bridge
@@ -339,6 +355,7 @@ export class NativeCliAcpSharedOwner {
             const live = this.workers.get(record.id)
             if (!live?.activeTurnId || params.sessionId !== record.nativeId) return
             const update = asObject(params.update)
+            this.emitRealtime({ kind: 'update', sessionId: record.id, turnId: live.activeTurnId, update })
             if (
               (update.sessionUpdate === 'tool_call' || update.sessionUpdate === 'tool_call_update')
               && typeof update.toolCallId === 'string'
@@ -558,6 +575,7 @@ export class NativeCliAcpSharedOwner {
     worker.activeTurnId = turn.id
     worker.cancelled = false
     this.persist()
+    this.emitRealtime({ kind: 'dispatch', sessionId: record.id, turnId: turn.id })
 
     const promptBlocks: Record<string, unknown>[] = [
       { type: 'text', text: input.prompt },
@@ -574,6 +592,7 @@ export class NativeCliAcpSharedOwner {
       this.approvals.finishTurn(record.id, turn.id, false)
       record.updatedAt = new Date().toISOString()
       this.persist()
+      this.emitRealtime({ kind: 'complete', sessionId: record.id, turnId: turn.id, state: 'completed' })
     }).catch(error => {
       if (worker.activeTurnId === turn.id) delete worker.activeTurnId
       worker.tools.clear()
@@ -587,6 +606,12 @@ export class NativeCliAcpSharedOwner {
       }
       record.updatedAt = new Date().toISOString()
       this.persist()
+      this.emitRealtime({
+        kind: 'complete',
+        sessionId: record.id,
+        turnId: turn.id,
+        state: worker.cancelled ? 'unknown' : 'failed',
+      })
     })
 
     return { ok: true, turnId: turn.id }
@@ -613,6 +638,7 @@ export class NativeCliAcpSharedOwner {
   async close(): Promise<void> {
     this.closed = true
     this.approvalBridge = undefined
+    this.realtimeListeners.clear()
     this.unsubscribeApprovals()
     this.approvals.dispose()
     const active = [...this.workers.values()]

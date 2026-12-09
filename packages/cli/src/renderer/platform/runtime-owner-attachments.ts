@@ -10,6 +10,7 @@ import type { RuntimeClosureScope } from '../runtime-closure-scope.js'
 import type { DraftFilesFactory } from './plugin-draft-files.js'
 import type { McpAppsFactory } from './plugin-mcp-apps.js'
 import type { AttachmentsFactory, WorkspaceFactory } from './plugin-attachments.js'
+import type { TaskStreamAuthorize, TaskStreamSubscribeFactory, TaskStreamSubscribeFn } from './plugin-task-stream.js'
 import { runtimeOwnerDraftFiles } from './runtime-owner-draft-files.js'
 import { runtimeOwnerMcpApps } from './runtime-owner-mcp-apps.js'
 
@@ -89,16 +90,61 @@ export function runtimeOwnerWorkspace(
   return Object.freeze(api)
 }
 
+/** Plugin-bound client for `ctx.platform.tasks.subscribe` backed by Host WebSocket transport. */
+export function runtimeOwnerTaskStream(
+  scope: RuntimeClosureScope,
+  identity: CordisXPluginIdentity,
+  signal: AbortSignal,
+  authorize: TaskStreamAuthorize,
+): TaskStreamSubscribeFn | undefined {
+  const broker = scope.ownerDocumentBroker()!
+  if (!broker.taskStreamAvailable()) return undefined
+  const controller = scope.activeController()!(identity.id, identity.source)
+  if (scope.metadata()!.hostKind !== 'standalone' || !controller?.principalLive) return undefined
+  const generation = scope.moduleGenerationOf()!(controller)
+  if (!generation) return undefined
+  const current = () =>
+    !scope.disposed && !signal.aborted && controller.principalLive
+    && scope.activeController()!(identity.id, identity.source) === controller
+    && scope.moduleGenerationOf()!(controller) === generation
+
+  return async (request, listener) => {
+    if (!current()) return { ok: false, error: { code: 'unavailable', message: 'Plugin session is no longer active' } }
+    const grant = await authorize(request, false)
+    if (!grant.ok) return { ok: false, error: grant.error }
+    if (!grant.authorizationRequestId) {
+      return { ok: false, error: { code: 'permission-denied', message: 'Task stream authorization is unavailable' } }
+    }
+    if (!current()) return { ok: false, error: { code: 'unavailable', message: 'Plugin session is no longer active' } }
+    return await broker.subscribeTaskStream(
+      identity,
+      generation,
+      grant.authorizationRequestId,
+      request,
+      event => {
+        if (current()) listener(event)
+      },
+      async () => {
+        if (!current()) return undefined
+        const refreshed = await authorize(request, true)
+        return refreshed.ok ? refreshed.authorizationRequestId : undefined
+      },
+    )
+  }
+}
+
 export function runtimeOwnerPlatformExtensions(scope: RuntimeClosureScope): {
   readonly draftFiles: DraftFilesFactory
   readonly attachments: AttachmentsFactory
   readonly workspace: WorkspaceFactory
   readonly mcpApps: McpAppsFactory
+  readonly taskStream: TaskStreamSubscribeFactory
 } {
   return {
     draftFiles: (identity, signal) => runtimeOwnerDraftFiles(scope, identity, signal),
     attachments: (identity, signal) => runtimeOwnerAttachments(scope, identity, signal),
     workspace: (identity, signal) => runtimeOwnerWorkspace(scope, identity, signal),
     mcpApps: (identity, signal) => runtimeOwnerMcpApps(scope, identity, signal),
+    taskStream: (identity, signal, authorize) => runtimeOwnerTaskStream(scope, identity, signal, authorize),
   }
 }

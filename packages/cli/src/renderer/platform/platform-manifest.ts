@@ -29,7 +29,9 @@ import type {
   CordisXLocalizedText,
   CordisXPlatformCapability,
   CordisXPlatformDiagnostic,
+  CordisXPlatformModelRef,
   CordisXPlatformResult,
+  CordisXPlatformSessionRef,
   CordisXPluginIdentity,
   CordisXPluginManifestV1,
 } from '../../contracts.js'
@@ -90,6 +92,41 @@ export function safeAdapterFailure(): CordisXPlatformResult<never> {
 export function object(value: unknown, label: string): Record<string, unknown> {
   if (value === null || typeof value !== 'object' || Array.isArray(value)) throw new Error(`${label} must be an object`)
   return value as Record<string, unknown>
+}
+
+export function validText(value: unknown): value is string {
+  return typeof value === 'string' && value.trim() !== ''
+}
+
+export function validProviderIds(value: unknown): value is readonly string[] {
+  return Array.isArray(value)
+    && value.length <= 32
+    && value.every(validText)
+    && new Set(value).size === value.length
+}
+
+export function validModelRef(value: unknown): value is CordisXPlatformModelRef {
+  if (value === null || typeof value !== 'object' || Array.isArray(value)) return false
+  const ref = value as Partial<CordisXPlatformModelRef>
+  return Object.keys(value).every(key => key === 'providerId' || key === 'modelId')
+    && validText(ref.providerId)
+    && validText(ref.modelId)
+}
+
+export function validSessionRef(value: unknown): value is CordisXPlatformSessionRef {
+  if (value === null || typeof value !== 'object' || Array.isArray(value)) return false
+  const ref = value as Partial<CordisXPlatformSessionRef>
+  return Object.keys(value).every(key => key === 'providerId' || key === 'remoteSessionId')
+    && validText(ref.providerId)
+    && validText(ref.remoteSessionId)
+}
+
+export function sameSession(left: CordisXPlatformSessionRef, right: CordisXPlatformSessionRef): boolean {
+  return left.providerId === right.providerId && left.remoteSessionId === right.remoteSessionId
+}
+
+export function absolutePath(value: string): boolean {
+  return value.startsWith('/') || /^[a-zA-Z]:[\\/]/.test(value) || value.startsWith('\\\\')
 }
 
 export function normalizedReason(value: unknown, label: string): CordisXLocalizedText {

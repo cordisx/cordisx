@@ -221,7 +221,7 @@ export async function startHeadlessService(input: {
                 onRequest: async (method, params, id) =>
                   (method === 'item/tool/call' ? await platform.nativeContinuationToolCall?.(params) : undefined)
                     ?? await authority.authority.request(method, params, id),
-                ...(authority.authority.notification ? { onNotification: authority.authority.notification } : {}),
+                onNotification: platformOwners.forwardNotification(authority.authority.notification),
                 nativeRequest: async (method, params, next) =>
                   authority.authority.nativeRequest
                     ? await authority.authority.nativeRequest(method, params, next)
@@ -663,10 +663,10 @@ export async function startHeadlessService(input: {
                 if (settled) release?.()
               }
             },
-            onNotification: (method, params) => {
-              authority.notification?.(method, params)
-              sessionEvents.notification(method, params)
-            },
+            onNotification: platformOwners.forwardNotification(
+              authority.notification,
+              (m, p) => sessionEvents.notification(m, p),
+            ),
           })
           if (closing) {
             await started.close()

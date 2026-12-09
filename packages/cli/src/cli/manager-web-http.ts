@@ -22,3 +22,24 @@ export function managerWebObject(value: unknown): Record<string, unknown> | unde
     ? value as Record<string, unknown>
     : undefined
 }
+
+export const MANAGER_WEB_MIME: Readonly<Record<string, string>> = {
+  '.html': 'text/html; charset=utf-8',
+  '.js': 'text/javascript; charset=utf-8',
+  '.css': 'text/css; charset=utf-8',
+}
+
+export const MANAGER_WEB_MANAGEMENT_KINDS = new Set([
+  'source-add',
+  'source-edit',
+  'source-set-enabled',
+  'source-remove',
+  'catalog-hide',
+  'catalog-unhide',
+  'plugin-plan-local',
+  'plugin-plan-marketplace',
+  'plugin-enable',
+  'plugin-disable',
+  'plugin-uninstall',
+  'plugin-execute-plan',
+])
