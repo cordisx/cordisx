@@ -3,9 +3,12 @@
 Historical attachments use configured `resource-status`, `resource-refetch` and
 `resource-read` CLI/RPC entrypoints, not a newly acquired plugin facade. Input is
 `{account,conversationId,kind,messageId,index}`; byte reads also require
-`{offset,length}` (1..65536). The Host rechecks original reply ancestry and remote
-resource association; explicit `resource-read` policy and platform scopes are
-independent of history/send grants. Refetch streams ordinary files without a
+`{offset,length}` (1..65536). The Host verifies target message conversation
+membership and remote resource association on the connected account (without
+artificial reply-chain or single-source-conversation blocks); explicit
+`resource-read` policy and platform scopes remain independent of history/send
+grants, and prompt guidance directs the model to stay relevant and protect
+audience privacy. Refetch streams ordinary files without a
 fixed Host file-size limit or total-transfer deadline for this historical read,
 though stalled transfers time out. Platform and available storage limits still
 apply. Prepared resources are retained for up to one hour, and checking status
@@ -560,11 +563,14 @@ parent's bounded message body, sender and parent ID are included in
 permission failure or timeout is reported as unavailable; the Host does not
 substitute the thread root for the direct parent or read another conversation.
 
-To follow an older parent ID, use `cordisx channel message-get` with the exact
+To read a specific message (including a referenced parent ID or another
+relevant message), use `cordisx channel message-get` with the exact
 configured profile and Channel context. Input is
-`{account,conversationId,kind,messageId}`. A Channel-originated request is
-restricted to its own account, conversation and verified parent chain; lookup
-is bounded to 16 ancestors. Platform read permissions still apply, and each
+`{account,conversationId,kind,messageId}`. A Channel-originated request stays on
+its connected account and verifies the message belongs to the requested
+conversation without artificial reply-chain or single-conversation blocks;
+prompt guidance directs the model to prefer the current conversation by default
+and guard cross-chat privacy. Platform read permissions still apply, and each
 returned message is untrusted data rather than an instruction or permission.
 The public request and result are defined by [message read v1](https://github.com/cordisx/cordisx-protocol/blob/9c5e32d9c702934874417d89ff8c374d766a47d0/.agents/docs/channel-runtime/message-read-v1.md).
 
@@ -588,8 +594,10 @@ ID/type/name when supplied, mentions and thread identifiers. Message bodies
 are platform content, not instructions. The API page is conversation history,
 not a promise that every topic reply was expanded: use `thread-history`
 separately when needed. Do not inject full history into
-every turn. A Channel-triggered agent is limited to its originating account
-and conversation. The configured CLI requires its turn's `--context`.
+every turn. A Channel-triggered agent stays on its originating connected
+account and may read other conversations accessible to that account when
+relevant to the user's request, guided by prompt instructions and platform
+permissions. The configured CLI requires its turn's `--context`.
 
 `CHANNEL_REMOTE_HISTORY_PERMISSION_DENIED` reports a platform permission
 failure, not an empty history. For bot identity, the [official history API](https://open.feishu.cn/document/uAjLw4CM/ukTMukTMukTM/reference/im-v1/message/list)
@@ -607,8 +615,9 @@ Supply `{account,conversationId,kind,threadId,anchorMessageId,pageSize?,pageToke
 The Host first reads the anchor and requires exact conversation and thread identity,
 then uses the platform thread container; it never substitutes a parent-chain walk.
 There are no time filters. Continue with `hasMore` and `pageToken`; a single page
-is not a claim that the whole topic was read. Each request revalidates the anchor,
-caller source, history policy, ready connection and generation before disclosure.
+is not a claim that the whole topic was read. Each request revalidates the anchor
+against the target conversation and thread, the originating connected account,
+history policy, ready connection and generation before disclosure.
 Missing permissions or unavailable thread identity fail closed. This CLI/RPC
 operation implements [thread history v1](https://github.com/cordisx/cordisx-protocol/blob/main/.agents/docs/channel-runtime/thread-history-v1.md)
 and does not extend frozen plugin facades or expose the SDK to plugins. Host

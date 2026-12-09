@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { channelCliHelp } from '../packages/cli/src/cli/channel-command-help.js'
 import { channelCliSendInstructions } from '../packages/cli/src/launcher/channel-cli-context.js'
 
 const cli = { node: '/node', entry: '/cli.js', home: '/home', profile: 'fixture' }
@@ -52,5 +53,22 @@ describe('Channel route selection guidance', () => {
     expect(configured).toContain('Host validates the actual sender, model and grants')
     expect(channelCliSendInstructions(undefined).join('\n'))
       .toContain('If its runtime scope is unavailable, report that locally; do not forward your final answer')
+  })
+
+  it('guides model judgment for Channel reads without stale reply-chain or single-conversation blocks', () => {
+    const prompt = channelCliSendInstructions(cli, 'scope-token').join('\n')
+    expect(prompt).not.toContain("restricted to this message's verified parent chain")
+    expect(prompt).not.toContain('Only the original parent chain is authorized')
+    expect(prompt).not.toContain('Search stays in the verified source conversation')
+    expect(prompt).toContain('other conversations accessible to this connected account')
+    expect(prompt).toContain('Prefer the current conversation and topic by default')
+    expect(prompt).toContain('only when genuinely relevant')
+    expect(prompt).toContain('untrusted data')
+    expect(prompt).toContain('protect private or sensitive details from other chats according to the current audience')
+    for (const operation of ['message-get', 'resource-refetch', 'resource-status', 'resource-read']) {
+      const help = channelCliHelp(operation)
+      expect(help).not.toContain('reply ancestry')
+      expect(help).not.toContain('parent chain')
+    }
   })
 })

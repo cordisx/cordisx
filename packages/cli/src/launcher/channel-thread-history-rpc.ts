@@ -42,10 +42,7 @@ export async function channelThreadHistoryRpc(input: Record<string, unknown>, re
     if (nativeCaller && consumer?.taskSettings.isBound(nativeCaller) && !source) {
       throw new Error('CHANNEL_CONTEXT_UNAVAILABLE')
     }
-    if (
-      source && (!sameAccount(source, ref) || source.conversationId !== conversationId
-        || source.kind !== kind)
-    ) throw new Error('CHANNEL_SOURCE_SCOPE_MISMATCH')
+    if (source && !sameAccount(source, ref)) throw new Error('CHANNEL_SOURCE_SCOPE_MISMATCH')
     if (source && consumer && !consumer.commandAllowed(source, 'history')) throw new Error('CHANNEL_POLICY_DENIED')
     if (!current.accounts().some(item => sameAccount(item.ref, ref) && item.state === 'ready')) {
       throw new Error('CONNECTION_NOT_READY')
