@@ -7,6 +7,105 @@ export const REMOVE_ZONE_WIDTH_PX = 22
 
 const SAFE_CSS_PROPERTY_PATTERN = /^(?:--[a-zA-Z0-9_-]+|[a-zA-Z-]+)$/
 const UNSAFE_CSS_VALUE_PATTERN = /(?:url\s*\(|expression\s*\()/i
+const INLINE_STYLE_ATTR_HINT_PATTERN = /\bstyle\s*=/i
+
+function isAttrNameChar(code: number): boolean {
+  return (code >= 48 && code <= 57)
+    || (code >= 65 && code <= 90)
+    || (code >= 97 && code <= 122)
+    || code === 45
+    || code === 95
+    || code === 58
+}
+
+function isHtmlWhitespace(code: number): boolean {
+  return code === 32 || code === 9 || code === 10 || code === 13 || code === 12
+}
+
+/**
+ * Rewrites HTML `style` attributes on start tags to `data-cx-csp-style` before
+ * `DOMParser` parses the markup, so Chromium builds that evaluate CSP inside
+ * `DOMParser` never encounter a `style="..."` attribute (`style-src-attr`).
+ * Text content outside tags is never modified.
+ */
+export function rewriteInlineStyleAttributesToData(html: string): string {
+  if (!html.includes('<')) return html
+  let result = ''
+  let cursor = 0
+  const length = html.length
+  while (cursor < length) {
+    const lt = html.indexOf('<', cursor)
+    if (lt === -1) {
+      result += html.slice(cursor)
+      break
+    }
+    result += html.slice(cursor, lt)
+    if (html.startsWith('<!--', lt)) {
+      const endComment = html.indexOf('-->', lt + 4)
+      const next = endComment === -1 ? length : endComment + 3
+      result += html.slice(lt, next)
+      cursor = next
+      continue
+    }
+    const nextCode = html.charCodeAt(lt + 1)
+    const isStartTag = (nextCode >= 65 && nextCode <= 90) || (nextCode >= 97 && nextCode <= 122)
+    if (!isStartTag) {
+      result += '<'
+      cursor = lt + 1
+      continue
+    }
+    let i = lt + 1
+    while (i < length && !isHtmlWhitespace(html.charCodeAt(i)) && html[i] !== '>' && html[i] !== '/') i++
+    result += html.slice(lt, i)
+    while (i < length) {
+      const ch = html[i]!
+      if (ch === '>') {
+        result += '>'
+        i++
+        break
+      }
+      if (isHtmlWhitespace(html.charCodeAt(i)) || ch === '/') {
+        result += ch
+        i++
+        continue
+      }
+      const attrStart = i
+      while (i < length && isAttrNameChar(html.charCodeAt(i))) i++
+      const attrName = html.slice(attrStart, i)
+      const wsStart = i
+      while (i < length && isHtmlWhitespace(html.charCodeAt(i))) i++
+      if (html[i] === '=') {
+        result += attrName.toLowerCase() === 'style' ? 'data-cx-csp-style' : attrName
+        result += html.slice(wsStart, i + 1)
+        i++
+        while (i < length && isHtmlWhitespace(html.charCodeAt(i))) {
+          result += html[i]!
+          i++
+        }
+        const quote = html[i]
+        if (quote === '"' || quote === "'") {
+          const valStart = i
+          i++
+          while (i < length && html[i] !== quote) i++
+          if (i < length) i++
+          result += html.slice(valStart, i)
+        } else {
+          const valStart = i
+          while (i < length && !isHtmlWhitespace(html.charCodeAt(i)) && html[i] !== '>') i++
+          result += html.slice(valStart, i)
+        }
+      } else {
+        result += attrName + html.slice(wsStart, i)
+        if (attrStart === i) {
+          result += html[i]!
+          i++
+        }
+      }
+    }
+    cursor = i
+  }
+  return result
+}
 
 function splitCssDeclarations(rawStyle: string): string[] {
   const declarations: string[] = []
@@ -123,16 +222,18 @@ export function installCspSafeOutputInnerHtml(output: HTMLElement, onCommit?: ()
         onCommit?.()
         return
       }
-      if (!html.includes('style=')) {
+      if (!INLINE_STYLE_ATTR_HINT_PATTERN.test(html)) {
         nativeSet.call(this, html)
         syncInlineReplacementStyles(output)
         onCommit?.()
         return
       }
-      const parsed = new view.DOMParser().parseFromString(html, 'text/html')
+      const sanitizedHtml = rewriteInlineStyleAttributesToData(html)
+      const parsed = new view.DOMParser().parseFromString(sanitizedHtml, 'text/html')
       const styled: Array<{ readonly element: HTMLElement; readonly rawStyle: string }> = []
-      for (const node of parsed.body.querySelectorAll<HTMLElement>('[style]')) {
-        const rawStyle = node.getAttribute('style')
+      for (const node of parsed.body.querySelectorAll<HTMLElement>('[data-cx-csp-style], [style]')) {
+        const rawStyle = node.getAttribute('data-cx-csp-style') ?? node.getAttribute('style')
+        node.removeAttribute('data-cx-csp-style')
         node.removeAttribute('style')
         if (rawStyle !== null && rawStyle.trim().length > 0) {
           styled.push({ element: node, rawStyle })

@@ -129,6 +129,7 @@ it.skipIf(chrome === undefined)(
               globalThis.__violations.push({
                 directive: event.effectiveDirective || event.violatedDirective,
                 blockedURI: event.blockedURI,
+                sample: event.sample,
               });
             });
 

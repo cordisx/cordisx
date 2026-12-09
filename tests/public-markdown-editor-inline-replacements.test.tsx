@@ -8,6 +8,7 @@ import { createMarkdownEditorInlinePlugin } from '../packages/cli/src/renderer/h
 import {
   applyStyleDeclarationsViaCssom,
   installCspSafeOutputInnerHtml,
+  rewriteInlineStyleAttributesToData,
   syncInlineReplacementStyles,
 } from '../packages/cli/src/renderer/host-ui/markdown-editor-inline-dom.js'
 import {
@@ -465,6 +466,13 @@ describe('markdown editor inline-replacement plugin (attached mode)', () => {
     expect(extra.style.getPropertyValue('color')).toBe('rgb(255, 255, 255)')
     expect(extra.style.getPropertyValue('--cx-ok')).toBe('12px')
     expect(extra.style.getPropertyValue('background')).toBe('')
+
+    expect(
+      rewriteInlineStyleAttributesToData(
+        '<span data-style="keep" style="color:#fff">literal style="untouched"</span>',
+      ),
+    ).toBe('<span data-style="keep" data-cx-csp-style="color:#fff">literal style="untouched"</span>')
+    expect(output.querySelector('[data-cx-csp-style]')).toBeNull()
 
     dispose()
     expect(Object.prototype.hasOwnProperty.call(output, 'innerHTML')).toBe(false)
