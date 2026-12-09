@@ -29,7 +29,7 @@ afterEach(async () => {
     await cleanups.pop()?.().catch(() => undefined)
   }
   for (const root of tempRoots.splice(0)) {
-    await rm(root, { recursive: true, force: true })
+    await rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }).catch(() => undefined)
   }
 })
 

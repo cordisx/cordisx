@@ -12,8 +12,7 @@ const DEFAULT_NARROW_BREAKPOINT = 696
 const DEFAULT_SEPARATOR_LABEL = 'Resize workspace columns'
 const DEFAULT_COLLAPSE_MIDDLE_LABEL = 'Collapse list'
 const DEFAULT_EXPAND_MIDDLE_LABEL = 'Expand list'
-const STANDALONE_BLOCKING_CHROME_SELECTOR =
-  ':is(.cxr-tabs, .cxr-manager-record-summary):not([data-manager-content-keepalive="hidden"] *)'
+const STANDALONE_BLOCKING_CHROME_SELECTOR = '.cxr-tabs, .cxr-manager-record-summary'
 const FORBIDDEN_HEADER_PROPS = [
   'middleHeaderTitle',
   'middleHeaderActions',
@@ -41,10 +40,17 @@ function initialNarrowState(breakpoint: number): boolean {
 }
 
 function canShareStandaloneHeader(mainElement: HTMLElement | null): mainElement is HTMLElement {
-  return mainElement !== null
-    && mainElement.closest('.cxr-standalone-layer') !== null
-    && mainElement.getAttribute('data-cordisx-standalone-has-header') === 'true'
-    && mainElement.querySelector(STANDALONE_BLOCKING_CHROME_SELECTOR) === null
+  if (
+    mainElement === null
+    || mainElement.closest('.cxr-standalone-layer') === null
+    || mainElement.getAttribute('data-cordisx-standalone-has-header') !== 'true'
+  ) {
+    return false
+  }
+  for (const node of mainElement.querySelectorAll<HTMLElement>(STANDALONE_BLOCKING_CHROME_SELECTOR)) {
+    if (!isInsideHiddenKeepAlive(node)) return false
+  }
+  return true
 }
 
 function isInsideHiddenKeepAlive(element: HTMLElement | null): boolean {

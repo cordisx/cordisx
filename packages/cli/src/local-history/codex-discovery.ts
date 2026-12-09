@@ -249,6 +249,7 @@ export class CodexLocalDiscovery {
       string,
       { readonly id: string; readonly name: string; readonly isPinnedSection: boolean }
     >()
+    let hasSqlitePinnedSection = false
     const sessions: LocalIndexedSession[] = []
     const indexedIds = new Set<string>()
 
@@ -300,6 +301,7 @@ export class CodexLocalDiscovery {
             const name = typeof sec.name === 'string' ? sec.name.trim() : ''
             if (!id || !name) return
             const isPinnedSection = name.toLowerCase() === 'pinned'
+            if (isPinnedSection) hasSqlitePinnedSection = true
             sectionsById.set(id, { id, name, isPinnedSection })
             if (!isPinnedSection) {
               groups.push({ id: `codex-section:${id}`, name, runtime: 'codex', position: idx })
@@ -461,9 +463,12 @@ export class CodexLocalDiscovery {
             const sectionPos = typeof row.section_position === 'number' && Number.isFinite(row.section_position)
               ? row.section_position
               : undefined
-            const gsPinOrder = gs.pinnedThreadOrder.get(id)
-            const pinned = row.is_pinned === 1 || section?.isPinnedSection === true || gsPinOrder !== undefined
-            const pinnedOrder = section?.isPinnedSection && sectionPos !== undefined
+            const gsPinOrder = hasSqlitePinnedSection ? undefined : gs.pinnedThreadOrder.get(id)
+            const pinned = !archived
+              && (row.is_pinned === 1 || section?.isPinnedSection === true || gsPinOrder !== undefined)
+            const pinnedOrder = !pinned
+              ? undefined
+              : section?.isPinnedSection && sectionPos !== undefined
               ? sectionPos
               : gsPinOrder
             const groupId = section && !section.isPinnedSection ? `codex-section:${section.id}` : undefined
@@ -592,7 +597,7 @@ export class CodexLocalDiscovery {
           const updatedIso = new Date(fileStat.mtimeMs).toISOString()
           const customTitle = gs.threadTitles.get(sessionId)
           const title = customTitle || firstPrompt || sessionId.slice(0, 8)
-          const pinOrder = gs.pinnedThreadOrder.get(sessionId)
+          const pinOrder = hasSqlitePinnedSection ? undefined : gs.pinnedThreadOrder.get(sessionId)
           const pinned = pinOrder !== undefined
           const base = cwd !== '/' ? workspaceBasename(cwd) : undefined
           const built: LocalIndexedSession = {

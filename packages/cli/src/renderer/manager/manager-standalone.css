@@ -311,16 +311,17 @@
 }
 /* A page may publish its inset after the standalone owner has mounted it. */
 .cxr-standalone-layer
-  .cxr-content:has([data-cordisx-page-content-inset="none"]:not([data-manager-content-keepalive="hidden"]
-    *)) {
+  .cxr-content:has(> :not([data-manager-content-keepalive="hidden"])
+    [data-cordisx-page-content-inset="none"]),
+.cxr-standalone-layer
+  .cxr-content:has(> [data-cordisx-page-content-inset="none"]) {
   display: flex;
   padding: 0;
   overflow: hidden;
   scrollbar-gutter: auto;
 }
 .cxr-standalone-layer
-  .cxr-manager-content-panel:has([data-cordisx-page-content-inset="none"]:not([data-manager-content-keepalive="hidden"]
-    *)) {
+  .cxr-manager-content-panel:has([data-cordisx-page-content-inset="none"]) {
   display: flex;
   min-height: 0;
   flex-direction: column;
@@ -329,15 +330,13 @@
   overflow: hidden;
 }
 .cxr-standalone-layer
-  .cxr-manager-content-seat:has([data-cordisx-page-content-inset="none"]:not([data-manager-content-keepalive="hidden"]
-    *)) {
+  .cxr-manager-content-seat:has([data-cordisx-page-content-inset="none"]) {
   display: flex;
   min-height: 0;
   flex: 1;
 }
 .cxr-standalone-layer
-  [data-cordisx-manager-page]:has([data-cordisx-page-content-inset="none"]:not([data-manager-content-keepalive="hidden"]
-    *)) {
+  [data-cordisx-manager-page]:has([data-cordisx-page-content-inset="none"]) {
   display: flex;
   min-height: 0;
   flex: 1;
