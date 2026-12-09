@@ -111,8 +111,94 @@ function unavailable(status) {
   return new Response(null, { status, headers: { 'cache-control': 'no-store' } })
 }
 
+const offlineDocumentHtml = `<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="refresh" content="5">
+  <title>CordisX</title>
+  <style>
+    :root { color-scheme: dark light; }
+    body {
+      margin: 0;
+      min-height: 100vh;
+      display: grid;
+      place-items: center;
+      padding: 24px;
+      box-sizing: border-box;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      background: #17191d;
+      color: #f3f4f6;
+    }
+    .card {
+      width: min(420px, 100%);
+      padding: 28px;
+      border-radius: 16px;
+      background: #202329;
+      border: 1px solid rgba(255, 255, 255, 0.08);
+      text-align: center;
+    }
+    h1 { margin: 0 0 8px; font-size: 18px; font-weight: 600; }
+    .muted { margin: 0 0 20px; font-size: 14px; line-height: 1.5; color: #9ca3af; }
+    .retry {
+      display: inline-block;
+      padding: 9px 18px;
+      border-radius: 10px;
+      background: #f3f4f6;
+      color: #111827;
+      font-size: 14px;
+      font-weight: 500;
+      text-decoration: none;
+    }
+    @media (prefers-color-scheme: light) {
+      body { background: #f8fafc; color: #111827; }
+      .card { background: #ffffff; border-color: rgba(15, 23, 42, 0.1); }
+      .muted { color: #4b5563; }
+      .retry { background: #111827; color: #ffffff; }
+    }
+  </style>
+</head>
+<body>
+  <main class="card">
+    <h1>CordisX 服务暂时不可用</h1>
+    <p class="muted">CordisX 管理服务可能正在重启或已停止。服务恢复后会自动重试，也可以点击下方按钮立即重试。</p>
+    <a class="retry" href="">立即重试 / Retry</a>
+  </main>
+</body>
+</html>`
+
+function offlineNavigationResponse() {
+  return new Response(offlineDocumentHtml, {
+    status: 503,
+    headers: {
+      'content-type': 'text/html; charset=utf-8',
+      'cache-control': 'no-store',
+      'content-security-policy': "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'self'",
+    },
+  })
+}
+
 self.addEventListener('fetch', event => {
   const url = new URL(event.request.url)
+  // Network-only navigation with a static offline recovery shell so standalone
+  // PWA windows recover cleanly when the local service restarts. Never cache
+  // API responses, credentials, cookies, or bootstrap tokens.
+  if (
+    event.request.mode === 'navigate'
+    && event.request.method === 'GET'
+    && url.origin === self.location.origin
+    && !url.pathname.startsWith('/api/')
+  ) {
+    event.respondWith((async () => {
+      try {
+        return await fetch(event.request)
+      } catch {
+        return offlineNavigationResponse()
+      }
+    })())
+    return
+  }
   if (
     url.origin !== self.location.origin
     || (url.pathname !== '/api/renderer/bundle.js' && !url.pathname.startsWith(graphRoot))

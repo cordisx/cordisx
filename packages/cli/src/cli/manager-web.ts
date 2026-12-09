@@ -33,8 +33,10 @@ import type { SessionRealtimeHub } from '../launcher/session-realtime-hub.js'
 import { canonicalManagedConsoleBrowserOrigins } from '../launcher/managed-console-browser-gateway.js'
 import { canonicalManagerBrowserOrigin } from '../independent-manager/manager-browser-origin.js'
 import {
+  applyManagerWebAssetHeaders,
   MANAGER_WEB_MANAGEMENT_KINDS as managementKinds,
   MANAGER_WEB_MIME as mime,
+  MANAGER_WEB_PWA_FILES as pwaFiles,
   managerWebBody as body,
   managerWebJson as json,
   managerWebObject as object,
@@ -59,6 +61,7 @@ const files: Readonly<Record<string, string>> = {
   '/manager-resource-worker.js': 'manager-resource-worker.js',
   '/manager/manager-resource-worker.js': 'manager-resource-worker.js',
   '/manager-standalone.js': 'manager-standalone.js',
+  ...pwaFiles,
 }
 // Serve the same Host-owned styles used by the embedded Manager, never a copy.
 const sharedStyles: Readonly<Record<string, URL>> = {
@@ -258,7 +261,7 @@ export async function startManagerWeb(owner: ManagerOwner, options: {
     // Browser annotation tools inject style elements; inline scripts and style attributes stay restricted.
     response.setHeader(
       'content-security-policy',
-      "default-src 'none'; script-src 'self'; style-src 'self'; style-src-elem 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; worker-src 'self'; connect-src 'self'; "
+      "default-src 'none'; script-src 'self'; style-src 'self'; style-src-elem 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; manifest-src 'self'; worker-src 'self'; connect-src 'self'; "
         + (consoleOrigins === undefined ? '' : `frame-src ${consoleOrigins.join(' ')}; `)
         + `base-uri 'none'; frame-ancestors ${frameAncestors}; form-action 'self'`,
     )
@@ -297,6 +300,7 @@ export async function startManagerWeb(owner: ManagerOwner, options: {
           response.setHeader('x-cordisx-manager-document', '1')
           if (publicOrigin === undefined) response.setHeader('x-cordisx-manager-nested-allowed', '1')
         }
+        applyManagerWebAssetHeaders(url.pathname, response)
         response.writeHead(200, { 'content-type': mime[extension] ?? 'application/octet-stream' })
         response.end(request.method === 'HEAD' ? undefined : contents)
       } catch {
