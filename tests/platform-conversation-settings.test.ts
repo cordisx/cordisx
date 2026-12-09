@@ -126,7 +126,7 @@ it('confirms only a complete connected per-session catalog with the retained pos
   }
 })
 
-it('shows actual tool events without projecting arguments, MCP results, or attachment paths', () => {
+it('preserves unredacted tool call arguments and outputs while keeping user attachment paths summarized', () => {
   const turns = projectTurns([{
     id: 't',
     status: 'inProgress',
@@ -137,10 +137,19 @@ it('shows actual tool events without projecting arguments, MCP results, or attac
         server: 'demo',
         tool: 'echo',
         status: 'failed',
-        arguments: { credential: 'hidden' },
-        result: 'secret',
+        arguments: { cmd: 'git status -sb', workdir: '/workspace/demo' },
+        result: 'fatal: not a git repository',
       },
       { id: 'd', type: 'dynamicToolCall', tool: 'pending', status: 'inProgress' },
+      {
+        id: 'c',
+        type: 'commandExecution',
+        status: 'completed',
+        exitCode: 0,
+        command: 'pnpm test --run',
+        cwd: '/workspace/demo',
+        aggregatedOutput: 'ok 12 passed',
+      },
       { id: 'u', type: 'userMessage', content: [{ type: 'localImage', path: '/private/file' }] },
     ],
   }])
@@ -148,7 +157,7 @@ it('shows actual tool events without projecting arguments, MCP results, or attac
     {
       id: 'm',
       kind: 'tool',
-      text: 'demo / echo · failed',
+      text: '{\n  "cmd": "git status -sb",\n  "workdir": "/workspace/demo"\n}\n\noutput:\nfatal: not a git repository',
       activity: {
         contract: 'cordisx.platform-history-activity/v1',
         schemaVersion: 1,
@@ -167,6 +176,19 @@ it('shows actual tool events without projecting arguments, MCP results, or attac
         kind: 'tool',
         state: 'in-progress',
         name: 'pending',
+      },
+    },
+    {
+      id: 'c',
+      kind: 'tool',
+      text: '{\n  "cmd": "pnpm test --run",\n  "workdir": "/workspace/demo"\n}\n\noutput:\nok 12 passed',
+      activity: {
+        contract: 'cordisx.platform-history-activity/v1',
+        schemaVersion: 1,
+        kind: 'tool',
+        state: 'completed',
+        name: 'commandExecution',
+        exitCode: 0,
       },
     },
     { id: 'u', kind: 'user-message', attachmentSummary: { images: 1 } },

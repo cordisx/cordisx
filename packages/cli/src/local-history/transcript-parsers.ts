@@ -2,6 +2,7 @@ import { readdir, readFile } from 'node:fs/promises'
 import path from 'node:path'
 import type { CordisXTaskContentItem, CordisXTurnProjection } from '../platform-contracts.js'
 import { extractMcpAppToolHint } from '../platform-mcp-apps.js'
+import { appendToolCallOutput, formatToolCallText } from '../providers/tool-call-projection.js'
 import { type JsonLineWithOffsets, scanJsonLinesBackward } from './jsonl-tail-scanner.js'
 import type { LocalTranscriptFormat, TailReadOptions, TailReadResult } from './types.js'
 
@@ -10,6 +11,9 @@ const MAX_TURN_LIMIT = 100
 const DEFAULT_MAX_SERIALIZED_BYTES = 340 * 1024
 const MAX_SINGLE_ITEM_CHARS = 48 * 1024
 const MAX_ITEMS_PER_TURN = 64
+const MAX_TRANSCRIPT_TOOL_ARGS_CHARS = 12 * 1024
+const MAX_TRANSCRIPT_TOOL_OUTPUT_CHARS = 8 * 1024
+const MAX_CODEX_TOOL_OUTPUT_LINE_BYTES = 256 * 1024
 const TRUNCATION_NOTICE = '\n\n… [单条消息较长，已截断展示]'
 
 type Activity = NonNullable<CordisXTaskContentItem['activity']>
@@ -133,14 +137,21 @@ function fitAnchoredTurnsToBudget(
 const CODEX_SKIP_MARKERS = [
   Buffer.from('"world_state"'),
   Buffer.from('"additional_tools"'),
+  Buffer.from('"token_count"'),
+]
+
+const CODEX_LARGE_OUTPUT_MARKERS = [
   Buffer.from('"custom_tool_call_output"'),
   Buffer.from('"function_call_output"'),
-  Buffer.from('"token_count"'),
 ]
 
 function shouldSkipLargeCodexLine(buf: Buffer): boolean {
   if (buf.length < 8192) return false
-  return CODEX_SKIP_MARKERS.some(marker => buf.includes(marker))
+  if (CODEX_SKIP_MARKERS.some(marker => buf.includes(marker))) return true
+  if (buf.length >= MAX_CODEX_TOOL_OUTPUT_LINE_BYTES) {
+    return CODEX_LARGE_OUTPUT_MARKERS.some(marker => buf.includes(marker))
+  }
+  return false
 }
 
 const CODEX_INJECTED_USER_PREFIXES = [
@@ -254,6 +265,7 @@ export async function readCodexRolloutTail(filePath: string, options: TailReadOp
 
   const turns: WorkingCodexTurn[] = []
   const turnsById = new Map<string, WorkingCodexTurn>()
+  const toolItemsByCallId = new Map<string, { turn: WorkingCodexTurn; itemIndex: number; rawName: string }>()
   let currentTurn: WorkingCodexTurn | undefined
 
   const ensureTurn = (turnId: string | undefined, offset: number): WorkingCodexTurn => {
@@ -398,7 +410,8 @@ export async function readCodexRolloutTail(filePath: string, options: TailReadOp
         }
       } else if (pt === 'function_call' || pt === 'custom_tool_call') {
         const t = ensureTurn(metaTurnId, startOffset)
-        const itemId = asStr(payload.id) ?? asStr(payload.call_id) ?? `tool-${startOffset}`
+        const callId = asStr(payload.call_id)
+        const itemId = asStr(payload.id) ?? callId ?? `tool-${startOffset}`
         if (!t.seenItemIds.has(itemId)) {
           t.seenItemIds.add(itemId)
           const rawName = [asStr(payload.namespace), asStr(payload.name)].filter(Boolean).join(' / ') || String(pt)
@@ -410,19 +423,44 @@ export async function readCodexRolloutTail(filePath: string, options: TailReadOp
             : rawStatus === 'failed'
             ? 'failed'
             : 'completed'
+          const rawArgs = payload.arguments ?? payload.input
           const mcpApp = extractMcpAppToolHint({
             serverName: payload.namespace,
             toolName: payload.name,
             rawName: payload.name,
-            arguments: payload.arguments ?? payload.input,
+            arguments: rawArgs,
           })
+          const detailText = formatToolCallText({
+            arguments: rawArgs,
+            maxArgsChars: MAX_TRANSCRIPT_TOOL_ARGS_CHARS,
+          })
+          const itemIndex = t.items.length
           t.items.push({
             id: itemId,
             kind: 'tool',
-            text: rawName,
+            text: detailText ?? rawName,
             activity: makeToolActivity(rawName, state),
             ...(mcpApp ? { mcpApp } : {}),
           })
+          if (callId) {
+            toolItemsByCallId.set(callId, { turn: t, itemIndex, rawName })
+          }
+        }
+      } else if (pt === 'function_call_output' || pt === 'custom_tool_call_output') {
+        const callId = asStr(payload.call_id)
+        if (!callId) continue
+        const linked = toolItemsByCallId.get(callId)
+        if (!linked) continue
+        const existing = linked.turn.items[linked.itemIndex]
+        if (!existing) continue
+        const updatedText = appendToolCallOutput(
+          existing.text,
+          linked.rawName,
+          payload.output,
+          MAX_TRANSCRIPT_TOOL_OUTPUT_CHARS,
+        )
+        if (updatedText !== undefined && updatedText !== existing.text) {
+          linked.turn.items[linked.itemIndex] = { ...existing, text: updatedText }
         }
       }
     }
@@ -544,15 +582,23 @@ export async function readAntigravityTranscriptTail(
         record.tool_calls.forEach((tc, idx) => {
           const tcObj = asObj(tc)
           const name = asStr(tcObj?.name) ?? 'tool'
+          const rawArgs = tcObj?.arguments ?? tcObj?.args ?? tcObj?.input
+          const rawOutput = tcObj?.output ?? tcObj?.result
           const mcpApp = extractMcpAppToolHint({
             serverName: tcObj?.server,
             rawName: name,
-            arguments: tcObj?.arguments ?? tcObj?.args,
+            arguments: rawArgs,
+          })
+          const detailText = formatToolCallText({
+            arguments: rawArgs,
+            output: rawOutput,
+            maxArgsChars: MAX_TRANSCRIPT_TOOL_ARGS_CHARS,
+            maxOutputChars: MAX_TRANSCRIPT_TOOL_OUTPUT_CHARS,
           })
           current!.items.push({
             id: `agy-tool-${stepIdx}-${idx}`,
             kind: 'tool',
-            text: name,
+            text: detailText ?? name,
             activity: makeToolActivity(name, 'completed'),
             ...(mcpApp ? { mcpApp } : {}),
           })
@@ -609,6 +655,27 @@ function extractClaudeUserText(record: Record<string, unknown>): string | undefi
   return stripped || undefined
 }
 
+interface ClaudeToolResultBlock {
+  readonly toolUseId: string
+  readonly content: unknown
+  readonly isError: boolean
+}
+
+function extractClaudeToolResults(record: Record<string, unknown>): readonly ClaudeToolResultBlock[] {
+  if (record.type !== 'user' || record.isSidechain === true) return []
+  const message = asObj(record.message)
+  if (!message || !Array.isArray(message.content)) return []
+  const out: ClaudeToolResultBlock[] = []
+  for (const part of message.content) {
+    const obj = asObj(part)
+    if (obj?.type !== 'tool_result') continue
+    const toolUseId = asStr(obj.tool_use_id)
+    if (!toolUseId) continue
+    out.push({ toolUseId, content: obj.content, isError: obj.is_error === true })
+  }
+  return out
+}
+
 export async function readClaudeTranscriptTail(
   filePath: string,
   options: TailReadOptions = {},
@@ -645,6 +712,8 @@ export async function readClaudeTranscriptTail(
           collected.push(entry)
           userTurnsSeen += 1
           if (userTurnsSeen >= limit + 1) return 'stop'
+        } else if (extractClaudeToolResults(record).length > 0) {
+          collected.push(entry)
         }
       }
       return 'continue'
@@ -659,10 +728,32 @@ export async function readClaudeTranscriptTail(
     state: CordisXTurnProjection['state']
     items: CordisXTaskContentItem[]
   } | undefined
+  const claudeToolItemsById = new Map<
+    string,
+    { turn: NonNullable<typeof current>; itemIndex: number; rawName: string }
+  >()
 
   for (const { record, startOffset } of collected) {
     const uuid = asStr(record.uuid) ?? String(startOffset)
     if (record.type === 'user') {
+      const toolResults = extractClaudeToolResults(record)
+      for (const result of toolResults) {
+        const linked = claudeToolItemsById.get(result.toolUseId)
+        if (!linked) continue
+        const existing = linked.turn.items[linked.itemIndex]
+        if (!existing) continue
+        const updatedText = appendToolCallOutput(
+          existing.text,
+          linked.rawName,
+          result.content,
+          MAX_TRANSCRIPT_TOOL_OUTPUT_CHARS,
+        )
+        linked.turn.items[linked.itemIndex] = {
+          ...existing,
+          ...(updatedText !== undefined ? { text: updatedText } : {}),
+          ...(result.isError ? { activity: makeToolActivity(linked.rawName, 'failed') } : {}),
+        }
+      }
       const text = extractClaudeUserText(record)
       if (!text) continue
       current = {
@@ -687,14 +778,21 @@ export async function readClaudeTranscriptTail(
             current!.items.push({ id: `claude-think-${uuid}-${idx}`, kind: 'reasoning', text: block.thinking })
           } else if (block.type === 'tool_use') {
             const name = asStr(block.name) ?? 'tool'
+            const toolId = asStr(block.id) ?? `claude-tool-${uuid}-${idx}`
             const mcpApp = extractMcpAppToolHint({ rawName: name, arguments: block.input })
+            const detailText = formatToolCallText({
+              arguments: block.input,
+              maxArgsChars: MAX_TRANSCRIPT_TOOL_ARGS_CHARS,
+            })
+            const itemIndex = current!.items.length
             current!.items.push({
-              id: asStr(block.id) ?? `claude-tool-${uuid}-${idx}`,
+              id: toolId,
               kind: 'tool',
-              text: name,
+              text: detailText ?? name,
               activity: makeToolActivity(name, 'completed'),
               ...(mcpApp ? { mcpApp } : {}),
             })
+            claudeToolItemsById.set(toolId, { turn: current!, itemIndex, rawName: name })
           } else if (block.type === 'text' && typeof block.text === 'string' && block.text.trim()) {
             current!.items.push({ id: `claude-msg-${uuid}-${idx}`, kind: 'assistant-message', text: block.text })
           }
@@ -731,13 +829,17 @@ export async function readAidenSessionTail(
       if (!detectedModelId && typeof g?.model_name === 'string') detectedModelId = g.model_name
       const prompts = Array.isArray(g?.prompts) ? g.prompts : []
       let current: { id: string; state: CordisXTurnProjection['state']; items: CordisXTaskContentItem[] } | undefined
+      const aidenToolItemsById = new Map<
+        string,
+        { turn: NonNullable<typeof current>; itemIndex: number; rawName: string }
+      >()
       for (const p of prompts) {
         const msg = asObj(p)
         const role = asStr(msg?.role)
         const id = asStr(msg?.id) ?? `aiden-${allTurns.length}`
         const content = (asStr(msg?.content) ?? '').replace(/<system-reminder>[\s\S]*?<\/system-reminder>/gu, '').trim()
-        if (!content) continue
         if (role === 'human' || role === 'user') {
+          if (!content) continue
           if (!detectedTitle) detectedTitle = content.split('\n')[0]?.slice(0, 100)
           current = {
             id: `aiden-turn-${id}`,
@@ -746,11 +848,54 @@ export async function readAidenSessionTail(
           }
           allTurns.push(current)
         } else if (role === 'ai' || role === 'assistant') {
+          const toolCalls = Array.isArray(msg?.tool_calls) ? msg.tool_calls : []
+          const structuredToolCalls = toolCalls
+            .map(entry => asObj(entry))
+            .filter((entry): entry is Record<string, unknown> => entry !== undefined)
+          if (!content && structuredToolCalls.length === 0) continue
           if (!current) {
             current = { id: `aiden-turn-${id}`, state: 'completed', items: [] }
             allTurns.push(current)
           }
-          current.items.push({ id: `aiden-ai-${id}`, kind: 'assistant-message', text: content })
+          structuredToolCalls.forEach((tc, idx) => {
+            const fn = asObj(tc.function)
+            const name = asStr(tc.name) ?? asStr(fn?.name) ?? 'tool'
+            const callId = asStr(tc.id) ?? asStr(tc.call_id) ?? `aiden-tool-${id}-${idx}`
+            const detailText = formatToolCallText({
+              arguments: tc.arguments ?? tc.args ?? tc.input ?? fn?.arguments,
+              output: tc.output ?? tc.result,
+              maxArgsChars: MAX_TRANSCRIPT_TOOL_ARGS_CHARS,
+              maxOutputChars: MAX_TRANSCRIPT_TOOL_OUTPUT_CHARS,
+            })
+            const itemIndex = current!.items.length
+            current!.items.push({
+              id: callId,
+              kind: 'tool',
+              text: detailText ?? name,
+              activity: makeToolActivity(name, 'completed'),
+            })
+            aidenToolItemsById.set(callId, { turn: current!, itemIndex, rawName: name })
+          })
+          if (content) {
+            current.items.push({ id: `aiden-ai-${id}`, kind: 'assistant-message', text: content })
+          }
+        } else if (role === 'tool') {
+          const callId = asStr(msg?.tool_call_id) ?? asStr(msg?.call_id)
+          const linked = callId ? aidenToolItemsById.get(callId) : undefined
+          if (linked) {
+            const existing = linked.turn.items[linked.itemIndex]
+            if (existing) {
+              const updatedText = appendToolCallOutput(
+                existing.text,
+                linked.rawName,
+                msg?.output ?? msg?.content,
+                MAX_TRANSCRIPT_TOOL_OUTPUT_CHARS,
+              )
+              if (updatedText !== undefined && updatedText !== existing.text) {
+                linked.turn.items[linked.itemIndex] = { ...existing, text: updatedText }
+              }
+            }
+          }
         }
       }
     }
