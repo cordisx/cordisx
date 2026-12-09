@@ -45,6 +45,7 @@ export interface NativeModelAssignment {
 
 export interface ProviderSelectionSnapshot {
   readonly available: boolean
+  readonly unavailableReason?: 'config-read-timeout'
   readonly threadId?: string
   readonly modelProvider?: string
   readonly model?: string
@@ -272,8 +273,14 @@ export function ModelProviderSelector({ registry, transport, locale, suspended =
 
   useEffect(() => {
     if (native.available) feedback.clear('availability')
-    else if (open !== undefined) feedback.show('routing.unavailable')
-  }, [native.available, open, native.threadId, feedback.show, feedback.clear])
+    else if (open !== undefined) {
+      feedback.show(
+        native.unavailableReason === 'config-read-timeout'
+          ? 'routing.config-read-timeout'
+          : 'routing.unavailable',
+      )
+    }
+  }, [native.available, native.unavailableReason, open, native.threadId, feedback.show, feedback.clear])
 
   const runReasoningEffort = async (effort: string) => {
     if (!canInteract()) return

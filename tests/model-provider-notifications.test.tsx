@@ -169,6 +169,19 @@ describe('model menus use the notification boundary', () => {
     expect(center().visible()).toHaveLength(0)
   })
 
+  it('distinguishes cold-boot config/read timeout from generic unavailable routing', async () => {
+    const { update } = await setup('shared', false, { locale: 'zh-CN' })
+    await update({ available: false, unavailableReason: 'config-read-timeout' })
+    expect(center().visible()).toHaveLength(0)
+    await click(modelTrigger)
+    assertSelectionOnly()
+    expect(center().visible()[0]?.options.kind).toBe('model.provider.routing.config-read-timeout')
+    expect(viewport().textContent).toContain('config/read')
+    expect(viewport().textContent).not.toContain('模型服务暂不可用')
+    await update({ available: true, unavailableReason: undefined })
+    expect(center().visible()).toHaveLength(0)
+  })
+
   it('removes only this selector notices on navigation/unmount and ignores an old operation failure', async () => {
     const { selectReasoningEffort, update, unmount } = await setup()
     let fail!: (reason: Error) => void

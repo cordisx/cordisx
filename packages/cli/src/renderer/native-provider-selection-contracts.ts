@@ -182,6 +182,7 @@ export interface MutableNativeSubmitAuthority {
   readonly reasoningEffort?: ModelReasoningEffort
   readonly serviceTier?: 'priority' | 'default' | undefined
   readonly nativeControlSignature?: string | undefined
+  readonly unavailableReason?: 'config-read-timeout' | undefined
 }
 
 export type NativeSubmitHookResult =

@@ -39,6 +39,7 @@ export function nativeProviderSelectionAuthority(input: {
     idle: state.available && !turnBusy,
     serviceTier: nativeSubmissionServiceTier(state),
     nativeControlSignature: nativeReadControlSignature(readControl),
+    ...(state.unavailableReason === undefined ? {} : { unavailableReason: state.unavailableReason }),
     ...(isModelReasoningEffort(state.reasoningEffort) ? { reasoningEffort: state.reasoningEffort } : {}),
     ...(state.modelProvider === undefined || state.model === undefined
       ? {}

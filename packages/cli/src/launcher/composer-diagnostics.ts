@@ -62,11 +62,25 @@ export function observeComposerDiagnostics(session: Pick<CdpSession, 'onEvent'>)
         || typeof value.elapsedMs !== 'number' || !Number.isFinite(value.elapsedMs)
         || value.elapsedMs < 0 || value.elapsedMs > 600_000
       ) return
+      const includeStallDetails = value.phase === 'config/read'
+        && (value.state === 'degraded-last-good' || value.state === 'config-read-stalled')
       emit({
         event: 'composer-readiness',
         phase: value.phase as string,
         state: value.state as string,
         elapsedMs: value.elapsedMs,
+        ...(includeStallDetails
+            && typeof value.consecutiveTimeouts === 'number'
+            && Number.isSafeInteger(value.consecutiveTimeouts)
+            && value.consecutiveTimeouts >= 1 && value.consecutiveTimeouts <= 1_000_000
+          ? { consecutiveTimeouts: value.consecutiveTimeouts }
+          : {}),
+        ...(includeStallDetails && typeof value.hasLastGood === 'boolean'
+          ? { hasLastGood: value.hasLastGood }
+          : {}),
+        ...(includeStallDetails && typeof value.threadReadHealthy === 'boolean'
+          ? { threadReadHealthy: value.threadReadHealthy }
+          : {}),
       })
     } catch { /* Ignore unrelated or invalid console content. */ }
   })

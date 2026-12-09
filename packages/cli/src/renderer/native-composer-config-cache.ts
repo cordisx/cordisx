@@ -3,40 +3,102 @@ import { record, sameSnapshot } from './native-model-provider-state.js'
 import { logComposerTiming } from './native-composer-diagnostics.js'
 
 type Config = Record<string, unknown>
+export interface ConfigReadOptions {
+  readonly isDisposed?: () => boolean
+  readonly onTimeout?: (consecutiveTimeouts: number) => void
+}
 interface ConfigRead {
   readonly config: Promise<Config>
   readonly refreshed?: Promise<Config | undefined>
+}
+
+const MAX_DISPOSED_RETRIES = 2
+
+export function isDisposedConfigReadError(error: unknown): boolean {
+  return error instanceof Error && (
+    error.message === 'Native model provider transport disposed'
+    || error.message === 'Native model provider transport unavailable'
+  )
+}
+
+export function isConfigReadTimeoutError(error: unknown): boolean {
+  return error instanceof Error && (
+    error.message === 'Codex Desktop config/read timed out'
+    || /\btimed out\b/iu.test(error.message)
+  )
 }
 
 /** Share native defaults across composers in one bridge/Host; selection and submission keep live authority. */
 export class NativeComposerConfigCache {
   private revision = 0
   private lastGood: Config | undefined
-  private pending: { readonly revision: number; readonly result: Promise<Config> } | undefined
+  private consecutiveTimeoutCount = 0
+  private pending:
+    | { readonly revision: number; readonly request: () => Promise<unknown>; readonly result: Promise<Config> }
+    | undefined
 
   invalidate(): void {
     this.revision++
     this.lastGood = undefined
   }
 
-  read(request: () => Promise<unknown>, optimistic = false): ConfigRead {
+  lastGoodConfig(): Config | undefined {
+    return this.lastGood === undefined ? undefined : { ...this.lastGood }
+  }
+
+  get consecutiveTimeouts(): number {
+    return this.consecutiveTimeoutCount
+  }
+
+  fallbackConfigOnTimeout(error: unknown): Config | undefined {
+    return isConfigReadTimeoutError(error) ? this.lastGoodConfig() : undefined
+  }
+
+  read(request: () => Promise<unknown>, optimistic = false, options?: ConfigReadOptions): ConfigRead {
     const cached = optimistic ? this.lastGood : undefined
-    const revision = this.revision
-    let pending = this.pending
-    if (pending?.revision !== revision) {
-      const result = Promise.resolve().then(request).then(response => {
-        const config = record(record(response)?.config)
-        if (!config) throw new Error('Native composer configuration unavailable')
-        if (revision === this.revision) this.lastGood = config
-        return config
-      }).finally(() => {
-        if (this.pending?.result === result) this.pending = undefined
-      })
-      pending = this.pending = { revision, result }
-    }
-    if (!cached) return { config: pending.result }
+    const live = this.readLive(request, this.revision, options?.isDisposed, MAX_DISPOSED_RETRIES)
+    if (!cached) return { config: live }
     logComposerTiming('config/read', 'cached')
-    return { config: Promise.resolve(cached), refreshed: pending.result.catch(() => undefined) }
+    return {
+      config: Promise.resolve(cached),
+      refreshed: live.catch(error => {
+        if (isConfigReadTimeoutError(error)) options?.onTimeout?.(this.consecutiveTimeoutCount)
+        return undefined
+      }),
+    }
+  }
+
+  private readLive(
+    request: () => Promise<unknown>,
+    revision: number,
+    isDisposed: (() => boolean) | undefined,
+    remainingRetries: number,
+  ): Promise<Config> {
+    const existing = this.pending
+    if (existing?.revision === revision) {
+      if ((existing.request === request && isDisposed === undefined) || remainingRetries <= 0) {
+        return existing.result
+      }
+      return existing.result.catch(error => {
+        if (!isDisposedConfigReadError(error) || isDisposed?.()) throw error
+        if (this.pending === existing) this.pending = undefined
+        return this.readLive(request, this.revision, isDisposed, remainingRetries - 1)
+      })
+    }
+    const result = Promise.resolve().then(request).then(response => {
+      const config = record(record(response)?.config)
+      if (!config) throw new Error('Native composer configuration unavailable')
+      this.consecutiveTimeoutCount = 0
+      if (revision === this.revision) this.lastGood = config
+      return config
+    }, error => {
+      if (isConfigReadTimeoutError(error)) this.consecutiveTimeoutCount += 1
+      throw error
+    }).finally(() => {
+      if (this.pending?.result === result) this.pending = undefined
+    })
+    this.pending = { revision, request, result }
+    return result
   }
 }
 
