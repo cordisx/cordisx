@@ -3,24 +3,21 @@
 Create trusted-local CordisX plugins in the project shape that fits their use.
 
 ```bash
-npm create cordisx-plugin@beta my-plugin
+npm create cordisx-plugin my-plugin
 # or
-npx create-cordisx-plugin@beta my-plugin
+npx create-cordisx-plugin my-plugin
 ```
-
-The `@beta` qualifier is required while npm `latest` remains the non-functional
-`0.0.0` package-name reservation.
 
 The positional command remains the short path for one standalone plugin. Two
 explicit modes cover larger project shapes:
 
 ```bash
 # A dedicated repository containing several independent plugin packages.
-npx create-cordisx-plugin@beta --mode workspace my-suite \
+npx create-cordisx-plugin --mode workspace my-suite \
   --plugin chatroom --plugin calendar
 
 # Add a CordisX development package to an existing business project.
-npx create-cordisx-plugin@beta --mode embedded ./my-business-project \
+npx create-cordisx-plugin --mode embedded ./my-business-project \
   --plugin incident-room
 ```
 

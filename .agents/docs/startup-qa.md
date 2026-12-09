@@ -5,7 +5,7 @@
 Run the read-only diagnostic:
 
 ```bash
-npx cordisx@beta doctor
+npx cordisx doctor
 ```
 
 `ready` means CordisX found a supported Host and resolved a launch plan.
@@ -16,11 +16,11 @@ resolved.
 
 No. The first normal launch creates the CordisX configuration when needed.
 
-## Why does the command include `@beta`?
+## Which npm channel should I use?
 
-The functional prerelease is currently published on the `beta` channel. The
-unqualified npm package remains a name reservation until the first stable
-release.
+Use the default `latest` channel (`npx cordisx` / `npm install --global cordisx`)
+for official stable SemVer releases. Explicit prerelease channels such as `@beta`
+or `@rc` are only needed when testing prerelease builds.
 
 ## What if the Node.js version is unsupported?
 
@@ -32,7 +32,7 @@ launch command again.
 Install Codex Desktop first. CordisX checks the supported macOS application
 locations automatically. Non-standard application locations can be selected
 with the advanced launcher options in the
-[complete beta guide](getting-started.md#npm-beta-installation).
+[complete installation guide](getting-started.md#npm-installation).
 
 ## What if an upgraded install reports a legacy start lock?
 
@@ -41,7 +41,7 @@ the selected app and profile has exited. Then run the intended mutating command
 once with `--recover-startup`, for example:
 
 ```bash
-npx cordisx@beta start codex default --recover-startup
+npx cordisx start codex default --recover-startup
 ```
 
 The flag converts only the selected profile's legacy lock into the current
@@ -154,7 +154,7 @@ Use this mode only when account, conversation, or other Host data must also be
 isolated:
 
 ```bash
-npx cordisx@beta codex work --data host-isolated
+npx cordisx codex work --data host-isolated
 ```
 
 ## Can I ask Codex to build a plugin immediately after launch?
@@ -174,6 +174,6 @@ turning one incident into a universal product rule.
 
 ## Where are the complete launcher options?
 
-See the [complete beta guide](getting-started.md#npm-beta-installation) for
+See the [complete installation guide](getting-started.md#npm-installation) for
 profiles, diagnostics, global installation, external providers, and advanced
 launch modes.

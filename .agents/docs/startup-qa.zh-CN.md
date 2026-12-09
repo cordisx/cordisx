@@ -5,7 +5,7 @@
 运行只读诊断：
 
 ```bash
-npx cordisx@beta doctor
+npx cordisx doctor
 ```
 
 `ready` 表示 CordisX 已找到可用宿主并生成启动方案。`unavailable` 会说明缺少
@@ -15,10 +15,11 @@ npx cordisx@beta doctor
 
 不需要。首次正常启动时，CordisX 会在需要时自动创建配置。
 
-## 为什么命令里有 `@beta`？
+## 应该使用哪个 npm 通道？
 
-当前可用的预发布版本位于 `beta` 通道。首个稳定版发布前，不带通道的 npm
-包仍是包名占位版。
+正式稳定版已发布到默认 `latest` 通道（直接运行 `npx cordisx` 或
+`npm install --global cordisx`）。只有在测试预发布版本时才需要显式指定 `@beta`
+或 `@rc` 等通道。
 
 ## Node.js 版本不支持怎么办？
 
@@ -27,7 +28,7 @@ CordisX 当前需要 Node.js 22.19 或更高版本。更新 Node.js 后重新运
 ## CordisX 找不到 Codex Desktop 怎么办？
 
 请先安装 Codex Desktop。CordisX 会自动检查受支持的 macOS 应用位置。如果安装在
-非标准位置，可使用[完整公测指南](getting-started.md#npm-beta-installation)中的高级启动选项。
+非标准位置，可使用[完整安装指南](getting-started.md#npm-installation)中的高级启动选项。
 
 ## 升级后提示存在旧版启动锁怎么办？
 
@@ -35,7 +36,7 @@ CordisX 当前需要 Node.js 22.19 或更高版本。更新 Node.js 后重新运
 命令都已退出，然后为本次变更命令添加一次 `--recover-startup`，例如：
 
 ```bash
-npx cordisx@beta start codex default --recover-startup
+npx cordisx start codex default --recover-startup
 ```
 
 该选项只会把所选 profile 的旧版锁转换为当前内核锁使用的启动隔离标记。CordisX
@@ -119,7 +120,7 @@ cordisx status codex default --json
 CordisX Skills 仍然可用。只有需要隔离账号、会话或其他宿主数据时才使用它：
 
 ```bash
-npx cordisx@beta codex work --data host-isolated
+npx cordisx codex work --data host-isolated
 ```
 
 ## 启动后可以直接让 Codex 开发插件吗？
@@ -137,4 +138,4 @@ npx cordisx@beta codex work --data host-isolated
 ## 在哪里查看完整启动选项？
 
 profile、诊断、全局安装、外部 Provider 和高级启动模式见
-[完整公测指南](getting-started.md#npm-beta-installation)。
+[完整安装指南](getting-started.md#npm-installation)。

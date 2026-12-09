@@ -2,14 +2,14 @@
 
 CordisX is an experimental, opt-in local UI plugin host for Codex Desktop.
 
-## Beta quick start
+## Quick start
 
 Requires Node.js 22.19 or newer and an installed Codex Desktop application.
 
 ```bash
-npx cordisx@beta setup
-npx cordisx@beta codex --dry-run
-npx cordisx@beta codex
+npx cordisx setup
+npx cordisx codex --dry-run
+npx cordisx codex
 ```
 
 `setup` creates `~/.cordisx/config.json` with `plugins: []`. The default profile
@@ -18,15 +18,15 @@ profile while sharing the existing account and conversations. Use
 `host-isolated` only when a separate Host root is wanted:
 
 ```bash
-npx cordisx@beta codex work --data host-isolated
+npx cordisx codex work --data host-isolated
 ```
 
 Manage the selected profile without launching another Host window:
 
 ```bash
-npx cordisx@beta plugin list
-npx cordisx@beta plugin install com.example.plugin --dry-run
-npx cordisx@beta source list --json
+npx cordisx plugin list
+npx cordisx plugin install com.example.plugin --dry-run
+npx cordisx source list --json
 ```
 
 State-changing commands request confirmation unless `--yes` is supplied.

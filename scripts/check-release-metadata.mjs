@@ -1,12 +1,12 @@
 import { access, readFile } from 'node:fs/promises'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { protocolVersion as expectedProtocolVersion, verifyProtocolLock } from './protocol-release-pin.mjs'
+import { protocolRange as expectedProtocolRange, verifyProtocolLock } from './protocol-release-pin.mjs'
 import { releaseFromTag } from './release-version.mjs'
 
 const repositoryRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 const allowPendingLicense = process.argv.includes('--allow-pending-license')
-const expectedVersion = '0.1.0-beta.101'
+const expectedVersion = '1.0.0'
 const expectedCliProxySource = 'github:cordisx/plugin-cli-proxy-api#25ff53db12e51e66b304f9f2139c706af0b0c761'
 const expectedRepository = 'git+https://github.com/cordisx/cordisx.git'
 
@@ -85,20 +85,20 @@ assert(root.version === expectedVersion, `root version must be ${expectedVersion
 assert(cli.version === creator.version, 'repository release package versions must match')
 const expectedRelease = releaseFromTag(`v${expectedVersion}`)
 assert(expectedRelease.version === expectedVersion, 'release tag parser must preserve the package version')
-assert(expectedRelease.distTag === 'beta', 'current prerelease must derive the beta channel')
+assert(expectedRelease.distTag === 'latest', 'current release must derive the latest channel')
 assert(
-  root.dependencies?.['@cordisx/protocol'] === expectedProtocolVersion,
-  `root must consume @cordisx/protocol@${expectedProtocolVersion}`,
+  root.dependencies?.['@cordisx/protocol'] === expectedProtocolRange,
+  `root must consume @cordisx/protocol@${expectedProtocolRange}`,
 )
 assert(
-  cli.dependencies?.['@cordisx/protocol'] === expectedProtocolVersion,
-  `cordisx must consume @cordisx/protocol@${expectedProtocolVersion}`,
+  cli.dependencies?.['@cordisx/protocol'] === expectedProtocolRange,
+  `cordisx must consume @cordisx/protocol@${expectedProtocolRange}`,
 )
 assert(root.optionalDependencies?.fsevents === '~2.3.3', 'root must preserve Vite fsevents as optional')
 assert(cli.optionalDependencies?.fsevents === '~2.3.3', 'cordisx must preserve Vite fsevents as optional')
 assert(
-  channelRuntime.dependencies?.['@cordisx/protocol'] === expectedProtocolVersion,
-  `channel runtime must consume @cordisx/protocol@${expectedProtocolVersion}`,
+  channelRuntime.dependencies?.['@cordisx/protocol'] === expectedProtocolRange,
+  `channel runtime must consume @cordisx/protocol@${expectedProtocolRange}`,
 )
 assert(
   root.cordisxSources?.['@cordisx/plugin-cli-proxy-api'] === expectedCliProxySource,
@@ -110,30 +110,30 @@ assert(
 )
 assert(JSON.stringify(creator.exports) === '{}', 'creator must not expose its executable as an import API')
 
-for (
-  const [label, readme] of [
-    ['cordisx README', cliReadme],
-    ['creator README', creatorReadme],
-  ]
-) {
-  assert(readme.includes('@beta'), `${label} must use the beta channel`)
-}
+assert(cliReadme.includes('npx cordisx setup'), 'cordisx README must use the latest channel')
+assert(!cliReadme.includes('cordisx@beta'), 'cordisx README must not require the beta channel')
+assert(creatorReadme.includes('npm create cordisx-plugin '), 'creator README must use the latest channel')
+assert(!creatorReadme.includes('create-cordisx-plugin@beta'), 'creator README must not require the beta channel')
 for (
   const [label, readme] of [
     ['root README', rootReadme],
     ['Chinese root README', rootReadmeZh],
   ]
 ) {
-  assert(readme.includes('npx cordisx@beta'), `${label} must document the beta launcher`)
+  assert(readme.includes('npx cordisx'), `${label} must document the stable launcher`)
+  assert(!readme.includes('cordisx@beta'), `${label} must not require the beta launcher`)
+  assert(!readme.includes('create-cordisx-plugin@beta'), `${label} must not require the beta creator`)
   assert(readme.includes('startup-qa'), `${label} must link startup self-service`)
   assert(readme.includes('.agents/docs/README.md'), `${label} must link the documentation index`)
   assert(readme.includes('cordisx-ai-plugin-demo'), `${label} must show the AI-first plugin demo`)
 }
-assert(gettingStarted.includes('npx cordisx@beta setup'), 'getting started must document beta setup')
+assert(gettingStarted.includes('npx cordisx setup'), 'getting started must document stable setup')
+assert(!gettingStarted.includes('cordisx@beta'), 'getting started must not require the beta launcher')
 assert(gettingStarted.includes('plugins: []'), 'getting started must document the empty plugin default')
 assert(gettingStarted.includes('--data shared'), 'getting started must document shared profiles')
 assert(gettingStarted.includes('--data host-isolated'), 'getting started must document host-isolated profiles')
-assert(gettingStarted.includes('npm create cordisx-plugin@beta'), 'getting started must document plugin creation')
+assert(gettingStarted.includes('npm create cordisx-plugin '), 'getting started must document plugin creation')
+assert(!gettingStarted.includes('create-cordisx-plugin@beta'), 'getting started must not require the beta creator')
 assert(gettingStarted.includes('npm run dev:dry-run'), 'getting started must document plugin dry-run')
 assert(rootReadme.includes('AGPL-3.0-or-later'), 'root README must explain the core license')
 assert(rootReadme.includes('Independent Plugin Exception'), 'root README must explain the plugin exception')

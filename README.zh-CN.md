@@ -40,14 +40,14 @@ https://raw.githubusercontent.com/cordisx/cordisx/main/llms.txt
 ### 使用终端
 
 ```bash
-npx cordisx@beta
+npx cordisx
 ```
 
 <details>
 <summary>安装 CordisX</summary>
 
 ```bash
-npm install --global cordisx@beta
+npm install --global cordisx
 cordisx
 ```
 
@@ -114,9 +114,9 @@ Regenerate and verify media in cordisx/cordisx.github.io before updating the pin
 三种形态：
 
 ```bash
-npm create cordisx-plugin@beta my-plugin
-npx create-cordisx-plugin@beta --mode workspace my-suite --plugin chatroom --plugin calendar
-npx create-cordisx-plugin@beta --mode embedded ./business-project --plugin chatroom
+npm create cordisx-plugin my-plugin
+npx create-cordisx-plugin --mode workspace my-suite --plugin chatroom --plugin calendar
+npx create-cordisx-plugin --mode embedded ./business-project --plugin chatroom
 ```
 
 嵌入模式会在 `.cordisx/plugins/` 下创建插件，并使用独立的

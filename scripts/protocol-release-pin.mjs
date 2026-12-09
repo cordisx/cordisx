@@ -1,15 +1,16 @@
 import { createHash } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
 
-export const protocolVersion = '0.1.0-beta.26'
+export const protocolVersion = '1.0.0'
+export const protocolRange = `^${protocolVersion}`
 export const protocolTarballUrl = `https://registry.npmjs.org/@cordisx/protocol/-/protocol-${protocolVersion}.tgz`
 export const protocolIntegrity =
-  'sha512-XJ5z4QXDOe0k1oe+1PmctOk+Dnqg8jOVoa0crPAzWu2v+cxgke9Ex72FCb2VIEcNSVmuSZe+wVFuxIxWbHIbhQ=='
+  'sha512-raJDIa0xQ1NhLX/0Z2mBcI4sFB4i/P1gFGTYRVwFNyE/EGheSLvf+qwvQmnhY0/go/uV2hMaWhSEw88wWM9bkg=='
 
 export function verifyProtocolLock(lock) {
   for (const location of ['', 'packages/cli', 'packages/channel-runtime']) {
-    if (lock.packages?.[location]?.dependencies?.['@cordisx/protocol'] !== protocolVersion) {
-      throw new Error(`Protocol dependency must pin ${protocolVersion} in ${location || 'root'} lock entry`)
+    if (lock.packages?.[location]?.dependencies?.['@cordisx/protocol'] !== protocolRange) {
+      throw new Error(`Protocol dependency must declare ${protocolRange} in ${location || 'root'} lock entry`)
     }
   }
   const entry = lock.packages['node_modules/@cordisx/protocol']

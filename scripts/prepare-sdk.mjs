@@ -1,4 +1,4 @@
-import { protocolTarballUrl, protocolVersion, verifyProtocolLock } from './protocol-release-pin.mjs'
+import { protocolRange, protocolTarballUrl, protocolVersion, verifyProtocolLock } from './protocol-release-pin.mjs'
 import { fetchPublishedProtocol } from './sdk-protocol.mjs'
 import { attachSnapshotCommit, snapshotSource } from './sdk-source-snapshot.mjs'
 import { copyFile, mkdir, readdir, readFile, writeFile } from 'node:fs/promises'
@@ -70,7 +70,7 @@ for (const [location, dependency] of Object.entries(lock.packages)) {
 function replaceReferences(manifest) {
   for (const field of ['dependencies', 'devDependencies', 'optionalDependencies']) {
     for (const [name, spec] of Object.entries(manifest[field] ?? {})) {
-      if (name === '@cordisx/protocol' && spec === protocolVersion) {
+      if (name === '@cordisx/protocol' && spec === protocolRange) {
         manifest[field][name] = `file:${prepared.get(protocolTarballUrl).tarball}`
         continue
       }
@@ -124,7 +124,7 @@ for (const name of ['@cordisx/channel', '@cordisx/plugin-cli-proxy-api']) {
   pluginRecords.push({ location: `packages/cli/dist/bundled-plugins/${name}`, spec })
 }
 const protocolSpec = cliManifest.dependencies['@cordisx/protocol']
-if (protocolSpec !== protocolVersion) throw new Error('Host SDK must pin the published Protocol version')
+if (protocolSpec !== protocolRange) throw new Error('Host SDK must declare the published Protocol range')
 const protocolSource = path.join(host, 'node_modules/@cordisx/protocol')
 const protocolManifest = await verifyPackage(protocolSource)
 if (protocolManifest.name !== '@cordisx/protocol' || protocolManifest.version !== protocolVersion) {

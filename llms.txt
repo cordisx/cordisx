@@ -5,9 +5,9 @@ point for agents helping a user install, start, use, or customize CordisX.
 
 ## First-Time Adoption
 
-1. Read the npm beta installation section of [Getting started](.agents/docs/getting-started.md).
+1. Read the npm installation section of [Getting started](.agents/docs/getting-started.md).
    Check the user's existing installation and selected profile, then complete
-   only missing setup. Use the published beta channel, not a source checkout.
+   only missing setup. Use the published `latest` release channel, not a source checkout.
 2. If the request includes plugins, continue at [Marketplace](https://raw.githubusercontent.com/cordisx/marketplace/main/llms.txt)
    or the specific source guide provided by the user.
 3. For a requested launch, use the selected profile's normal shared-data launch

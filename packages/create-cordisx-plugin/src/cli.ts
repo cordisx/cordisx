@@ -806,10 +806,13 @@ async function main(argv: readonly string[]): Promise<void> {
   if (typeof creatorManifest.version !== 'string' || creatorManifest.version.length === 0) {
     throw new Error('create-cordisx-plugin package version is invalid')
   }
+  const cordisxDependencyRange = creatorManifest.version.includes('-')
+    ? creatorManifest.version
+    : `^${creatorManifest.version}`
 
   if (parsed.mode === 'single') {
     const manager = parsed.packageManager ?? 'npm'
-    await createSingle(target, parsed.directory, manager, templateRoot, creatorManifest.version)
+    await createSingle(target, parsed.directory, manager, templateRoot, cordisxDependencyRange)
     console.log(`Created CordisX plugin in ${target}`)
     console.log(
       `\nNext steps:\n  cd ${parsed.directory}\n  ${manager} install\n  ${manager} run check\n  ${manager} run dev:dry-run`,
@@ -818,7 +821,7 @@ async function main(argv: readonly string[]): Promise<void> {
   }
   if (parsed.mode === 'workspace') {
     const manager = parsed.packageManager ?? 'npm'
-    await createWorkspace(target, parsed.directory, parsed.plugins, manager, templateRoot, creatorManifest.version)
+    await createWorkspace(target, parsed.directory, parsed.plugins, manager, templateRoot, cordisxDependencyRange)
     console.log(`Created CordisX plugin workspace in ${target}`)
     console.log(
       `\nNext steps:\n  cd ${parsed.directory}\n  ${manager} install\n  ${manager} run check\n  ${manager} run dev:dry-run`,
@@ -831,7 +834,7 @@ async function main(argv: readonly string[]): Promise<void> {
     parsed.integration,
     parsed.packageManager,
     templateRoot,
-    creatorManifest.version,
+    cordisxDependencyRange,
   )
   console.log(`Added CordisX plugin${parsed.plugins.length === 1 ? '' : 's'} to ${path.join(target, '.cordisx')}`)
   console.log(`Environment: ${result.integrated ? `${result.manager} workspace` : `isolated ${result.manager}`}`)

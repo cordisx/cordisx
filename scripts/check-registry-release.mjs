@@ -32,6 +32,7 @@ function argument(name) {
 const packages = releasePackageNames()
 const release = releaseFromTag(argument('--tag'))
 const { version, distTag } = release
+const expectedCordisXDependency = release.prerelease ? version : `^${version}`
 const registry = argument('--registry') ?? 'https://registry.npmjs.org'
 const releaseManifestPath = argument('--release-manifest')
   ?? path.join(process.cwd(), '.release-cache', 'release-manifest.json')
@@ -147,7 +148,9 @@ async function verifyInstalledPackage(runner, packageName) {
 async function verifyGeneratedProject(project) {
   const manifest = JSON.parse(await readFile(path.join(project, 'package.json'), 'utf8'))
   if (manifest.license !== 'UNLICENSED') throw new Error('generated plugin license choice is not explicit')
-  if (manifest.devDependencies?.cordisx !== version) throw new Error('generated plugin CordisX version mismatch')
+  if (manifest.devDependencies?.cordisx !== expectedCordisXDependency) {
+    throw new Error('generated plugin CordisX version mismatch')
+  }
   await run('npm', [
     'install',
     '--no-audit',
@@ -181,14 +184,16 @@ function assertViteProjectDryRun(stdout, pluginIds) {
 async function verifyGeneratedWorkspace(project, pluginIds) {
   const manifest = JSON.parse(await readFile(path.join(project, 'package.json'), 'utf8'))
   if (
-    manifest.license !== 'UNLICENSED' || manifest.devDependencies?.cordisx !== version
+    manifest.license !== 'UNLICENSED' || manifest.devDependencies?.cordisx !== expectedCordisXDependency
     || !Array.isArray(manifest.workspaces)
   ) {
     throw new Error('registry-generated plugin workspace metadata is invalid')
   }
   for (const id of pluginIds) {
     const plugin = JSON.parse(await readFile(path.join(project, 'plugins', id, 'package.json'), 'utf8'))
-    if (plugin.devDependencies?.cordisx !== version) throw new Error(`registry-generated ${id} dependency mismatch`)
+    if (plugin.devDependencies?.cordisx !== expectedCordisXDependency) {
+      throw new Error(`registry-generated ${id} dependency mismatch`)
+    }
   }
   await run('npm', ['install', '--no-audit', '--no-fund', '--loglevel=error', `--registry=${registry}`], {
     cwd: project,
@@ -207,7 +212,7 @@ async function verifyGeneratedWorkspace(project, pluginIds) {
 async function verifyGeneratedEmbedded(project, pluginIds, integrated) {
   const cordisxRoot = path.join(project, '.cordisx')
   const manifest = JSON.parse(await readFile(path.join(cordisxRoot, 'package.json'), 'utf8'))
-  if (manifest.license !== 'UNLICENSED' || manifest.devDependencies?.cordisx !== version) {
+  if (manifest.license !== 'UNLICENSED' || manifest.devDependencies?.cordisx !== expectedCordisXDependency) {
     throw new Error('registry-generated embedded package metadata is invalid')
   }
   const rootManifest = JSON.parse(await readFile(path.join(project, 'package.json'), 'utf8'))
