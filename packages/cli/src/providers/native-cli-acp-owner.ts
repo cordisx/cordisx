@@ -275,7 +275,7 @@ export class NativeCliAcpSharedOwner {
       return await this.discoveryCache.promise
     }
     const probe = (async () => {
-      await execFileAsync(this.executable, ['--version'], { env: this.env, timeout: 4_000 })
+      await execFileAsync(this.executable, ['--version'], { env: this.env, timeout: 8_000 })
       const cwd = await mkdtemp(path.join(os.tmpdir(), `cx-${this.runtime}-probe-`))
       let transport: AcpTransport | undefined
       try {
@@ -285,13 +285,13 @@ export class NativeCliAcpSharedOwner {
           cwd,
           env: this.env,
           handlers: { update: () => {} },
-          initializationTimeoutMs: 10_000,
+          initializationTimeoutMs: 15_000,
         })
         transport = started.transport
         const session = await transport.request<{ configOptions?: unknown }>(
           'session/new',
           { cwd, mcpServers: [] },
-          12_000,
+          15_000,
         )
         return parseConfigCatalog(session.configOptions, this.runtime)
       } finally {

@@ -10,12 +10,14 @@ const text = (value: unknown, max: number): value is string =>
   && !/[\u0000-\u001f\u007f]/u.test(value)
 const id = (value: unknown): value is string => text(value, 128) && /^[A-Za-z0-9][A-Za-z0-9._:/-]*$/u.test(value)
 
+export const MAX_RUNTIME_CATALOG_TARGETS = 10_000
+
 /** Reject ambiguous or malformed owner data before it enters the plugin-facing catalog. */
 export function validRuntimeCatalog(value: unknown): value is CordisXRuntimeModelCatalog {
   if (
     !object(value) || !exact(value, ['contract', 'schemaVersion', 'targets', 'runtimeDefaultPolicies'])
     || value.contract !== 'cordisx.platform-runtime-catalog/v1' || value.schemaVersion !== 1
-    || !Array.isArray(value.targets) || value.targets.length > 1000
+    || !Array.isArray(value.targets) || value.targets.length > MAX_RUNTIME_CATALOG_TARGETS
   ) return false
   if (value.runtimeDefaultPolicies !== undefined) {
     if (!object(value.runtimeDefaultPolicies)) return false

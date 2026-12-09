@@ -66,7 +66,7 @@ export async function probeAgyNativeModels(input: {
     if (input.beforeEffect && !await input.beforeEffect()) throw new Error('AGY_NATIVE_DISCOVERY_CANCELLED')
   }
   const env = agyNativeEnvironment(input.env)
-  const deadline = Date.now() + 10_000
+  const deadline = Date.now() + 25_000
   const remaining = () => {
     const time = deadline - Date.now()
     if (time <= 0) throw new Error('AGY_NATIVE_DISCOVERY_TIMEOUT')
@@ -106,13 +106,23 @@ export async function probeAgyNativeModels(input: {
       const id = object(response).sessionId
       for (const model of catalog.models) {
         await allowed()
-        const current = model.id === catalog.defaultModelId
-          ? response
-          : await transport.request(
-            'session/set_config_option',
-            { sessionId: id, configId: 'model', value: model.id },
-            remaining(),
-          )
+        let current: unknown
+        if (model.id === catalog.defaultModelId) {
+          current = response
+        } else {
+          const left = deadline - Date.now()
+          if (left <= 1_500) break
+          try {
+            current = await transport.request(
+              'session/set_config_option',
+              { sessionId: id, configId: 'model', value: model.id },
+              left,
+            )
+          } catch {
+            // Preserve the already-discovered AGY models when a per-model effort probe times out or fails.
+            break
+          }
+        }
         const options = object(current).configOptions
         if (!Array.isArray(options) || options.map(object).find(o => o.id === 'model')?.currentValue !== model.id) {
           continue

@@ -81,7 +81,13 @@ export async function listControlPlaneRuntimes(deps: {
       })
     }
   }
-  targets.push(...aidenTargets.targets)
+  const seenKeys = new Set(targets.map(item => `${item.providerId}\0${item.model.modelId}`))
+  for (const aidenTarget of aidenTargets.targets) {
+    const key = `${aidenTarget.providerId}\0${aidenTarget.model.modelId}`
+    if (seenKeys.has(key)) continue
+    seenKeys.add(key)
+    targets.push(aidenTarget)
+  }
 
   const runtimes: ControlPlaneRuntimeDescriptorV1[] = CONTROL_PLANE_RUNTIMES.map(runtimeId => {
     const hasTargets = targets.some(target => target.runtimeId === runtimeId)
