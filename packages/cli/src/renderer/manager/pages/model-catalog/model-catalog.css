@@ -89,12 +89,19 @@
 
 .cxmc-binding-header {
   --cxmc-binding-background: var(--cx-surface);
-  position: relative;
+  position: sticky;
+  top: 0;
+  z-index: 3;
   display: flex;
   min-height: 60px;
   align-items: center;
   border-radius: 10px;
   background: var(--cxmc-binding-background);
+}
+
+.cxmc-binding[data-expanded="true"] > .cxmc-binding-header {
+  border-bottom-right-radius: 0;
+  border-bottom-left-radius: 0;
 }
 
 .cxmc-binding-toggle {
@@ -167,7 +174,6 @@
   box-shadow: 0 2px 10px rgb(0 0 0 / 12%);
   opacity: 0;
   pointer-events: none;
-  transition: opacity 0.14s ease;
 }
 
 .cxmc-binding-actions > * {
@@ -271,7 +277,6 @@
 .cxmc-row-actions {
   opacity: 0;
   pointer-events: none;
-  transition: opacity 0.12s ease;
 }
 
 .cxmc-models > li:hover .cxmc-row-actions,

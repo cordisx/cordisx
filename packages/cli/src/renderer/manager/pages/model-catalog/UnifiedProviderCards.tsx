@@ -237,7 +237,7 @@ export function UnifiedProviderCard({
           : null}
       </header>
       <div id={contentId} className="cxms-card-body" hidden={!effectiveExpanded}>
-        {readOnly && !sharedService ? <p className="cxmc-muted">{readOnly}</p> : null}
+        {readOnly ? <p className="cxmc-muted">{readOnly}</p> : null}
         <ul className="cxms-model-list" aria-label={`${title} · ${modelsLabel}`}>
           {provider.models.slice(0, rows.limit).map(model => {
             const isDefault = provider.defaultModelId !== undefined && provider.defaultModelId === model.id

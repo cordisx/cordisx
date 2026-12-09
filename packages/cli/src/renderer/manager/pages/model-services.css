@@ -15,6 +15,10 @@
   padding-bottom: 16px;
 }
 
+.cxmp-management .cxmp-results > * {
+  flex-shrink: 0;
+}
+
 .cxmp-management .cxmp-results[data-empty-layout="hero"] {
   padding-bottom: 0;
 }
@@ -178,10 +182,18 @@
 }
 
 .cxms-provider-header {
-  position: relative;
+  position: sticky;
+  top: 0;
+  z-index: 2;
   display: flex;
   align-items: center;
   border-radius: 10px;
+  background: var(--cx-surface);
+}
+
+.cxms-card[data-expanded="true"] > .cxms-provider-header {
+  border-bottom-right-radius: 0;
+  border-bottom-left-radius: 0;
 }
 
 .cxms-provider-toggle {
