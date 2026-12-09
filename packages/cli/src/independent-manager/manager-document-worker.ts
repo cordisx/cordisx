@@ -36,6 +36,17 @@ export async function prepareManagerDocumentWorker(browser: Window): Promise<'re
   // A newer worker may be waiting for this document. Either generation of the
   // dedicated script can serve public Manager paths, with its own session grant.
   if (container.controller?.scriptURL === expected) {
+    // Inside an embedded Desktop modal iframe, a pre-upgrade active worker may
+    // reject nested frame binding while the updated worker sits in waiting.
+    if (
+      browser.top !== undefined && browser.top !== browser && registration.waiting !== null
+      && browser.sessionStorage.getItem(reloadMarker) !== '1'
+    ) {
+      await registration.unregister?.().catch(() => undefined)
+      browser.sessionStorage.setItem(reloadMarker, '1')
+      browser.location.reload()
+      return 'reloading'
+    }
     browser.sessionStorage.removeItem(reloadMarker)
     return 'ready'
   }
