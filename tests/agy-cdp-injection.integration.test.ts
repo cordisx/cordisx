@@ -166,10 +166,15 @@ describe('AGY Electron CDP Injection (Headless Chrome Hub Fixture)', () => {
       // 4. Spawn isolated Headless Chrome on a free CDP port
       const debugPort = await freePort()
       const chromeDataDir = path.join(root, 'chrome-profile')
+      const chromeStderr: string[] = []
       const chrome = spawn(
         CHROME_BINARY!,
         [
           '--headless=new',
+          '--no-sandbox',
+          '--disable-setuid-sandbox',
+          '--disable-dev-shm-usage',
+          '--remote-debugging-address=127.0.0.1',
           `--remote-debugging-port=${debugPort}`,
           `--user-data-dir=${chromeDataDir}`,
           '--no-first-run',
@@ -177,8 +182,11 @@ describe('AGY Electron CDP Injection (Headless Chrome Hub Fixture)', () => {
           '--disable-gpu',
           `${hubOrigin}/hub`,
         ],
-        { stdio: 'ignore' },
+        { stdio: ['ignore', 'ignore', 'pipe'] },
       )
+      chrome.stderr?.on('data', chunk => {
+        if (chromeStderr.length < 40) chromeStderr.push(String(chunk))
+      })
       cleanups.push(async () => {
         if (chrome.exitCode === null) {
           chrome.kill('SIGTERM')
@@ -198,6 +206,9 @@ describe('AGY Electron CDP Injection (Headless Chrome Hub Fixture)', () => {
       })
 
       const pageTarget = await waitFor(async () => {
+        if (chrome.exitCode !== null) {
+          throw new Error(`Headless Chrome exited early (${chrome.exitCode}): ${chromeStderr.join('').slice(-500)}`)
+        }
         try {
           const res = await fetch(`http://127.0.0.1:${debugPort}/json/list`)
           if (!res.ok) return undefined
@@ -206,7 +217,7 @@ describe('AGY Electron CDP Injection (Headless Chrome Hub Fixture)', () => {
         } catch {
           return undefined
         }
-      })
+      }, 20_000)
 
       // 5. Attach `startAgyCdpInjection`!
       const externalOpened: string[] = []
