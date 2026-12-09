@@ -2,6 +2,13 @@ import { create, type Shikitor } from '@shikitor/core'
 import * as React from 'react'
 import type { MarkdownEditorProps } from '../../ui.js'
 import { resolveHostTheme } from '../host-theme.js'
+import { createMarkdownEditorInlinePlugin } from './markdown-editor-inline-plugin.js'
+import {
+  inlineReplacementSignature,
+  resolveEditorFontMetrics,
+  sanitizeInlineReplacements,
+  toShikitorInlineReplacements,
+} from './markdown-editor-inline-replacements.js'
 import { acquireMarkdownEditorStyles, syncMarkdownEditorMetrics } from './public-markdown-editor-style.js'
 
 /** Retain the resident textarea's native editing/IME while Shikitor paints Markdown. */
@@ -11,6 +18,7 @@ export function usePublicMarkdownEditor(props: MarkdownEditorProps) {
   const latest = React.useRef(props)
   const reported = React.useRef(props.value)
   const measureRef = React.useRef<(() => void) | undefined>(undefined)
+  const syncInlineRef = React.useRef<(() => void) | undefined>(undefined)
   latest.current = props
   const publishValue = React.useCallback((value: string) => {
     if (latest.current.disabled || reported.current === value) return
@@ -30,6 +38,7 @@ export function usePublicMarkdownEditor(props: MarkdownEditorProps) {
     let editor: Shikitor | undefined
     let renderModeObserver: MutationObserver | undefined
     let frame: number | undefined
+    let appliedInlineSignature = ''
     const theme = () => {
       const override = input.closest<HTMLElement>('[data-cordisx-app-theme]')?.dataset.cordisxAppTheme
       return (override === 'dark' || override === 'light' ? override : resolveHostTheme(document).theme) === 'dark'
@@ -48,7 +57,17 @@ export function usePublicMarkdownEditor(props: MarkdownEditorProps) {
       const padding = number(metrics.paddingTop) + number(metrics.paddingBottom)
       const borders = number(metrics.borderTopWidth) + number(metrics.borderBottomWidth)
       input.style.height = 'auto'
-      const content = input.scrollHeight
+      const output = editor?.element.querySelector<HTMLElement>('.shikitor-output')
+      const outputLines = output?.dataset.renderKind === 'html'
+        ? output.querySelector<HTMLElement>('.shikitor-output-lines')
+        : null
+      const renderedOutputHeight =
+        outputLines !== null && editor?.element.classList.contains('shikitor--inline-replacement-active')
+          ? outputLines.getBoundingClientRect().height
+          : 0
+      const content = renderedOutputHeight > 0
+        ? Math.max(renderedOutputHeight + padding, lineHeight + padding)
+        : input.scrollHeight
       const maximum = lineHeight * 6 + padding + borders
       input.style.height = `${
         Math.ceil(Math.min(Math.max(content + borders, lineHeight + padding + borders), maximum))
@@ -65,20 +84,68 @@ export function usePublicMarkdownEditor(props: MarkdownEditorProps) {
       })
     }
     measureRef.current = queueMeasure
+    const inlinePlugin = createMarkdownEditorInlinePlugin(() => ({
+      onHover: latest.current.onInlineReplacementHover,
+      onClick: latest.current.onInlineReplacementClick,
+      onRemove: latest.current.onInlineReplacementRemove,
+      onValueChange: publishValue,
+      onLayoutChange: queueMeasure,
+    }))
+    const resolveInlineState = () => {
+      const sanitized = sanitizeInlineReplacements(
+        latest.current.value,
+        latest.current.inlineReplacements,
+        resolveEditorFontMetrics(input),
+        document,
+      )
+      const inlineReplacements = toShikitorInlineReplacements(sanitized)
+      return {
+        signature: inlineReplacementSignature(sanitized),
+        inlineReplacements,
+        plugins: inlineReplacements === undefined ? [] : [inlinePlugin],
+      }
+    }
     const markUnavailable = () => {
       if (active) input.dataset.cordisxEditorFallback = 'true'
     }
     const updateOptions = () => {
       if (editor === undefined) return
-      void editor.updateOptions(current => ({
-        ...current,
-        placeholder: latest.current.placeholder ?? '',
-        readOnly: latest.current.disabled === true,
-        theme: theme(),
-      })).catch(markUnavailable)
+      const inlineState = resolveInlineState()
+      appliedInlineSignature = inlineState.signature
+      void editor.updateOptions(current => {
+        const { inlineReplacements: _prev, ...rest } = current
+        return {
+          ...rest,
+          placeholder: latest.current.placeholder ?? '',
+          readOnly: latest.current.disabled === true,
+          theme: theme(),
+          ...(inlineState.inlineReplacements !== undefined
+            ? { inlineReplacements: inlineState.inlineReplacements }
+            : {}),
+          plugins: inlineState.plugins,
+        }
+      }).catch(markUnavailable)
       nativeText()
       queueMeasure()
     }
+    const syncInlineOptions = () => {
+      if (editor === undefined) return
+      const inlineState = resolveInlineState()
+      if (inlineState.signature === appliedInlineSignature) return
+      appliedInlineSignature = inlineState.signature
+      void editor.updateOptions(current => {
+        const { inlineReplacements: _prev, ...rest } = current
+        return {
+          ...rest,
+          ...(inlineState.inlineReplacements !== undefined
+            ? { inlineReplacements: inlineState.inlineReplacements }
+            : {}),
+          plugins: inlineState.plugins,
+        }
+      }).catch(markUnavailable)
+      queueMeasure()
+    }
+    syncInlineRef.current = syncInlineOptions
     // Preserve the old adapter's explicit Shift+Enter line-break behavior before
     // Shikitor/native listeners; this layer does not own any submit shortcut.
     const insertLineBreak = (event: KeyboardEvent) => {
@@ -127,6 +194,8 @@ export function usePublicMarkdownEditor(props: MarkdownEditorProps) {
     if (input.parentElement !== null) resizeObserver?.observe(input.parentElement)
     view?.addEventListener('resize', queueMeasure)
     measure()
+    const initialInline = resolveInlineState()
+    appliedInlineSignature = initialInline.signature
     void create(input, {
       value: latest.current.value,
       language: 'markdown',
@@ -136,7 +205,10 @@ export function usePublicMarkdownEditor(props: MarkdownEditorProps) {
       hideSelfCursorUsername: true,
       placeholder: latest.current.placeholder ?? '',
       readOnly: latest.current.disabled === true,
-      plugins: [],
+      ...(initialInline.inlineReplacements !== undefined
+        ? { inlineReplacements: initialInline.inlineReplacements }
+        : {}),
+      plugins: initialInline.plugins,
       onChange: value => {
         queueMicrotask(() => {
           // Reject late values from a previous render of the same editor.
@@ -164,6 +236,7 @@ export function usePublicMarkdownEditor(props: MarkdownEditorProps) {
     return () => {
       active = false
       measureRef.current = undefined
+      syncInlineRef.current = undefined
       themeObserver?.disconnect()
       renderModeObserver?.disconnect()
       resizeObserver?.disconnect()
@@ -182,8 +255,9 @@ export function usePublicMarkdownEditor(props: MarkdownEditorProps) {
     reported.current = props.value
     const editor = editorRef.current
     if (editor !== undefined && editor.value !== props.value) editor.value = props.value
+    syncInlineRef.current?.()
     measureRef.current?.()
-  }, [props.value])
+  }, [props.value, props.inlineReplacements])
   React.useEffect(() => {
     const editor = editorRef.current
     if (editor === undefined) return

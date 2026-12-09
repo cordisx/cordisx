@@ -29,6 +29,8 @@ export function PublicMarkdownEditor({ ref, className, style, embedded, ...props
       const clamp = (value: number) =>
         Math.max(0, Math.min(input.value.length, Number.isFinite(value) ? Math.trunc(value) : 0))
       input.setSelectionRange(clamp(start), clamp(end))
+      const view = input.ownerDocument.defaultView
+      if (view !== null) input.ownerDocument.dispatchEvent(new view.Event('selectionchange'))
       publishSelection(input)
     },
   }), [inputRef, publishSelection])
