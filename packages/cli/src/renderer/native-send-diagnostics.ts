@@ -47,7 +47,11 @@ function methodFor(descriptor: NativeSubmissionOrchestratorDescriptor): SendMeth
 }
 
 function methodForIntent(intent: unknown): SendMethod {
-  return intent === 'ordinary-send' ? 'turn/start' : intent === 'steer' ? 'turn/steer' : intent === 'queue'
+  return intent === 'ordinary-send' || intent === 'resume-interrupted'
+    ? 'turn/start'
+    : intent === 'steer'
+    ? 'turn/steer'
+    : intent === 'queue'
     ? 'thread/queue/add'
     : 'unknown'
 }

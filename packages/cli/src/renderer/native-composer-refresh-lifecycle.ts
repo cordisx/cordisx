@@ -35,6 +35,8 @@ import {
   string,
 } from './native-model-provider-state.js'
 import type { NativeSubmissionScope } from './native-provider-selection-contracts.js'
+import { isModelReasoningEffort } from '../model-reasoning-capabilities.js'
+import { nativeProviderModelList } from './native-home-model-selection.js'
 
 interface RefreshLifecycleOwner {
   readonly document: Document
@@ -420,18 +422,29 @@ export class NativeComposerRefreshLifecycle {
         nativeModelSource,
         catalogIdentity,
         string(config.model_provider) ?? 'openai',
-        params => requestClient.request('model/list', params),
+        nativeProviderModelList(
+          string(config.model_provider) ?? 'openai',
+          params => requestClient.request('model/list', params),
+        ),
         () => this.owner.isCurrent(navigation, threadId) && this.owner.catalogIdentity() === catalogIdentity,
         () => this.owner.republishState(),
       )
       if (!this.isCurrent(generation, threadId)) return
       this.owner.applyCatalogBaseline({ threadId, catalogIdentity, control, provider, model, nativeModelsScope })
       // Read the Host binding before exposing a native config default as the selected provider.
-      if (background) this.suppressedGenerationValue = generation
+      const persistedEffort = threadId !== undefined && thread?.id === threadId
+          && thread.modelProvider === provider && thread.model === model
+          && isModelReasoningEffort(thread.reasoningEffort)
+        ? thread.reasoningEffort
+        : undefined
+      if (background || persistedEffort !== undefined) this.suppressedGenerationValue = generation
       const refresh = focusRead?.refresh ?? selectionClient.refresh
       await refresh({
         scope: this.owner.currentSubmissionScope(),
         idle: !currentTurnBusy(),
+        ...(persistedEffort === undefined
+          ? {}
+          : { reasoningEffort: persistedEffort, restoredReasoningEffort: persistedEffort }),
         ...(model === undefined || provider === undefined ? {} : { effective: { providerId: provider, model } }),
       }, () => {
         if (!this.isCurrent(generation, threadId)) return
@@ -442,11 +455,13 @@ export class NativeComposerRefreshLifecycle {
           control,
           projection,
           currentTurnBusy(),
-          confirmed,
+          background || confirmed === undefined
+            ? confirmed
+            : { ...confirmed, reasoningEffort: control.reasoningEffort },
         )
         if (!background) this.owner.replaceState(this.owner.protectState(reconciled, control))
       })
-      if (background && this.suppressedGenerationValue === generation) {
+      if (this.suppressedGenerationValue === generation) {
         this.suppressedGenerationValue = undefined
         if (reconciled && this.isCurrent(generation, threadId)) {
           const currentControl = this.owner.modelControl() ?? control

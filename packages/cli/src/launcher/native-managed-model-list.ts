@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto'
 import { parseModelReasoningCapabilities } from '../model-reasoning-capabilities.js'
+import { bindDiagnostic, diagnosticRef } from '../diagnostics/context.js'
 import type { NativeModelProviderCatalogEntry } from './native-model-provider-catalog.js'
 
 export interface NativeManagedModelListRequest {
@@ -11,19 +12,23 @@ export interface NativeManagedModelListRequest {
 
 /**
  * Recover only a Host-owned provider whose native server cannot resolve it.
- * An incomplete catalog is not a model list: preserve the native error instead
- * of inventing reasoning capabilities or silently dropping selectable models.
+ * Native model rows require a known default effort. Project the representable
+ * subset of a mixed catalog without inventing capabilities. The full Host
+ * catalog remains unchanged; diagnose omissions rather than hiding them silently.
+ * A wholly unrepresentable catalog still preserves the native error.
  */
 export function nativeManagedModelList(options: {
   readonly owns: (providerId: string) => boolean
   readonly catalog: () => Promise<readonly NativeModelProviderCatalogEntry[]>
 }) {
+  const emitDiagnostic = bindDiagnostic()
   return async (request: NativeManagedModelListRequest): Promise<unknown | undefined> => {
     if (!options.owns(request.providerId)) return undefined
     const provider = (await options.catalog()).find(item => item.providerId === request.providerId)
     if (!provider || provider.models.length === 0 || provider.models.length > 20_000) return undefined
     const rows = []
     const ids = new Set<string>()
+    const omitted: Array<{ id: string; reason: 'capabilities-unknown' | 'default-unknown' }> = []
     for (const model of provider.models) {
       if (
         typeof model.id !== 'string' || model.id.length === 0 || model.id.length > 512 || /[\0\r\n]/u.test(model.id)
@@ -34,7 +39,10 @@ export function nativeManagedModelList(options: {
       const capabilities = parseModelReasoningCapabilities(model.reasoningCapabilities)
       const defaultEffort = capabilities?.defaultEffort
         ?? (capabilities?.efforts.length === 1 ? capabilities.efforts[0] : undefined)
-      if (!capabilities || !defaultEffort || !capabilities.efforts.includes(defaultEffort)) return undefined
+      if (!capabilities || !defaultEffort || !capabilities.efforts.includes(defaultEffort)) {
+        omitted.push({ id: model.id, reason: capabilities ? 'default-unknown' : 'capabilities-unknown' })
+        continue
+      }
       rows.push({
         id: model.id,
         model: model.id,
@@ -54,7 +62,23 @@ export function nativeManagedModelList(options: {
         serviceTiers: model.supportsFastMode === true ? [{ id: 'priority', name: 'Fast', description: '' }] : [],
       })
     }
-    const revision = createHash('sha256').update(JSON.stringify([request.providerId, rows])).digest('hex').slice(0, 24)
+    if (omitted.length > 0) {
+      emitDiagnostic({
+        event: 'model-list-native-partial-projection',
+        providerRef: diagnosticRef(request.providerId),
+        catalogCount: provider.models.length,
+        projectedCount: rows.length,
+        omittedCount: omitted.length,
+        unknownCapabilitiesCount: omitted.filter(model => model.reason === 'capabilities-unknown').length,
+        unknownDefaultCount: omitted.filter(model => model.reason === 'default-unknown').length,
+        hostCatalogPreserved: true,
+      })
+    }
+    if (rows.length === 0) return undefined
+    // Omitted IDs are part of the catalog identity too: a partial page is not
+    // reusable after unknown entries are added, removed or become representable.
+    const revision = createHash('sha256').update(JSON.stringify([request.providerId, rows, omitted])).digest('hex')
+      .slice(0, 24)
     let start = 0
     if (request.cursor != null) {
       const match = /^cx-model-v1:([a-f0-9]{24}):([1-9][0-9]{0,5})$/u.exec(request.cursor)

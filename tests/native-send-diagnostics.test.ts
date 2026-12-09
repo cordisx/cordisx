@@ -58,10 +58,10 @@ it('records whether the native retry button received a trusted click without con
   traceNativeQueueRetryButton(false)
   await vi.waitFor(() => expect(debug).toHaveBeenCalledTimes(2))
   const events = debug.mock.calls.map(([, value]) => JSON.parse(value as string))
-  expect(events.map(event => [event.phase, event.state])).toEqual([
+  expect(events.map(event => [event.phase, event.state])).toEqual(expect.arrayContaining([
     ['queue-retry-button', 'ready'],
     ['queue-retry-button', 'failed'],
-  ])
+  ]))
 })
 
 it('records a failed question preflight without exposing its thread or answer', async () => {

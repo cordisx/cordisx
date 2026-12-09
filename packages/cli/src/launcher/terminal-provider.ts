@@ -7,7 +7,11 @@ import type { NativeManagedGatewayConnectionSession } from './managed-service-na
 import { nativeSubmissionCredentialBroker } from './native-submission-credentials.js'
 import type { NativeProviderCredentialBroker } from './native-provider-credential-broker.js'
 import { nativeProviderConfig, type NativeProviderCredentialLease } from './native-submission-controller.js'
-import { type ModelProviderDisplay, modelProviderDisplays } from '../model-provider-display.js'
+import {
+  type ModelProviderDisplay,
+  modelProviderDisplays,
+  modelProviderPresentationPluginId,
+} from '../model-provider-display.js'
 import { type ModelReasoningCapabilities, parseModelReasoningCapabilities } from '../model-reasoning-capabilities.js'
 
 export type TerminalProviderRequest =
@@ -32,6 +36,7 @@ export type TerminalProviderResult =
       readonly providerId: string
       readonly title: string
       readonly managed: boolean
+      readonly presentationPluginId?: string
       readonly display?: ModelProviderDisplay
       readonly defaultModelId?: string
       readonly models: readonly {
@@ -259,6 +264,10 @@ export function createTerminalProviderAuthority(options: {
               providerId: provider.providerId,
               title: display?.title ?? provider.title ?? provider.providerId,
               managed,
+              ...(() => {
+                const pluginId = managed ? modelProviderPresentationPluginId(provider.pluginId) : undefined
+                return pluginId === undefined ? {} : { presentationPluginId: pluginId }
+              })(),
               ...(display === undefined ? {} : { display }),
               ...(managed && provider.defaultModelId !== undefined
                   && provider.models.some(model => model.id === provider.defaultModelId)

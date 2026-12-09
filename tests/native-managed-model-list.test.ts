@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs'
 import Ajv from 'ajv'
 import { nativeManagedModelList } from '../packages/cli/src/launcher/native-managed-model-list.js'
 import type { NativeModelProviderCatalogEntry } from '../packages/cli/src/launcher/native-model-provider-catalog.js'
+import { withDiagnostics } from '../packages/cli/src/diagnostics/context.js'
 
 const provider = (count = 2): NativeModelProviderCatalogEntry => ({
   providerId: 'plugin-a',
@@ -115,5 +116,89 @@ describe('native managed model-list recovery', () => {
     expect(await list({ providerId: 'plugin-a', cursor: 'native-cursor' })).toBeUndefined()
     const unavailable = nativeManagedModelList({ owns: () => true, catalog: async () => [] })
     expect(await unavailable({ providerId: 'plugin-a' })).toBeUndefined()
+  })
+
+  it('recovers valid models from a mixed catalog without fabricating capabilities or mutating Host rows', async () => {
+    const complete = provider()
+    const mixed: NativeModelProviderCatalogEntry = {
+      ...complete,
+      models: [
+        ...complete.models,
+        { id: 'unknown', label: 'Unknown', aliases: [] },
+        { id: 'no-default', label: 'No default', aliases: [], reasoningCapabilities: { efforts: ['low', 'high'] } },
+      ],
+    }
+    const before = structuredClone(mixed)
+    const events: unknown[] = []
+    const list = withDiagnostics(
+      { emit: event => events.push(event) },
+      () => nativeManagedModelList({ owns: () => true, catalog: async () => [mixed] }),
+    )
+    const result = await list({ providerId: 'plugin-a' })
+    expect(result).toMatchObject({ data: [{ id: 'model-0' }, { id: 'model-1' }], nextCursor: null })
+    expect(mixed).toEqual(before)
+    expect(events).toEqual([expect.objectContaining({
+      event: 'model-list-native-partial-projection',
+      catalogCount: 4,
+      projectedCount: 2,
+      omittedCount: 2,
+      unknownCapabilitiesCount: 1,
+      unknownDefaultCount: 1,
+      hostCatalogPreserved: true,
+    })])
+    expect(JSON.stringify(events)).not.toContain('plugin-a')
+    expect(JSON.stringify(events)).not.toContain('no-default')
+  })
+
+  it('keeps paging bound to omitted entries as well as representable model capabilities', async () => {
+    let current: NativeModelProviderCatalogEntry = {
+      ...provider(),
+      models: [...provider().models, { id: 'unknown-a', label: 'Unknown', aliases: [] }],
+    }
+    const list = nativeManagedModelList({ owns: () => true, catalog: async () => [current] })
+    const first = await list({ providerId: 'plugin-a', limit: 1 }) as { nextCursor: string }
+    expect(await list({ providerId: 'plugin-a', cursor: first.nextCursor })).toMatchObject({
+      data: [{ id: 'model-1' }],
+    })
+    current = { ...current, models: [...provider().models, { id: 'unknown-b', label: 'Unknown', aliases: [] }] }
+    expect(await list({ providerId: 'plugin-a', cursor: first.nextCursor })).toBeUndefined()
+    current = {
+      ...current,
+      models: [...provider().models, {
+        id: 'unknown-a',
+        label: 'Unknown',
+        aliases: [],
+        reasoningCapabilities: { efforts: ['low'], defaultEffort: 'low' },
+      }],
+    }
+    expect(await list({ providerId: 'plugin-a', cursor: first.nextCursor })).toBeUndefined()
+  })
+
+  it('does not let mixed-catalog recovery admit malformed or duplicate model IDs', async () => {
+    for (const invalid of ['model-0', 'bad\nmodel', '']) {
+      const current: NativeModelProviderCatalogEntry = {
+        ...provider(),
+        models: [...provider().models, { id: invalid, label: 'Unknown', aliases: [] }],
+      }
+      const list = nativeManagedModelList({ owns: () => true, catalog: async () => [current] })
+      expect(await list({ providerId: 'plugin-a' })).toBeUndefined()
+    }
+  })
+
+  it('validates the partial recovery against the native schema without inventing a default model', async () => {
+    const schema = JSON.parse(readFileSync(
+      new URL('./fixtures/codex-0.171-model-list-response.schema.json', import.meta.url),
+      'utf8',
+    ))
+    const validate = new Ajv({ strict: false, validateFormats: false }).compile(schema)
+    const current: NativeModelProviderCatalogEntry = {
+      ...provider(),
+      defaultModelId: 'unknown',
+      models: [...provider().models, { id: 'unknown', label: 'Unknown', aliases: [] }],
+    }
+    const list = nativeManagedModelList({ owns: () => true, catalog: async () => [current] })
+    const result = await list({ providerId: 'plugin-a' }) as { data: { isDefault: boolean }[] }
+    expect(validate(result), JSON.stringify(validate.errors)).toBe(true)
+    expect(result.data.every(model => model.isDefault === false)).toBe(true)
   })
 })

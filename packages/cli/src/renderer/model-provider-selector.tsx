@@ -73,6 +73,7 @@ export interface ProviderSelectionSnapshot {
   readonly cachedDisplay?: import('./native-session-display-cache.js').NativeSessionDisplay | undefined
   readonly draftPreference?: Readonly<{
     readonly model?: string
+    readonly reasoningEffort?: string
     readonly providerId: string
     readonly generation: number
     readonly revision: number

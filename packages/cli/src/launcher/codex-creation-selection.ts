@@ -1,5 +1,7 @@
 import type { CodexCreationSettings } from '../codex-creation-settings.js'
 import type { NativeModelProviderCatalogEntry } from './native-model-provider-catalog.js'
+import { loadHomeConfig } from '../config/home-config.js'
+import path from 'node:path'
 
 /** Changing provider without naming a model uses that provider's default, never another provider's model. */
 export function codexCreationSelection(
@@ -31,4 +33,34 @@ export function codexCreationSelection(
     throw new Error('FAST_NOT_SUPPORTED')
   }
   return { ...(providerId ? { providerId } : {}), ...(model ? { model } : {}), ...(fast === undefined ? {} : { fast }) }
+}
+
+/** Persisted model defaults pin future drafts; concrete launch flags remain explicit. */
+export function codexDraftDefaults(
+  defaults: CodexCreationSettings,
+  explicit: CodexCreationSettings,
+  catalog: readonly NativeModelProviderCatalogEntry[],
+  effort?: string,
+) {
+  return {
+    ...codexCreationSelection(defaults, explicit, catalog),
+    pinned: defaults.providerId !== undefined || defaults.model !== undefined,
+    ...(effort === undefined || effort === 'inherit' ? {} : { reasoningEffort: effort }),
+  }
+}
+
+export async function readCodexDraftDefaults(
+  preferences: import('./chat-execution-preferences.js').ChatExecutionPreferences | undefined,
+  explicit: CodexCreationSettings,
+  catalog: () => Promise<readonly NativeModelProviderCatalogEntry[]>,
+  clientScope?: Readonly<{ homeDir: string; profileId: string }>,
+) {
+  // The split desktop is a read-only consumer, not a second execution-store writer.
+  const profile = preferences === undefined && clientScope !== undefined
+    ? (await loadHomeConfig(path.join(clientScope.homeDir, 'config.json'))).apps.codex?.profiles[clientScope.profileId]
+    : undefined
+  const defaults = (await preferences?.creationDefaults())?.settings ?? profile?.chatCreation?.settings ?? {}
+  if (!Object.keys(defaults).length) return explicit
+  const effort = (await preferences?.defaults())?.settings.effort ?? profile?.chatExecution?.settings.effort
+  return codexDraftDefaults(defaults, explicit, await catalog(), effort)
 }

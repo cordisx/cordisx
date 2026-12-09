@@ -36,6 +36,7 @@ export interface NativeProviderSelectionProjection {
   readonly nextSend?: NativeProviderSelection & { readonly reasoningEffort?: ModelReasoningEffort }
   readonly draftPreference?: Readonly<{
     readonly model?: string
+    readonly reasoningEffort?: string
     readonly providerId: string
     readonly generation: number
   }>
@@ -176,6 +177,7 @@ export interface NativeProviderSelectionOwner {
 }
 
 export interface MutableNativeSubmitAuthority {
+  readonly restoredReasoningEffort?: ModelReasoningEffort
   readonly scope: NativeSubmissionScope
   readonly idle: boolean
   readonly effective?: NativeProviderSelection

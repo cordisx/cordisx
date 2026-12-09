@@ -14,7 +14,7 @@ import { prepareObservedForward } from './native-observed-forward-prepare.mjs'
 import { callNativeWithExecution } from './native-private-execution-call.mjs'
 import { NativeRequestTracker } from './native-request-tracker.mjs'
 import { createNativeManagedModelListRecovery } from './native-managed-model-list-recovery.mjs'
-import { prepareManagedResume } from './native-managed-resume.mjs'
+import { persistedResumeEffort, prepareManagedResume, preserveNativeResumeEffort } from './native-managed-resume.mjs'
 import { configuredOverrides, optionsAuthority } from './native-configured-overrides.mjs'
 import { createNativeContinuationRecovery, prepareNativeResponsesRecovery } from './native-responses-recovery.mjs'
 import { withStableComputerUseCli } from './native-computer-use-config.mjs'
@@ -42,7 +42,7 @@ import { dispatchNativeBridgeRequest, dispatchNativeIdle, dispatchNativeQueueRou
 import { dispatchNativeOwnerIdentity, dispatchNativeRecoveryAccount } from './native-owner-account.mjs'
 import { NativeLogicalDestinationReservations } from './native-logical-destination-reservations.mjs'
 import { createLogicalTurnEvents } from './native-logical-turn-events.mjs'
-import { prepareManagedNativeDispatch } from './native-managed-dispatch.mjs'
+import { nativeEditWitness, nativeResumeWitness, prepareManagedNativeDispatch } from './native-managed-dispatch.mjs'
 import * as nativeFrameRoute from './native-frame-route.mjs'
 import { createNativeIntermediaryWriter } from './native-intermediary-writer.mjs'
 import {
@@ -355,9 +355,15 @@ async function forwardPrepared(line, tracking) {
     writeDesktop: value => write(process.stdout, value),
   })
   if (!observed) return
-  const { message, originalQueueMessage } = observed
-  let { params } = observed
-  line = observed.line
+  const { originalQueueMessage } = observed
+  let message = observed.message
+  try {
+    if (!uncertainSwitches.has(message.params?.threadId)) {
+      message = await preserveNativeResumeEffort(message, nativeCall)
+    }
+  } catch {}
+  let params = message.params
+  line = message === observed.message ? observed.line : JSON.stringify(message)
   const clientMetadata = object(params?.responsesapiClientMetadata)
   if (clientMetadata && Object.hasOwn(clientMetadata, marker)) {
     const carried = clientMetadata[marker]
@@ -372,8 +378,6 @@ async function forwardPrepared(line, tracking) {
       })
       return
     }
-    // The main-process first-turn builder retains metadata but drops config.
-    // This is the original Send token, not authority inferred from a thread ID.
     params.config = { ...originalConfig, [marker]: carried }
     const nextMetadata = { ...clientMetadata }
     delete nextMetadata[marker]
@@ -627,6 +631,8 @@ async function forwardPrepared(line, tracking) {
         method: message.method,
         requestId: message.id,
         ...(typeof params.threadId === 'string' ? { threadId: params.threadId } : {}),
+        ...nativeResumeWitness(message, params),
+        ...nativeEditWitness(message, params),
       }))
     if (dispatch?.kind === 'logical-turn' && message.method === 'turn/start' && typeof params.threadId === 'string') {
       admitted = true
@@ -749,6 +755,7 @@ async function recoverResume(id, params, providerId, failureLine) {
         modelProvider: providerId,
         model,
         config,
+        ...persistedResumeEffort({ ...params, config }, read?.thread),
       })
       if (result?.thread?.id !== params.threadId) throw new Error('Managed resume returned another thread')
     } catch (error) {
@@ -765,10 +772,6 @@ async function recoverResume(id, params, providerId, failureLine) {
       succeeded: true,
     })
     if (completed !== true) throw new Error('Managed resume completion rejected')
-    // Recovery restores the persisted provider; it does not prepare a Send or
-    // provider change. Unchanged-provider sends/retries have no operation token.
-    // Only thread/start creates a first-turn association fence; retain any
-    // existing fence rather than introducing one for a historical thread.
     await write(process.stdout, { id, result })
   } catch {
     // The original native failure stays authoritative whenever the Host cannot vouch for the provider.

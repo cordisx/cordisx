@@ -213,6 +213,7 @@ describe('native model provider source', () => {
     }
     expect(channel.selectionSelect).toHaveBeenCalledTimes(3)
     expect(modelListRequests).toHaveLength(1)
+    expect(modelListRequests[0]?.params).toMatchObject({ modelProvider: 'openai' })
     transport.dispose()
     dom.window.close()
   })

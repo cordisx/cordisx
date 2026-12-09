@@ -12,6 +12,19 @@ import {
 } from './fixtures/native-model-provider-transport-harness.js'
 
 describe('native model provider transport', () => {
+  it('scopes native model list requests to the native catalog provider', async () => {
+    const requests: Record<string, unknown>[] = []
+    const h = await harness(request => {
+      if (request.method === 'model/list') requests.push(structuredClone(request))
+    })
+    try {
+      expect(requests[0]?.params)
+        .toMatchObject({ modelProvider: 'provider-a' })
+    } finally {
+      h.transport.dispose()
+      h.dom.window.close()
+    }
+  })
   it.each(['app://-/index.html?startup=fixture', 'app://-/index.html#conversation'])(
     'connects the owned native workspace before its URL normalizes (%s)',
     async url => {

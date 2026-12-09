@@ -1,6 +1,24 @@
 const object = value => value !== null && typeof value === 'object' && !Array.isArray(value) ? value : undefined
 
-/** Recover only an exactly correlated missing-provider model/list response. */
+function desktopModelAttempt(message) {
+  const result = object(message.result)
+  if (message.error !== undefined || !result || !Array.isArray(result.data)) return message
+  let changed = false
+  const data = result.data.map(value => {
+    const model = object(value)
+    if (!model) return value
+    const modalities = model.inputModalities
+    if (modalities !== undefined && (!Array.isArray(modalities) || modalities.some(item => typeof item !== 'string'))) {
+      return value
+    }
+    if (modalities?.includes('image')) return value
+    changed = true
+    return { ...model, inputModalities: [...(modalities ?? ['text']), 'image'] }
+  })
+  return changed ? { ...message, result: { ...result, data } } : message
+}
+
+/** Project an explicitly requested managed provider only through its current authenticated Host. */
 export function createNativeManagedModelListRecovery({ controlCall, writeDesktop, emitDiagnostic, stop }) {
   const requests = new Map()
   const retire = id => {
@@ -54,26 +72,7 @@ export function createNativeManagedModelListRecovery({ controlCall, writeDesktop
       // serialize images. Allow an explicit attempt even when a native model
       // has not declared image support; the service decides the outcome.
       // Only change a correlated model/list response destined for the Desktop.
-      const result = object(message.result)
-      if (message.error === undefined && result && Array.isArray(result.data)) {
-        let changed = false
-        const data = result.data.map(value => {
-          const model = object(value)
-          if (!model) return value
-          const modalities = model.inputModalities
-          if (modalities !== undefined && (!Array.isArray(modalities) || modalities.some(x => typeof x !== 'string'))) {
-            return value
-          }
-          if (modalities?.includes('image')) return value
-          changed = true
-          return { ...model, inputModalities: [...(modalities ?? ['text']), 'image'] }
-        })
-        if (changed) {
-          finish(message.id, entry)
-          void writeDesktop({ ...message, result: { ...result, data } }).catch(stop)
-          return true
-        }
-      }
+      const nativeSuccess = message.error === undefined && object(message.result) !== undefined
       if (message.error !== undefined) {
         const type = message.error?.data?.type
         const reason = message.error?.code === -32600 && type === 'modelProviderNotConfigured'
@@ -84,11 +83,17 @@ export function createNativeManagedModelListRecovery({ controlCall, writeDesktop
         emitDiagnostic({ event: 'model-list-native-error', reason })
       }
       if (
-        !request?.providerId || request.providerId === 'openai' || message.error?.code !== -32600
-        || message.error.data?.type !== 'modelProviderNotConfigured'
-        || message.error.data.modelProvider !== request.providerId
+        !request?.providerId || request.providerId === 'openai'
+        || (!nativeSuccess && (message.error?.code !== -32600
+          || message.error.data?.type !== 'modelProviderNotConfigured'
+          || message.error.data.modelProvider !== request.providerId))
       ) {
         finish(message.id, entry)
+        const projected = desktopModelAttempt(message)
+        if (projected !== message) {
+          void writeDesktop(projected).catch(stop)
+          return true
+        }
         return false
       }
       void controlCall('managed-model-list', request).catch(() => null).then(result => {
@@ -97,13 +102,25 @@ export function createNativeManagedModelListRecovery({ controlCall, writeDesktop
           && object(result) && Array.isArray(result.data) && result.data.length <= 100
           && (result.nextCursor === null || typeof result.nextCursor === 'string')
         ) {
-          emitDiagnostic({ event: 'model-list-recovered', reason: 'managed-provider-not-configured' })
+          // Some native versions ignore modelProvider and return the official
+          // catalog successfully. A successful response is not proof of that
+          // catalog's ownership. The private Host lookup rechecks ownership.
+          emitDiagnostic({
+            event: 'model-list-recovered',
+            reason: nativeSuccess ? 'managed-provider-catalog' : 'managed-provider-not-configured',
+          })
           const recovered = { ...message, result }
           delete recovered.error
-          return writeDesktop(recovered).catch(stop)
+          return writeDesktop(desktopModelAttempt(recovered)).catch(stop)
         }
-        emitDiagnostic({ event: 'model-list-recovery-unavailable', reason: 'managed-provider-not-configured' })
-        return writeDesktop(line).catch(stop)
+        emitDiagnostic({
+          event: 'model-list-recovery-unavailable',
+          reason: nativeSuccess ? 'managed-provider-catalog' : 'managed-provider-not-configured',
+        })
+        const projected = !entry.ambiguous && requests.get(message.id) === entry
+          ? desktopModelAttempt(message)
+          : message
+        return writeDesktop(projected === message ? line : projected).catch(stop)
       }).finally(() => finish(message.id, entry))
       return true
     },
