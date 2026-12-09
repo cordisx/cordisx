@@ -182,13 +182,15 @@
 }
 
 .cxms-provider-header {
+  --cxms-header-bg: var(--cx-surface);
   position: sticky;
   top: 0;
   z-index: 2;
   display: flex;
   align-items: center;
-  border-radius: 10px;
-  background: var(--cx-surface);
+  border-radius: 9px;
+  background: var(--cxms-header-bg);
+  transition: background-color 0.14s ease;
 }
 
 .cxms-card[data-expanded="true"] > .cxms-provider-header {
@@ -196,31 +198,28 @@
   border-bottom-left-radius: 0;
 }
 
+.cxms-provider-header:has(.cxms-provider-toggle:not(:disabled)):hover,
+.cxms-provider-header:focus-within {
+  --cxms-header-bg: color-mix(in srgb, var(--cx-text) 4.5%, var(--cx-surface));
+}
+
 .cxms-provider-toggle {
   display: grid;
-  flex: 1 1 0;
+  width: 100%;
+  flex: 1 1 auto;
   min-width: 0;
   min-height: 60px;
   grid-template-columns: 36px minmax(0, 1fr) auto;
   align-items: center;
   gap: 12px;
   border: 0;
-  border-radius: 10px;
+  border-radius: inherit;
   padding: 10px 14px;
   background: transparent;
   color: inherit;
   cursor: pointer;
   font: inherit;
   text-align: left;
-}
-
-.cxms-provider-header:has(> .cxms-shared-actions) .cxms-provider-toggle {
-  padding-right: 6px;
-}
-
-.cxms-provider-toggle:hover:not(:disabled),
-.cxms-provider-toggle:focus-visible {
-  background: color-mix(in srgb, var(--cx-text) 3.5%, transparent);
 }
 
 .cxms-provider-toggle:disabled {
@@ -238,14 +237,23 @@
 }
 
 .cxms-provider-icon-box {
+  position: relative;
   display: grid;
   width: 36px;
   height: 36px;
   flex: 0 0 36px;
   place-items: center;
+  overflow: visible;
   border: 1px solid color-mix(in srgb, var(--cx-border) 78%, transparent);
   border-radius: 9px;
   background: color-mix(in srgb, var(--cx-text) 4%, var(--cx-surface));
+}
+
+.cxms-provider-icon-glyph {
+  display: grid;
+  width: 100%;
+  height: 100%;
+  place-items: center;
 }
 
 .cxms-provider-icon-box
@@ -258,6 +266,30 @@
   width: 100%;
   height: 100%;
   object-fit: contain;
+}
+
+.cxms-model-count-badge {
+  position: absolute;
+  top: -5px;
+  right: -6px;
+  z-index: 2;
+  display: inline-flex;
+  min-width: 17px;
+  height: 17px;
+  align-items: center;
+  justify-content: center;
+  padding: 0 4.5px;
+  border-radius: 999px;
+  background: var(--cx-primary, #3b82f6);
+  color: #fff;
+  box-shadow: 0 0 0 2px
+    var(--cxms-header-bg, var(--cxmc-binding-background, var(--cx-surface)));
+  font-size: 10px;
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+  pointer-events: none;
+  white-space: nowrap;
 }
 
 .cxms-provider-title-block {
@@ -295,7 +327,66 @@
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 4px;
+  gap: 5px;
+}
+
+.cxms-tag-icon {
+  display: inline-flex;
+  width: 20px;
+  height: 20px;
+  flex: 0 0 20px;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid color-mix(in srgb, var(--cx-border) 72%, transparent);
+  border-radius: 5px;
+  background: color-mix(in srgb, var(--cx-text) 4%, transparent);
+  color: var(--cx-muted);
+  transition:
+    border-color 0.12s ease,
+    background-color 0.12s ease,
+    color 0.12s ease;
+}
+
+.cxms-tag-icon :is(.cordisx-host-icon, .cxmp-brand-icon, svg) {
+  width: 13px;
+  height: 13px;
+  flex: 0 0 13px;
+}
+
+.cxms-tag-icon img {
+  width: 13px;
+  height: 13px;
+  object-fit: contain;
+}
+
+.cxms-tag-icon[data-tone="accent"] {
+  border-color: color-mix(
+    in srgb,
+    var(--cx-primary, #4c8dff) 34%,
+    var(--cx-border)
+  );
+  background: color-mix(in srgb, var(--cx-primary, #4c8dff) 10%, transparent);
+  color: var(--cx-primary, #4c8dff);
+}
+
+.cxms-tag-icon[data-tone="source"] {
+  border-color: color-mix(in srgb, var(--cx-text) 18%, var(--cx-border));
+  background: color-mix(in srgb, var(--cx-text) 6%, transparent);
+  color: var(--cx-text);
+}
+
+.cxms-tag-icon[data-tone="warning"] {
+  border-color: color-mix(
+    in srgb,
+    var(--cx-warning, #f59e0b) 44%,
+    var(--cx-border)
+  );
+  background: color-mix(in srgb, var(--cx-warning, #f59e0b) 12%, transparent);
+  color: var(--cx-warning, #f59e0b);
+}
+
+.cxms-tag-icon[data-tone="muted"] {
+  opacity: 0.7;
 }
 
 .cxms-pill {
@@ -343,6 +434,7 @@
   align-items: center;
   gap: 10px;
   flex-shrink: 0;
+  transition: opacity 0.12s ease;
 }
 
 .cxms-model-count {
@@ -377,8 +469,46 @@
 }
 
 .cxms-provider-header > .cxms-shared-actions {
-  flex: 0 0 auto;
-  padding-right: 10px;
+  position: absolute;
+  z-index: 2;
+  top: 50%;
+  right: 10px;
+  transform: translateY(-50%);
+  border-radius: 8px;
+  padding: 2px 4px;
+  background: color-mix(in srgb, var(--cxms-header-bg) 92%, transparent);
+  box-shadow: 0 2px 10px rgb(0 0 0 / 10%);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.12s ease;
+}
+
+.cxms-provider-header:has(> .cxms-shared-actions):is(:hover, :focus-within)
+  > .cxms-shared-actions {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.cxms-provider-header:has(> .cxms-shared-actions):is(:hover, :focus-within)
+  .cxms-provider-trailing {
+  opacity: 0;
+}
+
+.cxms-shared-actions .cxms-action-icon {
+  width: 28px;
+  height: 28px;
+  min-width: 28px;
+  color: var(--cx-muted);
+}
+
+.cxms-shared-actions .cxms-action-icon:hover:not(:disabled),
+.cxms-shared-actions .cxms-action-icon:focus-visible {
+  color: var(--cx-text);
+}
+
+.cxms-shared-actions .cxms-action-danger:hover:not(:disabled),
+.cxms-shared-actions .cxms-action-danger:focus-visible {
+  color: var(--cx-danger, #e06c75);
 }
 
 .cxms-card-body {
@@ -642,21 +772,12 @@
 
 @media (max-width: 560px) {
   .cxms-provider-toggle {
-    grid-template-columns: 34px minmax(0, 1fr);
+    grid-template-columns: 34px minmax(0, 1fr) auto;
     padding: 10px 12px;
   }
 
-  .cxms-provider-header:has(> .cxms-shared-actions) .cxms-provider-toggle {
-    padding-right: 6px;
-  }
-
-  .cxms-provider-trailing {
-    grid-column: 2;
-    justify-content: space-between;
-  }
-
   .cxms-provider-header > .cxms-shared-actions {
-    padding-right: 8px;
+    right: 8px;
   }
 
   .cxms-model-list > li {
@@ -673,10 +794,23 @@
   .cxms-copy-model-id {
     opacity: 1;
   }
+
+  .cxms-provider-header > .cxms-shared-actions {
+    opacity: 1;
+    pointer-events: auto;
+  }
+
+  .cxms-provider-header:has(> .cxms-shared-actions) .cxms-provider-trailing {
+    opacity: 0;
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {
   .cxms-card,
+  .cxms-provider-header,
+  .cxms-provider-header > .cxms-shared-actions,
+  .cxms-provider-trailing,
+  .cxms-tag-icon,
   .cxms-add-service-button,
   .cxms-disclosure-mark,
   .cxms-copy-model-id {

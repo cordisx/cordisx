@@ -116,7 +116,7 @@
 }
 .cordisx-page-header-menu {
   position: fixed;
-  z-index: 2147483400;
+  z-index: 2147483610;
   box-sizing: border-box;
   min-width: 160px;
   max-width: calc(100vw - 16px);

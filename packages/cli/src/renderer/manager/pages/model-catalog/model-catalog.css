@@ -122,12 +122,12 @@
   text-align: left;
 }
 
-.cxmc-binding-header:has(.cxmc-binding-toggle:not(:disabled):hover),
+.cxmc-binding-header:has(.cxmc-binding-toggle:not(:disabled)):hover,
 .cxmc-binding-header:focus-within,
 .cxmc-binding-header:has(.cxmc-binding-actions[data-menu-open="true"]) {
   --cxmc-binding-background: color-mix(
     in srgb,
-    var(--cx-text) 3.5%,
+    var(--cx-text) 4.5%,
     var(--cx-surface)
   );
 }

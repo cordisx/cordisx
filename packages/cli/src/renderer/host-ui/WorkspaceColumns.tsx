@@ -12,7 +12,8 @@ const DEFAULT_NARROW_BREAKPOINT = 696
 const DEFAULT_SEPARATOR_LABEL = 'Resize workspace columns'
 const DEFAULT_COLLAPSE_MIDDLE_LABEL = 'Collapse list'
 const DEFAULT_EXPAND_MIDDLE_LABEL = 'Expand list'
-const STANDALONE_BLOCKING_CHROME_SELECTOR = '.cxr-tabs, .cxr-manager-record-summary'
+const STANDALONE_BLOCKING_CHROME_SELECTOR =
+  ':is(.cxr-tabs, .cxr-manager-record-summary):not([data-manager-content-keepalive="hidden"] *)'
 const FORBIDDEN_HEADER_PROPS = [
   'middleHeaderTitle',
   'middleHeaderActions',
@@ -44,6 +45,10 @@ function canShareStandaloneHeader(mainElement: HTMLElement | null): mainElement 
     && mainElement.closest('.cxr-standalone-layer') !== null
     && mainElement.getAttribute('data-cordisx-standalone-has-header') === 'true'
     && mainElement.querySelector(STANDALONE_BLOCKING_CHROME_SELECTOR) === null
+}
+
+function isInsideHiddenKeepAlive(element: HTMLElement | null): boolean {
+  return element !== null && element.closest('[data-manager-content-keepalive="hidden"]') !== null
 }
 
 function assertNoForbiddenHeaderProps(props: Readonly<Record<string, unknown>>): void {
@@ -91,6 +96,7 @@ export function WorkspaceColumns({
   onNarrowModeChangeRef.current = onNarrowModeChange
 
   const [narrow, setNarrow] = React.useState<boolean>(() => initialNarrowState(760))
+  const [keepAliveHidden, setKeepAliveHidden] = React.useState(false)
   const [headerOverlayActive, setHeaderOverlayActive] = React.useState(false)
   const [headerOffset, setHeaderOffset] = React.useState(0)
   const [headerCollapseSeat, setHeaderCollapseSeat] = React.useState<HTMLElement | null>(null)
@@ -129,6 +135,27 @@ export function WorkspaceColumns({
     }
   }, [narrowBreakpoint])
 
+  React.useLayoutEffect(() => {
+    const element = rootRef.current
+    if (element === null) return
+    const keepAliveContainer = element.closest<HTMLElement>('[data-manager-content-keepalive]')
+    const syncHidden = () => {
+      const next = keepAliveContainer?.getAttribute('data-manager-content-keepalive') === 'hidden'
+        || isInsideHiddenKeepAlive(element)
+      setKeepAliveHidden(current => (current === next ? current : next))
+    }
+    syncHidden()
+    if (keepAliveContainer === null) return
+    const Observer = element.ownerDocument.defaultView?.MutationObserver
+    if (Observer === undefined) return
+    const observer = new Observer(syncHidden)
+    observer.observe(keepAliveContainer, {
+      attributes: true,
+      attributeFilter: ['data-manager-content-keepalive', 'hidden'],
+    })
+    return () => observer.disconnect()
+  }, [])
+
   const activePane: WorkspaceColumnsPane = !hasMiddle ? 'main' : narrowView ?? uncontrolledView
   const isMiddleCollapsed = hasMiddle && middleCollapsible && !narrow && (middleCollapsed ?? uncontrolledCollapsed)
   const wideMiddleVisible = hasMiddle && !narrow && !isMiddleCollapsed
@@ -141,19 +168,22 @@ export function WorkspaceColumns({
   const syncMiddleSize = React.useCallback((size: number) => {
     persistedMiddleSizeRef.current = size
     const element = rootRef.current
-    if (element === null) return
+    if (element === null || keepAliveHidden || isInsideHiddenKeepAlive(element)) return
     const mainElement = element.closest('.cxr-main') as HTMLElement | null
     if (!canShareStandaloneHeader(mainElement)) return
     if (wideMiddleVisible) {
       mainElement.style.setProperty('--cxr-workspace-middle-size', `${size}px`)
     }
-  }, [wideMiddleVisible])
+  }, [keepAliveHidden, wideMiddleVisible])
 
   React.useLayoutEffect(() => {
     const element = rootRef.current
     if (element === null) return
     const mainElement = element.closest('.cxr-main') as HTMLElement | null
-    if (!canShareStandaloneHeader(mainElement) || !wideMiddleVisible) {
+    if (
+      keepAliveHidden || isInsideHiddenKeepAlive(element) || !canShareStandaloneHeader(mainElement)
+      || !wideMiddleVisible
+    ) {
       setHeaderOverlayActive(false)
       setHeaderOffset(0)
       setHeaderCollapseSeat(null)
@@ -193,7 +223,7 @@ export function WorkspaceColumns({
       setHeaderCollapseSeat(null)
       mainElement.style.removeProperty('--cxr-workspace-middle-size')
     }
-  }, [wideMiddleVisible])
+  }, [keepAliveHidden, wideMiddleVisible])
 
   const handleCollapseMiddle = (): void => {
     setMiddleCollapsed(true)
@@ -225,7 +255,7 @@ export function WorkspaceColumns({
   }
 
   const layoutMode = hasMiddle && narrow ? 'narrow' : 'wide'
-  const showCollapseButton = middleCollapsible && wideMiddleVisible
+  const showCollapseButton = middleCollapsible && wideMiddleVisible && !keepAliveHidden
   const portalCollapseActive = showCollapseButton && headerCollapseSeat !== null
   const renderLocalCollapseBar = showCollapseButton && !headerOverlayActive && headerCollapseSeat === null
 
@@ -335,6 +365,7 @@ export function WorkspaceColumns({
       data-cordisx-layout={WORKSPACE_LAYOUT_CONTRACT}
       data-workspace-middle={hasMiddle ? 'true' : 'false'}
       data-workspace-middle-collapsed={isMiddleCollapsed ? 'true' : undefined}
+      data-workspace-keepalive-hidden={keepAliveHidden ? 'true' : undefined}
       data-workspace-mode={layoutMode}
       data-workspace-pane={hasMiddle ? (isMiddleCollapsed ? 'main' : activePane) : 'main'}
     >

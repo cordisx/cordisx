@@ -419,11 +419,12 @@ describe('Unified Cross-App Model Services, ByteCloud Ark Projection, ModelHub A
       const cards = [...fixture.document.querySelectorAll('.cxms-card')]
       expect(cards).toHaveLength(3)
       expect(cards[0]?.textContent).toContain('字节云方舟（fakemodel）')
-      expect(cards[0]?.textContent).toContain('3 个模型')
-      expect(cards[0]?.textContent).toContain('FakeModel')
+      expect(cards[0]?.querySelector('.cxms-model-count-badge')?.textContent).toBe('3')
+      expect(cards[0]?.querySelector('.cxms-model-count-badge')?.getAttribute('aria-label')).toBe('3 个模型')
+      expect(cards[0]?.querySelector('[data-badge-id="fakemodel"]')?.getAttribute('aria-label')).toBe('FakeModel')
       expect(cards[1]?.getAttribute('data-shared-model-service')).toBe('deepseek')
       expect(cards[1]?.textContent).toContain('DeepSeek')
-      expect(cards[1]?.textContent).toContain('跨应用')
+      expect(cards[1]?.querySelector('[data-badge-id="cross-app"]')?.getAttribute('aria-label')).toBe('跨应用')
       expect(cards[2]?.getAttribute('data-shared-model-service')).toBe('anthropic-direct')
 
       // 4. Expand 字节云方舟（fakemodel） card and verify model rows, slug chips & default pill
@@ -443,11 +444,10 @@ describe('Unified Cross-App Model Services, ByteCloud Ark Projection, ModelHub A
 
       // 6. Deleting anthropic-direct saves remaining declarations cleanly
       sharedServices = { ...sharedServices, services: sharedServices.services.slice(0, 1) }
-      const deleteBtn = [
-        ...fixture.element('[data-shared-model-service="anthropic-direct"] .cxms-shared-actions').querySelectorAll(
-          'button',
-        ),
-      ].find(btn => btn.textContent?.includes('删除'))!
+      const deleteBtn = fixture.element(
+        '[data-shared-model-service="anthropic-direct"] .cxms-shared-actions button[data-action="delete"]',
+      ) as HTMLButtonElement
+      expect(deleteBtn.getAttribute('aria-label')).toContain('删除')
       await act(async () => deleteBtn.click())
       expect(modelServicesSave).toHaveBeenCalledOnce()
     } finally {

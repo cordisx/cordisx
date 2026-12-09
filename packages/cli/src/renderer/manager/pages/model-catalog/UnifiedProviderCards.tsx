@@ -1,11 +1,12 @@
 import { useState } from 'react'
-import { Button } from 'tdesign-react'
 import type { BrandIconV1 } from '@cordisx/protocol/brand-icon/v1'
 import { inferModelBrand, inferProviderBrand, type ProviderBrandChoice } from '../../../../model-selector-branding.js'
 import type { ModelServiceView } from '../../../../model-service-contracts.js'
+import { CodexBrandIcon } from '../../../host-ui/CodexBrandIcon.js'
 import { EmptyStateIllustration } from '../../../host-ui/EmptyStateIllustration.js'
 import { HostBrandIcon } from '../../../host-ui/HostBrandIcon.js'
 import { HostIcon } from '../../../host-ui/HostIcon.js'
+import { IconButton } from '../../../host-ui/IconButton.js'
 import { ModelBrandIcon } from '../../../host-ui/ModelBrandIcon.js'
 import type { ModelProviderSnapshot } from '../../../model-providers.js'
 import { ModelStartupIcon } from '../../../model-startup-status.js'
@@ -18,6 +19,71 @@ export function formatModelCountBadge(count: number, modelsLabel: string, locale
   return locale.startsWith('zh') ? `${count} 个模型` : `${modelsLabel}: ${count}`
 }
 
+function AgyRuntimeIcon() {
+  return (
+    <svg className="cordisx-host-icon" viewBox="0 0 24 24" fill="none" aria-hidden="true" focusable="false">
+      <path
+        d="M12 2.75L14.55 9.45L21.25 12L14.55 14.55L12 21.25L9.45 14.55L2.75 12L9.45 9.45L12 2.75Z"
+        stroke="currentColor"
+        strokeWidth="1.75"
+        strokeLinejoin="round"
+      />
+      <circle cx="12" cy="12" r="2.2" fill="currentColor" />
+    </svg>
+  )
+}
+
+function FakeModelFlaskIcon() {
+  return (
+    <svg className="cordisx-host-icon" viewBox="0 0 24 24" fill="none" aria-hidden="true" focusable="false">
+      <path
+        d="M9.5 3.5H14.5M10.5 3.5V8.6L5.6 17.2C4.95 18.35 5.78 19.75 7.1 19.75H16.9C18.22 19.75 19.05 18.35 18.4 17.2L13.5 8.6V3.5"
+        stroke="currentColor"
+        strokeWidth="1.75"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+      <path d="M7.8 14.75H16.2" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
+    </svg>
+  )
+}
+
+function CrossAppIcon() {
+  return (
+    <svg className="cordisx-host-icon" viewBox="0 0 24 24" fill="none" aria-hidden="true" focusable="false">
+      <rect x="3.5" y="3.5" width="7" height="7" rx="1.8" stroke="currentColor" strokeWidth="1.75" />
+      <rect x="13.5" y="3.5" width="7" height="7" rx="1.8" stroke="currentColor" strokeWidth="1.75" />
+      <rect x="3.5" y="13.5" width="7" height="7" rx="1.8" stroke="currentColor" strokeWidth="1.75" />
+      <path d="M13.5 17H20.5M17 13.5V20.5" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" />
+    </svg>
+  )
+}
+
+function ProviderCapabilityIcon({ badgeId }: { readonly badgeId: string }) {
+  switch (badgeId) {
+    case 'rt-codex':
+      return <CodexBrandIcon />
+    case 'rt-claude':
+      return <ModelBrandIcon brand="claude" kind="provider" />
+    case 'rt-agy':
+      return <AgyRuntimeIcon />
+    case 'rt-dsh':
+      return <ModelBrandIcon brand="deepseek" kind="provider" />
+    case 'cross-app':
+      return <CrossAppIcon />
+    case 'fakemodel':
+      return <FakeModelFlaskIcon />
+    case 'managed-plugin':
+      return <HostIcon token="plugins" />
+    case 'key-missing':
+      return <HostIcon token="permissions" />
+    case 'disabled':
+      return <HostIcon token="disable-plugin" />
+    default:
+      return <HostIcon token="runtime" />
+  }
+}
+
 export function ProviderIconBadge({
   providerId,
   title,
@@ -27,6 +93,8 @@ export function ProviderIconBadge({
   startup,
   startupState,
   locale,
+  modelCount,
+  modelCountLabel,
 }: {
   readonly providerId: string
   readonly title: string
@@ -36,6 +104,8 @@ export function ProviderIconBadge({
   readonly startup?: ModelProviderSnapshot['providers'][number]['startup'] | undefined
   readonly startupState?: ModelStartupState | undefined
   readonly locale: string
+  readonly modelCount?: number | undefined
+  readonly modelCountLabel?: string | undefined
 }) {
   const effectiveBrand = selectorBrand
     ?? (icon === undefined || icon === 'host:settings'
@@ -49,10 +119,24 @@ export function ProviderIconBadge({
     ? <ModelBrandIcon brand={effectiveBrand} kind="provider" />
     : <HostBrandIcon icon={icon ?? 'host:settings'} />
   return (
-    <span className="cxms-provider-icon-box" aria-hidden="true">
-      {startup
-        ? <ModelStartupIcon entry={startup} state={startupState} locale={locale}>{glyph}</ModelStartupIcon>
-        : glyph}
+    <span className="cxms-provider-icon-box">
+      <span className="cxms-provider-icon-glyph" aria-hidden="true">
+        {startup
+          ? <ModelStartupIcon entry={startup} state={startupState} locale={locale}>{glyph}</ModelStartupIcon>
+          : glyph}
+      </span>
+      {modelCount !== undefined && modelCount > 0
+        ? (
+          <span
+            className="cxms-model-count-badge"
+            data-model-count={modelCount}
+            title={modelCountLabel}
+            aria-label={modelCountLabel}
+          >
+            {modelCount}
+          </span>
+        )
+        : null}
     </span>
   )
 }
@@ -71,11 +155,71 @@ export function ProviderCapabilityPills({
   return (
     <span className="cxms-provider-pills">
       {badges.map(badge => (
-        <span key={badge.id} className="cxms-pill" data-tone={badge.tone ?? 'runtime'}>
-          {badge.label}
+        <span
+          key={badge.id}
+          className="cxms-tag-icon"
+          role="img"
+          data-badge-id={badge.id}
+          data-tone={badge.tone ?? 'runtime'}
+          title={badge.label}
+          aria-label={badge.label}
+        >
+          <ProviderCapabilityIcon badgeId={badge.id} />
         </span>
       ))}
     </span>
+  )
+}
+
+export function SharedServiceIconActions({
+  sharedService,
+  locale,
+  canMutateShared = false,
+  editingLocked = false,
+  onEditShared,
+  onDeleteShared,
+}: {
+  readonly sharedService: ModelServiceView
+  readonly locale: string
+  readonly canMutateShared?: boolean | undefined
+  readonly editingLocked?: boolean | undefined
+  readonly onEditShared?: (() => void) | undefined
+  readonly onDeleteShared?: (() => void) | undefined
+}) {
+  const t = (key: Parameters<typeof managerCopy>[1]) => managerCopy(locale, key)
+  const editLabel = `${t('catalog.sharedServiceEdit')} ${sharedService.displayName}`
+  const deleteLabel = `${t('catalog.sharedServiceDelete')} ${sharedService.displayName}`
+  return (
+    <div
+      className="cxms-shared-actions"
+      onClick={event => event.stopPropagation()}
+    >
+      <IconButton
+        tag="button"
+        icon="edit"
+        className="cxms-action-icon"
+        data-action="edit"
+        label={editLabel}
+        disabled={!canMutateShared || editingLocked}
+        onClick={event => {
+          event.stopPropagation()
+          onEditShared?.()
+        }}
+      />
+      <IconButton
+        tag="button"
+        icon="delete"
+        theme="danger"
+        className="cxms-action-icon cxms-action-danger"
+        data-action="delete"
+        label={deleteLabel}
+        disabled={!canMutateShared || editingLocked}
+        onClick={event => {
+          event.stopPropagation()
+          onDeleteShared?.()
+        }}
+      />
+    </div>
   )
 }
 
@@ -146,13 +290,13 @@ export function UnifiedProviderCard({
   readonly onEditShared?: (() => void) | undefined
   readonly onDeleteShared?: (() => void) | undefined
 }) {
-  const t = (key: Parameters<typeof managerCopy>[1]) => managerCopy(locale, key)
   const title = sharedService?.displayName ?? provider.title
   const canExpand = provider.models.length > 0
   const effectiveExpanded = canExpand && expanded
   const rows = useProgressiveModelRows(provider.models.length, resetKey)
   const contentId = `cxms-provider-${provider.providerId.replace(/[^a-zA-Z0-9_-]/g, '-')}`
   const displayCount = sourceModelCount > 0 ? sourceModelCount : provider.models.length
+  const showCountBadge = canExpand && displayCount > 0
   return (
     <section
       className="cxmp-provider-detail cxms-provider cxms-card"
@@ -179,6 +323,8 @@ export function UnifiedProviderCard({
             startup={provider.startup}
             startupState={startupState}
             locale={locale}
+            modelCount={showCountBadge ? displayCount : undefined}
+            modelCountLabel={showCountBadge ? formatModelCountBadge(displayCount, modelsLabel, locale) : undefined}
           />
           <span className="cxms-provider-title-block">
             <span className="cxms-provider-identity">
@@ -194,45 +340,29 @@ export function UnifiedProviderCard({
             />
           </span>
           <span className="cxms-provider-trailing">
-            <span className="cxms-model-count">
-              {canExpand
-                ? formatModelCountBadge(displayCount, modelsLabel, locale)
-                : provider.startup
-                ? null
-                : (
+            {!canExpand && !provider.startup
+              ? (
+                <span className="cxms-model-count">
                   <span className="cxms-model-empty">
                     <EmptyStateIllustration family="model-services" compact />
                     {emptyLabel}
                   </span>
-                )}
-            </span>
+                </span>
+              )
+              : null}
             <span className="cxms-disclosure-mark" aria-hidden="true" />
           </span>
         </button>
         {sharedService
           ? (
-            <div className="cxms-shared-actions">
-              <Button
-                tag="button"
-                size="small"
-                variant="text"
-                aria-label={`${t('catalog.sharedServiceEdit')} ${sharedService.displayName}`}
-                disabled={!canMutateShared || editingLocked}
-                onClick={() => onEditShared?.()}
-              >
-                {t('catalog.sharedServiceEditShort')}
-              </Button>
-              <Button
-                tag="button"
-                size="small"
-                variant="text"
-                theme="danger"
-                disabled={!canMutateShared || editingLocked}
-                onClick={() => onDeleteShared?.()}
-              >
-                {t('catalog.sharedServiceDelete')}
-              </Button>
-            </div>
+            <SharedServiceIconActions
+              sharedService={sharedService}
+              locale={locale}
+              canMutateShared={canMutateShared}
+              editingLocked={editingLocked}
+              onEditShared={onEditShared}
+              onDeleteShared={onDeleteShared}
+            />
           )
           : null}
       </header>

@@ -802,6 +802,7 @@ export function createServiceCodexPlatform(input: {
         paired.available,
         input.localRuntimeConfigPath,
         input.managedRuntime,
+        input.localRuntimeEnvironment ? { ...process.env, ...input.localRuntimeEnvironment } : process.env,
       ),
     listTasks: async value =>
       localHistory

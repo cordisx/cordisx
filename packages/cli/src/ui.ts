@@ -365,11 +365,30 @@ export interface SessionExecutionPolicyObservationRecovery {
   readonly onRequest?: () => void | Promise<void>
 }
 
+export type SessionExecutionPresetId = 'read-only' | 'ask' | 'approve-for-me' | 'full-access'
+
+export interface RuntimeDefaultExecutionPolicy {
+  readonly scope: 'read-only' | 'workspace-write' | 'full-access' | 'custom'
+  readonly approval: 'untrusted' | 'on-request' | 'on-failure' | 'never' | 'custom'
+  readonly reviewer?: 'user' | 'auto-review' | 'guardian'
+  readonly networkAccess?: boolean
+}
+
 /** Public Host-owned trigger for reviewing an authorized session's observed execution & approval policy. */
 export interface SessionExecutionPolicyControlProps {
   readonly className?: string
   readonly session?: Readonly<{ readonly providerId: string; readonly remoteSessionId: string }>
   readonly policy?: import('@cordisx/protocol/platform-execution-policy/v1').PlatformExecutionPolicyV1
+  /** Runtime identifier (e.g. 'codex', 'claude-code', 'agy', 'aiden', 'dsh') for last-used & default resolution. */
+  readonly runtimeId?: string
+  /** Host-read runtime configured default execution policy (e.g. from config.toml / settings.json). */
+  readonly defaultPolicy?: RuntimeDefaultExecutionPolicy
+  /** Controlled unified Codex preset when editing a draft or non-observed session. */
+  readonly selectedPreset?: SessionExecutionPresetId
+  /** Invoked when the user selects a unified Codex preset (also persisted as last-used). */
+  readonly onPresetChange?: (preset: SessionExecutionPresetId, policy: RuntimeDefaultExecutionPolicy) => void
+  /** Hide preset selection buttons in the fallback popover when the surface is strictly read-only. */
+  readonly readOnly?: boolean
   readonly locale?: string
   readonly disabled?: boolean
   readonly 'aria-label'?: string

@@ -1,13 +1,68 @@
 import type { PlatformExecutionPolicyV1 } from '@cordisx/protocol/platform-execution-policy/v1'
 import type { SessionExecutionChoice } from '../../session-execution-review.js'
+import type { RuntimeDefaultExecutionPolicy, SessionExecutionPresetId } from '../../ui.js'
 
 const VALID_SCOPES = new Set<string>(['read-only', 'workspace-write', 'full-access', 'custom'])
 const VALID_APPROVALS = new Set<string>(['untrusted', 'on-request', 'on-failure', 'never', 'custom'])
 const VALID_REVIEWERS = new Set<string>(['user', 'auto-review', 'guardian'])
 const VALID_PROFILE_KINDS = new Set<string>(['built-in', 'custom'])
+const VALID_PRESET_IDS = new Set<string>(['read-only', 'ask', 'approve-for-me', 'full-access'])
 const UUID_NONCE_RE = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/u
 
+export const EXECUTION_POLICY_LAST_PRESET_STORAGE_KEY = 'cordisx.execution-policy.last-preset.v1'
+
+export const PLATFORM_DEFAULT_EXECUTION_POLICY: RuntimeDefaultExecutionPolicy = Object.freeze({
+  scope: 'workspace-write',
+  approval: 'on-request',
+  reviewer: 'user',
+})
+
+export interface UnifiedCodexExecutionPreset {
+  readonly id: SessionExecutionPresetId
+  readonly labelKind: Exclude<SessionExecutionChoice['labelKind'], 'custom'>
+  readonly scope: RuntimeDefaultExecutionPolicy['scope']
+  readonly approval: RuntimeDefaultExecutionPolicy['approval']
+  readonly reviewer: NonNullable<RuntimeDefaultExecutionPolicy['reviewer']>
+}
+
+export const UNIFIED_CODEX_EXECUTION_PRESETS: readonly UnifiedCodexExecutionPreset[] = Object.freeze([
+  {
+    id: 'read-only',
+    labelKind: 'read-only',
+    scope: 'read-only',
+    approval: 'on-request',
+    reviewer: 'user',
+  },
+  {
+    id: 'ask',
+    labelKind: 'ask-user',
+    scope: 'workspace-write',
+    approval: 'on-request',
+    reviewer: 'user',
+  },
+  {
+    id: 'approve-for-me',
+    labelKind: 'ask-reviewer',
+    scope: 'workspace-write',
+    approval: 'on-request',
+    reviewer: 'auto-review',
+  },
+  {
+    id: 'full-access',
+    labelKind: 'full-access',
+    scope: 'full-access',
+    approval: 'never',
+    reviewer: 'user',
+  },
+])
+
 export type ExecutionPolicyCategory = 'ask' | 'approve-for-me' | 'full-access' | 'read-only' | 'custom' | 'unobserved'
+export type ExecutionPolicySource = 'observed' | 'last-used' | 'runtime-default' | 'platform-default'
+
+type PolicyAxes = Pick<PlatformExecutionPolicyV1, 'scope' | 'approval' | 'reviewer' | 'networkAccess'> & {
+  readonly namedProfile?: boolean | undefined
+  readonly profileKind?: PlatformExecutionPolicyV1['profileKind'] | undefined
+}
 
 export interface ExecutionTriggerSummary {
   readonly category: ExecutionPolicyCategory
@@ -26,6 +81,179 @@ export interface ExecutionChoiceDisplay {
 
 export function isValidUuidNonce(value: unknown): value is string {
   return typeof value === 'string' && UUID_NONCE_RE.test(value)
+}
+
+export function isValidExecutionPresetId(value: unknown): value is SessionExecutionPresetId {
+  return typeof value === 'string' && VALID_PRESET_IDS.has(value)
+}
+
+export function isValidRuntimeDefaultPolicy(value: unknown): value is RuntimeDefaultExecutionPolicy {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return false
+  const record = value as Record<string, unknown>
+  if (typeof record.scope !== 'string' || !VALID_SCOPES.has(record.scope)) return false
+  if (typeof record.approval !== 'string' || !VALID_APPROVALS.has(record.approval)) return false
+  if (record.reviewer !== undefined && (typeof record.reviewer !== 'string' || !VALID_REVIEWERS.has(record.reviewer))) {
+    return false
+  }
+  if (record.networkAccess !== undefined && typeof record.networkAccess !== 'boolean') return false
+  return true
+}
+
+export function normalizeExecutionRuntimeId(runtimeOrProviderId: string | undefined): string | undefined {
+  const normalized = (runtimeOrProviderId ?? '').trim().toLowerCase()
+  if (!normalized) return undefined
+  if (normalized === 'codex' || normalized === 'codex-ssh' || normalized === 'openai') return 'codex'
+  if (normalized === 'claude' || normalized === 'claude-code' || normalized.startsWith('claude-code')) {
+    return 'claude-code'
+  }
+  if (normalized === 'agy' || normalized === 'antigravity' || normalized.startsWith('agy-')) return 'agy'
+  if (normalized === 'aiden' || normalized === 'acp-aiden') return 'aiden'
+  if (normalized === 'dsh' || normalized.startsWith('acp-dsh')) return 'dsh'
+  return normalized
+}
+
+export function presetToExecutionPolicy(presetId: SessionExecutionPresetId): RuntimeDefaultExecutionPolicy {
+  const found = UNIFIED_CODEX_EXECUTION_PRESETS.find(item => item.id === presetId)
+  return found
+    ? { scope: found.scope, approval: found.approval, reviewer: found.reviewer }
+    : PLATFORM_DEFAULT_EXECUTION_POLICY
+}
+
+export function policyToPresetId(policy: PolicyAxes | undefined): SessionExecutionPresetId | undefined {
+  if (!policy) return undefined
+  const category = classifyExecutionPolicySummary(policy)
+  if (
+    category === 'read-only'
+    || category === 'ask'
+    || category === 'approve-for-me'
+    || category === 'full-access'
+  ) {
+    return category
+  }
+  return undefined
+}
+
+interface StoredPresetState {
+  readonly global?: SessionExecutionPresetId
+  readonly byRuntime?: Readonly<Record<string, SessionExecutionPresetId>>
+}
+
+function defaultStorage(): Storage | undefined {
+  try {
+    return typeof globalThis.localStorage !== 'undefined' ? globalThis.localStorage : undefined
+  } catch {
+    return undefined
+  }
+}
+
+function readStoredPresetState(storage?: Storage): StoredPresetState {
+  const target = storage ?? defaultStorage()
+  if (!target) return {}
+  try {
+    const raw = target.getItem(EXECUTION_POLICY_LAST_PRESET_STORAGE_KEY)
+    if (!raw) return {}
+    const parsed = JSON.parse(raw) as unknown
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {}
+    const record = parsed as Record<string, unknown>
+    const global = isValidExecutionPresetId(record.global) ? record.global : undefined
+    const byRuntime: Record<string, SessionExecutionPresetId> = {}
+    if (record.byRuntime && typeof record.byRuntime === 'object' && !Array.isArray(record.byRuntime)) {
+      for (const [key, value] of Object.entries(record.byRuntime as Record<string, unknown>)) {
+        if (isValidExecutionPresetId(value)) byRuntime[key] = value
+      }
+    }
+    return { ...(global ? { global } : {}), byRuntime }
+  } catch {
+    return {}
+  }
+}
+
+export function readLastUsedExecutionPreset(
+  runtimeOrProviderId?: string,
+  storage?: Storage,
+): SessionExecutionPresetId | undefined {
+  const state = readStoredPresetState(storage)
+  const runtimeKey = normalizeExecutionRuntimeId(runtimeOrProviderId)
+  if (runtimeKey && state.byRuntime && isValidExecutionPresetId(state.byRuntime[runtimeKey])) {
+    return state.byRuntime[runtimeKey]
+  }
+  return state.global
+}
+
+export function writeLastUsedExecutionPreset(
+  preset: SessionExecutionPresetId,
+  runtimeOrProviderId?: string,
+  storage?: Storage,
+): void {
+  const target = storage ?? defaultStorage()
+  if (!target || !isValidExecutionPresetId(preset)) return
+  try {
+    const previous = readStoredPresetState(target)
+    const runtimeKey = normalizeExecutionRuntimeId(runtimeOrProviderId)
+    const nextByRuntime = {
+      ...(previous.byRuntime ?? {}),
+      ...(runtimeKey ? { [runtimeKey]: preset } : {}),
+    }
+    target.setItem(
+      EXECUTION_POLICY_LAST_PRESET_STORAGE_KEY,
+      JSON.stringify({ global: preset, byRuntime: nextByRuntime }),
+    )
+  } catch {
+    // Ignore restricted storage environments.
+  }
+}
+
+export function resolveEffectiveExecutionPolicy(input: {
+  readonly observedPolicy?: unknown
+  readonly selectedPreset?: SessionExecutionPresetId | undefined
+  readonly runtimeId?: string | undefined
+  readonly defaultPolicy?: RuntimeDefaultExecutionPolicy | undefined
+  readonly storage?: Storage | undefined
+}): {
+  readonly policy: PolicyAxes
+  readonly observedPolicy: PlatformExecutionPolicyV1 | undefined
+  readonly source: ExecutionPolicySource
+  readonly presetId: SessionExecutionPresetId | undefined
+} {
+  if (isValidObservedExecutionPolicy(input.observedPolicy)) {
+    return {
+      policy: input.observedPolicy,
+      observedPolicy: input.observedPolicy,
+      source: 'observed',
+      presetId: policyToPresetId(input.observedPolicy),
+    }
+  }
+  if (isValidExecutionPresetId(input.selectedPreset)) {
+    return {
+      policy: presetToExecutionPolicy(input.selectedPreset),
+      observedPolicy: undefined,
+      source: 'last-used',
+      presetId: input.selectedPreset,
+    }
+  }
+  const lastUsed = readLastUsedExecutionPreset(input.runtimeId, input.storage)
+  if (lastUsed !== undefined) {
+    return {
+      policy: presetToExecutionPolicy(lastUsed),
+      observedPolicy: undefined,
+      source: 'last-used',
+      presetId: lastUsed,
+    }
+  }
+  if (isValidRuntimeDefaultPolicy(input.defaultPolicy)) {
+    return {
+      policy: input.defaultPolicy,
+      observedPolicy: undefined,
+      source: 'runtime-default',
+      presetId: policyToPresetId(input.defaultPolicy),
+    }
+  }
+  return {
+    policy: PLATFORM_DEFAULT_EXECUTION_POLICY,
+    observedPolicy: undefined,
+    source: 'platform-default',
+    presetId: 'ask',
+  }
 }
 
 /** Validate a Host-projected PlatformExecutionPolicyV1 without fabricating missing fields. */
@@ -58,13 +286,13 @@ export function isValidObservedExecutionPolicy(value: unknown): value is Platfor
   return true
 }
 
-/** True ONLY when observed execution scope is genuinely `full-access` (never inferred from `approval: 'never'`). */
-export function isObservedFullAccess(policy: PlatformExecutionPolicyV1 | undefined): boolean {
+/** True ONLY when execution scope is genuinely `full-access` (never inferred from `approval: 'never'`). */
+export function isObservedFullAccess(policy: PolicyAxes | undefined): boolean {
   return policy?.scope === 'full-access'
 }
 
 /** True when a policy represents a real user-defined named profile rather than a built-in preset. */
-export function isCustomNamedProfile(policy: PlatformExecutionPolicyV1 | undefined): boolean {
+export function isCustomNamedProfile(policy: PolicyAxes | undefined): boolean {
   if (!policy) return false
   if (policy.profileKind === 'custom') return true
   if (policy.profileKind === 'built-in') return false
@@ -103,9 +331,9 @@ export function findCurrentExecutionChoiceId(
   return isExactExecutionChoiceMatch(current, candidate) ? candidate.id : undefined
 }
 
-/** Classify observed policy for compact display without ever conflating approval with full access. */
+/** Classify execution policy for compact display without ever conflating approval with full access. */
 export function classifyExecutionPolicySummary(
-  policy: PlatformExecutionPolicyV1 | undefined,
+  policy: PolicyAxes | undefined,
 ): ExecutionPolicyCategory {
   if (!policy) return 'unobserved'
   if (isCustomNamedProfile(policy) || policy.scope === 'custom' || policy.approval === 'custom') return 'custom'
@@ -185,19 +413,12 @@ export function executionProfileLabel(policy: PlatformExecutionPolicyV1, zh: boo
 }
 
 export function executionTriggerSummary(
-  policy: PlatformExecutionPolicyV1 | undefined,
+  policy: PolicyAxes | undefined,
   zh: boolean,
 ): ExecutionTriggerSummary {
-  const category = classifyExecutionPolicySummary(policy)
-  const fullAccess = isObservedFullAccess(policy)
-  if (category === 'unobserved') {
-    return {
-      category,
-      label: zh ? '权限未观测' : 'Permissions unobserved',
-      iconToken: 'agent.turn-control',
-      fullAccess: false,
-    }
-  }
+  const effectivePolicy = policy ?? PLATFORM_DEFAULT_EXECUTION_POLICY
+  const category = classifyExecutionPolicySummary(effectivePolicy)
+  const fullAccess = isObservedFullAccess(effectivePolicy)
   if (category === 'full-access') {
     return {
       category,
@@ -214,9 +435,9 @@ export function executionTriggerSummary(
       fullAccess: false,
     }
   }
-  if (category === 'ask') {
+  if (category === 'ask' || category === 'unobserved') {
     return {
-      category,
+      category: 'ask',
       label: zh ? '请求批准' : 'Ask for approval',
       iconToken: 'agent.turn-control',
       fullAccess: false,

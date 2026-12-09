@@ -2,6 +2,7 @@ import type { ProviderFleet } from '../providers/fleet.js'
 import type { AnyLocalRuntimeConfig, LocalCodexProviderConfig } from '../providers/contracts.js'
 import type { CordisXRuntimeModelTarget } from '../platform-contracts.js'
 import { loadHomeConfig } from '../config/home-config.js'
+import { readAllRuntimeDefaultExecutionPolicies } from '../providers/runtime-default-execution-policy.js'
 
 type Service = { readonly providerId: string; readonly title?: string }
 
@@ -12,6 +13,7 @@ export async function serviceRuntimeModelCatalog(
   remote: readonly LocalCodexProviderConfig[],
   configPath?: string,
   managedRuntime?: { readonly catalog: () => Promise<readonly Service[]> },
+  env: NodeJS.ProcessEnv = process.env,
 ) {
   const [base, ...localPages] = await Promise.all([
     providers.length
@@ -76,8 +78,17 @@ export async function serviceRuntimeModelCatalog(
       })
     }
   }
+  const runtimeDefaultPolicies = await readAllRuntimeDefaultExecutionPolicies(
+    targets.map(target => target.runtimeId),
+    env,
+  )
   return {
     ok: true as const,
-    value: { contract: 'cordisx.platform-runtime-catalog/v1' as const, schemaVersion: 1 as const, targets },
+    value: {
+      contract: 'cordisx.platform-runtime-catalog/v1' as const,
+      schemaVersion: 1 as const,
+      targets,
+      runtimeDefaultPolicies,
+    },
   }
 }

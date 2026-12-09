@@ -19,6 +19,8 @@ import {
   isObservedFullAccess,
   isValidObservedExecutionPolicy,
   isValidUuidNonce,
+  policyToPresetId,
+  writeLastUsedExecutionPreset,
 } from '../../host-ui/session-execution-policy-display.js'
 import { registerRuntimeApprovalButton, registerSessionReviewPanel } from '../../runtime-approval-review.js'
 import {
@@ -308,6 +310,10 @@ export function SessionExecutionReviewDialog(props: {
       if (signal?.aborted) return
       const review = result.status === 'applied' ? result.sessionExecutionReview : undefined
       if (review?.status === 'applied-for-next-turn') {
+        const chosenPreset = policyToPresetId(choice)
+        if (chosenPreset !== undefined) {
+          writeLastUsedExecutionPreset(chosenPreset, action.session.providerId)
+        }
         setOutcome({ kind: 'applied-for-next-turn', choice })
         void Promise.resolve(requestRef.current?.onApplied?.()).catch(() => undefined)
       } else if (review?.status === 'changed' || review?.status === 'unavailable' || review?.status === 'unconfirmed') {
