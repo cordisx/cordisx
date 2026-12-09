@@ -25,8 +25,9 @@ ID-only fallback or silent invalid-hit filtering.
 Each page is bounded to 1 MiB of platform response data, 50 hits, ten seconds,
 and eight unsettled calls per SDK client. Timeout keeps the unsettled-call slot
 occupied until that call resolves, and a late search cannot initiate detail
-reads. Source account/chat/kind, current history policy, connection readiness,
-adapter identity, and Host generation are checked before reads and disclosure.
+reads. Source account, current history policy, connection readiness,
+adapter identity, and Host generation are checked before reads and disclosure;
+conversation scope is guided by model prompts and platform permissions.
 Platform search/read scopes remain required. Errors are not empty successful
 results, and `hasMore` is not a promise of complete history.
 

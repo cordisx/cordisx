@@ -125,11 +125,14 @@ describe('scoped thread history', () => {
       vi.useRealTimers()
     }
   })
-  it('validates the source, bounds, policy and generation in the production RPC path', async () => {
+  it('validates the account, bounds, policy and generation while allowing other conversations on the same account', async () => {
     const source = { ...account, conversationId: 'oc_chat', kind: 'group' }
     const history = vi.fn(async () => ({ status: 'ok' }))
     let allowed = true, generation = 'one'
-    const access = { generation: 'one', accounts: () => [{ ref: account, state: 'ready' }], threadHistory: history }
+    const access = {
+      accounts: () => [{ ref: account, state: 'ready' }, { ref: { ...account, tenantId: 'other' }, state: 'ready' }],
+      threadHistory: history,
+    }
     const consumer = {
       agentAccess: {
         caller: () => ({ source, threadId: 'chat' }),
@@ -141,9 +144,20 @@ describe('scoped thread history', () => {
     }
     const tools = new ChannelConversationTools(() => ({ ...access, generation }) as never, consumer as never)
     expect(await tools.call('thread-history', { account, ...request }, {})).toEqual({ status: 'ok' })
-    for (const change of [{ conversationId: 'oc_other' }, { pageSize: 51 }, { startTime: '1' }]) {
+    expect(
+      await tools.call('thread-history', { account, ...request, conversationId: 'oc_other', kind: 'direct' }, {}),
+    ).toEqual({ status: 'ok' })
+    expect(history).toHaveBeenLastCalledWith(
+      account,
+      expect.objectContaining({ conversationId: 'oc_other', kind: 'direct' }),
+      expect.any(Function),
+    )
+    expect(
+      await tools.call('thread-history', { account: { ...account, tenantId: 'other' }, ...request }, {}),
+    ).toMatchObject({ status: 'rejected', code: 'CHANNEL_SOURCE_SCOPE_MISMATCH' })
+    for (const change of [{ pageSize: 51 }, { startTime: '1' }]) {
       expect(await tools.call('thread-history', { account, ...request, ...change }, {}))
-        .toMatchObject({ status: 'rejected' })
+        .toMatchObject({ status: 'rejected', code: 'INVALID_REQUEST' })
     }
     allowed = false
     expect(await tools.call('thread-history', { account, ...request }, {}))

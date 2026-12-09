@@ -15,7 +15,7 @@ export const CHANNEL_MESSAGE_CAPABILITY_INVENTORY = Object.freeze([
     capability: 'historical-resource-refetch',
     implementation: 'supported',
     reason:
-      'CLI/RPC resource-refetch/status/read verify ancestry and resource association; explicit resource-read policy and platform scopes remain required. Bounded bytes expose no local paths or platform keys.',
+      'CLI/RPC resource-refetch/status/read verify target message membership and resource association on the connected account; explicit resource-read policy and platform scopes remain required. Bounded bytes expose no local paths or platform keys.',
   },
   {
     capability: 'thread-forward',

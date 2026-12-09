@@ -64,12 +64,21 @@ describe('historical resource RPC authorization', () => {
       }, source)
     ).toThrow('CHANNEL_RESOURCE_PERMISSION_DENIED')
   })
-  it('walks only the source ancestry and passes stable caller and range', async () => {
+  it('reads attachments from non-reply-chain messages and other accessible conversations on the same account', async () => {
     const ctx = context()
     await channelHistoricalResourcesRpc({ ...input, offset: 0, length: 65536 }, account, ctx, 'resource-read')
-    expect(ctx.current.readMessage.mock.calls.map(call => call[1])).toEqual(['om_incoming', 'om_old'])
+    expect(ctx.current.readMessage.mock.calls.map(call => call[1])).toEqual(['om_old'])
     expect(ctx.current.historicalResource).toHaveBeenCalledWith(
-      source,
+      {
+        ...account,
+        conversationId: 'oc_chat',
+        kind: 'group',
+        threadId: 'oc_chat',
+        semantics: 'conversation',
+        eventId: 'om_old',
+        messageId: 'om_old',
+        actor: source.actor,
+      },
       'om_old',
       0,
       false,
@@ -79,33 +88,81 @@ describe('historical resource RPC authorization', () => {
       expect.any(AbortSignal),
       expect.any(Function),
     )
-    expect(await channelHistoricalResourcesRpc({ ...input, messageId: 'om_sibling' }, account, ctx, 'resource-refetch'))
-      .toEqual({ status: 'rejected', code: 'CHANNEL_MESSAGE_NOT_IN_REPLY_CHAIN' })
-    expect(ctx.current.historicalResource).toHaveBeenCalledTimes(1)
+    expect(
+      await channelHistoricalResourcesRpc({ ...input, messageId: 'om_sibling' }, account, ctx, 'resource-refetch'),
+    ).toEqual({ status: 'ok', resource: { state: 'not-prepared' } })
+    expect(
+      await channelHistoricalResourcesRpc(
+        { ...input, conversationId: 'oc_other', kind: 'direct', messageId: 'om_other_file' },
+        account,
+        ctx,
+        'resource-status',
+      ),
+    ).toEqual({ status: 'ok', resource: { state: 'not-prepared' } })
+    expect(ctx.current.readMessage).toHaveBeenLastCalledWith(
+      {
+        ...account,
+        conversationId: 'oc_other',
+        kind: 'direct',
+        threadId: 'oc_other',
+        semantics: 'conversation',
+        eventId: 'om_other_file',
+        messageId: 'om_other_file',
+        actor: source.actor,
+      },
+      'om_other_file',
+    )
+    expect(ctx.current.historicalResource).toHaveBeenCalledTimes(3)
   })
-  it('rejects raw keys, URLs, invalid ranges and source mismatch before SDK reads', async () => {
+  it('rejects raw keys, URLs, invalid inputs, policy denials, unready accounts and cross-account mismatches before SDK reads', async () => {
     const ctx = context()
     for (
-      const value of [{ ...input, fileKey: 'key' }, { ...input, url: 'https://example.test' }, {
-        ...input,
-        offset: 0,
-        length: 65537,
-      }, { ...input, index: -1 }]
+      const value of [
+        { ...input, fileKey: 'key' },
+        { ...input, url: 'https://example.test' },
+        { ...input, offset: 0, length: 65537 },
+        { ...input, index: -1 },
+        { ...input, conversationId: 'bad_chat' },
+        { ...input, kind: 'topic' },
+      ]
     ) {
       await expect(channelHistoricalResourcesRpc(value, account, ctx, 'resource-read')).rejects.toThrow(
         'INVALID_REQUEST',
       )
     }
     await expect(
-      channelHistoricalResourcesRpc({ ...input, conversationId: 'oc_other' }, account, ctx, 'resource-status'),
-    )
-      .rejects.toThrow('CHANNEL_SOURCE_SCOPE_MISMATCH')
+      channelHistoricalResourcesRpc(input, { ...account, tenantId: 'other' }, ctx, 'resource-status'),
+    ).rejects.toThrow('CHANNEL_SOURCE_SCOPE_MISMATCH')
+    await expect(
+      channelHistoricalResourcesRpc(input, account, {
+        ...ctx,
+        consumer: { commandAllowed: () => false, policy: () => ({ policy }) },
+      }, 'resource-status'),
+    ).rejects.toThrow('CHANNEL_POLICY_DENIED')
+    await expect(
+      channelHistoricalResourcesRpc(input, account, {
+        ...ctx,
+        consumer: {
+          commandAllowed: () => true,
+          policy: () => ({ policy: { ...policy, rules: [] } }),
+        },
+      }, 'resource-status'),
+    ).rejects.toThrow('CHANNEL_RESOURCE_PERMISSION_DENIED')
+    await expect(
+      channelHistoricalResourcesRpc(input, account, {
+        ...ctx,
+        current: { ...ctx.current, accounts: () => [{ ref: account, state: 'offline' }] },
+      }, 'resource-status'),
+    ).rejects.toThrow('CONNECTION_NOT_READY')
+    await expect(
+      channelHistoricalResourcesRpc(input, account, { ...ctx, active: () => false }, 'resource-status'),
+    ).rejects.toThrow('CHANNEL_GENERATION_CHANGED')
     expect(ctx.current.readMessage).not.toHaveBeenCalled()
   })
-  it('bounds the entire ancestry operation and does not continue after late parent resolution', async () => {
+  it('bounds the entire resource operation and does not continue after late message resolution', async () => {
     vi.useFakeTimers()
     const ctx = context()
-    let resolve!: (value: { status: 'ok'; message: { messageId: string; parentId: string } }) => void
+    let resolve!: (value: { status: 'ok'; message: { messageId: string; parentId?: string } }) => void
     ctx.current.readMessage.mockImplementationOnce(() =>
       new Promise(done => {
         resolve = done
@@ -117,7 +174,7 @@ describe('historical resource RPC authorization', () => {
       )
       await vi.advanceTimersByTimeAsync(75_001)
       expect(await result).toBe('HISTORICAL_RESOURCE_TIMEOUT')
-      resolve({ status: 'ok', message: { messageId: 'om_incoming', parentId: 'om_old' } })
+      resolve({ status: 'ok', message: { messageId: 'om_old' } })
       await vi.advanceTimersByTimeAsync(1)
       expect(ctx.current.readMessage).toHaveBeenCalledTimes(1)
       expect(ctx.current.historicalResource).not.toHaveBeenCalled()

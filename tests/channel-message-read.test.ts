@@ -123,12 +123,16 @@ describe('referenced Channel messages', () => {
     })
     expect(get).toHaveBeenCalledOnce()
   })
-  it('fences on-demand reads to the source conversation and its parent chain', async () => {
-    const readMessage = vi.fn(async (_event, id: keyof typeof rows) => ({
+  it('reads non-reply-chain messages and other accessible conversations on the same account directly', async () => {
+    const readMessage = vi.fn(async (_event, id: string) => ({
       status: 'ok' as const,
-      message: { messageId: id, ...('parent_id' in rows[id] ? { parentId: rows[id].parent_id } : {}) },
+      message: { messageId: id },
     }))
-    const access = { generation: 'one', accounts: () => [{ ref: account, state: 'ready' }], readMessage }
+    let generation = 'one'
+    const access = {
+      accounts: () => [{ ref: account, state: 'ready' }, { ref: { ...account, tenantId: 'other' }, state: 'ready' }],
+      readMessage,
+    }
     const consumer = {
       agentAccess: {
         caller: () => ({ source, threadId: 'chat' }),
@@ -137,20 +141,40 @@ describe('referenced Channel messages', () => {
       },
       taskSettings: { isBound: () => true },
     }
-    const tools = new ChannelConversationTools(() => access as never, consumer as never)
+    const tools = new ChannelConversationTools(() => ({ ...access, generation }) as never, consumer as never)
     const input = { account, conversationId: 'oc_chat', kind: 'group', messageId: 'om_root' }
     expect(await tools.call('message-get', input, {})).toMatchObject({
       status: 'ok',
       message: { messageId: 'om_root' },
     })
-    expect(readMessage.mock.calls.map(call => call[1])).toEqual(['om_current', 'om_parent', 'om_root'])
-    expect(await tools.call('message-get', { ...input, conversationId: 'oc_other' }, {})).toMatchObject({
-      status: 'rejected',
-      code: 'CHANNEL_SOURCE_SCOPE_MISMATCH',
-    })
     expect(await tools.call('message-get', { ...input, messageId: 'om_unrelated' }, {})).toMatchObject({
+      status: 'ok',
+      message: { messageId: 'om_unrelated' },
+    })
+    expect(
+      await tools.call('message-get', { ...input, conversationId: 'oc_other', kind: 'direct', messageId: 'om_dm' }, {}),
+    ).toMatchObject({
+      status: 'ok',
+      message: { messageId: 'om_dm' },
+    })
+    expect(readMessage.mock.calls.map(call => [call[0].conversationId, call[0].kind, call[1]])).toEqual([
+      ['oc_chat', 'group', 'om_root'],
+      ['oc_chat', 'group', 'om_unrelated'],
+      ['oc_other', 'direct', 'om_dm'],
+    ])
+    expect(await tools.call('message-get', { ...input, account: { ...account, tenantId: 'other' } }, {})).toMatchObject(
+      {
+        status: 'rejected',
+        code: 'CHANNEL_SOURCE_SCOPE_MISMATCH',
+      },
+    )
+    readMessage.mockImplementationOnce(async () => {
+      generation = 'two'
+      return { status: 'ok' as const, message: { messageId: 'om_root' } }
+    })
+    expect(await tools.call('message-get', input, {})).toMatchObject({
       status: 'rejected',
-      code: 'CHANNEL_MESSAGE_NOT_IN_REPLY_CHAIN',
+      code: 'CHANNEL_GENERATION_CHANGED',
     })
     tools.dispose()
   })

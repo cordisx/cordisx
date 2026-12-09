@@ -42,7 +42,26 @@ export async function channelHistoricalResourcesRpc(input: Record<string, unknow
     throw new Error('INVALID_REQUEST')
   }
   const { source, current, consumer } = context
-  if (!source || !source.messageId || !source.actor || !context.caller) throw new Error('CHANNEL_CONTEXT_UNAVAILABLE')
+  if (!source || !source.actor || !context.caller) throw new Error('CHANNEL_CONTEXT_UNAVAILABLE')
+  if (
+    typeof input.conversationId !== 'string' || !/^oc_[A-Za-z0-9_]{1,200}$/u.test(input.conversationId)
+    || input.kind !== 'direct' && input.kind !== 'group'
+    || typeof input.messageId !== 'string' || !/^om_[A-Za-z0-9_]{1,200}$/u.test(input.messageId)
+    || !Number.isInteger(input.index) || Number(input.index) < 0 || Number(input.index) > 15
+  ) {
+    throw new Error('INVALID_REQUEST')
+  }
+  const conversationId = input.conversationId
+  const kind = input.kind
+  const messageId = input.messageId
+  const range = operation === 'resource-read'
+    ? { offset: Number(input.offset), length: Number(input.length) }
+    : undefined
+  if (
+    range && (typeof input.offset !== 'number' || typeof input.length !== 'number'
+      || !Number.isSafeInteger(range.offset) || range.offset < 0
+      || !Number.isInteger(range.length) || range.length < 1 || range.length > 65536)
+  ) throw new Error('INVALID_REQUEST')
   let expired = false
   const controller = new AbortController()
   const authorize = () => {
@@ -50,7 +69,6 @@ export async function channelHistoricalResourcesRpc(input: Record<string, unknow
     if (!context.active()) throw new Error('CHANNEL_GENERATION_CHANGED')
     if (
       source.adapterId !== ref.adapterId || source.accountId !== ref.accountId || source.tenantId !== ref.tenantId
-      || source.conversationId !== input.conversationId || source.kind !== input.kind
     ) {
       throw new Error('CHANNEL_SOURCE_SCOPE_MISMATCH')
     }
@@ -66,23 +84,19 @@ export async function channelHistoricalResourcesRpc(input: Record<string, unknow
       )
     ) throw new Error('CONNECTION_NOT_READY')
   }
-  if (
-    typeof input.messageId !== 'string' || !/^om_[A-Za-z0-9_]{1,200}$/u.test(input.messageId)
-    || !Number.isInteger(input.index) || Number(input.index) < 0 || Number(input.index) > 15
-  ) {
-    throw new Error('INVALID_REQUEST')
-  }
   authorize()
-  const range = operation === 'resource-read'
-    ? { offset: Number(input.offset), length: Number(input.length) }
-    : undefined
-  if (
-    range && (typeof input.offset !== 'number' || typeof input.length !== 'number'
-      || !Number.isSafeInteger(range.offset) || range.offset < 0
-      || !Number.isInteger(range.length) || range.length < 1 || range.length > 65536)
-  ) throw new Error('INVALID_REQUEST')
   if (!current.readMessage || !current.historicalResource) {
     return { status: 'unavailable', code: 'HISTORICAL_RESOURCE_UNAVAILABLE' }
+  }
+  const targetEvent: ChannelEventRef = {
+    ...ref,
+    conversationId,
+    kind,
+    threadId: conversationId,
+    semantics: 'conversation',
+    eventId: messageId,
+    messageId,
+    actor: source.actor,
   }
   let timer: ReturnType<typeof setTimeout> | undefined
   const progress = () => {
@@ -90,31 +104,22 @@ export async function channelHistoricalResourcesRpc(input: Record<string, unknow
     timer?.refresh()
   }
   const work = async () => {
-    let candidate: string | undefined = source.messageId
-    const seen = new Set<string>()
-    for (let depth = 0; candidate && depth < 16 && !seen.has(candidate); depth += 1) {
-      seen.add(candidate)
-      const result = await current.readMessage!(source, candidate)
-      progress()
-      if (result.status !== 'ok') return result
-      if (candidate === input.messageId) {
-        const resource = await current.historicalResource!(
-          source,
-          candidate,
-          Number(input.index),
-          operation === 'resource-refetch',
-          context.caller,
-          authorize,
-          range,
-          controller.signal,
-          progress,
-        )
-        authorize()
-        return resource
-      }
-      candidate = result.message.parentId
-    }
-    return { status: 'rejected', code: 'CHANNEL_MESSAGE_NOT_IN_REPLY_CHAIN' }
+    const result = await current.readMessage!(targetEvent, messageId)
+    progress()
+    if (result.status !== 'ok') return result
+    const resource = await current.historicalResource!(
+      targetEvent,
+      messageId,
+      Number(input.index),
+      operation === 'resource-refetch',
+      context.caller,
+      authorize,
+      range,
+      controller.signal,
+      progress,
+    )
+    authorize()
+    return resource
   }
   try {
     return await Promise.race([

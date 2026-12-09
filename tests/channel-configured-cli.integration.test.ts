@@ -93,13 +93,13 @@ describe('configured Channel CLI production endpoint', () => {
       }),
       deliverySnapshot: (deliveryId: string) => receipts.get(deliveryId),
     }
-    const remoteList = vi.fn(async () => ({
+    const remoteList = vi.fn(async ({ params }: { params: { container_id: string } }) => ({
       code: 0,
       data: {
         has_more: false,
         items: [{
-          chat_id: source.conversationId,
-          message_id: 'om_previous',
+          chat_id: params.container_id,
+          message_id: params.container_id === source.conversationId ? 'om_previous' : 'om_other_history',
           sender: { id: 'ou_sender', id_type: 'open_id', sender_type: 'user', sender_name: 'Alice' },
         }],
       },
@@ -108,10 +108,10 @@ describe('configured Channel CLI production endpoint', () => {
       code: 0,
       data: {
         items: [{
-          chat_id: source.conversationId,
+          chat_id: message_id === 'om_other_msg' ? 'oc_other' : source.conversationId,
           message_id,
           ...(message_id === source.messageId ? { parent_id: 'om_parent' } : {}),
-          body: { content: '{"text":"quoted"}' },
+          body: { content: message_id === 'om_other_msg' ? '{"text":"other-chat"}' : '{"text":"quoted"}' },
           sender: { id: 'ou_sender', id_type: 'open_id', sender_type: 'user', sender_name: 'Alice' },
         }],
       },
@@ -171,8 +171,11 @@ describe('configured Channel CLI production endpoint', () => {
           params: expect.objectContaining({ start_time: '1', end_time: '2' }),
         })
         expect(remoteList).toHaveBeenCalledTimes(2)
-        await expect(command('remote-history', { ...remote, conversationId: 'oc_other' }, contextToken)).rejects
-          .toThrow('CHANNEL_SOURCE_SCOPE_MISMATCH')
+        expect(await command('remote-history', { ...remote, conversationId: 'oc_other' }, contextToken)).toMatchObject({
+          status: 'ok',
+          source: 'remote',
+          messages: [{ messageId: 'om_other_history', sender: { id: 'ou_sender', name: 'Alice' } }],
+        })
         const referenced = {
           account: ref,
           conversationId: source.conversationId,
@@ -183,8 +186,16 @@ describe('configured Channel CLI production endpoint', () => {
           status: 'ok',
           message: { messageId: 'om_parent', sender: { name: 'Alice' }, content: '{"text":"quoted"}' },
         })
-        await expect(command('message-get', { ...referenced, conversationId: 'oc_other' }, contextToken)).rejects
-          .toThrow('CHANNEL_SOURCE_SCOPE_MISMATCH')
+        expect(
+          await command(
+            'message-get',
+            { ...referenced, conversationId: 'oc_other', messageId: 'om_other_msg' },
+            contextToken,
+          ),
+        ).toMatchObject({
+          status: 'ok',
+          message: { messageId: 'om_other_msg', sender: { name: 'Alice' }, content: '{"text":"other-chat"}' },
+        })
         const ask = {
           account: ref,
           target: { id: source.conversationId, kind: source.kind },
