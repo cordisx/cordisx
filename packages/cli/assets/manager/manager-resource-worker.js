@@ -36,14 +36,24 @@ self.addEventListener('message', event => {
   event.waitUntil((async () => {
     const client = event.source && await self.clients.get(event.source.id)
     const port = event.ports[0]
-    if (!client || client.type !== 'window' || client.frameType !== 'top-level') return
+    const isLoopbackWorker = self.location.hostname === '127.0.0.1'
+      || self.location.hostname === 'localhost'
+      || self.location.hostname === '[::1]'
+    const isNested = client?.frameType === 'nested'
+    if (!client || client.type !== 'window' || (client.frameType !== 'top-level' && !(isNested && isLoopbackWorker))) {
+      return
+    }
     const location = new URL(client.url)
     if (location.origin !== self.location.origin) return
     const documentAddress = location.pathname + location.search
-    if (location.pathname !== '/' && clientsState.get(client.id)?.documentAddress !== documentAddress) {
-      // Only the Host document handler can attest to a direct Manager page. Other
-      // same-origin pages, including resource and error responses, cannot bind.
-      if (!location.pathname.startsWith('/manager/')) return
+    if (
+      (isNested || location.pathname !== '/')
+      && clientsState.get(client.id)?.documentAddress !== documentAddress
+    ) {
+      // Only the Host document handler can attest to a direct or locally framed
+      // Manager page. Other same-origin pages, including resource and error
+      // responses, cannot bind.
+      if (location.pathname !== '/' && !location.pathname.startsWith('/manager/')) return
       const shell = await fetch(documentAddress, {
         method: 'HEAD',
         credentials: 'omit',
@@ -52,6 +62,7 @@ self.addEventListener('message', event => {
         referrerPolicy: 'no-referrer',
       }).catch(() => undefined)
       if (!shell?.ok || shell.headers.get('x-cordisx-manager-document') !== '1') return
+      if (isNested && shell.headers.get('x-cordisx-manager-nested-allowed') !== '1') return
     }
     const value = event.data
     if (!value || typeof value !== 'object' || Array.isArray(value) || value.version !== 1) return

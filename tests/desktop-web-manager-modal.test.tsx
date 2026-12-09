@@ -402,4 +402,22 @@ describe('Desktop bottom-left rail entry & in-app Web Manager modal', () => {
       childDom.window.close()
     }
   })
+
+  it('matches native bottom-left rail button styling and keeps modal clear of macOS traffic lights', async () => {
+    const { readFile } = await import('node:fs/promises')
+    const [navCss, modalCss] = await Promise.all([
+      readFile('packages/cli/src/renderer/manager/manager-navigation.css', 'utf8'),
+      readFile('packages/cli/src/renderer/manager/desktop-web-manager-modal.css', 'utf8'),
+    ])
+    expect(navCss).toMatch(/\[data-cordisx-manager-rail-item\] \.cxr-trigger \{[^}]*border-radius: 8px;/s)
+    expect(navCss).toMatch(/\[data-cordisx-manager-rail-item\] \.cxr-trigger \{[^}]*background: transparent;/s)
+    expect(navCss).toMatch(/\[data-cordisx-manager-rail-item\] \.cxr-trigger \{[^}]*opacity: 1;/s)
+    expect(navCss).toMatch(
+      /\[data-cordisx-manager-rail-item\] \.cxr-trigger > \.cxr-trigger-mark \{[^}]*width: 28px;[^}]*height: 28px;/s,
+    )
+    expect(modalCss).toMatch(/\.cxr-web-modal-backdrop \{[^}]*padding: 52px 24px 24px;/s)
+    expect(modalCss).toMatch(
+      /\.cxr-web-modal-dialog \{[^}]*height: min\(900px, calc\(100vh - 76px\)\);[^}]*max-height: calc\(100vh - 76px\);/s,
+    )
+  })
 })

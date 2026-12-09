@@ -4,7 +4,7 @@
   z-index: 2147483500;
   display: grid;
   place-items: center;
-  padding: 24px;
+  padding: 52px 24px 24px;
   background: rgb(0 0 0 / 56%);
   backdrop-filter: blur(3px);
   -webkit-app-region: no-drag;
@@ -15,7 +15,8 @@
   display: flex;
   flex-direction: column;
   width: min(1380px, calc(100vw - 48px));
-  height: min(900px, calc(100vh - 48px));
+  height: min(900px, calc(100vh - 76px));
+  max-height: calc(100vh - 76px);
   overflow: hidden;
   border: 1px solid var(--cx-border, rgb(255 255 255 / 12%));
   border-radius: 14px;
@@ -261,12 +262,13 @@
 
 @media (max-width: 760px) {
   .cxr-web-modal-backdrop {
-    padding: 10px;
+    padding: 48px 10px 10px;
   }
 
   .cxr-web-modal-dialog {
     width: calc(100vw - 20px);
-    height: calc(100vh - 20px);
+    height: calc(100vh - 58px);
+    max-height: calc(100vh - 58px);
     border-radius: 12px;
   }
 

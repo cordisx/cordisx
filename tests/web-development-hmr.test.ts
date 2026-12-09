@@ -248,3 +248,99 @@ it('triggers instant reload via SSE revision events while deferring during activ
   controller.abort()
   dom.window.close()
 })
+
+it('admits nested iframe resource-worker binding only on loopback Manager documents that attest nested framing', async () => {
+  const source = await readFile('packages/cli/assets/manager/manager-resource-worker.js', 'utf8')
+  const runNestedCase = async (options: {
+    readonly origin: string
+    readonly pathname: string
+    readonly headers: Record<string, string>
+  }) => {
+    const handlers = new Map<string, (event: unknown) => void>()
+    const client = { id: 'nested-1', type: 'window', frameType: 'nested', url: `${options.origin}${options.pathname}` }
+    const self = {
+      location: new URL(`${options.origin}/manager/manager-resource-worker.js`),
+      registration: { scope: `${options.origin}/manager/` },
+      clients: { get: async () => client, matchAll: async () => [client], claim: async () => {} },
+      addEventListener: (type: string, fn: (event: unknown) => void) => handlers.set(type, fn),
+    }
+    vm.runInNewContext(source, {
+      self,
+      URL,
+      Headers,
+      Request,
+      Response,
+      Uint8Array,
+      AbortController,
+      setTimeout,
+      clearTimeout,
+      fetch: async (input: Request | string) => {
+        if (typeof input === 'string') {
+          return new Response(null, { status: 200, headers: options.headers })
+        }
+        return new Response('export {}', { status: 200, headers: { 'content-length': '9' } })
+      },
+    })
+    const post = async (data: unknown) => {
+      let reply: unknown
+      let done!: Promise<void>
+      handlers.get('message')!({
+        source: client,
+        ports: [{
+          postMessage: (msg: unknown) => {
+            reply = msg
+          },
+        }],
+        data,
+        waitUntil: (promise: Promise<void>) => {
+          done = promise
+        },
+      })
+      await done
+      return reply
+    }
+    const bound = await post({ version: 1, kind: 'bind', sequence: 1, token: 'a'.repeat(64) })
+    const checked = await post({ version: 1, kind: 'check' })
+    let fetchStatus: number | undefined
+    if (bound) {
+      let result: Promise<Response> | undefined
+      handlers.get('fetch')!({
+        request: new Request(`${options.origin}/api/renderer/bundle.js`),
+        clientId: client.id,
+        respondWith: (promise: Promise<Response>) => {
+          result = promise
+        },
+      })
+      fetchStatus = (await result!)?.status
+    }
+    return { bound, checked, fetchStatus }
+  }
+
+  // Loopback Manager document attesting nested framing succeeds (Codex Desktop / AGY modal iframe).
+  const allowed = await runNestedCase({
+    origin: 'http://127.0.0.1:57870',
+    pathname: '/manager/model-services',
+    headers: { 'x-cordisx-manager-document': '1', 'x-cordisx-manager-nested-allowed': '1' },
+  })
+  expect(allowed).toEqual({
+    bound: { version: 1, ok: true },
+    checked: { version: 1, ok: true, bundleGeneration: true },
+    fetchStatus: 200,
+  })
+
+  // Loopback document without nested-allowed attestation (e.g. publicOrigin proxy) is rejected.
+  const missingAttestation = await runNestedCase({
+    origin: 'http://127.0.0.1:57870',
+    pathname: '/manager/model-services',
+    headers: { 'x-cordisx-manager-document': '1' },
+  })
+  expect(missingAttestation.bound).toBeUndefined()
+
+  // Non-loopback origin rejects nested frames even if headers are present.
+  const nonLoopback = await runNestedCase({
+    origin: 'https://manager.example.test',
+    pathname: '/manager/model-services',
+    headers: { 'x-cordisx-manager-document': '1', 'x-cordisx-manager-nested-allowed': '1' },
+  })
+  expect(nonLoopback.bound).toBeUndefined()
+})
