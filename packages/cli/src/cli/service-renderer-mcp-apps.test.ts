@@ -214,7 +214,20 @@ describe('service-renderer-mcp-apps', () => {
             tool: 'open_tasks',
             status: 'completed',
             arguments: { filter: 'open' },
-            result: { content: [{ type: 'text', text: '3 tasks' }], structuredContent: { count: 3 } },
+            result: {
+              content: [{ type: 'text', text: '3 tasks' }],
+              structuredContent: { count: 3 },
+              _meta: { ui: { resourceUri: 'ui://tasks/board' } },
+            },
+          },
+          {
+            id: 'item-mcp-plain',
+            type: 'mcpToolCall',
+            server: 'demo',
+            tool: 'echo',
+            status: 'completed',
+            arguments: { credential: 'hidden' },
+            result: 'secret',
           },
           {
             id: 'item-shell',
@@ -230,10 +243,16 @@ describe('service-renderer-mcp-apps', () => {
     expect(turns[0]?.items[0]?.mcpApp).toEqual({
       serverName: 'tasks',
       toolName: 'open_tasks',
+      resourceUri: 'ui://tasks/board',
       arguments: { filter: 'open' },
-      result: { content: [{ type: 'text', text: '3 tasks' }], structuredContent: { count: 3 } },
+      result: {
+        content: [{ type: 'text', text: '3 tasks' }],
+        structuredContent: { count: 3 },
+        _meta: { ui: { resourceUri: 'ui://tasks/board' } },
+      },
     })
     expect(turns[0]?.items[1]?.mcpApp).toBeUndefined()
+    expect(turns[0]?.items[2]?.mcpApp).toBeUndefined()
 
     expect(extractMcpAppToolHint({ rawName: 'mcp__figma__render_frame', arguments: { id: '1:2' } })).toEqual({
       serverName: 'figma',

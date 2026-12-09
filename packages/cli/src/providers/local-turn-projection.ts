@@ -1,5 +1,26 @@
 import type { CordisXTaskContentItem, CordisXTurnProjection } from '../contracts.js'
-import { extractMcpAppToolHint } from '../platform-mcp-apps.js'
+import { extractMcpAppToolHint, isValidMcpAppResourceUri } from '../platform-mcp-apps.js'
+
+function extractExplicitMcpAppResourceUri(item: Record<string, unknown>): string | undefined {
+  const fromMeta = (meta: unknown): string | undefined => {
+    if (meta === null || typeof meta !== 'object' || Array.isArray(meta)) return undefined
+    const record = meta as Record<string, unknown>
+    const ui = record.ui
+    if (ui !== null && typeof ui === 'object' && !Array.isArray(ui)) {
+      const uri = (ui as Record<string, unknown>).resourceUri
+      if (isValidMcpAppResourceUri(uri)) return uri
+    }
+    if (isValidMcpAppResourceUri(record['ui/resourceUri'])) return record['ui/resourceUri']
+    return undefined
+  }
+  if (isValidMcpAppResourceUri(item.resourceUri)) return item.resourceUri
+  const itemMetaUri = fromMeta(item._meta)
+  if (itemMetaUri) return itemMetaUri
+  if (item.result !== null && typeof item.result === 'object' && !Array.isArray(item.result)) {
+    return fromMeta((item.result as Record<string, unknown>)._meta)
+  }
+  return undefined
+}
 function string(value: unknown): string | undefined {
   return typeof value === 'string' && value.length > 0 ? value : undefined
 }
@@ -143,10 +164,12 @@ export function projectItem(value: unknown, fallback: number): CordisXTaskConten
         typeof item.status === 'string' && ['inProgress', 'completed', 'failed', 'declined'].includes(item.status)
           ? item.status
           : undefined
-      const mcpApp = item.type === 'mcpToolCall'
+      const explicitResourceUri = item.type === 'mcpToolCall' ? extractExplicitMcpAppResourceUri(item) : undefined
+      const mcpApp = explicitResourceUri
         ? extractMcpAppToolHint({
           serverName: item.server,
           toolName: item.tool,
+          resourceUri: explicitResourceUri,
           arguments: item.arguments,
           result: item.result,
         })
