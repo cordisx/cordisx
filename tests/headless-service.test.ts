@@ -507,7 +507,7 @@ describe('headless service lifecycle', () => {
       expect(service.approvals.list('thread')[0]).toMatchObject({ state: 'resolved', source: 'web' })
     } finally {
       await service.close()
-      await rm(root, { recursive: true, force: true })
+      await rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 })
     }
   })
   it.each([true, false])('blocks replacement after a failed backend close with Channel enabled: %s', async enabled => {
