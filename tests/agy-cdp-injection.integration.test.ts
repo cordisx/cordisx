@@ -198,10 +198,14 @@ describe('AGY Electron CDP Injection (Headless Chrome Hub Fixture)', () => {
       })
 
       const pageTarget = await waitFor(async () => {
-        const res = await fetch(`http://127.0.0.1:${debugPort}/json/list`)
-        if (!res.ok) return undefined
-        const list = (await res.json()) as CdpTarget[]
-        return list.find(t => t.type === 'page' && t.url?.startsWith(hubOrigin) && t.webSocketDebuggerUrl)
+        try {
+          const res = await fetch(`http://127.0.0.1:${debugPort}/json/list`)
+          if (!res.ok) return undefined
+          const list = (await res.json()) as CdpTarget[]
+          return list.find(t => t.type === 'page' && t.url?.startsWith(hubOrigin) && t.webSocketDebuggerUrl)
+        } catch {
+          return undefined
+        }
       })
 
       // 5. Attach `startAgyCdpInjection`!
