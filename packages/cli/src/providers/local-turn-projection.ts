@@ -1,4 +1,10 @@
 import type { CordisXTaskContentItem, CordisXTurnProjection } from '../contracts.js'
+import {
+  buildTimingFields,
+  extractNormalizedUsage,
+  extractRecordTiming,
+  TurnTimingTracker,
+} from '../local-history/transcript-telemetry.js'
 import { extractMcpAppToolHint, isValidMcpAppResourceUri } from '../platform-mcp-apps.js'
 import { formatToolCallText } from './tool-call-projection.js'
 
@@ -114,6 +120,7 @@ function toolState(value: unknown): Activity['state'] {
 export function projectItem(value: unknown, fallback: number): CordisXTaskContentItem {
   const item = object(value)
   const id = string(item?.id) ?? `unknown-${fallback}`
+  const timing = extractRecordTiming(item)
   switch (item?.type) {
     case 'userMessage': {
       const text = textFromUserInput(item.content)
@@ -140,20 +147,26 @@ export function projectItem(value: unknown, fallback: number): CordisXTaskConten
           }
           : {}),
         ...(images ? { attachmentSummary: { images } } : {}),
+        ...timing,
       }
     }
     case 'agentMessage':
-      return { id, kind: 'assistant-message', ...(typeof item.text === 'string' ? { text: item.text } : {}) }
+      return {
+        id,
+        kind: 'assistant-message',
+        ...(typeof item.text === 'string' ? { text: item.text } : {}),
+        ...timing,
+      }
     case 'reasoning': {
       const parts = [
         ...(Array.isArray(item.summary) ? item.summary : []),
         ...(Array.isArray(item.content) ? item.content : []),
       ]
         .filter((entry): entry is string => typeof entry === 'string')
-      return { id, kind: 'reasoning', ...(parts.length === 0 ? {} : { text: parts.join('\n') }) }
+      return { id, kind: 'reasoning', ...(parts.length === 0 ? {} : { text: parts.join('\n') }), ...timing }
     }
     case 'contextCompaction':
-      return { id, kind: 'unknown', activity: activity('compaction', 'unknown') }
+      return { id, kind: 'unknown', activity: activity('compaction', 'unknown'), ...timing }
     case 'mcpToolCall':
     case 'dynamicToolCall':
     case 'fileChange':
@@ -202,6 +215,7 @@ export function projectItem(value: unknown, fallback: number): CordisXTaskConten
         text: detailText ?? [name, state].filter(Boolean).join(' · '),
         activity: { ...activity('tool', toolState(state)), name },
         ...(mcpApp ? { mcpApp } : {}),
+        ...timing,
       }
     }
     case 'commandExecution': {
@@ -236,10 +250,11 @@ export function projectItem(value: unknown, fallback: number): CordisXTaskConten
             : {}),
         },
         ...(detailText !== undefined ? { text: detailText } : {}),
+        ...timing,
       }
     }
     default:
-      return { id, kind: 'unknown' }
+      return { id, kind: 'unknown', ...timing }
   }
 }
 
@@ -259,7 +274,7 @@ export function projectTurns(
         if (existing < 0) items.push({ id: itemId, kind: 'assistant-message', text: partial })
         else if (
           items[existing]?.kind === 'assistant-message' && partial.startsWith(items[existing]?.text ?? '')
-        ) items[existing] = { id: itemId, kind: 'assistant-message', text: partial }
+        ) items[existing] = { ...items[existing]!, id: itemId, kind: 'assistant-message', text: partial }
       }
     }
     if (state === 'failed' && object(turn?.error)) {
@@ -274,6 +289,25 @@ export function projectTurns(
         ...(code ? { text: code } : {}),
       })
     }
-    return { id, state, items }
+    const explicitTiming = extractRecordTiming(turn)
+    const itemTracker = new TurnTimingTracker()
+    for (const item of items) {
+      itemTracker.record(item.startedAt)
+      itemTracker.record(item.completedAt)
+    }
+    const derivedTiming = itemTracker.finalize()
+    const timing = buildTimingFields(
+      explicitTiming.startedAt ?? derivedTiming.startedAt,
+      explicitTiming.completedAt ?? derivedTiming.completedAt,
+      explicitTiming.durationMs ?? derivedTiming.durationMs,
+    )
+    const usage = extractNormalizedUsage(turn?.usage ?? turn?.tokenUsage ?? turn?.token_usage)
+    return {
+      id,
+      state,
+      items,
+      ...timing,
+      ...(usage ? { usage } : {}),
+    }
   })
 }

@@ -286,6 +286,23 @@ export interface CordisXSessionSummary {
   readonly updatedAt?: string
 }
 
+export interface CordisXTokenUsage {
+  /** Total input tokens for this turn (normalized across providers to include cachedInputTokens + cacheCreationTokens). */
+  readonly inputTokens?: number
+  /** Total output tokens for this turn (normalized across providers to include reasoningTokens when present). */
+  readonly outputTokens?: number
+  /** Cache-read subset of inputTokens (0 <= cachedInputTokens <= inputTokens). */
+  readonly cachedInputTokens?: number
+  /** Cache-write/creation subset of inputTokens. */
+  readonly cacheCreationTokens?: number
+  /** Reasoning/thinking subset of outputTokens. */
+  readonly reasoningTokens?: number
+  /** Total tokens (inputTokens + outputTokens, or provider-reported total). */
+  readonly totalTokens?: number
+  /** Model context window size in tokens when reported by the runtime. */
+  readonly contextWindow?: number
+}
+
 export interface CordisXTaskContentItem {
   readonly activity?: import('@cordisx/protocol/platform-history-activity/v1').PlatformHistoryActivityV1
   readonly attachmentSummary?: import('@cordisx/protocol/platform-history-activity/v1').PlatformImageAttachmentSummaryV1
@@ -299,12 +316,26 @@ export interface CordisXTaskContentItem {
   readonly id: string
   readonly kind: 'user-message' | 'assistant-message' | 'reasoning' | 'tool' | 'unknown'
   readonly text?: string
+  /** Optional ISO-8601 start timestamp for this item (e.g. tool call invocation or message creation). */
+  readonly startedAt?: string
+  /** Optional ISO-8601 completion timestamp for this item (e.g. tool call output arrival). */
+  readonly completedAt?: string
+  /** Optional measured duration in non-negative finite milliseconds. */
+  readonly durationMs?: number
 }
 
 export interface CordisXTurnProjection {
   readonly id: string
   readonly state: 'in-progress' | 'completed' | 'interrupted' | 'failed' | 'unknown'
   readonly items: readonly CordisXTaskContentItem[]
+  /** Optional ISO-8601 start timestamp for this turn. */
+  readonly startedAt?: string
+  /** Optional ISO-8601 completion timestamp for this turn. */
+  readonly completedAt?: string
+  /** Optional measured turn duration in non-negative finite milliseconds. */
+  readonly durationMs?: number
+  /** Optional measured token usage aggregated for this turn. */
+  readonly usage?: CordisXTokenUsage
 }
 
 export interface CordisXSessionProjection extends CordisXSessionSummary {

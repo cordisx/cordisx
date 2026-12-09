@@ -1,157 +1,68 @@
-import { readdir, readFile } from 'node:fs/promises'
-import path from 'node:path'
-import type { CordisXTaskContentItem, CordisXTurnProjection } from '../platform-contracts.js'
+import type { CordisXTaskContentItem, CordisXTokenUsage, CordisXTurnProjection } from '../platform-contracts.js'
 import { extractMcpAppToolHint } from '../platform-mcp-apps.js'
 import { appendToolCallOutput, formatToolCallText } from '../providers/tool-call-projection.js'
 import { type JsonLineWithOffsets, scanJsonLinesBackward } from './jsonl-tail-scanner.js'
+import { readAidenSessionTail } from './transcript-aiden-parser.js'
+import {
+  type Activity,
+  type AnchoredTurn,
+  asObj,
+  asStr,
+  DEFAULT_MAX_SERIALIZED_BYTES,
+  DEFAULT_TURN_LIMIT,
+  fitAnchoredTurnsToBudget,
+  makeCompactionActivity,
+  makeToolActivity,
+  MAX_TURN_LIMIT,
+  parseBeforeCursorIndex,
+  parseBeforeCursorOffset,
+} from './transcript-parser-common.js'
+import {
+  buildTimingFields,
+  type ClaudeToolResultTiming,
+  CodexTokenDeltaTracker,
+  extractAntigravityUsage,
+  extractClaudeMessageUsage,
+  extractClaudeToolResults,
+  extractFastCodexToolOutputTiming,
+  extractRecordTiming,
+  mergeClaudeMessageUsage,
+  normalizeIsoTimestamp,
+  TokenUsageAccumulator,
+  TurnTimingTracker,
+} from './transcript-telemetry.js'
 import type { LocalTranscriptFormat, TailReadOptions, TailReadResult } from './types.js'
 
-const DEFAULT_TURN_LIMIT = 30
-const MAX_TURN_LIMIT = 100
-const DEFAULT_MAX_SERIALIZED_BYTES = 340 * 1024
-const MAX_SINGLE_ITEM_CHARS = 48 * 1024
-const MAX_ITEMS_PER_TURN = 64
 const MAX_TRANSCRIPT_TOOL_ARGS_CHARS = 12 * 1024
 const MAX_TRANSCRIPT_TOOL_OUTPUT_CHARS = 8 * 1024
 const MAX_CODEX_TOOL_OUTPUT_LINE_BYTES = 256 * 1024
-const TRUNCATION_NOTICE = '\n\n… [单条消息较长，已截断展示]'
 
-type Activity = NonNullable<CordisXTaskContentItem['activity']>
+export { parseBeforeCursorIndex, parseBeforeCursorOffset, readAidenSessionTail }
 
-interface AnchoredTurn {
-  readonly turn: CordisXTurnProjection
-  readonly startOffset: number
-}
-
-function asObj(v: unknown): Record<string, unknown> | undefined {
-  return v !== null && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, unknown>) : undefined
-}
-
-function asStr(v: unknown): string | undefined {
-  return typeof v === 'string' && v.length > 0 ? v : undefined
-}
-
-function clampItemText(text: string, maxChars = MAX_SINGLE_ITEM_CHARS): string {
-  if (text.length <= maxChars) return text
-  return text.slice(0, maxChars) + TRUNCATION_NOTICE
-}
-
-function makeToolActivity(name: string, state: Activity['state'] = 'completed'): Activity {
-  const safeName = /^[a-zA-Z0-9_.:-]{1,128}(?: \/ [a-zA-Z0-9_.:-]{1,128})?$/u.test(name)
-    ? name
-    : name.replace(/[^a-zA-Z0-9_.:-]/gu, '_').slice(0, 128) || 'tool'
-  return {
-    contract: 'cordisx.platform-history-activity/v1',
-    schemaVersion: 1,
-    kind: 'tool',
-    state,
-    name: safeName,
-  }
-}
-
-function makeCompactionActivity(): Activity {
-  return {
-    contract: 'cordisx.platform-history-activity/v1',
-    schemaVersion: 1,
-    kind: 'compaction',
-    state: 'completed',
-  }
-}
-
-export function parseBeforeCursorOffset(cursor: string | undefined): number | undefined {
-  if (!cursor) return undefined
-  const match = /^v1:(\d+)$/u.exec(cursor.trim())
-  if (!match) return undefined
-  const value = Number(match[1])
-  return Number.isSafeInteger(value) && value >= 0 ? value : undefined
-}
-
-export function parseBeforeCursorIndex(cursor: string | undefined): number | undefined {
-  if (!cursor) return undefined
-  const match = /^v1:turn:(\d+)$/u.exec(cursor.trim())
-  if (!match) return undefined
-  const value = Number(match[1])
-  return Number.isSafeInteger(value) && value >= 0 ? value : undefined
-}
-
-function sanitizeTurn(turn: CordisXTurnProjection): CordisXTurnProjection {
-  const cappedItems = turn.items.slice(0, MAX_ITEMS_PER_TURN).map(item => ({
-    ...item,
-    ...(item.text !== undefined ? { text: clampItemText(item.text) } : {}),
-  }))
-  return { ...turn, items: cappedItems }
-}
-
-function fitAnchoredTurnsToBudget(
-  anchored: readonly AnchoredTurn[],
-  limit: number,
-  hasOlderBeforeWindow: boolean,
-  maxBytes: number,
-): {
-  readonly turns: readonly CordisXTurnProjection[]
-  readonly hasOlderTurns: boolean
-  readonly nextBeforeCursor?: string
-} {
-  if (anchored.length === 0) {
-    return { turns: [], hasOlderTurns: false }
-  }
-  const windowSlice = anchored.length > limit ? anchored.slice(anchored.length - limit) : anchored
-  let hasOlder = hasOlderBeforeWindow || anchored.length > limit
-
-  const selected: AnchoredTurn[] = []
-  let usedBytes = 2
-  for (let i = windowSlice.length - 1; i >= 0; i -= 1) {
-    const candidate = windowSlice[i]!
-    const sanitized = sanitizeTurn(candidate.turn)
-    const entryBytes = Buffer.byteLength(JSON.stringify(sanitized)) + 2
-    if (selected.length > 0 && usedBytes + entryBytes > maxBytes) {
-      hasOlder = true
-      break
-    }
-    if (selected.length === 0 && entryBytes > maxBytes) {
-      // Even a single massive turn must fit inside the Host 512 KB RPC envelope.
-      const aggressiveItems = sanitized.items.slice(0, 16).map(item => ({
-        ...item,
-        ...(item.text !== undefined ? { text: clampItemText(item.text, 12 * 1024) } : {}),
-      }))
-      selected.push({ startOffset: candidate.startOffset, turn: { ...sanitized, items: aggressiveItems } })
-      if (i > 0) hasOlder = true
-      break
-    }
-    selected.push({ startOffset: candidate.startOffset, turn: sanitized })
-    usedBytes += entryBytes
-  }
-
-  selected.reverse()
-  const oldestIncluded = selected[0]
-  const nextBeforeCursor = hasOlder && oldestIncluded && oldestIncluded.startOffset > 0
-    ? `v1:${oldestIncluded.startOffset}`
-    : undefined
-  return {
-    turns: selected.map(item => item.turn),
-    hasOlderTurns: Boolean(nextBeforeCursor),
-    ...(nextBeforeCursor ? { nextBeforeCursor } : {}),
-  }
-}
-
-const CODEX_SKIP_MARKERS = [
+const CODEX_ALWAYS_SKIP_MARKERS = [
   Buffer.from('"world_state"'),
   Buffer.from('"additional_tools"'),
-  Buffer.from('"token_count"'),
 ]
 
-const CODEX_LARGE_OUTPUT_MARKERS = [
+const CODEX_TOOL_OUTPUT_MARKERS = [
   Buffer.from('"custom_tool_call_output"'),
   Buffer.from('"function_call_output"'),
 ]
 
-function shouldSkipLargeCodexLine(buf: Buffer): boolean {
-  if (buf.length < 8192) return false
-  if (CODEX_SKIP_MARKERS.some(marker => buf.includes(marker))) return true
-  if (buf.length >= MAX_CODEX_TOOL_OUTPUT_LINE_BYTES) {
-    return CODEX_LARGE_OUTPUT_MARKERS.some(marker => buf.includes(marker))
+function createCodexRawLineSkipper(skippedToolOutputTimes: Map<string, string>): (buf: Buffer) => boolean {
+  return buf => {
+    if (buf.length < 8192) return false
+    if (CODEX_ALWAYS_SKIP_MARKERS.some(marker => buf.includes(marker))) return true
+    if (
+      buf.length >= MAX_CODEX_TOOL_OUTPUT_LINE_BYTES
+      && CODEX_TOOL_OUTPUT_MARKERS.some(marker => buf.includes(marker))
+    ) {
+      const timing = extractFastCodexToolOutputTiming(buf)
+      if (timing) skippedToolOutputTimes.set(timing.callId, timing.timestamp)
+      return true
+    }
+    return false
   }
-  return false
 }
 
 const CODEX_INJECTED_USER_PREFIXES = [
@@ -213,6 +124,7 @@ export async function readCodexRolloutTail(filePath: string, options: TailReadOp
   const maxBytes = options.maxSerializedBytes ?? DEFAULT_MAX_SERIALIZED_BYTES
 
   const collected: JsonLineWithOffsets[] = []
+  const skippedToolOutputTimes = new Map<string, string>()
   let taskStartedSeen = 0
   let fallbackUserMessagesSeen = 0
   let detectedModelId: string | undefined
@@ -220,7 +132,7 @@ export async function readCodexRolloutTail(filePath: string, options: TailReadOp
 
   const scan = await scanJsonLinesBackward(filePath, {
     ...(beforeOffset !== undefined ? { beforeOffset } : {}),
-    shouldSkipRawLine: shouldSkipLargeCodexLine,
+    shouldSkipRawLine: createCodexRawLineSkipper(skippedToolOutputTimes),
     onRecord(entry) {
       const { record } = entry
       const type = record.type
@@ -261,11 +173,14 @@ export async function readCodexRolloutTail(filePath: string, options: TailReadOp
     seenItemIds: Set<string>
     seenUserTexts: Set<string>
     seenAssistantTexts: Set<string>
+    timing: TurnTimingTracker
+    usage: TokenUsageAccumulator
   }
 
   const turns: WorkingCodexTurn[] = []
   const turnsById = new Map<string, WorkingCodexTurn>()
   const toolItemsByCallId = new Map<string, { turn: WorkingCodexTurn; itemIndex: number; rawName: string }>()
+  const tokenTracker = new CodexTokenDeltaTracker()
   let currentTurn: WorkingCodexTurn | undefined
 
   const ensureTurn = (turnId: string | undefined, offset: number): WorkingCodexTurn => {
@@ -283,6 +198,8 @@ export async function readCodexRolloutTail(filePath: string, options: TailReadOp
       seenItemIds: new Set(),
       seenUserTexts: new Set(),
       seenAssistantTexts: new Set(),
+      timing: new TurnTimingTracker(),
+      usage: new TokenUsageAccumulator(),
     }
     turns.push(created)
     turnsById.set(id, created)
@@ -294,47 +211,82 @@ export async function readCodexRolloutTail(filePath: string, options: TailReadOp
     const type = record.type
     const payload = asObj(record.payload)
     if (!payload) continue
+    const recordTs = normalizeIsoTimestamp(record.timestamp)
 
     if (type === 'event_msg') {
       const pt = payload.type
       const turnId = asStr(payload.turn_id) ?? asStr(payload.root_turn_id)
-      if (pt === 'task_started') {
+      if (pt === 'token_count') {
+        const delta = tokenTracker.consume(payload)
+        const target = turnId ? ensureTurn(turnId, startOffset) : currentTurn
+        if (delta && target) {
+          target.usage.add(delta)
+          target.timing.record(recordTs)
+        }
+      } else if (pt === 'task_started') {
         const t = ensureTurn(turnId ?? `turn-${startOffset}`, startOffset)
         t.state = 'in-progress'
+        t.timing.record(recordTs)
       } else if (pt === 'task_complete') {
         const t = ensureTurn(turnId, startOffset)
         t.state = 'completed'
+        t.timing.record(recordTs)
         const lastMsg = asStr(payload.last_agent_message)
         if (lastMsg && !t.items.some(i => i.kind === 'assistant-message')) {
-          t.items.push({ id: `${t.id}-final`, kind: 'assistant-message', text: lastMsg })
+          t.items.push({
+            id: `${t.id}-final`,
+            kind: 'assistant-message',
+            text: lastMsg,
+            ...(recordTs ? { startedAt: recordTs } : {}),
+          })
           t.seenAssistantTexts.add(lastMsg.trim())
         }
       } else if (pt === 'turn_aborted') {
         const t = ensureTurn(turnId, startOffset)
         t.state = 'interrupted'
+        t.timing.record(recordTs)
       } else if (pt === 'context_compacted' || pt === 'compacted') {
         const t = ensureTurn(turnId, startOffset)
-        t.items.push({ id: `compact-${startOffset}`, kind: 'unknown', activity: makeCompactionActivity() })
+        t.timing.record(recordTs)
+        t.items.push({
+          id: `compact-${startOffset}`,
+          kind: 'unknown',
+          activity: makeCompactionActivity(),
+          ...(recordTs ? { startedAt: recordTs } : {}),
+        })
       } else if (pt === 'user_message' && typeof payload.message === 'string' && payload.message.trim()) {
         const t = currentTurn && currentTurn.items.length === 0
           ? currentTurn
           : ensureTurn(turnId ?? `turn-${startOffset}`, startOffset)
+        t.timing.record(recordTs)
         const text = payload.message
         if (!t.seenUserTexts.has(text.trim())) {
           t.seenUserTexts.add(text.trim())
-          t.items.push({ id: `user-${startOffset}`, kind: 'user-message', text })
+          t.items.push({
+            id: `user-${startOffset}`,
+            kind: 'user-message',
+            text,
+            ...(recordTs ? { startedAt: recordTs } : {}),
+          })
         }
       } else if (pt === 'agent_message' && typeof payload.message === 'string' && payload.message.trim()) {
         const t = ensureTurn(turnId, startOffset)
+        t.timing.record(recordTs)
         const text = payload.message
         if (!t.seenAssistantTexts.has(text.trim())) {
           t.seenAssistantTexts.add(text.trim())
-          t.items.push({ id: `agent-${startOffset}`, kind: 'assistant-message', text })
+          t.items.push({
+            id: `agent-${startOffset}`,
+            kind: 'assistant-message',
+            text,
+            ...(recordTs ? { startedAt: recordTs } : {}),
+          })
         }
       } else if (pt === 'item_completed') {
         const item = asObj(payload.item)
         if (!item) continue
         const t = ensureTurn(turnId, startOffset)
+        t.timing.record(recordTs)
         const itemId = asStr(item.id) ?? `item-${startOffset}`
         if (item.type === 'UserMessage') {
           const text = extractCodexContentText(item.content)
@@ -346,6 +298,7 @@ export async function readCodexRolloutTail(filePath: string, options: TailReadOp
               id: itemId,
               kind: 'user-message',
               text,
+              ...(recordTs ? { startedAt: recordTs } : {}),
               ...(clientId && /^[A-Za-z0-9._:-]{1,160}$/u.test(clientId)
                 ? {
                   inputAssociation: {
@@ -362,7 +315,12 @@ export async function readCodexRolloutTail(filePath: string, options: TailReadOp
           if (text && !t.seenItemIds.has(itemId) && !t.seenAssistantTexts.has(text.trim())) {
             t.seenItemIds.add(itemId)
             t.seenAssistantTexts.add(text.trim())
-            t.items.push({ id: itemId, kind: 'assistant-message', text })
+            t.items.push({
+              id: itemId,
+              kind: 'assistant-message',
+              text,
+              ...(recordTs ? { startedAt: recordTs } : {}),
+            })
           }
         }
       }
@@ -384,32 +342,51 @@ export async function readCodexRolloutTail(filePath: string, options: TailReadOp
             : currentTurn && !currentTurn.items.some(i => i.kind === 'assistant-message')
             ? currentTurn
             : ensureTurn(`turn-${startOffset}`, startOffset)
+          t.timing.record(recordTs)
           if (!t.seenItemIds.has(itemId) && !t.seenUserTexts.has(text.trim())) {
             t.seenItemIds.add(itemId)
             t.seenUserTexts.add(text.trim())
-            t.items.push({ id: itemId, kind: 'user-message', text })
+            t.items.push({
+              id: itemId,
+              kind: 'user-message',
+              text,
+              ...(recordTs ? { startedAt: recordTs } : {}),
+            })
           }
         } else if (role === 'assistant') {
           const text = extractCodexContentText(payload.content)
           if (!text) continue
           const t = ensureTurn(metaTurnId, startOffset)
+          t.timing.record(recordTs)
           if (!t.seenItemIds.has(itemId) && !t.seenAssistantTexts.has(text.trim())) {
             t.seenItemIds.add(itemId)
             t.seenAssistantTexts.add(text.trim())
-            t.items.push({ id: itemId, kind: 'assistant-message', text })
+            t.items.push({
+              id: itemId,
+              kind: 'assistant-message',
+              text,
+              ...(recordTs ? { startedAt: recordTs } : {}),
+            })
           }
         }
       } else if (pt === 'reasoning') {
         const summaryText = extractCodexContentText(payload.summary)
         if (!summaryText) continue
         const t = ensureTurn(metaTurnId, startOffset)
+        t.timing.record(recordTs)
         const itemId = asStr(payload.id) ?? `rs-${startOffset}`
         if (!t.seenItemIds.has(itemId)) {
           t.seenItemIds.add(itemId)
-          t.items.push({ id: itemId, kind: 'reasoning', text: summaryText })
+          t.items.push({
+            id: itemId,
+            kind: 'reasoning',
+            text: summaryText,
+            ...(recordTs ? { startedAt: recordTs } : {}),
+          })
         }
       } else if (pt === 'function_call' || pt === 'custom_tool_call') {
         const t = ensureTurn(metaTurnId, startOffset)
+        t.timing.record(recordTs)
         const callId = asStr(payload.call_id)
         const itemId = asStr(payload.id) ?? callId ?? `tool-${startOffset}`
         if (!t.seenItemIds.has(itemId)) {
@@ -434,13 +411,17 @@ export async function readCodexRolloutTail(filePath: string, options: TailReadOp
             arguments: rawArgs,
             maxArgsChars: MAX_TRANSCRIPT_TOOL_ARGS_CHARS,
           })
+          const skippedCompletedAt = callId ? skippedToolOutputTimes.get(callId) : undefined
+          if (skippedCompletedAt) t.timing.record(skippedCompletedAt)
+          const timingFields = buildTimingFields(recordTs, skippedCompletedAt)
           const itemIndex = t.items.length
           t.items.push({
             id: itemId,
             kind: 'tool',
             text: detailText ?? rawName,
-            activity: makeToolActivity(rawName, state),
+            activity: makeToolActivity(rawName, skippedCompletedAt && state === 'in-progress' ? 'completed' : state),
             ...(mcpApp ? { mcpApp } : {}),
+            ...timingFields,
           })
           if (callId) {
             toolItemsByCallId.set(callId, { turn: t, itemIndex, rawName })
@@ -448,19 +429,29 @@ export async function readCodexRolloutTail(filePath: string, options: TailReadOp
         }
       } else if (pt === 'function_call_output' || pt === 'custom_tool_call_output') {
         const callId = asStr(payload.call_id)
-        if (!callId) continue
-        const linked = toolItemsByCallId.get(callId)
-        if (!linked) continue
-        const existing = linked.turn.items[linked.itemIndex]
-        if (!existing) continue
-        const updatedText = appendToolCallOutput(
-          existing.text,
-          linked.rawName,
-          payload.output,
-          MAX_TRANSCRIPT_TOOL_OUTPUT_CHARS,
-        )
-        if (updatedText !== undefined && updatedText !== existing.text) {
-          linked.turn.items[linked.itemIndex] = { ...existing, text: updatedText }
+        const linked = callId ? toolItemsByCallId.get(callId) : undefined
+        if (linked) {
+          const existing = linked.turn.items[linked.itemIndex]
+          if (existing) {
+            const updatedText = appendToolCallOutput(
+              existing.text,
+              linked.rawName,
+              payload.output,
+              MAX_TRANSCRIPT_TOOL_OUTPUT_CHARS,
+            )
+            const updatedTiming = recordTs ? buildTimingFields(existing.startedAt, recordTs) : {}
+            if (recordTs) linked.turn.timing.record(recordTs)
+            linked.turn.items[linked.itemIndex] = {
+              ...existing,
+              ...(updatedText !== undefined ? { text: updatedText } : {}),
+              ...updatedTiming,
+              ...(recordTs && existing.activity?.state === 'in-progress'
+                ? { activity: { ...existing.activity, state: 'completed' } }
+                : {}),
+            }
+          }
+        } else if (currentTurn && recordTs) {
+          currentTurn.timing.record(recordTs)
         }
       }
     }
@@ -468,10 +459,20 @@ export async function readCodexRolloutTail(filePath: string, options: TailReadOp
 
   const nonEmptyAnchored: AnchoredTurn[] = turns
     .filter(t => t.items.length > 0)
-    .map(t => ({
-      startOffset: t.startOffset,
-      turn: { id: t.id, state: t.state, items: t.items },
-    }))
+    .map(t => {
+      const timing = t.timing.finalize()
+      const usage = t.usage.finalize()
+      return {
+        startOffset: t.startOffset,
+        turn: {
+          id: t.id,
+          state: t.state,
+          items: t.items,
+          ...timing,
+          ...(usage ? { usage } : {}),
+        },
+      }
+    })
 
   const fitted = fitAnchoredTurnsToBudget(
     nonEmptyAnchored,
@@ -536,47 +537,72 @@ export async function readAntigravityTranscriptTail(
 
   collected.reverse()
 
-  const anchored: AnchoredTurn[] = []
-  let current: {
+  interface WorkingAgyTurn {
     id: string
     startOffset: number
     state: CordisXTurnProjection['state']
     items: CordisXTaskContentItem[]
-  } | undefined
+    timing: TurnTimingTracker
+    usage: TokenUsageAccumulator
+  }
+
+  const workingTurns: WorkingAgyTurn[] = []
+  let current: WorkingAgyTurn | undefined
   let detectedTitle: string | undefined
+
+  const startAgyTurn = (id: string, startOffset: number): WorkingAgyTurn => {
+    const turn: WorkingAgyTurn = {
+      id,
+      startOffset,
+      state: 'completed',
+      items: [],
+      timing: new TurnTimingTracker(),
+      usage: new TokenUsageAccumulator(),
+    }
+    workingTurns.push(turn)
+    current = turn
+    return turn
+  }
 
   for (const { record, startOffset } of collected) {
     const stepType = asStr(record.type)
     const stepIdx = typeof record.step_index === 'number' ? record.step_index : startOffset
+    const stepTs = normalizeIsoTimestamp(record.created_at ?? record.timestamp)
     if (stepType === 'USER_INPUT') {
       const text = cleanAntigravityUserContent(asStr(record.content) ?? '')
       if (!text) continue
       if (!detectedTitle) detectedTitle = text.split('\n')[0]?.slice(0, 100)
-      current = {
-        id: `agy-turn-${stepIdx}`,
-        startOffset,
-        state: 'completed',
-        items: [{ id: `agy-user-${stepIdx}`, kind: 'user-message', text }],
-      }
-      anchored.push({ startOffset, turn: current })
+      const turn = startAgyTurn(`agy-turn-${stepIdx}`, startOffset)
+      turn.timing.record(stepTs)
+      turn.items.push({
+        id: `agy-user-${stepIdx}`,
+        kind: 'user-message',
+        text,
+        ...(stepTs ? { startedAt: stepTs } : {}),
+      })
     } else if (stepType === 'SYSTEM_MESSAGE' && userTurnsSeen === 0 && !current) {
       const text = cleanAntigravitySystemFallback(asStr(record.content) ?? '')
       if (!text) continue
-      current = {
-        id: `agy-turn-${stepIdx}`,
-        startOffset,
-        state: 'completed',
-        items: [{ id: `agy-sys-${stepIdx}`, kind: 'user-message', text }],
-      }
-      anchored.push({ startOffset, turn: current })
+      const turn = startAgyTurn(`agy-turn-${stepIdx}`, startOffset)
+      turn.timing.record(stepTs)
+      turn.items.push({
+        id: `agy-sys-${stepIdx}`,
+        kind: 'user-message',
+        text,
+        ...(stepTs ? { startedAt: stepTs } : {}),
+      })
     } else if (stepType === 'PLANNER_RESPONSE') {
-      if (!current) {
-        current = { id: `agy-turn-${stepIdx}`, startOffset, state: 'completed', items: [] }
-        anchored.push({ startOffset, turn: current })
-      }
+      const turn = current ?? startAgyTurn(`agy-turn-${stepIdx}`, startOffset)
+      turn.timing.record(stepTs)
+      turn.usage.add(extractAntigravityUsage(record))
       const thinking = asStr(record.thinking)
       if (thinking) {
-        current.items.push({ id: `agy-think-${stepIdx}`, kind: 'reasoning', text: thinking })
+        turn.items.push({
+          id: `agy-think-${stepIdx}`,
+          kind: 'reasoning',
+          text: thinking,
+          ...(stepTs ? { startedAt: stepTs } : {}),
+        })
       }
       if (Array.isArray(record.tool_calls)) {
         record.tool_calls.forEach((tc, idx) => {
@@ -595,31 +621,60 @@ export async function readAntigravityTranscriptTail(
             maxArgsChars: MAX_TRANSCRIPT_TOOL_ARGS_CHARS,
             maxOutputChars: MAX_TRANSCRIPT_TOOL_OUTPUT_CHARS,
           })
-          current!.items.push({
+          const tcTiming = extractRecordTiming(tcObj, stepTs)
+          turn.timing.record(tcTiming.completedAt)
+          turn.items.push({
             id: `agy-tool-${stepIdx}-${idx}`,
             kind: 'tool',
             text: detailText ?? name,
             activity: makeToolActivity(name, 'completed'),
             ...(mcpApp ? { mcpApp } : {}),
+            ...tcTiming,
           })
         })
       }
       const content = asStr(record.content)
       if (content && content.trim()) {
-        current.items.push({ id: `agy-msg-${stepIdx}`, kind: 'assistant-message', text: content })
+        turn.items.push({
+          id: `agy-msg-${stepIdx}`,
+          kind: 'assistant-message',
+          text: content,
+          ...(stepTs ? { startedAt: stepTs } : {}),
+        })
       }
       if (record.status && record.status !== 'DONE') {
-        current.state = 'in-progress'
+        turn.state = 'in-progress'
       }
     } else if (stepType === 'ERROR_MESSAGE' && current) {
+      current.timing.record(stepTs)
       const errText = asStr(record.error) ?? asStr(record.content)
       if (errText) {
-        current.items.push({ id: `agy-err-${stepIdx}`, kind: 'assistant-message', text: `⚠️ ${errText}` })
+        current.items.push({
+          id: `agy-err-${stepIdx}`,
+          kind: 'assistant-message',
+          text: `⚠️ ${errText}`,
+          ...(stepTs ? { startedAt: stepTs } : {}),
+        })
       }
     }
   }
 
-  const nonEmpty = anchored.filter(a => a.turn.items.length > 0)
+  const nonEmpty: AnchoredTurn[] = workingTurns
+    .filter(t => t.items.length > 0)
+    .map(t => {
+      const timing = t.timing.finalize()
+      const usage = t.usage.finalize()
+      return {
+        startOffset: t.startOffset,
+        turn: {
+          id: t.id,
+          state: t.state,
+          items: t.items,
+          ...timing,
+          ...(usage ? { usage } : {}),
+        },
+      }
+    })
   const fitted = fitAnchoredTurnsToBudget(nonEmpty, limit, !scan.reachedBeginning, maxBytes)
   return {
     ...fitted,
@@ -661,7 +716,7 @@ interface ClaudeToolResultBlock {
   readonly isError: boolean
 }
 
-function extractClaudeToolResults(record: Record<string, unknown>): readonly ClaudeToolResultBlock[] {
+function extractClaudeToolResultBlocks(record: Record<string, unknown>): readonly ClaudeToolResultBlock[] {
   if (record.type !== 'user' || record.isSidechain === true) return []
   const message = asObj(record.message)
   if (!message || !Array.isArray(message.content)) return []
@@ -685,6 +740,7 @@ export async function readClaudeTranscriptTail(
   const maxBytes = options.maxSerializedBytes ?? DEFAULT_MAX_SERIALIZED_BYTES
 
   const collected: JsonLineWithOffsets[] = []
+  const toolResults = new Map<string, ClaudeToolResultTiming>()
   let userTurnsSeen = 0
   let detectedModelId: string | undefined
   let detectedCwd: string | undefined
@@ -708,11 +764,15 @@ export async function readClaudeTranscriptTail(
         if (!detectedModelId && typeof msg?.model === 'string') detectedModelId = msg.model
         collected.push(entry)
       } else if (type === 'user') {
+        const resTimings = extractClaudeToolResults(record)
+        for (const res of resTimings) {
+          if (!toolResults.has(res.toolUseId)) toolResults.set(res.toolUseId, res)
+        }
         if (extractClaudeUserText(record)) {
           collected.push(entry)
           userTurnsSeen += 1
           if (userTurnsSeen >= limit + 1) return 'stop'
-        } else if (extractClaudeToolResults(record).length > 0) {
+        } else if (resTimings.length > 0) {
           collected.push(entry)
         }
       }
@@ -721,23 +781,42 @@ export async function readClaudeTranscriptTail(
   })
 
   collected.reverse()
-  const anchored: AnchoredTurn[] = []
-  let current: {
+  interface WorkingClaudeTurn {
     id: string
     startOffset: number
     state: CordisXTurnProjection['state']
     items: CordisXTaskContentItem[]
-  } | undefined
+    timing: TurnTimingTracker
+    usageByMessageId: Map<string, CordisXTokenUsage>
+  }
+
+  const workingTurns: WorkingClaudeTurn[] = []
+  let current: WorkingClaudeTurn | undefined
   const claudeToolItemsById = new Map<
     string,
-    { turn: NonNullable<typeof current>; itemIndex: number; rawName: string }
+    { turn: WorkingClaudeTurn; itemIndex: number; rawName: string }
   >()
+
+  const startClaudeTurn = (id: string, startOffset: number): WorkingClaudeTurn => {
+    const turn: WorkingClaudeTurn = {
+      id,
+      startOffset,
+      state: 'completed',
+      items: [],
+      timing: new TurnTimingTracker(),
+      usageByMessageId: new Map(),
+    }
+    workingTurns.push(turn)
+    current = turn
+    return turn
+  }
 
   for (const { record, startOffset } of collected) {
     const uuid = asStr(record.uuid) ?? String(startOffset)
+    const recordTs = normalizeIsoTimestamp(record.timestamp)
     if (record.type === 'user') {
-      const toolResults = extractClaudeToolResults(record)
-      for (const result of toolResults) {
+      const resultBlocks = extractClaudeToolResultBlocks(record)
+      for (const result of resultBlocks) {
         const linked = claudeToolItemsById.get(result.toolUseId)
         if (!linked) continue
         const existing = linked.turn.items[linked.itemIndex]
@@ -748,194 +827,105 @@ export async function readClaudeTranscriptTail(
           result.content,
           MAX_TRANSCRIPT_TOOL_OUTPUT_CHARS,
         )
+        const updatedTiming = recordTs ? buildTimingFields(existing.startedAt, recordTs) : {}
+        if (recordTs) linked.turn.timing.record(recordTs)
         linked.turn.items[linked.itemIndex] = {
           ...existing,
           ...(updatedText !== undefined ? { text: updatedText } : {}),
+          ...updatedTiming,
           ...(result.isError ? { activity: makeToolActivity(linked.rawName, 'failed') } : {}),
         }
       }
       const text = extractClaudeUserText(record)
       if (!text) continue
-      current = {
-        id: `claude-turn-${uuid}`,
-        startOffset,
-        state: 'completed',
-        items: [{ id: `claude-user-${uuid}`, kind: 'user-message', text }],
-      }
-      anchored.push({ startOffset, turn: current })
+      const turn = startClaudeTurn(`claude-turn-${uuid}`, startOffset)
+      turn.timing.record(recordTs)
+      turn.items.push({
+        id: `claude-user-${uuid}`,
+        kind: 'user-message',
+        text,
+        ...(recordTs ? { startedAt: recordTs } : {}),
+      })
     } else if (record.type === 'assistant') {
-      if (!current) {
-        current = { id: `claude-turn-${uuid}`, startOffset, state: 'completed', items: [] }
-        anchored.push({ startOffset, turn: current })
-      }
+      const turn = current ?? startClaudeTurn(`claude-turn-${uuid}`, startOffset)
+      turn.timing.record(recordTs)
       const msg = asObj(record.message)
+      const msgUsage = extractClaudeMessageUsage(msg?.usage)
+      if (msgUsage) {
+        const msgKey = asStr(msg?.id) ?? uuid
+        const prev = turn.usageByMessageId.get(msgKey)
+        turn.usageByMessageId.set(msgKey, prev ? mergeClaudeMessageUsage(prev, msgUsage) : msgUsage)
+      }
       const content = msg?.content
       if (Array.isArray(content)) {
         content.forEach((part, idx) => {
           const block = asObj(part)
           if (!block) return
           if (block.type === 'thinking' && typeof block.thinking === 'string' && block.thinking.trim()) {
-            current!.items.push({ id: `claude-think-${uuid}-${idx}`, kind: 'reasoning', text: block.thinking })
+            turn.items.push({
+              id: `claude-think-${uuid}-${idx}`,
+              kind: 'reasoning',
+              text: block.thinking,
+              ...(recordTs ? { startedAt: recordTs } : {}),
+            })
           } else if (block.type === 'tool_use') {
             const name = asStr(block.name) ?? 'tool'
-            const toolId = asStr(block.id) ?? `claude-tool-${uuid}-${idx}`
+            const blockId = asStr(block.id)
+            const toolId = blockId ?? `claude-tool-${uuid}-${idx}`
             const mcpApp = extractMcpAppToolHint({ rawName: name, arguments: block.input })
             const detailText = formatToolCallText({
               arguments: block.input,
               maxArgsChars: MAX_TRANSCRIPT_TOOL_ARGS_CHARS,
             })
-            const itemIndex = current!.items.length
-            current!.items.push({
+            const res = blockId ? toolResults.get(blockId) : undefined
+            const toolTiming = buildTimingFields(recordTs, res?.completedAt)
+            if (res?.completedAt) turn.timing.record(res.completedAt)
+            const itemIndex = turn.items.length
+            turn.items.push({
               id: toolId,
               kind: 'tool',
               text: detailText ?? name,
-              activity: makeToolActivity(name, 'completed'),
+              activity: makeToolActivity(name, res?.isError ? 'failed' : 'completed'),
               ...(mcpApp ? { mcpApp } : {}),
+              ...toolTiming,
             })
-            claudeToolItemsById.set(toolId, { turn: current!, itemIndex, rawName: name })
+            claudeToolItemsById.set(toolId, { turn, itemIndex, rawName: name })
           } else if (block.type === 'text' && typeof block.text === 'string' && block.text.trim()) {
-            current!.items.push({ id: `claude-msg-${uuid}-${idx}`, kind: 'assistant-message', text: block.text })
+            turn.items.push({
+              id: `claude-msg-${uuid}-${idx}`,
+              kind: 'assistant-message',
+              text: block.text,
+              ...(recordTs ? { startedAt: recordTs } : {}),
+            })
           }
         })
       }
     }
   }
 
-  const nonEmpty = anchored.filter(a => a.turn.items.length > 0)
+  const nonEmpty: AnchoredTurn[] = workingTurns
+    .filter(t => t.items.length > 0)
+    .map(t => {
+      const usageAcc = new TokenUsageAccumulator()
+      for (const entry of t.usageByMessageId.values()) usageAcc.add(entry)
+      const timing = t.timing.finalize()
+      const usage = usageAcc.finalize()
+      return {
+        startOffset: t.startOffset,
+        turn: {
+          id: t.id,
+          state: t.state,
+          items: t.items,
+          ...timing,
+          ...(usage ? { usage } : {}),
+        },
+      }
+    })
   const fitted = fitAnchoredTurnsToBudget(nonEmpty, limit, !scan.reachedBeginning, maxBytes)
   return {
     ...fitted,
     ...(detectedModelId ? { detectedModelId } : {}),
     ...(detectedCwd ? { detectedCwd } : {}),
-    ...(detectedTitle ? { detectedTitle } : {}),
-  }
-}
-
-export async function readAidenSessionTail(
-  dirOrFilePath: string,
-  options: TailReadOptions = {},
-): Promise<TailReadResult> {
-  const limit = Math.max(1, Math.min(MAX_TURN_LIMIT, options.limit ?? DEFAULT_TURN_LIMIT))
-  const allTurns: CordisXTurnProjection[] = []
-  let detectedModelId: string | undefined
-  let detectedTitle: string | undefined
-
-  const promptsPath = dirOrFilePath.endsWith('.json') ? dirOrFilePath : path.join(dirOrFilePath, 'prompts.json')
-  try {
-    const raw = JSON.parse(await readFile(promptsPath, 'utf8')) as unknown
-    const groups = Array.isArray(raw) ? raw : []
-    for (const group of groups) {
-      const g = asObj(group)
-      if (!detectedModelId && typeof g?.model_name === 'string') detectedModelId = g.model_name
-      const prompts = Array.isArray(g?.prompts) ? g.prompts : []
-      let current: { id: string; state: CordisXTurnProjection['state']; items: CordisXTaskContentItem[] } | undefined
-      const aidenToolItemsById = new Map<
-        string,
-        { turn: NonNullable<typeof current>; itemIndex: number; rawName: string }
-      >()
-      for (const p of prompts) {
-        const msg = asObj(p)
-        const role = asStr(msg?.role)
-        const id = asStr(msg?.id) ?? `aiden-${allTurns.length}`
-        const content = (asStr(msg?.content) ?? '').replace(/<system-reminder>[\s\S]*?<\/system-reminder>/gu, '').trim()
-        if (role === 'human' || role === 'user') {
-          if (!content) continue
-          if (!detectedTitle) detectedTitle = content.split('\n')[0]?.slice(0, 100)
-          current = {
-            id: `aiden-turn-${id}`,
-            state: 'completed',
-            items: [{ id: `aiden-user-${id}`, kind: 'user-message', text: content }],
-          }
-          allTurns.push(current)
-        } else if (role === 'ai' || role === 'assistant') {
-          const toolCalls = Array.isArray(msg?.tool_calls) ? msg.tool_calls : []
-          const structuredToolCalls = toolCalls
-            .map(entry => asObj(entry))
-            .filter((entry): entry is Record<string, unknown> => entry !== undefined)
-          if (!content && structuredToolCalls.length === 0) continue
-          if (!current) {
-            current = { id: `aiden-turn-${id}`, state: 'completed', items: [] }
-            allTurns.push(current)
-          }
-          structuredToolCalls.forEach((tc, idx) => {
-            const fn = asObj(tc.function)
-            const name = asStr(tc.name) ?? asStr(fn?.name) ?? 'tool'
-            const callId = asStr(tc.id) ?? asStr(tc.call_id) ?? `aiden-tool-${id}-${idx}`
-            const detailText = formatToolCallText({
-              arguments: tc.arguments ?? tc.args ?? tc.input ?? fn?.arguments,
-              output: tc.output ?? tc.result,
-              maxArgsChars: MAX_TRANSCRIPT_TOOL_ARGS_CHARS,
-              maxOutputChars: MAX_TRANSCRIPT_TOOL_OUTPUT_CHARS,
-            })
-            const itemIndex = current!.items.length
-            current!.items.push({
-              id: callId,
-              kind: 'tool',
-              text: detailText ?? name,
-              activity: makeToolActivity(name, 'completed'),
-            })
-            aidenToolItemsById.set(callId, { turn: current!, itemIndex, rawName: name })
-          })
-          if (content) {
-            current.items.push({ id: `aiden-ai-${id}`, kind: 'assistant-message', text: content })
-          }
-        } else if (role === 'tool') {
-          const callId = asStr(msg?.tool_call_id) ?? asStr(msg?.call_id)
-          const linked = callId ? aidenToolItemsById.get(callId) : undefined
-          if (linked) {
-            const existing = linked.turn.items[linked.itemIndex]
-            if (existing) {
-              const updatedText = appendToolCallOutput(
-                existing.text,
-                linked.rawName,
-                msg?.output ?? msg?.content,
-                MAX_TRANSCRIPT_TOOL_OUTPUT_CHARS,
-              )
-              if (updatedText !== undefined && updatedText !== existing.text) {
-                linked.turn.items[linked.itemIndex] = { ...existing, text: updatedText }
-              }
-            }
-          }
-        }
-      }
-    }
-  } catch {
-    // Fall back to Aiden task-*.json directory if prompts.json is absent.
-    try {
-      const files = (await readdir(dirOrFilePath)).filter(name => /^task-\d+\.json$/u.test(name)).sort()
-      for (const file of files) {
-        const task = asObj(JSON.parse(await readFile(path.join(dirOrFilePath, file), 'utf8')))
-        if (!task) continue
-        const subject = asStr(task.subject)
-        const desc = asStr(task.description)
-        if (!subject && !desc) continue
-        if (!detectedTitle && subject) detectedTitle = subject
-        const id = asStr(task.id) ?? file
-        allTurns.push({
-          id: `aiden-task-${id}`,
-          state: task.status === 'in_progress' ? 'in-progress' : 'completed',
-          items: [
-            ...(subject ? [{ id: `aiden-subj-${id}`, kind: 'user-message' as const, text: subject }] : []),
-            ...(desc ? [{ id: `aiden-desc-${id}`, kind: 'assistant-message' as const, text: desc }] : []),
-          ],
-        })
-      }
-    } catch {
-      // Empty / unreadable Aiden task directory.
-    }
-  }
-
-  const endIdx = parseBeforeCursorIndex(options.beforeCursor) ?? allTurns.length
-  const clampedEnd = Math.max(0, Math.min(allTurns.length, endIdx))
-  const startIdx = Math.max(0, clampedEnd - limit)
-  const slice = allTurns.slice(startIdx, clampedEnd).map(sanitizeTurn)
-  const hasOlderTurns = startIdx > 0
-  return {
-    turns: slice,
-    hasOlderTurns,
-    ...(hasOlderTurns ? { nextBeforeCursor: `v1:turn:${startIdx}` } : {}),
-    totalTurnCount: allTurns.length,
-    ...(detectedModelId ? { detectedModelId } : {}),
     ...(detectedTitle ? { detectedTitle } : {}),
   }
 }
