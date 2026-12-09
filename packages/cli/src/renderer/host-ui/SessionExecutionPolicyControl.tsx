@@ -15,9 +15,6 @@ import { HostMenuSurface } from './HostMenu.js'
 import {
   executionApprovalLabel,
   executionChoiceDisplay,
-  executionNetworkLabel,
-  executionProfileLabel,
-  executionReviewerLabel,
   executionScopeLabel,
   executionTriggerSummary,
   isValidUuidNonce,
@@ -42,11 +39,6 @@ export const SESSION_EXECUTION_POLICY_CONTROL_STYLES = `
 .cxr-exec-policy-pop-head{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:8px}
 .cxr-exec-policy-pop-title{font-size:12.5px;font-weight:650;color:var(--cx-text)}
 .cxr-exec-policy-pop-badge{padding:1px 7px;border:1px solid var(--cx-border);border-radius:999px;font-size:11px;font-weight:600;color:var(--cx-muted);white-space:nowrap}
-.cxr-exec-policy-axes{display:grid;gap:4px;margin:0 0 8px;padding:7px 9px;border:1px solid var(--cx-border);border-radius:8px;background:var(--cx-surface);font-size:12px}
-.cxr-exec-policy-axis{display:flex;align-items:baseline;justify-content:space-between;gap:10px;min-width:0}
-.cxr-exec-policy-axis dt{color:var(--cx-muted);flex:none}
-.cxr-exec-policy-axis dd{margin:0;font-weight:600;text-align:end;overflow-wrap:anywhere}
-.cxr-exec-policy-axis dd[data-full-access="true"]{color:var(--cx-warning,#e7b75b)}
 .cxr-exec-policy-action-wrap{display:grid;gap:6px;margin:8px 0}
 .cxr-exec-policy-action{appearance:none;display:inline-flex;width:100%;min-height:32px;align-items:center;justify-content:center;gap:6px;padding:6px 10px;border:1px solid var(--cx-border);border-radius:8px;background:var(--cx-surface);color:var(--cx-text);font:inherit;font-size:12px;font-weight:600;line-height:1.3;cursor:pointer;touch-action:manipulation;transition:background-color 120ms ease,border-color 120ms ease}
 .cxr-exec-policy-action:hover:not(:disabled){background:var(--cx-hover);border-color:color-mix(in srgb,var(--cx-text) 24%,var(--cx-border))}
@@ -233,7 +225,6 @@ export function SessionExecutionPolicyControl({
     ?? `${zh ? '执行范围' : 'Execution scope'}: ${executionScopeLabel(effective.policy.scope, zh)} · ${
       zh ? '审批策略' : 'Approval policy'
     }: ${executionApprovalLabel(effective.policy.approval, zh)}${canRequestHostReview ? '' : ` (${badgeText})`}`
-  const profileLabel = validPolicy ? executionProfileLabel(validPolicy, zh) : undefined
 
   const handleSelectPreset = (presetId: SessionExecutionPresetId) => {
     if (disabled || !canSelectPreset) return
@@ -427,36 +418,6 @@ export function SessionExecutionPolicyControl({
         {validPolicy
           ? (
             <>
-              <dl className="cxr-exec-policy-axes">
-                <div className="cxr-exec-policy-axis">
-                  <dt>{zh ? '执行范围' : 'Execution scope'}</dt>
-                  <dd data-full-access={summary.fullAccess ? 'true' : undefined}>
-                    {executionScopeLabel(validPolicy.scope, zh)}
-                  </dd>
-                </div>
-                <div className="cxr-exec-policy-axis">
-                  <dt>{zh ? '审批策略' : 'Approval policy'}</dt>
-                  <dd>{executionApprovalLabel(validPolicy.approval, zh)}</dd>
-                </div>
-                <div className="cxr-exec-policy-axis">
-                  <dt>{zh ? '审批方式' : 'Approval reviewer'}</dt>
-                  <dd>
-                    {validPolicy.reviewer !== undefined
-                      ? executionReviewerLabel(validPolicy.reviewer, zh)
-                      : (zh ? '未观测' : 'Unobserved')}
-                  </dd>
-                </div>
-                <div className="cxr-exec-policy-axis">
-                  <dt>{zh ? '网络策略（当前观测）' : 'Network policy (observed)'}</dt>
-                  <dd>{executionNetworkLabel(validPolicy.networkAccess, zh)}</dd>
-                </div>
-                {profileLabel !== undefined && (
-                  <div className="cxr-exec-policy-axis">
-                    <dt>{zh ? '配置文件' : 'Profile'}</dt>
-                    <dd>{profileLabel}</dd>
-                  </div>
-                )}
-              </dl>
               {canRequestHostReview && (
                 <div className="cxr-exec-policy-action-wrap">
                   <button
@@ -475,79 +436,58 @@ export function SessionExecutionPolicyControl({
           )
           : (
             <>
-              {canSelectPreset
-                ? (
-                  <div className="cxr-exec-policy-presets" role="none">
-                    {UNIFIED_CODEX_EXECUTION_PRESETS.map(preset => {
-                      const display = executionChoiceDisplay(
-                        {
-                          id: preset.id,
-                          labelKind: preset.labelKind,
-                          scope: preset.scope,
-                          approval: preset.approval,
-                          reviewer: preset.reviewer,
-                        },
-                        zh,
-                      )
-                      const isChecked = effective.presetId === preset.id
-                      return (
-                        <button
-                          key={preset.id}
-                          type="button"
-                          role="menuitemradio"
-                          aria-checked={isChecked}
-                          data-preset-id={preset.id}
-                          data-elevated={display.elevated ? 'true' : undefined}
-                          data-menu-initial={isChecked ? 'true' : undefined}
-                          className="cxr-exec-policy-preset"
-                          disabled={disabled}
-                          onClick={() => handleSelectPreset(preset.id)}
-                        >
-                          <HostIcon token={display.iconToken} className="cxr-exec-policy-preset-icon" size={15} />
-                          <span className="cxr-exec-policy-preset-body">
-                            <span className="cxr-exec-policy-preset-title">{display.title}</span>
-                            <span className="cxr-exec-policy-preset-desc">{display.description}</span>
-                          </span>
-                          <span className="cxr-exec-policy-preset-check" aria-hidden="true">
-                            {isChecked
-                              ? (
-                                <svg width="14" height="14" viewBox="0 0 16 16" fill="none">
-                                  <path
-                                    d="M3.25 8.5L6.5 11.5L12.75 4.75"
-                                    stroke="currentColor"
-                                    strokeWidth="1.7"
-                                    strokeLinecap="round"
-                                    strokeLinejoin="round"
-                                  />
-                                </svg>
-                              )
-                              : null}
-                          </span>
-                        </button>
-                      )
-                    })}
-                  </div>
-                )
-                : (
-                  <dl className="cxr-exec-policy-axes">
-                    <div className="cxr-exec-policy-axis">
-                      <dt>{zh ? '执行范围' : 'Execution scope'}</dt>
-                      <dd data-full-access={summary.fullAccess ? 'true' : undefined}>
-                        {executionScopeLabel(effective.policy.scope, zh)}
-                      </dd>
-                    </div>
-                    <div className="cxr-exec-policy-axis">
-                      <dt>{zh ? '审批策略' : 'Approval policy'}</dt>
-                      <dd>{executionApprovalLabel(effective.policy.approval, zh)}</dd>
-                    </div>
-                    {effective.policy.reviewer !== undefined && (
-                      <div className="cxr-exec-policy-axis">
-                        <dt>{zh ? '审批方式' : 'Approval reviewer'}</dt>
-                        <dd>{executionReviewerLabel(effective.policy.reviewer, zh)}</dd>
-                      </div>
-                    )}
-                  </dl>
-                )}
+              {canSelectPreset && (
+                <div className="cxr-exec-policy-presets" role="none">
+                  {UNIFIED_CODEX_EXECUTION_PRESETS.map(preset => {
+                    const display = executionChoiceDisplay(
+                      {
+                        id: preset.id,
+                        labelKind: preset.labelKind,
+                        scope: preset.scope,
+                        approval: preset.approval,
+                        reviewer: preset.reviewer,
+                      },
+                      zh,
+                    )
+                    const isChecked = effective.presetId === preset.id
+                    return (
+                      <button
+                        key={preset.id}
+                        type="button"
+                        role="menuitemradio"
+                        aria-checked={isChecked}
+                        data-preset-id={preset.id}
+                        data-elevated={display.elevated ? 'true' : undefined}
+                        data-menu-initial={isChecked ? 'true' : undefined}
+                        className="cxr-exec-policy-preset"
+                        disabled={disabled}
+                        onClick={() => handleSelectPreset(preset.id)}
+                      >
+                        <HostIcon token={display.iconToken} className="cxr-exec-policy-preset-icon" size={15} />
+                        <span className="cxr-exec-policy-preset-body">
+                          <span className="cxr-exec-policy-preset-title">{display.title}</span>
+                          <span className="cxr-exec-policy-preset-desc">{display.description}</span>
+                        </span>
+                        <span className="cxr-exec-policy-preset-check" aria-hidden="true">
+                          {isChecked
+                            ? (
+                              <svg width="14" height="14" viewBox="0 0 16 16" fill="none">
+                                <path
+                                  d="M3.25 8.5L6.5 11.5L12.75 4.75"
+                                  stroke="currentColor"
+                                  strokeWidth="1.7"
+                                  strokeLinecap="round"
+                                  strokeLinejoin="round"
+                                />
+                              </svg>
+                            )
+                            : null}
+                        </span>
+                      </button>
+                    )
+                  })}
+                </div>
+              )}
               {showRecoveryBlock && (
                 <div className="cxr-exec-policy-action-wrap">
                   {!hostManagedRecovery && canRecover && (
