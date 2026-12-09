@@ -25,27 +25,35 @@ const current = (messageSearch = vi.fn(async () => ({ status: 'ok', messages: []
   }) as never
 
 describe('authorized message-search RPC', () => {
-  it('confines account, conversation and kind to the verified incoming source', async () => {
-    const read = vi.fn()
-    for (const changed of [{ conversationId: 'oc_other' }, { kind: 'direct' }]) {
-      await expect(
-        channelMessageSearchRpc({ ...request, ...changed }, ref, {
-          current: current(read),
-          source,
-          active: () => true,
-        }),
-      )
-        .rejects.toThrow('CHANNEL_SOURCE_SCOPE_MISMATCH')
-    }
+  it('allows other conversations on the same connected account while fencing cross-account access', async () => {
+    const read = vi.fn(async () => ({ status: 'ok', messages: [] }))
+    expect(
+      await channelMessageSearchRpc({ ...request, conversationId: 'oc_other', kind: 'direct' }, ref, {
+        current: current(read),
+        source,
+        active: () => true,
+      }),
+    ).toEqual({ status: 'ok', messages: [] })
+    expect(read).toHaveBeenCalledWith(
+      ref,
+      expect.objectContaining({ conversationId: 'oc_other', kind: 'direct', query: 'project' }),
+      expect.any(Function),
+    )
     await expect(
       channelMessageSearchRpc(request, { ...ref, tenantId: 'other' }, {
         current: current(read),
         source,
         active: () => true,
       }),
-    )
-      .rejects.toThrow('CHANNEL_SOURCE_SCOPE_MISMATCH')
-    expect(read).not.toHaveBeenCalled()
+    ).rejects.toThrow('CHANNEL_SOURCE_SCOPE_MISMATCH')
+    await expect(
+      channelMessageSearchRpc(request, ref, {
+        current: { accounts: () => [{ ref, state: 'offline' }], messageSearch: read } as never,
+        source,
+        active: () => true,
+      }),
+    ).rejects.toThrow('CONNECTION_NOT_READY')
+    expect(read).toHaveBeenCalledTimes(1)
   })
   it('rejects extra selectors and malformed windows before platform reads', async () => {
     const read = vi.fn()

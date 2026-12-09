@@ -651,32 +651,25 @@ export class ChannelConversationTools {
         if (nativeCaller && this.consumer?.taskSettings.isBound(nativeCaller) && !source) {
           throw new Error('CHANNEL_CONTEXT_UNAVAILABLE')
         }
-        if (source && (!sameAccount(source, ref) || source.conversationId !== conversationId || source.kind !== kind)) {
+        if (source && !sameAccount(source, ref)) {
           throw new Error('CHANNEL_SOURCE_SCOPE_MISMATCH')
         }
         if (!current.readMessage) return { status: 'unavailable', code: 'CHANNEL_MESSAGE_UNAVAILABLE' }
-        const event = source ?? {
+        const targetEvent = {
           ...ref,
           conversationId,
           kind: kind as 'direct' | 'group',
           threadId: conversationId,
           semantics: 'conversation' as const,
           eventId: messageId,
+          messageId,
+          ...(source?.actor ? { actor: source.actor } : {}),
         }
-        // An incoming Channel agent can only walk its own source's parent chain.
-        let candidate = source ? source.messageId : messageId
-        const seen = new Set<string>()
-        for (let depth = 0; candidate && depth < 16 && !seen.has(candidate); depth++) {
-          seen.add(candidate)
-          const result = await current.readMessage(event, candidate)
-          if (this.lifetime.signal.aborted || this.access()?.generation !== current.generation) {
-            throw new Error('CHANNEL_GENERATION_CHANGED')
-          }
-          if (result.status !== 'ok') return result
-          if (candidate === messageId) return result
-          candidate = result.message.parentId
+        const result = await current.readMessage(targetEvent, messageId)
+        if (this.lifetime.signal.aborted || this.access()?.generation !== current.generation) {
+          throw new Error('CHANNEL_GENERATION_CHANGED')
         }
-        return { status: 'rejected', code: 'CHANNEL_MESSAGE_NOT_IN_REPLY_CHAIN' }
+        return result
       }
       if (
         ['thread-history', 'message-search', 'resource-refetch', 'resource-status', 'resource-read'].includes(operation)
@@ -712,11 +705,11 @@ export class ChannelConversationTools {
           || !['asc', 'desc'].includes(String(order))
         ) throw new Error('INVALID_REQUEST')
         const pageToken = input.pageToken === undefined ? undefined : text(input.pageToken, 2048)
-        // A remotely triggered agent may inspect only its authenticated source, not other accounts or chats.
+        // A remotely triggered agent stays on its authenticated account; conversation scope is guided by prompts and platform permissions.
         if (nativeCaller && this.consumer?.taskSettings.isBound(nativeCaller) && !source) {
           throw new Error('CHANNEL_CONTEXT_UNAVAILABLE')
         }
-        if (source && (!sameAccount(source, ref) || source.conversationId !== conversationId || source.kind !== kind)) {
+        if (source && !sameAccount(source, ref)) {
           throw new Error('CHANNEL_SOURCE_SCOPE_MISMATCH')
         }
         if (!current.remoteHistory) return { status: 'unavailable', code: 'CHANNEL_REMOTE_HISTORY_UNAVAILABLE' }

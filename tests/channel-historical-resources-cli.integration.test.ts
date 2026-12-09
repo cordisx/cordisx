@@ -40,11 +40,19 @@ describe('configured CLI historical resource consumption', () => {
       code: 0,
       data: {
         items: [{
-          chat_id: source.conversationId,
+          chat_id: request.message_id === 'om_other_media' ? 'oc_other' : source.conversationId,
           message_id: request.message_id,
           ...(request.message_id === source.messageId ? { parent_id: 'om_media' } : {}),
-          msg_type: request.message_id === 'om_media' ? 'image' : 'text',
-          body: { content: request.message_id === 'om_media' ? '{"image_key":"verified_key"}' : '{"text":"source"}' },
+          msg_type: ['om_media', 'om_sibling_media', 'om_other_media'].includes(request.message_id) ? 'image' : 'text',
+          body: {
+            content: request.message_id === 'om_media'
+              ? '{"image_key":"verified_key"}'
+              : request.message_id === 'om_sibling_media'
+              ? '{"image_key":"sibling_key"}'
+              : request.message_id === 'om_other_media'
+              ? '{"image_key":"other_chat_key"}'
+              : '{"text":"source"}',
+          },
         }],
       },
     }))
@@ -137,6 +145,30 @@ describe('configured CLI historical resource consumption', () => {
       await expect(command('resource-read', { ...input, fileKey: 'unverified', offset: 0, length: 16 }))
         .rejects.toThrow('CHANNEL_OPERATION_REJECTED')
       expect(download).toHaveBeenCalledTimes(1)
+      const siblingInput = { ...input, messageId: 'om_sibling_media' }
+      expect(await command('resource-refetch', siblingInput)).toMatchObject({
+        resource: { state: 'ready', attachment: { mediaType: 'image/png', size: bytes.length } },
+      })
+      expect(await command('resource-read', { ...siblingInput, offset: 0, length: bytes.length })).toMatchObject({
+        chunk: { base64: bytes.toString('base64'), nextOffset: bytes.length, hasMore: false },
+      })
+      const otherChatInput = {
+        account,
+        conversationId: 'oc_other',
+        kind: 'direct',
+        messageId: 'om_other_media',
+        index: 0,
+      }
+      expect(await command('resource-status', otherChatInput)).toMatchObject({
+        resource: { state: 'not-prepared' },
+      })
+      expect(await command('resource-refetch', otherChatInput)).toMatchObject({
+        resource: { state: 'ready', attachment: { mediaType: 'image/png', size: bytes.length } },
+      })
+      expect(await command('resource-read', { ...otherChatInput, offset: 0, length: bytes.length })).toMatchObject({
+        chunk: { base64: bytes.toString('base64'), nextOffset: bytes.length, hasMore: false },
+      })
+      expect(download).toHaveBeenCalledTimes(3)
     } finally {
       vi.unstubAllEnvs()
       tools.dispose()

@@ -97,10 +97,14 @@ describe('remote Channel history', () => {
       vi.useRealTimers()
     }
   })
-  it('validates the page bounds and fences incoming requests to their actual source', async () => {
+  it('validates the page bounds and allows other conversations on the same connected account', async () => {
     const source = { ...account, conversationId: 'oc_chat', kind: 'group' }
     const history = vi.fn(async () => ({ status: 'ok' }))
-    const access = { generation: 'one', accounts: () => [{ ref: account, state: 'ready' }], remoteHistory: history }
+    const access = {
+      generation: 'one',
+      accounts: () => [{ ref: account, state: 'ready' }, { ref: { ...account, tenantId: 'other' }, state: 'ready' }],
+      remoteHistory: history,
+    }
     const consumer = {
       agentAccess: {
         caller: () => ({ source, threadId: 'chat' }),
@@ -114,6 +118,13 @@ describe('remote Channel history', () => {
     expect(await tools.call('remote-history', input, {})).toEqual({ status: 'ok' })
     expect(await tools.call('remote-history', { ...input, startTime: 100, endTime: 200 }, {})).toEqual({ status: 'ok' })
     expect(history).toHaveBeenLastCalledWith(account, expect.objectContaining({ startTime: '100', endTime: '200' }))
+    expect(await tools.call('remote-history', { ...input, conversationId: 'oc_other', kind: 'direct' }, {})).toEqual({
+      status: 'ok',
+    })
+    expect(history).toHaveBeenLastCalledWith(
+      account,
+      expect.objectContaining({ conversationId: 'oc_other', kind: 'direct' }),
+    )
     expect(await tools.call('remote-history', { ...input, startTime: 100.5 }, {})).toEqual({
       status: 'rejected',
       code: 'INVALID_REQUEST',
@@ -123,7 +134,7 @@ describe('remote Channel history', () => {
         status: 'rejected',
       })
     }
-    expect(await tools.call('remote-history', { ...input, conversationId: 'oc_other' }, {})).toEqual({
+    expect(await tools.call('remote-history', { ...input, account: { ...account, tenantId: 'other' } }, {})).toEqual({
       status: 'rejected',
       code: 'CHANNEL_SOURCE_SCOPE_MISMATCH',
     })
@@ -135,7 +146,7 @@ describe('remote Channel history', () => {
       status: 'rejected',
       code: 'INVALID_TIME_RANGE',
     })
-    expect(history).toHaveBeenCalledTimes(2)
+    expect(history).toHaveBeenCalledTimes(3)
     tools.dispose()
   })
 })
