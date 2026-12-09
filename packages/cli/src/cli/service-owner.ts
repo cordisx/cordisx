@@ -783,6 +783,7 @@ export async function runServiceOwner(runtime: CordisXCliRuntime): Promise<void>
             platform: channel?.platform,
             signer: certifiedWebSigner,
             lookup: certified === undefined ? undefined : certifiedPermissionForArtifact,
+            signal: lifetime.signal,
           }),
           rendererManagementAuthority: rendererBootstrap,
           rendererRetirement: rendererId => rendererBootstrap!.waitForRetirement(rendererId),

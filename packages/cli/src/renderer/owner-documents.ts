@@ -406,16 +406,19 @@ export class CordisXOwnerDocumentBroker {
   #bindings = new Map<string, string>()
   #models: import('./platform-models-binding.js').BrowserPlatformModelsBridge | undefined
   #tasks: import('./platform-tasks-binding.js').BrowserPlatformTasksBridge | undefined
+  #mcpApps: import('./platform-mcp-apps-binding.js').BrowserPlatformMcpAppsBridge | undefined
 
   constructor(
     bridge?: BrowserOwnerDocumentBridge,
     bindings: readonly OwnerDocumentPrincipalBinding[] = [],
     models?: import('./platform-models-binding.js').BrowserPlatformModelsBridge,
     tasks?: import('./platform-tasks-binding.js').BrowserPlatformTasksBridge,
+    mcpApps?: import('./platform-mcp-apps-binding.js').BrowserPlatformMcpAppsBridge,
   ) {
     this.#bridge = bridge
     this.#models = models
     this.#tasks = tasks
+    this.#mcpApps = mcpApps
     this.registerBindings(bindings)
   }
 
@@ -472,6 +475,21 @@ export class CordisXOwnerDocumentBroker {
 
   draftFilesAvailable(): boolean {
     return this.#bridge !== undefined
+  }
+
+  mcpAppsAvailable(): boolean {
+    return this.#mcpApps !== undefined
+  }
+
+  async runMcpApps(
+    identity: { readonly id: string; readonly source: string },
+    moduleGeneration: string,
+    operation: import('./platform-mcp-apps-binding.js').BrowserMcpAppsOperation,
+    input: unknown,
+  ): Promise<unknown> {
+    const token = this.#bindings.get(identityKey(identity, moduleGeneration))
+    if (!token || !this.#mcpApps) return undefined
+    return await this.#mcpApps.run(operation, token, input)
   }
 
   async runDraftFiles(
@@ -543,6 +561,8 @@ export class CordisXOwnerDocumentBroker {
     this.#bridge?.dispose()
     this.#models?.dispose()
     this.#tasks?.dispose()
+    this.#mcpApps?.dispose()
+    this.#mcpApps = undefined
     this.#tasks = undefined
     this.#models = undefined
     this.#bridge = undefined

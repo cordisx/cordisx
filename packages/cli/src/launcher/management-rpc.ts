@@ -43,6 +43,8 @@ export const MAX_MANAGEMENT_REQUEST_BYTES = 256 * 1024
 // The largest supported operation is an escaped owner document. Task files have a lower, validated limit.
 const MAX_ADAPTER_DOCUMENT_REQUEST_BYTES = 2 * 1024 * 1024
 const MAX_MANAGEMENT_RESPONSE_BYTES = 8 * 1024 * 1024
+// SEP-1865 MCP App HTML resources may be up to 10 MiB raw (up to ~16 MiB JSON-escaped).
+const MAX_MCP_APP_MANAGEMENT_RESPONSE_BYTES = 16 * 1024 * 1024
 
 export type PluginManagementRpcOperation =
   | ManagerRendererOperation
@@ -388,9 +390,9 @@ async function publishEndpoint(paths: PluginManagementRpcPaths, endpoint: Plugin
   await rename(temporary, paths.state)
 }
 
-function respond(socket: Socket, value: Record<string, unknown>): void {
+function respond(socket: Socket, value: Record<string, unknown>, maxBytes = MAX_MANAGEMENT_RESPONSE_BYTES): void {
   const payload = `${JSON.stringify(value)}\n`
-  if (Buffer.byteLength(payload) > MAX_MANAGEMENT_RESPONSE_BYTES) {
+  if (Buffer.byteLength(payload) > maxBytes) {
     socket.end('{"ok":false,"error":"plugin management response is too large"}\n')
     return
   }
@@ -513,9 +515,20 @@ export async function startPluginManagementRpcServer(input: {
       void (async () => {
         let requestId = 'invalid'
         try {
-          const parsed = JSON.parse(line) as { requestId?: unknown }
+          const parsed = JSON.parse(line) as {
+            requestId?: unknown
+            operation?: { kind?: unknown; action?: unknown; channel?: unknown }
+          }
           if (typeof parsed.requestId === 'string') requestId = parsed.requestId
-          respond(socket, { requestId, ok: true, value: await dispatch(parsed, Buffer.byteLength(line)) })
+          const maxResponseBytes = parsed.operation?.kind === 'manager-renderer' && parsed.operation?.action === 'call'
+              && parsed.operation?.channel === 'platform-mcp-apps'
+            ? MAX_MCP_APP_MANAGEMENT_RESPONSE_BYTES
+            : MAX_MANAGEMENT_RESPONSE_BYTES
+          respond(
+            socket,
+            { requestId, ok: true, value: await dispatch(parsed, Buffer.byteLength(line)) },
+            maxResponseBytes,
+          )
         } catch (error) {
           respond(socket, {
             requestId,
@@ -654,9 +667,13 @@ export async function requestPluginManagementRpc(
     if (options.signal?.aborted) abort()
     socket.setEncoding('utf8')
     socket.once('error', error => settle(() => reject(error)))
+    const maxResponseBytes = operation.kind === 'manager-renderer' && operation.action === 'call'
+        && operation.channel === 'platform-mcp-apps'
+      ? MAX_MCP_APP_MANAGEMENT_RESPONSE_BYTES
+      : MAX_MANAGEMENT_RESPONSE_BYTES
     socket.on('data', chunk => {
       response += chunk
-      if (Buffer.byteLength(response) > MAX_MANAGEMENT_RESPONSE_BYTES) {
+      if (Buffer.byteLength(response) > maxResponseBytes) {
         socket.destroy(new Error('plugin management response is too large'))
       }
     })

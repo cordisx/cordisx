@@ -23,6 +23,7 @@ const rendererChannelAllowlist = new Set([
   'owner-document',
   'platform-models',
   'platform-tasks',
+  'platform-mcp-apps',
   'certified-trust',
 ])
 

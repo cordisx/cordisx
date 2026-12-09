@@ -1,4 +1,5 @@
 import type { CordisXTaskContentItem, CordisXTurnProjection } from '../contracts.js'
+import { extractMcpAppToolHint } from '../platform-mcp-apps.js'
 function string(value: unknown): string | undefined {
   return typeof value === 'string' && value.length > 0 ? value : undefined
 }
@@ -142,11 +143,20 @@ export function projectItem(value: unknown, fallback: number): CordisXTaskConten
         typeof item.status === 'string' && ['inProgress', 'completed', 'failed', 'declined'].includes(item.status)
           ? item.status
           : undefined
+      const mcpApp = item.type === 'mcpToolCall'
+        ? extractMcpAppToolHint({
+          serverName: item.server,
+          toolName: item.tool,
+          arguments: item.arguments,
+          result: item.result,
+        })
+        : undefined
       return {
         id,
         kind: 'tool',
         text: [name, state].filter(Boolean).join(' · '),
         activity: { ...activity('tool', toolState(state)), name },
+        ...(mcpApp ? { mcpApp } : {}),
       }
     }
     case 'commandExecution':
