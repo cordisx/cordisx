@@ -7,8 +7,8 @@ import { nativeQueueAnnotations } from '../../assets/launcher/native-queue-annot
 import { nativeSelectedTextHeader } from './native-queue-selected-text.js'
 import { nativeVisualComment } from './native-queue-visual.js'
 
-// A new native context key needs an explicit review before it is permitted here:
-// it could affect the eventual request even when the visible text is unchanged.
+// Known settings with separately validated semantics must retain their checks.
+// Desktop may add optional fields whose value is undefined to its native row.
 const emptyLists = new Set([
   'appshotContexts',
   'artifactFollowupAttributions',
@@ -217,6 +217,7 @@ export async function nativeQueuePayloadDigest(
   text: unknown,
   value: unknown,
   metadata?: unknown,
+  projection?: { readonly boundExistingProject: boolean },
 ): Promise<string | undefined> {
   if (
     typeof text !== 'string' || text.length > 100_000 || typeof value !== 'object'
@@ -238,6 +239,14 @@ export async function nativeQueuePayloadDigest(
   if (enrichedText === undefined) return undefined
   for (const [name, item] of Object.entries(context)) {
     if (name === 'prompt') continue
+    // Desktop retains the sidebar project on a queued row. An existing turn
+    // has no project-ID parameter; its actual thread, cwd and workspace roots
+    // must already be bound and verified against the final native request.
+    if (
+      name === 'localProjectId' && nativeFollowUp && projection?.boundExistingProject === true
+      && typeof item === 'string' && item.length > 0 && item.length <= 4096
+      && !/[\u0000-\u001f\u007f]/u.test(item)
+    ) continue
     if (
       name === 'threadReferences' || name === 'addedFiles' || name === 'imageAttachments'
       || name === 'commentAttachments' || name === 'selectedTextAttachments'
@@ -295,6 +304,9 @@ export async function nativeQueuePayloadDigest(
     if (name === 'usedDictation' && (item === false || item == null)) continue
     if (emptyLists.has(name) && (item == null || Array.isArray(item) && item.length === 0)) continue
     if (absentFields.has(name) && item == null) continue
+    // Preserve the native row, but do not reject new optional fields which
+    // native serialization drops. Admission markers must remain meaningful.
+    if (item === undefined && name !== '__cordisxQueueAdmission' && name !== '__cordisxQueueKind') continue
     return undefined
   }
   const canonical = nativeQueueCanonicalPayload(text, metadata)

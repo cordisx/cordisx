@@ -48,6 +48,7 @@ export function createNativeProviderContinuation({ nativeCall, lifecyclePending,
           ephemeral: false,
           excludeTurns: true,
           deferGoalContinuation: true,
+          ...(valid(message.beforeTurnId) ? { beforeTurnId: message.beforeTurnId } : {}),
         }
         const prepared = prepareFork ? await prepareFork(fork, source.thread.modelProvider) : fork
         if (!current(message.threadId)) return { ok: false }
@@ -59,6 +60,19 @@ export function createNativeProviderContinuation({ nativeCall, lifecyclePending,
           || thread.status?.type !== 'idle'
         ) return { ok: false, reason: 'provider-switch-reconciliation-required' }
         forks.set(message.operationToken, { threadId: thread.id, providerId: message.providerId, dispatched: false })
+        if (valid(message.beforeTurnId)) {
+          const page = await nativeCall('thread/turns/list', {
+            threadId: thread.id,
+            limit: 1,
+            sortDirection: 'desc',
+            itemsView: 'full',
+            itemSnapshot: 'latest',
+          })
+          if (!Array.isArray(page?.data) || page.data.some(turn => turn.id === message.beforeTurnId)) {
+            await discard(message.operationToken, thread.id)
+            return { ok: false }
+          }
+        }
         if (!current(message.threadId)) {
           await discard(message.operationToken, thread.id)
           return { ok: false, reason: 'provider-switch-reconciliation-required' }

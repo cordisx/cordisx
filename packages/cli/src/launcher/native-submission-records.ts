@@ -53,6 +53,7 @@ export interface PreparedOperation extends PreparedBase {
   /** Destination of this one admitted Send; the initiating scope remains the source. */
   continuationThreadId?: string
   logicalContinuation?: boolean
+  editBranch?: boolean
 }
 
 export interface ActiveBinding {

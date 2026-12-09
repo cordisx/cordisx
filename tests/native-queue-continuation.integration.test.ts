@@ -14,6 +14,7 @@ import { harness as intermediaryHarness } from './fixtures/native-intermediary-h
 import { harness as channelHarness } from './fixtures/native-submission-channel-harness.js'
 import { resources } from './fixtures/native-submission-structure.js'
 import { queuedAnnotation, queuedAnnotationWire } from './fixtures/native-queue-annotation.js'
+import { queueExecutionFixture } from './fixtures/native-queue-execution.js'
 
 const provider = { providerId: 'provider-b', model: 'model-b' }
 const threadId = 'queue-composition-thread'
@@ -27,7 +28,7 @@ const queueResource = {
     async function enqueue(manager,thread,context,newId,metadata,execution) {
       return await ((fn)=>fn(context))(next=>manager.sendMessage({
         conversationId:thread,message:{id:newId(),text:next.input,
-          context:{prompt:next.turnTrigger==='response_text_annotation'?'':next.input,__cordisxQueueAdmission:next.__cordisxQueueAdmission,__cordisxQueueKind:next.__cordisxQueueKind,additionalContext:next.additionalContext,workspaceRoots:next.workspaceRoots,responseTextAnnotations:next.responseTextAnnotations,threadReferences:next.threadReferences,...(next.turnTrigger===undefined?{}:{turnTrigger:next.turnTrigger}),...(next.preserveComposerDraft===undefined?{}:{preserveComposerDraft:next.preserveComposerDraft}),...(next.collaborationMode===undefined?{}:{collaborationMode:next.collaborationMode})},
+          context:{localProjectId:next.localProjectId,futureNativeOptional:next.futureNativeOptional,prompt:next.turnTrigger==='response_text_annotation'?'':next.input,__cordisxQueueAdmission:next.__cordisxQueueAdmission,__cordisxQueueKind:next.__cordisxQueueKind,additionalContext:next.additionalContext,workspaceRoots:next.workspaceRoots,responseTextAnnotations:next.responseTextAnnotations,threadReferences:next.threadReferences,...(next.turnTrigger===undefined?{}:{turnTrigger:next.turnTrigger}),...(next.preserveComposerDraft===undefined?{}:{preserveComposerDraft:next.preserveComposerDraft}),...(next.collaborationMode===undefined?{}:{collaborationMode:next.collaborationMode})},
           responsesapiClientMetadata:metadata,threadAccess:'local',createdAt:1,cwd:execution?.cwd,submissionOptions:execution?.options},
         options:execution?.options
       }));
@@ -56,6 +57,7 @@ async function compose(input: {
   readonly mutateBeforeBindMetadata?: Record<string, unknown>
   readonly rawOverrides?: Record<string, unknown>
   readonly workspaceKind?: string
+  readonly localProjectId?: string
   readonly browserPreview?: string
   readonly additionalContext?: Record<string, { kind: string; value: string }>
   readonly unsynchronized?: boolean
@@ -306,6 +308,7 @@ async function compose(input: {
       }
     const finalContext = {
       ...context,
+      ...(input.localProjectId === undefined ? {} : { localProjectId: input.localProjectId }),
       ...(input.mutateBeforeBindText === undefined ? {} : { input: input.mutateBeforeBindText }),
       ...(input.additionalContext === undefined ? {} : { additionalContext: input.additionalContext }),
       ...(input.execution === undefined ? {} : { workspaceRoots: input.execution.roots }),
@@ -557,43 +560,8 @@ it.each([false, true])('forwards a referenced conversation in a native follow-up
   }
 })
 
-function queueExecutionFixture() {
-  const cwd = '/project'
-  const roots = [cwd, '/other']
-  const collaborationMode = {
-    mode: 'default',
-    settings: { developer_instructions: null, model: provider.model, reasoning_effort: 'high' },
-  }
-  const options = {
-    agentMode: 'full-access',
-    executionHostId: 'local',
-    permissionProfileId: ':danger-full-access',
-    shouldSendPermissionOverrides: false,
-    usePermissionSelection: false,
-    permissionSelection: null,
-    serviceTier: null,
-    collaborationMode,
-  }
-  return {
-    cwd,
-    roots,
-    options,
-    wire: {
-      environments: [{ environmentId: 'local', cwd, runtimeWorkspaceRoots: roots }],
-      collaborationMode,
-      permissions: ':danger-full-access',
-      approvalPolicy: 'never',
-      approvalsReviewer: 'user',
-      turnTrigger: 'composer',
-      multiAgentMode: 'explicitRequestOnly',
-      summary: 'detailed',
-      personality: 'pragmatic',
-    },
-  }
-}
-
 it('forwards a queued turn only with the native execution captured for its row', async () => {
-  const execution = queueExecutionFixture()
+  const execution = queueExecutionFixture(provider.model)
   const fixture = await compose({ builderAddsClientType: true, bindExecution: false, execution })
   try {
     const first = JSON.parse(await fixture.read())
@@ -604,8 +572,26 @@ it('forwards a queued turn only with the native execution captured for its row',
   }
 })
 
+it('forwards a busy project follow-up with the original execution through production admission exactly once', async () => {
+  const execution = queueExecutionFixture(provider.model)
+  const fixture = await compose({
+    builderAddsClientType: true,
+    bindExecution: false,
+    execution,
+    localProjectId: 'fixture-project',
+  })
+  try {
+    const first = JSON.parse(await fixture.read())
+    expect(first.result?.received, JSON.stringify({ error: first.error, ...(await fixture.diagnostic()) }))
+      .toMatchObject({ threadId, ...execution.wire, input: [{ type: 'text', text: queuedText }] })
+    expect(first.result.method).toBe('turn/start')
+  } finally {
+    await fixture.close()
+  }
+})
+
 it('rejects a changed native environment after the queue row is bound', async () => {
-  const execution = queueExecutionFixture()
+  const execution = queueExecutionFixture(provider.model)
   const fixture = await compose({
     builderAddsClientType: true,
     bindExecution: false,
@@ -623,7 +609,7 @@ it('rejects a changed native environment after the queue row is bound', async ()
 
 it('forwards the native annotated queued message without losing the quote or comment', async () => {
   const text = queuedAnnotationWire.replace('my request\n', `${queuedText}\n`)
-  const execution = queueExecutionFixture()
+  const execution = queueExecutionFixture(provider.model)
   const additionalContext = { selected_page: { kind: 'untrusted', value: 'original page' } }
   const date = new Intl.DateTimeFormat('en-CA', {
     timeZone: 'UTC',
@@ -661,7 +647,7 @@ it('rejects an annotated queued message if its comment changes after binding', a
   const fixture = await compose({
     builderAddsClientType: true,
     bindExecution: false,
-    execution: queueExecutionFixture(),
+    execution: queueExecutionFixture(provider.model),
     annotations: queuedAnnotation,
     rawOverrides: { input: [{ type: 'text', text, text_elements: [] }] },
   })
@@ -709,7 +695,7 @@ it('rejects a direct annotation steer when its selected response changes after b
 })
 
 it('rejects a queued turn if Host execution preparation changes its captured model settings', async () => {
-  const fixture = await compose({ builderAddsClientType: true, execution: queueExecutionFixture() })
+  const fixture = await compose({ builderAddsClientType: true, execution: queueExecutionFixture(provider.model) })
   try {
     expect(JSON.parse(await fixture.read()).error).toBeDefined()
   } finally {

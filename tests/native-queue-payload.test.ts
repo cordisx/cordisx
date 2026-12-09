@@ -107,7 +107,6 @@ describe('local queue payload association', () => {
   )
 
   it.each([
-    { unknownNativeField: undefined },
     { unknownNativeField: 'unseen context' },
     { imageAttachments: [{ src: 'attachment' }] },
     { fileAttachments: [{ path: 'file' }] },
@@ -118,6 +117,36 @@ describe('local queue payload association', () => {
     { workHomePolicyAcceptance: { accepted: true } },
   ])('fails closed on unexpected or meaningful context: %j', async addition => {
     expect(await nativeQueuePayloadDigest('hello', { prompt: 'hello', ...addition })).toBeUndefined()
+  })
+
+  it('allows new undefined native row fields without accepting meaningful or missing private fields', async () => {
+    const context = { prompt: 'hello', __cordisxQueueKind: 'queue', __cordisxQueueAdmission: 'admission' }
+    const digest = await nativeQueuePayloadDigest('hello', context)
+    expect(await nativeQueuePayloadDigest('hello', { ...context, optionalNativeField: undefined })).toBe(digest)
+    for (const value of [null, false, 0, '', [], {}, 'unseen context']) {
+      expect(await nativeQueuePayloadDigest('hello', { ...context, optionalNativeField: value })).toBeUndefined()
+    }
+    expect(await nativeQueuePayloadDigest('hello', { ...context, __cordisxQueueKind: undefined })).toBeUndefined()
+    expect(await nativeQueuePayloadDigest('hello', { ...context, __cordisxQueueAdmission: undefined }))
+      .toBeUndefined()
+  })
+
+  it('projects only a bounded sidebar project ID on an execution-bound existing follow-up', async () => {
+    const context = { prompt: 'hello', __cordisxQueueKind: 'queue', localProjectId: 'project' }
+    const projection = { boundExistingProject: true }
+    expect(await nativeQueuePayloadDigest('hello', context)).toBeUndefined()
+    expect(await nativeQueuePayloadDigest('hello', context, undefined, { boundExistingProject: false }))
+      .toBeUndefined()
+    expect(await nativeQueuePayloadDigest('hello', context, undefined, projection))
+      .toBe(await nativeQueuePayloadDigest('hello', { prompt: 'hello' }))
+    expect(
+      await nativeQueuePayloadDigest('hello', { ...context, __cordisxQueueKind: undefined }, undefined, projection),
+    )
+      .toBeUndefined()
+    for (const localProjectId of ['', 'x'.repeat(4097), 'project\n', 1, {}, []]) {
+      expect(await nativeQueuePayloadDigest('hello', { ...context, localProjectId }, undefined, projection))
+        .toBeUndefined()
+    }
   })
 
   it('accepts only fixed native metadata and rejects unapproved context', async () => {

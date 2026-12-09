@@ -13,6 +13,7 @@ import {
   interruptedResumeRpcDispatch,
   interruptedResumeSubmission,
 } from './native-interrupted-resume-structure.js'
+import { editLastUserTurnSubmission } from './native-edit-submission-structure.js'
 import { nativeQueueMetadataFactory } from './native-queue-metadata-structure.js'
 import {
   applySourceEdits,
@@ -297,6 +298,18 @@ function draftRequest(plan: ResourcePlan, fn: SyntaxNode): void {
       JSON.stringify(modelReasoningEfforts)
     }.includes(${effort})?{model_reasoning_effort:${effort}}:{})})`,
   )
+  const admittedEffort = `${token}!==void 0&&${JSON.stringify(modelReasoningEfforts)}.includes(${effort})`
+  const nativeEffort = properties(request).get('reasoningEffort')
+  if (nativeEffort) plan.replace(nativeEffort, `(${admittedEffort}?${effort}:${plan.text(nativeEffort)})`)
+  const nativeMode = properties(request).get('collaborationMode')
+  if (nativeMode) {
+    plan.replace(
+      nativeMode,
+      `(${admittedEffort}?((mode)=>mode?.settings==null?mode:{...mode,settings:{...mode.settings,reasoning_effort:${effort}}})(${
+        plan.text(nativeMode)
+      }):${plan.text(nativeMode)})`,
+    )
+  }
   // Main-process first-turn builders retain client metadata but drop config.
   // Carry the original admitted Send token; the intermediary removes it.
   const metadata = properties(request).get('responsesapiClientMetadata')
@@ -587,6 +600,7 @@ export function analyzeNativeSubmissionTransforms(
     queueLocalSubmission(plan)
     queueSendNowSubmission(plan)
     asyncQuestionSubmission(plan, fn => queueMetadataReader(plan, fn, metadataHelper))
+    editLastUserTurnSubmission(plan)
     interruptedResumeSubmission(plan)
     interruptedResumeCarrier(plan)
     interruptedResumeRpcDispatch(plan)

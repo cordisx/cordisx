@@ -112,6 +112,7 @@ export interface NativeExistingThreadSwitch {
       model: string
       configOverrides: Readonly<Record<string, unknown>>
       operationToken: string
+      beforeTurnId?: string
     }>,
   ): Promise<Readonly<{ threadId: string }>>
   /** Retires only the unused fork issued for this exact operation, never the source. */
@@ -190,6 +191,8 @@ export interface NativeMarkedRequest {
   readonly threadId?: string
   /** Protocol-derived witness: empty input with the native user-resume trigger. */
   readonly resumeInterrupted?: boolean
+  /** Protocol-derived witness: a text-only edit_user_message turn. */
+  readonly editMessage?: boolean
 }
 
 export interface NativeReservedRequest {

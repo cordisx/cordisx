@@ -6,6 +6,7 @@ import type {
   SelectionSnapshot,
 } from './native-model-provider-state.js'
 import { record, string } from './native-model-provider-state.js'
+import { isModelReasoningEffort } from '../model-reasoning-capabilities.js'
 
 interface NativeRequestOwner {
   threadId(): string | undefined
@@ -75,6 +76,14 @@ export class NativeComposerRequestObserver {
         ...(threadId === undefined ? {} : { threadId }),
         ...(provider === undefined ? {} : { provider }),
         ...(model === undefined ? {} : { model }),
+        ...(isModelReasoningEffort(
+            params.reasoningEffort ?? params.effort ?? record(params.config)?.model_reasoning_effort,
+          )
+          ? {
+            reasoningEffort:
+              (params.reasoningEffort ?? params.effort ?? record(params.config)?.model_reasoning_effort) as string,
+          }
+          : {}),
       })
       return
     }
@@ -126,15 +135,24 @@ export class NativeComposerRequestObserver {
         this.owner.scheduleTurnStatusRefresh(threadId)
       } else return
     } else if (method === 'thread/settings/updated') {
-      const settings = record(params?.settings)
-      if (settings && Object.hasOwn(settings, 'serviceTier')) {
-        const tier = settings.serviceTier
-        if (tier === null || tier === 'priority' || tier === 'fast') {
-          this.owner.settingsUpdated({ serviceTier: tier === null ? null : 'priority' })
-          return
-        }
+      // Split-webview Desktop calls this field threadSettings. Keep the legacy
+      // shape too, but never adopt another model/provider's effort as this
+      // composer's selected setting. The Host still owns routing identity.
+      const settings = record(params?.threadSettings) ?? record(params?.settings)
+      const snapshot = this.owner.snapshot()
+      const effort = settings?.effort ?? settings?.reasoningEffort
+      const sameSelection = settings?.model === snapshot.model
+        && (settings?.modelProvider === undefined || settings.modelProvider === snapshot.modelProvider)
+      const tier = settings?.serviceTier
+      const patch: SelectionPatch = {
+        ...(sameSelection && isModelReasoningEffort(effort)
+          ? { modelProvider: snapshot.modelProvider, model: snapshot.model, reasoningEffort: effort }
+          : {}),
+        ...(tier === null || tier === 'priority' || tier === 'fast'
+          ? { serviceTier: tier === null ? null : 'priority' }
+          : {}),
       }
-      this.owner.settingsUpdated()
+      this.owner.settingsUpdated(Object.keys(patch).length === 0 ? undefined : patch)
       return
     } else return
     this.owner.publishPatch()
@@ -159,9 +177,12 @@ export class NativeComposerRequestObserver {
     ) return
     const control = this.owner.modelControl()
     this.owner.setBusy(false)
-    const provider = string(result?.modelProvider) ?? native.provider
-    const model = string(result?.model) ?? native.model ?? control?.model
-    const reasoningEffort = control?.reasoningEffort ?? this.owner.snapshot().reasoningEffort
+    const provider = string(record(result?.thread)?.modelProvider) ?? string(result?.modelProvider) ?? native.provider
+    const model = string(record(result?.thread)?.model) ?? string(result?.model) ?? native.model ?? control?.model
+    const receipt = result?.reasoningEffort ?? record(result?.thread)?.reasoningEffort
+    const reasoningEffort = isModelReasoningEffort(receipt)
+      ? receipt
+      : native.reasoningEffort ?? control?.reasoningEffort ?? this.owner.snapshot().reasoningEffort
     this.owner.confirmEffective(threadId, {
       ...(provider === undefined ? {} : { providerId: provider }),
       ...(model === undefined ? {} : { model }),

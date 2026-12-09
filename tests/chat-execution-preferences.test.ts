@@ -207,3 +207,17 @@ describe('user-owned chat execution preferences', () => {
     })
   })
 })
+
+it('restores accepted effort on cold resume without overriding explicit effort or a foreign model', async () => {
+  const { service, file, configPath } = await fixture()
+  await service.recordModelSelection('chat', { providerId: 'aiden', model: 'model' })
+  await service.observe('chat', { modelProvider: 'aiden', model: 'model', reasoningEffort: 'high' })
+  const reopened = await ChatExecutionPreferences.open({ file, configPath, appId: 'codex', profileId: 'default' })
+  services.push(reopened)
+  expect((await reopened.prepare('thread/resume', { threadId: 'chat', reasoningEffort: null })).params.reasoningEffort)
+    .toBe('high')
+  expect((await reopened.prepare('thread/resume', { threadId: 'chat', reasoningEffort: 'low' })).params.reasoningEffort)
+    .toBe('low')
+  expect((await reopened.prepare('thread/resume', { threadId: 'chat', model: 'other' })).params.reasoningEffort)
+    .toBeUndefined()
+})

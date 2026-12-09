@@ -34,6 +34,12 @@ export async function prepareNativeQueueBinding(input: NativeQueueBindInput) {
     ? nativeQueueExecutionFromRow(input.cwd, context, input.options, input.submissionOptions)
     : undefined
   if (hasExecution && execution === undefined) return undefined
+  const projectExecution = kind === 'steer' && typeof context?.localProjectId === 'string'
+    ? nativeQueueExecutionFromRow(input.cwd, context, input.options, input.submissionOptions)
+    : execution
+  if (kind === 'steer' && typeof context?.localProjectId === 'string' && projectExecution === undefined) {
+    return undefined
+  }
   const annotations = nativeQueueAssociatedAnnotations(kind, context)
   if (annotations === null) return undefined
   const text = typeof input.text === 'string' ? input.text : undefined
@@ -48,7 +54,9 @@ export async function prepareNativeQueueBinding(input: NativeQueueBindInput) {
     ? JSON.stringify(['cordisx-queue-local-images-v1', header, enriched.imagePaths])
     : header
   const [payloadDigest, textDigest, contextDigest] = await Promise.all([
-    nativeQueuePayloadDigest(input.text, input.context, input.metadata),
+    nativeQueuePayloadDigest(input.text, input.context, input.metadata, {
+      boundExistingProject: projectExecution !== undefined && input.threadId.length > 0,
+    }),
     nativeQueueTextDigest(input.text),
     nativeQueueContextDigest(context?.additionalContext, kind, execution, annotations, enrichment),
   ])

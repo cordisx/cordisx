@@ -20,6 +20,7 @@ export async function nativeMarkedRequestRpc(
       requestId: value.requestId,
       ...(typeof value.threadId === 'string' ? { threadId: value.threadId } : {}),
       ...(value.resumeInterrupted === true ? { resumeInterrupted: true } : {}),
+      ...(value.editMessage === true ? { editMessage: true } : {}),
     }
     if (attached) {
       const result = await controller.consumeMarkedRequest(request)

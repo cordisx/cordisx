@@ -65,6 +65,7 @@ export interface NormalizedNativeSubmissionAction {
   readonly intent: NativeSubmissionIntent
   /** Exact interrupted turn observed by the user-selected native Resume action. */
   readonly resumeTurnId?: string
+  readonly editTurnId?: string
   readonly threadId?: string
   readonly reasoningEffort?: ModelReasoningEffort
   readonly continuationAvailable?: boolean

@@ -49,7 +49,17 @@ export async function switchNativeThread(message, { nativeCall, controlCall, cur
       threadId,
       model: message.model,
       modelProvider: message.providerId,
-      config: message.config,
+      config: {
+        ...message.config,
+        ...(message.config?.model_reasoning_effort === undefined && prior?.modelProvider === message.providerId
+            && prior?.model === message.model && persistedSwitchEffort(prior).reasoningEffort
+          ? { model_reasoning_effort: prior.reasoningEffort }
+          : {}),
+      },
+      ...(message.config?.model_reasoning_effort === undefined && prior?.modelProvider === message.providerId
+          && prior?.model === message.model
+        ? persistedSwitchEffort(prior)
+        : {}),
       excludeTurns: true,
     })
     return current() && acknowledged(result, threadId, message.providerId, message.model)
@@ -99,6 +109,7 @@ export async function switchNativeThread(message, { nativeCall, controlCall, cur
         modelProvider: prior.modelProvider,
         model: prior.model,
         config: prepared.configOverrides,
+        ...persistedSwitchEffort(prior),
         excludeTurns: true,
       })
       if (
@@ -129,4 +140,11 @@ export async function switchNativeThread(message, { nativeCall, controlCall, cur
       }
     }
   }
+}
+
+/** Rebinding the same provider/model is recovery, not a fresh effort selection. */
+export function persistedSwitchEffort(thread) {
+  return ['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max', 'ultra'].includes(thread?.reasoningEffort)
+    ? { reasoningEffort: thread.reasoningEffort }
+    : {}
 }

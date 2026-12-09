@@ -156,6 +156,7 @@ export function sameValues(left: readonly string[] | undefined, right: readonly 
 
 export interface PendingNativeRequest {
   readonly method: 'thread/start' | 'thread/resume'
+  readonly reasoningEffort?: string
   readonly navigationGeneration: number
   readonly threadId?: string
   readonly provider?: string

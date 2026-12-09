@@ -21,7 +21,7 @@ export async function synchronizeComposerModel(
     scopeKey,
     model: selection.model,
     effort: reasoning.effort,
-    verifyEffort: submittedEffort !== undefined,
+    verifyEffort: submittedEffort !== undefined && reasoning.effort !== undefined,
     readControl,
     assertCurrent,
   })

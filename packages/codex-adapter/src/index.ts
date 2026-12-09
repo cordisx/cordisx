@@ -46,6 +46,7 @@ export const bundle: AdapterBundle = {
     ['resume_interrupted_task', 'collaborationMode', 'turnTrigger'],
     ['startEmptyTurn', 'continuationInput', 'writingBlockContextPrepared'],
     ['startEmptyTurn', 'getFollowUpContext', 'writingBlockContextPrepared'],
+    ['editLastUserTurn', 'getFollowUpContext', 'writingBlockContextPrepared'],
   ],
   modules: [
     {

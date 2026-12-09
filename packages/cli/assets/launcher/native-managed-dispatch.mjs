@@ -18,7 +18,10 @@ export function prepareManagedNativeDispatch(
     params.config = dispatch.providerSource === 'config'
       ? configuredOverrides(nextConfig, dispatch.configOverrides)
       : { ...nextConfig, ...dispatch.configOverrides }
-    if (typeof dispatch.reasoningEffort === 'string') params.config.model_reasoning_effort = dispatch.reasoningEffort
+    if (typeof dispatch.reasoningEffort === 'string') {
+      params.config.model_reasoning_effort = dispatch.reasoningEffort
+      params.reasoningEffort = dispatch.reasoningEffort
+    }
   } else {
     params.model = dispatch.model
     if (typeof dispatch.reasoningEffort === 'string') params.effort = dispatch.reasoningEffort
@@ -43,5 +46,15 @@ export function nativeResumeWitness(message, params) {
       && Array.isArray(params.input) && params.input.length === 0
       && params.toolOutput == null && params.responseItems == null
     ? { resumeInterrupted: true }
+    : {}
+}
+
+/** An edit token cannot authorize an ordinary send or a tool result. */
+export function nativeEditWitness(message, params) {
+  return message.method === 'turn/start' && params.turnTrigger === 'edit_user_message'
+      && Array.isArray(params.input) && params.input.length === 1
+      && params.input[0]?.type === 'text' && typeof params.input[0].text === 'string'
+      && params.input[0].text.trim().length > 0 && params.toolOutput == null && params.responseItems == null
+    ? { editMessage: true }
     : {}
 }

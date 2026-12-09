@@ -22,6 +22,7 @@ export interface NativeSubmissionOrchestratorDescriptor {
   readonly questionReply?: boolean
   readonly resumeInterrupted?: boolean
   readonly resumeTurnId?: string
+  readonly editTurnId?: string
 }
 
 function explicitIntent(action: unknown): NativeSubmissionIntent | undefined {
@@ -36,6 +37,15 @@ function absent(value: unknown): boolean {
 }
 
 function normalizedIntent(descriptor: NativeSubmissionOrchestratorDescriptor): NativeSubmissionIntent {
+  if (descriptor.editTurnId !== undefined) {
+    return descriptor.target === 'local' && descriptor.response === false && descriptor.promptOverride === false
+        && absent(descriptor.edit) && typeof descriptor.thread === 'string' && descriptor.thread !== ''
+        && descriptor.followUpThread === descriptor.thread && descriptor.followUp === 'local'
+        && typeof descriptor.editTurnId === 'string' && descriptor.editTurnId.length > 0
+        && descriptor.editTurnId.length <= 512 && !/[\0\r\n]/u.test(descriptor.editTurnId)
+      ? 'edit-retry'
+      : 'unknown-submission'
+  }
   if (descriptor.resumeInterrupted === true) {
     return descriptor.target === 'local' && descriptor.response === false && descriptor.promptOverride === false
         && absent(descriptor.edit) && descriptor.explicitAction === undefined
@@ -88,6 +98,7 @@ export function normalizeNativeSubmissionAction(
     : undefined
   return {
     ...identity,
+    ...(descriptor.editTurnId === undefined ? {} : { editTurnId: descriptor.editTurnId }),
     intent: normalizedIntent(descriptor),
     ...(descriptor.resumeInterrupted === true && descriptor.resumeTurnId !== undefined
       ? { resumeTurnId: descriptor.resumeTurnId }

@@ -1,4 +1,3 @@
-import { nativeSubmissionScope } from './native-submission-scope.js'
 import {
   assertNativeHomeDraftSynchronization,
   nativeModelDraftSelection,
@@ -6,6 +5,7 @@ import {
   validateOwnedNextSend,
 } from './native-home-model-selection.js'
 import { createNativeLogicalNavigation, nativeLogicalComposerConnected } from './native-logical-source-navigation.js'
+import { nativeModelProviderPage, nativeModelProviderScope, readNativeEditTurn } from './native-model-provider-page.js'
 import { nativeComposerSelectionProjection } from './native-composer-selection-projection.js'
 import {
   currentNativeComposerThreadId as currentThreadId,
@@ -22,8 +22,7 @@ import { NativeComposerRequestObserver } from './native-composer-request-observe
 import type { NativeComposerCreationHandoff } from './native-composer-creation-handoff.js'
 import { nativeComposerCreationPending } from './adapter/native-composer-creation.js'
 import { normalizeNativeSubmissionAction } from './adapter/native-submission-action-normalizer.js'
-import { registerNativeComposerSubmission } from './native-composer-submission-router.js'
-import { nativeComposerContinuation } from './native-composer-submission-router.js'
+import { nativeComposerContinuation, registerNativeComposerSubmission } from './native-composer-submission-router.js'
 import { nativeLatestTurnParameters, NativeProviderTurnStatus } from './native-provider-turn-status.js'
 import { NativeModelSource } from './adapter/native-model-list.js'
 import type { ProviderSelectionSnapshot, ProviderSelectionTransport } from './model-provider-selector.js'
@@ -251,6 +250,7 @@ export class CodexDesktopNativeModelProviderTransport implements ProviderSelecti
       submit: this.selectionClient.submitHook,
       bindQueue: this.selectionClient.bindQueue,
       refreshQuestionTurn: threadId => this.turn.refreshQuestion(threadId),
+      readEditTurn: threadId => readNativeEditTurn(this.requestClient, threadId),
       refreshInterruptedTurn: threadId => this.turn.refreshInterrupted(threadId),
       cancelSubmission: (scope, token) => commandChannel.submissionCancel({ scope, id: token }),
       serviceTier: () => nativeSubmissionServiceTier(this.state),
@@ -348,17 +348,9 @@ export class CodexDesktopNativeModelProviderTransport implements ProviderSelecti
       !nativeManagedModelRoutingAvailable || !rendererOwner?.targetId || !rendererOwner.rendererGeneration
       || !commandChannel
     ) return undefined
-    const page = globalThis as typeof globalThis & {
-      readonly electronBridge?: NativeMcpBridge
-      readonly codexWindowType?: unknown
-      readonly document?: Document
-      readonly location?: Location
-    }
+    const page = nativeModelProviderPage()
+    if (!page) return undefined
     const bridge = page.electronBridge
-    if (
-      page.codexWindowType !== 'electron' || page.location?.href !== 'app://-/index.html'
-      || page.document === undefined || typeof bridge?.sendMessageFromView !== 'function'
-    ) return undefined
     try {
       const transport = new CodexDesktopNativeModelProviderTransport(
         bridge as Required<NativeMcpBridge>,
@@ -394,11 +386,12 @@ export class CodexDesktopNativeModelProviderTransport implements ProviderSelecti
   logicalNext = (threadId: string) => this.logicalNavigation.next(threadId)
   openLogicalSource = (sessionId: string) => this.logicalNavigation.open(sessionId)
   private currentSubmissionScope(): NativeSubmissionScope {
-    return nativeSubmissionScope(
+    return nativeModelProviderScope(
       this.rendererOwner,
       this.navigationGeneration,
       this.composerId,
-      currentThreadId(this.document, this.composer),
+      this.document,
+      this.composer,
     )
   }
   subscribe = (listener: () => void): () => void => {
@@ -745,11 +738,11 @@ export class CodexDesktopNativeModelProviderTransport implements ProviderSelecti
     const background = nativeComposerConfirmedControl(this.state, threadId, control)
       && !this.selecting && !this.selectionClient.configurationActive()
     if (!background) {
-      this.turn.busy = threadId !== undefined
+      if (this.state.threadId !== threadId) this.turn.busy = threadId !== undefined
       this.replaceState({
         ...(this.state.threadId === threadId ? this.state : threadId === undefined ? {} : { threadId }),
         available: false,
-        busy: threadId !== undefined,
+        busy: this.turn.busy,
       })
     }
     if (
@@ -835,6 +828,10 @@ export class CodexDesktopNativeModelProviderTransport implements ProviderSelecti
       await refresh({
         scope: this.currentSubmissionScope(),
         idle: !busy,
+        ...(threadId !== undefined && thread?.id === threadId && thread.modelProvider === provider
+            && thread.model === model && isModelReasoningEffort(thread.reasoningEffort)
+          ? { reasoningEffort: thread.reasoningEffort }
+          : {}),
         ...(model === undefined || provider === undefined ? {} : { effective: { providerId: provider, model } }),
       }, () => {
         if (!this.isRefreshCurrent(generation, threadId)) return
@@ -990,7 +987,8 @@ export class CodexDesktopNativeModelProviderTransport implements ProviderSelecti
     if (this.disposed) return
     if (Object.hasOwn(next, 'submissionError')) this.submissionError = next.submissionError ?? undefined
     const patch = patchNativeSelection(this.state, next, this.selecting || this.turn.busy, this.suspendedAvailability)
-    this.replaceState(patch)
+    const control = this.modelControl()
+    this.replaceState(control ? this.settingsReconciliation.protect(patch, control) : patch)
     this.settingsReconciliation.flush()
   }
 }

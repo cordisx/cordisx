@@ -141,10 +141,14 @@ export function refreshedNativeComposerSelection(
         && (thread.serviceTier === null || thread.serviceTier === 'priority' || thread.serviceTier === 'fast')
     ? thread.serviceTier
     : confirmed?.serviceTier
-  const effort = confirmed?.modelProvider === projection.effective?.providerId
+  const nativeEffort = thread?.id === threadId && thread?.modelProvider === projection.effective?.providerId
+      && thread?.model === projection.effective?.model && isModelReasoningEffort(thread?.reasoningEffort)
+    ? thread.reasoningEffort
+    : undefined
+  const effort = nativeEffort ?? (confirmed?.modelProvider === projection.effective?.providerId
       && confirmed?.model === projection.effective?.model
     ? confirmed?.reasoningEffort ?? control.reasoningEffort
-    : control.reasoningEffort
+    : control.reasoningEffort)
   return {
     available: projection.available,
     providerSwitchAvailable: thread?.ephemeral !== true,

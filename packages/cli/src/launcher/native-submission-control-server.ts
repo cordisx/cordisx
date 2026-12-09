@@ -180,6 +180,7 @@ export async function startNativeSubmissionControlServer(
           model: input.model,
           config: input.configOverrides,
           operationToken: input.operationToken,
+          ...(input.beforeTurnId ? { beforeTurnId: input.beforeTurnId } : {}),
         }, { threadId: input.threadId }),
       )
       if (!valid(result?.threadId) || result.threadId === input.threadId) {

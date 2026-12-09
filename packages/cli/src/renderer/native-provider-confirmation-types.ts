@@ -31,3 +31,32 @@ export interface ConfirmationWaiter {
   readonly confirmation: NativeProviderSubmitConfirmation
   readonly resolve: (confirmed: boolean | LogicalChoice) => void
 }
+
+export function validNativeLogicalChoice(
+  logical: NonNullable<NativeProviderSubmitConfirmation['logical']>,
+  mode: 'linked' | 'fork' | undefined,
+  remember?: 'conversation' | 'profile' | 'inherit',
+  channelCode?: string,
+) {
+  return !(
+    mode === 'fork' && !logical.forkAvailable || mode === 'linked' && !logical.linkedAvailable
+    || mode !== undefined && !['linked', 'fork'].includes(mode)
+    || remember !== undefined && !['conversation', 'profile', 'inherit'].includes(remember)
+    || mode !== undefined && logical.channelBound
+      && (mode === 'fork' || !channelCode || channelCode !== logical.channelChallenge
+        || !/^[A-Za-z0-9_-]{32}$/u.test(channelCode))
+    || !logical.channelBound && channelCode !== undefined
+  )
+}
+
+export function resolveNativeLogicalChoice(
+  waiter: ConfirmationWaiter | undefined,
+  mode: 'linked' | 'fork' | undefined,
+  remember?: 'conversation' | 'profile' | 'inherit',
+  channelCode?: string,
+) {
+  const logical = waiter?.confirmation.logical
+  if (!waiter || !logical || !validNativeLogicalChoice(logical, mode, remember, channelCode)) return undefined
+  return () =>
+    waiter.resolve(mode ? { mode, ...(remember ? { remember } : {}), ...(channelCode ? { channelCode } : {}) } : false)
+}

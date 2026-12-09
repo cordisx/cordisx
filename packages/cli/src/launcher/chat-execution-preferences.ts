@@ -290,7 +290,7 @@ export class ChatExecutionPreferences {
     const observationVersion = typeof originalThread === 'string'
       ? this.observationVersions.get(originalThread) ?? 0
       : 0
-    const params = this.preparation ? await this.preparation(method, object(value)) : object(value)
+    let params = this.preparation ? await this.preparation(method, object(value)) : object(value)
     if (method === 'thread/settings/update' && this.reviewProvider) {
       const threadId = typeof params.threadId === 'string' ? params.threadId : undefined
       const effective = threadId ? this.read('local', threadId)?.effective : undefined
@@ -308,6 +308,22 @@ export class ChatExecutionPreferences {
     if (!['thread/start', 'thread/resume', 'turn/start'].includes(method)) return { params }
     const threadId = typeof params.threadId === 'string' ? params.threadId : undefined
     const current = threadId === undefined ? undefined : this.read('local', threadId)
+    if (
+      method === 'thread/resume' && current?.code !== 'NATIVE_EFFECT_UNCERTAIN'
+      && params.reasoningEffort == null && current?.effective
+      && (params.model == null || params.model === current.effective.model)
+      && (params.modelProvider == null || params.modelProvider === current.effective.modelProvider)
+      && object(params.config).model_reasoning_effort == null
+      && ['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max', 'ultra'].includes(
+        String(current.effective.reasoningEffort),
+      )
+    ) {
+      params = {
+        ...params,
+        reasoningEffort: current.effective.reasoningEffort,
+        config: { ...object(params.config), model_reasoning_effort: current.effective.reasoningEffort },
+      }
+    }
     const defaults = method === 'thread/start' ? await this.defaults() : { revision: 0, settings: {} }
     const settings: ChatExecutionSettings = method === 'thread/start'
       ? defaults.settings

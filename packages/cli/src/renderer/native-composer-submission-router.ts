@@ -1,3 +1,4 @@
+import { nativeEditLastUserTurn } from './native-edit-last-user-turn.js'
 import type { NativeSubmissionOrchestratorDescriptor } from './adapter/native-submission-action-normalizer.js'
 import type { NativeProviderSelectionClient, NativeSubmissionScope } from './native-provider-selection-client.js'
 import { createNativeContinuationCompletion, type NativeContinuationOwner } from './native-provider-continuation.js'
@@ -13,6 +14,7 @@ interface ComposerSubmission extends NativeContinuationOwner {
   submit: NativeProviderSelectionClient['submitHook']
   bindQueue?: NativeProviderSelectionClient['bindQueue']
   refreshQuestionTurn?(threadId: string): Promise<boolean>
+  readEditTurn?(threadId: string): Promise<unknown>
   refreshInterruptedTurn?(threadId: string): Promise<string | undefined>
   cancelSubmission?(scope: NativeSubmissionScope, token: string): Promise<unknown>
   serviceTier(): 'priority' | 'default' | undefined
@@ -60,6 +62,7 @@ type NativePage = typeof globalThis & {
   __cordisxNativeSubmissionAuthority?: SubmissionAuthority
   __cordisxNativeServiceTierOverride?: 'priority' | 'default'
   __cordisxNativeResumeInterrupted?: typeof resumeInterrupted
+  __cordisxNativeEditLastUserTurn?: ReturnType<typeof nativeEditLastUserTurn>
 }
 
 /** Renderer-local dispatcher; each composer retains its own authoritative selection and lifetime. */
@@ -299,6 +302,9 @@ export function registerNativeComposerSubmission(owner: ComposerSubmission): () 
     const previousAuthority = page.__cordisxNativeSubmissionAuthority
     const previousTier = page.__cordisxNativeServiceTierOverride
     const previousResume = page.__cordisxNativeResumeInterrupted
+    const previousEdit = page.__cordisxNativeEditLastUserTurn
+    const edit = nativeEditLastUserTurn({ owners: liveOwners })
+    page.__cordisxNativeEditLastUserTurn = edit
     const restoreContinuations = continuations.install()
     page.__cordisxNativeSubmitHook = submit
     page.__cordisxNativeQueueBind = bindQueue
@@ -307,6 +313,10 @@ export function registerNativeComposerSubmission(owner: ComposerSubmission): () 
     page.__cordisxNativeResumeInterrupted = resumeInterrupted
     restore = () => {
       restoreContinuations()
+      if (page.__cordisxNativeEditLastUserTurn === edit) {
+        if (previousEdit) page.__cordisxNativeEditLastUserTurn = previousEdit
+        else delete page.__cordisxNativeEditLastUserTurn
+      }
       if (page.__cordisxNativeResumeInterrupted === resumeInterrupted) {
         if (previousResume) page.__cordisxNativeResumeInterrupted = previousResume
         else delete page.__cordisxNativeResumeInterrupted
