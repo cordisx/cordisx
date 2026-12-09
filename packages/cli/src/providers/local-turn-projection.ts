@@ -1,5 +1,6 @@
 import type { CordisXTaskContentItem, CordisXTurnProjection } from '../contracts.js'
 import { extractMcpAppToolHint, isValidMcpAppResourceUri } from '../platform-mcp-apps.js'
+import { formatToolCallText } from './tool-call-projection.js'
 
 function extractExplicitMcpAppResourceUri(item: Record<string, unknown>): string | undefined {
   const fromMeta = (meta: unknown): string | undefined => {
@@ -174,15 +175,55 @@ export function projectItem(value: unknown, fallback: number): CordisXTaskConten
           result: item.result,
         })
         : undefined
+      const toolArgs = item.type === 'fileChange'
+        ? (item.changes ?? (
+          item.path !== undefined || item.diff !== undefined || item.patch !== undefined
+            ? {
+              ...(item.path !== undefined ? { path: item.path } : {}),
+              ...(item.diff !== undefined ? { diff: item.diff } : {}),
+              ...(item.patch !== undefined ? { patch: item.patch } : {}),
+            }
+            : item.arguments ?? item.input
+        ))
+        : item.type === 'webSearch'
+        ? (item.query !== undefined || item.queries !== undefined || item.action !== undefined
+          ? {
+            ...(item.query !== undefined ? { query: item.query } : {}),
+            ...(item.queries !== undefined ? { queries: item.queries } : {}),
+            ...(item.action !== undefined ? { action: item.action } : {}),
+          }
+          : item.arguments ?? item.input)
+        : (item.arguments ?? item.input)
+      const toolOutput = item.result ?? item.output ?? item.contentItems ?? item.results ?? item.error
+      const detailText = formatToolCallText({ arguments: toolArgs, output: toolOutput })
       return {
         id,
         kind: 'tool',
-        text: [name, state].filter(Boolean).join(' · '),
+        text: detailText ?? [name, state].filter(Boolean).join(' · '),
         activity: { ...activity('tool', toolState(state)), name },
         ...(mcpApp ? { mcpApp } : {}),
       }
     }
-    case 'commandExecution':
+    case 'commandExecution': {
+      const command = typeof item.command === 'string'
+        ? item.command
+        : Array.isArray(item.command)
+        ? item.command.map(String).join(' ')
+        : undefined
+      const workdir = string(item.cwd) ?? string(item.workdir)
+      const cmdArgs = command !== undefined && workdir !== undefined
+        ? { cmd: command, workdir }
+        : command !== undefined
+        ? command
+        : workdir !== undefined
+        ? { workdir }
+        : undefined
+      const detailText = formatToolCallText({
+        arguments: cmdArgs,
+        output: typeof item.aggregatedOutput === 'string'
+          ? item.aggregatedOutput
+          : item.output,
+      })
       return {
         id,
         kind: 'tool',
@@ -194,12 +235,9 @@ export function projectItem(value: unknown, fallback: number): CordisXTaskConten
             ? { exitCode: item.exitCode }
             : {}),
         },
-        ...(typeof item.aggregatedOutput === 'string'
-          ? { text: item.aggregatedOutput }
-          : typeof item.command === 'string'
-          ? { text: item.command }
-          : {}),
+        ...(detailText !== undefined ? { text: detailText } : {}),
       }
+    }
     default:
       return { id, kind: 'unknown' }
   }
