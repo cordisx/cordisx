@@ -211,6 +211,7 @@ describe('AGY Electron CDP Injection (Headless Chrome Hub Fixture)', () => {
         getState: force => gateway.getState(force),
         setActiveProvider: sel => gateway.setActiveProvider(sel),
         subscribeState: listener => gateway.subscribe(listener),
+        onHubOrigin: origin => gateway.allowEmbedFrameAncestor(origin),
         onExternalOpen: url => externalOpened.push(url),
         pollIntervalMs: 250,
       })
@@ -326,8 +327,24 @@ describe('AGY Electron CDP Injection (Headless Chrome Hub Fixture)', () => {
         text: 'CordisX Web Manager Embedded OK',
         route: '/manager/plugins',
       })
+      expect(
+        await evalJson<string>(`return document.querySelector('[data-cordisx-agy-modal="true"] iframe')?.src || '';`),
+      ).toContain(`${(await gateway.getState()).embedHttpOrigin}/manager/plugins?__cx_embed=`)
       const loadsAfterFirstOpen = managerLoads
       expect(loadsAfterFirstOpen).toBeGreaterThanOrEqual(1)
+
+      // A real browser frame without the per-launch token never reaches the Web Manager.
+      await evalJson<void>(`
+        window.__testIframeReady = null;
+        const rogue = document.createElement('iframe');
+        rogue.id = 'cx-test-rogue-frame';
+        rogue.src = ${JSON.stringify(`${(await gateway.getState()).embedHttpOrigin}/manager/plugins`)};
+        document.body.appendChild(rogue);
+      `)
+      await new Promise(resolve => setTimeout(resolve, 800))
+      expect(await evalJson<unknown>(`return window.__testIframeReady;`)).toBeNull()
+      expect(managerLoads).toBe(loadsAfterFirstOpen)
+      await evalJson<void>(`document.getElementById('cx-test-rogue-frame')?.remove();`)
 
       // Press Escape to close modal, then reopen and verify keep-alive iframe did NOT reload!
       await evalJson<void>(`

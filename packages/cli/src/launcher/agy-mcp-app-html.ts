@@ -17,16 +17,15 @@ export function buildAgyMcpCspDomains(state: AgyGatewayPublicState): {
   readonly frameDomains: readonly string[]
   readonly resourceDomains: readonly string[]
 } {
-  const embedOrigin = bareOrigin(state.embedHttpOrigin) ?? bareOrigin(state.embedHttpsOrigin)
-  const embedHttps = bareOrigin(state.embedHttpsOrigin)
+  const embedOrigin = bareOrigin(state.embedHttpOrigin)
   const webOrigin = bareOrigin(state.webOrigin)
   const gatewayOrigin = bareOrigin(state.gatewayUrl)
 
-  const frameDomains = [...new Set([embedOrigin, embedHttps, webOrigin].filter((v): v is string => Boolean(v)))]
+  const frameDomains = [...new Set([embedOrigin, webOrigin].filter((v): v is string => Boolean(v)))]
   const connectDomains = [
-    ...new Set([gatewayOrigin, embedOrigin, embedHttps, webOrigin].filter((v): v is string => Boolean(v))),
+    ...new Set([gatewayOrigin, embedOrigin, webOrigin].filter((v): v is string => Boolean(v))),
   ]
-  const resourceDomains = [...new Set([embedOrigin, embedHttps, webOrigin].filter((v): v is string => Boolean(v)))]
+  const resourceDomains = [...new Set([embedOrigin, webOrigin].filter((v): v is string => Boolean(v)))]
   return { connectDomains, frameDomains, resourceDomains }
 }
 
@@ -299,8 +298,15 @@ export function renderCordisXMcpAppHtml(
           : selectedSvc.iconDataUrl;
       }
 
-      function renderControls(state) {
-        if (!state) return;
+      function renderControls(nextState) {
+        if (!nextState) return;
+        // Tool results omit the embed capability; keep the one delivered with this resource.
+        const state = nextState.embedToken || !currentState || !currentState.embedToken
+          ? nextState
+          : Object.assign({}, nextState, {
+            embedToken: currentState.embedToken,
+            embedHttpOrigin: nextState.embedHttpOrigin || currentState.embedHttpOrigin,
+          });
         currentState = state;
         const services = Array.isArray(state.services) ? state.services : [];
         serviceSelect.innerHTML = '';
@@ -348,9 +354,15 @@ export function renderCordisXMcpAppHtml(
 
       function targetFrameUrl() {
         if (!currentState) return '';
-        const base = currentState.embedHttpOrigin || currentState.embedHttpsOrigin || currentState.webOrigin || '';
+        const route = currentRoute.startsWith('/') ? currentRoute : '/' + currentRoute;
+        if (currentState.embedHttpOrigin && currentState.embedToken) {
+          const target = new URL(route, currentState.embedHttpOrigin);
+          target.searchParams.set('__cx_embed', currentState.embedToken);
+          return target.href;
+        }
+        const base = currentState.webOrigin || '';
         if (!base) return '';
-        return base.replace(/\\/$/, '') + (currentRoute.startsWith('/') ? currentRoute : '/' + currentRoute);
+        return base.replace(/\\/$/, '') + route;
       }
 
       function updateFrame(forceReload) {

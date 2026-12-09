@@ -13,7 +13,6 @@ import path from 'node:path'
 export interface AgyLoopbackTlsBundle {
   readonly directory: string
   readonly caCertPath: string
-  readonly caKeyPath: string
   readonly serverCertPath: string
   readonly serverKeyPath: string
   readonly combinedCaBundlePath: string
@@ -152,6 +151,24 @@ function toPem(label: string, der: Buffer): string {
   return `-----BEGIN ${label}-----\n${lines.join('\n')}\n-----END ${label}-----\n`
 }
 
+/** DER `extnID` for nameConstraints (2.5.29.30), used to detect legacy unconstrained CAs. */
+const NAME_CONSTRAINTS_OID_DER = Buffer.from([0x06, 0x03, 0x55, 0x1d, 0x1e])
+
+/**
+ * nameConstraints permitting only `localhost`, `127.0.0.1/32` and `::1/128`, so the profile CA
+ * can never vouch for a non-loopback host even though `SSL_CERT_FILE` trusts it process-wide.
+ */
+function loopbackNameConstraints(): Buffer {
+  const subtree = (generalName: Buffer) => derSequence([generalName])
+  const permitted = Buffer.concat([
+    subtree(derTlv(0x82, Buffer.from('localhost', 'ascii'))),
+    subtree(derTlv(0x87, Buffer.from([127, 0, 0, 1, 255, 255, 255, 255]))),
+    subtree(derTlv(0x87, Buffer.concat([Buffer.from([...Array(15).fill(0), 1]), Buffer.alloc(16, 0xff)]))),
+  ])
+  // NameConstraints ::= SEQUENCE { permittedSubtrees [0] IMPLICIT GeneralSubtrees }
+  return derSequence([derTlv(0xa0, permitted)])
+}
+
 export function generateAgyLoopbackCertificates(profileId: string): {
   readonly caKeyPem: string
   readonly caCertPem: string
@@ -180,6 +197,8 @@ export function generateAgyLoopbackCertificates(profileId: string): {
     derExtension('2.5.29.19', true, derSequence([derBoolean(true), derSmallInteger(0)])),
     // keyUsage: critical, keyCertSign (bit 5) | cRLSign (bit 6) => 0x06 with 1 unused bit
     derExtension('2.5.29.15', true, derBitString(Buffer.from([0x06]), 1)),
+    // nameConstraints: critical, loopback-only permitted subtrees
+    derExtension('2.5.29.30', true, loopbackNameConstraints()),
     // subjectKeyIdentifier
     derExtension('2.5.29.14', false, derOctetString(caSki)),
   ])
@@ -288,6 +307,7 @@ function validateExistingPair(caCertPem: string, serverCertPem: string, serverKe
     const ca = new X509Certificate(caCertPem)
     const leaf = new X509Certificate(serverCertPem)
     if (!ca.ca || leaf.ca) return false
+    if (!ca.raw.includes(NAME_CONSTRAINTS_OID_DER)) return false
     if (!leaf.verify(ca.publicKey)) return false
     if (!leaf.checkIP('127.0.0.1') || !leaf.checkHost('localhost')) return false
     const minRemainingMs = 7 * 24 * 60 * 60_000
@@ -329,30 +349,31 @@ export async function ensureAgyLoopbackTlsBundle(
   }
 
   const caCertPath = path.join(directory, 'ca-cert.pem')
-  const caKeyPath = path.join(directory, 'ca-key.pem')
+  const legacyCaKeyPath = path.join(directory, 'ca-key.pem')
   const serverCertPath = path.join(directory, 'server-cert.pem')
   const serverKeyPath = path.join(directory, 'server-key.pem')
   const combinedCaBundlePath = path.join(directory, 'ca-bundle.pem')
 
   let caCertPem = await readPrivateRegularFile(caCertPath)
-  let caKeyPem = await readPrivateRegularFile(caKeyPath)
   let serverCertPem = await readPrivateRegularFile(serverCertPath)
   let serverKeyPem = await readPrivateRegularFile(serverKeyPath)
 
   if (
-    !caCertPem || !caKeyPem || !serverCertPem || !serverKeyPem
+    !caCertPem || !serverCertPem || !serverKeyPem
     || !validateExistingPair(caCertPem, serverCertPem, serverKeyPem)
   ) {
+    // The CA private key is used only to sign this leaf and is never persisted;
+    // both certificates are regenerated together on expiry or invalidation.
     const generated = generateAgyLoopbackCertificates(profileId)
     caCertPem = generated.caCertPem
-    caKeyPem = generated.caKeyPem
     serverCertPem = generated.serverCertPem
     serverKeyPem = generated.serverKeyPem
-    await writePrivateFileAtomic(caKeyPath, caKeyPem)
     await writePrivateFileAtomic(caCertPath, caCertPem)
     await writePrivateFileAtomic(serverKeyPath, serverKeyPem)
     await writePrivateFileAtomic(serverCertPath, serverCertPem)
   }
+  const legacyKey = await lstat(legacyCaKeyPath).catch(() => undefined)
+  if (legacyKey && !legacyKey.isDirectory()) await rm(legacyCaKeyPath, { force: true })
 
   const systemBundle = await readSystemCaBundle(env)
   const combined = systemBundle
@@ -363,7 +384,6 @@ export async function ensureAgyLoopbackTlsBundle(
   return {
     directory,
     caCertPath,
-    caKeyPath,
     serverCertPath,
     serverKeyPath,
     combinedCaBundlePath,

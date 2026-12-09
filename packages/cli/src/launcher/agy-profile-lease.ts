@@ -34,7 +34,6 @@ export interface AgyProfileLeaseRecord {
   readonly gatewayUrl?: string
   readonly gatewayPort?: number
   readonly embedHttpOrigin?: string
-  readonly embedHttpsOrigin?: string
   readonly webOrigin: string | null
   readonly activeServiceId?: string
   readonly activeModelId?: string

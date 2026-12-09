@@ -176,7 +176,7 @@ async function buildOfflineGatewayState(
     gatewayUrl: '',
     webOrigin: null,
     embedHttpOrigin: '',
-    embedHttpsOrigin: '',
+    embedToken: '',
     active,
     advertisedModels: buildAdvertisedAgyGatewayModels(
       services,

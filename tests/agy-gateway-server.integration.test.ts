@@ -1,6 +1,6 @@
 import { X509Certificate } from 'node:crypto'
-import { mkdtemp, rm, stat, writeFile } from 'node:fs/promises'
-import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
+import { access, mkdtemp, rm, stat, writeFile } from 'node:fs/promises'
+import { createServer, type IncomingMessage, request as httpRequest, type ServerResponse } from 'node:http'
 import { request as httpsRequest } from 'node:https'
 import os from 'node:os'
 import path from 'node:path'
@@ -97,6 +97,43 @@ async function httpsJsonRequest(input: {
   })
 }
 
+async function rawHttpRequest(input: {
+  readonly url: string
+  readonly method?: string
+  readonly headers?: Record<string, string>
+  readonly body?: string
+}): Promise<
+  { readonly status: number; readonly headers: Record<string, string | string[] | undefined>; readonly text: string }
+> {
+  const parsed = new URL(input.url)
+  return await new Promise((resolve, reject) => {
+    const req = httpRequest(
+      {
+        hostname: parsed.hostname,
+        port: Number(parsed.port),
+        path: `${parsed.pathname}${parsed.search}`,
+        method: input.method ?? 'GET',
+        headers: { host: parsed.host, ...input.headers },
+      },
+      res => {
+        const chunks: Buffer[] = []
+        res.on('data', (c: Buffer) => chunks.push(c))
+        res.on(
+          'end',
+          () =>
+            resolve({
+              status: res.statusCode ?? 0,
+              headers: res.headers,
+              text: Buffer.concat(chunks).toString('utf8'),
+            }),
+        )
+      },
+    )
+    req.on('error', reject)
+    req.end(input.body)
+  })
+}
+
 describe('AGY Multi-Provider Local HTTPS Gateway & Protocol Translation', () => {
   it('generates 0600 loopback SAN TLS certs trusted for both 127.0.0.1 and localhost without keychain changes', async () => {
     const root = await mkdtemp(path.join(os.tmpdir(), 'cx-agy-gw-tls-'))
@@ -114,14 +151,17 @@ describe('AGY Multi-Provider Local HTTPS Gateway & Protocol Translation', () => 
     closers.push(() => gw.close())
 
     if (process.platform !== 'win32') {
-      expect((await stat(gw.tls.caKeyPath)).mode & 0o777).toBe(0o600)
       expect((await stat(gw.tls.serverKeyPath)).mode & 0o777).toBe(0o600)
       expect((await stat(gw.binding.gatewayTokenFile)).mode & 0o777).toBe(0o600)
       expect((await stat(gw.binding.controlTokenFile)).mode & 0o777).toBe(0o600)
     }
+    // The CA private key is never persisted after signing the leaf.
+    await expect(access(path.join(gw.tls.directory, 'ca-key.pem'))).rejects.toThrow()
 
     const leaf = new X509Certificate(gw.tls.serverCertPem)
     const ca = new X509Certificate(gw.tls.caCertPem)
+    // Critical loopback-only nameConstraints (2.5.29.30) on the profile CA.
+    expect(ca.raw.includes(Buffer.from([0x06, 0x03, 0x55, 0x1d, 0x1e]))).toBe(true)
     expect(leaf.verify(ca.publicKey)).toBe(true)
     expect(leaf.subjectAltName).toContain('IP Address:127.0.0.1')
     expect(leaf.subjectAltName).toContain('DNS:localhost')
@@ -484,18 +524,63 @@ describe('AGY Multi-Provider Local HTTPS Gateway & Protocol Translation', () => 
     expect(inboundGenAi.status).toBe(200)
     expect(JSON.parse(inboundGenAi.text).candidates[0].content.parts[0].text).toBe('DeepSeek:deepseek-chat')
 
-    // 7. Loopback Web Manager embed proxy strips X-Frame-Options: DENY, relaxes frame-ancestors, and blocks foreign origins!
-    const embedRes = await fetch(`${gw.binding.embedHttpOrigin}/manager/plugins`, {
-      headers: { origin: 'agy-mcp-app://cordisx' },
-    })
-    expect(embedRes.status).toBe(200)
-    expect(embedRes.headers.get('x-frame-options')).toBeNull()
-    expect(embedRes.headers.get('content-security-policy')).toContain('agy-mcp-app:')
-    expect(await embedRes.text()).toContain('Mock CordisX Manager')
+    // 7. Capability-gated loopback Web Manager embed proxy.
+    const state = await gw.getState()
+    expect(state.embedToken.length).toBeGreaterThanOrEqual(24)
+    gw.allowEmbedFrameAncestor('http://127.0.0.1:43123/hub')
+    const embedBase = gw.binding.embedHttpOrigin
+    const tokenUrl = `${embedBase}/manager/plugins?__cx_embed=${encodeURIComponent(state.embedToken)}`
 
-    const deniedRes = await fetch(`${gw.binding.embedHttpOrigin}/manager/plugins`, {
-      headers: { origin: 'https://evil.example' },
+    const embedRes = await rawHttpRequest({ url: tokenUrl, headers: { 'sec-fetch-site': 'same-site' } })
+    expect(embedRes.status).toBe(200)
+    expect(embedRes.headers['x-frame-options']).toBeUndefined()
+    const csp = String(embedRes.headers['content-security-policy'])
+    expect(csp).toContain("frame-ancestors 'self' agy-mcp-app: http://127.0.0.1:43123")
+    expect(csp).not.toMatch(/127\.0\.0\.1:\*|localhost:\*/u)
+    expect(embedRes.text).toContain('Mock CordisX Manager')
+
+    // Same-origin follow-ups from the proxied document need no token.
+    const followUp = await rawHttpRequest({
+      url: `${embedBase}/manager.css`,
+      headers: { 'sec-fetch-site': 'same-origin' },
     })
-    expect(deniedRes.status).toBe(403)
+    expect(followUp.status).toBe(200)
+
+    // Missing token (cross-site page, typed URL, or non-browser without Sec-Fetch-Site).
+    for (const headers of [{}, { 'sec-fetch-site': 'cross-site' }, { 'sec-fetch-site': 'none' }]) {
+      const res = await rawHttpRequest({ url: `${embedBase}/manager/plugins`, headers })
+      expect(res.status).toBe(403)
+      expect(res.text).toContain('EMBED_TOKEN_REQUIRED')
+    }
+    expect((await rawHttpRequest({ url: `${embedBase}/manager/plugins?__cx_embed=wrong` })).status).toBe(403)
+
+    // DNS rebinding: a foreign Host never reaches the Manager, even with the token.
+    const rebound = await rawHttpRequest({
+      url: tokenUrl,
+      headers: { host: `evil.example:${new URL(embedBase).port}` },
+    })
+    expect(rebound.status).toBe(403)
+    expect(rebound.text).toContain('EMBED_HOST_DENIED')
+    expect((await rawHttpRequest({ url: tokenUrl, headers: { host: `localhost:${new URL(embedBase).port}` } })).status)
+      .toBe(403)
+
+    // State-changing requests require this proxy's own Origin: absent or `null` is rejected.
+    for (const headers of [{ 'sec-fetch-site': 'same-origin' }, { origin: 'null', 'sec-fetch-site': 'same-origin' }]) {
+      const res = await rawHttpRequest({ url: tokenUrl, method: 'POST', headers, body: '{}' })
+      expect(res.status).toBe(403)
+      expect(res.text).toContain('EMBED_ORIGIN_REQUIRED')
+    }
+    for (const origin of ['https://evil.example', 'http://127.0.0.1:1', 'agy-mcp-app://cordisx']) {
+      const res = await rawHttpRequest({ url: tokenUrl, method: 'POST', headers: { origin }, body: '{}' })
+      expect(res.status).toBe(403)
+      expect(res.text).toContain('EMBED_ORIGIN_DENIED')
+    }
+    const sameOriginPost = await rawHttpRequest({
+      url: `${embedBase}/api/echo`,
+      method: 'POST',
+      headers: { origin: embedBase, 'sec-fetch-site': 'same-origin', 'content-type': 'application/json' },
+      body: '{}',
+    })
+    expect(sameOriginPost.status).toBe(200)
   })
 })

@@ -61,12 +61,19 @@ by running a profile-scoped loopback HTTPS gateway (`https://127.0.0.1:<port>`):
 1. **Profile-scoped TLS trust (no keychain changes)**:
    - Auto-generates an ECDSA P-256 local root CA and loopback SAN leaf
      certificate (`127.0.0.1`, `localhost`, `::1`) with `0600` permissions under
-     `<CORDISX_HOME>/apps/agy/profiles/<profile>/tls/`.
+     `<CORDISX_HOME>/apps/agy/profiles/<profile>/tls/`. The CA carries critical
+     `nameConstraints` limited to `localhost`, `127.0.0.1/32`, and `::1/128`, so
+     it cannot vouch for any other host. Its private key is used only to sign
+     the leaf and is never written to disk; both certificates are regenerated
+     together on expiry.
    - Injects `AGY_LLM_GATEWAY_CA_CERT`, `SSL_CERT_FILE` (combining the system CA
      bundle with the profile CA), `NODE_EXTRA_CA_CERTS`, and loopback
      `NO_PROXY`/`no_proxy` entries into the launched `Antigravity.app` process
      and login-shell environment helper so both the Go `language_server` and
      Electron trust the loopback gateway cleanly.
+   - Model routes require the per-profile gateway key. The control API
+     (`/cordisx/agy/v1/*`) and Streamable HTTP MCP (`/mcp`) require the separate
+     `0600` control token.
 2. **Aggregated model catalog and protocol translation**:
    - Aggregates enabled services across the live `service-owner` model API,
      `config.json` `model-service` declarations, and configured Codex providers
@@ -119,6 +126,12 @@ Managed `agy` profiles provide three ways to open CordisX and switch providers:
      searchable **Provider · Model** pill displaying brand icons and friendly
      service names (`Aiden`, `字节云方舟（fakemodel）`, `豆包工作（fakemodel）`,
      `deepseek`, `OpenRouter`, `OpenCode Go`).
+   - Both the modal and the MCP App frame the Web Manager through a loopback
+     embed proxy. The proxy accepts only its exact `127.0.0.1:<port>` `Host`
+     and a per-launch token that reaches only the owned Hub page and the MCP
+     App view (never tool results or CLI output); follow-up requests must be
+     same-origin. State-changing requests must carry the proxy's own `Origin`.
+     Framing is limited to `agy-mcp-app:` and the owned Hub origins.
 3. **Direct browser fallback**:
    - Click **在浏览器中打开** inside the modal or MCP App toolbar, or inspect
      `webOrigin` via `cordisx status agy --json` and open that loopback URL in

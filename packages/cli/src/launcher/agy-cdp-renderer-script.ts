@@ -209,9 +209,15 @@ export function buildAgyInjectedRendererScript(input: {
 
   function resolveEmbedUrl() {
     if (!currentState) return '';
-    const base = currentState.embedHttpOrigin || currentState.webOrigin || currentState.embedHttpsOrigin || '';
+    const route = currentRoute.startsWith('/') ? currentRoute : '/' + currentRoute;
+    if (currentState.embedHttpOrigin && currentState.embedToken) {
+      const target = new URL(route, currentState.embedHttpOrigin);
+      target.searchParams.set('__cx_embed', currentState.embedToken);
+      return target.href;
+    }
+    const base = currentState.webOrigin || '';
     if (!base) return '';
-    return base.replace(/\\/$/, '') + (currentRoute.startsWith('/') ? currentRoute : '/' + currentRoute);
+    return base.replace(/\\/$/, '') + route;
   }
 
   function resolveExternalUrl() {

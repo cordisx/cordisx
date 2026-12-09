@@ -36,6 +36,12 @@ function asRecord(value: unknown): Record<string, unknown> | undefined {
     : undefined
 }
 
+/** Tool results may reach model context: never include the embed capability there. */
+function toolVisibleState(state: AgyGatewayPublicState): Omit<AgyGatewayPublicState, 'embedToken'> {
+  const { embedToken: _embedToken, ...rest } = state
+  return rest
+}
+
 export function createAgyMcpRpcDispatcher(provider: AgyMcpStateProvider) {
   const toolsList = [
     {
@@ -230,7 +236,7 @@ export function createAgyMcpRpcDispatcher(provider: AgyMcpStateProvider) {
               content: [{ type: 'text', text: `CordisX opened (${route}). ${activeText}. ${webText}` }],
               structuredContent: {
                 route,
-                state,
+                state: toolVisibleState(state),
               },
             },
           }
@@ -248,7 +254,7 @@ export function createAgyMcpRpcDispatcher(provider: AgyMcpStateProvider) {
             id,
             result: {
               content: [{ type: 'text', text: summary }],
-              structuredContent: { state },
+              structuredContent: { state: toolVisibleState(state) },
             },
           }
         }
@@ -278,7 +284,7 @@ export function createAgyMcpRpcDispatcher(provider: AgyMcpStateProvider) {
                   ? `Switched CordisX active route to ${state.active.serviceLabel} / ${state.active.modelLabel} (${state.active.serviceId}/${state.active.modelId}).`
                   : 'Provider updated.',
               }],
-              structuredContent: { state },
+              structuredContent: { state: toolVisibleState(state) },
             },
           }
         }

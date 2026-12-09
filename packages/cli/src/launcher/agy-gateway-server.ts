@@ -48,7 +48,8 @@ export interface AgyGatewayPublicState {
   readonly gatewayUrl: string
   readonly webOrigin: string | null
   readonly embedHttpOrigin: string
-  readonly embedHttpsOrigin: string
+  /** Per-launch embed capability; only delivered to the owned CDP Hub and the MCP App resource. */
+  readonly embedToken: string
   readonly active: {
     readonly serviceId: string
     readonly modelId: string
@@ -70,7 +71,6 @@ export interface AgyGatewayBindingRecord {
   readonly gatewayUrl: string
   readonly gatewayPort: number
   readonly embedHttpOrigin: string
-  readonly embedHttpsOrigin: string
   readonly gatewayTokenFile: string
   readonly controlTokenFile: string
   readonly caCertPath: string
@@ -98,6 +98,8 @@ export interface RunningAgyGatewayServer {
   getState(forceRefresh?: boolean): Promise<AgyGatewayPublicState>
   setActiveProvider(input: { readonly serviceId: string; readonly modelId?: string }): Promise<AgyGatewayPublicState>
   setMcpHttpHandler(handler: ((req: IncomingMessage, res: ServerResponse) => Promise<void>) | undefined): void
+  /** Allow an owned Antigravity Hub origin to frame the proxied Web Manager. */
+  allowEmbedFrameAncestor(origin: string): void
   subscribe(listener: (state: AgyGatewayPublicState) => void): () => void
   close(): Promise<void>
 }
@@ -294,7 +296,6 @@ export async function startAgyGatewayServer(options: StartAgyGatewayServerOption
   const inflight = new Set<AbortController>()
 
   const embedProxy = await startAgyWebManagerEmbedProxy({
-    tls,
     getWebOrigin: () => options.getWebOrigin?.(),
   })
 
@@ -380,7 +381,7 @@ export async function startAgyGatewayServer(options: StartAgyGatewayServerOption
       gatewayUrl: `https://127.0.0.1:${gatewayPort ?? 0}`,
       webOrigin: options.getWebOrigin?.() ?? null,
       embedHttpOrigin: embedProxy.embedHttpOrigin,
-      embedHttpsOrigin: embedProxy.embedHttpsOrigin,
+      embedToken: embedProxy.embedToken,
       active,
       advertisedModels: buildAdvertisedAgyGatewayModels(
         services,
@@ -587,7 +588,16 @@ export async function startAgyGatewayServer(options: StartAgyGatewayServerOption
       return
     }
 
-    if (url.pathname === '/mcp' && mcpHttpHandler) {
+    if (url.pathname === '/mcp') {
+      // Streamable HTTP MCP can switch every Antigravity prompt to another upstream: require the control token.
+      if (!verifyToken(req, url, controlToken)) {
+        sendJson(res, 401, { error: { message: 'CordisX AGY control token required' } })
+        return
+      }
+      if (!mcpHttpHandler) {
+        sendJson(res, 404, { error: { message: 'CordisX AGY MCP endpoint is not enabled' } })
+        return
+      }
       await mcpHttpHandler(req, res)
       return
     }
@@ -756,7 +766,6 @@ export async function startAgyGatewayServer(options: StartAgyGatewayServerOption
     gatewayUrl: `https://127.0.0.1:${gatewayPort}`,
     gatewayPort,
     embedHttpOrigin: embedProxy.embedHttpOrigin,
-    embedHttpsOrigin: embedProxy.embedHttpsOrigin,
     gatewayTokenFile,
     controlTokenFile,
     caCertPath: tls.caCertPath,
@@ -801,6 +810,9 @@ export async function startAgyGatewayServer(options: StartAgyGatewayServerOption
     },
     setMcpHttpHandler(handler) {
       mcpHttpHandler = handler
+    },
+    allowEmbedFrameAncestor(origin) {
+      embedProxy.allowFrameAncestor(origin)
     },
     subscribe(listener) {
       listeners.add(listener)

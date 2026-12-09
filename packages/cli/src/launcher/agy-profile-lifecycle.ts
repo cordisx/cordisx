@@ -329,7 +329,6 @@ export async function runAgySupervisorDaemon(runtime: CordisXCliRuntime): Promis
       gatewayUrl: gateway.binding.gatewayUrl,
       gatewayPort: gateway.binding.gatewayPort,
       embedHttpOrigin: gateway.binding.embedHttpOrigin,
-      embedHttpsOrigin: gateway.binding.embedHttpsOrigin,
       ...(initialState.active
         ? {
           activeServiceId: initialState.active.serviceId,
@@ -351,6 +350,7 @@ export async function runAgySupervisorDaemon(runtime: CordisXCliRuntime): Promis
       },
       setActiveProvider: selection => gateway!.setActiveProvider(selection),
       subscribeState: listener => gateway!.subscribe(listener),
+      onHubOrigin: origin => gateway!.allowEmbedFrameAncestor(origin),
       verifyOwnership: async () => await verifyOwnedLeaseHostAlive(currentLease),
       onExternalOpen: url => {
         if (!/^https?:\/\/(?:127\.0\.0\.1|localhost):\d+/u.test(url)) return

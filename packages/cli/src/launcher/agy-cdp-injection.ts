@@ -14,6 +14,8 @@ export interface AgyCdpInjectionOptions {
   readonly subscribeState?: (listener: (state: AgyGatewayPublicState) => void) => () => void
   readonly verifyOwnership?: () => Promise<boolean>
   readonly onExternalOpen?: (url: string) => void
+  /** Called with each verified owned Hub page origin so the embed proxy can allow it as a frame ancestor. */
+  readonly onHubOrigin?: (origin: string) => void
   readonly pollIntervalMs?: number
   readonly defaultRoute?: string
 }
@@ -122,6 +124,10 @@ export async function startAgyCdpInjection(options: AgyCdpInjectionOptions): Pro
       return
     }
     if (!await assertOwned()) return
+
+    try {
+      options.onHubOrigin?.(new URL(target.url!).origin)
+    } catch { /* Eligibility already validated the Hub URL. */ }
 
     const session = await CdpSession.connect(wsUrl.href)
     try {

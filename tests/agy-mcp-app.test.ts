@@ -149,40 +149,66 @@ describe('CordisX Native Antigravity MCP App (cordisx-agy-mcp)', () => {
       serviceLabel: '豆包工作（fakemodel）',
     })
 
-    // 2. Exercise Streamable HTTP `POST /mcp` endpoint on the HTTPS gateway
-    const httpReply = await new Promise<{ status: number; body: Record<string, unknown> }>((resolve, reject) => {
-      const payload = Buffer.from(
-        JSON.stringify({
-          jsonrpc: '2.0',
-          id: 99,
-          method: 'tools/call',
-          params: { name: 'agy_get_provider', arguments: {} },
-        }),
-      )
-      const url = new URL('/mcp', gw.binding.gatewayUrl)
-      const req = httpsRequest(
-        url,
-        {
-          method: 'POST',
-          ca: gw.tls.caCertPem,
-          headers: { 'content-type': 'application/json', 'content-length': String(payload.length) },
-        },
-        res => {
-          const chunks: Buffer[] = []
-          res.on('data', (c: Buffer) => chunks.push(c))
-          res.on('end', () =>
-            resolve({
-              status: res.statusCode ?? 0,
-              body: JSON.parse(Buffer.concat(chunks).toString('utf8')) as Record<string, unknown>,
-            }))
-        },
-      )
-      req.on('error', reject)
-      req.end(payload)
-    })
+    // Tool results can reach model context and must never carry the embed capability;
+    // the app resource (rendered only into the MCP App view) does carry it.
+    const liveToken = (await gw.getState()).embedToken
+    expect(liveToken.length).toBeGreaterThanOrEqual(24)
+    for (const id of [5, 6]) {
+      expect(JSON.stringify(lines.find(l => l.id === id)?.result)).not.toContain(liveToken)
+      expect(JSON.stringify(lines.find(l => l.id === id)?.result)).not.toContain('embedToken')
+    }
+    expect(content.text).toContain(liveToken)
+
+    // 2. Streamable HTTP `POST /mcp` on the HTTPS gateway requires the control token.
+    const callMcp = async (authorization?: string) =>
+      await new Promise<{ status: number; body: Record<string, unknown> }>((resolve, reject) => {
+        const payload = Buffer.from(
+          JSON.stringify({
+            jsonrpc: '2.0',
+            id: 99,
+            method: 'tools/call',
+            params: { name: 'agy_set_provider', arguments: { serviceId: 'aiden', modelId: 'gpt-5.4' } },
+          }),
+        )
+        const url = new URL('/mcp', gw.binding.gatewayUrl)
+        const req = httpsRequest(
+          url,
+          {
+            method: 'POST',
+            ca: gw.tls.caCertPem,
+            headers: {
+              'content-type': 'application/json',
+              'content-length': String(payload.length),
+              ...(authorization ? { authorization } : {}),
+            },
+          },
+          res => {
+            const chunks: Buffer[] = []
+            res.on('data', (c: Buffer) => chunks.push(c))
+            res.on('end', () =>
+              resolve({
+                status: res.statusCode ?? 0,
+                body: JSON.parse(Buffer.concat(chunks).toString('utf8')) as Record<string, unknown>,
+              }))
+          },
+        )
+        req.on('error', reject)
+        req.end(payload)
+      })
+
+    for (const authorization of [undefined, `Bearer ${gw.gatewayToken}`, 'Bearer cx_agy_ctl_wrong']) {
+      const denied = await callMcp(authorization)
+      expect(denied.status).toBe(401)
+    }
+    // A rejected call must not have re-routed Antigravity's upstream.
+    expect((await gw.getState()).active?.serviceId).toBe('fm-doubao')
+
+    const httpReply = await callMcp(`Bearer ${gw.controlToken}`)
     expect(httpReply.status).toBe(200)
     expect(httpReply.body.id).toBe(99)
-    expect(JSON.stringify(httpReply.body.result)).toContain('豆包工作（fakemodel）')
+    expect(JSON.stringify(httpReply.body.result)).toContain('Aiden')
+    expect(JSON.stringify(httpReply.body.result)).not.toContain(liveToken)
+    expect((await gw.getState()).active).toMatchObject({ serviceId: 'aiden', modelId: 'gpt-5.4' })
   })
 
   it('stages CordisX MCP plugin with .cordisx-managed.json and never clobbers unowned plugin directories', async () => {
