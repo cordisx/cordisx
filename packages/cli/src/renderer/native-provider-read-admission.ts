@@ -200,6 +200,81 @@ export class NativeProviderReadAdmission {
     }
   }
 
+  hasScopeOperations(scope: NativeSubmissionScope): boolean {
+    return this.operations().some(operation => sameNativeSubmissionScope(operation.scope, scope))
+  }
+
+  /** Wait for an in-flight read or run one bounded live projection refresh for a question reply. */
+  async awaitQuestionProjection(
+    scope: NativeSubmissionScope,
+    lifetime: number,
+    refresh: () => Promise<void>,
+  ): Promise<NativeSendFailureCode | undefined> {
+    const scopeOps = () => this.operations().filter(operation => sameNativeSubmissionScope(operation.scope, scope))
+    if (scopeOps().some(operation => !operation.read || !operation.settled)) return 'CX-SEND-BUSY'
+    let cancel!: () => void
+    const cancelled = new Promise<'cancelled'>(resolve => {
+      cancel = () => resolve('cancelled')
+    })
+    const admission: WaitingAdmission = { cancel, cancelled: false, preparing: false }
+    this.current = admission
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const timeout = new Promise<'timeout'>(resolve => {
+      timer = setTimeout(() => resolve('timeout'), 2_000)
+    })
+    const checkScope = (): NativeSendFailureCode | undefined => {
+      if (this.current !== admission || admission.cancelled || !this.options.scopeCurrent(scope, lifetime)) {
+        return 'CX-SEND-SCOPE'
+      }
+      if (this.options.intentUnacknowledged() || this.options.projection().pendingProviderIntent !== undefined) {
+        return 'CX-SEND-PROJECTION'
+      }
+      return undefined
+    }
+    const drainReads = async (): Promise<NativeSendFailureCode | undefined> => {
+      let pending = scopeOps()
+      while (pending.length > 0) {
+        if (pending.some(operation => !operation.read || !operation.settled)) return 'CX-SEND-BUSY'
+        const outcome = await Promise.race([
+          Promise.all(pending.map(operation => operation.settled!)).then(() => 'ready' as const),
+          timeout,
+          cancelled,
+        ])
+        if (outcome === 'timeout') return 'CX-SEND-READ-TIMEOUT'
+        if (outcome === 'cancelled') return 'CX-SEND-SCOPE'
+        const failure = checkScope()
+        if (failure) return failure
+        pending = scopeOps()
+      }
+      return checkScope()
+    }
+    try {
+      let failure = await drainReads()
+      if (failure) return failure
+      if (!this.options.projection().available) {
+        const outcome = await Promise.race([
+          refresh().then(() => 'ready' as const, () => 'failed' as const),
+          timeout,
+          cancelled,
+        ])
+        if (outcome === 'timeout') return 'CX-SEND-READ-TIMEOUT'
+        if (outcome === 'cancelled') return 'CX-SEND-SCOPE'
+        failure = await drainReads()
+        if (failure) return failure
+      }
+      if (scopeOps().length > 0) return 'CX-SEND-BUSY'
+      if (!this.options.projection().available) {
+        return this.options.authority().unavailableReason === 'config-read-timeout'
+          ? 'CX-SEND-CONFIG-TIMEOUT'
+          : 'CX-SEND-PROJECTION'
+      }
+      return undefined
+    } finally {
+      if (timer !== undefined) clearTimeout(timer)
+      if (this.current === admission) this.current = undefined
+    }
+  }
+
   async run(descriptor: NativeSubmissionOrchestratorDescriptor): Promise<NativeSubmitHookResult> {
     const before = this.options.authority()
     const projection = this.options.projection()
