@@ -1,5 +1,5 @@
 import type { CordisXRuntimeModelCatalog } from './contracts.js'
-import { isValidRuntimeDefaultExecutionPolicy } from './providers/runtime-default-execution-policy.js'
+import { isValidRuntimeDefaultExecutionPolicy } from './providers/runtime-default-execution-policy-contract.js'
 
 const object = (value: unknown): value is Record<string, unknown> =>
   !!value && typeof value === 'object' && !Array.isArray(value)
