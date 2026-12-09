@@ -156,5 +156,11 @@ if (!isManagerDocumentAddress(location.pathname + location.search)) {
     showUnavailable()
   })
 } else {
+  if (window.isSecureContext && navigator.serviceWorker) {
+    void navigator.serviceWorker.register('/manager-resource-worker.js', {
+      scope: '/',
+      updateViaCache: 'none',
+    }).catch(() => undefined)
+  }
   start()
 }

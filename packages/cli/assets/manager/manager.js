@@ -1,6 +1,13 @@
 import { safeServiceConfigEdit } from './manager-schema.js'
 import { createChannelCredentialsUI } from './manager-channel-ui.js'
 
+if (window.isSecureContext && 'serviceWorker' in navigator) {
+  void navigator.serviceWorker.register('/manager-resource-worker.js', {
+    scope: '/',
+    updateViaCache: 'none',
+  }).catch(() => undefined)
+}
+
 const tokenFromLink = location.hash.slice(1)
 let token = sessionStorage.getItem('cordisx-manager-session')
 if (/^[a-f0-9]{64}$/.test(tokenFromLink)) {

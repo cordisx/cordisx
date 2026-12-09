@@ -27,6 +27,32 @@ export const MANAGER_WEB_MIME: Readonly<Record<string, string>> = {
   '.html': 'text/html; charset=utf-8',
   '.js': 'text/javascript; charset=utf-8',
   '.css': 'text/css; charset=utf-8',
+  '.webmanifest': 'application/manifest+json; charset=utf-8',
+  '.png': 'image/png',
+}
+
+export const MANAGER_WEB_PWA_FILES: Readonly<Record<string, string>> = {
+  '/manifest.webmanifest': 'manifest.webmanifest',
+  '/pwa-icon-192.png': 'pwa-icon-192.png',
+  '/pwa-icon-512.png': 'pwa-icon-512.png',
+  '/pwa-icon-maskable-512.png': 'pwa-icon-maskable-512.png',
+  '/apple-touch-icon.png': 'apple-touch-icon.png',
+}
+
+export function applyManagerWebAssetHeaders(pathname: string, response: ServerResponse): void {
+  if (
+    pathname === '/manifest.webmanifest'
+    || pathname === '/manager-resource-worker.js'
+    || pathname === '/manager/manager-resource-worker.js'
+    || Object.hasOwn(MANAGER_WEB_PWA_FILES, pathname)
+  ) {
+    response.setHeader('cache-control', 'no-cache')
+  }
+  if (pathname === '/manager-resource-worker.js') {
+    response.setHeader('service-worker-allowed', '/')
+  } else if (pathname === '/manager/manager-resource-worker.js') {
+    response.setHeader('service-worker-allowed', '/manager/')
+  }
 }
 
 export const MANAGER_WEB_MANAGEMENT_KINDS = new Set([
