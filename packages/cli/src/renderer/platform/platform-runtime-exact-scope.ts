@@ -3,6 +3,11 @@ import type { RequestedScope } from './platform-permission-store.js'
 
 export type PlatformExecutionPlatform = 'posix' | 'win32'
 
+/** Safe neutral absolute working directory used when a caller creates a chat in no-workspace mode. */
+export function defaultNoWorkspaceCwd(platform: PlatformExecutionPlatform): string {
+  return platform === 'win32' ? 'C:\\Windows\\Temp' : '/tmp'
+}
+
 const WINDOWS_DEVICE_NAME = /^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/iu
 
 function validWindowsSegment(value: string): boolean {

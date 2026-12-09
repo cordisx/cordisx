@@ -413,8 +413,11 @@ export interface CordisXTaskReadInput {
 
 export interface CordisXTaskCreateInput {
   readonly model: CordisXPlatformModelRef
-  readonly cwd: string
+  /** Absolute workspace path, or omitted / empty string for no-workspace mode. */
+  readonly cwd?: string
   readonly initialMessage?: string
+  readonly stagedAttachments?: readonly import('./platform-attachments.js').CordisXStagedAttachment[]
+  readonly fileReferences?: readonly import('./platform-attachments.js').CordisXFileReference[]
   readonly settings?: CordisXCreationSettings
 }
 
@@ -438,6 +441,8 @@ export type CordisXTaskControlOutcome =
 
 export interface CordisXTurnSubmitInput {
   readonly files?: import('@cordisx/protocol/platform-turn-files/v1').PlatformTurnFilesV1
+  readonly stagedAttachments?: readonly import('./platform-attachments.js').CordisXStagedAttachment[]
+  readonly fileReferences?: readonly import('./platform-attachments.js').CordisXFileReference[]
   readonly session: CordisXPlatformSessionRef
   readonly message: string
 }
@@ -450,6 +455,8 @@ export type CordisXTurnControlInput =
     readonly turnId?: string
     readonly message: string
     readonly files?: import('@cordisx/protocol/platform-turn-files/v1').PlatformTurnFilesV1
+    readonly stagedAttachments?: readonly import('./platform-attachments.js').CordisXStagedAttachment[]
+    readonly fileReferences?: readonly import('./platform-attachments.js').CordisXFileReference[]
   }
   | { readonly action: 'interrupt'; readonly session: CordisXPlatformSessionRef; readonly turnId?: string }
 
@@ -482,9 +489,34 @@ export type {
   CordisXPlatformMcpApps,
 } from './platform-mcp-apps.js'
 
+export {
+  ATTACHMENT_MAX_FILE_BYTES,
+  ATTACHMENT_MAX_TURN_FILES,
+  ATTACHMENT_MAX_TURN_TOTAL_BYTES,
+  CORDISX_PLATFORM_ATTACHMENTS_CONTRACT,
+  CORDISX_PLATFORM_WORKSPACE_CONTRACT,
+  FILE_REFERENCE_MAX_PER_TURN,
+} from './platform-attachments.js'
+
+export type {
+  CordisXAttachmentRemoveResult,
+  CordisXAttachmentUploadInput,
+  CordisXAttachmentUploadResult,
+  CordisXFileReference,
+  CordisXPlatformAttachments,
+  CordisXPlatformWorkspace,
+  CordisXStagedAttachment,
+  CordisXWorkspaceSearchEntriesInput,
+  CordisXWorkspaceSearchEntriesResult,
+} from './platform-attachments.js'
+
 export interface CordisXPlatform {
   /** Omitted by Hosts that do not provide owner-scoped durable draft files. */
   readonly draftFiles?: import('./platform-draft-files.js').CordisXPlatformDraftFiles | undefined
+  /** Omitted by Hosts that do not provide local path-based binary attachment staging. */
+  readonly attachments?: import('./platform-attachments.js').CordisXPlatformAttachments | undefined
+  /** Omitted by Hosts that do not provide workspace file and directory search. */
+  readonly workspace?: import('./platform-attachments.js').CordisXPlatformWorkspace | undefined
   /** Omitted by Hosts that do not provide SEP-1865 MCP Apps Host resolution/tool execution. */
   readonly mcpApps?: import('./platform-mcp-apps.js').CordisXPlatformMcpApps | undefined
   status(): CordisXPlatformAdapterStatus

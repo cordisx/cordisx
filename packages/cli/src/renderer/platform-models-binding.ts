@@ -1,6 +1,7 @@
 import type { CordisXModelPage, CordisXModelsListInput, CordisXPlatformResult } from '../contracts.js'
 import type { CordisXPlatformAdapterStatus } from '../contracts.js'
 import { UnavailableCodexHostAdapter } from '../adapters/codex-agent.js'
+import { BrowserPlatformAttachmentsBridge, BrowserPlatformWorkspaceBridge } from './platform-attachments-binding.js'
 import { BrowserPlatformMcpAppsBridge } from './platform-mcp-apps-binding.js'
 import { BrowserPlatformTasksBridge } from './platform-tasks-binding.js'
 
@@ -119,14 +120,13 @@ export function createStandaloneModelBridge(hostKind: string | undefined, hasBin
 }
 
 export function createStandalonePlatformBridges(hostKind: string | undefined, hasBindings: boolean) {
+  const standalone = (hostKind === 'standalone' || hostKind === undefined) && hasBindings
   return {
     models: createStandaloneModelBridge(hostKind, hasBindings),
-    tasks: (hostKind === 'standalone' || hostKind === undefined) && hasBindings
-      ? BrowserPlatformTasksBridge.connect()
-      : undefined,
-    mcpApps: (hostKind === 'standalone' || hostKind === undefined) && hasBindings
-      ? BrowserPlatformMcpAppsBridge.connect()
-      : undefined,
+    tasks: standalone ? BrowserPlatformTasksBridge.connect() : undefined,
+    mcpApps: standalone ? BrowserPlatformMcpAppsBridge.connect() : undefined,
+    attachments: standalone ? BrowserPlatformAttachmentsBridge.connect() : undefined,
+    workspace: standalone ? BrowserPlatformWorkspaceBridge.connect() : undefined,
   }
 }
 
