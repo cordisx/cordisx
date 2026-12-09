@@ -1,6 +1,11 @@
 import { nativeAdmissionError } from './native-provider-errors.mjs'
-import { randomUUID } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { inspectNativeQueueWire, validNativeQueueTurn } from './native-queue-wire.mjs'
+import {
+  nativeQueueCombinedContext,
+  nativeQueueExecution,
+  nativeQueueWireCollaboration,
+} from './native-queue-normalize.mjs'
 import { prepareCompactQueueImage } from './native-queue-local-image.mjs'
 
 const reads = new Set(['thread/read', 'thread/items/list', 'thread/turns/list', 'thread/list', 'model/list'])
@@ -69,19 +74,100 @@ export function dispatchMeasuredNativeQueue(message, diagnostics, { writeRespons
       id: message.id,
       error: code ? nativeAdmissionError(code) : { code: -32000, message: text },
     })
+  const onRefusal = phase => diagnostics.stage(message, phase, 'failed')
   return diagnostics.measure(
     message,
     'queue-dispatch',
-    () => dispatchNativeQueue(message, diagnostics.queuePorts(message, { ...ports, reject })),
+    () => dispatchNativeQueue(message, diagnostics.queuePorts(message, { ...ports, reject, onRefusal })),
   )
+}
+
+/** Match an existing-thread turn whose workspace is inherited instead of echoed in environments. */
+async function prepareCompactQueueExecution(message, rawMessage, parsed, readThread) {
+  const p = message?.params
+  const raw = rawMessage?.params
+  const context = parsed?.compactContext
+  if (
+    parsed?.kind !== 'queue' || parsed.hasExecution || !context || !readThread || !p || typeof p !== 'object'
+    || !raw || typeof raw !== 'object'
+    || p.environments != null && (!Array.isArray(p.environments) || p.environments.length > 0)
+    || p.cwd != null || p.sandboxPolicy != null
+  ) return undefined
+  if (
+    message !== rawMessage
+    && [
+      'model',
+      'effort',
+      'collaborationMode',
+      'permissions',
+      'serviceTier',
+      'runtimeWorkspaceRoots',
+      'environments',
+      'approvalPolicy',
+      'approvalsReviewer',
+      'sandboxPolicy',
+      'cwd',
+    ].some(key => JSON.stringify(p[key] ?? null) !== JSON.stringify(raw[key] ?? null))
+  ) return undefined
+  const collaboration = nativeQueueWireCollaboration(p)
+  if (!collaboration) return undefined
+  const readCurrent = async () => {
+    const { thread } = await readThread(parsed.threadId)
+    if (
+      thread?.id !== parsed.threadId || typeof thread.cwd !== 'string' || !thread.cwd
+      || thread.status?.type !== 'idle'
+    ) throw new Error('Queued thread changed')
+    return {
+      cwd: thread.cwd,
+      host: typeof thread.environments?.[0]?.environmentId === 'string' && thread.environments[0].environmentId
+        ? thread.environments[0].environmentId
+        : 'local',
+      envRoots: Array.isArray(thread.environments?.[0]?.runtimeWorkspaceRoots)
+          && thread.environments[0].runtimeWorkspaceRoots.length > 0
+        ? thread.environments[0].runtimeWorkspaceRoots
+        : undefined,
+      activeProfile: typeof thread.activePermissionProfile?.id === 'string' && thread.activePermissionProfile.id
+        ? thread.activePermissionProfile.id
+        : undefined,
+    }
+  }
+  const snapshot = await readCurrent()
+  const roots = Array.isArray(p.runtimeWorkspaceRoots) && p.runtimeWorkspaceRoots.length > 0
+    ? p.runtimeWorkspaceRoots
+    : snapshot.envRoots ?? [snapshot.cwd]
+  const profiles = [p.permissions ?? null]
+  if (
+    p.permissions == null && p.approvalPolicy == null && p.approvalsReviewer == null && p.sandboxPolicy == null
+    && snapshot.activeProfile !== undefined && !profiles.includes(snapshot.activeProfile)
+  ) profiles.push(snapshot.activeProfile)
+  const digests = []
+  for (const profile of profiles) {
+    const execution = nativeQueueExecution(snapshot.host, snapshot.cwd, roots, collaboration, profile, p.serviceTier)
+    if (!execution) continue
+    const digest = createHash('sha256')
+      .update(nativeQueueCombinedContext(context.canonicalContext, execution, context.annotations, context.enrichment))
+      .digest('hex')
+    if (!digests.includes(digest)) digests.push(digest)
+  }
+  if (digests.length === 0) return undefined
+  return {
+    digests,
+    projectCurrent: async () => {
+      const current = await readCurrent()
+      return current.cwd === snapshot.cwd && current.host === snapshot.host
+        && JSON.stringify(current.envRoots ?? null) === JSON.stringify(snapshot.envRoots ?? null)
+        && (p.permissions != null || current.activeProfile === snapshot.activeProfile)
+    },
+  }
 }
 
 /** Consume a durable row grant only for its exact native request, immediately before forwarding. */
 export async function dispatchNativeQueue(message, ports) {
-  let parsed, original
+  let parsed, original, refusalStage = 'queue-wire'
   try {
     parsed = inspectNativeQueueWire(message)
     if (parsed.marked) {
+      refusalStage = 'queue-prepare-mismatch'
       const source = ports.originalMessage ?? message
       original = inspectNativeQueueWire(source)
       if (
@@ -96,6 +182,7 @@ export async function dispatchNativeQueue(message, ports) {
       ) throw new Error('Queued request changed during preparation')
     }
   } catch {
+    ports.onRefusal?.(refusalStage)
     await ports.reject('Queued message could not be verified. Original request was not sent.')
     return true
   }
@@ -104,10 +191,22 @@ export async function dispatchNativeQueue(message, ports) {
   let imageUnavailable = false
   let pinned = false
   try {
-    if (ports.desktopCalls.has(message.id) || ports.desktopCalls.size >= 128) throw new Error('Queue request busy')
-    gate = ports.gate.begin(parsed.threadId, parsed.kind === 'steer' ? parsed.expectedTurnId : undefined)
-    const compact = await prepareCompactQueueImage(ports.originalMessage ?? message, original, ports.readThread)
+    if (ports.desktopCalls.has(message.id) || ports.desktopCalls.size >= 128) {
+      ports.onRefusal?.('queue-gate')
+      throw new Error('Queue request busy')
+    }
+    try {
+      gate = ports.gate.begin(parsed.threadId, parsed.kind === 'steer' ? parsed.expectedTurnId : undefined)
+    } catch (error) {
+      ports.onRefusal?.('queue-gate')
+      throw error
+    }
+    const rawMessage = ports.originalMessage ?? message
+    const compact = await prepareCompactQueueImage(rawMessage, original, ports.readThread)
       .catch(() => undefined)
+    const compactExecution = compact
+      ? undefined
+      : await prepareCompactQueueExecution(message, rawMessage, original, ports.readThread).catch(() => undefined)
     const prepared = await ports.controlCall('queue-reserve', {
       ticket: parsed.token,
       threadId: parsed.threadId,
@@ -115,6 +214,7 @@ export async function dispatchNativeQueue(message, ports) {
       payloadDigest: parsed.payloadDigest,
       contextDigest: parsed.contextDigest,
       ...(compact ? { compactImageDigest: compact.digest } : {}),
+      ...(compactExecution ? { compactContextDigests: compactExecution.digests } : {}),
       ...(parsed.newlinePayloadDigest === undefined ? {} : { newlinePayloadDigest: parsed.newlinePayloadDigest }),
       requestId: message.id,
       ...(parsed.hasImage === true ? { hasImage: true } : {}),
@@ -127,15 +227,23 @@ export async function dispatchNativeQueue(message, ports) {
       || prepared.stripFinalNewline !== undefined
         && (prepared.stripFinalNewline !== true || parsed.newlinePayloadDigest === undefined)
       || prepared.compactImage === true && !compact
+      || prepared.compactExecution === true && !compactExecution
       || !validNativeQueueTurn(
-        ports.originalMessage ?? message,
+        rawMessage,
         prepared.selection.model,
         prepared.compactImage === true,
+        prepared.compactExecution === true,
       )
       || message.params.model != null && message.params.model !== prepared.selection.model
-    ) throw new Error('Queued request changed')
+    ) {
+      ports.onRefusal?.('queue-turn-invalid')
+      throw new Error('Queued request changed')
+    }
     abandonToken = prepared.abandonToken
-    if (await ports.tracking.pinQueue() !== true) throw new Error('Queued execution settings changed')
+    if (await ports.tracking.pinQueue() !== true) {
+      ports.onRefusal?.('queue-pin-changed')
+      throw new Error('Queued execution settings changed')
+    }
     pinned = true
     const params = message.params
     if (prepared.stripFinalNewline === true) params.input[0].text = params.input[0].text.slice(0, -1)
@@ -160,13 +268,24 @@ export async function dispatchNativeQueue(message, ports) {
     // An observation may have arrived while authorization was in flight.
     // Recheck the held execution snapshot before attempting the native write.
     if (prepared.compactImage === true) {
-      if (!await compact.projectCurrent()) throw new Error('Queued project changed')
+      if (!await compact.projectCurrent()) {
+        ports.onRefusal?.('queue-thread-changed')
+        throw new Error('Queued project changed')
+      }
       // App Server consumes the exact bytes checked against the selected row.
       // A replacement at the original path after this check cannot change them.
       params.input = [params.input[0], ...frozen.input]
     }
-    if (await ports.tracking.pinQueue() !== true) throw new Error('Queued execution settings changed')
+    if (prepared.compactExecution === true && !await compactExecution.projectCurrent()) {
+      ports.onRefusal?.('queue-thread-changed')
+      throw new Error('Queued project changed')
+    }
+    if (await ports.tracking.pinQueue() !== true) {
+      ports.onRefusal?.('queue-pin-changed')
+      throw new Error('Queued execution settings changed')
+    }
     if (!ports.gate.current(parsed.threadId, gate, parsed.kind === 'steer' ? parsed.expectedTurnId : undefined)) {
+      ports.onRefusal?.('queue-thread-changed')
       throw new Error('Queue thread changed')
     }
     ports.desktopCalls.set(message.id, {
