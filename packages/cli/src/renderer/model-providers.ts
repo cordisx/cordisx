@@ -569,15 +569,7 @@ export class ModelProviderRegistry {
           const exactPresentation = [...this.presentations.values()].find(item =>
             item.key === key && (this.visibility?.visible(item.generation) ?? true)
           )?.value
-          const remotePresentation = exactPresentation === undefined && provider.pluginId === 'remote-terminal-provider'
-            ? (() => {
-              const candidates = [...this.presentations.values()].filter(item =>
-                item.value.providerId === provider.providerId && (this.visibility?.visible(item.generation) ?? true)
-              )
-              return candidates.length === 1 ? candidates[0]!.value : undefined
-            })()
-            : undefined
-          const presentation = exactPresentation ?? remotePresentation
+          const presentation = exactPresentation
           const managedPluginProjection = provider.pluginId === 'remote-terminal-provider'
             || provider.pluginId === 'model-services'
             || provider.pluginId === 'aiden' && provider.providerId === 'aiden'

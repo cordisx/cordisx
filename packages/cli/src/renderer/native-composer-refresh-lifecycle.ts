@@ -421,9 +421,9 @@ export class NativeComposerRefreshLifecycle {
       refreshNativeComposerModels(
         nativeModelSource,
         catalogIdentity,
-        provider ?? string(config.model_provider) ?? 'openai',
+        string(config.model_provider) ?? 'openai',
         nativeProviderModelList(
-          provider ?? string(config.model_provider) ?? 'openai',
+          string(config.model_provider) ?? 'openai',
           params => requestClient.request('model/list', params),
         ),
         () => this.owner.isCurrent(navigation, threadId) && this.owner.catalogIdentity() === catalogIdentity,

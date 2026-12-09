@@ -25,7 +25,7 @@ export function assertNativeHomeDraftSynchronization(
   throw new Error('Native existing thread unavailable')
 }
 
-/** Bind a native list read to the provider being projected, never the App default. */
+/** Bind a native list read to its catalog source, not a different thread's effective provider. */
 export const nativeProviderModelList = (
   providerId: string,
   request: (params: Record<string, unknown>) => Promise<unknown>,

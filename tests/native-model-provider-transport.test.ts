@@ -12,7 +12,7 @@ import {
 } from './fixtures/native-model-provider-transport-harness.js'
 
 describe('native model provider transport', () => {
-  it('scopes native model list requests to the projected provider', async () => {
+  it('scopes native model list requests to the native catalog provider', async () => {
     const requests: Record<string, unknown>[] = []
     const h = await harness(request => {
       if (request.method === 'model/list') requests.push(structuredClone(request))
