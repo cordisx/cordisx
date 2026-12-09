@@ -6,6 +6,7 @@ import { managerRendererGatewayPaths } from './manager-renderer-gateway.js'
 import { createManagerEntry, recoverManagerEntries, validateManagerEntry } from './manager-entry.js'
 import { openManagerOwner, resolveManagerProfile } from './manager-owner.js'
 import { startManagerWeb } from './manager-web.js'
+import type { SessionRealtimeHub } from '../launcher/session-realtime-hub.js'
 import type { ManagerWebDevelopmentSource } from './manager-web-development.js'
 import { ManagerRecoveryStore } from './manager-recovery-store.js'
 import { loadManagerDeploymentConfig, type ManagerDeploymentConfig } from './manager-deployment-config.js'
@@ -265,6 +266,7 @@ export async function startServiceManager(input: {
   readonly environment: NodeJS.ProcessEnv
   readonly onUnavailable: () => void
   readonly development?: ManagerWebDevelopmentSource | undefined
+  readonly realtimeHub?: SessionRealtimeHub | undefined
 }): Promise<{ readonly origin: string; close(): Promise<void> }> {
   const paths = managerRendererGatewayPaths(input.homeDir, input.profileId)
   let handoffs = 0
@@ -303,6 +305,7 @@ export async function startServiceManager(input: {
           onUnavailable: input.onUnavailable,
           recovery,
           ...(input.development === undefined ? {} : { development: input.development }),
+          ...(input.realtimeHub === undefined ? {} : { realtimeHub: input.realtimeHub }),
           ...(deployment === undefined ? {} : { publicOrigin: deployment.publicOrigin }),
           ...(deployment?.publicConsoleOriginTemplates?.length
             ? { publicConsoleOriginTemplates: deployment.publicConsoleOriginTemplates }

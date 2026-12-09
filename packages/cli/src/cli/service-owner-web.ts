@@ -5,6 +5,7 @@ import { type ControlPlanePlatformSource, ControlPlaneService } from '../control
 import type { NativeModelProviderCatalogEntry } from '../launcher/native-model-provider-catalog.js'
 import type { PluginManagementService } from '../management/service.js'
 import { startServiceManager } from './manager-supervisor.js'
+import type { SessionRealtimeHub } from '../launcher/session-realtime-hub.js'
 import { createManagerRendererModelServicesChannel } from './manager-renderer-model-services.js'
 import { createManagerRendererNativeCatalogChannel } from './manager-renderer-native-catalog.js'
 import type { createSupervisorRuntime } from './supervisor-runtime.js'
@@ -25,7 +26,7 @@ export async function startOwnerControlPlane(input: {
   readonly environment: NodeJS.ProcessEnv
   readonly modelApiUrl?: string
   readonly managedCatalog?: () => Promise<readonly NativeModelProviderCatalogEntry[]>
-  readonly platform: () => ControlPlanePlatformSource | undefined
+  readonly platform: () => (ControlPlanePlatformSource & { readonly realtimeHub?: SessionRealtimeHub }) | undefined
   readonly pluginManagement: () => PluginManagementService | undefined
 }): Promise<RunningOwnerControlPlane> {
   const configuredPortRaw = input.environment.CORDISX_CONTROL_PLANE_PORT?.trim()
@@ -42,6 +43,12 @@ export async function startOwnerControlPlane(input: {
     ...(modelApiPort && Number.isInteger(modelApiPort) ? { selfModelApiPorts: () => [modelApiPort] } : {}),
   })
   try {
+    const hub = input.platform()?.realtimeHub
+    const forwardSub = hub
+      ? await service.subscribeTaskEvents({}, event => {
+        hub.ingestControlPlaneEvent(event)
+      }).catch(() => undefined)
+      : undefined
     const server = await startControlPlaneHttpServer({
       homeDir: input.homeDir,
       appId: input.appId,
@@ -57,6 +64,7 @@ export async function startOwnerControlPlane(input: {
       tokenFile: server.tokenFile,
       async close() {
         try {
+          if (forwardSub?.ok) forwardSub.close()
           await server.close()
         } finally {
           await service.close()

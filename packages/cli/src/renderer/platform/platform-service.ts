@@ -49,8 +49,24 @@ import {
 import { type ContinuationFactory, pluginContinuation } from './plugin-continuation.js'
 import { type DraftFilesFactory, pluginDraftFiles } from './plugin-draft-files.js'
 import { type McpAppsFactory, pluginMcpApps } from './plugin-mcp-apps.js'
+import {
+  authorizePluginTaskStream,
+  pluginTaskStreamSubscribe,
+  type TaskStreamSubscribeFactory,
+} from './plugin-task-stream.js'
 
-import { copy, failure, object, safeAdapterFailure } from './platform-manifest.js'
+import {
+  absolutePath,
+  copy,
+  failure,
+  object,
+  safeAdapterFailure,
+  sameSession,
+  validModelRef,
+  validProviderIds,
+  validSessionRef,
+  validText,
+} from './platform-manifest.js'
 import { RequestedScope } from './platform-permission-store.js'
 import { AuthorizationGrant, scopeAllows } from './platform-permission-types.js'
 import {
@@ -129,6 +145,7 @@ export interface CordisXPlatformServiceOptions {
   readonly workspace?: WorkspaceFactory
   readonly mcpApps?: McpAppsFactory
   readonly continuation?: ContinuationFactory
+  readonly taskStream?: TaskStreamSubscribeFactory
   readonly mutationSource?: CordisXPlatformMutationFence['source']
   readonly adapter: CordisXPlatformAdapter
   readonly broker: PermissionBroker
@@ -209,41 +226,6 @@ function pluginIdentity(ctx: Context): CordisXPluginIdentity | undefined {
     : { id: identity[CORDISX_PLUGIN_ID], source: identity[CORDISX_PLUGIN_SOURCE] }
 }
 
-function validText(value: unknown): value is string {
-  return typeof value === 'string' && value.trim() !== ''
-}
-
-function validProviderIds(value: unknown): value is readonly string[] {
-  return Array.isArray(value)
-    && value.length <= 32
-    && value.every(validText)
-    && new Set(value).size === value.length
-}
-
-function validModelRef(value: unknown): value is CordisXPlatformModelRef {
-  if (value === null || typeof value !== 'object' || Array.isArray(value)) return false
-  const ref = value as Partial<CordisXPlatformModelRef>
-  return Object.keys(value).every(key => key === 'providerId' || key === 'modelId')
-    && validText(ref.providerId)
-    && validText(ref.modelId)
-}
-
-function validSessionRef(value: unknown): value is CordisXPlatformSessionRef {
-  if (value === null || typeof value !== 'object' || Array.isArray(value)) return false
-  const ref = value as Partial<CordisXPlatformSessionRef>
-  return Object.keys(value).every(key => key === 'providerId' || key === 'remoteSessionId')
-    && validText(ref.providerId)
-    && validText(ref.remoteSessionId)
-}
-
-function sameSession(left: CordisXPlatformSessionRef, right: CordisXPlatformSessionRef): boolean {
-  return left.providerId === right.providerId && left.remoteSessionId === right.remoteSessionId
-}
-
-function absolutePath(value: string): boolean {
-  return value.startsWith('/') || /^[a-zA-Z]:[\\/]/.test(value) || value.startsWith('\\\\')
-}
-
 /** Permission-brokered Platform service. The adapter and broker never cross this API. */
 export class CordisXPlatformService extends Service implements CordisXPlatform {
   constructor(ctx: Context, options: CordisXPlatformServiceOptions) {
@@ -318,8 +300,21 @@ export class CordisXPlatformService extends Service implements CordisXPlatform {
       )
       return grant.ok ? grant.value.ownerRequestId : undefined
     })
+    const subscribe = pluginTaskStreamSubscribe(
+      this.ctx,
+      identity,
+      options.taskStream,
+      (req, silent) =>
+        authorizePluginTaskStream(
+          req,
+          silent,
+          (cap, scope, s) => this.authorize(cap, scope, token, s),
+          (g, ref) => this.ensureSessionScope(g, ref),
+        ),
+    )
     return Object.freeze({
       ...(continuation ? { continuation } : {}),
+      ...(subscribe ? { subscribe } : {}),
       list: async (input = {}) =>
         await instrument('platform.tasks.list', input, invocation => this.listTasks(input, token, invocation)),
       read: async input =>

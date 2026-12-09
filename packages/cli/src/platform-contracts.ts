@@ -510,6 +510,29 @@ export type {
   CordisXWorkspaceSearchEntriesResult,
 } from './platform-attachments.js'
 
+export {
+  CORDISX_STREAM_AUTH_PREFIX,
+  CORDISX_STREAM_PATHNAME,
+  CORDISX_STREAM_SUBPROTOCOL,
+} from './platform-task-stream.js'
+
+export type {
+  CordisXStreamClientMessage,
+  CordisXStreamServerMessage,
+  CordisXStreamSubscribeAuth,
+  CordisXTaskStreamDeltaChannel,
+  CordisXTaskStreamEvent,
+  CordisXTaskStreamItemStatus,
+  CordisXTaskStreamItemType,
+  CordisXTaskStreamResyncReason,
+  CordisXTaskStreamSessionStatus,
+  CordisXTaskStreamSubscribeRequest,
+  CordisXTaskStreamSubscribeResult,
+  CordisXTaskStreamSubscription,
+  CordisXTaskStreamTarget,
+  CordisXTaskStreamTurnStatus,
+} from './platform-task-stream.js'
+
 export interface CordisXPlatform {
   /** Omitted by Hosts that do not provide owner-scoped durable draft files. */
   readonly draftFiles?: import('./platform-draft-files.js').CordisXPlatformDraftFiles | undefined
@@ -532,6 +555,11 @@ export interface CordisXPlatform {
     readIfAuthorized?(input: CordisXTaskReadInput): Promise<CordisXPlatformResult<CordisXSessionProjection>>
     create(input: CordisXTaskCreateInput): Promise<CordisXPlatformResult<CordisXSessionCreateOutcome>>
     control(input: CordisXTaskControlInput): Promise<CordisXPlatformResult<CordisXTaskControlOutcome>>
+    /** Omitted by Hosts that do not provide live WebSocket task event streaming. */
+    subscribe?(
+      request: import('./platform-task-stream.js').CordisXTaskStreamSubscribeRequest,
+      listener: (event: import('./platform-task-stream.js').CordisXTaskStreamEvent) => void,
+    ): Promise<import('./platform-task-stream.js').CordisXTaskStreamSubscribeResult>
     readonly continuation?: CordisXPlatformConversationContinuationV1
   }
   readonly turns: {

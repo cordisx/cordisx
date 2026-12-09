@@ -28,9 +28,17 @@ import { ManagerObservationPolls, observationRequestId } from './manager-observa
 import type { ManagerLifecyclePolls } from './manager-lifecycle-polls.js'
 import { handleManagerRendererLifecycleHttp } from './manager-renderer-lifecycle-http.js'
 import { handleManagerWebAttachmentHttp } from './manager-web-attachments.js'
+import { attachManagerWebStream, type ManagerWebStreamAuthorizer } from './manager-web-stream.js'
+import type { SessionRealtimeHub } from '../launcher/session-realtime-hub.js'
 import { canonicalManagedConsoleBrowserOrigins } from '../launcher/managed-console-browser-gateway.js'
 import { canonicalManagerBrowserOrigin } from '../independent-manager/manager-browser-origin.js'
-import { managerWebBody as body, managerWebJson as json, managerWebObject as object } from './manager-web-http.js'
+import {
+  MANAGER_WEB_MANAGEMENT_KINDS as managementKinds,
+  MANAGER_WEB_MIME as mime,
+  managerWebBody as body,
+  managerWebJson as json,
+  managerWebObject as object,
+} from './manager-web-http.js'
 import * as development from './manager-web-development.js'
 import {
   createManagerPublicConsoleMapping,
@@ -62,25 +70,6 @@ const sharedStyles: Readonly<Record<string, URL>> = {
   '/shared/search.css': new URL('../renderer/host-ui/search.css', import.meta.url),
   '/shared/action-group.css': new URL('../renderer/host-ui/action-group.css', import.meta.url),
 }
-const mime: Readonly<Record<string, string>> = {
-  '.html': 'text/html; charset=utf-8',
-  '.js': 'text/javascript; charset=utf-8',
-  '.css': 'text/css; charset=utf-8',
-}
-const managementKinds = new Set([
-  'source-add',
-  'source-edit',
-  'source-set-enabled',
-  'source-remove',
-  'catalog-hide',
-  'catalog-unhide',
-  'plugin-plan-local',
-  'plugin-plan-marketplace',
-  'plugin-enable',
-  'plugin-disable',
-  'plugin-uninstall',
-  'plugin-execute-plan',
-])
 
 /** A browser-only adapter over the existing local owner; it has no profile authority of its own. */
 export async function startManagerWeb(owner: ManagerOwner, options: {
@@ -98,6 +87,10 @@ export async function startManagerWeb(owner: ManagerOwner, options: {
   readonly development?: development.ManagerWebDevelopmentSource
   /** Optional CordisX home directory override for attachment staging. */
   readonly homeDir?: string
+  /** Optional real-time event fan-out hub for `/api/renderer/stream`. */
+  readonly realtimeHub?: SessionRealtimeHub
+  /** Optional custom authorization check for `/api/renderer/stream` subscriptions. */
+  readonly authorizeStreamSubscription?: ManagerWebStreamAuthorizer
 } = {}) {
   type BrowserSession = development.ManagerWebDevelopmentSession & {
     id: string
@@ -134,6 +127,7 @@ export async function startManagerWeb(owner: ManagerOwner, options: {
   const closedSessions = new Map<string, { deadline: number; retired: Promise<boolean> }>()
   let authority = ''
   let managerOrigin = ''
+  let streamController: ReturnType<typeof attachManagerWebStream> | undefined
   const ownerConsoleOrigins = owner.managerConsoleOrigins === undefined
     ? undefined
     : canonicalManagedConsoleBrowserOrigins(owner.managerConsoleOrigins)
@@ -164,6 +158,7 @@ export async function startManagerWeb(owner: ManagerOwner, options: {
     session.observations?.close()
     session.lifecyclePolls?.close()
     session.graphs?.close()
+    streamController?.closeSession(token)
     for (const response of session.resources ?? []) response.destroy()
     void session.rendererBundle?.then(result => {
       result.bundle.fill(0)
@@ -953,6 +948,20 @@ export async function startManagerWeb(owner: ManagerOwner, options: {
     }
   })
   if (options.onUnavailable) server.on('error', options.onUnavailable)
+  if (options.realtimeHub) {
+    streamController = attachManagerWebStream({
+      server,
+      owner,
+      hub: options.realtimeHub,
+      getAuthority: () => authority,
+      getManagerOrigin: () => managerOrigin,
+      getSession: token => sessions.get(token),
+      ...(options.rendererGateway === undefined ? {} : { rendererGateway: options.rendererGateway }),
+      ...(options.authorizeStreamSubscription === undefined
+        ? {}
+        : { authorizeSubscription: options.authorizeStreamSubscription }),
+    })
+  }
   const localOrigin = await listenManagerWeb(server, publicOrigin === undefined ? options.recovery : undefined)
   managerOrigin = publicOrigin ?? localOrigin
   authority = new URL(managerOrigin).host
@@ -971,6 +980,7 @@ export async function startManagerWeb(owner: ManagerOwner, options: {
       directAttempts.close()
       const preserve = input.preserveResume === true && options.recovery !== undefined
       await Promise.allSettled([...sessions.keys()].map(token => retireSession(token, preserve)))
+      await streamController?.close()
       resumes.close(preserve)
       server.closeAllConnections()
       await new Promise<void>((resolve, reject) => server.close(error => error ? reject(error) : resolve()))

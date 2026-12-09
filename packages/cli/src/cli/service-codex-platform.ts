@@ -62,6 +62,8 @@ import {
 } from './service-local-history-router.js'
 import { type LocalHistoryDiscoveryOptions, LocalMultiRuntimeHistoryCatalog } from '../local-history/index.js'
 import { parseModelReasoningCapabilities } from '../model-reasoning-capabilities.js'
+import type { SessionRealtimeHub } from '../launcher/session-realtime-hub.js'
+import { LocalRuntimeRealtimeAttachments } from './service-codex-realtime.js'
 
 export type { ServicePlatformContinuationAuthority } from './service-codex-platform-continuation.js'
 
@@ -157,9 +159,11 @@ export function createServiceCodexPlatform(input: {
   readonly localHistory?: LocalMultiRuntimeHistoryCatalog
   readonly localHistoryOptions?: LocalHistoryDiscoveryOptions
   readonly nativeExternalRuntimes?: boolean
+  readonly realtimeHub?: SessionRealtimeHub
 }): CordisXPlatformAdapter & {
   close(): Promise<void>
   sshWorkspaceStatuses(): SshWorkspacesSnapshot
+  readonly realtimeHub?: SessionRealtimeHub
   readonly reviewedExecution?: import('../session-execution-review.js').SessionExecutionReviewer
   readonly webContinuation?: import('./service-reviewed-continuation.js').ServiceWebContinuation
   readonly continuation?: ServiceCodexPlatformContinuationFacade
@@ -185,10 +189,12 @@ export function createServiceCodexPlatform(input: {
     owner: Awaited<ReturnType<typeof acquireAcpOwner>>
     detach: () => void
   }>()
+  const realtimeAttachments = new LocalRuntimeRealtimeAttachments()
   let transition = Promise.resolve()
   let closed = false
   const recentLiveSummaries = new Map<string, CordisXSessionSummary>()
   const rememberLiveSummary = (summary: CordisXSessionSummary) => {
+    input.realtimeHub?.rememberSessionProvider(summary.ref.remoteSessionId, summary.ref.providerId)
     const key = `${summary.ref.providerId}\0${summary.ref.remoteSessionId}`
     recentLiveSummaries.delete(key)
     recentLiveSummaries.set(key, {
@@ -562,6 +568,10 @@ export function createServiceCodexPlatform(input: {
           await owner?.release()
         }
       }
+      await realtimeAttachments.sync(input.realtimeHub, localRuntimeConfigs, {
+        ...process.env,
+        ...input.localRuntimeEnvironment,
+      })
       if (closed || !current()) throw new Error('SERVICE_RUNTIME_UNAVAILABLE')
       result = fleet
     })
@@ -822,6 +832,7 @@ export function createServiceCodexPlatform(input: {
         ? await external.list(value)
         : await (await ensure()).listTasks(value),
     readTask: async value => {
+      input.realtimeHub?.rememberSessionProvider(value.session.remoteSessionId, value.session.providerId)
       await registerLocalFor(value.session)
       if (channelSession(value.session, input.externalTasks?.())) {
         return await external?.read(value.session) ?? await unavailable()
@@ -948,9 +959,11 @@ export function createServiceCodexPlatform(input: {
         }),
       }
       : {}),
+    ...(input.realtimeHub ? { realtimeHub: input.realtimeHub } : {}),
     sshWorkspaceStatuses: () => paired.statuses(),
     close: async () => {
       closed = true
+      await realtimeAttachments.close()
       ownedLocalHistory?.close()
       external?.close()
       await transition.catch(() => undefined)
