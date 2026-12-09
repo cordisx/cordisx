@@ -4,6 +4,7 @@ import type { createServiceCodexPlatform } from './service-codex-platform.js'
 import { LocalMultiRuntimeHistoryCatalog } from '../local-history/index.js'
 import { localPlatformRuntime } from '../providers/local-acp-provider.js'
 import { ServiceApprovalRegistry } from '../launcher/service-approval-registry.js'
+import { SessionRealtimeHub } from '../launcher/session-realtime-hub.js'
 import { RuntimeApprovalJournal } from './runtime-approval-journal.js'
 import { ServiceContinuationSourceOwner } from './service-continuation-source-owner.js'
 import { headlessWebContinuation } from './headless-web-continuation.js'
@@ -25,6 +26,7 @@ export function headlessPlatformOwners(input: {
   const approvals = new ServiceApprovalRegistry(
     new RuntimeApprovalJournal({ homeDir: input.homeDir, profileId: input.profileId }),
   )
+  const realtimeHub = new SessionRealtimeHub()
   const resolvedUserHome = input.userHome || input.environment.HOME || input.environment.USERPROFILE || os.homedir()
   const resolvedCodexHome = input.codexHome || input.environment.CODEX_HOME || path.join(resolvedUserHome, '.codex')
   const isDefaultUserCodexHome = path.resolve(resolvedCodexHome) === path.resolve(resolvedUserHome, '.codex')
@@ -51,6 +53,17 @@ export function headlessPlatformOwners(input: {
     })
   return {
     approvals,
+    realtimeHub,
+    forwardNotification(
+      primary?: (method: string, params: unknown) => void,
+      secondary?: (method: string, params: unknown) => void,
+    ) {
+      return (method: string, params: unknown) => {
+        primary?.(method, params)
+        secondary?.(method, params)
+        realtimeHub.ingestCodexNotification(method, params)
+      }
+    },
     localHistory,
     sourceFence: owner.nativeRequest,
     options(
@@ -70,6 +83,7 @@ export function headlessPlatformOwners(input: {
         ...(localHistory ? { localHistory } : {}),
         ...(input.managedRuntime ? { managedRuntime: input.managedRuntime } : {}),
         approvalRegistry: approvals,
+        realtimeHub,
         webContinuation: headlessWebContinuation({
           owner,
           stateDirectory,
@@ -83,6 +97,7 @@ export function headlessPlatformOwners(input: {
     async close() {
       try {
         localHistory?.close()
+        realtimeHub.close()
         approvals.close()
       } finally {
         await owner.close()

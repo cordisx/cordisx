@@ -924,6 +924,7 @@ export async function runServiceOwner(runtime: CordisXCliRuntime): Promise<void>
           generation,
           environment,
           development: ownerWebDevelopmentSource(webDevelopmentOwner),
+          ...(channel?.platform.realtimeHub ? { realtimeHub: channel.platform.realtimeHub } : {}),
           onUnavailable: () => {
             webUnavailable = true
             if (serviceReady) retireUnavailableWeb()

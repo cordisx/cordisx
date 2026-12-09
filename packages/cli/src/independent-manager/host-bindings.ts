@@ -1,6 +1,7 @@
 import { platformObservation } from '../platform-observation.js'
 import { isRendererManagementRead } from '../management/renderer-operation-mode.js'
 import { installIndependentAttachmentBindings } from './host-bindings-attachments.js'
+import { installIndependentTaskStreamBinding } from './session-stream-client.js'
 import { MANAGER_DOCUMENT_REQUEST_BYTES, MANAGER_RENDERER_BINDING_WIRE_BYTES } from './owner-document-limits.js'
 
 /** Host-private channels. The owner must explicitly grant each one per renderer. */
@@ -132,6 +133,7 @@ export function installIndependentHostBindings(input: {
   let closed = false
   let uncertainNavigationWrite = false
   let disposeAttachmentBindings: (() => void) | undefined
+  let disposeTaskStreamBinding: (() => void) | undefined
   const deliver = (key: string, payload: string) => {
     const request = pending.get(key)
     if (request === undefined) return
@@ -165,6 +167,8 @@ export function installIndependentHostBindings(input: {
     closed = true
     disposeAttachmentBindings?.()
     disposeAttachmentBindings = undefined
+    disposeTaskStreamBinding?.()
+    disposeTaskStreamBinding = undefined
     for (const [name, binding] of installed) if (host[name] === binding) delete host[name]
     for (const [key, request] of pending) {
       request.controller.abort()
@@ -361,17 +365,25 @@ export function installIndependentHostBindings(input: {
     installed.set(name, binding)
   }
   if (granted.has('platform-tasks')) {
+    const onBindingUnauthorized = () => {
+      if (closed) return
+      const uncertain = [...pending.values()].some(request => request.dispatched && !request.readOnly)
+      dispose()
+      input.onSessionLost?.(uncertain ? 'result-unknown' : undefined)
+    }
     disposeAttachmentBindings = installIndependentAttachmentBindings({
       window: input.window,
       sessionToken: input.sessionToken,
       ...(input.rendererAdmission === undefined ? {} : { rendererAdmission: input.rendererAdmission }),
       isClosed: () => closed,
-      onUnauthorized: () => {
-        if (closed) return
-        const uncertain = [...pending.values()].some(request => request.dispatched && !request.readOnly)
-        dispose()
-        input.onSessionLost?.(uncertain ? 'result-unknown' : undefined)
-      },
+      onUnauthorized: onBindingUnauthorized,
+    })
+    disposeTaskStreamBinding = installIndependentTaskStreamBinding({
+      window: input.window,
+      sessionToken: input.sessionToken,
+      ...(input.rendererAdmission === undefined ? {} : { rendererAdmission: input.rendererAdmission }),
+      isClosed: () => closed,
+      onUnauthorized: onBindingUnauthorized,
     })
   }
   // A recovery attempt is not a quiescence receipt. An in-flight permission

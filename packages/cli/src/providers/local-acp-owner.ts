@@ -46,6 +46,16 @@ export interface AcpManagedServiceBridge {
   connect: ChannelMemoryModelConnection
 }
 
+export type AcpRealtimeEvent =
+  | { readonly kind: 'dispatch'; readonly sessionId: string; readonly turnId: string }
+  | { readonly kind: 'update'; readonly sessionId: string; readonly turnId: string; readonly update: unknown }
+  | {
+    readonly kind: 'complete'
+    readonly sessionId: string
+    readonly turnId: string
+    readonly state: 'completed' | 'failed' | 'unknown'
+  }
+
 async function openOwner(directory: string, env: NodeJS.ProcessEnv, options: AcpOwnerOptions) {
   const unlock = await acquireKernelOperationLock(path.join(directory, 'provider.mutex'))
   try {
@@ -53,6 +63,14 @@ async function openOwner(directory: string, env: NodeJS.ProcessEnv, options: Acp
     let continuationBridge: AcpContinuationHistoryBridge | undefined
     let approvalBridge: ((event: Record<string, unknown>) => void) | undefined
     let managedBridge: AcpManagedServiceBridge | undefined
+    const realtimeListeners = new Set<(event: AcpRealtimeEvent) => void>()
+    const emitRealtime = (event: AcpRealtimeEvent) => {
+      for (const listener of [...realtimeListeners]) {
+        try {
+          listener(event)
+        } catch { /* isolate observer failures */ }
+      }
+    }
     const runtime = new ChannelAcpSessions({
       store,
       env,
@@ -60,7 +78,9 @@ async function openOwner(directory: string, env: NodeJS.ProcessEnv, options: Acp
         platformAcpConfiguration(
           options.configPath ? await loadHomeConfig(options.configPath) : createDefaultHomeConfig(),
         ),
-      onDispatch: () => {},
+      onDispatch: (_operationId, sessionId, turnId) => emitRealtime({ kind: 'dispatch', sessionId, turnId }),
+      onUpdate: (sessionId, turnId, update) => emitRealtime({ kind: 'update', sessionId, turnId, update }),
+      onComplete: (sessionId, turnId, state) => emitRealtime({ kind: 'complete', sessionId, turnId, state }),
       platformToolPolicy: 'owner-approvals',
       platformApprovalReady: () => approvalBridge !== undefined,
       platformTarget: { runtime: options.runtime ?? 'agy', providerId: options.providerId ?? AGY_NATIVE_PROVIDER },
@@ -130,9 +150,16 @@ async function openOwner(directory: string, env: NodeJS.ProcessEnv, options: Acp
           approvalBridge = undefined
         }
       },
+      subscribeRealtime: (listener: (event: AcpRealtimeEvent) => void) => {
+        realtimeListeners.add(listener)
+        return () => {
+          realtimeListeners.delete(listener)
+        }
+      },
       close: async () => {
         continuationBridge = undefined
         managedBridge = undefined
+        realtimeListeners.clear()
         try {
           await runtime.close()
         } finally {
@@ -197,6 +224,7 @@ export async function acquireAcpOwner(root: string, env: NodeJS.ProcessEnv, opti
       setManagedBridge: owner.setManagedBridge,
       setContinuationBridge: owner.setContinuationBridge,
       setApprovalBridge: owner.setApprovalBridge,
+      subscribeRealtime: owner.subscribeRealtime,
       release,
     }
   } catch (error) {

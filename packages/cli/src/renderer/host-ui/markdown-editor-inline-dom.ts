@@ -1,0 +1,342 @@
+import type { Shikitor } from '@shikitor/core'
+import type { AtomicReplacementRange, CollapsedReplacementRange } from '@shikitor/core/plugins/inline-replacements'
+import type { MarkdownEditorInlineReplacementRect } from '../../ui.js'
+
+export const REMOVE_ZONE_WIDTH_PX = 20
+
+export interface InlineReplacementHit {
+  readonly element: HTMLElement
+  readonly id: string
+  readonly rect: MarkdownEditorInlineReplacementRect
+  readonly start: number
+  readonly end: number
+  readonly atomic: boolean
+  readonly removable: boolean
+  readonly isRemoveZone: boolean
+}
+
+export interface DomCaretPosition {
+  readonly x: number
+  readonly yTop: number
+  readonly yBottom: number
+}
+
+interface LineSegment {
+  readonly start: number
+  readonly end: number
+  readonly node: Node
+  readonly pill?: HTMLElement
+}
+
+function parseSourceRange(element: HTMLElement): { readonly start: number; readonly end: number } | undefined {
+  const start = Number(element.dataset.shikitorSourceStart)
+  const end = Number(element.dataset.shikitorSourceEnd)
+  return Number.isInteger(start) && Number.isInteger(end) && end > start ? { start, end } : undefined
+}
+
+export function currentReplacementElements(output: HTMLElement, value: string): HTMLElement[] {
+  return [...output.querySelectorAll<HTMLElement>('[data-shikitor-inline-replacement]')].filter(element => {
+    const range = parseSourceRange(element)
+    return range !== undefined && element.dataset.shikitorSourceText === value.slice(range.start, range.end)
+  })
+}
+
+export function collectAtomicRanges(elements: readonly HTMLElement[]): AtomicReplacementRange[] {
+  return elements.flatMap(element => {
+    if (element.dataset.shikitorInlineReplacementInteraction !== 'atomic') return []
+    const range = parseSourceRange(element)
+    return range === undefined ? [] : [{ ...range, interaction: 'atomic' as const }]
+  })
+}
+
+export function collectCollapsedRanges(elements: readonly HTMLElement[]): CollapsedReplacementRange[] {
+  return elements.flatMap(element => {
+    if (element.dataset.shikitorInlineReplacementInteraction === 'atomic') return []
+    const width = element.getBoundingClientRect().width
+    if (width > 0.5) return []
+    const range = parseSourceRange(element)
+    return range === undefined ? [] : [range]
+  })
+}
+
+function toPlainRect(rect: DOMRect): MarkdownEditorInlineReplacementRect {
+  return {
+    left: rect.left,
+    top: rect.top,
+    width: rect.width,
+    height: rect.height,
+  }
+}
+
+export function hitTestInlineReplacement(
+  output: HTMLElement,
+  value: string,
+  clientX: number,
+  clientY: number,
+): InlineReplacementHit | undefined {
+  const outputRect = output.getBoundingClientRect()
+  if (
+    outputRect.width > 0 && outputRect.height > 0
+    && (clientX < outputRect.left || clientX > outputRect.right || clientY < outputRect.top
+      || clientY > outputRect.bottom)
+  ) {
+    return undefined
+  }
+  const elements = currentReplacementElements(output, value)
+  for (const element of elements) {
+    const rect = element.getBoundingClientRect()
+    if (rect.width <= 0 || rect.height <= 0) continue
+    if (clientX < rect.left || clientX > rect.right || clientY < rect.top || clientY > rect.bottom) continue
+    const range = parseSourceRange(element)
+    if (range === undefined) continue
+    const id = element.dataset.cxInlineId ?? ''
+    const removable = element.dataset.cxInlineRemovable === 'true'
+    const isRemoveZone = removable && clientX >= rect.right - REMOVE_ZONE_WIDTH_PX
+    return {
+      element,
+      id,
+      rect: toPlainRect(rect),
+      start: range.start,
+      end: range.end,
+      atomic: element.dataset.shikitorInlineReplacementInteraction === 'atomic',
+      removable,
+      isRemoveZone,
+    }
+  }
+  return undefined
+}
+
+function collectLineSegments(lineElement: HTMLElement, lineStart: number, lineEnd: number): LineSegment[] {
+  const segments: LineSegment[] = []
+  let offset = lineStart
+  const walk = (node: Node) => {
+    if (node instanceof HTMLElement && node.hasAttribute('data-shikitor-inline-replacement')) {
+      const range = parseSourceRange(node)
+      const start = range?.start ?? offset
+      const end = range?.end ?? start + (node.textContent?.length ?? 0)
+      segments.push({ start, end, node, pill: node })
+      offset = end
+      return
+    }
+    if (node.nodeType === 3) {
+      const length = node.textContent?.length ?? 0
+      if (length > 0 && offset < lineEnd) {
+        const clampedLength = Math.min(length, lineEnd - offset)
+        segments.push({ start: offset, end: offset + clampedLength, node })
+        offset += clampedLength
+      }
+      return
+    }
+    for (let child = node.firstChild; child !== null; child = child.nextSibling) {
+      walk(child)
+    }
+  }
+  walk(lineElement)
+  return segments
+}
+
+function measureTextCharRect(doc: Document, node: Node, charIndex: number): DOMRect | undefined {
+  const length = node.textContent?.length ?? 0
+  if (length === 0 || charIndex < 0 || charIndex >= length) return undefined
+  const range = doc.createRange()
+  range.setStart(node, charIndex)
+  range.setEnd(node, charIndex + 1)
+  const rect = range.getBoundingClientRect()
+  return rect.width > 0 || rect.height > 0 ? rect : undefined
+}
+
+export function resolveDomCaretPosition(
+  output: HTMLElement,
+  container: HTMLElement,
+  shikitor: Shikitor,
+  offset: number,
+  lineHeight: number,
+): DomCaretPosition | undefined {
+  const containerRect = container.getBoundingClientRect()
+  if (containerRect.width <= 0) return undefined
+  const resolved = shikitor.rawTextHelper.resolvePosition(offset)
+  const lineElement = output.querySelector<HTMLElement>(`.shikitor-output-line[data-line="${resolved.line}"]`)
+  if (lineElement === null) return undefined
+  const lineStart = shikitor.rawTextHelper.lineStart(resolved)
+  const lineEnd = shikitor.rawTextHelper.lineEnd(resolved)
+  const doc = output.ownerDocument
+  const toContent = (clientX: number, clientTop: number, height: number): DomCaretPosition => {
+    const alignedTop = height > 0 ? clientTop + (height - lineHeight) / 2 : clientTop
+    const yTop = Math.max(0, alignedTop - containerRect.top + output.scrollTop)
+    return {
+      x: Math.max(0, clientX - containerRect.left + output.scrollLeft),
+      yTop,
+      yBottom: yTop + lineHeight,
+    }
+  }
+
+  if (lineStart === lineEnd) {
+    const lineRect = lineElement.getBoundingClientRect()
+    return toContent(lineRect.left, lineRect.top, lineRect.height || lineHeight)
+  }
+
+  const segments = collectLineSegments(lineElement, lineStart, lineEnd)
+  for (const segment of segments) {
+    if (segment.pill !== undefined) {
+      if (offset < segment.start || offset > segment.end) continue
+      const pillRect = segment.pill.getBoundingClientRect()
+      if (pillRect.width <= 0 && pillRect.height <= 0) continue
+      if (offset === segment.start) return toContent(pillRect.left, pillRect.top, pillRect.height)
+      if (offset === segment.end) return toContent(pillRect.right, pillRect.top, pillRect.height)
+      const midpoint = segment.start + (segment.end - segment.start) / 2
+      return toContent(offset < midpoint ? pillRect.left : pillRect.right, pillRect.top, pillRect.height)
+    }
+    if (offset >= segment.start && offset < segment.end) {
+      const charRect = measureTextCharRect(doc, segment.node, offset - segment.start)
+      if (charRect !== undefined) return toContent(charRect.left, charRect.top, charRect.height)
+    }
+  }
+
+  // Offset is at the end of a segment (e.g. end of line or immediately before a pill).
+  for (let index = segments.length - 1; index >= 0; index--) {
+    const segment = segments[index]
+    if (segment === undefined || offset !== segment.end) continue
+    if (segment.pill !== undefined) {
+      const pillRect = segment.pill.getBoundingClientRect()
+      if (pillRect.width > 0 || pillRect.height > 0) return toContent(pillRect.right, pillRect.top, pillRect.height)
+    } else if (segment.end > segment.start) {
+      const prevRect = measureTextCharRect(doc, segment.node, segment.end - segment.start - 1)
+      if (prevRect !== undefined) return toContent(prevRect.right, prevRect.top, prevRect.height)
+    }
+  }
+  return undefined
+}
+
+export function resolveDomPointerOffset(
+  output: HTMLElement,
+  shikitor: Shikitor,
+  clientX: number,
+  clientY: number,
+): number | undefined {
+  const lineElements = [...output.querySelectorAll<HTMLElement>('.shikitor-output-line[data-line]')]
+  if (lineElements.length === 0) return undefined
+
+  let targetLine: HTMLElement | undefined
+  let bestLineDistance = Number.POSITIVE_INFINITY
+  for (const lineElement of lineElements) {
+    const rect = lineElement.getBoundingClientRect()
+    if (rect.height <= 0) continue
+    const distance = clientY < rect.top ? rect.top - clientY : clientY > rect.bottom ? clientY - rect.bottom : 0
+    if (distance < bestLineDistance) {
+      bestLineDistance = distance
+      targetLine = lineElement
+      if (distance === 0) break
+    }
+  }
+  if (targetLine === undefined) return undefined
+
+  const lineNumber = Number(targetLine.dataset.line)
+  if (!Number.isInteger(lineNumber) || lineNumber < 1) return undefined
+  const lineStart = shikitor.rawTextHelper.lineStart({ line: lineNumber, character: 0 })
+  const lineEnd = shikitor.rawTextHelper.lineEnd({ line: lineNumber, character: 0 })
+  if (lineStart === lineEnd) return lineStart
+
+  const segments = collectLineSegments(targetLine, lineStart, lineEnd)
+  const doc = output.ownerDocument
+  let bestOffset = lineStart
+  let bestYDist = Number.POSITIVE_INFINITY
+  let bestXDist = Number.POSITIVE_INFINITY
+
+  const consider = (offset: number, x: number, top: number, bottom: number) => {
+    const yDist = clientY < top ? top - clientY : clientY > bottom ? clientY - bottom : 0
+    const xDist = Math.abs(clientX - x)
+    if (yDist < bestYDist - 0.5 || (Math.abs(yDist - bestYDist) <= 0.5 && xDist < bestXDist)) {
+      bestYDist = yDist
+      bestXDist = xDist
+      bestOffset = offset
+    }
+  }
+
+  for (const segment of segments) {
+    if (segment.pill !== undefined) {
+      const rect = segment.pill.getBoundingClientRect()
+      if (rect.width <= 0 && rect.height <= 0) continue
+      consider(segment.start, rect.left, rect.top, rect.bottom)
+      consider(segment.end, rect.right, rect.top, rect.bottom)
+      continue
+    }
+    const segLen = segment.end - segment.start
+    if (segLen <= 0) continue
+    const fullRange = doc.createRange()
+    fullRange.setStart(segment.node, 0)
+    fullRange.setEnd(segment.node, segLen)
+    const boxRects = [...fullRange.getClientRects()]
+    if (boxRects.length === 0) continue
+    // Check if any visual row of this text node is close enough to beat bestYDist.
+    let minNodeYDist = Number.POSITIVE_INFINITY
+    for (const r of boxRects) {
+      const d = clientY < r.top ? r.top - clientY : clientY > r.bottom ? clientY - r.bottom : 0
+      if (d < minNodeYDist) minNodeYDist = d
+    }
+    if (minNodeYDist > bestYDist + 2) continue
+    for (let index = 0; index < segLen; index++) {
+      const rect = measureTextCharRect(doc, segment.node, index)
+      if (rect === undefined) continue
+      consider(segment.start + index, rect.left, rect.top, rect.bottom)
+      if (index === segLen - 1) consider(segment.start + index + 1, rect.right, rect.top, rect.bottom)
+    }
+  }
+  return bestOffset
+}
+
+export function collectDomSelectionRects(
+  output: HTMLElement,
+  container: HTMLElement,
+  shikitor: Shikitor,
+  start: number,
+  end: number,
+): Array<{ readonly left: number; readonly top: number; readonly width: number; readonly height: number }> | undefined {
+  const containerRect = container.getBoundingClientRect()
+  if (containerRect.width <= 0) return undefined
+  const startPos = shikitor.rawTextHelper.resolvePosition(start)
+  const endPos = shikitor.rawTextHelper.resolvePosition(end)
+  const doc = output.ownerDocument
+  const rects: Array<{ readonly left: number; readonly top: number; readonly width: number; readonly height: number }> =
+    []
+
+  for (let line = startPos.line; line <= endPos.line; line++) {
+    const lineElement = output.querySelector<HTMLElement>(`.shikitor-output-line[data-line="${line}"]`)
+    if (lineElement === null) continue
+    const lineStart = shikitor.rawTextHelper.lineStart({ line, character: 0 })
+    const lineEnd = shikitor.rawTextHelper.lineEnd({ line, character: 0 })
+    const segStart = line === startPos.line ? start : lineStart
+    const segEnd = line === endPos.line ? end : lineEnd
+    const segments = collectLineSegments(lineElement, lineStart, lineEnd)
+    for (const segment of segments) {
+      if (segment.end <= segStart || segment.start >= segEnd) continue
+      if (segment.pill !== undefined) {
+        const pillRect = segment.pill.getBoundingClientRect()
+        if (pillRect.width > 0 && pillRect.height > 0) {
+          rects.push({
+            left: pillRect.left - containerRect.left,
+            top: pillRect.top - containerRect.top,
+            width: pillRect.width,
+            height: pillRect.height,
+          })
+        }
+        continue
+      }
+      const from = Math.max(0, segStart - segment.start)
+      const to = Math.min(segment.end - segment.start, segEnd - segment.start)
+      if (to <= from) continue
+      const range = doc.createRange()
+      range.setStart(segment.node, from)
+      range.setEnd(segment.node, to)
+      for (const clientRect of range.getClientRects()) {
+        if (clientRect.width <= 0 || clientRect.height <= 0) continue
+        rects.push({
+          left: clientRect.left - containerRect.left,
+          top: clientRect.top - containerRect.top,
+          width: clientRect.width,
+          height: clientRect.height,
+        })
+      }
+    }
+  }
+  return rects
+}

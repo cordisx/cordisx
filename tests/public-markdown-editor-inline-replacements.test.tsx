@@ -1,0 +1,416 @@
+import React, { act } from 'react'
+import { createRoot, type Root } from 'react-dom/client'
+import { JSDOM } from 'jsdom'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import type { MarkdownEditorInlineReplacement, MarkdownEditorProps } from '../packages/cli/src/ui.js'
+import { PublicMarkdownEditor } from '../packages/cli/src/renderer/host-ui/PublicMarkdownEditor.js'
+import { createMarkdownEditorInlinePlugin } from '../packages/cli/src/renderer/host-ui/markdown-editor-inline-plugin.js'
+import {
+  computeInlineReplacementWidthPx,
+  sanitizeInlineCssLength,
+  sanitizeInlineReplacements,
+  sanitizeInlineText,
+  toShikitorInlineReplacements,
+} from '../packages/cli/src/renderer/host-ui/markdown-editor-inline-replacements.js'
+
+const shikitor = vi.hoisted(() => ({ create: vi.fn() }))
+vi.mock('@shikitor/core', () => ({
+  create: shikitor.create,
+  definePlugin: <T,>(plugin: T) => plugin,
+}))
+vi.mock('@shikitor/core/index.css', () => ({ default: '.shikitor{position:relative}' }))
+vi.mock(
+  '../packages/cli/src/renderer/host-ui/public-markdown-editor.css',
+  () => ({ default: '.cxr-markdown-editor{position:relative}' }),
+)
+
+const globals = new Map<string, unknown>()
+let root: Root | undefined
+let dom: JSDOM | undefined
+
+interface MockEditor {
+  value: string
+  options: Record<string, unknown>
+  element: HTMLElement
+  dispose: ReturnType<typeof vi.fn>
+  updateOptions: ReturnType<typeof vi.fn>
+}
+
+const editors: MockEditor[] = []
+
+function setupDom() {
+  dom = new JSDOM('<!doctype html><html data-theme="dark"><body><div id="root"></div></body></html>', {
+    url: 'https://host.invalid/',
+  })
+  const view = dom.window
+  Object.defineProperties(view.HTMLElement.prototype, {
+    attachEvent: { configurable: true, value() {} },
+    detachEvent: { configurable: true, value() {} },
+  })
+  Object.defineProperties(view, {
+    requestAnimationFrame: { value: (callback: FrameRequestCallback) => view.setTimeout(() => callback(0), 0) },
+    cancelAnimationFrame: { value: (id: number) => view.clearTimeout(id) },
+    matchMedia: { value: () => ({ matches: false, addEventListener() {}, removeEventListener() {} }) },
+  })
+  for (
+    const [key, value] of Object.entries({
+      window: view,
+      document: view.document,
+      HTMLElement: view.HTMLElement,
+      HTMLTextAreaElement: view.HTMLTextAreaElement,
+      Node: view.Node,
+      Element: view.Element,
+      MutationObserver: view.MutationObserver,
+      IS_REACT_ACT_ENVIRONMENT: true,
+    })
+  ) {
+    globals.set(key, Reflect.get(globalThis, key))
+    Reflect.set(globalThis, key, value)
+  }
+  return view
+}
+
+async function mountEditor(initial: Partial<MarkdownEditorProps> = {}) {
+  const view = setupDom()
+  shikitor.create.mockImplementation(async (input: HTMLTextAreaElement, options: Record<string, unknown>) => {
+    const element = view.document.createElement('div')
+    element.className = 'shikitor shikitor--attached'
+    input.before(element)
+    const editor: MockEditor = {
+      value: input.value,
+      options,
+      element,
+      dispose: vi.fn(() => element.remove()),
+      updateOptions: vi.fn((update: (options: Record<string, unknown>) => Record<string, unknown>) => {
+        editor.options = update(editor.options)
+        return Promise.resolve()
+      }),
+    }
+    Object.defineProperty(editor, Symbol.dispose, { value: () => editor.dispose() })
+    editors.push(editor)
+    return editor
+  })
+  root = createRoot(view.document.getElementById('root')!)
+  let props: MarkdownEditorProps = { value: '', onValueChange: vi.fn(), 'aria-label': 'Message', ...initial }
+  const render = async (next: Partial<MarkdownEditorProps> = {}) => {
+    props = { ...props, ...next }
+    await act(async () => {
+      root!.render(<PublicMarkdownEditor {...props} />)
+    })
+  }
+  await render()
+  return { view, render, input: view.document.querySelector('textarea')! }
+}
+
+function createPointerEvent(
+  view: JSDOM['window'],
+  type: string,
+  init: { clientX?: number; clientY?: number; button?: number; detail?: number; pointerId?: number } = {},
+) {
+  const event = new view.MouseEvent(type, {
+    bubbles: true,
+    cancelable: true,
+    clientX: init.clientX ?? 0,
+    clientY: init.clientY ?? 0,
+    button: init.button ?? 0,
+    detail: init.detail ?? 1,
+  })
+  Object.defineProperty(event, 'pointerId', { value: init.pointerId ?? 1 })
+  return event
+}
+
+afterEach(async () => {
+  if (root !== undefined) await act(async () => root!.unmount())
+  root = undefined
+  dom?.window.close()
+  dom = undefined
+  for (const [key, value] of globals) {
+    if (value === undefined) Reflect.deleteProperty(globalThis, key)
+    else Reflect.set(globalThis, key, value)
+  }
+  globals.clear()
+  editors.splice(0)
+  vi.clearAllMocks()
+})
+
+describe('inline replacement sanitization and sizing', () => {
+  it('sanitizes control characters, bidi overrides, and unsafe CSS lengths', () => {
+    expect(sanitizeInlineText('  hello\r\n\tworld\u0000\u202e!  ', 100)).toBe('hello world!')
+    expect(sanitizeInlineCssLength('140px')).toBe('140px')
+    expect(sanitizeInlineCssLength('1.45em')).toBe('1.45em')
+    expect(sanitizeInlineCssLength('120px; background: url(https://evil.invalid)')).toBeUndefined()
+    expect(sanitizeInlineCssLength('var(--cx-danger)')).toBeUndefined()
+    expect(sanitizeInlineCssLength('-20px')).toBeUndefined()
+    expect(sanitizeInlineCssLength('9999px')).toBeUndefined()
+  })
+
+  it('sorts, de-overlaps, filters invalid ranges, and preserves plain attribute metadata', () => {
+    const value = '前文 [[quote:a]] 中间 [[quote:b]] 后文'
+    const firstStart = value.indexOf('[[quote:a]]')
+    const firstEnd = firstStart + '[[quote:a]]'.length
+    const secondStart = value.indexOf('[[quote:b]]')
+    const secondEnd = secondStart + '[[quote:b]]'.length
+    const items: MarkdownEditorInlineReplacement[] = [
+      {
+        id: 'b',
+        start: secondStart,
+        end: secondEnd,
+        label: '<b>Second</b>',
+        prefix: '❝',
+        tone: 'quote',
+        removable: true,
+      },
+      { id: 'overlap', start: firstStart + 2, end: firstEnd + 1, label: 'Overlap' },
+      {
+        id: 'a',
+        start: firstStart,
+        end: firstEnd,
+        label: 'First\nLine',
+        title: 'Quote\tA',
+        inlineSize: '120px;color:red',
+      },
+      { id: 'oob', start: 0, end: 999, label: 'Out of bounds' },
+      { id: 'empty', start: 5, end: 5, label: 'Empty' },
+    ]
+    const sanitized = sanitizeInlineReplacements(value, items)
+    expect(sanitized.map(item => item.id)).toEqual(['a', 'b'])
+    expect(sanitized[0]).toMatchObject({
+      start: firstStart,
+      end: firstEnd,
+      label: 'First Line',
+      title: 'Quote A',
+      tone: 'neutral',
+      interaction: 'atomic',
+      blockSize: '1.45em',
+      removable: false,
+    })
+    expect(sanitized[0]?.inlineSize).toMatch(/^\d+px$/)
+    const shikitorItems = toShikitorInlineReplacements(sanitized)
+    expect(shikitorItems).toHaveLength(2)
+    expect(shikitorItems?.[1]?.properties).toMatchObject({
+      class: 'cxr-md-inline-pill cxr-md-inline-pill--quote cxr-md-inline-pill--removable',
+      'data-cx-inline-id': 'b',
+      'data-cx-inline-tone': 'quote',
+      'data-cx-inline-label': '<b>Second</b>',
+      'data-cx-inline-prefix': '❝',
+      'data-cx-inline-text': '❝ <b>Second</b>',
+      'data-cx-inline-removable': 'true',
+    })
+  })
+
+  it('computes tighter widths for short labels, wider widths for CJK + removable, and clamps to 48..240px', () => {
+    const metrics = { fontSizePx: 14, fontFamily: 'sans-serif', fontWeight: '400' }
+    const tiny = computeInlineReplacementWidthPx('a', false, metrics)
+    const shortEn = computeInlineReplacementWidthPx('Hello', false, metrics)
+    const shortZh = computeInlineReplacementWidthPx('引用测试文字', false, metrics)
+    const shortZhRemovable = computeInlineReplacementWidthPx('引用测试文字', true, metrics)
+    const veryLong = computeInlineReplacementWidthPx(
+      '这是一段非常非常长的引用内容用来验证最大宽度限制是否准确生效',
+      true,
+      metrics,
+    )
+    expect(tiny).toBe(48)
+    expect(shortEn).toBeGreaterThanOrEqual(48)
+    expect(shortEn).toBeLessThan(120)
+    expect(shortZh).toBeGreaterThan(shortEn)
+    expect(shortZhRemovable).toBe(shortZh + 18)
+    expect(veryLong).toBe(240)
+  })
+})
+
+describe('PublicMarkdownEditor inlineReplacements lifecycle', () => {
+  it('keeps plugins empty when inlineReplacements is omitted and toggles plugin lazily without recreating', async () => {
+    const ui = await mountEditor({ value: '前文 [[q:1]] 后文' })
+    expect(shikitor.create).toHaveBeenCalledTimes(1)
+    expect(editors[0]?.options.plugins).toEqual([])
+    expect(editors[0]?.options.inlineReplacements).toBeUndefined()
+
+    const start = '前文 '.length
+    const end = start + '[[q:1]]'.length
+    await ui.render({
+      inlineReplacements: [{ id: 'q1', start, end, label: '引用内容', prefix: '❝', tone: 'quote', removable: true }],
+    })
+    expect(shikitor.create).toHaveBeenCalledTimes(1)
+    const activePlugins = editors[0]?.options.plugins as unknown[]
+    expect(activePlugins).toHaveLength(1)
+    expect(editors[0]?.options.inlineReplacements).toHaveLength(1)
+    const installedPlugin = activePlugins[0]
+
+    // Updating offsets while active reuses the exact same plugin reference.
+    await ui.render({
+      value: '更新前文 [[q:1]] 后文',
+      inlineReplacements: [{
+        id: 'q1',
+        start: 5,
+        end: 12,
+        label: '引用内容',
+        prefix: '❝',
+        tone: 'quote',
+        removable: true,
+      }],
+    })
+    expect((editors[0]?.options.plugins as unknown[])[0]).toBe(installedPlugin)
+
+    // Removing all inlineReplacements restores empty plugins array so less-dom can resume.
+    await ui.render({ inlineReplacements: [] })
+    expect(editors[0]?.options.plugins).toEqual([])
+    expect(editors[0]?.options.inlineReplacements).toBeUndefined()
+    expect(shikitor.create).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('markdown editor inline-replacement plugin (attached mode)', () => {
+  function createAttachedHarness(value: string, pillRange: { start: number; end: number }) {
+    const view = setupDom()
+    const wrapper = view.document.createElement('div')
+    wrapper.className = 'cxr-markdown-editor'
+    const target = view.document.createElement('div')
+    target.className = 'shikitor shikitor--attached'
+    const container = view.document.createElement('div')
+    container.className = 'shikitor-container'
+    const output = view.document.createElement('div')
+    output.className = 'shikitor-output'
+    const pill = view.document.createElement('span')
+    pill.className = 'cxr-md-inline-pill shikitor-inline-replacement'
+    pill.dataset.shikitorInlineReplacement = '0'
+    pill.dataset.shikitorInlineReplacementInteraction = 'atomic'
+    pill.dataset.shikitorSourceStart = String(pillRange.start)
+    pill.dataset.shikitorSourceEnd = String(pillRange.end)
+    pill.dataset.shikitorSourceText = value.slice(pillRange.start, pillRange.end)
+    pill.dataset.cxInlineId = 'q-1'
+    pill.dataset.cxInlineRemovable = 'true'
+    pill.textContent = value.slice(pillRange.start, pillRange.end)
+    pill.getBoundingClientRect = () =>
+      ({ left: 40, top: 6, right: 160, bottom: 26, width: 120, height: 20, x: 40, y: 6, toJSON: () => ({}) }) as DOMRect
+    output.getBoundingClientRect = () =>
+      ({ left: 0, top: 0, right: 400, bottom: 40, width: 400, height: 40, x: 0, y: 0, toJSON: () => ({}) }) as DOMRect
+    container.getBoundingClientRect = output.getBoundingClientRect
+    output.append(pill)
+    container.append(output)
+    target.append(container)
+
+    const input = view.document.createElement('textarea')
+    input.value = value
+    wrapper.append(target, input)
+    view.document.body.append(wrapper)
+
+    const callbacks = {
+      onHover: vi.fn(),
+      onClick: vi.fn(),
+      onRemove: vi.fn(),
+      onValueChange: vi.fn(),
+      onLayoutChange: vi.fn(),
+    }
+
+    const resolvePosition = (offset: number) => ({ line: 1, character: offset, offset })
+    const mockShikitor = {
+      element: target,
+      inputElement: input,
+      get value() {
+        return input.value
+      },
+      cursor: resolvePosition(0),
+      optionsRef: { current: { cursor: resolvePosition(0) } },
+      selectionsRef: { current: [] as unknown[] },
+      rawTextHelper: {
+        resolvePosition,
+        line: () => input.value,
+        lineStart: () => 0,
+        lineEnd: () => input.value.length,
+      },
+      _getCursorAbsolutePosition: (cursor: { offset: number }) => ({ x: cursor.offset * 8, y: 0 }),
+    }
+
+    const plugin = createMarkdownEditorInlinePlugin(() => callbacks)
+    const dispose = plugin.apply({
+      shikitor: mockShikitor,
+      on: () => () => {},
+    } as never) as () => void
+
+    return { view, input, target, pill, callbacks, dispose }
+  }
+
+  it('jumps across atomic pills on ArrowLeft/ArrowRight and deletes atomically on Backspace/Delete', () => {
+    const value = '前文 [[q:1]] 后文'
+    const start = 3
+    const end = 10
+    const harness = createAttachedHarness(value, { start, end })
+    harness.input.focus()
+
+    // ArrowRight at start jumps straight to end.
+    harness.input.setSelectionRange(start, start)
+    harness.input.dispatchEvent(
+      new harness.view.KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true, cancelable: true }),
+    )
+    expect(harness.input.selectionStart).toBe(end)
+    expect(harness.input.selectionEnd).toBe(end)
+
+    // ArrowLeft at end jumps straight back to start.
+    harness.input.dispatchEvent(
+      new harness.view.KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true, cancelable: true }),
+    )
+    expect(harness.input.selectionStart).toBe(start)
+    expect(harness.input.selectionEnd).toBe(start)
+
+    // Caret placed inside the pill normalizes out to nearest boundary on select.
+    harness.input.setSelectionRange(start + 1, start + 1)
+    harness.input.dispatchEvent(new harness.view.Event('select', { bubbles: true }))
+    expect(harness.input.selectionStart).toBe(start)
+
+    // Backspace immediately after pill deletes entire pill in 1 keypress.
+    harness.input.setSelectionRange(end, end)
+    harness.input.dispatchEvent(
+      new harness.view.KeyboardEvent('keydown', { key: 'Backspace', bubbles: true, cancelable: true }),
+    )
+    expect(harness.input.value).toBe('前文  后文')
+    expect(harness.callbacks.onValueChange).toHaveBeenCalledWith('前文  后文')
+    harness.dispose()
+
+    // Delete immediately before pill deletes entire pill in 1 keypress.
+    const harness2 = createAttachedHarness(value, { start, end })
+    harness2.input.focus()
+    harness2.input.setSelectionRange(start, start)
+    harness2.input.dispatchEvent(
+      new harness2.view.KeyboardEvent('keydown', { key: 'Delete', bubbles: true, cancelable: true }),
+    )
+    expect(harness2.input.value).toBe('前文  后文')
+    expect(harness2.callbacks.onValueChange).toHaveBeenCalledWith('前文  后文')
+    harness2.dispose()
+  })
+
+  it('fires hover, click, and remove callbacks cleanly with atomic caret placement', () => {
+    const value = '前文 [[q:1]] 后文'
+    const start = 3
+    const end = 10
+    const harness = createAttachedHarness(value, { start, end })
+
+    // Hover pill body.
+    harness.input.dispatchEvent(createPointerEvent(harness.view, 'pointermove', { clientX: 80, clientY: 16 }))
+    expect(harness.callbacks.onHover).toHaveBeenCalledWith('q-1', { left: 40, top: 6, width: 120, height: 20 })
+    expect(harness.pill.dataset.cxInlineHover).toBe('true')
+    expect(harness.pill.dataset.cxInlineRemoveHover).toBeUndefined()
+    expect(harness.input.dataset.cxInlineCursor).toBe('pointer')
+
+    // Click right half of pill body -> places caret at pill end + fires onClick.
+    harness.input.dispatchEvent(createPointerEvent(harness.view, 'pointerdown', { clientX: 115, clientY: 16 }))
+    harness.input.dispatchEvent(createPointerEvent(harness.view, 'pointerup', { clientX: 115, clientY: 16 }))
+    expect(harness.input.selectionStart).toBe(end)
+    expect(harness.input.selectionEnd).toBe(end)
+    expect(harness.callbacks.onClick).toHaveBeenCalledWith('q-1', { left: 40, top: 6, width: 120, height: 20 })
+    expect(harness.callbacks.onRemove).not.toHaveBeenCalled()
+
+    // Hover remove zone (rightmost 20px: 140..160) & click -> fires onRemove, not onClick.
+    harness.callbacks.onClick.mockClear()
+    harness.input.dispatchEvent(createPointerEvent(harness.view, 'pointermove', { clientX: 152, clientY: 16 }))
+    expect(harness.pill.dataset.cxInlineRemoveHover).toBe('true')
+    harness.input.dispatchEvent(createPointerEvent(harness.view, 'pointerdown', { clientX: 152, clientY: 16 }))
+    harness.input.dispatchEvent(createPointerEvent(harness.view, 'pointerup', { clientX: 152, clientY: 16 }))
+    expect(harness.callbacks.onRemove).toHaveBeenCalledWith('q-1')
+    expect(harness.callbacks.onClick).not.toHaveBeenCalled()
+
+    // Moving outside clears hover.
+    harness.input.dispatchEvent(createPointerEvent(harness.view, 'pointerleave'))
+    expect(harness.callbacks.onHover).toHaveBeenLastCalledWith(undefined)
+    harness.dispose()
+  })
+})

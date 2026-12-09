@@ -3,6 +3,7 @@ import type { CordisXPlatformAdapterStatus } from '../contracts.js'
 import { UnavailableCodexHostAdapter } from '../adapters/codex-agent.js'
 import { BrowserPlatformAttachmentsBridge, BrowserPlatformWorkspaceBridge } from './platform-attachments-binding.js'
 import { BrowserPlatformMcpAppsBridge } from './platform-mcp-apps-binding.js'
+import { BrowserPlatformTaskStreamBridge } from './platform-task-stream-binding.js'
 import { BrowserPlatformTasksBridge } from './platform-tasks-binding.js'
 
 declare global {
@@ -127,6 +128,7 @@ export function createStandalonePlatformBridges(hostKind: string | undefined, ha
     mcpApps: standalone ? BrowserPlatformMcpAppsBridge.connect() : undefined,
     attachments: standalone ? BrowserPlatformAttachmentsBridge.connect() : undefined,
     workspace: standalone ? BrowserPlatformWorkspaceBridge.connect() : undefined,
+    taskStream: standalone ? BrowserPlatformTaskStreamBridge.connect() : undefined,
   }
 }
 

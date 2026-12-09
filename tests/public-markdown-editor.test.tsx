@@ -8,7 +8,7 @@ import { PublicMarkdownEditor } from '../packages/cli/src/renderer/host-ui/Publi
 import { cordisXSharedModuleSource } from '../packages/cli/src/launcher/react-virtual-modules.js'
 
 const shikitor = vi.hoisted(() => ({ create: vi.fn() }))
-vi.mock('@shikitor/core', () => ({ create: shikitor.create }))
+vi.mock('@shikitor/core', () => ({ create: shikitor.create, definePlugin: <T,>(plugin: T) => plugin }))
 vi.mock('@shikitor/core/index.css', () => ({ default: '.shikitor{position:relative}' }))
 vi.mock(
   '../packages/cli/src/renderer/host-ui/public-markdown-editor.css',

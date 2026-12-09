@@ -42,8 +42,13 @@
 .cxr-markdown-editor__input:disabled {
   opacity: var(--cx-disabled, 0.5);
 }
+.cxr-markdown-editor__input[data-cx-inline-cursor="pointer"] {
+  cursor: pointer;
+}
 @media (prefers-reduced-motion: reduce) {
-  .cxr-markdown-editor > .shikitor {
+  .cxr-markdown-editor > .shikitor,
+  .cxr-md-inline-pill::before,
+  .cxr-md-inline-pill::after {
     transition: none;
   }
 }
@@ -167,6 +172,131 @@
   color: transparent;
   -webkit-text-fill-color: transparent;
   background: color-mix(in srgb, var(--cx-primary) 28%, transparent);
+}
+.cxr-markdown-editor
+  > .shikitor--attached.shikitor--inline-replacement-active
+  + textarea.cxr-markdown-editor__input.shikitor-input--attached:not([data-cordisx-editor-fallback])::selection {
+  background: transparent;
+}
+.cxr-markdown-editor
+  > .shikitor--attached
+  .shikitor-inline-replacement-selection {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+  z-index: 2;
+}
+.cxr-markdown-editor
+  > .shikitor--attached
+  .shikitor-inline-replacement-selection__line {
+  position: absolute;
+  pointer-events: none;
+  background: color-mix(in srgb, var(--cx-primary, #3b82f6) 28%, transparent);
+  border-radius: 3px;
+}
+.cxr-markdown-editor > .shikitor--attached .shikitor-inline-replacement {
+  position: relative;
+  display: inline-block;
+  width: var(--shikitor-inline-replacement-size, 1em);
+  height: var(
+    --shikitor-inline-replacement-block-size,
+    var(--shikitor-inline-replacement-size, 1em)
+  );
+  color: transparent;
+  overflow: hidden;
+  white-space: nowrap;
+  vertical-align: -0.34em;
+  box-sizing: border-box;
+}
+.cxr-markdown-editor > .shikitor--attached .shikitor-inline-replacement > * {
+  opacity: 0;
+}
+.cxr-markdown-editor > .shikitor--attached .cxr-md-inline-pill {
+  box-sizing: border-box;
+  vertical-align: -0.34em;
+}
+.cxr-md-inline-pill::before {
+  content: attr(data-cx-inline-text);
+  position: absolute;
+  inset: 1px 1px;
+  box-sizing: border-box;
+  display: block;
+  align-content: center;
+  padding: 0 8px;
+  border-radius: 5px;
+  border: 1px solid
+    color-mix(in srgb, var(--cx-border, currentColor) 82%, transparent);
+  background: color-mix(
+    in srgb,
+    var(--cx-surface-raised, var(--cx-text, currentColor)) 12%,
+    transparent
+  );
+  color: var(--cx-text, currentColor);
+  font-size: 0.86em;
+  font-weight: 500;
+  line-height: 1.15;
+  letter-spacing: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  transition: background-color 120ms ease, border-color 120ms ease;
+}
+.cxr-md-inline-pill[data-cx-inline-tone="accent"]::before {
+  border-color: color-mix(
+    in srgb,
+    var(--cx-primary, #3b82f6) 42%,
+    var(--cx-border, transparent)
+  );
+  background: color-mix(in srgb, var(--cx-primary, #3b82f6) 14%, transparent);
+}
+.cxr-md-inline-pill[data-cx-inline-tone="quote"]::before {
+  border-color: color-mix(
+    in srgb,
+    var(--cx-primary, #3b82f6) 30%,
+    var(--cx-border, currentColor)
+  );
+  background: color-mix(
+    in srgb,
+    var(--cx-primary, #3b82f6) 10%,
+    var(--cx-surface-raised, transparent)
+  );
+}
+.cxr-md-inline-pill[data-cx-inline-hover="true"]::before {
+  border-color: color-mix(
+    in srgb,
+    var(--cx-primary, #3b82f6) 55%,
+    var(--cx-border, currentColor)
+  );
+  background: color-mix(
+    in srgb,
+    var(--cx-primary, #3b82f6) 17%,
+    var(--cx-surface-raised, transparent)
+  );
+}
+.cxr-md-inline-pill[data-cx-inline-removable="true"]::before {
+  padding-inline-end: 22px;
+}
+.cxr-md-inline-pill[data-cx-inline-removable="true"]::after {
+  content: "\00d7";
+  position: absolute;
+  top: 2px;
+  right: 3px;
+  bottom: 2px;
+  width: 16px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 4px;
+  color: var(--cx-muted, currentColor);
+  font-size: 0.92em;
+  font-weight: 500;
+  line-height: 1;
+  transition: background-color 120ms ease, color 120ms ease;
+}
+.cxr-md-inline-pill[data-cx-inline-remove-hover="true"]::after {
+  background: color-mix(in srgb, var(--cx-text, currentColor) 14%, transparent);
+  color: var(--cx-text, currentColor);
 }
 .cxr-markdown-editor
   > .shikitor--attached
