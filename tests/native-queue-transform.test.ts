@@ -278,10 +278,12 @@ describe('native local queue carrier', () => {
     const retry = vi.fn(async request => ({ ...request, retried: true }))
     const release = vi.fn()
     const acquire = vi.fn(() => release)
+    const promote = vi.fn(async request => ({ ...request, promoted: true }))
     const world: Record<string, any> = {
       updateModel: async () => true,
       __cordisxNativeQueueRetry: retry,
       __cordisxNativeQueueRetryAcquire: acquire,
+      __cordisxNativeQueuePromote: promote,
     }
     for (const transform of analyzeNativeSubmissionTransforms(sources).transforms) {
       runInNewContext(transform.transform(sources.find(item => item.url === transform.url)!.source).source, world)
@@ -295,11 +297,25 @@ describe('native local queue carrier', () => {
     expect(retry).toHaveBeenCalledWith(request, 'start', 'thread', 'row')
     expect(acquire).toHaveBeenCalledWith('thread', 'row')
     expect(release).toHaveBeenCalledOnce()
+    // Marked row retried in actions.start forwards thread + row identity to __cordisxNativeQueuePromote for both modes:
+    const marked = {
+      conversationId: 'thread',
+      message: { id: 'row', context: {}, responsesapiClientMetadata: { 'cordisx.queue_intent': 'old-ticket' } },
+    }
+    const markedManager = {
+      sendQueuedMessageNow: async (_thread: unknown, _row: unknown, _options: unknown, cb: any) => cb(marked, 'start'),
+    }
+    expect(
+      (await world.action.actions.start({ conversationId: 'thread' }, markedManager, { id: 'row' })).value.promoted,
+    )
+      .toBe(true)
+    expect(promote).toHaveBeenCalledWith(marked, 'start', 'thread', 'row')
+    expect(release).toHaveBeenCalledTimes(2)
     retry.mockRejectedValueOnce(new Error('denied'))
     await expect(world.action.actions.start({ conversationId: 'thread' }, manager, { id: 'row' })).rejects.toThrow(
       'denied',
     )
-    expect(release).toHaveBeenCalledTimes(2)
+    expect(release).toHaveBeenCalledTimes(3)
     const unrelated = { ...resource, source: resource.source.replace('executionHostId', 'unrelatedField') }
     const unrelatedSources = [...resources(), unrelated]
     const transformed = analyzeNativeSubmissionTransforms(unrelatedSources).transforms.find(item =>

@@ -144,6 +144,16 @@ export function inspectNativeQueueWire(message) {
     ...(kind === 'queue' && enriched && imagePaths.length && !visualInput.length && !annotationPrefix
       ? { localImages: { paths: imagePaths, header: enriched.enrichment } }
       : {}),
+    ...(kind === 'queue' && execution === undefined
+      ? {
+        compactContext: {
+          canonicalContext,
+          annotations: annotated?.annotations ?? annotationPrefix?.annotations,
+          enrichment,
+        },
+      }
+      : {}),
+    hasExecution: execution !== undefined,
     payloadDigest: createHash('sha256').update(canonical).digest('hex'),
     ...(withoutFinalNewline === undefined ? {} : {
       newlinePayloadDigest: createHash('sha256').update(withoutFinalNewline).digest('hex'),
@@ -161,7 +171,7 @@ export function inspectNativeQueueWire(message) {
 }
 
 /** Native overrides not established by the queued user action stay unavailable. */
-export function validNativeQueueTurn(message, providerModel, compactImage = false) {
+export function validNativeQueueTurn(message, providerModel, compactImage = false, compactExecution = false) {
   const params = message?.params
   if (
     !params || typeof params !== 'object' || Array.isArray(params) || typeof providerModel !== 'string'
@@ -170,7 +180,12 @@ export function validNativeQueueTurn(message, providerModel, compactImage = fals
   const steer = message.method === 'turn/steer'
   if (steer && (typeof params.expectedTurnId !== 'string' || !params.expectedTurnId)) return false
   const execution = !steer ? nativeQueueExecutionFromWire(params) : undefined
-  if (execution !== undefined && params.collaborationMode.settings.model !== providerModel) return false
+  const hasBoundExecution = execution !== undefined || compactExecution && !steer
+  if (hasBoundExecution) {
+    if (params.collaborationMode != null && params.effort != null) return false
+    const wireModel = params.collaborationMode != null ? params.collaborationMode?.settings?.model : params.model
+    if (wireModel !== providerModel) return false
+  }
   const basic = new Set(['threadId', 'clientUserMessageId', 'input', 'responsesapiClientMetadata'])
   if (steer) basic.add('expectedTurnId')
   const emptyArrays = new Set(['additionalContext', 'disabledPluginIds', 'environments', 'runtimeWorkspaceRoots'])
@@ -201,18 +216,30 @@ export function validNativeQueueTurn(message, providerModel, compactImage = fals
     if (key === 'additionalContext' && nativeQueueCanonicalContext(value, steer ? 'steer' : 'queue') !== undefined) {
       continue
     }
-    if (execution !== undefined) {
-      if (key === 'environments' || key === 'collaborationMode' || key === 'permissions' || key === 'serviceTier') {
+    if (hasBoundExecution) {
+      if (
+        key === 'collaborationMode' || key === 'permissions' || key === 'serviceTier'
+        || execution !== undefined && key === 'environments'
+        || compactExecution && !steer && key === 'runtimeWorkspaceRoots'
+          && (value == null || Array.isArray(value) && value.length <= 32
+              && value.every(root => typeof root === 'string' && root.length > 0 && root.length <= 4096))
+      ) {
         continue
       }
-      if (key === 'turnTrigger' && value === 'composer') continue
+      if (key === 'turnTrigger' && (value === 'composer' || value === 'composer_queue')) continue
       if (params.permissions === ':danger-full-access') {
         if (key === 'approvalPolicy' && value === 'never') continue
         if (key === 'approvalsReviewer' && value === 'user') continue
       }
       if (key === 'multiAgentMode' && value === 'explicitRequestOnly') continue
-      if (key === 'summary' && value === 'detailed') continue
-      if (key === 'personality' && value === 'pragmatic') continue
+      if (
+        (key === 'summary' || key === 'personality')
+        && (value == null || typeof value === 'string' && /^[a-zA-Z0-9_-]{1,64}$/u.test(value))
+      ) continue
+      if (
+        key === 'effort' && params.collaborationMode == null
+        && (value == null || typeof value === 'string' && /^[a-zA-Z0-9_-]{1,64}$/u.test(value))
+      ) continue
     }
     // A compact existing-thread turn carries presentation choices directly.
     // Its image association can only be issued for inherited execution settings.

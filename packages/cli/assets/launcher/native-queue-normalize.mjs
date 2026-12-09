@@ -108,7 +108,7 @@ function orderedJson(value, depth = 0) {
   )
 }
 
-function nativeQueueExecution(host, cwd, roots, collaboration, profile, tier) {
+export function nativeQueueExecution(host, cwd, roots, collaboration, profile, tier) {
   if (
     !boundedText(host) || !boundedText(cwd) || !Array.isArray(roots) || roots.length > 32
     || !roots.every(boundedText) || profile != null && !boundedText(profile) || tier != null && !boundedText(tier)
@@ -178,6 +178,23 @@ export function nativeQueueExecutionFromRow(cwd, context, options, submissionOpt
   return execution !== undefined && execution === saved ? execution : undefined
 }
 
+/** Default-mode Desktop turns may omit collaborationMode and carry model + effort directly. */
+export function nativeQueueWireCollaboration(params) {
+  if (!isObject(params)) return undefined
+  if (params.collaborationMode != null) {
+    return params.effort == null ? params.collaborationMode : undefined
+  }
+  if (!boundedText(params.model) || params.effort != null && !boundedText(params.effort)) return undefined
+  return {
+    mode: 'default',
+    settings: {
+      developer_instructions: null,
+      model: params.model,
+      reasoning_effort: params.effort ?? null,
+    },
+  }
+}
+
 /** Read the same bounded execution fields from Desktop's final turn request. */
 export function nativeQueueExecutionFromWire(params) {
   if (!isObject(params) || !Array.isArray(params.environments) || params.environments.length !== 1) return undefined
@@ -191,7 +208,7 @@ export function nativeQueueExecutionFromWire(params) {
     environment.environmentId,
     environment.cwd,
     environment.runtimeWorkspaceRoots,
-    params.collaborationMode,
+    nativeQueueWireCollaboration(params),
     params.permissions,
     params.serviceTier,
   )

@@ -1,10 +1,24 @@
+import { mkdtemp, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import path from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
 import {
   createNativeQueueGate,
+  dispatchMeasuredNativeQueue,
   dispatchNativeQueue,
   nativeQueueResponse,
 } from '../packages/cli/assets/launcher/native-queue-dispatch.mjs'
 import { NativeLogicalWriteFence } from '../packages/cli/assets/launcher/native-logical-write-fence.mjs'
+import { NativeTurnDiagnostics } from '../packages/cli/assets/launcher/native-turn-diagnostics.mjs'
+import { prepareNativeQueueBinding } from '../packages/cli/src/renderer/native-queue-bind-prepare.js'
+import {
+  fixture as authorityFixture,
+  payloadDigest as authorityPayloadDigest,
+  queueId as authorityQueueId,
+  scope as authorityScope,
+  textDigest as authorityTextDigest,
+  threadId as authorityThreadId,
+} from './fixtures/native-queue-authority.js'
 
 const ticket = 'a'.repeat(43)
 function request() {
@@ -355,5 +369,178 @@ describe('queued native dispatch', () => {
     expect(await dispatchNativeQueue(changed, { ...f, originalMessage })).toBe(true)
     expect(f.controlCall).not.toHaveBeenCalled()
     expect(f.forwardNative).not.toHaveBeenCalled()
+  })
+
+  it('dispatches a compact existing-thread queued turn without environments while fencing cwd and effort changes', async () => {
+    const dir = await mkdtemp(path.join(tmpdir(), 'cordisx-compact-queue-'))
+    const auth = authorityFixture(() => path.join(dir, 'ledger'))
+    const authority = auth.create()
+    try {
+      const options = {
+        agentMode: 'full-access',
+        executionHostId: 'local',
+        permissionProfileId: ':danger-full-access',
+        shouldSendPermissionOverrides: false,
+        usePermissionSelection: false,
+        permissionSelection: null,
+        serviceTier: null,
+        collaborationMode: {
+          mode: 'default',
+          settings: { developer_instructions: null, model: 'model-a', reasoning_effort: 'xhigh' },
+        },
+      }
+      const context = {
+        prompt: 'hello',
+        __cordisxQueueKind: 'queue',
+        turnTrigger: 'composer',
+        workspaceRoots: ['/project'],
+      }
+      const metadata = {
+        source: 'codex',
+        client_type: 'desktop_app',
+        browser_preview_history_requested: 'true',
+      }
+      const row = (await prepareNativeQueueBinding({
+        threadId: authorityThreadId,
+        queueId: authorityQueueId,
+        text: 'hello',
+        cwd: '/project',
+        context,
+        options,
+        submissionOptions: options,
+        metadata,
+        admission: 'admission',
+      }))!
+      const { admission } = await authority.prepare(authorityScope, {
+        kind: 'queue',
+        threadId: authorityThreadId,
+        textDigest: row.textDigest,
+        payloadDigest: row.payloadDigest,
+      })
+      const { ticket: issued } = await authority.bind(
+        authorityScope,
+        admission,
+        authorityThreadId,
+        authorityQueueId,
+        row.payloadDigest,
+        row.textDigest,
+        row.contextDigest,
+      )
+      const compactMessage = () => ({
+        id: 'compact-1',
+        method: 'turn/start',
+        params: {
+          threadId: authorityThreadId,
+          clientUserMessageId: authorityQueueId,
+          input: [{ type: 'text', text: 'hello', text_elements: [] }],
+          cwd: null,
+          permissions: null,
+          approvalPolicy: null,
+          approvalsReviewer: null,
+          sandboxPolicy: null,
+          runtimeWorkspaceRoots: null,
+          model: 'model-a',
+          effort: 'xhigh',
+          serviceTier: null,
+          multiAgentMode: 'explicitRequestOnly',
+          summary: 'concise',
+          personality: 'pragmatic',
+          turnTrigger: 'composer',
+          outputSchema: null,
+          responsesapiClientMetadata: { ...metadata, workspace_kind: 'project', 'cordisx.queue_intent': issued },
+        },
+      })
+      const runWith = async (msg: Record<string, any>, threadCwd = '/project') => {
+        const f = fixture()
+        f.controlCall.mockImplementation(async (method: string, params: any) => {
+          if (method === 'queue-reserve') return authority.reserve(params)
+          if (method === 'queue-authorize') return authority.authorize(params.requestId)
+          if (method === 'queue-abandon') return authority.abandonUnsent(params.requestId, params.abandonToken)
+          return authority.complete(params.requestId)
+        })
+        await dispatchNativeQueue(msg, {
+          ...f,
+          readThread: async () => ({
+            thread: {
+              id: authorityThreadId,
+              cwd: threadCwd,
+              status: { type: 'idle' },
+              activePermissionProfile: { id: ':danger-full-access', extends: null },
+            },
+          }),
+        })
+        return f
+      }
+      // Tampered effort or changed thread cwd must fail closed before forwarding:
+      const badEffort = compactMessage()
+      badEffort.params.effort = 'low'
+      const deniedEffort = await runWith(badEffort)
+      expect(deniedEffort.forwardNative).not.toHaveBeenCalled()
+      expect(deniedEffort.reject).toHaveBeenCalledOnce()
+
+      const deniedCwd = await runWith(compactMessage(), '/other-project')
+      expect(deniedCwd.forwardNative).not.toHaveBeenCalled()
+      expect(deniedCwd.reject).toHaveBeenCalledOnce()
+
+      // Matching compact turn dispatches cleanly and strips unbound workspace_kind + queue_intent:
+      const ok = await runWith(compactMessage())
+      expect(ok.reject).not.toHaveBeenCalled()
+      expect(ok.forwardNative).toHaveBeenCalledOnce()
+      const forwarded = JSON.parse(ok.forwardNative.mock.calls[0]![0] as unknown as string)
+      expect(forwarded.params.model).toBe('model-a')
+      expect(forwarded.params.effort).toBe('xhigh')
+      expect(forwarded.params.summary).toBe('concise')
+      expect(forwarded.params.responsesapiClientMetadata).toEqual(metadata)
+    } finally {
+      await authority.close()
+      await rm(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('emits safe refusal sub-stages on queue-dispatch rejection and distinguishes idle steer preparation', async () => {
+    const events: Record<string, unknown>[] = []
+    const diagnostics = new NativeTurnDiagnostics((event: Record<string, unknown>) => events.push(event))
+    const badWire = request()
+    Object.assign(badWire.params, {
+      environments: [{ environmentId: 'local', cwd: '/project', runtimeWorkspaceRoots: ['/project'] }],
+      // Missing model and collaborationMode -> inspectNativeQueueWire throws
+    })
+    diagnostics.queued(badWire)
+    const f = fixture()
+    await dispatchMeasuredNativeQueue(badWire, diagnostics, {
+      ...f,
+      writeResponse: async reply => {
+        diagnostics.rejected(reply)
+      },
+    })
+    expect(events).toContainEqual(expect.objectContaining({
+      event: 'model-send-stage',
+      phase: 'queue-wire',
+      state: 'failed',
+    }))
+    expect(events).toContainEqual(expect.objectContaining({
+      event: 'model-failed',
+      reason: 'pre-dispatch-rejected',
+    }))
+
+    // NativeQueueAuthority.prepare for steer on an idle thread rejects with a distinct, non-leaky error:
+    const dir = await mkdtemp(path.join(tmpdir(), 'cordisx-idle-steer-'))
+    const auth = authorityFixture(() => path.join(dir, 'ledger'))
+    auth.state.thread.idle = true
+    auth.state.thread.activeTurnId = undefined
+    const authority = auth.create()
+    try {
+      await expect(
+        authority.prepare(authorityScope, {
+          kind: 'steer',
+          threadId: authorityThreadId,
+          textDigest: authorityTextDigest,
+          payloadDigest: authorityPayloadDigest,
+        }),
+      ).rejects.toThrow('Queue steer requires an active turn')
+    } finally {
+      await authority.close()
+      await rm(dir, { recursive: true, force: true })
+    }
   })
 })
