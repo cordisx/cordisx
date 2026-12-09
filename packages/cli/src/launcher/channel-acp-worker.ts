@@ -104,7 +104,7 @@ export class ChannelAcpWorker {
       ) {
         throw new Error('MODEL_SERVICE_UNAVAILABLE')
       }
-      claudeRoute = { baseUrl: service.baseUrl, key }
+      claudeRoute = { baseUrl: selected!.environment.ANTHROPIC_BASE_URL ?? service.baseUrl, key }
       delete env[service.apiKeyEnv]
       for (
         const name of [

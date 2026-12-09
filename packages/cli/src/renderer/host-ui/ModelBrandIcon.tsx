@@ -3,6 +3,7 @@ import type { ModelBrandChoice, ProviderBrandChoice } from '../../model-selector
 import { resolveHostTheme } from '../host-theme.js'
 import { HostIcon } from './HostIcon.js'
 
+import ark from '../../../assets/model-brands/ark.svg'
 import awsBedrock from '../../../assets/model-brands/aws-bedrock.svg'
 import azureFoundry from '../../../assets/model-brands/azure-foundry.svg'
 import azureOpenai from '../../../assets/model-brands/azure-openai.svg'
@@ -37,6 +38,7 @@ type BrandChoice = ProviderBrandChoice | ModelBrandChoice
 type BrandAsset = string | Readonly<{ light: string; dark: string }>
 
 const assets: Readonly<Partial<Record<BrandChoice, BrandAsset>>> = Object.freeze({
+  ark,
   'aws-bedrock': awsBedrock,
   'azure-foundry': azureFoundry,
   'azure-openai': azureOpenai,

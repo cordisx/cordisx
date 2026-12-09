@@ -1,6 +1,7 @@
 import { mkdir, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import type { HomeConfigApp, HomeConfigModelServiceProvider, HomeConfigProvider } from '../config/home-config.js'
+import { inferProviderBrand } from '../model-selector-branding.js'
 import type { CodexConfigModelProviderProjection } from './codex-config-model-providers.js'
 import type { NativeModelProviderCatalogEntry } from './native-model-provider-catalog.js'
 import { projectModelServiceCodexOptions } from './model-service-codex-options-projection.js'
@@ -50,14 +51,30 @@ const DECLARED_PLUGIN_ID = 'cordisx.model-service'
 export function declarationCatalogEntry(
   provider: HomeConfigModelServiceProvider,
   appId: string,
+  existing?: NativeModelProviderCatalogEntry,
 ): NativeModelProviderCatalogEntry {
   const models = modelsForApp(provider, appId)
+  const existingModels = new Map((existing?.models ?? []).map(model => [model.id, model]))
+  const inferredBrand = inferProviderBrand({
+    providerId: provider.id,
+    baseUrl: provider.baseUrl,
+    title: provider.displayName,
+  })
+  const selectorBrand = existing?.selectorBrand
+    ?? (inferredBrand === undefined ? undefined : Object.freeze({ brand: inferredBrand, source: 'inferred' as const }))
+  const defaultModelId = existing?.defaultModelId !== undefined && models.includes(existing.defaultModelId)
+    ? existing.defaultModelId
+    : models[0]
   return Object.freeze({
     providerId: provider.id,
     pluginId: DECLARED_PLUGIN_ID,
     title: provider.displayName,
-    models: Object.freeze(models.map(id => Object.freeze({ id, label: id, aliases: Object.freeze([]) }))),
-    ...(models.length === 0 ? {} : { defaultModelId: models[0] }),
+    ...(selectorBrand === undefined ? {} : { selectorBrand }),
+    models: Object.freeze(models.map(id => {
+      const prior = existingModels.get(id)
+      return prior === undefined ? Object.freeze({ id, label: id, aliases: Object.freeze([]) }) : prior
+    })),
+    ...(defaultModelId === undefined ? {} : { defaultModelId }),
   })
 }
 
@@ -75,6 +92,7 @@ export function mergeDeclaredIntoCodexProjection(
   const declared = servicesForApp(providers, 'codex')
   if (declared.length === 0) return projection
   const declaredIds = new Set(declared.map(provider => provider.id))
+  const existingById = new Map(projection.providers.map(provider => [provider.providerId, provider]))
   const wireApis = new Map(projection.providerWireApis)
   for (const provider of declared) wireApis.set(provider.id, CODEX_WIRE_API)
   const ids = new Set([...projection.providerIds].filter(id => !declaredIds.has(id)))
@@ -83,7 +101,7 @@ export function mergeDeclaredIntoCodexProjection(
     ...projection,
     providers: Object.freeze([
       ...projection.providers.filter(provider => !declaredIds.has(provider.providerId)),
-      ...declared.map(provider => declarationCatalogEntry(provider, 'codex')),
+      ...declared.map(provider => declarationCatalogEntry(provider, 'codex', existingById.get(provider.id))),
     ]),
     providerIds: ids,
     providerWireApis: wireApis,

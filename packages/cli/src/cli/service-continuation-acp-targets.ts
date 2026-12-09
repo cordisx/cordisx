@@ -1,5 +1,5 @@
 import { AGY_NATIVE_PROVIDER } from '../launcher/channel-agy-native.js'
-import type { LocalPlatformRuntimeConfig } from '../providers/contracts.js'
+import type { AnyLocalRuntimeConfig, LocalPlatformRuntimeConfig } from '../providers/contracts.js'
 import { type AcpContinuationHistoryBridge, acquireAcpOwner } from '../providers/local-acp-owner.js'
 
 type Lease = Awaited<ReturnType<typeof acquireAcpOwner>>
@@ -22,14 +22,17 @@ export class ServiceContinuationAcpTargets {
   }
 
   sync(
-    configurations: readonly LocalPlatformRuntimeConfig[],
+    configurations: readonly AnyLocalRuntimeConfig[],
     env: NodeJS.ProcessEnv,
     bridge: (id: string) => AcpContinuationHistoryBridge,
     restore: (route: Target) => Promise<void>,
   ) {
     const run = this.tail.then(async () => {
       if (this.closed) return
-      const eligible = configurations.filter(config => !config.runtime || config.runtime === 'claude-code')
+      const eligible = configurations.filter(
+        (config): config is LocalPlatformRuntimeConfig =>
+          config.kind === 'local-acp' && (!config.runtime || config.runtime === 'claude-code'),
+      )
       for (const [id, target] of this.targets) {
         if (
           eligible.some(config =>

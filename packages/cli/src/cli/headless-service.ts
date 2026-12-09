@@ -216,6 +216,7 @@ export async function startHeadlessService(input: {
                 home: input.userHome,
                 environment,
                 nativePlatformCatalog: input.managedRuntime?.nativeCodexCatalog,
+                managedCodexRuntime: input.managedRuntime,
                 declaredProviders: available.map(service => declarationCatalogEntry(service, 'codex')),
                 onRequest: async (method, params, id) =>
                   (method === 'item/tool/call' ? await platform.nativeContinuationToolCall?.(params) : undefined)
@@ -578,6 +579,7 @@ export async function startHeadlessService(input: {
             environment: backendEnvironment,
             channelSessionMcpBinding: sessionMcp.bindingPath,
             nativePlatformCatalog: input.managedRuntime?.nativeCodexCatalog,
+            managedCodexRuntime: input.managedRuntime,
             declaredProviders: availableServices.map(service => declarationCatalogEntry(service, 'codex')),
             ...(catalog ? { modelCatalogPath: catalog.path } : {}),
             ...(reviewCatalog ? { modelCatalogPath: reviewCatalog.path, modelCatalogPreserveProvider: true } : {}),
@@ -894,19 +896,16 @@ export async function startHeadlessService(input: {
           value,
         ),
     })
-    externalTasks = channel.consumer?.externalTasks.withJournal(
-      new ChannelExternalInputJournal(
-        path.join(
-          input.homeDir,
-          'apps',
-          input.appId,
-          'profiles',
-          input.profileId,
-          'platform-runtime',
-          'channel-inputs',
-        ),
-      ),
+    const channelInputsDir = path.join(
+      input.homeDir,
+      'apps',
+      input.appId,
+      'profiles',
+      input.profileId,
+      'platform-runtime',
+      'channel-inputs',
     )
+    externalTasks = channel.consumer?.externalTasks.withJournal(new ChannelExternalInputJournal(channelInputsDir))
     channelTools = channel.tools
     channelEnabled = () => !!service.generation() && channel.consumer?.lifecycle.suspended !== true
     logicalHistory = channel.consumer ? params => channel.consumer!.logicalHistoryCall(params) : undefined

@@ -22,6 +22,7 @@ import {
   parseModelServiceRuntimeOptions,
 } from '../config/model-service-runtime-options.js'
 import { modelServicesOf } from './model-service-projection.js'
+import { reconcileCodexProvidersToModelServices } from './model-service-migration.js'
 import {
   collectSelfModelApiPorts,
   isSelfLoopingModelServiceEndpoint,
@@ -84,9 +85,12 @@ function view(
 export async function readModelServices(
   configPath: string,
   environment: Readonly<Record<string, string | undefined>> = process.env,
-  options: { readonly selfModelApiPorts?: readonly number[] } = {},
+  options: { readonly selfModelApiPorts?: readonly number[]; readonly codexHome?: string | undefined } = {},
 ): Promise<ModelServicesReadResult> {
   try {
+    await reconcileCodexProvidersToModelServices(configPath, environment, {
+      ...(options.codexHome === undefined ? {} : { codexHome: options.codexHome }),
+    })
     const config = await loadHomeConfig(configPath)
     const recordedPorts = await readRecordedModelApiPorts(path.dirname(path.resolve(configPath)))
     const selfPorts = collectSelfModelApiPorts({

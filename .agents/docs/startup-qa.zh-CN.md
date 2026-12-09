@@ -84,6 +84,19 @@ Provider 都可以执行。
 该请求只结束它的等待，不会停止共享准备流程。参见
 [渐进式启动参考](progressive-startup.md)。
 
+## Codex Desktop 里的 CordisX 入口在哪里？如果应用内入口打不开怎么办？
+
+在 CordisX 启动的 Codex Desktop 窗口**左下角导航栏底部、圆形`额度`（用量环）图标正上方**（用户头像上方）可以找到 CordisX 球形图标。点击该图标即可在任意页面（包括`新聊天`、会话页、分栏页和设置页）以应用内弹窗形式打开当前 profile 的实时网页版管理端（`webOrigin`）；按 `Escape`、点击遮罩空白处或右上角 `×` 关闭后会保活内嵌页面以便下次秒开，也可点击弹窗顶部的`在浏览器中打开`。
+
+如果因上游宿主界面更新或本地环境限制导致左下角入口未出现或无法打开，可直接在浏览器中访问网页版管理端：
+
+```bash
+cordisx status
+cordisx status codex default --json
+```
+
+查看输出中的实时 `webOrigin` 地址，在浏览器直接打开 `http://127.0.0.1:<port>/manager`（或 `/manager/plugins`），或直接执行 `cordisx web` / `cordisx manager open --profile default`。
+
 ## 启动后需要重新登录吗？
 
 默认启动会打开独立的 Codex 窗口，同时沿用已有账号、会话、项目和模型配置。

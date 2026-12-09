@@ -1,4 +1,5 @@
 import { StartupRequirementsCoordinator } from '../cli/startup-requirements.js'
+import { BUILTIN_MANAGED_PROVIDER_DISPLAYS, managedProviderDisplay } from '../managed-provider-display.js'
 import type { ManagedCatalogComposition } from './model-catalog/managed-catalog-composition.js'
 import type { ManagedServiceNativeActivation } from './managed-service-plugin-lifecycle.js'
 import { nativeModelProviderCatalog } from './native-model-provider-catalog.js'
@@ -18,13 +19,21 @@ export function createServiceTerminalProvider(input: {
     const ids = new Set(host.map(provider => provider.providerId))
     const plugins = (await pluginCatalog()).flatMap(provider => {
       if (ids.has(provider.providerId)) return []
-      if (!activation.startup.hasProvider(provider.providerId)) return [provider]
+      const builtin = managedProviderDisplay(provider.providerId)
+      const withDisplay = builtin === undefined
+        ? provider
+        : {
+          ...provider,
+          ...(provider.title === undefined ? { title: builtin.title } : {}),
+          ...(provider.display === undefined ? { display: builtin } : {}),
+        }
+      if (!activation.startup.hasProvider(provider.providerId)) return [withDisplay]
       const target = activation.startup.providerReference(provider.providerId)
       if (!target || target.pluginId !== provider.pluginId) return []
       const admission = activation.startup.nativeCatalogAdmission(target)
       if (!admission.available) return []
       const models = provider.models.filter(model => admission.modelIds.has(model.id))
-      return models.length === 0 ? [] : [{ ...provider, models }]
+      return models.length === 0 ? [] : [{ ...withDisplay, models }]
     })
     return [...host, ...plugins]
   }
@@ -50,6 +59,7 @@ export function createServiceTerminalProvider(input: {
         : await waitForNativeStartupProvider(activation.startup, target, model, signal)
     },
     catalog,
+    display: async () => BUILTIN_MANAGED_PROVIDER_DISPLAYS,
     owns: id => managed?.owns(id) === true || activation.nativeProviderIds.includes(id),
     resolve,
     currentHostConnection: (id, model, connection) =>

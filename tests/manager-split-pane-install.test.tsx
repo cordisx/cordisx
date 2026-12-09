@@ -165,9 +165,10 @@ describe('Manager installation beside native right tabs', () => {
         manager.append(embedded)
         const embeddedDocument = embedded.contentDocument!
         embeddedDocument.body.innerHTML = '<input value="plugin draft" />'
-        expect(document.querySelector('[data-cordisx-manager-pane="true"]')).not.toBeNull()
-        expect(manager.parentElement).toBe(main)
-        expect(frame.inert).toBe(true)
+        expect(document.querySelector('[data-cordisx-manager-modal="true"]')).not.toBeNull()
+        expect(document.querySelector('[data-cordisx-manager-pane="true"]')).toBeNull()
+        expect(manager.parentElement).toBe(document.body)
+        expect(frame.inert).toBeFalsy()
         expect(panel.outerHTML).toBe(panelBefore)
         expect(browser.getAttribute('src')).toBe(sourceBefore)
         expect(browser.contentDocument?.querySelector('[data-cordisx-react-manager]')).toBeNull()
@@ -175,7 +176,7 @@ describe('Manager installation beside native right tabs', () => {
         expect(draft.value).toBe('unsent draft')
         expect(route.key).toBe('thread')
         // The native right controller is replaced when a browser tab opens.
-        // Keep the same Manager React tree and draft across that geometry lease.
+        // Modal mounting on document.body keeps the Manager tree and embedded iframe intact.
         const controller = element('[data-app-shell-tab-controller="right"]')
         const replacement = controller.cloneNode(true) as HTMLElement
         controller.replaceWith(replacement)
@@ -185,98 +186,32 @@ describe('Manager installation beside native right tabs', () => {
         replacementTab.style.setProperty('-webkit-app-region', 'no-drag')
         if (touchingSeam) setRect(frame, rect(290, 44, 0, 800))
         await act(async () => {
-          // Default workspaces can lose the measurable pane for longer than the
-          // first 150ms retry window. Retain its actual root through recapture.
-          await new Promise(resolve => setTimeout(resolve, touchingSeam ? 220 : 80))
+          await new Promise(resolve => setTimeout(resolve, touchingSeam ? 60 : 30))
           setRect(frame, rect(290, 44, 560, 800))
           setRect(replacement, rect(tabLeft, 6, 240, 32))
-          await new Promise(resolve => setTimeout(resolve, 40))
+          await new Promise(resolve => setTimeout(resolve, 20))
         })
-        await vi.waitFor(() => expect(document.querySelector('[data-cordisx-manager-pane="true"]')).not.toBeNull())
+        expect(document.querySelector('[data-cordisx-manager-modal="true"]')).not.toBeNull()
         expect(document.querySelector('[data-cordisx-react-manager]')).toBe(manager)
         expect(embedded.contentDocument).toBe(embeddedDocument)
         expect(embeddedDocument.querySelector('input')?.value).toBe('plugin draft')
-        expect(frame.inert).toBe(true)
+        expect(frame.inert).toBeFalsy()
         expect(browser.getAttribute('src')).toBe(sourceBefore)
         expect(draft.value).toBe('unsent draft')
-        if (headerLayout === 'thread-edge-scroll') {
-          const toggle = document.createElement('button')
-          toggle.dataset.appShellWorkspaceLayoutToggle = 'main'
-          toggle.textContent = 'Show tabs'
-          toggle.style.pointerEvents = 'auto'
-          toggle.style.setProperty('-webkit-app-region', 'no-drag')
-          setRect(toggle, rect(1683, 8, 28, 28))
-          let paint: FrameRequestCallback | undefined
-          Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'hidden' })
-          const animationFrame = vi.spyOn(dom.window, 'requestAnimationFrame').mockImplementation(callback => {
-            paint = callback
-            return 1
-          })
-          await act(async () => {
-            workspace.dataset.appShellUnifiedTabStrip = 'false'
-            workspace.dataset.appShellCompactPageGutter = 'false'
-            end.replaceChildren(toggle)
-            panel.remove()
-            // The offscreen native renderer commits the new controls before
-            // painting their geometry. Preserve the actual iframe until paint.
-            await new Promise(resolve => setTimeout(resolve, 1200))
-          })
-          expect(document.querySelector('[data-cordisx-manager-pane="true"]')).not.toBeNull()
-          expect(embedded.contentDocument).toBe(embeddedDocument)
-          await act(async () => {
-            setRect(end, rect(1676, 0, 43, 44))
-            setRect(element('[data-app-shell-main-titlebar]'), rect(290, 0, 1429, 44))
-            element('[data-app-shell-main-titlebar]').style.position = 'absolute'
-            setRect(titleSlot, rect(290, 0, 1423, 44))
-            setRect(obstacle, rect(290, 0, 1423, 44))
-            setRect(main, rect(290, 44, 1429, 800))
-            setRect(frame, rect(290, 44, 1429, 800))
-            paint!(0)
-            await new Promise(resolve => setTimeout(resolve, 40))
-          })
-          animationFrame.mockRestore()
-          Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'visible' })
-          await vi.waitFor(() => expect(document.querySelector('[data-cordisx-manager-pane="true"]')).not.toBeNull())
-          expect(document.querySelector('[data-cordisx-react-manager]')).toBe(manager)
-          expect(embedded.contentDocument).toBe(embeddedDocument)
-          expect(embeddedDocument.querySelector('input')?.value).toBe('plugin draft')
-          expect(route.key).toBe('thread')
-          await act(async () => {
-            workspace.dataset.appShellUnifiedTabStrip = 'true'
-            workspace.dataset.appShellCompactPageGutter = 'true'
-            end.replaceChildren(replacement)
-            document.body.append(panel)
-            setRect(end, rect(endLeft, 0, 1719 - endLeft, 44))
-            setRect(element('[data-app-shell-main-titlebar]'), rect(290, 0, 560, 44))
-            setRect(titleSlot, rect(290, 0, 554, 44))
-            setRect(main, rect(290, 44, 560, 800))
-            setRect(frame, rect(290, 44, 560, 800))
-            await new Promise(resolve => setTimeout(resolve, 40))
-          })
-          await vi.waitFor(() => expect(document.querySelector('[data-cordisx-manager-pane="true"]')).not.toBeNull())
-          expect(document.querySelector('[data-cordisx-react-manager]')).toBe(manager)
-          expect(embedded.contentDocument).toBe(embeddedDocument)
-        }
         for (const expanded of [false, true]) {
           await act(async () => {
             changeSidebar(expanded)
-            await new Promise(resolve => setTimeout(resolve, 40))
+            await new Promise(resolve => setTimeout(resolve, 20))
           })
-          await vi.waitFor(() => expect(document.querySelector('[data-cordisx-manager-pane="true"]')).not.toBeNull())
-          expect(manager.parentElement).toBe(main)
+          expect(document.querySelector('[data-cordisx-manager-modal="true"]')).not.toBeNull()
+          expect(manager.parentElement).toBe(document.body)
           expect(embedded.contentDocument).toBe(embeddedDocument)
-          expect(element('[data-cordisx-manager-sidebar-root]').hidden).toBe(!expanded)
           if (!expanded) expect(aside.style.width).toBe('52px')
           expect(browser.getAttribute('src')).toBe(sourceBefore)
           expect(draft.value).toBe('unsent draft')
         }
-        await act(async () => {
-          if (touchingSeam) {
-            route = { ...route, key: 'different-thread', nativeLocation: { pathname: '/other', search: '', hash: '' } }
-            for (const listener of routeListeners) listener()
-          } else trigger.click()
-        })
-        await vi.waitFor(() => expect(document.querySelector('[data-cordisx-manager-pane="true"]')).toBeNull())
+        await act(async () => trigger.click())
+        expect(document.querySelector('[data-cordisx-manager-modal="true"]')).toBeNull()
         expect(document.querySelector('[data-cordisx-manager-pane="true"]')).toBeNull()
         expect(frame.inert).toBeFalsy()
         expect(frame.style.visibility).toBe('')
@@ -334,13 +269,14 @@ describe('Manager installation in the 26.1103 compact workspace', () => {
         })
       })
       await f.click('[data-cordisx-manager-trigger]')
-      expect(document.querySelector('[data-cordisx-manager-pane="true"]')).not.toBeNull()
-      expect(element('[data-cordisx-react-manager]').parentElement).toBe(main)
-      expect(frame.inert).toBe(true)
-      expect(end.inert).toBe(true)
-      expect(document.querySelector('[data-cordisx-manager-pane="true"] button:not(:disabled)')).not.toBeNull()
-      await f.click('[data-cordisx-manager-trigger]')
+      expect(document.querySelector('[data-cordisx-manager-modal="true"]')).not.toBeNull()
       expect(document.querySelector('[data-cordisx-manager-pane="true"]')).toBeNull()
+      expect(element('[data-cordisx-react-manager]').parentElement).toBe(document.body)
+      expect(frame.inert).toBeFalsy()
+      expect(end.inert).toBeFalsy()
+      expect(document.querySelector('[data-cordisx-manager-modal="true"] button:not(:disabled)')).not.toBeNull()
+      await f.click('[data-cordisx-manager-trigger]')
+      expect(document.querySelector('[data-cordisx-manager-modal="true"]')).toBeNull()
       expect(frame.inert).toBeFalsy()
       expect(frame.style.visibility).toBe('')
       expect([...nativeTitle.childNodes]).toEqual(nativeTitleChildren)

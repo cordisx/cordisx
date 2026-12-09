@@ -1,5 +1,6 @@
 import type { CdpLifecycleRequestGate } from './production-graph-admission.js'
-import type { CdpSession } from './cdp-session.js'
+import type { CdpSession, CdpTarget } from './cdp-session.js'
+import { installDesktopWebManagerCdpBinding } from './desktop-web-manager-cdp.js'
 import {
   handlePluginManagementRpcRequest,
   MANAGEMENT_BINDING,
@@ -20,6 +21,10 @@ export async function installManagementCdpBinding(
   session: CdpSession,
   management: PluginManagementBridgeHandler | undefined,
   lifecycleRequests: CdpLifecycleRequestGate,
+  options?: {
+    readonly target?: CdpTarget
+    readonly loopbackModules?: boolean
+  },
 ): Promise<ManagementCdpBinding> {
   if (management === undefined) {
     return {
@@ -30,7 +35,18 @@ export async function installManagementCdpBinding(
   }
   const controller = new AbortController()
   await session.send('Runtime.addBinding', { name: MANAGEMENT_BINDING })
-  const removeBindingListener = session.onEvent('Runtime.bindingCalled', params => {
+  const removeDesktopWebManager = management.homeDir === undefined
+    ? () => undefined
+    : await installDesktopWebManagerCdpBinding({
+      session,
+      ...(options?.target === undefined ? {} : { target: options.target }),
+      ...(options?.loopbackModules === undefined ? {} : { loopbackModules: options.loopbackModules }),
+      homeDir: management.homeDir,
+      profileId: management.profileId,
+      token: management.token,
+      controller,
+    })
+  const removeManagementListener = session.onEvent('Runtime.bindingCalled', params => {
     if (params.name !== MANAGEMENT_BINDING || typeof params.payload !== 'string') return
     const payload = params.payload
     void (async () => {
@@ -66,5 +82,13 @@ export async function installManagementCdpBinding(
       snapshot,
     }).catch(() => undefined)
   })
-  return { controller, installed: true, removeBindingListener, unsubscribe }
+  return {
+    controller,
+    installed: true,
+    removeBindingListener: () => {
+      removeManagementListener()
+      removeDesktopWebManager()
+    },
+    unsubscribe,
+  }
 }

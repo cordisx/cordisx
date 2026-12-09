@@ -762,7 +762,7 @@ it.skipIf(
 
       await first.evaluate(`(() => {
         const add = [...document.querySelectorAll('.cxms-shared-header button')].find(button =>
-          ['Add shared service', '添加跨应用服务'].includes(button.textContent.trim()))
+          ['Add model service', 'Add shared service', '添加模型服务', '添加跨应用服务'].includes(button.textContent.trim()))
         if (!add) throw new Error('Model service add action is unavailable')
         add.click()
       })()`)

@@ -10,8 +10,8 @@ vi.mock('../packages/cli/src/renderer/host-ui/BrandMark.js', () => ({
   createBrandMarkElement: (document: Document) => document.createElement('span'),
 }))
 
-describe('Manager native sidebar minimum after legacy persistence', () => {
-  it('clamps stored 180px before mounting, then saves and reopens at native minimum', async () => {
+describe('Manager modal leaves native sidebar width untouched', () => {
+  it('opens in a fixed modal without mutating native sidebar width or mounting a sidebar resizer', async () => {
     const dom = new JSDOM('<!doctype html><html><head></head><body></body></html>', {
       url: 'https://codex.local/',
       pretendToBeVisual: true,
@@ -68,26 +68,17 @@ describe('Manager native sidebar minimum after legacy persistence', () => {
       )
       const trigger = dom.window.document.querySelector<HTMLButtonElement>('[data-cordisx-manager-trigger]')!
       await act(async () => trigger.click())
-      expect(dom.window.document.querySelectorAll('[data-cordisx-manager-pane]')).toHaveLength(1)
+      expect(dom.window.document.querySelectorAll('[data-cordisx-manager-modal="true"]')).toHaveLength(1)
+      expect(dom.window.document.querySelector('[data-cordisx-manager-pane]')).toBeNull()
       const sidebar = dom.window.document.querySelector<HTMLElement>('nav[role="navigation"]')!
-      const handle = dom.window.document.querySelector<HTMLElement>('[data-cordisx-manager-sidebar-resizer]')!
-      expect(sidebar.style.width).toBe('238px')
-      expect(handle.getAttribute('aria-valuemin')).toBe('238')
-      expect(handle.getAttribute('aria-valuenow')).toBe('238')
+      expect(dom.window.document.querySelector('[data-cordisx-manager-sidebar-resizer]')).toBeNull()
+      expect(sidebar.style.width).toBe('')
       expect(stored).toBe('180')
-      await act(async () =>
-        handle.dispatchEvent(
-          new dom.window.KeyboardEvent('keydown', {
-            key: 'Home',
-            bubbles: true,
-          }),
-        )
-      )
-      expect(stored).toBe('238')
       await act(async () => trigger.click())
+      expect(dom.window.document.querySelector('[data-cordisx-manager-modal="true"]')).toBeNull()
       await act(async () => trigger.click())
-      expect(sidebar.style.width).toBe('238px')
-      expect(dom.window.document.querySelector('[data-cordisx-manager-pane]')).not.toBeNull()
+      expect(sidebar.style.width).toBe('')
+      expect(dom.window.document.querySelector('[data-cordisx-manager-modal="true"]')).not.toBeNull()
     } finally {
       await act(async () => dispose?.())
       Object.assign(globalThis, previous)

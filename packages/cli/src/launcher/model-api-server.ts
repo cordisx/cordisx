@@ -350,7 +350,10 @@ export async function startModelApiServer(options: ModelApiServerOptions) {
         : url.pathname.startsWith('/v1/chat')
         ? 'openai-chat-completions'
         : 'openai-responses'
-      if (connection.protocols && !connection.protocols.includes(protocol)) {
+      const acceptedProtocols = protocol === 'openai-chat-completions'
+        ? ['openai-chat-completions', 'openai-completions']
+        : [protocol]
+      if (connection.protocols && !acceptedProtocols.some(item => connection.protocols!.includes(item))) {
         throw new Error('Selected service does not support this protocol')
       }
       const { provider: ignored, ...payload } = input

@@ -1,3 +1,4 @@
+import path from 'node:path'
 import type { ManagedConsoleBrowserLaunch } from '../launcher/managed-console-browser-launch.js'
 import { bindDiagnostic, diagnostic } from '../diagnostics/context.js'
 import type { ChildProcess } from 'node:child_process'
@@ -225,7 +226,13 @@ export async function runInjectedHost(input: InjectedHostInput): Promise<void> {
         : { iconThemePreferencePersistence: input.iconThemePreferencePersistence }),
       ...(input.pluginLifecycle === undefined ? {} : { pluginLifecycle: input.pluginLifecycle }),
       ...(input.remotePluginLifecycle === undefined ? {} : { remotePluginLifecycle: input.remotePluginLifecycle }),
-      ...(input.pluginManagement === undefined ? {} : { pluginManagement: input.pluginManagement }),
+      ...(input.pluginManagement === undefined
+        ? {}
+        : {
+          pluginManagement: input.pluginManagement.homeDir !== undefined || input.permissionPersistence === undefined
+            ? input.pluginManagement
+            : { ...input.pluginManagement, homeDir: path.dirname(input.permissionPersistence.configPath) },
+        }),
       ...(input.developmentRuntime === undefined ? {} : { developmentRuntime: input.developmentRuntime }),
       ...(input.viteDevelopment === true ? { viteDevelopment: true } : {}),
       hasLoopbackGraph: input.hasLoopbackGraph,

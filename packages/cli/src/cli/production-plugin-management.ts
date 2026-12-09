@@ -255,6 +255,7 @@ export async function openProductionPluginManagementComposition(input: {
   const rendererMarketplace = input.rendererParticipants === undefined
     ? undefined
     : createManagerRendererMarketplaceChannel({
+      homeDir: input.homeDir,
       profileId: input.profileId,
       generation: input.runtimeGeneration,
       service,

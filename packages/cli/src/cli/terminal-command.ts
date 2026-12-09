@@ -26,6 +26,7 @@ import { readDefaultRuntime, writeDefaultRuntime } from '../config/default-runti
 import type { CordisXCliRuntime } from './run-runtime.js'
 import { prepareTerminalCodexProviderLayer } from './terminal-codex-provider-layer.js'
 import { prepareSharedTerminalService, sharedTerminalServices } from './terminal-shared-service.js'
+import { reconcileCodexProvidersToModelServices } from '../launcher/model-service-migration.js'
 import { checkTerminalClient, terminalClientName, terminalClientStartupError } from './terminal-client-check.js'
 import { assertAgyGatewayPolicy } from './terminal-agy-policy.js'
 import { prepareAgyAcpGatewayAuth } from './terminal-agy-acp-auth.js'
@@ -102,6 +103,30 @@ export function terminalClaudeArguments(invocation: TerminalInvocation, instruct
   ]
 }
 
+/** Executes the verified Host credential lease command once to obtain a loopback gateway token. */
+async function readManagedGatewayBearer(provider: Readonly<Record<string, unknown>>): Promise<string> {
+  if (provider.auth === undefined) return 'cordisx-local-gateway'
+  if (!provider.auth || typeof provider.auth !== 'object' || Array.isArray(provider.auth)) {
+    throw new Error('Invalid managed gateway credential lease')
+  }
+  const auth = provider.auth as Record<string, unknown>
+  const valid = (value: unknown): value is string =>
+    typeof value === 'string' && value.length > 0 && value.length <= 16_384 && !/[\u0000-\u001f\u007f]/u.test(value)
+  if (
+    !valid(auth.command) || !path.isAbsolute(auth.command) || !valid(auth.cwd) || !path.isAbsolute(auth.cwd)
+    || !Array.isArray(auth.args) || auth.args.length > 32 || !auth.args.every(valid)
+  ) {
+    throw new Error('Invalid managed gateway credential lease')
+  }
+  const { stdout } = await promisify(execFile)(auth.command, auth.args, {
+    cwd: auth.cwd,
+    timeout: 5_000,
+    maxBuffer: 64 * 1024,
+  })
+  const token = stdout.trim()
+  if (!token || /[\r\n\0]/u.test(token)) throw new Error('Managed gateway credential helper returned an empty token')
+  return token
+}
 /** The verified owner supplies a command lease, never the managed gateway credential itself. */
 function claudeManagedCredentialHelper(provider: Readonly<Record<string, unknown>>): string | undefined {
   if (provider.auth === undefined) return undefined
@@ -232,6 +257,7 @@ export async function runTerminalCommand(invocation: TerminalInvocation, runtime
   const configPath = resolveHomeConfigPath(configOptions)
   try {
     await lstat(configPath)
+    await reconcileCodexProvidersToModelServices(configPath, environment)
     homeConfig = await loadHomeConfig(configPath)
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
@@ -252,13 +278,7 @@ export async function runTerminalCommand(invocation: TerminalInvocation, runtime
         agyAcp ? 'acp' : 'cli',
       )
     }
-    if (client === 'agy' && invocation.service && !shared) {
-      throw new Error('Antigravity CLI requires a compatible Gemini or OpenAI Chat shared model service')
-    }
-    if (client === 'dsh' && invocation.service && !shared) {
-      throw new Error('DeepSeek Harness CLI requires a compatible shared model service')
-    }
-    if (shared) {
+    if (shared || client === 'agy' && invocation.service) {
       if (client === 'agy') {
         await (runtime.internalAgyGatewayPolicy ?? assertAgyGatewayPolicy)({
           platform: process.platform,
@@ -272,7 +292,7 @@ export async function runTerminalCommand(invocation: TerminalInvocation, runtime
           }
         }
       }
-      Object.assign(environment, shared.environment)
+      if (shared) Object.assign(environment, shared.environment)
     }
     if (shared && invocation.ownerApp) {
       throw new Error('--owner-app does not apply to a shared model-service declaration')
@@ -301,7 +321,7 @@ export async function runTerminalCommand(invocation: TerminalInvocation, runtime
     if (codexProfile?.dataMode === 'host-isolated' && client === 'codex') {
       environment.CODEX_HOME = path.join(path.dirname(configPath), 'apps', 'codex', 'profiles', profileId, 'codex-home')
     }
-    if (!shared && client !== 'agy' && client !== 'dsh' && (invocation.service || invocation.list)) {
+    if (!shared && (invocation.service || invocation.list)) {
       host = {
         homeDir: path.dirname(configPath),
         profileId,
@@ -400,7 +420,7 @@ export async function runTerminalCommand(invocation: TerminalInvocation, runtime
           waiterId,
           providerId: invocation.service,
           model: invocation.model,
-          ...(client === 'claude-code' ? { client } : {}),
+          ...(client !== 'codex' ? { client } : {}),
         })
       } finally {
         runtime.internalSignal?.removeEventListener('abort', cancelWait)
@@ -502,12 +522,33 @@ export async function runTerminalCommand(invocation: TerminalInvocation, runtime
         }
       }
     }
-    if (client === 'dsh' && shared?.dsh) {
+    if (client === 'dsh' && (shared?.dsh || prepared)) {
       const selected = terminalDshProfile(invocation.codexArgs)
       if (!selected) {
         throw new Error('A selected DeepSeek Harness service currently requires the headless or ACP profile')
       }
-      dshLayer = await prepareDshTerminalService(shared.dsh, selected.profile)
+      if (shared?.dsh) {
+        dshLayer = await prepareDshTerminalService(shared.dsh, selected.profile)
+      } else if (prepared) {
+        environment.CORDISX_DSH_SERVICE_KEY = await readManagedGatewayBearer(prepared.provider)
+        dshLayer = await prepareDshTerminalService(
+          {
+            id: prepared.providerId,
+            displayName: prepared.providerId,
+            baseUrl: String(prepared.provider.base_url),
+            protocol: 'openai-responses',
+            model: prepared.model,
+          },
+          selected.profile,
+        )
+      }
+    }
+    if (client === 'agy' && prepared) {
+      if (prepared.model.includes(',')) throw new Error('Antigravity gateway model IDs cannot contain commas')
+      environment.AGY_LLM_GATEWAY_URL = String(prepared.provider.base_url).replace(/\/v1\/?$/u, '')
+      environment.AGY_LLM_GATEWAY_API_KEY = await readManagedGatewayBearer(prepared.provider)
+      environment.AGY_LLM_GATEWAY_WIRE_PROTOCOL = 'openai'
+      environment.AGY_LLM_GATEWAY_MODELS = prepared.model
     }
     if (agyAcp && invocation.service) {
       agyAcpAuth = await prepareAgyAcpGatewayAuth(runtime.homedir ?? environment.HOME ?? os.homedir(), environment)

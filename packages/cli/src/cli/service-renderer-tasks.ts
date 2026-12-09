@@ -21,6 +21,24 @@ import { captureServiceCertifiedRuntime } from './service-certified-runtime.js'
 import { captureWebDevelopmentRuntime } from './service-web-development-permission.js'
 import type { CoordinatorOptions } from '../launcher/plugin-lifecycle-model.js'
 
+function raceReadAbort<T>(work: Promise<T>, signal: AbortSignal): Promise<T> {
+  if (signal.aborted) return Promise.reject(new Error('renderer-tasks-aborted'))
+  return new Promise<T>((resolve, reject) => {
+    const onAbort = () => reject(new Error('renderer-tasks-aborted'))
+    signal.addEventListener('abort', onAbort, { once: true })
+    work.then(
+      value => {
+        signal.removeEventListener('abort', onAbort)
+        resolve(value)
+      },
+      error => {
+        signal.removeEventListener('abort', onAbort)
+        reject(error)
+      },
+    )
+  })
+}
+
 /** Route task operations under the current service-owned plugin policy or one-use grant. */
 export function createServiceRendererTasks(input: {
   readonly homeDir: string
@@ -90,14 +108,15 @@ export function createServiceRendererTasks(input: {
       ) throw new Error('renderer-tasks-unavailable')
       const digest = principal.kind === 'candidate' ? principal.digest : evidence!.digest
       const version = principal.kind === 'candidate' ? principal.version : evidence!.artifact.version
+      const isReadOnly = platformObservation('platform-tasks', request.kind)
       return {
         // The one-use decision below is consumed at most once even if a reader disconnects.
-        mode: platformObservation('platform-tasks', request.kind) ? 'read' : 'write',
+        mode: isReadOnly ? 'read' : 'write',
         ...(principal.kind === 'candidate' ? {} : { requiresIdleMutationFence: true as const }),
         channelConfigurationIndependent: true,
         dispatch: async () => {
           let effectDispatched = false
-          try {
+          const runDispatch = async () => {
             if (initialRead && !await initialRead.verifyCurrent()) throw new Error('renderer-tasks-unavailable')
             const development = evidence?.development
             const staged = development
@@ -261,8 +280,8 @@ export function createServiceRendererTasks(input: {
               }
             }
             if (initialRead && !await initialRead.verifyCurrent()) throw new Error('renderer-tasks-unavailable')
-            if (Buffer.byteLength(JSON.stringify(result)) > 512 * 1024) {
-              if (!beforeEvents || Buffer.byteLength(JSON.stringify(beforeEvents)) > 512 * 1024) {
+            if (Buffer.byteLength(JSON.stringify(result)) > 2 * 1024 * 1024) {
+              if (!beforeEvents || Buffer.byteLength(JSON.stringify(beforeEvents)) > 2 * 1024 * 1024) {
                 throw new Error('renderer-tasks-unavailable')
               }
               result = beforeEvents
@@ -277,6 +296,9 @@ export function createServiceRendererTasks(input: {
               }
             }
             return { requestId, ok: true, value: result }
+          }
+          try {
+            return isReadOnly ? await raceReadAbort(runDispatch(), context.signal) : await runDispatch()
           } catch {
             return {
               requestId,

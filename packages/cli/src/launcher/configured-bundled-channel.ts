@@ -4,7 +4,14 @@ import path from 'node:path'
 import type { CordisXConfigPlugin } from './config.js'
 import { bundledPluginRoot } from './bundled-plugin.js'
 import { configuredPluginArchive } from './configured-plugin-archive.js'
-import { loadStagedPluginPackage } from './plugin-package.js'
+import { PluginPackageReadbackProof } from './plugin-package-readback-proof.js'
+import { loadStagedPluginPackage, stagedPluginModulePath } from './plugin-package.js'
+
+const MAX_CACHED_BUNDLED_CHANNELS = 32
+const stagedBundledChannels = new Map<
+  string,
+  { readonly digest: `sha256:${string}`; readonly proof: PluginPackageReadbackProof }
+>()
 
 /** Select one verified bundled package for both the service and Manager graph. */
 export async function configuredBundledChannelArchive(
@@ -32,14 +39,28 @@ export async function configuredBundledChannelArchive(
     }
     const metadata = JSON.parse(metadataBytes.toString('utf8')) as { source?: unknown; integrity?: unknown }
     const source = host.cordisxSources?.['@cordisx/channel']
-    const integrity = `sha256:${createHash('sha256').update(archiveBytes).digest('hex')}`
+    const integrity = `sha256:${createHash('sha256').update(archiveBytes).digest('hex')}` as const
     if (
       typeof source !== 'string' || bundled.name !== '@cordisx/channel' || bundled.cordisxSource !== source
       || metadata.source !== source || metadata.integrity !== integrity
     ) return undefined
-    const selected = await configuredPluginArchive({ ...plugin, entry: archive }, homeDir)
-    if (!selected.configuredArchiveDigest || selected.distributionArtifact?.integrity !== integrity) return undefined
-    const staged = await loadStagedPluginPackage(homeDir, selected.configuredArchiveDigest)
+    const cacheKey = `${path.resolve(homeDir)}\u0000${integrity}`
+    let cached = stagedBundledChannels.get(cacheKey)
+    let staged = cached
+      ? await loadStagedPluginPackage(homeDir, cached.digest, cached.proof).catch(() => undefined)
+      : undefined
+    if (!staged) {
+      const selected = await configuredPluginArchive({ ...plugin, entry: archive }, homeDir)
+      if (!selected.configuredArchiveDigest || selected.distributionArtifact?.integrity !== integrity) return undefined
+      const proof = new PluginPackageReadbackProof()
+      staged = await loadStagedPluginPackage(homeDir, selected.configuredArchiveDigest, proof)
+      cached = { digest: selected.configuredArchiveDigest, proof }
+      if (stagedBundledChannels.size >= MAX_CACHED_BUNDLED_CHANNELS) {
+        const oldest = stagedBundledChannels.keys().next().value
+        if (oldest !== undefined) stagedBundledChannels.delete(oldest)
+      }
+      stagedBundledChannels.set(cacheKey, cached)
+    }
     const manifest = staged.manifest.runtimeManifest
     if (
       staged.manifest.version !== bundled.version || manifest.schemaVersion !== 16
@@ -48,7 +69,19 @@ export async function configuredBundledChannelArchive(
       || staged.serviceModules.length !== 1 || staged.serviceModules[0]?.declaration.id !== 'runtime'
       || !staged.browserArtifact?.manifest.initialStyles.length
     ) return undefined
-    return { ...selected, configuredBundledChannel: true }
+    return {
+      ...plugin,
+      entry: stagedPluginModulePath(homeDir, staged.digest),
+      source: staged.identitySource,
+      manifest: staged.manifest.runtimeManifest,
+      manifestFiles: [archive],
+      distributionArtifact: { version: staged.manifest.version, integrity },
+      configuredArchiveDigest: staged.digest,
+      configuredServiceEntry: './services/runtime.mjs',
+      configuredBundledChannel: true,
+      ...(staged.readme === undefined ? {} : { readme: staged.readme }),
+      ...(staged.documents === undefined ? {} : { documents: staged.documents }),
+    }
   } catch {
     // A missing or invalid Manager archive must not stop the existing service.
     return undefined

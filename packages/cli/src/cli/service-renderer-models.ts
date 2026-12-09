@@ -13,6 +13,24 @@ import { captureWebDevelopmentRuntime } from './service-web-development-permissi
 import { parseServiceTaskRequest } from './service-renderer-task-operations.js'
 import type { CoordinatorOptions } from '../launcher/plugin-lifecycle-model.js'
 
+function raceReadAbort<T>(work: Promise<T>, signal: AbortSignal): Promise<T> {
+  if (signal.aborted) return Promise.reject(new Error('renderer-models-aborted'))
+  return new Promise<T>((resolve, reject) => {
+    const onAbort = () => reject(new Error('renderer-models-aborted'))
+    signal.addEventListener('abort', onAbort, { once: true })
+    work.then(
+      value => {
+        signal.removeEventListener('abort', onAbort)
+        resolve(value)
+      },
+      error => {
+        signal.removeEventListener('abort', onAbort)
+        reject(error)
+      },
+    )
+  })
+}
+
 /** A plugin may read only the core catalog covered by its current owner policy or one-use receipt. */
 export function createServiceRendererModels(input: {
   readonly homeDir: string
@@ -77,7 +95,7 @@ export function createServiceRendererModels(input: {
         ...(principal.kind === 'candidate' ? {} : { requiresIdleMutationFence: true as const }),
         channelConfigurationIndependent: true,
         dispatch: async () => {
-          try {
+          const runDispatch = async () => {
             if (initialModel && !await initialModel.verifyCurrent()) throw new Error('renderer-models-unavailable')
             const development = evidence?.development
             const staged = development
@@ -218,6 +236,9 @@ export function createServiceRendererModels(input: {
                 },
               },
             }
+          }
+          try {
+            return await raceReadAbort(runDispatch(), context.signal)
           } catch {
             // Catalog reads and one-use grants have no durable write to reconcile.
             return {

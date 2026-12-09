@@ -170,14 +170,12 @@ export class ControlPlaneService {
     }
 
     const platform = this.options.platform?.()
-    const platformProviderIds = input.providerIds?.filter(id => id !== this.aiden.providerId)
     const shouldQueryPlatform = platform !== undefined
-      && input.runtimeId !== 'aiden'
-      && (input.providerIds === undefined || (platformProviderIds?.length ?? 0) > 0)
+      && (input.providerIds === undefined || input.providerIds.length > 0)
 
     if (shouldQueryPlatform && platform) {
       const page = await platform.listTasks({
-        ...(platformProviderIds?.length ? { providerIds: platformProviderIds } : {}),
+        ...(input.providerIds?.length ? { providerIds: input.providerIds } : {}),
         ...(input.cwd ? { cwd: input.cwd } : {}),
         ...(input.searchTerm ? { searchTerm: input.searchTerm } : {}),
         ...(input.cursor ? { cursor: input.cursor } : {}),
@@ -190,9 +188,10 @@ export class ControlPlaneService {
           })
         }
       } else {
+        const seenTaskIds = new Set(tasks.map(t => t.taskId))
         const mapped = page.value.sessions
           .map(item => this.projectTaskSummary(item))
-          .filter(item => !input.runtimeId || item.runtimeId === input.runtimeId)
+          .filter(item => (!input.runtimeId || item.runtimeId === input.runtimeId) && !seenTaskIds.has(item.taskId))
         tasks.push(...mapped)
         nextCursor = page.value.nextCursor
       }
@@ -218,12 +217,16 @@ export class ControlPlaneService {
 
     if (resolved.providerId === this.aiden.providerId) {
       const detail = await this.aiden.readTask(resolved.sessionId)
-      if (!detail) return controlPlaneError('task-not-found', `Task "${resolved.sessionId}" was not found`)
-      return {
-        contract: 'cordisx.control-plane.task-detail/v1',
-        schemaVersion: 1,
-        ok: true,
-        task: detail,
+      if (detail) {
+        return {
+          contract: 'cordisx.control-plane.task-detail/v1',
+          schemaVersion: 1,
+          ok: true,
+          task: detail,
+        }
+      }
+      if (!this.options.platform?.()) {
+        return controlPlaneError('task-not-found', `Task "${resolved.sessionId}" was not found`)
       }
     }
 

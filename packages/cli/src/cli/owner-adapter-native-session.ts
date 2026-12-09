@@ -316,6 +316,7 @@ export async function createOwnerAdapterNativeSession(input: {
         profileId: selection.profileId,
         generation,
         service: management,
+        homeDir,
         ownerCoordinated: true,
       },
       onReady: async signal => {

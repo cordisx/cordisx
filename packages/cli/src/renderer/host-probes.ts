@@ -43,67 +43,193 @@ export function resolveLegacyManagerModalTarget(document: Document): HTMLElement
   return resolveManagerTriggerTarget(document)
 }
 
-/** Host-private rail seat. Preserve the wrapped 26.924 and direct-button 26.928 native items. */
-export function resolveManagerRailSeat(document: Document): {
-  container: HTMLElement
-  before: HTMLElement
-  homeButton: HTMLButtonElement
-} | undefined {
+const USAGE_QUOTA_LABEL_PATTERN = /\b(?:usage|quota|credits?|reserve)\b|额度|用量|使用量|剩余|积分/iu
+const AVATAR_FOOTER_LABEL_PATTERN = /\b(?:profile|account|settings|workspace)\b|个人资料|账户|账号|设置|工作空间/iu
+
+function isVerticalFooterStack(element: HTMLElement, boundary: HTMLElement): boolean {
+  if (element === boundary || element.classList.contains('flex-col')) return true
+  const style = element.ownerDocument.defaultView?.getComputedStyle(element)
+  return (style?.display === 'flex' || style?.display === 'inline-flex' || style?.display === 'grid')
+    && style.flexDirection === 'column'
+}
+
+function isUsageQuotaPlaceholder(button: HTMLButtonElement, footerScope: boolean): boolean {
+  return footerScope
+    && button.getAttribute('aria-hidden') === 'true'
+    && button.disabled
+    && button.tabIndex === -1
+    && button.children.length === 0
+}
+
+function isUsageQuotaControl(button: HTMLButtonElement, footerScope: boolean): boolean {
+  if (isUsageQuotaPlaceholder(button, footerScope)) return true
+  if (!visible(button)) return false
+  if (button.querySelector('svg[viewBox="0 0 28 28"]') !== null) return true
+  if (
+    button.hasAttribute('data-ambient-usage-label')
+    || button.hasAttribute('data-sidebar-usage')
+    || /\b(?:usage|quota)\b/iu.test(button.getAttribute('data-testid') ?? '')
+  ) {
+    return true
+  }
+  const text = [
+    button.getAttribute('aria-label') ?? '',
+    button.getAttribute('aria-description') ?? '',
+    button.getAttribute('title') ?? '',
+    button.querySelector('.sr-only')?.textContent ?? '',
+  ].join(' ')
+  return USAGE_QUOTA_LABEL_PATTERN.test(text)
+}
+
+function resolveFooterStackEntry(
+  button: HTMLButtonElement,
+  boundary: HTMLElement,
+): { readonly container: HTMLElement; readonly before: HTMLElement } | undefined {
+  let entry: HTMLElement = button
+  while (entry.parentElement !== null && entry !== boundary) {
+    const parent = entry.parentElement
+    const nativeChildren = [...parent.children].filter(
+      child => !child.hasAttribute('data-cordisx-manager-rail-item'),
+    )
+    if (isVerticalFooterStack(parent, boundary) || nativeChildren.length > 1 || parent === boundary) {
+      return { container: parent, before: entry }
+    }
+    entry = parent
+  }
+  return undefined
+}
+
+export type ManagerRailSeatAnchorKind = 'quota' | 'footer' | 'rail-tail'
+
+export interface ManagerRailSeat {
+  readonly container: HTMLElement
+  readonly before: HTMLElement | null
+  readonly homeButton: HTMLButtonElement
+  readonly anchorKind: ManagerRailSeatAnchorKind
+  readonly quotaButton?: HTMLButtonElement
+  readonly footerButton?: HTMLButtonElement
+}
+
+/**
+ * Host-private bottom-left rail footer seat. Anchors immediately above the
+ * native usage quota ring (`额度`), falling back above the footer avatar/profile
+ * control (or rail tail) until the async quota ring mounts.
+ */
+export function resolveManagerRailSeat(document: Document): ManagerRailSeat | undefined {
   const rails = document.querySelectorAll<HTMLElement>('nav[data-app-navigation-rail="true"]')
   const rail = rails[0]
   if (rails.length !== 1 || rail === undefined || !visible(rail)) return undefined
 
   const homes = rail.querySelectorAll<HTMLButtonElement>('button[data-sidebar-destination="builtin:home"]')
-  const automations = rail.querySelectorAll<HTMLButtonElement>(
-    'button[data-sidebar-destination="builtin:automations"]',
-  )
-  if (homes.length !== 1 || automations.length !== 1) return undefined
+  if (homes.length !== 1) return undefined
 
   const homeButton = homes[0]
-  const automationButton = automations[0]
+  if (homeButton === undefined || !visible(homeButton)) {
+    return undefined
+  }
+
+  const managerItems = rail.querySelectorAll<HTMLElement>('[data-cordisx-manager-rail-item]')
+  if (managerItems.length > 1) return undefined
+  const managerItem = managerItems[0]
   if (
-    homeButton === undefined || automationButton === undefined || !visible(homeButton) || !visible(automationButton)
+    managerItem !== undefined
+    && (managerItem.tagName !== 'DIV' || managerItem.getAttribute('data-cordisx-manager-rail-item') !== 'true')
   ) {
     return undefined
   }
 
-  const homeItem = homeButton.parentElement
-  const container = homeItem?.parentElement
-  const managerItems = rail.querySelectorAll<HTMLElement>('[data-cordisx-manager-rail-item]')
-  if (managerItems.length > 1) return undefined
+  let destinationsRoot: HTMLElement | null = homeButton
+  while (destinationsRoot !== null && destinationsRoot.parentElement !== rail) {
+    destinationsRoot = destinationsRoot.parentElement
+  }
+  if (destinationsRoot === null || destinationsRoot.tagName !== 'DIV') return undefined
 
-  const next = homeItem?.nextElementSibling
-  const managerItem = managerItems[0]
-  if (
-    managerItem !== undefined
-    && (managerItem !== next || managerItem.tagName !== 'DIV'
-      || managerItem.getAttribute('data-cordisx-manager-rail-item') !== 'true')
-  ) return undefined
-  const before = managerItem?.nextElementSibling ?? next
-  const spaces = rail.querySelectorAll<HTMLButtonElement>('button[data-sidebar-destination="builtin:space"]')
-  const space = spaces[0]
-  const images = rail.querySelectorAll<HTMLButtonElement>('button[data-sidebar-destination="builtin:images"]')
-  const image = images[0]
-  const wrappedAutomations = before?.tagName === 'DIV' && before.contains(automationButton)
-    && spaces.length === 0 && images.length === 0
-  const directAutomations = before === automationButton && spaces.length === 0 && images.length === 0
-  const spaceThenAutomations = spaces.length === 1 && space !== undefined && before === space && visible(space)
-    && space.nextElementSibling === automationButton && images.length === 0
-  // 26.1111 adds Images directly after Home, ahead of optional Spaces and Scheduled.
-  const imagesThenAutomations = images.length === 1 && image !== undefined && before === image && visible(image)
-    && (spaces.length === 0
-      ? image.nextElementSibling === automationButton
-      : spaces.length === 1 && space !== undefined && visible(space)
-        && image.nextElementSibling === space && space.nextElementSibling === automationButton)
-  if (
-    homeItem?.tagName !== 'DIV'
-    || container?.tagName !== 'DIV'
-    || container.parentElement !== rail
-    || before === null || before === undefined
-    || (!wrappedAutomations && !directAutomations && !spaceThenAutomations && !imagesThenAutomations)
-  ) return undefined
+  const railChildren = [...rail.children].filter((child): child is HTMLElement =>
+    child instanceof (document.defaultView?.HTMLElement ?? HTMLElement)
+    && !child.hasAttribute('data-cordisx-manager-rail-item')
+  )
+  const destinationsIndex = railChildren.indexOf(destinationsRoot)
+  if (destinationsIndex < 0) return undefined
 
-  return { container, before: before as HTMLElement, homeButton }
+  const footerRoots = railChildren.slice(destinationsIndex + 1).filter(
+    child => !(child.getAttribute('aria-hidden') === 'true' && child.querySelector('button') === null),
+  )
+
+  const footerCandidates: Array<
+    { readonly button: HTMLButtonElement; readonly boundary: HTMLElement; readonly dedicatedFooter: boolean }
+  > = []
+  for (const footerRoot of footerRoots) {
+    for (const button of footerRoot.querySelectorAll<HTMLButtonElement>('button')) {
+      if (
+        button.closest('[data-cordisx-manager-rail-item]') !== null
+        || button.hasAttribute('data-cordisx-manager-trigger')
+        || button.hasAttribute('data-sidebar-destination')
+      ) {
+        continue
+      }
+      footerCandidates.push({ button, boundary: footerRoot, dedicatedFooter: true })
+    }
+  }
+
+  if (footerCandidates.length === 0) {
+    const allDestButtons = [...destinationsRoot.querySelectorAll<HTMLButtonElement>('button')]
+      .filter(button =>
+        button.closest('[data-cordisx-manager-rail-item]') === null
+        && !button.hasAttribute('data-cordisx-manager-trigger')
+      )
+    let lastDestinationIndex = -1
+    for (let index = 0; index < allDestButtons.length; index++) {
+      if (allDestButtons[index]!.hasAttribute('data-sidebar-destination')) lastDestinationIndex = index
+    }
+    for (const button of allDestButtons.slice(lastDestinationIndex + 1)) {
+      footerCandidates.push({ button, boundary: destinationsRoot, dedicatedFooter: false })
+    }
+  }
+
+  const quotaMatches = footerCandidates.filter(({ button, dedicatedFooter }) =>
+    isUsageQuotaControl(button, dedicatedFooter)
+  )
+  if (quotaMatches.length > 1) return undefined
+  if (quotaMatches.length === 1) {
+    const quotaMatch = quotaMatches[0]!
+    const resolved = resolveFooterStackEntry(quotaMatch.button, quotaMatch.boundary)
+    if (resolved === undefined) return undefined
+    return {
+      container: resolved.container,
+      before: resolved.before,
+      homeButton,
+      anchorKind: 'quota',
+      quotaButton: quotaMatch.button,
+    }
+  }
+
+  const visibleFooterButtons = footerCandidates.filter(({ button }) => visible(button))
+  if (visibleFooterButtons.length > 0) {
+    const avatarFooter = visibleFooterButtons.find(({ button }) =>
+      button.querySelector('img, [class*="rounded-full"]') !== null
+      || AVATAR_FOOTER_LABEL_PATTERN.test(
+        `${button.getAttribute('aria-label') ?? ''} ${button.getAttribute('title') ?? ''} ${button.textContent ?? ''}`,
+      )
+    ) ?? visibleFooterButtons[0]!
+    const resolved = resolveFooterStackEntry(avatarFooter.button, avatarFooter.boundary)
+    if (resolved === undefined) {
+      return undefined
+    }
+    return {
+      container: resolved.container,
+      before: resolved.before,
+      homeButton,
+      anchorKind: 'footer',
+      footerButton: avatarFooter.button,
+    }
+  }
+
+  return {
+    container: rail,
+    before: null,
+    homeButton,
+    anchorKind: 'rail-tail',
+  }
 }
 
 /**

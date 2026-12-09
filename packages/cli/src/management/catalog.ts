@@ -67,9 +67,11 @@ export function createPluginManagementCatalog(
 ): PluginManagementCatalog {
   let details: readonly PluginManagementCatalogDetail[] = []
   let fullyLoaded = false
+  let fullRefreshInFlight: Promise<PluginManagementCatalogSnapshot> | undefined
   const loadedSources = new Set<string>()
+  const sourceRefreshInFlight = new Map<string, Promise<PluginManagementCatalogSnapshot>>()
 
-  const refresh = async (sourceUrl?: string): Promise<PluginManagementCatalogSnapshot> => {
+  const runRefresh = async (sourceUrl?: string): Promise<PluginManagementCatalogSnapshot> => {
     const management = await loadPluginManagementConfig(options)
     const targetUrl = sourceUrl === undefined ? undefined : new URL(sourceUrl).href
     const selectedSources = targetUrl === undefined
@@ -79,16 +81,15 @@ export function createPluginManagementCatalog(
       throw new Error('Marketplace source does not exist.')
     }
     const hidden = new Set(management.hiddenCatalogEntries.map(hiddenKey))
-    const statuses: PluginManagementCatalogSourceStatus[] = []
-    const nextDetails: PluginManagementCatalogDetail[] = []
-    const seen = new Set<string>()
-    for (const source of selectedSources) {
+    const sourceResults = await Promise.all(selectedSources.map(async source => {
       if (!source.enabled) {
-        statuses.push({ url: source.url, enabled: false, status: 'disabled' })
-        continue
+        return {
+          status: { url: source.url, enabled: false, status: 'disabled' } as PluginManagementCatalogSourceStatus,
+          items: [] as Array<{ identity: string; detail: PluginManagementCatalogDetail }>,
+        }
       }
       try {
-        const response = await fetchMarketplaceFeed(source.url)
+        const response = await fetchMarketplaceFeed(source.url, AbortSignal.timeout(5_000))
         if (response.status < 200 || response.status >= 300) {
           throw new Error(`Marketplace feed returned HTTP ${response.status}`)
         }
@@ -96,35 +97,58 @@ export function createPluginManagementCatalog(
           feedUrl: source.url,
           trustedRoots: [],
         })
-        let pluginCount = 0
-        for (const plugin of feed.plugins) {
+        const items = feed.plugins.map(plugin => {
           const identity = marketplacePluginIdentity(plugin.source, plugin.id)
-          if (seen.has(identity)) continue
-          seen.add(identity)
-          pluginCount += 1
-          nextDetails.push(catalogDetail(
-            {
-              ...plugin,
-              identity,
-              feedUrl: source.url,
-              feedName: feed.name,
-              feedFallbackLocale: feed.fallbackLocale,
-              feedLocalizations: feed.localizations,
-              feedHomepage: feed.homepage,
-            },
-            source.url,
-            hidden.has(hiddenKey({ sourceUrl: source.url, pluginId: plugin.id })),
-          ))
-        }
-        statuses.push({ url: source.url, enabled: true, status: 'loaded', pluginCount })
-      } catch (error) {
-        statuses.push({
-          url: source.url,
-          enabled: true,
-          status: 'failed',
-          error: error instanceof Error ? error.message : String(error),
+          return {
+            identity,
+            detail: catalogDetail(
+              {
+                ...plugin,
+                identity,
+                feedUrl: source.url,
+                feedName: feed.name,
+                feedFallbackLocale: feed.fallbackLocale,
+                feedLocalizations: feed.localizations,
+                feedHomepage: feed.homepage,
+              },
+              source.url,
+              hidden.has(hiddenKey({ sourceUrl: source.url, pluginId: plugin.id })),
+            ),
+          }
         })
+        return {
+          status: {
+            url: source.url,
+            enabled: true,
+            status: 'loaded',
+            pluginCount: items.length,
+          } as PluginManagementCatalogSourceStatus,
+          items,
+        }
+      } catch (error) {
+        return {
+          status: {
+            url: source.url,
+            enabled: true,
+            status: 'failed',
+            error: error instanceof Error ? error.message : String(error),
+          } as PluginManagementCatalogSourceStatus,
+          items: [] as Array<{ identity: string; detail: PluginManagementCatalogDetail }>,
+        }
       }
+    }))
+    const statuses: PluginManagementCatalogSourceStatus[] = []
+    const nextDetails: PluginManagementCatalogDetail[] = []
+    const seen = new Set<string>()
+    for (const res of sourceResults) {
+      let addedCount = 0
+      for (const { identity, detail } of res.items) {
+        if (seen.has(identity)) continue
+        seen.add(identity)
+        addedCount += 1
+        nextDetails.push(detail)
+      }
+      statuses.push(res.status.status === 'loaded' ? { ...res.status, pluginCount: addedCount } : res.status)
     }
     if (targetUrl === undefined) {
       details = nextDetails
@@ -138,12 +162,30 @@ export function createPluginManagementCatalog(
       ]
       loadedSources.add(targetUrl)
     }
-    const refreshed = {
+    return {
       refreshedAt: new Date().toISOString(),
       sources: statuses,
       plugins: nextDetails,
     }
-    return refreshed
+  }
+
+  const refresh = async (sourceUrl?: string): Promise<PluginManagementCatalogSnapshot> => {
+    if (sourceUrl === undefined) {
+      if (fullRefreshInFlight !== undefined) return await fullRefreshInFlight
+      const task = runRefresh().finally(() => {
+        if (fullRefreshInFlight === task) fullRefreshInFlight = undefined
+      })
+      fullRefreshInFlight = task
+      return await task
+    }
+    const canonical = new URL(sourceUrl).href
+    const existing = sourceRefreshInFlight.get(canonical)
+    if (existing !== undefined) return await existing
+    const task = runRefresh(canonical).finally(() => {
+      if (sourceRefreshInFlight.get(canonical) === task) sourceRefreshInFlight.delete(canonical)
+    })
+    sourceRefreshInFlight.set(canonical, task)
+    return await task
   }
 
   const ensure = async (sourceUrl?: string): Promise<void> => {

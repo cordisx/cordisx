@@ -108,6 +108,8 @@ export interface PluginManagementBridgeHandler {
   readonly profileId: string
   readonly generation: string
   readonly service: PluginManagementService
+  /** Profile home root used by Desktop CDP to resolve the live Web Manager gateway. */
+  readonly homeDir?: string
   /** The independent service coordinates this client through its own lifecycle fleet. */
   readonly ownerCoordinated?: true
 }

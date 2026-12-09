@@ -9,6 +9,24 @@ import type { PluginManagementRpcOperation } from '../launcher/management-rpc.js
 import { isRendererManagementRead } from '../management/renderer-operation-mode.js'
 import type { ServiceRendererBootstrap } from './service-renderer-bootstrap.js'
 
+function raceReadAbort<T>(work: Promise<T>, signal: AbortSignal): Promise<T> {
+  if (signal.aborted) return Promise.reject(new Error('MANAGER_RENDERER_ABORTED'))
+  return new Promise<T>((resolve, reject) => {
+    const onAbort = () => reject(new Error('MANAGER_RENDERER_ABORTED'))
+    signal.addEventListener('abort', onAbort, { once: true })
+    work.then(
+      value => {
+        signal.removeEventListener('abort', onAbort)
+        resolve(value)
+      },
+      error => {
+        signal.removeEventListener('abort', onAbort)
+        reject(error)
+      },
+    )
+  })
+}
+
 /**
  * Project only the existing management operations. Mutations require this
  * exact renderer to have joined the owner's live lifecycle federation.
@@ -99,17 +117,20 @@ export function createManagerRendererManagementChannel(
           }),
         }
       }
+      const isWrite = writes.includes(kind)
       return {
-        mode: writes.includes(kind) ? 'write' : 'read',
+        mode: isWrite ? 'write' : 'read',
         dispatch: async () => {
           const dispatch = async (operation = request.operation) =>
             await handlePluginManagementRpcRequest(service, { ...request, operation }, { source: 'web' })
+          const run = () =>
+            authority === undefined
+              ? dispatch()
+              : authority.managementRequest(context, request.operation, dispatch)
           return {
             requestId: request.requestId,
             ok: true,
-            value: authority === undefined
-              ? await dispatch()
-              : await authority.managementRequest(context, request.operation, dispatch),
+            value: isWrite ? await run() : await raceReadAbort(run(), context.signal),
           }
         },
       }

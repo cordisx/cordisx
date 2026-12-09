@@ -1,0 +1,165 @@
+import type {
+  CordisXPlatformCapability,
+  CordisXPlatformResult,
+  CordisXSessionPage,
+  CordisXSessionProjection,
+  CordisXSessionSummary,
+  CordisXTaskReadInput,
+  CordisXTasksListInput,
+} from '../contracts.js'
+import type { LocalMultiRuntimeHistoryCatalog } from '../local-history/index.js'
+import { failure } from '../providers/fleet-results.js'
+import type { CordisXExactProviderAdapter } from '../renderer/platform/platform-service.js'
+
+const LARGE_TRANSCRIPT_THRESHOLD_BYTES = 512 * 1024
+const SAFE_RPC_PROJECTION_BYTES = 360 * 1024
+
+export function mergeLocalHistoryStatus(
+  localHistory: LocalMultiRuntimeHistoryCatalog | undefined,
+  closed: boolean,
+  capabilities: readonly CordisXPlatformCapability[],
+  mode: 'unavailable' | 'read-only' | 'read-write',
+): {
+  readonly capabilities: readonly CordisXPlatformCapability[]
+  readonly mode: 'unavailable' | 'read-only' | 'read-write'
+} {
+  if (!localHistory || closed) return { capabilities, mode }
+  const merged = [...new Set<CordisXPlatformCapability>([...capabilities, 'tasks.catalog.read', 'tasks.content.read'])]
+  return {
+    capabilities: merged,
+    mode: mode === 'unavailable' ? 'read-only' : mode,
+  }
+}
+
+export async function listTasksViaLocalHistory(input: {
+  readonly localHistory: LocalMultiRuntimeHistoryCatalog
+  readonly query: CordisXTasksListInput
+  readonly externalSummaries: () => readonly CordisXSessionSummary[]
+  readonly warmFleetInBackground: () => void
+  readonly fallbackList: (query: CordisXTasksListInput) => Promise<CordisXPlatformResult<CordisXSessionPage>>
+}): Promise<CordisXPlatformResult<CordisXSessionPage>> {
+  input.warmFleetInBackground()
+  const page = await input.localHistory.list(input.query, input.externalSummaries())
+  if (
+    page.ok
+    && (page.value.totalCount ?? page.value.sessions.length) === 0
+    && input.query.cursor === undefined
+    && input.query.searchTerm === undefined
+  ) {
+    const fallback = await input.fallbackList(input.query).catch(() => undefined)
+    if (fallback?.ok && fallback.value.sessions.length > 0) {
+      return {
+        ok: true,
+        value: {
+          ...fallback.value,
+          sessions: fallback.value.sessions.map(s => input.localHistory.enrichSummary(s)),
+        },
+      }
+    }
+  }
+  return page
+}
+
+export async function readTaskWithLocalHistoryFallback(input: {
+  readonly localHistory: LocalMultiRuntimeHistoryCatalog | undefined
+  readonly request: CordisXTaskReadInput
+  readonly fleetWarm: boolean
+  readonly liveRead?: (request: CordisXTaskReadInput) => Promise<CordisXPlatformResult<CordisXSessionProjection>>
+}): Promise<CordisXPlatformResult<CordisXSessionProjection>> {
+  const { localHistory, request, fleetWarm, liveRead } = input
+  if (!localHistory) {
+    return liveRead
+      ? await liveRead(request)
+      : failure('adapter-unavailable', 'The task provider is unavailable')
+  }
+
+  await localHistory.ensureFresh()
+  const indexed = localHistory.findSummary(request.session)
+  const isAcpProvider = request.session.providerId === 'agy-local'
+    || request.session.providerId === 'claude-code-local'
+    || request.session.providerId === 'acp-aiden'
+    || request.session.providerId.startsWith('acp-')
+  const preferDirectRaw = request.beforeCursor !== undefined
+    || request.limit !== undefined
+    || !fleetWarm
+    || !liveRead
+    || (!isAcpProvider && localHistory.shouldPreferRawRead(request.session, LARGE_TRANSCRIPT_THRESHOLD_BYTES))
+
+  if (preferDirectRaw) {
+    const direct = await localHistory.read(request)
+    if (direct) return direct
+    if (!liveRead) return failure('task-not-found', `Session ${request.session.remoteSessionId} was not found`)
+  }
+
+  if (liveRead) {
+    const hasLocal = indexed !== undefined
+    const livePromise = liveRead({ session: request.session }).catch(() => undefined)
+    const liveResult = hasLocal
+      ? await Promise.race([
+        livePromise,
+        new Promise<undefined>(resolve => setTimeout(() => resolve(undefined), 600)),
+      ])
+      : await livePromise
+
+    if (liveResult?.ok) {
+      const enrichedSummary = localHistory.enrichSummary(liveResult.value)
+      const enriched: CordisXSessionProjection = {
+        ...liveResult.value,
+        ...enrichedSummary,
+        ref: liveResult.value.ref,
+        model: liveResult.value.model,
+        turns: liveResult.value.turns,
+        ...(liveResult.value.hasOlderTurns !== undefined
+          ? { hasOlderTurns: liveResult.value.hasOlderTurns }
+          : { hasOlderTurns: false }),
+      }
+      if (Buffer.byteLength(JSON.stringify(enriched)) <= SAFE_RPC_PROJECTION_BYTES) {
+        return { ok: true, value: enriched }
+      }
+    }
+
+    const fallbackRaw = await localHistory.read(request)
+    if (fallbackRaw) return fallbackRaw
+    if (liveResult) return liveResult
+  }
+
+  return await localHistory.read(request)
+    ?? failure('task-not-found', `Session ${request.session.remoteSessionId} was not found`)
+}
+
+export function wrapExactAdapterWithLocalHistory(
+  base: CordisXExactProviderAdapter,
+  localHistory: LocalMultiRuntimeHistoryCatalog | undefined,
+  isFleetWarm: () => boolean,
+): CordisXExactProviderAdapter {
+  if (!localHistory) return base
+  return {
+    ...base,
+    readTask: async value =>
+      await readTaskWithLocalHistoryFallback({
+        localHistory,
+        request: value,
+        fleetWarm: isFleetWarm(),
+        liveRead: req => base.readTask({ session: req.session }),
+      }),
+  }
+}
+
+export function createReadOnlyLocalHistoryAdapter(
+  localHistory: LocalMultiRuntimeHistoryCatalog,
+): CordisXExactProviderAdapter {
+  const readOnly = async () =>
+    failure('adapter-read-only', 'This local conversation history is read-only on the current runtime connection')
+  const unavailable = async () =>
+    failure('adapter-unavailable', 'Model listing is unavailable for this local transcript archive')
+  return {
+    listModels: unavailable,
+    readTask: async value =>
+      await localHistory.read(value)
+        ?? failure('task-not-found', `Session ${value.session.remoteSessionId} was not found`),
+    createTask: readOnly,
+    controlTask: readOnly,
+    submitTurn: readOnly,
+    controlTurn: readOnly,
+  }
+}

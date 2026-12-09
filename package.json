@@ -151,7 +151,7 @@
     "fsevents": "~2.3.3"
   },
   "cordisxSources": {
-    "@cordisx/channel": "github:cordisx/plugin-channel#5cf52ce9b59fdc1e6ad03067cf736c83c638f6d7",
+    "@cordisx/channel": "github:cordisx/plugin-channel#f00e66d6a45b598a44ece362d1d7171f57b22949",
     "@cordisx/plugin-cli-proxy-api": "github:cordisx/plugin-cli-proxy-api#25ff53db12e51e66b304f9f2139c706af0b0c761"
   },
   "devDependencies": {

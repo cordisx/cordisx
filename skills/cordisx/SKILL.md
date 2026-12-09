@@ -41,7 +41,10 @@ debugging; it does not prohibit Computer Use for unrelated tasks. Follow the
 - For Channel connection listing, chat bindings, message listening/history, or
   sending through a configured account, inbound image/audio/file/video handling,
   or bot-owned reactions, read [the Channel guide](references/channel.md).
-- For the independent management page or a standalone background service, read
+- For the Codex Desktop in-app Manager modal (bottom-left rail entry above the
+  `额度` / usage quota indicator), the direct browser fallback (`webOrigin` via
+  `cordisx status` / `cordisx status codex default --json`), the independent
+  management page, or a standalone background service, read
   [the management guide](references/management.md). Check the installed CLI's
   help and reuse the selected profile's existing owner before opening a page.
 - For reproducible Channel memory/persona model validation, read

@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import type { PluginManagementSnapshot } from '../../../management/contracts.js'
 import type { PluginManagementBinding } from '../../management-binding.js'
 
@@ -19,19 +19,26 @@ export function usePluginManagementSnapshot(
     loading: binding !== undefined,
     error: undefined,
   })
+  const latestActivationRevisionRef = useRef<number | undefined>(undefined)
+  latestActivationRevisionRef.current = state.snapshot?.activationRevision
   useEffect(() => {
     if (binding === undefined) {
+      latestActivationRevisionRef.current = undefined
       setState({ snapshot: undefined, loading: false, error: undefined })
       return undefined
     }
     let active = true
     setState(current => ({ ...current, loading: current.snapshot === undefined, error: undefined }))
     const receive = (snapshot: PluginManagementSnapshot) => {
-      if (active) setState({ snapshot, loading: false, error: undefined })
+      if (active) {
+        latestActivationRevisionRef.current = snapshot.activationRevision
+        setState({ snapshot, loading: false, error: undefined })
+      }
     }
     const unsubscribe = binding.subscribe(receive)
     void binding.query().then(receive).catch(error => {
       if (active) {
+        latestActivationRevisionRef.current = undefined
         setState({ snapshot: undefined, loading: false, error: error instanceof Error ? error.message : String(error) })
       }
     })
@@ -41,15 +48,20 @@ export function usePluginManagementSnapshot(
     }
   }, [binding])
   useEffect(() => {
-    if (binding === undefined || activationRevision === undefined) return undefined
+    if (
+      binding === undefined || activationRevision === undefined
+      || latestActivationRevisionRef.current === activationRevision
+    ) return undefined
     let active = true
     let attempts = 0
     let timer: ReturnType<typeof setTimeout> | undefined
     const refresh = async () => {
+      if (!active || latestActivationRevisionRef.current === activationRevision) return
       try {
         const snapshot = await binding.query()
         if (!active) return
         if (snapshot.activationRevision === activationRevision) {
+          latestActivationRevisionRef.current = snapshot.activationRevision
           setState({ snapshot, loading: false, error: undefined })
           return
         }

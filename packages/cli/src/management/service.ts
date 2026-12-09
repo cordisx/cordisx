@@ -30,6 +30,7 @@ import {
 } from '../launcher/plugin-lifecycle-model.js'
 import { pluginDependentClosure } from '../launcher/plugin-activation.js'
 import { loadStagedPluginPackage } from '../launcher/plugin-package.js'
+import { PluginPackageReadbackProof } from '../launcher/plugin-package-readback-proof.js'
 import { inspectMarketplaceArtifactPackage } from '../launcher/marketplace-artifact.js'
 import { createPluginManagementCatalog } from './catalog.js'
 import {
@@ -161,8 +162,9 @@ async function runtimeItem(
   item: CordisXPluginActivationItemV1,
   plugins: readonly CordisXPluginActivationItemV1[],
   runtime: ActivePluginManagementLifecycle | undefined,
+  proof?: PluginPackageReadbackProof,
 ): Promise<PluginManagementPlugin> {
-  const staged = await loadStagedPluginPackage(homeDir, item.digest).catch(() => undefined)
+  const staged = await loadStagedPluginPackage(homeDir, item.digest, proof).catch(() => undefined)
   const status = staged === undefined
     ? 'failed'
     : item.enabled
@@ -289,13 +291,25 @@ export async function openPluginManagementService(
     readonly impactToken?: string
   }>()
 
-  const query = async (): Promise<PluginManagementSnapshot> => {
+  const readbackProofs = new Map<`sha256:${string}`, PluginPackageReadbackProof>()
+  let queryInFlight: Promise<PluginManagementSnapshot> | undefined
+
+  const runQuery = async (): Promise<PluginManagementSnapshot> => {
     const [management, activation] = await Promise.all([
       loadPluginManagementConfig(options),
       (options.lifecycle?.coordinator.store ?? initialStore).loadActive(),
     ])
+    const activeDigests = new Set(activation.plugins.map(item => item.digest))
+    for (const digest of [...readbackProofs.keys()]) {
+      if (!activeDigests.has(digest)) readbackProofs.delete(digest)
+    }
+    for (const digest of activeDigests) {
+      if (!readbackProofs.has(digest)) readbackProofs.set(digest, new PluginPackageReadbackProof())
+    }
     const plugins = await Promise.all(
-      activation.plugins.map(item => runtimeItem(homeDir, item, activation.plugins, options.lifecycle)),
+      activation.plugins.map(item =>
+        runtimeItem(homeDir, item, activation.plugins, options.lifecycle, readbackProofs.get(item.digest))
+      ),
     )
     return {
       profileId: options.profileId,
@@ -309,6 +323,15 @@ export async function openPluginManagementService(
       activationRevision: activation.revision,
       plugins,
     }
+  }
+
+  const query = async (): Promise<PluginManagementSnapshot> => {
+    if (queryInFlight !== undefined) return await queryInFlight
+    const task = runQuery().finally(() => {
+      if (queryInFlight === task) queryInFlight = undefined
+    })
+    queryInFlight = task
+    return await task
   }
 
   const emitSnapshot = (snapshot: PluginManagementSnapshot): void => {

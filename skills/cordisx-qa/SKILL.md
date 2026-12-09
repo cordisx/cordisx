@@ -25,7 +25,13 @@ bundled revision and owning source are recorded in
    the [user experience Q&A](https://github.com/cordisx/cordisx/blob/main/.agents/docs/user-experience-qa.md)
    and use the linked
    [startup Q&A](https://github.com/cordisx/cordisx/blob/main/.agents/docs/startup-qa.md)
-   for launch and setup questions.
+   (or [Simplified Chinese startup Q&A](https://github.com/cordisx/cordisx/blob/main/.agents/docs/startup-qa.zh-CN.md))
+   for launch, setup, and Codex Desktop entry questions—including the
+   bottom-left rail CordisX icon above the `额度` (usage quota) ring that opens
+   the live `webOrigin` Web Manager modal on any page (including `新聊天`), and
+   the direct browser fallback (`cordisx status` /
+   `cordisx status codex default --json` -> `http://127.0.0.1:<port>/manager`)
+   whenever the in-app entry is unavailable.
 4. Prefer evidence from the applicable version's docs, source, diagnostics,
    focused checks, or an explicitly described observation. Keep a suggestion
    labeled as a suggestion.

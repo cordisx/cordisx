@@ -514,6 +514,12 @@ export class CordisXPlatformService extends Service implements CordisXPlatform {
     if (input.limit !== undefined && (!Number.isInteger(input.limit) || input.limit < 1 || input.limit > 500)) {
       return failure('invalid-request', 'limit must be an integer between 1 and 500')
     }
+    if (input.includeArchived !== undefined && typeof input.includeArchived !== 'boolean') {
+      return failure('invalid-request', 'includeArchived must be a boolean')
+    }
+    if (input.includePinned !== undefined && typeof input.includePinned !== 'boolean') {
+      return failure('invalid-request', 'includePinned must be a boolean')
+    }
     const grant = await this.authorize('tasks.catalog.read', {
       ...(input.providerIds === undefined ? {} : { providerIds: input.providerIds }),
       ...(input.cwd === undefined ? {} : { cwd: input.cwd }),
@@ -553,6 +559,12 @@ export class CordisXPlatformService extends Service implements CordisXPlatform {
   ): Promise<CordisXPlatformResult<CordisXSessionProjection>> {
     if (!validSessionRef(input.session)) {
       return failure('invalid-request', 'session must be a complete Platform session reference')
+    }
+    if (input.limit !== undefined && (!Number.isInteger(input.limit) || input.limit < 1 || input.limit > 200)) {
+      return failure('invalid-request', 'limit must be an integer between 1 and 200')
+    }
+    if (input.beforeCursor !== undefined && (!validText(input.beforeCursor) || input.beforeCursor.length > 512)) {
+      return failure('invalid-request', 'beforeCursor must be a non-empty string')
     }
     const owner = optionsFor(this).readOwnerTask
     const exact = this.runtimeExact('tasks.content.read', token)

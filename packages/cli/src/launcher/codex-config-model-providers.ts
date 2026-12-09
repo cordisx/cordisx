@@ -10,6 +10,7 @@ import { parseModelReasoningCapabilities } from '../model-reasoning-capabilities
 import { portableEndpoint } from './model-catalog/portable-transfer-codec.js'
 import { parseModelServiceRuntimeOptions } from '../config/model-service-runtime-options.js'
 import type { ModelServiceRuntimeOptions } from '../model-service-contracts.js'
+import { isDeprecatedModelHubNativeDirect } from './archived-model-providers.js'
 
 const MAX_CONFIG_BYTES = 4 * 1024 * 1024
 const MAX_CATALOG_BYTES = 32 * 1024 * 1024
@@ -188,6 +189,8 @@ export async function codexConfigModelProviders(
       const provider = record(value)
       if (id === undefined || id === 'openai' || provider === undefined) return []
       const endpoint = text(provider.base_url, 4_096)
+      const rawTitle = text(provider.name, 256) ?? id
+      if (isDeprecatedModelHubNativeDirect({ providerId: id, title: rawTitle, baseUrl: endpoint })) return []
       const wireApi = provider.wire_api === undefined
         ? 'responses'
         : provider.wire_api === 'responses' || provider.wire_api === 'chat-completions'
@@ -272,7 +275,17 @@ export async function codexConfigModelProviders(
   // A global catalog describes capabilities, not endpoint ownership. Never scan
   // unrelated native profiles or infer membership from a model/provider name.
   for (const [providerId, file] of Object.entries(mappings)) {
-    if (record(configured[providerId]) === undefined) {
+    const rawProvider = record(configured[providerId])
+    if (
+      isDeprecatedModelHubNativeDirect({
+        providerId,
+        title: text(rawProvider?.name, 256),
+        baseUrl: text(rawProvider?.base_url, 4_096),
+      })
+    ) {
+      continue
+    }
+    if (rawProvider === undefined) {
       diagnostics.push({ providerId, code: 'provider-missing' })
       continue
     }
@@ -287,7 +300,17 @@ export async function codexConfigModelProviders(
   const providers = Object.freeze(
     Object.entries(configured).flatMap(([providerId, value]) => {
       const id = text(providerId, 128)
-      if (id === undefined || id === 'openai' || record(value) === undefined) return []
+      const table = record(value)
+      if (id === undefined || id === 'openai' || table === undefined) return []
+      if (
+        isDeprecatedModelHubNativeDirect({
+          providerId: id,
+          title: text(table.name, 256),
+          baseUrl: text(table.base_url, 4_096),
+        })
+      ) {
+        return []
+      }
       return [Object.freeze({
         providerId: id,
         pluginId: CONFIG_PLUGIN_ID,

@@ -4,6 +4,8 @@ import type { ManagedServiceUICapabilityMutation, PluginRuntimeMutation } from '
 import { usesIsolatedWorker } from '../launcher/plugin-lifecycle-model.js'
 import { attachmentEqual, type RendererAttachmentIdentity } from '../launcher/renderer-lifecycle-peer.js'
 import { loadStagedPluginPackage, stagedPluginModulePath } from '../launcher/plugin-package.js'
+import { PluginPackageReadbackProof } from '../launcher/plugin-package-readback-proof.js'
+import path from 'node:path'
 import type { CordisXConfigPlugin } from '../launcher/config.js'
 import {
   CORDISX_PLUGIN_MANIFEST_SCHEMA_V14,
@@ -94,6 +96,22 @@ export function retireFinalizedServiceRendererGraphs(
   }
 }
 
+const MAX_PROJECTION_PROOFS = 64
+const projectionReadbackProofs = new Map<string, PluginPackageReadbackProof>()
+
+function projectionReadbackProof(homeDir: string, digest: `sha256:${string}`): PluginPackageReadbackProof {
+  const key = `${path.resolve(homeDir)}\u0000${digest}`
+  const existing = projectionReadbackProofs.get(key)
+  if (existing !== undefined) return existing
+  if (projectionReadbackProofs.size >= MAX_PROJECTION_PROOFS) {
+    const oldest = projectionReadbackProofs.keys().next().value
+    if (oldest !== undefined) projectionReadbackProofs.delete(oldest)
+  }
+  const proof = new PluginPackageReadbackProof()
+  projectionReadbackProofs.set(key, proof)
+  return proof
+}
+
 /** Verify the owner-selected archive and staged graph; this does not grant admission or capabilities. */
 export async function loadServiceConfiguredArchive(homeDir: string, plugin: CordisXConfigPlugin) {
   const digest = plugin.configuredArchiveDigest
@@ -102,7 +120,7 @@ export async function loadServiceConfiguredArchive(homeDir: string, plugin: Cord
     !plugin.enabled || !digest || !distribution || plugin.package !== undefined || plugin.development !== undefined
     || plugin.entry !== stagedPluginModulePath(homeDir, digest) || !plugin.source || !plugin.manifest
   ) throw new Error('renderer-configured-archive-unavailable')
-  const staged = await loadStagedPluginPackage(homeDir, digest)
+  const staged = await loadStagedPluginPackage(homeDir, digest, projectionReadbackProof(homeDir, digest))
   if (
     staged.digest !== digest || staged.artifactIntegrity !== distribution.integrity
     || staged.manifest.id !== plugin.id || staged.manifest.version !== distribution.version
@@ -157,7 +175,7 @@ async function inspectRendererPackage(
   item: CordisXPluginActivationItemV1,
   allowReadOnlyManaged: boolean,
 ) {
-  const staged = await loadStagedPluginPackage(homeDir, item.digest)
+  const staged = await loadStagedPluginPackage(homeDir, item.digest, projectionReadbackProof(homeDir, item.digest))
   const manifest = staged.manifest.runtimeManifest
   if (
     staged.manifest.id !== item.id || staged.manifest.version !== item.version

@@ -2,9 +2,11 @@ import { createHash } from 'node:crypto'
 import path from 'node:path'
 import type { NativeBridgeMethod } from '../launcher/native-submission-control-server.js'
 import { computeSourceVersion, type PlatformContinuationNativeTurn } from '../launcher/platform-continuation-history.js'
+import type { LocalMultiRuntimeHistoryCatalog } from '../local-history/index.js'
 import type { CordisXPlatformContinuationSessionRefV1 } from '../platform-continuation.js'
 import type { CordisXSessionState } from '../platform-contracts.js'
 import type { ServicePlatformContinuationAuthority } from './service-codex-platform-continuation.js'
+import { projectionTurnsToContinuationTurns } from './service-continuation-external-helper.js'
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value)
@@ -54,6 +56,7 @@ export function createContinuationCodexReader(input: {
   backendInstance: () => string | undefined
   nativeRequest: (method: NativeBridgeMethod, params: Readonly<Record<string, unknown>>) => Promise<unknown>
   authority: Pick<ServicePlatformContinuationAuthority, 'inspectCodexSourceConfiguration'>
+  localHistory?: LocalMultiRuntimeHistoryCatalog | undefined
 }, isClosed: () => boolean) {
   return async (
     source: CordisXPlatformContinuationSessionRefV1,
@@ -73,12 +76,13 @@ export function createContinuationCodexReader(input: {
     | undefined
   > => {
     if (isClosed()) return undefined
+    const preferRaw = input.localHistory?.shouldPreferRawRead(source) === true
     const beforeInstance = input.backendInstance()
     let rawResponse: unknown
     try {
       rawResponse = await input.nativeRequest('thread/read', {
         threadId: source.remoteSessionId,
-        includeTurns: true,
+        includeTurns: !preferRaw,
       })
     } catch {
       return undefined
@@ -101,7 +105,13 @@ export function createContinuationCodexReader(input: {
       return undefined
     }
 
-    const parsedTurns = parseCodexTurns(thread.turns)
+    let parsedTurns = preferRaw ? undefined : parseCodexTurns(thread.turns)
+    if (!parsedTurns && input.localHistory) {
+      const rawTail = await input.localHistory.read({ session: source, limit: 40 }).catch(() => undefined)
+      if (rawTail?.ok) {
+        parsedTurns = projectionTurnsToContinuationTurns(rawTail.value.turns)
+      }
+    }
     if (!parsedTurns) return undefined
     const parsedStatus = parseThreadStatus(thread.status)
     const status: CordisXSessionState = thread.archived === true ? 'archived' : parsedStatus.status
@@ -109,7 +119,7 @@ export function createContinuationCodexReader(input: {
 
     const proof = await input.authority.inspectCodexSourceConfiguration(source.remoteSessionId, thread)
     const eligible = [
-      ...(proof?.compatibleWithAgy ? ['agy'] : []),
+      ...(proof?.compatibleWithAgy ? ['agy', 'aiden'] : []),
       ...(proof?.compatibleWithClaudeHistoryOnly ? ['claude-code'] : []),
       ...(proof?.codexConfiguration ? ['codex'] : []),
     ]

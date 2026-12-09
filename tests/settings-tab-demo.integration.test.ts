@@ -241,7 +241,10 @@ describe('settings navigation demo bundle', () => {
     item()!.click()
     await waitFor(() => dom.window.document.querySelector('[data-settings-navigation-demo-content]') !== null)
     const priorGeneration = runtime.snapshot().extensionPoints.accessDiagnostics.at(-1)!.request.generation
-    expect(dom.window.document.querySelector('.cxr-header button[aria-label="关闭 CordisX 管理器"]')).toBeNull()
+    // The Desktop Manager now opens as a modal dialog, which owns its own close control.
+    expect(dom.window.document.querySelector('.cxr-header button[aria-label="关闭 CordisX 管理器"]') !== null).toBe(
+      true,
+    )
     trigger.click()
     await waitFor(() => dom.window.document.querySelector('[data-settings-navigation-demo-content]') === null)
     dom.window.eval(bundle)

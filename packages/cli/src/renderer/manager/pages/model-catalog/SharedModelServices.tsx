@@ -1,14 +1,12 @@
 import type { SchemaFormOptionsV1 } from '@cordisx/protocol/schema-form/v1'
 import Schema from '@deepseek-ai/schemastery'
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { Button } from 'tdesign-react'
 import type { CordisXConfigFormIcon } from '../../../../contracts.js'
 import type {
   ModelServiceInput,
   ModelServiceProtocol,
   ModelServicesClient,
-  ModelServicesReadResult,
-  ModelServicesSaveResult,
   ModelServiceView,
 } from '../../../../model-service-contracts.js'
 import { HostSchemaFormPage, schemaFormSnapshot } from '../../../host-ui/SchemaForm.js'
@@ -19,6 +17,7 @@ import {
   sharedServiceAdvancedInput,
   validSharedServiceAdvanced,
 } from './SharedServiceAdvanced.js'
+import { inputOf, useSharedModelServicesController } from './useSharedModelServices.js'
 
 /**
  * The top-level `model-service` declarations in the CordisX home config: one
@@ -71,21 +70,7 @@ function draftOf(service: ModelServiceView | undefined): Draft {
 
 const ids = (value: string): string[] => value.split(/[,\n]/u).map(item => item.trim()).filter(Boolean)
 
-function inputOf(service: ModelServiceView): ModelServiceInput {
-  return {
-    id: service.id,
-    displayName: service.displayName,
-    baseUrl: service.baseUrl,
-    protocols: [...service.protocols],
-    ...(service.runtimeProtocols === undefined ? {} : { runtimeProtocols: { ...service.runtimeProtocols } }),
-    codexModels: [...service.codexModels],
-    claudeModels: [...service.claudeModels],
-    ...(service.sharedModels === undefined ? {} : { sharedModels: [...service.sharedModels] }),
-    ...(service.agyModels === undefined ? {} : { agyModels: [...service.agyModels] }),
-    ...(service.dshModels === undefined ? {} : { dshModels: [...service.dshModels] }),
-    enabled: service.enabled,
-  }
-}
+export { inputOf }
 
 function inputFromDraft(draft: Draft): ModelServiceInput {
   const protocols: ModelServiceProtocol[] = []
@@ -223,7 +208,7 @@ function serviceSchema(locale: string, draft: Draft, creating: boolean) {
   }) as unknown as SchemaFormOptionsV1['schema']
 }
 
-function ServiceEditor({ service, locale, save, close, canSave }: {
+export function ServiceEditor({ service, locale, save, close, canSave }: {
   readonly service: ModelServiceView | undefined
   readonly locale: string
   readonly save: (input: ModelServiceInput) => Promise<string | undefined>
@@ -324,12 +309,6 @@ function ServiceEditor({ service, locale, save, close, canSave }: {
   )
 }
 
-type ServiceSnapshot = Extract<ModelServicesReadResult, { status: 'ok' }>
-interface ServiceEditing {
-  readonly id?: string
-  readonly base: ServiceSnapshot
-}
-
 export function SharedModelServices({
   client,
   locale,
@@ -344,95 +323,28 @@ export function SharedModelServices({
   readonly onAvailabilityChange?: (available: boolean) => void
 }) {
   const t = (key: Parameters<typeof managerCopy>[1]) => managerCopy(locale, key)
-  const [state, setState] = useState<ModelServicesReadResult | undefined>()
-  const [editing, setEditing] = useState<ServiceEditing | undefined>()
-  const [notice, setNotice] = useState<string | undefined>()
-  const [readUnavailable, setReadUnavailable] = useState(false)
-  const editingRef = useRef(editing)
-  const writing = useRef(false)
-  const readSequence = useRef(0)
-  editingRef.current = editing
-  const available = client?.modelServicesAvailable === true
-  const reload = useCallback(async () => {
-    if (!client || !available) return
-    const sequence = ++readSequence.current
-    let result: ModelServicesReadResult
-    try {
-      result = await client.modelServicesRead()
-    } catch {
-      result = { status: 'rejected', code: 'unavailable' }
-    }
-    if (sequence !== readSequence.current) return
-    setReadUnavailable(result.status !== 'ok')
-    setState(previous =>
-      result.status === 'ok' || editingRef.current === undefined && !writing.current ? result : previous
-    )
-  }, [client, available])
-  useEffect(() => {
-    void reload()
-    const timer = reconcile
-      ? setInterval(() => {
-        if (editingRef.current === undefined && !writing.current) void reload()
-      }, 10_000)
-      : undefined
-    return () => {
-      readSequence.current++
-      if (timer !== undefined) clearInterval(timer)
-    }
-  }, [reload, reconcile])
-  useEffect(() => {
-    onAvailabilityChange?.(available && !readUnavailable && state?.status === 'ok')
-  }, [available, readUnavailable, state?.status, onAvailabilityChange])
-  useEffect(() => () => onAvailabilityChange?.(false), [onAvailabilityChange])
-  if (state === undefined || state.status !== 'ok' || !available && editing === undefined) return null
-  const services = state.services
-  const canMutate = available && !readUnavailable && client?.modelServicesWritable !== false
-  const changeEditing = (next: ServiceEditing | undefined) => {
-    editingRef.current = next
-    setEditing(next)
-  }
-
-  const write = async (next: readonly ModelServiceInput[], revision = state.revision): Promise<string | undefined> => {
-    if (!client || !client.modelServicesAvailable || !canMutate) return t('catalog.sharedServiceReadUnavailable')
-    setNotice(undefined)
-    writing.current = true
-    let result: ModelServicesSaveResult
-    try {
-      try {
-        result = await client.modelServicesSave({ expectedRevision: revision, services: next })
-      } catch {
-        result = { status: 'unknown', code: 'result-unknown' }
-      }
-      await reload()
-    } finally {
-      writing.current = false
-    }
-    if (result.status === 'applied') {
-      setNotice(t('catalog.sharedServiceSaved'))
-      return undefined
-    }
-    if (result.status === 'unknown') return t('catalog.sharedServiceUnknown')
-    return result.code === 'conflict'
-      ? t('catalog.sharedServiceConflict')
-      : result.code === 'invalid'
-      ? t('catalog.sharedServiceInvalid')
-      : t('catalog.failed')
-  }
-  const saveOne = async (input: ModelServiceInput) => {
-    const base = editing?.base ?? state
-    if (editing?.id === undefined && base.services.some(service => service.id === input.id)) {
-      return t('catalog.sharedServiceInvalid')
-    }
-    const others = base.services.filter(service => service.id !== (editing?.id ?? input.id)).map(inputOf)
-    const position = base.services.findIndex(service => service.id === editing?.id)
-    const next = [...others]
-    next.splice(position < 0 ? next.length : position, 0, input)
-    return await write(next, base.revision)
-  }
-  const editingService = editing?.id === undefined
-    ? undefined
-    : editing.base.services.find(service => service.id === editing.id)
-
+  const controller = useSharedModelServicesController({
+    client,
+    locale,
+    reconcile,
+    onAvailabilityChange,
+  })
+  const {
+    available,
+    okState,
+    services,
+    canMutate,
+    readUnavailable,
+    notice,
+    setNotice,
+    editing,
+    editingService,
+    changeEditing,
+    reload,
+    write,
+    saveOne,
+  } = controller
+  if (okState === undefined || !available && editing === undefined) return null
   if (!showWhenEmpty && services.length === 0 && editing === undefined) return null
 
   return (
@@ -443,7 +355,12 @@ export function SharedModelServices({
         </div>
         {editing === undefined
           ? (
-            <Button tag="button" variant="outline" disabled={!canMutate} onClick={() => changeEditing({ base: state })}>
+            <Button
+              tag="button"
+              variant="outline"
+              disabled={!canMutate}
+              onClick={() => changeEditing({ base: okState })}
+            >
               {t('catalog.sharedServiceAdd')}
             </Button>
           )
@@ -509,7 +426,7 @@ export function SharedModelServices({
                     aria-label={`${t('catalog.sharedServiceEdit')} ${service.displayName}`}
                     disabled={!canMutate || editing !== undefined}
                     onClick={() =>
-                      changeEditing({ id: service.id, base: state })}
+                      changeEditing({ id: service.id, base: okState })}
                   >
                     {t('catalog.sharedServiceEditShort')}
                   </Button>
@@ -523,6 +440,7 @@ export function SharedModelServices({
                         services.filter(item =>
                           item.id !== service.id
                         ).map(inputOf),
+                        okState.revision,
                       ).then(error => {
                         if (error !== undefined) setNotice(error)
                       })}

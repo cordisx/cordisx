@@ -84,15 +84,11 @@ it.skipIf(!executable)(
           loads: number
           sameDocument: boolean
           draft: string
-          sidebarHidden: boolean
-          sidebarDisplay: string
         }
         expect(state.open, operation).toBe(true)
         expect(state.loads, operation).toBe(1)
         expect(state.sameDocument, operation).toBe(true)
         expect(state.draft, operation).toBe('retained iframe draft')
-        expect(state.sidebarHidden, operation).toBe(operation.includes('(false)'))
-        expect(state.sidebarDisplay === 'none', operation).toBe(operation.includes('(false)'))
       }
       await evaluate('Fixture.stop()')
     } finally {

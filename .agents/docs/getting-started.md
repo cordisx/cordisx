@@ -46,6 +46,40 @@ App after updating its native helper.
 plugin implicitly. `setup` is idempotent and refuses an unrelated or invalid
 existing file rather than overwriting it.
 
+## Open CordisX Manager in Codex Desktop or a browser
+
+In a CordisX-launched Codex Desktop window, the **CordisX** sphere entry sits in
+the **bottom-left navigation rail footer, immediately above the circular usage
+quota (`额度`) indicator** (above the account avatar):
+
+- Clicking the CordisX icon opens the active profile's live **CordisX Web
+  Manager** (`webOrigin`, for example `http://127.0.0.1:<port>/manager/plugins`)
+  inside a fixed in-app modal popup on any screen—including **New chat**
+  (`新聊天`), active conversation threads, split panels, and Settings—without
+  replacing the underlying page or discarding unsent composer drafts.
+- Closing the modal with `Escape`, clicking outside the backdrop, or clicking
+  `×` keeps the embedded Web Manager frame alive in the background so reopening
+  is instant, while dynamic `webOrigin` resolution updates automatically if the
+  background service restarts on a new loopback port.
+- Use **Open in browser** (`在浏览器中打开`) in the modal header whenever you
+  prefer a full browser tab.
+
+### Direct Web Browser Fallback
+
+If an upstream Codex Desktop UI update or local environment restriction ever
+prevents the bottom-left CordisX icon from appearing or opening inside the App,
+open the CordisX Web Manager directly in any local browser:
+
+```bash
+# Inspect the running profile's live webOrigin URL (e.g. http://127.0.0.1:<port>):
+cordisx status
+cordisx status codex default --json
+
+# Open http://127.0.0.1:<port>/manager (or /manager/plugins) in your browser, or run:
+cordisx web
+cordisx manager open --profile default
+```
+
 ## Manage plugins and discovery sources
 
 Plugin and source commands use the configured default Host profile unless

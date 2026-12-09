@@ -100,8 +100,11 @@ async function lock(paths: SupervisorPaths): Promise<() => Promise<void>> {
   }
 }
 
-async function managerPaths(profile?: string): Promise<{ paths: SupervisorPaths; profileId: string; homeDir: string }> {
-  const { homeDir, profileId } = await resolveManagerProfile(profile)
+async function managerPaths(
+  profile?: string,
+  env: NodeJS.ProcessEnv = process.env,
+): Promise<{ paths: SupervisorPaths; profileId: string; homeDir: string }> {
+  const { homeDir, profileId } = await resolveManagerProfile(profile, env)
   // The owner namespace is run/<app>/<profile>. Keep this sidecar outside it,
   // even if an existing or future adapter itself is named "manager".
   const paths = managerRendererGatewayPaths(homeDir, profileId)
@@ -155,16 +158,17 @@ async function waitForManagerExit(state: SupervisorState, timeoutMs: number): Pr
 export async function ensureManager(
   profile?: string,
   deploymentFile?: string,
+  env: NodeJS.ProcessEnv = process.env,
 ): Promise<{ paths: SupervisorPaths; state: SupervisorState }> {
   if (process.platform === 'win32') throw new Error('MANAGER_PRIVATE_ENTRY_UNSUPPORTED')
-  const { paths, profileId, homeDir } = await managerPaths(profile)
+  const { paths, profileId, homeDir } = await managerPaths(profile, env)
   const deploymentPath = deploymentFile === undefined ? undefined : path.resolve(deploymentFile)
   let handoffs = 0
   for (;;) {
     const release = await lock(paths)
     let retiring: SupervisorState | undefined
     try {
-      const owner = await openManagerOwner(profileId)
+      const owner = await openManagerOwner(profileId, env)
       const deployment = deploymentPath === undefined
         ? undefined
         : await loadManagerDeploymentConfig(deploymentPath, owner.managerConsoleOrigins?.length ?? 0)
@@ -221,7 +225,7 @@ export async function ensureManager(
         ], {
           detached: true,
           stdio: 'ignore',
-          env: managerChildEnvironment(process.env, key),
+          env: managerChildEnvironment(env, key),
           windowsHide: true,
         })
         let spawnFailed = false

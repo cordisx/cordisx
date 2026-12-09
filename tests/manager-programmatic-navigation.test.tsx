@@ -114,7 +114,7 @@ function snapshot(): ManagerSnapshot {
 }
 
 describe('programmatic Manager identity detail navigation', () => {
-  it('projects Manager into both 26.924 panes and restores native nodes on seat loss', async () => {
+  it('opens Manager in a fixed modal across 26.924 two-pane layouts without mutating native nodes or failing on missing pane seats', async () => {
     const dom = new JSDOM(
       `<!doctype html><html><head></head><body>
       <aside data-app-shell-left-panel-appearance="default"><nav data-app-navigation-rail="true"><div>
@@ -268,233 +268,59 @@ describe('programmatic Manager identity detail navigation', () => {
       await act(async () => {
         trigger().click()
       })
-      expect(document.querySelector('[data-cordisx-manager-pane],[data-cordisx-manager-modal]')).toBeNull()
-      expect(trigger().getAttribute('aria-description')).toContain('unavailable')
-
-      frame.setAttribute('data-app-shell-thread-edge-divider', 'false')
-      const duplicate = frame.cloneNode(true)
-      anchor.append(duplicate)
+      expect(document.querySelector('[data-cordisx-manager-modal="true"]')).not.toBeNull()
+      expect(document.querySelector('[data-cordisx-manager-pane]')).toBeNull()
+      expect(trigger().getAttribute('aria-description')).toBeNull()
       await act(async () => {
         trigger().click()
       })
-      expect(document.querySelector('[data-cordisx-manager-pane],[data-cordisx-manager-modal]')).toBeNull()
-      duplicate.remove()
+      expect(document.querySelector('[data-cordisx-manager-modal="true"]')).toBeNull()
 
       titlebarMain.removeAttribute('data-app-shell-titlebar-slot')
       await act(async () => {
         trigger().click()
       })
-      expect(document.querySelector('[data-cordisx-manager-pane],[data-cordisx-manager-modal]')).toBeNull()
+      expect(document.querySelector('[data-cordisx-manager-modal="true"]')).not.toBeNull()
       expect(frame.getAttribute('aria-hidden')).toBeNull()
+      expect(frame.inert).toBe(originalInert)
+      expect(sidebarHeader.inert).toBe(sidebarHeaderInert)
+      expect(sidebarScroll.inert).toBe(sidebarScrollInert)
+      expect(nativeResizer.inert).toBe(nativeResizerInert)
       expect(nativeTitle.style.visibility).toBe('')
       titlebarMain.setAttribute('data-app-shell-titlebar-slot', 'main')
 
-      await act(async () => {
-        trigger().click()
-      })
-      expect(document.querySelector('[data-cordisx-manager-pane]')).not.toBeNull()
-      expect(document.querySelector('[data-cordisx-manager-modal]')).toBeNull()
-      const hostNavigation = sidebar.closest('aside')!
-      expect(hostNavigation.querySelector('[data-cordisx-manager-sidebar-root] .cxr-nav')).not.toBeNull()
-      expect(hostNavigation.querySelector('[data-cordisx-manager-sidebar-root]')?.parentElement).toBe(hostNavigation)
-      expect(anchor.querySelector('[data-cordisx-manager-pane] .cxr-main')).not.toBeNull()
-      expect(anchor.querySelector('[data-cordisx-manager-pane] .cxr-header')).toBeNull()
-      expect(titlebarMain.querySelector('[data-cordisx-manager-titlebar-seat] .cxr-heading')?.textContent)
-        .toContain('Plugins')
-      const hostTitlebar = titlebarMain.querySelector<HTMLElement>('[data-cordisx-manager-titlebar-seat]')!
-      expect(hostTitlebar.style.left).toBe('0px')
-      expect(hostTitlebar.style.width).toBe('964px')
-      expect(hostTitlebar.style.right).toBe('auto')
-      expect(hostTitlebar.style.pointerEvents).toBe('none')
-      const nativeEndAction = document.getElementById('native-window-action') as HTMLButtonElement
-      expect(nativeEndAction.closest('[aria-hidden="true"],[inert]')).not.toBeNull()
-      expect(titlebarMain.querySelector('.cxr-header-seat [aria-label="Back"]')).toBeNull()
-      expect(titlebarMain.querySelector('.cxr-header-seat .cordisx-host-icon')).not.toBeNull()
-      expect(nativeTitle.getAttribute('aria-hidden')).toBe('true')
-      expect(nativeTitle.style.visibility).toBe('hidden')
-      expect(document.getElementById('native-back')?.inert).not.toBe(true)
-      expect(document.getElementById('native-forward')?.inert).not.toBe(true)
-      expect(frame.getAttribute('aria-hidden')).toBe('true')
-      expect(frame.inert).toBe(true)
-      expect(sidebarHeader.getAttribute('aria-hidden')).toBe('true')
-      expect(sidebarScroll.getAttribute('aria-hidden')).toBe('true')
-      expect(sidebarHeader.inert).toBe(true)
-      expect(sidebarScroll.inert).toBe(true)
-      expect(nativeResizer.inert).toBe(true)
-      expect(nativeResizer.style.visibility).toBe('hidden')
-      const separator = document.querySelector<HTMLElement>('[data-cordisx-manager-sidebar-resizer]')!
-      expect(separator.parentElement).toBe(document.body)
-      expect(dom.window.getComputedStyle(separator).position).toBe('fixed')
-      expect(separator.getAttribute('role')).toBe('separator')
-      expect(separator.getAttribute('aria-valuenow')).toBe('238')
-      separator.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }))
-      expect(sidebar.style.width).toBe('246px')
-      expect(separator.getAttribute('aria-valuenow')).toBe('246')
-      expect(hostTitlebar.style.left).toBe('8px')
-      expect(hostTitlebar.style.width).toBe('956px')
-      expect(separator.style.left).toBe('298px')
-      await settleManager()
-      expect(document.querySelector('[data-cordisx-manager-pane]')).not.toBeNull()
-      const titleSeat = titlebarMain.querySelector<HTMLElement>('[data-cordisx-manager-titlebar-seat]')!
-      expect(titleSeat.style.position).toBe('absolute')
-      expect(titleSeat.style.left).toBe('8px')
-      expect(titleSeat.getBoundingClientRect().left).toBe(298)
-      expect(titleSeat.getBoundingClientRect().right).toBe(1254)
-      expect(nativeResizer.style.visibility).toBe('hidden')
-
-      const pageHeaderActions = titlebarMain.querySelector('[data-manager-page-header-actions="true"]')
-      expect(pageHeaderActions).not.toBeNull()
-      expect(pageHeaderActions?.childElementCount).toBe(0)
-      expect(titlebarMain.querySelector('.cxr-titlebar-actions button')).toBeNull()
-      expect(titlebarMain.querySelector('[aria-label="Close CordisX Manager"]')).toBeNull()
-      expect(document.querySelector('[data-cordisx-manager-pane]')).not.toBeNull()
-      await act(async () => trigger().click())
-      expect(document.querySelector('[data-cordisx-manager-pane]')).toBeNull()
-      await act(async () => trigger().click())
-      expect(document.querySelector('[data-cordisx-manager-pane]')).not.toBeNull()
+      const modal = document.querySelector<HTMLElement>('[data-cordisx-manager-modal="true"]')!
+      expect(document.querySelector('[data-cordisx-react-manager]')?.parentElement).toBe(document.body)
+      expect(modal.querySelector('.cxr-sidebar .cxr-nav')).not.toBeNull()
+      expect(modal.querySelector('.cxr-header .cxr-heading')?.textContent).toContain('Plugins')
+      expect(document.querySelector('[data-cordisx-manager-sidebar-resizer]')).toBeNull()
+      expect(titlebarMain.querySelector('[data-cordisx-manager-titlebar-seat]')).toBeNull()
 
       await act(async () => {
         document.querySelector<HTMLButtonElement>('[data-plugin-id="gateway"]')?.click()
       })
-      expect(titlebarMain.querySelector('.cxr-header-seat [aria-label="Back"]')).not.toBeNull()
+      expect(modal.querySelector('.cxr-header-seat [aria-label="Back"]')).not.toBeNull()
       await act(async () => {
-        titlebarMain.querySelector<HTMLButtonElement>('.cxr-header-seat [aria-label="Back"]')?.click()
+        modal.querySelector<HTMLButtonElement>('.cxr-header-seat [aria-label="Back"]')?.click()
       })
-      expect(titlebarMain.querySelector('.cxr-header-seat [aria-label="Back"]')).toBeNull()
+      expect(modal.querySelector('.cxr-header-seat [aria-label="Back"]')).toBeNull()
 
       await act(async () => {
-        hostNavigation.querySelector<HTMLButtonElement>('[data-tab="model-services"]')?.click()
+        modal.querySelector<HTMLButtonElement>('[data-tab="model-services"]')?.click()
       })
-      expect(hostNavigation.querySelector('[data-tab="model-services"]')?.getAttribute('aria-current')).toBe('page')
-      expect(titlebarMain.querySelector('.cxr-heading')?.textContent).toContain('Model')
-
-      const refreshedSidebar = sidebarScroll.cloneNode(true) as HTMLElement
-      refreshedSidebar.removeAttribute('aria-hidden')
-      refreshedSidebar.inert = false
-      refreshedSidebar.style.visibility = ''
-      sidebarScroll.replaceWith(refreshedSidebar)
-      await settleManager()
-      expect(document.querySelectorAll('[data-cordisx-manager-pane]')).toHaveLength(1)
-      expect(document.querySelectorAll('[data-cordisx-react-manager]')).toHaveLength(1)
-      expect(hostNavigation.querySelector('[data-tab="model-services"]')?.getAttribute('aria-current')).toBe('page')
-      expect(sidebarScroll.getAttribute('aria-hidden')).toBeNull()
-      expect(refreshedSidebar.getAttribute('aria-hidden')).toBe('true')
-      expect(refreshedSidebar.inert).toBe(true)
-      refreshedSidebar.replaceWith(sidebarScroll)
-      await settleManager()
-      expect(document.querySelector('[data-cordisx-manager-pane]')).not.toBeNull()
-      expect(refreshedSidebar.getAttribute('aria-hidden')).toBeNull()
-      expect(sidebarScroll.getAttribute('aria-hidden')).toBe('true')
-      sidebarHeader.remove()
-      sidebarScroll.remove()
-      await act(async () => await new Promise(resolve => setTimeout(resolve, 50)))
-      expect(document.querySelector('[data-cordisx-manager-pane]')).not.toBeNull()
-      sidebarNavigation.prepend(sidebarHeader, sidebarScroll)
-      await settleManager()
-      expect(document.querySelector('[data-cordisx-manager-pane]')).not.toBeNull()
-      await act(async () => trigger().click())
-      expect(document.querySelector('[data-cordisx-manager-pane]')).toBeNull()
-      expect(frame.getAttribute('aria-hidden')).toBeNull()
-      expect(sidebarHeader.getAttribute('aria-hidden')).toBeNull()
-      expect(sidebarScroll.getAttribute('aria-hidden')).toBeNull()
-      expect(titlebarMain.querySelector('[data-cordisx-manager-titlebar-seat]')).toBeNull()
-      expect(nativeTitle.getAttribute('aria-hidden')).toBeNull()
-      expect(nativeTitle.style.visibility).toBe('')
-      expect(nativeEndAction.closest('[aria-hidden="true"],[inert]')).toBeNull()
-      expect(sidebar.style.width).toBe('')
-      expect(nativeResizer.inert).toBe(nativeResizerInert)
-      expect(nativeResizer.style.visibility).toBe('')
-      expect(document.querySelector('[data-cordisx-manager-sidebar-resizer]')).toBeNull()
-
-      sidebarHeader.remove()
-      sidebarScroll.removeAttribute('data-app-action-sidebar-scroll')
-      const nativeAction = document.querySelector<HTMLButtonElement>(
-        '[data-sidebar-destination="builtin:automations"]',
-      )!
-      const nativeClicks = vi.fn()
-      nativeAction.addEventListener('click', nativeClicks)
-      for (const destination of ['Automations', 'Settings', 'active thread', 'Library']) {
-        sidebarNavigation.setAttribute('aria-label', destination)
-        await act(async () => trigger().click())
-        expect(document.querySelector('[data-cordisx-manager-pane]')).not.toBeNull()
-        expect(document.querySelector('[data-cordisx-manager-modal]')).toBeNull()
-        expect(sidebarScroll.getAttribute('aria-hidden')).toBe('true')
-        expect(sidebarScroll.inert).toBe(true)
-        await act(async () => {
-          nativeAction.click()
-          nativeRouteHistory.navigate()
-        })
-        expect(document.querySelector('[data-cordisx-manager-pane]')).toBeNull()
-        expect(sidebarScroll.getAttribute('aria-hidden')).toBeNull()
-        expect(sidebarScroll.inert).toBe(sidebarScrollInert)
-      }
-      expect(nativeClicks).toHaveBeenCalledTimes(4)
-      sidebarNavigation.prepend(sidebarHeader)
-      sidebarScroll.setAttribute('data-app-action-sidebar-scroll', '')
-
-      await act(async () => trigger().click())
-      expect(document.querySelector('[data-cordisx-manager-pane]')).not.toBeNull()
-
-      const nativeRow = document.getElementById('native-conversation')!
-      nativeRow.setAttribute('role', 'listitem')
-      nativeRow.setAttribute('data-pinned-content-tab-drop-key', 'codex:thread:fixture')
-      const nativePointerEvents: string[] = []
-      for (const type of ['pointerdown', 'pointermove', 'pointerup', 'pointercancel']) {
-        nativeRow.addEventListener(type, event => {
-          expect(event.defaultPrevented).toBe(false)
-          nativePointerEvents.push(type)
-        })
-      }
-      for (const type of ['pointerdown', 'pointermove', 'pointerup']) {
-        nativeRow.dispatchEvent(new dom.window.Event(type, { bubbles: true, cancelable: true }))
-      }
-      expect(nativePointerEvents).toEqual(['pointerdown', 'pointermove', 'pointerup'])
-      for (const type of ['pointerdown', 'pointermove', 'pointercancel']) {
-        nativeRow.dispatchEvent(new dom.window.Event(type, { bubbles: true, cancelable: true }))
-      }
-      expect(nativePointerEvents).toEqual([
-        'pointerdown',
-        'pointermove',
-        'pointerup',
-        'pointerdown',
-        'pointermove',
-        'pointercancel',
-      ])
-      expect(document.querySelector('[data-cordisx-manager-pane]')).not.toBeNull()
+      expect(modal.querySelector('[data-tab="model-services"]')?.getAttribute('aria-current')).toBe('page')
+      expect(modal.querySelector('.cxr-heading')?.textContent).toContain('Model')
 
       await act(async () => {
         trigger().click()
       })
+      expect(document.querySelector('[data-cordisx-manager-modal="true"]')).toBeNull()
       expect(document.querySelector('[data-cordisx-manager-pane]')).toBeNull()
-
-      await act(async () => trigger().click())
-      expect(document.querySelector('[data-cordisx-manager-pane]')).not.toBeNull()
-
-      await act(async () => dom.window.dispatchEvent(new dom.window.PopStateEvent('popstate')))
-      expect(document.querySelector('[data-cordisx-manager-pane]')).not.toBeNull()
-      await act(async () => nativeRouteHistory.navigate())
-      expect(document.querySelector('[data-cordisx-manager-pane]')).toBeNull()
-      expect(frame.getAttribute('aria-hidden')).toBeNull()
-      await act(async () => trigger().click())
-      expect(document.querySelector('[data-cordisx-manager-pane]')).not.toBeNull()
-
-      frame.removeAttribute('data-app-shell-thread-edge-divider')
-      await act(async () => await new Promise(resolve => setTimeout(resolve, 200)))
-      expect(document.querySelector('[data-cordisx-manager-pane],[data-cordisx-manager-modal]')).toBeNull()
       expect(frame.getAttribute('aria-hidden')).toBeNull()
       expect(frame.inert).toBe(originalInert)
       expect(sidebarHeader.getAttribute('aria-hidden')).toBeNull()
       expect(sidebarScroll.getAttribute('aria-hidden')).toBeNull()
-      expect(sidebarHeader.inert).toBe(sidebarHeaderInert)
-      expect(sidebarScroll.inert).toBe(sidebarScrollInert)
-      expect(titlebarMain.querySelector('[data-cordisx-manager-titlebar-seat]')).toBeNull()
-      expect(nativeTitle.getAttribute('aria-hidden')).toBeNull()
-      expect(hostNavigation.querySelector('[data-cordisx-manager-sidebar-root]')).toBeNull()
-      expect(document.querySelector('[data-cordisx-react-manager]')?.parentElement).toBe(document.body)
-      expect(document.querySelector('[data-sidebar-destination="builtin:automations"]')?.getAttribute('aria-current'))
-        .toBe('page')
-      expect(document.querySelector('[data-sidebar-destination="builtin:automations"]')?.hasAttribute('data-selected'))
-        .toBe(true)
+      expect(sidebar.style.width).toBe('')
     } finally {
       await act(async () => dispose?.())
       dom.window.close()
@@ -624,105 +450,14 @@ describe('programmatic Manager identity detail navigation', () => {
         })
         const trigger = document.querySelector<HTMLButtonElement>('[data-cordisx-manager-trigger]')!
         await act(async () => trigger.click())
-        expect(document.querySelector('[data-cordisx-manager-pane]')).not.toBeNull()
-        expect(document.querySelector('[data-cordisx-manager-modal]')).toBeNull()
-        expect(anchor.querySelector('[data-cordisx-manager-sidebar-root] .cxr-nav')).not.toBeNull()
-        expect(anchor.querySelector<HTMLElement>('[data-cordisx-manager-sidebar-root]')?.style.width).toBe('238px')
-        expect(anchor.querySelector<HTMLElement>('[data-cordisx-react-manager]')?.style.left).toBe('238px')
-        expect(anchor.querySelector<HTMLElement>('[data-cordisx-react-manager]')?.style.width).toBe(
-          'calc(100% - 238px)',
-        )
-        const separator = document.querySelector<HTMLElement>('[data-cordisx-manager-sidebar-resizer]')!
-        expect(separator.getAttribute('aria-valuenow')).toBe('238')
-        separator.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }))
-        expect(anchor.querySelector<HTMLElement>('[data-cordisx-manager-sidebar-root]')?.style.width).toBe('246px')
-        expect(anchor.querySelector<HTMLElement>('[data-cordisx-react-manager]')?.style.left).toBe('246px')
-        expect(separator.style.left).toBe('298px')
-        const pointer = (type: string, x: number) => {
-          const event = new dom.window.MouseEvent(type, { bubbles: true, cancelable: true, button: 0, clientX: x })
-          Object.defineProperty(event, 'pointerId', { value: 1 })
-          return event
-        }
-        let capturedPointer: number | undefined
-        const setPointerCapture = vi.fn((id: number) => {
-          capturedPointer = id
-        })
-        const releasePointerCapture = vi.fn((id: number) => {
-          capturedPointer = undefined
-          separator.dispatchEvent(pointer('lostpointercapture', id))
-        })
-        separator.setPointerCapture = setPointerCapture
-        separator.hasPointerCapture = id => capturedPointer === id
-        separator.releasePointerCapture = releasePointerCapture
-        const down = pointer('pointerdown', 100)
-        separator.dispatchEvent(down)
-        expect(down.defaultPrevented).toBe(true)
-        expect(setPointerCapture).toHaveBeenCalledWith(1)
-        expect(document.body.style.cursor).toBe('col-resize')
-        dom.window.dispatchEvent(pointer('pointermove', 130))
-        expect(separator.getAttribute('aria-valuenow')).toBe('276')
-        dom.window.dispatchEvent(pointer('pointerup', 130))
-        expect(releasePointerCapture).toHaveBeenCalledWith(1)
-        expect(document.body.style.cursor).toBe('')
-        expect(document.body.style.userSelect).toBe('')
-        separator.dispatchEvent(pointer('pointerdown', 100))
-        dom.window.dispatchEvent(pointer('pointermove', 140))
-        expect(separator.getAttribute('aria-valuenow')).toBe('316')
-        capturedPointer = undefined
-        separator.dispatchEvent(pointer('lostpointercapture', 140))
-        expect(separator.getAttribute('aria-valuenow')).toBe('276')
-        expect(document.body.style.cursor).toBe('')
-        dom.window.dispatchEvent(pointer('pointermove', 160))
-        expect(separator.getAttribute('aria-valuenow')).toBe('276')
-        separator.dispatchEvent(pointer('pointerdown', 100))
-        dom.window.dispatchEvent(pointer('pointermove', 124))
-        expect(separator.getAttribute('aria-valuenow')).toBe('300')
-        dom.window.dispatchEvent(new dom.window.Event('blur'))
-        expect(separator.getAttribute('aria-valuenow')).toBe('276')
-        expect(document.body.style.cursor).toBe('')
-        expect(capturedPointer).toBeUndefined()
-        separator.dispatchEvent(pointer('pointerdown', 100))
-        dom.window.dispatchEvent(pointer('pointermove', 124))
-        dom.window.dispatchEvent(pointer('pointercancel', 124))
-        expect(separator.getAttribute('aria-valuenow')).toBe('276')
-        expect(document.body.style.cursor).toBe('')
-        expect(capturedPointer).toBeUndefined()
-        separator.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'End', bubbles: true }))
-        expect(separator.getAttribute('aria-valuenow')).toBe('420')
-        expect(anchor.querySelector<HTMLElement>('[data-cordisx-react-manager]')?.style.width).toBe(
-          'calc(100% - 420px)',
-        )
-        expect(frame.inert).toBe(true)
-        expect(frame.getAttribute('aria-hidden')).toBe('true')
-        expect(resizer.inert).toBe(true)
-        separator.dispatchEvent(pointer('pointerdown', 100))
-        expect(document.body.style.cursor).toBe('col-resize')
-        await act(async () => {
-          document.querySelector<HTMLButtonElement>('[data-sidebar-destination="builtin:library"]')!.click()
-          nativeRouteHistory.navigate()
-        })
+        expect(document.querySelector('[data-cordisx-manager-modal="true"]')).not.toBeNull()
         expect(document.querySelector('[data-cordisx-manager-pane]')).toBeNull()
-        expect(document.body.style.cursor).toBe('')
-        expect(document.body.style.userSelect).toBe('')
-        expect(capturedPointer).toBeUndefined()
+        expect(document.querySelector('[data-cordisx-manager-sidebar-resizer]')).toBeNull()
         expect(frame.inert).toBe(originalFrameInert)
         expect(frame.getAttribute('aria-hidden')).toBeNull()
-        expect(document.querySelector<HTMLElement>('[data-cordisx-react-manager]')?.style.width).toBe('')
         expect(resizer.inert).toBe(originalResizerInert)
-        expect(document.querySelector('[data-cordisx-manager-sidebar-resizer]')).toBeNull()
         await act(async () => trigger.click())
-        expect(document.querySelector('[data-cordisx-manager-pane]')).not.toBeNull()
-        expect(anchor.querySelector<HTMLElement>('[data-cordisx-manager-sidebar-root]')?.style.width).toBe('420px')
-        await act(async () => dom.window.dispatchEvent(new dom.window.PopStateEvent('popstate')))
-        expect(document.querySelector('[data-cordisx-manager-pane]')).not.toBeNull()
-        await act(async () => nativeRouteHistory.navigate())
-        expect(document.querySelector('[data-cordisx-manager-pane]')).toBeNull()
-        expect(frame.inert).toBe(originalFrameInert)
-        await act(async () => trigger.click())
-        expect(document.querySelector('[data-cordisx-manager-pane]')).not.toBeNull()
-        frame.removeAttribute('data-app-shell-thread-edge-divider')
-        await act(async () => await new Promise(resolve => setTimeout(resolve, 200)))
-        expect(document.querySelector('[data-cordisx-manager-pane]')).toBeNull()
+        expect(document.querySelector('[data-cordisx-manager-modal="true"]')).toBeNull()
         expect(frame.inert).toBe(originalFrameInert)
         expect(anchor.querySelector('[data-cordisx-manager-sidebar-root]')).toBeNull()
       } finally {
@@ -843,34 +578,14 @@ describe('programmatic Manager identity detail navigation', () => {
         dispose = installReactCordisXManager(document, model)
       })
       await act(async () => document.querySelector<HTMLButtonElement>('[data-cordisx-manager-trigger]')!.click())
-      expect(document.querySelector('[data-cordisx-manager-pane]')).not.toBeNull()
-      const separator = document.querySelector<HTMLElement>('[data-cordisx-manager-sidebar-resizer]')!
-      separator.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'End', bubbles: true }))
-      const nativeRefresh = document.createElement('span')
-      main.append(nativeRefresh)
-      nativeRefresh.remove()
-      await act(async () => {
-        await new Promise(resolve => setTimeout(resolve, 0))
-      })
-      const titlebar = document.querySelector<HTMLElement>('[data-cordisx-manager-titlebar-seat]')
-      expect(document.querySelector('[data-cordisx-manager-pane]')).not.toBeNull()
-      expect(navWidth()).toBe(420)
-      expect(separator.getAttribute('aria-valuemin')).toBe('238')
-      expect(main.getBoundingClientRect().left).toBe(472.5)
-      expect(titlebar?.getBoundingClientRect().left).toBe(472.5)
-      expect(titlebar?.getBoundingClientRect().right).toBeLessThanOrEqual(1683)
-      separator.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'Home', bubbles: true }))
-      const narrowRefresh = document.createElement('span')
-      main.append(narrowRefresh)
-      narrowRefresh.remove()
-      await act(async () => {
-        await new Promise(resolve => setTimeout(resolve, 0))
-      })
-      expect(document.querySelector('[data-cordisx-manager-pane]')).not.toBeNull()
+      expect(document.querySelector('[data-cordisx-manager-modal="true"]')).not.toBeNull()
+      expect(document.querySelector('[data-cordisx-manager-pane]')).toBeNull()
+      expect(document.querySelector('[data-cordisx-manager-sidebar-resizer]')).toBeNull()
+      expect(document.querySelector('[data-cordisx-manager-titlebar-seat]')).toBeNull()
       expect(navWidth()).toBe(238)
       expect(main.getBoundingClientRect().left).toBe(290.5)
-      expect(titlebar?.getBoundingClientRect().left).toBe(290.5)
-      expect(titlebar?.getBoundingClientRect().right).toBeLessThanOrEqual(1683)
+      await act(async () => document.querySelector<HTMLButtonElement>('[data-cordisx-manager-trigger]')!.click())
+      expect(document.querySelector('[data-cordisx-manager-modal="true"]')).toBeNull()
     } finally {
       await act(async () => dispose?.())
       dom.window.close()

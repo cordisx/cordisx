@@ -65,6 +65,7 @@ export class BrowserPluginManagementBinding implements PluginManagementBinding {
     readonly timer: ReturnType<typeof setTimeout>
   }>()
   private readonly listeners = new Set<(snapshot: PluginManagementSnapshot) => void>()
+  private queryInFlight: Promise<PluginManagementSnapshot> | undefined
   private disposed = false
 
   constructor(private readonly token: string, private readonly profileId: string) {
@@ -72,7 +73,12 @@ export class BrowserPluginManagementBinding implements PluginManagementBinding {
   }
 
   query(): Promise<PluginManagementSnapshot> {
-    return this.send({ kind: 'query' })
+    if (this.queryInFlight !== undefined) return this.queryInFlight
+    const task = this.send<PluginManagementSnapshot>({ kind: 'query' }).finally(() => {
+      if (this.queryInFlight === task) this.queryInFlight = undefined
+    })
+    this.queryInFlight = task
+    return task
   }
 
   subscribe(listener: (snapshot: PluginManagementSnapshot) => void): () => void {

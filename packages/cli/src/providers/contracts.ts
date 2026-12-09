@@ -63,7 +63,25 @@ export interface LocalPlatformRuntimeConfig {
   readonly serviceId?: string
   readonly configPath?: string
 }
-export type CodexProviderConfig = CliProxyProviderConfig | LocalCodexProviderConfig | LocalPlatformRuntimeConfig
+
+export interface NativeCliRuntimeConfig {
+  readonly id: string
+  readonly displayName: string
+  readonly kind: 'native-cli-acp'
+  readonly enabled: true
+  readonly stateDirectory: string
+  readonly runtime: 'claude-code' | 'aiden'
+  readonly serviceId: string
+  readonly serviceLabel: string
+}
+
+export type AnyLocalRuntimeConfig = LocalPlatformRuntimeConfig | NativeCliRuntimeConfig
+
+export type CodexProviderConfig =
+  | CliProxyProviderConfig
+  | LocalCodexProviderConfig
+  | LocalPlatformRuntimeConfig
+  | NativeCliRuntimeConfig
 
 export type ProviderConnectionState = 'idle' | 'starting' | 'ready' | 'draining' | 'unavailable' | 'closed'
 

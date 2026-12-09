@@ -6,10 +6,10 @@ import type {
   CatalogManagementOperation,
   CatalogManagementView,
 } from '../../../../model-catalog-management.js'
+import type { ModelServiceView } from '../../../../model-service-contracts.js'
 import { inferModelBrand } from '../../../../model-selector-branding.js'
 import type { ModelCatalogClient } from '../../../model-catalog-client.js'
 import type { HostModelProvider } from '../../../model-providers.js'
-import { HostBrandIcon } from '../../../host-ui/HostBrandIcon.js'
 import { ModelBrandIcon } from '../../../host-ui/ModelBrandIcon.js'
 import { IconButton } from '../../../host-ui/IconButton.js'
 import { MoreMenu, type MoreMenuItem } from '../../../host-ui/MoreMenu.js'
@@ -18,8 +18,13 @@ import { ModelEditor } from './ModelEditor.js'
 import { ConnectionEditor } from './ConnectionEditor.js'
 import { ScriptEditor } from './ScriptEditor.js'
 import { useProgressiveModelRows } from './model-service-list.js'
-import { ModelStartupIcon } from '../../../model-startup-status.js'
 import type { ModelStartupState } from '../../../model-startup-store.js'
+import {
+  CopyModelIdButton,
+  formatModelCountBadge,
+  ProviderCapabilityPills,
+  ProviderIconBadge,
+} from './UnifiedProviderCards.js'
 
 type Intent = Exclude<CatalogManagementCommand, { operation: 'createConnection' }> extends infer C
   ? C extends CatalogManagementCommand ? Omit<C, 'bindingRef' | 'scopeRevision' | 'expectedRevision'> : never
@@ -45,6 +50,11 @@ export function CatalogBinding(
     view,
     client,
     provider,
+    sharedService,
+    canMutateShared = false,
+    editingLocked = false,
+    onEditShared,
+    onDeleteShared,
     locale,
     query,
     filters,
@@ -59,6 +69,11 @@ export function CatalogBinding(
     readonly view: CatalogManagementView
     readonly client: ModelCatalogClient
     readonly provider?: HostModelProvider | undefined
+    readonly sharedService?: ModelServiceView | undefined
+    readonly canMutateShared?: boolean | undefined
+    readonly editingLocked?: boolean | undefined
+    readonly onEditShared?: (() => void) | undefined
+    readonly onDeleteShared?: (() => void) | undefined
     readonly locale: string
     readonly query: string
     readonly filters: ReadonlySet<CatalogFilter>
@@ -235,46 +250,54 @@ export function CatalogBinding(
   const sameConfirmation = confirmation?.revision === view.revision && confirmation.scope === view.scopeRevision
   const credentialBlocked = confirmation?.intent.operation === 'requestCredentialReplacement'
     && view.supplement.length > 0
+  const displayTitle = sharedService?.displayName ?? provider?.title ?? view.title
+  const idLabel = view.scopeLabel ?? view.providerId
   const bindingIdentity = (
     <>
-      {provider?.startup
-        ? (
-          <ModelStartupIcon entry={provider.startup} state={startupState} locale={locale}>
-            {provider?.selectorBrand
-              ? <ModelBrandIcon brand={provider.selectorBrand} kind="provider" />
-              : <HostBrandIcon icon={provider?.icon ?? 'host:settings'} />}
-          </ModelStartupIcon>
-        )
-        : (
-          <>
-            {provider?.selectorBrand
-              ? <ModelBrandIcon brand={provider.selectorBrand} kind="provider" />
-              : <HostBrandIcon icon={provider?.icon ?? 'host:settings'} />}
-          </>
-        )}
-      <span className="cxms-provider-identity">
-        <strong>{provider?.title ?? view.title}</strong>
-        <code>{view.scopeLabel ?? view.providerId}</code>
+      <ProviderIconBadge
+        providerId={view.providerId}
+        title={displayTitle}
+        baseUrl={sharedService?.baseUrl}
+        selectorBrand={provider?.selectorBrand}
+        icon={provider?.icon}
+        startup={provider?.startup}
+        startupState={startupState}
+        locale={locale}
+      />
+      <span className="cxms-provider-title-block">
+        <span className="cxms-provider-identity">
+          <strong>{displayTitle}</strong>
+          {displayTitle.toLocaleLowerCase() === idLabel.toLocaleLowerCase() ? null : <code>{idLabel}</code>}
+        </span>
+        <ProviderCapabilityPills
+          providerId={view.providerId}
+          sharedService={sharedService}
+          locale={locale}
+        />
       </span>
-      <span className="cxms-model-count">
-        {view.credentialState === 'unset'
-          ? t('catalog.credentialRequired')
-          : rows.length > 0
-          ? `${t('catalog.sourceCount')}: ${view.sourceCount}`
-          : (
-            <span className="cxms-model-empty">
-              <EmptyStateIllustration family="model-services" compact search={query !== ''} />
-              {emptyLabel}
-            </span>
-          )}
+      <span className="cxms-provider-trailing">
+        <span className="cxms-model-count">
+          {view.credentialState === 'unset'
+            ? t('catalog.credentialRequired')
+            : rows.length > 0
+            ? formatModelCountBadge(view.sourceCount, t('catalog.sourceCount'), locale)
+            : (
+              <span className="cxms-model-empty">
+                <EmptyStateIllustration family="model-services" compact search={query !== ''} />
+                {emptyLabel}
+              </span>
+            )}
+        </span>
+        {exportSelection === undefined ? <span className="cxms-disclosure-mark" aria-hidden="true" /> : null}
       </span>
     </>
   )
   return (
     <section
       ref={root}
-      className="cxmc-binding"
+      className="cxmc-binding cxms-card"
       data-binding-ref={view.bindingRef}
+      {...(sharedService === undefined ? {} : { 'data-shared-model-service': sharedService.id })}
       onFocusCapture={event => {
         focused.current = event.target as HTMLElement
       }}
@@ -303,13 +326,38 @@ export function CatalogBinding(
               disabled={!canExpand}
               onClick={() => changeExpanded(!listExpanded)}
             >
-              <span className="cxms-disclosure-mark" aria-hidden="true" />
               {bindingIdentity}
             </button>
           )}
         <div className="cxmc-binding-actions" data-menu-open={actionMenuOpen}>
           {exportSelection ? null : (
             <>
+              {sharedService
+                ? (
+                  <div className="cxms-shared-actions">
+                    <Button
+                      tag="button"
+                      size="small"
+                      variant="text"
+                      aria-label={`${t('catalog.sharedServiceEdit')} ${sharedService.displayName}`}
+                      disabled={!canMutateShared || editingLocked}
+                      onClick={() => onEditShared?.()}
+                    >
+                      {t('catalog.sharedServiceEditShort')}
+                    </Button>
+                    <Button
+                      tag="button"
+                      size="small"
+                      variant="text"
+                      theme="danger"
+                      disabled={!canMutateShared || editingLocked}
+                      onClick={() => onDeleteShared?.()}
+                    >
+                      {t('catalog.sharedServiceDelete')}
+                    </Button>
+                  </div>
+                )
+                : null}
               {view.sourceKind === 'auto' && sourceCapabilities.includes('setAutoPaused')
                 ? (
                   <Switch
@@ -386,6 +434,7 @@ export function CatalogBinding(
       </header>
       <div
         id={`cxmc-binding-${view.bindingRef.replace(/[^a-zA-Z0-9_-]/g, '-')}`}
+        className="cxms-card-body"
         hidden={exportSelection !== undefined || !detailVisible}
       >
         {scriptUnavailable
@@ -497,72 +546,92 @@ export function CatalogBinding(
           aria-label={view.title}
           hidden={!listExpanded}
         >
-          {rows.slice(0, progressive.limit).map(row => (
-            <li key={row.id} data-model-id={row.id} data-present={row.present}>
-              <ModelBrandIcon
-                brand={provider?.models.find(model =>
-                  model.id === row.id
-                )?.selectorBrand ?? inferModelBrand(row.id, row.label)}
-                kind="model"
-              />
-              <div className="cxms-model-identity">
-                <strong>
-                  {provider?.models.find(model =>
-                    model.id === row.id
-                  )?.label ?? row.label}
-                </strong>
-                <small>
-                  {row.provenance.map(source =>
-                    t(
-                      source === 'manual-supplement'
-                        ? 'catalog.supplement'
-                        : source === 'script-supplement'
-                        ? 'catalog.scriptSupplement'
-                        : `catalog.${source}`,
+          {rows.slice(0, progressive.limit).map(row => {
+            const resolvedLabel = provider?.models.find(model => model.id === row.id)?.label ?? row.label
+            const showSlug = resolvedLabel.toLocaleLowerCase() !== row.id.toLocaleLowerCase()
+            const isDefault = provider?.defaultModelId !== undefined && provider.defaultModelId === row.id
+            return (
+              <li key={row.id} data-model-id={row.id} data-present={row.present}>
+                <span className="cxms-model-icon-box" aria-hidden="true">
+                  <ModelBrandIcon
+                    brand={provider?.models.find(model => model.id === row.id)?.selectorBrand
+                      ?? inferModelBrand(row.id, row.label)}
+                    kind="model"
+                  />
+                </span>
+                <div className="cxms-model-identity">
+                  <strong>{resolvedLabel}</strong>
+                  <small>
+                    {row.provenance.map(source =>
+                      t(
+                        source === 'manual-supplement'
+                          ? 'catalog.supplement'
+                          : source === 'script-supplement'
+                          ? 'catalog.scriptSupplement'
+                          : `catalog.${source}`,
+                      )
+                    ).join(' + ')}
+                  </small>
+                  {row.notListed ? <small>{t('catalog.notListed')}</small> : null}
+                </div>
+                <div className="cxmc-row-state">
+                  {showSlug ? <span className="cxms-model-slug">{row.id}</span> : null}
+                  {isDefault
+                    ? (
+                      <span className="cxms-pill" data-tone="accent">
+                        {locale.startsWith('zh') ? '默认' : 'Default'}
+                      </span>
                     )
-                  ).join(' + ')}
-                </small>
-                {row.notListed ? <small>{t('catalog.notListed')}</small> : null}
-              </div>
-              <div className="cxmc-row-state">
-                {row.blocked ? <span>{t('catalog.blocked')}</span> : null}
-                {!row.present ? <span>{t('catalog.removed')}</span> : null}
-                {row.present && !row.selectable && !row.blocked ? <span>{t('catalog.unavailable')}</span> : null}
-              </div>
-              <div className="cxmc-row-actions">
-                {onShare && view.sourceKind !== 'plugin' && view.transferAvailable && row.present
-                    && !row.provenance.some(value => value === 'script' || value === 'script-supplement')
-                  ? (
-                    <MoreMenu
-                      label={`${locale.startsWith('zh') ? '更多' : 'More'}: ${row.label}`}
-                      items={[{
-                        id: 'share-model',
-                        label: locale.startsWith('zh') ? '分享模型配置' : 'Share model configuration',
-                        icon: 'copy',
-                        onSelect: () => void onShare(row.id),
-                      }]}
-                    />
-                  )
-                  : null}
-                <IconButton
-                  tag="button"
-                  icon={row.pinned ? 'favorite-active' : 'favorite'}
-                  label={`${t(row.pinned ? 'catalog.unpin' : 'catalog.pin')}: ${row.id}`}
-                  aria-pressed={row.pinned}
-                  disabled={!preferenceAllowed('setOverlay')}
-                  onClick={() => void run({ operation: 'setOverlay', modelId: row.id, pinned: !row.pinned })}
-                />
-                <IconButton
-                  tag="button"
-                  icon={row.blocked ? 'enable-plugin' : 'disable-plugin'}
-                  label={`${t(row.blocked ? 'catalog.unblock' : 'catalog.block')}: ${row.id}`}
-                  aria-pressed={row.blocked}
-                  disabled={!preferenceAllowed('setOverlay')}
-                  onClick={() => void run({ operation: 'setOverlay', modelId: row.id, blocked: !row.blocked })}
-                />
-              </div>
-            </li>
-          ))}
+                    : null}
+                  {row.pinned
+                    ? (
+                      <span className="cxms-pill" data-tone="source">
+                        {locale.startsWith('zh') ? '已置顶' : 'Pinned'}
+                      </span>
+                    )
+                    : null}
+                  {row.blocked ? <span className="cxms-pill" data-tone="warning">{t('catalog.blocked')}</span> : null}
+                  {!row.present ? <span className="cxms-pill" data-tone="muted">{t('catalog.removed')}</span> : null}
+                  {row.present && !row.selectable && !row.blocked
+                    ? <span className="cxms-pill" data-tone="muted">{t('catalog.unavailable')}</span>
+                    : null}
+                </div>
+                <div className="cxmc-row-actions">
+                  <CopyModelIdButton modelId={row.id} locale={locale} />
+                  {onShare && view.sourceKind !== 'plugin' && view.transferAvailable && row.present
+                      && !row.provenance.some(value => value === 'script' || value === 'script-supplement')
+                    ? (
+                      <MoreMenu
+                        label={`${locale.startsWith('zh') ? '更多' : 'More'}: ${row.label}`}
+                        items={[{
+                          id: 'share-model',
+                          label: locale.startsWith('zh') ? '分享模型配置' : 'Share model configuration',
+                          icon: 'copy',
+                          onSelect: () => void onShare(row.id),
+                        }]}
+                      />
+                    )
+                    : null}
+                  <IconButton
+                    tag="button"
+                    icon={row.pinned ? 'favorite-active' : 'favorite'}
+                    label={`${t(row.pinned ? 'catalog.unpin' : 'catalog.pin')}: ${row.id}`}
+                    aria-pressed={row.pinned}
+                    disabled={!preferenceAllowed('setOverlay')}
+                    onClick={() => void run({ operation: 'setOverlay', modelId: row.id, pinned: !row.pinned })}
+                  />
+                  <IconButton
+                    tag="button"
+                    icon={row.blocked ? 'enable-plugin' : 'disable-plugin'}
+                    label={`${t(row.blocked ? 'catalog.unblock' : 'catalog.block')}: ${row.id}`}
+                    aria-pressed={row.blocked}
+                    disabled={!preferenceAllowed('setOverlay')}
+                    onClick={() => void run({ operation: 'setOverlay', modelId: row.id, blocked: !row.blocked })}
+                  />
+                </div>
+              </li>
+            )
+          })}
           {progressive.sentinel
             ? <li ref={progressive.sentinel} className="cxms-list-sentinel" aria-hidden="true" />
             : null}

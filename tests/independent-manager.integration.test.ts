@@ -1,5 +1,6 @@
-import { lstat, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { execFile } from 'node:child_process'
+import { lstat, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import http from 'node:http'
 import { connect, createServer as createSocketServer } from 'node:net'
 import os from 'node:os'
 import path from 'node:path'
@@ -70,9 +71,53 @@ describe('independent manager production boundaries', () => {
       expect(directives.get('style-src')).toBe("'self'")
       expect(directives.get('style-src-elem')).toBe("'self' 'unsafe-inline'")
       expect(directives.get('script-src')).toBe("'self'")
-      expect(directives.get('frame-ancestors')).toBe("'none'")
+      expect(response.headers.get('x-frame-options')).toBeNull()
+      expect(directives.get('frame-ancestors')).toBe(
+        "'self' app: vscode-webview: file: http://127.0.0.1:* http://localhost:* https://127.0.0.1:* https://localhost:*",
+      )
     } finally {
       await web.close()
+    }
+
+    const publicWeb = await startManagerWeb(
+      {
+        appId: 'codex',
+        profileId: 'fixture',
+        generation: 'generation',
+        isCurrent: async () => true,
+        request: async () => ({ status: 'unavailable' }),
+      } as unknown as Parameters<typeof startManagerWeb>[0],
+      { publicOrigin: 'https://cordisx.example' },
+    )
+    try {
+      const localUrl = new URL(publicWeb.localOrigin)
+      const headers = await new Promise<Record<string, string | string[] | undefined>>((resolve, reject) => {
+        const req = http.request(
+          {
+            hostname: localUrl.hostname,
+            port: localUrl.port,
+            path: '/',
+            method: 'GET',
+            headers: { host: 'cordisx.example' },
+          },
+          res => {
+            res.resume()
+            res.on('end', () => resolve(res.headers))
+          },
+        )
+        req.on('error', reject)
+        req.end()
+      })
+      expect(headers['x-frame-options']).toBe('DENY')
+      const directives = new Map(
+        String(headers['content-security-policy'] ?? '').split(';').map(part => {
+          const [name, ...values] = part.trim().split(/\s+/u)
+          return [name, values.join(' ')]
+        }),
+      )
+      expect(directives.get('frame-ancestors')).toBe("'none'")
+    } finally {
+      await publicWeb.close()
     }
   })
 

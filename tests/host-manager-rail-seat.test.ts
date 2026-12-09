@@ -2,11 +2,43 @@ import { JSDOM } from 'jsdom'
 import { describe, expect, it } from 'vitest'
 import { resolveManagerRailSeat } from '../packages/cli/src/renderer/host-probes.js'
 
-function railDocument(): Document {
+function makeVisible(root: ParentNode): void {
+  for (const element of root.querySelectorAll<HTMLElement>('nav,button')) {
+    element.getClientRects = () => ({ length: 1 }) as DOMRectList
+  }
+}
+
+function railDocument(options: {
+  readonly includeQuota?: boolean
+  readonly includeAvatar?: boolean
+  readonly quotaVariant?: 'zh-ring' | 'en-description' | 'suspense-placeholder'
+} = {}): Document {
+  const includeQuota = options.includeQuota ?? true
+  const includeAvatar = options.includeAvatar ?? true
+  const quotaVariant = options.quotaVariant ?? 'zh-ring'
+  const quotaMarkup = !includeQuota
+    ? ''
+    : quotaVariant === 'zh-ring'
+    ? '<button type="button" aria-label="额度"><svg viewBox="0 0 28 28"><circle cx="14" cy="14" r="11"></circle></svg></button>'
+    : quotaVariant === 'en-description'
+    ? '<button type="button" aria-label="Usage" aria-description="5-hour usage: 18%"></button>'
+    : '<button type="button" aria-hidden="true" disabled tabindex="-1"></button>'
+  const avatarMarkup = includeAvatar
+    ? '<div class="flex w-full"><button type="button" aria-label="账户"><img alt="User avatar" src="data:image/gif;base64,R0lGODlhAQABAAAAACw=" /></button></div>'
+    : ''
+  const footerMarkup = includeQuota || includeAvatar
+    ? `<div class="relative shrink-0 w-9">
+        <div class="flex items-center flex-col gap-2" data-testid="rail-footer-stack">
+          <div class="flex items-center empty:hidden flex-col gap-2" data-testid="rail-usage-stack">${quotaMarkup}</div>
+          ${avatarMarkup}
+        </div>
+      </div>`
+    : ''
+
   const document = new JSDOM(`<!doctype html><body>
-    <nav data-app-navigation-rail="true" aria-label="应用导航">
+    <nav data-app-navigation-rail="true" aria-label="应用导航" class="flex flex-col items-center gap-2">
       <div aria-hidden="true"></div>
-      <div class="flex flex-col gap-2">
+      <div class="flex flex-1 flex-col gap-2" data-testid="rail-top-destinations">
         <div class="flex shrink-0 items-center">
           <button type="button" data-sidebar-destination="builtin:home" aria-current="page">首页</button>
         </div>
@@ -15,152 +47,106 @@ function railDocument(): Document {
         </div>
         <button type="button" data-sidebar-destination="builtin:library">资料库</button>
       </div>
+      ${footerMarkup}
     </nav>
   </body>`).window.document
-  for (const element of document.querySelectorAll('nav,button')) {
-    element.getClientRects = () => ({ length: 1 }) as DOMRectList
-  }
+  makeVisible(document)
   return document
 }
 
-describe('26.924 Manager rail seat', () => {
-  it('inserts after the native Home item and before the next native item without moving either button', () => {
-    const document = railDocument()
-    const home = document.querySelector<HTMLButtonElement>('[data-sidebar-destination="builtin:home"]')!
-    const automations = document.querySelector<HTMLButtonElement>('[data-sidebar-destination="builtin:automations"]')!
-    const seat = resolveManagerRailSeat(document)
-    expect(seat?.homeButton).toBe(home)
-    expect(seat?.before.contains(automations)).toBe(true)
+describe('Bottom-left Manager rail seat above quota (额度)', () => {
+  it.each(['zh-ring', 'en-description', 'suspense-placeholder'] as const)(
+    'inserts in the bottom-left footer immediately above the quota button (%s), not below Home',
+    quotaVariant => {
+      const document = railDocument({ quotaVariant })
+      const home = document.querySelector<HTMLButtonElement>('[data-sidebar-destination="builtin:home"]')!
+      const topDestinations = document.querySelector<HTMLElement>('[data-testid="rail-top-destinations"]')!
+      const usageStack = document.querySelector<HTMLElement>('[data-testid="rail-usage-stack"]')!
+      const quotaButton = usageStack.querySelector<HTMLButtonElement>('button')!
 
-    const managerItem = document.createElement('div')
-    managerItem.setAttribute('data-cordisx-manager-rail-item', 'true')
-    seat!.container.insertBefore(managerItem, seat!.before)
-    expect([...seat!.container.children].slice(0, 3)).toEqual([
-      home.parentElement,
-      managerItem,
-      automations.parentElement,
-    ])
-    expect(home.parentElement?.firstElementChild).toBe(home)
-    expect(automations.parentElement?.firstElementChild).toBe(automations)
-    expect(resolveManagerRailSeat(document)).toEqual(seat)
+      const seat = resolveManagerRailSeat(document)
+      expect(seat).toBeDefined()
+      expect(seat?.anchorKind).toBe('quota')
+      expect(seat?.homeButton).toBe(home)
+      expect(seat?.container).toBe(usageStack)
+      expect(seat?.before).toBe(quotaButton)
 
-    managerItem.remove()
-    expect(resolveManagerRailSeat(document)).toEqual(seat)
-  })
+      const managerItem = document.createElement('div')
+      managerItem.dataset.cordisxManagerRailItem = 'true'
+      seat!.container.insertBefore(managerItem, seat!.before)
 
-  it('rejects duplicate, misplaced, and untagged items between Home and Automations', () => {
-    const document = railDocument()
-    const seat = resolveManagerRailSeat(document)!
-    const managerItem = document.createElement('div')
-    managerItem.setAttribute('data-cordisx-manager-rail-item', 'true')
-    seat.container.insertBefore(managerItem, seat.before)
+      expect([...usageStack.children]).toEqual([managerItem, quotaButton])
+      expect(topDestinations.contains(managerItem)).toBe(false)
+      expect(resolveManagerRailSeat(document)).toEqual(seat)
 
-    const duplicate = managerItem.cloneNode(true)
-    managerItem.after(duplicate)
-    expect(resolveManagerRailSeat(document)).toBeUndefined()
-    duplicate.remove()
+      managerItem.remove()
+      expect(resolveManagerRailSeat(document)).toEqual(seat)
+    },
+  )
 
-    managerItem.removeAttribute('data-cordisx-manager-rail-item')
-    expect(resolveManagerRailSeat(document)).toBeUndefined()
-    managerItem.setAttribute('data-cordisx-manager-rail-item', 'true')
-    seat.before.after(managerItem)
-    expect(resolveManagerRailSeat(document)).toBeUndefined()
-  })
+  it('anchors above the user avatar footer button before quota renders, then migrates cleanly above quota', () => {
+    const document = railDocument({ includeQuota: false, includeAvatar: true })
+    const footerStack = document.querySelector<HTMLElement>('[data-testid="rail-footer-stack"]')!
+    const usageStack = document.querySelector<HTMLElement>('[data-testid="rail-usage-stack"]')!
+    const avatarButton = footerStack.querySelector<HTMLButtonElement>('button[aria-label="账户"]')!
 
-  it.each([false, true])('preserves 26.928 direct native buttons with Space enabled: %s', withSpace => {
-    const document = railDocument()
-    const home = document.querySelector<HTMLButtonElement>('[data-sidebar-destination="builtin:home"]')!
-    const automations = document.querySelector<HTMLButtonElement>('[data-sidebar-destination="builtin:automations"]')!
-    automations.parentElement!.replaceWith(automations)
-    const space = document.createElement('button')
-    space.dataset.sidebarDestination = 'builtin:space'
-    space.getClientRects = () => ({ length: 1 }) as DOMRectList
-    if (withSpace) automations.before(space)
+    const initialSeat = resolveManagerRailSeat(document)
+    expect(initialSeat?.anchorKind).toBe('footer')
+    expect(initialSeat?.container).toBe(footerStack)
+    expect(initialSeat?.before).toBe(avatarButton.parentElement)
 
-    const seat = resolveManagerRailSeat(document)!
-    expect(seat.homeButton).toBe(home)
-    expect(seat.before).toBe(withSpace ? space : automations)
-    const nativeItems = [...seat.container.children]
     const managerItem = document.createElement('div')
     managerItem.dataset.cordisxManagerRailItem = 'true'
-    seat.container.insertBefore(managerItem, seat.before)
-    expect(resolveManagerRailSeat(document)).toEqual(seat)
-    expect([...seat.container.children].filter(item => item !== managerItem)).toEqual(nativeItems)
-    managerItem.remove()
-    expect(resolveManagerRailSeat(document)).toEqual(seat)
+    initialSeat!.container.insertBefore(managerItem, initialSeat!.before)
+    expect(managerItem.nextElementSibling).toBe(avatarButton.parentElement)
 
-    if (withSpace) {
-      space.getClientRects = () => ({ length: 0 }) as DOMRectList
-      expect(resolveManagerRailSeat(document)).toBeUndefined()
-      space.getClientRects = () => ({ length: 1 }) as DOMRectList
-      const duplicate = space.cloneNode(true)
-      automations.after(duplicate)
-      expect(resolveManagerRailSeat(document)).toBeUndefined()
-      duplicate.remove()
-      automations.after(space)
-      expect(resolveManagerRailSeat(document)).toBeUndefined()
-    }
+    // Simulate async AmbientUsageRailMenu mount for the 额度 ring
+    usageStack.innerHTML = '<button type="button" aria-label="额度"><svg viewBox="0 0 28 28"></svg></button>'
+    makeVisible(usageStack)
+    const quotaButton = usageStack.querySelector<HTMLButtonElement>('button')!
+
+    const upgradedSeat = resolveManagerRailSeat(document)
+    expect(upgradedSeat?.anchorKind).toBe('quota')
+    expect(upgradedSeat?.container).toBe(usageStack)
+    expect(upgradedSeat?.before).toBe(quotaButton)
+
+    upgradedSeat!.container.insertBefore(managerItem, upgradedSeat!.before)
+    expect(document.querySelectorAll('[data-cordisx-manager-rail-item]')).toHaveLength(1)
+    expect([...usageStack.children]).toEqual([managerItem, quotaButton])
   })
 
-  it('fails closed when the rail or its native anchors are ambiguous', () => {
+  it('falls back to the bottom tail of the navigation rail when no footer buttons exist yet', () => {
+    const document = railDocument({ includeQuota: false, includeAvatar: false })
+    const rail = document.querySelector<HTMLElement>('nav[data-app-navigation-rail="true"]')!
+    const seat = resolveManagerRailSeat(document)
+    expect(seat?.anchorKind).toBe('rail-tail')
+    expect(seat?.container).toBe(rail)
+    expect(seat?.before).toBeNull()
+  })
+
+  it('fails closed when the rail, Home button, or quota anchor is duplicated or hidden', () => {
     const document = railDocument()
     const rail = document.querySelector('nav')!
     rail.after(rail.cloneNode(true))
     expect(resolveManagerRailSeat(document)).toBeUndefined()
     rail.nextElementSibling?.remove()
 
-    const duplicateHome = document.querySelector<HTMLButtonElement>('[data-sidebar-destination="builtin:home"]')!
-      .cloneNode(true)
+    const home = document.querySelector<HTMLButtonElement>('[data-sidebar-destination="builtin:home"]')!
+    const duplicateHome = home.cloneNode(true) as HTMLButtonElement
+    duplicateHome.getClientRects = home.getClientRects
     rail.append(duplicateHome)
     expect(resolveManagerRailSeat(document)).toBeUndefined()
-  })
+    duplicateHome.remove()
 
-  it.each([false, true])('preserves 26.1111 Images before Scheduled with Space enabled: %s', withSpace => {
-    const document = railDocument()
-    const automations = document.querySelector<HTMLButtonElement>('[data-sidebar-destination="builtin:automations"]')!
-    automations.parentElement!.replaceWith(automations)
-    const image = document.createElement('button')
-    image.dataset.sidebarDestination = 'builtin:images'
-    image.getClientRects = () => ({ length: 1 }) as DOMRectList
-    automations.before(image)
-    const space = image.cloneNode() as HTMLButtonElement
-    space.dataset.sidebarDestination = 'builtin:space'
-    space.getClientRects = image.getClientRects
-    if (withSpace) automations.before(space)
-    const seat = resolveManagerRailSeat(document)!
-    expect(seat.before).toBe(image)
-    const nativeItems = [...seat.container.children]
-    const manager = document.createElement('div')
-    manager.dataset.cordisxManagerRailItem = 'true'
-    seat.container.insertBefore(manager, image)
-    expect(resolveManagerRailSeat(document)).toEqual(seat)
-    expect([...seat.container.children].filter(item => item !== manager)).toEqual(nativeItems)
-    manager.remove()
-    image.getClientRects = () => ({ length: 0 }) as DOMRectList
+    home.getClientRects = () => ({ length: 0 }) as DOMRectList
     expect(resolveManagerRailSeat(document)).toBeUndefined()
-    image.getClientRects = () => ({ length: 1 }) as DOMRectList
-    const duplicate = image.cloneNode() as HTMLButtonElement
-    duplicate.getClientRects = image.getClientRects
-    image.after(duplicate)
-    expect(resolveManagerRailSeat(document)).toBeUndefined()
-    duplicate.remove()
-    automations.after(image)
-    expect(resolveManagerRailSeat(document)).toBeUndefined()
-  })
+    home.getClientRects = () => ({ length: 1 }) as DOMRectList
 
-  it('rejects a changed order, hidden anchor, or legacy text-only rail', () => {
-    const document = railDocument()
-    const home = document.querySelector<HTMLButtonElement>('[data-sidebar-destination="builtin:home"]')!
-    const automations = document.querySelector<HTMLButtonElement>('[data-sidebar-destination="builtin:automations"]')!
-    const library = document.querySelector<HTMLButtonElement>('[data-sidebar-destination="builtin:library"]')!
-
-    automations.parentElement!.before(library)
-    expect(resolveManagerRailSeat(document)).toBeUndefined()
-    home.parentElement!.after(automations.parentElement!)
-    automations.getClientRects = () => ({ length: 0 }) as DOMRectList
-    expect(resolveManagerRailSeat(document)).toBeUndefined()
-    automations.getClientRects = () => ({ length: 1 }) as DOMRectList
-    home.removeAttribute('data-sidebar-destination')
+    const usageStack = document.querySelector<HTMLElement>('[data-testid="rail-usage-stack"]')!
+    const quota = usageStack.querySelector<HTMLButtonElement>('button')!
+    const duplicateQuota = quota.cloneNode(true) as HTMLButtonElement
+    duplicateQuota.getClientRects = quota.getClientRects
+    usageStack.append(duplicateQuota)
     expect(resolveManagerRailSeat(document)).toBeUndefined()
   })
 })
