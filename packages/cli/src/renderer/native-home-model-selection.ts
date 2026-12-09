@@ -40,13 +40,14 @@ export function validateOwnedNextSend(
   composer: HTMLElement | undefined,
   channel: NativeProviderSelectionCommandChannel,
   reasoning: CatalogReasoningLookup,
+  effective?: NativeProviderSelection,
 ): Promise<boolean> {
   const owner = composer ?? trigger?.closest<HTMLElement>('[data-codex-composer-root]')
   const readControl = control ?? (owner?.isConnected && trigger?.isConnected && owner.contains(trigger)
       && nativeModelProviderInteractionAllowed(trigger, { allowSubmitInertComposer: true })
     ? locateNativeModelSelectionControl(trigger)
     : undefined)
-  return validateNextSendSelection(selection, readControl, channel, reasoning)
+  return validateNextSendSelection(selection, readControl, channel, reasoning, effective)
 }
 
 /** An absent native option is not permission to invent or rename a service model. */

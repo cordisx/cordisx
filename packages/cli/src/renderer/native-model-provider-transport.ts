@@ -1,6 +1,10 @@
 import { nativeMainDocumentUrl } from '../native-main-document.js'
 import { nativeSubmissionScope } from './native-submission-scope.js'
-import { assertNativeHomeDraftSynchronization, nativeModelDraftSelection } from './native-home-model-selection.js'
+import {
+  assertNativeHomeDraftSynchronization,
+  nativeModelDraftSelection,
+  validateOwnedNextSend,
+} from './native-home-model-selection.js'
 import { createNativeLogicalNavigation, nativeLogicalComposerConnected } from './native-logical-source-navigation.js'
 import { nativeModelProviderPage, nativeModelProviderScope, readNativeEditTurn } from './native-model-provider-page.js'
 import { nativeComposerSelectionProjection } from './native-composer-selection-projection.js'
@@ -32,7 +36,7 @@ import {
 } from './native-provider-selection-client.js'
 import { type NativeMcpBridge, NativeMcpRequestClient } from './native-mcp-request-client.js'
 import { type CatalogReasoningLookup, ComposerModelReasoning, PendingModelReasoning } from './native-model-reasoning.js'
-import { stageEffortNextSend, validateNextSendSelection } from './native-next-send-selection.js'
+import { stageEffortNextSend } from './native-next-send-selection.js'
 import { isModelReasoningEffort } from '../model-reasoning-capabilities.js'
 import { NativeModelSelectionSynchronizer, synchronizeComposerModel } from './native-model-selection-synchronizer.js'
 import { nativeProviderSelectionAuthority } from './native-provider-selection-authority.js'
@@ -239,9 +243,11 @@ export class CodexDesktopNativeModelProviderTransport implements ProviderSelecti
         return isModelReasoningEffort(effort) ? effort : undefined
       },
       selection =>
-        validateNextSendSelection(
+        validateOwnedNextSend(
           selection,
           this.modelControl(),
+          this.visibleTrigger,
+          this.composer,
           commandChannel,
           this.catalogReasoning,
           this.state.modelProvider && this.state.model

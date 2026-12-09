@@ -36,6 +36,7 @@ import {
 } from './native-model-provider-state.js'
 import type { NativeSubmissionScope } from './native-provider-selection-contracts.js'
 import { isModelReasoningEffort } from '../model-reasoning-capabilities.js'
+import { nativeProviderModelList } from './native-home-model-selection.js'
 
 interface RefreshLifecycleOwner {
   readonly document: Document
@@ -420,8 +421,11 @@ export class NativeComposerRefreshLifecycle {
       refreshNativeComposerModels(
         nativeModelSource,
         catalogIdentity,
-        string(config.model_provider) ?? 'openai',
-        params => requestClient.request('model/list', params),
+        provider ?? string(config.model_provider) ?? 'openai',
+        nativeProviderModelList(
+          provider ?? string(config.model_provider) ?? 'openai',
+          params => requestClient.request('model/list', params),
+        ),
         () => this.owner.isCurrent(navigation, threadId) && this.owner.catalogIdentity() === catalogIdentity,
         () => this.owner.republishState(),
       )
