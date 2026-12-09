@@ -21,8 +21,10 @@ import {
   collectDomSelectionRects,
   currentReplacementElements,
   hitTestInlineReplacement,
+  installCspSafeOutputInnerHtml,
   resolveDomCaretPosition,
   resolveDomPointerOffset,
+  syncInlineReplacementStyles,
 } from './markdown-editor-inline-dom.js'
 
 export interface MarkdownEditorInlinePluginCallbacks {
@@ -639,6 +641,7 @@ export function createMarkdownEditorInlinePlugin(
       }
 
       const render = () => {
+        syncInlineReplacementStyles(output)
         const active = hasActiveReplacement()
         target.classList.toggle('shikitor--inline-replacement-active', active)
         if (hoveredId !== undefined && (!active || !output.contains(hoveredElement ?? null))) {
@@ -659,9 +662,22 @@ export function createMarkdownEditorInlinePlugin(
         })
       }
 
+      const disposeSafeInnerHtml = installCspSafeOutputInnerHtml(output, scheduleRender)
+      syncInlineReplacementStyles(output)
+
       const Observer = view?.MutationObserver
-      const observer = Observer === undefined ? undefined : new Observer(scheduleRender)
-      observer?.observe(output, { childList: true, subtree: true })
+      const observer = Observer === undefined
+        ? undefined
+        : new Observer(() => {
+          syncInlineReplacementStyles(output)
+          scheduleRender()
+        })
+      observer?.observe(output, {
+        childList: true,
+        subtree: true,
+        attributes: true,
+        attributeFilter: ['data-cx-inline-width', 'data-cx-inline-height'],
+      })
 
       pointerTarget.addEventListener('pointerdown', onPointerDown, true)
       pointerTarget.addEventListener('pointermove', onPointerMove, true)
@@ -686,6 +702,7 @@ export function createMarkdownEditorInlinePlugin(
           shikitor._getCursorAbsolutePosition = previousCursorPosition
         }
         clearHover(true)
+        disposeSafeInnerHtml()
         observer?.disconnect()
         if (renderFrame !== undefined) view?.cancelAnimationFrame(renderFrame)
         if (normalizationFrame !== undefined) view?.cancelAnimationFrame(normalizationFrame)

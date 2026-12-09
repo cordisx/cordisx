@@ -206,7 +206,7 @@
   color: transparent;
   overflow: hidden;
   white-space: nowrap;
-  vertical-align: -0.34em;
+  vertical-align: -0.38em;
   box-sizing: border-box;
 }
 .cxr-markdown-editor > .shikitor--attached .shikitor-inline-replacement > * {
@@ -214,28 +214,28 @@
 }
 .cxr-markdown-editor > .shikitor--attached .cxr-md-inline-pill {
   box-sizing: border-box;
-  vertical-align: -0.34em;
+  vertical-align: -0.38em;
 }
 .cxr-md-inline-pill::before {
   content: attr(data-cx-inline-text);
   position: absolute;
-  inset: 1px 1px;
+  inset: 0 1px;
   box-sizing: border-box;
   display: block;
   align-content: center;
-  padding: 0 8px;
-  border-radius: 5px;
+  padding-inline: 8px;
+  border-radius: 6px;
   border: 1px solid
-    color-mix(in srgb, var(--cx-border, currentColor) 82%, transparent);
+    color-mix(in srgb, var(--cx-border, currentColor) 88%, transparent);
   background: color-mix(
     in srgb,
-    var(--cx-surface-raised, var(--cx-text, currentColor)) 12%,
-    transparent
+    var(--cx-text, currentColor) 7%,
+    var(--cx-surface-raised, transparent)
   );
   color: var(--cx-text, currentColor);
-  font-size: 0.86em;
+  font-size: 0.875em;
   font-weight: 500;
-  line-height: 1.15;
+  line-height: 1.2;
   letter-spacing: 0;
   white-space: nowrap;
   overflow: hidden;
@@ -245,15 +245,19 @@
 .cxr-md-inline-pill[data-cx-inline-tone="accent"]::before {
   border-color: color-mix(
     in srgb,
-    var(--cx-primary, #3b82f6) 42%,
+    var(--cx-primary, #3b82f6) 36%,
     var(--cx-border, transparent)
   );
-  background: color-mix(in srgb, var(--cx-primary, #3b82f6) 14%, transparent);
+  background: color-mix(
+    in srgb,
+    var(--cx-primary, #3b82f6) 13%,
+    var(--cx-surface-raised, transparent)
+  );
 }
 .cxr-md-inline-pill[data-cx-inline-tone="quote"]::before {
   border-color: color-mix(
     in srgb,
-    var(--cx-primary, #3b82f6) 30%,
+    var(--cx-primary, #3b82f6) 24%,
     var(--cx-border, currentColor)
   );
   background: color-mix(
@@ -265,29 +269,31 @@
 .cxr-md-inline-pill[data-cx-inline-hover="true"]::before {
   border-color: color-mix(
     in srgb,
-    var(--cx-primary, #3b82f6) 55%,
+    var(--cx-primary, #3b82f6) 44%,
     var(--cx-border, currentColor)
   );
   background: color-mix(
     in srgb,
-    var(--cx-primary, #3b82f6) 17%,
+    var(--cx-primary, #3b82f6) 16%,
     var(--cx-surface-raised, transparent)
   );
 }
 .cxr-md-inline-pill[data-cx-inline-removable="true"]::before {
-  padding-inline-end: 22px;
+  padding-inline-start: 8px;
+  padding-inline-end: 24px;
 }
 .cxr-md-inline-pill[data-cx-inline-removable="true"]::after {
   content: "\00d7";
   position: absolute;
-  top: 2px;
-  right: 3px;
-  bottom: 2px;
+  top: 50%;
+  right: 4px;
   width: 16px;
+  height: 16px;
+  transform: translateY(-50%);
   display: flex;
   align-items: center;
   justify-content: center;
-  border-radius: 4px;
+  border-radius: 999px;
   color: var(--cx-muted, currentColor);
   font-size: 0.92em;
   font-weight: 500;

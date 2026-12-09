@@ -1,8 +1,156 @@
 import type { Shikitor } from '@shikitor/core'
 import type { AtomicReplacementRange, CollapsedReplacementRange } from '@shikitor/core/plugins/inline-replacements'
 import type { MarkdownEditorInlineReplacementRect } from '../../ui.js'
+import { sanitizeInlineCssLength } from './markdown-editor-inline-replacements.js'
 
-export const REMOVE_ZONE_WIDTH_PX = 20
+export const REMOVE_ZONE_WIDTH_PX = 22
+
+const SAFE_CSS_PROPERTY_PATTERN = /^(?:--[a-zA-Z0-9_-]+|[a-zA-Z-]+)$/
+const UNSAFE_CSS_VALUE_PATTERN = /(?:url\s*\(|expression\s*\()/i
+
+function splitCssDeclarations(rawStyle: string): string[] {
+  const declarations: string[] = []
+  let current = ''
+  let quote: '"' | "'" | undefined
+  let parenDepth = 0
+  for (let index = 0; index < rawStyle.length; index++) {
+    const ch = rawStyle[index]!
+    if (quote !== undefined) {
+      current += ch
+      if (ch === '\\' && index + 1 < rawStyle.length) {
+        current += rawStyle[++index]!
+      } else if (ch === quote) {
+        quote = undefined
+      }
+      continue
+    }
+    if (ch === '"' || ch === "'") {
+      quote = ch
+      current += ch
+      continue
+    }
+    if (ch === '(') {
+      parenDepth++
+      current += ch
+      continue
+    }
+    if (ch === ')') {
+      parenDepth = Math.max(0, parenDepth - 1)
+      current += ch
+      continue
+    }
+    if (ch === ';' && parenDepth === 0) {
+      if (current.trim().length > 0) declarations.push(current)
+      current = ''
+      continue
+    }
+    current += ch
+  }
+  if (current.trim().length > 0) declarations.push(current)
+  return declarations
+}
+
+/**
+ * Applies CSS declarations through the CSSOM (`style.setProperty`), which is
+ * permitted under strict `style-src 'self'` CSP without `'unsafe-inline'`.
+ */
+export function applyStyleDeclarationsViaCssom(element: HTMLElement, rawStyle: string): void {
+  for (const declaration of splitCssDeclarations(rawStyle)) {
+    const colon = declaration.indexOf(':')
+    if (colon <= 0) continue
+    const property = declaration.slice(0, colon).trim()
+    let value = declaration.slice(colon + 1).trim()
+    if (!SAFE_CSS_PROPERTY_PATTERN.test(property) || value.length === 0 || UNSAFE_CSS_VALUE_PATTERN.test(value)) {
+      continue
+    }
+    let priority = ''
+    if (/\s*!important$/i.test(value)) {
+      priority = 'important'
+      value = value.replace(/\s*!important$/i, '').trim()
+    }
+    if (value.length === 0) continue
+    element.style.setProperty(property, value, priority)
+  }
+}
+
+/**
+ * Syncs `data-cx-inline-width` and `data-cx-inline-height` attributes onto
+ * `--shikitor-inline-replacement-size` and `--shikitor-inline-replacement-block-size`
+ * via JS CSSOM so inline replacement pills keep their measured dimensions under
+ * strict `style-src 'self'` CSP.
+ */
+export function syncInlineReplacementStyles(output: HTMLElement): void {
+  for (const element of output.querySelectorAll<HTMLElement>('[data-shikitor-inline-replacement]')) {
+    const width = sanitizeInlineCssLength(element.dataset.cxInlineWidth)
+    if (width !== undefined && element.style.getPropertyValue('--shikitor-inline-replacement-size').trim() !== width) {
+      element.style.setProperty('--shikitor-inline-replacement-size', width)
+    }
+    const height = sanitizeInlineCssLength(element.dataset.cxInlineHeight)
+    if (
+      height !== undefined
+      && element.style.getPropertyValue('--shikitor-inline-replacement-block-size').trim() !== height
+    ) {
+      element.style.setProperty('--shikitor-inline-replacement-block-size', height)
+    }
+  }
+}
+
+/**
+ * Intercepts `output.innerHTML = html` from `@shikitor/core`'s HTML render mode
+ * so Shiki/Shikitor `style="..."` attributes are stripped inside an inert
+ * `DOMParser` document before insertion and re-applied via CSSOM. This keeps
+ * syntax highlighting and inline replacement sizing intact with zero
+ * `style-src-attr` CSP violations.
+ */
+export function installCspSafeOutputInnerHtml(output: HTMLElement, onCommit?: () => void): () => void {
+  const doc = output.ownerDocument
+  const view = doc.defaultView
+  if (view === null || typeof view.DOMParser !== 'function') return () => {}
+  const protoDescriptor = Object.getOwnPropertyDescriptor(view.Element.prototype, 'innerHTML')
+  if (protoDescriptor?.get === undefined || protoDescriptor.set === undefined) return () => {}
+  const nativeGet = protoDescriptor.get
+  const nativeSet = protoDescriptor.set
+  Object.defineProperty(output, 'innerHTML', {
+    configurable: true,
+    enumerable: protoDescriptor.enumerable ?? true,
+    get() {
+      return nativeGet.call(this) as string
+    },
+    set(value: string) {
+      const html = String(value ?? '')
+      if (html.length === 0) {
+        output.replaceChildren()
+        onCommit?.()
+        return
+      }
+      if (!html.includes('style=')) {
+        nativeSet.call(this, html)
+        syncInlineReplacementStyles(output)
+        onCommit?.()
+        return
+      }
+      const parsed = new view.DOMParser().parseFromString(html, 'text/html')
+      const styled: Array<{ readonly element: HTMLElement; readonly rawStyle: string }> = []
+      for (const node of parsed.body.querySelectorAll<HTMLElement>('[style]')) {
+        const rawStyle = node.getAttribute('style')
+        node.removeAttribute('style')
+        if (rawStyle !== null && rawStyle.trim().length > 0) {
+          styled.push({ element: node, rawStyle })
+        }
+      }
+      const nodes = [...parsed.body.childNodes].map(child => doc.adoptNode(child))
+      output.replaceChildren(...nodes)
+      for (const { element, rawStyle } of styled) {
+        applyStyleDeclarationsViaCssom(element, rawStyle)
+      }
+      syncInlineReplacementStyles(output)
+      onCommit?.()
+    },
+  })
+  return () => {
+    delete (output as { innerHTML?: string }).innerHTML
+  }
+}
 
 export interface InlineReplacementHit {
   readonly element: HTMLElement

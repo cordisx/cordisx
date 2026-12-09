@@ -30,9 +30,9 @@ const PILL_HORIZONTAL_PADDING_PX = 16
 const PILL_BORDER_PX = 2
 const PILL_OUTER_INSET_PX = 2
 const PILL_REMOVE_SLOT_PX = 18
-const PILL_SAFETY_BUFFER_PX = 4
-const PILL_FONT_SCALE = 0.86
-const DEFAULT_BLOCK_SIZE = '1.45em'
+const PILL_SAFETY_BUFFER_PX = 6
+const PILL_FONT_SCALE = 0.875
+const DEFAULT_BLOCK_SIZE = '1.55em'
 const DEFAULT_FONT_SIZE_PX = 14
 const DEFAULT_FONT_FAMILY = 'system-ui, -apple-system, sans-serif'
 const DEFAULT_FONT_WEIGHT = '500'
@@ -44,7 +44,7 @@ const MAX_TITLE_LENGTH = 512
 const CONTROL_AND_BIDI_PATTERN = /[\u0000-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/g
 const CSS_LENGTH_PATTERN = /^(\d+(?:\.\d+)?)(px|em|rem|ch|%)$/
 const WIDE_CHAR_PATTERN =
-  /[\u1100-\u11ff\u2e80-\u9fff\uac00-\ud7af\uf900-\ufaff\ufe10-\ufe6f\uff00-\uff60\uffe0-\uffe6]/
+  /[\u1100-\u11ff\u275d-\u2760\u2e80-\u9fff\uac00-\ud7af\uf900-\ufaff\ufe10-\ufe6f\uff00-\uff60\uffe0-\uffe6]/
 const WIDE_ASCII_PATTERN = /[MWQG@#%&]/
 const NARROW_ASCII_PATTERN = /[il1|!.,;:'"`()[\]{} ]/
 
@@ -234,6 +234,8 @@ export function toShikitorInlineReplacements(
       'data-cx-inline-tone': item.tone,
       'data-cx-inline-label': item.label,
       'data-cx-inline-text': item.displayText,
+      'data-cx-inline-width': item.inlineSize,
+      'data-cx-inline-height': item.blockSize,
     }
     if (item.prefix.length > 0) properties['data-cx-inline-prefix'] = item.prefix
     if (item.removable) properties['data-cx-inline-removable'] = 'true'

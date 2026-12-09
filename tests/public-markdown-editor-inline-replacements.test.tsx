@@ -6,6 +6,11 @@ import type { MarkdownEditorInlineReplacement, MarkdownEditorProps } from '../pa
 import { PublicMarkdownEditor } from '../packages/cli/src/renderer/host-ui/PublicMarkdownEditor.js'
 import { createMarkdownEditorInlinePlugin } from '../packages/cli/src/renderer/host-ui/markdown-editor-inline-plugin.js'
 import {
+  applyStyleDeclarationsViaCssom,
+  installCspSafeOutputInnerHtml,
+  syncInlineReplacementStyles,
+} from '../packages/cli/src/renderer/host-ui/markdown-editor-inline-dom.js'
+import {
   computeInlineReplacementWidthPx,
   sanitizeInlineCssLength,
   sanitizeInlineReplacements,
@@ -181,7 +186,7 @@ describe('inline replacement sanitization and sizing', () => {
       title: 'Quote A',
       tone: 'neutral',
       interaction: 'atomic',
-      blockSize: '1.45em',
+      blockSize: '1.55em',
       removable: false,
     })
     expect(sanitized[0]?.inlineSize).toMatch(/^\d+px$/)
@@ -194,6 +199,8 @@ describe('inline replacement sanitization and sizing', () => {
       'data-cx-inline-label': '<b>Second</b>',
       'data-cx-inline-prefix': '❝',
       'data-cx-inline-text': '❝ <b>Second</b>',
+      'data-cx-inline-width': sanitized[1]?.inlineSize,
+      'data-cx-inline-height': '1.55em',
       'data-cx-inline-removable': 'true',
     })
   })
@@ -279,6 +286,8 @@ describe('markdown editor inline-replacement plugin (attached mode)', () => {
     pill.dataset.shikitorSourceText = value.slice(pillRange.start, pillRange.end)
     pill.dataset.cxInlineId = 'q-1'
     pill.dataset.cxInlineRemovable = 'true'
+    pill.dataset.cxInlineWidth = '186px'
+    pill.dataset.cxInlineHeight = '1.55em'
     pill.textContent = value.slice(pillRange.start, pillRange.end)
     pill.getBoundingClientRect = () =>
       ({ left: 40, top: 6, right: 160, bottom: 26, width: 120, height: 20, x: 40, y: 6, toJSON: () => ({}) }) as DOMRect
@@ -412,5 +421,52 @@ describe('markdown editor inline-replacement plugin (attached mode)', () => {
     harness.input.dispatchEvent(createPointerEvent(harness.view, 'pointerleave'))
     expect(harness.callbacks.onHover).toHaveBeenLastCalledWith(undefined)
     harness.dispose()
+  })
+
+  it('syncs data-cx-inline-width/height to CSS custom properties via CSSOM on mount and mutation', async () => {
+    const value = '前文 [[q:1]] 后文'
+    const harness = createAttachedHarness(value, { start: 3, end: 10 })
+    expect(harness.pill.style.getPropertyValue('--shikitor-inline-replacement-size')).toBe('186px')
+    expect(harness.pill.style.getPropertyValue('--shikitor-inline-replacement-block-size')).toBe('1.55em')
+
+    harness.pill.dataset.cxInlineWidth = '214px'
+    harness.pill.dataset.cxInlineHeight = '22px'
+    await new Promise(resolve => harness.view.setTimeout(resolve, 10))
+    expect(harness.pill.style.getPropertyValue('--shikitor-inline-replacement-size')).toBe('214px')
+    expect(harness.pill.style.getPropertyValue('--shikitor-inline-replacement-block-size')).toBe('22px')
+
+    // Rejects invalid CSS lengths in data attributes.
+    harness.pill.dataset.cxInlineWidth = '120px; background: url(https://evil.invalid)'
+    syncInlineReplacementStyles(harness.pill.parentElement!)
+    expect(harness.pill.style.getPropertyValue('--shikitor-inline-replacement-size')).toBe('214px')
+    harness.dispose()
+  })
+
+  it('commits output.innerHTML through CSSOM without injecting raw style attributes and filters unsafe values', () => {
+    const view = setupDom()
+    const output = view.document.createElement('div')
+    view.document.body.append(output)
+    const onCommit = vi.fn()
+    const dispose = installCspSafeOutputInnerHtml(output, onCommit)
+
+    output.innerHTML =
+      '<pre class="shiki" style="background-color:#24292e;color:#e1e4e8"><code><span class="line shikitor-output-line" data-line="1"><span class="shikitor-output-token" style="color:#79b8ff;background-image:url(https://evil.invalid)">前文 </span><span class="cxr-md-inline-pill shikitor-inline-replacement" data-shikitor-inline-replacement="0" data-cx-inline-width="196px" data-cx-inline-height="1.55em" style="--shikitor-inline-replacement-size:196px;--shikitor-inline-replacement-block-size:1.55em">[[q:1]]</span></span></code></pre>'
+
+    expect(onCommit).toHaveBeenCalledTimes(1)
+    const token = output.querySelector<HTMLElement>('.shikitor-output-token')!
+    const pill = output.querySelector<HTMLElement>('.shikitor-inline-replacement')!
+    expect(token.style.getPropertyValue('color')).toBe('rgb(121, 184, 255)')
+    expect(token.style.getPropertyValue('background-image')).toBe('')
+    expect(pill.style.getPropertyValue('--shikitor-inline-replacement-size')).toBe('196px')
+    expect(pill.style.getPropertyValue('--shikitor-inline-replacement-block-size')).toBe('1.55em')
+
+    const extra = view.document.createElement('span')
+    applyStyleDeclarationsViaCssom(extra, 'color: #fff; --cx-ok: 12px; background: expression(alert(1))')
+    expect(extra.style.getPropertyValue('color')).toBe('rgb(255, 255, 255)')
+    expect(extra.style.getPropertyValue('--cx-ok')).toBe('12px')
+    expect(extra.style.getPropertyValue('background')).toBe('')
+
+    dispose()
+    expect(Object.prototype.hasOwnProperty.call(output, 'innerHTML')).toBe(false)
   })
 })
