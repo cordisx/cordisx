@@ -19,6 +19,9 @@ export function buildAgyInjectedRendererScript(input: {
 
   return `(() => {
   'use strict';
+  // Page.addScriptToEvaluateOnNewDocument also runs in subframes (including the embedded
+  // Web Manager); only the owned Hub top-level document hosts the CordisX dock.
+  if (window.top !== window) return { ok: false, reason: 'subframe' };
   const INIT = ${payload};
   const existing = window.__cordisxAgyDesktop;
   if (existing && typeof existing.updateState === 'function') {

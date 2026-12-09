@@ -100,9 +100,9 @@ describe('AGY Electron CDP Injection (Headless Chrome Hub Fixture)', () => {
         res.end(
           `<!doctype html><meta charset="utf-8"><title>CordisX Manager Live</title>`
             + `<div id="cordisx-web-ready" data-route="${req.url ?? '/'}">CordisX Web Manager Embedded OK</div>`
-            + `<script>window.parent.postMessage({ type: 'cordisx-test-iframe-ready', text: 'CordisX Web Manager Embedded OK', route: ${
+            + `<script>window.addEventListener('load', () => setTimeout(() => window.parent.postMessage({ type: 'cordisx-test-iframe-ready', text: 'CordisX Web Manager Embedded OK', dockCount: document.querySelectorAll('[data-cordisx-agy-dock]').length, route: ${
               JSON.stringify(req.url ?? '/')
-            } }, '*');</script>`,
+            } }, '*'), 300));</script>`,
         )
       })
       await new Promise<void>(resolve => managerServer.listen(0, '127.0.0.1', resolve))
@@ -326,6 +326,8 @@ describe('AGY Electron CDP Injection (Headless Chrome Hub Fixture)', () => {
       expect(iframeReady).toMatchObject({
         text: 'CordisX Web Manager Embedded OK',
         route: '/manager/plugins',
+        // The dock is injected only into the top-level Hub, never into the embedded Web Manager frame.
+        dockCount: 0,
       })
       expect(
         await evalJson<string>(`return document.querySelector('[data-cordisx-agy-modal="true"] iframe')?.src || '';`),
