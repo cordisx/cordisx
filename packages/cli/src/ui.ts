@@ -409,6 +409,38 @@ export interface MarkdownEditorSelection {
   readonly end: number
 }
 
+export interface MarkdownEditorInlineReplacementRect {
+  readonly left: number
+  readonly top: number
+  readonly width: number
+  readonly height: number
+}
+
+export interface MarkdownEditorInlineReplacement {
+  /** Stable identifier for this inline pill (used in hover/click/remove callbacks). */
+  readonly id?: string
+  /** Inclusive start UTF-16 character offset in `value`. */
+  readonly start: number
+  /** Exclusive end UTF-16 character offset in `value`. */
+  readonly end: number
+  /** Visible pill text label (rendered cleanly inside the inline pill; truncated with ellipsis if needed). */
+  readonly label: string
+  /** Optional leading badge/glyph (e.g. '❝' or '@' or short icon text). */
+  readonly prefix?: string
+  /** Optional tooltip / accessible description. */
+  readonly title?: string
+  /** Semantic tone for pill styling. @default 'neutral' */
+  readonly tone?: 'neutral' | 'accent' | 'quote'
+  /** Editing behavior. @default 'atomic' */
+  readonly interaction?: 'atomic' | 'mapped'
+  /** Visual inline width override (e.g. '140px'); when omitted, Host computes an accurate width from label + padding (clamped e.g. 48px..240px) so the Shikitor slot fits the pill cleanly without clipping or excess whitespace! */
+  readonly inlineSize?: string
+  /** Visual block height override. @default '1.45em' */
+  readonly blockSize?: string
+  /** Whether clicking a small close affordance or invoking remove is supported. */
+  readonly removable?: boolean
+}
+
 /** Imperative editing operations only; the Host-owned DOM remains private. */
 export interface MarkdownEditorHandle {
   focus(options?: { readonly preventScroll?: boolean }): void
@@ -434,6 +466,16 @@ export interface MarkdownEditorProps {
   readonly onCompositionStart?: React.CompositionEventHandler<HTMLTextAreaElement>
   readonly onCompositionEnd?: React.CompositionEventHandler<HTMLTextAreaElement>
   readonly onSelectionChange?: (selection: MarkdownEditorSelection) => void
+  readonly inlineReplacements?: readonly MarkdownEditorInlineReplacement[]
+  readonly onInlineReplacementHover?: (
+    id: string | undefined,
+    rect?: MarkdownEditorInlineReplacementRect,
+  ) => void
+  readonly onInlineReplacementClick?: (
+    id: string,
+    rect?: MarkdownEditorInlineReplacementRect,
+  ) => void
+  readonly onInlineReplacementRemove?: (id: string) => void
   readonly ref?: React.Ref<MarkdownEditorHandle>
 }
 
