@@ -20,6 +20,9 @@ export interface NativeSubmissionOrchestratorDescriptor {
   readonly queueMetadata?: unknown
   readonly continuationAvailable?: boolean
   readonly questionReply?: boolean
+  readonly resumeInterrupted?: boolean
+  readonly resumeTurnId?: string
+  readonly editTurnId?: string
 }
 
 // Only structural categories may reach the retained send journal.
@@ -42,6 +45,25 @@ function absent(value: unknown): boolean {
 }
 
 function classify(descriptor: NativeSubmissionOrchestratorDescriptor): NativeSubmissionIntent | NativeSubmitIssue {
+  if (descriptor.editTurnId !== undefined) {
+    return descriptor.target === 'local' && descriptor.response === false && descriptor.promptOverride === false
+        && absent(descriptor.edit) && typeof descriptor.thread === 'string' && descriptor.thread !== ''
+        && descriptor.followUpThread === descriptor.thread && descriptor.followUp === 'local'
+        && typeof descriptor.editTurnId === 'string' && descriptor.editTurnId.length > 0
+        && descriptor.editTurnId.length <= 512 && !/[\0\r\n]/u.test(descriptor.editTurnId)
+      ? 'edit-retry'
+      : 'invalid-edit-state'
+  }
+  if (descriptor.resumeInterrupted === true) {
+    return descriptor.target === 'local' && descriptor.response === false && descriptor.promptOverride === false
+        && absent(descriptor.edit) && descriptor.explicitAction === undefined
+        && typeof descriptor.thread === 'string' && descriptor.thread !== ''
+        && descriptor.followUp === 'local' && descriptor.followUpThread === descriptor.thread
+        && typeof descriptor.resumeTurnId === 'string' && descriptor.resumeTurnId.length > 0
+        && descriptor.resumeTurnId.length <= 512 && !/[\0\r\n]/u.test(descriptor.resumeTurnId)
+      ? 'resume-interrupted'
+      : 'invalid-edit-state'
+  }
   // The native composer treats any non-null queued-edit position as a queue
   // operation; current Desktop versions may use an object rather than a number.
   if (descriptor.edit !== null && descriptor.edit !== undefined) return 'queue'
@@ -78,7 +100,10 @@ export function nativeSubmitIssue(descriptor: NativeSubmissionOrchestratorDescri
 function normalizedIntent(descriptor: NativeSubmissionOrchestratorDescriptor): NativeSubmissionIntent {
   const meaning = classify(descriptor)
   if (meaning === 'queue-edit') return 'edit-retry'
-  if (meaning === 'ordinary-send' || meaning === 'queue' || meaning === 'steer') return meaning
+  if (
+    meaning === 'ordinary-send' || meaning === 'queue' || meaning === 'steer' || meaning === 'resume-interrupted'
+    || meaning === 'edit-retry'
+  ) return meaning
   return 'unknown-submission'
 }
 
@@ -98,7 +123,11 @@ export function normalizeNativeSubmissionAction(
     : undefined
   return {
     ...identity,
+    ...(descriptor.editTurnId === undefined ? {} : { editTurnId: descriptor.editTurnId }),
     intent: normalizedIntent(descriptor),
+    ...(descriptor.resumeInterrupted === true && descriptor.resumeTurnId !== undefined
+      ? { resumeTurnId: descriptor.resumeTurnId }
+      : {}),
     ...(descriptor.continuationAvailable === undefined ? {} : {
       continuationAvailable: descriptor.continuationAvailable === true,
     }),

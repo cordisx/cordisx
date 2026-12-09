@@ -1,6 +1,9 @@
 import { expireNativeOperations } from './native-operation-expiry.js'
 import { adoptLocalEffectiveDraft, prepareNativeEffectiveLocalOperation } from './native-effective-local-operation.js'
 import { nativeMarkedWriteAuthority, validPreparedService } from './native-marked-write-authority.js'
+import { revalidateNativeOperationSelection } from './native-operation-selection-readback.js'
+import { releaseNativeThreadBinding } from './native-thread-resume-binding.js'
+import { prepareNativeEditBranch } from './native-submission-edit-branch.js'
 import { logicalSubmissionConfirmation, prepareLogicalConfirmation } from './native-logical-submission-confirmation.js'
 import { nativeDispatchCorrelation, traceNativeHostStep } from './native-send-host-diagnostics.js'
 import { desktopLogicalNavigation, desktopLogicalNeighbors } from './desktop-logical-navigation.js'
@@ -14,6 +17,7 @@ import {
 import { nativeProviderConfig, nativeProviderRequestConfig } from './native-provider-config.js'
 export { nativeProviderConfig } from './native-provider-config.js'
 import { randomUUID } from 'node:crypto'
+import { createNativeInterruptedResumeGuard } from './native-interrupted-resume-guard.js'
 import { nativeThreadSwitchReason } from './native-thread-switch-error.js'
 import { prepareNativeContinuation } from './native-submission-continuation.js'
 import {
@@ -24,7 +28,6 @@ import {
   validNativeSubmissionLease,
   validNativeSubmissionSelection,
 } from './native-submission-runtime-validation.js'
-
 import {
   decideNativeProviderSubmission,
   type NativeProviderSelection,
@@ -90,6 +93,7 @@ export function createNativeSubmissionController(
   const preparations = new Map<AbortController, NativeSubmissionScope>()
   const validateLease = (lease: SubmissionLease) => validNativeSubmissionLease(lease)
   const prepareRemote = createNativeRemotePrepare(preparations, () => disposed, options.prepareRemoteProvider)
+  const resumes = createNativeInterruptedResumeGuard(options, () => disposed, () => operations.values())
   const releaseOperation = async (operation: PreparedOperation): Promise<void> => {
     if (operations.get(operation.token) !== operation) return
     operations.delete(operation.token)
@@ -119,7 +123,12 @@ export function createNativeSubmissionController(
   const revalidateSelection = (prepared: PreparedBase): boolean =>
     validNativePendingSelection(options.selection, prepared)
   const revalidateOperationSelection = (operation: PreparedOperation, currentScope: NativeSubmissionScope): boolean =>
-    validNativeOperationSelection(options.selection, operation, currentScope, revalidateSelection)
+    operation.editBranch
+      ? revalidateNativeOperationSelection(operation, currentScope, {
+        snapshot: scope => options.selection.snapshot(scope),
+        revalidatePending: revalidateSelection,
+      })
+      : validNativeOperationSelection(options.selection, operation, currentScope, revalidateSelection)
   const revalidateOperationRuntime = async (
     operation: PreparedOperation,
     scope: NativeSubmissionScope,
@@ -409,216 +418,232 @@ export function createNativeSubmissionController(
         return { kind: 'reject', reason: nativeThreadSwitchReason(error) ?? 'thread-switch-failed' }
       }
     },
-    async prepareSubmission(scope, action) {
-      if (disposed) return { kind: 'reject', reason: 'stale-operation' }
-      const selected = options.selection.snapshot(scope)
-      if (selected.pendingProviderIntent) return { kind: 'reject', reason: 'provider-preparation-failed' }
-      const desired = selected.pending ?? selected.effective
-      const startup = options.startup?.availability(desired.providerId, desired.model)
-      if (startup !== undefined && !startup.available) {
-        return { kind: 'reject', reason: 'provider-preparation-failed', startupReason: startup.reason }
-      }
-      const key = scopeKey(scope)
-      if (scope.threadId !== action.threadId) return { kind: 'reject', reason: 'scope-mismatch' }
-      await traceNativeHostStep('operation-cleanup', expire())
-      const snapshot = options.selection.snapshot(scope)
-      if (snapshot.pendingProviderIntent) return { kind: 'reject', reason: 'provider-preparation-failed' }
-      clearMismatchedPending(scope, snapshot)
-      if (snapshot.pending !== undefined && snapshot.pending.threadId !== scope.threadId) {
-        return { kind: 'reject', reason: 'scope-mismatch' }
-      }
-      if (snapshot.pending?.blockedReason) return { kind: 'reject', reason: snapshot.pending.blockedReason }
-      const decision = decideNativeProviderSubmission(snapshot.pending, action)
-      if (decision.kind === 'pass-through') {
-        if (scope.threadId && action.intent === 'ordinary-send' && options.logicalTurns) {
-          const logical = await traceNativeHostStep('logical-prepare', options.logicalTurns.prepare(scope))
-          if (logical.state === 'unavailable') return { kind: 'reject', reason: 'provider-preparation-failed' }
-          if (logical.state === 'issued') {
-            try {
-              const valid = options.providerSource?.(snapshot.effective.providerId) !== 'remote'
-                && await validSelection(snapshot.effective) && await options.runtime.revalidate(scope, true)
-              const current = options.selection.snapshot(scope)
-              if (
-                !disposed && valid && current.revision === snapshot.revision && current.pending === undefined
-                && current.pendingProviderIntent === undefined
-              ) {
-                return { kind: 'allow-logical-turn', operationToken: logical.token }
-              }
-            } catch { /* Fail closed if the owning scope disappears. */ }
-            options.logicalTurns.cancel(scope, logical.token)
-            return { kind: 'reject', reason: 'provider-preparation-failed' }
-          }
+    prepareSubmission: (scope, action) =>
+      resumes.run(scope, action, async currentResume => {
+        if (disposed) return { kind: 'reject', reason: 'stale-operation' }
+        const selected = options.selection.snapshot(scope)
+        if (selected.pendingProviderIntent) return { kind: 'reject', reason: 'provider-preparation-failed' }
+        const desired = selected.pending ?? selected.effective
+        const startup = options.startup?.availability(desired.providerId, desired.model)
+        if (startup !== undefined && !startup.available) {
+          return { kind: 'reject', reason: 'provider-preparation-failed', startupReason: startup.reason }
         }
-        if (options.providerSource?.(snapshot.effective.providerId) === 'remote') {
-          // An unclassified composer action cannot consume a credential for an ordinary turn.
-          if (
-            action.intent === 'unknown-submission' || action.intent === 'edit-retry'
-            || action.intent === 'non-submission'
-          ) {
-            return { kind: 'reject', reason: 'unsupported-submission-intent' }
-          }
-          if (
-            !await traceNativeHostStep('provider-selection', validSelection(snapshot.effective))
-            || !await traceNativeHostStep('native-scope', options.runtime.revalidate(scope, true))
-          ) {
-            return { kind: 'reject', reason: 'provider-preparation-failed' }
-          }
-          let credential: SubmissionLease | undefined
-          let borrowed = false
-          try {
-            credential = await traceNativeHostStep(
-              'provider-binding',
-              borrowRemoteBinding(bindings, scope.threadId, snapshot.effective, () => disposed),
-            )
-            borrowed = credential !== undefined
-            credential ??= await traceNativeHostStep('provider-connect', prepareRemote(snapshot.effective, scope))
-            if (
-              (!borrowed && !await traceNativeHostStep('provider-lease', validateLease(credential))) || disposed
-              || options.selection.snapshot(scope).revision !== snapshot.revision
-            ) {
-              throw new Error('Remote effective selection changed')
-            }
-            if (!borrowed && scope.threadId !== undefined) {
-              if (!await traceNativeHostStep('native-scope', options.runtime.revalidate(scope, true))) {
-                throw new Error('Remote scope changed')
-              }
-              await traceNativeHostStep(
-                'thread-resume',
-                options.existingThread.switch({
-                  scope,
-                  threadId: scope.threadId,
-                  providerId: snapshot.effective.providerId,
-                  model: snapshot.effective.model,
-                  configOverrides: remoteConfig(snapshot.effective, credential),
-                  serviceGeneration: credential.serviceGeneration,
-                }),
-              )
-              if (
-                disposed || options.selection.snapshot(scope).revision !== snapshot.revision
-                || !await validateLease(credential)
-              ) {
-                throw new Error('Remote resume acknowledgement stale')
-              }
-            }
-            const token = createId()
-            const draftDocumentTimeOrigin = scope.threadId === undefined && scope.composerId !== undefined
-                && options.runtime.captureDraftDocument !== undefined
-              ? await options.runtime.captureDraftDocument(scope)
-              : undefined
-            if (
-              scope.threadId === undefined && scope.composerId !== undefined
-              && options.runtime.captureDraftDocument !== undefined && draftDocumentTimeOrigin === undefined
-            ) {
-              throw new Error('New draft document changed before admission')
-            }
-            operations.set(token, {
-              scope,
-              scopeKey: key,
-              action,
-              pending: { ...snapshot.effective, selectionGeneration: snapshot.revision },
-              selectionRevision: snapshot.revision,
-              expiresAt: now() + operationTtlMs,
-              token,
-              serviceSource: 'remote',
-              configOverrides: remoteConfig(snapshot.effective, credential),
-              credential,
-              serviceGeneration: credential.serviceGeneration,
-              selectionState: 'effective',
-              state: 'available',
-              ...(draftDocumentTimeOrigin === undefined ? {} : { draftDocumentTimeOrigin }),
-            })
-            return { kind: 'allow-original', operationToken: token }
-          } catch {
-            if (!borrowed) await credential?.dispose()
-            return { kind: 'reject', reason: 'provider-preparation-failed' }
-          }
+        const key = scopeKey(scope)
+        if (scope.threadId !== action.threadId) return { kind: 'reject', reason: 'scope-mismatch' }
+        await traceNativeHostStep('operation-cleanup', expire())
+        const snapshot = options.selection.snapshot(scope)
+        if (snapshot.pendingProviderIntent) return { kind: 'reject', reason: 'provider-preparation-failed' }
+        if (!await currentResume(snapshot)) return { kind: 'reject', reason: 'provider-preparation-failed' }
+        clearMismatchedPending(scope, snapshot)
+        if (snapshot.pending !== undefined && snapshot.pending.threadId !== scope.threadId) {
+          return { kind: 'reject', reason: 'scope-mismatch' }
         }
-        if (!await traceNativeHostStep('provider-selection', validSelection(snapshot.effective))) {
-          return { kind: 'reject', reason: 'provider-preparation-failed' }
-        }
-        const current = () => !disposed && options.selection.snapshot(scope).revision === snapshot.revision
-        const localSource = snapshot.effective.providerId === 'openai'
-          ? 'openai'
-          : options.providerSource?.(snapshot.effective.providerId)
-        if (
-          action.intent === 'ordinary-send' && options.readThreadProvider && localSource
-          && localSource !== 'remote'
-        ) {
-          const operation = await prepareNativeEffectiveLocalOperation({
+        if (snapshot.pending?.blockedReason) return { kind: 'reject', reason: snapshot.pending.blockedReason }
+        if (action.editTurnId !== undefined) {
+          return await prepareNativeEditBranch({
+            options,
             scope,
             action,
             snapshot,
-            options,
-            source: localSource,
-            now,
-            ttlMs: operationTtlMs,
+            operations,
+            prepareRemote,
+            validSelection,
+            validateLease,
+            revalidateOperationSelection,
+            releaseOperation,
             createId,
-            current,
-            hasToken: token => operations.has(token),
+            now,
+            operationTtlMs,
+            disposed: () => disposed,
           })
-          if (!operation) {
+        }
+        const decision = decideNativeProviderSubmission(snapshot.pending, action)
+        if (decision.kind === 'pass-through') {
+          if (scope.threadId && action.intent === 'ordinary-send' && options.logicalTurns) {
+            const logical = await traceNativeHostStep('logical-prepare', options.logicalTurns.prepare(scope))
+            if (logical.state === 'unavailable') return { kind: 'reject', reason: 'provider-preparation-failed' }
+            if (logical.state === 'issued') {
+              try {
+                const valid = options.providerSource?.(snapshot.effective.providerId) !== 'remote'
+                  && await validSelection(snapshot.effective) && await options.runtime.revalidate(scope, true)
+                const current = options.selection.snapshot(scope)
+                if (
+                  !disposed && valid && current.revision === snapshot.revision && current.pending === undefined
+                  && current.pendingProviderIntent === undefined
+                ) {
+                  return { kind: 'allow-logical-turn', operationToken: logical.token }
+                }
+              } catch { /* Fail closed if the owning scope disappears. */ }
+              options.logicalTurns.cancel(scope, logical.token)
+              return { kind: 'reject', reason: 'provider-preparation-failed' }
+            }
+          }
+          if (options.providerSource?.(snapshot.effective.providerId) === 'remote') {
+            if (['unknown-submission', 'edit-retry', 'non-submission'].includes(action.intent)) {
+              return { kind: 'reject', reason: 'unsupported-submission-intent' }
+            }
+            if (
+              !await traceNativeHostStep('provider-selection', validSelection(snapshot.effective))
+              || !await traceNativeHostStep('native-scope', options.runtime.revalidate(scope, true))
+            ) {
+              return { kind: 'reject', reason: 'provider-preparation-failed' }
+            }
+            let credential: SubmissionLease | undefined
+            let borrowed = false
+            try {
+              credential = await traceNativeHostStep(
+                'provider-binding',
+                borrowRemoteBinding(bindings, scope.threadId, snapshot.effective, () => disposed),
+              )
+              borrowed = credential !== undefined
+              credential ??= await traceNativeHostStep('provider-connect', prepareRemote(snapshot.effective, scope))
+              if (
+                (!borrowed && !await traceNativeHostStep('provider-lease', validateLease(credential))) || disposed
+                || options.selection.snapshot(scope).revision !== snapshot.revision
+              ) {
+                throw new Error('Remote effective selection changed')
+              }
+              if (!borrowed && scope.threadId !== undefined) {
+                if (!await traceNativeHostStep('native-scope', options.runtime.revalidate(scope, true))) {
+                  throw new Error('Remote scope changed')
+                }
+                await traceNativeHostStep(
+                  'thread-resume',
+                  options.existingThread.switch({
+                    scope,
+                    threadId: scope.threadId,
+                    providerId: snapshot.effective.providerId,
+                    model: snapshot.effective.model,
+                    configOverrides: remoteConfig(snapshot.effective, credential),
+                    serviceGeneration: credential.serviceGeneration,
+                  }),
+                )
+                if (
+                  disposed || options.selection.snapshot(scope).revision !== snapshot.revision
+                  || !await validateLease(credential)
+                ) {
+                  throw new Error('Remote resume acknowledgement stale')
+                }
+              }
+              const token = createId()
+              const draftDocumentTimeOrigin = scope.threadId === undefined && scope.composerId !== undefined
+                  && options.runtime.captureDraftDocument !== undefined
+                ? await options.runtime.captureDraftDocument(scope)
+                : undefined
+              if (
+                scope.threadId === undefined && scope.composerId !== undefined
+                && options.runtime.captureDraftDocument !== undefined && draftDocumentTimeOrigin === undefined
+              ) {
+                throw new Error('New draft document changed before admission')
+              }
+              if (!await currentResume(snapshot)) throw new Error('Interrupted turn changed before admission')
+              operations.set(token, {
+                scope,
+                scopeKey: key,
+                action,
+                pending: { ...snapshot.effective, selectionGeneration: snapshot.revision },
+                selectionRevision: snapshot.revision,
+                expiresAt: now() + operationTtlMs,
+                token,
+                serviceSource: 'remote',
+                configOverrides: remoteConfig(snapshot.effective, credential),
+                credential,
+                serviceGeneration: credential.serviceGeneration,
+                selectionState: 'effective',
+                state: 'available',
+                ...(draftDocumentTimeOrigin === undefined ? {} : { draftDocumentTimeOrigin }),
+              })
+              return { kind: 'allow-original', operationToken: token }
+            } catch {
+              if (!borrowed) await credential?.dispose()
+              return { kind: 'reject', reason: 'provider-preparation-failed' }
+            }
+          }
+          if (!await traceNativeHostStep('provider-selection', validSelection(snapshot.effective))) {
             return { kind: 'reject', reason: 'provider-preparation-failed' }
           }
+          const current = options.selection.snapshot(scope)
+          if (disposed || current.revision !== snapshot.revision) return { kind: 'reject', reason: 'stale-operation' }
+          if (!await currentResume(snapshot)) return { kind: 'reject', reason: 'provider-preparation-failed' }
+          const localSource = snapshot.effective.providerId === 'openai'
+            ? 'openai'
+            : options.providerSource?.(snapshot.effective.providerId)
+          if (
+            action.intent === 'ordinary-send' && options.readThreadProvider && localSource && localSource !== 'remote'
+          ) {
+            const operation = await prepareNativeEffectiveLocalOperation({
+              scope,
+              action,
+              snapshot,
+              options,
+              source: localSource,
+              now,
+              ttlMs: operationTtlMs,
+              createId,
+              current: () => !disposed && options.selection.snapshot(scope).revision === snapshot.revision,
+              hasToken: token => operations.has(token),
+            })
+            if (!operation) return { kind: 'reject', reason: 'provider-preparation-failed' }
+            operations.set(operation.token, operation)
+            return { kind: 'allow-original', operationToken: operation.token }
+          }
+          return { kind: 'pass-through' }
+        }
+        if (decision.kind === 'reject') return { kind: 'reject', reason: decision.reason }
+        const prepared: PreparedBase = {
+          scope,
+          scopeKey: key,
+          action,
+          pending: decision.prepared.pending,
+          selectionRevision: snapshot.revision,
+          expiresAt: now() + (scope.threadId === undefined ? operationTtlMs : confirmationTtlMs),
+        }
+        if (
+          scope.threadId !== undefined && options.providerSource?.(prepared.pending.providerId) === 'remote'
+          && prepared.pending.providerId === snapshot.effective.providerId
+        ) {
+          const result = await applyPreparedThreadSelection(prepared)
+          return result.kind === 'allow-original' ? result : { kind: 'reject', reason: 'provider-preparation-failed' }
+        }
+        if (scope.threadId === undefined || decision.prepared.pending.providerId === snapshot.effective.providerId) {
+          if (scope.threadId !== undefined && !await options.runtime.revalidate(scope, true)) {
+            return { kind: 'reject', reason: 'stale-operation' }
+          }
+          const operation = await prepareOperation(prepared)
+          if (operation === undefined) return { kind: 'reject', reason: 'provider-preparation-failed' }
           operations.set(operation.token, operation)
           return { kind: 'allow-original', operationToken: operation.token }
         }
-        return current() ? { kind: 'pass-through' } : { kind: 'reject', reason: 'stale-operation' }
-      }
-      if (decision.kind === 'reject') return { kind: 'reject', reason: decision.reason }
-      const prepared: PreparedBase = {
-        scope,
-        scopeKey: key,
-        action,
-        pending: decision.prepared.pending,
-        selectionRevision: snapshot.revision,
-        expiresAt: now() + (scope.threadId === undefined ? operationTtlMs : confirmationTtlMs),
-      }
-      if (
-        scope.threadId !== undefined && options.providerSource?.(prepared.pending.providerId) === 'remote'
-        && prepared.pending.providerId === snapshot.effective.providerId
-      ) {
-        const result = await applyPreparedThreadSelection(prepared)
-        return result.kind === 'allow-original' ? result : { kind: 'reject', reason: 'provider-preparation-failed' }
-      }
-      if (scope.threadId === undefined || decision.prepared.pending.providerId === snapshot.effective.providerId) {
-        if (scope.threadId !== undefined && !await options.runtime.revalidate(scope, true)) {
-          return { kind: 'reject', reason: 'stale-operation' }
+        if (options.logicalMigration && options.logicalTurns) {
+          return await prepareLogicalConfirmation(prepared, {
+            migration: options.logicalMigration,
+            canCommit: Boolean(options.selection.commitContinuation),
+            disposed: () => disposed,
+            revalidateSelection,
+            createId,
+            confirmations,
+          })
         }
-        const operation = await prepareOperation(prepared)
-        if (operation === undefined) return { kind: 'reject', reason: 'provider-preparation-failed' }
-        operations.set(operation.token, operation)
-        return { kind: 'allow-original', operationToken: operation.token }
-      }
-      if (options.logicalMigration && options.logicalTurns) {
-        return await prepareLogicalConfirmation(prepared, {
-          migration: options.logicalMigration,
-          canCommit: Boolean(options.selection.commitContinuation),
-          disposed: () => disposed,
-          revalidateSelection,
-          createId,
-          confirmations,
-        })
-      }
-      if (options.existingThread.continue && options.selection.commitContinuation) {
-        return await prepareContinuation(prepared)
-      }
-      if (decision.prepared.pending.sendOnly) {
-        const result = await applyPreparedThreadSelection(prepared)
-        return result.kind === 'allow-original' ? result : {
-          kind: 'reject',
-          reason: result.kind === 'reject' && (result.reason === 'provider-switch-unsupported'
-              || result.reason === 'provider-switch-reconciliation-required')
-            ? result.reason
-            : 'provider-preparation-failed',
+        if (options.existingThread.continue && options.selection.commitContinuation) {
+          return await prepareContinuation(prepared)
         }
-      }
-      const confirmationId = createId()
-      if (!validText(confirmationId, 256) || confirmationId.length < 16 || confirmations.has(confirmationId)) {
-        return { kind: 'reject', reason: 'provider-preparation-failed' }
-      }
-      confirmations.set(confirmationId, { ...prepared, id: confirmationId })
-      return { kind: 'confirm', confirmationId, selectionRevision: snapshot.revision }
-    },
+        if (decision.prepared.pending.sendOnly) {
+          const result = await applyPreparedThreadSelection(prepared)
+          return result.kind === 'allow-original' ? result : {
+            kind: 'reject',
+            reason: result.kind === 'reject' && (result.reason === 'provider-switch-unsupported'
+                || result.reason === 'provider-switch-reconciliation-required')
+              ? result.reason
+              : 'provider-preparation-failed',
+          }
+        }
+        const confirmationId = createId()
+        if (!validText(confirmationId, 256) || confirmationId.length < 16 || confirmations.has(confirmationId)) {
+          return { kind: 'reject', reason: 'provider-preparation-failed' }
+        }
+        confirmations.set(confirmationId, { ...prepared, id: confirmationId })
+        return { kind: 'confirm', confirmationId, selectionRevision: snapshot.revision }
+      }),
     confirmSubmission: nativeSubmissionConfirmation({
       disposed: () => disposed,
       expire,
@@ -667,6 +692,8 @@ export function createNativeSubmissionController(
       if (
         (newThread && (request.method !== 'thread/start' || request.threadId !== undefined))
         || (!newThread && (request.method !== 'turn/start' || request.threadId !== threadId))
+        || (operation.action.intent === 'resume-interrupted' && request.resumeInterrupted !== true)
+        || (operation.editBranch && request.editMessage !== true)
       ) {
         await releaseOperation(operation)
         return { kind: 'reject', reason: 'request-mismatch' }
@@ -732,6 +759,16 @@ export function createNativeSubmissionController(
         return
       }
       if (operation.state !== 'consumed') return
+      if (operation.editBranch && operation.continuationThreadId) {
+        await replaceBinding({
+          threadId: operation.continuationThreadId,
+          selection: operation.pending,
+          serviceGeneration: operation.serviceGeneration,
+          credential: operation.credential,
+        })
+        operations.delete(operation.token)
+        return
+      }
       if (operation.continuationThreadId !== undefined) {
         const committed = options.selection.commitContinuation?.({
           sourceScope: operation.scope,
@@ -971,14 +1008,7 @@ export function createNativeSubmissionController(
         })
       }
     },
-    async releaseThread(threadId) {
-      for (const [abort, owner] of preparations) if (owner.threadId === threadId) abort.abort()
-      const key = bindingKey(threadId)
-      const binding = bindings.get(key)
-      if (binding === undefined) return
-      bindings.delete(key)
-      await binding.credential.dispose()
-    },
+    releaseThread: threadId => releaseNativeThreadBinding(threadId, { preparations, bindings }),
     async dispose() {
       if (disposed) return
       disposed = true

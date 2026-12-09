@@ -88,6 +88,8 @@ export interface NativeSubmissionRuntimeAuthority {
   revalidateDraftDocument?(scope: NativeSubmissionScope, timeOrigin: number, requireIdle: boolean): Promise<boolean>
   /** Revalidates the exact target generation and, when requested, authoritative thread idleness. */
   revalidate(scope: NativeSubmissionScope, requireIdle: boolean, createdFrom?: NativeSubmissionScope): Promise<boolean>
+  /** Reads only the latest interrupted turn id, fenced to the exact idle document owner. */
+  readInterruptedTurn?(scope: NativeSubmissionScope): Promise<string | undefined>
   resolveCreatedScope(draft: NativeSubmissionScope, threadId: string): Promise<NativeSubmissionScope | undefined>
   revalidateContinuation?(source: NativeSubmissionScope, threadId: string, requireIdle: boolean): Promise<boolean>
 }
@@ -116,6 +118,7 @@ export interface NativeExistingThreadSwitch {
       model: string
       configOverrides: Readonly<Record<string, unknown>>
       operationToken: string
+      beforeTurnId?: string
     }>,
   ): Promise<Readonly<{ threadId: string }>>
   /** Retires only the unused fork issued for this exact operation, never the source. */
@@ -192,6 +195,10 @@ export interface NativeMarkedRequest {
   readonly operationToken: string
   readonly requestId: string | number
   readonly threadId?: string
+  /** Protocol-derived witness: empty input with the native user-resume trigger. */
+  readonly resumeInterrupted?: boolean
+  /** Protocol-derived witness: a text-only edit_user_message turn. */
+  readonly editMessage?: boolean
 }
 
 export interface NativeReservedRequest {

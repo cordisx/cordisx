@@ -58,11 +58,18 @@ export async function stageModelNextSend(
   reasoning: CatalogReasoningLookup,
   client: NativeProviderSelectionClient,
   current: () => boolean,
+  preferredEffort?: string,
 ): Promise<'accepted' | 'busy' | 'unavailable'> {
   const generation = client.reserveDraftEdit()
+  if (
+    preferredEffort !== undefined && (
+      !isModelReasoningEffort(preferredEffort)
+      || !resolveTargetReasoning(target, preferredEffort, control.models, reasoning).efforts.includes(preferredEffort)
+    )
+  ) return 'unavailable'
   const effort = resolveTargetReasoning(
     target,
-    client.snapshot().nextSend?.reasoningEffort ?? control.reasoningEffort,
+    preferredEffort ?? client.snapshot().nextSend?.reasoningEffort ?? control.reasoningEffort,
     control.models,
     reasoning,
   ).effort

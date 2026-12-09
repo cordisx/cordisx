@@ -44,6 +44,10 @@ export const bundle: AdapterBundle = {
     ['sendQueuedMessageNow', 'responsesapiClientMetadata', 'editPosition'],
     ['onSendNowMessage', 'messageId', 'isSendNowDisabled'],
     ['send_user_message_async_question', 'isSubmissionCurrent', 'restoreMessage'],
+    ['resume_interrupted_task', 'collaborationMode', 'turnTrigger'],
+    ['startEmptyTurn', 'continuationInput', 'writingBlockContextPrepared'],
+    ['startEmptyTurn', 'getFollowUpContext', 'writingBlockContextPrepared'],
+    ['editLastUserTurn', 'getFollowUpContext', 'writingBlockContextPrepared'],
   ],
   modules: [
     {

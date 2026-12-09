@@ -37,6 +37,7 @@ export function harness(input: {
   strictSnapshots?: boolean
   captureDraftDocument?: (scope: NativeSubmissionScope) => Promise<number | undefined>
   revalidateDraftDocument?: (scope: NativeSubmissionScope, origin: number, idle: boolean) => Promise<boolean>
+  readInterruptedTurn?: (scope: NativeSubmissionScope) => Promise<string | undefined>
   createdNavigation?: () => number
   prepareConfiguredProvider?: (providerId: string) => Promise<Readonly<Record<string, unknown>>>
   prepareRemoteProvider?:
@@ -157,6 +158,7 @@ export function harness(input: {
       ...(input.revalidateDraftDocument === undefined
         ? {}
         : { revalidateDraftDocument: input.revalidateDraftDocument }),
+      ...(input.readInterruptedTurn ? { readInterruptedTurn: input.readInterruptedTurn } : {}),
       ...(input.enableContinuation ? { revalidateContinuation: async () => true } : {}),
       resolveCreatedScope: async (draft, threadId) => ({
         ...draft,

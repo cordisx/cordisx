@@ -12,6 +12,8 @@ import type { ModelProviderDisplay } from '../model-provider-display.js'
 export interface NativeModelProviderCatalogEntry {
   readonly providerId: string
   readonly pluginId: string
+  /** Attested source plugin used only to match a local selector presentation. */
+  readonly presentationPluginId?: string
   /** This catalog is already filtered by the remote Host's preferences, not this profile's management views. */
   readonly managementOwner?: 'remote'
   readonly title?: string

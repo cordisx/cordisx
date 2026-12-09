@@ -145,6 +145,23 @@ describe('local queue payload association', () => {
     expect(await nativeQueuePayloadDigest('hello', { prompt: 'hello', __cordisxQueueKind: undefined })).toBeUndefined()
   })
 
+  it('projects only a bounded sidebar project ID on an execution-bound existing follow-up', async () => {
+    const context = { prompt: 'hello', __cordisxQueueKind: 'queue', localProjectId: 'project' }
+    const projection = { boundExistingProject: true }
+    expect(await nativeQueuePayloadDigest('hello', context)).toBeUndefined()
+    expect(await nativeQueuePayloadDigest('hello', context, undefined, { boundExistingProject: false }))
+      .toBeUndefined()
+    expect(await nativeQueuePayloadDigest('hello', context, undefined, projection))
+      .toBe(await nativeQueuePayloadDigest('hello', { prompt: 'hello' }))
+    expect(
+      await nativeQueuePayloadDigest('hello', { ...context, __cordisxQueueKind: undefined }, undefined, projection),
+    ).toBeUndefined()
+    for (const localProjectId of ['', 'x'.repeat(4097), 'project\n', 1, {}, []]) {
+      expect(await nativeQueuePayloadDigest('hello', { ...context, localProjectId }, undefined, projection))
+        .toBeUndefined()
+    }
+  })
+
   it('accepts only fixed native metadata and rejects unapproved context', async () => {
     const context = { prompt: 'hello' }
     const one = await nativeQueuePayloadDigest('hello', context, { client_type: 'desktop_app', source: 'codex' })

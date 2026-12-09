@@ -242,12 +242,13 @@ export async function nativeQueuePayloadDigest(
   if (enrichedText === undefined) return undefined
   for (const [name, item] of Object.entries(context)) {
     if (name === 'prompt') continue
-    // Desktop retains a sidebar project ID on the row. The existing native
-    // turn has no project-ID parameter: its actual thread, cwd and roots are
-    // separately bound here and verified on the final app-server request.
+    // Desktop retains the sidebar project on a queued row. An existing turn
+    // has no project-ID parameter; its actual thread, cwd and workspace roots
+    // must already be bound and verified against the final native request.
     if (
-      name === 'localProjectId' && projection?.boundExistingProject === true
+      name === 'localProjectId' && nativeFollowUp && projection?.boundExistingProject === true
       && typeof item === 'string' && item.length > 0 && item.length <= 4096
+      && !/[\u0000-\u001f\u007f]/u.test(item)
     ) continue
     if (
       name === 'threadReferences' || name === 'addedFiles' || name === 'imageAttachments'

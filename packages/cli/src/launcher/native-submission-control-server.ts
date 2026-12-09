@@ -203,6 +203,7 @@ export async function startNativeSubmissionControlServer(
           model: input.model,
           config: input.configOverrides,
           operationToken: input.operationToken,
+          ...(input.beforeTurnId ? { beforeTurnId: input.beforeTurnId } : {}),
         }, { threadId: input.threadId }),
       )
       if (!valid(result?.threadId) || result.threadId === input.threadId) {
@@ -691,6 +692,9 @@ export async function startNativeSubmissionControlServer(
         throw new Error('Control unavailable')
       }
       if (value.threadId !== undefined && !valid(value.threadId)) throw new Error('Invalid native thread')
+      if (value.resumeInterrupted !== undefined && typeof value.resumeInterrupted !== 'boolean') {
+        throw new Error('Invalid native resume witness')
+      }
       if (!requestId(value.requestId)) throw new Error('Invalid native request id')
       active++
       activeIds.add(value.id)

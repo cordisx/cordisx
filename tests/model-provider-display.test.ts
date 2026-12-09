@@ -198,4 +198,77 @@ describe('owner selector presentation forwarding', () => {
       selectorBrand: 'generic',
     })
   })
+
+  it('matches an attested remote presentation without turning it into local execution ownership', async () => {
+    const authority = createTerminalProviderAuthority({
+      catalog: async () => [{ providerId: display.providerId, pluginId: 'source-plugin', models: [] }],
+      owns: id => id === display.providerId,
+      resolve: () => {
+        throw new Error('No credentials for presentation')
+      },
+      credentials: { prepare: vi.fn(), close: async () => undefined },
+    })
+    cleanups.push(() => authority.close())
+    const remote = new RemoteTerminalProviderClient({ homeDir: '/not-used', profileId: 'work' }, {
+      connect: async () => request => authority.request(request),
+    })
+    cleanups.push(() => remote.close())
+    const registry = new ModelProviderRegistry(remote.catalog)
+    cleanups.push(() => registry.dispose())
+    const local = registry.bind('source-plugin', 'current-plugin-generation', () => true)
+    cleanups.push(() => local.dispose())
+    local.facade.present(display)
+    await remote.refresh()
+    expect((await remote.catalog())[0]).toMatchObject({
+      pluginId: 'remote-terminal-provider',
+      managementOwner: 'remote',
+      presentationPluginId: 'source-plugin',
+    })
+    await registry.refresh()
+    expect(registry.snapshot().providers[0]).toMatchObject({ title: display.title, icon: display.icon })
+    local.dispose()
+    expect(registry.snapshot().providers[0]).toMatchObject({ title: display.providerId, icon: 'host:settings' })
+  })
+
+  it.each([undefined, 'another-plugin', '../source-plugin'])(
+    'does not match a provider id alone for attestation %s',
+    async owner => {
+      const remote = new RemoteTerminalProviderClient({ homeDir: '/not-used', profileId: 'work' }, {
+        connect: async () => async () => ({
+          kind: 'list',
+          providers: [{
+            providerId: display.providerId,
+            title: 'Remote',
+            managed: true,
+            models: [],
+            ...(owner === undefined ? {} : { presentationPluginId: owner }),
+          }],
+        }),
+      })
+      cleanups.push(() => remote.close())
+      const registry = new ModelProviderRegistry(remote.catalog)
+      cleanups.push(() => registry.dispose())
+      const local = registry.bind('source-plugin', 'current-plugin-generation', () => true)
+      cleanups.push(() => local.dispose())
+      local.facade.present(display)
+      await remote.refresh()
+      await registry.refresh()
+      expect(registry.snapshot().providers[0]).toMatchObject({ title: 'Remote', icon: 'host:settings' })
+    },
+  )
+
+  it('never attests presentation identity for an unowned provider catalog entry', async () => {
+    const authority = createTerminalProviderAuthority({
+      catalog: async () => [{ providerId: display.providerId, pluginId: 'source-plugin', models: [] }],
+      owns: () => false,
+      resolve: () => {
+        throw new Error('Not owned')
+      },
+      credentials: { prepare: vi.fn(), close: async () => undefined },
+    })
+    cleanups.push(() => authority.close())
+    const result = await authority.request({ kind: 'list' })
+    if (result.kind !== 'list') throw new Error('Unexpected catalog result')
+    expect(result.providers[0]).not.toHaveProperty('presentationPluginId')
+  })
 })

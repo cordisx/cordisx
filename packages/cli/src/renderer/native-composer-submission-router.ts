@@ -1,3 +1,4 @@
+import { nativeEditLastUserTurn } from './native-edit-last-user-turn.js'
 import type { NativeSubmissionOrchestratorDescriptor } from './adapter/native-submission-action-normalizer.js'
 import type { NativeProviderSelectionClient, NativeSubmissionScope } from './native-provider-selection-client.js'
 import { createNativeContinuationCompletion, type NativeContinuationOwner } from './native-provider-continuation.js'
@@ -18,6 +19,9 @@ interface ComposerSubmission extends NativeContinuationOwner {
   bindQueue?: NativeProviderSelectionClient['bindQueue']
   refreshQuestionTurn?(threadId: string): Promise<boolean>
   retryActivity?(threadId: string): Promise<'active' | 'idle' | undefined>
+  readEditTurn?(threadId: string): Promise<unknown>
+  refreshInterruptedTurn?(threadId: string): Promise<string | undefined>
+  cancelSubmission?(scope: NativeSubmissionScope, token: string): Promise<unknown>
   serviceTier(): 'priority' | 'default' | undefined
   sourceConfiguration?():
     | Readonly<{ providerId: string; model: string; reasoningEffort: string; serviceTier: 'priority' | null }>
@@ -66,6 +70,8 @@ type NativePage = typeof globalThis & {
   __cordisxNativeQueueRetryButton?: typeof traceNativeQueueRetryButton
   __cordisxNativeSubmissionAuthority?: SubmissionAuthority
   __cordisxNativeServiceTierOverride?: 'priority' | 'default'
+  __cordisxNativeResumeInterrupted?: typeof resumeInterrupted
+  __cordisxNativeEditLastUserTurn?: ReturnType<typeof nativeEditLastUserTurn>
 }
 
 /** Renderer-local dispatcher; each composer retains its own authoritative selection and lifetime. */
@@ -328,6 +334,60 @@ function sourceSnapshot(owner: ComposerSubmission | undefined) {
   return { ...owner.snapshot(), ...(sourceConfiguration === undefined ? {} : { sourceConfiguration }) }
 }
 
+const resuming = new Set<ComposerSubmission>()
+
+/** Only the audited user Resume callback enters here; background recovery gets no Send grant. */
+async function resumeInterrupted(threadId: string, hostId: string): Promise<Awaited<ReturnType<Hook>>> {
+  const candidates = liveOwners().filter(owner => owner.snapshot().scope.threadId === threadId)
+  if (hostId !== 'local' || candidates.length !== 1) return { allow: false }
+  const owner = candidates[0]!
+  if (!owner.refreshInterruptedTurn || resuming.has(owner)) return { allow: false }
+  resuming.add(owner)
+  let token: string | undefined
+  const before = sourceSnapshot(owner)!
+  try {
+    const turnId = await owner.refreshInterruptedTurn(threadId)
+    const current = sourceSnapshot(owner)
+    if (
+      !turnId || !owners.has(owner) || !owner.composer()?.isConnected || !current
+      || !sameNativeSubmissionScope(before.scope, current.scope)
+    ) return { allow: false }
+    const result = await submit({
+      target: 'local',
+      thread: threadId,
+      followUp: 'local',
+      followUpThread: threadId,
+      response: false,
+      promptOverride: false,
+      edit: null,
+      defaultAction: undefined,
+      explicitAction: undefined,
+      continuationAvailable: false,
+      resumeInterrupted: true,
+      resumeTurnId: turnId,
+    })
+    if (!result.allow) return result
+    token = result.operationToken
+    const after = sourceSnapshot(owner)
+    if (
+      !owners.has(owner) || !owner.composer()?.isConnected || !after?.idle
+      || !sameNativeSubmissionScope(current.scope, after.scope)
+      || JSON.stringify(current.sourceConfiguration) !== JSON.stringify(after.sourceConfiguration)
+      || result.queueAdmission !== undefined || result.continuation !== undefined
+      || token !== undefined && (token.length < 16 || token.length > 256 || /[\0\r\n]/u.test(token))
+    ) {
+      return { allow: false }
+    }
+    token = undefined
+    return result
+  } catch {
+    return { allow: false }
+  } finally {
+    resuming.delete(owner)
+    if (token) await owner.cancelSubmission?.(before.scope, token).catch(() => {})
+  }
+}
+
 const authority: SubmissionAuthority = {
   snapshot: () => sourceSnapshot(focusedOwner()),
   snapshotQuestion: threadId =>
@@ -366,6 +426,10 @@ export function registerNativeComposerSubmission(owner: ComposerSubmission): () 
     const previousQueueRetryButton = page.__cordisxNativeQueueRetryButton
     const previousAuthority = page.__cordisxNativeSubmissionAuthority
     const previousTier = page.__cordisxNativeServiceTierOverride
+    const previousResume = page.__cordisxNativeResumeInterrupted
+    const previousEdit = page.__cordisxNativeEditLastUserTurn
+    const edit = nativeEditLastUserTurn({ owners: liveOwners })
+    page.__cordisxNativeEditLastUserTurn = edit
     const restoreContinuations = continuations.install()
     page.__cordisxNativeSubmitHook = submit
     page.__cordisxNativeQueueBind = bindQueue
@@ -375,8 +439,17 @@ export function registerNativeComposerSubmission(owner: ComposerSubmission): () 
     page.__cordisxNativeQueueRetryAction = traceNativeQueueRetryAction
     page.__cordisxNativeQueueRetryButton = traceNativeQueueRetryButton
     page.__cordisxNativeSubmissionAuthority = authority
+    page.__cordisxNativeResumeInterrupted = resumeInterrupted
     restore = () => {
       restoreContinuations()
+      if (page.__cordisxNativeEditLastUserTurn === edit) {
+        if (previousEdit) page.__cordisxNativeEditLastUserTurn = previousEdit
+        else delete page.__cordisxNativeEditLastUserTurn
+      }
+      if (page.__cordisxNativeResumeInterrupted === resumeInterrupted) {
+        if (previousResume) page.__cordisxNativeResumeInterrupted = previousResume
+        else delete page.__cordisxNativeResumeInterrupted
+      }
       if (page.__cordisxNativeSubmitHook === submit) {
         if (previousHook) page.__cordisxNativeSubmitHook = previousHook
         else delete page.__cordisxNativeSubmitHook

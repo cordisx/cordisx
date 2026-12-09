@@ -39,9 +39,15 @@ export function actionOf(value: unknown): NormalizedNativeSubmissionAction {
     || (action.operationGeneration as number) < 1 || (action.threadId !== undefined && !text(action.threadId))
     || (action.reasoningEffort !== undefined && !isModelReasoningEffort(action.reasoningEffort))
     || (action.continuationAvailable !== undefined && typeof action.continuationAvailable !== 'boolean')
-    || !['ordinary-send', 'steer', 'queue', 'edit-retry', 'unknown-submission', 'non-submission'].includes(
-      String(action.intent),
-    )
+    || (action.intent === 'resume-interrupted'
+      ? !text(action.resumeTurnId) || !text(action.threadId) || action.continuationAvailable === true
+      : action.resumeTurnId !== undefined)
+    || (action.editTurnId !== undefined
+      && (action.intent !== 'edit-retry' || !text(action.editTurnId) || !text(action.threadId)))
+    || !['ordinary-send', 'resume-interrupted', 'steer', 'queue', 'edit-retry', 'unknown-submission', 'non-submission']
+      .includes(
+        String(action.intent),
+      )
   ) throw new Error('Invalid native action')
   return action as unknown as NormalizedNativeSubmissionAction
 }

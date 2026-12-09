@@ -82,6 +82,12 @@ export async function prepareNativeQueueBinding(input: NativeQueueBindInput, ste
     : undefined
   step?.('queue-bind-execution', hasExecution && execution === undefined ? 'failed' : 'ready')
   if (hasExecution && execution === undefined) return undefined
+  const projectExecution = kind === 'steer' && typeof context?.localProjectId === 'string'
+    ? nativeQueueExecutionFromRow(input.cwd, context, input.options, input.submissionOptions)
+    : execution
+  if (kind === 'steer' && typeof context?.localProjectId === 'string' && projectExecution === undefined) {
+    return undefined
+  }
   const annotations = nativeQueueAssociatedAnnotations(kind, context)
   step?.('queue-bind-annotations', annotations === null ? 'failed' : 'ready')
   if (annotations === null) return undefined
@@ -116,7 +122,7 @@ export async function prepareNativeQueueBinding(input: NativeQueueBindInput, ste
   }
   const [payloadDigest, textDigest, contextDigest] = await Promise.all([
     nativeQueuePayloadDigest(input.text, input.context, input.metadata, {
-      boundExistingProject: execution !== undefined && input.threadId.length > 0,
+      boundExistingProject: projectExecution !== undefined && input.threadId.length > 0,
     }),
     nativeQueueTextDigest(input.text),
     nativeQueueContextDigest(context?.additionalContext, kind, execution, annotations, enrichment),
