@@ -8,7 +8,7 @@ plugin source and dependencies out of CordisX Host source.
 The direct creator syntax is:
 
 ```bash
-npx create-cordisx-plugin@beta <target> [options]
+npx create-cordisx-plugin <target> [options]
 ```
 
 Use one of these shapes:

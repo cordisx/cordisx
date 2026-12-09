@@ -1,28 +1,26 @@
 # CordisX getting started
 
-This document owns the npm beta user path, repository-local development,
+This document owns the npm installation user path, repository-local development,
 launcher operation, live smoke testing, and the minimal plugin example.
 
-## npm beta installation
+## npm installation
 
 Use Node.js 22.19 or newer and install Codex Desktop before starting CordisX.
-The functional prerelease is published only through the `beta` dist-tag;
-unqualified npm commands still resolve the non-functional `0.0.0` name
-reservation on `latest`.
+Stable releases are published to the npm `latest` dist-tag under standard SemVer.
 
 The zero-install path is:
 
 ```bash
-npx cordisx@beta --help
-npx cordisx@beta setup
-npx cordisx@beta codex --dry-run
-npx cordisx@beta codex
+npx cordisx --help
+npx cordisx setup
+npx cordisx codex --dry-run
+npx cordisx codex
 ```
 
-For repeated use, install the same channel globally:
+For repeated use, install globally:
 
 ```bash
-npm install --global cordisx@beta
+npm install --global cordisx
 cordisx setup
 cordisx codex --dry-run
 cordisx codex
@@ -148,8 +146,8 @@ separate Host root is needed only for an explicit `host-isolated` profile;
 ordinary CordisX configuration remains independent through `CORDISX_HOME`:
 
 ```bash
-npx cordisx@beta codex default --data shared
-npx cordisx@beta codex work --data host-isolated
+npx cordisx codex default --data shared
+npx cordisx codex work --data host-isolated
 ```
 
 ## Create a plugin
@@ -158,15 +156,15 @@ The creator supports three project shapes. The original positional command
 continues to create one standalone plugin:
 
 ```bash
-npm create cordisx-plugin@beta my-plugin
-npx create-cordisx-plugin@beta another-plugin
+npm create cordisx-plugin my-plugin
+npx create-cordisx-plugin another-plugin
 ```
 
 A repository dedicated to several plugins uses one development composition and
 separate plugin packages:
 
 ```bash
-npx create-cordisx-plugin@beta --mode workspace my-plugin-suite \
+npx create-cordisx-plugin --mode workspace my-plugin-suite \
   --plugin chatroom --plugin calendar
 ```
 
@@ -174,7 +172,7 @@ An existing business project keeps the CordisX environment under `.cordisx`:
 
 ```bash
 cd my-business-project
-npx create-cordisx-plugin@beta --mode embedded . \
+npx create-cordisx-plugin --mode embedded . \
   --plugin chatroom --plugin calendar
 ```
 

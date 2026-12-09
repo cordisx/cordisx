@@ -41,14 +41,14 @@ bundled with your CLI; no separate Skill setup is needed.
 ### From the terminal
 
 ```bash
-npx cordisx@beta
+npx cordisx
 ```
 
 <details>
 <summary>Install CordisX</summary>
 
 ```bash
-npm install --global cordisx@beta
+npm install --global cordisx
 cordisx
 ```
 
@@ -116,9 +116,9 @@ For code-first development, the creator supports standalone, dedicated
 multi-plugin workspace, and embedded business-project layouts:
 
 ```bash
-npm create cordisx-plugin@beta my-plugin
-npx create-cordisx-plugin@beta --mode workspace my-suite --plugin chatroom --plugin calendar
-npx create-cordisx-plugin@beta --mode embedded ./business-project --plugin chatroom
+npm create cordisx-plugin my-plugin
+npx create-cordisx-plugin --mode workspace my-suite --plugin chatroom --plugin calendar
+npx create-cordisx-plugin --mode embedded ./business-project --plugin chatroom
 ```
 
 Embedded mode creates plugins under `.cordisx/plugins/` with their own

@@ -18,7 +18,7 @@ import {
   verifyGeneratedProject,
   verifyGeneratedWorkspace,
 } from './installed-check-generated-projects.mjs'
-import { protocolVersion, verifyProtocolLock, verifyProtocolTarball } from './protocol-release-pin.mjs'
+import { protocolRange, protocolVersion, verifyProtocolLock, verifyProtocolTarball } from './protocol-release-pin.mjs'
 import { verifyInstalledSupervisorLock } from './check-installed-supervisor-lock.mjs'
 
 const execute = promisify(execFile)
@@ -35,8 +35,8 @@ for (const [name, spec] of Object.entries(expectedGitDependencies)) {
 }
 const expectedProtocolSpec = sourceCordisXManifest.dependencies?.['@cordisx/protocol']
 verifyProtocolLock(JSON.parse(await readFile(path.join(repositoryRoot, 'package-lock.json'), 'utf8')))
-if (expectedProtocolSpec !== protocolVersion) {
-  throw new Error(`source cordisx must pin Protocol ${protocolVersion}`)
+if (expectedProtocolSpec !== protocolRange) {
+  throw new Error(`source cordisx must declare Protocol ${protocolRange}`)
 }
 const protocolTarball = process.env.CORDISX_PROTOCOL_TARBALL === undefined
   ? undefined
@@ -164,7 +164,7 @@ try {
     || installedCordisXManifest.cordisxSources?.['@cordisx/plugin-cli-proxy-api']
       !== expectedGitDependencies['@cordisx/plugin-cli-proxy-api']
   ) {
-    throw new Error('installed cordisx must retain the formal Protocol beta and canonical plugin sources')
+    throw new Error('installed cordisx must retain the formal Protocol range and canonical plugin sources')
   }
   const installedRequire = createRequire(path.join(installedCordisXRoot, 'package.json'))
   for (const runtimeDependency of ['ajv/dist/2020.js', 'ajv-formats']) {
@@ -905,7 +905,9 @@ createElement(AgentAvatar, props)
   const generatedOptions = {
     run,
     cordisxTarball,
-    expectedVersion: creatorManifest.version,
+    expectedVersion: creatorManifest.version.includes('-')
+      ? creatorManifest.version
+      : `^${creatorManifest.version}`,
     dependencyClosure,
     installEnvironment,
   }

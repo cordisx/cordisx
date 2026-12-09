@@ -28,10 +28,11 @@ import type { ChannelMessageSendV3 } from '@cordisx/protocol/channel-outbound/v3
 import type { ChannelRuntimeContextV4 } from '@cordisx/protocol/channel-runtime/v4'
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
-const protocolVersion = '0.1.0-beta.26'
-const protocolResolvedSource = 'https://registry.npmjs.org/@cordisx/protocol/-/protocol-0.1.0-beta.26.tgz'
+const protocolVersion = '1.0.0'
+const protocolRange = `^${protocolVersion}`
+const protocolResolvedSource = 'https://registry.npmjs.org/@cordisx/protocol/-/protocol-1.0.0.tgz'
 const protocolIntegrity =
-  'sha512-XJ5z4QXDOe0k1oe+1PmctOk+Dnqg8jOVoa0crPAzWu2v+cxgke9Ex72FCb2VIEcNSVmuSZe+wVFuxIxWbHIbhQ=='
+  'sha512-raJDIa0xQ1NhLX/0Z2mBcI4sFB4i/P1gFGTYRVwFNyE/EGheSLvf+qwvQmnhY0/go/uV2hMaWhSEw88wWM9bkg=='
 const staleProtocolVersion = '0.1.0-beta.2'
 
 interface PackageManifest {
@@ -83,9 +84,10 @@ function protocolEdges(documents: ProtocolPinDocuments): ReadonlyArray<readonly 
 
 function expectedProtocolEdge(label: string): string | undefined {
   if (label.includes('devDependencies')) return undefined
+  if (label === 'package-lock installed version') return protocolVersion
   if (label === 'package-lock installed resolution') return protocolResolvedSource
   if (label === 'package-lock installed integrity') return protocolIntegrity
-  return protocolVersion
+  return protocolRange
 }
 
 function protocolPinViolations(documents: ProtocolPinDocuments): string[] {
@@ -148,7 +150,7 @@ describe('formal Connector Protocol public type import', () => {
 
   it('rejects stale manifest, lock, and integrity edges', () => {
     const currentManifest: PackageManifest = {
-      dependencies: { '@cordisx/protocol': protocolVersion },
+      dependencies: { '@cordisx/protocol': protocolRange },
     }
     const current: ProtocolPinDocuments = {
       rootManifest: currentManifest,
@@ -171,7 +173,7 @@ describe('formal Connector Protocol public type import', () => {
       protocolPinViolations({
         ...current,
         rootManifest: {
-          dependencies: { '@cordisx/protocol': protocolVersion, '@cordisx/codex-adapter': staleProtocolVersion },
+          dependencies: { '@cordisx/protocol': protocolRange, '@cordisx/codex-adapter': staleProtocolVersion },
         },
       }),
     ).toEqual([])
