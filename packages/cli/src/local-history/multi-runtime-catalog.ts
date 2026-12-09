@@ -45,6 +45,163 @@ interface PaginationCursorState {
   readonly expiresAt: number
 }
 
+function isPinnedSectionLabel(name: string | undefined): boolean {
+  if (!name) return false
+  const lower = name.trim().toLocaleLowerCase()
+  return lower === 'pinned' || lower === '置顶' || lower === 'starred'
+}
+
+function mergeCompleteGroupsAndProjects(
+  sessions: readonly LocalIndexedSession[],
+  rawGroups: readonly CordisXNativeGroupSummary[],
+  rawProjects: readonly CordisXNativeProjectSummary[],
+): {
+  readonly groups: readonly CordisXNativeGroupSummary[]
+  readonly projects: readonly CordisXNativeProjectSummary[]
+} {
+  const seenGroupNames = new Set<string>()
+  const groups: CordisXNativeGroupSummary[] = []
+  for (const grp of rawGroups) {
+    if (isPinnedSectionLabel(grp.name)) continue
+    const lower = grp.name.trim().toLocaleLowerCase()
+    if (!lower || seenGroupNames.has(lower)) continue
+    seenGroupNames.add(lower)
+    groups.push(grp)
+  }
+
+  const seenProjectNames = new Set<string>()
+  const projects: CordisXNativeProjectSummary[] = []
+  for (const proj of rawProjects) {
+    const lower = proj.name.trim().toLocaleLowerCase()
+    if (!lower || seenProjectNames.has(lower)) continue
+    seenProjectNames.add(lower)
+    projects.push(proj)
+  }
+
+  for (const session of sessions) {
+    if (!session.topLevel || session.archived) continue
+    if (session.groupName && !isPinnedSectionLabel(session.groupName)) {
+      const lower = session.groupName.trim().toLocaleLowerCase()
+      if (lower && !seenGroupNames.has(lower)) {
+        seenGroupNames.add(lower)
+        groups.push({
+          id: session.groupId ?? `group:${lower}`,
+          name: session.groupName.trim(),
+          runtime: session.runtime,
+        })
+      }
+    }
+    if (session.projectName) {
+      const lower = session.projectName.trim().toLocaleLowerCase()
+      if (lower && !seenProjectNames.has(lower)) {
+        seenProjectNames.add(lower)
+        projects.push({
+          id: session.projectId ?? `cwd:${session.cwd}`,
+          name: session.projectName.trim(),
+          ...(session.cwd && session.cwd !== '/' ? { rootPath: session.cwd } : {}),
+        })
+      }
+    }
+  }
+
+  return { groups, projects }
+}
+
+function buildFirstLevelCatalogMeta(input: {
+  readonly baseGroups: readonly CordisXNativeGroupSummary[]
+  readonly baseProjects: readonly CordisXNativeProjectSummary[]
+  readonly indexedRegular: readonly LocalIndexedSession[]
+  readonly liveExtras: readonly CordisXSessionSummary[]
+}): {
+  readonly nativeGroups: readonly CordisXNativeGroupSummary[]
+  readonly nativeProjects: readonly CordisXNativeProjectSummary[]
+  readonly ungroupedCount: number
+} {
+  const groupCounts = new Map<string, number>()
+  const projectDirectCounts = new Map<string, number>()
+  const projectTotalCounts = new Map<string, number>()
+  const extraGroups = new Map<string, CordisXNativeGroupSummary>()
+  const extraProjects = new Map<string, CordisXNativeProjectSummary>()
+  const knownGroupNames = new Set(input.baseGroups.map(g => g.name.trim().toLocaleLowerCase()))
+  const knownProjectNames = new Set(input.baseProjects.map(p => p.name.trim().toLocaleLowerCase()))
+  let ungroupedCount = 0
+
+  const countSession = (entry: {
+    readonly pinned?: boolean
+    readonly groupId?: string
+    readonly groupName?: string
+    readonly projectId?: string
+    readonly projectName?: string
+    readonly cwd?: string
+    readonly runtime?: string
+  }) => {
+    if (entry.pinned) return
+    const groupName = entry.groupName?.trim()
+    const hasGroup = Boolean(groupName && !isPinnedSectionLabel(groupName))
+    const projectName = entry.projectName?.trim()
+    if (hasGroup && groupName) {
+      const lower = groupName.toLocaleLowerCase()
+      groupCounts.set(lower, (groupCounts.get(lower) ?? 0) + 1)
+      if (!knownGroupNames.has(lower) && !extraGroups.has(lower)) {
+        extraGroups.set(lower, {
+          id: entry.groupId ?? `group:${lower}`,
+          name: groupName,
+          runtime: entry.runtime ?? 'codex',
+        })
+      }
+    }
+    if (projectName) {
+      const lower = projectName.toLocaleLowerCase()
+      projectTotalCounts.set(lower, (projectTotalCounts.get(lower) ?? 0) + 1)
+      if (!hasGroup) {
+        projectDirectCounts.set(lower, (projectDirectCounts.get(lower) ?? 0) + 1)
+      }
+      if (!knownProjectNames.has(lower) && !extraProjects.has(lower)) {
+        extraProjects.set(lower, {
+          id: entry.projectId ?? `cwd:${entry.cwd ?? '/'}`,
+          name: projectName,
+          ...(entry.cwd && entry.cwd !== '/' ? { rootPath: entry.cwd } : {}),
+        })
+      }
+    }
+    if (!hasGroup && !projectName) {
+      ungroupedCount += 1
+    }
+  }
+
+  for (const s of input.indexedRegular) countSession(s)
+  for (const s of input.liveExtras) {
+    countSession({
+      pinned: s.pinned === true,
+      ...(s.groupId ? { groupId: s.groupId } : {}),
+      ...(s.groupName ? { groupName: s.groupName } : {}),
+      ...(s.projectId ? { projectId: s.projectId } : {}),
+      ...(s.projectName ? { projectName: s.projectName } : {}),
+      cwd: s.cwd,
+      runtime: s.runtime ?? s.runtimeId ?? 'codex',
+    })
+  }
+
+  const nativeGroups = [...input.baseGroups, ...extraGroups.values()].map(group => {
+    const lower = group.name.trim().toLocaleLowerCase()
+    return {
+      ...group,
+      sessionCount: groupCounts.get(lower) ?? 0,
+    }
+  })
+
+  const nativeProjects = [...input.baseProjects, ...extraProjects.values()].map(project => {
+    const lower = project.name.trim().toLocaleLowerCase()
+    return {
+      ...project,
+      sessionCount: projectDirectCounts.get(lower) ?? 0,
+      totalSessionCount: projectTotalCounts.get(lower) ?? 0,
+    }
+  })
+
+  return { nativeGroups, nativeProjects, ungroupedCount }
+}
+
 function compareIndexedSessions(a: LocalIndexedSession, b: LocalIndexedSession): number {
   if (b.sortTimestampMs !== a.sortTimestampMs) return b.sortTimestampMs - a.sortTimestampMs
   return `${a.providerId}\0${a.remoteSessionId}`.localeCompare(`${b.providerId}\0${b.remoteSessionId}`)
@@ -187,8 +344,9 @@ export class LocalMultiRuntimeHistoryCatalog {
         return false
       }
       this.lastCombinedFingerprint = expectedFingerprint
-      this.groups = parsed.groups
-      this.projects = parsed.projects
+      const completeMeta = mergeCompleteGroupsAndProjects(parsed.sessions, parsed.groups, parsed.projects)
+      this.groups = completeMeta.groups
+      this.projects = completeMeta.projects
       this.rebuildLookupMaps(parsed.sessions)
       return true
     } catch {
@@ -238,23 +396,17 @@ export class LocalMultiRuntimeHistoryCatalog {
       ])
 
       const merged = [...codexBatch.sessions, ...extBatch.sessions].sort(compareIndexedSessions)
-      const groups = [...codexBatch.groups, ...extBatch.groups]
-
-      // Merge projects across runtimes without duplicate names.
-      const seenProjectNames = new Set<string>()
-      const projects: CordisXNativeProjectSummary[] = []
-      for (const proj of [...codexBatch.projects, ...extBatch.projects]) {
-        const lower = proj.name.toLocaleLowerCase()
-        if (seenProjectNames.has(lower)) continue
-        seenProjectNames.add(lower)
-        projects.push(proj)
-      }
+      const completeMeta = mergeCompleteGroupsAndProjects(
+        merged,
+        [...codexBatch.groups, ...extBatch.groups],
+        [...codexBatch.projects, ...extBatch.projects],
+      )
 
       this.lastCombinedFingerprint = combinedFp
-      this.groups = groups
-      this.projects = projects
+      this.groups = completeMeta.groups
+      this.projects = completeMeta.projects
       this.rebuildLookupMaps(merged)
-      this.schedulePersist(combinedFp, merged, groups, projects)
+      this.schedulePersist(combinedFp, merged, completeMeta.groups, completeMeta.projects)
     })()
 
     this.activeRefresh = task
@@ -305,6 +457,9 @@ export class LocalMultiRuntimeHistoryCatalog {
     }
 
     const limit = input.limit ?? DEFAULT_PAGE_LIMIT
+    const targetGroupLower = input.groupName?.trim().toLocaleLowerCase() || undefined
+    const targetProjectLower = input.projectName?.trim().toLocaleLowerCase() || undefined
+    const ungroupedOnly = input.ungroupedOnly === true
     const queryWithoutCursor: Omit<CordisXTasksListInput, 'cursor'> = {
       ...(input.providerIds !== undefined ? { providerIds: [...input.providerIds] } : {}),
       ...(input.cwd !== undefined ? { cwd: input.cwd } : {}),
@@ -312,6 +467,9 @@ export class LocalMultiRuntimeHistoryCatalog {
       limit,
       ...(input.includeArchived !== undefined ? { includeArchived: input.includeArchived } : {}),
       ...(input.includePinned !== undefined ? { includePinned: input.includePinned } : {}),
+      ...(input.groupName !== undefined ? { groupName: input.groupName } : {}),
+      ...(input.projectName !== undefined ? { projectName: input.projectName } : {}),
+      ...(input.ungroupedOnly !== undefined ? { ungroupedOnly: input.ungroupedOnly } : {}),
     }
     const queryKey = JSON.stringify({
       providers: [...(input.providerIds ?? [])].sort(),
@@ -320,6 +478,9 @@ export class LocalMultiRuntimeHistoryCatalog {
       limit,
       includeArchived: input.includeArchived === true,
       includePinned: input.includePinned !== false,
+      groupName: targetGroupLower ?? null,
+      projectName: targetProjectLower ?? null,
+      ungroupedOnly,
     })
 
     if (input.cursor !== undefined) {
@@ -368,6 +529,23 @@ export class LocalMultiRuntimeHistoryCatalog {
     const includePinnedFirst = input.includePinned !== false
     const { needle, exactIdHint } = input.searchTerm ? extractSearchQueryTarget(input.searchTerm) : { needle: '' }
 
+    const matchesBucketFilter = (entry: { readonly groupName?: string; readonly projectName?: string }): boolean => {
+      const cleanGroup = entry.groupName?.trim()
+      const hasNonPinnedGroup = Boolean(cleanGroup && !isPinnedSectionLabel(cleanGroup))
+      const cleanProject = entry.projectName?.trim()
+      if (targetGroupLower) {
+        if (!hasNonPinnedGroup || cleanGroup!.toLocaleLowerCase() !== targetGroupLower) return false
+      }
+      if (targetProjectLower) {
+        if (!cleanProject || cleanProject.toLocaleLowerCase() !== targetProjectLower) return false
+      }
+      if (ungroupedOnly) {
+        if (hasNonPinnedGroup) return false
+        if (!targetProjectLower && cleanProject) return false
+      }
+      return true
+    }
+
     const pinnedMatches: LocalIndexedSession[] = []
     const regularMatches: LocalIndexedSession[] = []
 
@@ -382,6 +560,8 @@ export class LocalMultiRuntimeHistoryCatalog {
       }
       if (targetCwd && normalizedPath(item.cwd) !== targetCwd) continue
       if (needle && !item.searchBlob.includes(needle)) continue
+      if (!matchesBucketFilter(item)) continue
+      if (!includePinnedFirst && item.pinned && (targetGroupLower || targetProjectLower || ungroupedOnly)) continue
 
       if (includePinnedFirst && item.pinned) pinnedMatches.push(item)
       else regularMatches.push(item)
@@ -403,6 +583,10 @@ export class LocalMultiRuntimeHistoryCatalog {
       if (!includeArchived && live.state === 'archived') continue
       if (requestedProviders && !requestedProviders.has(live.ref.providerId)) continue
       if (targetCwd && normalizedPath(live.cwd) !== targetCwd) continue
+      if (!matchesBucketFilter(live)) continue
+      if (!includePinnedFirst && live.pinned === true && (targetGroupLower || targetProjectLower || ungroupedOnly)) {
+        continue
+      }
       if (needle) {
         const blob = [
           live.ref.remoteSessionId,
@@ -454,6 +638,13 @@ export class LocalMultiRuntimeHistoryCatalog {
       }
     }
 
+    const firstLevelMeta = buildFirstLevelCatalogMeta({
+      baseGroups: this.groups,
+      baseProjects: this.projects,
+      indexedRegular: regularMatches,
+      liveExtras,
+    })
+
     return {
       ok: true,
       value: {
@@ -463,8 +654,9 @@ export class LocalMultiRuntimeHistoryCatalog {
         snapshotId,
         ...(nextCursor ? { nextCursor } : {}),
         totalCount,
-        nativeGroups: this.groups,
-        nativeProjects: this.projects,
+        ungroupedCount: firstLevelMeta.ungroupedCount,
+        nativeGroups: firstLevelMeta.nativeGroups,
+        nativeProjects: firstLevelMeta.nativeProjects,
         sessions: firstPageSessions,
       },
     }

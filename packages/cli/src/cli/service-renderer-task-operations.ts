@@ -134,7 +134,18 @@ export function parseServiceTaskRequest(kind: unknown, value: unknown): ServiceT
     }
   }
   if (kind === undefined || kind === 'list') {
-    only(input, ['providerIds', 'cwd', 'searchTerm', 'cursor', 'limit', 'includeArchived', 'includePinned'])
+    only(input, [
+      'providerIds',
+      'cwd',
+      'searchTerm',
+      'cursor',
+      'limit',
+      'includeArchived',
+      'includePinned',
+      'groupName',
+      'projectName',
+      'ungroupedOnly',
+    ])
     if (
       input.providerIds !== undefined && (!Array.isArray(input.providerIds) || input.providerIds.length > 32
         || input.providerIds.some(id => !provider(id)) || new Set(input.providerIds).size !== input.providerIds.length)
@@ -153,6 +164,9 @@ export function parseServiceTaskRequest(kind: unknown, value: unknown): ServiceT
     if (
       input.includeArchived !== undefined && typeof input.includeArchived !== 'boolean'
       || input.includePinned !== undefined && typeof input.includePinned !== 'boolean'
+      || input.groupName !== undefined && !text(input.groupName, 256)
+      || input.projectName !== undefined && !text(input.projectName, 256)
+      || input.ungroupedOnly !== undefined && typeof input.ungroupedOnly !== 'boolean'
     ) invalid()
     const list = input as CordisXTasksListInput
     return {

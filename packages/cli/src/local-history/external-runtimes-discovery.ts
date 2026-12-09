@@ -581,6 +581,7 @@ export class ExternalRuntimesDiscovery {
     }
 
     const sessions: LocalIndexedSession[] = []
+    const projectsMap = new Map<string, CordisXNativeProjectSummary>()
     for (const [sessionId] of candidateDirs) {
       const logDir = path.join(logRoot, sessionId)
       const taskDir = path.join(tasksRoot, sessionId)
@@ -593,6 +594,13 @@ export class ExternalRuntimesDiscovery {
       const cached = this.aidenDirCache.get(sessionId)
       if (cached && cached.sig === sig) {
         sessions.push(cached.session)
+        if (cached.session.projectId && cached.session.projectName && !projectsMap.has(cached.session.projectId)) {
+          projectsMap.set(cached.session.projectId, {
+            id: cached.session.projectId,
+            name: cached.session.projectName,
+            rootPath: cached.session.cwd,
+          })
+        }
         continue
       }
 
@@ -667,6 +675,10 @@ export class ExternalRuntimesDiscovery {
 
       if (!title && !preview) continue
       const base = cwd !== this.fallbackCwd && cwd !== '/' ? workspaceBasename(cwd) : undefined
+      const projectId = base ? `cwd:${cwd.replace(/\/+$/u, '')}` : undefined
+      if (projectId && base && !projectsMap.has(projectId)) {
+        projectsMap.set(projectId, { id: projectId, name: base, rootPath: cwd })
+      }
       const built: LocalIndexedSession = {
         runtime: 'aiden',
         runtimeLabel: 'Aiden',
@@ -680,7 +692,7 @@ export class ExternalRuntimesDiscovery {
         state: 'active',
         pinned: false,
         archived: false,
-        ...(base ? { projectId: `cwd:${cwd.replace(/\/+$/u, '')}`, projectName: base } : {}),
+        ...(projectId && base ? { projectId, projectName: base } : {}),
         ...(mtimeMs > 0 ? { updatedAt: new Date(mtimeMs).toISOString() } : {}),
         sortTimestampMs: mtimeMs,
         transcriptPath: primaryDir,
@@ -693,7 +705,7 @@ export class ExternalRuntimesDiscovery {
     }
 
     this.aidenFingerprint = fp
-    this.aidenBatch = { sessions, groups: [], projects: [] }
+    this.aidenBatch = { sessions, groups: [], projects: [...projectsMap.values()] }
     return this.aidenBatch
   }
 

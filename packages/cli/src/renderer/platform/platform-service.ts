@@ -529,6 +529,15 @@ export class CordisXPlatformService extends Service implements CordisXPlatform {
     if (input.includePinned !== undefined && typeof input.includePinned !== 'boolean') {
       return failure('invalid-request', 'includePinned must be a boolean')
     }
+    if (input.groupName !== undefined && (!validText(input.groupName) || input.groupName.length > 256)) {
+      return failure('invalid-request', 'groupName must be a non-empty string')
+    }
+    if (input.projectName !== undefined && (!validText(input.projectName) || input.projectName.length > 256)) {
+      return failure('invalid-request', 'projectName must be a non-empty string')
+    }
+    if (input.ungroupedOnly !== undefined && typeof input.ungroupedOnly !== 'boolean') {
+      return failure('invalid-request', 'ungroupedOnly must be a boolean')
+    }
     const grant = await this.authorize('tasks.catalog.read', {
       ...(input.providerIds === undefined ? {} : { providerIds: input.providerIds }),
       ...(input.cwd === undefined ? {} : { cwd: input.cwd }),

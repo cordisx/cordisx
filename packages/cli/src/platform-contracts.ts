@@ -241,6 +241,7 @@ export interface CordisXNativeGroupSummary {
   readonly name: string
   readonly runtime: string
   readonly position?: number
+  readonly sessionCount?: number
 }
 
 export interface CordisXNativeProjectSummary {
@@ -249,6 +250,8 @@ export interface CordisXNativeProjectSummary {
   readonly rootPath?: string
   readonly pinned?: boolean
   readonly position?: number
+  readonly sessionCount?: number
+  readonly totalSessionCount?: number
 }
 
 export interface CordisXSessionSummary {
@@ -353,6 +356,9 @@ export interface CordisXTasksListInput {
   readonly limit?: number
   readonly includeArchived?: boolean
   readonly includePinned?: boolean
+  readonly groupName?: string
+  readonly projectName?: string
+  readonly ungroupedOnly?: boolean
 }
 
 export interface CordisXSessionPage {
@@ -362,6 +368,7 @@ export interface CordisXSessionPage {
   readonly snapshotId: string
   readonly nextCursor?: string
   readonly totalCount?: number
+  readonly ungroupedCount?: number
   readonly nativeGroups?: readonly CordisXNativeGroupSummary[]
   readonly nativeProjects?: readonly CordisXNativeProjectSummary[]
   readonly sessions: readonly CordisXSessionSummary[]
