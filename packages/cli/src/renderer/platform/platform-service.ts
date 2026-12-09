@@ -41,6 +41,7 @@ import type { PluginConsoleAspect, PluginConsoleInvocation, PluginPrincipalToken
 import type { PermissionBroker } from './platform-permission-broker.js'
 import { type ContinuationFactory, pluginContinuation } from './plugin-continuation.js'
 import { type DraftFilesFactory, pluginDraftFiles } from './plugin-draft-files.js'
+import { type McpAppsFactory, pluginMcpApps } from './plugin-mcp-apps.js'
 
 import { copy, failure, object, safeAdapterFailure } from './platform-manifest.js'
 import { RequestedScope } from './platform-permission-store.js'
@@ -113,6 +114,7 @@ export {
 } from './platform-projection-adapter.js'
 export interface CordisXPlatformServiceOptions {
   readonly draftFiles?: DraftFilesFactory
+  readonly mcpApps?: McpAppsFactory
   readonly continuation?: ContinuationFactory
   readonly mutationSource?: CordisXPlatformMutationFence['source']
   readonly adapter: CordisXPlatformAdapter
@@ -241,6 +243,13 @@ export class CordisXPlatformService extends Service implements CordisXPlatform {
     const token = options.console?.tokenFromContext(this.ctx)
     const identity = token === undefined ? pluginIdentity(this.ctx) : options.console?.owner(token)
     return pluginDraftFiles(this.ctx, identity, options.draftFiles)
+  }
+
+  get mcpApps(): CordisXPlatform['mcpApps'] {
+    const options = optionsFor(this)
+    const token = options.console?.tokenFromContext(this.ctx)
+    const identity = token === undefined ? pluginIdentity(this.ctx) : options.console?.owner(token)
+    return pluginMcpApps(this.ctx, identity, options.mcpApps)
   }
 
   get models(): CordisXPlatform['models'] {

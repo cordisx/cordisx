@@ -21,6 +21,7 @@ export const INDEPENDENT_HOST_CHANNELS = {
   'owner-document': ['__cordisxOwnerDocumentRequestV1', '__cordisxOwnerDocumentReceiveV1'],
   'platform-models': ['__cordisxPlatformModelsRequestV1', '__cordisxPlatformModelsReceiveV1'],
   'platform-tasks': ['__cordisxPlatformTasksRequestV1', '__cordisxPlatformTasksReceiveV1'],
+  'platform-mcp-apps': ['__cordisxPlatformMcpAppsRequestV1', '__cordisxPlatformMcpAppsReceiveV1'],
   'certified-trust': ['__cordisxCertifiedTrustRequestV1', '__cordisxCertifiedTrustReceiveV1'],
   provider: ['__cordisxProviderRequestV1', '__cordisxProviderReceiveV1'],
 } as const
@@ -40,6 +41,7 @@ interface Pending {
 }
 const MAX_IN_FLIGHT = 64
 const MAX_PAYLOAD_CHARS = 8 * 1024 * 1024
+const MAX_MCP_APP_RESPONSE_CHARS = 16 * 1024 * 1024
 const MAX_BUSY_READ_WAIT_MS = 3_000
 // The manager web server enforces this limit on the complete JSON envelope,
 // in bytes, before dispatching to the owner.
@@ -253,7 +255,7 @@ export function installIndependentHostBindings(input: {
       pending.set(key, request)
       void Promise.resolve().then(async () => {
         const requiresAdmission = channel === 'channel-actions' || channel === 'service-config'
-          || channel === 'platform-tasks'
+          || channel === 'platform-tasks' || channel === 'platform-mcp-apps'
           || channel === 'channel-credentials' || channel === 'desktop-package-config'
           || channel === 'native-catalog'
           || channel === 'permission-policy'
@@ -338,7 +340,8 @@ export function installIndependentHostBindings(input: {
         }
         if (!response.ok) return failure(key, 'INDEPENDENT_HOST_RESULT_UNKNOWN')
         const text = await response.text()
-        if (text.length > MAX_PAYLOAD_CHARS) return failure(key, 'INDEPENDENT_HOST_RESULT_UNKNOWN')
+        const maxResponseChars = channel === 'platform-mcp-apps' ? MAX_MCP_APP_RESPONSE_CHARS : MAX_PAYLOAD_CHARS
+        if (text.length > maxResponseChars) return failure(key, 'INDEPENDENT_HOST_RESULT_UNKNOWN')
         try {
           const result = JSON.parse(text) as { requestId?: unknown; ok?: unknown }
           if (result?.requestId !== id || typeof result.ok !== 'boolean') throw new Error('invalid response')

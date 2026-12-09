@@ -1,6 +1,7 @@
 import type { CordisXModelPage, CordisXModelsListInput, CordisXPlatformResult } from '../contracts.js'
 import type { CordisXPlatformAdapterStatus } from '../contracts.js'
 import { UnavailableCodexHostAdapter } from '../adapters/codex-agent.js'
+import { BrowserPlatformMcpAppsBridge } from './platform-mcp-apps-binding.js'
 import { BrowserPlatformTasksBridge } from './platform-tasks-binding.js'
 
 declare global {
@@ -122,6 +123,9 @@ export function createStandalonePlatformBridges(hostKind: string | undefined, ha
     models: createStandaloneModelBridge(hostKind, hasBindings),
     tasks: (hostKind === 'standalone' || hostKind === undefined) && hasBindings
       ? BrowserPlatformTasksBridge.connect()
+      : undefined,
+    mcpApps: (hostKind === 'standalone' || hostKind === undefined) && hasBindings
+      ? BrowserPlatformMcpAppsBridge.connect()
       : undefined,
   }
 }

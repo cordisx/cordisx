@@ -176,6 +176,7 @@ export async function start(
     metadata.ownerDocumentBindings,
     standalone.models,
     standalone.tasks,
+    standalone.mcpApps,
   )
   const { bindings: entityPrincipalBindings, register: registerEntityBindings } = createEntityPrincipalBindings(
     metadata.ownerDocumentBindings,

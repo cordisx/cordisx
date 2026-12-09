@@ -112,6 +112,7 @@ export async function openProductionPluginManagementComposition(input: {
   readonly rendererDocuments?: ManagerRendererChannel
   readonly rendererModels?: ManagerRendererChannel
   readonly rendererTasks?: ManagerRendererChannel
+  readonly rendererMcpApps?: ManagerRendererChannel
   readonly rendererCertified?: ManagerRendererChannel
   readonly rendererManagementAuthority?: Pick<ServiceRendererBootstrap, 'managementRequest' | 'allowsManagementWrite'>
   /** Owner resource retirement must finish before a renderer revocation is acknowledged. */
@@ -188,7 +189,7 @@ export async function openProductionPluginManagementComposition(input: {
     throw new Error('manager-consumer-fence-scope-invalid')
   }
   if (
-    (input.rendererModels || input.rendererTasks)
+    (input.rendererModels || input.rendererTasks || input.rendererMcpApps)
     && (input.mode !== 'service' || !input.rendererDocuments || !input.rendererParticipants
       || !input.rendererBootstrap || !input.rendererPermissionPolicy)
   ) throw new Error('manager-consumer-fence-scope-invalid')
@@ -451,6 +452,7 @@ export async function openProductionPluginManagementComposition(input: {
       ...(input.rendererDocuments === undefined ? [] : [['owner-document', input.rendererDocuments] as const]),
       ...(input.rendererModels === undefined ? [] : [['platform-models', input.rendererModels] as const]),
       ...(input.rendererTasks === undefined ? [] : [['platform-tasks', input.rendererTasks] as const]),
+      ...(input.rendererMcpApps === undefined ? [] : [['platform-mcp-apps', input.rendererMcpApps] as const]),
       ...(input.rendererCertified === undefined ? [] : [['certified-trust', input.rendererCertified] as const]),
       ...(rendererManagedServiceUI === undefined
         ? []

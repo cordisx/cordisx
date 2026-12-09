@@ -599,7 +599,11 @@ export async function startManagerWeb(owner: ManagerOwner, options: {
         let rendererWrite = input.channel === 'channel-credentials' || input.channel === 'desktop-package-config'
           || input.channel === 'permission-policy' || input.channel === 'permission-once'
           || input.channel === 'platform-models' || input.channel === 'platform-tasks'
-        if (input.channel === 'platform-tasks' || input.channel === 'platform-models') {
+          || input.channel === 'platform-mcp-apps'
+        if (
+          input.channel === 'platform-tasks' || input.channel === 'platform-models'
+          || input.channel === 'platform-mcp-apps'
+        ) {
           const envelope = object(JSON.parse(input.payload))
           if (!envelope) return json(response, 400, { error: 'RENDERER_BINDING_UNAVAILABLE' })
           rendererWrite = !platformObservation(input.channel, envelope.operation)

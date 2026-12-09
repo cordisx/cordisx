@@ -261,6 +261,7 @@ import type { PlaygroundSessionScenarioCatalogV1 } from '../playground/session-s
 import type { CordisXOwnerDocumentsV1 } from '../durable-document-contracts.js'
 import { runtimeOwnerContinuation } from './platform/runtime-owner-continuation.js'
 import { runtimeOwnerDraftFiles } from './platform/runtime-owner-draft-files.js'
+import { runtimeOwnerMcpApps } from './platform/runtime-owner-mcp-apps.js'
 import type { RuntimeClosureScope } from './runtime-closure-scope.js'
 
 export const createRuntimeAgentSessionRuntime = (
@@ -584,6 +585,7 @@ export const runRuntimeStage4077 = async (runtimeScope: RuntimeClosureScope, sig
       continuation: (identity, signal, authorizeRead) =>
         runtimeOwnerContinuation(runtimeScope, identity, signal, authorizeRead),
       draftFiles: (identity, signal) => runtimeOwnerDraftFiles(runtimeScope, identity, signal),
+      mcpApps: (identity, signal) => runtimeOwnerMcpApps(runtimeScope, identity, signal),
       ...(runtimeScope.ownerDocumentBroker()!.modelsAvailable()
         ? {
           listOwnerModels: (identity, moduleGeneration, requestId, input) =>

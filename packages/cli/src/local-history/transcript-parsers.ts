@@ -1,6 +1,7 @@
 import { readdir, readFile } from 'node:fs/promises'
 import path from 'node:path'
 import type { CordisXTaskContentItem, CordisXTurnProjection } from '../platform-contracts.js'
+import { extractMcpAppToolHint } from '../platform-mcp-apps.js'
 import { type JsonLineWithOffsets, scanJsonLinesBackward } from './jsonl-tail-scanner.js'
 import type { LocalTranscriptFormat, TailReadOptions, TailReadResult } from './types.js'
 
@@ -409,11 +410,18 @@ export async function readCodexRolloutTail(filePath: string, options: TailReadOp
             : rawStatus === 'failed'
             ? 'failed'
             : 'completed'
+          const mcpApp = extractMcpAppToolHint({
+            serverName: payload.namespace,
+            toolName: payload.name,
+            rawName: payload.name,
+            arguments: payload.arguments ?? payload.input,
+          })
           t.items.push({
             id: itemId,
             kind: 'tool',
             text: rawName,
             activity: makeToolActivity(rawName, state),
+            ...(mcpApp ? { mcpApp } : {}),
           })
         }
       }
@@ -534,12 +542,19 @@ export async function readAntigravityTranscriptTail(
       }
       if (Array.isArray(record.tool_calls)) {
         record.tool_calls.forEach((tc, idx) => {
-          const name = asStr(asObj(tc)?.name) ?? 'tool'
+          const tcObj = asObj(tc)
+          const name = asStr(tcObj?.name) ?? 'tool'
+          const mcpApp = extractMcpAppToolHint({
+            serverName: tcObj?.server,
+            rawName: name,
+            arguments: tcObj?.arguments ?? tcObj?.args,
+          })
           current!.items.push({
             id: `agy-tool-${stepIdx}-${idx}`,
             kind: 'tool',
             text: name,
             activity: makeToolActivity(name, 'completed'),
+            ...(mcpApp ? { mcpApp } : {}),
           })
         })
       }
@@ -672,11 +687,13 @@ export async function readClaudeTranscriptTail(
             current!.items.push({ id: `claude-think-${uuid}-${idx}`, kind: 'reasoning', text: block.thinking })
           } else if (block.type === 'tool_use') {
             const name = asStr(block.name) ?? 'tool'
+            const mcpApp = extractMcpAppToolHint({ rawName: name, arguments: block.input })
             current!.items.push({
               id: asStr(block.id) ?? `claude-tool-${uuid}-${idx}`,
               kind: 'tool',
               text: name,
               activity: makeToolActivity(name, 'completed'),
+              ...(mcpApp ? { mcpApp } : {}),
             })
           } else if (block.type === 'text' && typeof block.text === 'string' && block.text.trim()) {
             current!.items.push({ id: `claude-msg-${uuid}-${idx}`, kind: 'assistant-message', text: block.text })

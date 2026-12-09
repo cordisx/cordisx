@@ -291,6 +291,8 @@ export interface CordisXTaskContentItem {
     readonly schemaVersion: 1
     readonly inputId: string
   }
+  /** Optional MCP Apps tool-call metadata when the host knows MCP server/tool details. */
+  readonly mcpApp?: import('./platform-mcp-apps.js').CordisXMcpAppToolHint
   readonly id: string
   readonly kind: 'user-message' | 'assistant-message' | 'reasoning' | 'tool' | 'unknown'
   readonly text?: string
@@ -428,9 +430,25 @@ export type {
   CordisXPlatformDraftFiles,
 } from './platform-draft-files.js'
 
+export type {
+  CordisXMcpAppCallToolInput,
+  CordisXMcpAppCallToolResult,
+  CordisXMcpAppCsp,
+  CordisXMcpAppResolveInput,
+  CordisXMcpAppResolveResult,
+  CordisXMcpAppServerSource,
+  CordisXMcpAppToolCallResult,
+  CordisXMcpAppToolHint,
+  CordisXMcpAppToolSummary,
+  CordisXMcpAppVisibility,
+  CordisXPlatformMcpApps,
+} from './platform-mcp-apps.js'
+
 export interface CordisXPlatform {
   /** Omitted by Hosts that do not provide owner-scoped durable draft files. */
   readonly draftFiles?: import('./platform-draft-files.js').CordisXPlatformDraftFiles | undefined
+  /** Omitted by Hosts that do not provide SEP-1865 MCP Apps Host resolution/tool execution. */
+  readonly mcpApps?: import('./platform-mcp-apps.js').CordisXPlatformMcpApps | undefined
   status(): CordisXPlatformAdapterStatus
   readonly models: {
     list(input?: CordisXModelsListInput): Promise<CordisXPlatformResult<CordisXModelPage>>
