@@ -158,7 +158,7 @@
     var(--cordisx-nav-single-height, 30px)
   );
   padding-block: 0;
-  padding-inline: var(--cordisx-nav-content-gutter, 8px);
+  padding-inline: 0;
   overflow: visible;
   border-radius: var(--cordisx-nav-radius, 8px);
   background: transparent;
@@ -195,6 +195,7 @@
   appearance: none;
   display: grid;
   flex: 1 1 auto;
+  box-sizing: border-box;
   grid-template-columns: 16px minmax(0, 1fr);
   align-items: center;
   gap: var(--cordisx-nav-content-gap, 8px);
@@ -204,7 +205,8 @@
     var(--cordisx-nav-single-height, 30px)
   );
   min-width: 0;
-  padding: 0;
+  padding-block: 0;
+  padding-inline: var(--cordisx-nav-content-gutter, 8px);
   border: 0;
   background: transparent;
   color: inherit;
@@ -214,6 +216,11 @@
   line-height: var(--cordisx-nav-line-height, 18px);
   text-align: left;
   cursor: default;
+}
+.cxsi-row.cordisx-nav-row[data-sidebar-item]:has(> .cordisx-nav-actions:not([hidden])
+  > *)
+  > .cxsi-primary.cordisx-nav-primary {
+  padding-inline-end: 0;
 }
 .cxsi-row.cordisx-nav-row[data-sidebar-item]
   > .cxsi-primary.cordisx-nav-primary,
@@ -251,6 +258,7 @@
   flex: 0 0 auto;
   align-items: center;
   gap: var(--cordisx-nav-action-gap, 4px);
+  padding-inline-end: var(--cordisx-nav-content-gutter, 8px);
   opacity: 0;
   pointer-events: none;
   transition: opacity 120ms ease;

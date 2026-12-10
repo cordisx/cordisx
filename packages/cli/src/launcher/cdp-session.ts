@@ -8,6 +8,13 @@ export class CdpInstallationAbortedError extends Error {}
 
 export class CdpConnectionClosedError extends Error {}
 
+export class CdpHandshakeError extends Error {
+  constructor(readonly statusCode: number | undefined) {
+    super(`Unexpected server response: ${String(statusCode)}`)
+    this.name = 'CdpHandshakeError'
+  }
+}
+
 /** An explicit notification or independent browser target evidence establishes retirement. */
 export class CdpTargetClosedError extends CdpConnectionClosedError {
   constructor() {
@@ -131,7 +138,7 @@ export class CdpSession {
         // Inspect no headers or body. This is the existing handshake, not another connection.
         emit({ event: 'cdp-handshake-failed', phase: 'connect', ...endpoint, statusCode: response.statusCode })
         response.resume()
-        reject(new Error(`Unexpected server response: ${String(response.statusCode)}`))
+        reject(new CdpHandshakeError(response.statusCode))
         socket.terminate()
       })
     })

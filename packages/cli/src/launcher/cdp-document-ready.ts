@@ -13,11 +13,17 @@ export async function waitForInitialDocument(
   const deadline = Date.now() + timeoutMs
   while (Date.now() < deadline) {
     signal?.throwIfAborted()
-    const response = await session.send('Runtime.evaluate', {
-      expression: 'document.readyState === "complete" && location.href !== "about:blank"',
-      returnByValue: true,
-    }, Math.max(1, deadline - Date.now()))
-    if ((response.result as { value?: unknown } | undefined)?.value === true) return
+    try {
+      const response = await session.send('Runtime.evaluate', {
+        expression: 'document.readyState === "complete" && location.href !== "about:blank"',
+        returnByValue: true,
+      }, Math.max(1, deadline - Date.now()))
+      if ((response.result as { value?: unknown } | undefined)?.value === true) return
+    } catch (error) {
+      if (!/Execution context was destroyed|Cannot find context|Inspected target navigated/iu.test(String(error))) {
+        throw error
+      }
+    }
     await delay(Math.min(100, Math.max(1, deadline - Date.now())), undefined, { signal })
   }
   throw new Error('Initial Host document did not finish loading before bootstrap reload')

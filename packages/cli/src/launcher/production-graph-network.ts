@@ -141,15 +141,33 @@ export async function observeProductionGraphNetwork(
   }
 }
 
-export function productionGraphNetworkError(failure: ProductionGraphNetworkFailure): Error {
+export class ProductionGraphNetworkError extends Error {
+  constructor(readonly failure: ProductionGraphNetworkFailure, message: string) {
+    super(message)
+    this.name = 'ProductionGraphNetworkError'
+  }
+}
+
+export function productionGraphNetworkError(failure: ProductionGraphNetworkFailure): ProductionGraphNetworkError {
   const phase = failure.stage === 'manifest-fetch' ? 'manifest fetch' : 'entry import'
   if (failure.canceled) {
-    return new Error(`CordisX Host ${phase} was canceled by the renderer document lifecycle (${failure.errorText})`)
+    return new ProductionGraphNetworkError(
+      failure,
+      `CordisX Host ${phase} was canceled by the renderer document lifecycle (${failure.errorText})`,
+    )
   }
-  if (failure.httpStatus !== undefined) return new Error(`CordisX Host ${phase} returned HTTP ${failure.httpStatus}`)
+  if (failure.httpStatus !== undefined) {
+    return new ProductionGraphNetworkError(failure, `CordisX Host ${phase} returned HTTP ${failure.httpStatus}`)
+  }
   if (failure.blockedReason !== undefined || failure.corsErrorStatus !== undefined) {
     const reason = [failure.blockedReason, failure.corsErrorStatus].filter(value => value !== undefined).join('; ')
-    return new Error(`CordisX Host ${phase} was blocked by browser policy (${reason}; ${failure.errorText})`)
+    return new ProductionGraphNetworkError(
+      failure,
+      `CordisX Host ${phase} was blocked by browser policy (${reason}; ${failure.errorText})`,
+    )
   }
-  return new Error(`CordisX Host ${phase} could not reach the loopback server (${failure.errorText})`)
+  return new ProductionGraphNetworkError(
+    failure,
+    `CordisX Host ${phase} could not reach the loopback server (${failure.errorText})`,
+  )
 }
