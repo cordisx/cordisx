@@ -115,9 +115,17 @@ export function inspectNativeQueueWire(message) {
     : enriched?.enrichment
   const annotated = enriched === undefined ? nativeQueueAnnotatedText(item.text, kind === 'steer') : undefined
   if (annotated === null) throw new Error('Invalid queued annotations')
-  const canonical = nativeQueueCanonicalPayload(enriched?.text ?? annotated?.text ?? item.text, cleanMetadata)
+  const payloadText = enriched?.text ?? annotated?.text ?? item.text
+  if (!payloadText && enriched === undefined && annotated === undefined) throw new Error('Invalid queued payload')
+  const canonical = nativeQueueCanonicalPayload(payloadText, cleanMetadata)
+  const directCanonical = annotated?.directText === undefined
+    ? undefined
+    : nativeQueueCanonicalPayload(annotated.directText, cleanMetadata)
   const canonicalContext = nativeQueueCanonicalContext(params.additionalContext, kind)
-  if (canonical === undefined || canonicalContext === undefined) throw new Error('Invalid queued payload')
+  if (
+    canonical === undefined || annotated?.directText !== undefined && directCanonical === undefined
+    || canonicalContext === undefined
+  ) throw new Error('Invalid queued payload')
   const execution = kind === 'queue' ? nativeQueueExecutionFromWire(params) : undefined
   if (kind === 'queue' && Array.isArray(params.environments) && params.environments.length > 0 && !execution) {
     throw new Error('Unsupported queued execution')
@@ -126,6 +134,7 @@ export function inspectNativeQueueWire(message) {
   // authority may accept that representation only when removing precisely one
   // LF yields the original authorized payload; the forwarded text is restored.
   const withoutFinalNewline = annotated === undefined && enriched === undefined && item.text.endsWith('\n')
+      && item.text.length > 1
     ? nativeQueueCanonicalPayload(item.text.slice(0, -1), cleanMetadata)
     : undefined
   return {
@@ -155,6 +164,9 @@ export function inspectNativeQueueWire(message) {
       : {}),
     hasExecution: execution !== undefined,
     payloadDigest: createHash('sha256').update(canonical).digest('hex'),
+    ...(directCanonical === undefined ? {} : {
+      directPayloadDigest: createHash('sha256').update(directCanonical).digest('hex'),
+    }),
     ...(withoutFinalNewline === undefined ? {} : {
       newlinePayloadDigest: createHash('sha256').update(withoutFinalNewline).digest('hex'),
     }),

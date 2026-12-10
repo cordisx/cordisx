@@ -47,6 +47,8 @@ export function nativeQueueControl(): NativeQueueControl {
             || value.compactContextDigests.length > 2
             || !value.compactContextDigests.every(digest => typeof digest === 'string')
           )
+        || value.directPayloadDigest !== undefined
+          && (value.kind !== 'steer' || typeof value.directPayloadDigest !== 'string')
         || value.newlinePayloadDigest !== undefined && typeof value.newlinePayloadDigest !== 'string'
         || value.kind !== undefined && value.kind !== 'steer'
         || value.kind === 'steer' && typeof value.expectedTurnId !== 'string'
@@ -61,6 +63,7 @@ export function nativeQueueControl(): NativeQueueControl {
         ...(Array.isArray(value.compactContextDigests)
           ? { compactContextDigests: value.compactContextDigests as readonly string[] }
           : {}),
+        ...(typeof value.directPayloadDigest === 'string' ? { directPayloadDigest: value.directPayloadDigest } : {}),
         ...(typeof value.newlinePayloadDigest === 'string' ? { newlinePayloadDigest: value.newlinePayloadDigest } : {}),
         requestId,
         ...(value.hasImage === true ? { hasImage: true } : {}),

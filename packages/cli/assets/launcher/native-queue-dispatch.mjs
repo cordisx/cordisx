@@ -174,6 +174,7 @@ export async function dispatchNativeQueue(message, ports) {
         !original.marked || source.id !== message.id || source.method !== message.method
         || original.token !== parsed.token || original.threadId !== parsed.threadId
         || original.queueId !== parsed.queueId || original.payloadDigest !== parsed.payloadDigest
+        || original.directPayloadDigest !== parsed.directPayloadDigest
         || original.newlinePayloadDigest !== parsed.newlinePayloadDigest
         || original.contextDigest !== parsed.contextDigest
         || original.inlineInputDigest !== parsed.inlineInputDigest
@@ -215,6 +216,7 @@ export async function dispatchNativeQueue(message, ports) {
       contextDigest: parsed.contextDigest,
       ...(compact ? { compactImageDigest: compact.digest } : {}),
       ...(compactExecution ? { compactContextDigests: compactExecution.digests } : {}),
+      ...(parsed.directPayloadDigest === undefined ? {} : { directPayloadDigest: parsed.directPayloadDigest }),
       ...(parsed.newlinePayloadDigest === undefined ? {} : { newlinePayloadDigest: parsed.newlinePayloadDigest }),
       requestId: message.id,
       ...(parsed.hasImage === true ? { hasImage: true } : {}),

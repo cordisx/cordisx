@@ -203,3 +203,59 @@ it('admits an execution-proven project steer without copying permissions into it
     await prepareNativeQueueBinding({ ...input, submissionOptions: { ...options, permissionProfileId: ':read-only' } }),
   ).toBeUndefined()
 })
+
+it('promotes an empty-text annotated queue row to steer and rejects empty text without annotations', async () => {
+  const collaborationMode = {
+    mode: 'default',
+    settings: { developer_instructions: null, model: 'model', reasoning_effort: 'high' },
+  }
+  const options = {
+    executionHostId: 'local',
+    agentMode: 'full-access',
+    permissionProfileId: ':danger-full-access',
+    shouldSendPermissionOverrides: false,
+    usePermissionSelection: false,
+    permissionSelection: null,
+    serviceTier: null,
+    collaborationMode,
+  }
+  const context = {
+    prompt: '',
+    __cordisxQueueKind: 'steer',
+    __cordisxQueueAdmission: 'admission',
+    turnTrigger: 'composer',
+    workspaceRoots: ['/project'],
+    responseTextAnnotations: queuedAnnotation,
+  }
+  const binding = await prepareNativeQueueBinding({
+    threadId: 'thread',
+    queueId: 'row',
+    text: '',
+    context,
+    cwd: '/project',
+    options,
+    submissionOptions: options,
+    admission: 'admission',
+    previousTicket: 'a'.repeat(43),
+  })
+  const execution = nativeQueueExecutionFromRow('/project', context, options, options)!
+  const annotations = nativeQueueAssociatedAnnotations('queue', context)!
+  expect(binding?.previous).toEqual({
+    ticket: 'a'.repeat(43),
+    contextDigest: await nativeQueueContextDigest(undefined, 'queue', execution, annotations),
+  })
+  const phases: [string, string][] = []
+  expect(
+    await prepareNativeQueueBinding({
+      threadId: 'thread',
+      queueId: 'row',
+      text: '',
+      context: { ...context, responseTextAnnotations: [] },
+      cwd: '/project',
+      options,
+      submissionOptions: options,
+      admission: 'admission',
+    }, (phase, state) => phases.push([phase, state])),
+  ).toBeUndefined()
+  expect(phases).toContainEqual(['queue-bind-context', 'failed'])
+})

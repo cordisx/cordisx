@@ -90,11 +90,11 @@ export function nativeQueueAnnotatedText(value, allowDirect = false) {
   } catch {
     return null
   }
-  let text = value.slice(end + separator.length, -1)
-  if (
-    !text && allowDirect && Array.isArray(items) && items.length === 1
-    && typeof items[0]?.annotation === 'string'
-  ) text = items[0].annotation
-  if (typeof annotations !== 'string' || !text || text.length > 100_000) return null
-  return { text, annotations }
+  const text = value.slice(end + separator.length, -1)
+  if (typeof annotations !== 'string' || text.length > 100_000) return null
+  const directText = !text && allowDirect && Array.isArray(items) && items.length === 1
+      && typeof items[0]?.annotation === 'string' && items[0].annotation.length > 0
+    ? items[0].annotation
+    : undefined
+  return directText === undefined ? { text, annotations } : { text, annotations, directText }
 }

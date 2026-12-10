@@ -99,7 +99,7 @@ export async function prepareNativeQueueBinding(input: NativeQueueBindInput, ste
   // The native desktop builds image headers from the path basename, which can
   // differ from the attachment's display filename.
   const enriched = nativeEnrichedText(text, context, true)
-  if (enriched === undefined || text.length === 0 && enriched.text === text) {
+  if (enriched === undefined || text.length === 0 && enriched.text === text && annotations === undefined) {
     step?.('queue-bind-context', 'failed')
     return undefined
   }

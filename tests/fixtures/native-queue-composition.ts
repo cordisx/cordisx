@@ -26,7 +26,7 @@ const queueResource = {
     async function enqueue(manager,thread,context,newId,metadata,execution) {
       return await ((fn)=>fn(context))(next=>manager.sendMessage({
         conversationId:thread,message:{id:newId(),text:next.input,
-          context:{prompt:next.turnTrigger==='response_text_annotation'?'':next.input,__cordisxQueueAdmission:next.__cordisxQueueAdmission,__cordisxQueueKind:next.__cordisxQueueKind,additionalContext:next.additionalContext,workspaceRoots:next.workspaceRoots,responseTextAnnotations:next.responseTextAnnotations,threadReferences:next.threadReferences,...(next.turnTrigger===undefined?{}:{turnTrigger:next.turnTrigger}),...(next.preserveComposerDraft===undefined?{}:{preserveComposerDraft:next.preserveComposerDraft}),...(next.collaborationMode===undefined?{}:{collaborationMode:next.collaborationMode})},
+          context:{prompt:next.turnTrigger==='response_text_annotation'?'':next.input,__cordisxQueueAdmission:next.__cordisxQueueAdmission,__cordisxQueueKind:next.__cordisxQueueKind,additionalContext:next.additionalContext,workspaceRoots:next.workspaceRoots,responseTextAnnotations:next.responseTextAnnotations,threadReferences:next.threadReferences,addedFiles:next.addedFiles,attachmentOrder:next.attachmentOrder,selectedTextAttachments:next.selectedTextAttachments,...(next.turnTrigger===undefined?{}:{turnTrigger:next.turnTrigger}),...(next.preserveComposerDraft===undefined?{}:{preserveComposerDraft:next.preserveComposerDraft}),...(next.collaborationMode===undefined?{}:{collaborationMode:next.collaborationMode})},
           responsesapiClientMetadata:metadata,threadAccess:'local',createdAt:1,cwd:execution?.cwd,submissionOptions:execution?.options},
         options:execution?.options
       }));
@@ -70,6 +70,10 @@ export async function compose(input: {
   readonly directAnnotation?: boolean
   readonly text?: string
   readonly threadReferences?: { hostId: string; threadId: string }[]
+  readonly addedFiles?: { label: string; path: string; fsPath: string }[]
+  readonly attachmentOrder?: string[]
+  readonly selectedTextAttachments?: unknown[]
+  readonly turnTrigger?: string
 }) {
   const root = await mkdtemp(path.join(os.tmpdir(), 'cordisx-queue-composition-'))
   const configPath = path.join(root, 'config.json')
@@ -320,6 +324,12 @@ export async function compose(input: {
       ...(input.additionalContext === undefined ? {} : { additionalContext: input.additionalContext }),
       ...(input.execution === undefined ? {} : { workspaceRoots: input.execution.roots }),
       ...(input.annotations === undefined ? {} : { responseTextAnnotations: input.annotations }),
+      ...(input.addedFiles === undefined ? {} : { addedFiles: input.addedFiles }),
+      ...(input.attachmentOrder === undefined ? {} : { attachmentOrder: input.attachmentOrder }),
+      ...(input.selectedTextAttachments === undefined
+        ? {}
+        : { selectedTextAttachments: input.selectedTextAttachments }),
+      ...(input.turnTrigger === undefined ? {} : { turnTrigger: input.turnTrigger }),
       ...(input.threadReferences === undefined
         ? {}
         : { threadReferences: input.threadReferences, turnTrigger: 'composer' }),

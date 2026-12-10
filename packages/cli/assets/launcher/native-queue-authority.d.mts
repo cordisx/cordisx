@@ -125,6 +125,7 @@ export class NativeQueueAuthority<Scope, Lease extends { serviceFingerprint: str
     readonly payloadDigest: string
     readonly contextDigest?: string
     readonly compactContextDigests?: readonly string[]
+    readonly directPayloadDigest?: string
     readonly newlinePayloadDigest?: string
     readonly requestId: string | number
     readonly kind?: 'queue' | 'steer'
