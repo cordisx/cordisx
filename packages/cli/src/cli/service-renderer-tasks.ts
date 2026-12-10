@@ -1,7 +1,8 @@
 import { VisibleContinuationSessions } from './service-continuation-events.js'
+import { platformContinuationSessionKey } from '../launcher/platform-continuation-store.js'
 import { permittedTaskBindingSize } from '../platform-turn-files.js'
 import { webContinuationAccess, webContinuationPrincipal } from './service-reviewed-continuation.js'
-import { prepareContinuationObservation } from './service-continuation-observations.js'
+import { prepareContinuationObservation, prepareContinuationStart } from './service-continuation-observations.js'
 import { platformObservation } from '../platform-observation.js'
 import { attachmentEqual } from '../launcher/renderer-lifecycle-peer.js'
 import { loadStagedPluginPackage } from '../launcher/plugin-package.js'
@@ -77,6 +78,15 @@ export function createServiceRendererTasks(input: {
           value.token,
           value.requestId,
           value.authorizationRequestId,
+          value.input,
+        )
+      }
+      if (value.operation === 'continuation-start') {
+        return prepareContinuationStart(
+          input,
+          context,
+          value.token,
+          value.requestId,
           value.input,
         )
       }
@@ -248,6 +258,24 @@ export function createServiceRendererTasks(input: {
               const { continuationEvents: _untrusted, ...session } = result.value
               result = { ...result, value: session }
             }
+            if (
+              request.kind === 'list' && result && typeof result === 'object' && 'value' in result
+              && result.value && typeof result.value === 'object' && 'sessions' in result.value
+              && Array.isArray(result.value.sessions)
+              && result.value.sessions.some(item => item && typeof item === 'object' && 'continuationEvents' in item)
+            ) {
+              result = {
+                ...result,
+                value: {
+                  ...result.value,
+                  sessions: result.value.sessions.map(item => {
+                    if (!item || typeof item !== 'object' || !('continuationEvents' in item)) return item
+                    const { continuationEvents: _untrusted, ...session } = item as Record<string, unknown>
+                    return session
+                  }),
+                },
+              }
+            }
             let beforeEvents: unknown
             if (
               request.kind === 'read' && current() && input.platform.webContinuation && result
@@ -280,6 +308,76 @@ export function createServiceRendererTasks(input: {
                 }
               }
             }
+            if (
+              request.kind === 'list' && !initial && principal.kind !== 'candidate' && current()
+              && input.platform.webContinuation
+              && (input.platform.webContinuation.eventsForSessions || input.platform.webContinuation.events)
+              && result && typeof result === 'object' && 'ok' in result && result.ok === true
+              && 'value' in result && result.value && typeof result.value === 'object'
+              && 'sessions' in result.value && Array.isArray(result.value.sessions)
+            ) {
+              const sessions = result.value.sessions as readonly Record<string, unknown>[]
+              const refs: { providerId: string; remoteSessionId: string }[] = []
+              const pageKeys = new Set<string>()
+              for (const item of sessions) {
+                const ref = item?.ref as { providerId?: unknown; remoteSessionId?: unknown } | undefined
+                if (ref && typeof ref.providerId === 'string' && typeof ref.remoteSessionId === 'string') {
+                  const normalized = { providerId: ref.providerId, remoteSessionId: ref.remoteSessionId }
+                  refs.push(normalized)
+                  pageKeys.add(platformContinuationSessionKey(normalized))
+                }
+              }
+              if (refs.length > 0) {
+                const webContinuation = input.platform.webContinuation
+                const person = webContinuationPrincipal(input, context, principal.identity.id)
+                const origin = {
+                  profileId: context.profileId,
+                  pluginId: person.actor.pluginId,
+                  sourceLocator: person.sourceLocator,
+                }
+                const peerVisible = (peer: { providerId: string; remoteSessionId: string }) =>
+                  pageKeys.has(platformContinuationSessionKey(peer))
+                  || peerCatalog.visible(context.signal, visibilityKey, peer)
+                const eventsByKey = webContinuation.eventsForSessions
+                  ? await webContinuation.eventsForSessions(origin, refs, peerVisible).catch(() => undefined)
+                  : await (async () => {
+                    const map = new Map<
+                      string,
+                      import('../platform-continuation.js').CordisXPlatformContinuationEventsV1
+                    >()
+                    for (const ref of refs) {
+                      const key = platformContinuationSessionKey(ref)
+                      if (map.has(key)) continue
+                      const events = await webContinuation.events!(origin, ref, peerVisible)
+                      if (events.events.length > 0) map.set(key, events)
+                    }
+                    return map
+                  })().catch(() => undefined)
+                if (!current()) throw new Error('renderer-tasks-unavailable')
+                if (eventsByKey && eventsByKey.size > 0) {
+                  beforeEvents = result
+                  result = {
+                    ...result,
+                    value: {
+                      ...result.value,
+                      sessions: sessions.map(item => {
+                        const ref = item?.ref as { providerId?: unknown; remoteSessionId?: unknown } | undefined
+                        if (!ref || typeof ref.providerId !== 'string' || typeof ref.remoteSessionId !== 'string') {
+                          return item
+                        }
+                        const events = eventsByKey.get(
+                          platformContinuationSessionKey({
+                            providerId: ref.providerId,
+                            remoteSessionId: ref.remoteSessionId,
+                          }),
+                        )
+                        return events && events.events.length > 0 ? { ...item, continuationEvents: events } : item
+                      }),
+                    },
+                  }
+                }
+              }
+            }
             if (initialRead && !await initialRead.verifyCurrent()) throw new Error('renderer-tasks-unavailable')
             const maxResponseBytes = request.kind === 'runtime-targets' ? 8 * 1024 * 1024 : 2 * 1024 * 1024
             if (Buffer.byteLength(JSON.stringify(result)) > maxResponseBytes) {
@@ -289,7 +387,8 @@ export function createServiceRendererTasks(input: {
               result = beforeEvents
             }
             if (
-              !initial && input.platform.webContinuation?.events && (request.kind === 'read' || request.kind === 'list')
+              !initial && (input.platform.webContinuation?.events || input.platform.webContinuation?.eventsForSessions)
+              && (request.kind === 'read' || request.kind === 'list')
             ) {
               const policyKey = persistedPermissionRecordKey(record)
               const policyCurrent = input.bootstrap.permissionAccess.runtimeOnceGrants.observePolicyKey(policyKey)
