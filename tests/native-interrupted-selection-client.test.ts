@@ -149,3 +149,31 @@ it('rejects resumes for pending selections including send-only, active turns, an
   expect(h.channel.submissionCancel).toHaveBeenCalled()
   h.client.dispose()
 })
+
+it('admits clean local pass-through for interrupted resume and fails closed on drift', async () => {
+  const h = await harness(false, true)
+  h.setAuthority(resumeAuthority)
+  h.channel.submissionPrepare.mockResolvedValueOnce({ status: 'pass-through' })
+  expect(await h.client.submitHook(resumeDescriptor)).toEqual({ allow: true })
+
+  for (
+    const mutate of [
+      () => h.setAuthority({ ...resumeAuthority, idle: false }),
+      () => h.setAuthority({ ...resumeAuthority, reasoningEffort: 'low' }),
+      () => h.setAuthority({ ...resumeAuthority, serviceTier: 'priority' }),
+      () => h.setAuthority({ ...resumeAuthority, nativeControlSignature: 'changed' }),
+      () => h.setAuthority({ ...resumeAuthority, effective: { providerId: 'b', model: 'a-model' } }),
+      () => h.setAuthority({ ...resumeAuthority, scope: { ...resumeAuthority.scope, threadId: 'thread-2' } }),
+    ]
+  ) {
+    h.setAuthority(resumeAuthority)
+    const pending = deferred<any>()
+    h.channel.submissionPrepare.mockReturnValueOnce(pending.promise)
+    const result = h.client.submitHook(resumeDescriptor)
+    await vi.waitFor(() => expect(h.channel.submissionPrepare).toHaveBeenCalled())
+    mutate()
+    pending.resolve({ status: 'pass-through' })
+    expect(await result).toEqual({ allow: false })
+  }
+  h.client.dispose()
+})

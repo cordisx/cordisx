@@ -145,6 +145,21 @@ describe('exact interrupted resume authority', () => {
     expect(prepare).not.toHaveBeenCalled()
   })
 
+  it('rejects native resume when persisted thread provider or source mismatches', async () => {
+    const mismatched = fixture({
+      providerSource: () => 'config',
+      readThreadProvider: async () => 'aiden',
+    })
+    expect((await mismatched.controller.prepareSubmission(threadScope, action)).kind).toBe('reject')
+    const unknown = fixture({ providerSource: () => undefined })
+    expect((await unknown.controller.prepareSubmission(threadScope, action)).kind).toBe('reject')
+    const matched = fixture({
+      providerSource: () => 'config',
+      readThreadProvider: async () => 'provider-a',
+    })
+    expect(await matched.controller.prepareSubmission(threadScope, action)).toEqual({ kind: 'pass-through' })
+  })
+
   it('validates the explicit action and forwards only a true protocol witness through the private RPC', async () => {
     expect(actionOf(action)).toEqual(action)
     for (const candidate of [{ ...action, resumeTurnId: undefined }, { ...threadAction, resumeTurnId: 'unexpected' }]) {

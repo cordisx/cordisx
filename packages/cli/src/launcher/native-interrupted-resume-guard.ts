@@ -10,7 +10,7 @@ import { validText } from './native-submission-records.js'
 
 /** A Resume never stages a selection or creates another thread; only its exact stopped turn is admitted. */
 export function createNativeInterruptedResumeGuard(
-  options: Pick<NativeSubmissionControllerOptions, 'selection' | 'runtime'>,
+  options: Pick<NativeSubmissionControllerOptions, 'selection' | 'runtime' | 'providerSource' | 'readThreadProvider'>,
   disposed: () => boolean,
   operations: () => Iterable<PreparedOperation>,
 ) {
@@ -44,8 +44,12 @@ export function createNativeInterruptedResumeGuard(
         try {
           if (
             disposed() || !scope.threadId || !options.runtime.readInterruptedTurn
+            || (snapshot.effective.providerId !== 'openai' && options.providerSource !== undefined
+              && options.providerSource(snapshot.effective.providerId) === undefined)
             || !await options.runtime.revalidate(scope, true)
             || await options.runtime.readInterruptedTurn(scope) !== action.resumeTurnId
+            || (options.readThreadProvider !== undefined
+              && await options.readThreadProvider(scope.threadId) !== snapshot.effective.providerId)
             || !await options.runtime.revalidate(scope, true)
           ) return false
           const live = options.selection.snapshot(scope)

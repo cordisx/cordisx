@@ -433,7 +433,7 @@ export function createNativeSubmissionController(
           return { kind: 'reject', reason: 'scope-mismatch' }
         }
         if (snapshot.pending?.blockedReason) return { kind: 'reject', reason: snapshot.pending.blockedReason }
-        if (action.editTurnId !== undefined) {
+        if (action.editTurnId !== undefined || action.editLastUserTurn === true) {
           return await prepareNativeEditBranch({
             options,
             scope,

@@ -22,6 +22,7 @@ export interface NativeSubmissionOrchestratorDescriptor {
   readonly questionReply?: boolean
   readonly resumeInterrupted?: boolean
   readonly resumeTurnId?: string
+  readonly editLastUserTurn?: boolean
   readonly editTurnId?: string
 }
 
@@ -45,12 +46,14 @@ function absent(value: unknown): boolean {
 }
 
 function classify(descriptor: NativeSubmissionOrchestratorDescriptor): NativeSubmissionIntent | NativeSubmitIssue {
-  if (descriptor.editTurnId !== undefined) {
+  if (descriptor.editTurnId !== undefined || descriptor.editLastUserTurn === true) {
+    const validTurnId = descriptor.editTurnId === undefined
+      || (typeof descriptor.editTurnId === 'string' && descriptor.editTurnId.length > 0
+        && descriptor.editTurnId.length <= 512 && !/[\0\r\n]/u.test(descriptor.editTurnId))
     return descriptor.target === 'local' && descriptor.response === false && descriptor.promptOverride === false
         && absent(descriptor.edit) && typeof descriptor.thread === 'string' && descriptor.thread !== ''
         && descriptor.followUpThread === descriptor.thread && descriptor.followUp === 'local'
-        && typeof descriptor.editTurnId === 'string' && descriptor.editTurnId.length > 0
-        && descriptor.editTurnId.length <= 512 && !/[\0\r\n]/u.test(descriptor.editTurnId)
+        && validTurnId
       ? 'edit-retry'
       : 'invalid-edit-state'
   }
@@ -123,6 +126,7 @@ export function normalizeNativeSubmissionAction(
     : undefined
   return {
     ...identity,
+    ...(descriptor.editLastUserTurn === true ? { editLastUserTurn: true } : {}),
     ...(descriptor.editTurnId === undefined ? {} : { editTurnId: descriptor.editTurnId }),
     intent: normalizedIntent(descriptor),
     ...(descriptor.resumeInterrupted === true && descriptor.resumeTurnId !== undefined

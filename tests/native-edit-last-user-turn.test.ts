@@ -97,3 +97,64 @@ it('fails closed when the exact owner disappears', async () => {
   await expect(edit(h.request, h.original)).rejects.toThrow('Edit owner unavailable')
   expect(h.original).not.toHaveBeenCalled()
 })
+
+it.each([
+  {
+    label: 'interrupted turn',
+    latest: 'stopped-turn',
+    content: [{ type: 'text', text: 'original' }],
+    expectTurnId: 'stopped-turn',
+  },
+  {
+    label: 'completed turn',
+    latest: undefined,
+    content: [{ type: 'text', text: 'original' }],
+    expectTurnId: undefined,
+  },
+  {
+    label: 'attachment turn',
+    latest: 'stopped-turn',
+    content: [{ type: 'image', url: 'file://img.png' }],
+    expectTurnId: undefined,
+  },
+])(
+  'delegates to original() on Host-admitted local pass-through for $label',
+  async ({ latest, content, expectTurnId }) => {
+    const h = setup({ content })
+    h.owner.refreshInterruptedTurn.mockResolvedValue(latest)
+    h.owner.submit.mockResolvedValue({ allow: true })
+    h.original.mockResolvedValue('native-edit-result')
+    await expect(h.edit(h.request, h.original)).resolves.toBe('native-edit-result')
+    expect(h.original).toHaveBeenCalledOnce()
+    expect(h.manager.startTurn).not.toHaveBeenCalled()
+    expect(h.owner.navigateContinuation).not.toHaveBeenCalled()
+    expect(h.owner.submit).toHaveBeenCalledWith(
+      expect.objectContaining({
+        editLastUserTurn: true,
+        thread: 'source',
+        ...(expectTurnId ? { editTurnId: expectTurnId } : {}),
+      }),
+    )
+    if (!expectTurnId) {
+      expect(h.owner.submit.mock.calls[0]![0]).not.toHaveProperty('editTurnId')
+    }
+  },
+)
+
+it('fails closed before original() if scope drifts or queueAdmission appears on pass-through', async () => {
+  const h = setup()
+  let calls = 0
+  const base = h.owner.snapshot()
+  h.owner.snapshot = () => ({
+    ...base,
+    scope: ++calls > 3 ? { ...base.scope, navigationGeneration: 9 } : base.scope,
+  })
+  h.owner.submit.mockResolvedValue({ allow: true })
+  await expect(h.edit(h.request, h.original)).rejects.toThrow('Edit scope changed')
+  expect(h.original).not.toHaveBeenCalled()
+
+  const queued = setup()
+  queued.owner.submit.mockResolvedValue({ allow: true, queueAdmission: 'queue-token' } as any)
+  await expect(queued.edit(queued.request, queued.original)).rejects.toThrow('Edit scope changed')
+  expect(queued.original).not.toHaveBeenCalled()
+})
