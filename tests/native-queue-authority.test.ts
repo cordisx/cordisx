@@ -354,6 +354,36 @@ describe('native queue authority', () => {
     await authority.close()
   })
 
+  it('allows directPayloadDigest only on steer reservations without stripping newlines', async () => {
+    const { state, create } = fixture()
+    state.thread.idle = false
+    state.thread.activeTurnId = 'turn-a'
+    const authority = create()
+    const { admission } = await authority.prepare(scope, { kind: 'steer', threadId, textDigest, payloadDigest })
+    const { ticket } = await authority.bind(scope, admission, threadId, queueId, payloadDigest, textDigest)
+    const request = {
+      ...reservation(ticket),
+      kind: 'steer' as const,
+      expectedTurnId: 'turn-a',
+      payloadDigest: 'd'.repeat(64),
+      directPayloadDigest: payloadDigest,
+    }
+    await expect(authority.reserve({ ...request, directPayloadDigest: 'e'.repeat(64) })).rejects.toThrow('unavailable')
+    const result = await authority.reserve(request)
+    expect(result.stripFinalNewline).toBeUndefined()
+    expect(await authority.authorize(request.requestId)).toBe(true)
+    await authority.complete(request.requestId)
+    const queued = await issue(authority)
+    await expect(
+      authority.reserve({
+        ...reservation(queued.ticket),
+        payloadDigest: 'd'.repeat(64),
+        directPayloadDigest: payloadDigest,
+      }),
+    ).rejects.toThrow('unavailable')
+    await authority.close()
+  })
+
   it.each(['queue', 'steer'] as const)(
     'requires the current native provider and model before admitting %s',
     async kind => {

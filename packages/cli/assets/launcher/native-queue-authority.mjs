@@ -519,6 +519,7 @@ export class NativeQueueAuthority {
     threadId,
     queueId,
     payloadDigest,
+    directPayloadDigest,
     newlinePayloadDigest,
     contextDigest = EMPTY_CONTEXT_DIGEST,
     compactContextDigests,
@@ -538,6 +539,8 @@ export class NativeQueueAuthority {
           || compactContextDigests.length > 2
           || !compactContextDigests.every(digest => typeof digest === 'string' && HASH.test(digest))
         )
+      || directPayloadDigest !== undefined
+        && (kind !== 'steer' || typeof directPayloadDigest !== 'string' || !HASH.test(directPayloadDigest))
       || newlinePayloadDigest !== undefined && (typeof newlinePayloadDigest !== 'string'
           || !HASH.test(newlinePayloadDigest))
       || (kind === 'steer' ? !opaque(expectedTurnId) : expectedTurnId !== undefined)
@@ -552,6 +555,7 @@ export class NativeQueueAuthority {
     try {
       const record = await readRecord(this.directory, ticket)
       const exactPayload = sameHash(record.payloadDigest, payloadDigest)
+        || kind === 'steer' && directPayloadDigest !== undefined && sameHash(record.payloadDigest, directPayloadDigest)
       const stripFinalNewline = !exactPayload && sameHash(record.payloadDigest, newlinePayloadDigest)
       const exactContext = sameHash(record.contextDigest, contextDigest)
       const compactImage = record.version === 5 && hasImage && kind === 'queue' && compactImageDigest !== undefined

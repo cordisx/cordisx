@@ -6,7 +6,7 @@ export function nativeQueueAssociatedAnnotations(
 export function nativeQueueAnnotatedText(
   value: unknown,
   allowDirect?: boolean,
-): { text: string; annotations: string } | null | undefined
+): { text: string; annotations: string; directText?: string } | null | undefined
 export function nativeQueueAnnotatedPrefix(
   value: unknown,
 ): { annotations: string; rest: string } | null | undefined
