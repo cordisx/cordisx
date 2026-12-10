@@ -49,10 +49,43 @@ export async function prepareNativeEditBranch(input: {
     operationTtlMs,
   } = input
   const key = scopeKey(scope)
+  const hasThreadOperation = () =>
+    [...operations.values()].some(operation => operation.scope.threadId === scope.threadId)
   if (
-    action.editTurnId === undefined || action.intent !== 'edit-retry' || !scope.threadId || snapshot.pending
-    || snapshot.pendingProviderIntent
-    || options.providerSource?.(snapshot.effective.providerId) !== 'remote'
+    input.disposed() || action.intent !== 'edit-retry' || !scope.threadId || scope.threadId !== action.threadId
+    || (action.editTurnId === undefined && action.editLastUserTurn !== true)
+    || snapshot.pending || snapshot.pendingProviderIntent || hasThreadOperation()
+  ) return { kind: 'reject', reason: 'stale-operation' }
+  const effectiveSource = snapshot.effective.providerId === 'openai'
+    ? 'openai'
+    : options.providerSource?.(snapshot.effective.providerId)
+  if (effectiveSource === 'openai' || effectiveSource === 'config') {
+    try {
+      if (
+        !await options.runtime.revalidate(scope, true)
+        || !await validSelection(snapshot.effective)
+        || (options.readThreadProvider !== undefined
+          && await options.readThreadProvider(scope.threadId) !== snapshot.effective.providerId)
+        || input.disposed() || hasThreadOperation()
+        || !await options.runtime.revalidate(scope, true)
+      ) return { kind: 'reject', reason: 'stale-operation' }
+      const currentSource = snapshot.effective.providerId === 'openai'
+        ? 'openai'
+        : options.providerSource?.(snapshot.effective.providerId)
+      const live = options.selection.snapshot(scope)
+      if (
+        currentSource !== effectiveSource
+        || live.revision !== snapshot.revision || live.pending !== undefined || live.pendingProviderIntent !== undefined
+        || live.effective.providerId !== snapshot.effective.providerId
+        || live.effective.model !== snapshot.effective.model
+      ) return { kind: 'reject', reason: 'stale-operation' }
+      return { kind: 'pass-through' }
+    } catch {
+      return { kind: 'reject', reason: 'stale-operation' }
+    }
+  }
+  if (
+    effectiveSource !== 'remote' || action.editTurnId === undefined
     || !options.existingThread.continue || !options.runtime.readInterruptedTurn
     || !await options.runtime.revalidate(scope, true)
     || await options.runtime.readInterruptedTurn(scope) !== action.editTurnId

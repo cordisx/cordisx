@@ -42,6 +42,8 @@ export function actionOf(value: unknown): NormalizedNativeSubmissionAction {
     || (action.intent === 'resume-interrupted'
       ? !text(action.resumeTurnId) || !text(action.threadId) || action.continuationAvailable === true
       : action.resumeTurnId !== undefined)
+    || (action.editLastUserTurn !== undefined
+      && (action.editLastUserTurn !== true || action.intent !== 'edit-retry' || !text(action.threadId)))
     || (action.editTurnId !== undefined
       && (action.intent !== 'edit-retry' || !text(action.editTurnId) || !text(action.threadId)))
     || !['ordinary-send', 'resume-interrupted', 'steer', 'queue', 'edit-retry', 'unknown-submission', 'non-submission']

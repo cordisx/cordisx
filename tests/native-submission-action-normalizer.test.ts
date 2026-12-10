@@ -102,3 +102,31 @@ it('distinguishes explicit stopped-turn resumes from ordinary sends and rejects 
     expect(action({ ...resume, ...invalid }).intent).toBe('unknown-submission')
   }
 })
+
+it('normalizes explicit editLastUserTurn with or without an interrupted editTurnId', () => {
+  const base = {
+    thread: 'thread',
+    followUp: 'local',
+    followUpThread: 'thread',
+    editLastUserTurn: true,
+  }
+  expect(action(base)).toMatchObject({ intent: 'edit-retry', editLastUserTurn: true, threadId: 'thread' })
+  expect(action({ ...base, editTurnId: 'stopped-turn' })).toMatchObject({
+    intent: 'edit-retry',
+    editLastUserTurn: true,
+    editTurnId: 'stopped-turn',
+    threadId: 'thread',
+  })
+  for (
+    const invalid of [
+      { response: true },
+      { promptOverride: true },
+      { edit: 0 },
+      { followUpThread: 'other' },
+      { editTurnId: '' },
+      { target: 'worktree' },
+    ]
+  ) {
+    expect(action({ ...base, ...invalid }).intent).toBe('unknown-submission')
+  }
+})

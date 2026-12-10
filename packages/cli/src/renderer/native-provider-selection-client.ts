@@ -1,6 +1,6 @@
 import { recheckNativeReadOnlyRefresh, validNativeDraftStage } from './native-managed-submission-readback.js'
 import { refreshNativeProviderProjection } from './native-provider-projection-readback.js'
-import { nativePassThroughReadback } from './native-pass-through-readback.js'
+import { nativePassThroughReadback, nativeSpecialPrecheckFailure } from './native-pass-through-readback.js'
 import { resolveNativeLogicalChoice } from './native-provider-confirmation-types.js'
 import { createNativeSelectionRetryPorts, retryNativeSelectionSynchronization } from './native-selection-retry.js'
 import { createNativeManagedReadback } from './native-managed-submission-readback.js'
@@ -236,9 +236,7 @@ export class NativeProviderSelectionClient {
     if (
       this.disposed || this.nextSendActive || this.readAdmission.preparing || this.selectionActive()
       || !this.projection.available
-    ) {
-      return 'unavailable'
-    }
+    ) return 'unavailable'
     if (this.projection.pendingProviderIntent) this.intentUnacknowledged = true
     this.confirmSubmission(false)
     const scope = this.authority().scope
@@ -356,9 +354,7 @@ export class NativeProviderSelectionClient {
       if (
         this.nextSend !== undefined || this.projection.pending !== undefined || !this.authority(true).idle
         || this.submissionActive()
-      ) {
-        return { allow: false }
-      }
+      ) return { allow: false }
       return this.submitCurrent(descriptor)
     }
     const draft = this.nextSend
@@ -489,22 +485,23 @@ export class NativeProviderSelectionClient {
     const actionIntent =
       normalizeNativeSubmissionAction({ operationId: this.createId(), operationGeneration: 0 }, descriptor).intent
     const resume = actionIntent === 'resume-interrupted'
-    const idleSend = actionIntent === 'ordinary-send' || resume || descriptor.editTurnId !== undefined
-    if (resume && (this.nextSend !== undefined || this.projection.pending !== undefined || !before.idle)) {
-      return { allow: false }
-    }
+    const edit = descriptor.editTurnId !== undefined || descriptor.editLastUserTurn === true
+    const special = resume || edit
+    const idleSend = actionIntent === 'ordinary-send' || special
+    const specialFailure = special
+      ? nativeSpecialPrecheckFailure({ nextSend: this.nextSend, pending: this.projection.pending, idle: before.idle })
+      : undefined
+    if (specialFailure) return resume ? { allow: false } : this.deny(descriptor, specialFailure)
     const pending = this.projection.pending?.sendOnly && actionIntent !== 'ordinary-send'
       ? undefined
       : this.projection.pending
-    if (pending?.blockedReason) {
-      return this.deny(descriptor, pending.blockedReason)
-    }
+    if (pending?.blockedReason) return this.deny(descriptor, pending.blockedReason)
     if (this.selectionActive()) return this.deny(descriptor, 'CX-SEND-BUSY')
     const needsQueueProof = before.scope.threadId !== undefined && this.unsynchronized.has(before.scope.threadId)
       && pending === undefined && !before.idle && ['queue', 'steer'].includes(actionIntent)
     if (
       before.scope.threadId && this.unsynchronized.has(before.scope.threadId) && pending === undefined
-      && !needsQueueProof && (resume || descriptor.editTurnId !== undefined)
+      && !needsQueueProof && special
     ) {
       if (
         !idleSend || !before.idle || this.submissionActive()
@@ -523,7 +520,7 @@ export class NativeProviderSelectionClient {
       { operationId: this.createId(), operationGeneration: sequence },
       descriptor,
     )
-    const reasoningEffort = (normalized.intent === 'ordinary-send' || descriptor.editTurnId !== undefined)
+    const reasoningEffort = (normalized.intent === 'ordinary-send' || edit)
       ? this.submittedEffort ?? (pending === undefined ? before.reasoningEffort : this.pendingReasoning(pending))
       : undefined
     const action = reasoningEffort === undefined ? normalized : { ...normalized, reasoningEffort }
@@ -531,9 +528,10 @@ export class NativeProviderSelectionClient {
       return this.deny(descriptor, 'unsupported-submission-intent')
     }
     if (
-      (resume || descriptor.editTurnId !== undefined) && before.scope.threadId !== undefined && pending === undefined
+      special && before.scope.threadId !== undefined && pending === undefined
       && this.projection.effective !== undefined && before.effective !== undefined
-      && this.projection.effective.model !== before.effective.model
+      && (this.projection.effective.providerId !== before.effective.providerId
+        || this.projection.effective.model !== before.effective.model)
     ) {
       this.notice('submission-rejected')
       void this.refresh()
@@ -544,8 +542,7 @@ export class NativeProviderSelectionClient {
       && before.scope.threadId !== undefined && action.threadId === before.scope.threadId
     if (effectiveSend && this.admission !== undefined) return this.deny(descriptor, 'CX-SEND-BUSY')
     const effectiveQueue = pending === undefined && ['queue', 'steer'].includes(action.intent)
-      && before.scope.threadId !== undefined
-      && action.threadId === before.scope.threadId
+      && before.scope.threadId !== undefined && action.threadId === before.scope.threadId
     if (pending !== undefined || effectiveSend) this.admission = sequence
     const rejected = (result: { reason: string; projection?: NativeProviderSelectionProjection }): void => {
       if (
@@ -607,8 +604,7 @@ export class NativeProviderSelectionClient {
         throw error
       }
       if (
-        prepared.status === 'allow-original' && pending === undefined && action.intent === 'ordinary-send'
-        && descriptor.editTurnId === undefined
+        prepared.status === 'allow-original' && pending === undefined && action.intent === 'ordinary-send' && !edit
       ) {
         cancelId = prepared.operationToken
         const live = this.authority(true, descriptor.questionReply === true)
@@ -630,8 +626,9 @@ export class NativeProviderSelectionClient {
       }
       if (prepared.status === 'pass-through') {
         return nativePassThroughReadback({
-          special: resume || descriptor.editTurnId !== undefined,
+          special,
           idleSend,
+          ownsAdmission: this.admission === sequence,
           needsQueueProof,
           before,
           live: this.authority(true, descriptor.questionReply === true),
@@ -669,9 +666,7 @@ export class NativeProviderSelectionClient {
           && live.reasoningEffort === before.reasoningEffort
           && live.serviceTier === before.serviceTier && live.nativeControlSignature === before.nativeControlSignature
           && (before.scope.composerId === undefined || before.nativeControlSignature !== undefined)
-        if (!valid) {
-          return this.deny(descriptor, 'CX-SEND-ADMISSION')
-        }
+        if (!valid) return this.deny(descriptor, 'CX-SEND-ADMISSION')
         cancelId = undefined
         return { allow: true, queueAdmission: prepared.queueAdmission, queueKind: prepared.kind }
       }
