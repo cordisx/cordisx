@@ -296,6 +296,22 @@ function draftRequest(plan: ResourcePlan, fn: SyntaxNode): void {
   const context = plan.binding(input, 'context')
   const prompt = plan.binding(input, 'prompt')
   const opening = properties(input).has('openingInput') ? plan.binding(input, 'openingInput') : undefined
+  const openingInputBranch = (branch: SyntaxNode | undefined): boolean => {
+    if (!branch || opening === undefined) return false
+    if (
+      branch.type === 'ConditionalExpression'
+      && branch.consequent?.type === 'Identifier' && branch.consequent.name === opening
+      && branch.alternate?.type === 'CallExpression'
+      && branch.alternate.arguments[0]?.type === 'Identifier' && branch.alternate.arguments[0].name === context
+      && branch.alternate.arguments[1]?.type === 'Identifier' && branch.alternate.arguments[1].name === prompt
+      && plan.nodes(branch.test, item => item.type === 'Identifier' && item.name === opening).length > 0
+    ) return true
+    return branch.type === 'LogicalExpression' && branch.operator === '??'
+      && branch.left?.type === 'Identifier' && branch.left.name === opening
+      && branch.right?.type === 'CallExpression'
+      && branch.right.arguments[0]?.type === 'Identifier' && branch.right.arguments[0].name === context
+      && branch.right.arguments[1]?.type === 'Identifier' && branch.right.arguments[1].name === prompt
+  }
   const request = plan.require(fn.body, n =>
     n.type === 'ObjectExpression'
     && has(n, ['configOverrides', 'requiresThreadReferences', 'serviceTier'])
@@ -304,12 +320,22 @@ function draftRequest(plan: ResourcePlan, fn: SyntaxNode): void {
       && has(n, ['responsesapiClientMetadata', 'turnTrigger'])
       && n.properties.some((property: SyntaxNode) => {
         const branch = property.type === 'SpreadElement' ? property.argument : undefined
-        return branch?.type === 'ConditionalExpression'
-          && branch.consequent?.type === 'Identifier' && branch.consequent.name === opening
-          && branch.alternate?.type === 'CallExpression'
-          && branch.alternate.arguments[0]?.type === 'Identifier' && branch.alternate.arguments[0].name === context
-          && branch.alternate.arguments[1]?.type === 'Identifier' && branch.alternate.arguments[1].name === prompt
-          && plan.nodes(branch.test, item => item.type === 'Identifier' && item.name === opening).length > 0
+        if (openingInputBranch(branch)) return true
+        if (branch?.type !== 'Identifier') return false
+        try {
+          const binding = resolveNativeVariable(fn, branch, 'draft-opening-input')
+          const reassigned = plan.nodes(
+            fn.body,
+            node =>
+              node.type === 'AssignmentExpression' && node.left?.type === 'Identifier'
+                && node.left.name === branch.name
+              || node.type === 'UpdateExpression' && node.argument?.type === 'Identifier'
+                && node.argument.name === branch.name,
+          ).length > 0
+          return !reassigned && binding.end < branch.start && openingInputBranch(binding.init)
+        } catch {
+          return false
+        }
       })
     )), 'draft-request')
   const overrides = properties(request).get('configOverrides')!
@@ -599,10 +625,41 @@ function modelCompletion(plan: ResourcePlan): void {
     throw new Error('Native capability model-completion: unsupported callback shape')
   }
   const statement = body.body[0]
+  const isUndefinedLiteral = (node: SyntaxNode | undefined): boolean =>
+    node?.type === 'Identifier' && node.name === 'undefined'
+    || node?.type === 'UnaryExpression' && node.operator === 'void' && literal(node.argument) === 0
+  const isBooleanConstant = (node: SyntaxNode | undefined): boolean =>
+    typeof literal(node) === 'boolean'
+    || node?.type === 'UnaryExpression' && node.operator === '!'
+      && (literal(node.argument) === 0 || literal(node.argument) === 1)
+  const isPersistOptions = (node: SyntaxNode | undefined): boolean => {
+    if (!node) return false
+    if (node.type === 'ObjectExpression') {
+      const fields = properties(node)
+      return node.properties.length === 1 && fields.size === 1 && isBooleanConstant(fields.get('persistAsDefault'))
+    }
+    if (
+      node.type === 'ConditionalExpression'
+      && node.test?.type === 'BinaryExpression'
+      && (node.test.operator === '===' || node.test.operator === '!==' || node.test.operator === '=='
+        || node.test.operator === '!=')
+      && (node.test.left?.type === 'Identifier' && node.test.left.name === fn.params[0].name
+          && node.test.right?.type === 'Identifier'
+        || node.test.right?.type === 'Identifier' && node.test.right.name === fn.params[0].name
+          && node.test.left?.type === 'Identifier')
+    ) {
+      return isUndefinedLiteral(node.consequent) && isPersistOptions(node.alternate)
+        || isPersistOptions(node.consequent) && isUndefinedLiteral(node.alternate)
+    }
+    return false
+  }
+  const forwardedArgs = statement.type === 'ExpressionStatement' && statement.expression.type === 'CallExpression'
+    ? statement.expression.arguments
+    : undefined
   if (
-    statement.type === 'ExpressionStatement' && statement.expression.type === 'CallExpression'
-    && statement.expression.arguments.length === 2
-    && statement.expression.arguments.every((arg: SyntaxNode, i: number) =>
+    forwardedArgs !== undefined
+    && (forwardedArgs.length === 2 || forwardedArgs.length === 3 && isPersistOptions(forwardedArgs[2]))
+    && forwardedArgs.slice(0, 2).every((arg: SyntaxNode, i: number) =>
       arg.type === 'Identifier' && arg.name === fn.params[i].name
     )
   ) {
