@@ -27,8 +27,21 @@ export function nativeChunkPaths(source: string): readonly string[] {
         tables.set(child.object, table)
         for (const key of table.keys()) keys.add(key)
       }
+      if (
+        child.type === 'BinaryExpression'
+        && (child.operator === '===' || child.operator === '==' || child.operator === '!==' || child.operator === '!=')
+      ) {
+        const right = child.left.type === 'Identifier' && child.left.name === parameter
+          ? literal(child.right)
+          : undefined
+        const left = child.right.type === 'Identifier' && child.right.name === parameter
+          ? literal(child.left)
+          : undefined
+        const candidate = right ?? left
+        if (typeof candidate === 'string' || typeof candidate === 'number') keys.add(String(candidate))
+      }
     })
-    const evaluate = (expression: SyntaxNode, key: string): string | number | undefined => {
+    const evaluate = (expression: SyntaxNode, key: string): string | number | boolean | undefined => {
       const value = literal(expression)
       if (typeof value === 'string' || typeof value === 'number') return value
       if (expression.type === 'Identifier' && expression.name === parameter) return key
@@ -38,15 +51,27 @@ export function nativeChunkPaths(source: string): readonly string[] {
         for (const [index, part] of expression.expressions.entries()) {
           const value = evaluate(part, key)
           const suffix = expression.quasis[index + 1].value.cooked
-          if (value === undefined || typeof suffix !== 'string') return undefined
+          if ((typeof value !== 'string' && typeof value !== 'number') || typeof suffix !== 'string') return undefined
           path += String(value) + suffix
         }
         return path
       }
-      if (expression.type === 'BinaryExpression' && expression.operator === '+') {
+      if (expression.type === 'BinaryExpression') {
         const left = evaluate(expression.left, key)
         const right = evaluate(expression.right, key)
-        if (left !== undefined && right !== undefined) return String(left) + String(right)
+        if (
+          (typeof left !== 'string' && typeof left !== 'number')
+          || (typeof right !== 'string' && typeof right !== 'number')
+        ) {
+          return undefined
+        }
+        if (expression.operator === '+') return String(left) + String(right)
+        if (expression.operator === '===' || expression.operator === '==') return String(left) === String(right)
+        if (expression.operator === '!==' || expression.operator === '!=') return String(left) !== String(right)
+      }
+      if (expression.type === 'ConditionalExpression') {
+        const test = evaluate(expression.test, key)
+        if (typeof test === 'boolean') return evaluate(test ? expression.consequent : expression.alternate, key)
       }
       if (
         expression.type === 'MemberExpression' && expression.computed
@@ -59,7 +84,10 @@ export function nativeChunkPaths(source: string): readonly string[] {
     }
     for (const key of keys) {
       const value = evaluate(fn.body, key)
-      if (typeof value === 'string' && /^assets\/async\/[A-Za-z0-9._-]+\.js$/u.test(value)) paths.add(value)
+      if (
+        typeof value === 'string' && !value.includes('..')
+        && /^assets\/(?:async\/)?[A-Za-z0-9._-]+\.js$/u.test(value)
+      ) paths.add(value)
     }
   })
   return [...paths]

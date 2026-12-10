@@ -97,10 +97,43 @@ test('rejects mixed inline and identifier-bound menu owners', () => {
 
 for (
   const callback of [
+    '(model,effort)=>{updateModel(model,effort,model===currentModel?void 0:{persistAsDefault:!0})}',
+    '(model,effort)=>{updateModel(model,effort,currentModel!==model?{persistAsDefault:true}:undefined)}',
+    '(model,effort)=>{updateModel(model,effort,{persistAsDefault:!0})}',
+  ]
+) {
+  test(`returns the native inline completion when forwarding persistAsDefault options: ${callback}`, async () => {
+    let finish
+    const pending = new Promise(resolve => {
+      finish = resolve
+    })
+    const world = transformedMenu(inlineScripts(sharedResources, callback))
+    world.currentModel = 'existing-model'
+    const calls = []
+    world.updateModel = (...args) => {
+      calls.push(args)
+      return pending
+    }
+    const result = world.menu.onSelectModel('synthetic-model', 'high')
+    assert.equal(result, pending)
+    assert.equal(calls.length, 1)
+    assert.equal(calls[0][0], 'synthetic-model')
+    assert.equal(calls[0][1], 'high')
+    assert.deepEqual({ ...calls[0][2] }, { persistAsDefault: true })
+    finish(true)
+    assert.equal(await result, true)
+  })
+}
+
+for (
+  const callback of [
     '(model,effort)=>{updateModel(effort,model)}',
     '(model,effort)=>{updateModel(model,effort);unrelatedEffect()}',
     '(model,effort,other)=>{updateModel(model,effort)}',
     '(model,effort)=>updateModel(model,effort)',
+    '(model,effort)=>{updateModel(model,effort,{persistAsDefault:sideEffect()})}',
+    '(model,effort)=>{updateModel(model,effort,{persistAsDefault:!0,extra:!0})}',
+    '(model,effort)=>{updateModel(model,effort,unrelated===currentModel?void 0:{persistAsDefault:!0})}',
   ]
 ) {
   test(`rejects an unaudited inline completion shape: ${callback}`, () => {

@@ -422,4 +422,40 @@ describe('native model provider seat', () => {
     expect(locateNativeModelProviderSeat(dom.window.document)?.trigger).toBe(trigger)
     dom.window.close()
   })
+
+  it.each([true, false])(
+    'mounts inside the 26.1204 absolute pointer-events-none control slot when context ring present=%s',
+    hasContextRing => {
+      const dom = new JSDOM('<!doctype html><body></body>')
+      const { trigger } = composer(dom.window.document)
+      delete trigger.dataset.codexIntelligenceTrigger
+      trigger.dataset.composerNavigationTarget = 'reasoning'
+      trigger.dataset.selectedReasoningEffort = 'xhigh'
+      const footer = trigger.closest<HTMLElement>('[data-composer-footer-responsive]')!
+      const outer = dom.window.document.createElement('span')
+      outer.className = 'relative flex min-w-token-button-composer items-center grow-2 flex-row-reverse'
+      const container = dom.window.document.createElement('span')
+      container.className = '@container/composer-control h-token-button-composer w-px min-w-0 grow'
+      const slot = dom.window.document.createElement('span')
+      slot.className =
+        'pointer-events-none absolute inset-0 flex items-center *:pointer-events-auto *:shrink-0 justify-end @container/composer-control-slot'
+      const spacer = dom.window.document.createElement('span')
+      spacer.setAttribute('aria-hidden', 'true')
+      spacer.className = 'invisible max-w-full shrink-0'
+      if (hasContextRing) {
+        const ring = dom.window.document.createElement('span')
+        ring.innerHTML = '<span aria-label="Context usage: 44%"></span>'
+        slot.append(ring)
+      }
+      slot.append(trigger)
+      container.append(slot)
+      outer.append(container, spacer)
+      footer.replaceChildren(outer)
+      const rect = footer.getBoundingClientRect
+      for (const el of [outer, container, slot, spacer]) el.getBoundingClientRect = rect
+      const seat = locateNativeModelProviderMountSeat(dom.window.document)
+      expect(seat).toEqual({ trigger, group: trigger, parent: slot })
+      dom.window.close()
+    },
+  )
 })

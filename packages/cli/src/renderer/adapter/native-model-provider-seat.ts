@@ -141,11 +141,22 @@ export function locateNativeModelProviderMountSeat(
   })
   if (candidates.length !== 1) return undefined
   const { trigger, footer } = candidates[0]!
-  // Include single-child event wrappers, but leave unrelated sibling controls intact.
+  // Include single-child event wrappers, but leave layout/overlay slot containers
+  // and unrelated sibling controls intact.
   let group = trigger
+  const view = trigger.ownerDocument.defaultView
   while (group.parentElement !== footer && group.parentElement?.tagName === 'SPAN') {
     const wrapper = group.parentElement
     if (wrapper.children.length !== 1) break
+    if (wrapper.closest('[data-cordisx-model-provider-hidden="true"]') === null) {
+      const style = view?.getComputedStyle(wrapper)
+      if (
+        wrapper.classList.contains('absolute')
+        || wrapper.classList.contains('pointer-events-none')
+        || style?.position === 'absolute'
+        || style?.pointerEvents === 'none'
+      ) break
+    }
     group = wrapper
   }
   const parent = group.parentElement
