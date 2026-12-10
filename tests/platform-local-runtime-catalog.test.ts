@@ -107,6 +107,13 @@ it('exposes each runtime with its compatible configured model service and no cre
     expect(targets).toEqual(expect.arrayContaining([
       expect.objectContaining({ runtimeId: 'agy', serviceId: 'native:agy' }),
       expect.objectContaining({ runtimeId: 'agy', serviceId: 'genai', serviceLabel: 'GenAI service' }),
+      expect.objectContaining({
+        runtimeId: 'agy',
+        serviceId: 'openai-chat-only',
+        serviceLabel: 'AGY CLI-only gateway',
+      }),
+      expect.objectContaining({ runtimeId: 'agy', serviceId: 'responses', serviceLabel: 'Responses service' }),
+      expect.objectContaining({ runtimeId: 'agy', serviceId: 'anthropic', serviceLabel: 'Anthropic service' }),
       expect.objectContaining({ runtimeId: 'dsh', serviceId: 'responses', serviceLabel: 'Responses service' }),
       expect.objectContaining({ runtimeId: 'claude-code', serviceId: 'anthropic', serviceLabel: 'Anthropic service' }),
     ]))
@@ -117,7 +124,6 @@ it('exposes each runtime with its compatible configured model service and no cre
     expect(scoped.ok && scoped.value.models.map(model => model.ref)).toEqual([
       { providerId: 'acp-agy-genai', modelId: 'gemini-fixture' },
     ])
-    expect(targets.some(target => target.runtimeId === 'agy' && target.serviceId === 'openai-chat-only')).toBe(false)
     expect(targets.some(target => target.runtimeId === 'claude-code' && target.serviceId === 'responses')).toBe(false)
     expect(targets.some(target => target.serviceId === 'missing-key')).toBe(false)
     expect(new Set(targets.map(target => JSON.stringify(target.model.ref))).size).toBe(targets.length)
@@ -242,19 +248,32 @@ it('uses the service-owned managed gateway for a DSH session and withdraws remov
       serviceLabel: 'Managed service',
       model: expect.objectContaining({ ref: { providerId: 'acp-dsh-managed', modelId: 'model' } }),
     }))
+    expect(listed.value.targets).toContainEqual(expect.objectContaining({
+      runtimeId: 'agy',
+      serviceId: 'managed',
+      serviceLabel: 'Managed service',
+      model: expect.objectContaining({ ref: { providerId: 'acp-agy-managed', modelId: 'model' } }),
+    }))
     expect(listed.value.targets.some(target => target.serviceId === 'unadmitted')).toBe(false)
     expect(listed.value.targets.some(target => target.runtimeId === 'claude-code')).toBe(false)
     expect(JSON.stringify(listed)).not.toContain('synthetic-private-key')
     const created = await platform.createTask({ model: { providerId: 'acp-dsh-managed', modelId: 'model' }, cwd: root })
     expect(created.ok).toBe(true)
+    const createdAgy = await platform.createTask({
+      model: { providerId: 'acp-agy-managed', modelId: 'model' },
+      cwd: root,
+    })
+    expect(createdAgy.ok).toBe(true)
     expect(connect).toHaveBeenCalledWith('managed', 'model', expect.any(AbortSignal))
-    expect(start).toHaveBeenCalledOnce()
+    expect(start).toHaveBeenCalledTimes(2)
     admitted = false
     const updated = await platform.listRuntimeTargets!()
     expect(updated.ok && updated.value.targets.some(target => target.serviceId === 'managed')).toBe(false)
     if (!created.ok) throw Error('expected managed session')
     expect((await platform.readTask({ session: created.value.ref })).ok).toBe(true)
     expect((await platform.createTask({ model: { providerId: 'acp-dsh-managed', modelId: 'model' }, cwd: root })).ok)
+      .toBe(false)
+    expect((await platform.createTask({ model: { providerId: 'acp-agy-managed', modelId: 'model' }, cwd: root })).ok)
       .toBe(false)
   } finally {
     await platform.close()

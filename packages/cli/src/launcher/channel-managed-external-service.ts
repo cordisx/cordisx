@@ -1,11 +1,33 @@
 import { randomBytes } from 'node:crypto'
-import type { HomeConfig } from '../config/home-config.js'
+import type { HomeConfig, HomeConfigProviderProtocol } from '../config/home-config.js'
 import type { ChannelExternalRuntime } from './channel-external-records.js'
 import type { ChannelMemoryModelConnection } from './channel-user-memory-model.js'
 import { AGY_NATIVE_PROVIDER } from './channel-agy-native.js'
 import { validateChannelServiceHeaders } from './channel-claude-route.js'
 
-/** Project an already-admitted Responses gateway into DSH for this worker only. */
+const AGY_MANAGED_PROTOCOL_PREFERENCE: readonly HomeConfigProviderProtocol[] = [
+  'openai-responses',
+  'google-generative-ai',
+  'openai-completions',
+  'anthropic-messages',
+]
+
+function selectManagedConnectionProtocol(
+  runtime: 'dsh' | 'agy',
+  protocols: readonly string[] | undefined,
+): HomeConfigProviderProtocol {
+  if (!protocols) return 'openai-responses'
+  if (runtime === 'dsh') {
+    if (!protocols.includes('openai-responses')) throw new Error('MODEL_SERVICE_UNAVAILABLE')
+    return 'openai-responses'
+  }
+  for (const candidate of AGY_MANAGED_PROTOCOL_PREFERENCE) {
+    if (protocols.includes(candidate)) return candidate
+  }
+  throw new Error('MODEL_SERVICE_UNAVAILABLE')
+}
+
+/** Project an already-admitted managed gateway into DSH or AGY for this worker only. */
 export async function channelManagedExternalServices(input: {
   config: HomeConfig
   runtime: ChannelExternalRuntime
@@ -21,13 +43,17 @@ export async function channelManagedExternalServices(input: {
     models: string[]
     baseUrl: string
     bearer: string
+    protocol: HomeConfigProviderProtocol
     extraHeaders: Readonly<Record<string, string>>
   }>()
   try {
     for (const selection of input.selections) {
       if (input.runtime === 'agy' && selection.providerId === AGY_NATIVE_PROVIDER) continue
       if (input.config.providers.some(item => item.id === selection.providerId)) continue
-      if (input.runtime !== 'dsh' || !input.managed?.(selection.providerId) || !input.connect) {
+      if (
+        (input.runtime !== 'dsh' && input.runtime !== 'agy')
+        || !input.managed?.(selection.providerId) || !input.connect
+      ) {
         throw new Error('MODEL_SERVICE_UNAVAILABLE')
       }
       // A gateway lease validates that this exact provider/model is still admitted.
@@ -58,14 +84,12 @@ export async function channelManagedExternalServices(input: {
       } catch {
         throw new Error('MODEL_SERVICE_UNAVAILABLE')
       }
-      if (connection.protocols && !connection.protocols.includes('openai-responses')) {
-        throw new Error('MODEL_SERVICE_UNAVAILABLE')
-      }
+      const protocol = selectManagedConnectionProtocol(input.runtime, connection.protocols)
       const url = new URL(connection.baseUrl)
       if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password || url.hash || url.search) {
         throw new Error('MODEL_SERVICE_UNAVAILABLE')
       }
-      // DSH requires a nonempty provider key. An owner-admitted, unauthenticated
+      // DSH and AGY require a nonempty provider key. An owner-admitted, unauthenticated
       // loopback gateway may receive this non-secret placeholder; never apply it
       // to a remote or differently authenticated connection.
       const localNoAuth = headers.length === 0 && url.protocol === 'http:'
@@ -75,7 +99,7 @@ export async function channelManagedExternalServices(input: {
       const prior = acquired.get(selection.providerId)
       if (prior) {
         if (
-          prior.baseUrl !== connection.baseUrl || prior.bearer !== bearer
+          prior.baseUrl !== connection.baseUrl || prior.bearer !== bearer || prior.protocol !== protocol
           || JSON.stringify(prior.extraHeaders) !== JSON.stringify(extraHeaders)
         ) {
           throw new Error('MODEL_SERVICE_UNAVAILABLE')
@@ -89,6 +113,7 @@ export async function channelManagedExternalServices(input: {
         models: [selection.model],
         baseUrl: connection.baseUrl,
         bearer,
+        protocol,
         extraHeaders,
       })
       config = {
@@ -107,8 +132,8 @@ export async function channelManagedExternalServices(input: {
             displayName: id,
             baseUrl: item.baseUrl,
             apiKeyEnv: item.apiKeyEnv,
-            protocols: ['openai-responses' as const],
-            models: { dsh: item.models },
+            protocols: [item.protocol],
+            models: { [input.runtime]: item.models },
             ...(Object.keys(item.extraHeaders).length
               ? { runtimeOptions: { codex: { http_headers: item.extraHeaders } } }
               : {}),

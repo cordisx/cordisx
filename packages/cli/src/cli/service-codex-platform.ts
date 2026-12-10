@@ -400,21 +400,27 @@ export function createServiceCodexPlatform(input: {
                 configuredIds.has(service.providerId) || !input.managedRuntime.owns(service.providerId)
                 || !/^[A-Za-z0-9][A-Za-z0-9._:-]{0,118}$/u.test(service.providerId)
                 || !Array.isArray(service.models) || service.models.length === 0
-                || localCandidates.some(candidate => candidate.id === `acp-dsh-${service.providerId}`)
               ) continue
-              localCandidates.push({
-                id: `acp-dsh-${service.providerId}`,
-                displayName: 'DSH',
-                kind: 'local-acp',
-                enabled: true,
-                stateDirectory: path.join(
-                  path.dirname(input.localRuntime.stateDirectory),
-                  `dsh-${createHash('sha256').update(service.providerId).digest('hex').slice(0, 24)}`,
-                ),
-                runtime: 'dsh',
-                serviceId: service.providerId,
-                configPath: input.localRuntimeConfigPath,
-              })
+              for (const runtime of ['dsh', 'agy'] as const) {
+                const id = `acp-${runtime}-${service.providerId}`
+                if (
+                  localCandidates.some(candidate => candidate.id === id)
+                  || (runtime === 'agy' && !service.models.some(model => !/[\r\n\0,]/u.test(model.id)))
+                ) continue
+                localCandidates.push({
+                  id,
+                  displayName: channelExternalRuntimeLabel(runtime),
+                  kind: 'local-acp',
+                  enabled: true,
+                  stateDirectory: path.join(
+                    path.dirname(input.localRuntime.stateDirectory),
+                    `${runtime}-${createHash('sha256').update(service.providerId).digest('hex').slice(0, 24)}`,
+                  ),
+                  runtime,
+                  serviceId: service.providerId,
+                  configPath: input.localRuntimeConfigPath,
+                })
+              }
             }
           }
         } catch { /* Invalid optional runtime declarations must not hide Codex. */ }
@@ -483,7 +489,8 @@ export function createServiceCodexPlatform(input: {
       }
       for (const local of localRuntimeConfigs) {
         if (
-          !input.managedRuntime || local.kind !== 'local-acp' || local.runtime !== 'dsh' || managedOwners.has(local.id)
+          !input.managedRuntime || local.kind !== 'local-acp'
+          || (local.runtime !== 'dsh' && local.runtime !== 'agy') || managedOwners.has(local.id)
         ) continue
         let owner: Awaited<ReturnType<typeof acquireAcpOwner>> | undefined
         try {

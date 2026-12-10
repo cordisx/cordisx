@@ -133,7 +133,9 @@ export class LocalAcpProvider implements ProviderConnection {
         const selected = channelExternalServices(config, runtime).find(service =>
           service.providerId === this.config.serviceId
         )
-        const managed = !selected && runtime === 'dsh' ? await this.managedModels(this.config.serviceId) : undefined
+        const managed = !selected && (runtime === 'dsh' || runtime === 'agy')
+          ? await this.managedModels(this.config.serviceId)
+          : undefined
         if (!selected && !managed) return fail('adapter-unavailable', 'The runtime service is not configured')
         await checkTerminalClientCoalesced(runtime === 'claude-code' ? 'claude-agent-acp' : runtime, {
           cwd: this.config.stateDirectory,
@@ -150,13 +152,15 @@ export class LocalAcpProvider implements ProviderConnection {
             surface: 'acp',
           })
         }
-        const models = managed ?? selected!.models.filter(model => {
-          try {
-            return !!prepareSharedTerminalService(config, runtime, this.config.serviceId!, model.id, this.env, 'acp')
-          } catch {
-            return false
-          }
-        })
+        const models = managed
+          ? (runtime === 'agy' ? managed.filter(model => !/[\r\n\0,]/u.test(model.id)) : managed)
+          : selected!.models.filter(model => {
+            try {
+              return !!prepareSharedTerminalService(config, runtime, this.config.serviceId!, model.id, this.env, 'acp')
+            } catch {
+              return false
+            }
+          })
         return {
           ok: true,
           value: models.map((model, index) => ({

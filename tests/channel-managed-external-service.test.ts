@@ -56,6 +56,34 @@ it('keeps additional admitted gateway headers inside the transient worker config
   expect(dispose).toHaveBeenCalledOnce()
 })
 
+it('projects admitted managed services into AGY with slash model IDs and custom headers', async () => {
+  const config = createDefaultHomeConfig()
+  const dispose = vi.fn()
+  const modelId = 'fm-27301c28f5518f61aa8099a3/aiden/aiden-fengzili-4188/gemini-4-neon'
+  const result = await channelManagedExternalServices({
+    config,
+    runtime: 'agy',
+    selections: [{ providerId: 'fm-aiden', model: modelId }],
+    managed: id => id === 'fm-aiden',
+    connect: async () => ({
+      baseUrl: 'http://127.0.0.1:12345/v1',
+      headers: { authorization: 'Bearer synthetic-agy-lease', 'x-trace': 'scoped' },
+      protocols: ['openai-responses'],
+      dispose,
+    }),
+  })
+  expect(config.providers).toEqual([])
+  expect(result.config.providers).toMatchObject([{
+    id: 'fm-aiden',
+    protocols: ['openai-responses'],
+    models: { agy: [modelId] },
+    runtimeOptions: { codex: { http_headers: { 'x-trace': 'scoped' } } },
+  }])
+  expect(dispose).not.toHaveBeenCalled()
+  result.dispose()
+  expect(dispose).toHaveBeenCalledOnce()
+})
+
 it('does not project unauthorized runtimes or arbitrary non-bearer connection headers', async () => {
   const config = createDefaultHomeConfig()
   const dispose = vi.fn()
@@ -66,7 +94,7 @@ it('does not project unauthorized runtimes or arbitrary non-bearer connection he
   }))
   await expect(channelManagedExternalServices({
     config,
-    runtime: 'agy',
+    runtime: 'claude-code',
     selections: [{ providerId: 'managed', model: 'model' }],
     managed: () => true,
     connect,
@@ -79,7 +107,14 @@ it('does not project unauthorized runtimes or arbitrary non-bearer connection he
     managed: () => true,
     connect,
   })).rejects.toThrow('MODEL_SERVICE_UNAVAILABLE')
-  expect(dispose).toHaveBeenCalledOnce()
+  await expect(channelManagedExternalServices({
+    config,
+    runtime: 'agy',
+    selections: [{ providerId: 'managed', model: 'model' }],
+    managed: () => true,
+    connect,
+  })).rejects.toThrow('MODEL_SERVICE_UNAVAILABLE')
+  expect(dispose).toHaveBeenCalledTimes(2)
 })
 
 it('supports an admitted unauthenticated loopback gateway without permitting remote unauthenticated endpoints', async () => {
@@ -138,7 +173,7 @@ it('does not merge differently authorized model leases into one worker credentia
   expect(dispose).toHaveBeenCalledTimes(2)
 })
 
-it('lists only managed providers for DSH and does not admit unmanaged catalog entries', async () => {
+it('lists admitted managed providers for DSH and AGY and does not admit unmanaged catalog entries', async () => {
   const input = {
     cwd: '/tmp',
     bridge: () => undefined,
@@ -159,9 +194,9 @@ it('lists only managed providers for DSH and does not admit unmanaged catalog en
   expect(await channelExternalCatalog(input, 'dsh')).toMatchObject({
     providers: [{ providerId: 'managed', managed: true, models: [{ id: 'model' }] }],
   })
-  expect(await channelExternalCatalog(input, 'agy')).toEqual({
+  expect(await channelExternalCatalog(input, 'agy')).toMatchObject({
     status: 'ok',
     agyNativeStatus: 'permission-required',
-    providers: [],
+    providers: [{ providerId: 'managed', managed: true, models: [{ id: 'model' }] }],
   })
 })

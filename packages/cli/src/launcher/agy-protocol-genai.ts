@@ -264,6 +264,47 @@ export function createGeminiToChatSseTranslator(requestedModel: string): {
   }
 }
 
+const GEMINI_SCHEMA_TYPES: Readonly<Record<string, string>> = Object.freeze({
+  OBJECT: 'object',
+  STRING: 'string',
+  INTEGER: 'integer',
+  NUMBER: 'number',
+  BOOLEAN: 'boolean',
+  ARRAY: 'array',
+  NULL: 'null',
+})
+
+function normalizeGeminiToolSchema(schema: unknown): unknown {
+  if (Array.isArray(schema)) return schema.map(normalizeGeminiToolSchema)
+  const obj = asRecord(schema)
+  if (!obj) return schema
+  const out: Record<string, unknown> = {}
+  for (const [key, value] of Object.entries(obj)) {
+    if (key === 'type' && typeof value === 'string') {
+      out[key] = GEMINI_SCHEMA_TYPES[value.toUpperCase()] ?? value.toLowerCase()
+    } else if (key === 'properties' || key === '$defs' || key === 'definitions') {
+      const mapObj = asRecord(value)
+      if (mapObj) {
+        const normalizedMap: Record<string, unknown> = {}
+        for (const [propName, propSchema] of Object.entries(mapObj)) {
+          normalizedMap[propName] = normalizeGeminiToolSchema(propSchema)
+        }
+        out[key] = normalizedMap
+      } else {
+        out[key] = value
+      }
+    } else if (
+      key === 'items' || key === 'additionalProperties'
+      || key === 'anyOf' || key === 'oneOf' || key === 'allOf' || key === 'prefixItems'
+    ) {
+      out[key] = normalizeGeminiToolSchema(value)
+    } else {
+      out[key] = value
+    }
+  }
+  return out
+}
+
 /** Convert inbound Gemini `GenerateContentRequest` into OpenAI Chat Completions request. */
 export function geminiRequestToChatCompletions(
   gemini: Record<string, unknown>,
@@ -288,12 +329,28 @@ export function geminiRequestToChatCompletions(
     if (!content || !Array.isArray(content.parts)) continue
     const role = content.role === 'model' ? 'assistant' : 'user'
     const textParts: string[] = []
+    const userContentParts: Record<string, unknown>[] = []
+    let hasInlineMedia = false
     const toolCalls: OpenAiToolCall[] = []
 
     for (const rawPart of content.parts) {
       const part = asRecord(rawPart)
       if (!part) continue
-      if (typeof part.text === 'string') textParts.push(part.text)
+      if (typeof part.text === 'string' && !part.thought) {
+        textParts.push(part.text)
+        if (role === 'user') userContentParts.push({ type: 'text', text: part.text })
+      }
+      const inlineData = asRecord(part.inlineData)
+      if (
+        role === 'user' && inlineData && typeof inlineData.data === 'string'
+        && typeof inlineData.mimeType === 'string' && inlineData.mimeType.startsWith('image/')
+      ) {
+        hasInlineMedia = true
+        userContentParts.push({
+          type: 'image_url',
+          image_url: { url: `data:${inlineData.mimeType};base64,${inlineData.data}` },
+        })
+      }
       const fnCall = asRecord(part.functionCall)
       if (fnCall && typeof fnCall.name === 'string') {
         const id = `call_${++callCounter}`
@@ -327,8 +384,11 @@ export function geminiRequestToChatCompletions(
         content: textParts.join(''),
         ...(toolCalls.length > 0 ? { tool_calls: toolCalls } : {}),
       })
-    } else if (role === 'user' && textParts.length > 0) {
-      messages.push({ role: 'user', content: textParts.join('') })
+    } else if (role === 'user' && (textParts.length > 0 || hasInlineMedia)) {
+      messages.push({
+        role: 'user',
+        content: hasInlineMedia ? userContentParts : textParts.join(''),
+      })
     }
   }
 
@@ -338,12 +398,16 @@ export function geminiRequestToChatCompletions(
     for (const rawDecl of Array.isArray(toolObj?.functionDeclarations) ? toolObj.functionDeclarations : []) {
       const decl = asRecord(rawDecl)
       if (decl && typeof decl.name === 'string') {
+        const rawSchema = asRecord(decl.parameters) ?? asRecord(decl.parametersJsonSchema)
+        const parameters = rawSchema
+          ? asRecord(normalizeGeminiToolSchema(rawSchema)) ?? { type: 'object', properties: {} }
+          : { type: 'object', properties: {} }
         tools.push({
           type: 'function',
           function: {
             name: decl.name,
             ...(typeof decl.description === 'string' ? { description: decl.description } : {}),
-            parameters: asRecord(decl.parameters) ?? { type: 'object', properties: {} },
+            parameters,
           },
         })
       }
@@ -359,6 +423,10 @@ export function geminiRequestToChatCompletions(
     ...(typeof genCfg?.temperature === 'number' ? { temperature: genCfg.temperature } : {}),
     ...(typeof genCfg?.maxOutputTokens === 'number' ? { max_tokens: genCfg.maxOutputTokens } : {}),
   }
+}
+
+function geminiFinishReason(openAiReason: unknown): string {
+  return openAiReason === 'length' ? 'MAX_TOKENS' : 'STOP'
 }
 
 export function chatCompletionToGeminiResponse(completion: Record<string, unknown>): Record<string, unknown> {
@@ -386,7 +454,7 @@ export function chatCompletionToGeminiResponse(completion: Record<string, unknow
   return {
     candidates: [{
       content: { role: 'model', parts },
-      finishReason: 'STOP',
+      finishReason: geminiFinishReason(first?.finish_reason),
       index: 0,
     }],
     ...(usage
@@ -398,5 +466,133 @@ export function chatCompletionToGeminiResponse(completion: Record<string, unknow
         },
       }
       : {}),
+  }
+}
+
+/** Stateful streaming translator from OpenAI Chat Completions SSE chunks to Gemini `genai` SSE frames. */
+export function createChatToGeminiSseTranslator(): {
+  pushChunk(chunk: string): readonly string[]
+  flush(): readonly string[]
+} {
+  let buffer = ''
+  let finished = false
+  let emittedText = false
+  let lastFinishReason = 'STOP'
+  let usageMetadata: Record<string, number> | undefined
+  const toolCalls = new Map<number, { name: string; arguments: string }>()
+
+  const formatFrame = (payload: Record<string, unknown>) => `data: ${JSON.stringify(payload)}\r\n\r\n`
+
+  const buildTerminalFrame = (): string => {
+    const parts: Record<string, unknown>[] = []
+    for (const [, tc] of [...toolCalls.entries()].sort(([a], [b]) => a - b)) {
+      if (!tc.name) continue
+      let args: Record<string, unknown> = {}
+      try {
+        args = asRecord(JSON.parse(tc.arguments || '{}')) ?? {}
+      } catch { /* Empty args fallback. */ }
+      parts.push({ functionCall: { name: tc.name, args } })
+    }
+    if (parts.length === 0 && !emittedText) parts.push({ text: '' })
+    return formatFrame({
+      candidates: [{
+        ...(parts.length > 0 ? { content: { role: 'model', parts } } : {}),
+        finishReason: lastFinishReason,
+        index: 0,
+      }],
+      ...(usageMetadata ? { usageMetadata } : {}),
+    })
+  }
+
+  const processBlock = (block: string): string[] => {
+    if (finished) return []
+    const out: string[] = []
+    const dataLines = block
+      .split(/\r?\n/u)
+      .filter(line => line.startsWith('data:'))
+      .map(line => line.slice(5).trimStart())
+    const raw = dataLines.join('\n').trim()
+    if (!raw) return out
+    if (raw === '[DONE]') {
+      finished = true
+      out.push(buildTerminalFrame())
+      return out
+    }
+    let parsed: Record<string, unknown> | undefined
+    try {
+      parsed = asRecord(JSON.parse(raw))
+    } catch {
+      return out
+    }
+    if (!parsed) return out
+    const usage = asRecord(parsed.usage)
+    if (usage) {
+      const promptTokenCount = typeof usage.prompt_tokens === 'number' ? usage.prompt_tokens : 0
+      const candidatesTokenCount = typeof usage.completion_tokens === 'number' ? usage.completion_tokens : 0
+      const totalTokenCount = typeof usage.total_tokens === 'number'
+        ? usage.total_tokens
+        : promptTokenCount + candidatesTokenCount
+      usageMetadata = { promptTokenCount, candidatesTokenCount, totalTokenCount }
+    }
+    const choices = Array.isArray(parsed.choices) ? parsed.choices : []
+    const first = asRecord(choices[0])
+    const delta = asRecord(first?.delta)
+    if (typeof delta?.content === 'string' && delta.content.length > 0) {
+      emittedText = true
+      out.push(formatFrame({
+        candidates: [{
+          content: { role: 'model', parts: [{ text: delta.content }] },
+          index: 0,
+        }],
+      }))
+    }
+    if (Array.isArray(delta?.tool_calls)) {
+      for (const rawTc of delta.tool_calls) {
+        const tc = asRecord(rawTc)
+        if (!tc) continue
+        const idx = typeof tc.index === 'number' ? tc.index : toolCalls.size
+        const fn = asRecord(tc.function)
+        const existing = toolCalls.get(idx) ?? { name: '', arguments: '' }
+        if (typeof fn?.name === 'string' && fn.name) existing.name = fn.name
+        if (typeof fn?.arguments === 'string') existing.arguments += fn.arguments
+        toolCalls.set(idx, existing)
+      }
+    }
+    if (typeof first?.finish_reason === 'string' && first.finish_reason) {
+      lastFinishReason = geminiFinishReason(first.finish_reason)
+    }
+    return out
+  }
+
+  return {
+    pushChunk(chunk: string) {
+      buffer += chunk
+      const frames: string[] = []
+      let boundary = buffer.indexOf('\n\n')
+      let crlfBoundary = buffer.indexOf('\r\n\r\n')
+      while (boundary >= 0 || crlfBoundary >= 0) {
+        const useCrlf = crlfBoundary >= 0 && (boundary < 0 || crlfBoundary < boundary)
+        const idx = useCrlf ? crlfBoundary : boundary
+        const sepLen = useCrlf ? 4 : 2
+        const block = buffer.slice(0, idx)
+        buffer = buffer.slice(idx + sepLen)
+        frames.push(...processBlock(block))
+        boundary = buffer.indexOf('\n\n')
+        crlfBoundary = buffer.indexOf('\r\n\r\n')
+      }
+      return frames
+    },
+    flush() {
+      const frames: string[] = []
+      if (buffer.trim()) {
+        frames.push(...processBlock(buffer))
+        buffer = ''
+      }
+      if (!finished) {
+        finished = true
+        frames.push(buildTerminalFrame())
+      }
+      return frames
+    },
   }
 }

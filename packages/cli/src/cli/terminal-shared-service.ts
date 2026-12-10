@@ -28,8 +28,18 @@ export function agyGatewayRoot(baseUrl: string, protocol: 'openai-completions' |
   return url.toString().replace(/\/$/u, '')
 }
 
-export function sharedTerminalServices(config: HomeConfig, client: 'codex' | 'claude-code' | 'agy' | 'dsh') {
-  const app = client === 'codex' ? 'codex' : client === 'claude-code' ? 'claude' : client
+export function sharedTerminalServices(
+  config: HomeConfig,
+  client: 'codex' | 'claude-code' | 'agy' | 'dsh',
+  agySurface: 'cli' | 'acp' = 'cli',
+) {
+  const app = client === 'codex'
+    ? 'codex'
+    : client === 'claude-code'
+    ? 'claude'
+    : client === 'agy' && agySurface === 'acp'
+    ? 'agy-acp'
+    : client
   return servicesForApp(config.providers, app).map(service => ({
     providerId: service.id,
     title: service.displayName,
@@ -48,7 +58,13 @@ export function prepareSharedTerminalService(
   base: NodeJS.ProcessEnv,
   agySurface: 'cli' | 'acp' = 'cli',
 ) {
-  const app = client === 'codex' ? 'codex' : client === 'claude-code' ? 'claude' : client
+  const app = client === 'codex'
+    ? 'codex'
+    : client === 'claude-code'
+    ? 'claude'
+    : client === 'agy' && agySurface === 'acp'
+    ? 'agy-acp'
+    : client
   const declared = config.providers.find(provider => provider.id === id && provider.kind === 'model-service')
   if (!declared) return undefined
   const service = servicesForApp(config.providers, app).find(provider => provider.id === id)
@@ -89,10 +105,19 @@ export function prepareSharedTerminalService(
     environment.ANTHROPIC_AUTH_TOKEN = key
     delete environment.ANTHROPIC_API_KEY
   }
+  let agyAcp: {
+    readonly id: string
+    readonly baseUrl: string
+    readonly protocol: ReturnType<typeof selectRuntimeServiceProtocol>
+    readonly model: string
+    readonly apiKey: string
+    readonly needsRelay: boolean
+    readonly headers?: Readonly<Record<string, string>>
+  } | undefined
   if (client === 'agy') {
     if (model.includes(',')) throw new Error('Antigravity gateway model IDs cannot contain commas')
     const protocol = selectRuntimeServiceProtocol(service, agySurface === 'acp' ? 'agy-acp' : 'agy-cli', model)
-    if (protocol !== 'openai-completions' && protocol !== 'google-generative-ai') {
+    if (agySurface === 'cli' && protocol !== 'openai-completions' && protocol !== 'google-generative-ai') {
       throw new Error('Antigravity gateway protocol is unavailable')
     }
     for (const name of Object.keys(environment)) {
@@ -100,10 +125,36 @@ export function prepareSharedTerminalService(
         delete environment[name]
       }
     }
-    environment.AGY_LLM_GATEWAY_URL = agyGatewayRoot(service.baseUrl, protocol)
-    environment.AGY_LLM_GATEWAY_API_KEY = key
-    environment.AGY_LLM_GATEWAY_WIRE_PROTOCOL = protocol === 'google-generative-ai' ? 'genai' : 'openai'
-    environment.AGY_LLM_GATEWAY_MODELS = model
+    if (agySurface === 'acp') {
+      const headers: Record<string, string> = { ...service.runtimeOptions?.codex?.http_headers }
+      for (const [name, reference] of Object.entries(service.runtimeOptions?.codex?.env_http_headers ?? {})) {
+        const value = merged[reference]
+        if (value === undefined) throw new Error('A model service header is unavailable')
+        headers[name] = value
+      }
+      const directGemini = protocol === 'google-generative-ai' && Object.keys(headers).length === 0
+      environment.AGY_LLM_GATEWAY_WIRE_PROTOCOL = 'genai'
+      environment.AGY_LLM_GATEWAY_MODELS = model
+      if (directGemini) {
+        environment.AGY_LLM_GATEWAY_URL = agyGatewayRoot(service.baseUrl, 'google-generative-ai')
+        environment.AGY_LLM_GATEWAY_API_KEY = key
+      }
+      agyAcp = {
+        id: service.id,
+        baseUrl: service.baseUrl,
+        protocol,
+        model,
+        apiKey: key,
+        needsRelay: !directGemini,
+        ...(Object.keys(headers).length ? { headers } : {}),
+      }
+    } else {
+      const cliProtocol = protocol as 'openai-completions' | 'google-generative-ai'
+      environment.AGY_LLM_GATEWAY_URL = agyGatewayRoot(service.baseUrl, cliProtocol)
+      environment.AGY_LLM_GATEWAY_API_KEY = key
+      environment.AGY_LLM_GATEWAY_WIRE_PROTOCOL = cliProtocol === 'google-generative-ai' ? 'genai' : 'openai'
+      environment.AGY_LLM_GATEWAY_MODELS = model
+    }
   }
   const dsh = client === 'dsh'
     ? (() => {
@@ -130,6 +181,7 @@ export function prepareSharedTerminalService(
     model,
     runtimeOptionsOwned: service.runtimeOptions !== undefined,
     provider: client === 'codex' ? modelServiceCodexProvider(service) : undefined,
+    ...(agyAcp === undefined ? {} : { agyAcp }),
     ...(dsh === undefined ? {} : { dsh }),
   }
 }

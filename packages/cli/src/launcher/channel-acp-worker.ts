@@ -13,6 +13,7 @@ import type { HomeConfig } from '../config/home-config.js'
 import { AcpTransport, type AcpTransportHandlers } from './acp-transport.js'
 import { channelAcpMcp } from './channel-acp-mcp.js'
 import { channelAcpEnvironment } from './channel-acp-environment.js'
+import { startAgyAcpGatewayRelay } from './agy-acp-gateway-relay.js'
 import { startChannelClaudeRoute } from './channel-claude-route.js'
 import type { ChannelExternalRuntime } from './channel-external-records.js'
 import { applyChannelAcpEffort, type ChannelClaudeEffort } from './channel-acp-effort.js'
@@ -176,11 +177,13 @@ export class ChannelAcpWorker {
     }
     let dsh: Awaited<ReturnType<typeof prepareDshTerminalService>> | undefined
     let auth: Awaited<ReturnType<typeof prepareAgyAcpGatewayAuth>> | undefined
+    let agyRelay: Awaited<ReturnType<typeof startAgyAcpGatewayRelay>> | undefined
     let relay: Awaited<ReturnType<typeof startChannelClaudeRoute>> | undefined
     const dshRelays: Awaited<ReturnType<typeof startChannelClaudeRoute>>[] = []
     const cleanup = async () => {
       await dsh?.close()
       await auth?.close()
+      await agyRelay?.close()
       await relay?.close()
       for (const route of dshRelays.splice(0)) await route.close()
     }
@@ -221,9 +224,26 @@ export class ChannelAcpWorker {
             : undefined,
         )
       } else if (input.runtime === 'agy' && !nativeAgy) {
+        if (!selected?.agyAcp) throw new Error('MODEL_SERVICE_UNAVAILABLE')
+        const allowedModels = [input.model]
         if (input.previousSelection && input.previousSelection.model !== input.model) {
           if (input.previousSelection.model.includes(',')) throw new Error('ACP_PREVIOUS_MODEL_UNAVAILABLE')
           env.AGY_LLM_GATEWAY_MODELS = `${input.previousSelection.model},${input.model}`
+          if (input.previousSelection.providerId === input.providerId) {
+            allowedModels.push(input.previousSelection.model)
+          }
+        }
+        if (selected.agyAcp.needsRelay) {
+          agyRelay = await startAgyAcpGatewayRelay({
+            protocol: selected.agyAcp.protocol,
+            baseUrl: selected.agyAcp.baseUrl,
+            apiKey: selected.agyAcp.apiKey,
+            ...(selected.agyAcp.headers ? { headers: selected.agyAcp.headers } : {}),
+            allowedModels,
+          })
+          env.AGY_LLM_GATEWAY_URL = agyRelay.baseUrl
+          env.AGY_LLM_GATEWAY_API_KEY = agyRelay.apiKey
+          env.AGY_LLM_GATEWAY_WIRE_PROTOCOL = agyRelay.wireProtocol
         }
         auth = await prepareAgyAcpGatewayAuth(env.HOME ?? os.homedir(), env)
         env.GEMINI_HOME = auth.directory
