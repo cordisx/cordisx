@@ -33,6 +33,8 @@ async function createPipeline(input: {
   runtimeIdle?: boolean
   beforePrepare?: () => void | Promise<void>
   duringRevalidate?: () => void
+  duringValidateSelection?: () => void
+  dynamicProviderSource?: () => 'config' | 'remote' | 'managed' | undefined
 }) {
   let snapshot: NativeSubmissionSelectionSnapshot = {
     revision: 5,
@@ -79,10 +81,16 @@ async function createPipeline(input: {
       continue: fork,
       discardContinuation: vi.fn(async () => {}),
     },
-    providerSource: id => (id === input.providerId ? input.providerSource : undefined),
+    providerSource: id =>
+      id === input.providerId
+        ? (input.dynamicProviderSource ? input.dynamicProviderSource() : input.providerSource)
+        : undefined,
     readThreadProvider: vi.fn(async () => input.persistedProviderId ?? input.providerId),
     prepareRemoteProvider,
-    validateSelection: vi.fn(async () => true),
+    validateSelection: vi.fn(async () => {
+      input.duringValidateSelection?.()
+      return true
+    }),
     createId: (() => {
       let n = 0
       return () => `opaque-edit-token-${String(++n).padStart(4, '0')}`
@@ -451,5 +459,29 @@ describe('native edit and interrupted resume local pass-through pipeline', () =>
     await expect(pendingLocal.client.submitHook(resumeDescriptor)).resolves.toEqual({ allow: false })
     await pendingLocal.controller.dispose()
     pendingLocal.client.dispose()
+
+    const managed = await createPipeline({
+      providerId: 'cliproxy',
+      model: 'gpt-6.1-terra',
+      providerSource: 'managed',
+      interruptedTurnId: 'stopped-turn',
+    })
+    await expect(managed.client.submitHook(resumeDescriptor)).resolves.toEqual({ allow: false })
+    await managed.controller.dispose()
+    managed.client.dispose()
+
+    let driftedSource: 'config' | 'remote' = 'config'
+    const sourceDrift = await createPipeline({
+      providerId: 'aiden',
+      model: 'gpt-6.1-sol',
+      dynamicProviderSource: () => driftedSource,
+      duringValidateSelection: () => {
+        driftedSource = 'remote'
+      },
+      interruptedTurnId: 'stopped-turn',
+    })
+    await expect(sourceDrift.client.submitHook(resumeDescriptor)).resolves.toEqual({ allow: false })
+    await sourceDrift.controller.dispose()
+    sourceDrift.client.dispose()
   })
 })

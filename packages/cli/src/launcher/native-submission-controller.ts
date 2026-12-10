@@ -563,8 +563,10 @@ export function createNativeSubmissionController(
             ? 'openai'
             : options.providerSource?.(snapshot.effective.providerId)
           if (
-            action.intent === 'ordinary-send' && options.readThreadProvider && localSource && localSource !== 'remote'
-          ) {
+            localSource === 'remote'
+            || action.intent === 'resume-interrupted' && localSource !== 'openai' && localSource !== 'config'
+          ) return { kind: 'reject', reason: 'stale-operation' }
+          if (action.intent === 'ordinary-send' && options.readThreadProvider && localSource) {
             const operation = await prepareNativeEffectiveLocalOperation({
               scope,
               action,

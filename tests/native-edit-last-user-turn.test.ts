@@ -157,4 +157,15 @@ it('fails closed before original() if scope drifts or queueAdmission appears on 
   queued.owner.submit.mockResolvedValue({ allow: true, queueAdmission: 'queue-token' } as any)
   await expect(queued.edit(queued.request, queued.original)).rejects.toThrow('Edit scope changed')
   expect(queued.original).not.toHaveBeenCalled()
+
+  const busy = setup()
+  let busyCalls = 0
+  const busyBase = busy.owner.snapshot()
+  busy.owner.snapshot = () => ({
+    ...busyBase,
+    idle: ++busyCalls <= 3,
+  })
+  busy.owner.submit.mockResolvedValue({ allow: true })
+  await expect(busy.edit(busy.request, busy.original)).rejects.toThrow('Edit scope changed')
+  expect(busy.original).not.toHaveBeenCalled()
 })

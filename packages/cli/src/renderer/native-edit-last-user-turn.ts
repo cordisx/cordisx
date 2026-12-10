@@ -69,9 +69,10 @@ export function nativeEditLastUserTurn(input: {
       })
       if (!decision.allow) throw new Error('Edit admission rejected; original retained')
       if (decision.operationToken === undefined && decision.continuation === undefined) {
+        const current = owner.snapshot()
         if (
           decision.queueAdmission !== undefined || !owner.composer()?.isConnected
-          || !sameNativeSubmissionScope(scope, owner.snapshot().scope)
+          || !current.idle || !sameNativeSubmissionScope(scope, current.scope)
         ) {
           throw new Error('Edit scope changed; original retained')
         }

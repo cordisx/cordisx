@@ -42,15 +42,20 @@ export function createNativeInterruptedResumeGuard(
       const current = async (snapshot: NativeSubmissionSelectionSnapshot): Promise<boolean> => {
         if (!resume) return true
         try {
+          const readSource = () =>
+            snapshot.effective.providerId === 'openai'
+              ? 'openai'
+              : options.providerSource?.(snapshot.effective.providerId)
+          const source = readSource()
           if (
             disposed() || !scope.threadId || !options.runtime.readInterruptedTurn
-            || (snapshot.effective.providerId !== 'openai' && options.providerSource !== undefined
-              && options.providerSource(snapshot.effective.providerId) === undefined)
+            || (source !== 'openai' && source !== 'config' && source !== 'remote')
             || !await options.runtime.revalidate(scope, true)
             || await options.runtime.readInterruptedTurn(scope) !== action.resumeTurnId
             || (options.readThreadProvider !== undefined
               && await options.readThreadProvider(scope.threadId) !== snapshot.effective.providerId)
             || !await options.runtime.revalidate(scope, true)
+            || readSource() !== source
           ) return false
           const live = options.selection.snapshot(scope)
           return ![...operations()].some(operation => operation.scope.threadId === scope.threadId)

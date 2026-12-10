@@ -153,11 +153,29 @@ describe('exact interrupted resume authority', () => {
     expect((await mismatched.controller.prepareSubmission(threadScope, action)).kind).toBe('reject')
     const unknown = fixture({ providerSource: () => undefined })
     expect((await unknown.controller.prepareSubmission(threadScope, action)).kind).toBe('reject')
+    const managed = fixture({ providerSource: () => 'managed' })
+    expect((await managed.controller.prepareSubmission(threadScope, action)).kind).toBe('reject')
+    let source: 'config' | 'remote' = 'config'
+    const drifted = fixture({
+      providerSource: () => source,
+      readThreadProvider: async () => 'provider-a',
+      validateSelection: async () => {
+        source = 'remote'
+        return true
+      },
+    })
+    expect((await drifted.controller.prepareSubmission(threadScope, action)).kind).toBe('reject')
     const matched = fixture({
       providerSource: () => 'config',
       readThreadProvider: async () => 'provider-a',
     })
     expect(await matched.controller.prepareSubmission(threadScope, action)).toEqual({ kind: 'pass-through' })
+    const openai = fixture({
+      providerSource: () => undefined,
+      readThreadProvider: async () => 'openai',
+    })
+    openai.setSnapshot({ revision: 4, effective: { providerId: 'openai', model: 'gpt-6.1-terra' } })
+    expect(await openai.controller.prepareSubmission(threadScope, action)).toEqual({ kind: 'pass-through' })
   })
 
   it('validates the explicit action and forwards only a true protocol witness through the private RPC', async () => {

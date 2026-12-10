@@ -163,6 +163,7 @@ it('admits clean local pass-through for interrupted resume and fails closed on d
       () => h.setAuthority({ ...resumeAuthority, serviceTier: 'priority' }),
       () => h.setAuthority({ ...resumeAuthority, nativeControlSignature: 'changed' }),
       () => h.setAuthority({ ...resumeAuthority, effective: { providerId: 'b', model: 'a-model' } }),
+      () => h.setAuthority({ ...resumeAuthority, effective: undefined }),
       () => h.setAuthority({ ...resumeAuthority, scope: { ...resumeAuthority.scope, threadId: 'thread-2' } }),
     ]
   ) {
@@ -175,5 +176,8 @@ it('admits clean local pass-through for interrupted resume and fails closed on d
     pending.resolve({ status: 'pass-through' })
     expect(await result).toEqual({ allow: false })
   }
+  h.setAuthority({ ...resumeAuthority, nativeControlSignature: undefined })
+  h.channel.submissionPrepare.mockResolvedValueOnce({ status: 'pass-through' })
+  expect(await h.client.submitHook(resumeDescriptor)).toEqual({ allow: false })
   h.client.dispose()
 })

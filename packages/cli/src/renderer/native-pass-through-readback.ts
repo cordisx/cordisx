@@ -40,7 +40,11 @@ export function nativePassThroughReadback(input: {
       return deny('CX-SEND-SCOPE', false)
     }
     if (input.ownsAdmission === false || !live.idle) return deny('CX-SEND-BUSY')
-    if (live.nativeControlSignature !== before.nativeControlSignature) return deny('CX-SEND-MODEL')
+    if (
+      live.nativeControlSignature !== before.nativeControlSignature
+      || before.scope.composerId !== undefined && before.nativeControlSignature === undefined
+    ) return deny('CX-SEND-MODEL')
+    if (projection.effective === undefined || live.effective === undefined) return deny('CX-SEND-SYNC')
   }
   if (input.idleSend) {
     if (
