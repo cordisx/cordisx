@@ -10,9 +10,7 @@ export function selectRuntimeServiceProtocol(
 ): HomeConfigProviderProtocol {
   const supported: readonly HomeConfigProviderProtocol[] = surface === 'agy-cli'
     ? ['google-generative-ai', 'openai-completions']
-    : surface === 'agy-acp'
-    ? ['google-generative-ai']
-    : ['openai-responses', 'anthropic-messages', 'openai-completions', 'google-generative-ai']
+    : ['google-generative-ai', 'openai-responses', 'openai-completions', 'anthropic-messages']
   const candidates = service.protocols.filter(protocol => supported.includes(protocol))
   const configured = service.runtimeProtocols?.[surface === 'dsh' ? 'dsh' : 'agy']
   if (configured !== undefined) {
@@ -20,7 +18,12 @@ export function selectRuntimeServiceProtocol(
     return configured
   }
   if (candidates.length === 1) return candidates[0]!
-  if (surface === 'dsh' && candidates.length > 1) {
+  if ((surface === 'dsh' || surface === 'agy-acp') && candidates.length > 1) {
+    if (surface === 'agy-acp') {
+      if (candidates.includes('google-generative-ai')) return 'google-generative-ai'
+      const dshConfigured = service.runtimeProtocols?.dsh
+      if (dshConfigured !== undefined && candidates.includes(dshConfigured)) return dshConfigured
+    }
     const legacy = [
       ...(service.models?.codex?.includes(model) && candidates.includes('openai-responses')
         ? ['openai-responses' as const]
@@ -30,6 +33,11 @@ export function selectRuntimeServiceProtocol(
         : []),
     ]
     if (legacy.length === 1) return legacy[0]!
+    if (surface === 'agy-acp') {
+      for (const preferred of ['openai-completions', 'openai-responses', 'anthropic-messages'] as const) {
+        if (candidates.includes(preferred)) return preferred
+      }
+    }
   }
   if (candidates.length === 0) throw new Error('Model service has no supported protocol for this runtime')
   throw new Error('Select a protocol for this runtime in the model service configuration')

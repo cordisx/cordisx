@@ -362,7 +362,10 @@ export class ChannelAcpSessions {
         ) {
           return { status: 'rejected' as const, reason: 'external-model-service-unavailable' }
         }
-      } else if (session.runtime !== 'dsh' || !this.input.managed?.(target.providerId) || !this.input.connect) {
+      } else if (
+        (session.runtime !== 'dsh' && session.runtime !== 'agy')
+        || !this.input.managed?.(target.providerId) || !this.input.connect
+      ) {
         return { status: 'rejected' as const, reason: 'external-model-service-unavailable' }
       }
       if (beforeEffect && !await beforeEffect()) return { status: 'rejected' as const, reason: 'selection-busy' }

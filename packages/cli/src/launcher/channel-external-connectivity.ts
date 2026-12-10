@@ -142,7 +142,7 @@ export async function channelExternalConnectivity(input: {
   try {
     const service = config.providers.find(item => item.kind === 'model-service' && item.id === candidate.providerId)
     if (!service || service.kind !== 'model-service') {
-      if (runtime === 'dsh' && input.managed?.(candidate.providerId) && input.connect) {
+      if ((runtime === 'dsh' || runtime === 'agy') && input.managed?.(candidate.providerId) && input.connect) {
         return await channelModelConnectivityEvidence(
           input.connect,
           candidate,
@@ -170,7 +170,7 @@ export async function channelExternalConnectivity(input: {
     key = runtime === 'claude-code'
       ? selected.environment.ANTHROPIC_AUTH_TOKEN!
       : runtime === 'agy'
-      ? selected.environment.AGY_LLM_GATEWAY_API_KEY!
+      ? (selected.agyAcp?.apiKey ?? selected.environment.AGY_LLM_GATEWAY_API_KEY!)
       : selected.environment.CORDISX_DSH_SERVICE_KEY!
     if (!key) return 'unavailable'
   } catch {

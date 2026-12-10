@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto'
 export {
   chatCompletionsToGeminiRequest,
   chatCompletionToGeminiResponse,
+  createChatToGeminiSseTranslator,
   createGeminiToChatSseTranslator,
   geminiRequestToChatCompletions,
   geminiResponseToChatCompletion,

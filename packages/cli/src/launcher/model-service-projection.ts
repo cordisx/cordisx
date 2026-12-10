@@ -113,6 +113,7 @@ export function servicesForApp(
   providers: readonly HomeConfigProvider[],
   appId: string,
 ): readonly HomeConfigModelServiceProvider[] {
+  const appliesApp = appId === 'agy-acp' ? 'agy' : appId
   const speaks = appId === 'claude'
     ? claudeSpeaks
     : appId === 'codex'
@@ -120,14 +121,14 @@ export function servicesForApp(
     : appId === 'agy'
     ? (provider: HomeConfigModelServiceProvider) =>
       provider.protocols.includes('google-generative-ai') || provider.protocols.includes('openai-completions')
-    : appId === 'dsh'
+    : appId === 'dsh' || appId === 'agy-acp'
     ? (provider: HomeConfigModelServiceProvider) =>
       provider.protocols.some(protocol => (MODEL_SERVICE_PROTOCOLS as readonly string[]).includes(protocol))
     : undefined
   if (speaks === undefined) return Object.freeze([])
   return Object.freeze(
     modelServicesOf(providers)
-      .filter(provider => provider.enabled !== false && applies(provider, appId) && speaks(provider)),
+      .filter(provider => provider.enabled !== false && applies(provider, appliesApp) && speaks(provider)),
   )
 }
 
@@ -135,11 +136,12 @@ export function modelsForApp(
   provider: HomeConfigModelServiceProvider,
   appId: string,
 ): readonly string[] {
-  const explicit = provider.models?.[appId] ?? provider.models?.shared
+  const lookupApp = appId === 'agy-acp' ? 'agy' : appId
+  const explicit = provider.models?.[lookupApp] ?? provider.models?.shared
   if (explicit !== undefined) return explicit
-  if (appId !== 'dsh') return []
+  if (appId !== 'dsh' && appId !== 'agy-acp') return []
   // Existing declarations already name the models available through their
-  // Codex and Claude protocols. DSH can reuse those without a second catalog.
+  // Codex and Claude protocols. Multi-protocol ACP surfaces reuse those without a second catalog.
   return [
     ...new Set([
       ...(provider.protocols.includes('openai-responses') ? provider.models?.codex ?? [] : []),

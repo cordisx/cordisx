@@ -32,11 +32,11 @@ it.each(['claude-code', 'agy', 'dsh'] as const)(
   },
 )
 
-it('filters the AGY Channel catalog by ACP protocol without changing the CLI catalog', () => {
+it('exposes all relay-supported protocols to the AGY ACP catalog while keeping the CLI catalog direct-only', () => {
   const service = (
     id: string,
-    protocols: ('openai-completions' | 'google-generative-ai')[],
-    selected?: 'openai-completions' | 'google-generative-ai',
+    protocols: ('openai-completions' | 'openai-responses' | 'anthropic-messages' | 'google-generative-ai')[],
+    selected?: 'openai-completions' | 'openai-responses' | 'anthropic-messages' | 'google-generative-ai',
   ) => ({
     id,
     kind: 'model-service' as const,
@@ -51,6 +51,8 @@ it('filters the AGY Channel catalog by ACP protocol without changing the CLI cat
     ...createDefaultHomeConfig(),
     providers: [
       service('completions', ['openai-completions']),
+      service('responses', ['openai-responses']),
+      service('anthropic', ['anthropic-messages']),
       service('both-openai', ['openai-completions', 'google-generative-ai'], 'openai-completions'),
       service('both-gemini', ['openai-completions', 'google-generative-ai'], 'google-generative-ai'),
       service('gemini', ['google-generative-ai']),
@@ -58,7 +60,8 @@ it('filters the AGY Channel catalog by ACP protocol without changing the CLI cat
   }
   expect(sharedTerminalServices(config, 'agy').map(row => row.providerId))
     .toEqual(['completions', 'both-openai', 'both-gemini', 'gemini'])
-  expect(channelExternalServices(config, 'agy').map(row => row.providerId)).toEqual(['both-gemini', 'gemini'])
+  expect(channelExternalServices(config, 'agy').map(row => row.providerId))
+    .toEqual(['completions', 'responses', 'anthropic', 'both-openai', 'both-gemini', 'gemini'])
 })
 
 it('assigns stable but distinct DSH and AGY state locations to each CordisX profile', () => {

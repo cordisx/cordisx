@@ -13,11 +13,12 @@ const object = (value: unknown): Record<string, unknown> =>
 
 /** A Channel catalog must match the protocol accepted by its ACP surface. */
 export function channelExternalServices(config: HomeConfig, runtime: ChannelExternalRuntime) {
-  return sharedTerminalServices(config, runtime).flatMap(provider => {
+  return sharedTerminalServices(config, runtime, runtime === 'agy' ? 'acp' : 'cli').flatMap(provider => {
     const service = config.providers.find(item => item.kind === 'model-service' && item.id === provider.providerId)
     if (!service || service.kind !== 'model-service') return []
     const models = provider.models.filter(model => {
       if (runtime === 'claude-code') return true
+      if (runtime === 'agy' && (model.id.includes(',') || /[\r\n\0]/u.test(model.id))) return false
       try {
         selectRuntimeServiceProtocol(service, runtime === 'agy' ? 'agy-acp' : 'dsh', model.id)
         return true
@@ -41,41 +42,15 @@ export function channelExternalServices(config: HomeConfig, runtime: ChannelExte
   })
 }
 
-/** Add only managed Responses providers already admitted by the Host catalog. */
-export async function channelExternalCatalog(
+async function listAdmittedManagedProviders(
   input: ChannelNativeSessionsInput,
   runtime: ChannelExternalRuntime,
+  existingIds: ReadonlySet<string>,
   beforeEffect?: () => Promise<boolean>,
-  store?: () => ChannelConversationStore | undefined,
 ) {
-  if (!input.external) return { status: 'unavailable', code: 'EXTERNAL_RUNTIME_UNAVAILABLE' }
-  const config = await input.external.config()
-  const providers = channelExternalServices(config, runtime)
-  if (runtime === 'agy') {
-    const consent = store?.()?.snapshot().taskConfig.externalRuntimePermissions === 'runtime-managed'
-    const allowed = async () =>
-      store?.()?.snapshot().taskConfig.externalRuntimePermissions === 'runtime-managed'
-      && (!beforeEffect || await beforeEffect())
-    const native = await allowed()
-      ? await cachedAgyNativeModels(
-        input.external,
-        mergeHomeEnvironment(input.external.env, config.environmentVariables),
-        allowed,
-      )
-      : undefined
-    return {
-      status: 'ok',
-      agyNativeStatus: native ? 'available' : consent ? 'unavailable' : 'permission-required',
-      providers: native
-        ? [...providers, { providerId: AGY_NATIVE_PROVIDER, title: 'Antigravity native account', ...native }]
-        : providers,
-    }
-  }
-  if (runtime !== 'dsh' || !input.external.managed || !input.external.connect || !input.models) {
-    return { status: 'ok', providers }
-  }
+  if (!input.external?.managed || !input.external.connect || !input.models) return []
   const listed = object(await input.models('list', {}, beforeEffect))
-  const existing = new Set(providers.map(provider => provider.providerId))
+  const existing = new Set(existingIds)
   const managedProviders: {
     providerId: string
     title: string
@@ -90,11 +65,11 @@ export async function channelExternalCatalog(
         typeof entry.providerId !== 'string' || existing.has(entry.providerId)
         || !input.external.managed(entry.providerId) || !Array.isArray(entry.models)
       ) continue
-      const models = entry.models.map(object).flatMap(model =>
-        typeof model.id === 'string'
-          ? [{ id: model.id, label: typeof model.label === 'string' ? model.label : model.id }]
-          : []
-      )
+      const models = entry.models.map(object).flatMap(model => {
+        if (typeof model.id !== 'string') return []
+        if (runtime === 'agy' && (model.id.includes(',') || /[\r\n\0]/u.test(model.id))) return []
+        return [{ id: model.id, label: typeof model.label === 'string' ? model.label : model.id }]
+      })
       if (!models.length) continue
       managedProviders.push({
         providerId: entry.providerId,
@@ -107,5 +82,46 @@ export async function channelExternalCatalog(
       existing.add(entry.providerId)
     }
   }
+  return managedProviders
+}
+
+/** Add only managed providers already admitted by the Host catalog. */
+export async function channelExternalCatalog(
+  input: ChannelNativeSessionsInput,
+  runtime: ChannelExternalRuntime,
+  beforeEffect?: () => Promise<boolean>,
+  store?: () => ChannelConversationStore | undefined,
+) {
+  if (!input.external) return { status: 'unavailable', code: 'EXTERNAL_RUNTIME_UNAVAILABLE' }
+  const config = await input.external.config()
+  const providers = channelExternalServices(config, runtime)
+  const existing = new Set(providers.map(provider => provider.providerId))
+  if (runtime === 'agy') {
+    const managedProviders = await listAdmittedManagedProviders(input, runtime, existing, beforeEffect)
+    const consent = store?.()?.snapshot().taskConfig.externalRuntimePermissions === 'runtime-managed'
+    const allowed = async () =>
+      store?.()?.snapshot().taskConfig.externalRuntimePermissions === 'runtime-managed'
+      && (!beforeEffect || await beforeEffect())
+    const native = await allowed()
+      ? await cachedAgyNativeModels(
+        input.external,
+        mergeHomeEnvironment(input.external.env, config.environmentVariables),
+        allowed,
+      )
+      : undefined
+    return {
+      status: 'ok',
+      agyNativeStatus: native ? 'available' : consent ? 'unavailable' : 'permission-required',
+      providers: [
+        ...providers,
+        ...managedProviders,
+        ...(native ? [{ providerId: AGY_NATIVE_PROVIDER, title: 'Antigravity native account', ...native }] : []),
+      ],
+    }
+  }
+  if (runtime !== 'dsh') {
+    return { status: 'ok', providers }
+  }
+  const managedProviders = await listAdmittedManagedProviders(input, runtime, existing, beforeEffect)
   return { status: 'ok', providers: [...providers, ...managedProviders] }
 }
