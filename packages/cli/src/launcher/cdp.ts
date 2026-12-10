@@ -9,6 +9,7 @@ import { createCdpInstallationDeadline } from './cdp-installation-deadline.js'
 import { observeCdpTargetRetirement } from './cdp-target-retirement.js'
 import * as support from './cdp-installation-support.js'
 import type { CdpTarget } from './cdp-session.js'
+import { classifyOwnedInstallRetry } from './cdp-startup-retry.js'
 import type { NativeSubmissionInstallation } from './native-submission-composition.js'
 import type { StartupNavigationHandoff } from '../shortcuts/startup-cover.js'
 import type { RemotePluginLifecycleBinding } from './remote-plugin-lifecycle-cdp.js'
@@ -354,6 +355,8 @@ export async function watchAndInject(options: WatchInjectionOptions): Promise<vo
   let readinessTail = Promise.resolve()
   let ownedWorkspaceInstalled = false
   const retiredStartupTargets = new Set<string>()
+  let startupTransientRetries = 0
+  const secondaryTargetRetries = new Map<string, number>()
   let startupInstallationDeadline: number | undefined
   let awaitingStartupReplacement = false
   const beginReadiness = (
@@ -404,6 +407,7 @@ export async function watchAndInject(options: WatchInjectionOptions): Promise<vo
   try {
     while (!options.signal.aborted) {
       let attemptedReloadTarget: 'Vite' | 'production' | undefined
+      let attemptedTarget: CdpTarget | undefined
       try {
         await hostMutationGate.exclusive(async () => {
           if (readinessFailure !== undefined) {
@@ -416,9 +420,15 @@ export async function watchAndInject(options: WatchInjectionOptions): Promise<vo
             attemptedReloadTarget = 'production'
             throw fatalProductionGraphError
           }
-          if (awaitingStartupReplacement && Date.now() >= startupInstallationDeadline!) {
-            attemptedReloadTarget = 'production'
-            throw new Error('Owned native workspace replacement exceeded the renderer installation deadline')
+          if (awaitingStartupReplacement) {
+            if (ownedHostExited()) {
+              attemptedReloadTarget = 'production'
+              throw new Error('Owned Host exited before its native workspace was available')
+            }
+            if (Date.now() >= startupInstallationDeadline!) {
+              attemptedReloadTarget = 'production'
+              throw new Error('Owned native workspace replacement exceeded the renderer installation deadline')
+            }
           }
           watcherStage = 'target-list'
           const browserGraphTransport = options.hasLoopbackGraph === true
@@ -445,6 +455,10 @@ export async function watchAndInject(options: WatchInjectionOptions): Promise<vo
           const listedTargets = await listTargets(options.port)
           startupStage('target-list-ready')
           if (options.signal.aborted) return
+          const listedIds = new Set(listedTargets.map(target => target.id))
+          for (const targetId of secondaryTargetRetries.keys()) {
+            if (!listedIds.has(targetId)) secondaryTargetRetries.delete(targetId)
+          }
           const navigatingNative = nativeNavigation.retain(listedTargets, installed)
           const candidates = injectableTargets(listedTargets).filter(target => !retiredStartupTargets.has(target.id))
           const pendingStartupNavigation = startupNavigationPending ? startupNavigation : undefined
@@ -537,6 +551,7 @@ export async function watchAndInject(options: WatchInjectionOptions): Promise<vo
             if (selectedSource === undefined) {
               throw new Error('current production browser graph bootstrap is unavailable')
             }
+            attemptedTarget = target
             attemptedReloadTarget = options.viteDevelopment === true
               ? 'Vite'
               : browserGraphTransport
@@ -593,7 +608,8 @@ export async function watchAndInject(options: WatchInjectionOptions): Promise<vo
               options.managedServiceUI,
               nativeWorkspaceTarget(target) ? options.nativeSubmission : undefined,
               activateStartupDocument,
-              options.launcherOwnedNativeTarget === true && nativeWorkspaceTarget(target) && !ownedWorkspaceInstalled
+              options.launcherOwnedNativeTarget === true && nativeAppTarget(target)
+                && (!ownedWorkspaceInstalled || !nativeWorkspaceTarget(target))
                 ? session => observeCdpTargetRetirement(options.port, target, session)
                 : undefined,
               nativeWorkspaceTarget(target) ? options.agentContext : undefined,
@@ -602,6 +618,7 @@ export async function watchAndInject(options: WatchInjectionOptions): Promise<vo
               options.remoteMarketplaceArtifact,
             ).finally(() => installationDeadline?.release())
             installed.set(target.id, record)
+            secondaryTargetRetries.delete(target.id)
             if (nativeWorkspaceTarget(target)) {
               ownedWorkspaceInstalled = true
               awaitingStartupReplacement = false
@@ -619,23 +636,60 @@ export async function watchAndInject(options: WatchInjectionOptions): Promise<vo
           if (error instanceof support.CdpInstallationAbortedError) break
           throw error
         }
-        if (
-          error instanceof CdpInstallationTargetRetiredError
-          && options.launcherOwnedNativeTarget === true && nativeWorkspaceTarget(error.target)
-          && !ownedWorkspaceInstalled && !ownedHostExited()
-          && retiredStartupTargets.size < 3 && Date.now() < startupInstallationDeadline!
-        ) {
-          retiredStartupTargets.add(error.target.id)
-          awaitingStartupReplacement = true
-          if (startupNavigation?.target.id === error.target.id) startupNavigationPending = false
-          diagnostic({
-            event: 'cdp-installation-target-retired',
-            phase: 'installation',
-            resourceRef: diagnosticRef(error.target.id),
-            count: retiredStartupTargets.size,
-            deadline: startupInstallationDeadline,
-          })
-          options.onStatus?.('native workspace replaced during startup; waiting for its new renderer')
+        const retryDisposition = classifyOwnedInstallRetry({
+          error,
+          launcherOwnedNativeTarget: options.launcherOwnedNativeTarget === true,
+          attemptedReloadTarget,
+          attemptedTarget,
+          isWorkspaceTarget: nativeWorkspaceTarget,
+          ownedWorkspaceInstalled,
+          installedCount: installed.size,
+          ownedHostExited: ownedHostExited(),
+          retiredStartupTargets,
+          startupTransientRetries,
+          secondaryTargetRetries,
+          startupInstallationDeadline,
+          now: Date.now(),
+        })
+        if (retryDisposition !== undefined) {
+          if (retryDisposition.kind === 'startup-retired') {
+            retiredStartupTargets.add(retryDisposition.target.id)
+            awaitingStartupReplacement = true
+            if (startupNavigation?.target.id === retryDisposition.target.id) startupNavigationPending = false
+            diagnostic({
+              event: 'cdp-installation-target-retired',
+              phase: 'installation',
+              resourceRef: diagnosticRef(retryDisposition.target.id),
+              count: retiredStartupTargets.size,
+              deadline: startupInstallationDeadline,
+            })
+          } else if (retryDisposition.kind === 'secondary-retired') {
+            diagnostic({
+              event: 'cdp-installation-target-retired',
+              phase: 'installation',
+              resourceRef: diagnosticRef(retryDisposition.target.id),
+              state: 'secondary-target',
+            })
+          } else {
+            if (retryDisposition.kind === 'startup-transient') {
+              startupTransientRetries += 1
+              awaitingStartupReplacement = true
+            } else {
+              secondaryTargetRetries.set(retryDisposition.target.id, retryDisposition.count!)
+            }
+            diagnostic({
+              event: 'cdp-installation-startup-retry',
+              phase: 'installation',
+              reason: retryDisposition.reason,
+              resourceRef: diagnosticRef(retryDisposition.target.id),
+              count: retryDisposition.count,
+              ...(retryDisposition.kind === 'secondary-transient' ? { state: 'secondary-target' } : {}),
+              ...(retryDisposition.statusCode === undefined ? {} : { statusCode: retryDisposition.statusCode }),
+              ...(retryDisposition.kind === 'startup-transient' ? { deadline: startupInstallationDeadline } : {}),
+            })
+          }
+          options.onStatus?.(retryDisposition.statusMessage)
+          if (retryDisposition.delayMs !== undefined) await delay(retryDisposition.delayMs, options.signal)
           continue
         }
         if (attemptedReloadTarget !== undefined) {
