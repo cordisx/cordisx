@@ -31,7 +31,8 @@ export class ServiceContinuationAcpTargets {
       if (this.closed) return
       const eligible = configurations.filter(
         (config): config is LocalPlatformRuntimeConfig =>
-          config.kind === 'local-acp' && (!config.runtime || config.runtime === 'claude-code'),
+          config.kind === 'local-acp'
+          && (!config.runtime || config.runtime === 'claude-code' || config.runtime === 'agy'),
       )
       for (const [id, target] of this.targets) {
         if (
