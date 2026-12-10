@@ -10,6 +10,7 @@ export type {
   CordisXContinuationHistoryCategoryV1,
   CordisXPlatformContinuationDestinationInfoV1,
   CordisXPlatformContinuationDisclosureV1,
+  CordisXPlatformContinuationEventsV1,
   CordisXPlatformContinuationModelRefV1,
   CordisXPlatformContinuationModeV1,
   CordisXPlatformContinuationOmissionV1,
@@ -255,6 +256,8 @@ export interface CordisXNativeProjectSummary {
 }
 
 export interface CordisXSessionSummary {
+  /** Journal-owner continuation edges for this session, when present and authorized. */
+  readonly continuationEvents?: import('./platform-continuation.js').CordisXPlatformContinuationEventsV1
   /** Current runtime-projected setting, when known for this model and session. */
   readonly reasoningEffort?: string
   readonly fastMode?: boolean
@@ -339,7 +342,6 @@ export interface CordisXTurnProjection {
 }
 
 export interface CordisXSessionProjection extends CordisXSessionSummary {
-  readonly continuationEvents?: import('./platform-continuation.js').CordisXPlatformContinuationEventsV1
   readonly executionPolicy?: import('@cordisx/protocol/platform-execution-policy/v1').PlatformExecutionPolicyV1
   readonly defaultExecutionPolicy?:
     import('./providers/runtime-default-execution-policy-contract.js').RuntimeDefaultExecutionPolicy

@@ -113,6 +113,27 @@ export function continuationEvents(
   }
 }
 
+/** Batch projection for `listTasks` summaries: returns entries only for sessions participating in a committed edge. */
+export function continuationEventsForSessions(
+  state: PlatformContinuationStoreState | undefined,
+  origin: Origin,
+  sessions: readonly Session[],
+  peerVisible: (ref: Session) => boolean,
+): Map<string, CordisXPlatformContinuationEventsV1> {
+  const result = new Map<string, CordisXPlatformContinuationEventsV1>()
+  if (!state || !sessions.length) return result
+  const index = committedIndex(state)
+  const originKey = JSON.stringify([origin.profileId, origin.pluginId, origin.sourceLocator])
+  for (const session of sessions) {
+    const sessionKey = platformContinuationSessionKey(session)
+    if (result.has(sessionKey)) continue
+    if (!index.has(JSON.stringify([originKey, sessionKey]))) continue
+    const projected = continuationEvents(state, origin, session, peerVisible)
+    if (projected.events.length > 0) result.set(sessionKey, projected)
+  }
+  return result
+}
+
 /** Only identities previously returned to this same live renderer principal may become navigable links. */
 export class VisibleContinuationSessions {
   private readonly renderers = new WeakMap<AbortSignal, Map<string, Map<string, () => boolean>>>()

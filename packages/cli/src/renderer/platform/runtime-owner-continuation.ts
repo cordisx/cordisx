@@ -1,6 +1,8 @@
-import { validPlatformContinuationPreviewRequest } from '../../platform-continuation.js'
+import {
+  type CordisXPlatformContinuationResultV1,
+  validPlatformContinuationPreviewRequest,
+} from '../../platform-continuation.js'
 import { ownerContinuation } from './owner-continuation.js'
-import { continuationReviewPresenter } from './continuation-review-presenter.js'
 import type { RuntimeClosureScope } from '../runtime-closure-scope.js'
 import type { CordisXPluginIdentity } from '../../platform-contracts.js'
 
@@ -13,12 +15,9 @@ export function runtimeOwnerContinuation(
   ) => Promise<string | undefined>,
 ) {
   const broker = scope.ownerDocumentBroker()!,
-    bridge = scope.channelActionsBridge()!,
     controller = scope.activeController()!(identity.id, identity.source)
   if (
     scope.metadata()!.hostKind !== 'standalone' || !controller?.principalLive || !broker.tasksAvailable()
-    || !bridge?.approvalReviewAvailable
-    || !continuationReviewPresenter()
   ) return undefined
   const generation = scope.moduleGenerationOf()!(controller)
   if (!generation) return undefined
@@ -40,6 +39,20 @@ export function runtimeOwnerContinuation(
       }
       return await broker.runTask(identity, generation, requestId, operation, payload)
     },
-    submit: (action, handle, event) => bridge.runReviewedRuntimeApproval(action, handle, event),
+    start: async action => {
+      if (!current()) {
+        return {
+          ok: false,
+          error: { code: 'adapter-unavailable', message: 'The current Host continuation is unavailable.' },
+        }
+      }
+      return await broker.runTask<CordisXPlatformContinuationResultV1>(
+        identity,
+        generation,
+        crypto.randomUUID(),
+        'continuation-start',
+        action,
+      )
+    },
   })
 }

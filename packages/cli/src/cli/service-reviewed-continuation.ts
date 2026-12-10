@@ -36,6 +36,11 @@ export interface ServiceWebContinuation {
     session: Selection['source'],
     peerVisible: (peer: Selection['source']) => boolean,
   ): Promise<import('../platform-continuation.js').CordisXPlatformContinuationEventsV1>
+  eventsForSessions?(
+    origin: { profileId: string; pluginId: string; sourceLocator: string },
+    sessions: readonly Selection['source'][],
+    peerVisible: (peer: Selection['source']) => boolean,
+  ): Promise<ReadonlyMap<string, import('../platform-continuation.js').CordisXPlatformContinuationEventsV1>>
   /** Rebind a still-valid review after this same plugin reopens its exact destination. No transfer is dispatched. */
   reconnect(
     destination: Selection['source'],

@@ -1,4 +1,4 @@
-import { continuationEvents } from './service-continuation-events.js'
+import { continuationEvents, continuationEventsForSessions } from './service-continuation-events.js'
 import { AsyncLocalStorage } from 'node:async_hooks'
 import type {
   ServiceCodexPlatformContinuation,
@@ -110,6 +110,8 @@ export class ServiceWebContinuationAuthority implements ServicePlatformContinuat
     return {
       events: async (origin, session, visible) =>
         continuationEvents(await this.owner.existingState(), origin, session, visible),
+      eventsForSessions: async (origin, sessions, visible) =>
+        continuationEventsForSessions(await this.owner.existingState(), origin, sessions, visible),
       reconnect: async (destination, principal, prove) => {
         const key = JSON.stringify([destination.providerId, destination.remoteSessionId]),
           prior = this.receivers.get(key)

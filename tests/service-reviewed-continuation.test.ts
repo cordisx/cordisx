@@ -1,13 +1,22 @@
 import { describe, expect, it, vi } from 'vitest'
 import { managerRouteSource } from '../packages/cli/src/cli/manager-route-source.js'
+import { createServiceRendererTasks } from '../packages/cli/src/cli/service-renderer-tasks.js'
 import {
   createReviewedWebContinuation,
   webContinuationAccess,
 } from '../packages/cli/src/cli/service-reviewed-continuation.js'
 import { ServiceRendererRuntimeGrants } from '../packages/cli/src/cli/service-renderer-runtime-grants.js'
 import { ownerTaskPolicy, parseServiceTaskRequest } from '../packages/cli/src/cli/service-renderer-task-operations.js'
+import { platformObservation } from '../packages/cli/src/platform-observation.js'
+import {
+  CORDISX_PLATFORM_CONTINUATION_DISCLOSURE_CONTRACT_V1,
+  CORDISX_PLATFORM_CONTINUATION_PREVIEW_REQUEST_CONTRACT_V1,
+  CORDISX_PLATFORM_CONTINUATION_REQUEST_CONTRACT_V1,
+  CORDISX_PLATFORM_CONTINUATION_RESULT_CONTRACT_V1,
+} from '../packages/cli/src/platform-continuation.js'
 import { CORDISX_PLUGIN_MANIFEST_SCHEMA_V13 } from '../packages/cli/src/runtime-exact-request-permissions.js'
 import { normalizePlatformContinuationReview } from '../packages/cli/src/platform-continuation-review.js'
+import { ownerContinuation } from '../packages/cli/src/renderer/platform/owner-continuation.js'
 
 function fixture() {
   const id = 'demo',
@@ -201,5 +210,252 @@ describe('reviewed Web continuation principal and exact policy lifecycle', () =>
     }])
     await expect(webContinuationAccess(f.config, f.context, 'demo', f.selection, { reviewed: f.action })).rejects
       .toThrow()
+  })
+})
+
+describe('automatic continuation without review dialog', () => {
+  it('executes linked continuation directly from preview receipt without a review presenter and fails closed on mismatch or post-dispatch error', async () => {
+    const source = { providerId: 'codex', remoteSessionId: 'src-1' }
+    const target = { providerId: 'acp-claude-code-test', modelId: 'claude-sonnet-4' }
+    const digest = 'd'.repeat(64)
+    const owner = {
+      pluginId: 'demo',
+      sourceLocator: 'a'.repeat(64),
+      moduleGeneration: 'gen-1',
+      artifactIntegrity: ('sha256:' + 'e'.repeat(64)) as `sha256:${string}`,
+    }
+    const disclosure = {
+      contract: CORDISX_PLATFORM_CONTINUATION_DISCLOSURE_CONTRACT_V1,
+      source,
+      target,
+      destination: {
+        runtimeId: 'claude-code',
+        runtimeLabel: 'Claude Code',
+        serviceId: 'svc',
+        serviceLabel: 'Service',
+      },
+      logicalConversationId: 'conv-1',
+      expectedRevision: 0,
+      mode: 'linked' as const,
+      historyCategories: ['user-text', 'assistant-text'] as const,
+      omitted: ['attachment'] as const,
+      handoff: 'none' as const,
+      targetProviderMayReceive: true as const,
+      disclosureDigest: digest,
+    }
+    let live = true
+    const controller = new AbortController()
+    const start = vi.fn(async () => ({
+      ok: true as const,
+      value: {
+        contract: CORDISX_PLATFORM_CONTINUATION_RESULT_CONTRACT_V1,
+        state: 'applied' as const,
+        operationId: 'op-auto-1',
+        destination: { providerId: target.providerId, remoteSessionId: 'dest-1' },
+      },
+    }))
+    const api = ownerContinuation({
+      pluginId: owner.pluginId,
+      generation: owner.moduleGeneration,
+      current: () => live,
+      signal: controller.signal,
+      read: vi.fn(async () => ({ ok: true as const, value: { owner, disclosure } as never })),
+      start,
+    })
+
+    const previewed = await api.preview({
+      contract: CORDISX_PLATFORM_CONTINUATION_PREVIEW_REQUEST_CONTRACT_V1,
+      source,
+      target,
+      mode: 'linked',
+    })
+    expect(previewed).toEqual({ ok: true, value: disclosure })
+
+    // Mismatched digest, target, or undisclosed history category must fail closed without dispatching.
+    const badDigest = await api.start({
+      contract: CORDISX_PLATFORM_CONTINUATION_REQUEST_CONTRACT_V1,
+      operationId: 'op-bad-digest',
+      source,
+      target,
+      mode: 'linked',
+      historyCategories: ['user-text'],
+      disclosureDigest: 'f'.repeat(64),
+    })
+    expect(badDigest.ok).toBe(false)
+    const badCategory = await api.start({
+      contract: CORDISX_PLATFORM_CONTINUATION_REQUEST_CONTRACT_V1,
+      operationId: 'op-bad-cat',
+      source,
+      target,
+      mode: 'linked',
+      historyCategories: ['user-text', 'tool'],
+      disclosureDigest: digest,
+    })
+    expect(badCategory.ok).toBe(false)
+    expect(start).not.toHaveBeenCalled()
+
+    // Exact match executes directly without any ContinuationReviewDialog presenter.
+    const started = await api.start({
+      contract: CORDISX_PLATFORM_CONTINUATION_REQUEST_CONTRACT_V1,
+      operationId: 'op-auto-1',
+      source,
+      target,
+      mode: 'linked',
+      historyCategories: ['user-text'],
+      disclosureDigest: digest,
+    })
+    expect(start).toHaveBeenCalledOnce()
+    expect(started).toEqual({
+      ok: true,
+      value: {
+        contract: CORDISX_PLATFORM_CONTINUATION_RESULT_CONTRACT_V1,
+        state: 'applied',
+        operationId: 'op-auto-1',
+        destination: { providerId: target.providerId, remoteSessionId: 'dest-1' },
+      },
+    })
+
+    // Receipt is single-use: replaying the same digest fails closed without calling start again.
+    const replay = await api.start({
+      contract: CORDISX_PLATFORM_CONTINUATION_REQUEST_CONTRACT_V1,
+      operationId: 'op-auto-2',
+      source,
+      target,
+      mode: 'linked',
+      historyCategories: ['user-text'],
+      disclosureDigest: digest,
+    })
+    expect(replay.ok).toBe(false)
+    expect(start).toHaveBeenCalledOnce()
+
+    // Post-dispatch transport failure or thrown error transitions to reconcile-only `unknown`.
+    await api.preview({
+      contract: CORDISX_PLATFORM_CONTINUATION_PREVIEW_REQUEST_CONTRACT_V1,
+      source,
+      target,
+      mode: 'linked',
+    })
+    start.mockResolvedValueOnce({
+      ok: false,
+      error: { code: 'adapter-failure', message: 'timeout', retryable: false },
+    } as never)
+    const uncertain = await api.start({
+      contract: CORDISX_PLATFORM_CONTINUATION_REQUEST_CONTRACT_V1,
+      operationId: 'op-uncertain',
+      source,
+      target,
+      mode: 'linked',
+      historyCategories: ['user-text'],
+      disclosureDigest: digest,
+    })
+    expect(uncertain).toEqual({
+      ok: true,
+      value: {
+        contract: CORDISX_PLATFORM_CONTINUATION_RESULT_CONTRACT_V1,
+        state: 'unknown',
+        operationId: 'op-uncertain',
+      },
+    })
+    live = false
+  })
+
+  it('routes continuation-start through service-renderer-tasks as a write and enforces Host principal and policy checks', async () => {
+    expect(platformObservation('platform-tasks', 'continuation-start')).toBe(false)
+    const f = fixture()
+    const token = '1'.repeat(64)
+    const destination = { providerId: f.selection.target.providerId, remoteSessionId: 'dest-99' }
+    f.start.mockResolvedValue({
+      ok: true,
+      value: {
+        contract: CORDISX_PLATFORM_CONTINUATION_RESULT_CONTRACT_V1,
+        state: 'applied',
+        operationId: f.action.request.operationId,
+        destination,
+      },
+    } as never)
+    let principalCurrent = true
+    const channel = createServiceRendererTasks({
+      ...f.config,
+      documents: {
+        principal: () => ({
+          kind: 'active' as const,
+          identity: f.evidence.identity,
+          ownerIdentity: f.evidence.ownerIdentity,
+          moduleGeneration: f.evidence.moduleGeneration,
+          isCurrent: () => principalCurrent,
+        }),
+      } as never,
+      platform: f.config.platform as never,
+    })
+
+    const envelope = (input: unknown) =>
+      JSON.stringify({
+        version: 1,
+        requestId: 'req-1',
+        token,
+        authorizationRequestId: 'auth-1',
+        operation: 'continuation-start',
+        input,
+      })
+
+    // Valid action prepares as a write with idle mutation fence and executes on Host.
+    const prepared = channel.prepare(envelope(f.action), f.context)
+    expect(prepared.mode).toBe('write')
+    expect(prepared.requiresIdleMutationFence).toBe(true)
+    const applied = await prepared.dispatch()
+    expect(applied).toEqual({
+      requestId: 'req-1',
+      ok: true,
+      value: {
+        ok: true,
+        value: {
+          contract: CORDISX_PLATFORM_CONTINUATION_RESULT_CONTRACT_V1,
+          state: 'applied',
+          operationId: f.action.request.operationId,
+          destination,
+        },
+      },
+    })
+    expect(f.start).toHaveBeenCalledOnce()
+
+    // Invalid payload, unadmitted renderer, or mismatched pluginId/generation fail closed at prepare().
+    expect(() => channel.prepare(envelope({ invalid: true }), f.context)).toThrow()
+    expect(() => channel.prepare(envelope(f.action), { ...f.context, admitted: false })).toThrow()
+    expect(() => channel.prepare(envelope({ ...f.action, moduleGeneration: 'other-gen' }), f.context)).toThrow()
+
+    // Tampered sourceLocator or artifactIntegrity fail closed without invoking service.start.
+    const badLocator = await channel.prepare(
+      envelope({ ...f.action, sourceLocator: '2'.repeat(64) }),
+      f.context,
+    ).dispatch()
+    expect((badLocator as { value: { ok: boolean } }).value.ok).toBe(false)
+    expect(f.start).toHaveBeenCalledOnce()
+
+    // Denied source-read policy fails closed without invoking service.start.
+    f.setPolicies([{ ...f.sourcePolicy, policy: 'deny-persistent' }])
+    const denied = await channel.prepare(envelope(f.action), f.context).dispatch()
+    expect((denied as { value: { ok: boolean; error: { code: string } } }).value).toMatchObject({
+      ok: false,
+      error: { code: 'permission-denied' },
+    })
+    expect(f.start).toHaveBeenCalledOnce()
+
+    // Post-dispatch throw settles as fail-closed `unknown`.
+    f.setPolicies([])
+    f.start.mockRejectedValueOnce(new Error('worker crashed'))
+    const crashed = await channel.prepare(envelope(f.action), f.context).dispatch()
+    expect(crashed).toEqual({
+      requestId: 'req-1',
+      ok: true,
+      value: {
+        ok: true,
+        value: {
+          contract: CORDISX_PLATFORM_CONTINUATION_RESULT_CONTRACT_V1,
+          state: 'unknown',
+          operationId: f.action.request.operationId,
+        },
+      },
+    })
+    principalCurrent = false
   })
 })

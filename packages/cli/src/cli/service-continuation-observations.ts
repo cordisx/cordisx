@@ -1,27 +1,33 @@
 import {
+  CORDISX_PLATFORM_CONTINUATION_RESULT_CONTRACT_V1,
   validPlatformContinuationPreviewRequest,
   validPlatformContinuationReconcileInput,
 } from '../platform-continuation.js'
+import { normalizePlatformContinuationReview } from '../platform-continuation-review.js'
 import {
   type ServiceWebContinuationPlatform,
   webContinuationAccess,
   webContinuationPrincipal,
 } from './service-reviewed-continuation.js'
 import type { CoordinatorOptions } from '../launcher/plugin-lifecycle-model.js'
+import type { loadStagedPluginPackage } from '../launcher/plugin-package.js'
 import type { ManagerRendererChannelContext } from './manager-renderer-sessions.js'
 import type { ServiceRendererBootstrap } from './service-renderer-bootstrap.js'
 import type { ServiceRendererDocuments } from './service-renderer-documents.js'
 
+type ContinuationChannelInput = {
+  readonly homeDir: string
+  readonly profileId: string
+  readonly documents: ServiceRendererDocuments
+  readonly bootstrap: ServiceRendererBootstrap
+  readonly platform: ServiceWebContinuationPlatform
+  readonly loadPackage?: typeof loadStagedPluginPackage
+  readonly certifiedPermissionForArtifact?: CoordinatorOptions['certifiedPermissionForArtifact']
+}
+
 /** These two token-bound reads cannot mint a signed decision or dispatch a native mutation. */
 export function prepareContinuationObservation(
-  input: {
-    readonly homeDir: string
-    readonly profileId: string
-    readonly documents: ServiceRendererDocuments
-    readonly bootstrap: ServiceRendererBootstrap
-    readonly platform: ServiceWebContinuationPlatform
-    readonly certifiedPermissionForArtifact?: CoordinatorOptions['certifiedPermissionForArtifact']
-  },
+  input: ContinuationChannelInput,
   context: ManagerRendererChannelContext,
   operation: unknown,
   token: string,
@@ -109,6 +115,72 @@ export function prepareContinuationObservation(
               message: `The current plugin, source permission or continuation owner is unavailable. (${reason})`,
             },
           },
+        }
+      }
+    },
+  }
+}
+
+/** Execute a validated linked continuation directly under the service owner's principal and exact permission checks. */
+export function prepareContinuationStart(
+  input: ContinuationChannelInput,
+  context: ManagerRendererChannelContext,
+  token: string,
+  requestId: string,
+  payload: unknown,
+) {
+  if (context.admitted !== true) throw Error('CONTINUATION_REQUEST_INVALID')
+  const action = normalizePlatformContinuationReview(payload)
+  const principal = input.documents.principal(context, token)
+  if (principal.kind === 'candidate') throw Error('CONTINUATION_PLUGIN_UNAVAILABLE')
+  if (action.pluginId !== principal.identity.id || action.moduleGeneration !== principal.moduleGeneration) {
+    throw Error('CONTINUATION_PLUGIN_CHANGED')
+  }
+  const current = () => principal.isCurrent() && !context.signal.aborted
+  return {
+    mode: 'write' as const,
+    requiresIdleMutationFence: true as const,
+    channelConfigurationIndependent: true as const,
+    dispatch: async () => {
+      let effectDispatched = false
+      const unknown = {
+        ok: true as const,
+        value: {
+          contract: CORDISX_PLATFORM_CONTINUATION_RESULT_CONTRACT_V1,
+          state: 'unknown' as const,
+          operationId: action.request.operationId,
+        },
+      }
+      try {
+        const service = input.platform.webContinuation
+        const person = webContinuationPrincipal(input, context, principal.identity.id)
+        if (
+          !service || !current() || person.evidence.moduleGeneration !== principal.moduleGeneration
+          || person.evidence.ownerIdentity.source !== principal.ownerIdentity.source
+          || action.sourceLocator !== person.sourceLocator
+          || action.artifactIntegrity !== person.evidence.artifact.integrity
+        ) throw Error('CONTINUATION_UNAVAILABLE')
+        const access = await webContinuationAccess(input, context, action.pluginId, action.request, {
+          reviewed: action,
+        })
+        if (!current() || !access.current()) throw Error('CONTINUATION_PLUGIN_CHANGED')
+        effectDispatched = true
+        const result = await service.start(
+          { ...access, current: () => access.current() && current() },
+          action.request,
+        )
+        if (!current()) return { requestId, ok: true, value: unknown }
+        return { requestId, ok: true, value: result }
+      } catch {
+        return {
+          requestId,
+          ok: true,
+          value: effectDispatched
+            ? unknown
+            : {
+              ok: false,
+              error: { code: 'permission-denied', message: 'The exact continuation is unavailable.' },
+            },
         }
       }
     },

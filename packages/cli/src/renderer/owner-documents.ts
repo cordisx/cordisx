@@ -615,6 +615,7 @@ export class CordisXOwnerDocumentBroker {
     requestId: string,
     operation:
       | 'continuation-preview'
+      | 'continuation-start'
       | 'continuation-reconcile'
       | 'read'
       | 'create'
