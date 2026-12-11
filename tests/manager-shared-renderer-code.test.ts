@@ -102,14 +102,57 @@ describe('owner-only immutable Manager runtime transfer', () => {
       new Map([['host-BBBB2222.js', Buffer.from('export const installCordisX=()=>2;')]]),
     )
     const launchOne =
-      `import{installCordisX}from"/api/renderer/host/${hostA.digest}/host-AAAA1111.js";export const session="one";`
+      `import{installCordisX}from"/api/renderer/host/${hostA.digest}/host-AAAA1111.js";export const session="one";export const run=()=>installCordisX();`
     const launchTwo =
       `import{installCordisX}from"/api/renderer/host/${hostA.digest}/host-AAAA1111.js";export const session="two";`
     const launchThree =
       `import{installCordisX}from"/api/renderer/host/${hostB.digest}/host-BBBB2222.js";export const session="three";`
 
-    await expect(encoder.encodeSource(StandaloneRendererSource.fromHost(hostA, launchOne), undefined))
-      .rejects.toThrow('MANAGER_BUNDLE_INVALID')
+    // Non-negotiating peers (knownDigest === undefined) receive a self-contained single-envelope ESM bundle.
+    const inlineEnvelope = await encoder.encodeSource(StandaloneRendererSource.fromHost(hostA, launchOne), undefined)
+    expect(inlineEnvelope.contract).toBe('cordisx.manager-renderer-bundle/v1')
+    const decodedInline = await reader.decode(inlineEnvelope, undefined)
+    expect(decodedInline.shared).toBeUndefined()
+    const inlineText = decodedInline.bundle.toString('utf8')
+    expect(inlineText).toContain('host-chunk-secret-probe')
+    expect(inlineText).toContain('session="one"')
+    expect(inlineText).not.toContain('/api/renderer/host/')
+    expect(brotliDecompressSync(decodedInline.brotli).toString('utf8')).toBe(inlineText)
+    decodedInline.bundle.fill(0)
+    decodedInline.brotli.fill(0)
+
+    // Inline bundling preserves dynamic browser-origin graph imports while rejecting arbitrary/mismatched imports.
+    const graphLaunch =
+      `import{installCordisX}from"/api/renderer/host/${hostA.digest}/host-AAAA1111.js";export const load=()=>import("http://127.0.0.1:43123/api/renderer/graphs/abc/main.js").then(()=>installCordisX());`
+    const graphInline = await encoder.encodeSource(StandaloneRendererSource.fromHost(hostA, graphLaunch), undefined)
+    expect(graphInline.contract).toBe('cordisx.manager-renderer-bundle/v1')
+    const decodedGraph = await reader.decode(graphInline, undefined)
+    expect(decodedGraph.bundle.toString('utf8')).toContain('http://127.0.0.1:43123/api/renderer/graphs/abc/main.js')
+    expect(decodedGraph.bundle.toString('utf8')).toContain('host-chunk-secret-probe')
+    decodedGraph.bundle.fill(0)
+    decodedGraph.brotli.fill(0)
+
+    await expect(
+      encoder.encodeSource(
+        StandaloneRendererSource.fromHost(hostA, 'import{x}from"node:fs";export const bad=x;'),
+        undefined,
+      ),
+    ).rejects.toThrow('MANAGER_BUNDLE_INVALID')
+    await expect(
+      encoder.encodeSource(
+        StandaloneRendererSource.fromHost(
+          hostA,
+          `import{installCordisX}from"/api/renderer/host/${hostB.digest}/host-AAAA1111.js";export const bad=installCordisX;`,
+        ),
+        undefined,
+      ),
+    ).rejects.toThrow('MANAGER_BUNDLE_INVALID')
+    await expect(
+      encoder.encodeSource(
+        StandaloneRendererSource.fromHost({ ...hostA, digest: '0'.repeat(64) }, launchOne),
+        undefined,
+      ),
+    ).rejects.toThrow('MANAGER_BUNDLE_INTEGRITY')
 
     const coldEnvelope = await encoder.encodeSource(StandaloneRendererSource.fromHost(hostA, launchOne), '')
     expect(coldEnvelope.contract).toBe('cordisx.manager-renderer-esm-host/v1')

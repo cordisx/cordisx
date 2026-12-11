@@ -1,4 +1,10 @@
-import { type StandaloneHostBundle, unpackStandaloneHostArchive } from '../launcher/standalone-host-archive.js'
+import { createHash } from 'node:crypto'
+import { build, type Plugin } from 'esbuild'
+import {
+  isValidHostChunkName,
+  type StandaloneHostBundle,
+  unpackStandaloneHostArchive,
+} from '../launcher/standalone-host-archive.js'
 import { StandaloneRendererSource } from '../launcher/standalone-renderer-source.js'
 import {
   compressBrotliFlushedPrefix,
@@ -15,6 +21,87 @@ import {
 
 const contract = 'cordisx.manager-renderer-composition/v1'
 const esmHostContract = 'cordisx.manager-renderer-esm-host/v1'
+const hostChunkPrefix = '/api/renderer/host/'
+const inlineLaunchVirtual = 'virtual:cordisx-inline-launch'
+const inlineLaunchNamespace = 'cordisx-inline-launch'
+const inlineHostNamespace = 'cordisx-inline-host'
+
+/**
+ * Flatten split ESM Host chunks and a private launch into one self-contained ESM
+ * module for peers that omit `knownDigest` negotiation and expect a single
+ * `cordisx.manager-renderer-bundle/v1` envelope. Resolves only the exact
+ * owner-verified Host chunk graph and browser-origin runtime dynamic imports.
+ */
+async function inlineStandaloneHostBundle(host: StandaloneHostBundle, launch: string): Promise<Uint8Array> {
+  if (!/^[a-f0-9]{64}$/u.test(host.digest) || !isValidHostChunkName(host.entry) || !host.chunks.has(host.entry)) {
+    throw new Error('MANAGER_BUNDLE_INVALID')
+  }
+  if (createHash('sha256').update(host.archive).digest('hex') !== host.digest) {
+    throw new Error('MANAGER_BUNDLE_INTEGRITY')
+  }
+  const entrySpecifier = `${hostChunkPrefix}${host.digest}/${host.entry}`
+  const plugin: Plugin = {
+    name: 'cordisx-inline-standalone-host',
+    setup(pluginBuild) {
+      pluginBuild.onResolve({ filter: /^virtual:cordisx-inline-launch$/ }, args =>
+        args.kind === 'entry-point'
+          ? { path: 'launch.js', namespace: inlineLaunchNamespace }
+          : { errors: [{ text: 'MANAGER_BUNDLE_INVALID' }] })
+      pluginBuild.onResolve({ filter: /.*/, namespace: inlineLaunchNamespace }, args => {
+        if (args.path === entrySpecifier) return { path: host.entry, namespace: inlineHostNamespace }
+        if (args.kind === 'dynamic-import' && /^https?:\/\//u.test(args.path)) {
+          return { path: args.path, external: true }
+        }
+        return { errors: [{ text: 'MANAGER_BUNDLE_INVALID' }] }
+      })
+      pluginBuild.onResolve({ filter: /.*/, namespace: inlineHostNamespace }, args => {
+        if (args.path.startsWith('./')) {
+          const name = args.path.slice(2)
+          if (isValidHostChunkName(name) && host.chunks.has(name)) {
+            return { path: name, namespace: inlineHostNamespace }
+          }
+        }
+        return { errors: [{ text: 'MANAGER_BUNDLE_INVALID' }] }
+      })
+      pluginBuild.onLoad({ filter: /.*/, namespace: inlineLaunchNamespace }, () => ({
+        contents: launch,
+        loader: 'js',
+      }))
+      pluginBuild.onLoad({ filter: /.*/, namespace: inlineHostNamespace }, args => {
+        const chunk = host.chunks.get(args.path)
+        if (!chunk) return { errors: [{ text: 'MANAGER_BUNDLE_INVALID' }] }
+        return { contents: chunk, loader: 'js' }
+      })
+    },
+  }
+  let result: Awaited<ReturnType<typeof build>>
+  try {
+    result = await build({
+      entryPoints: [inlineLaunchVirtual],
+      bundle: true,
+      format: 'esm',
+      platform: 'browser',
+      target: ['chrome120'],
+      sourcemap: false,
+      minifyWhitespace: true,
+      minifySyntax: true,
+      minifyIdentifiers: false,
+      legalComments: 'none',
+      plugins: [plugin],
+      write: false,
+      logLevel: 'silent',
+    })
+  } catch {
+    throw new Error('MANAGER_BUNDLE_INVALID')
+  }
+  const output = result.outputFiles?.length === 1 ? result.outputFiles[0]?.contents : undefined
+  if (!output) throw new Error('MANAGER_BUNDLE_INVALID')
+  if (output.byteLength > MANAGER_BUNDLE_OUTPUT_LIMIT) {
+    output.fill(0)
+    throw new Error('MANAGER_BUNDLE_TOO_LARGE')
+  }
+  return output
+}
 
 /** The service supplies its compiled Host entry, never a caller-selected prefix. */
 export class ManagerHostCodeEncoder {
@@ -45,10 +132,17 @@ export class ManagerHostCodeEncoder {
 
   async encodeSource(source: StandaloneRendererSource, knownDigest: string | undefined) {
     if (source.host !== undefined) {
-      if (knownDigest === undefined) throw new Error('MANAGER_BUNDLE_INVALID')
       const launchLength = Buffer.byteLength(source.launch)
       if (source.host.archive.byteLength + launchLength > MANAGER_BUNDLE_OUTPUT_LIMIT) {
         throw new Error('MANAGER_BUNDLE_TOO_LARGE')
+      }
+      if (knownDigest === undefined) {
+        const full = await inlineStandaloneHostBundle(source.host, source.launch)
+        try {
+          return await encodeManagerRendererBundle(full)
+        } finally {
+          full.fill(0)
+        }
       }
       const tail = Buffer.from(source.launch)
       try {
