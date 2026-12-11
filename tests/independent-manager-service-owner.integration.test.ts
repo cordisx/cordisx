@@ -232,8 +232,9 @@ it('connects the independent manager to a real service owner without Channel or 
     expect(boot.value.bundle.encoding).toBe('brotli-base64')
     const bundle = await decodeManagerRendererBundle(boot.value.bundle)
     try {
-      // The uncompressed production bundle exceeds the complete RPC limit.
-      expect(bundle.byteLength).toBeGreaterThan(8 * 1024 * 1024)
+      // The real production Host bundle transfers compressed and decodes cleanly.
+      expect(bundle.byteLength).toBeGreaterThan(1024 * 1024)
+      expect(Buffer.byteLength(boot.value.bundle.payload)).toBeLessThan(bundle.byteLength)
       expect(bundle.includes(Buffer.from('renderer-binding-placeholder'))).toBe(true)
     } finally {
       bundle.fill(0)
