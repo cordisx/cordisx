@@ -39,6 +39,8 @@ window.fixture = {
   },
   recover: async () => await client.recover(),
   isBound: async () => await client.isBound(),
+  supportsHostChunks: () => client.supportsHostChunks?.() ?? false,
+  upgradeController: async () => await client.upgradeController?.() ?? false,
   revoke: async () => await client.revokeLocal(),
   async rawMessage(value) {
     const channel = new MessageChannel()
@@ -147,10 +149,47 @@ export async function startManagerResourceFixture() {
       logLevel: 'silent',
     })
     const worker = await readFile('packages/cli/assets/manager/manager-resource-worker.js')
+    const legacyWorker = Buffer.from(`
+const clientsState = new Map()
+const id = /^[a-f0-9]{64}$/u
+self.addEventListener('activate', event => { event.waitUntil(self.clients.claim()) })
+self.addEventListener('message', event => {
+  event.waitUntil((async () => {
+    const client = event.source && await self.clients.get(event.source.id)
+    const port = event.ports[0]
+    if (!client || client.type !== 'window' || !port) return
+    const value = event.data
+    if (!value || typeof value !== 'object' || value.version !== 1) return
+    if (value.kind === 'check') {
+      port.postMessage({ version: 1, ok: typeof clientsState.get(client.id)?.token === 'string', bundleGeneration: true })
+      return
+    }
+    if (value.kind === 'bind' && typeof value.token === 'string' && id.test(value.token)) {
+      clientsState.set(client.id, { token: value.token })
+      port.postMessage({ version: 1, ok: true })
+      return
+    }
+    if (value.kind === 'unbind') {
+      clientsState.delete(client.id)
+      port.postMessage({ version: 1, ok: true })
+    }
+  })())
+})
+self.addEventListener('fetch', event => {
+  const url = new URL(event.request.url)
+  if (url.origin !== self.location.origin || url.pathname !== '/api/renderer/bundle.js') return
+  const token = clientsState.get(event.clientId)?.token
+  if (!token) { event.respondWith(new Response(null, { status: 403 })); return }
+  const headers = new Headers(event.request.headers)
+  headers.set('authorization', 'Bearer ' + token)
+  event.respondWith(fetch(new Request(event.request, { headers, credentials: 'omit', cache: 'no-store' })))
+})
+`)
     const active = new Set(['A', 'B'])
     const events: Array<{ label: string; path: string; accepted: boolean; encoding?: string }> = []
     let origin = ''
     let slow = false
+    let workerMode: 'current' | 'legacy' = 'current'
     let bundleMode: 'normal' | 'bad-length' | 'oversized' | 'missing-length' | 'legacy' = 'normal'
     const projections = new Map<string, ReturnType<typeof createSessionPluginGraphProjection>>()
     cleanup.push(async () => {
@@ -186,6 +225,8 @@ export async function startManagerResourceFixture() {
               ? page
               : requestUrl.pathname === '/resource-auth-client.js'
               ? clientBundle.outputFiles[0]!.contents
+              : workerMode === 'legacy'
+              ? legacyWorker
               : worker,
           )
         }
@@ -199,6 +240,7 @@ export async function startManagerResourceFixture() {
         }
         if (
           requestUrl.pathname === '/api/renderer/bundle.js' || requestUrl.pathname.startsWith('/api/renderer/graphs/')
+          || requestUrl.pathname.startsWith('/api/renderer/host/')
         ) {
           const authorized = !!label && active.has(label)
           const event: { label: string; path: string; accepted: boolean; encoding?: string } = {
@@ -210,6 +252,11 @@ export async function startManagerResourceFixture() {
           if (!authorized) {
             response.statusCode = 401
             return response.end()
+          }
+          if (requestUrl.pathname.startsWith('/api/renderer/host/')) {
+            const data = Buffer.from(`export const hostChunk = 'host:${label}'`)
+            response.writeHead(200, { 'content-type': 'text/javascript', 'content-length': String(data.length) })
+            return response.end(data)
           }
           if (requestUrl.pathname === '/api/renderer/bundle.js') {
             const data = Buffer.from(`export const result = 'bundle:${label}'`)
@@ -275,6 +322,7 @@ export async function startManagerResourceFixture() {
       graphB,
       events,
       bundleMode: (mode: 'normal' | 'bad-length' | 'oversized' | 'missing-length' | 'legacy') => bundleMode = mode,
+      workerMode: (mode: 'current' | 'legacy') => workerMode = mode,
       revoke: (label: string) => active.delete(label),
       slow: () => slow = true,
       close,

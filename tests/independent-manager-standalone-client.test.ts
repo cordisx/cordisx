@@ -789,3 +789,24 @@ it('does not replay a lifecycle command when acknowledgement is lost', async () 
     test.dom.window.close()
   }
 })
+
+it('upgrades an outdated service worker before arming controllerchange failure and importing the bundle', async () => {
+  const upgraded = fixture({ hostChunksSupported: false, upgradeControllerResult: true })
+  const failed = fixture({ hostChunksSupported: false, upgradeControllerResult: false })
+  try {
+    expect(await upgraded.manager.ready).toBe(true)
+    expect(upgraded.auth.upgradeController).toHaveBeenCalledOnce()
+    expect(upgraded.importBundle).toHaveBeenCalledOnce()
+    expect(upgraded.unavailable).not.toHaveBeenCalled()
+
+    expect(await failed.manager.ready).toBe(false)
+    expect(failed.auth.upgradeController).toHaveBeenCalledOnce()
+    expect(failed.importBundle).not.toHaveBeenCalled()
+    expect(failed.unavailable).toHaveBeenCalledOnce()
+  } finally {
+    await upgraded.manager.close()
+    await failed.manager.close()
+    upgraded.dom.window.close()
+    failed.dom.window.close()
+  }
+})

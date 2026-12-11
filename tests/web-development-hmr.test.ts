@@ -189,6 +189,7 @@ it('advertises bundleGeneration capability and allows #cxg-<32hex> bundle fragme
     version: 1,
     ok: true,
     bundleGeneration: true,
+    hostChunks: true,
   })
   const get = async (url: string, clientId = client.id) => {
     let result: Promise<Response> | undefined
@@ -324,7 +325,7 @@ it('admits nested iframe resource-worker binding only on loopback Manager docume
   })
   expect(allowed).toEqual({
     bound: { version: 1, ok: true },
-    checked: { version: 1, ok: true, bundleGeneration: true },
+    checked: { version: 1, ok: true, bundleGeneration: true, hostChunks: true },
     fetchStatus: 200,
   })
 
@@ -343,4 +344,80 @@ it('admits nested iframe resource-worker binding only on loopback Manager docume
     headers: { 'x-cordisx-manager-document': '1', 'x-cordisx-manager-nested-allowed': '1' },
   })
   expect(nonLoopback.bound).toBeUndefined()
+})
+
+it('activates a waiting worker on explicit upgrade only from an attested Manager document', async () => {
+  const source = await readFile('packages/cli/assets/manager/manager-resource-worker.js', 'utf8')
+  const runUpgrade = async (options: {
+    readonly pathname: string
+    readonly headers: Record<string, string>
+    readonly message: unknown
+  }) => {
+    const handlers = new Map<string, (event: unknown) => void>()
+    const skipWaiting = vi.fn(async () => {})
+    const client = {
+      id: 'upgrade-client',
+      type: 'window',
+      frameType: 'top-level',
+      url: `http://127.0.0.1:57870${options.pathname}`,
+    }
+    const self = {
+      location: new URL('http://127.0.0.1:57870/manager/manager-resource-worker.js'),
+      registration: { scope: 'http://127.0.0.1:57870/manager/' },
+      clients: { get: async () => client, matchAll: async () => [client], claim: async () => {} },
+      skipWaiting,
+      addEventListener: (type: string, fn: (event: unknown) => void) => handlers.set(type, fn),
+    }
+    vm.runInNewContext(source, {
+      self,
+      URL,
+      Headers,
+      Request,
+      Response,
+      Uint8Array,
+      AbortController,
+      setTimeout,
+      clearTimeout,
+      fetch: async () => new Response(null, { status: 200, headers: options.headers }),
+    })
+    let done!: Promise<void>
+    handlers.get('message')!({
+      source: client,
+      ports: [],
+      data: options.message,
+      waitUntil: (promise: Promise<void>) => {
+        done = promise
+      },
+    })
+    await done
+    return skipWaiting
+  }
+
+  const attested = await runUpgrade({
+    pathname: '/manager/app/conversations%3Aopen-web/web-chat-session',
+    headers: { 'x-cordisx-manager-document': '1' },
+    message: { version: 1, kind: 'upgrade' },
+  })
+  expect(attested).toHaveBeenCalledOnce()
+
+  const unattested = await runUpgrade({
+    pathname: '/manager/app/conversations%3Aopen-web/web-chat-session',
+    headers: {},
+    message: { version: 1, kind: 'upgrade' },
+  })
+  expect(unattested).not.toHaveBeenCalled()
+
+  const wrongPath = await runUpgrade({
+    pathname: '/other-page',
+    headers: { 'x-cordisx-manager-document': '1' },
+    message: { version: 1, kind: 'upgrade' },
+  })
+  expect(wrongPath).not.toHaveBeenCalled()
+
+  const extraField = await runUpgrade({
+    pathname: '/manager/app/conversations%3Aopen-web/web-chat-session',
+    headers: { 'x-cordisx-manager-document': '1' },
+    message: { version: 1, kind: 'upgrade', unexpected: true },
+  })
+  expect(extraField).not.toHaveBeenCalled()
 })

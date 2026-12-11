@@ -81,6 +81,8 @@ export function fixture(input: {
   readonly modelServices?: boolean
   readonly admissionGate?: Promise<void>
   readonly credentialFailure?: boolean
+  readonly hostChunksSupported?: boolean
+  readonly upgradeControllerResult?: boolean
   readonly certified?: {
     readonly publicKey: JsonWebKey
     readonly response: () => unknown
@@ -314,6 +316,15 @@ export function fixture(input: {
   const auth = {
     start: vi.fn(async () => true),
     isBound: vi.fn(async (): Promise<boolean | undefined> => true),
+    ...(input.hostChunksSupported === undefined
+      ? {}
+      : {
+        supportsHostChunks: vi.fn(() => input.hostChunksSupported!),
+        upgradeController: vi.fn(async () => {
+          serviceWorker.dispatchEvent(new win.Event('controllerchange'))
+          return input.upgradeControllerResult ?? true
+        }),
+      }),
     recover: vi.fn(async () => true),
     revokeLocal: vi.fn(async () => true),
   }

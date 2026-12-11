@@ -209,3 +209,147 @@ it('binds a remote Manager only to its own fixed worker', async () => {
   expect(messages).toEqual([{ version: 1, kind: 'bind', token: 'f'.repeat(64), sequence: 2 }])
   expect(await client.revokeLocal()).toBe(true)
 })
+
+it('upgrades an outdated active worker via registration.update and explicit skipWaiting before rebinding', async () => {
+  const origin = 'http://127.0.0.1:43124'
+  const scriptURL = origin + '/manager-resource-worker.js'
+  const oldMessages: Array<Record<string, unknown>> = []
+  const newMessages: Array<Record<string, unknown>> = []
+  const controllerListeners = new Set<() => void>()
+  const waitingListeners = new Set<() => void>()
+
+  const oldWorker = {
+    scriptURL,
+    state: 'activated',
+    postMessage(message: Record<string, unknown>, ports?: MessagePort[]) {
+      oldMessages.push(message)
+      ports?.[0]?.postMessage({ version: 1, ok: true, bundleGeneration: true })
+      ports?.[0]?.close()
+    },
+  }
+  const newWorker = {
+    scriptURL,
+    state: 'installing',
+    addEventListener(type: string, fn: () => void) {
+      if (type === 'statechange') waitingListeners.add(fn)
+    },
+    removeEventListener(type: string, fn: () => void) {
+      if (type === 'statechange') waitingListeners.delete(fn)
+    },
+    postMessage(message: Record<string, unknown>, ports?: MessagePort[]) {
+      newMessages.push(message)
+      if (message.kind === 'upgrade') {
+        newWorker.state = 'activated'
+        registration.waiting = null
+        registration.active = newWorker
+        container.controller = newWorker
+        for (const fn of [...controllerListeners]) fn()
+        return
+      }
+      ports?.[0]?.postMessage({ version: 1, ok: true, bundleGeneration: true, hostChunks: true })
+      ports?.[0]?.close()
+    },
+  }
+  const registration: {
+    scope: string
+    active: typeof oldWorker
+    installing: typeof newWorker | null
+    waiting: typeof newWorker | null
+    update: ReturnType<typeof vi.fn>
+  } = {
+    scope: origin + '/',
+    active: oldWorker,
+    installing: null,
+    waiting: null,
+    update: vi.fn(async () => {
+      registration.installing = newWorker
+      queueMicrotask(() => {
+        newWorker.state = 'installed'
+        registration.installing = null
+        registration.waiting = newWorker
+        for (const fn of [...waitingListeners]) fn()
+      })
+    }),
+  }
+  const container = {
+    controller: oldWorker as typeof oldWorker | typeof newWorker,
+    register: vi.fn(async () => registration),
+    ready: Promise.resolve(registration),
+    addEventListener(type: string, fn: () => void) {
+      if (type === 'controllerchange') controllerListeners.add(fn)
+    },
+    removeEventListener(type: string, fn: () => void) {
+      if (type === 'controllerchange') controllerListeners.delete(fn)
+    },
+  }
+  const target = {
+    location: { href: origin + '/' },
+    navigator: { serviceWorker: container },
+  } as unknown as Window
+
+  const client = createManagerResourceAuthClient({
+    window: target,
+    sessionToken: 'a'.repeat(64),
+    isSessionCurrent: () => true,
+  })
+  expect(await client.start()).toBe(true)
+  expect(await client.isBound()).toBe(true)
+  expect(client.supportsHostChunks?.()).toBe(false)
+  expect(await client.upgradeController?.()).toBe(true)
+  expect(registration.update).toHaveBeenCalledOnce()
+  expect(client.supportsHostChunks?.()).toBe(true)
+  expect(oldMessages).toEqual([
+    { version: 1, kind: 'bind', token: 'a'.repeat(64), sequence: 1 },
+    { version: 1, kind: 'check' },
+  ])
+  expect(newMessages).toEqual([
+    { version: 1, kind: 'upgrade' },
+    { version: 1, kind: 'bind', token: 'a'.repeat(64), sequence: 2 },
+    { version: 1, kind: 'check' },
+  ])
+  expect(await client.revokeLocal()).toBe(true)
+})
+
+it('refuses to send upgrade to an unrelated waiting worker and fails closed when hostChunks stays unsupported', async () => {
+  const origin = 'http://127.0.0.1:43124'
+  const postMessage = vi.fn()
+  const oldWorker = {
+    scriptURL: origin + '/manager-resource-worker.js',
+    postMessage(_message: Record<string, unknown>, ports?: MessagePort[]) {
+      ports?.[0]?.postMessage({ version: 1, ok: true, bundleGeneration: true })
+      ports?.[0]?.close()
+    },
+  }
+  const registration = {
+    scope: origin + '/',
+    active: oldWorker,
+    installing: null,
+    waiting: { scriptURL: origin + '/unrelated-worker.js', state: 'installed', postMessage },
+    update: vi.fn(async () => {}),
+  }
+  const target = {
+    location: { href: origin + '/' },
+    navigator: {
+      serviceWorker: {
+        controller: oldWorker,
+        register: vi.fn(async () => registration),
+        ready: Promise.resolve(registration),
+        addEventListener: vi.fn(),
+        removeEventListener: vi.fn(),
+      },
+    },
+  } as unknown as Window
+
+  const client = createManagerResourceAuthClient({
+    window: target,
+    sessionToken: 'b'.repeat(64),
+    isSessionCurrent: () => true,
+  })
+  expect(await client.start()).toBe(true)
+  expect(await client.isBound()).toBe(true)
+  expect(client.supportsHostChunks?.()).toBe(false)
+  expect(await client.upgradeController?.()).toBe(false)
+  expect(postMessage).not.toHaveBeenCalled() // Even with no waiting worker, upgradeController fails closed if controller still lacks hostChunks.
+  ;(registration as { waiting: unknown }).waiting = null
+  expect(await client.upgradeController?.()).toBe(false)
+})

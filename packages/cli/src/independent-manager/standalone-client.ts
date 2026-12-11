@@ -684,8 +684,14 @@ export function startStandaloneManager(input: {
         isSessionCurrent,
       })
       if (!await resourceAuth.start() || closed) throw new Error('manager-resource-unavailable')
-      watchWorker = true
       if (!await resourceAuth.isBound() || closed) throw new Error('manager-resource-unavailable')
+      if (
+        resourceAuth.supportsHostChunks?.() === false
+        && typeof resourceAuth.upgradeController === 'function'
+      ) {
+        if (!await resourceAuth.upgradeController() || closed) throw new Error('manager-resource-unavailable')
+      }
+      watchWorker = true
       heartbeat = setInterval(() => {
         if (closed || heartbeatRunning || !resourceAuth) return
         heartbeatRunning = true
