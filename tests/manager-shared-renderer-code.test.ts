@@ -1,4 +1,8 @@
 import { brotliDecompressSync } from 'node:zlib'
+import {
+  packStandaloneHostArchive,
+  unpackStandaloneHostArchive,
+} from '../packages/cli/src/launcher/standalone-host-archive.js'
 import { StandaloneRendererSource } from '../packages/cli/src/launcher/standalone-renderer-source.js'
 import { describe, expect, it } from 'vitest'
 import {
@@ -81,5 +85,79 @@ describe('owner-only immutable Manager runtime transfer', () => {
     const response = await encoder.encodeSource(source, undefined)
     expect(response.contract).toBe('cordisx.manager-renderer-bundle/v1')
     expect((await reader.decode(response, undefined)).bundle.toString()).toBe('host-A\nprivate-launch')
+  })
+
+  it('transfers split ESM Host chunks once, keeps per-session launches compressed and independent, and validates integrity', async () => {
+    const encoder = new ManagerHostCodeEncoder()
+    const reader = new ManagerHostCodeReader()
+    const hostA = packStandaloneHostArchive(
+      'host-AAAA1111.js',
+      new Map([
+        ['host-AAAA1111.js', Buffer.from('import{x}from"./chunk-1111.js";export const installCordisX=()=>x;')],
+        ['chunk-1111.js', Buffer.from('export const x="host-chunk-secret-probe";')],
+      ]),
+    )
+    const hostB = packStandaloneHostArchive(
+      'host-BBBB2222.js',
+      new Map([['host-BBBB2222.js', Buffer.from('export const installCordisX=()=>2;')]]),
+    )
+    const launchOne =
+      `import{installCordisX}from"/api/renderer/host/${hostA.digest}/host-AAAA1111.js";export const session="one";`
+    const launchTwo =
+      `import{installCordisX}from"/api/renderer/host/${hostA.digest}/host-AAAA1111.js";export const session="two";`
+    const launchThree =
+      `import{installCordisX}from"/api/renderer/host/${hostB.digest}/host-BBBB2222.js";export const session="three";`
+
+    await expect(encoder.encodeSource(StandaloneRendererSource.fromHost(hostA, launchOne), undefined))
+      .rejects.toThrow('MANAGER_BUNDLE_INVALID')
+
+    const coldEnvelope = await encoder.encodeSource(StandaloneRendererSource.fromHost(hostA, launchOne), '')
+    expect(coldEnvelope.contract).toBe('cordisx.manager-renderer-esm-host/v1')
+    expect(coldEnvelope).toHaveProperty('core')
+    const [first, concurrent] = await Promise.all([
+      reader.decode(coldEnvelope, undefined),
+      reader.decode(structuredClone(coldEnvelope), undefined),
+    ])
+    expect(first.shared?.esm).toBeDefined()
+    expect(first.shared?.esm).toBe(concurrent.shared?.esm)
+    expect(first.shared?.digest).toBe(hostA.digest)
+    expect(first.shared?.esm?.entry).toBe('host-AAAA1111.js')
+    expect(first.shared?.esm?.chunks.get('chunk-1111.js')?.raw.toString()).toBe(
+      'export const x="host-chunk-secret-probe";',
+    )
+    expect(first.bundle.toString()).toBe(launchOne)
+    expect(brotliDecompressSync(first.brotli).toString()).toBe(launchOne)
+    expect(managerBundleContains(first, 'host-chunk-secret-probe')).toBe(true)
+    expect(managerBundleContains(first, 'session="one"')).toBe(true)
+    expect(managerBundleContains(first, 'not-present')).toBe(false)
+
+    // Retiring session 1 clears its private launch without corrupting shared ESM chunks or concurrent session.
+    first.bundle.fill(0)
+    first.brotli.fill(0)
+    expect(concurrent.bundle.toString()).toBe(launchOne)
+    expect(concurrent.shared?.esm?.chunks.get('host-AAAA1111.js')?.raw.toString()).toContain('chunk-1111.js')
+
+    const warmEnvelope = await encoder.encodeSource(StandaloneRendererSource.fromHost(hostA, launchTwo), hostA.digest)
+    expect(warmEnvelope).not.toHaveProperty('core')
+    await expect(reader.decode(warmEnvelope, undefined)).rejects.toThrow('MANAGER_BUNDLE_INTEGRITY')
+    const second = await reader.decode(warmEnvelope, concurrent.shared)
+    expect(second.shared).toBe(concurrent.shared)
+    expect(second.bundle.toString()).toBe(launchTwo)
+    expect(brotliDecompressSync(second.brotli).toString()).toBe(launchTwo)
+
+    const updatedEnvelope = await encoder.encodeSource(
+      StandaloneRendererSource.fromHost(hostB, launchThree),
+      hostA.digest,
+    )
+    expect(updatedEnvelope).toHaveProperty('core')
+    const third = await reader.decode(updatedEnvelope, concurrent.shared)
+    expect(third.shared?.digest).toBe(hostB.digest)
+    expect(third.shared?.esm?.entry).toBe('host-BBBB2222.js')
+    expect(third.bundle.toString()).toBe(launchThree)
+
+    // Reject corrupted or traversal archives.
+    expect(() => unpackStandaloneHostArchive(Buffer.from('invalid'))).toThrow('MANAGER_BUNDLE_INVALID')
+    expect(() => packStandaloneHostArchive('../escape.js', new Map([['../escape.js', Buffer.from('x')]])))
+      .toThrow('standalone-runtime-bundle-unavailable')
   })
 })

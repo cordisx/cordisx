@@ -7,10 +7,13 @@ import { expect, it } from 'vitest'
 import {
   compressBrotliFlushedPrefix,
   encodeBrotliUncompressedTail,
+  getManagerHostChunkBrotli,
   sendManagerBundle,
   useBrotliManagerBundle,
+  writeManagerHostChunk,
 } from '../packages/cli/src/cli/manager-bundle-encoding.js'
 import { ManagerHostCodeEncoder, ManagerHostCodeReader } from '../packages/cli/src/cli/manager-shared-renderer-code.js'
+import { packStandaloneHostArchive } from '../packages/cli/src/launcher/standalone-host-archive.js'
 import { StandaloneRendererSource } from '../packages/cli/src/launcher/standalone-renderer-source.js'
 
 function rawRequest(url: string, headers: Record<string, string>, method = 'GET') {
@@ -267,4 +270,163 @@ it('gives /api/renderer/bundle.js a 60s timeout in manager-resource-worker while
   expect(scheduled[2]!.delay).toBe(60_000)
   expect(await post({ version: 1, kind: 'unbind', sequence: 2 })).toEqual({ version: 1, ok: true })
   expect((await revokedBundle).status).toBe(403)
+})
+
+it('serves immutable Brotli Host ESM chunks and standalone launch glue with expected caching headers', async () => {
+  const encoder = new ManagerHostCodeEncoder()
+  const reader = new ManagerHostCodeReader()
+  const host = packStandaloneHostArchive(
+    'host-TEST1234.js',
+    new Map([
+      ['host-TEST1234.js', Buffer.from('export const host = ' + JSON.stringify('cordisx-esm-'.repeat(400)) + ';')],
+    ]),
+  )
+  const launch = `import{host}from"/api/renderer/host/${host.digest}/host-TEST1234.js";export const run=()=>host;`
+  const decoded = await reader.decode(
+    await encoder.encodeSource(StandaloneRendererSource.fromHost(host, launch), ''),
+    undefined,
+  )
+  const chunk = decoded.shared!.esm!.chunks.get('host-TEST1234.js')!
+  const server = createServer((request, response) => {
+    void (async () => {
+      if (request.url === '/bundle') {
+        sendManagerBundle(request, response, decoded)
+        return
+      }
+      const brotli = useBrotliManagerBundle(request.headers) ? await getManagerHostChunkBrotli(chunk) : undefined
+      writeManagerHostChunk(request, response, chunk.raw, brotli)
+    })()
+  })
+  server.listen(0, '127.0.0.1')
+  try {
+    await once(server, 'listening')
+    const address = server.address()
+    if (!address || typeof address === 'string') throw Error('no local listener')
+    const base = 'http://127.0.0.1:' + address.port
+    const brHeaders = { 'accept-encoding': 'gzip, br', 'x-cordisx-resource-encoding': 'br-v1' }
+
+    const bundleRes = await rawRequest(base + '/bundle', brHeaders)
+    expect(bundleRes.status).toBe(200)
+    expect(bundleRes.headers['cache-control']).toBe('private, no-store, max-age=0')
+    expect(bundleRes.headers['content-encoding']).toBe('br')
+    expect(brotliDecompressSync(bundleRes.body).toString()).toBe(launch)
+
+    const chunkBr = await rawRequest(base + '/chunk', brHeaders)
+    expect(chunkBr.status).toBe(200)
+    expect(chunkBr.headers['cache-control']).toBe('private, max-age=31536000, immutable')
+    expect(chunkBr.headers['content-encoding']).toBe('br')
+    expect(chunkBr.headers['x-cordisx-decoded-length']).toBe(String(chunk.raw.byteLength))
+    expect(chunkBr.body.byteLength).toBeLessThan(chunk.raw.byteLength)
+    expect(brotliDecompressSync(chunkBr.body).equals(chunk.raw)).toBe(true)
+
+    const chunkHead = await rawRequest(base + '/chunk', brHeaders, 'HEAD')
+    expect(chunkHead.status).toBe(200)
+    expect(chunkHead.headers['content-encoding']).toBe('br')
+    expect(Number(chunkHead.headers['content-length'])).toBe(chunkBr.body.byteLength)
+    expect(chunkHead.body.byteLength).toBe(0)
+
+    const chunkRaw = await rawRequest(base + '/chunk', { 'accept-encoding': 'br' })
+    expect(chunkRaw.headers['content-encoding']).toBeUndefined()
+    expect(chunkRaw.body.equals(chunk.raw)).toBe(true)
+  } finally {
+    await new Promise<void>((resolve, reject) => server.close(error => error ? reject(error) : resolve()))
+  }
+})
+
+it('authorizes /api/renderer/host chunks in manager-resource-worker with HTTP cache reuse and strict path validation', async () => {
+  const source = await readFile('packages/cli/assets/manager/manager-resource-worker.js', 'utf8')
+  const handlers = new Map<string, (event: unknown) => void>()
+  const client = { id: 'client-1', type: 'window', frameType: 'top-level', url: 'http://127.0.0.1:43124/' }
+  const self = {
+    location: new URL('http://127.0.0.1:43124/manager-resource-worker.js'),
+    registration: { scope: 'http://127.0.0.1:43124/' },
+    clients: { get: async () => client, matchAll: async () => [client], claim: async () => {} },
+    addEventListener: (type: string, fn: (event: unknown) => void) => handlers.set(type, fn),
+  }
+  const seenRequests: Request[] = []
+  vm.runInNewContext(source, {
+    self,
+    URL,
+    Headers,
+    Request,
+    Response,
+    Uint8Array,
+    AbortController,
+    setTimeout,
+    clearTimeout,
+    fetch: async (request: Request) => {
+      seenRequests.push(request)
+      return new Response('export const ok=1;', {
+        status: 200,
+        headers: {
+          'content-type': 'text/javascript; charset=utf-8',
+          'content-length': '18',
+          'cache-control': 'private, max-age=31536000, immutable',
+        },
+      })
+    },
+  })
+
+  const post = async (data: unknown) => {
+    let reply: unknown
+    let done!: Promise<void>
+    handlers.get('message')!({
+      source: client,
+      ports: [{
+        postMessage: (msg: unknown) => {
+          reply = msg
+        },
+      }],
+      data,
+      waitUntil: (promise: Promise<void>) => {
+        done = promise
+      },
+    })
+    await done
+    return reply
+  }
+  const dispatchFetch = (pathname: string, headers: Record<string, string> = {}) => {
+    let responded!: Promise<Response>
+    handlers.get('fetch')!({
+      request: new Request('http://127.0.0.1:43124' + pathname, { headers }),
+      clientId: client.id,
+      respondWith: (promise: Promise<Response>) => {
+        responded = promise
+      },
+    })
+    return responded
+  }
+
+  const validPath = `/api/renderer/host/${'a'.repeat(64)}/host-ABCD1234.js`
+  // Unbound client is rejected.
+  expect((await dispatchFetch(validPath)).status).toBe(403)
+  expect(seenRequests).toHaveLength(0)
+
+  expect(await post({ version: 1, kind: 'bind', sequence: 1, token: 'f'.repeat(64) })).toEqual({ version: 1, ok: true })
+  // Valid host chunk gets Bearer auth, br-v1, cache: 'default', stripped reload headers, and immutable cache-control.
+  const ok = await dispatchFetch(validPath, { 'cache-control': 'max-age=0', pragma: 'no-cache' })
+  expect(ok.status).toBe(200)
+  expect(ok.headers.get('cache-control')).toBe('private, max-age=31536000, immutable')
+  expect(await ok.text()).toBe('export const ok=1;')
+  expect(seenRequests).toHaveLength(1)
+  expect(seenRequests[0]!.cache).toBe('default')
+  expect(seenRequests[0]!.headers.get('authorization')).toBe(`Bearer ${'f'.repeat(64)}`)
+  expect(seenRequests[0]!.headers.get('x-cordisx-resource-encoding')).toBe('br-v1')
+  expect(seenRequests[0]!.headers.get('cache-control')).toBeNull()
+  expect(seenRequests[0]!.headers.get('pragma')).toBeNull()
+
+  // Invalid host paths fail closed with 403 and never reach upstream fetch.
+  for (
+    const badPath of [
+      `/api/renderer/host/${'a'.repeat(63)}/host-1.js`,
+      `/api/renderer/host/${'a'.repeat(64)}/nested/chunk.js`,
+      `/api/renderer/host/${'a'.repeat(64)}/..chunk.js`,
+      `/api/renderer/host/${'a'.repeat(64)}/host-1.css`,
+      `${validPath}?x=1`,
+      `${validPath}#cxg-${'a'.repeat(32)}`,
+    ]
+  ) {
+    expect((await dispatchFetch(badPath)).status).toBe(403)
+  }
+  expect(seenRequests).toHaveLength(1)
 })

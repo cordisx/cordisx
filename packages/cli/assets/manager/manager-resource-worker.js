@@ -2,13 +2,15 @@
 // session and graph; this worker never makes a resource public.
 const clientsState = new Map()
 const id = /^[a-f0-9]{64}$/u
+const hostRoot = '/api/renderer/host/'
+const hostPath = /^\/api\/renderer\/host\/[a-f0-9]{64}\/[A-Za-z0-9][A-Za-z0-9._-]{0,127}\.js$/u
 const graphRoot = '/api/renderer/graphs/'
 const graphPath =
   /^\/api\/renderer\/graphs\/[a-f0-9]{64}\/[A-Za-z0-9][A-Za-z0-9._-]*(?:\/[A-Za-z0-9][A-Za-z0-9._-]*){0,7}\.(?:js|mjs|css|avif|gif|jpeg|jpg|png|svg|webp|woff|woff2|wasm)$/u
 const allowedDestinations = new Set(['', 'script', 'style', 'image', 'font'])
 const maxFileBytes = 64 * 1024 * 1024
 const maxReservedBytes = 128 * 1024 * 1024
-const maxClientRequests = 16
+const maxClientRequests = 64
 let reservedBytes = 0
 
 // An updated worker waits for old clients to leave. Replacing their controller
@@ -199,28 +201,35 @@ self.addEventListener('fetch', event => {
     })())
     return
   }
-  if (
-    url.origin !== self.location.origin
-    || (url.pathname !== '/api/renderer/bundle.js' && !url.pathname.startsWith(graphRoot))
-  ) return
+  const isBundle = url.pathname === '/api/renderer/bundle.js'
+  const isHostChunk = url.pathname.startsWith(hostRoot)
+  const isGraph = url.pathname.startsWith(graphRoot)
+  if (url.origin !== self.location.origin || (!isBundle && !isHostChunk && !isGraph)) return
   event.respondWith((async () => {
     const state = event.clientId && clientsState.get(event.clientId)
     const token = state?.token
     // A fresh module identity lets a recovered document import a new owner
     // generation without reloading the page or exposing credentials in a URL.
-    const validGeneration = url.pathname === '/api/renderer/bundle.js'
-      && /^#cxg-[a-f0-9]{32}$/u.test(url.hash)
+    const validGeneration = isBundle && /^#cxg-[a-f0-9]{32}$/u.test(url.hash)
     if (
       !token || event.request.method !== 'GET' || event.request.mode === 'navigate'
       || !allowedDestinations.has(event.request.destination) || url.search || (url.hash && !validGeneration)
-      || (url.pathname !== '/api/renderer/bundle.js' && !graphPath.test(url.pathname))
+      || (isHostChunk && (!hostPath.test(url.pathname) || url.pathname.includes('..')))
+      || (isGraph && !graphPath.test(url.pathname))
       || state.controllers.size >= maxClientRequests
     ) return unavailable(403)
 
     const headers = new Headers(event.request.headers)
     headers.set('authorization', `Bearer ${token}`)
-    const isBundle = url.pathname === '/api/renderer/bundle.js'
-    if (isBundle) headers.set('x-cordisx-resource-encoding', 'br-v1')
+    if (isBundle || isHostChunk) headers.set('x-cordisx-resource-encoding', 'br-v1')
+    if (isHostChunk) {
+      // Allow the browser's private HTTP cache to serve immutable content-hashed Host
+      // chunks directly across warm reloads without forcing revalidation.
+      headers.delete('cache-control')
+      headers.delete('pragma')
+      headers.delete('if-none-match')
+      headers.delete('if-modified-since')
+    }
     const controller = new AbortController()
     let timedOut = false
     const abort = () => controller.abort()
@@ -229,18 +238,28 @@ self.addEventListener('fetch', event => {
     event.request.signal.addEventListener('abort', abort, { once: true })
     if (event.request.signal.aborted) abort()
     state.controllers.add(controller)
-    // Match standalone-client's 60s boot budget for the large renderer bundle
-    // while keeping 15s for normal small plugin graph resources.
+    // Match standalone-client's 60s boot budget for the renderer bundle and Host
+    // chunks while keeping 15s for normal small plugin graph resources.
     const timer = setTimeout(() => {
       timedOut = true
       abort()
-    }, isBundle ? 60_000 : 15_000)
+    }, isBundle || isHostChunk ? 60_000 : 15_000)
     let reservation = 0
     let reader
     let upstream
     try {
-      const response = upstream = await fetch(
-        new Request(event.request, {
+      const upstreamRequest = isHostChunk
+        ? new Request(url.href, {
+          method: 'GET',
+          headers,
+          mode: 'same-origin',
+          credentials: 'omit',
+          cache: 'default',
+          redirect: 'error',
+          referrerPolicy: 'no-referrer',
+          signal: controller.signal,
+        })
+        : new Request(event.request, {
           headers,
           mode: 'same-origin',
           credentials: 'omit',
@@ -248,8 +267,8 @@ self.addEventListener('fetch', event => {
           redirect: 'error',
           referrerPolicy: 'no-referrer',
           signal: controller.signal,
-        }),
-      )
+        })
+      const response = upstream = await fetch(upstreamRequest)
       if (controller.signal.aborted || clientsState.get(event.clientId) !== state || state.token !== token) {
         return unavailable(abortedStatus())
       }
@@ -258,7 +277,7 @@ self.addEventListener('fetch', event => {
       }
       const encoding = response.headers.get('content-encoding')
       const encoded = encoding !== null && encoding.toLowerCase() !== 'identity'
-      if (encoded && (url.pathname !== '/api/renderer/bundle.js' || encoding.toLowerCase() !== 'br')) {
+      if (encoded && (!(isBundle || isHostChunk) || encoding.toLowerCase() !== 'br')) {
         return unavailable(503)
       }
       const wireLength = response.headers.get('content-length')
@@ -298,7 +317,7 @@ self.addEventListener('fetch', event => {
       responseHeaders.delete('content-encoding')
       responseHeaders.delete('x-cordisx-decoded-length')
       responseHeaders.set('content-length', String(length))
-      responseHeaders.set('cache-control', 'no-store')
+      responseHeaders.set('cache-control', isHostChunk ? 'private, max-age=31536000, immutable' : 'no-store')
       return new Response(bytes, { status: 200, headers: responseHeaders })
     } catch {
       return unavailable(controller.signal.aborted ? abortedStatus() : 503)
