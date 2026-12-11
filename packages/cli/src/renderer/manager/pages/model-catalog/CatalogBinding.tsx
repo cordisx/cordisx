@@ -1,5 +1,5 @@
 import { EmptyStateIllustration } from '../../../host-ui/EmptyStateIllustration.js'
-import { useLayoutEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { Button, Checkbox, Switch } from 'tdesign-react'
 import type {
   CatalogManagementCommand,
@@ -9,6 +9,7 @@ import type {
 import type { ModelServiceView } from '../../../../model-service-contracts.js'
 import { inferModelBrand } from '../../../../model-selector-branding.js'
 import type { ModelCatalogClient } from '../../../model-catalog-client.js'
+import { modelProviderCopy } from '../../../model-provider-copy.js'
 import type { HostModelProvider } from '../../../model-providers.js'
 import { ModelBrandIcon } from '../../../host-ui/ModelBrandIcon.js'
 import { IconButton } from '../../../host-ui/IconButton.js'
@@ -20,12 +21,19 @@ import { ScriptEditor } from './ScriptEditor.js'
 import { useProgressiveModelRows } from './model-service-list.js'
 import type { ModelStartupState } from '../../../model-startup-store.js'
 import {
-  CopyModelIdButton,
   formatModelCountBadge,
+  HiddenModelsToggle,
+  ModelRowActions,
+  ModelRowStateBadges,
   ProviderCapabilityPills,
   ProviderIconBadge,
   SharedServiceIconActions,
 } from './UnifiedProviderCards.js'
+import {
+  partitionAndOrderModels,
+  type ProviderModelPreferencesHandle,
+  resolveEffectiveDefaultModelId,
+} from './useModelPreferences.js'
 
 type Intent = Exclude<CatalogManagementCommand, { operation: 'createConnection' }> extends infer C
   ? C extends CatalogManagementCommand ? Omit<C, 'bindingRef' | 'scopeRevision' | 'expectedRevision'> : never
@@ -66,6 +74,7 @@ export function CatalogBinding(
     exportSelection,
     onShare,
     onShareProvider,
+    modelPreferences,
   }: {
     readonly view: CatalogManagementView
     readonly client: ModelCatalogClient
@@ -89,9 +98,11 @@ export function CatalogBinding(
     }
     readonly onShare?: (id: string) => void | Promise<void>
     readonly onShareProvider?: () => void
+    readonly modelPreferences?: ProviderModelPreferencesHandle | undefined
   },
 ) {
   const t = (key: Parameters<typeof managerCopy>[1]) => managerCopy(locale, key)
+  const copy = modelProviderCopy(locale)
   const root = useRef<HTMLElement>(null)
   const focused = useRef<HTMLElement | null>(null)
   const [busy, setBusy] = useState(false)
@@ -102,6 +113,8 @@ export function CatalogBinding(
   >()
   const [diagnosticsOpen, setDiagnosticsOpen] = useState(false)
   const [actionMenuOpen, setActionMenuOpen] = useState(false)
+  const [showHidden, setShowHidden] = useState(false)
+  const [openRowMenuId, setOpenRowMenuId] = useState<string | undefined>()
   const capabilityView = view
   const sourceCapabilities = capabilityView.sourceCapabilities ?? view.capabilities
   const preferenceCapabilities = capabilityView.preferenceCapabilities ?? view.capabilities
@@ -223,6 +236,21 @@ export function CatalogBinding(
       && (filters.size === 0 || filters.has('selectable') && row.selectable || filters.has('blocked') && row.blocked
         || filters.has('removed') && !row.present)
     )
+  const useUniversalPrefs = exportSelection === undefined && modelPreferences?.available === true
+  const prefs = useUniversalPrefs ? modelPreferences?.preferences : undefined
+  const { visible: visibleRows, hidden: hiddenRows } = useMemo(
+    () => (useUniversalPrefs ? partitionAndOrderModels(rows, row => row.id, prefs) : { visible: rows, hidden: [] }),
+    [prefs, rows, useUniversalPrefs],
+  )
+  useEffect(() => {
+    if (hiddenRows.length === 0 && showHidden) setShowHidden(false)
+  }, [hiddenRows.length, showHidden])
+  const allRowIds = useMemo(() => new Set(rows.map(row => row.id)), [rows])
+  const effectiveDefaultModelId = resolveEffectiveDefaultModelId(provider?.defaultModelId, prefs, allRowIds)
+  const pinnedSet = useMemo(() => new Set(prefs?.pinnedModelIds ?? []), [prefs?.pinnedModelIds])
+  const favoriteSet = useMemo(() => new Set(prefs?.favoriteModelIds ?? []), [prefs?.favoriteModelIds])
+  const showHiddenEffective = hiddenRows.length > 0 && (showHidden || query !== '' && visibleRows.length === 0)
+  const preferenceActionsDisabled = !modelPreferences?.canMutate || modelPreferences.saving
   const canExpand = exportSelection === undefined && rows.length > 0
   const listExpanded = canExpand && effectiveExpanded
   const scriptUnavailable = view.sourceKind === 'script' && !sourceCapabilities.includes('runScript') && !scriptRunning
@@ -239,7 +267,7 @@ export function CatalogBinding(
     : filters.has('selectable')
     ? t('catalog.noSelectableModels')
     : t('catalog.noMatchingModels')
-  const progressive = useProgressiveModelRows(rows.length, `${query}:${[...filters].sort().join(',')}`)
+  const progressive = useProgressiveModelRows(visibleRows.length, `${query}:${[...filters].sort().join(',')}`)
   useLayoutEffect(() => {
     const previous = focused.current
     const document = root.current?.ownerDocument
@@ -531,19 +559,51 @@ export function CatalogBinding(
             />
           )
           : null}
+        {listExpanded && visibleRows.length === 0 && hiddenRows.length > 0 && !showHiddenEffective
+          ? <p className="cxms-hidden-empty">{copy.allModelsHidden}</p>
+          : null}
         <ul
           className="cxmc-models"
           data-catalog-list="true"
           tabIndex={-1}
           aria-label={view.title}
-          hidden={!listExpanded}
+          hidden={!listExpanded || (visibleRows.length === 0 && !showHiddenEffective)}
         >
-          {rows.slice(0, progressive.limit).map(row => {
+          {[
+            ...visibleRows.slice(0, progressive.limit).map(row => ({ row, isHidden: false })),
+            ...(showHiddenEffective ? hiddenRows.map(row => ({ row, isHidden: true })) : []),
+          ].map(({ row, isHidden }) => {
             const resolvedLabel = provider?.models.find(model => model.id === row.id)?.label ?? row.label
             const showSlug = resolvedLabel.toLocaleLowerCase() !== row.id.toLocaleLowerCase()
-            const isDefault = provider?.defaultModelId !== undefined && provider.defaultModelId === row.id
+            const isDefault = effectiveDefaultModelId !== undefined && effectiveDefaultModelId === row.id
+            const isPinned = useUniversalPrefs ? pinnedSet.has(row.id) : row.pinned
+            const isFavorite = useUniversalPrefs ? favoriteSet.has(row.id) : false
+            const shareMenu = onShare && view.sourceKind !== 'plugin' && view.transferAvailable && row.present
+                && !row.provenance.some(value => value === 'script' || value === 'script-supplement')
+              ? (
+                <MoreMenu
+                  label={`${locale.startsWith('zh') ? '更多' : 'More'}: ${row.label}`}
+                  onOpenChange={open =>
+                    setOpenRowMenuId(open ? row.id : current => (current === row.id ? undefined : current))}
+                  items={[{
+                    id: 'share-model',
+                    label: locale.startsWith('zh') ? '分享模型配置' : 'Share model configuration',
+                    icon: 'copy',
+                    onSelect: () => void onShare(row.id),
+                  }]}
+                />
+              )
+              : null
             return (
-              <li key={row.id} data-model-id={row.id} data-present={row.present}>
+              <li
+                key={row.id}
+                data-model-id={row.id}
+                data-present={row.present}
+                data-default={isDefault ? 'true' : undefined}
+                data-pinned={isPinned ? 'true' : undefined}
+                data-favorite={isFavorite ? 'true' : undefined}
+                data-hidden={isHidden ? 'true' : undefined}
+              >
                 <span className="cxms-model-icon-box" aria-hidden="true">
                   <ModelBrandIcon
                     brand={provider?.models.find(model => model.id === row.id)?.selectorBrand
@@ -568,59 +628,82 @@ export function CatalogBinding(
                 </div>
                 <div className="cxmc-row-state">
                   {showSlug ? <span className="cxms-model-slug">{row.id}</span> : null}
-                  {isDefault
-                    ? (
-                      <span className="cxms-pill" data-tone="accent">
-                        {locale.startsWith('zh') ? '默认' : 'Default'}
-                      </span>
-                    )
-                    : null}
-                  {row.pinned
-                    ? (
-                      <span className="cxms-pill" data-tone="source">
-                        {locale.startsWith('zh') ? '已置顶' : 'Pinned'}
-                      </span>
-                    )
-                    : null}
+                  <ModelRowStateBadges
+                    isDefault={isDefault}
+                    isPinned={isPinned}
+                    isFavorite={isFavorite}
+                    isHidden={isHidden}
+                    locale={locale}
+                  />
                   {row.blocked ? <span className="cxms-pill" data-tone="warning">{t('catalog.blocked')}</span> : null}
                   {!row.present ? <span className="cxms-pill" data-tone="muted">{t('catalog.removed')}</span> : null}
                   {row.present && !row.selectable && !row.blocked
                     ? <span className="cxms-pill" data-tone="muted">{t('catalog.unavailable')}</span>
                     : null}
                 </div>
-                <div className="cxmc-row-actions">
-                  <CopyModelIdButton modelId={row.id} locale={locale} />
-                  {onShare && view.sourceKind !== 'plugin' && view.transferAvailable && row.present
-                      && !row.provenance.some(value => value === 'script' || value === 'script-supplement')
-                    ? (
-                      <MoreMenu
-                        label={`${locale.startsWith('zh') ? '更多' : 'More'}: ${row.label}`}
-                        items={[{
-                          id: 'share-model',
-                          label: locale.startsWith('zh') ? '分享模型配置' : 'Share model configuration',
-                          icon: 'copy',
-                          onSelect: () => void onShare(row.id),
-                        }]}
-                      />
-                    )
-                    : null}
-                  <IconButton
-                    tag="button"
-                    icon={row.pinned ? 'favorite-active' : 'favorite'}
-                    label={`${t(row.pinned ? 'catalog.unpin' : 'catalog.pin')}: ${row.id}`}
-                    aria-pressed={row.pinned}
-                    disabled={!preferenceAllowed('setOverlay')}
-                    onClick={() => void run({ operation: 'setOverlay', modelId: row.id, pinned: !row.pinned })}
-                  />
-                  <IconButton
-                    tag="button"
-                    icon={row.blocked ? 'enable-plugin' : 'disable-plugin'}
-                    label={`${t(row.blocked ? 'catalog.unblock' : 'catalog.block')}: ${row.id}`}
-                    aria-pressed={row.blocked}
-                    disabled={!preferenceAllowed('setOverlay')}
-                    onClick={() => void run({ operation: 'setOverlay', modelId: row.id, blocked: !row.blocked })}
-                  />
-                </div>
+                <ModelRowActions
+                  modelId={row.id}
+                  locale={locale}
+                  className="cxmc-row-actions"
+                  menuOpen={openRowMenuId === row.id}
+                  isDefault={isDefault}
+                  isPinned={isPinned}
+                  isFavorite={isFavorite}
+                  isHidden={isHidden}
+                  showPreferenceActions={useUniversalPrefs}
+                  disabled={preferenceActionsDisabled}
+                  pinAriaLabel={`${t(isPinned ? 'catalog.unpin' : 'catalog.pin')}: ${row.id}`}
+                  onSetDefault={() => {
+                    if (!isDefault || prefs?.defaultModelId !== row.id) {
+                      void modelPreferences?.setDefault(row.id)
+                    }
+                  }}
+                  onTogglePin={() => void modelPreferences?.togglePin(row.id)}
+                  onToggleFavorite={() => void modelPreferences?.toggleFavorite(row.id)}
+                  onToggleHide={() => void modelPreferences?.toggleHide(row.id)}
+                  extraActions={
+                    <>
+                      {shareMenu}
+                      {useUniversalPrefs
+                        ? (
+                          row.blocked && preferenceCapabilities.includes('setOverlay')
+                            ? (
+                              <IconButton
+                                tag="button"
+                                icon="enable-plugin"
+                                label={`${t('catalog.unblock')}: ${row.id}`}
+                                aria-pressed={true}
+                                disabled={!preferenceAllowed('setOverlay')}
+                                onClick={() => void run({ operation: 'setOverlay', modelId: row.id, blocked: false })}
+                              />
+                            )
+                            : null
+                        )
+                        : (
+                          <>
+                            <IconButton
+                              tag="button"
+                              icon={row.pinned ? 'favorite-active' : 'favorite'}
+                              label={`${t(row.pinned ? 'catalog.unpin' : 'catalog.pin')}: ${row.id}`}
+                              aria-pressed={row.pinned}
+                              disabled={!preferenceAllowed('setOverlay')}
+                              onClick={() =>
+                                void run({ operation: 'setOverlay', modelId: row.id, pinned: !row.pinned })}
+                            />
+                            <IconButton
+                              tag="button"
+                              icon={row.blocked ? 'enable-plugin' : 'disable-plugin'}
+                              label={`${t(row.blocked ? 'catalog.unblock' : 'catalog.block')}: ${row.id}`}
+                              aria-pressed={row.blocked}
+                              disabled={!preferenceAllowed('setOverlay')}
+                              onClick={() =>
+                                void run({ operation: 'setOverlay', modelId: row.id, blocked: !row.blocked })}
+                            />
+                          </>
+                        )}
+                    </>
+                  }
+                />
               </li>
             )
           })}
@@ -628,6 +711,16 @@ export function CatalogBinding(
             ? <li ref={progressive.sentinel} className="cxms-list-sentinel" aria-hidden="true" />
             : null}
         </ul>
+        {listExpanded
+          ? (
+            <HiddenModelsToggle
+              hiddenCount={hiddenRows.length}
+              expanded={showHiddenEffective}
+              onToggle={() => setShowHidden(current => !current)}
+              locale={locale}
+            />
+          )
+          : null}
       </div>
     </section>
   )

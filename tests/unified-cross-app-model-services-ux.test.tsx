@@ -15,6 +15,13 @@ import type { ModelServicesReadResult } from '../packages/cli/src/model-service-
 import { modelBrandAssetUrl, ModelBrandIcon } from '../packages/cli/src/renderer/host-ui/ModelBrandIcon.js'
 import { ModelProviderRegistry } from '../packages/cli/src/renderer/model-providers.js'
 import { ModelServicesPage } from '../packages/cli/src/renderer/manager/pages/ModelServicesPage.js'
+import { computeVisibleModelGroup } from '../packages/cli/src/renderer/manager/pages/model-catalog/UnifiedProviderCards.js'
+import type {
+  ModelPreferencesMap,
+  ModelPreferencesReadResult,
+  ModelPreferencesSaveRequest,
+  ModelPreferencesSaveResult,
+} from '../packages/cli/src/renderer/manager/pages/model-catalog/useModelPreferences.js'
 import { reactManagerFixture } from './helpers/react-manager.js'
 
 const tempDirs: string[] = []
@@ -427,7 +434,7 @@ describe('Unified Cross-App Model Services, ByteCloud Ark Projection, ModelHub A
       expect(cards[1]?.querySelector('[data-badge-id="cross-app"]')?.getAttribute('aria-label')).toBe('跨应用')
       expect(cards[2]?.getAttribute('data-shared-model-service')).toBe('anthropic-direct')
 
-      // 4. Expand 字节云方舟（fakemodel） card and verify model rows, slug chips & default pill
+      // 4. Expand 字节云方舟（fakemodel） card and verify model rows, slug chips, default pill & redundant group suppression
       const arkToggle = cards[0]!.querySelector('.cxms-provider-toggle') as HTMLButtonElement
       await act(async () => arkToggle.click())
       expect(arkToggle.getAttribute('aria-expanded')).toBe('true')
@@ -435,6 +442,7 @@ describe('Unified Cross-App Model Services, ByteCloud Ark Projection, ModelHub A
       expect(cards[0]!.textContent).toContain('azure-gpt-6-2-sol')
       expect(cards[0]!.textContent).toContain('bytedance-ark/ai/gpt-6.2-sol')
       expect(cards[0]!.textContent).toContain('默认')
+      expect(cards[0]!.querySelectorAll('.cxms-model-group')).toHaveLength(0)
 
       // 5. Clicking top-bar "添加模型服务" opens inline ServiceEditor
       await act(async () => addBtn.click())
@@ -450,6 +458,204 @@ describe('Unified Cross-App Model Services, ByteCloud Ark Projection, ModelHub A
       expect(deleteBtn.getAttribute('aria-label')).toContain('删除')
       await act(async () => deleteBtn.click())
       expect(modelServicesSave).toHaveBeenCalledOnce()
+    } finally {
+      await fixture.dispose()
+    }
+  })
+
+  it('suppresses redundant model.group labels while preserving genuinely distinct sub-groups', () => {
+    expect(
+      computeVisibleModelGroup(
+        'Aiden',
+        { providerId: 'fm-aiden', title: 'Aiden（fakemodel）' },
+        [{ group: 'Aiden' }, { group: 'Aiden' }],
+      ),
+    ).toBeUndefined()
+    expect(
+      computeVisibleModelGroup(
+        'ByteCloud Ark',
+        { providerId: 'fm-bytedance-ark', title: '字节云方舟（fakemodel）' },
+        [{ group: 'ByteCloud Ark' }, { group: 'ByteCloud Ark' }],
+      ),
+    ).toBeUndefined()
+    expect(
+      computeVisibleModelGroup(
+        'Reasoning',
+        { providerId: 'openrouter', title: 'OpenRouter' },
+        [{ group: 'Chat' }, { group: 'Reasoning' }],
+      ),
+    ).toBe('Reasoning')
+    expect(
+      computeVisibleModelGroup(
+        'OpenRouter',
+        { providerId: 'openrouter', title: 'OpenRouter' },
+        [{ group: 'OpenRouter' }, { group: 'Reasoning' }],
+      ),
+    ).toBeUndefined()
+  })
+
+  it('supports universal Set Default, Pin, Favorite, Hide/Unhide, ordering, and CAS conflict retry on plugin-injected and shared providers', async () => {
+    let prefsRevision = 1
+    let prefsMap: ModelPreferencesMap = {}
+    let injectConflictOnce = true
+    const saveCalls: ModelPreferencesSaveRequest[] = []
+
+    const modelPreferencesRead = vi.fn(
+      async (): Promise<ModelPreferencesReadResult> => ({
+        status: 'ok',
+        revision: prefsRevision,
+        preferences: prefsMap,
+      }),
+    )
+    const modelPreferencesSave = vi.fn(
+      async (request: ModelPreferencesSaveRequest): Promise<ModelPreferencesSaveResult> => {
+        saveCalls.push(request)
+        if (injectConflictOnce && request.providerId === 'deepseek') {
+          injectConflictOnce = false
+          prefsRevision += 1
+          return { status: 'conflict', revision: prefsRevision, preferences: prefsMap }
+        }
+        if (request.expectedRevision !== prefsRevision) {
+          return { status: 'conflict', revision: prefsRevision, preferences: prefsMap }
+        }
+        prefsRevision += 1
+        prefsMap = { ...prefsMap, [request.providerId]: request.preferences }
+        return { status: 'saved', revision: prefsRevision, preferences: prefsMap }
+      },
+    )
+
+    const snapshot = {
+      loading: false,
+      entries: [],
+      providers: [
+        {
+          providerId: 'fm-aiden',
+          title: 'Aiden（fakemodel）',
+          icon: 'host:settings' as const,
+          defaultModelId: 'aiden/model-a',
+          models: [
+            { id: 'aiden/model-a', label: 'Model A', group: 'Aiden' },
+            { id: 'aiden/model-b', label: 'Model B', group: 'Aiden' },
+            { id: 'aiden/model-c', label: 'Model C', group: 'Aiden' },
+          ],
+        },
+        {
+          providerId: 'deepseek',
+          title: 'DeepSeek',
+          icon: 'host:settings' as const,
+          defaultModelId: 'deepseek-chat',
+          models: [
+            { id: 'deepseek-chat', label: 'DeepSeek Chat', group: 'Chat' },
+            { id: 'deepseek-reasoner', label: 'DeepSeek Reasoner', group: 'Reasoning' },
+          ],
+        },
+      ],
+    }
+
+    const registry = {
+      snapshot: () => snapshot,
+      subscribe: () => () => {},
+      refresh: async () => {},
+      hasLiveSource: () => true,
+      standaloneModelServices: {
+        modelServicesAvailable: true,
+        modelServicesWritable: true,
+        modelServicesRead: vi.fn(async () => ({ status: 'ok' as const, revision: 'rev-1', services: [] })),
+        modelServicesSave: vi.fn(),
+        modelPreferencesRead,
+        modelPreferencesSave,
+      },
+    } as unknown as ModelProviderRegistry
+
+    const fixture = reactManagerFixture()
+    try {
+      await fixture.render(<ModelServicesPage registry={registry} locale="zh-CN" />)
+      await vi.waitFor(() => expect(modelPreferencesRead).toHaveBeenCalled())
+
+      const cards = [...fixture.document.querySelectorAll('.cxms-card')]
+      expect(cards).toHaveLength(2)
+
+      // Expand fm-aiden card
+      await act(async () => (cards[0]!.querySelector('.cxms-provider-toggle') as HTMLButtonElement).click())
+      // Redundant "Aiden" group must be suppressed
+      expect(cards[0]!.querySelectorAll('.cxms-model-group')).toHaveLength(0)
+      // Normal non-default rows have zero state badges
+      expect(cards[0]!.querySelectorAll('li[data-model-id="aiden/model-b"] [data-model-badge]')).toHaveLength(0)
+
+      // 1. Set default on aiden/model-b (moves "默认" badge from model-a to model-b)
+      await act(async () => {
+        ;(cards[0]!.querySelector(
+          'li[data-model-id="aiden/model-b"] button[data-action="default"]',
+        ) as HTMLButtonElement)
+          .click()
+      })
+      await vi.waitFor(() => {
+        expect(cards[0]!.querySelector('li[data-model-id="aiden/model-b"] [data-model-badge="default"]')).not.toBeNull()
+      })
+      expect(cards[0]!.querySelector('li[data-model-id="aiden/model-a"] [data-model-badge="default"]')).toBeNull()
+
+      // 2. Favorite model-b, then Pin model-c -> order MUST be: pinned (model-c) -> favorite (model-b) -> rest (model-a)
+      await act(async () => {
+        ;(cards[0]!.querySelector(
+          'li[data-model-id="aiden/model-b"] button[data-action="favorite"]',
+        ) as HTMLButtonElement)
+          .click()
+      })
+      await vi.waitFor(() => {
+        expect(cards[0]!.querySelector('li[data-model-id="aiden/model-b"] [data-model-badge="favorite"]')).not
+          .toBeNull()
+      })
+      await act(async () => {
+        ;(cards[0]!.querySelector('li[data-model-id="aiden/model-c"] button[data-action="pin"]') as HTMLButtonElement)
+          .click()
+      })
+      await vi.waitFor(() => {
+        const order = [...cards[0]!.querySelectorAll('.cxms-model-list > li[data-model-id]')].map(li =>
+          li.getAttribute('data-model-id')
+        )
+        expect(order).toEqual(['aiden/model-c', 'aiden/model-b', 'aiden/model-a'])
+      })
+      expect(cards[0]!.querySelector('li[data-model-id="aiden/model-c"] [data-model-badge="pinned"]')).not.toBeNull()
+
+      // 3. Hide model-a -> excluded from visible list, shows "显示已隐藏 (1)" toggle
+      await act(async () => {
+        ;(cards[0]!.querySelector('li[data-model-id="aiden/model-a"] button[data-action="hide"]') as HTMLButtonElement)
+          .click()
+      })
+      await vi.waitFor(() => {
+        expect(cards[0]!.querySelector('li[data-model-id="aiden/model-a"]')).toBeNull()
+      })
+      const toggleHidden = cards[0]!.querySelector('button[data-action="toggle-hidden-models"]') as HTMLButtonElement
+      expect(toggleHidden.textContent).toContain('显示已隐藏 (1)')
+
+      // 4. Reveal hidden models -> model-a appears with data-hidden="true", then Unhide restores it
+      await act(async () => toggleHidden.click())
+      expect(toggleHidden.textContent).toContain('收起已隐藏')
+      const hiddenRow = cards[0]!.querySelector('li[data-model-id="aiden/model-a"]')!
+      expect(hiddenRow.getAttribute('data-hidden')).toBe('true')
+      await act(async () => {
+        ;(hiddenRow.querySelector('button[data-action="hide"]') as HTMLButtonElement).click()
+      })
+      await vi.waitFor(() => {
+        expect(cards[0]!.querySelector('button[data-action="toggle-hidden-models"]')).toBeNull()
+        expect(cards[0]!.querySelector('li[data-model-id="aiden/model-a"]')?.getAttribute('data-hidden')).toBeNull()
+      })
+
+      // 5. Distinct sub-groups on DeepSeek are kept, and CAS conflict retries automatically on setDefault
+      await act(async () => (cards[1]!.querySelector('.cxms-provider-toggle') as HTMLButtonElement).click())
+      const groups = [...cards[1]!.querySelectorAll('.cxms-model-group')].map(el => el.textContent)
+      expect(groups).toEqual(['Chat', 'Reasoning'])
+      await act(async () => {
+        ;(cards[1]!.querySelector(
+          'li[data-model-id="deepseek-reasoner"] button[data-action="default"]',
+        ) as HTMLButtonElement)
+          .click()
+      })
+      await vi.waitFor(() => {
+        expect(cards[1]!.querySelector('li[data-model-id="deepseek-reasoner"] [data-model-badge="default"]'))
+          .not.toBeNull()
+      })
+      expect(saveCalls.filter(call => call.providerId === 'deepseek')).toHaveLength(2)
     } finally {
       await fixture.dispose()
     }

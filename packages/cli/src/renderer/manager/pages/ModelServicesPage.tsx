@@ -27,6 +27,7 @@ import { startupPageActionAvailable } from '../../model-startup-store.js'
 import { useModelTransfer } from './model-catalog/useModelTransfer.js'
 import { ServiceEditor } from './model-catalog/SharedModelServices.js'
 import { useSharedModelServicesController } from './model-catalog/useSharedModelServices.js'
+import { resolveModelPreferencesClient, useModelPreferences } from './model-catalog/useModelPreferences.js'
 import { sharedServiceToProviderSnapshot, UnifiedProviderCard } from './model-catalog/UnifiedProviderCards.js'
 import {
   type ModelServicesSecondaryPage,
@@ -64,6 +65,14 @@ export function ModelServicesPage({ registry, locale, onCreate, onOpenExecution,
     },
   })
   const sharedById = useMemo(() => new Map(shared.services.map(item => [item.id, item])), [shared.services])
+  const preferencesClient = resolveModelPreferencesClient(registry?.standaloneModelServices, client, sharedClient)
+  const modelPreferences = useModelPreferences({
+    client: preferencesClient,
+    onMutated: () => {
+      void registry?.refresh()
+      void client?.refresh()
+    },
+  })
   const transfer = useModelTransfer(client, locale, () => {
     setFilters(new Set())
     void registry?.refresh()
@@ -144,6 +153,7 @@ export function ModelServicesPage({ registry, locale, onCreate, onOpenExecution,
     void registry?.refresh()
     void client?.refresh()
     void shared.reload()
+    void modelPreferences.reload()
   }
   const noConnections = state.providers.length === 0 && catalog.views.length === 0 && shared.services.length === 0
   const showCatalogState = shared.editing === undefined
@@ -403,6 +413,7 @@ export function ModelServicesPage({ registry, locale, onCreate, onOpenExecution,
                   onExpandedChange={open => {
                     if (!normalized) setProviderExpanded(view.bindingRef, open)
                   }}
+                  modelPreferences={modelPreferences.forProvider(view.providerId)}
                   {...(transfer.exporting
                     ? {
                       exportSelection: {
@@ -458,6 +469,8 @@ export function ModelServicesPage({ registry, locale, onCreate, onOpenExecution,
                     if (!normalized) setProviderExpanded(provider.providerId, open)
                   }}
                   resetKey={`${normalized}:${[...filters].sort().join(',')}`}
+                  modelPreferences={modelPreferences.forProvider(provider.providerId)}
+                  searching={normalized.length > 0}
                 />
               )
             })}
@@ -485,6 +498,8 @@ export function ModelServicesPage({ registry, locale, onCreate, onOpenExecution,
                   if (!normalized) setProviderExpanded(`shared:${service.id}`, open)
                 }}
                 resetKey={`${normalized}:${[...filters].sort().join(',')}`}
+                modelPreferences={modelPreferences.forProvider(service.id)}
+                searching={normalized.length > 0}
               />
             ))}
           {transfer.exporting && views.length === 0
