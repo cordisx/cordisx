@@ -1,7 +1,7 @@
 import { type AgentAvatarRef, cloneAgentAvatarRef } from '@cordisx/protocol/agent-avatar/v1'
 import { type AvatarDefinition, createSeededAvatarDefinition, parseAvatarDefinition } from '@oneworks/avatar'
-import { Avatar as OneWorksAvatar } from '@oneworks/avatar-react'
-import avatarVendorCss from '@oneworks/avatar-react/style.css'
+import { Avatar as OneWorksAvatar } from '@oneworks/avatar-react/renderer'
+import avatarVendorCss from '@oneworks/avatar-react/renderer.css'
 import * as React from 'react'
 import type { HostAppTheme } from '../../host-theme.js'
 import type { AgentAvatarProps } from '../../../ui.js'
@@ -43,28 +43,34 @@ function freeze<Value>(value: Value): Value {
   return Object.freeze(value)
 }
 
-const AVATAR_STYLE_MARKER = 'oneworks-avatar-react@1.0.0-rc.8'
-const vendorAvatarRules = (avatarVendorCss.match(/\.oneworks-avatar[^{}]*\{[^{}]*\}/gu) ?? [])
-  .slice(0, 6)
-  .map(rule =>
-    rule
-      .replace(/^\.oneworks-avatar/u, '.cxa-avatar .oneworks-avatar')
-      .replace(/,\.oneworks-avatar-editor(?: \*)?/gu, '')
-  )
-  .join('\n')
-if (avatarVendorCss !== '' && !vendorAvatarRules.includes('.cxa-avatar .oneworks-avatar>.interactive-avatar')) {
-  throw new Error('OneWorks Avatar RC.8 style export is incompatible with the Host renderer')
+export const AVATAR_STYLE_MARKER = 'oneworks-avatar-react@1.0.0-rc.9'
+
+export function extractHostAvatarVendorRules(css: string): string {
+  const rules = (css.match(/\.oneworks-avatar[^{}]*\{[^{}]*\}/gu) ?? [])
+    .slice(0, 6)
+    .map(rule =>
+      rule
+        .replace(/^\.oneworks-avatar/u, '.cxa-avatar .oneworks-avatar')
+        .replace(/,\.oneworks-avatar-editor(?: \*)?/gu, '')
+    )
+    .join('\n')
+  if (css !== '' && !rules.includes('.cxa-avatar .oneworks-avatar>.interactive-avatar')) {
+    throw new Error('OneWorks Avatar RC.9 renderer style export is incompatible with the Host renderer')
+  }
+  return rules
 }
 
-function acquireAgentAvatarStyles(document: Document): () => void {
-  if (vendorAvatarRules === '') return () => undefined
+const vendorAvatarRules = extractHostAvatarVendorRules(avatarVendorCss)
+
+export function acquireAgentAvatarStyles(document: Document, rules: string = vendorAvatarRules): () => void {
+  if (rules === '') return () => undefined
   let style = document.querySelector<HTMLStyleElement>(
     `style[data-cordisx-agent-avatar-style="${AVATAR_STYLE_MARKER}"]`,
   )
   if (style === null) {
     style = document.createElement('style')
     style.dataset.cordisxAgentAvatarStyle = AVATAR_STYLE_MARKER
-    style.textContent = vendorAvatarRules
+    style.textContent = rules
     ;(document.head ?? document.documentElement).append(style)
   }
   const count = Number.parseInt(style.dataset.cordisxAgentAvatarStyleUsers ?? '0', 10)
