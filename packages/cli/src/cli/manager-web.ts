@@ -10,7 +10,7 @@ import type { ManagerOwner } from './manager-owner.js'
 import type { ManagerRendererGatewayProof } from './manager-renderer-gateway.js'
 import { createManagerRendererGraphSession } from './manager-renderer-graph-session.js'
 import { createManagerRendererBootstrap } from './manager-renderer-bootstrap.js'
-import { sendManagerBundle } from './manager-bundle-encoding.js'
+import { handleManagerRendererBundleHttp } from './manager-bundle-encoding.js'
 import { managerDocumentWrite } from './manager-document-write.js'
 import { permittedTaskBindingSize } from '../platform-turn-files.js'
 import { MANAGER_RENDERER_BINDING_WIRE_BYTES } from '../independent-manager/owner-document-limits.js'
@@ -120,7 +120,7 @@ export async function startManagerWeb(owner: ManagerOwner, options: {
     ? undefined
     : canonicalManagerBrowserOrigin(options.publicOrigin)
   const devChannel = new development.ManagerWebDevelopmentChannel(options.development)
-  const hostCode = options.publicOrigin === undefined ? new ManagerHostCodeReader() : undefined
+  const hostCode = new ManagerHostCodeReader()
   const sessions = new Map<string, BrowserSession>()
   const browserSessionId = createManagerBrowserSessionIdIssuer(options.rendererGateway)
   const resumes = new managerResume.ManagerSessionResumeGrants(
@@ -418,19 +418,18 @@ export async function startManagerWeb(owner: ManagerOwner, options: {
       })
     const scopedReply = (value: unknown) => activeSession() ? json(response, 200, value) : revoked()
     try {
-      if ((request.method === 'GET' || request.method === 'HEAD') && target === '/api/renderer/bundle.js') {
-        if (!session.rendererBootstrap || !session.rendererBundle) return json(response, 404, { error: 'NOT_FOUND' })
-        const built = await session.rendererBundle
-        if (!activeSession() || !await session.rendererBootstrap.isSessionCurrent() || !activeSession()) {
-          await retireSession(token)
-          return json(response, 401, { error: 'UNAUTHORIZED' })
-        }
-        session.resources ??= new Set()
-        session.resources.add(response)
-        response.once('close', () => session.resources?.delete(response))
-        sendManagerBundle(request, response, built)
-        return
-      }
+      if (
+        await handleManagerRendererBundleHttp({
+          request,
+          response,
+          target,
+          pathname: url.pathname,
+          owner,
+          session,
+          activeSession,
+          retireSession: async () => await retireSession(token),
+        })
+      ) return
       if ((request.method === 'GET' || request.method === 'HEAD') && url.pathname.startsWith('/api/renderer/graphs/')) {
         if (!session.graphs) return json(response, 404, { error: 'NOT_FOUND' })
         if (!activeSession() || !await owner.isCurrent().catch(() => false)) {

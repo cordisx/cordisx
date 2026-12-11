@@ -1,9 +1,43 @@
-import type { DecodedManagerBundle } from './manager-shared-renderer-code.js'
+import type { DecodedManagerBundle, ManagerHostChunk } from './manager-shared-renderer-code.js'
 import type { IncomingHttpHeaders, IncomingMessage, ServerResponse } from 'node:http'
-import { constants as zlibConstants, createBrotliCompress } from 'node:zlib'
+import { brotliCompress, constants as zlibConstants, createBrotliCompress } from 'node:zlib'
+import type { ManagerOwner } from './manager-owner.js'
+import type { createManagerRendererBootstrap } from './manager-renderer-bootstrap.js'
+import { managerWebJson as json } from './manager-web-http.js'
 
 const SHARED_CORE_BROTLI_QUALITY = 6
 const BROTLI_MAX_UNCOMPRESSED_METABLOCK = 1 << 24
+
+/** Compress an immutable UTF-8 JavaScript chunk with Brotli text mode. */
+export async function compressBrotliText(input: Buffer): Promise<Buffer> {
+  return await new Promise((resolve, reject) => {
+    brotliCompress(
+      input,
+      {
+        params: {
+          [zlibConstants.BROTLI_PARAM_QUALITY]: SHARED_CORE_BROTLI_QUALITY,
+          [zlibConstants.BROTLI_PARAM_MODE]: zlibConstants.BROTLI_MODE_TEXT,
+          [zlibConstants.BROTLI_PARAM_SIZE_HINT]: input.byteLength,
+        },
+      },
+      (error, result) => {
+        if (error) reject(error)
+        else resolve(result)
+      },
+    )
+  })
+}
+
+/** Lazily compute and cache the Brotli representation of an immutable Host ESM chunk. */
+export function getManagerHostChunkBrotli(chunk: ManagerHostChunk): Promise<Buffer> {
+  if (chunk.brotli) return chunk.brotli
+  const pending = compressBrotliText(chunk.raw)
+  chunk.brotli = pending
+  void pending.catch(() => {
+    if (chunk.brotli === pending) delete chunk.brotli
+  })
+  return pending
+}
 
 /**
  * Compress immutable shared Host code into a byte-aligned, flushed Brotli
@@ -120,6 +154,21 @@ export function sendManagerBundle(
   response: ServerResponse,
   built: DecodedManagerBundle,
 ): void {
+  if (built.shared?.esm !== undefined) {
+    const decodedLength = built.bundle.byteLength
+    const compressed = built.brotli.byteLength > 0 && useBrotliManagerBundle(request.headers)
+    const bytes = compressed ? built.brotli : built.bundle
+    response.writeHead(200, {
+      'content-type': 'text/javascript; charset=utf-8',
+      'content-length': bytes.byteLength,
+      'cache-control': 'private, no-store, max-age=0',
+      'cross-origin-resource-policy': 'same-origin',
+      vary: 'Accept-Encoding, X-Cordisx-Resource-Encoding',
+      ...(compressed ? { 'content-encoding': 'br', 'x-cordisx-decoded-length': String(decodedLength) } : {}),
+    })
+    response.end(request.method === 'HEAD' ? undefined : bytes)
+    return
+  }
   const core = built.shared?.bytes
   const coreBrotli = built.shared?.brotliPrefix
   const decodedLength = built.bundle.byteLength + (core?.byteLength ?? 0)
@@ -138,4 +187,108 @@ export function sendManagerBundle(
   })
   if (request.method !== 'HEAD' && prefix) response.write(prefix)
   response.end(request.method === 'HEAD' ? undefined : bytes)
+}
+
+/** Write an immutable content-hashed Host ESM chunk after session and owner authentication. */
+export function writeManagerHostChunk(
+  request: IncomingMessage,
+  response: ServerResponse,
+  raw: Buffer,
+  brotli?: Buffer,
+): void {
+  const compressed = brotli !== undefined && brotli.byteLength > 0
+  const bytes = compressed ? brotli : raw
+  response.writeHead(200, {
+    'content-type': 'text/javascript; charset=utf-8',
+    'content-length': bytes.byteLength,
+    'cache-control': 'private, max-age=31536000, immutable',
+    'content-security-policy': "default-src 'none'; sandbox; frame-ancestors 'none'",
+    'cross-origin-resource-policy': 'same-origin',
+    'referrer-policy': 'no-referrer',
+    'x-content-type-options': 'nosniff',
+    'x-frame-options': 'DENY',
+    vary: 'Accept-Encoding, X-Cordisx-Resource-Encoding',
+    ...(compressed ? { 'content-encoding': 'br', 'x-cordisx-decoded-length': String(raw.byteLength) } : {}),
+  })
+  response.end(request.method === 'HEAD' ? undefined : bytes)
+}
+
+interface ManagerRendererBundleSession {
+  readonly rendererBootstrap?: ReturnType<typeof createManagerRendererBootstrap>
+  readonly rendererBundle?: Promise<DecodedManagerBundle>
+  resources?: Set<ServerResponse>
+}
+
+/**
+ * Serve the authenticated per-session `/api/renderer/bundle.js` entry and its
+ * immutable content-hashed `/api/renderer/host/<digest>/<chunk>.js` chunks.
+ */
+export async function handleManagerRendererBundleHttp(input: {
+  readonly request: IncomingMessage
+  readonly response: ServerResponse
+  readonly target: string
+  readonly pathname: string
+  readonly owner: Pick<ManagerOwner, 'isCurrent'>
+  readonly session: ManagerRendererBundleSession
+  readonly activeSession: () => boolean
+  readonly retireSession: () => Promise<boolean>
+}): Promise<boolean> {
+  const { request, response, target, pathname, owner, session, activeSession, retireSession } = input
+  if (request.method !== 'GET' && request.method !== 'HEAD') return false
+  if (target === '/api/renderer/bundle.js') {
+    if (!session.rendererBootstrap || !session.rendererBundle) {
+      json(response, 404, { error: 'NOT_FOUND' })
+      return true
+    }
+    const built = await session.rendererBundle
+    if (!activeSession() || !await session.rendererBootstrap.isSessionCurrent() || !activeSession()) {
+      await retireSession()
+      json(response, 401, { error: 'UNAUTHORIZED' })
+      return true
+    }
+    session.resources ??= new Set()
+    session.resources.add(response)
+    response.once('close', () => session.resources?.delete(response))
+    sendManagerBundle(request, response, built)
+    return true
+  }
+  if (!pathname.startsWith('/api/renderer/host/')) return false
+  const match = /^\/api\/renderer\/host\/([a-f0-9]{64})\/([A-Za-z0-9][A-Za-z0-9._-]{0,127}\.js)$/u.exec(target)
+  const digest = match?.[1]
+  const chunkPath = match?.[2]
+  if (!digest || !chunkPath || chunkPath.includes('..') || !session.rendererBootstrap || !session.rendererBundle) {
+    json(response, 404, { error: 'NOT_FOUND' })
+    return true
+  }
+  if (!activeSession() || !await owner.isCurrent().catch(() => false) || !activeSession()) {
+    await retireSession()
+    json(response, 401, { error: 'UNAUTHORIZED' })
+    return true
+  }
+  const built = await session.rendererBundle
+  if (!activeSession() || !await owner.isCurrent().catch(() => false) || !activeSession()) {
+    await retireSession()
+    json(response, 401, { error: 'UNAUTHORIZED' })
+    return true
+  }
+  const chunk = built.shared?.esm && built.shared.digest === digest
+    ? built.shared.esm.chunks.get(chunkPath)
+    : undefined
+  if (!chunk) {
+    json(response, 404, { error: 'NOT_FOUND' })
+    return true
+  }
+  session.resources ??= new Set()
+  session.resources.add(response)
+  response.once('close', () => session.resources?.delete(response))
+  const brotli = useBrotliManagerBundle(request.headers)
+    ? await getManagerHostChunkBrotli(chunk)
+    : undefined
+  if (!activeSession() || !await owner.isCurrent().catch(() => false) || !activeSession()) {
+    await retireSession()
+    json(response, 401, { error: 'UNAUTHORIZED' })
+    return true
+  }
+  writeManagerHostChunk(request, response, chunk.raw, brotli)
+  return true
 }

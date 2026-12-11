@@ -80,6 +80,13 @@ it.skipIf(chrome === undefined)(
     const pages: CdpClient[] = []
     const reachedAddresses = new Set<string>()
     const bundleTransfers: Array<{ encoding: string | undefined; wire: number; decoded: number }> = []
+    const hostTransfers: Array<{
+      url: string
+      encoding: string | undefined
+      cacheControl: string | undefined
+      wire: number
+      decoded: number
+    }> = []
     let ownerAttempted = false
     let cleanupConfirmed = true
     try {
@@ -147,6 +154,14 @@ it.skipIf(chrome === undefined)(
             if (incoming.url === '/api/renderer/bundle.js' && response.statusCode === 200) {
               bundleTransfers.push({
                 encoding: response.headers['content-encoding'],
+                wire: Number(response.headers['content-length']),
+                decoded: Number(response.headers['x-cordisx-decoded-length']),
+              })
+            } else if (incoming.url?.startsWith('/api/renderer/host/') && response.statusCode === 200) {
+              hostTransfers.push({
+                url: incoming.url,
+                encoding: response.headers['content-encoding'],
+                cacheControl: response.headers['cache-control'],
                 wire: Number(response.headers['content-length']),
                 decoded: Number(response.headers['x-cordisx-decoded-length']),
               })
@@ -300,6 +315,15 @@ it.skipIf(chrome === undefined)(
       await ready(first)
       expect(bundleTransfers.some(item => item.encoding === 'br' && item.wire > 0 && item.decoded > item.wire))
         .toBe(true)
+      expect(bundleTransfers[0]!.decoded).toBeLessThan(200_000)
+      expect(hostTransfers.length).toBeGreaterThanOrEqual(1)
+      expect(
+        hostTransfers.every(item =>
+          item.encoding === 'br' && item.wire > 0 && item.decoded > item.wire
+          && item.cacheControl === 'private, max-age=31536000, immutable'
+        ),
+      ).toBe(true)
+      const coldHostTransferCount = hostTransfers.length
       const firstConsole = await consoleReady(first)
       const policy = await first.evaluate<string>(
         "fetch('/').then(response => response.headers.get('content-security-policy'))",
@@ -317,6 +341,7 @@ it.skipIf(chrome === undefined)(
       await ready(second)
       expect(bundleTransfers.filter(item => item.encoding === 'br' && item.decoded > item.wire).length)
         .toBeGreaterThanOrEqual(2)
+      expect(hostTransfers.length).toBe(coldHostTransferCount)
       const secondConsole = await consoleReady(second)
       expect(secondConsole).not.toBe(firstConsole)
       const probeConsole = async (page: CdpClient) => {
@@ -343,6 +368,7 @@ it.skipIf(chrome === undefined)(
       await ready(first)
       expect(bundleTransfers.filter(item => item.encoding === 'br' && item.decoded > item.wire).length)
         .toBeGreaterThanOrEqual(3)
+      expect(hostTransfers.length).toBe(coldHostTransferCount)
       expect(await consoleReady(first)).not.toBe(firstConsole)
       const retiredStatus = await new Promise<number | undefined>((resolve, reject) => {
         const outgoing = request({

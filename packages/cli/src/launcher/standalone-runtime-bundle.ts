@@ -1,15 +1,25 @@
 import { StandaloneRendererSource } from './standalone-renderer-source.js'
+import {
+  isValidHostChunkName,
+  packStandaloneHostArchive,
+  type StandaloneHostBundle,
+  unpackStandaloneHostArchive,
+} from './standalone-host-archive.js'
 import path from 'node:path'
 import { readFile } from 'node:fs/promises'
-import { build, transform } from 'esbuild'
+import { build, type Plugin, transform } from 'esbuild'
 import { createStandaloneMarketplaceTrustFilter } from './standalone-marketplace-trust.js'
+import { createSlimShikiPlugin } from './slim-shiki-esbuild-plugin.js'
 
-const RUNTIME_NAME = '__cordisxStandaloneHostCore'
+const HOST_ENTRY_VIRTUAL = 'virtual:cordisx-standalone-host-entry'
+const HOST_CHUNK_PREFIX = '/api/renderer/host/'
 const MAX_RUNTIME_BYTES = 64 * 1024 * 1024
 
 /** Cache only immutable Host code for this owner. Per-renderer composition never enters the cache. */
 export class StandaloneRuntimeBundleCache {
-  private runtime: { readonly path: string; readonly revision: string; readonly value: Promise<string> } | undefined
+  private runtime:
+    | { readonly path: string; readonly revision: string; readonly value: Promise<StandaloneHostBundle> }
+    | undefined
   private closed = false
 
   constructor(private readonly development?: { readonly bundleDirectory: string; readonly revisionFile: string }) {
@@ -25,12 +35,12 @@ export class StandaloneRuntimeBundleCache {
     if (this.closed) throw new Error('standalone-runtime-bundle-unavailable')
   }
 
-  /** Compile an immutable Host-only development candidate before publication. */
-  async snapshot(runtimeImport: string): Promise<string> {
+  /** Compile an immutable Host-only development candidate archive before publication. */
+  async snapshot(runtimeImport: string): Promise<Buffer> {
     if (!path.isAbsolute(runtimeImport) || this.development) throw new Error('standalone-runtime-bundle-unavailable')
     const value = await this.sharedRuntime(runtimeImport)
     if (this.closed) throw new Error('standalone-runtime-bundle-unavailable')
-    return value
+    return value.archive
   }
 
   async compose(source: string, runtimeImport: string): Promise<string> {
@@ -42,26 +52,26 @@ export class StandaloneRuntimeBundleCache {
     if (this.closed || !path.isAbsolute(runtimeImport) || !source.startsWith(header + '\n')) {
       throw new Error('standalone-runtime-bundle-unavailable')
     }
-    const entry = 'const { installCordisX, installCordisXComposition } = ' + RUNTIME_NAME + ';\n'
-      + source.slice(header.length)
-    const [runtime, composition] = await Promise.all([
-      this.sharedRuntime(runtimeImport),
-      transform(entry, {
-        loader: 'ts',
-        format: 'esm',
-        target: ['chrome120'],
-        minifyWhitespace: true,
-        minifySyntax: true,
-        minifyIdentifiers: false,
-        legalComments: 'inline',
-      }),
-    ])
+    const host = await this.sharedRuntime(runtimeImport)
     if (this.closed) throw new Error('standalone-runtime-bundle-unavailable')
-    return new StandaloneRendererSource(runtime, '\n' + composition.code)
+    const entry = 'import { installCordisX, installCordisXComposition } from '
+      + JSON.stringify(`${HOST_CHUNK_PREFIX}${host.digest}/${host.entry}`)
+      + ';\n' + source.slice(header.length)
+    const composition = await transform(entry, {
+      loader: 'ts',
+      format: 'esm',
+      target: ['chrome120'],
+      minifyWhitespace: true,
+      minifySyntax: true,
+      minifyIdentifiers: true,
+      legalComments: 'none',
+    })
+    if (this.closed) throw new Error('standalone-runtime-bundle-unavailable')
+    return StandaloneRendererSource.fromHost(host, composition.code)
   }
 
-  /** Return only the immutable Host-only output, never a launch composition. */
-  async currentCode(): Promise<string | undefined> {
+  /** Return only the immutable Host-only ESM graph, never a launch composition. */
+  async currentHost(): Promise<StandaloneHostBundle | undefined> {
     return this.closed ? undefined : await this.runtime?.value
   }
 
@@ -70,7 +80,7 @@ export class StandaloneRuntimeBundleCache {
     this.runtime = undefined
   }
 
-  private async sharedRuntime(runtimeImport: string): Promise<string> {
+  private async sharedRuntime(runtimeImport: string): Promise<StandaloneHostBundle> {
     if (this.closed || this.runtime && this.runtime.path !== runtimeImport) {
       throw new Error('standalone-runtime-bundle-unavailable')
     }
@@ -89,49 +99,81 @@ export class StandaloneRuntimeBundleCache {
     return value
   }
 
-  private async readDevelopmentBundle(revision: string): Promise<string> {
+  private async readDevelopmentBundle(revision: string): Promise<StandaloneHostBundle> {
     const value = await readFile(path.join(this.development!.bundleDirectory, `${revision}.js`))
     if (this.closed || value.byteLength > MAX_RUNTIME_BYTES) throw new Error('standalone-runtime-bundle-unavailable')
-    return value.toString('utf8')
+    try {
+      return unpackStandaloneHostArchive(value, MAX_RUNTIME_BYTES)
+    } catch {
+      throw new Error('standalone-runtime-bundle-unavailable')
+    }
   }
 
-  private async compile(runtimeImport: string): Promise<string> {
+  private async compile(runtimeImport: string): Promise<StandaloneHostBundle> {
     const extension = runtimeImport.endsWith('.ts') ? 'ts' : 'js'
     const renderer = path.dirname(runtimeImport)
     const trust = createStandaloneMarketplaceTrustFilter([
       path.join(renderer, 'marketplace-trust.' + extension),
       path.join(renderer, '..', 'permission-model-v4.' + extension),
     ])
-    const result = await build({
-      stdin: {
-        contents: 'export { installCordisX, installCordisXComposition } from ' + JSON.stringify(runtimeImport),
-        resolveDir: renderer,
-        sourcefile: 'cordisx-standalone-runtime.js',
+    const hostEntryPlugin: Plugin = {
+      name: 'cordisx-standalone-host-entry',
+      setup(pluginBuild) {
+        pluginBuild.onResolve({ filter: /^virtual:cordisx-standalone-host-entry$/ }, () => ({
+          path: 'host-entry.js',
+          namespace: 'cordisx-standalone-host-entry',
+        }))
+        pluginBuild.onLoad({ filter: /.*/, namespace: 'cordisx-standalone-host-entry' }, () => ({
+          contents: 'export { installCordisX, installCordisXComposition } from ' + JSON.stringify(runtimeImport),
+          resolveDir: renderer,
+          loader: 'js',
+        }))
       },
+    }
+    const outdir = path.join(renderer, '__cordisx_standalone_host_out__')
+    const result = await build({
+      entryPoints: { host: HOST_ENTRY_VIRTUAL },
       bundle: true,
-      format: 'iife',
-      globalName: RUNTIME_NAME,
+      format: 'esm',
+      splitting: true,
+      outdir,
+      entryNames: '[name]-[hash]',
+      chunkNames: 'chunk-[hash]',
       platform: 'browser',
       target: ['chrome120'],
       sourcemap: false,
-      // Select the same React runtime as the standalone document shell.
-      define: { 'process.env.NODE_ENV': '"production"' },
+      // Select the same React runtime as the standalone document shell and drop
+      // inline TDesign CSS because `/manager-host.css` already serves it.
+      define: {
+        'process.env.NODE_ENV': '"production"',
+        __CORDISX_STANDALONE_EXTERNAL_STYLES__: 'true',
+      },
       minifyWhitespace: true,
       minifySyntax: true,
-      minifyIdentifiers: false,
-      legalComments: 'inline',
-      plugins: [trust.plugin],
+      minifyIdentifiers: true,
+      legalComments: 'none',
+      plugins: [hostEntryPlugin, createSlimShikiPlugin(), trust.plugin],
       loader: { '.svg': 'text', '.css': 'text', '.png': 'dataurl' },
       write: false,
       logLevel: 'silent',
     })
-    const output = result.outputFiles[0]
-    if (
-      !trust.applied() || result.warnings.length > 0 || !output || output.contents.byteLength > MAX_RUNTIME_BYTES
-      || this.closed
-    ) {
+    if (!trust.applied() || result.warnings.length > 0 || result.outputFiles.length === 0 || this.closed) {
       throw new Error('standalone-runtime-bundle-unavailable')
     }
-    return output.text
+    const chunks = new Map<string, Uint8Array>()
+    let entry: string | undefined
+    for (const file of result.outputFiles) {
+      const relative = path.relative(outdir, file.path)
+      if (!isValidHostChunkName(relative) || chunks.has(relative)) {
+        throw new Error('standalone-runtime-bundle-unavailable')
+      }
+      if (relative.startsWith('host-')) {
+        if (entry !== undefined) throw new Error('standalone-runtime-bundle-unavailable')
+        entry = relative
+      }
+      chunks.set(relative, file.contents)
+    }
+    if (entry === undefined || this.closed) throw new Error('standalone-runtime-bundle-unavailable')
+    return packStandaloneHostArchive(entry, chunks, MAX_RUNTIME_BYTES)
   }
 }

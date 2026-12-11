@@ -24,8 +24,8 @@ export class ServiceRendererRuntime {
     // A failed speculative build is discarded; the next request retries it.
     void Promise.resolve().then(async () => await this.runtimeBundle.prewarm(rendererRuntimeImport()))
       .then(async () => {
-        const code = await this.runtimeBundle.currentCode()
-        if (code !== undefined) await this.encoder.warm(code)
+        const host = await this.runtimeBundle.currentHost()
+        if (host !== undefined) await this.encoder.warmHost(host)
       }).catch(() => undefined)
   }
 }
