@@ -76,7 +76,7 @@ import {
 import { nativeApiProviderRequest } from './native-api-provider-request.js'
 import { readCodexDraftDefaults } from './codex-creation-selection.js'
 import { createIntegrationStatus } from './integration-status.js'
-import { parseModelServicesSaveRequest, readModelServices, saveModelServices } from './model-service-store.js'
+import { createNativeModelServicesBridge } from './codex-model-services.js'
 import { ManagedCatalogComposition } from './model-catalog/managed-catalog-composition.js'
 import { CompositeCatalogManagement, NativeCatalogManagement } from './model-catalog/native-catalog-management.js'
 import { NativeConfigCatalogDiscovery } from './model-catalog/native-config-catalog-discovery.js'
@@ -595,15 +595,7 @@ export async function prepareNativeSubmissionBootstrap(
           ? { read: completeOptions.ownerModelServicesRead }
           : homeConfigPath === undefined
           ? undefined
-          : {
-            read: () => readModelServices(homeConfigPath, completeOptions.nativeDiscoveryEnvironment ?? process.env),
-            save: async (request: import('../model-service-contracts.js').ModelServicesSaveRequest) => {
-              const parsed = parseModelServicesSaveRequest(request)
-              return parsed === undefined
-                ? { status: 'rejected' as const, code: 'invalid' as const }
-                : await saveModelServices(homeConfigPath, parsed)
-            },
-          }
+          : createNativeModelServicesBridge(homeConfigPath, completeOptions.nativeDiscoveryEnvironment ?? process.env)
         const cdp = createNativeSubmissionCdpAuthority({
           ...(discovered.accountCapability ? { accountCapability: discovered.accountCapability } : {}),
           ...(modelServices === undefined ? {} : { modelServices }),

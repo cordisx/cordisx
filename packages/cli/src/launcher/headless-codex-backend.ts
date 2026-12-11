@@ -19,6 +19,8 @@ import {
   type HeadlessManagedCodexAuthority,
 } from './headless-managed-codex-routes.js'
 import type { NativeModelProviderCatalogEntry } from './native-model-provider-catalog.js'
+import type { ModelPreferencesMap } from '../model-service-contracts.js'
+import { loadModelPreferencesMap, projectProviderCatalogEntries } from './model-preferences-store.js'
 import { fileURLToPath } from 'node:url'
 import { randomUUID } from 'node:crypto'
 
@@ -37,6 +39,8 @@ export async function startHeadlessCodexBackend(input: {
   readonly codexExecutable: string
   readonly codexHome: string
   readonly home: string
+  readonly configPath?: string
+  readonly readModelPreferences?: () => Promise<ModelPreferencesMap>
   readonly timeoutMs?: number
   readonly environment?: NodeJS.ProcessEnv
   readonly declaredProviders?: readonly NativeModelProviderCatalogEntry[]
@@ -130,7 +134,15 @@ export async function startHeadlessCodexBackend(input: {
     const unsubscribeNotifications = input.onNotification === undefined
       ? undefined
       : server.subscribeNotifications?.(input.onNotification)
-    const managedRoutes = createHeadlessManagedCodexRoutes(input.managedCodexRuntime, input.declaredProviders)
+    const readPreferences = async (): Promise<ModelPreferencesMap> =>
+      input.readModelPreferences
+        ? await input.readModelPreferences().catch(() => ({}))
+        : await loadModelPreferencesMap(input.configPath)
+    const managedRoutes = createHeadlessManagedCodexRoutes(
+      input.managedCodexRuntime,
+      input.declaredProviders,
+      readPreferences,
+    )
     const nativeConfigProviderIds = new Set<string>()
     const authority: AgentBridgeCodexAuthority = {
       ...(input.onDispatch ? { observedDispatch: input.onDispatch } : {}),
@@ -251,16 +263,15 @@ export async function startHeadlessCodexBackend(input: {
         defaults.length === 1 ? defaults[0]!.model as string : undefined,
         input.forceNativeOpenAiForRecovery === true && await input.nativeRecoveryReady?.() === true,
       )
-      if (operation === 'list' && configuredProviders) return { providers: configuredProviders }
       if (operation === 'list') {
-        return {
-          providers: [{
-            providerId: 'openai',
-            pluginId: 'codex',
-            models: catalog,
-            ...(defaults.length === 1 ? { defaultModelId: defaults[0]!.model as string } : {}),
-          }],
-        }
+        const preferences = await readPreferences()
+        const rawProviders: readonly NativeModelProviderCatalogEntry[] = configuredProviders ?? [{
+          providerId: 'openai',
+          pluginId: 'codex',
+          models: catalog,
+          ...(defaults.length === 1 ? { defaultModelId: defaults[0]!.model as string } : {}),
+        }]
+        return { providers: projectProviderCatalogEntries(rawProviders, preferences) }
       }
       const selection = value && typeof value === 'object' && !Array.isArray(value)
         ? value as Record<string, unknown>
@@ -364,9 +375,12 @@ export async function startHeadlessCodexBackend(input: {
               { includeLayers: false, cwd: input.codexHome },
             )
             if (result.config?.model_providers) {
-              const configured = await input.nativePlatformCatalog(
-                result.config.model_providers,
-                input.environment ?? process.env,
+              const configured = projectProviderCatalogEntries(
+                await input.nativePlatformCatalog(
+                  result.config.model_providers,
+                  input.environment ?? process.env,
+                ),
+                await readPreferences(),
               )
               nativeConfigProviderIds.clear()
               for (const provider of configured) nativeConfigProviderIds.add(provider.providerId)

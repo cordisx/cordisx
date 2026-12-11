@@ -51,11 +51,12 @@ import type {
 import type { NativeProviderSelection } from '../renderer/native-provider-submission-policy.js'
 import { actionOf, record, scopeOf, selectionOf, text } from './native-submission-cdp-validation.js'
 import { adoptCreatedEffective, key, projection, type State } from './native-submission-cdp-state.js'
-import type {
-  ModelServicesReadResult,
-  ModelServicesSaveRequest,
-  ModelServicesSaveResult,
-} from '../model-service-contracts.js'
+import {
+  dispatchNativeCdpModelServices,
+  isNativeCdpModelServicesOperation,
+  type NativeCdpModelServicesBridge,
+  nativeCdpModelServicesChannelScript,
+} from './codex-model-services.js'
 
 const BINDING = '__cordisxNativeSubmissionCommand'
 const RECEIVER = '__cordisxNativeSubmissionReceive'
@@ -98,10 +99,7 @@ export function createNativeSubmissionCdpAuthority(options: {
     subscribe(listener: () => void): () => void
   }
   /** Top-level `model-service` declarations in the CordisX home config. */
-  readonly modelServices?: {
-    read(): Promise<ModelServicesReadResult>
-    save?(request: ModelServicesSaveRequest): Promise<ModelServicesSaveResult>
-  }
+  readonly modelServices?: NativeCdpModelServicesBridge
 }): NativeSubmissionCdpAuthority {
   const states = new Map<string, State>()
   const threadSelections = new Map<string, NativeProviderSelection>()
@@ -484,17 +482,18 @@ export function createNativeSubmissionCdpAuthority(options: {
             await respond(requestId, result)
             return
           }
-          if (envelope.operation === 'modelServicesRead' || envelope.operation === 'modelServicesSave') {
+          if (isNativeCdpModelServicesOperation(envelope.operation)) {
             if (
-              !options.modelServices || envelope.operation === 'modelServicesSave' && !options.modelServices.save
-              || input?.generation !== generation || owner.disposed
+              input?.generation !== generation || owner.disposed
               || documents.get(target.id) !== owner || session.isClosed()
             ) throw new Error('Model services unavailable')
             active.add(requestId)
             admitted = true
-            const result = envelope.operation === 'modelServicesRead'
-              ? await options.modelServices.read()
-              : await options.modelServices.save!(input.request as ModelServicesSaveRequest)
+            const result = await dispatchNativeCdpModelServices(
+              options.modelServices,
+              envelope.operation,
+              input.request,
+            )
             if (owner.disposed || documents.get(target.id) !== owner || session.isClosed()) {
               throw new Error('Model services retired')
             }
@@ -927,13 +926,7 @@ export function createNativeSubmissionCdpAuthority(options: {
           ? "catalogManagementRead:()=>call('catalogManagementRead',{generation}),catalogManagementSubscribe:listener=>{managementListeners.add(listener);return()=>managementListeners.delete(listener)},catalogManagementCommand:command=>call('catalogManagementCommand',{generation,command}),catalogEnvironmentRead:()=>call('catalogEnvironmentRead',{generation}),catalogEnvironmentSave:entries=>call('catalogEnvironmentSave',{generation,entries}),catalogEnvironmentGenerate:request=>call('catalogEnvironmentGenerate',{generation,request}),catalogEnvironmentGenerateCancel:runId=>call('catalogEnvironmentGenerateCancel',{generation,runId}),catalogManagementPrepareExport:request=>call('catalogManagementPrepareExport',{generation,request}),catalogManagementExport:request=>call('catalogManagementExport',{generation,request}),catalogManagementPrepareImport:text=>call('catalogManagementPrepareImport',{generation,text}),catalogManagementImport:request=>call('catalogManagementImport',{generation,request}),"
           : ''
       }${
-        options.modelServices
-          ? `modelServicesRead:()=>call('modelServicesRead',{generation}),${
-            options.modelServices.save
-              ? "modelServicesSave:request=>call('modelServicesSave',{generation,request}),"
-              : ''
-          }`
-          : ''
+        nativeCdpModelServicesChannelScript(options.modelServices)
       }catalogSnapshotRead:()=>call('catalogSnapshotRead',{}),catalogRead:()=>call('catalogRead',{}),selectionRead:input=>call('selectionRead',input),selectionSelect:input=>call('selectionSelect',input),selectionProviderIntent:input=>call('selectionProviderIntent',input),selectionCancelProviderIntent:input=>call('selectionCancelProviderIntent',input),selectionDiscard:input=>call('selectionDiscard',input),logicalPrevious:input=>call('logicalPrevious',input),logicalNext:input=>call('logicalNext',input),logicalSourceNavigation:input=>call('logicalSourceNavigation',input),submissionPrepare:input=>call('submissionPrepare',input),queueBind:input=>call('queueBind',input),submissionConfirm:input=>call('submissionConfirm',input),submissionConfirmLogical:input=>call('submissionConfirmLogical',input),submissionCancel:input=>call('submissionCancel',input)});
         globalThis.__cordisxNativeSubmissionChannelDispose=()=>{disposed=true;globalThis.__cordisxNativeAgentTaskAdapter?.dispose();managementListeners.clear();delete globalThis.__cordisxCatalogManagementChanged;catalogListeners.clear();delete globalThis.__cordisxCatalogChanged;activate(false);for(const p of pending.values()){clearTimeout(p.timer);p.reject(new Error('Native channel disposed'))}pending.clear();delete globalThis.__cordisxNativeProviderOwner;delete globalThis.__cordisxNativeProviderCommandChannel;delete globalThis.${RECEIVER};delete globalThis.__cordisxNativeSubmissionReady;delete globalThis.__cordisxNativeSubmissionActivate;delete globalThis.__cordisxNativeSubmissionChannelDispose};
       })()`

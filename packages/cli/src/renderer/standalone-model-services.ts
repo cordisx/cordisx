@@ -1,4 +1,7 @@
 import {
+  type ModelPreferencesReadResult,
+  type ModelPreferencesSaveRequest,
+  type ModelPreferencesSaveResult,
   type ModelServicesClient,
   type ModelServicesReadResult,
   type ModelServicesSaveRequest,
@@ -6,21 +9,42 @@ import {
   STANDALONE_MODEL_SERVICES_MARKER,
 } from '../model-service-contracts.js'
 
+export type SharedModelServicesClient = ModelServicesClient
+
 const BINDING = '__cordisxModelServicesRequestV1'
 const RECEIVER = '__cordisxModelServicesReceiveV1'
 const unavailable = (): ModelServicesReadResult => ({ status: 'rejected', code: 'unavailable' })
 const unknown = (): ModelServicesSaveResult => ({ status: 'unknown', code: 'result-unknown' })
+const preferencesUnavailable = (): ModelPreferencesReadResult => ({
+  status: 'unavailable',
+  revision: 0,
+  preferences: {},
+})
+const preferencesSaveUnavailable = (): ModelPreferencesSaveResult => ({ status: 'unavailable' })
+
+type StandaloneOperation = 'read' | 'save' | 'preferences-read' | 'preferences-save'
+type StandaloneResult =
+  | ModelServicesReadResult
+  | ModelServicesSaveResult
+  | ModelPreferencesReadResult
+  | ModelPreferencesSaveResult
 
 declare global {
   var __cordisxModelServicesRequestV1: ((payload: string) => void) | undefined
   var __cordisxModelServicesReceiveV1: ((payload: string) => void) | undefined
 }
 
+function fallbackFor(operation: StandaloneOperation, timedOut = false): StandaloneResult {
+  if (operation === 'preferences-read') return preferencesUnavailable()
+  if (operation === 'preferences-save') return preferencesSaveUnavailable()
+  return operation === 'save' && timedOut ? unknown() : unavailable()
+}
+
 /** Browser-side transport for the owner's existing write-only model-service store. */
 export class StandaloneModelServices implements ModelServicesClient {
   private readonly pending = new Map<string, {
-    readonly write: boolean
-    readonly resolve: (value: ModelServicesReadResult | ModelServicesSaveResult) => void
+    readonly operation: StandaloneOperation
+    readonly resolve: (value: StandaloneResult) => void
     readonly timer: ReturnType<typeof setTimeout>
   }>()
   private closed = false
@@ -47,29 +71,37 @@ export class StandaloneModelServices implements ModelServicesClient {
     return await this.request('save', request) as ModelServicesSaveResult
   }
 
+  async modelPreferencesRead(): Promise<ModelPreferencesReadResult> {
+    return await this.request('preferences-read') as ModelPreferencesReadResult
+  }
+
+  async modelPreferencesSave(request: ModelPreferencesSaveRequest): Promise<ModelPreferencesSaveResult> {
+    return await this.request('preferences-save', request) as ModelPreferencesSaveResult
+  }
+
   dispose(): void {
     if (this.closed) return
     this.closed = true
     if (globalThis[RECEIVER] === this.receive) globalThis[RECEIVER] = undefined
     for (const pending of this.pending.values()) {
       clearTimeout(pending.timer)
-      pending.resolve(pending.write ? unknown() : unavailable())
+      pending.resolve(fallbackFor(pending.operation, true))
     }
     this.pending.clear()
   }
 
   private async request(
-    operation: 'read' | 'save',
-    request?: ModelServicesSaveRequest,
-  ): Promise<ModelServicesReadResult | ModelServicesSaveResult> {
-    if (this.closed || globalThis[BINDING] !== this.binding) return unavailable()
+    operation: StandaloneOperation,
+    request?: ModelServicesSaveRequest | ModelPreferencesSaveRequest,
+  ): Promise<StandaloneResult> {
+    if (this.closed || globalThis[BINDING] !== this.binding) return fallbackFor(operation)
     const requestId = crypto.randomUUID()
     return await new Promise(resolve => {
       const timer = setTimeout(() => {
         this.pending.delete(requestId)
-        resolve(operation === 'save' ? unknown() : unavailable())
+        resolve(fallbackFor(operation, true))
       }, 60_000)
-      this.pending.set(requestId, { write: operation === 'save', resolve, timer })
+      this.pending.set(requestId, { operation, resolve, timer })
       try {
         this.binding(JSON.stringify({
           version: 1,
@@ -81,7 +113,7 @@ export class StandaloneModelServices implements ModelServicesClient {
       } catch {
         clearTimeout(timer)
         this.pending.delete(requestId)
-        resolve(unavailable())
+        resolve(fallbackFor(operation))
       }
     })
   }
@@ -102,31 +134,52 @@ export class StandaloneModelServices implements ModelServicesClient {
       ? response.value as Record<string, unknown>
       : undefined
     if (response.ok === true && value) {
+      if (pending.operation === 'preferences-read') {
+        if (
+          (value.status === 'ok' || value.status === 'unavailable')
+          && typeof value.revision === 'number'
+          && value.preferences !== null && typeof value.preferences === 'object' && !Array.isArray(value.preferences)
+        ) {
+          pending.resolve(value as unknown as ModelPreferencesReadResult)
+          return
+        }
+        pending.resolve(preferencesUnavailable())
+        return
+      }
+      if (pending.operation === 'preferences-save') {
+        if (['saved', 'conflict', 'invalid', 'unavailable'].includes(String(value.status))) {
+          pending.resolve(value as unknown as ModelPreferencesSaveResult)
+          return
+        }
+        pending.resolve(preferencesSaveUnavailable())
+        return
+      }
+      const write = pending.operation === 'save'
       if (
-        !pending.write && value.status === 'ok' && typeof value.revision === 'string' && Array.isArray(value.services)
+        !write && value.status === 'ok' && typeof value.revision === 'string' && Array.isArray(value.services)
       ) {
         pending.resolve(value as unknown as ModelServicesReadResult)
         return
       }
       if (
-        pending.write && value.status === 'applied' && value.applies === 'app-restart'
+        write && value.status === 'applied' && value.applies === 'app-restart'
         && typeof value.revision === 'string'
       ) {
         pending.resolve(value as unknown as ModelServicesSaveResult)
         return
       }
-      if (!pending.write && value.status === 'rejected' && value.code === 'unavailable') {
+      if (!write && value.status === 'rejected' && value.code === 'unavailable') {
         pending.resolve(unavailable())
         return
       }
       if (
-        pending.write && value.status === 'rejected'
+        write && value.status === 'rejected'
         && ['unavailable', 'conflict', 'invalid'].includes(String(value.code))
       ) {
         pending.resolve(value as unknown as ModelServicesSaveResult)
         return
       }
     }
-    pending.resolve(pending.write ? unknown() : unavailable())
+    pending.resolve(fallbackFor(pending.operation, true))
   }
 }

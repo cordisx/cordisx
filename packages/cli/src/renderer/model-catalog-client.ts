@@ -22,6 +22,9 @@ import type {
 } from '../model-catalog-transfer.js'
 import { parseManagementSnapshot, safeManagementCode } from './model-catalog-projection.js'
 import type {
+  ModelPreferencesReadResult,
+  ModelPreferencesSaveRequest,
+  ModelPreferencesSaveResult,
   ModelServicesReadResult,
   ModelServicesSaveRequest,
   ModelServicesSaveResult,
@@ -180,6 +183,26 @@ export class ModelCatalogClient {
       return await this.channel.modelServicesSave(request)
     } catch {
       return { status: 'rejected', code: 'unavailable' }
+    }
+  }
+
+  async modelPreferencesRead(): Promise<ModelPreferencesReadResult> {
+    if (this.disposed || !this.channel.modelPreferencesRead) {
+      return { status: 'unavailable', revision: 0, preferences: {} }
+    }
+    try {
+      return await this.channel.modelPreferencesRead()
+    } catch {
+      return { status: 'unavailable', revision: 0, preferences: {} }
+    }
+  }
+
+  async modelPreferencesSave(request: ModelPreferencesSaveRequest): Promise<ModelPreferencesSaveResult> {
+    if (this.disposed || !this.channel.modelPreferencesSave) return { status: 'unavailable' }
+    try {
+      return await this.channel.modelPreferencesSave(request)
+    } catch {
+      return { status: 'unavailable' }
     }
   }
 

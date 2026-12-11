@@ -32,6 +32,8 @@ export interface NativeModelProviderCatalogEntry {
     readonly contextWindow?: number
     readonly supportsImageInput?: boolean
     readonly supportsFastMode?: boolean
+    readonly pinned?: boolean
+    readonly favorite?: boolean
   }[]
   readonly defaultModelId?: string
 }

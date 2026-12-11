@@ -1,6 +1,12 @@
 import { MODEL_SERVICE_SAFE_WRITE_CONTRACT, STANDALONE_MODEL_SERVICES_MARKER } from '../model-service-contracts.js'
 import { parseModelServicesSaveRequest } from '../launcher/model-service-store.js'
+import { parseModelPreferencesSaveRequest } from '../launcher/model-preferences-store.js'
 import type { ManagerRendererChannel, ManagerRendererChannelContext } from './manager-renderer-sessions.js'
+
+const record = (value: unknown): Record<string, unknown> | undefined =>
+  value !== null && typeof value === 'object' && !Array.isArray(value)
+    ? value as Record<string, unknown>
+    : undefined
 
 /** The authenticated owner is the only source of model-service data and writes. */
 export function createManagerRendererModelServicesChannel(input: {
@@ -24,13 +30,14 @@ export function createManagerRendererModelServicesChannel(input: {
         throw new Error('MODEL_SERVICES_UNAVAILABLE')
       }
       const value: unknown = JSON.parse(payload)
-      if (value === null || typeof value !== 'object' || Array.isArray(value)) {
-        throw new Error('MODEL_SERVICES_INVALID')
-      }
-      const item = value as Record<string, unknown>
-      const keys = item.operation === 'read'
+      const item = record(value)
+      if (!item) throw new Error('MODEL_SERVICES_INVALID')
+      const op = item.operation
+      const isRead = op === 'read' || op === 'preferences-read'
+      const isWrite = op === 'save' || op === 'preferences-save'
+      const keys = isRead
         ? ['version', 'token', 'requestId', 'operation']
-        : item.operation === 'save'
+        : isWrite
         ? ['version', 'token', 'requestId', 'operation', 'request']
         : []
       if (
@@ -38,43 +45,59 @@ export function createManagerRendererModelServicesChannel(input: {
         || Object.keys(item).some(key => !keys.includes(key))
         || item.version !== 1 || item.token !== STANDALONE_MODEL_SERVICES_MARKER
         || typeof item.requestId !== 'string' || !/^[A-Za-z0-9._:-]{1,160}$/u.test(item.requestId)
-        || item.operation === 'save' && context.admitted !== true
+        || isWrite && context.admitted !== true
       ) throw new Error('MODEL_SERVICES_INVALID')
       const requestId = item.requestId
-      const request = item.operation === 'save' ? parseModelServicesSaveRequest(item.request) : undefined
-      if (item.operation === 'save' && !request) throw new Error('MODEL_SERVICES_INVALID')
-      const write = item.operation === 'save'
+      const servicesRequest = op === 'save' ? parseModelServicesSaveRequest(item.request) : undefined
+      const preferencesRequest = op === 'preferences-save' ? parseModelPreferencesSaveRequest(item.request) : undefined
+      if (op === 'save' && !servicesRequest) throw new Error('MODEL_SERVICES_INVALID')
+      if (op === 'preferences-save' && !preferencesRequest) throw new Error('MODEL_SERVICES_INVALID')
       return {
-        mode: write ? 'write' : 'read',
+        mode: isWrite ? 'write' : 'read',
         dispatch: async () => {
-          if (!current(context) || write && context.admitted !== true) throw new Error('MODEL_SERVICES_UNAVAILABLE')
+          if (!current(context) || isWrite && context.admitted !== true) throw new Error('MODEL_SERVICES_UNAVAILABLE')
           const requests = seen.get(context.signal) ?? new Set<string>()
           if (requests.has(requestId) || requests.size >= 4096) throw new Error('MODEL_SERVICES_UNAVAILABLE')
           requests.add(requestId)
           seen.set(context.signal, requests)
+          if (op === 'preferences-read') {
+            const raw = record(await input.call('model-preferences:read', {}))
+            if (!current(context)) throw new Error('MODEL_SERVICES_UNAVAILABLE')
+            if (
+              (raw?.status === 'ok' || raw?.status === 'unavailable')
+              && typeof raw.revision === 'number' && record(raw.preferences)
+            ) {
+              return { requestId, ok: true, value: raw }
+            }
+            return { requestId, ok: true, value: { status: 'unavailable', revision: 0, preferences: {} } }
+          }
+          if (op === 'preferences-save') {
+            const raw = record(await input.call('model-preferences:save', preferencesRequest))
+            if (!current(context)) throw new Error('MODEL_SERVICES_UNAVAILABLE')
+            if (raw && ['saved', 'conflict', 'invalid', 'unavailable'].includes(String(raw.status))) {
+              return { requestId, ok: true, value: raw }
+            }
+            return { requestId, ok: true, value: { status: 'unavailable' } }
+          }
           const raw = await input.call('model-services:read', {})
           if (!current(context)) throw new Error('MODEL_SERVICES_UNAVAILABLE')
-          const capability = raw !== null && typeof raw === 'object' && !Array.isArray(raw)
-            ? raw as Record<string, unknown>
-            : undefined
+          const capability = record(raw)
           if (
             capability?.status !== 'ok' || capability.managerSafeWrite !== MODEL_SERVICE_SAFE_WRITE_CONTRACT
             || typeof capability.revision !== 'string' || !Array.isArray(capability.services)
           ) {
             return { requestId, ok: true, value: { status: 'rejected', code: 'unavailable' } }
           }
-          if (!write) {
+          if (!isWrite) {
             return {
               requestId,
               ok: true,
               value: { status: 'ok', revision: capability.revision, services: capability.services },
             }
           }
-          const result = await input.call('model-services:save', request)
+          const result = await input.call('model-services:save', servicesRequest)
           if (!current(context)) throw new Error('MODEL_SERVICES_UNAVAILABLE')
-          const saved = result !== null && typeof result === 'object' && !Array.isArray(result)
-            ? result as Record<string, unknown>
-            : undefined
+          const saved = record(result)
           if (saved?.status === 'applied' && saved.applies === 'app-restart' && typeof saved.revision === 'string') {
             return {
               requestId,

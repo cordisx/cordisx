@@ -158,6 +158,10 @@ export function nativeModelProviderRegistry(managed?: {
         : {}),
       ...(channel.modelServicesRead ? { modelServicesRead: () => channel.modelServicesRead!() } : {}),
       ...(channel.modelServicesSave ? { modelServicesSave: request => channel.modelServicesSave!(request) } : {}),
+      ...(channel.modelPreferencesRead ? { modelPreferencesRead: () => channel.modelPreferencesRead!() } : {}),
+      ...(channel.modelPreferencesSave
+        ? { modelPreferencesSave: request => channel.modelPreferencesSave!(request) }
+        : {}),
     })
   }
   return registry

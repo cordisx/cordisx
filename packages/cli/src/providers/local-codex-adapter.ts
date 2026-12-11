@@ -69,6 +69,8 @@ interface AppServerModel {
   readonly supportedReasoningEfforts?: unknown
   readonly defaultReasoningEffort?: unknown
   readonly inputModalities?: unknown
+  readonly pinned?: unknown
+  readonly favorite?: unknown
 }
 
 const MAX_ASSISTANT_ITEMS_PER_TURN = 64
@@ -189,6 +191,8 @@ export class LocalCodexProviderAdapter implements ProviderConnection {
             ...(efforts.length || mcpAvailable || fast ? ['creation-settings/v1'] : []),
             ...efforts.map(e => 'reasoning-effort/' + e),
             ...(defaultEffort ? ['default-reasoning-effort/' + defaultEffort] : []),
+            ...(model.pinned === true ? ['model-pinned/v1'] : []),
+            ...(model.favorite === true ? ['model-favorite/v1'] : []),
             ...(mcpAvailable ? ['restrict-configured-mcp/v1', 'restrict-mcp-tools/v1', 'review-mcp/v1'] : []),
           ]
           models.push({
