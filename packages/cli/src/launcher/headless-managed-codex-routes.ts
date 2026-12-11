@@ -1,4 +1,6 @@
 import { randomUUID } from 'node:crypto'
+import { applyProviderModelPreferences } from '../config/home-config-model-preferences.js'
+import type { ModelPreferencesMap } from '../model-service-contracts.js'
 import { validateChannelServiceHeaders } from './channel-claude-route.js'
 import type { ChannelMemoryModelConnection } from './channel-user-memory-model.js'
 import type { NativeModelProviderCatalogEntry } from './native-model-provider-catalog.js'
@@ -62,6 +64,7 @@ function validManagedEndpoint(baseUrl: string): boolean {
 export function createHeadlessManagedCodexRoutes(
   managed: HeadlessManagedCodexAuthority | undefined,
   declaredProviders: readonly NativeModelProviderCatalogEntry[] | undefined,
+  readModelPreferences?: () => Promise<ModelPreferencesMap>,
 ) {
   const declaredIds = new Set((declaredProviders ?? []).map(provider => provider.providerId))
   const leases = new Map<string, { dispose(): void }>()
@@ -94,7 +97,10 @@ export function createHeadlessManagedCodexRoutes(
     async listProviders(existingIds: ReadonlySet<string>): Promise<readonly NativeModelProviderCatalogEntry[]> {
       if (!managed || closed) return []
       try {
-        const rows = await managed.catalog()
+        const [rows, preferences] = await Promise.all([
+          managed.catalog(),
+          readModelPreferences?.().catch(() => undefined) ?? Promise.resolve(undefined),
+        ])
         const result: NativeModelProviderCatalogEntry[] = []
         for (const row of rows) {
           if (
@@ -109,20 +115,26 @@ export function createHeadlessManagedCodexRoutes(
           ) {
             continue
           }
-          const defaultModelId = row.defaultModelId && row.models.some(m => m.id === row.defaultModelId)
-            ? row.defaultModelId
-            : row.models[0]!.id
+          const projected = applyProviderModelPreferences(
+            row.models,
+            preferences?.[row.providerId],
+            row.defaultModelId,
+          )
+          if (projected.models.length === 0) continue
+          const defaultModelId = projected.defaultModelId ?? projected.models[0]!.id
           result.push({
             providerId: row.providerId,
             pluginId: 'cordisx.managed-runtime',
             ...(row.title ? { title: row.title } : {}),
             defaultModelId,
-            models: row.models.map(m => ({
+            models: projected.models.map(m => ({
               id: m.id,
               label: m.label,
               aliases: m.aliases ? [...m.aliases] : [],
               ...(typeof m.supportsImageInput === 'boolean' ? { supportsImageInput: m.supportsImageInput } : {}),
               supportsFastMode: m.supportsFastMode === true,
+              ...(projected.pinnedIds.has(m.id) ? { pinned: true } : {}),
+              ...(projected.favoriteIds.has(m.id) ? { favorite: true } : {}),
               ...(m.reasoningCapabilities !== undefined
                 ? {
                   reasoningCapabilities: m.reasoningCapabilities as NonNullable<
@@ -175,12 +187,22 @@ export function createHeadlessManagedCodexRoutes(
         return params
       }
 
-      const catalog = await managed.catalog().catch(() => [])
+      const [catalog, preferences] = await Promise.all([
+        managed.catalog().catch(() => []),
+        readModelPreferences?.().catch(() => undefined) ?? Promise.resolve(undefined),
+      ])
       const service = catalog.find(item => item.providerId === providerId)
       if (!service || service.models.length === 0) return params
+      const projected = applyProviderModelPreferences(
+        service.models,
+        preferences?.[providerId],
+        service.defaultModelId,
+      )
+      const fallbackDefault = projected.defaultModelId ?? projected.models[0]?.id ?? service.defaultModelId
+        ?? service.models[0]!.id
       const requestedModel = typeof params.model === 'string' && params.model
         ? params.model
-        : (service.defaultModelId ?? service.models[0]!.id)
+        : fallbackDefault
       const connectModel = service.models.some(m => m.id === requestedModel)
         ? requestedModel
         : service.models[0]!.id

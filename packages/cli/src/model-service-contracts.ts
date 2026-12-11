@@ -103,12 +103,43 @@ export interface ModelServicesSaveRequest {
   readonly services: readonly ModelServiceInput[]
 }
 
+export interface ProviderModelPreferences {
+  readonly defaultModelId?: string
+  readonly pinnedModelIds?: readonly string[]
+  readonly favoriteModelIds?: readonly string[]
+  readonly hiddenModelIds?: readonly string[]
+}
+
+export type ModelPreferencesMap = Readonly<Record<string, ProviderModelPreferences>>
+
+export interface ModelPreferencesReadResult {
+  readonly status: 'ok' | 'unavailable'
+  readonly revision: number
+  readonly preferences: ModelPreferencesMap
+  readonly message?: string
+}
+
+export interface ModelPreferencesSaveRequest {
+  readonly expectedRevision: number
+  readonly providerId: string
+  readonly preferences: ProviderModelPreferences
+}
+
+export interface ModelPreferencesSaveResult {
+  readonly status: 'saved' | 'conflict' | 'invalid' | 'unavailable'
+  readonly revision?: number
+  readonly preferences?: ModelPreferencesMap
+  readonly message?: string
+}
+
 export interface ModelServicesClient {
   readonly modelServicesAvailable: boolean
   /** False when this client can inspect the owner but cannot safely write its configuration. */
   readonly modelServicesWritable?: boolean
   modelServicesRead(): Promise<ModelServicesReadResult>
   modelServicesSave(request: ModelServicesSaveRequest): Promise<ModelServicesSaveResult>
+  readonly modelPreferencesRead?: () => Promise<ModelPreferencesReadResult>
+  readonly modelPreferencesSave?: (request: ModelPreferencesSaveRequest) => Promise<ModelPreferencesSaveResult>
 }
 
 /** The environment variable a declaration's key lives in, derived from its id. */

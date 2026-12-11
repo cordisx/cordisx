@@ -2,11 +2,70 @@ import type { ProviderFleet } from '../providers/fleet.js'
 import type { AnyLocalRuntimeConfig, LocalCodexProviderConfig } from '../providers/contracts.js'
 import type { CordisXRuntimeModelTarget } from '../platform-contracts.js'
 import { loadHomeConfig } from '../config/home-config.js'
+import {
+  applyProviderModelPreferences,
+  MODEL_FAVORITE_FEATURE,
+  MODEL_PINNED_FEATURE,
+} from '../config/home-config-model-preferences.js'
+import type { ModelPreferencesMap } from '../model-service-contracts.js'
 import { readAllRuntimeDefaultExecutionPolicies } from '../providers/runtime-default-execution-policy.js'
 
 type Service = { readonly providerId: string; readonly title?: string }
 
 const DEFAULT_RUNTIME_PROBE_TIMEOUT_MS = 20_000
+
+function applyRuntimeTargetPreferences(
+  targets: readonly CordisXRuntimeModelTarget[],
+  preferences: ModelPreferencesMap,
+): CordisXRuntimeModelTarget[] {
+  if (Object.keys(preferences).length === 0 || targets.length === 0) return [...targets]
+  const groups = new Map<string, CordisXRuntimeModelTarget[]>()
+  for (const target of targets) {
+    const key = `${target.runtimeId}\0${target.serviceId}\0${target.workspace?.cwd ?? ''}`
+    const list = groups.get(key)
+    if (list) list.push(target)
+    else groups.set(key, [target])
+  }
+  const output: CordisXRuntimeModelTarget[] = []
+  for (const group of groups.values()) {
+    const first = group[0]!
+    const pref = preferences[first.serviceId] ?? preferences[first.model.ref.providerId]
+    if (!pref) {
+      output.push(...group)
+      continue
+    }
+    const fallbackDefault = group.find(item => item.model.isDefault === true)?.model.ref.modelId
+    const projected = applyProviderModelPreferences(
+      group.map(target => ({ id: target.model.ref.modelId, target })),
+      pref,
+      fallbackDefault,
+    )
+    for (const item of projected.models) {
+      const model = item.target.model
+      const isPinned = projected.pinnedIds.has(item.id)
+      const isFavorite = projected.favoriteIds.has(item.id)
+      const baseFeatures = (model.features ?? []).filter(f =>
+        f !== MODEL_PINNED_FEATURE && f !== MODEL_FAVORITE_FEATURE
+      )
+      const features = [
+        ...baseFeatures,
+        ...(isPinned ? [MODEL_PINNED_FEATURE] : []),
+        ...(isFavorite ? [MODEL_FAVORITE_FEATURE] : []),
+      ]
+      const { isDefault: _oldDefault, features: _oldFeatures, ...modelRest } = model
+      const isDefault = projected.defaultModelId !== undefined && item.id === projected.defaultModelId
+      output.push({
+        ...item.target,
+        model: {
+          ...modelRest,
+          ...(isDefault ? { isDefault: true } : {}),
+          ...(features.length === 0 ? {} : { features }),
+        },
+      })
+    }
+  }
+  return output
+}
 
 async function listModelsBounded(
   fleet: ProviderFleet,
@@ -46,7 +105,7 @@ export async function serviceRuntimeModelCatalog(
   configPath?: string,
   managedRuntime?: { readonly catalog: () => Promise<readonly Service[]> },
   env: NodeJS.ProcessEnv = process.env,
-  options?: { readonly probeTimeoutMs?: number },
+  options?: { readonly probeTimeoutMs?: number; readonly modelPreferences?: ModelPreferencesMap },
 ) {
   const probeTimeoutMs = options?.probeTimeoutMs ?? DEFAULT_RUNTIME_PROBE_TIMEOUT_MS
   const [base, localPages, remotePages] = await Promise.all([
@@ -58,12 +117,12 @@ export async function serviceRuntimeModelCatalog(
   ])
   if (!base.ok) return base
   const seen = new Set<string>()
-  const targets: CordisXRuntimeModelTarget[] = []
+  const rawTargets: CordisXRuntimeModelTarget[] = []
   const pushTarget = (target: CordisXRuntimeModelTarget) => {
     const key = JSON.stringify([target.model.ref.providerId, target.model.ref.modelId])
     if (seen.has(key)) return
     seen.add(key)
-    targets.push(target)
+    rawTargets.push(target)
   }
   for (const model of base.value.models) {
     const service = providers.find(provider => provider.providerId === model.ref.providerId)
@@ -77,10 +136,14 @@ export async function serviceRuntimeModelCatalog(
     })
   }
   let serviceLabels = new Map<string, string>()
+  let modelPreferences: ModelPreferencesMap = options?.modelPreferences ?? {}
   if (configPath) {
     try {
       const config = await loadHomeConfig(configPath)
       serviceLabels = new Map(config.providers.map(service => [service.id, service.displayName]))
+      if (!options?.modelPreferences && config.modelPreferences) {
+        modelPreferences = config.modelPreferences
+      }
     } catch { /* No labels are exposed from an unreadable configuration. */ }
   }
   if (managedRuntime) {
@@ -125,6 +188,7 @@ export async function serviceRuntimeModelCatalog(
       })
     }
   }
+  const targets = applyRuntimeTargetPreferences(rawTargets, modelPreferences)
   const runtimeDefaultPolicies = await readAllRuntimeDefaultExecutionPolicies(
     targets.map(target => target.runtimeId),
     env,

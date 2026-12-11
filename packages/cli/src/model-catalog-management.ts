@@ -267,4 +267,8 @@ export interface CatalogManagementChannel {
   modelServicesSave?(
     request: import('./model-service-contracts.js').ModelServicesSaveRequest,
   ): Promise<import('./model-service-contracts.js').ModelServicesSaveResult>
+  readonly modelPreferencesRead?: () => Promise<import('./model-service-contracts.js').ModelPreferencesReadResult>
+  readonly modelPreferencesSave?: (
+    request: import('./model-service-contracts.js').ModelPreferencesSaveRequest,
+  ) => Promise<import('./model-service-contracts.js').ModelPreferencesSaveResult>
 }

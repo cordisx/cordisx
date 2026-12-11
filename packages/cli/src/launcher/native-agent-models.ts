@@ -3,6 +3,7 @@ import type { StartupProviderAdmission } from './startup-provider-admission.js'
 import { parseModelReasoningCapabilities } from '../model-reasoning-capabilities.js'
 import { callerThreadId, callerTurnId } from './agent-bridge-context.js'
 import { dispatchCodexSettings } from './codex-settings-dispatch.js'
+import type { CodexModelServicesOperation } from './codex-model-services.js'
 import { withNativeToolCall } from './native-delegated-tool-call.js'
 import { discoverNativeMessageSend } from './native-message-discovery.js'
 import { delegatedSendStage, observeDelegatedSends } from './delegated-send-diagnostics.js'
@@ -76,7 +77,7 @@ export interface NativeAgentModelsAuthority {
   taskCreationStatus?(): Promise<NativeTaskCreationStatus>
   execution?(operation: string, input: unknown, metadata?: unknown): Promise<unknown>
   configuration?(operation: string, input: unknown, metadata?: unknown): Promise<unknown>
-  modelServices?(operation: 'read' | 'save', input: unknown, metadata?: unknown): Promise<unknown>
+  modelServices?(operation: CodexModelServicesOperation, input: unknown, metadata?: unknown): Promise<unknown>
   /** Channel operations use this launch's configured connection and conversation consumer. */
   channel?(operation: string, input: unknown, metadata?: unknown): Promise<unknown>
   channelModelSelection?(input: unknown, metadata?: unknown): Promise<unknown | undefined>

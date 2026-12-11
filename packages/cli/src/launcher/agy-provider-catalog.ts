@@ -3,6 +3,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { type HomeConfig, type HomeConfigProviderProtocol, loadHomeConfig } from '../config/home-config.js'
+import { applyProviderModelPreferences } from '../config/home-config-model-preferences.js'
 import { mergeHomeEnvironment } from '../config/home-config-environment.js'
 import { inferProviderBrand } from '../model-selector-branding.js'
 import { codexConfigModelProviders, type CodexConfigNativeProvider } from './codex-config-model-providers.js'
@@ -491,7 +492,25 @@ export async function loadAggregatedAgyCatalog(options: {
     selfPorts,
     seen,
   )
-  return [...managedEntries, ...declaredEntries, ...codexEntries]
+  const rawEntries = [...managedEntries, ...declaredEntries, ...codexEntries]
+  const preferences = config.modelPreferences
+  if (!preferences || Object.keys(preferences).length === 0) return rawEntries
+  const projectedEntries: AgyCatalogServiceEntry[] = []
+  for (const entry of rawEntries) {
+    const pref = preferences[entry.id]
+    if (!pref) {
+      projectedEntries.push(entry)
+      continue
+    }
+    const projected = applyProviderModelPreferences(entry.models, pref, entry.defaultModelId)
+    if (projected.models.length === 0) continue
+    projectedEntries.push({
+      ...entry,
+      models: projected.models,
+      defaultModelId: projected.defaultModelId ?? projected.models[0]!.id,
+    })
+  }
+  return projectedEntries
 }
 
 export function selectInitialAgyActiveProvider(

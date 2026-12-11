@@ -217,7 +217,9 @@ export function installIndependentHostBindings(input: {
         readOnly: (() => {
           const envelope = JSON.parse(payload) as { operation?: unknown }
           if (platformObservation(channel, envelope.operation)) return true
-          if (channel === 'model-services') return envelope.operation === 'read'
+          if (channel === 'model-services') {
+            return envelope.operation === 'read' || envelope.operation === 'preferences-read'
+          }
           if (channel === 'native-catalog') return envelope.operation === 'read'
           if (channel === 'permission-history') return true
           if (channel === 'certified-trust') return true

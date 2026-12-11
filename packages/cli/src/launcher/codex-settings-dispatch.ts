@@ -1,8 +1,10 @@
+import type { CodexModelServicesOperation } from './codex-model-services.js'
+
 /** Shared supplemental settings routing for Desktop and the existing service owner. */
 export async function dispatchCodexSettings(
   authority: {
     execution?(operation: string, input: unknown, metadata?: unknown): Promise<unknown>
-    modelServices?(operation: 'read' | 'save', input: unknown, metadata?: unknown): Promise<unknown>
+    modelServices?(operation: CodexModelServicesOperation, input: unknown, metadata?: unknown): Promise<unknown>
     configuration?(operation: string, input: unknown, metadata?: unknown): Promise<unknown>
   },
   operation: unknown,
@@ -20,6 +22,15 @@ export async function dispatchCodexSettings(
   if (operation === 'model-services:read' || operation === 'model-services:save') {
     return await authority.modelServices?.(operation === 'model-services:read' ? 'read' : 'save', input, metadata)
       ?? { status: 'unavailable', code: 'MODEL_SERVICES_UNAVAILABLE' }
+  }
+  if (operation === 'model-preferences:read' || operation === 'model-preferences:save') {
+    return await authority.modelServices?.(
+      operation === 'model-preferences:read' ? 'preferences-read' : 'preferences-save',
+      input,
+      metadata,
+    ) ?? (operation === 'model-preferences:read'
+      ? { status: 'unavailable', revision: 0, preferences: {} }
+      : { status: 'unavailable' })
   }
   return undefined
 }

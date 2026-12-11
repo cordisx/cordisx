@@ -61,8 +61,12 @@ import {
   wrapExactAdapterWithLocalHistory,
 } from './service-local-history-router.js'
 import { type LocalHistoryDiscoveryOptions, LocalMultiRuntimeHistoryCatalog } from '../local-history/index.js'
-import { parseModelReasoningCapabilities } from '../model-reasoning-capabilities.js'
 import type { SessionRealtimeHub } from '../launcher/session-realtime-hub.js'
+import {
+  loadModelPreferencesMap,
+  projectPlatformModelListResponse,
+  projectProviderCatalogEntries,
+} from '../launcher/model-preferences-store.js'
 import { LocalRuntimeRealtimeAttachments } from './service-codex-realtime.js'
 
 export type { ServicePlatformContinuationAuthority } from './service-codex-platform-continuation.js'
@@ -92,6 +96,8 @@ type Provider = {
     readonly supportsImageInput?: boolean
     readonly supportsFastMode?: boolean
     readonly reasoningCapabilities?: unknown
+    readonly pinned?: boolean
+    readonly favorite?: boolean
   }[]
 }
 type Backend = {
@@ -259,7 +265,9 @@ export function createServiceCodexPlatform(input: {
       )
       || new Set(providers.map(provider => provider.providerId)).size !== providers.length
     ) throw new Error('SERVICE_RUNTIME_UNAVAILABLE')
-    return providers
+    return input.localRuntimeConfigPath
+      ? projectProviderCatalogEntries(providers, await loadModelPreferencesMap(input.localRuntimeConfigPath))
+      : providers
   }
   const connection = async (config: CodexProviderConfig): Promise<CodexAppServerRpc> => {
     const instance = input.backend.instance?.()
@@ -295,29 +303,7 @@ export function createServiceCodexPlatform(input: {
         if (method === 'model/list') {
           const provider = (await catalog(config.id === 'openai')).find(item => item.providerId === config.id)
           if (!provider || !current()) throw new Error('SERVICE_RUNTIME_UNAVAILABLE')
-          return {
-            data: provider.models.map(model => {
-              const reasoning = parseModelReasoningCapabilities(model.reasoningCapabilities)
-              return {
-                id: model.id,
-                model: model.id,
-                displayName: model.label,
-                hidden: false,
-                isDefault: model.id === provider.defaultModelId,
-                ...(typeof model.supportsImageInput !== 'boolean'
-                  ? {}
-                  : { inputModalities: model.supportsImageInput ? ['text', 'image'] : ['text'] }),
-                serviceTiers: model.supportsFastMode === true ? [{ id: 'priority' }] : [],
-                ...(reasoning
-                  ? {
-                    supportedReasoningEfforts: reasoning.efforts.map(reasoningEffort => ({ reasoningEffort })),
-                    ...(reasoning.defaultEffort ? { defaultReasoningEffort: reasoning.defaultEffort } : {}),
-                  }
-                  : {}),
-              }
-            }),
-            nextCursor: null,
-          } as Result
+          return projectPlatformModelListResponse(provider) as Result
         }
         if (!methods.has(method)) throw new Error('SERVICE_RUNTIME_METHOD_UNAVAILABLE')
         const effect = method !== 'thread/read' && method !== 'thread/list'

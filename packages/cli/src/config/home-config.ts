@@ -36,6 +36,8 @@ import {
 } from './home-config-values.js'
 import { parseIconThemePreference, parseManagedProviders } from './home-config-profile-private.js'
 import { type HomeConfigModelServiceProvider, parseModelServiceProvider } from './home-config-model-service.js'
+import { parseHomeConfigModelPreferences } from './home-config-model-preferences.js'
+import type { ModelPreferencesMap } from '../model-service-contracts.js'
 import { type HomeMcpConfig, parseHomeMcpConfig } from './home-config-mcp.js'
 import { type HomeConfigPublisherGrantIssuer, parsePublisherGrantIssuer } from './home-config-issuers.js'
 import { type ChatExecutionDefaults, parseChatExecutionDefaults } from '../chat-execution-settings.js'
@@ -133,6 +135,8 @@ export interface HomeConfig {
   readonly mcp?: HomeMcpConfig
   readonly environmentVariables: readonly HomeConfigEnvironmentVariable[]
   readonly providers: readonly HomeConfigProvider[]
+  readonly modelPreferences?: ModelPreferencesMap
+  readonly modelPreferencesRevision?: number
   readonly plugins: readonly HomeConfigPlugin[]
   readonly permissions: readonly CordisXPersistedPermissionPolicyRecord[]
   readonly publisherGrantIssuers: readonly HomeConfigPublisherGrantIssuer[]
@@ -286,6 +290,8 @@ export function parseHomeConfig(value: unknown): HomeConfig {
     'mcp',
     'environmentVariables',
     'providers',
+    'modelPreferences',
+    'modelPreferencesRevision',
     'plugins',
     'permissions',
     'publisherGrantIssuers',
@@ -364,12 +370,22 @@ export function parseHomeConfig(value: unknown): HomeConfig {
       }
     }
   }
+  const modelPreferences = parseHomeConfigModelPreferences(config.modelPreferences, 'config.modelPreferences')
+  let modelPreferencesRevision: number | undefined
+  if (config.modelPreferencesRevision !== undefined) {
+    if (!Number.isSafeInteger(config.modelPreferencesRevision) || (config.modelPreferencesRevision as number) < 0) {
+      throw new Error('config.modelPreferencesRevision must be a non-negative safe integer')
+    }
+    modelPreferencesRevision = config.modelPreferencesRevision as number
+  }
   return {
     version: 1,
     defaultApp,
     ...(config.mcp === undefined ? {} : { mcp: parseHomeMcpConfig(config.mcp)! }),
     environmentVariables,
     providers,
+    ...(modelPreferences === undefined ? {} : { modelPreferences }),
+    ...(modelPreferencesRevision === undefined ? {} : { modelPreferencesRevision }),
     plugins,
     permissions,
     publisherGrantIssuers,

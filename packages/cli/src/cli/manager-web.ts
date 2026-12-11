@@ -463,6 +463,9 @@ export async function startManagerWeb(owner: ManagerOwner, options: {
         response.end(request.method === 'HEAD' ? undefined : result.body)
         return
       }
+      if (request.method === 'GET' && url.pathname === '/api/model-preferences') {
+        return scopedReply(await scopedRequest({ kind: 'codex', operation: 'model-preferences:read', input: {} }))
+      }
       if (request.method === 'GET' && url.pathname === '/api/state') {
         const [management, services, rendererPlugins] = await Promise.allSettled([
           scopedRequest({ kind: 'query' }),
@@ -883,6 +886,9 @@ export async function startManagerWeb(owner: ManagerOwner, options: {
             action !== 'list' && action !== 'view',
           ),
         )
+      }
+      if (url.pathname === '/api/model-preferences') {
+        return scopedReply(await scopedRequest({ kind: 'codex', operation: 'model-preferences:save', input }, true))
       }
       if (url.pathname === '/api/model-services') {
         const capability = object(await scopedRequest({ kind: 'codex', operation: 'model-services:read', input: {} }))
