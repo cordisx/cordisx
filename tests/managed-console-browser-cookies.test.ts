@@ -87,4 +87,35 @@ describe('managed browser cookie trust boundary', () => {
     expect(forwarded.split('; ')).toHaveLength(3)
     expect(JSON.stringify(cookies)).not.toContain('d'.repeat(24))
   })
+
+  it('keeps the browser session alive while renewing the upstream session cookie and still honors logout', () => {
+    vi.useFakeTimers()
+    const cookies = new ManagedConsoleBrowserCookies({ keepSessionAlive: true })
+    const browserHeaders = cookies.accept([primary + attributes], true, false)
+    expect(browserHeaders).toHaveLength(1)
+    expect(browserHeaders[0]).not.toMatch(/max-age=/iu)
+    expect(browserHeaders[0]).toContain('Partitioned')
+    expect(cookies.needsUpstreamRenewal(primary)).toBe(false)
+
+    vi.advanceTimersByTime(780_000)
+    expect(cookies.needsUpstreamRenewal(primary)).toBe(true)
+    expect(cookies.needsUpstreamRenewal(primary + 'tampered')).toBe(false)
+
+    const renewed = '__Host-console=' + 'e'.repeat(32)
+    expect(cookies.applyUpstreamRenewal([renewed + attributes])).toBe(true)
+    expect(cookies.needsUpstreamRenewal(primary)).toBe(false)
+    expect(JSON.stringify(cookies)).not.toContain('e'.repeat(24))
+
+    vi.advanceTimersByTime(200_000)
+    expect(cookies.forwarded(primary)).toBe(renewed)
+
+    vi.advanceTimersByTime(800_000)
+    expect(cookies.needsUpstreamRenewal(primary)).toBe(true)
+    expect(cookies.forwarded(primary)).toBeUndefined()
+
+    const logout = '__Host-console=; Path=/; Secure; HttpOnly; SameSite=None; Partitioned; Max-Age=0'
+    expect(cookies.accept([logout], false, true)).toEqual([logout])
+    expect(cookies.needsUpstreamRenewal(primary)).toBe(false)
+    expect(cookies.applyUpstreamRenewal([renewed + attributes])).toBe(false)
+  })
 })

@@ -12,6 +12,7 @@ interface GatewayRoute extends RouteInput {
   readonly cookies: ManagedConsoleBrowserCookies
   cleanNavigation?: string
   redemption?: { readonly digest: string; readonly expiresAt: number }
+  renewing?: Promise<boolean>
 }
 
 const REQUEST_HEADERS = [
@@ -119,6 +120,20 @@ async function forward(
   try {
     if (!await route.verify(signal)) return reply(outgoing, 410)
     signal.throwIfAborted()
+    if (!redeeming && route.renew && route.cookies.needsUpstreamRenewal(incoming.headers.cookie)) {
+      if (!route.renewing) {
+        const renew = route.renew
+        const pending = renew(route.signal)
+          .then(headers => Boolean(headers && route.cookies.applyUpstreamRenewal(headers)))
+          .catch(() => false)
+          .finally(() => {
+            if (route.renewing === pending) delete route.renewing
+          })
+        route.renewing = pending
+      }
+      await route.renewing
+      signal.throwIfAborted()
+    }
     const headers = headerProjection(incoming.headers, REQUEST_HEADERS)
     if (requestOrigin === origin) headers.origin = route.upstream
     const cookie = route.cookies.forwarded(incoming.headers.cookie)
@@ -247,6 +262,7 @@ export async function openManagedConsoleBrowserGateway(): Promise<ManagedConsole
           route.cookies.clear()
           delete route.redemption
           delete route.cleanNavigation
+          delete route.renewing
           input.signal.removeEventListener('abort', dispose)
           retired.abort()
         }
@@ -254,7 +270,7 @@ export async function openManagedConsoleBrowserGateway(): Promise<ManagedConsole
           ...input,
           signal: AbortSignal.any([input.signal, retired.signal]),
           upstreamURL,
-          cookies: new ManagedConsoleBrowserCookies(),
+          cookies: new ManagedConsoleBrowserCookies({ keepSessionAlive: input.renew !== undefined }),
           dispose,
         }
         service = input.service

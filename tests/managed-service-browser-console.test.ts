@@ -138,6 +138,36 @@ describe('private managed browser console broker', () => {
     })
     expect(fetch).not.toHaveBeenCalled()
   })
+
+  it('renews an active browser route by minting and redeeming a fresh ticket against the verified entry', async () => {
+    const renewedTicket = 'b'.repeat(32)
+    const renewedCookie = '__Host-console=' + 'c'.repeat(32)
+      + '; Path=/; Secure; HttpOnly; SameSite=None; Partitioned; Max-Age=899'
+    let issuedCount = 0
+    const fetch = vi.fn<typeof globalThis.fetch>(async input => {
+      const url = String(input)
+      if (url === backend + '/private/issue') {
+        issuedCount++
+        return Response.json({ status: 'issued', ticket: issuedCount === 1 ? ticket : renewedTicket })
+      }
+      if (url === webOrigin + declaration.redeemPath + '?ticket=' + renewedTicket) {
+        return new Response(null, {
+          status: 303,
+          headers: { location: '/providers', 'set-cookie': renewedCookie },
+        })
+      }
+      return new Response(null, { status: 404 })
+    })
+    const f = fixture(fetch)
+    const result = await f.broker.read(generation, scope(), f.boundary)
+    expect(result.status).toBe('available')
+    const renew = f.boundary.open.mock.calls[0]?.[0].renew
+    expect(renew).toBeTypeOf('function')
+    await expect(renew!(scope())).resolves.toEqual([renewedCookie])
+
+    f.ownerLifetime.abort()
+    await expect(renew!(scope())).resolves.toBeUndefined()
+  })
 })
 
 function handler(broker: ManagedServiceBrowserConsoleBroker, boundary?: ManagedBrowserConsoleBoundary) {

@@ -6,6 +6,11 @@ interface CookieBinding {
   readonly expiresAt: number
 }
 
+interface UpstreamCookie {
+  readonly pair: string
+  readonly expiresAt: number
+}
+
 interface ParsedCookie {
   readonly name: string
   readonly pair: string
@@ -16,9 +21,19 @@ interface ParsedCookie {
 
 const MAX_SUPPORTING_COOKIES = 16
 const MAX_COOKIE_HEADER_BYTES = 8_192
+const DEFAULT_RENEWAL_MARGIN_MS = 120_000
 
 function digest(value: string) {
   return createHash('sha256').update(value).digest('hex')
+}
+
+function stripExpiryAttributes(header: string): string {
+  const [pair, ...fields] = header.split(';').map(field => field.trim())
+  const kept = fields.filter(field => {
+    const key = field.split('=', 1)[0]!.trim().toLowerCase()
+    return key !== 'max-age' && key !== 'expires'
+  })
+  return [pair, ...kept].join('; ')
 }
 
 function parseCookie(header: string): ParsedCookie | undefined {
@@ -58,25 +73,64 @@ function parseCookie(header: string): ParsedCookie | undefined {
 
 /** Only this route's verified service can issue cookies. Store digests, never credential values. */
 export class ManagedConsoleBrowserCookies {
+  private readonly keepSessionAlive: boolean
   private session: CookieBinding | undefined
+  #upstream: UpstreamCookie | undefined
   private readonly supporting = new Map<string, CookieBinding>()
+
+  constructor(options?: { readonly keepSessionAlive?: boolean }) {
+    this.keepSessionAlive = options?.keepSessionAlive === true
+  }
 
   clear() {
     this.session = undefined
+    this.#upstream = undefined
     this.supporting.clear()
   }
 
-  forwarded(header: string | undefined): string | undefined {
+  private matchBoundSession(header: string | undefined): {
+    readonly primary: string
+    readonly pairs: readonly string[]
+  } | undefined {
     const session = this.session
     if (!header || !session || session.expiresAt <= Date.now()) return undefined
     const pairs = header.split(';').map(pair => pair.trim())
+    const named = pairs.filter(pair => pair.startsWith(session.name + '='))
+    if (named.length !== 1 || digest(named[0]!) !== session.digest) return undefined
+    return { primary: named[0]!, pairs }
+  }
+
+  needsUpstreamRenewal(header: string | undefined, marginMs = DEFAULT_RENEWAL_MARGIN_MS): boolean {
+    if (!this.keepSessionAlive || !this.#upstream || this.#upstream.expiresAt === Infinity) return false
+    if (Date.now() + marginMs < this.#upstream.expiresAt) return false
+    return this.matchBoundSession(header) !== undefined
+  }
+
+  applyUpstreamRenewal(headers: readonly string[]): boolean {
+    const session = this.session
+    if (!this.keepSessionAlive || !session) return false
+    const cookie = headers.length === 1 ? parseCookie(headers[0]!) : undefined
+    if (
+      !cookie || cookie.clearing || cookie.name !== session.name
+      || !/^[A-Za-z0-9_-]{24,128}$/u.test(cookie.value)
+    ) return false
+    this.#upstream = { pair: cookie.pair, expiresAt: cookie.expiresAt }
+    return true
+  }
+
+  forwarded(header: string | undefined): string | undefined {
+    const matched = this.matchBoundSession(header)
+    if (!matched) return undefined
+    let primary = matched.primary
+    if (this.keepSessionAlive) {
+      if (!this.#upstream || this.#upstream.expiresAt <= Date.now()) return undefined
+      primary = this.#upstream.pair
+    }
+    const pairs = matched.pairs
     const matching = (binding: CookieBinding) => {
       const named = pairs.filter(pair => pair.startsWith(binding.name + '='))
       return named.length === 1 && digest(named[0]!) === binding.digest ? named[0] : undefined
     }
-    const primary = matching(session)
-    // Pending authorization state cannot authenticate a request on its own.
-    if (!primary) return undefined
     const allowed = [primary]
     let bytes = primary.length
     for (const [name, binding] of this.supporting) {
@@ -101,6 +155,11 @@ export class ManagedConsoleBrowserCookies {
         || !/^__Host-[A-Za-z0-9_-]{1,80}$/u.test(cookie.name)
         || !/^[A-Za-z0-9_-]{24,128}$/u.test(cookie.value)
       ) throw new Error('Managed console redemption returned invalid cookie material')
+      if (this.keepSessionAlive) {
+        this.session = { name: cookie.name, digest: digest(cookie.pair), expiresAt: Infinity }
+        this.#upstream = { pair: cookie.pair, expiresAt: cookie.expiresAt }
+        return [stripExpiryAttributes(headers[0]!)]
+      }
       this.session = { name: cookie.name, digest: digest(cookie.pair), expiresAt: cookie.expiresAt }
       return [...headers]
     }
