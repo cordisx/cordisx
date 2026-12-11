@@ -27,7 +27,7 @@ export function isServiceRendererSessionManifest(value: unknown, pluginId: strin
   try {
     if (
       !value || typeof value !== 'object' || Array.isArray(value)
-      || ![5, 6, 7, 8, 9, 10, 11, 12, 13, 16].includes(Number((value as { schemaVersion?: unknown }).schemaVersion))
+      || ![5, 6, 7, 8, 9, 10, 11, 12, 13, 16, 17].includes(Number((value as { schemaVersion?: unknown }).schemaVersion))
     ) return false
     const manifest = normalizePluginManifest(value, pluginId)
     if (manifest.schemaVersion === 1 || manifest.services.length !== 0) return false

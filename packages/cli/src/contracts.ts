@@ -27,6 +27,20 @@ export {
   CORDISX_PLUGIN_MANIFEST_SCHEMA_V16,
   type CordisXPluginManifestV16,
 } from './channel-exact-request-permissions.js'
+export {
+  CORDISX_PLUGIN_MANIFEST_SCHEMA_V17,
+  type CordisXPluginManifestV17,
+  type PluginManifestActivationV17,
+  type PluginManifestContentInsetV17,
+  type PluginManifestContributionsV17,
+  type PluginManifestLocalizedStringV17,
+  type PluginManifestManagerNavigationContributionV17,
+  type PluginManifestRouteContributionV17,
+  type PluginManifestRouteOutletV17,
+  type PluginManifestRouteParamScalarV17,
+  type PluginManifestRouteReferenceV17,
+  type PluginRuntimeManifestV17,
+} from './plugin-manifest-contributions-v17.js'
 export * from './control-contracts.js'
 export * from './platform-contracts.js'
 export * from './permission-contracts.js'

@@ -4,6 +4,11 @@ import {
   CORDISX_PLUGIN_MANIFEST_SCHEMA_V16,
   partitionChannelExactManifest,
 } from '../channel-exact-request-permissions.js'
+import {
+  CORDISX_PLUGIN_MANIFEST_SCHEMA_V17,
+  partitionManifestV17,
+  type PluginRuntimeManifestV17,
+} from '../plugin-manifest-contributions-v17.js'
 import { validateStartupDeclaration } from '../startup-declaration-validation.js'
 import {
   CORDISX_PLUGIN_MANIFEST_SCHEMA_V12,
@@ -210,9 +215,13 @@ export function normalizeLatestRuntimeManifest(
   | PluginRuntimeManifestV14
   | PluginRuntimeManifestV15
   | PluginRuntimeManifestV16
+  | PluginRuntimeManifestV17
   | undefined
 {
   const candidate = value as { readonly $schema?: unknown; readonly schemaVersion?: unknown }
+  if (candidate.$schema === CORDISX_PLUGIN_MANIFEST_SCHEMA_V17 || candidate.schemaVersion === 17) {
+    return normalizePluginManifestV17(value, expectedId)
+  }
   if (candidate.$schema === CORDISX_PLUGIN_MANIFEST_SCHEMA_V16 || candidate.schemaVersion === 16) {
     return normalizePluginManifestV16(value, expectedId)
   }
@@ -248,6 +257,22 @@ export function normalizePluginManifestV16(value: unknown, expectedId: string): 
     schemaVersion: 16,
     capabilities: Object.freeze([...ordinary.capabilities, ...exact]),
     ...(startup === undefined ? {} : { startup }),
+  })
+}
+
+export function normalizePluginManifestV17(value: unknown, expectedId: string): PluginRuntimeManifestV17 {
+  const { contributions } = partitionManifestV17(value)
+  const { contributions: _ignored, ...rest } = value as Record<string, unknown>
+  const normalizedV16 = normalizePluginManifestV16({
+    ...rest,
+    $schema: CORDISX_PLUGIN_MANIFEST_SCHEMA_V16,
+    schemaVersion: 16,
+  }, expectedId)
+  return Object.freeze({
+    ...normalizedV16,
+    $schema: CORDISX_PLUGIN_MANIFEST_SCHEMA_V17,
+    schemaVersion: 17,
+    ...(contributions === undefined ? {} : { contributions }),
   })
 }
 

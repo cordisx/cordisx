@@ -1,4 +1,5 @@
 import type { PluginRuntimeManifestV16 } from '@cordisx/protocol/plugin-manifest/v16'
+import type { PluginRuntimeManifestV17 } from '../plugin-manifest-contributions-v17.js'
 import type { PluginRuntimeManifestV15 } from '@cordisx/protocol/plugin-manifest/v15'
 import type { CordisXPluginManifestV11 } from '../usage-permissions.js'
 import type { CordisXPluginManifestV12, CordisXPluginManifestV13 } from '../runtime-exact-request-permissions.js'
@@ -37,6 +38,7 @@ export interface StagedPluginPackage {
       | CordisXPluginManifestV12
       | CordisXPluginManifestV13
       | PluginRuntimeManifestV16
+      | PluginRuntimeManifestV17
       | PluginRuntimeManifestV14
       | PluginRuntimeManifestV15
   }

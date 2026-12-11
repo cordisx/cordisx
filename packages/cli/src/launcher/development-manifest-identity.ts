@@ -1,4 +1,8 @@
 import { CORDISX_PLUGIN_MANIFEST_SCHEMA_V16 as PLUGIN_RUNTIME_MANIFEST_SCHEMA_V16 } from '../channel-exact-request-permissions.js'
+import {
+  CORDISX_PLUGIN_MANIFEST_SCHEMA_V17 as PLUGIN_RUNTIME_MANIFEST_SCHEMA_V17,
+  PLUGIN_PACKAGE_SCHEMA_V17,
+} from '../plugin-manifest-contributions-v17.js'
 import { PLUGIN_PACKAGE_SCHEMA_V16 } from './packages/manifest.js'
 import { CORDISX_PLUGIN_MANIFEST_SCHEMA_V15 as PLUGIN_RUNTIME_MANIFEST_SCHEMA_V15 } from './latest-runtime-manifest.js'
 import { PLUGIN_PACKAGE_SCHEMA_V15 } from './packages/manifest.js'
@@ -56,6 +60,8 @@ export function declaredRuntimeManifestSchema(manifest: Record<string, unknown>)
     ? PLUGIN_RUNTIME_MANIFEST_SCHEMA_V15
     : manifest.$schema === PLUGIN_PACKAGE_SCHEMA_V16 && manifest.schemaVersion === 16
     ? PLUGIN_RUNTIME_MANIFEST_SCHEMA_V16
+    : manifest.$schema === PLUGIN_PACKAGE_SCHEMA_V17 && manifest.schemaVersion === 17
+    ? PLUGIN_RUNTIME_MANIFEST_SCHEMA_V17
     : undefined
 }
 

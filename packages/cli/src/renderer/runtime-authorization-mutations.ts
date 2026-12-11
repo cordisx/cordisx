@@ -504,7 +504,7 @@ export const createRuntimeCandidateController = (
       || controller.manifest.schemaVersion === 8 || controller.manifest.schemaVersion === 9
       || (controller.manifest.schemaVersion === 10 || controller.manifest.schemaVersion === 11
         || controller.manifest.schemaVersion === 12 || controller.manifest.schemaVersion === 13
-        || controller.manifest.schemaVersion === 16))
+        || controller.manifest.schemaVersion === 16 || controller.manifest.schemaVersion === 17))
     && controller.manifest.services.length > 0
   ) {
     throw new Error('local development phase 1 is renderer-only; manifest services are unavailable')

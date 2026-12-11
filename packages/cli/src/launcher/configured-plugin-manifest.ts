@@ -19,7 +19,7 @@ export async function configuredPluginManifest(plugin: CordisXConfigPlugin): Pro
       const schema = declared.runtimeManifest?.schema
       // Legacy source-only compositions retain their existing admission path.
       // They cannot supply an owned-service association from unvalidated metadata.
-      if (typeof schema !== 'string' || !/\/plugin-manifest\.v(?:12|13|14|15|16)\.schema\.json$/u.test(schema)) {
+      if (typeof schema !== 'string' || !/\/plugin-manifest\.v(?:12|13|14|15|16|17)\.schema\.json$/u.test(schema)) {
         return plugin
       }
       if (typeof declared.entry !== 'string') throw new Error('Configured package entry is invalid')

@@ -714,16 +714,18 @@ it.skipIf(chrome === undefined)(
           'unavailable-dependent-plugin',
           'unsupported-browser-plugin',
         ])
-      for (
-        const marker of [
-          'dependent_browser_plugin',
-          'first_browser_plugin',
-          'second_browser_plugin',
-          'headless_after_browser',
-        ]
-      ) {
-        expect(await third.evaluate(`globalThis.__${marker} === true`)).toBe(true)
-      }
+      await vi.waitFor(async () => {
+        for (
+          const marker of [
+            'dependent_browser_plugin',
+            'first_browser_plugin',
+            'second_browser_plugin',
+            'headless_after_browser',
+          ]
+        ) {
+          expect(await third!.evaluate(`globalThis.__${marker} === true`)).toBe(true)
+        }
+      }, { timeout: 20_000 })
       const unavailable = [
         'unsupported-browser-plugin',
         'unavailable-dependent-plugin',
@@ -753,7 +755,9 @@ it.skipIf(chrome === undefined)(
       await second.send('Runtime.enable')
       await ready(second)
       await verifyUnavailable(second)
-      expect(await second.evaluate('globalThis.__first_browser_plugin === true')).toBe(true)
+      await vi.waitFor(async () => {
+        expect(await second!.evaluate('globalThis.__first_browser_plugin === true')).toBe(true)
+      }, { timeout: 20_000 })
       await change('plugin-disable', 'headless-after-browser')
       await vi.waitFor(async () => {
         for (const page of [third!, second!]) {

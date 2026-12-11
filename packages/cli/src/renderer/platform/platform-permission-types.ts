@@ -1,6 +1,7 @@
 import type { CordisXPluginManifestV11 } from '../../usage-permissions.js'
 import type { CordisXPluginManifestV16 } from '../../channel-exact-request-permissions.js'
 import { isChannelExactRequestDeclaration } from '../../channel-exact-request-permissions.js'
+import type { CordisXPluginManifestV17 } from '../../plugin-manifest-contributions-v17.js'
 import type { PluginManifestChannelExactCapabilityNameV16 } from '@cordisx/protocol/plugin-manifest/v16'
 import type { CordisXPluginManifestV12, CordisXPluginManifestV13 } from '../../runtime-exact-request-permissions.js'
 import type { AgentTaskScopeSource } from '../agent-task-permission-scope.js'
@@ -123,6 +124,7 @@ export interface Registration {
     | CordisXPluginManifestV12
     | CordisXPluginManifestV13
     | CordisXPluginManifestV16
+    | CordisXPluginManifestV17
   readonly declarations: ReadonlyMap<CordisXPlatformCapability, CordisXCapabilityDeclaration>
   readonly declarationsV2: ReadonlyMap<CordisXPermissionCapabilityV2, CordisXCapabilityDeclarationV2>
   readonly declarationsV4: ReadonlyMap<'ui.host-dom.read' | 'ui.host-dom.modify', CordisXCapabilityDeclarationV4>
@@ -169,14 +171,15 @@ export function manifestDeclarationsV2(
     | CordisXPluginManifestV11
     | CordisXPluginManifestV12
     | CordisXPluginManifestV13
-    | CordisXPluginManifestV16,
+    | CordisXPluginManifestV16
+    | CordisXPluginManifestV17,
 ): readonly CordisXCapabilityDeclarationV2[] {
   if (manifest.schemaVersion === 4) return manifest.capabilities
   if (
     manifest.schemaVersion === 5 || manifest.schemaVersion === 6 || manifest.schemaVersion === 7
     || manifest.schemaVersion === 8 || manifest.schemaVersion === 9
     || (manifest.schemaVersion === 10 || manifest.schemaVersion === 11 || manifest.schemaVersion === 12
-      || manifest.schemaVersion === 13 || manifest.schemaVersion === 16)
+      || manifest.schemaVersion === 13 || manifest.schemaVersion === 16 || manifest.schemaVersion === 17)
   ) {
     return manifest.capabilities.filter(item => (
       !isHostDomPermissionCapability(item.name) && !isAgentRuntimePermission(item.name)
@@ -207,12 +210,13 @@ export function manifestHostDomDeclarationsV4(
     | CordisXPluginManifestV11
     | CordisXPluginManifestV12
     | CordisXPluginManifestV13
-    | CordisXPluginManifestV16,
+    | CordisXPluginManifestV16
+    | CordisXPluginManifestV17,
 ): readonly CordisXCapabilityDeclarationV4[] {
   return manifest.schemaVersion === 5 || manifest.schemaVersion === 6 || manifest.schemaVersion === 7
       || manifest.schemaVersion === 8 || manifest.schemaVersion === 9
       || (manifest.schemaVersion === 10 || manifest.schemaVersion === 11 || manifest.schemaVersion === 12
-        || manifest.schemaVersion === 13 || manifest.schemaVersion === 16)
+        || manifest.schemaVersion === 13 || manifest.schemaVersion === 16 || manifest.schemaVersion === 17)
     ? manifest.capabilities.filter(item =>
       isHostDomPermissionCapability(item.name)
     ) as readonly CordisXCapabilityDeclarationV4[]
@@ -238,12 +242,13 @@ function permissionPlanDeclarations(
     | CordisXPluginManifestV11
     | CordisXPluginManifestV12
     | CordisXPluginManifestV13
-    | CordisXPluginManifestV16,
+    | CordisXPluginManifestV16
+    | CordisXPluginManifestV17,
 ): readonly CordisXCapabilityDeclarationV4[] {
   return (manifest.schemaVersion === 5 || manifest.schemaVersion === 6 || manifest.schemaVersion === 7
       || manifest.schemaVersion === 8 || manifest.schemaVersion === 9
       || (manifest.schemaVersion === 10 || manifest.schemaVersion === 11 || manifest.schemaVersion === 12
-        || manifest.schemaVersion === 13 || manifest.schemaVersion === 16)
+        || manifest.schemaVersion === 13 || manifest.schemaVersion === 16 || manifest.schemaVersion === 17)
     ? manifest.capabilities.filter(item =>
       !isAgentRuntimePermission(item.name)
       && item.name !== 'usage.read' && item.name !== 'ui.extension-points.interact'

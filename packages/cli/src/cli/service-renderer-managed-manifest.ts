@@ -1,4 +1,5 @@
 import { CORDISX_PLUGIN_MANIFEST_SCHEMA_V16 } from '../channel-exact-request-permissions.js'
+import { CORDISX_PLUGIN_MANIFEST_SCHEMA_V17 } from '../plugin-manifest-contributions-v17.js'
 import {
   CORDISX_PLUGIN_MANIFEST_SCHEMA_V14,
   CORDISX_PLUGIN_MANIFEST_SCHEMA_V15,
@@ -17,6 +18,7 @@ export function isServiceRendererManagedManifest(value: unknown, pluginId: strin
   const supportedVersion = manifest.schemaVersion === 14 && manifest.$schema === CORDISX_PLUGIN_MANIFEST_SCHEMA_V14
     || manifest.schemaVersion === 15 && manifest.$schema === CORDISX_PLUGIN_MANIFEST_SCHEMA_V15
     || manifest.schemaVersion === 16 && manifest.$schema === CORDISX_PLUGIN_MANIFEST_SCHEMA_V16
+    || manifest.schemaVersion === 17 && manifest.$schema === CORDISX_PLUGIN_MANIFEST_SCHEMA_V17
   if (
     !supportedVersion || manifest.id !== pluginId || !Array.isArray(manifest.services)
     || !Array.isArray(manifest.capabilities)

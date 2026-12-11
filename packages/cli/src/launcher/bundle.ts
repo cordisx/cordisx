@@ -211,10 +211,13 @@ async function assertStandaloneOwner(
         || options.permission.bridgeToken !== STANDALONE_PERMISSION_BINDING_MARKER
       ) throw new Error('Standalone Manager unavailable permission projection is invalid')
       const manifest = normalizePluginManifest(plugin.standalonePermissionManifest, plugin.id)
-      if (manifest.schemaVersion !== 4 && manifest.schemaVersion !== 16 || manifest.services.length !== 0) {
+      if (
+        (manifest.schemaVersion !== 4 && manifest.schemaVersion !== 16 && manifest.schemaVersion !== 17)
+        || manifest.services.length !== 0
+      ) {
         throw new Error('Standalone Manager unavailable permission projection is invalid')
       }
-      if (manifest.schemaVersion === 16) {
+      if (manifest.schemaVersion === 16 || manifest.schemaVersion === 17) {
         // Policy-only Agent declarations may name an owner-checked Session route but cannot execute a graph.
         if (
           manifest.capabilities.some(item =>
@@ -523,8 +526,11 @@ export async function buildRendererCompositionSource(
       const graphModule = index !== undefined && !isolatedWorker && sourceOptions.omitPluginModules !== true
         ? plugin.runtimeGraph
         : undefined
+      const lazyGraphLoader = attachedStandalone && graphModule !== undefined && graphModule.stageSource !== undefined
       const moduleField = graphModule !== undefined
-        ? `, module: __cordisxPluginGraphModules[${index}]`
+        ? lazyGraphLoader
+          ? `, loadModule: () => (${graphModule.loadSource})`
+          : `, module: __cordisxPluginGraphModules[${index}]`
         : index === undefined || isolatedWorker || sourceOptions.omitPluginModules === true
         ? ''
         : `, moduleFactory: (console) => { ${pluginBundles[index]!.source}\nreturn __cordisxPluginModule }`
@@ -760,6 +766,8 @@ export async function buildRendererCompositionSource(
       ? []
       : [plugin.runtimeGraph]
   )
+  const allStandaloneLazyGraphs = attachedStandalone && runtimeGraphs.length > 0
+    && runtimeGraphs.every(graph => graph.stageSource !== undefined)
   const graphLoads = enabled.map(plugin =>
     plugin.runtimeGraph === undefined || usesIsolatedWorker(plugin)
       ? 'Promise.resolve(undefined)'
@@ -767,6 +775,8 @@ export async function buildRendererCompositionSource(
   )
   const graphLoadSource = runtimeGraphs.length === 0
     ? 'const __cordisxPluginGraphModules = []'
+    : allStandaloneLazyGraphs
+    ? runtimeGraphs.map(graph => `${graph.stageSource};`).join('\n')
     : `const __cordisxPluginGraphModules = await Promise.all([${graphLoads.join(',')}])`
   const graphPublishSource = runtimeGraphs.map(graph => `${graph.publishSource};`).join('\n')
   const graphRetireSource = runtimeGraphs.map(graph => `try { ${graph.retireSource}; } catch {}`).join('\n')

@@ -1,5 +1,6 @@
 import { CORDISX_PLUGIN_MANIFEST_SCHEMA_V1 } from '../platform-contracts.js'
 import { CORDISX_PLUGIN_MANIFEST_SCHEMA_V16 } from '../channel-exact-request-permissions.js'
+import { CORDISX_PLUGIN_MANIFEST_SCHEMA_V17 } from '../plugin-manifest-contributions-v17.js'
 import type { ManagedServiceUICapabilityMutation, PluginRuntimeMutation } from '../launcher/plugin-lifecycle-model.js'
 import { usesIsolatedWorker } from '../launcher/plugin-lifecycle-model.js'
 import { attachmentEqual, type RendererAttachmentIdentity } from '../launcher/renderer-lifecycle-peer.js'
@@ -197,6 +198,7 @@ async function inspectRendererPackage(
   const managedVersion = manifest.$schema === CORDISX_PLUGIN_MANIFEST_SCHEMA_V14 && manifest.schemaVersion === 14
     || manifest.$schema === CORDISX_PLUGIN_MANIFEST_SCHEMA_V15 && manifest.schemaVersion === 15
     || manifest.$schema === CORDISX_PLUGIN_MANIFEST_SCHEMA_V16 && manifest.schemaVersion === 16
+    || manifest.$schema === CORDISX_PLUGIN_MANIFEST_SCHEMA_V17 && manifest.schemaVersion === 17
   const managed = allowReadOnlyManaged && managedVersion && isServiceRendererManagedManifest(manifest, item.id)
     && staged.serviceModules.length === manifest.services.length
     && manifest.services.every(service =>

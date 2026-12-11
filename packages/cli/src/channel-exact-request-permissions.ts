@@ -92,7 +92,7 @@ export function normalizeChannelExactManifestV16(value: unknown, expectedId: str
 }
 
 export function channelExactCapabilities(
-  manifest: CordisXPluginManifestV16,
+  manifest: Pick<CordisXPluginManifestV16, 'capabilities'>,
 ): ReadonlySet<PluginManifestChannelExactCapabilityNameV16> {
   return new Set(manifest.capabilities.filter(isChannelExactRequestDeclaration).map(item => item.name))
 }

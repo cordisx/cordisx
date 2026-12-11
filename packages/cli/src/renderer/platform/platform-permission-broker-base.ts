@@ -1,6 +1,7 @@
 import type { CordisXPluginManifestV11 } from '../../usage-permissions.js'
 import type { HostCertifiedArtifactReferenceV1 } from '../../certified-policy-v8.js'
 import { channelExactCapabilities, type CordisXPluginManifestV16 } from '../../channel-exact-request-permissions.js'
+import type { CordisXPluginManifestV17 } from '../../plugin-manifest-contributions-v17.js'
 import type { CordisXPluginManifestV12, CordisXPluginManifestV13 } from '../../runtime-exact-request-permissions.js'
 import { runtimeExactCapabilities } from '../../runtime-exact-request-permissions.js'
 import type { CordisXPluginManifestV10 } from '../../extension-point-interaction-permissions.js'
@@ -309,7 +310,8 @@ export abstract class PlatformPermissionBrokerBase {
       | CordisXPluginManifestV11
       | CordisXPluginManifestV12
       | CordisXPluginManifestV13
-      | CordisXPluginManifestV16,
+      | CordisXPluginManifestV16
+      | CordisXPluginManifestV17,
     generation: PluginGenerationEffectIdentity = Object.freeze({ pluginId: identity.id }),
     candidateView?: PluginGenerationView,
     artifact?: PermissionArtifactBindingV3,
@@ -320,7 +322,7 @@ export abstract class PlatformPermissionBrokerBase {
       manifest.schemaVersion === 4 || manifest.schemaVersion === 5 || manifest.schemaVersion === 6
         || manifest.schemaVersion === 7 || manifest.schemaVersion === 8 || manifest.schemaVersion === 9
         || (manifest.schemaVersion === 10 || manifest.schemaVersion === 11 || manifest.schemaVersion === 12
-          || manifest.schemaVersion === 13 || manifest.schemaVersion === 16)
+          || manifest.schemaVersion === 13 || manifest.schemaVersion === 16 || manifest.schemaVersion === 17)
         ? manifest.capabilities.flatMap(item => (
           (CORDISX_PLATFORM_CAPABILITIES as readonly string[]).includes(item.name)
             && !('runtime' in item.scope)
@@ -391,8 +393,11 @@ export abstract class PlatformPermissionBrokerBase {
       declarations,
       declarationsV2,
       declarationsV4,
-      channelExactCapabilities: manifest.schemaVersion === 16 ? channelExactCapabilities(manifest) : new Set(),
+      channelExactCapabilities: manifest.schemaVersion === 16 || manifest.schemaVersion === 17
+        ? channelExactCapabilities(manifest)
+        : new Set(),
       runtimeExactCapabilities: manifest.schemaVersion === 13 || manifest.schemaVersion === 16
+          || manifest.schemaVersion === 17
         ? runtimeExactCapabilities(manifest)
         : new Set(),
       generation,

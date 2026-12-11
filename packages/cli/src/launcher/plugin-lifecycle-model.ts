@@ -1,4 +1,5 @@
 import type { PluginRuntimeManifestV16 } from '@cordisx/protocol/plugin-manifest/v16'
+import type { PluginRuntimeManifestV17 } from '../plugin-manifest-contributions-v17.js'
 import { isChannelExactRequestDeclaration } from '../channel-exact-request-permissions.js'
 import type { PluginRuntimeManifestV15 } from '@cordisx/protocol/plugin-manifest/v15'
 import type { CordisXPluginManifestV11 } from '../usage-permissions.js'
@@ -146,6 +147,7 @@ export interface PluginRuntimeMutation {
       | CordisXPluginManifestV12
       | CordisXPluginManifestV13
       | PluginRuntimeManifestV16
+      | PluginRuntimeManifestV17
       | PluginRuntimeManifestV14
       | PluginRuntimeManifestV15
     readonly development: CordisXLocalDevelopmentSnapshot
@@ -558,7 +560,7 @@ export function authorizationPlanV4(
 }
 
 export function isPermissionReviewV4ManifestVersion(schemaVersion: number): boolean {
-  return schemaVersion >= 5 && schemaVersion <= 16
+  return schemaVersion >= 5 && schemaVersion <= 17
 }
 
 export function isLegacyPermissionDeclarationV4(

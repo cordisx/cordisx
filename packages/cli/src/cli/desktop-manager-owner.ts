@@ -297,7 +297,8 @@ export async function createDesktopManagerOwnerIfEligible(
       if (
         (!inspected.supported || staged.manifest.runtimeManifest.capabilities.length > 0
           || staged.manifest.runtimeManifest.schemaVersion === 15
-          || staged.manifest.runtimeManifest.schemaVersion === 16)
+          || staged.manifest.runtimeManifest.schemaVersion === 16
+          || staged.manifest.runtimeManifest.schemaVersion === 17)
         && process.platform !== 'darwin' && process.platform !== 'linux'
       ) return undefined
     }

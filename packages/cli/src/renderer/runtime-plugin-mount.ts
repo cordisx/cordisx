@@ -249,7 +249,42 @@ import {
   manifestUsesTransientCanvas,
   PluginController,
   pluginFromModule,
+  pluginInject,
 } from './runtime-shared.js'
+
+const AGENT_ADMISSION_INJECT_NAMES = [
+  'agentAdmission',
+  'agentAdmissionOrigins',
+  'agentAdmissionReservations',
+  'agentAdmissionBootstrapTargets',
+  'agentAdmissionBootstrapReservations',
+  'agentAdmissionBootstrapRoomTargets',
+  'agentAdmissionBootstrapRoomReservations',
+  'agentAdmissionBootstrapRouteDeclarations',
+  'agentAdmissionBootstrapRouteReservations',
+  'agentPageAdmissionTargets',
+  'agentPageAdmissionReservations',
+  'agentPageAdmissionRouteDeclarations',
+  'agentPageAdmissionRouteReservations',
+  'agentPageFreshRoomNavigation',
+] as const
+
+const AGENT_ADMISSION_FIBER_BINDINGS = [
+  ['agentAdmissionReservationFiber', CordisXAgentAdmissionReservationService],
+  ['agentAdmissionTargetOriginFiber', CordisXAgentAdmissionTargetOriginService],
+  ['agentAdmissionTargetReservationFiber', CordisXAgentAdmissionTargetReservationService],
+  ['agentAdmissionBootstrapTargetFiber', CordisXAgentAdmissionBootstrapTargetService],
+  ['agentAdmissionBootstrapReservationFiber', CordisXAgentAdmissionBootstrapReservationService],
+  ['agentAdmissionBootstrapRoomTargetFiber', CordisXAgentAdmissionBootstrapRoomTargetService],
+  ['agentAdmissionBootstrapRoomReservationFiber', CordisXAgentAdmissionBootstrapRoomReservationService],
+  ['agentAdmissionBootstrapRouteDeclarationFiber', CordisXAgentAdmissionBootstrapRouteDeclarationService],
+  ['agentAdmissionBootstrapRouteReservationFiber', CordisXAgentAdmissionBootstrapRouteReservationService],
+  ['agentPageAdmissionTargetFiber', CordisXAgentPageAdmissionTargetService],
+  ['agentPageAdmissionReservationFiber', CordisXAgentPageAdmissionReservationService],
+  ['agentPageAdmissionRouteDeclarationFiber', CordisXAgentPageAdmissionRouteDeclarationService],
+  ['agentPageAdmissionRouteReservationFiber', CordisXAgentPageAdmissionRouteReservationService],
+  ['agentPageFreshRoomNavigationFiber', CordisXAgentPageFreshRoomNavigationService],
+] as const
 
 export const createRuntimeMountPlugin = async (
   runtimeScope: RuntimeClosureScope,
@@ -258,16 +293,50 @@ export const createRuntimeMountPlugin = async (
 ): Promise<void> => {
   signal?.throwIfAborted()
   runtimeScope.renewPrincipal()!(controller)
-  const module = controller.item.module
+  let module = controller.item.module
   const isolatedArtifactSource = controller.item.isolatedArtifactSource
-  if (module === undefined && isolatedArtifactSource === undefined) {
+  const hasLazyLoader = typeof controller.item.loadModule === 'function'
+  if (module === undefined && isolatedArtifactSource === undefined && !hasLazyLoader) {
     throw new Error(`plugin ${controller.item.id} is not bundled because it is disabled in configuration`)
   }
   const blockedReason = runtimeScope.requiredBlockReason()!(controller)
   if (blockedReason !== undefined) {
     controller.status = 'permission-blocked'
     controller.blockedReason = blockedReason
+    controller.activationState = 'activated'
     return
+  }
+  if (module === undefined && isolatedArtifactSource === undefined && hasLazyLoader) {
+    try {
+      const loaded = await controller.item.loadModule!()
+      signal?.throwIfAborted()
+      if (runtimeScope.disposed || !controller.principalLive || !runtimeScope.controllers()!.includes(controller)) {
+        return
+      }
+      if (loaded === null || typeof loaded !== 'object') {
+        throw new Error(`plugin ${controller.item.id} lazy graph module is invalid`)
+      }
+      module = loaded
+      controller.item = { ...controller.item, module: loaded }
+      runtimeScope.configuration()!.unregister(controller.item.id, runtimeScope.moduleGenerationOf()!(controller))
+      runtimeScope.registerController()!(controller, false)
+    } catch (error) {
+      signal?.throwIfAborted()
+      if (runtimeScope.disposed || !controller.principalLive || !runtimeScope.controllers()!.includes(controller)) {
+        return
+      }
+      controller.status = 'failed'
+      controller.error = errorMessage(error)
+      controller.activationState = 'activated'
+      runtimeScope.pluginConsole()!.diagnostic(
+        controller.principal,
+        'plugin.activation',
+        'Lazy plugin graph load failed',
+        error,
+      )
+      runtimeScope.retirePrincipal()!(controller, 'Plugin disposed after lazy graph load failure')
+      throw new PluginActivationFailure(error)
+    }
   }
   if (isolatedArtifactSource !== undefined) {
     if (runtimeScope.hostDomWorkerEnvironment === undefined) {
@@ -353,6 +422,7 @@ export const createRuntimeMountPlugin = async (
       await boundary.ready
       signal?.throwIfAborted()
       controller.status = 'active'
+      controller.activationState = 'activated'
       delete controller.error
       delete controller.blockedReason
       runtimeScope.pluginConsole()!.lifecycle(
@@ -673,6 +743,9 @@ export const createRuntimeMountPlugin = async (
       tools.dispose()
       unregisterNativeSessionOwner()
     }
+    const injected = new Set(pluginInject(module))
+    const needsAgentAdmission = controller.manifest.capabilities.some(item => isAgentRuntimePermission(item.name))
+      || AGENT_ADMISSION_INJECT_NAMES.some(name => injected.has(name))
     controller.entityRegistryFiber = pluginContext.plugin(CordisXEntityRegistryServiceV1, {
       ...(runtimeScope.desktopAgentSessionTransport()?.executionProjects === undefined
         ? {}
@@ -684,15 +757,36 @@ export const createRuntimeMountPlugin = async (
       pluginGeneration: entityPrincipal?.pluginGeneration ?? owner.generation,
       active: () => controller.principalLive,
     })
+    controller.sessionRegistryFiber = pluginContext.plugin(
+      CordisXSessionRegistryServiceV1,
+      runtimeScope.agentSessionRuntime,
+    )
+    controller.agentSessionDetailReferenceFiber = pluginContext.plugin(
+      CordisXAgentSessionDetailReferenceService,
+      runtimeScope.agentSessionRuntime,
+    )
+    controller.agentDetailNavigationFiber = pluginContext.plugin(
+      CordisXAgentDetailNavigationService,
+      runtimeScope.agentSessionRuntime,
+    )
+    controller.approvalServiceFiber = pluginContext.plugin(CordisXApprovalServiceV1, runtimeScope.agentSessionRuntime)
+    const parallelFibers: Fiber[] = [
+      controller.sessionRegistryFiber,
+      controller.agentSessionDetailReferenceFiber,
+      controller.agentDetailNavigationFiber,
+      controller.approvalServiceFiber,
+    ]
+    if (needsAgentAdmission) {
+      for (const [fiberKey, ServiceClass] of AGENT_ADMISSION_FIBER_BINDINGS) {
+        const fiber = pluginContext.plugin(ServiceClass, runtimeScope.agentSessionRuntime)
+        controller[fiberKey] = fiber
+        parallelFibers.push(fiber)
+      }
+    }
     await controller.entityRegistryFiber
     const entityRegistry = (pluginContext as unknown as {
       readonly entities: EntityRegistry
     }).entities
-    controller.agentRegistryFiber = pluginContext.plugin(CordisXAgentRegistryServiceV1, {
-      runtime: runtimeScope.agentSessionRuntime,
-      entities: entityRegistry,
-    })
-    await controller.agentRegistryFiber
     installAgentTasks(pluginContext, {
       ...(runtimeScope.desktopAgentSessionTransport()?.executionProjects === undefined
         ? {}
@@ -702,93 +796,11 @@ export const createRuntimeMountPlugin = async (
       tools,
       active: () => controller.principalLive,
     })
-    controller.sessionRegistryFiber = pluginContext.plugin(
-      CordisXSessionRegistryServiceV1,
-      runtimeScope.agentSessionRuntime,
-    )
-    await controller.sessionRegistryFiber
-    controller.agentSessionDetailReferenceFiber = pluginContext.plugin(
-      CordisXAgentSessionDetailReferenceService,
-      runtimeScope.agentSessionRuntime,
-    )
-    await controller.agentSessionDetailReferenceFiber
-    controller.agentDetailNavigationFiber = pluginContext.plugin(
-      CordisXAgentDetailNavigationService,
-      runtimeScope.agentSessionRuntime,
-    )
-    await controller.agentDetailNavigationFiber
-    controller.approvalServiceFiber = pluginContext.plugin(CordisXApprovalServiceV1, runtimeScope.agentSessionRuntime)
-    await controller.approvalServiceFiber
-    controller.agentAdmissionReservationFiber = pluginContext.plugin(
-      CordisXAgentAdmissionReservationService,
-      runtimeScope.agentSessionRuntime,
-    )
-    await controller.agentAdmissionReservationFiber
-    controller.agentAdmissionTargetOriginFiber = pluginContext.plugin(
-      CordisXAgentAdmissionTargetOriginService,
-      runtimeScope.agentSessionRuntime,
-    )
-    await controller.agentAdmissionTargetOriginFiber
-    controller.agentAdmissionTargetReservationFiber = pluginContext.plugin(
-      CordisXAgentAdmissionTargetReservationService,
-      runtimeScope.agentSessionRuntime,
-    )
-    await controller.agentAdmissionTargetReservationFiber
-    controller.agentAdmissionBootstrapTargetFiber = pluginContext.plugin(
-      CordisXAgentAdmissionBootstrapTargetService,
-      runtimeScope.agentSessionRuntime,
-    )
-    await controller.agentAdmissionBootstrapTargetFiber
-    controller.agentAdmissionBootstrapReservationFiber = pluginContext.plugin(
-      CordisXAgentAdmissionBootstrapReservationService,
-      runtimeScope.agentSessionRuntime,
-    )
-    await controller.agentAdmissionBootstrapReservationFiber
-    controller.agentAdmissionBootstrapRoomTargetFiber = pluginContext.plugin(
-      CordisXAgentAdmissionBootstrapRoomTargetService,
-      runtimeScope.agentSessionRuntime,
-    )
-    await controller.agentAdmissionBootstrapRoomTargetFiber
-    controller.agentAdmissionBootstrapRoomReservationFiber = pluginContext.plugin(
-      CordisXAgentAdmissionBootstrapRoomReservationService,
-      runtimeScope.agentSessionRuntime,
-    )
-    await controller.agentAdmissionBootstrapRoomReservationFiber
-    controller.agentAdmissionBootstrapRouteDeclarationFiber = pluginContext.plugin(
-      CordisXAgentAdmissionBootstrapRouteDeclarationService,
-      runtimeScope.agentSessionRuntime,
-    )
-    await controller.agentAdmissionBootstrapRouteDeclarationFiber
-    controller.agentAdmissionBootstrapRouteReservationFiber = pluginContext.plugin(
-      CordisXAgentAdmissionBootstrapRouteReservationService,
-      runtimeScope.agentSessionRuntime,
-    )
-    await controller.agentAdmissionBootstrapRouteReservationFiber
-    controller.agentPageAdmissionTargetFiber = pluginContext.plugin(
-      CordisXAgentPageAdmissionTargetService,
-      runtimeScope.agentSessionRuntime,
-    )
-    await controller.agentPageAdmissionTargetFiber
-    controller.agentPageAdmissionReservationFiber = pluginContext.plugin(
-      CordisXAgentPageAdmissionReservationService,
-      runtimeScope.agentSessionRuntime,
-    )
-    await controller.agentPageAdmissionReservationFiber
-    controller.agentPageAdmissionRouteDeclarationFiber = pluginContext.plugin(
-      CordisXAgentPageAdmissionRouteDeclarationService,
-      runtimeScope.agentSessionRuntime,
-    )
-    await controller.agentPageAdmissionRouteDeclarationFiber
-    controller.agentPageAdmissionRouteReservationFiber = pluginContext.plugin(
-      CordisXAgentPageAdmissionRouteReservationService,
-      runtimeScope.agentSessionRuntime,
-    )
-    await controller.agentPageAdmissionRouteReservationFiber
-    controller.agentPageFreshRoomNavigationFiber = pluginContext.plugin(
-      CordisXAgentPageFreshRoomNavigationService,
-      runtimeScope.agentSessionRuntime,
-    )
-    await controller.agentPageFreshRoomNavigationFiber
+    controller.agentRegistryFiber = pluginContext.plugin(CordisXAgentRegistryServiceV1, {
+      runtime: runtimeScope.agentSessionRuntime,
+      entities: entityRegistry,
+    })
+    await Promise.all([controller.agentRegistryFiber, ...parallelFibers])
     signal?.throwIfAborted()
     runtimeScope.pluginConsole()!.lifecycle(
       controller.principal,
@@ -819,6 +831,7 @@ export const createRuntimeMountPlugin = async (
     }
     runtimeScope.agentRouteScopes()!.validateInstalledRoutes(owner)
     controller.status = 'active'
+    controller.activationState = 'activated'
     runtimeScope.pluginConsole()!.lifecycle(
       controller.principal,
       controller.activation === 1 ? 'activate' : 'reload',
@@ -829,6 +842,7 @@ export const createRuntimeMountPlugin = async (
     runtimeScope.rememberRegistrations()!(controller.item.id)
   } catch (error) {
     controller.status = 'failed'
+    controller.activationState = 'activated'
     controller.error = errorMessage(error)
     runtimeScope.pluginConsole()!.diagnostic(
       controller.principal,

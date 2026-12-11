@@ -113,6 +113,7 @@ import * as runtimePrincipalClosures from './runtime-plugin-principal.js'
 import * as runtimeClosures3 from './runtime-manager-actions.js'
 import * as runtimeClosures4 from './runtime-authorization-mutations.js'
 import * as runtimeClosures5 from './runtime-lifecycle-handle.js'
+import { createEnsurePluginActivated } from './runtime-startup-plugins.js'
 import * as runtimeClosures6 from './runtime-agent-composition.js'
 export async function start(
   plugins: readonly RuntimeBrowserPlugin[],
@@ -235,7 +236,7 @@ export async function start(
       abortPluginMutation: () => abortPluginMutation,
       activeAgentRuntimeRouteInstance: [
         () => activeAgentRuntimeRouteInstance,
-        (value: any) => activeAgentRuntimeRouteInstance = value,
+        (v: any) => activeAgentRuntimeRouteInstance = v,
       ],
       activeController: () => activeController,
       activeControllers: () => activeControllers,
@@ -256,13 +257,10 @@ export async function start(
       agentRouteScopes: () => agentRouteScopes,
       agentRuntime: () => agentRuntime,
       agentRuntimeConnection: () => agentRuntimeConnection,
-      agentRuntimeRouteDisposed: [() => agentRuntimeRouteDisposed, (value: any) => agentRuntimeRouteDisposed = value],
+      agentRuntimeRouteDisposed: [() => agentRuntimeRouteDisposed, (v: any) => agentRuntimeRouteDisposed = v],
       agentSessionRuntime: [() => agentSessionRuntime, (value: any) => agentSessionRuntime = value],
       agentSessionTransport: () => agentSessionTransport,
-      agentConversationShellFiber: [
-        () => agentConversationShellFiber,
-        (value: any) => agentConversationShellFiber = value,
-      ],
+      agentConversationShellFiber: [() => agentConversationShellFiber, (v: any) => agentConversationShellFiber = v],
       applyRestartCandidate: () => applyRestartCandidate,
       authorizePlugin: () => authorizePlugin,
       authorizePluginV2: () => authorizePluginV2,
@@ -273,6 +271,7 @@ export async function start(
       boundProviderStatuses: () => boundProviderStatuses,
       broker: () => broker,
       browserHostedPlayground: () => browserHostedPlayground,
+      cancelIdleActivations: [() => cancelIdleActivations, (value: any) => cancelIdleActivations = value],
       candidateController: () => candidateController,
       capabilityAvailability: () => capabilityAvailability,
       certifiedPermissionChannel: [
@@ -340,6 +339,7 @@ export async function start(
       drainBatchSubscriberMicrotasks: () => drainBatchSubscriberMicrotasks,
       drainSuppressedNotifications: () => drainSuppressedNotifications,
       emitListeners: () => emitListeners,
+      ensurePluginActivated: () => ensurePluginActivated,
       entityPrincipalBindings: () => entityPrincipalBindings,
       extensionContributionProjectionSites: [
         () => extensionContributionProjectionSites,
@@ -712,6 +712,7 @@ export async function start(
     let channelManagerFiber: Fiber | undefined
     let playgroundRoomSimulationBridgeFiber: Fiber | undefined
     let disposeManager: (() => void) | undefined
+    let cancelIdleActivations: (() => void) | undefined
     let undeclareManagerOutlet: (() => void) | undefined
     let undeclareManagerContentOutlet: (() => void) | undefined
     let unregisterManagerPointCatalog: (() => void) | undefined
@@ -771,6 +772,7 @@ export async function start(
       options.signal?.throwIfAborted()
       await runtimeClosures2.createRuntimeMountPlugin(closureScope, controller, options.signal)
     }
+    const ensurePluginActivated = createEnsurePluginActivated(closureScope, options.signal)
 
     const managerSnapshot = (): ManagerSnapshot => runtimeClosures3.createRuntimeManagerSnapshot(closureScope)
 
