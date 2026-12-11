@@ -1,4 +1,5 @@
 import type { CordisXPluginManifestV16 } from './channel-exact-request-permissions.js'
+import type { CordisXPluginManifestV17, PluginRuntimeManifestV17 } from './plugin-manifest-contributions-v17.js'
 import type { CordisXPluginManifestV11 } from './usage-permissions.js'
 import type { CordisXPluginManifestV12, CordisXPluginManifestV13 } from './runtime-exact-request-permissions.js'
 import type { PluginRuntimeManifestV14 } from '@cordisx/protocol/plugin-manifest/v14'
@@ -244,7 +245,9 @@ export interface CordisXPluginModule {
     | CordisXPluginManifestV12
     | CordisXPluginManifestV13
     | CordisXPluginManifestV16
+    | CordisXPluginManifestV17
     | PluginRuntimeManifestV14
+    | PluginRuntimeManifestV17
   readonly inject?: readonly string[] | Record<string, unknown>
   readonly Config?: CordisXStandardSchema
   readonly configApplies?: CordisXConfigAppliesInput
@@ -283,7 +286,9 @@ export interface CordisXBrowserPlugin {
     | CordisXPluginManifestV12
     | CordisXPluginManifestV13
     | CordisXPluginManifestV16
+    | CordisXPluginManifestV17
     | PluginRuntimeManifestV14
+    | PluginRuntimeManifestV17
   /** Immutable package and module generation metadata owned by the launcher. */
   readonly package?: {
     readonly version: string

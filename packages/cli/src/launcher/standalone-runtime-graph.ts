@@ -14,14 +14,17 @@ export function createStandaloneRuntimeGraph(descriptor: unknown, origin: string
   if (!isManagerBrowserOrigin(origin)) throw new Error('Standalone Manager graph origin is invalid')
   const graph = parseManagerRendererGraph(descriptor, origin)
   const registry = 'globalThis.__cordisxPluginGenerationResourcesV1'
-  const stage = JSON.stringify({ id: graph.leaseId, baseUrl: graph.baseUrl, initialStyles: graph.initialStyleUrls })
+  const stageLazy = JSON.stringify({ id: graph.leaseId, baseUrl: graph.baseUrl, initialStyles: [] })
+  const relativeInitialStyles = graph.initialStyleUrls.map(url => `./${url.slice(graph.baseUrl.length)}`)
   const id = JSON.stringify(graph.leaseId)
   const value: RuntimeGraph = Object.freeze({
     moduleGeneration: graph.moduleGeneration,
+    stageSource:
+      `(() => { const registry = ${registry}; if (!registry) throw new Error('plugin graph registry unavailable'); registry.stage(${stageLazy}); return true; })()`,
     loadSource:
-      `(async () => { const registry = ${registry}; if (!registry) throw new Error('plugin graph registry unavailable'); const lease = registry.stage(${stage}); try { await lease.ready; return await import(${
+      `(async () => { const registry = ${registry}; if (!registry) throw new Error('plugin graph registry unavailable'); const lease = registry.stage(${stageLazy}); await lease.ready; await registry.loadLazyStyles(${
         JSON.stringify(graph.entryUrl)
-      }); } catch (error) { registry.retire(${id}); throw error; } })()`,
+      }, ${JSON.stringify(relativeInitialStyles)}); return await import(${JSON.stringify(graph.entryUrl)}); })()`,
     publishSource:
       `(() => { const registry = ${registry}; if (!registry || registry.publish(${id}) !== true) throw new Error('plugin graph publication failed'); return true; })()`,
     retireSource:

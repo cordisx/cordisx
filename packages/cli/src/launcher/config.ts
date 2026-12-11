@@ -1,5 +1,10 @@
 import { CORDISX_PLUGIN_MANIFEST_SCHEMA_V16 } from '../channel-exact-request-permissions.js'
-import { normalizePluginManifestV16 } from './latest-runtime-manifest.js'
+import {
+  CORDISX_PLUGIN_MANIFEST_SCHEMA_V17,
+  type CordisXPluginManifestV17,
+  type PluginRuntimeManifestV17,
+} from '../plugin-manifest-contributions-v17.js'
+import { normalizePluginManifestV16, normalizePluginManifestV17 } from './latest-runtime-manifest.js'
 import type { PluginRuntimeManifestV16 } from '@cordisx/protocol/plugin-manifest/v16'
 import { CORDISX_PLUGIN_MANIFEST_SCHEMA_V15, normalizePluginManifestV15 } from './latest-runtime-manifest.js'
 import type { PluginRuntimeManifestV15 } from '@cordisx/protocol/plugin-manifest/v15'
@@ -76,6 +81,7 @@ export interface CordisXConfigPlugin {
     | CordisXPluginManifestV12
     | CordisXPluginManifestV13
     | PluginRuntimeManifestV16
+    | PluginRuntimeManifestV17
     | PluginRuntimeManifestV14
     | PluginRuntimeManifestV15
   readonly package?: {
@@ -100,11 +106,13 @@ export interface CordisXConfigPlugin {
   readonly standalonePermissionManifest?:
     | CordisXPluginManifestV4
     | import('../channel-exact-request-permissions.js').CordisXPluginManifestV16
+    | CordisXPluginManifestV17
   /** Owner-issued exact Session IDs for the standalone policy settings view. */
   readonly standalonePolicySessions?: readonly string[]
   /** Host-private launch-scoped browser graph; never accepted from configuration files. */
   readonly runtimeGraph?: {
     readonly moduleGeneration: string
+    readonly stageSource?: string
     readonly loadSource: string
     readonly publishSource: string
     readonly retireSource: string
@@ -401,6 +409,7 @@ export async function loadConfig(configPath: string, options: LoadConfigOptions 
     const packageRoot = path.resolve(path.dirname(plugin.entry), '..', '..')
     const resolved = await new JsonPackageManifestV2Resolver({
       runtimeValidators: {
+        [CORDISX_PLUGIN_MANIFEST_SCHEMA_V17]: value => normalizePluginManifestV17(value, plugin.id),
         [CORDISX_PLUGIN_MANIFEST_SCHEMA_V16]: value => normalizePluginManifestV16(value, plugin.id),
         [CORDISX_PLUGIN_MANIFEST_SCHEMA_V15]: value => {
           const id = (value as { readonly id?: unknown })?.id

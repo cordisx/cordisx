@@ -1,4 +1,9 @@
 import { CORDISX_PLUGIN_MANIFEST_SCHEMA_V16 as PLUGIN_RUNTIME_MANIFEST_SCHEMA_V16 } from '../channel-exact-request-permissions.js'
+import {
+  CORDISX_PLUGIN_MANIFEST_SCHEMA_V17 as PLUGIN_RUNTIME_MANIFEST_SCHEMA_V17,
+  PLUGIN_PACKAGE_SCHEMA_V17,
+  type PluginRuntimeManifestV17,
+} from '../plugin-manifest-contributions-v17.js'
 import type { PluginRuntimeManifestV16 } from '@cordisx/protocol/plugin-manifest/v16'
 import type { PluginRuntimeManifestV15 } from '@cordisx/protocol/plugin-manifest/v15'
 import type { PluginRuntimeManifestV14 } from '@cordisx/protocol/plugin-manifest/v14'
@@ -26,6 +31,7 @@ import {
   normalizePluginManifestV14,
   normalizePluginManifestV15,
   normalizePluginManifestV16,
+  normalizePluginManifestV17,
 } from './latest-runtime-manifest.js'
 import {
   PLUGIN_PACKAGE_SCHEMA_V10,
@@ -79,6 +85,7 @@ export async function readRendererOnlyPackage(root: string): Promise<{
     | CordisXPluginManifestV12
     | CordisXPluginManifestV13
     | PluginRuntimeManifestV16
+    | PluginRuntimeManifestV17
     | PluginRuntimeManifestV14
     | PluginRuntimeManifestV15
 }> {
@@ -104,6 +111,7 @@ export async function readRendererOnlyPackage(root: string): Promise<{
     | CordisXPluginManifestV12
     | CordisXPluginManifestV13
     | PluginRuntimeManifestV16
+    | PluginRuntimeManifestV17
     | PluginRuntimeManifestV14
     | PluginRuntimeManifestV15
     | undefined
@@ -119,6 +127,7 @@ export async function readRendererOnlyPackage(root: string): Promise<{
     || manifest.$schema === PLUGIN_PACKAGE_SCHEMA_V14 || manifest.schemaVersion === 14
     || manifest.$schema === PLUGIN_PACKAGE_SCHEMA_V15 || manifest.schemaVersion === 15
     || manifest.$schema === PLUGIN_PACKAGE_SCHEMA_V16 || manifest.schemaVersion === 16
+    || manifest.$schema === PLUGIN_PACKAGE_SCHEMA_V17 || manifest.schemaVersion === 17
   if (manifest.runtimeManifest !== undefined && runtimeManifestSchema !== undefined) {
     if (
       manifest.runtimeManifest === null || typeof manifest.runtimeManifest !== 'object'
@@ -145,7 +154,9 @@ export async function readRendererOnlyPackage(root: string): Promise<{
     if (actualDigest !== declaration.digest) throw new Error('local development runtimeManifest digest mismatch')
     const packageId = manifest.id
     if (typeof packageId !== 'string') throw new Error('local development package id is required')
-    runtimeManifest = runtimeManifestSchema === PLUGIN_RUNTIME_MANIFEST_SCHEMA_V16
+    runtimeManifest = runtimeManifestSchema === PLUGIN_RUNTIME_MANIFEST_SCHEMA_V17
+      ? normalizePluginManifestV17(JSON.parse(runtimeText) as unknown, packageId)
+      : runtimeManifestSchema === PLUGIN_RUNTIME_MANIFEST_SCHEMA_V16
       ? normalizePluginManifestV16(JSON.parse(runtimeText) as unknown, packageId)
       : runtimeManifestSchema === PLUGIN_RUNTIME_MANIFEST_SCHEMA_V15
       ? normalizePluginManifestV15(JSON.parse(runtimeText) as unknown, packageId)
@@ -189,7 +200,8 @@ export async function readRendererOnlyPackage(root: string): Promise<{
         || manifest.schemaVersion === 16)
       || (manifest.$schema === PLUGIN_PACKAGE_SCHEMA_V14 && manifest.schemaVersion === 14)
       || (manifest.$schema === PLUGIN_PACKAGE_SCHEMA_V15 && manifest.schemaVersion === 15)
-      || (manifest.$schema === PLUGIN_PACKAGE_SCHEMA_V16 && manifest.schemaVersion === 16))
+      || (manifest.$schema === PLUGIN_PACKAGE_SCHEMA_V16 && manifest.schemaVersion === 16)
+      || (manifest.$schema === PLUGIN_PACKAGE_SCHEMA_V17 && manifest.schemaVersion === 17))
   ) {
     throw new Error(
       'local development entityTemplates require plugin-package.v5 through plugin-package.v14 or plugin-package.v15',

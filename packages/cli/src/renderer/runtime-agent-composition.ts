@@ -1,5 +1,5 @@
 import { isNativeRequiredTaskSession } from './native-agent-session-recovery.js'
-import { mountStartupPlugins } from './runtime-startup-plugins.js'
+import { runStartupPluginActivation } from './runtime-startup-plugins.js'
 import { historicalNativeSessionDetails } from './native-agent-session-recovery.js'
 import { CordisXEntitySettingsNavigationService } from './entity-settings-navigation.js'
 import { CordisXManagerSelfConfigurationService } from './manager-self-configuration.js'
@@ -912,52 +912,53 @@ export const runRuntimeStage4077 = async (runtimeScope: RuntimeClosureScope, sig
         group.policies.has('allow') ? 'allow-persistent' : 'deny-persistent',
       )
     }
-    await mountStartupPlugins(runtimeScope.controllers()!, runtimeScope.mountPlugin()!, signal)
-    await runtimeScope.routeService.registry.startHistoryProjection()
-    if (runtimeScope.metadata()!.iconThemePreference! !== undefined) {
-      // Restore only after every provider has had a chance to register. An
-      // unknown, stale, disposed, or version-mismatched identity leaves the
-      // pinned Reicon default active without exposing private registration data.
-      runtimeScope.iconThemeRegistry()!.selectProvider(
-        `iconrestore_${String(Date.now()).padStart(16, '0')}`,
-        runtimeScope.iconThemeRegistry()!.selection().profileRevision,
-        runtimeScope.generation()!,
-        runtimeScope.metadata()!.iconThemePreference!,
-      )
-    }
-    if (runtimeScope.iconThemePreferenceBridge()! !== undefined) {
-      runtimeScope.disposeIconThemePreferenceSubscription = runtimeScope.iconThemePreferenceBridge()!.subscribe(
-        preference => {
-          if (runtimeScope.disposed) {
-            return
-          }
-          reconcileIconThemePreference(runtimeScope.iconThemeRegistry()!, runtimeScope.generation()!, preference)
-        },
-      )
-      const currentPreference = runtimeScope.iconThemePreferenceBridge()!.current()
-      if (currentPreference !== undefined) {
-        reconcileIconThemePreference(runtimeScope.iconThemeRegistry()!, runtimeScope.generation()!, currentPreference)
+    await runStartupPluginActivation(runtimeScope, async () => {
+      await runtimeScope.routeService!.registry.startHistoryProjection()
+      if (runtimeScope.metadata()!.iconThemePreference! !== undefined) {
+        // Restore only after every provider has had a chance to register. An
+        // unknown, stale, disposed, or version-mismatched identity leaves the
+        // pinned Reicon default active without exposing private registration data.
+        runtimeScope.iconThemeRegistry()!.selectProvider(
+          `iconrestore_${String(Date.now()).padStart(16, '0')}`,
+          runtimeScope.iconThemeRegistry()!.selection().profileRevision,
+          runtimeScope.generation()!,
+          runtimeScope.metadata()!.iconThemePreference!,
+        )
       }
-      await runtimeScope.iconThemePreferenceBridge()!.ready()
-    }
-    const pluginManagement = runtimeScope.pluginManagementBinding()
-    runtimeScope.disposeManager = installReactCordisXManager(document, runtimeScope.managerModel()!, {
-      navigationController: runtimeScope.managerNavigationController()!,
-      ...(runtimeScope.metadata()!.hostKind === 'standalone'
-        ? { standaloneStyleHref: '/manager-host.css' as const }
-        : { nativeRouteHistory: new CodexNativeRouteObserver(document, runtimeScope.routeHistory()!) }),
-      presentationMode: runtimeScope.metadata()!.managerPresentationMode ?? 'overlay',
-      ...(runtimeScope.metadata()!.nativeAppVersion === undefined
-        ? {}
-        : { nativeAppVersion: runtimeScope.metadata()!.nativeAppVersion! }),
-      ...(pluginManagement === undefined ? {} : { pluginManagement }),
-      ...(runtimeScope.metadata()!.hostKind === 'playground'
-        ? {
-          triggerTarget: () =>
-            document.querySelector<HTMLElement>('[data-cordisx-playground-manager-trigger]') ?? undefined,
+      if (runtimeScope.iconThemePreferenceBridge()! !== undefined) {
+        runtimeScope.disposeIconThemePreferenceSubscription = runtimeScope.iconThemePreferenceBridge()!.subscribe(
+          preference => {
+            if (runtimeScope.disposed) {
+              return
+            }
+            reconcileIconThemePreference(runtimeScope.iconThemeRegistry()!, runtimeScope.generation()!, preference)
+          },
+        )
+        const currentPreference = runtimeScope.iconThemePreferenceBridge()!.current()
+        if (currentPreference !== undefined) {
+          reconcileIconThemePreference(runtimeScope.iconThemeRegistry()!, runtimeScope.generation()!, currentPreference)
         }
-        : {}),
-    })
+        await runtimeScope.iconThemePreferenceBridge()!.ready()
+      }
+      const pluginManagement = runtimeScope.pluginManagementBinding()
+      runtimeScope.disposeManager = installReactCordisXManager(document, runtimeScope.managerModel()!, {
+        navigationController: runtimeScope.managerNavigationController()!,
+        ...(runtimeScope.metadata()!.hostKind === 'standalone'
+          ? { standaloneStyleHref: '/manager-host.css' as const }
+          : { nativeRouteHistory: new CodexNativeRouteObserver(document, runtimeScope.routeHistory()!) }),
+        presentationMode: runtimeScope.metadata()!.managerPresentationMode ?? 'overlay',
+        ...(runtimeScope.metadata()!.nativeAppVersion === undefined
+          ? {}
+          : { nativeAppVersion: runtimeScope.metadata()!.nativeAppVersion! }),
+        ...(pluginManagement === undefined ? {} : { pluginManagement }),
+        ...(runtimeScope.metadata()!.hostKind === 'playground'
+          ? {
+            triggerTarget: () =>
+              document.querySelector<HTMLElement>('[data-cordisx-playground-manager-trigger]') ?? undefined,
+          }
+          : {}),
+      })
+    }, signal)
     if (runtimeScope.metadata()!.hostKind !== 'playground' && runtimeScope.metadata()!.hostKind !== 'standalone') {
       const native = globalThis as typeof globalThis & {
         __cordisxNativeProviderOwner?: NativeProviderSelectionOwner

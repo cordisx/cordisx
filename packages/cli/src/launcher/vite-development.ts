@@ -1,4 +1,5 @@
 import type { PluginRuntimeManifestV16 } from '@cordisx/protocol/plugin-manifest/v16'
+import type { PluginRuntimeManifestV17 } from '../plugin-manifest-contributions-v17.js'
 import type { PluginRuntimeManifestV15 } from '@cordisx/protocol/plugin-manifest/v15'
 import { nativeViteBootModuleSource, nativeViteEntryModuleSource } from './vite-development-bootstrap.js'
 export { nativeViteBootModuleSource, nativeViteEntryModuleSource } from './vite-development-bootstrap.js'
@@ -110,6 +111,7 @@ interface DevelopmentGeneration {
     | CordisXPluginManifestV12
     | CordisXPluginManifestV13
     | PluginRuntimeManifestV16
+    | PluginRuntimeManifestV17
     | PluginRuntimeManifestV14
     | PluginRuntimeManifestV15
   /** Executable only by the Host-owned isolated Worker boundary. */

@@ -9,7 +9,8 @@ import { loadPluginComposition } from '../launcher/plugin-composition.js'
 import type { PluginActivationStore } from '../launcher/plugin-activation.js'
 
 function supportsStartupConfiguration(manifest: CordisXConfigPlugin['manifest']): boolean {
-  return (manifest?.schemaVersion === 15 || manifest?.schemaVersion === 16 && manifest.startup !== undefined)
+  return (manifest?.schemaVersion === 15
+    || (manifest?.schemaVersion === 16 || manifest?.schemaVersion === 17) && manifest.startup !== undefined)
     && manifest.services.some(service => service.kind === 'managed-backend')
 }
 
@@ -63,7 +64,7 @@ export function createProductionManagedServiceLifecycle(input: {
         }
         if (
           plugin.manifest?.schemaVersion !== 14 && plugin.manifest?.schemaVersion !== 15
-          && plugin.manifest?.schemaVersion !== 16
+          && plugin.manifest?.schemaVersion !== 16 && plugin.manifest?.schemaVersion !== 17
         ) return []
         return plugin.manifest.services.flatMap(service =>
           service.kind === 'managed-backend'

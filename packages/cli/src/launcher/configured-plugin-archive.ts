@@ -63,7 +63,7 @@ export async function stageLocalPluginArchive(
       path: archive,
       distributionIntegrity: integrity,
     })
-    const runtimeValidators = Object.fromEntries([12, 13, 14, 15, 16].map(version => [
+    const runtimeValidators = Object.fromEntries([12, 13, 14, 15, 16, 17].map(version => [
       `https://raw.githubusercontent.com/cordisx/cordisx-protocol/main/schemas/plugin-manifest.v${version}.schema.json`,
       (value: unknown) => {
         const manifest = normalizeLatestRuntimeManifest(value, pluginId)

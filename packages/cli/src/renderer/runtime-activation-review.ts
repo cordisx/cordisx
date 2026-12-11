@@ -14,7 +14,7 @@ export const createRuntimeAuthorizePluginV4 = (
       && controller.manifest.schemaVersion !== 9
       && (controller.manifest.schemaVersion !== 10 && controller.manifest.schemaVersion !== 11
         && controller.manifest.schemaVersion !== 12 && controller.manifest.schemaVersion !== 13
-        && controller.manifest.schemaVersion !== 16)
+        && controller.manifest.schemaVersion !== 16 && controller.manifest.schemaVersion !== 17)
     ) {
       throw new Error(`plugin ${id} does not use permission v4`)
     }

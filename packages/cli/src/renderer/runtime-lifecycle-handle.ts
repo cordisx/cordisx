@@ -393,6 +393,8 @@ export const createRuntimeDispose = async (runtimeScope: RuntimeClosureScope): P
     return
   }
   runtimeScope.disposed = true
+  runtimeScope.cancelIdleActivations?.()
+  runtimeScope.cancelIdleActivations = undefined
   runtimeScope.agentRuntimeRouteDisposed = true
   runtimeScope.scenarioSessionScopeAuthority!?.dispose()
   if (runtimeScope.activeAgentRuntimeRouteInstance !== undefined) {
@@ -648,15 +650,26 @@ export const createRuntimeHandle = (runtimeScope: RuntimeClosureScope): CordisXR
   ...(runtimeScope.playgroundRoomSimulationBridgeRegistry()! === undefined ? {} : {
     playgroundRoomSimulationBridge: runtimeScope.playgroundRoomSimulationBridgeRegistry()!.client,
   }),
-  execute: (owner, reference, invocationKey) => {
+  execute: async (owner, reference, invocationKey) => {
     if (runtimeScope.commandService === undefined) {
-      return Promise.reject(new Error('CordisX commands are not ready'))
+      throw new Error('CordisX commands are not ready')
     }
-    return runtimeScope.commandService.executeFor(owner, reference, invocationKey)
+    const controller = runtimeScope.activeController()!(owner)
+    if (controller !== undefined && controller.status === 'active' && controller.activationState !== 'activated') {
+      await runtimeScope.ensurePluginActivated()!(owner)
+    }
+    return await runtimeScope.commandService.executeFor(owner, reference, invocationKey)
   },
   navigate: async (owner, reference) => {
     if (runtimeScope.routeService === undefined) {
       return Promise.reject(new Error('CordisX routes are not ready'))
+    }
+    const targetController = runtimeScope.activeController()!(owner)
+    if (
+      targetController !== undefined && targetController.status === 'active'
+      && targetController.activationState !== 'activated'
+    ) {
+      await runtimeScope.ensurePluginActivated()!(owner)
     }
     for (let attempt = 0; attempt < 8; attempt += 1) {
       try {

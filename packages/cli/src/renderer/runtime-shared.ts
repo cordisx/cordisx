@@ -1,4 +1,5 @@
 import type { CordisXPluginManifestV16 } from '../channel-exact-request-permissions.js'
+import type { CordisXPluginManifestV17 } from '../plugin-manifest-contributions-v17.js'
 import type { StandaloneDomPolicyAdopter } from '../standalone-permission-contract.js'
 import type { DeferredPermissionDecision } from '../permission-deferral.js'
 import type { CordisXPluginManifestV11 } from '../usage-permissions.js'
@@ -357,11 +358,16 @@ export interface RuntimeBrowserPlugin extends Omit<CordisXBrowserPlugin, 'packag
   /** Owner-issued placeholder without a loaded plugin graph. */
   readonly standaloneUnavailable?: true
   /** Owner-issued declarations used only to review a placeholder's policies. */
-  readonly standalonePermissionManifest?: CordisXPluginManifestV4 | CordisXPluginManifestV16
+  readonly standalonePermissionManifest?:
+    | CordisXPluginManifestV4
+    | CordisXPluginManifestV16
+    | CordisXPluginManifestV17
   /** Owner-issued Session IDs for policy review; never a route or execution lease. */
   readonly standalonePolicySessions?: readonly string[]
   /** Owner-issued initial graph for an installed package in an independent Host. */
   readonly standaloneInstalledGraph?: true
+  /** Lazy ESM graph loader for dormant standalone plugins; invoked on demand (single-flight). */
+  readonly loadModule?: () => Promise<CordisXPluginModule>
   /** Source data for one manifest-v5/v6/v7 plugin isolated from the Host renderer. */
   readonly isolatedArtifactSource?: string
   readonly development?: CordisXLocalDevelopmentSnapshot
@@ -410,9 +416,12 @@ export interface PluginController {
     | CordisXPluginManifestV12
     | CordisXPluginManifestV13
     | CordisXPluginManifestV16
+    | CordisXPluginManifestV17
   principal: PluginPrincipalToken
   activation: number
   principalLive: boolean
+  activationState?: 'dormant' | 'activating' | 'activated'
+  activationPromise?: Promise<void>
   unregisterPermissions?: () => void
   unregisterExtensionPoints?: () => void
   unregisterConnector?: () => void | Promise<void>
@@ -779,7 +788,8 @@ export function manifestUsesHostDom(
     | CordisXPluginManifestV11
     | CordisXPluginManifestV12
     | CordisXPluginManifestV13
-    | CordisXPluginManifestV16,
+    | CordisXPluginManifestV16
+    | CordisXPluginManifestV17,
 ): manifest is
   | CordisXPluginManifestV5
   | CordisXPluginManifestV6
@@ -790,12 +800,13 @@ export function manifestUsesHostDom(
   | CordisXPluginManifestV12
   | CordisXPluginManifestV13
   | CordisXPluginManifestV16
+  | CordisXPluginManifestV17
 {
   return (
     manifest.schemaVersion === 5 || manifest.schemaVersion === 6 || manifest.schemaVersion === 8
     || manifest.schemaVersion === 9
     || (manifest.schemaVersion === 10 || manifest.schemaVersion === 11 || manifest.schemaVersion === 12
-      || manifest.schemaVersion === 13 || manifest.schemaVersion === 16)
+      || manifest.schemaVersion === 13 || manifest.schemaVersion === 16 || manifest.schemaVersion === 17)
   )
     && manifest.capabilities.some(capability => (
       capability.name === 'ui.host-dom.read' || capability.name === 'ui.host-dom.modify'
@@ -815,7 +826,8 @@ export function manifestUsesTransientCanvas(
     | CordisXPluginManifestV11
     | CordisXPluginManifestV12
     | CordisXPluginManifestV13
-    | CordisXPluginManifestV16,
+    | CordisXPluginManifestV16
+    | CordisXPluginManifestV17,
 ): manifest is CordisXPluginManifestV7 {
   return manifest.schemaVersion === 7
     && manifest.execution.realm === 'isolated-worker'
@@ -823,7 +835,9 @@ export function manifestUsesTransientCanvas(
 }
 
 export function controllerHasRuntimeModule(controller: PluginController): boolean {
-  return controller.item.module !== undefined || controller.item.isolatedArtifactSource !== undefined
+  return controller.item.module !== undefined
+    || typeof controller.item.loadModule === 'function'
+    || controller.item.isolatedArtifactSource !== undefined
 }
 
 export function createController(item: RuntimeBrowserPlugin, pluginConsole: PluginConsoleAspect): PluginController {
@@ -850,6 +864,14 @@ export function createController(item: RuntimeBrowserPlugin, pluginConsole: Plug
     // Unsupported configured entries use a disabled projection to avoid
     // loading their code; disabled installed packages retain their true state.
     const standaloneUnavailable = item.standaloneUnavailable && (item.enabled || item.package === undefined)
+    const hasLazyModule = !isolated && module === undefined && typeof item.loadModule === 'function'
+    const status = standaloneUnavailable
+      ? 'failed'
+      : !item.enabled
+      ? 'configured-disabled'
+      : (!isolated && module === undefined && !hasLazyModule)
+      ? 'configured-disabled'
+      : 'active'
     return {
       item: boundItem,
       identity,
@@ -857,13 +879,8 @@ export function createController(item: RuntimeBrowserPlugin, pluginConsole: Plug
       activation,
       principalLive: true,
       manifest,
-      status: standaloneUnavailable
-        ? 'failed'
-        : !item.enabled
-        ? 'configured-disabled'
-        : (!isolated && module === undefined)
-        ? 'configured-disabled'
-        : 'active',
+      status,
+      activationState: status === 'active' ? 'dormant' : 'activated',
       ...(standaloneUnavailable
         ? { error: 'This plugin is not yet available in the standalone Manager.' }
         : {}),

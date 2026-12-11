@@ -732,7 +732,8 @@ export const createRuntimeRequiredBlockReason = (
 ): string | undefined => {
   if (
     (controller.manifest.schemaVersion === 11 || controller.manifest.schemaVersion === 12
-      || controller.manifest.schemaVersion === 13 || controller.manifest.schemaVersion === 16)
+      || controller.manifest.schemaVersion === 13 || controller.manifest.schemaVersion === 16
+      || controller.manifest.schemaVersion === 17)
     && controller.manifest.capabilities.some(item => item.name === 'usage.read' && item.required)
   ) {
     if (runtimeScope.metadata()!.agentHistoryBridgeToken === undefined) {

@@ -316,6 +316,7 @@ export interface RuntimeClosureScope {
   readonly boundProviderStatuses: () => readonly CordisXExternalProviderAvailabilityStatus[]
   readonly broker: () => PermissionBroker
   readonly browserHostedPlayground: () => boolean
+  cancelIdleActivations: (() => void) | undefined
   readonly candidateController: () => (
     handle: PluginGenerationTransitionHandle,
     mutation: RendererPluginMutation,
@@ -376,6 +377,7 @@ export interface RuntimeClosureScope {
   readonly drainBatchSubscriberMicrotasks: () => () => Promise<void>
   readonly drainSuppressedNotifications: () => () => Promise<void>
   readonly emitListeners: () => () => void
+  readonly ensurePluginActivated: () => (pluginId: string) => Promise<void>
   readonly entityPrincipalBindings: () => Map<string, EntityPrincipalBinding>
   extensionContributionProjectionSites: Map<string, string>
   readonly extensionPointBroker: () => ExtensionPointPolicyBroker

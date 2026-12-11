@@ -1,5 +1,6 @@
 import { CORDISX_PLUGIN_MANIFEST_SCHEMA_V16 } from '../channel-exact-request-permissions.js'
-import { normalizePluginManifestV16 } from './latest-runtime-manifest.js'
+import { CORDISX_PLUGIN_MANIFEST_SCHEMA_V17 } from '../plugin-manifest-contributions-v17.js'
+import { normalizePluginManifestV16, normalizePluginManifestV17 } from './latest-runtime-manifest.js'
 import { CORDISX_PLUGIN_MANIFEST_SCHEMA_V15, normalizePluginManifestV15 } from './latest-runtime-manifest.js'
 import { CORDISX_PLUGIN_MANIFEST_SCHEMA_V11, normalizeTaskManifest } from '../agent-task-permission-manifest.js'
 import {
@@ -268,6 +269,11 @@ export class PluginLifecycleCoordinatorCore {
     return await stagePluginPackageSourceV1(source, {
       homeDir: this.options.homeDir,
       runtimeValidators: {
+        [CORDISX_PLUGIN_MANIFEST_SCHEMA_V17]: value => {
+          const id = (value as { readonly id?: unknown })?.id
+          if (typeof id !== 'string') throw new Error('runtime manifest id is invalid')
+          return normalizePluginManifestV17(value, id)
+        },
         [CORDISX_PLUGIN_MANIFEST_SCHEMA_V16]: value => {
           const id = (value as { readonly id?: unknown })?.id
           if (typeof id !== 'string') throw new Error('runtime manifest id is invalid')
