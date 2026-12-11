@@ -171,7 +171,8 @@ export async function startHeadlessCodexBackend(input: {
             })
             const native = config.config ?? {}
             if (native.model_provider == null || native.model_provider === 'openai') {
-              const provider = (await models('list', {})).providers?.find(item => item.providerId === 'openai')
+              const provider = projectProviderCatalogEntries(await listBaseProviders(), await readPreferences())
+                .find(item => item.providerId === 'openai')
               if (typeof native.model === 'string' && !provider?.models.some(row => row.id === native.model)) {
                 throw new Error('MODEL_NOT_IN_NATIVE_CATALOG')
               }
@@ -208,7 +209,7 @@ export async function startHeadlessCodexBackend(input: {
       },
       catalog: async () => (await models('list', {})).providers ?? [],
     }
-    const models = async (operation: string, value: unknown, beforeEffect?: () => Promise<boolean>) => {
+    const listBaseProviders = async (): Promise<readonly NativeModelProviderCatalogEntry[]> => {
       const rows: Record<string, unknown>[] = []
       let cursor: string | undefined
       const cursors = new Set<string>()
@@ -263,16 +264,27 @@ export async function startHeadlessCodexBackend(input: {
         defaults.length === 1 ? defaults[0]!.model as string : undefined,
         input.forceNativeOpenAiForRecovery === true && await input.nativeRecoveryReady?.() === true,
       )
+      return configuredProviders ?? [{
+        providerId: 'openai',
+        pluginId: 'codex',
+        models: catalog,
+        ...(defaults.length === 1 ? { defaultModelId: defaults[0]!.model as string } : {}),
+      }]
+    }
+    const models = async (operation: string, value: unknown, beforeEffect?: () => Promise<boolean>) => {
+      const rawBaseProviders = await listBaseProviders()
+      const rawBaseIds = new Set(rawBaseProviders.map(provider => provider.providerId))
+      const includeManaged = !input.staticCatalog && !input.modelCatalogPath
       if (operation === 'list') {
-        const preferences = await readPreferences()
-        const rawProviders: readonly NativeModelProviderCatalogEntry[] = configuredProviders ?? [{
-          providerId: 'openai',
-          pluginId: 'codex',
-          models: catalog,
-          ...(defaults.length === 1 ? { defaultModelId: defaults[0]!.model as string } : {}),
-        }]
-        return { providers: projectProviderCatalogEntries(rawProviders, preferences) }
+        const projectedBase = projectProviderCatalogEntries(rawBaseProviders, await readPreferences())
+        const providers = includeManaged
+          ? [...projectedBase, ...await managedRoutes.listProviders(rawBaseIds)]
+          : projectedBase
+        return { providers }
       }
+      const providers = includeManaged
+        ? [...rawBaseProviders, ...await managedRoutes.listProviders(rawBaseIds)]
+        : rawBaseProviders
       const selection = value && typeof value === 'object' && !Array.isArray(value)
         ? value as Record<string, unknown>
         : {}
@@ -280,7 +292,7 @@ export async function startHeadlessCodexBackend(input: {
         operation !== 'select'
         || typeof selection.threadId !== 'string' || typeof selection.model !== 'string'
         || typeof selection.providerId !== 'string'
-        || !(configuredProviders ?? [{ providerId: 'openai', models: catalog }]).some(provider =>
+        || !providers.some(provider =>
           provider.providerId === selection.providerId && provider.models.some(model => model.id === selection.model)
         )
       ) {
@@ -360,12 +372,16 @@ export async function startHeadlessCodexBackend(input: {
       },
       models,
       async listPlatformModels(includeSpeed = false) {
-        const listed = await models('list', {})
-        const base = includeSpeed
-          ? { ...listed, providers: await platformNativeSpeedCatalog(listed.providers ?? [], server) }
-          : listed
+        const rawBaseProviders = await listBaseProviders()
+        const preferences = await readPreferences()
+        const projectedBase = projectProviderCatalogEntries(rawBaseProviders, preferences)
+        const base = {
+          providers: includeSpeed
+            ? await platformNativeSpeedCatalog(projectedBase, server)
+            : projectedBase,
+        }
         if (input.staticCatalog || input.modelCatalogPath) return base
-        let merged = [...(base.providers ?? [])]
+        let merged = [...base.providers]
         if (input.nativePlatformCatalog) {
           try {
             const result = await server.request<
@@ -380,7 +396,7 @@ export async function startHeadlessCodexBackend(input: {
                   result.config.model_providers,
                   input.environment ?? process.env,
                 ),
-                await readPreferences(),
+                preferences,
               )
               nativeConfigProviderIds.clear()
               for (const provider of configured) nativeConfigProviderIds.add(provider.providerId)
@@ -391,7 +407,10 @@ export async function startHeadlessCodexBackend(input: {
             // Preserve base catalog when config/read is unavailable.
           }
         }
-        const existingAfterNative = new Set(merged.map(provider => provider.providerId))
+        const existingAfterNative = new Set([
+          ...rawBaseProviders.map(provider => provider.providerId),
+          ...merged.map(provider => provider.providerId),
+        ])
         const managedProviders = await managedRoutes.listProviders(existingAfterNative)
         return {
           providers: [...merged, ...managedProviders],
