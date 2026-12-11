@@ -30,6 +30,7 @@ export interface ManagedBrowserConsoleBoundary {
     readonly redeemPath: string
     readonly signal: AbortSignal
     readonly verify: (signal: AbortSignal) => Promise<boolean>
+    readonly renew?: (signal: AbortSignal) => Promise<readonly string[] | undefined>
   }): ManagedBrowserConsoleRoute | undefined
 }
 
@@ -116,10 +117,69 @@ export function createManagedServiceBrowserConsoleBroker(input: {
         active.throwIfAborted()
         if (invalid()) throw new Error('Managed browser console authority changed')
       }
+      const issueTicket = async (
+        origin: `http://${string}` | `https://${string}`,
+        issueSignal: AbortSignal,
+      ): Promise<ManagedServiceBrowserConsoleResultV1> => {
+        const payload: ManagedServiceBrowserConsoleRequestV1 = {
+          binding: randomBytes(32).toString('hex'),
+          origin,
+        }
+        await waitForStartupOperation(record.schemas.validate(REQUEST, payload), issueSignal)
+        if (invalid()) throw new Error('Managed browser console authority changed')
+        const value = await readWebEntryJSON(input.fetch, destination, issueSignal, {
+          Authorization: authentication.scheme + ' ' + secret,
+          'Content-Type': 'application/json',
+        }, payload)
+        if (invalid()) throw new Error('Managed browser console authority changed')
+        await waitForStartupOperation(
+          record.schemas.validate(MANAGED_BROWSER_CONSOLE_RESULT_SCHEMA, value),
+          issueSignal,
+        )
+        if (invalid()) throw new Error('Managed browser console authority changed')
+        return value as ManagedServiceBrowserConsoleResultV1
+      }
       try {
         const web = await input.entry.read(serviceGeneration, active)
         check()
         if (web.status !== 'available') return unavailable('failed')
+        const renew = async (requestSignal: AbortSignal): Promise<readonly string[] | undefined> => {
+          const renewSignal = AbortSignal.any([lifetime, requestSignal, AbortSignal.timeout(operation.timeoutMs)])
+          try {
+            if (invalid()) return undefined
+            const proof = await input.entry.read(serviceGeneration, renewSignal)
+            if (proof.status !== 'available' || proof.origin !== web.origin || invalid()) return undefined
+            const minted = await issueTicket(web.origin, renewSignal)
+            if (minted.status !== 'issued' || !TICKET.test(minted.ticket) || invalid()) return undefined
+            const redeemURL = new URL(redeemPath, web.origin)
+            if (redeemURL.origin !== web.origin || redeemURL.search || redeemURL.hash) return undefined
+            redeemURL.searchParams.set('ticket', minted.ticket)
+            const response = await input.fetch(redeemURL, {
+              method: 'GET',
+              redirect: 'manual',
+              credentials: 'omit',
+              signal: renewSignal,
+              headers: {
+                'sec-fetch-dest': 'iframe',
+                'sec-fetch-mode': 'navigate',
+              },
+            })
+            try {
+              if (response.status !== 303 || invalid()) return undefined
+              const cookies = typeof response.headers.getSetCookie === 'function'
+                ? response.headers.getSetCookie()
+                : (() => {
+                  const single = response.headers.get('set-cookie')
+                  return single ? [single] : []
+                })()
+              return cookies.length === 1 ? cookies : undefined
+            } finally {
+              await response.body?.cancel().catch(() => undefined)
+            }
+          } catch {
+            return undefined
+          }
+        }
         route = boundary.open({
           service: JSON.stringify([binding.identity.source, binding.identity.pluginId, binding.identity.serviceId]),
           generation: serviceGeneration,
@@ -131,24 +191,13 @@ export function createManagedServiceBrowserConsoleBroker(input: {
             const proof = await input.entry.read(serviceGeneration, AbortSignal.any([lifetime, requestSignal]))
             return proof.status === 'available' && proof.origin === web.origin && !invalid()
           },
+          renew,
         })
         if (!route) return unavailable('unsupported')
         const url = new URL(redeemPath, route.origin)
         if (url.origin !== route.origin || url.search || url.hash) return unavailable('failed')
-        const payload: ManagedServiceBrowserConsoleRequestV1 = {
-          binding: randomBytes(32).toString('hex'),
-          origin: web.origin,
-        }
-        await waitForStartupOperation(record.schemas.validate(REQUEST, payload), active)
+        const result = await issueTicket(web.origin, active)
         check()
-        const value = await readWebEntryJSON(input.fetch, destination, active, {
-          Authorization: authentication.scheme + ' ' + secret,
-          'Content-Type': 'application/json',
-        }, payload)
-        check()
-        await waitForStartupOperation(record.schemas.validate(MANAGED_BROWSER_CONSOLE_RESULT_SCHEMA, value), active)
-        check()
-        const result = value as ManagedServiceBrowserConsoleResultV1
         if (result.status === 'sign-in-required') return unavailable('sign-in-required')
         if (result.status !== 'issued' || !TICKET.test(result.ticket) || !route.admit(result.ticket)) {
           return unavailable('failed')

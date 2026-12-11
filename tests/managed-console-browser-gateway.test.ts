@@ -303,4 +303,49 @@ describe('managed console browser gateway', () => {
       await f.close()
     }
   })
+
+  it('renews an expiring upstream session transparently while keeping logout and disposal intact', async () => {
+    const renewedCookie = '__Host-fixture=' + 'r'.repeat(32)
+    const renew = vi.fn(
+      async () => [renewedCookie + '; Path=/; Secure; HttpOnly; SameSite=None; Partitioned; Max-Age=900'],
+    )
+    const f = await fixture(
+      undefined,
+      303,
+      cookie + '; Path=/; Secure; HttpOnly; SameSite=None; Partitioned; Max-Age=1',
+    )
+    try {
+      f.route.dispose()
+      const controller = new AbortController()
+      const route = f.gateway.boundary.open({
+        ...f.routeInput,
+        generation: 'renew-test',
+        signal: controller.signal,
+        renew,
+      })
+      expect(route?.admit(browserTicket)).toBe(true)
+
+      const redeemed = await f.send(redeemPath + '?ticket=' + browserTicket, iframe)
+      expect(redeemed.status).toBe(303)
+      expect(redeemed.headers['set-cookie']?.[0]).not.toMatch(/max-age=/iu)
+      expect(redeemed.headers['set-cookie']?.[0]).toContain(cookie)
+
+      const [first, second] = await Promise.all([
+        f.send('/providers', { ...sameOrigin, cookie }),
+        f.send('/models', { ...sameOrigin, cookie }),
+      ])
+      expect(first.status).toBe(200)
+      expect(second.status).toBe(200)
+      expect(renew).toHaveBeenCalledOnce()
+      expect(f.seen.mock.calls.slice(-2).map(([req]) => req.headers.cookie)).toEqual([renewedCookie, renewedCookie])
+
+      const logout = await f.send('/logout', { ...sameOrigin, origin: route!.origin, cookie }, 'POST')
+      expect(logout.status).toBe(204)
+      await f.send('/providers', { ...sameOrigin, cookie })
+      expect(f.seen.mock.lastCall?.[0].headers).not.toHaveProperty('cookie')
+      expect(renew).toHaveBeenCalledOnce()
+    } finally {
+      await f.close()
+    }
+  })
 })
