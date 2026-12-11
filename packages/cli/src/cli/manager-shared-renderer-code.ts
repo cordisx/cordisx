@@ -1,4 +1,5 @@
 import { StandaloneRendererSource } from '../launcher/standalone-renderer-source.js'
+import { compressBrotliFlushedPrefix, encodeBrotliUncompressedTail } from './manager-bundle-encoding.js'
 import {
   decodeManagerRendererBundle,
   decodeManagerRendererBundleForTransport,
@@ -52,11 +53,17 @@ export class ManagerHostCodeEncoder {
 export interface ManagerHostCode {
   readonly digest: string
   readonly bytes: Buffer
+  /** Byte-aligned, flushed Brotli stream prefix for `bytes` (no ISLAST metablock). */
+  readonly brotliPrefix?: Buffer
 }
 
 export interface DecodedManagerBundle {
   /** Private launch bytes for a negotiated core, otherwise the complete legacy bundle. */
   readonly bundle: Buffer
+  /**
+   * Compressed transport bytes: a full Brotli stream when `shared` is absent, or
+   * RFC 7932 tail frames meant to follow `shared.brotliPrefix` when `shared` is set.
+   */
   readonly brotli: Buffer
   readonly shared?: ManagerHostCode
 }
@@ -98,7 +105,14 @@ export class ManagerHostCodeReader {
 
   private async verifyCore(envelope: unknown, digest: string): Promise<ManagerHostCode> {
     if (this.pending && sameCoreEnvelope(this.pending.envelope, envelope)) return await this.pending.result
-    const result = decodeManagerRendererBundle(envelope).then(bytes => ({ bytes, digest }))
+    const result = decodeManagerRendererBundle(envelope).then(async bytes => {
+      try {
+        return { bytes, digest, brotliPrefix: await compressBrotliFlushedPrefix(bytes) }
+      } catch (error) {
+        bytes.fill(0)
+        throw error
+      }
+    })
     this.pending = { envelope, result }
     try {
       return await result
@@ -130,6 +144,15 @@ export class ManagerHostCodeReader {
       tail.fill(0)
       throw new Error('MANAGER_BUNDLE_TOO_LARGE')
     }
-    return { bundle: tail, brotli: Buffer.alloc(0), shared }
+    let brotli: Buffer = Buffer.alloc(0)
+    if (shared.brotliPrefix && shared.brotliPrefix.byteLength > 0) {
+      const framedTail = encodeBrotliUncompressedTail(tail)
+      if (shared.brotliPrefix.byteLength + framedTail.byteLength <= MANAGER_BUNDLE_OUTPUT_LIMIT) {
+        brotli = framedTail
+      } else {
+        framedTail.fill(0)
+      }
+    }
+    return { bundle: tail, brotli, shared }
   }
 }

@@ -1,3 +1,4 @@
+import { brotliDecompressSync } from 'node:zlib'
 import { StandaloneRendererSource } from '../packages/cli/src/launcher/standalone-renderer-source.js'
 import { describe, expect, it } from 'vitest'
 import {
@@ -14,9 +15,15 @@ describe('owner-only immutable Manager runtime transfer', () => {
       await encoder.encodeSource(new StandaloneRendererSource('host-A', '\nlaunch-one'), ''),
       undefined,
     )
-    if (!('shared' in first)) throw Error('expected split response')
+    if (!('shared' in first) || !first.shared) throw Error('expected split response')
     const cached = first.shared
+    expect(cached.brotliPrefix?.byteLength).toBeGreaterThan(0)
+    expect(first.brotli.byteLength).toBeGreaterThan(0)
+    expect(brotliDecompressSync(Buffer.concat([cached.brotliPrefix!, first.brotli])).toString()).toBe(
+      'host-A\nlaunch-one',
+    )
     first.bundle.fill(0)
+    first.brotli.fill(0)
     const second = await encoder.encodeSource(new StandaloneRendererSource('host-A', '\nlaunch-two'), cached.digest)
     expect(second).not.toHaveProperty('core')
     await expect(reader.decode(second, undefined)).rejects.toThrow('MANAGER_BUNDLE_INTEGRITY')
@@ -26,12 +33,18 @@ describe('owner-only immutable Manager runtime transfer', () => {
     const another = await reader.decode(second, cached)
     expect(another.shared).toBe(cached)
     expect(another.bundle.toString()).toBe('\nlaunch-two')
+    expect(brotliDecompressSync(Buffer.concat([cached.brotliPrefix!, another.brotli])).toString()).toBe(
+      'host-A\nlaunch-two',
+    )
     expect(managerBundleContains(another, 't-A\nlaun')).toBe(true)
     const third = await encoder.encodeSource(new StandaloneRendererSource('host-B', '\nlaunch-three'), cached.digest)
     expect(third).toHaveProperty('core')
     const replaced = await reader.decode(third, cached)
     expect(replaced.shared?.bytes.toString()).toBe('host-B')
     expect(replaced.bundle.toString()).toBe('\nlaunch-three')
+    expect(brotliDecompressSync(Buffer.concat([replaced.shared!.brotliPrefix!, replaced.brotli])).toString()).toBe(
+      'host-B\nlaunch-three',
+    )
     expect(cached.bytes.toString()).toBe('host-A')
   })
 
@@ -49,10 +62,16 @@ describe('owner-only immutable Manager runtime transfer', () => {
     const invalid = expect(reader.decode(changed, undefined)).rejects.toThrow('MANAGER_BUNDLE_INTEGRITY')
     const [left, right] = await Promise.all([first, second, invalid])
     expect(left.shared?.bytes).toBe(right.shared?.bytes)
+    expect(left.shared?.brotliPrefix).toBe(right.shared?.brotliPrefix)
     expect(left.shared?.bytes.toString()).toBe(source.runtime)
     expect(left.bundle).not.toBe(right.bundle)
+    expect(left.brotli).not.toBe(right.brotli)
     left.bundle.fill(0)
+    left.brotli.fill(0)
     expect(right.bundle.toString()).toBe(source.launch)
+    expect(brotliDecompressSync(Buffer.concat([right.shared!.brotliPrefix!, right.brotli])).toString()).toBe(
+      source.runtime + source.launch,
+    )
   })
 
   it('uses the compatible full envelope when the peer omits negotiation', async () => {
