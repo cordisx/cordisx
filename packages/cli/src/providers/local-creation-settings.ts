@@ -52,17 +52,25 @@ export async function configuredServers(rpc: CodexAppServerRpc, threadId?: strin
   }
 }
 
+const EFFORT_PATTERN = /^[a-z][a-z0-9-]{0,31}$/u
+
 export function modelEfforts(raw: unknown): string[] {
   if (!Array.isArray(raw)) return []
   return [
     ...new Set(
       raw.flatMap(v =>
-        typeof v?.reasoningEffort === 'string' && /^[a-z][a-z0-9-]{0,31}$/u.test(v.reasoningEffort)
+        typeof v?.reasoningEffort === 'string' && EFFORT_PATTERN.test(v.reasoningEffort)
           ? [String(v.reasoningEffort)]
           : []
       ),
     ),
   ].slice(0, 32)
+}
+
+export function modelDefaultEffort(raw: unknown, efforts: readonly string[]): string | undefined {
+  return typeof raw === 'string' && EFFORT_PATTERN.test(raw) && efforts.includes(raw)
+    ? raw
+    : undefined
 }
 
 export async function prepareCreationSettings(

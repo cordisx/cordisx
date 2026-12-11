@@ -69,6 +69,7 @@ it('advertises the native reasoning levels and confirms creation and idle update
       'configure-idle-model/v1',
       'reasoning-effort/medium',
       'reasoning-effort/high',
+      'default-reasoning-effort/medium',
     ]))
     const created = await platform.createTask({
       model: { providerId: 'provider', modelId: 'model' },
@@ -129,6 +130,8 @@ it('does not advertise unverified reasoning levels or idle configuration', async
     if (models.ok) {
       expect(models.value.models[0]?.features ?? []).not.toContain('configure-idle-model/v1')
       expect(models.value.models[0]?.features?.some(feature => feature.startsWith('reasoning-effort/'))).not.toBe(true)
+      expect(models.value.models[0]?.features?.some(feature => feature.startsWith('default-reasoning-effort/')))
+        .not.toBe(true)
     }
   } finally {
     await platform.close()

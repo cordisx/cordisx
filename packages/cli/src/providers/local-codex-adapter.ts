@@ -24,6 +24,7 @@ import type { ConfigureIdleModelV1 } from '../platform-creation-settings.js'
 import {
   configuredServers,
   confirmedToolRestrictions,
+  modelDefaultEffort,
   modelEfforts,
   prepareCreationSettings,
 } from './local-creation-settings.js'
@@ -66,6 +67,7 @@ interface AppServerModel {
   readonly serviceTiers?: unknown
   readonly additionalSpeedTiers?: unknown
   readonly supportedReasoningEfforts?: unknown
+  readonly defaultReasoningEffort?: unknown
   readonly inputModalities?: unknown
 }
 
@@ -169,6 +171,7 @@ export class LocalCodexProviderAdapter implements ProviderConnection {
           const imageSupport = declaredImageSupport(model.inputModalities)
           const modalities = imageSupport === undefined ? [] : model.inputModalities as string[]
           const efforts = modelEfforts(model.supportedReasoningEfforts)
+          const defaultEffort = modelDefaultEffort(model.defaultReasoningEffort, efforts)
           const fast = !!this.rpc.subscribeNotifications
             && (this.rpc.providerBoundModelCatalog
               ? nativeModelHasFast(model)
@@ -185,6 +188,7 @@ export class LocalCodexProviderAdapter implements ProviderConnection {
             ...(this.rpc.subscribeNotifications ? ['configure-idle-model/v1'] : []),
             ...(efforts.length || mcpAvailable || fast ? ['creation-settings/v1'] : []),
             ...efforts.map(e => 'reasoning-effort/' + e),
+            ...(defaultEffort ? ['default-reasoning-effort/' + defaultEffort] : []),
             ...(mcpAvailable ? ['restrict-configured-mcp/v1', 'restrict-mcp-tools/v1', 'review-mcp/v1'] : []),
           ]
           models.push({

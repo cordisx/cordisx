@@ -249,6 +249,14 @@ export function projectModelCapability(descriptor: CordisXModelDescriptor): Cont
     .filter(item => item.startsWith('reasoning-effort/'))
     .map(item => item.slice('reasoning-effort/'.length))
     .filter(isControlPlaneEffort)
+  const advertisedDefault = features
+    .find(item => item.startsWith('default-reasoning-effort/'))
+    ?.slice('default-reasoning-effort/'.length)
+  const defaultReasoningEffort = isControlPlaneEffort(advertisedDefault) && efforts.includes(advertisedDefault)
+    ? advertisedDefault
+    : efforts.includes('medium')
+    ? 'medium'
+    : efforts[0]
   const supportsFastMode = features.includes('fast-mode/v1')
   const supportsImageInput = features.includes('image') || features.includes('turn-input-images/v1')
     ? true
@@ -264,7 +272,7 @@ export function projectModelCapability(descriptor: CordisXModelDescriptor): Cont
     ...(efforts.length > 0
       ? {
         reasoningEfforts: efforts,
-        defaultReasoningEffort: efforts.includes('medium') ? 'medium' : efforts[0]!,
+        defaultReasoningEffort: defaultReasoningEffort!,
       }
       : {}),
   }

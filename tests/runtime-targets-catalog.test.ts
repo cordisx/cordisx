@@ -4,7 +4,10 @@ import {
   executeServiceTaskRequest,
   parseServiceTaskRequest,
 } from '../packages/cli/src/cli/service-renderer-task-operations.js'
-import { listControlPlaneRuntimes } from '../packages/cli/src/control-plane/service-projections.js'
+import {
+  listControlPlaneRuntimes,
+  projectModelCapability,
+} from '../packages/cli/src/control-plane/service-projections.js'
 import type { CordisXModelDescriptor, CordisXRuntimeModelTarget } from '../packages/cli/src/platform-contracts.js'
 import { MAX_RUNTIME_CATALOG_TARGETS, validRuntimeCatalog } from '../packages/cli/src/platform-runtime-catalog.js'
 import type { AnyLocalRuntimeConfig, LocalCodexProviderConfig } from '../packages/cli/src/providers/contracts.js'
@@ -259,5 +262,41 @@ describe('runtime-targets catalog reliability', () => {
     const aidenTargets = res.targets.filter(t => t.runtimeId === 'aiden')
     expect(aidenTargets).toHaveLength(1)
     expect(res.runtimes.find(r => r.runtimeId === 'aiden')?.state).toBe('ready')
+  })
+
+  it('projects advertised default-reasoning-effort/<level> in projectModelCapability and falls back when absent or unsupported', () => {
+    const withAdvertisedDefault = projectModelCapability({
+      ...makeModel('fm-aiden', 'gpt-6.1-sol'),
+      features: [
+        'creation-settings/v1',
+        'reasoning-effort/low',
+        'reasoning-effort/medium',
+        'reasoning-effort/high',
+        'default-reasoning-effort/low',
+      ],
+    })
+    expect(withAdvertisedDefault.reasoningEfforts).toEqual(['low', 'medium', 'high'])
+    expect(withAdvertisedDefault.defaultReasoningEffort).toBe('low')
+
+    const withUnsupportedDefault = projectModelCapability({
+      ...makeModel('fm-aiden', 'gpt-6.1-terra'),
+      features: [
+        'creation-settings/v1',
+        'reasoning-effort/low',
+        'reasoning-effort/medium',
+        'default-reasoning-effort/high',
+      ],
+    })
+    expect(withUnsupportedDefault.defaultReasoningEffort).toBe('medium')
+
+    const withoutDefault = projectModelCapability({
+      ...makeModel('fm-aiden', 'gpt-6.1-fast'),
+      features: [
+        'creation-settings/v1',
+        'reasoning-effort/low',
+        'reasoning-effort/high',
+      ],
+    })
+    expect(withoutDefault.defaultReasoningEffort).toBe('low')
   })
 })
