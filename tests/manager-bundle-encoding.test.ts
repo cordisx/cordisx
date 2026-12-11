@@ -1,7 +1,33 @@
-import { createServer } from 'node:http'
+import { createServer, request as httpRequest } from 'node:http'
 import { once } from 'node:events'
+import { readFile } from 'node:fs/promises'
+import vm from 'node:vm'
+import { brotliDecompressSync } from 'node:zlib'
 import { expect, it } from 'vitest'
-import { sendManagerBundle, useBrotliManagerBundle } from '../packages/cli/src/cli/manager-bundle-encoding.js'
+import {
+  compressBrotliFlushedPrefix,
+  encodeBrotliUncompressedTail,
+  sendManagerBundle,
+  useBrotliManagerBundle,
+} from '../packages/cli/src/cli/manager-bundle-encoding.js'
+import { ManagerHostCodeEncoder, ManagerHostCodeReader } from '../packages/cli/src/cli/manager-shared-renderer-code.js'
+import { StandaloneRendererSource } from '../packages/cli/src/launcher/standalone-renderer-source.js'
+
+function rawRequest(url: string, headers: Record<string, string>, method = 'GET') {
+  return new Promise<{ status?: number; headers: import('node:http').IncomingHttpHeaders; body: Buffer }>(
+    (resolve, reject) => {
+      const req = httpRequest(url, { method, headers }, response => {
+        const chunks: Buffer[] = []
+        response.on('data', chunk => chunks.push(Buffer.from(chunk)))
+        response.on(
+          'end',
+          () => resolve({ status: response.statusCode, headers: response.headers, body: Buffer.concat(chunks) }),
+        )
+      })
+      req.on('error', reject).end()
+    },
+  )
+}
 
 it.each([
   ['gzip, deflate, br', 'br-v1', true],
@@ -48,4 +74,197 @@ it('serves the exact launch for each GET and the same length without a body for 
   } finally {
     await new Promise<void>((resolve, reject) => server.close(error => error ? reject(error) : resolve()))
   }
+})
+
+it('serves Brotli-compressed shared-core bundles to br-v1 clients and uncompressed bytes to legacy clients', async () => {
+  const encoder = new ManagerHostCodeEncoder()
+  const reader = new ManagerHostCodeReader()
+  const runtime = 'export const hostRuntime = ' + JSON.stringify('cordisx-shared-core-文-'.repeat(2_000)) + ';'
+  const launchOne = '\n/*初期化一*/ export const session = 1;'
+  const launchTwo = '\n/*初期化二*/ export const session = 2;'
+  const first = await reader.decode(
+    await encoder.encodeSource(new StandaloneRendererSource(runtime, launchOne), ''),
+    undefined,
+  )
+  const second = await reader.decode(
+    await encoder.encodeSource(new StandaloneRendererSource(runtime, launchTwo), first.shared!.digest),
+    first.shared,
+  )
+  expect(second.shared).toBe(first.shared)
+  const expectedOne = Buffer.concat([first.shared!.bytes, first.bundle])
+  const expectedTwo = Buffer.concat([second.shared!.bytes, second.bundle])
+  const server = createServer((request, response) => {
+    sendManagerBundle(request, response, request.url === '/one' ? first : second)
+  })
+  server.listen(0, '127.0.0.1')
+  try {
+    await once(server, 'listening')
+    const address = server.address()
+    if (!address || typeof address === 'string') throw Error('no local listener')
+    const base = 'http://127.0.0.1:' + address.port
+    const brHeaders = { 'accept-encoding': 'gzip, br', 'x-cordisx-resource-encoding': 'br-v1' }
+
+    const compressedOne = await rawRequest(base + '/one', brHeaders)
+    expect(compressedOne.status).toBe(200)
+    expect(compressedOne.headers['content-encoding']).toBe('br')
+    expect(compressedOne.headers['x-cordisx-decoded-length']).toBe(String(expectedOne.byteLength))
+    expect(Number(compressedOne.headers['content-length'])).toBe(compressedOne.body.byteLength)
+    expect(compressedOne.body.byteLength).toBeLessThan(expectedOne.byteLength)
+    const decompressedOne = brotliDecompressSync(compressedOne.body, { info: true }) as unknown as {
+      buffer: Buffer
+      engine: { bytesWritten: number }
+    }
+    expect(decompressedOne.engine.bytesWritten).toBe(compressedOne.body.byteLength)
+    expect(decompressedOne.buffer.equals(expectedOne)).toBe(true)
+
+    const headOne = await rawRequest(base + '/one', brHeaders, 'HEAD')
+    expect(headOne.headers['content-encoding']).toBe('br')
+    expect(headOne.headers['content-length']).toBe(String(compressedOne.body.byteLength))
+    expect(headOne.headers['x-cordisx-decoded-length']).toBe(String(expectedOne.byteLength))
+    expect(headOne.body.byteLength).toBe(0)
+
+    // Retiring session 1 clears its private launch buffers without corrupting shared core or session 2.
+    first.bundle.fill(0)
+    first.brotli.fill(0)
+
+    const compressedTwo = await rawRequest(base + '/two', brHeaders)
+    expect(compressedTwo.headers['content-encoding']).toBe('br')
+    expect(compressedTwo.headers['x-cordisx-decoded-length']).toBe(String(expectedTwo.byteLength))
+    expect(brotliDecompressSync(compressedTwo.body).equals(expectedTwo)).toBe(true)
+
+    const noWorkerHeader = await rawRequest(base + '/two', { 'accept-encoding': 'br' })
+    expect(noWorkerHeader.headers['content-encoding']).toBeUndefined()
+    expect(noWorkerHeader.headers['x-cordisx-decoded-length']).toBeUndefined()
+    expect(noWorkerHeader.headers['content-length']).toBe(String(expectedTwo.byteLength))
+    expect(noWorkerHeader.body.equals(expectedTwo)).toBe(true)
+
+    const rejectedBr = await rawRequest(base + '/two', {
+      'accept-encoding': 'br;q=0',
+      'x-cordisx-resource-encoding': 'br-v1',
+    })
+    expect(rejectedBr.headers['content-encoding']).toBeUndefined()
+    expect(rejectedBr.body.equals(expectedTwo)).toBe(true)
+  } finally {
+    await new Promise<void>((resolve, reject) => server.close(error => error ? reject(error) : resolve()))
+  }
+})
+
+it('round-trips flushed Brotli prefixes with uncompressed tails across RFC 7932 MNIBBLES boundaries', async () => {
+  const cores = [
+    Buffer.alloc(0),
+    Buffer.from('a'),
+    Buffer.from('const 文 = "한국어";'.repeat(500)),
+  ]
+  const tails = [
+    Buffer.alloc(0),
+    Buffer.from('z'),
+    Buffer.alloc(0x10000, 0x61), // 4-nibble upper boundary (MLEN - 1 = 0xffff)
+    Buffer.alloc(0x10001, 0x62), // 5-nibble lower boundary (MLEN - 1 = 0x10000)
+    Buffer.alloc(0x100000, 0x63), // 5-nibble upper boundary (MLEN - 1 = 0xfffff)
+    Buffer.alloc(0x100001, 0x64), // 6-nibble lower boundary (MLEN - 1 = 0x100000)
+  ]
+  for (const core of cores) {
+    const prefix = await compressBrotliFlushedPrefix(core)
+    for (const tail of tails) {
+      const framedTail = encodeBrotliUncompressedTail(tail)
+      const wire = Buffer.concat([prefix, framedTail])
+      const decoded = brotliDecompressSync(wire, { info: true }) as unknown as {
+        buffer: Buffer
+        engine: { bytesWritten: number }
+      }
+      expect(decoded.engine.bytesWritten).toBe(wire.byteLength)
+      expect(decoded.buffer.equals(Buffer.concat([core, tail]))).toBe(true)
+    }
+  }
+})
+
+it('gives /api/renderer/bundle.js a 60s timeout in manager-resource-worker while keeping 15s for graph assets', async () => {
+  const source = await readFile('packages/cli/assets/manager/manager-resource-worker.js', 'utf8')
+  const handlers = new Map<string, (event: unknown) => void>()
+  const client = { id: 'client-1', type: 'window', frameType: 'top-level', url: 'http://127.0.0.1:43124/' }
+  const self = {
+    location: new URL('http://127.0.0.1:43124/manager-resource-worker.js'),
+    registration: { scope: 'http://127.0.0.1:43124/' },
+    clients: { get: async () => client, matchAll: async () => [client], claim: async () => {} },
+    addEventListener: (type: string, fn: (event: unknown) => void) => handlers.set(type, fn),
+  }
+  const scheduled: Array<{ readonly delay: number; readonly fn: () => void; cleared: boolean }> = []
+  vm.runInNewContext(source, {
+    self,
+    URL,
+    Headers,
+    Request,
+    Response,
+    Uint8Array,
+    AbortController,
+    setTimeout: (fn: () => void, delay: number) => {
+      const entry = { delay, fn, cleared: false }
+      scheduled.push(entry)
+      return entry
+    },
+    clearTimeout: (handle: { cleared: boolean }) => {
+      if (handle) handle.cleared = true
+    },
+    fetch: (request: Request) =>
+      new Promise<Response>((_resolve, reject) => {
+        request.signal.addEventListener('abort', () => reject(new DOMException('Aborted', 'AbortError')), {
+          once: true,
+        })
+      }),
+  })
+
+  const post = async (data: unknown) => {
+    let reply: unknown
+    let done!: Promise<void>
+    handlers.get('message')!({
+      source: client,
+      ports: [{
+        postMessage: (msg: unknown) => {
+          reply = msg
+        },
+      }],
+      data,
+      waitUntil: (promise: Promise<void>) => {
+        done = promise
+      },
+    })
+    await done
+    return reply
+  }
+  const dispatchFetch = (pathname: string) => {
+    let responded!: Promise<Response>
+    handlers.get('fetch')!({
+      request: new Request('http://127.0.0.1:43124' + pathname),
+      clientId: client.id,
+      respondWith: (promise: Promise<Response>) => {
+        responded = promise
+      },
+    })
+    return responded
+  }
+
+  expect(await post({ version: 1, kind: 'bind', sequence: 1, token: 'a'.repeat(64) })).toEqual({ version: 1, ok: true })
+
+  // Bundle fetch uses 60s timeout and reports 504 on timeout while still bound.
+  const bundlePromise = dispatchFetch('/api/renderer/bundle.js')
+  expect(scheduled).toHaveLength(1)
+  expect(scheduled[0]!.delay).toBe(60_000)
+  scheduled[0]!.fn()
+  expect((await bundlePromise).status).toBe(504)
+  expect(scheduled[0]!.cleared).toBe(true)
+
+  // Graph resource fetch keeps 15s timeout and reports 504 on timeout while still bound.
+  const graphPath = `/api/renderer/graphs/${'b'.repeat(64)}/chunk.js`
+  const graphPromise = dispatchFetch(graphPath)
+  expect(scheduled).toHaveLength(2)
+  expect(scheduled[1]!.delay).toBe(15_000)
+  scheduled[1]!.fn()
+  expect((await graphPromise).status).toBe(504)
+
+  // Revocation (unbind) still fails closed with 403 for an in-flight bundle fetch.
+  const revokedBundle = dispatchFetch('/api/renderer/bundle.js')
+  expect(scheduled).toHaveLength(3)
+  expect(scheduled[2]!.delay).toBe(60_000)
+  expect(await post({ version: 1, kind: 'unbind', sequence: 2 })).toEqual({ version: 1, ok: true })
+  expect((await revokedBundle).status).toBe(403)
 })

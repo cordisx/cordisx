@@ -219,13 +219,22 @@ self.addEventListener('fetch', event => {
 
     const headers = new Headers(event.request.headers)
     headers.set('authorization', `Bearer ${token}`)
-    if (url.pathname === '/api/renderer/bundle.js') headers.set('x-cordisx-resource-encoding', 'br-v1')
+    const isBundle = url.pathname === '/api/renderer/bundle.js'
+    if (isBundle) headers.set('x-cordisx-resource-encoding', 'br-v1')
     const controller = new AbortController()
+    let timedOut = false
     const abort = () => controller.abort()
+    const abortedStatus = () =>
+      timedOut && clientsState.get(event.clientId) === state && state.token === token ? 504 : 403
     event.request.signal.addEventListener('abort', abort, { once: true })
     if (event.request.signal.aborted) abort()
     state.controllers.add(controller)
-    const timer = setTimeout(abort, 15_000)
+    // Match standalone-client's 60s boot budget for the large renderer bundle
+    // while keeping 15s for normal small plugin graph resources.
+    const timer = setTimeout(() => {
+      timedOut = true
+      abort()
+    }, isBundle ? 60_000 : 15_000)
     let reservation = 0
     let reader
     let upstream
@@ -242,7 +251,7 @@ self.addEventListener('fetch', event => {
         }),
       )
       if (controller.signal.aborted || clientsState.get(event.clientId) !== state || state.token !== token) {
-        return unavailable(403)
+        return unavailable(abortedStatus())
       }
       if (response.status !== 200 || response.redirected) {
         return unavailable([401, 403, 404].includes(response.status) ? response.status : 503)
@@ -271,7 +280,7 @@ self.addEventListener('fetch', event => {
       while (reader) {
         const item = await reader.read()
         if (controller.signal.aborted || clientsState.get(event.clientId) !== state || state.token !== token) {
-          return unavailable(403)
+          return unavailable(abortedStatus())
         }
         if (item.done) break
         bytesRead += item.value.byteLength
@@ -292,7 +301,7 @@ self.addEventListener('fetch', event => {
       responseHeaders.set('cache-control', 'no-store')
       return new Response(bytes, { status: 200, headers: responseHeaders })
     } catch {
-      return unavailable(controller.signal.aborted ? 403 : 503)
+      return unavailable(controller.signal.aborted ? abortedStatus() : 503)
     } finally {
       if (reader) void reader.cancel().catch(() => undefined)
       else if (upstream?.body && !upstream.body.locked) void upstream.body.cancel().catch(() => undefined)

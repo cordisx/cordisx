@@ -1,5 +1,94 @@
 import type { DecodedManagerBundle } from './manager-shared-renderer-code.js'
 import type { IncomingHttpHeaders, IncomingMessage, ServerResponse } from 'node:http'
+import { constants as zlibConstants, createBrotliCompress } from 'node:zlib'
+
+const SHARED_CORE_BROTLI_QUALITY = 6
+const BROTLI_MAX_UNCOMPRESSED_METABLOCK = 1 << 24
+
+/**
+ * Compress immutable shared Host code into a byte-aligned, flushed Brotli
+ * stream prefix (no ISLAST metablock). Per-session launch tails can then be
+ * appended as independent RFC 7932 metablocks without recompressing the core.
+ */
+export async function compressBrotliFlushedPrefix(input: Buffer): Promise<Buffer> {
+  return await new Promise((resolve, reject) => {
+    const stream = createBrotliCompress({
+      params: {
+        [zlibConstants.BROTLI_PARAM_QUALITY]: SHARED_CORE_BROTLI_QUALITY,
+        [zlibConstants.BROTLI_PARAM_MODE]: zlibConstants.BROTLI_MODE_TEXT,
+        [zlibConstants.BROTLI_PARAM_SIZE_HINT]: input.byteLength,
+      },
+    })
+    const chunks: Buffer[] = []
+    let settled = false
+    const fail = (error: unknown) => {
+      if (settled) return
+      settled = true
+      stream.destroy()
+      reject(error)
+    }
+    stream.on('data', (chunk: Buffer) => chunks.push(chunk))
+    stream.on('error', fail)
+    const flush = (error?: Error | null) => {
+      if (error) return fail(error)
+      stream.flush(zlibConstants.BROTLI_OPERATION_FLUSH, () => {
+        if (settled) return
+        settled = true
+        stream.destroy()
+        resolve(Buffer.concat(chunks))
+      })
+    }
+    if (input.byteLength > 0) stream.write(input, flush)
+    else flush()
+  })
+}
+
+/**
+ * Wrap a per-session launch tail into canonical RFC 7932 uncompressed Brotli
+ * metablocks followed by a final empty ISLAST metablock (0x03). Appended to a
+ * byte-aligned flushed prefix, this forms a complete standard Brotli stream
+ * with zero dictionary coupling to the shared prefix.
+ */
+export function encodeBrotliUncompressedTail(tail: Buffer): Buffer {
+  const blockCount = Math.ceil(tail.byteLength / BROTLI_MAX_UNCOMPRESSED_METABLOCK)
+  let headerBytes = 1
+  for (let offset = 0; offset < tail.byteLength; offset += BROTLI_MAX_UNCOMPRESSED_METABLOCK) {
+    const length = Math.min(BROTLI_MAX_UNCOMPRESSED_METABLOCK, tail.byteLength - offset)
+    headerBytes += length - 1 < 0x100000 ? 3 : 4
+  }
+  const output = Buffer.allocUnsafe(headerBytes + tail.byteLength)
+  let writeOffset = 0
+  for (let i = 0; i < blockCount; i++) {
+    const start = i * BROTLI_MAX_UNCOMPRESSED_METABLOCK
+    const length = Math.min(BROTLI_MAX_UNCOMPRESSED_METABLOCK, tail.byteLength - start)
+    const mlenMinus1 = length - 1
+    if (mlenMinus1 < 0x10000) {
+      // ISLAST=0 (1b), MNIBBLES=4 (00, 2b), MLEN-1 (16b), ISUNCOMPRESSED=1 (1b), pad 0000 (4b)
+      const bits = (mlenMinus1 << 3) | (1 << 19)
+      output[writeOffset++] = bits & 0xff
+      output[writeOffset++] = (bits >>> 8) & 0xff
+      output[writeOffset++] = (bits >>> 16) & 0xff
+    } else if (mlenMinus1 < 0x100000) {
+      // ISLAST=0 (1b), MNIBBLES=5 (01, 2b), MLEN-1 (20b), ISUNCOMPRESSED=1 (1b)
+      const bits = (1 << 1) | (mlenMinus1 << 3) | (1 << 23)
+      output[writeOffset++] = bits & 0xff
+      output[writeOffset++] = (bits >>> 8) & 0xff
+      output[writeOffset++] = (bits >>> 16) & 0xff
+    } else {
+      // ISLAST=0 (1b), MNIBBLES=6 (10, 2b), MLEN-1 (24b), ISUNCOMPRESSED=1 (1b), pad 0000 (4b)
+      const bits = (2 << 1) | (mlenMinus1 << 3) | (1 << 27)
+      output[writeOffset++] = bits & 0xff
+      output[writeOffset++] = (bits >>> 8) & 0xff
+      output[writeOffset++] = (bits >>> 16) & 0xff
+      output[writeOffset++] = (bits >>> 24) & 0xff
+    }
+    tail.copy(output, writeOffset, start, start + length)
+    writeOffset += length
+  }
+  // ISLAST=1 (1b), ISLASTEMPTY=1 (1b), pad 000000 (6b)
+  output[writeOffset++] = 0x03
+  return output
+}
 
 /** Compress only when this resource worker and the browser both support Brotli. */
 export function useBrotliManagerBundle(headers: IncomingHttpHeaders): boolean {
@@ -32,16 +121,21 @@ export function sendManagerBundle(
   built: DecodedManagerBundle,
 ): void {
   const core = built.shared?.bytes
-  const compressed = core === undefined && built.brotli.byteLength > 0 && useBrotliManagerBundle(request.headers)
+  const coreBrotli = built.shared?.brotliPrefix
+  const decodedLength = built.bundle.byteLength + (core?.byteLength ?? 0)
+  const canCompress = built.brotli.byteLength > 0
+    && (core === undefined || (coreBrotli !== undefined && coreBrotli.byteLength > 0))
+  const compressed = canCompress && useBrotliManagerBundle(request.headers)
+  const prefix = compressed ? coreBrotli : core
   const bytes = compressed ? built.brotli : built.bundle
   response.writeHead(200, {
     'content-type': 'text/javascript; charset=utf-8',
-    'content-length': bytes.byteLength + (core?.byteLength ?? 0),
+    'content-length': bytes.byteLength + (prefix?.byteLength ?? 0),
     'cache-control': 'private, no-store, max-age=0',
     'cross-origin-resource-policy': 'same-origin',
     vary: 'Accept-Encoding, X-Cordisx-Resource-Encoding',
-    ...(compressed ? { 'content-encoding': 'br', 'x-cordisx-decoded-length': String(built.bundle.byteLength) } : {}),
+    ...(compressed ? { 'content-encoding': 'br', 'x-cordisx-decoded-length': String(decodedLength) } : {}),
   })
-  if (request.method !== 'HEAD' && core) response.write(core)
+  if (request.method !== 'HEAD' && prefix) response.write(prefix)
   response.end(request.method === 'HEAD' ? undefined : bytes)
 }
