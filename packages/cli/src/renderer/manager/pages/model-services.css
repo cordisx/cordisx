@@ -531,7 +531,13 @@
   list-style: none;
 }
 
+.cxms-model-list[hidden] {
+  display: none;
+}
+
 .cxms-model-list > li {
+  --cxms-row-bg: color-mix(in srgb, var(--cx-text) 1.5%, var(--cx-surface));
+  position: relative;
   display: grid;
   min-height: 38px;
   grid-template-columns: 24px minmax(0, 1fr) auto;
@@ -543,7 +549,8 @@
 
 .cxms-model-list > li:hover,
 .cxms-model-list > li:focus-within {
-  background: color-mix(in srgb, var(--cx-text) 4%, transparent);
+  --cxms-row-bg: color-mix(in srgb, var(--cx-text) 5.5%, var(--cx-surface));
+  background: var(--cxms-row-bg);
 }
 
 .cxms-model-list > li.cxms-list-sentinel {
@@ -606,42 +613,6 @@
   font-size: 11px;
   text-overflow: ellipsis;
   white-space: nowrap;
-}
-
-.cxms-copy-model-id {
-  display: grid;
-  width: 24px;
-  height: 24px;
-  place-items: center;
-  border: 0;
-  border-radius: 6px;
-  padding: 0;
-  background: transparent;
-  color: var(--cx-muted);
-  cursor: pointer;
-  opacity: 0;
-  transition: opacity 0.12s ease, background-color 0.12s ease, color 0.12s ease;
-}
-
-.cxms-copy-model-id > .cordisx-host-icon {
-  width: 13px;
-  height: 13px;
-}
-
-:is(.cxms-model-list > li, .cxmc-models > li):is(:hover, :focus-within)
-  .cxms-copy-model-id,
-.cxms-copy-model-id[data-copied="true"] {
-  opacity: 1;
-}
-
-.cxms-copy-model-id:hover,
-.cxms-copy-model-id:focus-visible {
-  background: var(--cx-hover);
-  color: var(--cx-text);
-}
-
-.cxms-copy-model-id[data-copied="true"] {
-  color: var(--cx-primary, #4c8dff);
 }
 
 .cxms-transfer-page-host,
@@ -791,10 +762,6 @@
 }
 
 @media (hover: none), (pointer: coarse) {
-  .cxms-copy-model-id {
-    opacity: 1;
-  }
-
   .cxms-provider-header > .cxms-shared-actions {
     opacity: 1;
     pointer-events: auto;
@@ -812,8 +779,7 @@
   .cxms-provider-trailing,
   .cxms-tag-icon,
   .cxms-add-service-button,
-  .cxms-disclosure-mark,
-  .cxms-copy-model-id {
+  .cxms-disclosure-mark {
     transition: none;
   }
 }
