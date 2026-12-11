@@ -1,4 +1,8 @@
-import { managerDocumentWorker } from './manager-document-worker.js'
+import {
+  invalidateManagerServiceWorkerRegistration,
+  managerDocumentWorker,
+  registerManagerServiceWorker,
+} from './manager-document-worker.js'
 import { isManagerBrowserOrigin } from './manager-browser-origin.js'
 
 const workerScript = '/manager-resource-worker.js'
@@ -207,7 +211,7 @@ export function createManagerResourceAuthClient(input: {
     async start(): Promise<boolean> {
       if (disposed || !container) return false
       try {
-        await withTimeout(container.register(script, { scope, updateViaCache: 'none' }), 5_000)
+        await withTimeout(registerManagerServiceWorker(input.window, script, scope), 5_000)
         const registration = await withTimeout(container.ready, 5_000)
         // A hard reload may deliberately bypass the active worker for this
         // document. Ask only the fixed same-origin worker to claim its scope;
@@ -245,7 +249,11 @@ export function createManagerResourceAuthClient(input: {
       if (disposed || !container) return false
       if (hostChunksSupported) return true
       try {
-        const registration = await withTimeout(container.register(script, { scope, updateViaCache: 'none' }), 10_000)
+        invalidateManagerServiceWorkerRegistration(input.window, script, scope)
+        const registration = await withTimeout(
+          registerManagerServiceWorker(input.window, script, scope, { force: true }),
+          10_000,
+        )
         if (disposed) return false
         if (typeof registration.update === 'function') {
           await withTimeout(registration.update(), 10_000).catch(() => undefined)

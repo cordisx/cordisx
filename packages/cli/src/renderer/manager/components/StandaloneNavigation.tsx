@@ -22,11 +22,16 @@ export function standaloneApplication(
   return undefined
 }
 
+/** Treat application URLs as app routes immediately, even before plugin snapshots arrive. */
+export function isStandaloneApplicationRoute(snapshot: ManagerSnapshot, route: ManagerRoute): boolean {
+  return route.kind === 'manager-content' || standaloneApplication(snapshot, route) !== undefined
+}
+
 export type StandaloneNavigationSection = 'settings'
 
 /** The active page owns the remaining area when it supplies its own layout or has no settings column. */
 export function standaloneRailOnly(snapshot: ManagerSnapshot, route: ManagerRoute): boolean {
-  return standaloneApplication(snapshot, route) !== undefined
+  return isStandaloneApplicationRoute(snapshot, route)
     || route.kind === 'about-acknowledgements'
     || route.kind === 'primary' && route.page === 'about'
 }
@@ -74,11 +79,12 @@ export function StandaloneNavigation({
   const zh = locale.toLowerCase().startsWith('zh')
   const select = onSelect ?? router.navigate
   const application = standaloneApplication(snapshot, router.route)
-  const about = !application && (
+  const applicationRoute = isStandaloneApplicationRoute(snapshot, router.route)
+  const about = !applicationRoute && (
     router.route.kind === 'about-acknowledgements'
     || (router.route.kind === 'primary' && router.route.page === 'about')
   )
-  const inSettings = !application && !about
+  const inSettings = !applicationRoute && !about
   const items = sortManagerSettingsNavigationItems(snapshot.settingsNavigationItems ?? [])
   const [mobileOpen, setMobileOpen] = useState(false)
   const [compact, setCompact] = useState(false)

@@ -340,6 +340,8 @@ export function ManagerHeader({
       : <HostIcon token={primaryIcon(router.route)!} />
     : contributionIcon !== undefined
     ? <HostBrandIcon icon={contributionIcon} />
+    : router.route.kind === 'manager-content' && unresolvedTitle === ''
+    ? null
     : <BrandMark />
   const expandLabel = managerCopy(snapshot.localization.locale, 'manager.nav.expand')
   const showExpandNavigation = navigationCollapsed && onExpandNavigation !== undefined

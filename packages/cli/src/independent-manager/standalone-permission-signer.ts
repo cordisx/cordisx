@@ -82,10 +82,48 @@ function base64url(bytes: Uint8Array): string {
   return btoa(binary).replaceAll('+', '-').replaceAll('/', '_').replaceAll('=', '')
 }
 
+interface PreparedKeyMaterial {
+  readonly pair: CryptoKeyPair
+  readonly publicKey: Readonly<{ readonly kty: 'EC'; readonly crv: 'P-256'; readonly x: string; readonly y: string }>
+}
+
+/** Opaque handle; private key material stays module-private and single-use. */
+export interface PreparedStandalonePermissionKey {
+  readonly kind: 'cordisx-prepared-permission-key'
+}
+
+const preparedKeyMaterials = new WeakMap<PreparedStandalonePermissionKey, PreparedKeyMaterial>()
+
+async function generatePermissionKeyMaterial(provider: Crypto): Promise<PreparedKeyMaterial> {
+  const pair = await provider.subtle.generateKey({ name: 'ECDSA', namedCurve: 'P-256' }, false, ['sign', 'verify'])
+  const exported = await provider.subtle.exportKey('jwk', pair.publicKey)
+  if (typeof exported.x !== 'string' || typeof exported.y !== 'string') {
+    throw new Error('standalone-permission-signer-unavailable')
+  }
+  const publicKey = Object.freeze({ kty: 'EC' as const, crv: 'P-256' as const, x: exported.x, y: exported.y })
+  return { pair, publicKey }
+}
+
+/** Pre-generate a single-use ECDSA P-256 keypair so keygen overlaps network handshakes. */
+export async function prepareStandalonePermissionKey(
+  cryptoProvider: Crypto = globalThis.crypto,
+): Promise<PreparedStandalonePermissionKey> {
+  if (!cryptoProvider?.subtle) throw new Error('standalone-permission-signer-unavailable')
+  const material = await generatePermissionKeyMaterial(cryptoProvider)
+  const handle: PreparedStandalonePermissionKey = Object.freeze({ kind: 'cordisx-prepared-permission-key' })
+  preparedKeyMaterials.set(handle, material)
+  return handle
+}
+
 /** The private signing key stays in this closure and cannot be exported. */
 export async function createStandalonePermissionSigner(
   scope: { readonly rendererId: string; readonly profileId: string; readonly generation: string },
-  options: { readonly crypto?: Crypto; readonly now?: () => number; readonly target?: 'standalone' | 'native' } = {},
+  options: {
+    readonly crypto?: Crypto
+    readonly now?: () => number
+    readonly target?: 'standalone' | 'native'
+    readonly preparedKey?: Promise<PreparedStandalonePermissionKey | undefined>
+  } = {},
 ) {
   const provider = options.crypto ?? globalThis.crypto
   if (
@@ -93,12 +131,15 @@ export async function createStandalonePermissionSigner(
     || !/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/u.test(scope.profileId)
     || !/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/u.test(scope.generation)
   ) throw new Error('standalone-permission-signer-unavailable')
-  const pair = await provider.subtle.generateKey({ name: 'ECDSA', namedCurve: 'P-256' }, false, ['sign', 'verify'])
-  const exported = await provider.subtle.exportKey('jwk', pair.publicKey)
-  if (typeof exported.x !== 'string' || typeof exported.y !== 'string') {
-    throw new Error('standalone-permission-signer-unavailable')
+  let material: PreparedKeyMaterial | undefined
+  if (options.preparedKey !== undefined) {
+    const handle = await options.preparedKey.catch(() => undefined)
+    if (handle !== undefined) {
+      material = preparedKeyMaterials.get(handle)
+      preparedKeyMaterials.delete(handle)
+    }
   }
-  const publicKey = Object.freeze({ kty: 'EC', crv: 'P-256', x: exported.x, y: exported.y })
+  const { pair, publicKey } = material ?? await generatePermissionKeyMaterial(provider)
   const approvals = new Map<string, Approval>()
   const runtimeApprovals = new Map<string, RuntimeApproval>()
   const target = options.target ?? 'standalone'

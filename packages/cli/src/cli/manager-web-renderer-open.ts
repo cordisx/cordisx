@@ -1,3 +1,4 @@
+import type { IncomingMessage, ServerResponse } from 'node:http'
 import { isManagerOwnerOpenFailure, type ManagerWebOpenFailure } from './manager-renderer-open-failure.js'
 import type { ManagerHostCodeReader } from './manager-shared-renderer-code.js'
 import type { ManagerOwner } from './manager-owner.js'
@@ -5,7 +6,12 @@ import type { ManagerRendererGatewayProof } from './manager-renderer-gateway.js'
 import type { ManagerRendererHandle } from './manager-renderer-sessions.js'
 import { createManagerRendererGraphSession } from './manager-renderer-graph-session.js'
 import { createManagerRendererBootstrap } from './manager-renderer-bootstrap.js'
-import { managerWebObject as object } from './manager-web-http.js'
+import { managerWebJson as json, managerWebObject as object } from './manager-web-http.js'
+import {
+  buildManagerShellProjection,
+  resolveShellRequestLocale,
+  updateManagerShellProjectionCache,
+} from './manager-shell-projection.js'
 
 const rendererChannelAllowlist = new Set([
   'plugin-management',
@@ -135,4 +141,90 @@ export async function openManagerWebRenderer(
   const result = await opening
   if (retryable && activeSession() && session.rendererOpen === opening) delete session.rendererOpen
   return result
+}
+
+/** Handle `/api/renderer/open` (including authenticated ShellProjection) and `/api/renderer/shell-cache`. */
+export async function handleManagerWebRendererOpenHttp(params: {
+  readonly request: IncomingMessage
+  readonly response: ServerResponse
+  readonly pathname: string
+  readonly input: Record<string, unknown>
+  readonly owner: ManagerOwner
+  readonly gateway: ManagerRendererGatewayProof | undefined
+  readonly session: OpenSession
+  readonly managerOrigin: string
+  readonly token: string
+  readonly activeSession: () => boolean
+  readonly hostCode: ManagerHostCodeReader
+  readonly homeDir: string | undefined
+  readonly scopedReply: (value: unknown) => void
+  readonly revoked: () => void
+}): Promise<boolean> {
+  const { request, response, pathname, input, owner, gateway, session, managerOrigin, token, activeSession } = params
+  if (pathname === '/api/renderer/open') {
+    const projectionPromise = Object.keys(input).length === 0 && gateway !== undefined
+      ? buildManagerShellProjection({
+        homeDir: params.homeDir,
+        profileId: owner.profileId,
+        locale: resolveShellRequestLocale(request.headers['accept-language']),
+      }).catch(() => undefined)
+      : Promise.resolve(undefined)
+    const handle = Object.keys(input).length !== 0
+      ? 'invalid-open-request'
+      : gateway === undefined
+      ? 'gateway-unavailable'
+      : await openManagerWebRenderer(
+        owner,
+        gateway,
+        session,
+        managerOrigin,
+        token,
+        activeSession,
+        params.hostCode,
+      )
+    if (!activeSession()) {
+      params.revoked()
+      return true
+    }
+    if (typeof handle === 'string') {
+      response.setHeader('x-cordisx-renderer-open-reason', handle)
+      json(response, 503, { error: 'RENDERER_UNAVAILABLE' })
+      return true
+    }
+    const shellProjection = await projectionPromise
+    if (!activeSession()) {
+      params.revoked()
+      return true
+    }
+    json(response, 200, {
+      status: 'ok',
+      profileId: owner.profileId,
+      channels: session.rendererChannels,
+      // Public opaque identity is distinct from the private owner grant.
+      ...(session.rendererCommands
+        ? { commands: true, rendererId: handle.rendererId, generation: handle.ownerGeneration }
+        : {}),
+      ...(shellProjection === undefined ? {} : { shellProjection }),
+    })
+    return true
+  }
+  if (pathname === '/api/renderer/shell-cache') {
+    if (
+      Object.keys(input).length !== 1 || !Array.isArray(input.updates)
+      || Buffer.byteLength(JSON.stringify(input)) > 131_072
+    ) {
+      json(response, 400, { error: 'INVALID_REQUEST' })
+      return true
+    }
+    const updated = params.homeDir === undefined
+      ? false
+      : await updateManagerShellProjectionCache({
+        homeDir: params.homeDir,
+        profileId: owner.profileId,
+        updates: input.updates,
+      }).catch(() => false)
+    params.scopedReply({ status: 'ok', updated })
+    return true
+  }
+  return false
 }

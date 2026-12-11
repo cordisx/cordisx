@@ -1,4 +1,4 @@
-import { prepareManagerDocumentWorker } from './manager-document-worker.js'
+import { prepareManagerDocumentWorker, registerManagerServiceWorker } from './manager-document-worker.js'
 import { isManagerDocumentAddress } from './manager-document-address.js'
 import { startStandaloneManager } from './standalone-client.js'
 import { createStandaloneStartup } from './standalone-startup.js'
@@ -128,6 +128,7 @@ function start(options: { readonly freshBundleGeneration?: boolean } = {}): void
   manager = startStandaloneManager({
     window,
     ...(options.freshBundleGeneration ? { freshBundleGeneration: true } : {}),
+    onShellProjection: projection => startup.hydrateShellProjection?.(projection),
     onUnavailable: unavailable,
   })
   void manager.ready.then(ready => {
@@ -157,10 +158,7 @@ if (!isManagerDocumentAddress(location.pathname + location.search)) {
   })
 } else {
   if (window.isSecureContext && navigator.serviceWorker) {
-    void navigator.serviceWorker.register('/manager-resource-worker.js', {
-      scope: '/',
-      updateViaCache: 'none',
-    }).catch(() => undefined)
+    void registerManagerServiceWorker(window, '/manager-resource-worker.js', '/').catch(() => undefined)
   }
   start()
 }
