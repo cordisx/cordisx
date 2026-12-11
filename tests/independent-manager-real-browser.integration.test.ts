@@ -486,8 +486,7 @@ it.skipIf(chrome === undefined)(
         await page.evaluate("document.querySelector('.cxms-provider-toggle').click()")
         expect(await page.evaluate("document.querySelector('.cxms-model-identity')?.textContent"))
           .toContain('fixture-model')
-        expect(await page.evaluate("document.querySelector('.cxmc-muted')?.textContent"))
-          .toMatch(/Read only|只读/u)
+        expect(await page.evaluate("document.querySelector('.cxmc-muted') === null")).toBe(true)
       }
       await vi.waitFor(async () => {
         expect(await first!.evaluate('globalThis.__fixtureNativeCatalog')).toEqual({ ok: true, leaked: false })

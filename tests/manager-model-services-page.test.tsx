@@ -257,4 +257,115 @@ describe('Manager model services catalog', () => {
       await fixture.dispose()
     }
   })
+
+  it('omits the read-only caption and enables all universal model preference actions on read-only provider cards', async () => {
+    let revision = 1
+    let preferences: ModelPreferencesMap = {}
+    const savedRequests: ModelPreferencesSaveRequest[] = []
+    const modelPreferencesRead = vi.fn(
+      async (): Promise<ModelPreferencesReadResult> => ({ status: 'ok', revision, preferences }),
+    )
+    const modelPreferencesSave = vi.fn(
+      async (request: ModelPreferencesSaveRequest): Promise<ModelPreferencesSaveResult> => {
+        savedRequests.push(request)
+        revision += 1
+        preferences = { ...preferences, [request.providerId]: request.preferences }
+        return { status: 'saved', revision, preferences }
+      },
+    )
+    const snapshot: ModelProviderSnapshot = {
+      loading: false,
+      entries: [],
+      providers: [{
+        providerId: 'openrouter',
+        title: 'OpenRouter',
+        icon: 'host:settings',
+        readOnly: true,
+        defaultModelId: 'anthropic/claude-3.7-sonnet',
+        models: [
+          { id: 'anthropic/claude-3.7-sonnet', label: 'Claude 3.7 Sonnet' },
+          { id: 'openai/gpt-4.1', label: 'GPT-4.1' },
+          { id: 'google/gemini-2.5-pro', label: 'Gemini 2.5 Pro' },
+        ],
+      }],
+    }
+    const registry = {
+      snapshot: () => snapshot,
+      subscribe: () => () => {},
+      refresh: async () => {},
+      hasLiveSource: () => true,
+      standaloneModelServices: {
+        modelServicesAvailable: true,
+        modelServicesWritable: false,
+        modelServicesRead: vi.fn(async () => ({ status: 'ok' as const, revision: 'rev-1', services: [] })),
+        modelServicesSave: vi.fn(),
+        modelPreferencesRead,
+        modelPreferencesSave,
+      },
+    } as unknown as ModelProviderRegistry
+
+    const fixture = reactManagerFixture()
+    try {
+      const { ModelServicesPage } = await import('../packages/cli/src/renderer/manager/pages/ModelServicesPage.js')
+      await fixture.render(<ModelServicesPage registry={registry} locale="zh-CN" />)
+      await vi.waitFor(() => expect(modelPreferencesRead).toHaveBeenCalled())
+
+      await fixture.click('.cxms-provider-toggle')
+      const body = fixture.element('#cxms-provider-openrouter')
+      expect(body.querySelector(':scope > p')).toBeNull()
+      expect(body.querySelector('.cxmc-muted')).toBeNull()
+      expect(body.textContent).not.toContain('只读')
+      expect(body.textContent).not.toContain('Read only')
+
+      // Every row renders copy + all universal preference actions without readOnly/writable guards
+      const gptRow = body.querySelector('li[data-model-id="openai/gpt-4.1"]')!
+      expect(gptRow.querySelector('button[data-action="copy"]')).not.toBeNull()
+      expect((gptRow.querySelector('button[data-action="default"]') as HTMLButtonElement).disabled).toBe(false)
+      expect((gptRow.querySelector('button[data-action="pin"]') as HTMLButtonElement).disabled).toBe(false)
+      expect((gptRow.querySelector('button[data-action="favorite"]') as HTMLButtonElement).disabled).toBe(false)
+      expect((gptRow.querySelector('button[data-action="hide"]') as HTMLButtonElement).disabled).toBe(false)
+
+      // Set default, favorite, pin, and hide on the read-only OpenRouter card
+      await fixture.click('li[data-model-id="openai/gpt-4.1"] button[data-action="default"]')
+      await vi.waitFor(() => {
+        expect(body.querySelector('li[data-model-id="openai/gpt-4.1"] [data-model-badge="default"]')).not.toBeNull()
+      })
+      await fixture.click('li[data-model-id="openai/gpt-4.1"] button[data-action="favorite"]')
+      await fixture.click('li[data-model-id="google/gemini-2.5-pro"] button[data-action="pin"]')
+      await fixture.click('li[data-model-id="anthropic/claude-3.7-sonnet"] button[data-action="hide"]')
+
+      await vi.waitFor(() => {
+        const visibleIds = [...body.querySelectorAll('.cxms-model-list > li[data-model-id]')].map(li =>
+          li.getAttribute('data-model-id')
+        )
+        expect(visibleIds).toEqual(['google/gemini-2.5-pro', 'openai/gpt-4.1'])
+      })
+
+      const hiddenToggle = body.querySelector('button[data-action="toggle-hidden-models"]') as HTMLButtonElement
+      expect(hiddenToggle.textContent).toContain('显示已隐藏 (1)')
+      await act(async () => hiddenToggle.click())
+      const hiddenRow = body.querySelector('li[data-model-id="anthropic/claude-3.7-sonnet"]')!
+      expect(hiddenRow.getAttribute('data-hidden')).toBe('true')
+
+      // Unhide restores the hidden model
+      await act(async () => {
+        ;(hiddenRow.querySelector('button[data-action="hide"]') as HTMLButtonElement).click()
+      })
+      await vi.waitFor(() => {
+        expect(body.querySelector('button[data-action="toggle-hidden-models"]')).toBeNull()
+        expect(body.querySelector('li[data-model-id="anthropic/claude-3.7-sonnet"]')?.getAttribute('data-hidden'))
+          .toBeNull()
+      })
+      expect(savedRequests.every(request => request.providerId === 'openrouter')).toBe(true)
+      expect(savedRequests.length).toBeGreaterThanOrEqual(5)
+
+      // Also confirm English locale never renders a "Read only" caption
+      await fixture.render(<ModelServicesPage registry={registry} locale="en" />)
+      expect(body.querySelector(':scope > p')).toBeNull()
+      expect(body.querySelector('.cxmc-muted')).toBeNull()
+      expect(body.textContent).not.toContain('Read only')
+    } finally {
+      await fixture.dispose()
+    }
+  })
 })

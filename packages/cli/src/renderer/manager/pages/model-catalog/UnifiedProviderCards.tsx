@@ -544,7 +544,6 @@ export function UnifiedProviderCard({
   provider,
   sharedService,
   modelsLabel,
-  readOnly,
   bindingState,
   emptyLabel,
   expanded,
@@ -563,7 +562,6 @@ export function UnifiedProviderCard({
   readonly provider: ModelProviderSnapshot['providers'][number]
   readonly sharedService?: ModelServiceView | undefined
   readonly modelsLabel: string
-  readonly readOnly?: string | undefined
   readonly bindingState: string
   readonly emptyLabel: string
   readonly expanded: boolean
@@ -733,7 +731,6 @@ export function UnifiedProviderCard({
           : null}
       </header>
       <div id={contentId} className="cxms-card-body" hidden={!effectiveExpanded}>
-        {readOnly ? <p className="cxmc-muted">{readOnly}</p> : null}
         {visibleModels.length === 0 && hiddenModels.length > 0 && !showHiddenEffective
           ? <p className="cxms-hidden-empty">{copy.allModelsHidden}</p>
           : null}
