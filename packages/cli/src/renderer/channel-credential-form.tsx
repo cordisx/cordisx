@@ -5,7 +5,7 @@ import type { ChannelCredentialRef } from '../launcher/channel-credential-drafts
 import { HostDraftFields } from './host-ui/HostDraftFields.js'
 import { HostFormPage, HostFormPageStack } from './host-ui/HostFormPages.js'
 import { HOST_FORM_REACT_STYLES } from './host-ui/HostForm.js'
-import { HOST_TDESIGN_REACT_STYLES } from './host-ui/tdesign-styles.js'
+import { hasExternalHostStyles, HOST_TDESIGN_REACT_STYLES } from './host-ui/tdesign-styles.js'
 import { HostThemeProjection } from './host-theme.js'
 import { HostIcon } from './host-ui/HostIcon.js'
 import {
@@ -91,7 +91,9 @@ export function ChannelCredentialForm(props: {
   return (
     <ConfigProvider notSet globalConfig={{ attach: () => container.current ?? document.body }}>
       <div ref={container} className="cxh-tdesign-root cxf-react-form" data-channel-credential-form="inline">
-        <style>{HOST_TDESIGN_REACT_STYLES + HOST_FORM_REACT_STYLES}</style>
+        {hasExternalHostStyles(typeof document === 'undefined' ? undefined : document)
+          ? null
+          : <style>{HOST_TDESIGN_REACT_STYLES + HOST_FORM_REACT_STYLES}</style>}
         <form
           onSubmit={event => {
             event.preventDefault()

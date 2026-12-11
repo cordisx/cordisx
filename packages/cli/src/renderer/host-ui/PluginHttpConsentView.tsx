@@ -3,7 +3,7 @@ import { Button, ConfigProvider, Input, type InputRef } from 'tdesign-react'
 import { PERMISSION_AUTHORIZATION_STYLES } from '../permission-authorization-styles.js'
 import { PLUGIN_HTTP_CONSENT_STYLES } from '../plugin-http-consent-styles.js'
 import { HostIcon } from './HostIcon.js'
-import { HOST_TDESIGN_REACT_STYLES } from './tdesign-styles.js'
+import { hasExternalHostStyles, HOST_TDESIGN_REACT_STYLES } from './tdesign-styles.js'
 
 export interface PluginHttpConsentCopy {
   readonly heading: string
@@ -49,11 +49,14 @@ export function PluginHttpConsentView({
     if (credential === 'bearer' && secret.length === 0) return
     finish(credential === 'bearer' ? { approved: true, secret } : { approved: true })
   }
+  const useExternalStyles = hasExternalHostStyles(overlay.ownerDocument)
   return (
     <ConfigProvider globalConfig={{ attach: () => overlay }}>
-      <style data-plugin-http-consent-components="true">{HOST_TDESIGN_REACT_STYLES}</style>
+      {useExternalStyles
+        ? null
+        : <style data-plugin-http-consent-components="true">{HOST_TDESIGN_REACT_STYLES}</style>}
       <style data-plugin-http-consent-style="true">
-        {PERMISSION_AUTHORIZATION_STYLES}
+        {useExternalStyles ? null : PERMISSION_AUTHORIZATION_STYLES}
         {PLUGIN_HTTP_CONSENT_STYLES}
       </style>
       <form

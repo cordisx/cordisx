@@ -1,5 +1,9 @@
+import path from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { build } from 'esbuild'
 import { JSDOM } from 'jsdom'
 import { describe, expect, it } from 'vitest'
+import { createSlimShikiPlugin } from '../packages/cli/src/launcher/slim-shiki-esbuild-plugin.js'
 import { highlightSafeMarkdownCodeBlocks, renderSafeMarkdown } from '../packages/cli/src/renderer/markdown.js'
 
 describe('safe manager Markdown renderer', () => {
@@ -75,4 +79,92 @@ describe('safe manager Markdown renderer', () => {
     expect(article.querySelector('code')?.textContent).toBe('npm run dev')
     dom.window.close()
   })
+
+  it('highlights all supported languages and aliases in dark and light themes and falls back safely', async () => {
+    const samples: ReadonlyArray<readonly [string, string, boolean]> = [
+      ['bash', 'echo "hello $USER" && npm run dev', true],
+      ['sh', 'export PORT=8080', true],
+      ['shell', 'echo ok', true],
+      ['zsh', 'setopt extendedglob', true],
+      ['shellscript', '#!/usr/bin/env bash\nset -euo pipefail', true],
+      ['css', '.card:hover { color: #366ef4; }', true],
+      ['html', '<div class="box"><a href="https://cordisx.github.io">docs</a></div>', true],
+      ['javascript', 'export const sum = (a, b) => a + b', true],
+      ['js', 'const value = 42', true],
+      ['json', '{"enabled": true, "count": 3}', true],
+      ['jsx', 'export const Badge = () => <span className="tag">{42}</span>', true],
+      ['markdown', '# Heading\n\n- **bold** and `inline`', true],
+      ['tsx', 'export const Item = ({ id }: { id: string }) => <div>{id}</div>', true],
+      ['typescript', 'interface Config { readonly port: number }\nconst cfg: Config = { port: 3000 }', true],
+      ['ts', 'type Status = "ready" | "idle"', true],
+      ['yaml', 'name: cordisx\nenabled: true', true],
+      ['yml', 'version: 2\nitems:\n  - one', true],
+      ['text', 'plain text block', false],
+      ['python', 'def greet(name):\n    return f"hi {name}"', false],
+      ['rust', 'fn main() { println!("hi"); }', false],
+    ]
+
+    for (const [language, source, expectColoredTokens] of samples) {
+      const colorsByTheme = new Map<'dark' | 'light', string[]>()
+      for (const theme of ['dark', 'light'] as const) {
+        const dom = new JSDOM('<!doctype html><html><body></body></html>')
+        const article = renderSafeMarkdown(dom.window.document, `\`\`\`${language}\n${source}\n\`\`\``)
+        dom.window.document.body.append(article)
+        await highlightSafeMarkdownCodeBlocks(article, theme)
+        const code = article.querySelector<HTMLElement>('pre > code')!
+        expect(code.dataset.shikiTheme).toBe(theme)
+        expect(code.textContent).toBe(source)
+        const colors = [...code.querySelectorAll<HTMLElement>('.cxm-readme-code-line span')]
+          .map(span => span.style.color)
+          .filter(Boolean)
+        if (expectColoredTokens) {
+          expect(colors.length, `${language} (${theme})`).toBeGreaterThan(0)
+        } else {
+          expect(colors.length, `${language} (${theme})`).toBe(0)
+        }
+        colorsByTheme.set(theme, colors)
+        dom.window.close()
+      }
+      if (expectColoredTokens) {
+        expect(colorsByTheme.get('dark'), `${language} dark vs light palette`).not.toEqual(colorsByTheme.get('light'))
+      }
+    }
+  })
+
+  it('bundles only the supported Shiki grammars, themes, and JS engine (no Oniguruma WASM)', async () => {
+    const cliRoot = path.dirname(fileURLToPath(new URL('../packages/cli/package.json', import.meta.url)))
+    const bundled = await build({
+      stdin: {
+        contents: `export { highlightSafeMarkdownCodeBlocks } from './src/renderer/markdown.ts';
+export { prepareShikitorSyntax } from '@shikitor/core';`,
+        resolveDir: cliRoot,
+        loader: 'ts',
+      },
+      absWorkingDir: cliRoot,
+      bundle: true,
+      format: 'esm',
+      platform: 'browser',
+      target: ['chrome120'],
+      minifyWhitespace: true,
+      minifySyntax: true,
+      plugins: [createSlimShikiPlugin()],
+      write: false,
+      metafile: true,
+    })
+    const outputMeta = Object.values(bundled.metafile.outputs)[0]!
+    const shikiInputs = Object.entries(outputMeta.inputs).filter(
+      ([file, info]) => info.bytesInOutput > 0 && (file.includes('node_modules/shiki/') || file.includes('@shikijs/')),
+    )
+    const shikiBytes = shikiInputs.reduce((total, [, info]) => total + info.bytesInOutput, 0)
+    expect(shikiInputs.some(([file]) => file.includes('engine-oniguruma'))).toBe(false)
+    expect(shikiInputs.some(([file]) => file.includes('wasm-inlined'))).toBe(false)
+    expect(shikiInputs.some(([file]) => file.includes('@shikijs/langs/dist/cpp.mjs'))).toBe(false)
+    expect(shikiInputs.some(([file]) => file.includes('@shikijs/themes/dist/dracula.mjs'))).toBe(false)
+    expect(shikiBytes).toBeLessThan(1_500_000)
+
+    const mod = await import(
+      `data:text/javascript;base64,${Buffer.from(bundled.outputFiles[0]!.contents).toString('base64')}`
+    )
+    await expect(mod.prepareShikitorSyntax({ language: 'markdown', theme: 'github-dark' })).resolves.toBeUndefined()
+  }, 30_000)
 })

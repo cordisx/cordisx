@@ -76,13 +76,32 @@ function shikiLanguage(value: string | undefined): ShikiLanguage {
   return normalized !== undefined && SHIKI_LANGUAGE_SET.has(normalized) ? normalized as ShikiLanguage : 'text'
 }
 
-let shikiHighlighter: Promise<Awaited<ReturnType<typeof import('shiki')['createHighlighter']>>> | undefined
+let shikiHighlighter: Promise<Awaited<ReturnType<typeof import('shiki/core')['createHighlighterCore']>>> | undefined
 
 function loadShiki() {
-  shikiHighlighter ??= import('shiki').then(({ createHighlighter }) =>
-    createHighlighter({
-      themes: ['github-dark', 'github-light'],
-      langs: [...SHIKI_LANGUAGES],
+  shikiHighlighter ??= Promise.all([
+    import('shiki/core'),
+    import('shiki/engine/javascript'),
+  ]).then(([{ createHighlighterCore }, { createJavaScriptRegexEngine }]) =>
+    createHighlighterCore({
+      themes: [
+        import('shiki/themes/github-dark.mjs'),
+        import('shiki/themes/github-light.mjs'),
+      ],
+      langs: [
+        // `shellscript` registers the `bash`, `sh`, `shell`, and `zsh` aliases; `text` is built in.
+        import('shiki/langs/css.mjs'),
+        import('shiki/langs/html.mjs'),
+        import('shiki/langs/javascript.mjs'),
+        import('shiki/langs/json.mjs'),
+        import('shiki/langs/jsx.mjs'),
+        import('shiki/langs/markdown.mjs'),
+        import('shiki/langs/shellscript.mjs'),
+        import('shiki/langs/tsx.mjs'),
+        import('shiki/langs/typescript.mjs'),
+        import('shiki/langs/yaml.mjs'),
+      ],
+      engine: createJavaScriptRegexEngine({ forgiving: true }),
     })
   )
   return shikiHighlighter

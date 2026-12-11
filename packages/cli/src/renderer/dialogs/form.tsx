@@ -3,7 +3,7 @@ import { createRoot } from 'react-dom/client'
 import { ConfigProvider } from 'tdesign-react'
 import { HostDraftFields } from '../host-ui/HostDraftFields.js'
 import { HOST_FORM_REACT_STYLES } from '../host-ui/HostForm.js'
-import { HOST_TDESIGN_REACT_STYLES } from '../host-ui/tdesign-styles.js'
+import { hasExternalHostStyles, HOST_TDESIGN_REACT_STYLES } from '../host-ui/tdesign-styles.js'
 import { DialogCenter, type DialogEntry } from './model.js'
 
 function FormBody({ entry, center, container }: { entry: DialogEntry; center: DialogCenter; container: HTMLElement }) {
@@ -83,16 +83,20 @@ function FormBody({ entry, center, container }: { entry: DialogEntry; center: Di
 }
 export function mountDialogForm(container: HTMLElement, entry: DialogEntry, center: DialogCenter) {
   container.classList.add('cxh-tdesign-root')
-  const style = container.ownerDocument.createElement('style')
-  style.textContent = HOST_TDESIGN_REACT_STYLES + HOST_FORM_REACT_STYLES
-  container.append(style)
+  const style = hasExternalHostStyles(container.ownerDocument)
+    ? undefined
+    : container.ownerDocument.createElement('style')
+  if (style !== undefined) {
+    style.textContent = HOST_TDESIGN_REACT_STYLES + HOST_FORM_REACT_STYLES
+    container.append(style)
+  }
   const seat = container.ownerDocument.createElement('div')
   container.append(seat)
   const root = createRoot(seat)
   root.render(<FormBody entry={entry} center={center} container={container} />)
   return () => {
     root.unmount()
-    style.remove()
+    style?.remove()
     seat.remove()
   }
 }

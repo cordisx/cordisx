@@ -9,7 +9,7 @@ import type {
 import type { CordisXPermissionDecisionV2 } from '../../permission-contracts.js'
 import { PERMISSION_AUTHORIZATION_STYLES } from '../permission-authorization-styles.js'
 import { HostIcon } from './HostIcon.js'
-import { HOST_TDESIGN_REACT_STYLES } from './tdesign-styles.js'
+import { hasExternalHostStyles, HOST_TDESIGN_REACT_STYLES } from './tdesign-styles.js'
 
 function PermissionItem({
   item,
@@ -158,12 +158,13 @@ export function PermissionAuthorizationView({
   readonly hideManage: boolean
 }) {
   const headingId = `cxp-heading-${viewModel.plan.planId.replaceAll(/[^A-Za-z0-9_-]/g, '-')}`
+  const useExternalStyles = externalStyles || hasExternalHostStyles(overlay.ownerDocument)
   return (
     <ConfigProvider globalConfig={{ attach: () => overlay }}>
-      {externalStyles
+      {useExternalStyles
         ? null
         : <style data-permission-authorization-components="true">{HOST_TDESIGN_REACT_STYLES}</style>}
-      {externalStyles
+      {useExternalStyles
         ? null
         : <style data-permission-authorization-style="true">{PERMISSION_AUTHORIZATION_STYLES}</style>}
       <section className="cxp-dialog" role="dialog" aria-modal="true" aria-labelledby={headingId}>

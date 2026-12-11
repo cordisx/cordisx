@@ -1,16 +1,22 @@
 import tdesignReactCss from 'tdesign-react/dist/tdesign.css'
 
-/** Official styles stay within Host roots; authoritative theme attributes outrank upstream token selectors. */
-export const HOST_TDESIGN_REACT_STYLES = `@scope (.cxh-tdesign-root) {
-${
-  tdesignReactCss
-    .replaceAll(':root.dark', ":scope[data-cordisx-app-theme='dark']")
-    .replaceAll(":root[theme-mode='dark']", ":scope[data-cordisx-app-theme='dark']")
-    .replaceAll(':root', ':scope')
+declare const __CORDISX_STANDALONE_EXTERNAL_STYLES__: boolean | undefined
+
+const EXTERNAL_HOST_STYLE_IDS = ['cordisx-react-manager-style', 'cordisx-manager-startup-style'] as const
+
+/** True when Standalone Web Manager already loads the same-origin `/manager-host.css` stylesheet. */
+export function hasExternalHostStyles(doc: Document | null | undefined): boolean {
+  if (doc == null) return false
+  return EXTERNAL_HOST_STYLE_IDS.some(id => {
+    const element = doc.getElementById(id)
+    return element?.tagName === 'LINK'
+      && element.getAttribute('href') === '/manager-host.css'
+      && element.getAttribute('rel') === 'stylesheet'
+  })
 }
 
-}
-.cxh-tdesign-root[data-cordisx-app-theme][data-cordisx-theme-source] {
+/** Authoritative Host theme tokens for `.cxh-tdesign-root` surfaces; outranks upstream token selectors. */
+export const HOST_TDESIGN_THEME_OVERRIDES = `.cxh-tdesign-root[data-cordisx-app-theme][data-cordisx-theme-source] {
   --td-brand-color: var(--cx-primary);
   --td-brand-color-hover: color-mix(in srgb, var(--cx-primary) 88%, var(--cx-text));
   --td-brand-color-active: color-mix(in srgb, var(--cx-primary) 78%, var(--cx-text));
@@ -41,3 +47,18 @@ ${
 }
 .cxh-tdesign-root[data-cordisx-app-theme="dark"] { color-scheme: dark; }
 `
+
+/** Official styles stay within Host roots; authoritative theme attributes outrank upstream token selectors. */
+export const HOST_TDESIGN_REACT_STYLES = typeof __CORDISX_STANDALONE_EXTERNAL_STYLES__ !== 'undefined'
+    && __CORDISX_STANDALONE_EXTERNAL_STYLES__
+  ? ''
+  : `@scope (.cxh-tdesign-root) {
+${
+    tdesignReactCss
+      .replaceAll(':root.dark', ":scope[data-cordisx-app-theme='dark']")
+      .replaceAll(":root[theme-mode='dark']", ":scope[data-cordisx-app-theme='dark']")
+      .replaceAll(':root', ':scope')
+  }
+
+}
+${HOST_TDESIGN_THEME_OVERRIDES}`

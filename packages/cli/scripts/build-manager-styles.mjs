@@ -12,7 +12,7 @@ export async function buildManagerStyles(output = path.join(root, 'dist/assets/m
       contents: `export { REACT_MANAGER_CORE_STYLES } from './src/renderer/manager/styles.ts';
 export { SHARED_REACT_STYLES } from './src/renderer/react-runtime.ts';
 export { EMPTY_STATE_ILLUSTRATION_STYLES, EMPTY_STATE_STYLES } from './src/renderer/host-ui/empty-state-styles.ts';
-export { HOST_TDESIGN_REACT_STYLES } from './src/renderer/host-ui/tdesign-styles.ts';
+export { HOST_TDESIGN_THEME_OVERRIDES } from './src/renderer/host-ui/tdesign-styles.ts';
 export { PERMISSION_AUTHORIZATION_STYLES } from './src/renderer/permission-authorization-styles.ts';`,
       resolveDir: root,
       loader: 'ts',
@@ -31,13 +31,13 @@ export { PERMISSION_AUTHORIZATION_STYLES } from './src/renderer/permission-autho
     SHARED_REACT_STYLES,
     EMPTY_STATE_ILLUSTRATION_STYLES,
     EMPTY_STATE_STYLES,
-    HOST_TDESIGN_REACT_STYLES,
+    HOST_TDESIGN_THEME_OVERRIDES,
     PERMISSION_AUTHORIZATION_STYLES,
   } = await import(moduleUrl)
   if (
     typeof REACT_MANAGER_CORE_STYLES !== 'string' || typeof SHARED_REACT_STYLES !== 'string'
     || typeof EMPTY_STATE_ILLUSTRATION_STYLES !== 'string'
-    || typeof EMPTY_STATE_STYLES !== 'string' || typeof HOST_TDESIGN_REACT_STYLES !== 'string'
+    || typeof EMPTY_STATE_STYLES !== 'string' || typeof HOST_TDESIGN_THEME_OVERRIDES !== 'string'
     || typeof PERMISSION_AUTHORIZATION_STYLES !== 'string'
   ) throw new Error('Host Manager stylesheet is unavailable')
   const pageHeaderActions = await readFile(path.join(root, 'src/renderer/page-header-actions.css'), 'utf8')
@@ -62,8 +62,9 @@ export { PERMISSION_AUTHORIZATION_STYLES } from './src/renderer/permission-autho
       standalone,
       ...modelStyles,
       notifications,
-      // Authorization lives in a Host-owned overlay outside the Manager root.
-      HOST_TDESIGN_REACT_STYLES,
+      // Authorization and other overlays live outside the Manager root and reuse
+      // the single TDesign stylesheet above with Host-owned `.cxh-tdesign-root` tokens.
+      HOST_TDESIGN_THEME_OVERRIDES,
       PERMISSION_AUTHORIZATION_STYLES,
     ].join('\n'),
   )
