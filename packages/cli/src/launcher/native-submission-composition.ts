@@ -973,6 +973,7 @@ export async function prepareNativeSubmissionBootstrap(
           },
           installation: { authority: cdp, ...discovered },
           environment: Object.freeze({ ...environment, ...providerSyncEnvironment }),
+          subscribeSessionEvents: listener => control.subscribeSessionEvents(listener),
           ...(remote === undefined ? {} : {
             suspendRemoteProvider: () => remote!.suspend(),
             reconnectRemoteProvider: async owner => await remote!.reconnect(owner),
