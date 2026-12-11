@@ -49,7 +49,8 @@ describe('Manager native catalog coverage', () => {
       expect(toggle.disabled).toBe(false)
       await fixture.click('.cxms-provider-toggle')
       expect(fixture.document.querySelector('[aria-label="DeepSeek · Models"]')).not.toBeNull()
-      expect(fixture.element('.cxmc-muted').textContent).toBe('Read only')
+      expect(fixture.document.querySelector('.cxmc-muted')).toBeNull()
+      expect(fixture.document.querySelector('#cxms-provider-deepseek > p')).toBeNull()
     } finally {
       await fixture.dispose()
     }
@@ -136,7 +137,7 @@ describe('Manager native catalog coverage', () => {
       await fixture.render(<ModelServicesPage registry={registry} locale="en" />)
       expect(fixture.element('.cxmp-management').dataset.catalogManagement).toBe('ready')
       expect(fixture.element('.cxms-provider').dataset.catalogBinding).toBe('unbound')
-      expect(fixture.element('.cxmc-muted').textContent).toBe('Read only')
+      expect(fixture.document.querySelector('.cxmc-muted')).toBeNull()
       await fixture.click('[aria-label="Model visibility"]')
       await act(async () => {
         ;[...fixture.document.querySelectorAll<HTMLButtonElement>('[role="menuitemcheckbox"]')]
