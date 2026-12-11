@@ -153,8 +153,8 @@ try {
   const installedCordisXRoot = path.join(runnerDirectory, 'node_modules', 'cordisx')
   const installedCordisXManifest = JSON.parse(await readFile(path.join(installedCordisXRoot, 'package.json'), 'utf8'))
   if (
-    installedCordisXManifest.dependencies?.['@oneworks/avatar'] !== '1.0.0-rc.8'
-    || installedCordisXManifest.dependencies?.['@oneworks/avatar-react'] !== '1.0.0-rc.8'
+    installedCordisXManifest.dependencies?.['@oneworks/avatar'] !== '1.0.0-rc.9'
+    || installedCordisXManifest.dependencies?.['@oneworks/avatar-react'] !== '1.0.0-rc.9'
     || installedCordisXManifest.dependencies?.['@cordisx/protocol'] !== expectedProtocolSpec
     || installedCordisXManifest.dependencies?.ajv !== '8.20.0'
     || installedCordisXManifest.dependencies?.['ajv-formats'] !== '3.0.1'
