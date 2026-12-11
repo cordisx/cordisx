@@ -19,6 +19,12 @@ import {
   type StandaloneStartupSurface,
   type StandaloneStartupWindow,
 } from '../renderer/manager/standalone-startup-contract.js'
+import {
+  applyShellProjectionToSnapshot,
+  readDocumentShellProjection,
+  readSessionShellProjection,
+  type ShellProjection,
+} from './shell-projection-contract.js'
 
 type State = 'loading' | 'unavailable' | 'result-unknown' | 'refresh' | 'insecure-context'
 
@@ -36,8 +42,8 @@ function startingBrowsePage(route: ManagerRoute): ManagerBrowseSearchKind | unde
     : undefined
 }
 
-function startupSnapshot(document: Document): ManagerSnapshot {
-  return {
+function startupSnapshot(document: Document, shellProjection?: ShellProjection): ManagerSnapshot {
+  const base: ManagerSnapshot = {
     version: '',
     plugins: [],
     registrations: [],
@@ -57,11 +63,26 @@ function startupSnapshot(document: Document): ManagerSnapshot {
       rawBridgeExposed: false,
     },
   }
+  return applyShellProjectionToSnapshot(base, shellProjection)
 }
 
-function StartingManager({ document, state, reportRoute }: {
+function readInitialShellProjection(document: Document): ShellProjection | undefined {
+  const embedded = readDocumentShellProjection(document)
+  if (embedded) return embedded
+  try {
+    const view = document.defaultView
+    const origin = view?.location?.origin
+    if (!view || !origin || origin === 'null') return undefined
+    return readSessionShellProjection(view.sessionStorage, origin)
+  } catch {
+    return undefined
+  }
+}
+
+function StartingManager({ document, state, shellProjection, reportRoute }: {
   readonly document: Document
   readonly state: State
+  readonly shellProjection?: ShellProjection
   readonly reportRoute: (route: ManagerRoute) => void
 }) {
   const storage = (() => {
@@ -72,18 +93,22 @@ function StartingManager({ document, state, reportRoute }: {
     }
   })()
   const [filters, setFilters] = useState({ officialOnly: false, certifiedOnly: false })
-  const snapshot = startupSnapshot(document)
+  const snapshot = startupSnapshot(document, shellProjection)
   const router = useManagerRouter(undefined, storage, document.defaultView ?? undefined, snapshot)
   const locale = snapshot.localization.locale
   const zh = locale.toLowerCase().startsWith('zh')
+  const isAppRoute = router.route.kind === 'manager-content'
   useLayoutEffect(() => reportRoute(router.route), [reportRoute, router.route])
   const skeleton = (
     <div
       className="cxr-standalone-loading"
       role="status"
-      aria-label={zh ? '正在加载页面' : 'Loading page'}
+      aria-label={isAppRoute
+        ? (zh ? '正在加载应用' : 'Loading application')
+        : (zh ? '正在加载页面' : 'Loading page')}
       aria-busy="true"
       data-manager-starting="true"
+      {...(isAppRoute ? { 'data-manager-starting-app': 'true' } : {})}
     >
       <span aria-hidden="true" />
       <span aria-hidden="true" />
@@ -160,7 +185,7 @@ function StartingManager({ document, state, reportRoute }: {
           standaloneMode
           workspaceMode={false}
           actionsEnabled={false}
-          unresolvedTitle={zh ? '页面' : 'Page'}
+          unresolvedTitle={isAppRoute ? '' : (zh ? '页面' : 'Page')}
         />
       }
     >
@@ -191,17 +216,26 @@ export function createStandaloneStartup(document: Document): StandaloneStartupSu
   const detachTheme = theme.attach(seat)
   const root = createRoot(seat)
   let disposed = false
+  let currentState: State = 'loading'
+  let shellProjection = readInitialShellProjection(document)
   let route: ManagerRoute = { kind: 'primary', page: 'plugins' }
   let activate: ((route: ManagerRoute) => void) | undefined
   const reportRoute = (next: ManagerRoute) => {
     route = next
   }
-  const render = (state: State) =>
+  const render = (state: State) => {
+    currentState = state
     flushSync(() =>
       root.render(
-        <StartingManager document={document} state={state} reportRoute={reportRoute} />,
+        <StartingManager
+          document={document}
+          state={state}
+          {...(shellProjection === undefined ? {} : { shellProjection })}
+          reportRoute={reportRoute}
+        />,
       )
     )
+  }
   const surface: StandaloneStartupSurface = {
     get disposed() {
       return disposed
@@ -218,6 +252,11 @@ export function createStandaloneStartup(document: Document): StandaloneStartupSu
       activate(route)
       surface.dispose()
       return true
+    },
+    hydrateShellProjection: next => {
+      if (disposed) return
+      shellProjection = next
+      render(currentState)
     },
     unavailable: (reason?: StandaloneStartupFailure) => {
       if (!disposed) render(reason ?? 'unavailable')

@@ -15,11 +15,21 @@ import {
 import { createManagerRendererLifecycleClient, type ManagerRendererStageLoader } from './lifecycle-client.js'
 import { startManagerRendererLifecyclePump } from './lifecycle-pump.js'
 import { createManagerResourceAuthClient, type ManagerResourceAuthClient } from './resource-auth-client.js'
-import { createStandalonePermissionSigner, type StandalonePermissionSigner } from './standalone-permission-signer.js'
+import {
+  createStandalonePermissionSigner,
+  prepareStandalonePermissionKey,
+  type StandalonePermissionSigner,
+} from './standalone-permission-signer.js'
 import { isManagerBrowserOrigin } from './manager-browser-origin.js'
 import { createCertifiedWebVerifier } from '../renderer/certified-web-verifier.js'
 import type { CertifiedWebSnapshot } from '../certified-web-snapshot.js'
 import { startStandaloneDevReload } from './standalone-dev-reload.js'
+import {
+  attachStandaloneShellCacheSync,
+  parseShellProjection,
+  type ShellProjection,
+  writeSessionShellProjection,
+} from './shell-projection-contract.js'
 
 const tokenPattern = /^[a-f0-9]{64}$/u
 const scopePattern = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/u
@@ -30,9 +40,7 @@ const bootMilliseconds = 60_000
 const resumeMilliseconds = 45_000
 const resumePendingLimit = 80
 const resumePollMilliseconds = 250
-const resumeStorageKey = 'cordisx-manager-resume-id'
-const resumeAttemptStorageKey = 'cordisx-manager-resume-attempt'
-const entryStorageKey = 'cordisx-manager-entry-attempt'
+import { createStandaloneSessionStorage } from './standalone-client-session-storage.js'
 
 class ManagerSessionTransportError extends Error {}
 class ManagerReconnectRequiredError extends Error {}
@@ -62,10 +70,18 @@ type Browser = Window & {
   __cordisxPluginGenerationResourcesV1?: ManagerRendererResourceRegistry
 }
 
-function record(value: unknown, keys: readonly string[]): Record<string, unknown> {
+function record(
+  value: unknown,
+  keys: readonly string[],
+  optionalKeys: readonly string[] = [],
+): Record<string, unknown> {
   if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('manager-response-invalid')
   const result = value as Record<string, unknown>
-  if (Object.keys(result).length !== keys.length || Object.keys(result).some(key => !keys.includes(key))) {
+  const actualKeys = Object.keys(result)
+  if (
+    keys.some(key => !Object.hasOwn(result, key))
+    || actualKeys.some(key => !keys.includes(key) && !optionalKeys.includes(key))
+  ) {
     throw new Error('manager-response-invalid')
   }
   return result
@@ -151,6 +167,7 @@ function verifyInitialGraphs(
 export function startStandaloneManager(input: {
   readonly window: Window
   readonly freshBundleGeneration?: boolean
+  readonly onShellProjection?: (projection: ShellProjection) => void
   readonly onUnavailable?: (
     reason?:
       | 'result-unknown'
@@ -189,6 +206,7 @@ export function startStandaloneManager(input: {
   let graphLoader: ManagerRendererStageLoader | undefined
   let lifecycle: ReturnType<typeof createManagerRendererLifecycleClient> | undefined
   let pump: ReturnType<typeof startManagerRendererLifecyclePump> | undefined
+  let stopShellCacheSync: (() => void) | undefined
   let heartbeat: ReturnType<typeof setInterval> | undefined
   let heartbeatRunning = false
   let watchWorker = false
@@ -298,69 +316,11 @@ export function startStandaloneManager(input: {
       clearTimeout(timer)
     }
   }
-  const entryAttempt = (): string | undefined => {
-    try {
-      const existing = browser.sessionStorage.getItem(entryStorageKey)
-      if (existing && tokenPattern.test(existing)) return existing
-      const bytes = browser.crypto.getRandomValues(new Uint8Array(32))
-      const value = Array.from(bytes, byte => byte.toString(16).padStart(2, '0')).join('')
-      browser.sessionStorage.setItem(entryStorageKey, value)
-      return value
-    } catch {
-      return undefined
-    }
-  }
-  const forgetEntryAttempt = () => {
-    try {
-      browser.sessionStorage.removeItem(entryStorageKey)
-    } catch { /* storage may be disabled */ }
-  }
-  const readResumeId = (): string | undefined => {
-    try {
-      const value = browser.sessionStorage.getItem(resumeStorageKey)
-      return value && tokenPattern.test(value) ? value : undefined
-    } catch {
-      return undefined
-    }
-  }
-  const resumeAttempt = (id: string): string | undefined => {
-    try {
-      const prefix = `${id}:`
-      const existing = browser.sessionStorage.getItem(resumeAttemptStorageKey)
-      const attempt = existing?.startsWith(prefix) ? existing.slice(prefix.length) : undefined
-      if (attempt && tokenPattern.test(attempt)) return attempt
-      const bytes = browser.crypto.getRandomValues(new Uint8Array(32))
-      const value = Array.from(bytes, byte => byte.toString(16).padStart(2, '0')).join('')
-      browser.sessionStorage.setItem(resumeAttemptStorageKey, `${prefix}${value}`)
-      return value
-    } catch {
-      return undefined
-    }
-  }
-  const forgetResumeAttempt = (id: string | undefined) => {
-    if (!id) return
-    try {
-      if (browser.sessionStorage.getItem(resumeAttemptStorageKey)?.startsWith(`${id}:`)) {
-        browser.sessionStorage.removeItem(resumeAttemptStorageKey)
-      }
-    } catch { /* storage may be disabled */ }
-  }
-  const saveResumeId = (value: unknown): string | undefined => {
-    if (typeof value !== 'string' || !tokenPattern.test(value)) return undefined
-    try {
-      browser.sessionStorage.setItem(resumeStorageKey, value)
-      return value
-    } catch {
-      return undefined
-    }
-  }
+  const sessionStorage = createStandaloneSessionStorage(browser)
+  const { entryAttempt, forgetEntryAttempt, readResumeId, resumeAttempt, forgetResumeAttempt, saveResumeId } =
+    sessionStorage
   const forgetResumeId = () => {
-    try {
-      if (browser.sessionStorage.getItem(resumeStorageKey) === resumeId) {
-        browser.sessionStorage.removeItem(resumeStorageKey)
-      }
-    } catch { /* storage may be disabled */ }
-    forgetResumeAttempt(resumeId)
+    sessionStorage.forgetResumeId(resumeId)
     resumeId = undefined
   }
   const exchangeEntry = async (token: string, attempt: string | undefined): Promise<Record<string, unknown>> => {
@@ -442,6 +402,8 @@ export function startStandaloneManager(input: {
     permissionSigner = undefined
     if (heartbeat !== undefined) clearInterval(heartbeat)
     if (navigationTimer !== undefined) clearTimeout(navigationTimer)
+    stopShellCacheSync?.()
+    stopShellCacheSync = undefined
     browser.removeEventListener('beforeunload', onBeforeUnload)
     browser.removeEventListener('pagehide', onPageHide)
     workerContainer?.removeEventListener('controllerchange', onControllerChange)
@@ -613,16 +575,24 @@ export function startStandaloneManager(input: {
         browser.history.replaceState(null, '', `${url.pathname}${url.search}`)
       }
       if (isEntry || usedDirect) forgetEntryAttempt()
+      // Overlap WebCrypto ECDSA keygen with /api/renderer/open and SW bind.
+      const preparedPermissionKey = browser.crypto?.subtle
+        ? prepareStandalonePermissionKey(browser.crypto).catch(() => undefined)
+        : undefined
       // The server retires the prior recovery cookie on the first authorized
       // request. Accept that Set-Cookie without sending cookies to other APIs.
-      const opened = record(await post('/api/renderer/open', {}, sessionToken, recoveryAttempt !== undefined), [
-        'status',
-        'rendererId',
-        'generation',
-        'profileId',
-        'channels',
-        'commands',
-      ])
+      const opened = record(
+        await post('/api/renderer/open', {}, sessionToken, recoveryAttempt !== undefined),
+        [
+          'status',
+          'rendererId',
+          'generation',
+          'profileId',
+          'channels',
+          'commands',
+        ],
+        ['shellProjection'],
+      )
       if (
         opened.status !== 'ok' || opened.commands !== true
         || typeof opened.rendererId !== 'string' || !tokenPattern.test(opened.rendererId)
@@ -635,6 +605,17 @@ export function startStandaloneManager(input: {
         || new Set(opened.channels).size !== opened.channels.length
       ) throw new Error('manager-owner-unavailable')
       const scope = { rendererId: opened.rendererId, generation: opened.generation, profileId: opened.profileId }
+      if (opened.shellProjection !== undefined) {
+        const projected = parseShellProjection(opened.shellProjection)
+        if (projected) {
+          try {
+            input.onShellProjection?.(projected)
+          } catch { /* Starting shell hydration cannot disrupt session bootstrap. */ }
+          try {
+            writeSessionShellProjection(browser.sessionStorage, url.origin, scope.profileId, projected)
+          } catch { /* sessionStorage may be unavailable */ }
+        }
+      }
       const token = sessionToken
       const checkSession = async (): Promise<'current' | 'transport' | 'reconnect' | 'unavailable'> => {
         for (let attempt = 0; attempt < 2; attempt++) {
@@ -683,6 +664,18 @@ export function startStandaloneManager(input: {
         sessionToken: token,
         isSessionCurrent,
       })
+      const signerPending = opened.channels.includes('permission-policy')
+        ? (() => {
+          const creating = createStandalonePermissionSigner(scope, {
+            crypto: browser.crypto,
+            ...(preparedPermissionKey === undefined ? {} : { preparedKey: preparedPermissionKey }),
+          })
+          void creating.then(signer => {
+            if (closed) signer.close()
+          }, () => undefined)
+          return creating
+        })()
+        : undefined
       if (!await resourceAuth.start() || closed) throw new Error('manager-resource-unavailable')
       if (!await resourceAuth.isBound() || closed) throw new Error('manager-resource-unavailable')
       if (
@@ -720,12 +713,8 @@ export function startStandaloneManager(input: {
           heartbeatRunning = false
         })
       }, heartbeatMilliseconds)
-      if (opened.channels.includes('permission-policy')) {
-        const creating = createStandalonePermissionSigner(scope, { crypto: browser.crypto })
-        void creating.then(signer => {
-          if (closed) signer.close()
-        }, () => undefined)
-        permissionSigner = await bounded(creating, lifetime.signal, bootMilliseconds)
+      if (signerPending !== undefined) {
+        permissionSigner = await bounded(signerPending, lifetime.signal, bootMilliseconds)
       }
       const bootstrap = record(
         await post(
@@ -925,6 +914,22 @@ export function startStandaloneManager(input: {
       settleRendererAdmission(admitted && !closed)
       if (!admitted || closed) throw new Error('manager-admission-unavailable')
       admissionConfirmed = true
+      stopShellCacheSync = attachStandaloneShellCacheSync({
+        runtime: startedRuntime,
+        storage: (() => {
+          try {
+            return browser.sessionStorage
+          } catch {
+            return undefined
+          }
+        })(),
+        origin: url.origin,
+        profileId: scope.profileId,
+        postUpdates: async updates => {
+          if (closed || !sessionToken) return
+          await post('/api/renderer/shell-cache', { updates }, sessionToken)
+        },
+      })
       startStandaloneDevReload({
         window: browser,
         signal: lifetime.signal,

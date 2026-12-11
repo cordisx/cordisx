@@ -152,24 +152,128 @@ it.each([
   }
 })
 
-it.each(
-  [
-    {
-      locale: 'zh-CN',
-      label: '页面',
-      route: { kind: 'manager-content', id: 'example:manager', reference: { id: 'root' } },
-      identifier: 'example:manager',
-    },
-    {
-      locale: 'en',
-      label: 'Page',
-      route: { kind: 'plugin', pluginId: 'example-plugin', page: 'config' },
-      identifier: 'example-plugin',
-    },
-  ] as const,
-)('does not expose an unresolved route while starting in $locale', async ({ locale, label, route, identifier }) => {
+it('renders clean rail-only app-shell loading state on unresolved manager-content without Settings sidebar or generic Page title', async () => {
   const fixture = reactManagerFixture()
-  fixture.document.documentElement.lang = locale
+  fixture.document.documentElement.lang = 'zh-CN'
+  const route: ManagerRoute = { kind: 'manager-content', id: 'example:manager', reference: { id: 'root' } }
+  writeStandaloneManagerRoute(fixture.dom.window.sessionStorage, route)
+  let startup: ReturnType<typeof createStandaloneStartup> | undefined
+  let adopted: ManagerRoute | undefined
+  try {
+    await act(async () => {
+      startup = createStandaloneStartup(fixture.document)
+    })
+    const root = fixture.element('[data-cordisx-manager-startup]')
+    expect(root.querySelector('[data-standalone-application="true"]')).not.toBeNull()
+    expect(root.querySelector('.cxr-standalone-settings')).toBeNull()
+    expect(root.querySelector('[data-standalone-settings-trigger="true"]')?.getAttribute('aria-current')).toBeNull()
+    expect(root.querySelector('[data-manager-starting-app="true"][aria-busy="true"]')).not.toBeNull()
+    const heading = fixture.element('[data-cordisx-manager-startup] .cxr-main > .cxr-header .cxr-heading')
+    expect(heading.textContent).toBe('')
+    expect(heading.textContent).not.toContain('页面')
+    expect(heading.textContent).not.toContain('example:manager')
+    await act(async () => {
+      startup!.stage(next => adopted = next)
+      expect(startup!.connected()).toBe(true)
+    })
+    expect(adopted).toEqual(route)
+  } finally {
+    await act(async () => startup?.dispose())
+    await fixture.dispose()
+  }
+})
+
+it('hydrates frame-0 rail icons and localized app title from embedded JSON manifest and live open updates', async () => {
+  const fixture = reactManagerFixture()
+  fixture.document.documentElement.lang = 'zh-CN'
+  const route: ManagerRoute = { kind: 'manager-content', id: 'conversations:open-web', reference: { id: 'web-chat' } }
+  writeStandaloneManagerRoute(fixture.dom.window.sessionStorage, route)
+  const manifestScript = fixture.document.createElement('script')
+  manifestScript.id = 'cordisx-shell-manifest'
+  manifestScript.type = 'application/json'
+  manifestScript.textContent = JSON.stringify({
+    version: 1,
+    profileId: 'default',
+    settingsNavigationItems: [{
+      id: 'conversations:open-web',
+      owner: 'conversations',
+      group: 'after-settings',
+      navigationGroup: 'collaboration',
+      order: 10,
+      disabled: false,
+      title: '对话',
+      description: '',
+      pageTitle: '对话',
+      pageDescription: '',
+      icon: 'host:chat',
+      route: { id: 'web-chat' },
+    }],
+    routes: [{
+      id: 'web-chat',
+      owner: 'conversations',
+      qualifiedId: 'conversations:web-chat',
+      path: '/web-chat',
+      page: 'web-chat',
+      outlet: 'manager.content',
+      title: '对话',
+      authorized: true,
+      valid: true,
+    }],
+    pages: [{
+      id: 'web-chat',
+      owner: 'conversations',
+      qualifiedId: 'conversations:web-chat',
+      title: '对话',
+      icon: 'host:chat',
+      contentInset: 'none',
+    }],
+  })
+  fixture.document.head.append(manifestScript)
+  let startup: ReturnType<typeof createStandaloneStartup> | undefined
+  try {
+    await act(async () => {
+      startup = createStandaloneStartup(fixture.document)
+    })
+    const root = fixture.element('[data-cordisx-manager-startup]')
+    expect(root.querySelector('[data-standalone-application="true"]')).not.toBeNull()
+    expect(root.querySelector('.cxr-standalone-settings')).toBeNull()
+    const appBtn = root.querySelector('[data-application-id="conversations:open-web"]')
+    expect(appBtn?.getAttribute('aria-current')).toBe('page')
+    expect(root.querySelector('.cxr-main > .cxr-header .cxr-heading')?.textContent).toBe('对话')
+
+    await act(async () => {
+      startup!.hydrateShellProjection?.({
+        version: 1,
+        profileId: 'default',
+        settingsNavigationItems: [{
+          id: 'conversations:open-web',
+          owner: 'conversations',
+          group: 'after-settings',
+          navigationGroup: 'collaboration',
+          order: 10,
+          disabled: false,
+          title: 'Conversations',
+          description: '',
+          pageTitle: 'Conversations',
+          pageDescription: '',
+          icon: 'host:chat',
+          route: { id: 'web-chat' },
+        }],
+        routes: [],
+        pages: [],
+      })
+    })
+    expect(root.querySelector('.cxr-main > .cxr-header .cxr-heading')?.textContent).toBe('Conversations')
+  } finally {
+    await act(async () => startup?.dispose())
+    await fixture.dispose()
+  }
+})
+
+it('does not expose an unresolved plugin route while starting in en', async () => {
+  const fixture = reactManagerFixture()
+  fixture.document.documentElement.lang = 'en'
+  const route: ManagerRoute = { kind: 'plugin', pluginId: 'example-plugin', page: 'config' }
   writeStandaloneManagerRoute(fixture.dom.window.sessionStorage, route)
   let startup: ReturnType<typeof createStandaloneStartup> | undefined
   let adopted: ManagerRoute | undefined
@@ -178,8 +282,8 @@ it.each(
       startup = createStandaloneStartup(fixture.document)
     })
     const heading = fixture.element('[data-cordisx-manager-startup] .cxr-main > .cxr-header .cxr-heading')
-    expect(heading.textContent).toContain(label)
-    expect(heading.textContent).not.toContain(identifier)
+    expect(heading.textContent).toContain('Page')
+    expect(heading.textContent).not.toContain('example-plugin')
     await act(async () => {
       startup!.stage(next => adopted = next)
       expect(startup!.connected()).toBe(true)

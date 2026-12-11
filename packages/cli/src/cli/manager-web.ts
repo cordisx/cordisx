@@ -1,9 +1,8 @@
 import { ManagerHostCodeReader } from './manager-shared-renderer-code.js'
 import { isManagerDocumentAddress } from '../independent-manager/manager-document-address.js'
 import { platformObservation } from '../platform-observation.js'
-import { type ManagerWebOpenResult, openManagerWebRenderer } from './manager-web-renderer-open.js'
+import { handleManagerWebRendererOpenHttp, type ManagerWebOpenResult } from './manager-web-renderer-open.js'
 import { randomBytes } from 'node:crypto'
-import { readFile } from 'node:fs/promises'
 import { createServer, type ServerResponse } from 'node:http'
 import type { PluginManagementRpcOperation } from '../launcher/management-rpc.js'
 import type { ManagerOwner } from './manager-owner.js'
@@ -33,14 +32,17 @@ import type { SessionRealtimeHub } from '../launcher/session-realtime-hub.js'
 import { canonicalManagedConsoleBrowserOrigins } from '../launcher/managed-console-browser-gateway.js'
 import { canonicalManagerBrowserOrigin } from '../independent-manager/manager-browser-origin.js'
 import {
-  applyManagerWebAssetHeaders,
   MANAGER_WEB_MANAGEMENT_KINDS as managementKinds,
-  MANAGER_WEB_MIME as mime,
   MANAGER_WEB_PWA_FILES as pwaFiles,
   managerWebBody as body,
   managerWebJson as json,
   managerWebObject as object,
 } from './manager-web-http.js'
+import {
+  ManagerWebStaticAssetCache,
+  resolveManagerWebAssetUrls,
+  serveManagerWebStaticOrDocument,
+} from './manager-web-static-cache.js'
 import * as development from './manager-web-development.js'
 import {
   createManagerPublicConsoleMapping,
@@ -49,6 +51,7 @@ import {
 } from './manager-public-console.js'
 
 const assets = new URL('../../assets/manager/', import.meta.url)
+const distAssets = new URL('../../dist/assets/manager/', import.meta.url)
 const retirementTimeoutMs = 15_000
 const files: Readonly<Record<string, string>> = {
   '/': 'manager-standalone.html',
@@ -121,6 +124,8 @@ export async function startManagerWeb(owner: ManagerOwner, options: {
     : canonicalManagerBrowserOrigin(options.publicOrigin)
   const devChannel = new development.ManagerWebDevelopmentChannel(options.development)
   const hostCode = new ManagerHostCodeReader()
+  const staticCache = new ManagerWebStaticAssetCache()
+  const shellHomeDir = options.homeDir ?? owner.homeDir
   const sessions = new Map<string, BrowserSession>()
   const browserSessionId = createManagerBrowserSessionIdIssuer(options.rendererGateway)
   const resumes = new managerResume.ManagerSessionResumeGrants(
@@ -286,26 +291,17 @@ export async function startManagerWeb(owner: ManagerOwner, options: {
     const file = document ? files['/'] : url.pathname === '/' ? undefined : files[url.pathname]
     const shared = sharedStyles[url.pathname]
     if ((request.method === 'GET' || request.method === 'HEAD') && (file !== undefined || shared !== undefined)) {
-      try {
-        const contents = await readFile(shared ?? new URL(file!, assets)).catch(async error => {
-          // Generated assets live in dist during source-mode development;
-          // packaged execution resolves them from the normal assets directory.
-          if (file !== 'manager-shell.js' && file !== 'manager-host.css' && file !== 'manager-standalone.js') {
-            throw error
-          }
-          return await readFile(new URL(`../../dist/assets/manager/${file}`, import.meta.url))
-        })
-        const extension = document ? '.html' : url.pathname.slice(url.pathname.lastIndexOf('.'))
-        if (document) {
-          response.setHeader('x-cordisx-manager-document', '1')
-          if (publicOrigin === undefined) response.setHeader('x-cordisx-manager-nested-allowed', '1')
-        }
-        applyManagerWebAssetHeaders(url.pathname, response)
-        response.writeHead(200, { 'content-type': mime[extension] ?? 'application/octet-stream' })
-        response.end(request.method === 'HEAD' ? undefined : contents)
-      } catch {
-        json(response, 503, { error: 'MANAGER_ASSETS_UNAVAILABLE' })
-      }
+      await serveManagerWebStaticOrDocument({
+        request,
+        response,
+        pathname: url.pathname,
+        document,
+        urls: resolveManagerWebAssetUrls({ assetsRoot: assets, distAssetsBase: distAssets, file, shared }),
+        staticCache,
+        publicOrigin,
+        homeDir: shellHomeDir,
+        profileId: owner.profileId,
+      })
       return
     }
     if (!url.pathname.startsWith('/api/')) return json(response, 404, { error: 'NOT_FOUND' })
@@ -498,35 +494,24 @@ export async function startManagerWeb(owner: ManagerOwner, options: {
       const input = object(await body(request))
       if (!activeSession()) return json(response, 401, { error: 'UNAUTHORIZED' })
       if (!input) return json(response, 400, { error: 'INVALID_REQUEST' })
-      if (url.pathname === '/api/renderer/open') {
-        const handle = Object.keys(input).length !== 0
-          ? 'invalid-open-request'
-          : options.rendererGateway === undefined
-          ? 'gateway-unavailable'
-          : await openManagerWebRenderer(
-            owner,
-            options.rendererGateway,
-            session,
-            managerOrigin,
-            token,
-            activeSession,
-            hostCode,
-          )
-        if (!activeSession()) return revoked()
-        if (typeof handle === 'string') {
-          response.setHeader('x-cordisx-renderer-open-reason', handle)
-          return json(response, 503, { error: 'RENDERER_UNAVAILABLE' })
-        }
-        return json(response, 200, {
-          status: 'ok',
-          profileId: owner.profileId,
-          channels: session.rendererChannels,
-          // Public opaque identity is distinct from the private owner grant.
-          ...(session.rendererCommands
-            ? { commands: true, rendererId: handle.rendererId, generation: handle.ownerGeneration }
-            : {}),
+      if (
+        await handleManagerWebRendererOpenHttp({
+          request,
+          response,
+          pathname: url.pathname,
+          input,
+          owner,
+          gateway: options.rendererGateway,
+          session,
+          managerOrigin,
+          token,
+          activeSession,
+          hostCode,
+          homeDir: shellHomeDir,
+          scopedReply,
+          revoked,
         })
-      }
+      ) return
       if (['/api/renderer/session', '/api/renderer/bootstrap', '/api/renderer/close'].includes(url.pathname)) {
         if (url.pathname === '/api/renderer/close') {
           if (Object.keys(input).length !== 0 && !(Object.keys(input).length === 1 && input.preserveResume === true)) {

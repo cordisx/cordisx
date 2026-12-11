@@ -1,3 +1,4 @@
+import type { ShellProjection } from '../../independent-manager/shell-projection-contract.js'
 import type { ManagerRoute } from './model/routes.js'
 
 export type StandaloneStartupFailure = 'result-unknown' | 'refresh' | 'insecure-context' | undefined
@@ -7,6 +8,7 @@ export interface StandaloneStartupSurface {
   readonly disposed: boolean
   stage(activate: (route: ManagerRoute) => void): () => void
   connected(): boolean
+  hydrateShellProjection?(projection: ShellProjection): void
   unavailable(reason?: StandaloneStartupFailure): void
   dispose(): void
 }
