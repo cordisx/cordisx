@@ -103,7 +103,15 @@ readline.createInterface({input: process.stdin}).on('line', line => {
     })
     expect(await platform.listModels({ providerIds: ['openai'] })).toMatchObject({
       ok: true,
-      value: { models: [{ features: expect.arrayContaining(['reasoning-effort/high', 'configure-idle-model/v1']) }] },
+      value: {
+        models: [{
+          features: expect.arrayContaining([
+            'reasoning-effort/high',
+            'default-reasoning-effort/medium',
+            'configure-idle-model/v1',
+          ]),
+        }],
+      },
     })
     const created = await platform.createTask({
       model: { providerId: 'openai', modelId: 'model-1' },

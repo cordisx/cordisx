@@ -1,4 +1,4 @@
-import { mkdtemp } from 'node:fs/promises'
+import { mkdtemp, rm } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { describe, expect, it } from 'vitest'
@@ -144,5 +144,118 @@ describe('Local Codex provider adapter', () => {
     })
     expect(adapter.status()).toMatchObject({ external: false, nativeCurrentConnection: false, rawBridgeExposed: false })
     await adapter.close()
+  })
+
+  it('projects default-reasoning-effort/<level> only when defaultReasoningEffort is valid and supported', async () => {
+    const codexHome = await mkdtemp(path.join(os.tmpdir(), 'cordisx-local-adapter-effort-'))
+    const local: LocalCodexProviderConfig = {
+      id: 'codex-local',
+      kind: 'local-codex',
+      displayName: 'Local Codex',
+      sourceProviderId: 'openai',
+      codexExecutable: 'codex',
+      codexHome,
+      enabled: true,
+      timeoutMs: 1_000,
+    }
+    const localRpc: CodexAppServerRpc = {
+      generation: 'local-generation',
+      async request<Result>(method: string): Promise<Result> {
+        if (method === 'model/list') {
+          return {
+            data: [
+              {
+                id: 'model-valid',
+                model: 'model-valid',
+                displayName: 'Valid Default',
+                hidden: false,
+                isDefault: true,
+                supportedReasoningEfforts: [
+                  { reasoningEffort: 'low' },
+                  { reasoningEffort: 'medium' },
+                  { reasoningEffort: 'high' },
+                  { reasoningEffort: 'xhigh' },
+                ],
+                defaultReasoningEffort: 'xhigh',
+              },
+              {
+                id: 'model-missing-default',
+                model: 'model-missing-default',
+                displayName: 'Missing Default',
+                hidden: false,
+                supportedReasoningEfforts: [{ reasoningEffort: 'low' }, { reasoningEffort: 'high' }],
+              },
+              {
+                id: 'model-unsupported-default',
+                model: 'model-unsupported-default',
+                displayName: 'Unsupported Default',
+                hidden: false,
+                supportedReasoningEfforts: [{ reasoningEffort: 'low' }, { reasoningEffort: 'medium' }],
+                defaultReasoningEffort: 'high',
+              },
+              {
+                id: 'model-invalid-default',
+                model: 'model-invalid-default',
+                displayName: 'Invalid Default',
+                hidden: false,
+                supportedReasoningEfforts: [{ reasoningEffort: 'low' }, { reasoningEffort: 'high' }],
+                defaultReasoningEffort: 'HIGH',
+              },
+              {
+                id: 'model-empty-efforts',
+                model: 'model-empty-efforts',
+                displayName: 'Empty Efforts',
+                hidden: false,
+                supportedReasoningEfforts: [],
+                defaultReasoningEffort: 'medium',
+              },
+            ],
+            nextCursor: null,
+          } as Result
+        }
+        throw new Error(`unexpected method ${method}`)
+      },
+      async close() {},
+    }
+    const adapter = new LocalCodexProviderAdapter(local, localRpc)
+    try {
+      const listed = await adapter.listModels()
+      expect(listed.ok).toBe(true)
+      if (!listed.ok) throw new Error('expected ok')
+      const byId = new Map(listed.value.map(item => [item.ref.modelId, item]))
+
+      const valid = byId.get('model-valid')
+      expect(valid).toMatchObject({
+        contract: 'cordisx.platform-model/v1',
+        schemaVersion: 1,
+        isDefault: true,
+      })
+      expect(valid?.features).toEqual([
+        'turn-input-files/v1',
+        'turn-input-images-attempt/v1',
+        'turn-steer-files/v1',
+        'creation-settings/v1',
+        'reasoning-effort/low',
+        'reasoning-effort/medium',
+        'reasoning-effort/high',
+        'reasoning-effort/xhigh',
+        'default-reasoning-effort/xhigh',
+      ])
+
+      for (const id of ['model-missing-default', 'model-unsupported-default', 'model-invalid-default']) {
+        const features = byId.get(id)?.features ?? []
+        expect(features).toContain('creation-settings/v1')
+        expect(features.some(f => f.startsWith('reasoning-effort/'))).toBe(true)
+        expect(features.some(f => f.startsWith('default-reasoning-effort/'))).toBe(false)
+      }
+
+      const empty = byId.get('model-empty-efforts')?.features ?? []
+      expect(empty).not.toContain('creation-settings/v1')
+      expect(empty.some(f => f.startsWith('reasoning-effort/'))).toBe(false)
+      expect(empty.some(f => f.startsWith('default-reasoning-effort/'))).toBe(false)
+    } finally {
+      await adapter.close()
+      await rm(codexHome, { recursive: true, force: true })
+    }
   })
 })

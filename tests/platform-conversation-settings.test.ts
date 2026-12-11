@@ -3,6 +3,8 @@ import { describe, expect, it } from 'vitest'
 import { validCreationSettings } from '../packages/cli/src/platform-creation-settings.js'
 import {
   confirmedToolRestrictions,
+  modelDefaultEffort,
+  modelEfforts,
   prepareCreationSettings,
 } from '../packages/cli/src/providers/local-creation-settings.js'
 import { parseProviderBindingRequest } from '../packages/cli/src/launcher/provider-rpc.js'
@@ -193,4 +195,24 @@ it('preserves unredacted tool call arguments and outputs while keeping user atta
     },
     { id: 'u', kind: 'user-message', attachmentSummary: { images: 1 } },
   ])
+})
+
+it('validates modelDefaultEffort against normalized supported efforts', () => {
+  const efforts = modelEfforts([
+    { reasoningEffort: 'low' },
+    { reasoningEffort: 'medium' },
+    { reasoningEffort: 'high' },
+    { reasoningEffort: 'INVALID' },
+  ])
+  expect(efforts).toEqual(['low', 'medium', 'high'])
+  expect(modelDefaultEffort('low', efforts)).toBe('low')
+  expect(modelDefaultEffort('high', efforts)).toBe('high')
+  expect(modelDefaultEffort('xhigh', efforts)).toBeUndefined()
+  expect(modelDefaultEffort('HIGH', efforts)).toBeUndefined()
+  expect(modelDefaultEffort(' low ', efforts)).toBeUndefined()
+  expect(modelDefaultEffort('', efforts)).toBeUndefined()
+  expect(modelDefaultEffort(undefined, efforts)).toBeUndefined()
+  expect(modelDefaultEffort(null, efforts)).toBeUndefined()
+  expect(modelDefaultEffort(42, efforts)).toBeUndefined()
+  expect(modelDefaultEffort('low', [])).toBeUndefined()
 })
