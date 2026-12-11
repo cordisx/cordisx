@@ -123,6 +123,7 @@ const chatControl = createNativeChatControl({
   readNative: (method, params) => call(nativeTransport.stdin, privateCalls, { method, params }),
   writeNative: value => write(nativeTransport.stdin, value),
   emit: value => ready.then(() => write(control, value)),
+  isSessionEventBackpressured: () => closed || control.destroyed || control.writableLength >= 256 * 1024,
   closed: () => closed,
 })
 let droppedDiagnostics = 0

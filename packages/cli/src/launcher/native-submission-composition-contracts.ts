@@ -25,6 +25,7 @@ export interface NativeSubmissionComposition {
   readonly modelExport?: (request: ModelExportRequest) => Promise<CliModelExportResult>
   readonly installation: NativeSubmissionInstallation
   readonly environment: Readonly<Record<string, string>>
+  readonly subscribeSessionEvents?: (listener: (event: Record<string, unknown>) => void) => () => void
   readonly suspendRemoteProvider?: () => void
   readonly reconnectRemoteProvider?: (
     owner: NonNullable<ExistingTerminalProviderSource['expectedOwner']>,

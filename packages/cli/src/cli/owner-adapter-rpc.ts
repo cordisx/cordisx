@@ -15,6 +15,7 @@ export function parseOwnerAdapterRpcOperation(value: unknown): OwnerAdapterRpcOp
     ? ['kind', 'action', 'sessionId', 'grant', 'receipt']
     : action === 'lifecycle' || action === 'management' || action === 'document' || action === 'artifact'
         || action === 'platform-tasks' || action === 'native-message-scope' || action === 'native-execution'
+        || action === 'native-session-events'
     ? ['kind', 'action', 'sessionId', 'grant', 'payload']
     : action === 'admit' || action === 'close' || action === 'model-services-read' || action === 'certified-snapshot'
     ? ['kind', 'action', 'sessionId', 'grant']
@@ -72,6 +73,10 @@ export async function dispatchOwnerAdapterRpcOperation(
   }
   if (operation.action === 'native-execution') {
     const result = await sessions.requestNativeExecution(operation.sessionId, operation.grant, operation.payload)
+    return result.available ? { status: 'ok', value: result.value } : { status: 'unavailable' }
+  }
+  if (operation.action === 'native-session-events') {
+    const result = await sessions.requestNativeSessionEvents(operation.sessionId, operation.grant, operation.payload)
     return result.available ? { status: 'ok', value: result.value } : { status: 'unavailable' }
   }
   if (operation.action === 'model-services-read') {

@@ -15,10 +15,27 @@ const SESSION_REQUESTS = new Set([
   'item/tool/requestUserInput',
   'mcpServer/elicitation/request',
 ])
+const DROPPABLE_SESSION_EVENTS = new Set([
+  'item/agentMessage/delta',
+  'item/plan/delta',
+  'item/mcpToolCall/progress',
+  'turn/diff/updated',
+  'turn/plan/updated',
+])
+const DROPPABLE_DELTA_RE = /^item\/(?:reasoning\/.*delta|[^/]+\/(?:input|output)delta)$/iu
+const isDroppableSessionEvent = method =>
+  typeof method === 'string' && (DROPPABLE_SESSION_EVENTS.has(method) || DROPPABLE_DELTA_RE.test(method))
 const key = id => JSON.stringify(id)
 
 /** Shared chat policy and exact native approvals. This module never owns model routing or account identity. */
-export function createNativeChatControl({ controlCall, readNative, writeNative, emit, closed }) {
+export function createNativeChatControl({
+  controlCall,
+  readNative,
+  writeNative,
+  emit,
+  isSessionEventBackpressured,
+  closed,
+}) {
   const captures = new Map()
   const requests = new Map()
   const answered = new Map()
@@ -198,14 +215,18 @@ export function createNativeChatControl({ controlCall, readNative, writeNative, 
       const params = object(message.params)
       const sessionThreadId = params.threadId ?? object(params.thread).id
       if (isNativeSessionEvent(message.method) && typeof sessionThreadId === 'string') {
-        const projected = projectNativeSessionEvent(message.method, params, sessionThreadId)
-        const size = Buffer.byteLength(JSON.stringify(projected.params))
-        emitEvent({
-          ...projected,
-          params: size <= 128 * 1024
-            ? projected.params
-            : { threadId: sessionThreadId, truncated: true },
-        })
+        if (isDroppableSessionEvent(message.method) && isSessionEventBackpressured?.()) {
+          // Drop streaming deltas under control-socket backpressure so Desktop stdio never stalls.
+        } else {
+          const projected = projectNativeSessionEvent(message.method, params, sessionThreadId)
+          const size = Buffer.byteLength(JSON.stringify(projected.params))
+          emitEvent({
+            ...projected,
+            params: size <= 128 * 1024
+              ? projected.params
+              : { threadId: sessionThreadId, truncated: true },
+          })
+        }
       }
       if (
         [

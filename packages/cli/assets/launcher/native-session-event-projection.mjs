@@ -20,23 +20,75 @@ const SESSION_EVENTS = new Set([
   'thread/settings/updated',
   'turn/started',
   'turn/completed',
+  'turn/failed',
   'turn/diff/updated',
   'turn/plan/updated',
   'item/started',
+  'item/updated',
   'item/completed',
   'item/agentMessage/delta',
+  'item/commandExecution/inputDelta',
   'item/commandExecution/outputDelta',
+  'item/fileChange/inputDelta',
   'item/fileChange/outputDelta',
   'item/plan/delta',
   'item/mcpToolCall/progress',
   'item/fileChange/patchUpdated',
   'item/reasoning/summaryTextDelta',
+  'item/reasoning/textDelta',
   'item/reasoning/summaryPartAdded',
   'item/autoApprovalReview/started',
   'item/autoApprovalReview/completed',
   'error',
 ])
-export const isNativeSessionEvent = method => SESSION_EVENTS.has(method)
+const DYNAMIC_SESSION_DELTA_RE = /^item\/(?:reasoning\/.*delta|[^/]+\/(?:input|output)delta)$/iu
+const MAX_PROJECTED_TEXT_BYTES = 64 * 1024
+
+export const isNativeSessionEvent = method =>
+  typeof method === 'string' && (SESSION_EVENTS.has(method) || DYNAMIC_SESSION_DELTA_RE.test(method))
+
+function truncateUtf8(value, maxBytes = MAX_PROJECTED_TEXT_BYTES) {
+  if (typeof value !== 'string') return undefined
+  if (Buffer.byteLength(value) <= maxBytes) return value
+  let end = Math.min(value.length, maxBytes)
+  while (end > 0 && Buffer.byteLength(value.slice(0, end)) > maxBytes) {
+    end = Math.floor(end * 0.85)
+  }
+  while (end < value.length && Buffer.byteLength(value.slice(0, end + 1)) <= maxBytes) {
+    end += 1
+  }
+  if (end > 0) {
+    const code = value.charCodeAt(end - 1)
+    if (code >= 0xd800 && code <= 0xdbff) end -= 1
+  }
+  return value.slice(0, end)
+}
+
+function projectItem(rawItem) {
+  const item = object(rawItem)
+  const projected = pick(item, ['id', 'type', 'status', 'toolName', 'tool', 'name'])
+  for (const field of ['text', 'summary', 'output']) {
+    if (typeof item[field] === 'string') {
+      projected[field] = truncateUtf8(item[field], MAX_PROJECTED_TEXT_BYTES)
+    }
+  }
+  if (projected.text === undefined && Array.isArray(item.content)) {
+    const parts = []
+    let remaining = MAX_PROJECTED_TEXT_BYTES
+    for (const part of item.content) {
+      const text = object(part).text
+      if (typeof text !== 'string' || text.length === 0) continue
+      const bounded = truncateUtf8(text, remaining)
+      if (bounded && bounded.length > 0) {
+        parts.push(bounded)
+        remaining -= Buffer.byteLength(bounded)
+      }
+      if (remaining <= 0) break
+    }
+    if (parts.length > 0) projected.text = parts.join('')
+  }
+  return projected
+}
 const pick = (value, fields) =>
   Object.fromEntries(fields.flatMap(field => {
     const found = object(value)[field]
@@ -65,6 +117,8 @@ export function projectNativeSessionEvent(method, value, threadId) {
   const result = {
     threadId,
     ...pick(params, [
+      'providerId',
+      'modelProvider',
       'turnId',
       'itemId',
       'reviewId',
@@ -72,7 +126,6 @@ export function projectNativeSessionEvent(method, value, threadId) {
       'startedAtMs',
       'completedAtMs',
       'contentTokenCount',
-      'delta',
       'diff',
       'message',
       'explanation',
@@ -83,6 +136,13 @@ export function projectNativeSessionEvent(method, value, threadId) {
       'environmentId',
     ]),
   }
+  if (typeof params.delta === 'string') {
+    result.delta = truncateUtf8(params.delta, MAX_PROJECTED_TEXT_BYTES)
+  } else if (typeof object(params.delta).text === 'string') {
+    result.delta = { text: truncateUtf8(object(params.delta).text, MAX_PROJECTED_TEXT_BYTES) }
+  }
+  if (typeof params.text === 'string') result.text = truncateUtf8(params.text, MAX_PROJECTED_TEXT_BYTES)
+  if (typeof params.chunk === 'string') result.chunk = truncateUtf8(params.chunk, MAX_PROJECTED_TEXT_BYTES)
   if (params.status !== undefined) result.status = status(params.status)
   if (params.turn !== undefined) {
     const turn = object(params.turn)
@@ -104,7 +164,7 @@ export function projectNativeSessionEvent(method, value, threadId) {
     ])
     if (thread.status !== undefined) result.thread.status = status(thread.status)
   }
-  if (params.item !== undefined) result.item = pick(params.item, ['id', 'type', 'status'])
+  if (params.item !== undefined) result.item = projectItem(params.item)
   if (params.plan !== undefined && Array.isArray(params.plan)) {
     result.plan = params.plan.map(step => pick(step, ['step', 'status']))
   }

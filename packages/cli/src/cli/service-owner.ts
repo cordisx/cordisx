@@ -38,6 +38,7 @@ import { createServiceRendererPlatformChannels } from './service-renderer-platfo
 import { createCertifiedWebSigner } from './certified-web-signer.js'
 import { nativeMessageScopeCheck } from './owner-adapter-native-message-scope.js'
 import { createOwnerAdapterNativeExecution } from './owner-adapter-native-execution.js'
+import { createOwnerAdapterNativeSessionEvents } from './owner-adapter-native-session-events.js'
 import { createOwnerAdapterPlatformTasks } from './owner-adapter-platform-tasks.js'
 import { createServiceTerminalProvider } from '../launcher/service-terminal-provider.js'
 import { serviceRuntimeSources } from './service-runtime-sources.js'
@@ -513,6 +514,7 @@ export async function runServiceOwner(runtime: CordisXCliRuntime): Promise<void>
             platformTasks,
             nativeMessageScope: nativeMessageScopeCheck(() => channel, lifetime.signal),
             nativeExecution: createOwnerAdapterNativeExecution({ owner: () => channel }),
+            nativeSessionEvents: createOwnerAdapterNativeSessionEvents({ hub: () => channel?.platform.realtimeHub }),
             modelServicesRead: async () => await readModelServices(configPath, environment),
             ...(certified === undefined ? {} : { certifiedSnapshot: () => certified!.snapshot() }),
             artifact: async (value, signal) => {

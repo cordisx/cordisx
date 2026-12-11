@@ -6,6 +6,7 @@ import type { NativeSubmissionComposition } from '../launcher/native-submission-
 import { cleanupPrelaunch } from './injected-host-cleanup.js'
 import { ensureClientService } from './client-service-owner.js'
 import { createAttachedExecutionControl } from './attached-execution-control.js'
+import { type AttachedRealtimeForwarder, createAttachedRealtimeForwarder } from './attached-realtime-forwarder.js'
 import { nativeSubmissionCatalogOptions } from './native-submission-catalog-options.js'
 import type { OwnerAdapterCdpClient } from './owner-adapter-cdp-client.js'
 import { OwnerAdapterClient } from './owner-adapter-client.js'
@@ -41,6 +42,7 @@ export async function runServiceAttachedClient(
   let bootstrap: ProductionHostBootstrap | undefined
   let submission: NativeSubmissionComposition | undefined
   let ownerExecutionControl: ReturnType<typeof createAttachedExecutionControl> | undefined
+  let realtimeForwarder: AttachedRealtimeForwarder | undefined
   let activeSession: OwnerReconnectionSession | undefined
   let currentOwner: OwnerAdapterClient | undefined
   let disconnected = Promise.resolve(false)
@@ -164,6 +166,7 @@ export async function runServiceAttachedClient(
             publishedFingerprint = fingerprint
             await intent.markReady()
             signal.throwIfAborted()
+            realtimeForwarder?.flush()
           } catch (error) {
             if (reconnecting) link.disconnect()
             throw error
@@ -229,6 +232,12 @@ export async function runServiceAttachedClient(
           contextObserver: context.observer,
         },
       )
+      if (submission.subscribeSessionEvents) {
+        realtimeForwarder = createAttachedRealtimeForwarder({
+          subscribe: submission.subscribeSessionEvents,
+          owner: () => currentOwner?.nativeExecutionAvailable() ? currentOwner : undefined,
+        })
+      }
     }
     initial.signal.throwIfAborted()
     detachStartupOwner()
@@ -303,6 +312,7 @@ export async function runServiceAttachedClient(
     throw error
   } finally {
     detachStartupOwner?.()
+    realtimeForwarder?.close()
     lifetime.abort()
     await activeSession?.close().catch(() => undefined)
     await currentOwner?.close().catch(() => undefined)
