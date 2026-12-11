@@ -8,7 +8,7 @@ import { assertPath, ownValue, setAtPath } from '../configuration/values.js'
 import { HOST_FORM_REACT_STYLES, HostFieldRow } from './HostForm.js'
 import { hostFormValidationIssueText } from './HostFormValidation.js'
 import { HostFormPage, HostFormPageStack } from './HostFormPages.js'
-import { HOST_TDESIGN_REACT_STYLES } from './tdesign-styles.js'
+import { hasExternalHostStyles, HOST_TDESIGN_REACT_STYLES } from './tdesign-styles.js'
 import type { SemanticIconKey } from '../../icon-theme-contracts.js'
 import type { HostFormChoiceIcons, HostFormChoiceLabels } from './HostRadioChoices.js'
 
@@ -72,7 +72,9 @@ function SchemaFormTheme({ identity, fill = false, children }: {
         className={`cxh-tdesign-root cxf-react-form${fill ? ' cxf-form-surface' : ''}`}
         data-schema-form={identity}
       >
-        <style>{HOST_TDESIGN_REACT_STYLES + HOST_FORM_REACT_STYLES}</style>
+        {hasExternalHostStyles(typeof document === 'undefined' ? undefined : document)
+          ? null
+          : <style>{HOST_TDESIGN_REACT_STYLES + HOST_FORM_REACT_STYLES}</style>}
         {children}
       </div>
     </ConfigProvider>

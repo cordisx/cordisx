@@ -22,10 +22,20 @@ import { HOST_COLLECTION_STYLES } from '../host-collection.js'
 import { HOST_ICON_16PX_CSS } from '../icons.js'
 import tdesignReactCss from 'tdesign-react/dist/tdesign.css'
 
-const scopedTDesignReactCss = tdesignReactCss.replace(
-  ":root.dark,\n:root[theme-mode='dark']",
-  ".cxr-root[data-cordisx-app-theme='dark']",
-)
+declare const __CORDISX_STANDALONE_EXTERNAL_STYLES__: boolean | undefined
+
+const scopedTDesignReactCss = typeof __CORDISX_STANDALONE_EXTERNAL_STYLES__ !== 'undefined'
+    && __CORDISX_STANDALONE_EXTERNAL_STYLES__
+  ? ''
+  : tdesignReactCss
+    .replaceAll(
+      ":root.dark,\n:root[theme-mode='dark']",
+      ".cxr-root[data-cordisx-app-theme='dark'],\n.cxh-tdesign-root[data-cordisx-app-theme='dark']",
+    )
+    .replaceAll(
+      ":root[theme-mode='dark']",
+      ".cxr-root[data-cordisx-app-theme='dark'],\n.cxh-tdesign-root[data-cordisx-app-theme='dark']",
+    )
 
 // Keep responsibility modules in the original cascade order, including the
 // compact shell overrides after collection styles and before embedded Host styles.

@@ -7,7 +7,7 @@ import { createRoot } from 'react-dom/client'
 import { dialogCenterForDocument } from './dialogs/host.js'
 import { HostDraftFields } from './host-ui/HostDraftFields.js'
 import { HOST_FORM_REACT_STYLES } from './host-ui/HostForm.js'
-import { HOST_TDESIGN_REACT_STYLES } from './host-ui/tdesign-styles.js'
+import { hasExternalHostStyles, HOST_TDESIGN_REACT_STYLES } from './host-ui/tdesign-styles.js'
 import { ConfigProvider } from 'tdesign-react'
 import type { ChannelCredentialRef } from '../launcher/channel-credential-drafts.js'
 
@@ -47,10 +47,16 @@ export async function captureChannelCredential(input: {
     closeOnBackdrop: false,
   }, ({ container, dialog }) => {
     container.classList.add('cxh-tdesign-root')
-    const styles = input.document.createElement('style')
-    styles.textContent = HOST_TDESIGN_REACT_STYLES + HOST_FORM_REACT_STYLES
+    const styles = hasExternalHostStyles(input.document)
+      ? undefined
+      : input.document.createElement('style')
     const seat = input.document.createElement('div')
-    container.append(styles, seat)
+    if (styles !== undefined) {
+      styles.textContent = HOST_TDESIGN_REACT_STYLES + HOST_FORM_REACT_STYLES
+      container.append(styles, seat)
+    } else {
+      container.append(seat)
+    }
     const root = createRoot(seat)
     const errors = new Map<string, string>()
     const definitions = channelCredentialFields({
@@ -115,7 +121,7 @@ export async function captureChannelCredential(input: {
       values.secret = ''
       root.unmount()
       seat.remove()
-      styles.remove()
+      styles?.remove()
     }
   })
   const abort = () => binding.dispose()
