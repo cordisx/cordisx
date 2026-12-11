@@ -163,3 +163,55 @@ it.skipIf(chrome === undefined)(
   },
   45_000,
 )
+
+it.skipIf(chrome === undefined)(
+  'upgrades a pre-ESM-host controlling worker in place so authenticated /api/renderer/host/* chunks succeed on refresh',
+  async () => {
+    const fixture = await startManagerResourceFixture()
+    fixture.workerMode('legacy')
+    const profile = await mkdtemp(path.join(os.tmpdir(), 'cx-manager-resource-upgrade-'))
+    let browser: ChildProcess | undefined
+    const clients: CdpClient[] = []
+    try {
+      const launched = launchChrome(chrome!, profile)
+      browser = launched.browser
+      const socketUrl = await waitForChromeTarget(profile, browser, launched.stderr)
+      const page = await CdpClient.connect(socketUrl)
+      clients.push(page)
+      await page.send('Page.enable')
+      await page.send('Page.navigate', { url: fixture.origin })
+      await expect.poll(() => page.evaluate('typeof window.fixture === "object"')).toBe(true)
+      expect(await page.evaluate("window.fixture.bind('a'.repeat(64))")).toBe(true)
+      expect(await page.evaluate('window.fixture.isBound()')).toBe(true)
+      expect(await page.evaluate('window.fixture.supportsHostChunks()')).toBe(false)
+
+      // Server upgrades to the current worker; user refreshes existing tab while old worker still controls it.
+      fixture.workerMode('current')
+      await page.send('Page.reload')
+      await expect.poll(() => page.evaluate('typeof window.fixture === "object"')).toBe(true)
+      expect(await page.evaluate("window.fixture.bind('a'.repeat(64))")).toBe(true)
+      expect(await page.evaluate('window.fixture.isBound()')).toBe(true)
+      expect(await page.evaluate('window.fixture.supportsHostChunks()')).toBe(false)
+
+      const hostChunkPath = `/api/renderer/host/${'c'.repeat(64)}/host-entry.js`
+      // Before upgrade, the legacy worker ignores /api/renderer/host/* and the server rejects with 401.
+      expect(await page.evaluate(`window.fixture.read(${JSON.stringify(hostChunkPath)})`)).toMatchObject({
+        status: 401,
+      })
+
+      // Explicit upgrade promotes the waiting current worker in place and rebinds cleanly.
+      expect(await page.evaluate('window.fixture.upgradeController()')).toBe(true)
+      expect(await page.evaluate('window.fixture.supportsHostChunks()')).toBe(true)
+      expect(await page.evaluate(`window.fixture.read(${JSON.stringify(hostChunkPath)})`)).toEqual({
+        status: 200,
+        text: "export const hostChunk = 'host:A'",
+      })
+    } finally {
+      await Promise.allSettled(clients.map(async client => await client.close()))
+      if (browser !== undefined) await stopChrome(browser)
+      await fixture.close()
+      await rm(profile, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 })
+    }
+  },
+  45_000,
+)

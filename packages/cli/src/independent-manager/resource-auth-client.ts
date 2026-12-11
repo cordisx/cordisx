@@ -13,6 +13,10 @@ export interface ManagerResourceAuthClient {
   isBound(): Promise<boolean | undefined>
   /** True only when the active controlling worker confirmed #cxg-<32hex> bundle generation support. */
   supportsBundleGeneration?(): boolean
+  /** True only when the active controlling worker confirmed authenticated /api/renderer/host/* chunk support. */
+  supportsHostChunks?(): boolean
+  /** Promote a newer waiting worker when the active controller lacks required capabilities, then rebind. */
+  upgradeController?(): Promise<boolean>
   /** Rebind after worker memory is lost, only after rechecking the server session. */
   recover(): Promise<boolean>
   /** Erase the local token and abort worker requests; the caller must also revoke server authority. */
@@ -58,6 +62,66 @@ async function currentController(container: ServiceWorkerContainer, expectedUrl:
   })
 }
 
+async function waitForWorkerInstalled(worker: ServiceWorker, milliseconds: number): Promise<void> {
+  if (worker.state === 'installed' || worker.state === 'activated' || worker.state === 'redundant') return
+  await new Promise<void>((resolve, reject) => {
+    const cleanup = () => {
+      clearTimeout(timer)
+      worker.removeEventListener('statechange', changed)
+    }
+    const timer = setTimeout(() => {
+      cleanup()
+      reject(new Error('manager-resource-worker-unavailable'))
+    }, milliseconds)
+    const changed = () => {
+      if (worker.state !== 'installed' && worker.state !== 'activated' && worker.state !== 'redundant') return
+      cleanup()
+      resolve()
+    }
+    worker.addEventListener('statechange', changed)
+    changed()
+  })
+}
+
+async function waitForControllerUpgrade(
+  container: ServiceWorkerContainer,
+  expectedUrl: string,
+  previous: ServiceWorker | null,
+  waiting: ServiceWorker,
+  milliseconds: number,
+): Promise<void> {
+  await new Promise<void>((resolve, reject) => {
+    const cleanup = () => {
+      clearTimeout(timer)
+      container.removeEventListener('controllerchange', changed)
+      waiting.removeEventListener('statechange', waitingState)
+    }
+    const timer = setTimeout(() => {
+      cleanup()
+      reject(new Error('manager-resource-worker-unavailable'))
+    }, milliseconds)
+    const changed = () => {
+      if (!container.controller || container.controller === previous) return
+      cleanup()
+      if (container.controller.scriptURL === expectedUrl) resolve()
+      else reject(new Error('manager-resource-worker-unavailable'))
+    }
+    const waitingState = () => {
+      if (waiting.state !== 'redundant') return
+      if (container.controller && container.controller !== previous) {
+        changed()
+        return
+      }
+      cleanup()
+      reject(new Error('manager-resource-worker-unavailable'))
+    }
+    container.addEventListener('controllerchange', changed)
+    waiting.addEventListener('statechange', waitingState)
+    changed()
+    waitingState()
+  })
+}
+
 async function send(
   container: ServiceWorkerContainer,
   expectedUrl: string,
@@ -66,7 +130,7 @@ async function send(
     readonly sequence: number
     readonly kind: 'unbind'
   } | { readonly version: 1; readonly kind: 'check' },
-): Promise<{ readonly ok: boolean; readonly bundleGeneration: boolean }> {
+): Promise<{ readonly ok: boolean; readonly bundleGeneration: boolean; readonly hostChunks: boolean }> {
   const worker = await currentController(container, expectedUrl)
   const channel = new MessageChannel()
   return await new Promise((resolve, reject) => {
@@ -81,7 +145,11 @@ async function send(
         reject(new Error('manager-resource-worker-unavailable'))
         return
       }
-      resolve({ ok: event.data.ok, bundleGeneration: event.data.bundleGeneration === true })
+      resolve({
+        ok: event.data.ok,
+        bundleGeneration: event.data.bundleGeneration === true,
+        hostChunks: event.data.hostChunks === true,
+      })
     }
     try {
       worker.postMessage(message, [channel.port2])
@@ -118,6 +186,7 @@ export function createManagerResourceAuthClient(input: {
   let token: string | undefined = input.sessionToken
   let disposed = false
   let bundleGenerationSupported = false
+  let hostChunksSupported = false
   const nextSequence = () => {
     const sequence = documentSequences.get(input.window) ?? 0
     if (sequence >= Number.MAX_SAFE_INTEGER) throw new Error('manager-resource-session-exhausted')
@@ -160,6 +229,7 @@ export function createManagerResourceAuthClient(input: {
       try {
         const reply = await send(container, expectedUrl, { version: 1, kind: 'check' })
         if (reply.bundleGeneration) bundleGenerationSupported = true
+        hostChunksSupported = reply.hostChunks
         return disposed ? undefined : reply.ok
       } catch {
         return undefined
@@ -167,6 +237,43 @@ export function createManagerResourceAuthClient(input: {
     },
     supportsBundleGeneration(): boolean {
       return !disposed && bundleGenerationSupported
+    },
+    supportsHostChunks(): boolean {
+      return !disposed && hostChunksSupported
+    },
+    async upgradeController(): Promise<boolean> {
+      if (disposed || !container) return false
+      if (hostChunksSupported) return true
+      try {
+        const registration = await withTimeout(container.register(script, { scope, updateViaCache: 'none' }), 10_000)
+        if (disposed) return false
+        if (typeof registration.update === 'function') {
+          await withTimeout(registration.update(), 10_000).catch(() => undefined)
+        }
+        if (disposed) return false
+        if (registration.installing) {
+          await waitForWorkerInstalled(registration.installing, 10_000)
+        }
+        if (disposed) return false
+        const waiting = registration.waiting
+        if (waiting) {
+          if (waiting.scriptURL !== expectedUrl) return false
+          const previous = container.controller ?? null
+          const upgraded = waitForControllerUpgrade(container, expectedUrl, previous, waiting, 10_000)
+          waiting.postMessage({ version: 1, kind: 'upgrade' })
+          await upgraded
+        } else if (container.controller?.scriptURL !== expectedUrl) {
+          return false
+        }
+        if (disposed) return false
+        if (!await bind() || disposed) return false
+        const reply = await send(container, expectedUrl, { version: 1, kind: 'check' })
+        if (reply.bundleGeneration) bundleGenerationSupported = true
+        hostChunksSupported = reply.hostChunks
+        return !disposed && reply.ok && hostChunksSupported
+      } catch {
+        return false
+      }
     },
     async recover(): Promise<boolean> {
       return await bind()

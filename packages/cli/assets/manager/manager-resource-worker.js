@@ -72,6 +72,10 @@ self.addEventListener('message', event => {
       if (!pathScoped) await self.clients.claim()
       return
     }
+    if (value.kind === 'upgrade' && Object.keys(value).length === 2) {
+      await self.skipWaiting()
+      return
+    }
     if (!port) return
     if (value.kind === 'check' && Object.keys(value).length === 2) {
       // A health check never touches the sequence or aborts active reads.
@@ -79,6 +83,7 @@ self.addEventListener('message', event => {
         version: 1,
         ok: typeof clientsState.get(client.id)?.token === 'string',
         bundleGeneration: true,
+        hostChunks: true,
       })
       return
     }
