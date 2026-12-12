@@ -168,7 +168,16 @@ describe('configured send RPC boundary', () => {
       .rejects.toThrow('CHANNEL_OPERATION_REJECTED')
     expect(rpc).toHaveBeenCalledOnce()
     expect(rpc).toHaveBeenCalledWith(expect.anything(), expect.anything(), expect.objectContaining({ input }))
-    expect(stdout).toHaveBeenCalledWith(JSON.stringify(result))
+    expect(JSON.parse(stdout.mock.calls[0]![0])).toMatchObject({
+      ...result,
+      $cordisx: {
+        contract: 'cordisx.tool-presentation/v1',
+        placement: 'promoted-message',
+        type: 'channel.send',
+        status: 'failed',
+        meta: { contentType: 'file', code: 'CHANNEL_MESSAGE_TYPE_UNSUPPORTED' },
+      },
+    })
   })
   it.each(['send', 'send-many'])('normalizes typed text for %s while forwarding Host context', async operation => {
     vi.stubEnv('CODEX_THREAD_ID', 'own-thread')
@@ -193,7 +202,19 @@ describe('configured send RPC boundary', () => {
       context: 'host-context',
       callerThreadId: 'own-thread',
     })
-    expect(stdout).toHaveBeenCalledWith(JSON.stringify({ status: 'ok', receipt: { state: 'sent' } }))
+    expect(JSON.parse(stdout.mock.calls[0]![0])).toMatchObject({
+      status: 'ok',
+      receipt: { state: 'sent' },
+      $cordisx: {
+        contract: 'cordisx.tool-presentation/v1',
+        placement: 'promoted-message',
+        type: operation === 'send' ? 'channel.send' : 'channel.send-many',
+        channel: { adapterId: 'feishu', platform: 'feishu' },
+        body: 'hello',
+        status: 'sent',
+        meta: { operationId: 'stable-once', deliveryState: 'sent', contentType: 'text' },
+      },
+    })
   })
 
   it.each(['send', 'send-many'])(
