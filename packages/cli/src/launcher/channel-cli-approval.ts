@@ -1,4 +1,5 @@
 import type { ChannelNativeCliContext } from './channel-cli-context.js'
+import { parseChannelGuideTopic, resolveChannelGuideTopic } from '../cli/channel-command-guide.js'
 
 export type ChannelCliOperationKind = 'read' | 'send' | 'write' | 'checkpoint'
 const READS = new Set([
@@ -33,6 +34,7 @@ const READS = new Set([
   'execution-defaults',
   'execution-settings',
   'docs',
+  'guide',
   'help',
   'model-list',
   'task-settings',
@@ -160,6 +162,38 @@ export function configuredChannelApprovalOperation(
   const operation = words[5]
   if (!operation) return undefined
   if (operation === 'help' && words.length <= 7) return { operation, kind: 'read', input: {} }
+  if (operation === 'guide') {
+    const rest = words.slice(6)
+    let profile: string | undefined
+    let ctx: string | undefined
+    for (let i = 0; i < rest.length; i++) {
+      const arg = rest[i]!
+      if (arg === '--profile') {
+        const value = rest[++i]
+        if (!value || profile !== undefined) return undefined
+        profile = value
+      } else if (arg === '--context') {
+        const value = rest[++i]
+        if (!value || ctx !== undefined) return undefined
+        ctx = value
+      }
+    }
+    if (profile !== undefined && profile !== context.profile) return undefined
+    let rawTopic: string | undefined
+    try {
+      rawTopic = parseChannelGuideTopic(rest)
+    } catch {
+      return undefined
+    }
+    const topic = rawTopic === undefined ? undefined : resolveChannelGuideTopic(rawTopic)
+    if (rawTopic !== undefined && !topic) return undefined
+    return {
+      operation,
+      kind: 'read',
+      input: topic ? { topic } : {},
+      ...(ctx ? { context: ctx } : {}),
+    }
+  }
   const helpTopic = operation === 'help' && words[6] && !words[6].startsWith('--') ? words[6] : undefined
   if (helpTopic && helpTopic !== 'memory' && !channelCliOperationKind(helpTopic)) return undefined
   const memoryAction = operation === 'memory' && words[6] && !words[6].startsWith('--') ? words[6] : undefined

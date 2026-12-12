@@ -88,7 +88,8 @@ describe('current group access through the real compiled CLI', () => {
       const context = /--context '([a-f0-9]{48})'/u.exec(request.prompt)?.[1]
       expect(context).toBeDefined()
       native.observedDispatch(request.operationId, session, turnId)
-      expect(request.prompt).toContain('group-access-set')
+      expect(request.prompt).toContain('group-access')
+      expect(request.prompt).toContain('channel guide --topic <topic>')
       const read = await command('group-access', {}, context)
       if (turn === 1) {
         adminContext = context!

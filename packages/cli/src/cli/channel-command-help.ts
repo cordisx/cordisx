@@ -126,6 +126,8 @@ const HELP: Readonly<Record<string, string>> = {
     'Save one chat override for its next turn. Input: {sessionId,settings:object|null,expectedRevision}. null clears the override; never does not mean full access.',
   docs:
     'List or read packaged plugin documentation. Input: {pluginId?:string,id?:string,locale?:string}. Select pluginId to disambiguate a document ID. Read-only; never loads credential files.',
+  guide:
+    'Local read-only operational manual by topic. Usage: cordisx channel guide [--topic <send|routing|history|tools|admin|memory|all>] (or positional <topic>, or --input \'{"topic":"..."}\'). Omit topic for the index.',
   'model-list': 'Read admitted providers/models and supported efforts. Input: {}.',
   'runtime-switch':
     'Active Channel turn with --context only: accept an explicit user-requested runtime handoff. Input: {settings:{runtime,providerId?,model?,effort?,fast?,projectId?},summary?}. Accepted means queued; end the turn. The Host checks the original request, sender, selection and grants.',

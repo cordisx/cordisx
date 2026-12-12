@@ -42,7 +42,7 @@ it('real native start injects bound persona, pins session and suppresses repeate
     expect(prompts[1]).not.toContain('"personaId"')
     for (const prompt of prompts) {
       expect(prompt).toContain('channel memory')
-      expect(prompt).toContain('proactively retain useful concise task knowledge')
+      expect(prompt).toContain('proactively retain concise milestones')
       expect(prompt).toContain('first retrieve authorized memory')
       expect(prompt).toContain("--profile 'test' --context")
     }
