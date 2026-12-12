@@ -7,7 +7,11 @@ import type {
   CordisXTaskReadInput,
   CordisXTasksListInput,
 } from '../contracts.js'
-import type { LocalMultiRuntimeHistoryCatalog } from '../local-history/index.js'
+import {
+  buildTimelineIndexFromTurns,
+  type LocalMultiRuntimeHistoryCatalog,
+  paginateInMemoryTurns,
+} from '../local-history/index.js'
 import { failure } from '../providers/fleet-results.js'
 import { readRuntimeDefaultExecutionPolicy } from '../providers/runtime-default-execution-policy.js'
 import type { CordisXExactProviderAdapter } from '../renderer/platform/platform-service.js'
@@ -76,6 +80,38 @@ async function withDefaultExecutionPolicy(
   }
 }
 
+function applyLivePaginationAndTimelineIndex(
+  projection: CordisXSessionProjection,
+  request: CordisXTaskReadInput,
+): CordisXSessionProjection {
+  const fullTurns = projection.turns
+  const shouldSlice = (request.limit !== undefined || request.beforeCursor !== undefined)
+    && projection.historySource !== 'raw-transcript'
+    && projection.nextBeforeCursor === undefined
+  const sliced = shouldSlice
+    ? paginateInMemoryTurns(fullTurns, {
+      ...(request.limit !== undefined ? { limit: request.limit } : {}),
+      ...(request.beforeCursor !== undefined ? { beforeCursor: request.beforeCursor } : {}),
+    })
+    : undefined
+  const timelineIndex = projection.timelineIndex
+    ?? (request.beforeCursor === undefined
+      ? buildTimelineIndexFromTurns(fullTurns, { includeCursors: true })
+      : undefined)
+  return {
+    ...projection,
+    turns: sliced ? sliced.turns : fullTurns,
+    hasOlderTurns: sliced ? sliced.hasOlderTurns : (projection.hasOlderTurns ?? false),
+    ...(sliced?.nextBeforeCursor
+      ? { nextBeforeCursor: sliced.nextBeforeCursor }
+      : projection.nextBeforeCursor
+      ? { nextBeforeCursor: projection.nextBeforeCursor }
+      : {}),
+    totalTurnCount: sliced ? sliced.totalTurnCount : (projection.totalTurnCount ?? fullTurns.length),
+    ...(timelineIndex ? { timelineIndex } : {}),
+  }
+}
+
 export async function readTaskWithLocalHistoryFallback(input: {
   readonly localHistory: LocalMultiRuntimeHistoryCatalog | undefined
   readonly request: CordisXTaskReadInput
@@ -84,9 +120,13 @@ export async function readTaskWithLocalHistoryFallback(input: {
 }): Promise<CordisXPlatformResult<CordisXSessionProjection>> {
   const { localHistory, request, fleetWarm, liveRead } = input
   if (!localHistory) {
-    return liveRead
-      ? await liveRead(request)
-      : failure('adapter-unavailable', 'The task provider is unavailable')
+    if (!liveRead) return failure('adapter-unavailable', 'The task provider is unavailable')
+    const live = await liveRead(request)
+    if (!live.ok) return live
+    return await withDefaultExecutionPolicy({
+      ok: true,
+      value: applyLivePaginationAndTimelineIndex(live.value, request),
+    })
   }
 
   await localHistory.ensureFresh()
@@ -119,16 +159,16 @@ export async function readTaskWithLocalHistoryFallback(input: {
 
     if (liveResult?.ok) {
       const enrichedSummary = localHistory.enrichSummary(liveResult.value)
-      const enriched: CordisXSessionProjection = {
-        ...liveResult.value,
-        ...enrichedSummary,
-        ref: liveResult.value.ref,
-        model: liveResult.value.model,
-        turns: liveResult.value.turns,
-        ...(liveResult.value.hasOlderTurns !== undefined
-          ? { hasOlderTurns: liveResult.value.hasOlderTurns }
-          : { hasOlderTurns: false }),
-      }
+      const enriched = applyLivePaginationAndTimelineIndex(
+        {
+          ...liveResult.value,
+          ...enrichedSummary,
+          ref: liveResult.value.ref,
+          model: liveResult.value.model,
+          turns: liveResult.value.turns,
+        },
+        request,
+      )
       if (Buffer.byteLength(JSON.stringify(enriched)) <= SAFE_RPC_PROJECTION_BYTES) {
         return await withDefaultExecutionPolicy({ ok: true, value: enriched })
       }

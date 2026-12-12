@@ -675,7 +675,14 @@ export function createServiceCodexPlatform(input: {
           const read = input.webContinuation?.trackWebReads(historyWrapped, () => input.backend.instance?.())
           const out = await (read ?? historyWrapped.readTask.bind(historyWrapped))(value)
           if (out.ok && out.value.historySource !== 'raw-transcript') {
-            const { turns: _t, hasOlderTurns: _h, nextBeforeCursor: _n, totalTurnCount: _c, ...sum } = out.value
+            const {
+              turns: _t,
+              hasOlderTurns: _h,
+              nextBeforeCursor: _n,
+              totalTurnCount: _c,
+              timelineIndex: _ti,
+              ...sum
+            } = out.value
             rememberLiveSummary(sum)
           }
           return out

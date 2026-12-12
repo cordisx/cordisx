@@ -22,6 +22,7 @@ import {
   ExternalRuntimesDiscovery,
 } from './external-runtimes-discovery.js'
 import { readTranscriptTail } from './transcript-parsers.js'
+import { readTranscriptTimelineIndex } from './timeline-index.js'
 import { type LocalHistoryDiscoveryOptions, type LocalIndexedSession, toSessionSummary } from './types.js'
 
 const PERSISTED_CACHE_FILE = 'local-session-index-v1.json'
@@ -764,15 +765,22 @@ export class LocalMultiRuntimeHistoryCatalog {
           turns: [],
           hasOlderTurns: false,
           totalTurnCount: 0,
+          timelineIndex: { totalTurns: 0, turns: [] },
           historySource: 'raw-transcript',
         },
       }
     }
 
-    const tail = await readTranscriptTail(transcriptFormat, transcriptPath, {
-      ...(input.limit !== undefined ? { limit: input.limit } : {}),
-      ...(input.beforeCursor !== undefined ? { beforeCursor: input.beforeCursor } : {}),
-    })
+    const includeTimelineIndex = input.beforeCursor === undefined
+    const [tail, timelineIndex] = await Promise.all([
+      readTranscriptTail(transcriptFormat, transcriptPath, {
+        ...(input.limit !== undefined ? { limit: input.limit } : {}),
+        ...(input.beforeCursor !== undefined ? { beforeCursor: input.beforeCursor } : {}),
+      }),
+      includeTimelineIndex
+        ? readTranscriptTimelineIndex(transcriptFormat, transcriptPath).catch(() => undefined)
+        : Promise.resolve(undefined),
+    ])
 
     const baseSummary: CordisXSessionSummary = entry
       ? toSessionSummary(entry, providerId)
@@ -809,7 +817,11 @@ export class LocalMultiRuntimeHistoryCatalog {
         turns: tail.turns,
         hasOlderTurns: tail.hasOlderTurns,
         ...(tail.nextBeforeCursor ? { nextBeforeCursor: tail.nextBeforeCursor } : {}),
-        ...(tail.totalTurnCount !== undefined ? { totalTurnCount: tail.totalTurnCount } : {}),
+        ...(timelineIndex
+          ? { totalTurnCount: timelineIndex.totalTurns, timelineIndex }
+          : tail.totalTurnCount !== undefined
+          ? { totalTurnCount: tail.totalTurnCount }
+          : {}),
         historySource: 'raw-transcript',
       },
     }

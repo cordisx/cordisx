@@ -341,6 +341,26 @@ export interface CordisXTurnProjection {
   readonly usage?: CordisXTokenUsage
 }
 
+export interface CordisXTimelineTurnIndexEntry {
+  /** 1-based chronological turn index within the session. */
+  readonly index: number
+  /** Canonical turn ID matching `CordisXTurnProjection['id']` when known. */
+  readonly turnId?: string
+  /** Primary user message ID when known. */
+  readonly messageId?: string
+  /** Compact single-line sanitized preview of the turn prompt (<= 96 chars). */
+  readonly preview: string
+  /** Optional ISO-8601 timestamp for the turn start. */
+  readonly timestamp?: string
+  /** Optional opaque cursor pointing to the start of this turn for O(1) seek via `beforeCursor`. */
+  readonly cursor?: string
+}
+
+export interface CordisXSessionTimelineIndex {
+  readonly totalTurns: number
+  readonly turns: readonly CordisXTimelineTurnIndexEntry[]
+}
+
 export interface CordisXSessionProjection extends CordisXSessionSummary {
   readonly executionPolicy?: import('@cordisx/protocol/platform-execution-policy/v1').PlatformExecutionPolicyV1
   readonly defaultExecutionPolicy?:
@@ -354,6 +374,7 @@ export interface CordisXSessionProjection extends CordisXSessionSummary {
   readonly nextBeforeCursor?: string
   readonly totalTurnCount?: number
   readonly historySource?: 'live' | 'raw-transcript'
+  readonly timelineIndex?: CordisXSessionTimelineIndex
 }
 
 export type CordisXPlatformInputReceiptV1 = import('@cordisx/protocol/platform-input-receipt/v1').PlatformInputReceiptV1

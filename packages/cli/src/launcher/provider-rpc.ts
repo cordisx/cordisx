@@ -216,8 +216,13 @@ function validateInput(operation: ProviderRpcOperation, value: unknown): void {
     return
   }
   if (operation === 'tasks.read') {
-    const input = exact(value, ['session'], 'input')
+    const input = exact(value, ['session', 'limit', 'beforeCursor'], 'input')
     sessionRef(input.session)
+    if (
+      input.limit !== undefined
+      && (!Number.isInteger(input.limit) || (input.limit as number) < 1 || (input.limit as number) > 200)
+    ) throw new Error('input.limit is invalid')
+    if (input.beforeCursor !== undefined) text(input.beforeCursor, 'input.beforeCursor', 512)
     return
   }
   if (operation === 'tasks.create') {
