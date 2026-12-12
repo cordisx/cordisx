@@ -2,7 +2,9 @@ import { mkdtemp, rm } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { describe, expect, it } from 'vitest'
+import { SessionExecutionNotDispatched } from '../packages/cli/src/launcher/headless-session-policy-fence.js'
 import type { CodexAppServerRpc } from '../packages/cli/src/providers/codex-app-server.js'
+import { JsonLineRpcError } from '../packages/cli/src/providers/json-line-rpc.js'
 import { LocalCodexProviderAdapter } from '../packages/cli/src/providers/local-codex-adapter.js'
 import type { LocalCodexProviderConfig } from '../packages/cli/src/providers/contracts.js'
 
@@ -253,6 +255,85 @@ describe('Local Codex provider adapter', () => {
       expect(empty).not.toContain('creation-settings/v1')
       expect(empty.some(f => f.startsWith('reasoning-effort/'))).toBe(false)
       expect(empty.some(f => f.startsWith('default-reasoning-effort/'))).toBe(false)
+    } finally {
+      await adapter.close()
+      await rm(codexHome, { recursive: true, force: true })
+    }
+  })
+
+  it('passes excludeTurns: true on thread/resume and thread/fork and falls back once on legacy -32602', async () => {
+    const codexHome = await mkdtemp(path.join(os.tmpdir(), 'cordisx-local-adapter-resume-'))
+    const calls: { method: string; params: unknown }[] = []
+    let mode: 'modern' | 'legacy-raw' | 'legacy-wrapped' = 'modern'
+    const local: LocalCodexProviderConfig = {
+      id: 'codex-local',
+      kind: 'local-codex',
+      displayName: 'Local Codex',
+      sourceProviderId: 'openai',
+      codexExecutable: 'codex',
+      codexHome,
+      enabled: true,
+      timeoutMs: 1_000,
+    }
+    const localRpc: CodexAppServerRpc = {
+      generation: 'local-generation',
+      async request<Result>(method: string, params: unknown): Promise<Result> {
+        calls.push({ method, params })
+        const record = params as Record<string, unknown>
+        if ((method === 'thread/resume' || method === 'thread/fork') && record.excludeTurns === true) {
+          if (mode === 'legacy-raw') {
+            throw new JsonLineRpcError(`${method} failed: unknown field \`excludeTurns\``, -32602)
+          }
+          if (mode === 'legacy-wrapped') {
+            throw new SessionExecutionNotDispatched(
+              'invalid-params',
+              new JsonLineRpcError(`${method} failed: unknown field \`excludeTurns\``, -32602),
+            )
+          }
+        }
+        if (method === 'thread/resume' || method === 'thread/fork') {
+          return {
+            thread: { id: 'large-thread', modelProvider: 'openai', cwd: '/workspace', status: { type: 'idle' } },
+          } as Result
+        }
+        throw new Error(`unexpected method ${method}`)
+      },
+      async close() {},
+    }
+    const adapter = new LocalCodexProviderAdapter(local, localRpc)
+    const session = { providerId: 'codex-local', remoteSessionId: 'large-thread' }
+    try {
+      const resumed = await adapter.controlSession({ action: 'continue', session })
+      expect(resumed).toMatchObject({ ok: true, value: { action: 'continue' } })
+      expect(calls[0]).toEqual({
+        method: 'thread/resume',
+        params: { threadId: 'large-thread', excludeTurns: true },
+      })
+
+      const forked = await adapter.controlSession({ action: 'fork', session })
+      expect(forked).toMatchObject({ ok: true, value: { action: 'fork' } })
+      expect(calls[1]).toEqual({
+        method: 'thread/fork',
+        params: { threadId: 'large-thread', excludeTurns: true },
+      })
+
+      mode = 'legacy-raw'
+      calls.length = 0
+      const legacyRaw = await adapter.controlSession({ action: 'continue', session })
+      expect(legacyRaw).toMatchObject({ ok: true, value: { action: 'continue' } })
+      expect(calls).toEqual([
+        { method: 'thread/resume', params: { threadId: 'large-thread', excludeTurns: true } },
+        { method: 'thread/resume', params: { threadId: 'large-thread' } },
+      ])
+
+      mode = 'legacy-wrapped'
+      calls.length = 0
+      const legacyWrapped = await adapter.controlSession({ action: 'continue', session })
+      expect(legacyWrapped).toMatchObject({ ok: true, value: { action: 'continue' } })
+      expect(calls).toEqual([
+        { method: 'thread/resume', params: { threadId: 'large-thread', excludeTurns: true } },
+        { method: 'thread/resume', params: { threadId: 'large-thread' } },
+      ])
     } finally {
       await adapter.close()
       await rm(codexHome, { recursive: true, force: true })

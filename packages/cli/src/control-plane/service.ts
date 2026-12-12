@@ -574,11 +574,30 @@ export class ControlPlaneService {
 
         const isAcpProvider = resolved.runtimeId !== 'codex'
         markDispatched()
-        const submitted = await platform.submitTurn({
+        let submitted = await platform.submitTurn({
           session,
           message: input.message,
           ...(isAcpProvider ? {} : { operationId }),
         })
+        if (
+          !submitted.ok && !isAcpProvider && read.value.connectionState !== 'resume-required'
+          && submitted.error.code === 'task-not-found'
+        ) {
+          // A deterministic pre-dispatch `task-not-found` proves the turn was
+          // not dispatched because the thread is unloaded in the live runtime.
+          const resumed = await platform.controlTask({ action: 'continue', session })
+          if (!resumed.ok) {
+            return controlPlaneError(mapPlatformErrorCode(resumed.error), resumed.error.message, {
+              retryable: resumed.error.retryable === true,
+              operationId,
+            })
+          }
+          submitted = await platform.submitTurn({
+            session,
+            message: input.message,
+            ...(isAcpProvider ? {} : { operationId }),
+          })
+        }
         if (!submitted.ok) {
           return controlPlaneError(mapPlatformErrorCode(submitted.error), submitted.error.message, {
             retryable: submitted.error.retryable === true,
@@ -662,6 +681,13 @@ export class ControlPlaneService {
           return controlPlaneError(
             'turn-changed',
             `Expected active turn "${input.turnId}", found "${activeTurn.id}"`,
+          )
+        }
+        if (read.value.connectionState === 'resume-required') {
+          return controlPlaneError(
+            'task-busy',
+            'Task is not loaded in the headless runtime and may currently be active in another Codex instance (such as Codex Desktop); steer from that instance or wait for it to finish.',
+            { retryable: true },
           )
         }
 
@@ -770,6 +796,13 @@ export class ControlPlaneService {
           return controlPlaneError(
             'turn-changed',
             `Expected active turn "${input.turnId}", found "${activeTurn.id}"`,
+          )
+        }
+        if (resolved.runtimeId === 'codex' && read.value.connectionState === 'resume-required') {
+          return controlPlaneError(
+            'task-busy',
+            'Task is not loaded in the headless runtime and may currently be active in another Codex instance (such as Codex Desktop); interrupt from that instance or wait for it to finish.',
+            { retryable: true },
           )
         }
 

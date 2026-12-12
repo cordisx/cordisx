@@ -326,6 +326,16 @@ export interface NativeSubmissionController {
       dispose(): Promise<void>
     }>
     | undefined
+  /** Replace a thread's retired remote lease while keeping the exact bound provider and model. */
+  rebindRemoteLease?(
+    input: Readonly<{
+      threadId: string
+      providerId: string
+      model: string
+      expectedGeneration: string
+      credential: RemotePreparedProvider
+    }>,
+  ): Promise<Readonly<{ model: string; generation: string }> | undefined>
   cancel(input: Readonly<{ scope: NativeSubmissionScope; id: string }>): Promise<boolean>
   releaseScope(scope: NativeSubmissionScope): Promise<void>
   releaseThread(threadId: string): Promise<void>

@@ -49,6 +49,7 @@ import type {
   ProviderConnectionStatus,
   ProviderLifecycleSignal,
 } from './contracts.js'
+import { isLegacyExcludeTurnsRejection } from './codex-rpc-error-classification.js'
 import { JsonLineRpcError } from './json-line-rpc.js'
 
 const AGENT_LOOP_SEMANTIC_INTENT_INSTRUCTIONS = [
@@ -547,17 +548,20 @@ export class LocalCodexProviderAdapter implements ProviderConnection {
       }
       const policyRevision = this.executionPolicy.revision()
       const priorSpeed = this.speed.revision()
-      const response = await this.rpc.request<
-        { thread?: unknown; model?: unknown; modelProvider?: unknown; serviceTier?: unknown }
-      >(
-        method,
-        {
-          threadId: input.session.remoteSessionId,
-          ...(config ? { config } : {}),
-        },
-        undefined,
-        beforeEffect,
-      )
+      const withExcludeTurns = method === 'thread/resume' || method === 'thread/fork'
+      const baseParams = { threadId: input.session.remoteSessionId, ...(config ? { config } : {}) }
+      const requestControl = (params: Record<string, unknown>) =>
+        this.rpc.request<{ thread?: unknown; model?: unknown; modelProvider?: unknown; serviceTier?: unknown }>(
+          method,
+          params,
+          undefined,
+          beforeEffect,
+        )
+      const response = await requestControl(withExcludeTurns ? { ...baseParams, excludeTurns: true } : baseParams)
+        .catch(async error => {
+          if (withExcludeTurns && isLegacyExcludeTurnsRejection(error)) return await requestControl(baseParams)
+          throw error
+        })
       const thread = response.thread as AppServerThread
       const id = string(thread?.id)
       if (id === undefined) throw new Error('invalid thread control response')

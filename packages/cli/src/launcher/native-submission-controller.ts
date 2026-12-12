@@ -10,11 +10,7 @@ import { nativeDispatchCorrelation, traceNativeHostStep } from './native-send-ho
 import { desktopLogicalNavigation, desktopLogicalNeighbors } from './desktop-logical-navigation.js'
 import { nativeSubmissionConfirmation } from './native-submission-confirmation.js'
 import { createNativeRemotePrepare } from './native-submission-remote-prepare.js'
-import {
-  borrowRemoteBinding,
-  borrowRemoteQueueBinding,
-  boundRemoteIdentity,
-} from './native-submission-remote-binding.js'
+import { borrowRemoteBinding, remoteBindingAccessors } from './native-submission-remote-binding.js'
 import { nativeProviderConfig, nativeProviderRequestConfig } from './native-provider-config.js'
 export { nativeProviderConfig } from './native-provider-config.js'
 import { randomUUID } from 'node:crypto'
@@ -957,13 +953,7 @@ export function createNativeSubmissionController(
       await replaceBinding({ ...resume, threadId: input.createdThreadId ?? resume.threadId })
       return true
     },
-    boundRemoteIdentity: (threadId, providerId) =>
-      boundRemoteIdentity(bindings, threadId, providerId, disposed, options.providerSource),
-    borrowRemoteQueueLease: input => borrowRemoteQueueBinding(bindings, input, () => disposed, options.providerSource),
-    async validateRemoteBinding(input) {
-      const lease = borrowRemoteQueueBinding(bindings, input, () => disposed, options.providerSource)
-      return !!lease && lease.serviceFingerprint === input.serviceFingerprint && await lease.validate()
-    },
+    ...remoteBindingAccessors(bindings, () => disposed, options.providerSource, replaceBinding),
     async cancel(input) {
       if (options.logicalTurns?.cancel(input.scope, input.id)) return true
       const confirmation = confirmations.get(input.id)

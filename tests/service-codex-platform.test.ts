@@ -3,6 +3,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { expect, it, vi } from 'vitest'
 import { createServiceCodexPlatform } from '../packages/cli/src/cli/service-codex-platform.js'
+import { JsonLineRpcError } from '../packages/cli/src/providers/json-line-rpc.js'
 import { LocalAcpProvider } from '../packages/cli/src/providers/local-acp-provider.js'
 
 it('routes platform-owned ACP sessions independently of Channel sessions with the same ID format', async () => {
@@ -502,6 +503,67 @@ it('does not retry a task write whose backend disconnected after dispatch', asyn
     const result = await pending
     expect(!result.ok && result.error.retryable).not.toBe(true)
     expect(dispatched).toHaveBeenCalledOnce()
+  } finally {
+    await platform.close()
+    await rm(directory, { recursive: true, force: true })
+  }
+})
+
+it('classifies deterministic pre-dispatch RPC errors instead of masking them as SERVICE_RUNTIME_RESULT_UNKNOWN', async () => {
+  const directory = await mkdtemp(path.join(os.tmpdir(), 'cx-service-predispatch-'))
+  let mode: 'not-found' | 'locked' | 'transport-drop' = 'not-found'
+  const nativeRequest = vi.fn(async (method: string) => {
+    if (method === 'turn/start' && mode === 'not-found') {
+      throw new JsonLineRpcError('turn/start failed: thread not found: task-1', -32600)
+    }
+    if (method === 'thread/resume' && mode === 'locked') {
+      throw new JsonLineRpcError(
+        'thread/resume failed: failed to acquire thread-writer-lock: held by another process',
+        -32600,
+      )
+    }
+    if (method === 'turn/start' && mode === 'transport-drop') {
+      throw new JsonLineRpcError('RPC input ended')
+    }
+    throw new Error(`unexpected ${method}`)
+  })
+  const platform = createServiceCodexPlatform({
+    backend: {
+      models: async () => ({ providers: [{ providerId: 'aiden', models: [{ id: 'gpt', label: 'GPT' }] }] }),
+      nativeRequest: nativeRequest as never,
+    },
+    stateDirectory: directory,
+    generation: 'owner',
+  })
+  const session = { providerId: 'aiden', remoteSessionId: 'task-1' }
+  try {
+    const notFound = await platform.submitTurn({ session, message: 'hello' })
+    expect(notFound).toMatchObject({
+      ok: false,
+      error: { code: 'task-not-found' },
+    })
+
+    mode = 'locked'
+    const locked = await platform.controlTask({ session, action: 'continue' })
+    expect(locked).toMatchObject({
+      ok: false,
+      error: {
+        code: 'adapter-unavailable',
+        retryable: true,
+        message: expect.stringContaining('Codex Desktop'),
+      },
+    })
+
+    mode = 'transport-drop'
+    const uncertain = await platform.submitTurn({ session, message: 'hello' })
+    expect(uncertain).toMatchObject({
+      ok: false,
+      error: {
+        code: 'adapter-failure',
+        message: 'The service could not confirm whether the task operation completed.',
+      },
+    })
+    expect(!uncertain.ok && uncertain.error.retryable).not.toBe(true)
   } finally {
     await platform.close()
     await rm(directory, { recursive: true, force: true })

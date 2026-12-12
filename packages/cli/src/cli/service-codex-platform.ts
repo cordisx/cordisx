@@ -1,4 +1,5 @@
 import { SessionExecutionNotDispatched } from '../launcher/headless-session-policy-fence.js'
+import { classifyCodexPreDispatchRpcError } from '../providers/codex-rpc-error-classification.js'
 import { nativeImageSupport } from '../providers/model-image-support.js'
 import {
   ServiceSshWorkspaces,
@@ -54,6 +55,7 @@ import {
 } from './service-codex-platform-continuation.js'
 import { ServiceExternalTaskPages, type ServiceExternalTasks } from './service-external-tasks.js'
 import {
+  createCodexLocalHistoryHooks,
   createReadOnlyLocalHistoryAdapter,
   listTasksViaLocalHistory,
   mergeLocalHistoryStatus,
@@ -242,20 +244,15 @@ export function createServiceCodexPlatform(input: {
     listModels: input.backend.models,
     ...(input.localRuntimeConfigPath ? { localRuntimeConfigPath: input.localRuntimeConfigPath } : {}),
   })
-  const liveControlActionsFor = (session: {
-    readonly ref: { readonly providerId: string }
-    readonly runtimeId?: string
-    readonly runtime?: string
-  }) => {
-    if (closed || !fleet || !input.backend.sessionActions?.length) return undefined
-    if (session.runtimeId !== 'codex' && session.runtime !== 'codex') return undefined
-    if (paired.available.some(ws => ws.id === session.ref.providerId)) return undefined
-    return fleet.providerStatuses().some(
-        status => status.providerId === session.ref.providerId && status.state === 'ready',
-      )
-      ? input.backend.sessionActions
-      : undefined
-  }
+  const { liveControlActions: liveControlActionsFor, liveConnectionState: liveConnectionStateFor } =
+    createCodexLocalHistoryHooks({
+      isClosed: () => closed,
+      getFleet: () => fleet,
+      sessionActions: () => input.backend.sessionActions,
+      isPairedWorkspace: id => paired.available.some(ws => ws.id === id),
+      hasBackendInstance: () => !input.backend.instance || Boolean(input.backend.instance()),
+      readThreadMetadata: threadId => input.backend.nativeRequest('thread/read', { threadId, includeTurns: false }),
+    })
   const connection = async (config: CodexProviderConfig): Promise<CodexAppServerRpc> => {
     const instance = input.backend.instance?.()
     const current = () => !input.backend.instance || instance !== undefined && input.backend.instance() === instance
@@ -316,6 +313,8 @@ export function createServiceCodexPlatform(input: {
           return result
         } catch (error) {
           if (error instanceof SessionExecutionNotDispatched) throw error
+          const preDispatch = classifyCodexPreDispatchRpcError(error)
+          if (preDispatch) throw new SessionExecutionNotDispatched(preDispatch.kind, error)
           if (effect) throw new Error('SERVICE_RUNTIME_RESULT_UNKNOWN')
           throw error
         }
@@ -649,6 +648,7 @@ export function createServiceCodexPlatform(input: {
       localHistory,
       () => fleet !== undefined,
       liveControlActionsFor,
+      liveConnectionStateFor,
     )
     const baseCreate = input.webContinuation?.trackWebCreations(historyWrapped, () => input.backend.instance?.())
       ?? historyWrapped.createTask.bind(historyWrapped)
@@ -838,6 +838,7 @@ export function createServiceCodexPlatform(input: {
         fleetWarm: fleet !== undefined,
         liveRead: async req => await (await ensure()).readTask({ session: req.session }),
         liveControlActions: liveControlActionsFor,
+        liveConnectionState: liveConnectionStateFor,
       })
     },
     createTask: async (value, fence) => {

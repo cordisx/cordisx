@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import type { SshWorkspacesSnapshot } from '../cli/service-ssh-workspaces.js'
+import { isCodexThreadLockedMessage } from '../providers/codex-rpc-error-classification.js'
 import type {
   CordisXCreationSettings,
   CordisXModelDescriptor,
@@ -293,6 +294,7 @@ export function mapPlatformErrorCode(diagnostic: CordisXPlatformDiagnostic): Con
     case 'adapter-read-only':
       return 'unsupported-operation'
     case 'adapter-unavailable':
+      return isCodexThreadLockedMessage(diagnostic.message) ? 'task-busy' : 'runtime-unavailable'
     case 'current-connection-client-unavailable':
       return 'runtime-unavailable'
     default:

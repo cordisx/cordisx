@@ -1,3 +1,8 @@
+import {
+  classifyCodexPreDispatchRpcError,
+  type CodexPreDispatchRpcErrorKind,
+} from '../providers/codex-rpc-error-classification.js'
+
 type Params = Readonly<Record<string, unknown>>
 type Dispatch<T> = (markSent: () => void) => Promise<T>
 const passive = new Set(['thread/read', 'thread/items/list', 'thread/turns/list'])
@@ -15,7 +20,10 @@ const approvalKeys = ['permissions', 'sandboxPolicy', 'sandbox', 'approvalPolicy
 
 /** This error is produced only before the native permission operation is dispatched. */
 export class SessionExecutionNotDispatched extends Error {
-  constructor(readonly reason: 'changed' | 'reconnect' = 'changed') {
+  constructor(
+    readonly reason: 'changed' | 'reconnect' | CodexPreDispatchRpcErrorKind = 'changed',
+    override readonly cause?: unknown,
+  ) {
     super('SESSION_EXECUTION_NOT_DISPATCHED')
   }
 }
@@ -62,7 +70,8 @@ export class HeadlessSessionPolicyFence {
     } catch (error) {
       // An unknown native mutation may arrive after a later idle read. Only the optional
       // permission editor is withheld for that thread until the next connection.
-      if (sent && affectsExecution.has(method)) {
+      // Deterministic pre-dispatch RPC rejections prove no native mutation occurred.
+      if (sent && affectsExecution.has(method) && !classifyCodexPreDispatchRpcError(error)) {
         if (this.uncertain.size >= 512) this.overflow = true
         else this.uncertain.add(id)
       }

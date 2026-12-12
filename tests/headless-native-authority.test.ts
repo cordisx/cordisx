@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { mkdtemp, rm } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
+import { JsonLineRpcError } from '../packages/cli/src/providers/json-line-rpc.js'
 
 const execution = vi.hoisted(() => ({
   prepare: vi.fn(async (_method: string, params: unknown) => ({ params, captureId: 'capture' })),
@@ -202,6 +203,30 @@ describe('headless native authority', () => {
       })).rejects.toThrow('connection lost')
       expect(execution.uncertain).toHaveBeenCalledWith('capture')
       expect(execution.abandon).not.toHaveBeenCalled()
+    } finally {
+      await native.close()
+    }
+  })
+  it('abandons execution capture without sticky NATIVE_EFFECT_UNCERTAIN on deterministic pre-dispatch RPC rejections', async () => {
+    const native = await createHeadlessNativeAuthority(input)
+    try {
+      for (
+        const rpcError of [
+          new JsonLineRpcError('turn/start failed: thread not found: thread', -32600),
+          new JsonLineRpcError(
+            'thread/resume failed: failed to acquire thread-writer-lock: held by another process',
+            -32600,
+          ),
+        ]
+      ) {
+        execution.abandon.mockClear()
+        execution.uncertain.mockClear()
+        await expect(native.authority.nativeRequest!('thread/resume', { threadId: 'thread' }, async () => {
+          throw rpcError
+        })).rejects.toThrow(rpcError.message)
+        expect(execution.abandon).toHaveBeenCalledWith('capture')
+        expect(execution.uncertain).not.toHaveBeenCalled()
+      }
     } finally {
       await native.close()
     }

@@ -3,6 +3,7 @@ import {
   HeadlessSessionPolicyFence,
   SessionExecutionNotDispatched,
 } from '../packages/cli/src/launcher/headless-session-policy-fence.js'
+import { JsonLineRpcError } from '../packages/cli/src/providers/json-line-rpc.js'
 
 function pending() {
   let resolve!: () => void
@@ -88,4 +89,20 @@ it('refuses a permission write for an unavailable or uncertain thread and leaves
   expect(reading).toHaveBeenCalledOnce()
   await expect(fence.run('thread/settings/update', { ...settings, threadId: 'other' }, write)).resolves.toBe(1)
   await expect(fence.run('turn/start', { threadId: 'one' }, write)).resolves.toBe(1)
+})
+
+it('does not mark a thread uncertain in the policy fence on deterministic pre-dispatch RPC rejections', async () => {
+  const reading = vi.fn(async () => true)
+  const fence = new HeadlessSessionPolicyFence(reading)
+  const write = vi.fn(async () => 1)
+  await expect(fence.run('turn/start', { threadId: 'one' }, async mark => {
+    mark()
+    throw new JsonLineRpcError('turn/start failed: thread not found: one', -32600)
+  })).rejects.toThrow('thread not found')
+  await expect(fence.run('thread/resume', { threadId: 'one' }, async mark => {
+    mark()
+    throw new JsonLineRpcError('thread/resume failed: thread-writer-lock held by another process', -32600)
+  })).rejects.toThrow('thread-writer-lock')
+  await expect(fence.run('thread/settings/update', settings, write)).resolves.toBe(1)
+  expect(write).toHaveBeenCalledOnce()
 })
