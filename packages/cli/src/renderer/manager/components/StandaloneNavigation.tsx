@@ -87,7 +87,9 @@ export function StandaloneNavigation({
   const inSettings = !applicationRoute && !about
   const items = sortManagerSettingsNavigationItems(snapshot.settingsNavigationItems ?? [])
   const [mobileOpen, setMobileOpen] = useState(false)
-  const [compact, setCompact] = useState(false)
+  const [compact, setCompact] = useState(() =>
+    typeof window !== 'undefined' && (window.matchMedia?.('(max-width: 760px)').matches ?? false)
+  )
   const lastSettingsRoute = useRef<ManagerRoute>({ kind: 'primary', page: 'model-services' })
   const rail = useRef<HTMLElement>(null)
   const menu = useRef<HTMLDivElement>(null)
@@ -158,8 +160,12 @@ export function StandaloneNavigation({
         ref={rail}
         className={railExpanded ? 'cxr-application-rail cxr-nav' : 'cxr-application-rail'}
         aria-label={zh ? '应用' : 'Applications'}
+        data-rail-orientation={compact && surface !== 'pane' ? 'horizontal' : 'vertical'}
         onKeyDown={event => {
-          if (!['ArrowUp', 'ArrowDown', 'Home', 'End'].includes(event.key)) return
+          const horizontal = compact && surface !== 'pane'
+          const previousKeys = horizontal ? ['ArrowLeft', 'ArrowUp'] : ['ArrowUp']
+          const nextKeys = horizontal ? ['ArrowRight', 'ArrowDown'] : ['ArrowDown']
+          if (![...previousKeys, ...nextKeys, 'Home', 'End'].includes(event.key)) return
           const actions = [...(rail.current?.querySelectorAll<HTMLButtonElement>('button:not(:disabled)') ?? [])]
           const current = actions.indexOf(event.target as HTMLButtonElement)
           if (current < 0 || actions.length === 0) return
@@ -168,7 +174,7 @@ export function StandaloneNavigation({
             ? 0
             : event.key === 'End'
             ? actions.length - 1
-            : event.key === 'ArrowUp'
+            : previousKeys.includes(event.key)
             ? (current - 1 + actions.length) % actions.length
             : (current + 1) % actions.length
           actions[index]?.focus()
