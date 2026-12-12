@@ -62,11 +62,8 @@ import {
 } from './service-local-history-router.js'
 import { type LocalHistoryDiscoveryOptions, LocalMultiRuntimeHistoryCatalog } from '../local-history/index.js'
 import type { SessionRealtimeHub } from '../launcher/session-realtime-hub.js'
-import {
-  loadModelPreferencesMap,
-  projectPlatformModelListResponse,
-  projectProviderCatalogEntries,
-} from '../launcher/model-preferences-store.js'
+import { projectPlatformModelListResponse } from '../launcher/model-preferences-store.js'
+import { createServiceCodexCatalog, type ServiceCodexCatalogProvider as Provider } from './service-codex-catalog.js'
 import { LocalRuntimeRealtimeAttachments } from './service-codex-realtime.js'
 
 export type { ServicePlatformContinuationAuthority } from './service-codex-platform-continuation.js'
@@ -86,20 +83,6 @@ export interface ServiceCodexPlatformContinuationFacade {
   ): Promise<CordisXPlatformResult<CordisXPlatformContinuationResultV1>>
 }
 
-type Provider = {
-  readonly providerId: string
-  readonly title?: string
-  readonly defaultModelId?: string
-  readonly models: readonly {
-    readonly id: string
-    readonly label: string
-    readonly supportsImageInput?: boolean
-    readonly supportsFastMode?: boolean
-    readonly reasoningCapabilities?: unknown
-    readonly pinned?: boolean
-    readonly favorite?: boolean
-  }[]
-}
 type Backend = {
   readonly models: (operation: string, value: { readonly includeSpeed?: boolean }) => Promise<unknown>
   readonly nativeRequest: (
@@ -250,24 +233,23 @@ export function createServiceCodexPlatform(input: {
     })
     : undefined
 
-  const catalog = async (includeSpeed = false): Promise<readonly Provider[]> => {
-    const result = await input.backend.models('list', includeSpeed ? { includeSpeed } : {}) as { providers?: unknown }
-    if (!Array.isArray(result.providers) || result.providers.length > 128) {
-      throw new Error('SERVICE_RUNTIME_UNAVAILABLE')
-    }
-    const providers = result.providers as Provider[]
-    if (
-      providers.some(provider =>
-        !provider || typeof provider.providerId !== 'string'
-        || !/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/u.test(provider.providerId)
-        || !Array.isArray(provider.models) || provider.models.length > 10_000
-        || provider.models.some(model => !model || typeof model.id !== 'string' || typeof model.label !== 'string')
+  const { catalog, withCatalogScope } = createServiceCodexCatalog({
+    listModels: input.backend.models,
+    ...(input.localRuntimeConfigPath ? { localRuntimeConfigPath: input.localRuntimeConfigPath } : {}),
+  })
+  const liveControlActionsFor = (session: {
+    readonly ref: { readonly providerId: string }
+    readonly runtimeId?: string
+    readonly runtime?: string
+  }) => {
+    if (closed || !fleet || !input.backend.sessionActions?.length) return undefined
+    if (session.runtimeId !== 'codex' && session.runtime !== 'codex') return undefined
+    if (paired.available.some(ws => ws.id === session.ref.providerId)) return undefined
+    return fleet.providerStatuses().some(
+        status => status.providerId === session.ref.providerId && status.state === 'ready',
       )
-      || new Set(providers.map(provider => provider.providerId)).size !== providers.length
-    ) throw new Error('SERVICE_RUNTIME_UNAVAILABLE')
-    return input.localRuntimeConfigPath
-      ? projectProviderCatalogEntries(providers, await loadModelPreferencesMap(input.localRuntimeConfigPath))
-      : providers
+      ? input.backend.sessionActions
+      : undefined
   }
   const connection = async (config: CodexProviderConfig): Promise<CodexAppServerRpc> => {
     const instance = input.backend.instance?.()
@@ -657,7 +639,12 @@ export function createServiceCodexPlatform(input: {
     controlTurn: unavailable,
   }
   const withExternal = (base: CordisXExactProviderAdapter, owner: ServiceExternalTasks | undefined) => {
-    const historyWrapped = wrapExactAdapterWithLocalHistory(base, localHistory, () => fleet !== undefined)
+    const historyWrapped = wrapExactAdapterWithLocalHistory(
+      base,
+      localHistory,
+      () => fleet !== undefined,
+      liveControlActionsFor,
+    )
     const baseCreate = input.webContinuation?.trackWebCreations(historyWrapped, () => input.backend.instance?.())
       ?? historyWrapped.createTask.bind(historyWrapped)
     return {
@@ -789,30 +776,33 @@ export function createServiceCodexPlatform(input: {
           rawBridgeExposed: false,
         }
     },
-    listModels: async value => {
-      const fleet = await ensure()
-      if (!localRuntimeRegistered || !input.localRuntime || value.providerIds?.length) {
-        return await fleet.listModels(value)
-      }
-      // Legacy model-list consumers do not select a runtime. Avoid probing
-      // optional ACP accounts on this latency-sensitive path.
-      const providers = (await catalog()).map(provider => provider.providerId)
-      return providers.length
-        ? await fleet.listModels({ ...value, providerIds: providers })
-        : {
-          ok: true,
-          value: { contract: 'cordisx.platform-model-page/v1', schemaVersion: 1, providerIds: [], models: [] },
+    listModels: async value =>
+      await withCatalogScope(async () => {
+        const fleet = await ensure()
+        if (!localRuntimeRegistered || !input.localRuntime || value.providerIds?.length) {
+          return await fleet.listModels(value)
         }
-    },
+        // Legacy model-list consumers do not select a runtime. Avoid probing
+        // optional ACP accounts on this latency-sensitive path.
+        const providers = (await catalog()).map(provider => provider.providerId)
+        return providers.length
+          ? await fleet.listModels({ ...value, providerIds: providers })
+          : {
+            ok: true,
+            value: { contract: 'cordisx.platform-model-page/v1', schemaVersion: 1, providerIds: [], models: [] },
+          }
+      }),
     listRuntimeTargets: async () =>
-      serviceRuntimeModelCatalog(
-        await ensure(),
-        await catalog(),
-        localRuntimeConfigs,
-        paired.available,
-        input.localRuntimeConfigPath,
-        input.managedRuntime,
-        input.localRuntimeEnvironment ? { ...process.env, ...input.localRuntimeEnvironment } : process.env,
+      await withCatalogScope(async () =>
+        serviceRuntimeModelCatalog(
+          await ensure(),
+          await catalog(),
+          localRuntimeConfigs,
+          paired.available,
+          input.localRuntimeConfigPath,
+          input.managedRuntime,
+          input.localRuntimeEnvironment ? { ...process.env, ...input.localRuntimeEnvironment } : process.env,
+        )
       ),
     listTasks: async value =>
       localHistory
@@ -842,6 +832,7 @@ export function createServiceCodexPlatform(input: {
         request: value,
         fleetWarm: fleet !== undefined,
         liveRead: async req => await (await ensure()).readTask({ session: req.session }),
+        liveControlActions: liveControlActionsFor,
       })
     },
     createTask: async (value, fence) => {
