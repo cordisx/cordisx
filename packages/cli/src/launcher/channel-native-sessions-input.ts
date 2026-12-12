@@ -55,4 +55,41 @@ export interface ChannelNativeSessionsInput {
     source: 'channel',
     decision: 'accept' | 'acceptForSession' | 'decline',
   ) => void
+  readonly realtimeHub?: import('./session-realtime-hub.js').SessionRealtimeHub
+}
+
+/** Forward Channel-owned external ACP session lifecycle events into the realtime hub. */
+export function channelExternalRealtimeHooks(
+  store: import('./channel-conversation-store.js').ChannelConversationStore,
+  hub: import('./session-realtime-hub.js').SessionRealtimeHub | undefined,
+  onObservedDispatch: (operationId: string, sessionId: string, turnId: string) => void,
+) {
+  const providerFor = (sessionId: string): string | undefined =>
+    store.snapshot().externalSessions?.[sessionId]?.providerId
+  return {
+    onDispatch: (operationId: string, sessionId: string, turnId: string) => {
+      onObservedDispatch(operationId, sessionId, turnId)
+      const providerId = providerFor(sessionId)
+      if (hub && providerId) hub.ingestTurnStatus(providerId, sessionId, turnId, 'running')
+    },
+    ...(hub
+      ? {
+        onUpdate: (sessionId: string, turnId: string, update: unknown) => {
+          const providerId = providerFor(sessionId)
+          if (providerId) hub.ingestAcpUpdate(providerId, sessionId, turnId, update)
+        },
+        onComplete: (sessionId: string, turnId: string, state: 'completed' | 'failed' | 'unknown') => {
+          const providerId = providerFor(sessionId)
+          if (providerId) {
+            hub.ingestTurnStatus(
+              providerId,
+              sessionId,
+              turnId,
+              state === 'failed' ? 'failed' : state === 'unknown' ? 'interrupted' : 'completed',
+            )
+          }
+        },
+      }
+      : {}),
+  }
 }

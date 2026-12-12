@@ -99,7 +99,7 @@ export async function startHeadlessService(input: {
 }) {
   const cleanup: (() => Promise<void>)[] = []
   const platformOwners = headlessPlatformOwners(input)
-  const { approvals } = platformOwners
+  const { approvals, realtimeHub } = platformOwners
   cleanup.push(() => platformOwners.close())
   let closing: Promise<void> | undefined
   const close = () =>
@@ -842,9 +842,7 @@ export async function startHeadlessService(input: {
       ...(authority.execution ? { execution: authority.execution } : {}),
       contextObserver,
       ...(authority.confirmedWorkMode ? { confirmedWorkMode: authority.confirmedWorkMode } : {}),
-      ...(authority.subscribeApprovals
-        ? { subscribeApprovals: authority.subscribeApprovals }
-        : {}),
+      ...(authority.subscribeApprovals ? { subscribeApprovals: authority.subscribeApprovals } : {}),
       ...(authority.subscribeContinuationEvents
         ? { subscribeContinuationEvents: authority.subscribeContinuationEvents }
         : {}),
@@ -855,6 +853,7 @@ export async function startHeadlessService(input: {
         if (result.status === 'unknown') throw new Error('HEADLESS_APPROVAL_WRITE_UNCONFIRMED')
         return result
       },
+      realtimeHub,
       report: input.report,
     })
     const approvalNative = native

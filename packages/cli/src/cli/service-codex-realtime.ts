@@ -1,4 +1,64 @@
+import type { CordisXSessionSummary, CordisXTaskControlInput, CordisXTaskControlOutcome } from '../contracts.js'
 import type { SessionRealtimeHub } from '../launcher/session-realtime-hub.js'
+
+/** Notify the realtime hub when a platform task is created. */
+export function notifyTaskCreatedCatalogChange(
+  hub: SessionRealtimeHub | undefined,
+  summary: CordisXSessionSummary,
+): void {
+  hub?.notifyCatalogChanged({
+    providerId: summary.ref.providerId,
+    sessionId: summary.ref.remoteSessionId,
+    reason: 'created',
+    ...(summary.title ? { title: summary.title } : {}),
+  })
+}
+
+/** Notify the realtime hub when a platform task control mutation changes the session catalog. */
+export function notifyTaskControlCatalogChange(
+  hub: SessionRealtimeHub | undefined,
+  request: CordisXTaskControlInput,
+  outcome: CordisXTaskControlOutcome,
+): void {
+  if (!hub) return
+  if (request.action === 'fork') {
+    const forked = outcome.session ?? request.session
+    const forkedRef = 'ref' in forked ? forked.ref : forked
+    const title = 'title' in forked && typeof forked.title === 'string' ? forked.title : undefined
+    hub.notifyCatalogChanged({
+      providerId: forkedRef.providerId,
+      sessionId: forkedRef.remoteSessionId,
+      reason: 'created',
+      ...(title ? { title } : {}),
+    })
+    return
+  }
+  if (request.action === 'archive') {
+    hub.notifyCatalogChanged({
+      providerId: request.session.providerId,
+      sessionId: request.session.remoteSessionId,
+      reason: 'archived',
+    })
+    return
+  }
+  if (request.action === 'delete') {
+    hub.notifyCatalogChanged({
+      providerId: request.session.providerId,
+      sessionId: request.session.remoteSessionId,
+      reason: 'deleted',
+    })
+    return
+  }
+  if (request.action === 'restore' || request.action === 'rename-v1') {
+    const title = request.action === 'rename-v1' && typeof request.title === 'string' ? request.title : undefined
+    hub.notifyCatalogChanged({
+      providerId: request.session.providerId,
+      sessionId: request.session.remoteSessionId,
+      reason: 'updated',
+      ...(title ? { title } : {}),
+    })
+  }
+}
 import type { AnyLocalRuntimeConfig } from '../providers/contracts.js'
 import { type AcpRealtimeEvent, acquireAcpOwner } from '../providers/local-acp-owner.js'
 import { acquireNativeCliAcpOwner } from '../providers/native-cli-acp-provider.js'

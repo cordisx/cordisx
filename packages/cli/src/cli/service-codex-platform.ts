@@ -64,7 +64,11 @@ import { type LocalHistoryDiscoveryOptions, LocalMultiRuntimeHistoryCatalog } fr
 import type { SessionRealtimeHub } from '../launcher/session-realtime-hub.js'
 import { projectPlatformModelListResponse } from '../launcher/model-preferences-store.js'
 import { createServiceCodexCatalog, type ServiceCodexCatalogProvider as Provider } from './service-codex-catalog.js'
-import { LocalRuntimeRealtimeAttachments } from './service-codex-realtime.js'
+import {
+  LocalRuntimeRealtimeAttachments,
+  notifyTaskControlCatalogChange,
+  notifyTaskCreatedCatalogChange,
+} from './service-codex-realtime.js'
 
 export type { ServicePlatformContinuationAuthority } from './service-codex-platform-continuation.js'
 
@@ -182,8 +186,9 @@ export function createServiceCodexPlatform(input: {
   let transition = Promise.resolve()
   let closed = false
   const recentLiveSummaries = new Map<string, CordisXSessionSummary>()
-  const rememberLiveSummary = (summary: CordisXSessionSummary) => {
+  const rememberLiveSummary = (summary: CordisXSessionSummary, notifyCreated = false) => {
     input.realtimeHub?.rememberSessionProvider(summary.ref.remoteSessionId, summary.ref.providerId)
+    if (notifyCreated) notifyTaskCreatedCatalogChange(input.realtimeHub, summary)
     const key = `${summary.ref.providerId}\0${summary.ref.remoteSessionId}`
     recentLiveSummaries.delete(key)
     recentLiveSummaries.set(key, {
@@ -654,7 +659,7 @@ export function createServiceCodexPlatform(input: {
         fence?: CordisXPlatformMutationFence,
       ) => {
         const created = await baseCreate(value, fence)
-        if (created.ok) rememberLiveSummary(created.value)
+        if (created.ok) rememberLiveSummary(created.value, true)
         return created
       },
       readTask: async (value: Parameters<CordisXExactProviderAdapter['readTask']>[0]) => {
@@ -840,21 +845,24 @@ export function createServiceCodexPlatform(input: {
       const created = fence
         ? await fleet.withExactProviderGeneration(value.model.providerId, adapter => adapter.createTask(value, fence))
         : await fleet.createTask(value)
-      if (created.ok) rememberLiveSummary(created.value)
+      if (created.ok) rememberLiveSummary(created.value, true)
       return created
     },
     controlTask: async (value, fence) => {
       await registerLocalFor(value.session)
-      if (channelSession(value.session, input.externalTasks?.())) {
-        return await continueExternal(input.externalTasks?.(), value, fence)
-      }
-      const fleet = await ensure()
-      return fence
-        ? await fleet.withExactProviderGeneration(
-          value.session.providerId,
-          adapter => adapter.controlTask(value, fence),
-        )
-        : await fleet.controlTask(value)
+      const outcome = channelSession(value.session, input.externalTasks?.())
+        ? await continueExternal(input.externalTasks?.(), value, fence)
+        : await (async () => {
+          const fleet = await ensure()
+          return fence
+            ? await fleet.withExactProviderGeneration(
+              value.session.providerId,
+              adapter => adapter.controlTask(value, fence),
+            )
+            : await fleet.controlTask(value)
+        })()
+      if (outcome.ok) notifyTaskControlCatalogChange(input.realtimeHub, value, outcome.value)
+      return outcome
     },
     submitTurn: async (value, fence) => {
       await registerLocalFor(value.session)

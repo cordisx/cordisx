@@ -1,5 +1,6 @@
 import type { ControlPlaneTaskEventEnvelopeV1 } from '../control-plane/contracts.js'
 import type {
+  CordisXTaskStreamCatalogChangeReason,
   CordisXTaskStreamDeltaChannel,
   CordisXTaskStreamEvent,
   CordisXTaskStreamItemStatus,
@@ -12,6 +13,15 @@ import type {
 
 type PublishableEvent = Exclude<CordisXTaskStreamEvent, { readonly kind: 'resync' }>
 type SessionStatusEvent = Extract<CordisXTaskStreamEvent, { readonly kind: 'session-status' }>
+type SessionsChangedEvent = Extract<CordisXTaskStreamEvent, { readonly kind: 'sessions-changed' }>
+
+export interface CatalogChangeNotification {
+  readonly providerId: string
+  readonly sessionId: string
+  readonly reason: CordisXTaskStreamCatalogChangeReason
+  readonly title?: string
+  readonly updatedAt?: number
+}
 
 export interface BufferedTaskStreamEvent {
   readonly seq: number
@@ -30,6 +40,7 @@ export type HubEventListener = (entry: BufferedTaskStreamEvent) => void
 export interface SessionRealtimeHubOptions {
   readonly maxBufferSize?: number
   readonly maxTrackedSessions?: number
+  readonly catalogCoalesceMs?: number
   readonly now?: () => number
 }
 
@@ -46,8 +57,18 @@ interface SessionIdSubscription {
 
 const DEFAULT_MAX_BUFFER_SIZE = 256
 const DEFAULT_MAX_TRACKED_SESSIONS = 512
+const DEFAULT_CATALOG_COALESCE_MS = 200
 const MAX_DELTA_CHARS = 64 * 1024
 const MAX_ITEM_TEXT_CHARS = 256 * 1024
+const MAX_CATALOG_TITLE_CHARS = 256
+
+const CATALOG_REASON_PRIORITY: Readonly<Record<CordisXTaskStreamCatalogChangeReason, number>> = {
+  status: 1,
+  updated: 2,
+  created: 3,
+  archived: 4,
+  deleted: 5,
+}
 
 const APPROVAL_REQUEST_METHODS = new Set([
   'approval/requested',
@@ -173,6 +194,7 @@ function turnStatusToSessionStatus(status: CordisXTaskStreamTurnStatus): CordisX
 export class SessionRealtimeHub {
   private readonly maxBufferSize: number
   private readonly maxTrackedSessions: number
+  private readonly catalogCoalesceMs: number
   private readonly now: () => number
   private readonly sessions = new Map<string, SessionChannelState>()
   private readonly sessionIdSubs = new Map<string, Set<SessionIdSubscription>>()
@@ -181,11 +203,14 @@ export class SessionRealtimeHub {
   private readonly statusBuffer: BufferedTaskStreamEvent[] = []
   private readonly latestStatuses = new Map<string, SessionStatusEvent>()
   private readonly statusListeners = new Set<HubEventListener>()
+  private readonly pendingCatalogChanges = new Map<string, SessionsChangedEvent>()
+  private catalogFlushTimer: ReturnType<typeof setTimeout> | undefined
   private closed = false
 
   constructor(options: SessionRealtimeHubOptions = {}) {
     this.maxBufferSize = Math.max(1, Math.min(options.maxBufferSize ?? DEFAULT_MAX_BUFFER_SIZE, 4096))
     this.maxTrackedSessions = Math.max(16, Math.min(options.maxTrackedSessions ?? DEFAULT_MAX_TRACKED_SESSIONS, 4096))
+    this.catalogCoalesceMs = Math.max(0, Math.min(options.catalogCoalesceMs ?? DEFAULT_CATALOG_COALESCE_MS, 5_000))
     this.now = options.now ?? Date.now
   }
 
@@ -228,16 +253,88 @@ export class SessionRealtimeHub {
     while (buffer.length > this.maxBufferSize) buffer.shift()
   }
 
+  private flushPendingCatalogChanges(): void {
+    if (this.catalogFlushTimer !== undefined) {
+      clearTimeout(this.catalogFlushTimer)
+      this.catalogFlushTimer = undefined
+    }
+    if (this.closed || this.pendingCatalogChanges.size === 0) return
+    const batch = [...this.pendingCatalogChanges.values()]
+    this.pendingCatalogChanges.clear()
+    for (const event of batch) {
+      this.publish(event)
+    }
+  }
+
+  /**
+   * Schedule a coalesced `sessions-changed` broadcast on the global sidebar status stream
+   * whenever a session is created, renamed, archived, deleted, or updated externally.
+   */
+  notifyCatalogChanged(input: CatalogChangeNotification): void {
+    if (this.closed || !input.providerId || !input.sessionId) return
+    this.rememberSessionProvider(input.sessionId, input.providerId)
+    const title = asNonEmptyString(input.title)?.slice(0, MAX_CATALOG_TITLE_CHARS)
+    const updatedAt = typeof input.updatedAt === 'number' && Number.isFinite(input.updatedAt) && input.updatedAt > 0
+      ? input.updatedAt
+      : this.now()
+    const incoming: SessionsChangedEvent = {
+      kind: 'sessions-changed',
+      providerId: input.providerId,
+      sessionId: input.sessionId,
+      reason: input.reason,
+      updatedAt,
+      ...(title === undefined ? {} : { title }),
+    }
+    if (this.catalogCoalesceMs === 0) {
+      this.publish(incoming)
+      return
+    }
+    const key = sessionKey(incoming.providerId, incoming.sessionId)
+    const existing = this.pendingCatalogChanges.get(key)
+    if (existing) {
+      const mergedReason = CATALOG_REASON_PRIORITY[incoming.reason] >= CATALOG_REASON_PRIORITY[existing.reason]
+        ? incoming.reason
+        : existing.reason
+      const mergedTitle = incoming.title ?? existing.title
+      this.pendingCatalogChanges.set(key, {
+        kind: 'sessions-changed',
+        providerId: incoming.providerId,
+        sessionId: incoming.sessionId,
+        reason: mergedReason,
+        updatedAt: Math.max(existing.updatedAt, incoming.updatedAt),
+        ...(mergedTitle === undefined ? {} : { title: mergedTitle }),
+      })
+    } else {
+      this.pendingCatalogChanges.set(key, incoming)
+      while (this.pendingCatalogChanges.size > this.maxTrackedSessions) {
+        const oldest = this.pendingCatalogChanges.keys().next().value
+        if (oldest === undefined) break
+        this.pendingCatalogChanges.delete(oldest)
+      }
+    }
+    if (this.catalogFlushTimer === undefined) {
+      this.catalogFlushTimer = setTimeout(() => {
+        this.catalogFlushTimer = undefined
+        this.flushPendingCatalogChanges()
+      }, this.catalogCoalesceMs)
+      if (typeof (this.catalogFlushTimer as { unref?: () => void }).unref === 'function') {
+        ;(this.catalogFlushTimer as { unref: () => void }).unref()
+      }
+    }
+  }
+
   publish(event: PublishableEvent): number {
     if (this.closed) return 0
-    if (event.kind === 'session-status') {
-      const key = sessionKey(event.providerId, event.sessionId)
-      this.latestStatuses.delete(key)
-      this.latestStatuses.set(key, event)
-      while (this.latestStatuses.size > this.maxTrackedSessions) {
-        const oldest = this.latestStatuses.keys().next().value
-        if (oldest === undefined) break
-        this.latestStatuses.delete(oldest)
+    if (event.kind === 'session-status' || event.kind === 'sessions-changed') {
+      if (event.kind === 'session-status') {
+        const key = sessionKey(event.providerId, event.sessionId)
+        this.latestStatuses.delete(key)
+        this.latestStatuses.set(key, event)
+        while (this.latestStatuses.size > this.maxTrackedSessions) {
+          const oldest = this.latestStatuses.keys().next().value
+          if (oldest === undefined) break
+          this.latestStatuses.delete(oldest)
+        }
       }
       const seq = ++this.statusSeq
       const entry: BufferedTaskStreamEvent = { seq, event }
@@ -398,6 +495,7 @@ export class SessionRealtimeHub {
 
     const turn = asObject(value.turn)
     const turnId = asNonEmptyString(value.turnId) ?? asNonEmptyString(turn?.id)
+    const wasKnown = this.sessionProviders.has(sessionId)
     const providers = this.resolveCodexProviderIds(sessionId, value, explicitProviderId)
     const ts = this.now()
     const emitted: PublishableEvent[] = []
@@ -460,6 +558,11 @@ export class SessionRealtimeHub {
     }
 
     if (method === 'turn/started') {
+      if (!wasKnown) {
+        for (const providerId of providers) {
+          this.notifyCatalogChanged({ providerId, sessionId, reason: 'created', updatedAt: ts })
+        }
+      }
       emitForProviders(providerId => ({
         kind: 'turn',
         sessionId,
@@ -561,6 +664,61 @@ export class SessionRealtimeHub {
       return emitted
     }
 
+    if (method === 'thread/started') {
+      const title = asNonEmptyString(thread?.name)
+        ?? asNonEmptyString(value.name)
+        ?? asNonEmptyString(thread?.title)
+        ?? asNonEmptyString(thread?.preview)
+      for (const providerId of providers) {
+        this.notifyCatalogChanged({
+          providerId,
+          sessionId,
+          reason: 'created',
+          ...(title === undefined ? {} : { title }),
+          updatedAt: ts,
+        })
+      }
+      return emitted
+    }
+
+    if (method === 'thread/name/updated') {
+      const title = asNonEmptyString(value.threadName)
+        ?? asNonEmptyString(value.name)
+        ?? asNonEmptyString(value.title)
+        ?? asNonEmptyString(thread?.name)
+      for (const providerId of providers) {
+        this.notifyCatalogChanged({
+          providerId,
+          sessionId,
+          reason: 'updated',
+          ...(title === undefined ? {} : { title }),
+          updatedAt: ts,
+        })
+      }
+      return emitted
+    }
+
+    if (method === 'thread/settings/updated' || method === 'thread/unarchived') {
+      for (const providerId of providers) {
+        this.notifyCatalogChanged({ providerId, sessionId, reason: 'updated', updatedAt: ts })
+      }
+      return emitted
+    }
+
+    if (method === 'thread/archived') {
+      for (const providerId of providers) {
+        this.notifyCatalogChanged({ providerId, sessionId, reason: 'archived', updatedAt: ts })
+      }
+      return emitted
+    }
+
+    if (method === 'thread/closed' || method === 'thread/deleted') {
+      for (const providerId of providers) {
+        this.notifyCatalogChanged({ providerId, sessionId, reason: 'deleted', updatedAt: ts })
+      }
+      return emitted
+    }
+
     return emitted
   }
 
@@ -569,6 +727,7 @@ export class SessionRealtimeHub {
     if (this.closed || !envelope || envelope.type === 'heartbeat') return []
     const { providerId, sessionId, turnId } = envelope
     if (!providerId || !sessionId) return []
+    const wasKnown = this.sessionProviders.has(sessionId)
     const ts = Date.parse(envelope.observedAt) || this.now()
     const emitted: PublishableEvent[] = []
     const push = (event: PublishableEvent) => {
@@ -581,9 +740,15 @@ export class SessionRealtimeHub {
         if (envelope.task !== undefined) {
           push({ kind: 'snapshot', sessionId, providerId, chat: envelope.task, ts })
         }
+        if (!wasKnown) {
+          this.notifyCatalogChanged({ providerId, sessionId, reason: 'created', updatedAt: ts })
+        }
         break
       }
       case 'turn.started': {
+        if (!wasKnown) {
+          this.notifyCatalogChanged({ providerId, sessionId, reason: 'created', updatedAt: ts })
+        }
         push({
           kind: 'turn',
           sessionId,
@@ -764,7 +929,11 @@ export class SessionRealtimeHub {
     status: CordisXTaskStreamTurnStatus,
   ): readonly PublishableEvent[] {
     if (this.closed || !providerId || !sessionId) return []
+    const wasKnown = this.sessionProviders.has(sessionId)
     const ts = this.now()
+    if (!wasKnown && status === 'running') {
+      this.notifyCatalogChanged({ providerId, sessionId, reason: 'created', updatedAt: ts })
+    }
     const turnEvent: PublishableEvent = {
       kind: 'turn',
       sessionId,
@@ -787,6 +956,11 @@ export class SessionRealtimeHub {
 
   close(): void {
     this.closed = true
+    if (this.catalogFlushTimer !== undefined) {
+      clearTimeout(this.catalogFlushTimer)
+      this.catalogFlushTimer = undefined
+    }
+    this.pendingCatalogChanges.clear()
     for (const state of this.sessions.values()) state.listeners.clear()
     this.sessions.clear()
     this.sessionIdSubs.clear()

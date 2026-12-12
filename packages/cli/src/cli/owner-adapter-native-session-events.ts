@@ -36,6 +36,7 @@ const ALLOWED_STATIC_METHODS = new Set([
   'thread/closed',
   'thread/deleted',
   'thread/archived',
+  'thread/unarchived',
   'thread/name/updated',
 ])
 
