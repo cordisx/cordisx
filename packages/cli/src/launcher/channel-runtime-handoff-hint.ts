@@ -6,6 +6,7 @@ import { sameChannelPrincipal } from './channel-source-principal.js'
 import { sameConversation } from './channel-conversation-refs.js'
 import { isThread } from './channel-conversation-consumer-contract.js'
 import { type ChannelExternalRuntime, isChannelExternalSession } from './channel-external-records.js'
+import { appendEnvelopeContextOrPlain } from './message-envelope.js'
 
 /** An address is a hint, not a grant to read the source native transcript. */
 export function channelRuntimeHandoffHint(
@@ -69,5 +70,6 @@ export function channelRuntimeHandoffPrompt(
   hint: ReturnType<typeof channelRuntimeHandoffHint>,
   attachments: string | undefined,
 ) {
-  return [prompt, hint && channelRuntimeHandoffInstruction(hint), attachments].filter(Boolean).join('\n')
+  const extra = [hint && channelRuntimeHandoffInstruction(hint), attachments].filter(Boolean).join('\n')
+  return appendEnvelopeContextOrPlain(prompt, extra)
 }

@@ -6,6 +6,7 @@ import type { Readable } from 'node:stream'
 import type { ChannelContentBlock, ChannelEventRef, ChannelThreadRef, ChannelUserInput } from '@cordisx/channel-runtime'
 import type { ChannelOutboundMedia } from '@cordisx/channel-runtime'
 import { validateOutboundMedia } from '@cordisx/channel-runtime'
+import { appendEnvelopeContextOrPlain } from './message-envelope.js'
 
 const scope = (event: ChannelEventRef) =>
   JSON.stringify([
@@ -417,7 +418,7 @@ export async function channelAcpImages(files: readonly string[]) {
 export function channelNativeResourceInput(prompt: string, ticket?: unknown) {
   const attachments = consumeChannelAttachmentTicket(ticket)
   return [
-    { type: 'text', text: [prompt, attachments.text].filter(Boolean).join('\n'), text_elements: [] },
+    { type: 'text', text: appendEnvelopeContextOrPlain(prompt, attachments.text), text_elements: [] },
     ...attachments.images.map(file => ({ type: 'localImage', path: file })),
   ]
 }

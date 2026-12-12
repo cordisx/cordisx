@@ -131,7 +131,7 @@ it('the production consumer steers Host reminders into one turn, while only a co
     }, true)
     await settle()
   }
-  const notices = () => requests.filter(request => request.input[0].text.startsWith('[CordisX Host progress reminder'))
+  const notices = () => requests.filter(request => request.input[0].text.includes('[CordisX Host progress reminder'))
   const acknowledgment = async (operation: string, context: string) => {
     const result = await promisify(execFile)(cli.node, [
       cli.entry,

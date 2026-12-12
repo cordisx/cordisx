@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto'
 import { AsyncLocalStorage } from 'node:async_hooks'
 import { argumentDigest } from '../../assets/launcher/native-delegation-evidence.mjs'
 import { callerThreadId, callerTurnId } from './agent-bridge-context.js'
+import { formatMessageEnvelopeHeader } from './message-envelope.js'
 
 type Data = Record<string, unknown>
 const row = (value: unknown): Data => value && typeof value === 'object' && !Array.isArray(value) ? value as Data : {}
@@ -82,15 +83,27 @@ export function exactNativeToolWitness(method: string, params: Readonly<Data>) {
     )
     || !Array.isArray(params.input) || params.input.length < 2 || argumentDigest(params.input.slice(1)) !== op.content
   ) return undefined
-  const marker = JSON.stringify({
+  const legacyMarker = JSON.stringify({
     kind: 'agent-delegated',
     sessionId: op.source,
     operationId: params.clientUserMessageId,
   })
-  if (
-    argumentDigest(params.input[0])
-      !== argumentDigest({ type: 'text', text: '[CordisX delegated input ' + marker + ']', text_elements: [] })
-  ) return undefined
+  let v2Digest: string | undefined
+  try {
+    const v2Marker = formatMessageEnvelopeHeader({
+      kind: 'agent-delegated',
+      operationId: params.clientUserMessageId,
+      source: { originSession: { sessionId: op.source } },
+    })
+    v2Digest = argumentDigest({ type: 'text', text: v2Marker, text_elements: [] })
+  } catch { /* Fail closed if source/operationId cannot form a valid v2 header. */ }
+  const inputDigest = argumentDigest(params.input[0])
+  const legacyDigest = argumentDigest({
+    type: 'text',
+    text: '[CordisX delegated input ' + legacyMarker + ']',
+    text_elements: [],
+  })
+  if (inputDigest !== v2Digest && inputDigest !== legacyDigest) return undefined
   return {
     source: op.source,
     turn: op.turn,
