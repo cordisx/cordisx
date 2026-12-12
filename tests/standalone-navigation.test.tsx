@@ -170,12 +170,22 @@ it('consolidates bottom rail utilities into one Settings entry while preserving 
     await act(async () => settingsPanel.querySelector<HTMLButtonElement>('[data-tab="notification-rules"]')!.click())
     expect(navigate).toHaveBeenLastCalledWith({ kind: 'notification-rules' })
 
-    // Top contributed application rail entries remain intact and keyboard-navigable.
+    // Top contributed application rail entries remain intact and keyboard-navigable (including ArrowLeft/ArrowRight on narrow bottom bar).
+    const rail = dom.window.document.querySelector<HTMLElement>('nav[aria-label="应用"]')!
+    expect(rail.getAttribute('data-rail-orientation')).toBe('horizontal')
     const first = dom.window.document.querySelector<HTMLButtonElement>('[data-application-id="first:page"]')!
     const second = dom.window.document.querySelector<HTMLButtonElement>('[data-application-id="second:page"]')!
     expect(second.getAttribute('aria-label')).toContain('权限')
     first.focus()
     first.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true, cancelable: true }))
+    expect(dom.window.document.activeElement).toBe(second)
+    second.dispatchEvent(
+      new dom.window.KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true, cancelable: true }),
+    )
+    expect(dom.window.document.activeElement).toBe(first)
+    first.dispatchEvent(
+      new dom.window.KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true, cancelable: true }),
+    )
     expect(dom.window.document.activeElement).toBe(second)
     await act(async () => second.click())
     expect(navigate).toHaveBeenCalledWith({
@@ -505,4 +515,7 @@ it('unifies standalone header inset, static icon seat, and action sizing across 
   expect(contentCss).toContain('.cxr-titlebar-actions .cxr-ui-icon-action')
   expect(contentCss).toContain('line-height: 0;')
   expect(detailsCss).not.toContain('width: min(680px, 100%);')
+  expect(standaloneCss).toContain('--cx-bottom-nav-height: calc(53px + env(safe-area-inset-bottom, 0px));')
+  expect(standaloneCss).toContain('grid-template-rows: minmax(0, 1fr) auto;')
+  expect(standaloneCss).toContain('padding: 0 12px env(safe-area-inset-bottom, 0px);')
 })
