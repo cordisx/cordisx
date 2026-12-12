@@ -32,6 +32,7 @@ const preDispatchExecutionStateError = (message: Record<string, unknown> | undef
   return error?.code === -32000 && record(error.data)?.code === 'CX-SEND-EXECUTION-STATE'
 }
 import { isModelReasoningEffort } from '../model-reasoning-capabilities.js'
+import { observeNativeAppServerRequests } from './native-app-server-rpc.js'
 
 interface NativeRequestOwner {
   threadId(): string | undefined
@@ -56,6 +57,7 @@ interface NativeRequestOwner {
 export class NativeComposerRequestObserver {
   private readonly requests = new Map<string, ObservedNativeRequest>()
   private readonly submissions = new Map<string, ObservedNativeSubmission>()
+  private readonly stopAppServerObservation: () => void
   private disposed = false
 
   constructor(
@@ -65,11 +67,17 @@ export class NativeComposerRequestObserver {
   ) {
     view.addEventListener('message', this.receive, true)
     view.addEventListener('codex-message-from-view', this.observeNativeRequest as EventListener, true)
+    this.stopAppServerObservation = observeNativeAppServerRequests(payload => {
+      if (this.disposed) return
+      const envelope = record(payload)
+      this.observeRequestEnvelope(envelope?.hostId, record(envelope?.request))
+    })
   }
 
   dispose(): void {
     if (this.disposed) return
     this.disposed = true
+    this.stopAppServerObservation()
     this.view.removeEventListener('message', this.receive, true)
     this.view.removeEventListener('codex-message-from-view', this.observeNativeRequest as EventListener, true)
     this.requests.clear()
@@ -97,8 +105,12 @@ export class NativeComposerRequestObserver {
   private readonly observeNativeRequest = (event: CustomEvent<unknown>): void => {
     if (this.disposed) return
     const envelope = record(event.detail)
-    const request = record(envelope?.request)
-    if (envelope?.type !== 'mcp-request' || envelope.hostId !== this.hostId || request === undefined) return
+    if (envelope?.type !== 'mcp-request') return
+    this.observeRequestEnvelope(envelope.hostId, record(envelope.request))
+  }
+
+  private observeRequestEnvelope(hostId: unknown, request: Record<string, unknown> | undefined): void {
+    if (this.disposed || hostId !== this.hostId || request === undefined) return
     const requestId = string(request.id)
     const submissionKey = requestKey(request.id)
     const method = string(request.method)
