@@ -10,6 +10,9 @@ import { ModelBrandIcon } from './ModelBrandIcon.js'
 type BrandChoice = ProviderBrandChoice | ModelBrandChoice
 
 const RUNTIME_ASSET_BRANDS: Readonly<Record<string, BrandChoice>> = Object.freeze({
+  agy: 'antigravity',
+  'agy-local': 'antigravity',
+  antigravity: 'antigravity',
   claude: 'claude',
   'claude-code': 'claude',
   deepseek: 'deepseek',
@@ -18,7 +21,11 @@ const RUNTIME_ASSET_BRANDS: Readonly<Record<string, BrandChoice>> = Object.freez
 })
 
 const PROVIDER_ASSET_BRANDS: Readonly<Record<string, BrandChoice>> = Object.freeze({
+  agy: 'google',
+  'agy-local': 'google',
+  'agy-native': 'google',
   anthropic: 'claude',
+  antigravity: 'antigravity',
   ark: 'doubao',
   'aws-bedrock': 'aws-bedrock',
   'azure-foundry': 'azure-foundry',
@@ -32,13 +39,14 @@ const PROVIDER_ASSET_BRANDS: Readonly<Record<string, BrandChoice>> = Object.free
   doubao: 'doubao',
   fireworks: 'fireworks',
   gemini: 'gemini',
-  google: 'gemini',
+  google: 'google',
   'google-vertex': 'google-vertex',
   huggingface: 'huggingface',
   kimi: 'kimi',
   minimax: 'minimax',
   moonshot: 'moonshot',
   moonshotai: 'moonshot',
+  'native:agy': 'google',
   openai: 'openai',
   opencode: 'opencode',
   openrouter: 'openrouter',

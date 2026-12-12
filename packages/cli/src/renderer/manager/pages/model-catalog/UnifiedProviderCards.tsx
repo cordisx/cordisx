@@ -25,20 +25,6 @@ export function formatModelCountBadge(count: number, modelsLabel: string, locale
   return locale.startsWith('zh') ? `${count} 个模型` : `${modelsLabel}: ${count}`
 }
 
-function AgyRuntimeIcon() {
-  return (
-    <svg className="cordisx-host-icon" viewBox="0 0 24 24" fill="none" aria-hidden="true" focusable="false">
-      <path
-        d="M12 2.75L14.55 9.45L21.25 12L14.55 14.55L12 21.25L9.45 14.55L2.75 12L9.45 9.45L12 2.75Z"
-        stroke="currentColor"
-        strokeWidth="1.75"
-        strokeLinejoin="round"
-      />
-      <circle cx="12" cy="12" r="2.2" fill="currentColor" />
-    </svg>
-  )
-}
-
 function FakeModelFlaskIcon() {
   return (
     <svg className="cordisx-host-icon" viewBox="0 0 24 24" fill="none" aria-hidden="true" focusable="false">
@@ -137,7 +123,7 @@ function ProviderCapabilityIcon({ badgeId }: { readonly badgeId: string }) {
     case 'rt-claude':
       return <ModelBrandIcon brand="claude" kind="provider" />
     case 'rt-agy':
-      return <AgyRuntimeIcon />
+      return <ModelBrandIcon brand="antigravity" kind="provider" />
     case 'rt-dsh':
       return <ModelBrandIcon brand="deepseek" kind="provider" />
     case 'cross-app':
