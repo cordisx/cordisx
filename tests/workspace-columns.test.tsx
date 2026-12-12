@@ -191,7 +191,18 @@ it('collapses and expands the middle column via the Host header action while pre
 
     await act(async () => collapseButton!.click())
     expect(dom.window.document.querySelector('[data-workspace-middle-collapsed="true"]')).not.toBeNull()
-    expect(dom.window.document.querySelector('[aria-label="Chats"]')?.hasAttribute('hidden')).toBe(true)
+    const collapsedMiddle = dom.window.document.querySelector<HTMLElement>('[aria-label="Chats"]')!
+    const collapsedLeftPane = dom.window.document.querySelector<HTMLElement>(
+      '.cxr-ui-horizontal-split-pane__pane[data-pane="left"]',
+    )!
+    const splitRoot = dom.window.document.querySelector<HTMLElement>('.cxr-ui-horizontal-split-pane')!
+    expect(collapsedMiddle.hasAttribute('hidden')).toBe(false)
+    expect(collapsedMiddle.getAttribute('aria-hidden')).toBe('true')
+    expect(collapsedMiddle.getAttribute('data-collapsed')).toBe('true')
+    expect(collapsedLeftPane.getAttribute('aria-hidden')).toBe('true')
+    expect((collapsedLeftPane as HTMLElement & { inert?: boolean }).inert).toBe(true)
+    expect(splitRoot.getAttribute('data-left-collapsed')).toBe('true')
+    expect(splitRoot.style.gridTemplateColumns).toBe('0px 0px minmax(0,1fr)')
     expect(dom.window.document.querySelector('[role="separator"]')).toBeNull()
     expect(collapseSeat.querySelector('button[aria-label="Collapse chat list"]')).toBeNull()
     expect(dom.window.document.querySelector('.cxr-ui-workspace-columns__collapsed-header')).toBeNull()
@@ -200,7 +211,9 @@ it('collapses and expands the middle column via the Host header action while pre
     expect(dom.window.document.activeElement).toBe(expandButton)
     await act(async () => expandButton.click())
     expect(dom.window.document.querySelector('[data-workspace-middle-collapsed="true"]')).toBeNull()
-    expect(dom.window.document.querySelector('[aria-label="Chats"]')?.hasAttribute('hidden')).toBe(false)
+    expect(dom.window.document.querySelector('[aria-label="Chats"]')?.getAttribute('aria-hidden')).toBeNull()
+    expect((collapsedLeftPane as HTMLElement & { inert?: boolean }).inert).toBe(false)
+    expect(splitRoot.getAttribute('data-left-collapsed')).toBe('false')
     expect(dom.window.document.querySelector('[aria-label="Chats"] button')).toBe(listCounter)
     expect(listCounter.textContent).toBe('Count 1')
     expect(collapseSeat.querySelector('button[aria-label="Collapse chat list"]')).not.toBeNull()

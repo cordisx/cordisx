@@ -280,20 +280,26 @@ export function WorkspaceColumns({
     )
     : null
 
+  const lastHeaderPaddingRef = React.useRef<string | undefined>(undefined)
   const middleTopPadding = headerOverlayActive
     ? (headerOffset > 0 ? `${headerOffset}px` : 'var(--cx-header-height, 53px)')
     : undefined
+  if (middleTopPadding !== undefined) lastHeaderPaddingRef.current = middleTopPadding
+  else if (!isMiddleCollapsed) lastHeaderPaddingRef.current = undefined
 
-  const renderMiddlePane = (hidden: boolean): React.ReactElement => (
+  const effectiveMiddleTopPadding = middleTopPadding ?? (isMiddleCollapsed ? lastHeaderPaddingRef.current : undefined)
+
+  const renderMiddlePane = (hidden: boolean, collapsed: boolean): React.ReactElement => (
     <div
       ref={middleRef}
       className="cxr-ui-workspace-columns__middle"
       role={middleLabel ? 'region' : undefined}
       aria-label={middleLabel}
+      data-collapsed={collapsed ? 'true' : undefined}
       hidden={hidden || undefined}
-      aria-hidden={hidden ? true : undefined}
-      tabIndex={hidden ? undefined : -1}
-      style={!hidden && middleTopPadding !== undefined ? { paddingTop: middleTopPadding } : undefined}
+      aria-hidden={hidden || collapsed ? true : undefined}
+      tabIndex={hidden || collapsed ? undefined : -1}
+      style={!hidden && effectiveMiddleTopPadding !== undefined ? { paddingTop: effectiveMiddleTopPadding } : undefined}
     >
       {renderLocalCollapseBar
         ? (
@@ -355,8 +361,6 @@ export function WorkspaceColumns({
     ? 'right'
     : narrow
     ? (activePane === 'middle' ? 'left' : 'right')
-    : isMiddleCollapsed
-    ? 'right'
     : undefined
 
   const portaledCollapse = portalCollapseActive
@@ -378,7 +382,7 @@ export function WorkspaceColumns({
       {portaledCollapse}
       <ControlledHorizontalSplitPane
         className="cxr-ui-workspace-columns__split"
-        left={hasMiddle ? renderMiddlePane((narrow && activePane !== 'middle') || isMiddleCollapsed) : null}
+        left={hasMiddle ? renderMiddlePane(narrow && activePane !== 'middle', isMiddleCollapsed) : null}
         right={renderMainPane(hasMiddle && narrow && activePane !== 'main')}
         initialLeftSize={persistedMiddleSizeRef.current}
         minLeftSize={minMiddleSize}
@@ -387,6 +391,7 @@ export function WorkspaceColumns({
         separatorSize={1}
         onLeftSizeChange={syncMiddleSize}
         mountLeft={hasMiddle}
+        leftCollapsed={isMiddleCollapsed}
         {...(singlePane !== undefined ? { singlePane } : {})}
       />
     </div>
