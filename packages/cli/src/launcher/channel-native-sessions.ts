@@ -22,7 +22,12 @@ import { ChannelLogicalHandoffPermits } from './channel-logical-handoff-permits.
 import { channelNativeIdle } from './channel-native-idle.js'
 import type { ChannelReplyDefaults } from './channel-reply-routing.js'
 import { channelNativeLivePrompt, channelNativeMessagePrompt } from './channel-native-message-prompt.js'
-import { ChannelChatOrganization, channelChatTitle } from './channel-chat-organization.js'
+import {
+  ChannelChatOrganization,
+  channelChatTitle,
+  channelEventInitialTitleName,
+  organizeDispatchedChannelChat,
+} from './channel-chat-organization.js'
 import type { ChannelNativeSessionsInput } from './channel-native-sessions-input.js'
 import { configuredChannelApprovalOperation } from './channel-cli-approval.js'
 import type { ChannelMessageContext } from './channel-message-context.js'
@@ -744,7 +749,8 @@ export class ChannelNativeSessions {
       this.sources.delete(operationId)
       return { state: 'reconciliation-required', code: 'HANDOFF_ASSOCIATION_UNAVAILABLE' }
     }
-    const title = channelChatTitle(event)
+    const initialTitleName = channelEventInitialTitleName(event, context)
+    const title = channelChatTitle(event, initialTitleName)
     const prompt = channelNativeMessagePrompt({
       operationId,
       message,
@@ -903,14 +909,8 @@ export class ChannelNativeSessions {
             ? {
               cwd: continuation?.configuration.cwd ?? this.input.cwd,
               title,
-              ...(providerId
-                ? {
-                  providerId: providerId,
-                }
-                : {}),
-              ...(model
-                ? { model: model }
-                : {}),
+              ...(providerId ? { providerId } : {}),
+              ...(model ? { model } : {}),
               ...(settings?.projectId && !continuation ? { projectId: settings.projectId } : {}),
               ...(fast === undefined || continuation ? {} : { serviceTier: fast ? 'priority' : null }),
               ...(continuation
@@ -948,18 +948,15 @@ export class ChannelNativeSessions {
           this.personaEpochs.set(createdSession, capsuleVersion)
         }
         this.observedDispatch(operationId, createdSession, turnId)
-        if (sessionId === undefined) {
-          void this.organization.created(
-            createdSession,
-            title,
-            this.input.sectionName ? this.input.sectionName() : '外部连接',
-          )
-            .catch(() => this.input.report?.('CHANNEL_CHAT_ORGANIZATION_UNAVAILABLE'))
-          void this.input.name?.(event).then(name =>
-            this.organization.refineTitle(createdSession, channelChatTitle(event, name))
-          )
-            .catch(() => undefined)
-        }
+        organizeDispatchedChannelChat(
+          this.organization,
+          createdSession,
+          sessionId === undefined,
+          event,
+          title,
+          initialTitleName,
+          this.input,
+        )
         return { state: 'running', sessionId: createdSession, turnId }
       }
       if (result.reason === 'session-busy') {
@@ -992,6 +989,9 @@ export class ChannelNativeSessions {
       operationId,
       (op, session, turn) => this.observedDispatch(op, session, turn),
     )
+  }
+  refineDirectSessionTitle(sessionId: string, event: ChannelEventRef, name: string) {
+    return this.organization.refineGenericDirectTitle(sessionId, event, channelChatTitle(event, name))
   }
   completion(sessionId: string, turnId: string, includeFinal = false, reaction = false) {
     return channelNativeCompletion(this.input, this.external, this.sources, sessionId, turnId, includeFinal, reaction)

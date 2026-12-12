@@ -81,14 +81,19 @@ export class ChannelLiveDirectory {
     this.observedEvents.set(conversationKey(event), event)
     if (event.kind !== 'direct' && event.kind !== 'group') return
     const rows = this.observed.get(key(event)) ?? new Map()
+    const directSender = event.kind === 'direct'
+      ? (valid(addressing?.senderName) ? addressing.senderName : this.senders.cachedName(event))
+      : undefined
+    const resolvedName = conversationDisplayName(this.display.get(event)?.name, event)
+      ?? conversationDisplayName(rows.get(event.conversationId)?.name, event)
+      ?? conversationDisplayName(directSender, event)
     rows.set(event.conversationId, {
       id: event.conversationId,
-      name: this.display.get(event)?.name ?? rows.get(event.conversationId)?.name
-        ?? (event.kind === 'direct' && valid(addressing?.senderName) ? addressing.senderName : event.conversationId),
+      name: resolvedName ?? event.conversationId,
       kind: event.kind,
     })
     this.observed.set(key(event), rows)
-    this.display.put(event, { name: rows.get(event.conversationId)?.name })
+    if (resolvedName) this.display.put(event, { name: resolvedName })
     const users = this.observedUsers.get(conversationKey(event)) ?? new Map<string, ChannelCommandUser>()
     if (valid(event.actor?.userId) && valid(addressing?.senderName)) {
       users.set(event.actor.userId, { id: event.actor.userId, name: addressing.senderName })
@@ -120,13 +125,31 @@ export class ChannelLiveDirectory {
     }
   }
   async name(event: ChannelEventRef): Promise<string | undefined> {
-    const stored = this.display.get(event)?.name
+    const stored = conversationDisplayName(this.display.get(event)?.name, event)
     if (stored) {
       void this.conversationIdentity(event).catch(() => undefined)
       return stored
     }
-    const observed = this.observed.get(key(event))?.get(event.conversationId)?.name
-    if (observed && observed !== event.conversationId && !/^(?:oc_|ou_)[A-Za-z0-9_]+$/u.test(observed)) return observed
+    const observed = conversationDisplayName(this.observed.get(key(event))?.get(event.conversationId)?.name, event)
+    if (observed) return observed
+    const effectiveEvent = event.kind === 'direct' && !event.actor?.userId
+      ? (this.observedEvents.get(conversationKey(event)) ?? event)
+      : event
+    if (event.kind === 'direct' && effectiveEvent.actor?.userId) {
+      const cachedUser = conversationDisplayName(
+        this.observedUsers.get(conversationKey(effectiveEvent))?.get(effectiveEvent.actor.userId)?.name,
+        event,
+      )
+      if (cachedUser) {
+        this.display.put(event, { name: cachedUser })
+        return cachedUser
+      }
+      const cachedSender = conversationDisplayName(this.senders.cachedName(effectiveEvent), event)
+      if (cachedSender) {
+        this.display.put(event, { name: cachedSender })
+        return cachedSender
+      }
+    }
     const channel = this.channels.get(key(event))
     const version = this.channelVersions.get(key(event))
     const live = () =>
@@ -144,16 +167,11 @@ export class ChannelLiveDirectory {
           return chat.name
         }
       }
-      if (event.kind === 'direct' && event.actor?.userId && channel?.rawClient) {
-        const cached = this.observedUsers.get(conversationKey(event))?.get(event.actor.userId)?.name
-        if (valid(cached)) return cached
-        const response = await channel.rawClient.contact.v3.user.get({
-          path: { user_id: event.actor.userId },
-          params: { user_id_type: 'open_id' },
-        })
-        if (live() && response.code === 0 && valid(response.data?.user?.name)) {
-          this.display.put(event, { name: response.data.user.name })
-          return response.data.user.name
+      if (event.kind === 'direct' && effectiveEvent.actor?.userId && channel?.rawClient) {
+        const resolvedSender = conversationDisplayName(await this.senders.name(effectiveEvent, channel), event)
+        if (live() && resolvedSender) {
+          this.display.put(event, { name: resolvedSender })
+          return resolvedSender
         }
       }
     } catch {}
@@ -235,9 +253,19 @@ export class ChannelLiveDirectory {
         },
       ),
     ])
+    const effectiveConversation = event.kind === 'direct'
+      ? (conversationDisplayName(conversation, event) ?? conversationDisplayName(sender, event))
+      : conversation
+    if (event.kind === 'direct' && effectiveConversation) {
+      this.display.put(event, { name: effectiveConversation })
+      const rows = this.observed.get(key(event))
+      if (rows) {
+        rows.set(event.conversationId, { id: event.conversationId, name: effectiveConversation, kind: 'direct' })
+      }
+    }
     const context = channelMessageContext(message, addressing, {
       ...(sender ? { sender } : {}),
-      ...(conversation ? { conversation } : {}),
+      ...(effectiveConversation ? { conversation: effectiveConversation } : {}),
     })
     let reference = referencedMessage
     if (
@@ -258,17 +286,27 @@ export class ChannelLiveDirectory {
     return { ...context, ...(live && reference ? { referencedMessage: reference } : {}) }
   }
   conversationIdentity(event: ChannelEventRef) {
+    const observedEvent = this.observedEvents.get(conversationKey(event)) ?? event
+    const observedName = conversationDisplayName(this.observed.get(key(event))?.get(event.conversationId)?.name, event)
+      ?? (event.kind === 'direct' ? conversationDisplayName(this.senders.cachedName(observedEvent), event) : undefined)
     return this.identities.identity(
       event,
       this.channels.get(key(event)),
-      this.observed.get(key(event))?.get(event.conversationId)?.name,
-      this.observedEvents.get(conversationKey(event)) ?? event,
+      observedName,
+      observedEvent,
     )
   }
   conversationDisplay(ref: import('@cordisx/channel-runtime').ChannelConversationRef) {
     const hint = this.display.get(ref)
+    let name = conversationDisplayName(hint?.name, ref)
+    if (!name && ref.kind === 'direct') {
+      const observedEvent = this.observedEvents.get(JSON.stringify([key(ref), ref.conversationId]))
+      if (observedEvent?.actor?.userId) {
+        name = conversationDisplayName(this.senders.cachedName(observedEvent), ref)
+      }
+    }
     return {
-      ...(hint?.name === undefined ? {} : { name: hint.name }),
+      ...(name === undefined ? {} : { name }),
       ...(hint?.avatar === undefined ? {} : { avatar: hint.avatar }),
     }
   }

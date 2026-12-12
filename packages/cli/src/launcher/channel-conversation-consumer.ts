@@ -101,6 +101,7 @@ import { ChannelRuntimeSwitch } from './channel-runtime-switch.js'
 import { parseChannelRuntimeSwitchCommand } from './channel-runtime-switch-command.js'
 import { channelRuntimeSwitchBlocksJob } from './channel-runtime-switch-authority.js'
 import { requestAgentRuntimeSwitch } from './channel-runtime-switch-agent.js'
+import { reconcileDirectBindingTitles } from './channel-direct-title-reconcile.js'
 
 export class ChannelConversationConsumer {
   private readonly deliveryClaims = new Set<string>()
@@ -108,6 +109,7 @@ export class ChannelConversationConsumer {
   private readonly timer: ReturnType<typeof setInterval>
   private pumping: Promise<void> | undefined
   private readonly sessionClaims = new Set<string>()
+  private readonly reconciledDirectTitles = new Set<string>()
   readonly lifecycle = new ChannelConsumerLifecycle({
     pump: () => this.pumping,
     busy: () =>
@@ -474,6 +476,8 @@ export class ChannelConversationConsumer {
       await this.continuation.pumpIdle(this.lifetime.signal)
       await this.feedback.catchup()
       await this.continuation.pumpLive()
+      const s = this.store.snapshot(), a = this.input.access(), n = this.extraNative?.()
+      void reconcileDirectBindingTitles(s, a, n, this.reconciledDirectTitles, this.lifetime.signal)
     })().catch(error =>
       this.input.report?.(
         error instanceof Error && /^[A-Z_]+$/u.test(error.message)
