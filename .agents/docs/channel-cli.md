@@ -280,9 +280,11 @@ receive best-effort feedback. Default behavior attempts `Get` on receipt,
 switches to `OnIt` after the native turn starts, and switches to `DONE` when
 that exact turn is confirmed stopped. DONE describes the end of this round,
 not successful completion of the user's whole goal. For Codex, default progress reminders
-are injected into the existing Agent turn after 5 seconds without new input;
-they ask the Agent to assess whether work can finish within 10 seconds and, if
-not, send a factual progress update through Channel CLI. Group chatter that does not wake the bot and
+are injected into the existing Agent turn after 30 seconds of active turn execution
+(plus 15 seconds cold-start grace on newly created sessions) without a confirmed reply;
+they ask the Agent to assess whether work can finish within 15 seconds and, if
+not, send a factual progress update through Channel CLI. Queue wait, cold session
+creation, and dispatch prep do not count toward this delay. Group chatter that does not wake the bot and
 Host slash commands do not trigger task feedback. Reaction failure does not
 block native work. Feedback is separate from automatic final-response forwarding.
 
@@ -303,21 +305,25 @@ Configure `channel-feedback.json` beside the selected profile's
   "wait": {
     "enabled": true,
     "mode": "agent",
-    "quietSeconds": 5,
-    "repeatSeconds": 30,
-    "finishSeconds": 10,
+    "quietSeconds": 30,
+    "coldStartGraceSeconds": 15,
+    "repeatSeconds": 60,
+    "finishSeconds": 15,
+    "maxReminders": 3,
     "ackTimeoutSeconds": 60
   }
 }
 ```
 
-Reaction and progress reminders can be disabled independently. The three Agent
-timings accept integer seconds from 1 to 86400. Continuous input resets one timer
+Reaction and progress reminders can be disabled independently. `quietSeconds`,
+`repeatSeconds`, and `finishSeconds` accept integer seconds from 1 to 86400;
+`coldStartGraceSeconds` accepts 0 to 86400; `maxReminders` accepts 1 to 20. Continuous input resets one timer
 for this account, tenant, conversation and group topic; it never schedules one
-fixed response per message. After the quiet period, reminders repeat at
-`repeatSeconds` until an actual correlated message is confirmed sent, a new input
-resets the timer or the task stops. A tool invocation, queued message or reaction
-does not count as a reply. Question cards and typed/media sends through the same
+fixed response per message. After the quiet period (anchored to when the turn enters `running`),
+reminders repeat with exponential backoff starting at `repeatSeconds` up to `maxReminders`
+until an actual correlated message is confirmed sent, a new input resets the timer, or the task stops.
+Reminders are deferred while an outbound `send`/`ask` or pending terminal delivery is in flight.
+A tool invocation, queued message or reaction does not count as a reply. Question cards and typed/media sends through the same
 Channel CLI also count only after their sent receipt.
 
 The native transport uses exact-turn `turn/steer` with an explicitly labeled Host

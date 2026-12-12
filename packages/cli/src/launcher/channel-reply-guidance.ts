@@ -18,6 +18,7 @@ export function channelReplyGuidance(autoReply: boolean): readonly string[] {
         'Automatic final-response delivery is disabled. This Codex chat is your local working conversation: commentary and final answers stay here and are not sent to the external sender.',
         'To speak to the external sender, explicitly invoke the configured Channel CLI send or send-many. Writing, completing, or stopping a final answer does not send a message.',
         'Respond through the CLI when the received message calls for a response. You may choose to stay silent; do not report delivery without a send receipt.',
+        'Keep your local final assistant response concise and factual: briefly summarize what you did, the confirmed outbound delivery result (or why you stayed silent), and any remaining work or blockers, rather than repeating the outward user-facing reply verbatim.',
       ]),
     'For background work, send a completion notification only when a supported lifecycle actually returns the result to an active authorized turn. This prompt does not schedule a wakeup or guarantee later notification; report that limitation rather than promise it.',
   ]

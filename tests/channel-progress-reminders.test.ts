@@ -24,7 +24,10 @@ const event = (id = 'm1', conversationId = 'chat', accountId = 'fixture'): Chann
   messageId: id,
   actor: { adapterId: 'feishu', accountId, tenantId: 'fixture', userId: 'user' },
 })
-function fixture(ackTimeoutSeconds = 60) {
+function fixture(
+  ackTimeoutSeconds = 60,
+  waitOverride: Record<string, unknown> = { mode: 'agent', quietSeconds: 5, repeatSeconds: 10 },
+) {
   vi.useFakeTimers()
   const state: any = {
     policy: { enabled: true, rules: [], wakePrefixes: [] },
@@ -33,6 +36,7 @@ function fixture(ackTimeoutSeconds = 60) {
     bindings: {},
     liveTakeovers: {},
     continuations: {},
+    runtimeSwitches: {},
   }
   const listeners = new Set<(delivery: ChannelSentDelivery) => void>()
   const runtime = {
@@ -46,18 +50,24 @@ function fixture(ackTimeoutSeconds = 60) {
   const access: any = { generation: 'g1', runtime }
   const remind = vi.fn(async () => 'accepted' as const), turn = vi.fn(async () => 'active')
   const report = vi.fn()
+  const controller = new AbortController()
   const reminders = new ChannelProgressReminders({
     store: { snapshot: () => structuredClone(state) },
     access: () => access,
-    settings: async () =>
-      parseChannelFeedbackSettings({ wait: { mode: 'agent', quietSeconds: 5, repeatSeconds: 10, ackTimeoutSeconds } }),
+    settings: async () => parseChannelFeedbackSettings({ wait: { ...waitOverride, ackTimeoutSeconds } }),
     turnState: turn,
     remind,
     report,
-    signal: new AbortController().signal,
+    signal: controller.signal,
   })
   disposals.push(() => reminders.dispose())
-  const add = async (id: string, ref = event(id), sessionId = 's', turnId = 't') => {
+  const add = async (
+    id: string,
+    ref = event(id),
+    sessionId = 's',
+    turnId = 't',
+    jobExtra: Record<string, unknown> = {},
+  ) => {
     state.inputs[id] = {
       recordId: id,
       sequence: Object.keys(state.inputs).length + 1,
@@ -65,7 +75,7 @@ function fixture(ackTimeoutSeconds = 60) {
       mentionedBot: true,
       input: { source: { event: ref }, content: [{ type: 'text', text: 'task' }] },
     }
-    state.jobs[id] = { id, recordId: id, state: 'running', sessionId, turnId }
+    state.jobs[id] = { id, recordId: id, state: 'running', sessionId, turnId, ...jobExtra }
     reminders.inputReceived(id, ref)
     await reminders.accepted(id)
   }
@@ -75,13 +85,14 @@ function fixture(ackTimeoutSeconds = 60) {
     source = ref,
     session = 's',
     turnId = 't',
+    deliveryId = 'delivery:test',
   ) => {
     for (const listener of listeners) {
       listener({
         target: ref,
         createdAt,
         sentAt: new Date().toISOString(),
-        deliveryId: 'delivery:test',
+        deliveryId,
         caller: {
           source: 'cordisx:native-channel',
           pluginId: 'host-channel-tools',
@@ -90,7 +101,7 @@ function fixture(ackTimeoutSeconds = 60) {
       })
     }
   }
-  return { state, remind, turn, reminders, add, sent, listeners, access, report }
+  return { state, remind, turn, reminders, add, sent, listeners, access, report, controller }
 }
 describe('active Channel progress reminders', () => {
   it('does not send a Codex steer request for an external ACP session', async () => {
@@ -254,15 +265,256 @@ describe('active Channel progress reminders', () => {
     expect(f.remind.mock.calls[0]![0].sessionId).toBe('s2')
     expect(parseChannelFeedbackSettings({}).wait).toMatchObject({
       mode: 'agent',
-      quietSeconds: 5,
-      repeatSeconds: 30,
-      finishSeconds: 10,
+      quietSeconds: 30,
+      coldStartGraceSeconds: 15,
+      repeatSeconds: 60,
+      finishSeconds: 15,
+      maxReminders: 3,
     })
     expect(parseChannelFeedbackSettings({ wait: { text: 'legacy' } }).wait.mode).toBe('fixed')
     expect(parseChannelFeedbackSettings({ wait: { mode: 'agent', texts: ['legacy'] } }).wait.mode).toBe('agent')
-    for (const wait of [{ mode: 'invalid' }, { quietSeconds: 0 }, { repeatSeconds: -1 }]) {
+    for (
+      const wait of [
+        { mode: 'invalid' },
+        { quietSeconds: 0 },
+        { repeatSeconds: -1 },
+        { coldStartGraceSeconds: -1 },
+        { coldStartGraceSeconds: 1.5 },
+        { maxReminders: 0 },
+        { maxReminders: 21 },
+      ]
+    ) {
       expect(() => parseChannelFeedbackSettings({ wait })).toThrow()
     }
+  })
+
+  it('anchors quietSeconds and ackTimeoutSeconds to when the turn actually enters running, not queue or cold-boot wait', async () => {
+    const f = fixture(10, { mode: 'agent', quietSeconds: 5, repeatSeconds: 10, coldStartGraceSeconds: 0 })
+    const ref = event('m1')
+    f.state.inputs.m1 = {
+      recordId: 'm1',
+      sequence: 1,
+      accepted: true,
+      mentionedBot: true,
+      input: { source: { event: ref }, content: [{ type: 'text', text: 'hello' }] },
+    }
+    f.state.jobs.m1 = { id: 'm1', recordId: 'm1', state: 'queued', autoCreate: true }
+    f.reminders.inputReceived('m1', ref)
+    await f.reminders.accepted('m1')
+    await vi.advanceTimersByTimeAsync(20000)
+    expect(f.remind).not.toHaveBeenCalled()
+    expect(f.report).not.toHaveBeenCalled()
+    f.state.jobs.m1 = { id: 'm1', recordId: 'm1', state: 'dispatching', autoCreate: true }
+    f.reminders.jobUpdated('m1')
+    await vi.advanceTimersByTimeAsync(10000)
+    expect(f.remind).not.toHaveBeenCalled()
+    expect(f.report).not.toHaveBeenCalled()
+    f.state.jobs.m1 = { id: 'm1', recordId: 'm1', state: 'running', sessionId: 's', turnId: 't', autoCreate: true }
+    f.reminders.jobUpdated('m1')
+    await vi.advanceTimersByTimeAsync(4999)
+    expect(f.remind).not.toHaveBeenCalled()
+    await vi.advanceTimersByTimeAsync(1)
+    expect(f.remind).toHaveBeenCalledOnce()
+    expect(f.report).not.toHaveBeenCalled()
+    await vi.advanceTimersByTimeAsync(5000)
+    expect(f.report).toHaveBeenCalledWith('CHANNEL_INPUT_ACK_OVERDUE')
+  })
+
+  it('gives default turns 30s quiet delay plus 15s cold-start grace for autoCreate sessions', async () => {
+    const cold = fixture(60, { mode: 'agent' })
+    await cold.add('m1', event('m1'), 's', 't', { autoCreate: true })
+    await vi.advanceTimersByTimeAsync(25800)
+    expect(cold.remind).not.toHaveBeenCalled()
+    await vi.advanceTimersByTimeAsync(19199)
+    expect(cold.remind).not.toHaveBeenCalled()
+    await vi.advanceTimersByTimeAsync(1)
+    expect(cold.remind).toHaveBeenCalledOnce()
+
+    const warm = fixture(60, { mode: 'agent' })
+    await warm.add('m1', event('m1'), 's', 't', { autoCreate: false })
+    await vi.advanceTimersByTimeAsync(29999)
+    expect(warm.remind).not.toHaveBeenCalled()
+    await vi.advanceTimersByTimeAsync(1)
+    expect(warm.remind).toHaveBeenCalledOnce()
+  })
+
+  it('grants a short post-input-ack grace window so chained input-ack && send does not race a reminder', async () => {
+    const f = fixture(60, { mode: 'agent', quietSeconds: 30, repeatSeconds: 60 })
+    await f.add('m1')
+    await vi.advanceTimersByTimeAsync(28000)
+    f.reminders.inputStatus(event('m1'), 's', true)
+    await vi.advanceTimersByTimeAsync(2000)
+    expect(f.remind).not.toHaveBeenCalled()
+    await vi.advanceTimersByTimeAsync(2999)
+    expect(f.remind).not.toHaveBeenCalled()
+    await vi.advanceTimersByTimeAsync(1)
+    expect(f.remind).toHaveBeenCalledOnce()
+  })
+
+  it('defers reminders while an outbound send/ask or terminalDelivery is in flight and cancels on confirmed send', async () => {
+    const f = fixture()
+    await f.add('m1')
+    const endOutbound = f.reminders.beginOutbound(event('m1'), 's', 't')
+    await vi.advanceTimersByTimeAsync(15000)
+    expect(f.remind).not.toHaveBeenCalled()
+    f.sent(event('m1'))
+    endOutbound()
+    await vi.advanceTimersByTimeAsync(20000)
+    expect(f.remind).not.toHaveBeenCalled()
+
+    const f2 = fixture()
+    await f2.add('m2', event('m2'))
+    const endFailed = f2.reminders.beginOutbound(event('m2'), 's', 't')
+    await vi.advanceTimersByTimeAsync(6000)
+    expect(f2.remind).not.toHaveBeenCalled()
+    endFailed()
+    await vi.advanceTimersByTimeAsync(5000)
+    expect(f2.remind).toHaveBeenCalledOnce()
+
+    const f3 = fixture()
+    await f3.add('m3', event('m3'), 's', 't', {
+      terminalDelivery: {
+        inputOperationId: 'm3',
+        sendOperationId: 'send-1',
+        deliveryId: 'd1',
+        callerGeneration: 'g',
+        fingerprint: 'f',
+        target: event('m3'),
+      },
+    })
+    await vi.advanceTimersByTimeAsync(15000)
+    expect(f3.remind).not.toHaveBeenCalled()
+    f3.state.jobs.m3.terminalDelivery.outcome = { state: 'completed' }
+    f3.reminders.jobUpdated('m3')
+    await vi.advanceTimersByTimeAsync(15000)
+    expect(f3.remind).not.toHaveBeenCalled()
+  })
+
+  it('cancels on a confirmed send during the dispatching race and ignores invalid sent timestamps', async () => {
+    const f = fixture()
+    const ref = event('m1')
+    f.state.inputs.m1 = {
+      recordId: 'm1',
+      sequence: 1,
+      accepted: true,
+      mentionedBot: true,
+      input: { source: { event: ref }, content: [{ type: 'text', text: 'hello' }] },
+    }
+    f.state.jobs.m1 = { id: 'm1', recordId: 'm1', state: 'dispatching' }
+    f.reminders.inputReceived('m1', ref)
+    await f.reminders.accepted('m1')
+    f.reminders.trackDelivery('delivery:early', ref, 's', 't')
+    f.sent(ref, 'not-a-timestamp', ref, 's', 't', 'delivery:early')
+    f.sent(ref, new Date().toISOString(), ref, 's', 't', 'delivery:early')
+    f.state.jobs.m1 = { id: 'm1', recordId: 'm1', state: 'running', sessionId: 's', turnId: 't' }
+    f.reminders.jobUpdated('m1')
+    await vi.advanceTimersByTimeAsync(20000)
+    expect(f.remind).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    'reaction',
+    'reply-none',
+    'bind-command',
+    'replying',
+    'external-acp',
+    'runtime-switch-owned',
+    'runtime-switch-pending',
+    'logical-destination-fenced',
+    'newer-steer-queued',
+    'abort-signal',
+  ])('suppresses reminders for edge case %s', async scenario => {
+    const f = fixture()
+    if (scenario === 'reaction') {
+      const ref = { ...event('m1'), eventId: 'reaction:abc' }
+      await f.add('m1', ref)
+    } else if (scenario === 'reply-none') {
+      await f.add('m1', event('m1'), 's', 't', { replyMode: 'none' })
+    } else if (scenario === 'bind-command') {
+      await f.add('m1', event('m1'), 's', 't', { creationReason: 'bind-command' })
+    } else if (scenario === 'replying') {
+      await f.add('m1', event('m1'), 's', 't', { state: 'replying' })
+    } else if (scenario === 'external-acp') {
+      await f.add('m1', event('m1'), 'cx-acp-11111111-1111-4111-8111-111111111111', 't')
+    } else if (scenario === 'runtime-switch-owned') {
+      f.state.runtimeSwitches = { sw1: { recordId: 'm1', sourceBindingId: 'b1', state: 'queued' } }
+      await f.add('m1')
+    } else if (scenario === 'runtime-switch-pending') {
+      f.state.bindings = { b1: { id: 'b1', state: 'active' } }
+      f.state.runtimeSwitches = { sw1: { recordId: 'other', sourceBindingId: 'b1', state: 'dispatching' } }
+      await f.add('m1', event('m1'), 's', 't', { bindingId: 'b1' })
+    } else if (scenario === 'logical-destination-fenced') {
+      f.state.logicalContinuations = {
+        intents: {
+          i1: { state: 'creating', request: { source: { sessionId: 'other' } }, destination: { sessionId: 's' } },
+        },
+      }
+      await f.add('m1')
+    } else if (scenario === 'newer-steer-queued') {
+      await f.add('m1')
+      f.state.inputs.m2 = {
+        recordId: 'm2',
+        sequence: 2,
+        accepted: true,
+        mentionedBot: true,
+        input: { source: { event: event('m2') }, content: [{ type: 'text', text: 'follow-up' }] },
+      }
+      f.state.jobs.m2 = { id: 'm2', recordId: 'm2', state: 'queued', sessionId: 's' }
+    } else if (scenario === 'abort-signal') {
+      await f.add('m1')
+      f.controller.abort()
+    }
+    await vi.advanceTimersByTimeAsync(30000)
+    expect(f.remind).not.toHaveBeenCalled()
+    if (scenario === 'external-acp') expect(f.turn).not.toHaveBeenCalled()
+  })
+
+  it('applies exponential backoff, enforces maxReminders cap while keeping progressToken valid, and prevents overlapping deadlines', async () => {
+    const f = fixture(60, { mode: 'agent', quietSeconds: 5, repeatSeconds: 10, maxReminders: 3 })
+    let releaseTurn!: (value: string) => void
+    f.turn.mockImplementationOnce(() =>
+      new Promise(resolve => {
+        releaseTurn = resolve
+      })
+    )
+    await f.add('m1')
+    await vi.advanceTimersByTimeAsync(5000)
+    // While turnState is still in flight, sync/jobUpdated must not schedule a duplicate reminder.
+    f.reminders.sync()
+    f.reminders.jobUpdated('m1')
+    releaseTurn('active')
+    await vi.advanceTimersByTimeAsync(0)
+    expect(f.remind).toHaveBeenCalledTimes(1)
+    const token = f.remind.mock.calls[0]![0].token
+    // Reminder 2 after 1x repeatSeconds (10s)
+    await vi.advanceTimersByTimeAsync(9999)
+    expect(f.remind).toHaveBeenCalledTimes(1)
+    await vi.advanceTimersByTimeAsync(1)
+    expect(f.remind).toHaveBeenCalledTimes(2)
+    // Reminder 3 after 2x repeatSeconds (20s)
+    await vi.advanceTimersByTimeAsync(19999)
+    expect(f.remind).toHaveBeenCalledTimes(2)
+    await vi.advanceTimersByTimeAsync(1)
+    expect(f.remind).toHaveBeenCalledTimes(3)
+    // Strictly capped at 3 even after long wait, while last progressToken stays valid until confirmed send.
+    await vi.advanceTimersByTimeAsync(300000)
+    expect(f.remind).toHaveBeenCalledTimes(3)
+    expect(() => f.reminders.assertCurrent(token, event('m1'), 's')).not.toThrow()
+    f.sent(event('m1'))
+    expect(() => f.reminders.assertCurrent(token, event('m1'), 's')).toThrow('STALE')
+  })
+
+  it('resets the reminder schedule when a record moves to a new turn', async () => {
+    const f = fixture(60, { mode: 'agent', quietSeconds: 5, repeatSeconds: 10, maxReminders: 3 })
+    await f.add('m1', event('m1'), 's', 't1')
+    await vi.advanceTimersByTimeAsync(4000)
+    f.state.jobs.m1 = { id: 'm1', recordId: 'm1', state: 'running', sessionId: 's', turnId: 't2' }
+    f.reminders.jobUpdated('m1')
+    await vi.advanceTimersByTimeAsync(4999)
+    expect(f.remind).not.toHaveBeenCalled()
+    await vi.advanceTimersByTimeAsync(1)
+    expect(f.remind).toHaveBeenCalledOnce()
+    expect(f.remind.mock.calls[0]![0]).toMatchObject({ turnId: 't2', reminder: 1 })
   })
 })
 it('native reminder targets the existing expected turn and labels its input as a Host notice', async () => {

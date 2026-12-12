@@ -622,17 +622,20 @@ export class ChannelConversationTools {
       }
       if (operation === 'ask' || operation === 'question-cancel') {
         if (!this.consumer) return { status: 'unavailable', code: 'CHANNEL_CONSUMER_UNAVAILABLE' }
-        if (operation === 'ask') {
+        if (operation !== 'ask') return await this.consumer.questions.cancel(input, ref, caller)
+        const finishOutbound = this.consumer.feedback?.beginOutbound?.(source, callerSession, outboundCaller.turnId)
+          ?? (() => {})
+        try {
           this.consumer.trackProgressDelivery(
             questionDeliveryId(caller, ref, text(input.operationId, 128)),
             source,
             callerSession,
             outboundCaller.turnId,
           )
+          return await this.consumer.questions.ask(input, ref, caller, source)
+        } finally {
+          finishOutbound()
         }
-        return operation === 'ask'
-          ? await this.consumer.questions.ask(input, ref, caller, source)
-          : await this.consumer.questions.cancel(input, ref, caller)
       }
       if (operation === 'conversations') {
         if (Object.keys(input).some(key => key !== 'account')) throw new Error('INVALID_REQUEST')
@@ -779,6 +782,9 @@ export class ChannelConversationTools {
         const release = operation === 'receipt' ? () => {} : this.consumer?.claimDeliveryIds(
           Array.from({ length: count }, (_, index) => deliveryIdFor(index)),
         ) ?? (() => {})
+        const finishOutbound = operation === 'receipt'
+          ? () => {}
+          : this.consumer?.feedback?.beginOutbound?.(source, callerSession, outboundCaller.turnId) ?? (() => {})
         try {
           const contents = operation === 'receipt'
             ? undefined
@@ -919,6 +925,7 @@ export class ChannelConversationTools {
             ...(multiple ? { receipts } : { receipt: receipts[0] }),
           }
         } finally {
+          finishOutbound()
           release()
         }
       }

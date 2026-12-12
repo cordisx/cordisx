@@ -15,8 +15,12 @@ describe('Channel proactive reply guidance', () => {
   })
 
   it('preserves opt-in defaults and limits none to the exact eligible turn', () => {
-    expect(channelReplyGuidance(false).join('\n')).toContain('Automatic final-response delivery is disabled')
+    const manualPrompt = channelReplyGuidance(false).join('\n')
+    expect(manualPrompt).toContain('Automatic final-response delivery is disabled')
+    expect(manualPrompt).toContain('Keep your local final assistant response concise and factual')
+    expect(manualPrompt).toContain('rather than repeating the outward user-facing reply verbatim')
     const prompt = channelReplyGuidance(true).join('\n')
+    expect(prompt).not.toContain('Keep your local final assistant response concise and factual')
     expect(prompt).toContain('as a fallback')
     expect(prompt).toContain('A progress message must NOT select none')
     expect(prompt).toContain('For a terminal-intent send the Host reconciles the exact receipt')
