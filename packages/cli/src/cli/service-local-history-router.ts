@@ -19,6 +19,74 @@ import type { CordisXExactProviderAdapter } from '../renderer/platform/platform-
 
 const LARGE_TRANSCRIPT_THRESHOLD_BYTES = 512 * 1024
 const SAFE_RPC_PROJECTION_BYTES = 360 * 1024
+const LIVE_CONNECTION_PROBE_TIMEOUT_MS = 600
+
+export type LiveConnectionState = 'ready' | 'resume-required'
+
+export function createCodexLocalHistoryHooks(input: {
+  readonly isClosed: () => boolean
+  readonly getFleet: () => { providerStatuses(): readonly { providerId: string; state: string }[] } | undefined
+  readonly sessionActions: () => readonly PlatformSessionAction[] | undefined
+  readonly isPairedWorkspace: (providerId: string) => boolean
+  readonly hasBackendInstance: () => boolean
+  readonly readThreadMetadata: (threadId: string) => Promise<unknown>
+}) {
+  return {
+    liveControlActions: (session: {
+      readonly ref: { readonly providerId: string }
+      readonly runtimeId?: string
+      readonly runtime?: string
+    }) => {
+      const fleet = input.getFleet()
+      const actions = input.sessionActions()
+      if (input.isClosed() || !fleet || !actions?.length) return undefined
+      if (session.runtimeId !== 'codex' && session.runtime !== 'codex') return undefined
+      if (input.isPairedWorkspace(session.ref.providerId)) return undefined
+      return fleet.providerStatuses().some(
+          status => status.providerId === session.ref.providerId && status.state === 'ready',
+        )
+        ? actions
+        : undefined
+    },
+    liveConnectionState: (session: CordisXSessionProjection) =>
+      probeCodexLiveConnectionState({
+        session,
+        closed: input.isClosed(),
+        isPairedWorkspace: input.isPairedWorkspace,
+        hasBackendInstance: input.hasBackendInstance,
+        readThreadMetadata: input.readThreadMetadata,
+      }),
+  }
+}
+
+export async function probeCodexLiveConnectionState(input: {
+  readonly session: CordisXSessionProjection
+  readonly closed: boolean
+  readonly isPairedWorkspace: (providerId: string) => boolean
+  readonly hasBackendInstance: () => boolean
+  readonly readThreadMetadata: (threadId: string) => Promise<unknown>
+}): Promise<LiveConnectionState | undefined> {
+  if (input.closed || !input.hasBackendInstance()) return undefined
+  if (input.session.runtimeId !== 'codex' && input.session.runtime !== 'codex') return undefined
+  if (input.isPairedWorkspace(input.session.ref.providerId)) return undefined
+  try {
+    const response = await input.readThreadMetadata(input.session.ref.remoteSessionId)
+    const thread = response && typeof response === 'object' && !Array.isArray(response)
+      ? (response as { thread?: unknown }).thread
+      : undefined
+    if (!thread || typeof thread !== 'object' || Array.isArray(thread)) return undefined
+    const record = thread as { id?: unknown; status?: unknown }
+    if (record.id !== input.session.ref.remoteSessionId) return undefined
+    const status = record.status && typeof record.status === 'object' && !Array.isArray(record.status)
+      ? (record.status as { type?: unknown }).type
+      : undefined
+    if (status === 'notLoaded') return 'resume-required'
+    if (status === 'idle' || status === 'active') return 'ready'
+    return undefined
+  } catch {
+    return undefined
+  }
+}
 
 export function mergeLocalHistoryStatus(
   localHistory: LocalMultiRuntimeHistoryCatalog | undefined,
@@ -130,14 +198,38 @@ function withPreservedControlActions(
   }
 }
 
+async function withLiveConnectionState(
+  result: CordisXPlatformResult<CordisXSessionProjection>,
+  liveConnectionState?: (session: CordisXSessionProjection) => Promise<LiveConnectionState | undefined>,
+  preferredState?: LiveConnectionState,
+): Promise<CordisXPlatformResult<CordisXSessionProjection>> {
+  if (!result.ok || result.value.connectionState !== undefined) return result
+  const probed = preferredState
+    ?? (liveConnectionState
+      ? await Promise.race([
+        liveConnectionState(result.value).catch(() => undefined),
+        new Promise<undefined>(resolve => setTimeout(() => resolve(undefined), LIVE_CONNECTION_PROBE_TIMEOUT_MS)),
+      ])
+      : undefined)
+  if (probed !== 'resume-required') return result
+  return {
+    ok: true,
+    value: {
+      ...result.value,
+      connectionState: 'resume-required',
+    },
+  }
+}
+
 export async function readTaskWithLocalHistoryFallback(input: {
   readonly localHistory: LocalMultiRuntimeHistoryCatalog | undefined
   readonly request: CordisXTaskReadInput
   readonly fleetWarm: boolean
   readonly liveRead?: (request: CordisXTaskReadInput) => Promise<CordisXPlatformResult<CordisXSessionProjection>>
   readonly liveControlActions?: (session: CordisXSessionProjection) => readonly PlatformSessionAction[] | undefined
+  readonly liveConnectionState?: (session: CordisXSessionProjection) => Promise<LiveConnectionState | undefined>
 }): Promise<CordisXPlatformResult<CordisXSessionProjection>> {
-  const { localHistory, request, fleetWarm, liveRead, liveControlActions } = input
+  const { localHistory, request, fleetWarm, liveRead, liveControlActions, liveConnectionState } = input
   if (!localHistory) {
     if (!liveRead) return failure('adapter-unavailable', 'The task provider is unavailable')
     const live = await liveRead(request)
@@ -162,7 +254,14 @@ export async function readTaskWithLocalHistoryFallback(input: {
 
   if (preferDirectRaw) {
     const direct = await localHistory.read(request)
-    if (direct) return await withDefaultExecutionPolicy(withPreservedControlActions(direct, liveControlActions))
+    if (direct) {
+      return await withDefaultExecutionPolicy(
+        await withLiveConnectionState(
+          withPreservedControlActions(direct, liveControlActions),
+          isAcpProvider ? undefined : liveConnectionState,
+        ),
+      )
+    }
     if (!liveRead) return failure('task-not-found', `Session ${request.session.remoteSessionId} was not found`)
   }
 
@@ -196,10 +295,14 @@ export async function readTaskWithLocalHistoryFallback(input: {
     const fallbackRaw = await localHistory.read(request)
     if (fallbackRaw) {
       return await withDefaultExecutionPolicy(
-        withPreservedControlActions(
-          fallbackRaw,
-          liveControlActions,
-          liveResult?.ok ? liveResult.value.supportedControlActions : undefined,
+        await withLiveConnectionState(
+          withPreservedControlActions(
+            fallbackRaw,
+            liveControlActions,
+            liveResult?.ok ? liveResult.value.supportedControlActions : undefined,
+          ),
+          isAcpProvider ? undefined : liveConnectionState,
+          liveResult?.ok ? liveResult.value.connectionState : undefined,
         ),
       )
     }
@@ -217,6 +320,7 @@ export function wrapExactAdapterWithLocalHistory(
   localHistory: LocalMultiRuntimeHistoryCatalog | undefined,
   isFleetWarm: () => boolean,
   liveControlActions?: (session: CordisXSessionProjection) => readonly PlatformSessionAction[] | undefined,
+  liveConnectionState?: (session: CordisXSessionProjection) => Promise<LiveConnectionState | undefined>,
 ): CordisXExactProviderAdapter {
   if (!localHistory) return base
   return {
@@ -228,6 +332,7 @@ export function wrapExactAdapterWithLocalHistory(
         fleetWarm: isFleetWarm(),
         liveRead: req => base.readTask({ session: req.session }),
         ...(liveControlActions ? { liveControlActions } : {}),
+        ...(liveConnectionState ? { liveConnectionState } : {}),
       }),
   }
 }

@@ -1,4 +1,5 @@
 import path from 'node:path'
+import { classifyCodexPreDispatchRpcError } from '../providers/codex-rpc-error-classification.js'
 import { ChatExecutionPreferences } from './chat-execution-preferences.js'
 import { HeadlessWorkMode } from './headless-work-mode.js'
 import { headlessResumeSelection } from './headless-resume-selection.js'
@@ -221,7 +222,8 @@ export async function createHeadlessNativeAuthority(input: {
         return result
       } catch (error) {
         if (captureId) {
-          await (dispatched ? execution.uncertain(captureId) : execution.abandon(captureId)).catch(() =>
+          const preDispatch = classifyCodexPreDispatchRpcError(error)
+          await (dispatched && !preDispatch ? execution.uncertain(captureId) : execution.abandon(captureId)).catch(() =>
             input.report('EXECUTION_PERSISTENCE_FAILED')
           )
         }

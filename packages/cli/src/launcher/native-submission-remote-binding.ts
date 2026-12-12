@@ -67,3 +67,62 @@ export function boundRemoteIdentity(
   }
   return { model: binding.selection.model, generation }
 }
+
+/** Replace a thread's retired remote lease only when the exact prior binding is still current. */
+export async function rebindRemoteBinding(
+  bindings: Map<string, ActiveBinding>,
+  input: Readonly<{
+    threadId: string
+    providerId: string
+    model: string
+    expectedGeneration: string
+    credential: SubmissionLease
+  }>,
+  disposed: () => boolean,
+  source: ((providerId: string) => string | undefined) | undefined,
+  replaceBinding: (binding: ActiveBinding) => Promise<void>,
+): Promise<Readonly<{ model: string; generation: string }> | undefined> {
+  const fingerprint = input.credential.serviceFingerprint
+  if (
+    disposed() || source?.(input.providerId) !== 'remote' || !fingerprint || !/^[0-9a-f]{64}$/u.test(fingerprint)
+    || input.credential.current?.() === false
+  ) return undefined
+  const prior = boundRemoteIdentity(bindings, input.threadId, input.providerId, disposed(), source)
+  if (!prior || prior.model !== input.model || prior.generation !== input.expectedGeneration) return undefined
+  await replaceBinding({
+    threadId: input.threadId,
+    selection: { providerId: input.providerId, model: input.model },
+    serviceGeneration: input.credential.serviceGeneration,
+    credential: input.credential,
+  })
+  return boundRemoteIdentity(bindings, input.threadId, input.providerId, disposed(), source)
+}
+
+export function remoteBindingAccessors(
+  bindings: Map<string, ActiveBinding>,
+  disposed: () => boolean,
+  source: ((providerId: string) => string | undefined) | undefined,
+  replaceBinding: (binding: ActiveBinding) => Promise<void>,
+) {
+  return {
+    boundRemoteIdentity: (threadId: string, providerId: string) =>
+      boundRemoteIdentity(bindings, threadId, providerId, disposed(), source),
+    borrowRemoteQueueLease: (input: Readonly<{ threadId: string; providerId: string; model: string }>) =>
+      borrowRemoteQueueBinding(bindings, input, disposed, source),
+    rebindRemoteLease: (
+      input: Readonly<{
+        threadId: string
+        providerId: string
+        model: string
+        expectedGeneration: string
+        credential: SubmissionLease
+      }>,
+    ) => rebindRemoteBinding(bindings, input, disposed, source, replaceBinding),
+    async validateRemoteBinding(
+      input: Readonly<{ threadId: string; providerId: string; model: string; serviceFingerprint: string }>,
+    ) {
+      const lease = borrowRemoteQueueBinding(bindings, input, disposed, source)
+      return !!lease && lease.serviceFingerprint === input.serviceFingerprint && await lease.validate()
+    },
+  }
+}
