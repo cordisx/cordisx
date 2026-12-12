@@ -116,9 +116,11 @@ export function queueLocalSubmission(plan: QueuePlan): void {
       if(__cxAdmission===void 0)return __cxQueueRequest;
       if(!['queue','steer'].includes(__cxKind))throw new Error('Queue kind unavailable');
       if(typeof globalThis.__cordisxNativeQueueBind!=='function')throw new Error('Queue admission unavailable');
+      const __cxPrompt=__cxMessage?.context?.prompt;
+      const __cxDirect=__cxPrompt===''&&__cxMessage?.context?.turnTrigger==='response_text_annotation'&&__cxMessage?.context?.preserveComposerDraft===true;
       const __cxTicket=await globalThis.__cordisxNativeQueueBind({
         threadId:__cxQueueRequest.conversationId,queueId:__cxMessage.id,
-        text:__cxMessage.text,context:__cxMessage.context,metadata:__cxMessage.responsesapiClientMetadata,admission:__cxAdmission,
+        text:typeof __cxPrompt==='string'&&!__cxDirect?__cxPrompt:__cxMessage.text,context:__cxMessage.context,metadata:__cxMessage.responsesapiClientMetadata,admission:__cxAdmission,
         cwd:__cxMessage.cwd,options:__cxQueueRequest.options,submissionOptions:__cxMessage.submissionOptions
       });
       if(typeof __cxTicket!=='string'||__cxTicket.length<16||__cxTicket.length>256||/[\\0\\r\\n]/u.test(__cxTicket))

@@ -528,3 +528,65 @@ it('lets the client reconcile a stopped thread before the final idle admission c
     dom.window.close()
   }
 })
+
+it('uses context.prompt when promoting or retrying a Desktop 26.1209+ markdown row whose display text differs', async () => {
+  const dom = new JSDOM('<main></main>')
+  let activity: 'active' | 'idle' = 'active'
+  const submit = vi.fn(async (descriptor: { explicitAction: unknown }) => ({
+    allow: true as const,
+    queueAdmission: 'markdown-admission-token',
+    queueKind: descriptor.explicitAction === 'steer' ? 'steer' as const : 'queue' as const,
+  }))
+  const bind = vi.fn(async () => 'markdown-ticket')
+  const detach = registerNativeComposerSubmission({
+    snapshot: () => ({
+      scope: { targetId: 't', rendererGeneration: 'r', navigationGeneration: 0, composerId: 'c', threadId: 'thread' },
+      idle: activity === 'idle',
+    }),
+    composer: () => dom.window.document.querySelector('main'),
+    submit,
+    bindQueue: bind,
+    retryActivity: async () => activity,
+    serviceTier: () => undefined,
+  })
+  try {
+    const page = globalThis as any
+    const displayText = 'check fix_queue_admit'
+    const wirePrompt = 'check fix\\_queue\\_admit'
+    await page.__cordisxNativeQueuePromote({
+      conversationId: 'thread',
+      queueModeOverride: 'send-now',
+      options: {},
+      message: {
+        id: 'row-promote',
+        text: displayText,
+        context: { prompt: wirePrompt, requiresLocalPreparation: true },
+        responsesapiClientMetadata: { source: 'codex', 'cordisx.queue_intent': 'old-ticket' },
+      },
+    }, 'steer')
+    expect(submit).toHaveBeenLastCalledWith(expect.objectContaining({ queueText: wirePrompt }))
+    expect(bind).toHaveBeenLastCalledWith(expect.objectContaining({ text: wirePrompt }), expect.any(Function))
+
+    activity = 'idle'
+    await page.__cordisxNativeQueueRetry(
+      {
+        conversationId: 'thread',
+        queueModeOverride: 'send-now',
+        options: {},
+        message: {
+          id: 'row-retry',
+          text: displayText,
+          context: { prompt: wirePrompt },
+        },
+      },
+      'start',
+      'thread',
+      'row-retry',
+    )
+    expect(submit).toHaveBeenLastCalledWith(expect.objectContaining({ queueText: wirePrompt }))
+    expect(bind).toHaveBeenLastCalledWith(expect.objectContaining({ text: wirePrompt }), expect.any(Function))
+  } finally {
+    detach()
+    dom.window.close()
+  }
+})

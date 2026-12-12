@@ -1,5 +1,8 @@
 import { runInNewContext } from 'node:vm'
 import { describe, expect, it, vi } from 'vitest'
+import { inspectNativeQueueWire } from '../packages/cli/assets/launcher/native-queue-wire.mjs'
+import { prepareNativeQueueBinding } from '../packages/cli/src/renderer/native-queue-bind-prepare.js'
+import { nativeQueuePayloadDigest, nativeQueueTextDigest } from '../packages/cli/src/renderer/native-queue-payload.js'
 import { analyzeNativeSubmissionTransforms } from '../packages/codex-adapter/src/native-submission-structure.js'
 import { resources } from './fixtures/native-submission-structure.js'
 
@@ -436,5 +439,138 @@ describe('native local queue carrier', () => {
     expect(request.message.context).not.toHaveProperty('__cordisxQueueAdmission')
     expect(request.message.context).not.toHaveProperty('requiresLocalPreparation')
     expect(request.message.responsesapiClientMetadata['cordisx.queue_intent']).toBe('issued-steer-ticket-123456')
+  })
+
+  it('binds Desktop 26.1209+ markdown-serialized prompt across submit-guard, queue-bind, and wire steer', async () => {
+    const desktopMarkdownQueueResource = {
+      url: 'app://-/assets/prepared-markdown-queue.js',
+      source: `
+        async function enqueue(manager,thread,context,displayText,newId) {
+          const prepared={id:newId(),text:displayText,context,
+            responsesapiClientMetadata:{source:'codex',client_type:'desktop_app'},threadAccess:'local',createdAt:1};
+          return await ((fn)=>fn(context))(async next=>manager.sendMessage({
+            conversationId:thread,message:{...prepared,requiresExistingOwner:false,text:prepared.text,context:{...next}},
+            acceptLocally:false,options:{}
+          }));
+        }
+        globalThis.enqueue=enqueue;
+      `,
+    }
+    const source = [...resources(), desktopMarkdownQueueResource]
+    const plainDisplay = 'check [Aiden] fix_queue_admit `code`'
+    const wireMarkdown = 'check \\[Aiden\\] fix\\_queue\\_admit `code`'
+    const doc = { type: 'doc' }
+    const metadata = { source: 'codex', client_type: 'desktop_app' }
+    const submitHook = vi.fn(async () => ({
+      allow: true,
+      queueAdmission: 'temporary-admission-123',
+      queueKind: 'steer',
+    }))
+    const ticket = 'a'.repeat(43)
+    const bind = vi.fn(async (input: any) => {
+      const bound = await prepareNativeQueueBinding(input)
+      expect(bound).toBeDefined()
+      return ticket
+    })
+    const world: Record<string, any> = {
+      updateModel: async () => true,
+      __cordisxNativeSubmitHook: submitHook,
+      __cordisxNativeQueueBind: bind,
+    }
+    for (const transform of analyzeNativeSubmissionTransforms(source).transforms) {
+      runInNewContext(transform.transform(source.find(item => item.url === transform.url)!.source).source, world)
+    }
+    const getText = vi.fn((document?: unknown, opts?: { preserveLiteralMarkdown?: boolean; format?: string }) =>
+      document === doc && opts?.preserveLiteralMarkdown === true && opts?.format === 'markdown'
+        ? wireMarkdown
+        : plainDisplay
+    )
+    const context = await world.submit({
+      clearStopTurnConfirmation: () => undefined,
+      composerController: {
+        persistedTextFormat: 'markdown',
+        dictation: { document: doc },
+        getText,
+      },
+      submitTarget: { type: 'local' },
+      isResponseInProgress: true,
+      conversationId: 'thread',
+      followUp: { type: 'local', localConversationId: 'thread' },
+      defaultFollowUpSubmitAction: 'steer',
+      options: { input: wireMarkdown, followUpSubmitAction: 'steer' },
+    })
+    expect(submitHook).toHaveBeenCalledWith(expect.objectContaining({ queueText: wireMarkdown }))
+    expect(getText).toHaveBeenCalledWith(doc, { preserveLiteralMarkdown: true, format: 'markdown' })
+
+    const steerContext = {
+      prompt: wireMarkdown,
+      __cordisxQueueAdmission: context.__cordisxQueueAdmission,
+      __cordisxQueueKind: context.__cordisxQueueKind,
+      turnTrigger: 'composer',
+      inSpace: false,
+      usedDictation: false,
+    }
+    const send = vi.fn(async (request: any) => request)
+    const result = await world.enqueue(
+      { sendMessage: send },
+      'thread',
+      steerContext,
+      plainDisplay,
+      () => 'markdown-steer-row',
+    )
+    expect(result.message.text).toBe(plainDisplay)
+    expect(result.message.context.prompt).toBe(wireMarkdown)
+    expect(result.message.responsesapiClientMetadata['cordisx.queue_intent']).toBe(ticket)
+    expect(bind).toHaveBeenCalledWith(expect.objectContaining({ text: wireMarkdown }))
+
+    const stage1TextDigest = await nativeQueueTextDigest(submitHook.mock.calls[0]![0].queueText)
+    const stage1PayloadDigest = await nativeQueuePayloadDigest(
+      submitHook.mock.calls[0]![0].queueText,
+      { prompt: submitHook.mock.calls[0]![0].queueText },
+      metadata,
+    )
+    const stage2Binding = await prepareNativeQueueBinding(bind.mock.calls[0]![0])
+    const stage3Wire = inspectNativeQueueWire({
+      id: 1,
+      method: 'turn/steer',
+      params: {
+        threadId: 'thread',
+        clientUserMessageId: 'markdown-steer-row',
+        expectedTurnId: 'turn-1',
+        input: [{ type: 'text', text: wireMarkdown, text_elements: [] }],
+        responsesapiClientMetadata: { ...metadata, 'cordisx.queue_intent': ticket },
+      },
+    })
+    expect(stage2Binding?.textDigest).toBe(stage1TextDigest)
+    expect(stage2Binding?.payloadDigest).toBe(stage1PayloadDigest)
+    expect(stage3Wire.payloadDigest).toBe(stage2Binding?.payloadDigest)
+    expect(stage3Wire.contextDigest).toBe(stage2Binding?.contextDigest)
+
+    // Direct response annotations still bind row.text when context.prompt is empty.
+    bind.mockClear()
+    const directContext = {
+      prompt: '',
+      __cordisxQueueAdmission: 'temporary-admission-123',
+      __cordisxQueueKind: 'steer',
+      turnTrigger: 'response_text_annotation',
+      preserveComposerDraft: true,
+    }
+    bind.mockResolvedValueOnce(ticket)
+    await world.enqueue({ sendMessage: send }, 'thread', directContext, 'my comment', () => 'direct-row')
+    expect(bind).toHaveBeenCalledWith(expect.objectContaining({ text: 'my comment' }))
+
+    // Plain-text mode continues calling composerController.getText() with no arguments.
+    const plainGetText = vi.fn(() => 'plain text')
+    await world.submit({
+      clearStopTurnConfirmation: () => undefined,
+      composerController: { persistedTextFormat: 'plain', dictation: { document: doc }, getText: plainGetText },
+      submitTarget: { type: 'local' },
+      isResponseInProgress: true,
+      conversationId: 'thread',
+      followUp: { type: 'local', localConversationId: 'thread' },
+      defaultFollowUpSubmitAction: 'steer',
+      options: { input: 'plain text', followUpSubmitAction: 'steer' },
+    })
+    expect(plainGetText).toHaveBeenCalledWith()
   })
 })
