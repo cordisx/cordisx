@@ -18,12 +18,23 @@ export interface CordisXWorkspaceSkillEntry {
   readonly name: string
   readonly description?: string
   readonly scope: 'workspace' | 'user'
-  readonly sourceDir: '.agents' | '.codex' | '.claude' | '.claude-code' | string
+  readonly sourceDir:
+    | '.agents'
+    | '.codex'
+    | '.claude'
+    | '.claude-code'
+    | '.gemini/antigravity'
+    | '.gemini/config'
+    | '.agent'
+    | '.aiden'
+    | '.dsh'
+    | string
   readonly relativePath: string
 }
 
 export interface CordisXWorkspaceSkillsRequest {
   readonly workspacePath?: string
+  readonly runtimeId?: string
   readonly query?: string
   readonly limit?: number
 }
@@ -287,6 +298,12 @@ export function installIndependentAttachmentBindings(input: {
         return { ok: false, error: 'Workspace path must be a string', code: 'invalid-workspace-path' }
       }
       bodyPayload.workspacePath = request.workspacePath
+    }
+    if (request?.runtimeId !== undefined) {
+      if (typeof request.runtimeId !== 'string') {
+        return { ok: false, error: 'Runtime id must be a string', code: 'invalid-runtime-id' }
+      }
+      bodyPayload.runtimeId = request.runtimeId
     }
     if (request?.query !== undefined) {
       if (typeof request.query !== 'string') {
