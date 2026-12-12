@@ -52,6 +52,10 @@ const IMMEDIATE_LIFECYCLE_METHODS = new Set([
   'mcpServer/elicitation/request',
   'approval/resolved',
   'serverRequest/resolved',
+  'thread/started',
+  'thread/archived',
+  'thread/unarchived',
+  'thread/name/updated',
   'thread/closed',
   'thread/deleted',
 ])

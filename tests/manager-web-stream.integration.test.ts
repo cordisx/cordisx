@@ -386,6 +386,28 @@ describe('Manager Web /api/renderer/stream WebSocket integration', () => {
     expect(st1).toMatchObject({ type: 'event', event: { kind: 'session-status', status: 'running' } })
     expect(st2).toMatchObject({ type: 'event', event: { kind: 'session-status', status: 'idle' } })
 
+    // Pushed catalog change events (e.g. new Channel/Feishu session) stream immediately on status subscription.
+    hub.publish({
+      kind: 'sessions-changed',
+      providerId: 'openai',
+      sessionId: 'thr_new_feishu',
+      reason: 'created',
+      title: 'Feishu Live Thread',
+      updatedAt: Date.now(),
+    })
+    const st3 = await conn.nextMessage(m => m.type === 'event' && m.subscriptionId === 'sub-status' && m.seq === 3)
+    expect(st3).toMatchObject({
+      type: 'event',
+      seq: 3,
+      event: {
+        kind: 'sessions-changed',
+        providerId: 'openai',
+        sessionId: 'thr_new_feishu',
+        reason: 'created',
+        title: 'Feishu Live Thread',
+      },
+    })
+
     // Ring buffer (size 2) holds seq [2, 3]. Subscribing with lastSeq=1 replays [2, 3] cleanly.
     conn.ws.send(JSON.stringify({
       type: 'subscribe',

@@ -1,5 +1,10 @@
 import { describe, expect, it, vi } from 'vitest'
 import type { ControlPlaneTaskEventEnvelopeV1 } from '../packages/cli/src/control-plane/contracts.js'
+import {
+  notifyTaskControlCatalogChange,
+  notifyTaskCreatedCatalogChange,
+} from '../packages/cli/src/cli/service-codex-realtime.js'
+import { channelExternalRealtimeHooks } from '../packages/cli/src/launcher/channel-native-sessions-input.js'
 import { type BufferedTaskStreamEvent, SessionRealtimeHub } from '../packages/cli/src/launcher/session-realtime-hub.js'
 
 describe('SessionRealtimeHub', () => {
@@ -282,5 +287,161 @@ describe('SessionRealtimeHub', () => {
     })
     expect(healthy).toHaveBeenCalledOnce()
     hub.close()
+  })
+
+  it('emits coalesced sessions-changed catalog events on thread lifecycle, new sessions, and task mutations', () => {
+    vi.useFakeTimers()
+    try {
+      let now = 1_700_000_000_000
+      const hub = new SessionRealtimeHub({ catalogCoalesceMs: 150, now: () => ++now })
+      const statusEvents: BufferedTaskStreamEvent[] = []
+      const sub = hub.subscribeStatus(entry => statusEvents.push(entry))
+
+      // Burst of thread/started + thread/name/updated for same session coalesces into one event
+      // preserving the higher-priority 'created' reason and latest title.
+      hub.ingestCodexNotification('thread/started', {
+        thread: { id: 'thr_feishu_1', name: 'Initial Feishu Chat', modelProvider: 'openai' },
+      })
+      hub.ingestCodexNotification('thread/name/updated', {
+        threadId: 'thr_feishu_1',
+        threadName: 'Feishu: Project Sync',
+      })
+      expect(statusEvents).toHaveLength(0)
+
+      vi.advanceTimersByTime(150)
+      expect(statusEvents).toHaveLength(1)
+      expect(statusEvents[0]!.event).toMatchObject({
+        kind: 'sessions-changed',
+        providerId: 'openai',
+        sessionId: 'thr_feishu_1',
+        reason: 'created',
+        title: 'Feishu: Project Sync',
+      })
+
+      // Subsequent rename, archive, unarchive, and delete notifications emit distinct catalog reasons.
+      statusEvents.length = 0
+      hub.ingestCodexNotification('thread/name/updated', { threadId: 'thr_feishu_1', name: 'Renamed Thread' })
+      vi.advanceTimersByTime(150)
+      expect(statusEvents[0]!.event).toMatchObject({
+        kind: 'sessions-changed',
+        sessionId: 'thr_feishu_1',
+        reason: 'updated',
+        title: 'Renamed Thread',
+      })
+
+      statusEvents.length = 0
+      hub.ingestCodexNotification('thread/archived', { threadId: 'thr_feishu_1' })
+      vi.advanceTimersByTime(150)
+      expect(statusEvents[0]!.event).toMatchObject({
+        kind: 'sessions-changed',
+        sessionId: 'thr_feishu_1',
+        reason: 'archived',
+      })
+
+      statusEvents.length = 0
+      hub.ingestCodexNotification('thread/unarchived', { threadId: 'thr_feishu_1' })
+      vi.advanceTimersByTime(150)
+      expect(statusEvents[0]!.event).toMatchObject({
+        kind: 'sessions-changed',
+        sessionId: 'thr_feishu_1',
+        reason: 'updated',
+      })
+
+      statusEvents.length = 0
+      hub.ingestCodexNotification('thread/deleted', { threadId: 'thr_feishu_1' })
+      vi.advanceTimersByTime(150)
+      expect(statusEvents[0]!.event).toMatchObject({
+        kind: 'sessions-changed',
+        sessionId: 'thr_feishu_1',
+        reason: 'deleted',
+      })
+
+      // Brand-new session discovered via ACP ingestTurnStatus or tasks.create / tasks.control.
+      statusEvents.length = 0
+      hub.ingestTurnStatus('claude-code-local', 'cc_new_1', 'turn_1', 'running')
+      expect(statusEvents.map(e => e.event)).toEqual([
+        expect.objectContaining({
+          kind: 'session-status',
+          providerId: 'claude-code-local',
+          sessionId: 'cc_new_1',
+          status: 'running',
+        }),
+      ])
+      vi.advanceTimersByTime(150)
+      expect(statusEvents[1]!.event).toMatchObject({
+        kind: 'sessions-changed',
+        providerId: 'claude-code-local',
+        sessionId: 'cc_new_1',
+        reason: 'created',
+      })
+
+      // Platform tasks.create and tasks.control helpers
+      statusEvents.length = 0
+      notifyTaskCreatedCatalogChange(hub, {
+        contract: 'cordisx.platform-session/v1',
+        schemaVersion: 1,
+        ref: { providerId: 'openai', remoteSessionId: 'thr_created_web' },
+        hostId: 'local',
+        model: { providerId: 'openai', modelId: 'gpt-5-codex' },
+        cwd: '/workspace',
+        title: 'New Web Session',
+        state: 'active',
+      })
+      notifyTaskControlCatalogChange(
+        hub,
+        { session: { providerId: 'openai', remoteSessionId: 'thr_archived_web' }, action: 'archive' },
+        { action: 'archive', session: { providerId: 'openai', remoteSessionId: 'thr_archived_web' } },
+      )
+      vi.advanceTimersByTime(150)
+      expect(statusEvents.map(e => e.event)).toEqual([
+        expect.objectContaining({
+          kind: 'sessions-changed',
+          providerId: 'openai',
+          sessionId: 'thr_created_web',
+          reason: 'created',
+          title: 'New Web Session',
+        }),
+        expect.objectContaining({
+          kind: 'sessions-changed',
+          providerId: 'openai',
+          sessionId: 'thr_archived_web',
+          reason: 'archived',
+        }),
+      ])
+
+      // Channel external ACP session hooks forward dispatch/complete into SessionRealtimeHub.
+      statusEvents.length = 0
+      const observed = vi.fn()
+      const fakeStore = {
+        snapshot: () => ({
+          externalSessions: {
+            ext_feishu_1: { providerId: 'acp-agy-local' },
+          },
+        }),
+      } as unknown as Parameters<typeof channelExternalRealtimeHooks>[0]
+      const hooks = channelExternalRealtimeHooks(fakeStore, hub, observed)
+      hooks.onDispatch('op_1', 'ext_feishu_1', 'turn_1')
+      expect(observed).toHaveBeenCalledWith('op_1', 'ext_feishu_1', 'turn_1')
+      vi.advanceTimersByTime(150)
+      expect(statusEvents.map(e => e.event)).toEqual([
+        expect.objectContaining({
+          kind: 'session-status',
+          providerId: 'acp-agy-local',
+          sessionId: 'ext_feishu_1',
+          status: 'running',
+        }),
+        expect.objectContaining({
+          kind: 'sessions-changed',
+          providerId: 'acp-agy-local',
+          sessionId: 'ext_feishu_1',
+          reason: 'created',
+        }),
+      ])
+
+      sub.unsubscribe()
+      hub.close()
+    } finally {
+      vi.useRealTimers()
+    }
   })
 })

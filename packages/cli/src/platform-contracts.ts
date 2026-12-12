@@ -543,6 +543,7 @@ export type {
   CordisXStreamClientMessage,
   CordisXStreamServerMessage,
   CordisXStreamSubscribeAuth,
+  CordisXTaskStreamCatalogChangeReason,
   CordisXTaskStreamDeltaChannel,
   CordisXTaskStreamEvent,
   CordisXTaskStreamItemStatus,

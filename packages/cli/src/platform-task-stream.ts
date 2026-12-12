@@ -13,6 +13,7 @@ export type CordisXTaskStreamTurnStatus =
   | 'failed'
   | 'awaiting-approval'
 export type CordisXTaskStreamSessionStatus = 'running' | 'idle' | 'awaiting-approval' | 'error'
+export type CordisXTaskStreamCatalogChangeReason = 'created' | 'updated' | 'archived' | 'deleted' | 'status'
 export type CordisXTaskStreamResyncReason = 'gap' | 'reconnected' | 'snapshot-refresh'
 
 export interface CordisXTaskStreamTarget {
@@ -64,6 +65,14 @@ export type CordisXTaskStreamEvent =
     readonly providerId: string
     readonly status: CordisXTaskStreamSessionStatus
     readonly updatedAt: number
+  }
+  | {
+    readonly kind: 'sessions-changed'
+    readonly sessionId: string
+    readonly providerId: string
+    readonly reason: CordisXTaskStreamCatalogChangeReason
+    readonly updatedAt: number
+    readonly title?: string
   }
   | {
     readonly kind: 'resync'
