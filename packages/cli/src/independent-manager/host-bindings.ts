@@ -202,6 +202,9 @@ export function installIndependentHostBindings(input: {
       const retryBusyRead = channel === 'managed-service-ui'
           && ['snapshot', 'readCatalog', 'readAccounts'].includes(String(operation))
         || channel === 'owner-document' && operation === 'load'
+        || channel === 'platform-tasks'
+          && (operation === undefined
+            || ['list', 'models', 'read', 'runtime-targets'].includes(String(operation)))
       const request: Pending = {
         channel,
         requestId: id,
@@ -282,6 +285,7 @@ export function installIndependentHostBindings(input: {
         request.dispatched = true
         const retryDeadline = Date.now() + MAX_BUSY_READ_WAIT_MS
         let observationDelay = 75
+        let busyReadDelay = 100
         for (;;) {
           const response = await input.window.fetch('/api/renderer/binding', {
             method: 'POST',
@@ -307,8 +311,12 @@ export function installIndependentHostBindings(input: {
           if (retryBusyRead && response.status === 503 && Date.now() < retryDeadline) {
             const value = await response.clone().json().catch(() => undefined) as { error?: unknown } | undefined
             if (value && Object.keys(value).length === 1 && value.error === 'RENDERER_BINDING_UNAVAILABLE') {
-              await yieldObservation(controller.signal)
-              continue
+              const remaining = retryDeadline - Date.now()
+              if (remaining > 0) {
+                await yieldObservation(controller.signal, Math.min(busyReadDelay, remaining))
+                busyReadDelay = Math.min(busyReadDelay * 2, 500)
+                continue
+              }
             }
           }
           // During an owner handoff, a document read may instead receive the

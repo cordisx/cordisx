@@ -12,6 +12,7 @@ import {
   type LocalMultiRuntimeHistoryCatalog,
   paginateInMemoryTurns,
 } from '../local-history/index.js'
+import type { PlatformSessionAction } from '../platform-session-actions.js'
 import { failure } from '../providers/fleet-results.js'
 import { readRuntimeDefaultExecutionPolicy } from '../providers/runtime-default-execution-policy.js'
 import type { CordisXExactProviderAdapter } from '../renderer/platform/platform-service.js'
@@ -112,13 +113,31 @@ function applyLivePaginationAndTimelineIndex(
   }
 }
 
+function withPreservedControlActions(
+  result: CordisXPlatformResult<CordisXSessionProjection>,
+  liveControlActions?: (session: CordisXSessionProjection) => readonly PlatformSessionAction[] | undefined,
+  preferredActions?: readonly PlatformSessionAction[],
+): CordisXPlatformResult<CordisXSessionProjection> {
+  if (!result.ok || result.value.supportedControlActions?.length) return result
+  const actions = preferredActions?.length ? preferredActions : liveControlActions?.(result.value)
+  if (!actions?.length) return result
+  return {
+    ok: true,
+    value: {
+      ...result.value,
+      supportedControlActions: [...actions],
+    },
+  }
+}
+
 export async function readTaskWithLocalHistoryFallback(input: {
   readonly localHistory: LocalMultiRuntimeHistoryCatalog | undefined
   readonly request: CordisXTaskReadInput
   readonly fleetWarm: boolean
   readonly liveRead?: (request: CordisXTaskReadInput) => Promise<CordisXPlatformResult<CordisXSessionProjection>>
+  readonly liveControlActions?: (session: CordisXSessionProjection) => readonly PlatformSessionAction[] | undefined
 }): Promise<CordisXPlatformResult<CordisXSessionProjection>> {
-  const { localHistory, request, fleetWarm, liveRead } = input
+  const { localHistory, request, fleetWarm, liveRead, liveControlActions } = input
   if (!localHistory) {
     if (!liveRead) return failure('adapter-unavailable', 'The task provider is unavailable')
     const live = await liveRead(request)
@@ -143,7 +162,7 @@ export async function readTaskWithLocalHistoryFallback(input: {
 
   if (preferDirectRaw) {
     const direct = await localHistory.read(request)
-    if (direct) return await withDefaultExecutionPolicy(direct)
+    if (direct) return await withDefaultExecutionPolicy(withPreservedControlActions(direct, liveControlActions))
     if (!liveRead) return failure('task-not-found', `Session ${request.session.remoteSessionId} was not found`)
   }
 
@@ -175,13 +194,21 @@ export async function readTaskWithLocalHistoryFallback(input: {
     }
 
     const fallbackRaw = await localHistory.read(request)
-    if (fallbackRaw) return await withDefaultExecutionPolicy(fallbackRaw)
+    if (fallbackRaw) {
+      return await withDefaultExecutionPolicy(
+        withPreservedControlActions(
+          fallbackRaw,
+          liveControlActions,
+          liveResult?.ok ? liveResult.value.supportedControlActions : undefined,
+        ),
+      )
+    }
     if (liveResult) return await withDefaultExecutionPolicy(liveResult)
   }
 
   const fallback = await localHistory.read(request)
   return fallback
-    ? await withDefaultExecutionPolicy(fallback)
+    ? await withDefaultExecutionPolicy(withPreservedControlActions(fallback, liveControlActions))
     : failure('task-not-found', `Session ${request.session.remoteSessionId} was not found`)
 }
 
@@ -189,6 +216,7 @@ export function wrapExactAdapterWithLocalHistory(
   base: CordisXExactProviderAdapter,
   localHistory: LocalMultiRuntimeHistoryCatalog | undefined,
   isFleetWarm: () => boolean,
+  liveControlActions?: (session: CordisXSessionProjection) => readonly PlatformSessionAction[] | undefined,
 ): CordisXExactProviderAdapter {
   if (!localHistory) return base
   return {
@@ -199,6 +227,7 @@ export function wrapExactAdapterWithLocalHistory(
         request: value,
         fleetWarm: isFleetWarm(),
         liveRead: req => base.readTask({ session: req.session }),
+        ...(liveControlActions ? { liveControlActions } : {}),
       }),
   }
 }
