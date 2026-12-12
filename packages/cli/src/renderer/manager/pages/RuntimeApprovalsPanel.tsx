@@ -4,6 +4,7 @@ import type { ManagerModel } from '../../manager.js'
 import type { RuntimeApprovalAction } from '../../../runtime-approval-proof.js'
 import type { ChannelManagerActionResult } from '../../../launcher/channel-manager-api.js'
 import { registerRuntimeApprovalButton, registerRuntimeApprovalPanel } from '../../runtime-approval-review.js'
+import { HostIcon } from '../../host-ui/HostIcon.js'
 
 type Item = NonNullable<ChannelManagerActionResult['runtimeApprovals']>[number]
 type Answer = Extract<RuntimeApprovalAction, { kind: 'answer' }>
@@ -121,56 +122,88 @@ export function RuntimeApprovalsPanel(
     acceptForSession: zh ? '本会话批准' : 'Allow for session',
     decline: zh ? '拒绝' : 'Deny',
   }
+  const pendingCount = items.filter(item => item.state === 'pending').length
   return (
-    <section ref={root} data-runtime-approvals-panel="true">
-      <h2>{zh ? '运行时审批' : 'Runtime approvals'}</h2>
-      {unavailable && <p role="status">{zh ? '暂时无法连接核心服务。' : 'The service is temporarily unavailable.'}</p>}
-      {!unavailable && items.length === 0 && <p>{zh ? '暂无审批请求。' : 'No approval requests.'}</p>}
-      {message && <p role="status">{message}</p>}
-      {items.map(item => (
-        <article key={item.id}>
-          <p>
-            <strong>{item.summary}</strong>
-          </p>
-          <p>{item.reason}</p>
-          <p>
-            {zh ? '任务' : 'Task'}: {item.threadId} · {labels[item.state]}
-            {item.source
-              ? ` · ${
-                item.state === 'unknown' ? zh ? '尝试来源' : 'Attempted from' : zh ? '来源' : 'Source'
-              }: ${item.source}`
-              : ''}
-            {item.decision ? ` · ${decisions[item.decision]}` : ''}
-          </p>
-          {handle && item.state === 'pending' && (
-            <div className="cxf-form-action-buttons">
-              <DecisionButton
-                handle={handle}
-                action={{ kind: 'answer', id: item.id, threadId: item.threadId, decision: 'accept' }}
-                disabled={busy || unavailable}
-                label={zh ? '批准一次' : 'Allow once'}
-                decide={(action, event) => void decide(action, event)}
-              />
-              {item.sessionApproval && (
-                <DecisionButton
-                  handle={handle}
-                  action={{ kind: 'answer', id: item.id, threadId: item.threadId, decision: 'acceptForSession' }}
-                  disabled={busy || unavailable}
-                  label={zh ? '本会话批准' : 'Allow for session'}
-                  decide={(action, event) => void decide(action, event)}
-                />
+    <section ref={root} className="cxce-section cxce-approvals" data-runtime-approvals-panel="true">
+      <header className="cxce-section-header">
+        <div className="cxce-section-title-group">
+          <span className="cxce-section-icon" aria-hidden="true">
+            <HostIcon token="control.check" size={14} />
+          </span>
+          <h2>{zh ? '运行时审批' : 'Runtime approvals'}</h2>
+        </div>
+        {pendingCount > 0
+          ? (
+            <span className="cxce-section-badge">
+              {zh ? `${pendingCount} 项待处理` : `${pendingCount} pending`}
+            </span>
+          )
+          : null}
+      </header>
+      {unavailable && (
+        <p className="cxce-inline-notice" data-tone="warning" role="status">
+          <HostIcon token="status.warning" size={15} />
+          <span>{zh ? '暂时无法连接核心服务。' : 'The service is temporarily unavailable.'}</span>
+        </p>
+      )}
+      {!unavailable && items.length === 0 && (
+        <div className="cxce-empty-card" data-runtime-approvals-empty="true">
+          <span className="cxce-empty-card-icon" aria-hidden="true">
+            <HostIcon token="control.check" size={15} />
+          </span>
+          <p className="cxce-empty-card-text">{zh ? '暂无审批请求。' : 'No approval requests.'}</p>
+        </div>
+      )}
+      {message && <p className="cxce-inline-notice" role="status">{message}</p>}
+      {items.length > 0 && (
+        <div className="cxce-approval-list">
+          {items.map(item => (
+            <article key={item.id} className="cxce-approval-card" data-state={item.state}>
+              <div className="cxce-approval-card-head">
+                <p className="cxce-approval-summary">{item.summary}</p>
+                <span className="cxce-approval-state" data-state={item.state}>{labels[item.state]}</span>
+              </div>
+              {item.reason && <p className="cxce-approval-reason">{item.reason}</p>}
+              <p className="cxce-approval-meta">
+                {zh ? '任务' : 'Task'}: {item.threadId}
+                {item.source
+                  ? ` · ${
+                    item.state === 'unknown' ? zh ? '尝试来源' : 'Attempted from' : zh ? '来源' : 'Source'
+                  }: ${item.source}`
+                  : ''}
+                {item.decision ? ` · ${decisions[item.decision]}` : ''}
+              </p>
+              {handle && item.state === 'pending' && (
+                <div className="cxf-form-action-buttons">
+                  <DecisionButton
+                    handle={handle}
+                    action={{ kind: 'answer', id: item.id, threadId: item.threadId, decision: 'accept' }}
+                    disabled={busy || unavailable}
+                    label={zh ? '批准一次' : 'Allow once'}
+                    decide={(action, event) => void decide(action, event)}
+                  />
+                  {item.sessionApproval && (
+                    <DecisionButton
+                      handle={handle}
+                      action={{ kind: 'answer', id: item.id, threadId: item.threadId, decision: 'acceptForSession' }}
+                      disabled={busy || unavailable}
+                      label={zh ? '本会话批准' : 'Allow for session'}
+                      decide={(action, event) => void decide(action, event)}
+                    />
+                  )}
+                  <DecisionButton
+                    handle={handle}
+                    action={{ kind: 'answer', id: item.id, threadId: item.threadId, decision: 'decline' }}
+                    disabled={busy || unavailable}
+                    label={zh ? '拒绝' : 'Deny'}
+                    decide={(action, event) => void decide(action, event)}
+                  />
+                </div>
               )}
-              <DecisionButton
-                handle={handle}
-                action={{ kind: 'answer', id: item.id, threadId: item.threadId, decision: 'decline' }}
-                disabled={busy || unavailable}
-                label={zh ? '拒绝' : 'Deny'}
-                decide={(action, event) => void decide(action, event)}
-              />
-            </div>
-          )}
-        </article>
-      ))}
+            </article>
+          ))}
+        </div>
+      )}
     </section>
   )
 }

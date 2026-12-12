@@ -1,5 +1,5 @@
 import { HostEditorDialog } from '../dialogs/internal.js'
-import { Fragment, type ReactElement, useEffect, useMemo, useRef, useState } from 'react'
+import { Fragment, type ReactElement, type ReactNode, useEffect, useMemo, useRef, useState } from 'react'
 import { Button } from 'tdesign-react'
 import type { CordisXConfigFieldSnapshot, CordisXConfigFormSchemaNode, CordisXJsonValue } from '../../contracts.js'
 import { formSchemaDefaultValue } from '../form-schema-defaults.js'
@@ -16,6 +16,13 @@ export interface ArrayEditorFieldRowRenderProps {
   readonly onChange: (value: unknown) => void
 }
 
+export interface ArrayEditorItemCardRenderProps {
+  readonly item: Readonly<Record<string, unknown>>
+  readonly index: number
+  readonly dragHandle: ReactNode
+  readonly actions: ReactNode
+}
+
 export interface ArrayEditorProps {
   readonly field: CordisXConfigFieldSnapshot
   readonly value: readonly Record<string, unknown>[]
@@ -23,6 +30,8 @@ export interface ArrayEditorProps {
   readonly locale: string
   readonly validateField: (field: CordisXConfigFieldSnapshot) => string | undefined
   readonly renderFieldRow: (props: ArrayEditorFieldRowRenderProps) => ReactElement
+  readonly renderItemCard?: (props: ArrayEditorItemCardRenderProps) => ReactElement
+  readonly renderEmptyState?: () => ReactNode
   readonly renderItemSupplement?: (props: {
     readonly value: Readonly<Record<string, unknown>>
     readonly onChange: (value: Record<string, unknown>) => void
@@ -254,6 +263,8 @@ export function ArrayEditor({
   locale,
   validateField,
   renderFieldRow,
+  renderItemCard,
+  renderEmptyState,
   renderItemSupplement,
 }: ArrayEditorProps) {
   const [ids, setIds] = useState(() => value.map(stableId))
@@ -361,23 +372,9 @@ export function ArrayEditor({
             openCreate(event.currentTarget)}
         />
       </div>
-      {rows.map(({ id, item }, index) => (
-        <div
-          key={id}
-          className="cxf-array-row"
-          data-host-array-item-id={id}
-          draggable={canReorder && !field.disabled}
-          onDragStart={event => event.dataTransfer.setData('text/x-cordisx-array-index', String(index))}
-          onDragOver={event => {
-            if (canReorder) {
-              event.preventDefault()
-            }
-          }}
-          onDrop={event => {
-            event.preventDefault()
-            move(Number(event.dataTransfer.getData('text/x-cordisx-array-index')), index)
-          }}
-        >
+      {rows.length === 0 ? renderEmptyState?.() ?? null : null}
+      {rows.map(({ id, item }, index) => {
+        const dragHandle = (
           <button
             type="button"
             className="cxf-array-row-drag-handle"
@@ -392,7 +389,8 @@ export function ArrayEditor({
           >
             <HostIcon token="move" />
           </button>
-          <span className="cxf-array-row-summary">{summary(item, field.arrayItemSchema, locale)}</span>
+        )
+        const actions = (
           <span className="cxf-array-row-actions">
             <Button
               tag="button"
@@ -402,8 +400,7 @@ export function ArrayEditor({
               title={managerCopy(locale, 'form.edit-item')}
               icon={<HostIcon token="edit" />}
               disabled={field.disabled}
-              onClick={event =>
-                openEdit(index, event.currentTarget)}
+              onClick={event => openEdit(index, event.currentTarget)}
             />
             <Button
               tag="button"
@@ -440,8 +437,36 @@ export function ArrayEditor({
                 )}
             />
           </span>
-        </div>
-      ))}
+        )
+        return (
+          <div
+            key={id}
+            className={renderItemCard ? 'cxf-array-row cxf-array-row--card' : 'cxf-array-row'}
+            data-host-array-item-id={id}
+            draggable={canReorder && !field.disabled}
+            onDragStart={event => event.dataTransfer.setData('text/x-cordisx-array-index', String(index))}
+            onDragOver={event => {
+              if (canReorder) {
+                event.preventDefault()
+              }
+            }}
+            onDrop={event => {
+              event.preventDefault()
+              move(Number(event.dataTransfer.getData('text/x-cordisx-array-index')), index)
+            }}
+          >
+            {renderItemCard
+              ? renderItemCard({ item, index, dragHandle, actions })
+              : (
+                <>
+                  {dragHandle}
+                  <span className="cxf-array-row-summary">{summary(item, field.arrayItemSchema, locale)}</span>
+                  {actions}
+                </>
+              )}
+          </div>
+        )
+      })}
       <HostEditorDialog
         visible={target !== undefined}
         dialogClassName="cxf-array-item-dialog"

@@ -309,28 +309,31 @@ export function ManagerHeader({
     if (previous !== undefined && JSON.stringify(previous) === JSON.stringify(backRoute)) router.back()
     else router.replace(backRoute)
   }
+  const backLabel = managerCopy(snapshot.localization.locale, 'manager.back')
   const hasBackButton = modelServicesSecondaryPage !== undefined || backRoute !== undefined
   const baseLeading = modelServicesSecondaryPage !== undefined
     ? (
-      <Button
-        className="cxr-header-back"
-        shape="square"
-        variant="text"
-        aria-label={managerCopy(snapshot.localization.locale, 'manager.back')}
-        icon={<HostIcon token="back" />}
+      <button
+        type="button"
+        className="cxr-ui-icon-action cxr-header-back"
+        aria-label={backLabel}
+        title={backLabel}
         onClick={modelServicesSecondaryPage.back}
-      />
+      >
+        <HostIcon token="back" size={16} />
+      </button>
     )
     : backRoute !== undefined
     ? (
-      <Button
-        className="cxr-header-back"
-        shape="square"
-        variant="text"
-        aria-label={managerCopy(snapshot.localization.locale, 'manager.back')}
-        icon={<HostIcon token="back" />}
+      <button
+        type="button"
+        className="cxr-ui-icon-action cxr-header-back"
+        aria-label={backLabel}
+        title={backLabel}
         onClick={onBack}
-      />
+      >
+        <HostIcon token="back" size={16} />
+      </button>
     )
     : router.route.kind === 'notification-rules'
     ? <HostIcon token="host:bell" surfaceToken="host:bell" />

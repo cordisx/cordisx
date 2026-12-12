@@ -4,6 +4,7 @@ import { ChannelSettingsDraft } from '../../channel-settings-draft.js'
 import { type ChannelTaskFormReadback, ChannelTaskSettingsForm } from '../../channel-task-settings-form.js'
 import { registerChannelTaskDefaultsPanel } from '../../channel-task-defaults-review.js'
 import { parseChannelTaskConfig } from '../../../launcher/channel-task-config.js'
+import { HostIcon } from '../../host-ui/HostIcon.js'
 
 const object = (value: unknown): Record<string, unknown> =>
   value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : {}
@@ -83,9 +84,21 @@ export function ChannelTaskDefaultsPanel(props: {
     }
   }, [draft])
   return (
-    <section ref={root} data-channel-task-defaults-panel="true">
-      <h2>{zh ? '频道任务设置' : 'Channel task settings'}</h2>
-      {unavailable && <p role="status">{zh ? '频道任务设置暂不可用。' : 'Channel task settings are unavailable.'}</p>}
+    <section ref={root} className="cxce-section cxce-channel-tasks" data-channel-task-defaults-panel="true">
+      <header className="cxce-section-header">
+        <div className="cxce-section-title-group">
+          <span className="cxce-section-icon" aria-hidden="true">
+            <HostIcon token="navigation.routes" size={14} />
+          </span>
+          <h2>{zh ? '频道任务设置' : 'Channel task settings'}</h2>
+        </div>
+      </header>
+      {unavailable && (
+        <p className="cxce-inline-notice" data-tone="warning" role="status">
+          <HostIcon token="status.warning" size={15} />
+          <span>{zh ? '频道任务设置暂不可用。' : 'Channel task settings are unavailable.'}</span>
+        </p>
+      )}
       {state && (
         <ChannelTaskSettingsForm
           initial={state.initial}
@@ -119,7 +132,7 @@ export function ChannelTaskDefaultsPanel(props: {
             )}
         />
       )}
-      {message && <p role="status">{message}</p>}
+      {message && <p className="cxce-inline-notice" role="status">{message}</p>}
     </section>
   )
 }
