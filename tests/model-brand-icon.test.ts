@@ -9,7 +9,7 @@ describe('modelBrandAssetUrl', () => {
     expect(decodeURIComponent(encoded.slice(encoded.indexOf(',') + 1))).toBe('<svg viewBox="0 0 1 1"></svg>')
   })
 
-  it.each(['zai-light.svg', 'zai-dark.svg', 'doubao.svg'])(
+  it.each(['antigravity.svg', 'google.svg', 'zai-light.svg', 'zai-dark.svg', 'doubao.svg'])(
     'encodes the real %s asset as valid SVG markup',
     async file => {
       const source = await readFile(new URL(`../packages/cli/assets/model-brands/${file}`, import.meta.url), 'utf8')

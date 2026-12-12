@@ -3,6 +3,7 @@ import type { ModelBrandChoice, ProviderBrandChoice } from '../../model-selector
 import { resolveHostTheme } from '../host-theme.js'
 import { HostIcon } from './HostIcon.js'
 
+import antigravity from '../../../assets/model-brands/antigravity.svg'
 import ark from '../../../assets/model-brands/ark.svg'
 import awsBedrock from '../../../assets/model-brands/aws-bedrock.svg'
 import azureFoundry from '../../../assets/model-brands/azure-foundry.svg'
@@ -14,6 +15,7 @@ import deepseek from '../../../assets/model-brands/deepseek.svg'
 import doubao from '../../../assets/model-brands/doubao.svg'
 import fireworks from '../../../assets/model-brands/fireworks.svg'
 import gemini from '../../../assets/model-brands/gemini.png'
+import google from '../../../assets/model-brands/google.svg'
 import googleVertex from '../../../assets/model-brands/google-vertex.svg'
 import huggingface from '../../../assets/model-brands/huggingface.svg'
 import kimiDark from '../../../assets/model-brands/kimi-dark.svg'
@@ -38,6 +40,7 @@ type BrandChoice = ProviderBrandChoice | ModelBrandChoice
 type BrandAsset = string | Readonly<{ light: string; dark: string }>
 
 const assets: Readonly<Partial<Record<BrandChoice, BrandAsset>>> = Object.freeze({
+  antigravity,
   ark,
   'aws-bedrock': awsBedrock,
   'azure-foundry': azureFoundry,
@@ -49,6 +52,7 @@ const assets: Readonly<Partial<Record<BrandChoice, BrandAsset>>> = Object.freeze
   doubao,
   fireworks,
   gemini,
+  google,
   'google-vertex': googleVertex,
   huggingface,
   kimi: { light: kimiLight, dark: kimiDark },

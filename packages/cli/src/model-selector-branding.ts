@@ -1,5 +1,6 @@
 export const PROVIDER_BRAND_KEYS = [
   'anthropic',
+  'antigravity',
   'ark',
   'aws-bedrock',
   'azure-foundry',
@@ -9,6 +10,7 @@ export const PROVIDER_BRAND_KEYS = [
   'deepseek',
   'fireworks',
   'gemini',
+  'google',
   'google-vertex',
   'groq',
   'huggingface',
@@ -62,7 +64,11 @@ export function isModelBrandChoice(value: unknown): value is ModelBrandChoice {
 }
 
 const PROVIDER_ALIASES: Readonly<Record<string, ProviderBrandKey>> = Object.freeze({
+  agy: 'google',
+  'agy local': 'google',
+  'agy native': 'google',
   anthropic: 'anthropic',
+  antigravity: 'antigravity',
   bedrock: 'aws-bedrock',
   'amazon bedrock': 'aws-bedrock',
   'aws bedrock': 'aws-bedrock',
@@ -76,6 +82,7 @@ const PROVIDER_ALIASES: Readonly<Record<string, ProviderBrandKey>> = Object.free
   deepseek: 'deepseek',
   fireworks: 'fireworks',
   'fireworks ai': 'fireworks',
+  google: 'google',
   groq: 'groq',
   groqcloud: 'groq',
   huggingface: 'huggingface',
@@ -84,6 +91,7 @@ const PROVIDER_ALIASES: Readonly<Record<string, ProviderBrandKey>> = Object.free
   mistral: 'mistral',
   moonshot: 'moonshot',
   'moonshot ai': 'moonshot',
+  'native:agy': 'google',
   'opencode go': 'opencode',
   'opencode zen': 'opencode',
   openai: 'openai',

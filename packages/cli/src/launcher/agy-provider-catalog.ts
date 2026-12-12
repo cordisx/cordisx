@@ -101,6 +101,7 @@ const INLINE_BRAND_SVGS: Readonly<Record<string, { readonly light: string; reado
 })
 
 const ASSET_BRAND_FILES: Readonly<Record<string, { readonly light: string; readonly dark: string }>> = Object.freeze({
+  antigravity: { light: 'antigravity.svg', dark: 'antigravity.svg' },
   'aws-bedrock': { light: 'aws-bedrock.svg', dark: 'aws-bedrock.svg' },
   'azure-foundry': { light: 'azure-foundry.svg', dark: 'azure-foundry.svg' },
   'azure-openai': { light: 'azure-openai.svg', dark: 'azure-openai.svg' },
@@ -112,6 +113,7 @@ const ASSET_BRAND_FILES: Readonly<Record<string, { readonly light: string; reado
   doubao: { light: 'doubao.svg', dark: 'doubao.svg' },
   fireworks: { light: 'fireworks.svg', dark: 'fireworks.svg' },
   gemini: { light: 'gemini.png', dark: 'gemini.png' },
+  google: { light: 'google.svg', dark: 'google.svg' },
   'google-vertex': { light: 'google-vertex.svg', dark: 'google-vertex.svg' },
   huggingface: { light: 'huggingface.svg', dark: 'huggingface.svg' },
   kimi: { light: 'kimi-light.svg', dark: 'kimi-dark.svg' },
