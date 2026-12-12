@@ -87,8 +87,9 @@ describe('personal access and group recovery through the compiled production CLI
       active = true
       const context = /--context '([a-f0-9]{48})'/u.exec(request.prompt)![1]!
       native.observedDispatch(request.operationId, session, turnId)
-      expect(request.prompt).toContain('user-access-set')
-      expect(request.prompt).toContain('group-block-set')
+      expect(request.prompt).toContain('user-access')
+      expect(request.prompt).toContain('group-block')
+      expect(request.prompt).toContain('channel guide --topic <topic>')
       if (action === 'task') {
         await expect(command('user-access-set', { user: 'ou_admin', effect: 'allow', expectedRevision: 2 }, context))
           .rejects.toThrow('CHANNEL_PERMISSION_REQUEST_REQUIRED')

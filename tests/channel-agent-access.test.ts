@@ -95,6 +95,54 @@ describe('configured Channel CLI routine approval', () => {
       expect(configuredChannelApprovalOperation(argv(operation), context)?.kind).toBe('write')
     }
     expect(configuredChannelApprovalOperation(argv('task-approve'), context)).toBeUndefined()
+    expect(
+      configuredChannelApprovalOperation(
+        ['env', `CORDISX_HOME=${context.home}`, context.node, context.entry, 'channel', 'guide', '--topic', 'routing'],
+        context,
+      ),
+    ).toEqual({ operation: 'guide', kind: 'read', input: { topic: 'routing' } })
+    expect(
+      configuredChannelApprovalOperation(
+        [
+          'env',
+          `CORDISX_HOME=${context.home}`,
+          context.node,
+          context.entry,
+          'channel',
+          'guide',
+          '--profile',
+          context.profile,
+          '--context',
+          'current',
+          '--topic',
+          'media',
+        ],
+        context,
+      ),
+    ).toEqual({ operation: 'guide', kind: 'read', input: { topic: 'tools' }, context: 'current' })
+    expect(
+      configuredChannelApprovalOperation(
+        ['env', `CORDISX_HOME=${context.home}`, context.node, context.entry, 'channel', 'guide', '--topic', 'unknown'],
+        context,
+      ),
+    ).toBeUndefined()
+    expect(
+      configuredChannelApprovalOperation(
+        [
+          'env',
+          `CORDISX_HOME=${context.home}`,
+          context.node,
+          context.entry,
+          'channel',
+          'guide',
+          '--profile',
+          'other',
+          '--topic',
+          'send',
+        ],
+        context,
+      ),
+    ).toBeUndefined()
   })
 
   it('allows reads and policy-approved source replies, preserves explicit send denials and fences old context', () => {

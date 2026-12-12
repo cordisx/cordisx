@@ -80,7 +80,7 @@ it('real CLI recovers writes and rechecks explicit sharing or request-local owne
           try {
             context = /--context '([a-f0-9]{48})'/u.exec(request.prompt)![1]!
             native.observedDispatch(request.operationId, session, turn)
-            expect(request.prompt).toContain('confidence is a JSON number')
+            expect(request.prompt).toContain('channel memory <op>')
             expect(request.prompt).toContain('input-ack')
             if (phase === 1) {
               const failed = await command('remember', { record: { ...valid, kind: 'task', confidence: 'high' } })

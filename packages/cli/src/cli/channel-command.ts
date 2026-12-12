@@ -4,6 +4,7 @@ import { type ChannelCliScope, requireCliValue } from './channel-cli-scope.js'
 import { serveChannelCli } from './channel-cli-session.js'
 import { runConfiguredChannelCommand } from './channel-configured-command.js'
 import { channelCliHelp } from './channel-command-help.js'
+import { channelCliGuide, parseChannelGuideTopic } from './channel-command-guide.js'
 
 const HELP =
   `cordisx channel connections|conversations|bind|unbind|bind-status|reply-mode|history|remote-history|thread-history|message-search|message-get|resource-refetch|resource-status|resource-read|listen|send|send-many|ask|question-cancel|receipt|policy|policy-set [--profile <id>] [--input <JSON>]
@@ -66,6 +67,10 @@ export async function runChannelCommand(
   const action = args[0]
   if (action === undefined || action === '--help' || action === 'help') {
     return stdout(args[1] === 'diagnostic' ? HELP : channelCliHelp(args[1]))
+  }
+  if (action === 'guide') {
+    if (args.includes('--help')) return stdout(channelCliHelp('guide'))
+    return stdout(channelCliGuide(parseChannelGuideTopic(args.slice(1))))
   }
   if (args.includes('--help') && !args.includes('--binding')) return stdout(channelCliHelp(action))
   if (action !== 'serve' && !args.includes('--binding')) return runConfiguredChannelCommand(args, stdout)
