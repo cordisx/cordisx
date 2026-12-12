@@ -257,7 +257,7 @@ function submitGuard(
       bind('editingQueuedMessagePosition')
     },promptOverride:${raw}!=null||${persisted}!=null${
       composer === undefined ? '' : `,queueText:(
-      ${followUpIntent}&&typeof ${composer}?.getText==='function'?${composer}.getText():void 0)${metadata}`
+      ${followUpIntent}&&typeof ${composer}?.getText==='function'?(()=>{const __cxFmt=${options}?.submittedDocumentFormat??${composer}.persistedTextFormat,__cxDoc=${options}?.submittedDocument??${composer}.dictation?.document;return __cxFmt==='markdown'&&__cxDoc!=null?${composer}.getText(__cxDoc,{preserveLiteralMarkdown:true,format:__cxFmt}):${composer}.getText()})():void 0)${metadata}`
     },continuationAvailable:${continuationContext !== undefined}
       &&globalThis.__cordisxNativeContinuationLocalSendReady===true
       &&typeof globalThis.__cordisxNativeContinuationComplete==='function'});

@@ -157,6 +157,15 @@ const bindQueue: NonNullable<NativePage['__cordisxNativeQueueBind']> = input =>
     return await admission.owner.bindQueue?.(input, step)
   })
 
+/** Desktop 26.1209+ keeps plain display text in row.text and wire markdown in context.prompt. */
+function nativeQueueRowPrompt(text: string, context: Record<string, unknown>): string {
+  if (
+    context.prompt === '' && context.turnTrigger === 'response_text_annotation'
+    && context.preserveComposerDraft === true
+  ) return text
+  return typeof context.prompt === 'string' ? context.prompt : text
+}
+
 /** Serialize an explicit native Send now until its actual dispatch settles. */
 function acquireQueueRetry(thread: unknown, row: unknown): () => void {
   return traceNativeQueueRetryEntry(thread, () => {
@@ -215,6 +224,7 @@ async function retryQueueOwned(request: unknown, mode: unknown, thread: unknown,
     || mode === 'start' && activity !== 'idle'
   ) throw new Error('Queued message retry activity unavailable')
   const kind = activity === 'idle' ? 'queue' : 'steer'
+  const rowPrompt = nativeQueueRowPrompt(row.text, context as Record<string, unknown>)
   const decision = await submit({
     target: 'local',
     thread,
@@ -225,7 +235,7 @@ async function retryQueueOwned(request: unknown, mode: unknown, thread: unknown,
     explicitAction: kind,
     edit: null,
     promptOverride: false,
-    queueText: row.text,
+    queueText: rowPrompt,
     queueMetadata: cleanMetadata,
     continuationAvailable: false,
   })
@@ -241,7 +251,7 @@ async function retryQueueOwned(request: unknown, mode: unknown, thread: unknown,
   const ticket = await bindQueue({
     threadId: thread,
     queueId: rowId,
-    text: row.text,
+    text: rowPrompt,
     context: {
       ...retryContext,
       __cordisxQueueAdmission: decision.queueAdmission,
@@ -329,6 +339,7 @@ async function promoteQueue(
     ...cleanContext
   } = context as Record<string, unknown>
   const kind = mode === 'start' ? 'queue' : 'steer'
+  const rowPrompt = nativeQueueRowPrompt(row.text, context as Record<string, unknown>)
   const decision = await submit({
     target: 'local',
     thread: value.conversationId,
@@ -339,7 +350,7 @@ async function promoteQueue(
     explicitAction: kind,
     edit: null,
     promptOverride: false,
-    queueText: row.text,
+    queueText: rowPrompt,
     queueMetadata: cleanMetadata,
     continuationAvailable: false,
   })
@@ -360,7 +371,7 @@ async function promoteQueue(
   const ticket = await bindQueue({
     threadId: value.conversationId,
     queueId: row.id,
-    text: row.text,
+    text: rowPrompt,
     context: { ...cleanContext, __cordisxQueueAdmission: decision.queueAdmission, __cordisxQueueKind: kind },
     metadata: cleanMetadata,
     cwd: row.cwd,
