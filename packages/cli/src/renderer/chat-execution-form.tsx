@@ -40,7 +40,39 @@ const choiceLabels = {
   approval: { untrusted: '不可信时', 'on-request': '按需询问' },
 } as const
 
-function schema(zh: boolean): SchemaFormSourceV1 {
+const PRESET_EFFORTS = [
+  { value: 'inherit', en: 'Inherit', cn: '继承' },
+  { value: 'low', en: 'Low', cn: '低' },
+  { value: 'medium', en: 'Medium', cn: '中' },
+  { value: 'high', en: 'High', cn: '高' },
+  { value: 'xhigh', en: 'Extra high', cn: '超高' },
+  { value: 'max', en: 'Max', cn: '最高' },
+] as const
+
+const EXTRA_EFFORT_LABELS: Readonly<Record<string, { readonly en: string; readonly cn: string }>> = {
+  none: { en: 'None', cn: '关闭' },
+  minimal: { en: 'Minimal', cn: '最低' },
+  ultra: { en: 'Ultra', cn: '极高' },
+}
+
+const VALID_EFFORT_PATTERN = /^[a-z][a-z0-9-]{0,31}$/u
+
+function effortChoices(zh: boolean, extras: readonly string[]) {
+  const choice = (value: string, en: string, cn: string) => Schema.const(value).extra('extra', { label: zh ? cn : en })
+  const seen = new Set<string>(PRESET_EFFORTS.map(item => item.value))
+  const extraSchemas = extras.flatMap(value => {
+    if (!VALID_EFFORT_PATTERN.test(value) || seen.has(value)) return []
+    seen.add(value)
+    const known = EXTRA_EFFORT_LABELS[value]
+    return [choice(value, known?.en ?? value, known?.cn ?? value)]
+  })
+  return [
+    ...PRESET_EFFORTS.map(item => choice(item.value, item.en, item.cn)),
+    ...extraSchemas,
+  ]
+}
+
+function schema(zh: boolean, extraEfforts: readonly string[]): SchemaFormSourceV1 {
   const choice = (value: string, en: string, cn: string) => Schema.const(value).extra('extra', { label: zh ? cn : en })
   const result = Schema.object({
     execution: Schema.union([
@@ -64,11 +96,11 @@ function schema(zh: boolean): SchemaFormSourceV1 {
       choice('default', 'Execute', '执行'),
       choice('plan', 'Plan', '规划'),
     ]).role('radio').extra('extra', { label: zh ? '工作模式' : 'Work mode' }),
-    effort: Schema.string().pattern(/^[a-z][a-z0-9-]{0,31}$/u).description(
+    effort: Schema.union(effortChoices(zh, extraEfforts)).description(
       zh
-        ? 'inherit 或当前模型支持的强度，如 low、medium、high、max。'
-        : 'inherit or an effort supported by the current model, such as low, medium, high or max.',
-    ).extra('extra', { label: zh ? '思考强度' : 'Reasoning effort' }),
+        ? '默认继承模型自身设定；若当前模型不支持所选强度，运行时将自动回退。'
+        : 'Inherit the model default or choose a preferred reasoning effort level.',
+    ).role('radio').extra('extra', { label: zh ? '思考强度' : 'Reasoning effort' }),
     network: Schema.union([
       choice('inherit', 'Inherit', '继承'),
       choice('allow', 'Allow', '允许'),
@@ -141,7 +173,10 @@ export function ChatExecutionForm(props: {
   const readCurrent = useRef(props.read)
   readCurrent.current = props.read
   const unbindSaveButton = useRef<(() => void) | undefined>(undefined)
-  const source = useMemo(() => schema(zh), [zh])
+  const extraEffortKey = [value.effort, baseline.effort]
+    .filter((entry): entry is string => typeof entry === 'string' && entry !== '')
+    .join('|')
+  const source = useMemo(() => schema(zh, extraEffortKey ? extraEffortKey.split('|') : []), [zh, extraEffortKey])
   const dirty = JSON.stringify(value) !== JSON.stringify(baseline)
   useEffect(() => {
     if (!props.serviceOwnedDefaults) return

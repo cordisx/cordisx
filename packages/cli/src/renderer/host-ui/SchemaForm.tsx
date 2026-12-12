@@ -84,6 +84,12 @@ function SchemaFormTheme({ identity, fill = false, children }: {
 const HostSchemaFormSurfaceContext = createContext<string | undefined>(undefined)
 
 export type HostSchemaFormOptions = SchemaFormOptionsV1 & {
+  readonly renderArrayItemCards?: Readonly<
+    Record<string, NonNullable<import('./ArrayEditor.js').ArrayEditorProps['renderItemCard']>>
+  >
+  readonly renderArrayEmptyStates?: Readonly<
+    Record<string, NonNullable<import('./ArrayEditor.js').ArrayEditorProps['renderEmptyState']>>
+  >
   readonly renderArrayItemSupplement?: import('./ArrayEditor.js').ArrayEditorProps['renderItemSupplement']
   /** Host-authored forms may assign semantic field icons without widening the public form schema. */
   readonly fieldIcons?: Readonly<Record<string, SemanticIconKey>>
@@ -123,6 +129,8 @@ export function SchemaForm(
     value,
     locale = 'en-US',
     disabled = false,
+    renderArrayItemCards,
+    renderArrayEmptyStates,
     renderArrayItemSupplement,
     fieldIcons,
     choiceIcons,
@@ -186,6 +194,12 @@ export function SchemaForm(
             changed={JSON.stringify(field.value) !== JSON.stringify(ownValue(baseline, field.path))}
             disabled={disabled}
             fieldActions="menu"
+            {...(renderArrayItemCards?.[field.path.join('.')] === undefined
+              ? {}
+              : { renderArrayItemCard: renderArrayItemCards[field.path.join('.')] })}
+            {...(renderArrayEmptyStates?.[field.path.join('.')] === undefined
+              ? {}
+              : { renderArrayEmptyState: renderArrayEmptyStates[field.path.join('.')] })}
             {...(renderArrayItemSupplement === undefined ? {} : { renderArrayItemSupplement })}
             onUseDefault={() => {
               if (field.hasDefault === true) changeField(field.path, structuredClone(field.defaultValue))

@@ -5,8 +5,11 @@ import type { SchemaFormSourceV1 } from '@cordisx/protocol/schema-form/v1'
 import type { ChannelManagerFormOutcomeV1 } from '@cordisx/protocol/channel-manager/v7'
 import { HostSchemaFormPage } from './host-ui/SchemaForm.js'
 import { HostIcon } from './host-ui/HostIcon.js'
+import { hasExternalHostStyles } from './host-ui/tdesign-styles.js'
 import { ChannelSettingsDraft } from './channel-settings-draft.js'
 import { registerChannelTaskDefaultsForm } from './channel-task-defaults-review.js'
+import { PermissionRuleCard, ScopeRuleCard } from './channel-task-rule-cards.js'
+import chatExecutionCss from './manager/manager-chat-execution.css?inline'
 import {
   type ChannelTaskConfig,
   type ChannelTaskPatch,
@@ -87,7 +90,7 @@ function taskSchema(
         low: '低',
         medium: '中',
         high: '高',
-        xhigh: '更高',
+        xhigh: '超高',
         max: '最高',
         ultra: '极高',
       } as Record<string, string>)[effort] ?? effort
@@ -396,6 +399,13 @@ export function ChannelTaskSettingsForm(props: {
     [valid, setValid] = useState(true)
   const lock = useRef(false), dirty = JSON.stringify(value) !== JSON.stringify(baseline)
   const source = useMemo(() => taskSchema(readback, zh, value), [readback, zh, value])
+  const ruleCardContext = useMemo(
+    () => ({
+      locale: props.locale,
+      ...(readback.projects === undefined ? {} : { projects: readback.projects }),
+    }),
+    [props.locale, readback.projects],
+  )
   const formRelease = useRef<(() => void) | undefined>(undefined)
   const run = async (save: boolean, event?: Event) => {
     if (lock.current || props.signal.aborted || save && (!valid || !dirty || conflict)) return
@@ -445,6 +455,9 @@ export function ChannelTaskSettingsForm(props: {
         void run(true, event.nativeEvent)
       }}
     >
+      {hasExternalHostStyles(typeof document === 'undefined' ? undefined : document)
+        ? null
+        : <style>{chatExecutionCss}</style>}
       <HostSchemaFormPage
         form={{
           identity: `channel-task-${formRevision}`,
@@ -455,6 +468,12 @@ export function ChannelTaskSettingsForm(props: {
           disabled: busy,
           fieldIcons: {
             defaults: 'action.add',
+            'defaults.runtime': 'navigation.routes',
+            'defaults.providerId': 'navigation.routes',
+            'defaults.model': 'agent.turn-control',
+            'defaults.effort': 'agent.reasoning',
+            'defaults.fast': 'action.submit',
+            'defaults.projectId': 'content.folder',
             providerId: 'navigation.routes',
             runtime: 'navigation.routes',
             externalRuntimePermissions: 'content.key',
@@ -474,6 +493,24 @@ export function ChannelTaskSettingsForm(props: {
               max: 'action.enable',
             },
             'permissions.effect': { allow: 'action.enable', deny: 'action.disable' },
+          },
+          renderArrayItemCards: {
+            scopes: cardProps => <ScopeRuleCard {...cardProps} context={ruleCardContext} />,
+            permissions: cardProps => <PermissionRuleCard {...cardProps} context={ruleCardContext} />,
+          },
+          renderArrayEmptyStates: {
+            scopes: () => (
+              <p className="cxce-rules-empty">
+                {zh
+                  ? '暂无群与用户默认覆盖规则，点击右上角添加。'
+                  : 'No scoped default overrides yet. Click + to add one.'}
+              </p>
+            ),
+            permissions: () => (
+              <p className="cxce-rules-empty">
+                {zh ? '暂无模型权限规则，点击右上角添加。' : 'No model permission rules yet. Click + to add one.'}
+              </p>
+            ),
           },
           onChange: next => {
             const candidate = structuredClone(next.value) as Record<string, unknown>
