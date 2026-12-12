@@ -87,7 +87,7 @@ const titles: Readonly<Record<View, string>> = {
 }
 const icons = {
   plugins: 'plugins',
-  'model-services': 'settings',
+  'model-services': 'models-read',
   marketplace: 'marketplace',
   clients: 'overview',
   'service-auth': 'permissions',

@@ -38,6 +38,8 @@ export interface ModelPreferencesController {
   readonly saving: boolean
   readonly revision: number
   readonly preferences: ModelPreferencesMap
+  readonly error?: string | undefined
+  readonly clearError: () => void
   readonly reload: () => Promise<void>
   readonly forProvider: (providerId: string) => ProviderModelPreferencesHandle
 }
@@ -188,22 +190,44 @@ function withProviderPrefs(
 
 export function useModelPreferences(options: {
   readonly client: ModelPreferencesClient | undefined
+  readonly locale?: string | undefined
   readonly onMutated?: (() => void) | undefined
 }): ModelPreferencesController {
-  const { client, onMutated } = options
+  const { client, locale = 'en', onMutated } = options
   const [preferences, setPreferences] = useState<ModelPreferencesMap>({})
   const [revision, setRevision] = useState(0)
   const [ready, setReady] = useState(false)
   const [saving, setSaving] = useState(false)
+  const [error, setError] = useState<string | undefined>()
   const preferencesRef = useRef<ModelPreferencesMap>(preferences)
   const revisionRef = useRef(revision)
   const confirmedPreferencesRef = useRef<ModelPreferencesMap>(preferences)
+  const onMutatedRef = useRef(onMutated)
   const readSequence = useRef(0)
   const saveChainRef = useRef<Promise<void>>(Promise.resolve())
   const mountedRef = useRef(true)
 
   preferencesRef.current = preferences
   revisionRef.current = revision
+  onMutatedRef.current = onMutated
+
+  const clearError = useCallback(() => setError(undefined), [])
+
+  const formatSaveFailure = useCallback(
+    (result: ModelPreferencesSaveResult, caught?: unknown): string => {
+      if (typeof result.message === 'string' && result.message.trim().length > 0) return result.message.trim()
+      if (caught instanceof Error && caught.message.trim().length > 0) return caught.message.trim()
+      const zh = locale.toLowerCase().startsWith('zh')
+      if (result.status === 'invalid') {
+        return zh ? '模型偏好设置无效，未能保存。' : 'Invalid model preference change. Nothing was saved.'
+      }
+      if (result.status === 'conflict') {
+        return zh ? '模型偏好已在其他位置更新，请重试。' : 'Model preferences changed elsewhere. Please retry.'
+      }
+      return zh ? '无法保存模型偏好设置，请稍后重试。' : 'Failed to save model preferences. Please try again.'
+    },
+    [locale],
+  )
 
   const hasRead = typeof client?.modelPreferencesRead === 'function'
   const hasSave = typeof client?.modelPreferencesSave === 'function'
@@ -250,12 +274,12 @@ export function useModelPreferences(options: {
       providerId: string,
       updater: (current: ProviderModelPreferences) => ProviderModelPreferences,
     ): Promise<void> => {
-      const saveFn = client?.modelPreferencesSave
-      if (!saveFn) return Promise.resolve()
+      if (typeof client?.modelPreferencesSave !== 'function') return Promise.resolve()
 
       const run = async () => {
         if (!mountedRef.current) return
         setSaving(true)
+        setError(undefined)
         try {
           const baseMap = preferencesRef.current
           const current = baseMap[providerId] ?? EMPTY_PROVIDER_PREFS
@@ -265,20 +289,22 @@ export function useModelPreferences(options: {
           setPreferences(optimisticMap)
 
           let result: ModelPreferencesSaveResult
+          let caughtError: unknown
           try {
-            result = await saveFn({
+            result = await client.modelPreferencesSave!({
               expectedRevision: revisionRef.current,
               providerId,
               preferences: nextProvider,
             })
-          } catch {
+          } catch (caught) {
+            caughtError = caught
             result = { status: 'unavailable' }
           }
 
           if (result.status === 'conflict') {
             let retryRevision = result.revision
             let retryMap = result.preferences
-            if ((retryRevision === undefined || retryMap === undefined) && client?.modelPreferencesRead) {
+            if ((retryRevision === undefined || retryMap === undefined) && client.modelPreferencesRead) {
               try {
                 const latest = await client.modelPreferencesRead()
                 if (latest.status === 'ok') {
@@ -293,12 +319,14 @@ export function useModelPreferences(options: {
               const retryCurrent = retryMap[providerId] ?? EMPTY_PROVIDER_PREFS
               const retryNext = normalizeProviderModelPreferences(updater(retryCurrent))
               try {
-                result = await saveFn({
+                caughtError = undefined
+                result = await client.modelPreferencesSave!({
                   expectedRevision: retryRevision,
                   providerId,
                   preferences: retryNext,
                 })
-              } catch {
+              } catch (caught) {
+                caughtError = caught
                 result = { status: 'unavailable' }
               }
             }
@@ -314,7 +342,8 @@ export function useModelPreferences(options: {
             setPreferences(committedMap)
             setRevision(committedRevision)
             setReady(true)
-            onMutated?.()
+            setError(undefined)
+            onMutatedRef.current?.()
           } else {
             const revertedMap = result.preferences ?? confirmedPreferencesRef.current
             const revertedRevision = result.revision ?? revisionRef.current
@@ -323,6 +352,7 @@ export function useModelPreferences(options: {
             revisionRef.current = revertedRevision
             setPreferences(revertedMap)
             setRevision(revertedRevision)
+            setError(formatSaveFailure(result, caughtError))
           }
         } finally {
           if (mountedRef.current) setSaving(false)
@@ -333,7 +363,7 @@ export function useModelPreferences(options: {
       saveChainRef.current = nextTask
       return nextTask
     },
-    [client, onMutated],
+    [client, formatSaveFailure],
   )
 
   const canMutate = hasSave && (ready || !hasRead)
@@ -402,6 +432,8 @@ export function useModelPreferences(options: {
     saving,
     revision,
     preferences,
+    error,
+    clearError,
     reload,
     forProvider,
   }

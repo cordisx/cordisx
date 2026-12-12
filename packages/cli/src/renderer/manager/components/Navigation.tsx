@@ -20,7 +20,7 @@ const core: readonly {
   readonly group: ManagerNavigationVisualGroup
 }[] = [
   { page: 'plugins', icon: 'plugins', copy: 'manager.nav.plugins', group: 'resources' },
-  { page: 'model-services', icon: 'settings', copy: 'manager.nav.model-services', group: 'resources' },
+  { page: 'model-services', icon: 'models-read', copy: 'manager.nav.model-services', group: 'resources' },
   { page: 'marketplace', icon: 'marketplace', copy: 'manager.nav.marketplace', group: 'resources' },
   { page: 'extension-points', icon: 'outlets', copy: 'manager.nav.extension-points', group: 'development' },
   { page: 'routes', icon: 'routes', copy: 'manager.nav.routes', group: 'development' },
@@ -293,7 +293,7 @@ export function Navigation({
           {...(router.route.kind === 'notification-rules' ? { 'aria-current': 'page' as const } : {})}
           onClick={() => select({ kind: 'notification-rules' })}
         >
-          <HostIcon token="configuration" />
+          <HostIcon token="host:bell" surfaceToken="host:bell" />
           <span>{locale.startsWith('zh') ? '通知规则' : 'Notification rules'}</span>
         </button>
       )}
