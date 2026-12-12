@@ -12,6 +12,30 @@ export interface HeadScanOptions {
   readonly maxLineBytes?: number
 }
 
+export interface ForwardScanOptions {
+  readonly chunkBytes?: number
+  readonly maxLineBytes?: number
+  readonly maxScannedBytes?: number
+  /**
+   * Optional raw-byte prefilter evaluated BEFORE UTF-8 decoding and JSON.parse.
+   * Return false to skip heavy lines (tool outputs, world_state blobs, etc.) in O(1) memory.
+   */
+  readonly shouldIncludeRawLine?: (lineBuffer: Buffer) => boolean
+  /**
+   * Optional early-rejection predicate invoked on the leading prefix of a multi-chunk line
+   * before accumulating `carry`. Returning true drops the rest of the line with zero copies.
+   */
+  readonly shouldSkipLinePrefix?: (prefixBuffer: Buffer) => boolean
+  readonly onRecord: (item: JsonLineWithOffsets) => 'continue' | 'stop' | void
+}
+
+export interface ForwardScanSummary {
+  readonly fileSize: number
+  readonly mtimeMs: number
+  readonly scannedBytes: number
+  readonly reachedEnd: boolean
+}
+
 export interface BackwardScanOptions {
   readonly beforeOffset?: number
   readonly chunkBytes?: number
@@ -285,6 +309,108 @@ export async function scanJsonLinesBackward(
       scannedFromOffset: initialEnd,
       stoppedAtOffset: pos === 0 && !stopped ? 0 : lastProcessedStartOffset,
       reachedBeginning: pos === 0 && !stopped,
+    }
+  } finally {
+    await fh.close()
+  }
+}
+
+/**
+ * Streams a JSONL file forward from byte 0 in fixed-size byte chunks with an optional raw-Buffer
+ * prefilter (`shouldIncludeRawLine`) so lightweight outline scans skip multi-MB blobs without
+ * decoding strings or parsing JSON.
+ */
+export async function scanJsonLinesForward(
+  filePath: string,
+  options: ForwardScanOptions,
+): Promise<ForwardScanSummary> {
+  const chunkBytes = options.chunkBytes ?? 512 * 1024
+  const maxLineBytes = options.maxLineBytes ?? 8 * 1024 * 1024
+  const maxScannedBytes = options.maxScannedBytes ?? 2 * 1024 * 1024 * 1024
+
+  const fh = await open(filePath, 'r')
+  try {
+    const stat = await fh.stat()
+    const fileSize = stat.size
+    const mtimeMs = stat.mtimeMs
+    if (fileSize <= 0) {
+      return { fileSize: 0, mtimeMs, scannedBytes: 0, reachedEnd: true }
+    }
+
+    const scratch = Buffer.allocUnsafe(Math.min(chunkBytes, fileSize))
+    let pos = 0
+    let scannedBytes = 0
+    let carry: Buffer = Buffer.alloc(0)
+    let carryStartOffset = 0
+    let carryOversized = false
+    let stopped = false
+
+    const emitLine = (lineBuf: Buffer, startOffset: number, endOffset: number): boolean => {
+      const clean = trimCr(lineBuf)
+      if (clean.length < 2) return false
+      if (options.shouldIncludeRawLine && options.shouldIncludeRawLine(clean) !== true) return false
+      const record = tryParseObject(clean)
+      if (!record) return false
+      return options.onRecord({ record, startOffset, endOffset }) === 'stop'
+    }
+
+    while (pos < fileSize && !stopped && scannedBytes < maxScannedBytes) {
+      const remainingBudget = maxScannedBytes - scannedBytes
+      const toRead = Math.min(scratch.length, fileSize - pos, remainingBudget)
+      if (toRead <= 0) break
+      const { bytesRead } = await fh.read(scratch, 0, toRead, pos)
+      if (bytesRead <= 0) break
+      const slice = scratch.subarray(0, bytesRead)
+
+      let cursor = 0
+      while (cursor < slice.length && !stopped) {
+        const nl = slice.indexOf(LF, cursor)
+        if (nl === -1) {
+          const tail = slice.subarray(cursor)
+          if (!carryOversized) {
+            if (carry.length === 0 && options.shouldSkipLinePrefix?.(tail) === true) {
+              carryOversized = true
+            } else if (carry.length + tail.length > maxLineBytes) {
+              carry = Buffer.alloc(0)
+              carryOversized = true
+            } else {
+              if (carry.length === 0) carryStartOffset = pos + cursor
+              carry = carry.length === 0 ? Buffer.from(tail) : Buffer.concat([carry, tail])
+            }
+          }
+          break
+        }
+
+        const part = slice.subarray(cursor, nl)
+        const lineEndOffset = pos + nl + 1
+        if (carryOversized) {
+          carryOversized = false
+          carry = Buffer.alloc(0)
+        } else {
+          const lineStartOffset = carry.length > 0 ? carryStartOffset : pos + cursor
+          const full = carry.length > 0 ? Buffer.concat([carry, part]) : part
+          carry = Buffer.alloc(0)
+          if (full.length <= maxLineBytes && emitLine(full, lineStartOffset, lineEndOffset)) {
+            stopped = true
+            break
+          }
+        }
+        cursor = nl + 1
+      }
+
+      pos += bytesRead
+      scannedBytes += bytesRead
+    }
+
+    if (!stopped && pos >= fileSize && !carryOversized && carry.length > 0) {
+      emitLine(carry, carryStartOffset, fileSize)
+    }
+
+    return {
+      fileSize,
+      mtimeMs,
+      scannedBytes,
+      reachedEnd: !stopped && pos >= fileSize,
     }
   } finally {
     await fh.close()

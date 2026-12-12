@@ -6,8 +6,15 @@ export {
   ExternalRuntimesDiscovery,
   parseAgyAnnotationPbtxt,
 } from './external-runtimes-discovery.js'
-export { readHeadJsonLines, scanJsonLinesBackward } from './jsonl-tail-scanner.js'
+export { readHeadJsonLines, scanJsonLinesBackward, scanJsonLinesForward } from './jsonl-tail-scanner.js'
 export { extractSearchQueryTarget, LocalMultiRuntimeHistoryCatalog } from './multi-runtime-catalog.js'
+export {
+  buildTimelineIndexFromTurns,
+  clearTimelineIndexCacheForTests,
+  paginateInMemoryTurns,
+  readTranscriptTimelineIndex,
+  sanitizeTimelinePreview,
+} from './timeline-index.js'
 export {
   cleanAntigravityUserContent,
   parseBeforeCursorIndex,
