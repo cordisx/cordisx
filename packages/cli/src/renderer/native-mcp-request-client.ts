@@ -1,7 +1,19 @@
 import { composerDiagnosticPhases, logComposerTiming } from './native-composer-diagnostics.js'
+import {
+  disposeNativeRpcHandle,
+  getCachedNativeAppServerRpc,
+  isElectronMcpRequestUnimplementedError,
+  type NativeAppServerRpc,
+  waitForNativeAppServerRpc,
+} from './native-app-server-rpc.js'
 
 export interface NativeMcpBridge {
   readonly sendMessageFromView?: (value: unknown) => Promise<unknown> | unknown
+}
+
+export interface NativeMcpRequestClientOptions {
+  readonly resolveAppServer?: () => NativeAppServerRpc | undefined
+  readonly waitForAppServer?: (isDisposed: () => boolean) => Promise<NativeAppServerRpc | undefined>
 }
 
 interface PendingRequest {
@@ -19,9 +31,19 @@ const string = (value: unknown): string | undefined => (
 
 export class NativeMcpRequestClient {
   private readonly pending = new Map<string, PendingRequest>()
+  private readonly resolveAppServer: () => NativeAppServerRpc | undefined
+  private readonly waitForAppServer: (isDisposed: () => boolean) => Promise<NativeAppServerRpc | undefined>
   private disposed = false
 
-  constructor(private readonly bridge: Required<NativeMcpBridge>, private readonly hostId: string) {}
+  constructor(
+    private readonly bridge: Required<NativeMcpBridge>,
+    private readonly hostId: string,
+    options?: NativeMcpRequestClientOptions,
+  ) {
+    this.resolveAppServer = options?.resolveAppServer ?? getCachedNativeAppServerRpc
+    this.waitForAppServer = options?.waitForAppServer
+      ?? (isDisposed => waitForNativeAppServerRpc({ isDisposed }))
+  }
 
   isDisposed(): boolean {
     return this.disposed
@@ -47,16 +69,55 @@ export class NativeMcpRequestClient {
       clearTimeout(pending.timer)
       pending.reject(error instanceof Error ? error : new Error(`Codex Desktop ${method} rejected`))
     }
-    try {
-      // Native response, timeout and disposal own completion even if dispatch never settles.
-      void Promise.resolve(this.bridge.sendMessageFromView({
-        type: 'mcp-request',
-        hostId: this.hostId,
-        request: { id: requestId, method, params: structuredClone(params) },
-        coalesce: false,
-      })).catch(rejectSend)
-    } catch (error) {
+    const payload = {
+      hostId: this.hostId,
+      request: { id: requestId, method, params: structuredClone(params) },
+      coalesce: false,
+    }
+    const dispatchAppServer = (appServer: NativeAppServerRpc): void => {
+      try {
+        void Promise.resolve(appServer.request!(payload)).then(returned => {
+          try {
+            const envelope = record(returned)
+            if (envelope?.type === 'mcp-response' && envelope.hostId === this.hostId) {
+              this.receive(record(envelope.message) ?? record(envelope.response))
+            }
+          } finally {
+            disposeNativeRpcHandle(returned)
+          }
+        }, rejectSend)
+      } catch (error) {
+        rejectSend(error)
+      }
+    }
+    const handleSendError = (error: unknown): void => {
+      if (this.pending.get(requestId) !== pending) return
+      if (isElectronMcpRequestUnimplementedError(error)) {
+        void this.waitForAppServer(() => this.disposed || this.pending.get(requestId) !== pending).then(appServer => {
+          if (this.pending.get(requestId) !== pending) return
+          if (typeof appServer?.request === 'function') {
+            dispatchAppServer(appServer)
+            return
+          }
+          rejectSend(error)
+        }, () => rejectSend(error))
+        return
+      }
       rejectSend(error)
+    }
+    const appServer = this.resolveAppServer()
+    if (typeof appServer?.request === 'function') {
+      dispatchAppServer(appServer)
+    } else {
+      try {
+        // Native response, timeout and disposal own completion even if dispatch never settles.
+        void Promise.resolve(this.bridge.sendMessageFromView({
+          type: 'mcp-request',
+          ...payload,
+        })).catch(handleSendError)
+      } catch (error) {
+        handleSendError(error)
+      }
     }
     try {
       return await response

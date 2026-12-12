@@ -35,6 +35,7 @@ import {
   type PendingNativeProviderSelection,
 } from './native-provider-selection-client.js'
 import { type NativeMcpBridge, NativeMcpRequestClient } from './native-mcp-request-client.js'
+import { primeNativeAppServerRpc } from './native-app-server-rpc.js'
 import { type CatalogReasoningLookup, ComposerModelReasoning, PendingModelReasoning } from './native-model-reasoning.js'
 import { stageEffortNextSend } from './native-next-send-selection.js'
 import { isModelReasoningEffort } from '../model-reasoning-capabilities.js'
@@ -427,6 +428,7 @@ export class CodexDesktopNativeModelProviderTransport implements ProviderSelecti
       || page.document === undefined || typeof bridge?.sendMessageFromView !== 'function'
     ) return undefined
     try {
+      await primeNativeAppServerRpc().catch(() => undefined)
       const transport = new CodexDesktopNativeModelProviderTransport(
         bridge as Required<NativeMcpBridge>,
         'local',
