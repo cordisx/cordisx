@@ -257,12 +257,18 @@ export function registerRuntimeTests() {
         top: '50%',
         transform: 'translateY(-50%)',
       })
-      expect(managerStyles).toContain(
-        '.cxf-form-body { display: grid; min-width: 0; align-content: start; grid-auto-rows: max-content;',
-      )
-      expect(managerStyles).toContain(
-        '.cxf-item[data-control-layout="compact"] .cxf-control-seat { width: auto; max-width: 100%; justify-self: end; }',
-      )
+      expect(cssDeclarations(managerStyles, '.cxf-form-body')).toMatchObject({
+        display: 'grid',
+        'min-width': '0',
+        'align-content': 'start',
+        'grid-auto-rows': 'max-content',
+      })
+      expect(cssDeclarations(managerStyles, '.cxf-item[data-control-layout="compact"] .cxf-control-seat'))
+        .toMatchObject({
+          width: 'auto',
+          'max-width': '100%',
+          'justify-self': 'end',
+        })
       expect(managerStyles).not.toContain('.cxf-control-seat { width: auto; max-width: 100%; padding-right: 10px;')
       expect(managerStyles).toContain(
         '.cxf-form-page-stack, .cxf-form-page-root, .cxf-form-page-layer, .cxf-form-subpage { display: flex;',
@@ -271,7 +277,7 @@ export function registerRuntimeTests() {
       expect(managerStyles).toContain(
         '.cxf-form-page[data-form-page-layout="fill"] > .cxf-form-page-scroll { flex: 1; overflow: auto; }',
       )
-      expect(managerStyles).toContain('.cxf-array-item-fields { gap: 0; }')
+      expect(cssDeclarations(managerStyles, '.cxf-array-item-fields')).toMatchObject({ gap: '0' })
       expect(managerStyles).not.toContain('.cxf-array-dialog-control')
       expect(managerStyles).toContain('.cxr-page[data-plugin-detail]:has(> .cxr-plugin-config-panel)')
       expect(managerStyles).toContain(
