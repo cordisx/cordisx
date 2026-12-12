@@ -395,11 +395,15 @@ describe('Host UI polish (Items 1–6) & Unified Codex Permissions (Item 7)', ()
       expect(trigger.textContent).toContain('完全访问权限')
       expect(trigger.dataset.permissionSource).toBe('runtime-default')
 
-      // Open popover: must NOT show 未观测 · 只读; shows 4 unified Codex presets
+      // Open popover: must NOT show 未观测 · 只读 or redundant header row; shows 4 unified Codex presets
       await act(async () => trigger.click())
       const popover = dom.window.document.querySelector('.cxr-exec-policy-popover')!
+      expect(popover.getAttribute('aria-label')).toBe('执行与审批权限')
+      expect(popover.querySelector('.cxr-exec-policy-pop-head')).toBeNull()
       expect(popover.textContent).not.toContain('未观测')
-      expect(popover.textContent).toContain('运行时默认')
+      expect(popover.textContent).not.toContain('执行与审批权限')
+      expect(popover.textContent).not.toContain('运行时默认')
+      expect(trigger.getAttribute('title')).toContain('运行时默认')
       const presets = [...popover.querySelectorAll<HTMLButtonElement>('[role="menuitemradio"]')]
       expect(presets.map(btn => btn.dataset.presetId)).toEqual(['read-only', 'ask', 'approve-for-me', 'full-access'])
 

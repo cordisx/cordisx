@@ -345,24 +345,6 @@ export function SessionExecutionReviewDialog(props: {
       onClose={() => closeMenu()}
     >
       <div ref={panelRef} className="cxr-review-panel" data-session-execution-review="true" role="none">
-        <div className="cxr-review-pop-head">
-          <span className="cxr-review-pop-title">
-            {zh ? '执行与审批权限' : 'Execution and approval permissions'}
-          </span>
-          <span
-            className="cxr-review-badge"
-            data-tone={outcome?.kind === 'applied-for-next-turn'
-              ? 'success'
-              : currentFullAccess
-              ? 'warning'
-              : undefined}
-          >
-            {outcome?.kind === 'applied-for-next-turn'
-              ? (zh ? '下次发送生效' : 'Applies next turn')
-              : (zh ? '当前生效观察' : 'Current observation')}
-          </span>
-        </div>
-
         {loadState.kind === 'loading' && (
           <p className="cxr-review-status" role="status">
             {zh ? '正在向会话所有者核验当前权限…' : 'Verifying current permissions with the session owner…'}

@@ -223,8 +223,10 @@ describe('SessionExecutionPolicyControl observation recovery (JSDOM unit checks)
       expect(dom.window.document.querySelector('[data-execution-policy-recovery="true"]')).toBeNull()
       const popover = dom.window.document.querySelector('.cxr-exec-policy-popover')!
       expect(popover.querySelector('dl')).toBeNull()
-      expect(popover.textContent).toContain('执行与审批权限')
-      expect(popover.textContent).toContain('当前原生观察')
+      expect(popover.querySelector('.cxr-exec-policy-pop-head')).toBeNull()
+      expect(popover.getAttribute('aria-label')).toBe('执行与审批权限')
+      expect(popover.textContent).not.toContain('执行与审批权限')
+      expect(popover.textContent).not.toContain('当前原生观察')
 
       const openReviewBtn = popover.querySelector<HTMLButtonElement>('[data-execution-policy-open-review="true"]')!
       expect(openReviewBtn).not.toBeNull()
