@@ -10,7 +10,8 @@ import type {
 import type { ChannelReplyCapabilities } from './channel-reply-routing.js'
 import { ChannelConversationDirectory } from './channel-conversation-directory.js'
 import { ChannelConversationDisplayStore, conversationDisplayName } from './channel-conversation-display-store.js'
-import { ChannelSenderDirectory } from './channel-sender-directory.js'
+import { type ChannelSenderAvatarQuery, ChannelSenderDirectory } from './channel-sender-directory.js'
+import type { RasterImageSnapshotV1 } from '@cordisx/protocol/raster-image/v1'
 import { channelMessageContext } from './channel-message-context.js'
 import { channelDirectReply } from './channel-message-read.js'
 import { ChannelInboundResources, channelRegisterReferencedAttachments } from './channel-inbound-resources.js'
@@ -37,6 +38,7 @@ export class ChannelLiveDirectory {
   private readonly identities: ChannelConversationDirectory
   private readonly senders: ChannelSenderDirectory
   private readonly channels = new Map<string, FeishuSdkChannel>()
+  private readonly channelRefs = new Map<string, ChannelTenantRef>()
   private readonly channelVersions = new Map<string, number>()
   private readonly observed = new Map<string, Map<string, { id: string; name: string; kind: 'direct' | 'group' }>>()
   private readonly observedUsers = new Map<string, Map<string, ChannelCommandUser>>()
@@ -109,8 +111,13 @@ export class ChannelLiveDirectory {
       this.displayReads.get(key(ref))?.abort?.()
       this.displayReads.delete(key(ref))
     }
-    if (channel) this.channels.set(key(ref), channel)
-    else this.channels.delete(key(ref))
+    if (channel) {
+      this.channels.set(key(ref), channel)
+      this.channelRefs.set(key(ref), ref)
+    } else {
+      this.channels.delete(key(ref))
+      this.channelRefs.delete(key(ref))
+    }
   }
   async name(event: ChannelEventRef): Promise<string | undefined> {
     const stored = this.display.get(event)?.name
@@ -157,6 +164,53 @@ export class ChannelLiveDirectory {
   }
   senderName(event: ChannelEventRef): string | undefined {
     return this.senders.cachedName(event)
+  }
+  async senderAvatar(query: ChannelSenderAvatarQuery): Promise<RasterImageSnapshotV1 | undefined> {
+    if (this.disposed) return undefined
+    const adapterId = query.adapterId.trim().toLowerCase()
+    const userId = query.userId.trim()
+    if (!adapterId || !userId) return undefined
+    const matchesRef = (ref: ChannelTenantRef): boolean => {
+      if (ref.adapterId.toLowerCase() !== adapterId) return false
+      if (query.accountId && ref.accountId !== query.accountId) return false
+      if (query.tenantId && ref.tenantId !== query.tenantId) return false
+      return true
+    }
+    const toEvent = (ref: ChannelTenantRef): ChannelEventRef => ({
+      adapterId: ref.adapterId,
+      accountId: ref.accountId,
+      tenantId: ref.tenantId,
+      conversationId: userId,
+      kind: 'direct',
+      threadId: userId,
+      semantics: 'conversation',
+      eventId: '',
+      messageId: '',
+      actor: { adapterId: ref.adapterId, accountId: ref.accountId, tenantId: ref.tenantId, userId },
+    })
+    if (query.accountId && query.tenantId) {
+      const exactRef: ChannelTenantRef = {
+        adapterId: query.adapterId,
+        accountId: query.accountId,
+        tenantId: query.tenantId,
+      }
+      const cached = this.senders.cachedAvatar(toEvent(exactRef))
+      if (cached) return cached
+      const exactChannel = this.channels.get(key(exactRef))
+      if (exactChannel) return await this.senders.avatar(toEvent(exactRef), exactChannel)
+    }
+    const matchedRefs = [...this.channelRefs.values()].filter(matchesRef)
+    // Fail-closed: when accountId is omitted, only resolve if a single connected account owns that adapter.
+    if (!query.accountId && matchedRefs.length > 1) return undefined
+    for (const ref of matchedRefs) {
+      const cached = this.senders.cachedAvatar(toEvent(ref))
+      if (cached) return cached
+    }
+    for (const ref of matchedRefs) {
+      const avatar = await this.senders.avatar(toEvent(ref), this.channels.get(key(ref)))
+      if (avatar) return avatar
+    }
+    return undefined
   }
   async messageContext(message: ChannelUserInput, addressing?: ChannelCommandAddressing) {
     const event = message.source.event
@@ -388,6 +442,7 @@ export class ChannelLiveDirectory {
     this.identities.dispose()
     void this.referencedResources?.dispose()
     this.channels.clear()
+    this.channelRefs.clear()
     this.channelVersions.clear()
     this.observed.clear()
     this.observedUsers.clear()

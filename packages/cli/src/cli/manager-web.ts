@@ -27,6 +27,7 @@ import { ManagerObservationPolls, observationRequestId } from './manager-observa
 import type { ManagerLifecyclePolls } from './manager-lifecycle-polls.js'
 import { handleManagerRendererLifecycleHttp } from './manager-renderer-lifecycle-http.js'
 import { handleManagerWebAttachmentHttp } from './manager-web-attachments.js'
+import { handleManagerWebChannelAvatarHttp } from './manager-web-channel-avatars.js'
 import { attachManagerWebStream, type ManagerWebStreamAuthorizer } from './manager-web-stream.js'
 import type { SessionRealtimeHub } from '../launcher/session-realtime-hub.js'
 import { canonicalManagedConsoleBrowserOrigins } from '../launcher/managed-console-browser-gateway.js'
@@ -486,6 +487,18 @@ export async function startManagerWeb(owner: ManagerOwner, options: {
           session,
           activeSession,
           revoked,
+        })
+      ) return
+      if (
+        await handleManagerWebChannelAvatarHttp({
+          request,
+          response,
+          url,
+          owner,
+          session,
+          activeSession,
+          revoked,
+          scopedRequest,
         })
       ) return
       if (request.method !== 'POST' || !request.headers['content-type']?.startsWith('application/json')) {
