@@ -19,10 +19,18 @@ const recordKey = (ref: ChannelConversationRef) => JSON.stringify([accountKey(re
 const validId = (value: unknown): value is string =>
   typeof value === 'string' && value.length > 0 && value.length <= 512 && !/[\0\r\n]/u.test(value)
 
+export function isGenericDirectDisplayName(value: unknown): boolean {
+  if (typeof value !== 'string') return false
+  const normalized = value.replace(/[\p{Cc}\p{Cf}]/gu, ' ').trim().toLowerCase()
+  return normalized === '私聊' || normalized === 'direct' || normalized === 'direct message' || normalized === 'dm'
+}
+
 export function conversationDisplayName(value: unknown, ref: ChannelConversationRef): string | undefined {
   if (typeof value !== 'string' || value === ref.conversationId) return undefined
   const name = value.replace(/[\p{Cc}\p{Cf}]/gu, ' ').trim().slice(0, 120)
-  return name && name !== ref.conversationId && !/^(?:oc_|ou_)[A-Za-z0-9_]+$/u.test(name) ? name : undefined
+  if (!name || name === ref.conversationId || /^(?:oc_|ou_)[A-Za-z0-9_]+$/u.test(name)) return undefined
+  if (ref.kind === 'direct' && isGenericDirectDisplayName(name)) return undefined
+  return name
 }
 
 function avatarSnapshot(value: RasterImageSnapshotV1 | undefined): RasterImageSnapshotV1 | undefined {
