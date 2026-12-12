@@ -11,6 +11,7 @@ import { processIdentityStatus } from './supervisor-state.js'
 import { prepareChannelSendInput } from './channel-send-payload.js'
 import { parseChannelMediaPrepareArgv, validateChannelMediaPrepareRequest } from './channel-media-prepare-payload.js'
 import { attachChannelToolPresentation } from './channel-tool-presentation.js'
+import { loadChannelToolPresentationLabels } from './channel-tool-presentation-labels.js'
 
 const OPERATIONS = [
   'forward',
@@ -197,7 +198,14 @@ export async function runConfiguredChannelCommand(
         : 'CHANNEL_RPC_RESULT_UNKNOWN',
     )
   }
-  stdout(JSON.stringify(attachChannelToolPresentation(operation, input, result)))
+  const labels = await loadChannelToolPresentationLabels({
+    homeDir: path.dirname(configPath),
+    appId,
+    profileId,
+    homeConfig: config,
+    operation,
+  })
+  stdout(JSON.stringify(attachChannelToolPresentation(operation, input, result, labels ? { labels } : undefined)))
   if (operation === 'runtime-switch' && (result as { status?: string }).status === 'accepted') return
   if (operation === 'card-action-receipt' && result === null) return
   if ((result as { status?: string }).status !== 'ok') throw new Error('CHANNEL_OPERATION_REJECTED')
