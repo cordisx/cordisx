@@ -20,6 +20,15 @@ export interface RemotePreparedProvider {
   dispose(): Promise<void>
 }
 
+const TRANSIENT_RPC_ERROR_CODES = new Set(['ECONNRESET', 'EPIPE', 'ETIMEDOUT', 'EAGAIN', 'ENOBUFS'])
+
+function isTransientTransportError(error: unknown): boolean {
+  if (!(error instanceof Error)) return false
+  const code = (error as NodeJS.ErrnoException).code
+  return (typeof code === 'string' && TRANSIENT_RPC_ERROR_CODES.has(code))
+    || error.message === 'plugin management request timed out'
+}
+
 /** Host-private broker-command config only; never accepts raw credentials or renderer tables. */
 function verifiedProvider(value: Readonly<Record<string, unknown>>): Readonly<Record<string, unknown>> {
   const allowed = ['name', 'base_url', 'wire_api', 'requires_openai_auth', 'auth']
@@ -332,14 +341,13 @@ export class RemoteTerminalProviderClient {
       let expires = now() + 60_000
       let retired = false
       const current = () => !retired && !this.#closed && !this.#suspended && this.#epoch === epoch && expires > now()
-      let renewing: Promise<boolean> | undefined
-      const renew = (): Promise<boolean> => {
-        if (renewing) return renewing
-        renewing = (async () => {
+      let renewing: Promise<'ok' | 'transient' | 'retired'> | undefined
+      const attemptRenew = async (background: boolean): Promise<'ok' | 'transient' | 'retired'> => {
+        for (let attempt = 0; attempt < (background ? 1 : 2); attempt++) {
+          if (retired || this.#closed || this.#suspended || this.#epoch !== epoch || expires <= now()) {
+            return 'retired'
+          }
           try {
-            if (
-              retired || this.#closed || this.#suspended || this.#epoch !== epoch || expires <= now()
-            ) return false
             // The pinned owner's renew operation checks the current model and
             // service generation itself. A separate catalog RPC here repeats
             // that check and adds an extra round trip on every validation.
@@ -347,22 +355,40 @@ export class RemoteTerminalProviderClient {
             if (
               retired || this.#closed || this.#suspended || this.#epoch !== epoch
               || expires <= now() || ack.kind !== 'renewed'
-            ) return false
+            ) return 'retired'
             expires = now() + 60_000
-            return true
-          } catch {
-            return false
+            return 'ok'
+          } catch (error) {
+            if (
+              isTransientTransportError(error) && !retired && !this.#closed && !this.#suspended
+              && this.#epoch === epoch && expires > now()
+            ) {
+              if (!background && attempt === 0) continue
+              return 'transient'
+            }
+            return 'retired'
           }
-        })().then(async valid => {
-          if (!valid) await lease!.dispose()
-          return valid
+        }
+        return 'transient'
+      }
+      const renew = async (background = false): Promise<boolean> => {
+        if (renewing) {
+          const outcome = await renewing
+          if (outcome === 'ok') return true
+          if (outcome === 'retired' || background) return false
+          if (renewing) return await renewing === 'ok'
+        }
+        const pending = attemptRenew(background).then(async outcome => {
+          if (outcome === 'retired') await lease!.dispose()
+          return outcome
         }).finally(() => {
-          renewing = undefined
+          if (renewing === pending) renewing = undefined
         })
-        return renewing
+        renewing = pending
+        return await pending === 'ok'
       }
       const timer = setInterval(() => {
-        void renew()
+        void renew(true)
       }, 10_000)
       timer.unref()
       lease = {
@@ -373,7 +399,7 @@ export class RemoteTerminalProviderClient {
         ...(/^[0-9a-f]{64}$/u.test(result.serviceFingerprint ?? '')
           ? { serviceFingerprint: result.serviceFingerprint }
           : {}),
-        validate: renew,
+        validate: () => renew(false),
         dispose: async () => {
           if (retired) return
           retired = true

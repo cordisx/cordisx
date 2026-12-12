@@ -52,7 +52,14 @@ export function nativeRemoteQueueComposition(input: {
           : null,
       async prepareLease({ selection, owner }) {
         if (!sameOwner(remote.queueOwner(selection), owner)) throw new Error('Queue owner changed')
-        const lease = input.controller.borrowRemoteQueueLease(selection) ?? await remote.prepare(selection)
+        const borrowed = input.controller.borrowRemoteQueueLease(selection)
+        let lease: QueueLease['lease']
+        if (borrowed && borrowed.current?.() !== false && await borrowed.validate().catch(() => false)) {
+          lease = borrowed
+        } else {
+          if (!sameOwner(remote.queueOwner(selection), owner)) throw new Error('Queue owner changed')
+          lease = await remote.prepare(selection)
+        }
         try {
           if (!lease.serviceFingerprint || !sameOwner(remote.queueOwner(selection), owner)) {
             throw new Error('Queue service identity unavailable')

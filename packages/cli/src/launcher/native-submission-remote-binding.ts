@@ -37,6 +37,7 @@ export function borrowRemoteQueueBinding(
     && bindings.get(selection.threadId) === binding
     && binding?.selection.providerId === selection.providerId && binding.selection.model === selection.model
     && binding.credential.serviceFingerprint === fingerprint
+    && binding.credential.current?.() !== false
   if (!binding || !fingerprint || !/^[0-9a-f]{64}$/u.test(fingerprint) || !current()) return undefined
   return Object.freeze({
     serviceFingerprint: fingerprint,
