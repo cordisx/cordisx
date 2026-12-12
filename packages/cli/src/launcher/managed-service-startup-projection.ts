@@ -58,7 +58,8 @@ export function projectStartupCapability(
     condition.kind === 'milestone' && evidence.milestones.get(condition.milestoneId)?.state !== 'satisfied'
   )
   const catalogKnown = !provider || evidence.catalog.state === 'known'
-  const serviceReady = service?.state === 'ready' && service.health === 'ready'
+  // Sub-threshold health probe failures degrade health while the service stays ready.
+  const serviceReady = service?.state === 'ready' && (service.health === 'ready' || service.health === 'degraded')
   let execute: StartupActionAvailabilityV1 = available
   if (revoked) execute = unavailable('revoked')
   else if (stopped) execute = unavailable('stopped')

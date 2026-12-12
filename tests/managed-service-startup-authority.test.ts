@@ -404,4 +404,51 @@ describe('startup authority', () => {
     ).toThrow('cycle')
     authority.dispose()
   })
+
+  it('keeps a ready service available during transient degraded health while failing closed on unhealthy', async () => {
+    const { authority, observer } = setup()
+    const reporter = authority.bindService(owner)
+    authority.adopt(owner)
+    authority.updateService(owner, service(), false)
+    await reporter.reportCatalog({
+      contract: 'cordisx.startup-catalog-report/v1',
+      target: ref,
+      generation: report().generation,
+      sequence: 1,
+      catalog: {
+        state: 'known',
+        generation: 'catalog-one',
+        modelIds: ['model'],
+        digest: `sha256:${createHash('sha256').update(JSON.stringify(['catalog-one', ['model']])).digest('hex')}`,
+      },
+    })
+    authority.publication(
+      owner,
+      'provider',
+      { state: 'known', generation: 'catalog-one', modelIds: ['model'], gatewayModelIds: ['scoped/model'] },
+    )
+    authority.settled(owner)
+    await reporter.report(report())
+    expect(authority.availability(ref)).toEqual({ available: true })
+
+    // Sub-threshold health probe failure degrades health while the service remains ready.
+    authority.updateService(owner, { ...service(), state: 'ready', health: 'degraded' }, false)
+    expect(authority.availability(ref)).toEqual({ available: true })
+    expect(authority.nativeCatalogAdmission(ref)).toMatchObject({ available: true })
+    expect((await observer.read()).entries[0]).toMatchObject({
+      state: 'ready',
+      service: 'ready',
+      health: 'degraded',
+    })
+
+    // A non-ready service with degraded health stays unavailable.
+    authority.updateService(owner, { ...service(), state: 'preparing', health: 'degraded' }, false)
+    expect(authority.availability(ref)).toMatchObject({ available: false })
+
+    // Sustained health failure transitions to failed/unhealthy and fails closed immediately.
+    authority.updateService(owner, { ...service(), state: 'failed', health: 'unhealthy' }, false)
+    expect(authority.availability(ref)).toEqual({ available: false, reason: 'failed' })
+    expect(authority.nativeCatalogAdmission(ref)).toEqual({ available: false, reason: 'failed' })
+    authority.dispose()
+  })
 })

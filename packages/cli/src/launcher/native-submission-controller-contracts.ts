@@ -321,6 +321,7 @@ export interface NativeSubmissionController {
   borrowRemoteQueueLease(input: Readonly<{ threadId: string; providerId: string; model: string }>):
     | Readonly<{
       serviceFingerprint: string
+      current?(): boolean
       validate(): Promise<boolean>
       dispose(): Promise<void>
     }>

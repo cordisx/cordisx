@@ -178,3 +178,116 @@ it('binds a live remote selection through the real CDP queue composition', async
     await rm(root, { recursive: true, force: true })
   }
 })
+
+it('falls back to preparing a fresh remote lease for queue/steer when the borrowed thread lease retired', async () => {
+  const root = await mkdtemp(path.join(os.tmpdir(), 'cordisx-remote-queue-stale-borrow-'))
+  const cdp = await harness({ realController: true })
+  const scope = { ...cdp.draft, threadId: 'synthetic-thread', composerId: 'synthetic-composer' }
+  cdp.setLive(scope)
+  const selection = { providerId: 'provider-b', model: 'model-b' }
+  await cdp.channel.selectionRead({ scope, effective: selection })
+  let owner = { id: 'synthetic-owner', generation: 'synthetic-generation' }
+  let preparedLeases = 0
+  let released = 0
+  let borrowMode: 'retired-sync' | 'retired-async' | 'owner-changes-during-validate' = 'retired-sync'
+  const remote = {
+    queueOwner: () => owner,
+    prepare: async () => {
+      preparedLeases++
+      return {
+        serviceFingerprint: 'c'.repeat(64),
+        validate: async () => true,
+        dispose: async () => {
+          released++
+        },
+      }
+    },
+  } as unknown as RemoteTerminalProviderClient
+  const control = {
+    bindQueueAuthority: vi.fn(),
+    nativeRequest: async (method: string) =>
+      method === 'thread/turns/list'
+        ? { data: [{ id: 'active-turn', status: 'inProgress' }] }
+        : {
+          thread: {
+            id: scope.threadId,
+            modelProvider: selection.providerId,
+            model: selection.model,
+            status: { type: 'active' },
+          },
+        },
+    remoteThreadRoute: async () => true,
+  } as unknown as NativeSubmissionControlServer
+  const controller = {
+    borrowRemoteQueueLease: () =>
+      borrowMode === 'retired-sync'
+        ? {
+          serviceFingerprint: 'c'.repeat(64),
+          current: () => false,
+          validate: async () => false,
+          dispose: async () => {},
+        }
+        : borrowMode === 'owner-changes-during-validate'
+        ? {
+          serviceFingerprint: 'c'.repeat(64),
+          current: () => true,
+          validate: async () => {
+            owner = { id: 'synthetic-owner', generation: 'changed-during-validate' }
+            return false
+          },
+          dispose: async () => {},
+        }
+        : {
+          serviceFingerprint: 'c'.repeat(64),
+          current: () => true,
+          validate: async () => false,
+          dispose: async () => {},
+        },
+    validateRemoteBinding: async () => true,
+  } as unknown as NativeSubmissionController
+  const authority = nativeRemoteQueueComposition({
+    directory: path.join(root, 'queue'),
+    remote,
+    control,
+    controller,
+    cdp: cdp.authority,
+    source: id => id === selection.providerId ? 'remote' : undefined,
+    validate: async value => value.providerId === selection.providerId && value.model === selection.model,
+    validateImage: async () => true,
+  })
+  try {
+    const syncPrepared = await cdp.channel.submissionPrepare({
+      scope,
+      action: { operationId: 'steer-sync-retired', operationGeneration: 1, intent: 'steer', threadId: scope.threadId },
+      queueTextDigest: 'a'.repeat(64),
+      queuePayloadDigest: 'b'.repeat(64),
+    })
+    expect(syncPrepared).toMatchObject({ status: 'allow-queue', kind: 'steer' })
+    expect(preparedLeases).toBe(1)
+
+    borrowMode = 'retired-async'
+    const asyncPrepared = await cdp.channel.submissionPrepare({
+      scope,
+      action: { operationId: 'steer-async-retired', operationGeneration: 2, intent: 'steer', threadId: scope.threadId },
+      queueTextDigest: 'a'.repeat(64),
+      queuePayloadDigest: 'b'.repeat(64),
+    })
+    expect(asyncPrepared).toMatchObject({ status: 'allow-queue', kind: 'steer' })
+    expect(preparedLeases).toBe(2)
+    expect(released).toBe(2)
+
+    borrowMode = 'owner-changes-during-validate'
+    await expect(cdp.channel.submissionPrepare({
+      scope,
+      action: { operationId: 'steer-owner-changed', operationGeneration: 3, intent: 'steer', threadId: scope.threadId },
+      queueTextDigest: 'a'.repeat(64),
+      queuePayloadDigest: 'b'.repeat(64),
+    })).rejects.toThrow('Native submission rejected')
+    expect(preparedLeases).toBe(2)
+  } finally {
+    await authority.close()
+    await cdp.installed.dispose()
+    await cdp.actual.dispose()
+    await rm(root, { recursive: true, force: true })
+  }
+})
