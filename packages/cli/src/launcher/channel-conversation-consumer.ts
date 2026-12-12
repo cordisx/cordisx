@@ -468,6 +468,7 @@ export class ChannelConversationConsumer {
         } catch (error) {
           await recordChannelDispatchFailure(this.store, job.id, error, this.input.report)
           await channelFailureNotice(this.store, job.id, this.input.access(), this.reply.bind(this), this.input.report)
+          this.feedback.jobUpdated(job.recordId)
         }
       }))
       await this.continuation.pumpIdle(this.lifetime.signal)

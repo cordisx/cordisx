@@ -19,8 +19,10 @@ export interface ChannelFeedbackSettings {
     texts?: readonly string[]
     mode?: 'agent' | 'fixed'
     quietSeconds?: number
+    coldStartGraceSeconds?: number
     repeatSeconds?: number
     finishSeconds?: number
+    maxReminders?: number
     ackTimeoutSeconds?: number
   }
 }
@@ -37,9 +39,11 @@ export const DEFAULT_CHANNEL_FEEDBACK: ChannelFeedbackSettings = {
   wait: {
     enabled: true,
     mode: 'agent',
-    quietSeconds: 5,
-    repeatSeconds: 30,
-    finishSeconds: 10,
+    quietSeconds: 30,
+    coldStartGraceSeconds: 15,
+    repeatSeconds: 60,
+    finishSeconds: 15,
+    maxReminders: 3,
     ackTimeoutSeconds: 60,
     delaySeconds: 30,
     text: '已收到，正在处理，请稍候。',
@@ -76,8 +80,10 @@ export function parseChannelFeedbackSettings(value: unknown): ChannelFeedbackSet
         'texts',
         'mode',
         'quietSeconds',
+        'coldStartGraceSeconds',
         'repeatSeconds',
         'finishSeconds',
+        'maxReminders',
         'ackTimeoutSeconds',
       ].includes(
         key,
@@ -103,6 +109,11 @@ export function parseChannelFeedbackSettings(value: unknown): ChannelFeedbackSet
     wait: {
       ...DEFAULT_CHANNEL_FEEDBACK.wait,
       ...wait,
+      coldStartGraceSeconds: wait.coldStartGraceSeconds !== undefined
+        ? wait.coldStartGraceSeconds
+        : wait.quietSeconds !== undefined && Number.isSafeInteger(wait.quietSeconds) && Number(wait.quietSeconds) >= 1
+        ? Math.min(DEFAULT_CHANNEL_FEEDBACK.wait.coldStartGraceSeconds!, Number(wait.quietSeconds))
+        : DEFAULT_CHANNEL_FEEDBACK.wait.coldStartGraceSeconds,
       mode: wait.mode ?? (['delaySeconds', 'text', 'texts'].some(key => key in wait) ? 'fixed' : 'agent'),
     },
   }
@@ -125,6 +136,10 @@ export function parseChannelFeedbackSettings(value: unknown): ChannelFeedbackSet
       || Number(result.wait[key as keyof typeof result.wait]) < 1
       || Number(result.wait[key as keyof typeof result.wait]) > 86400
     )
+    || !Number.isSafeInteger(result.wait.coldStartGraceSeconds) || Number(result.wait.coldStartGraceSeconds) < 0
+    || Number(result.wait.coldStartGraceSeconds) > 86400
+    || !Number.isSafeInteger(result.wait.maxReminders) || Number(result.wait.maxReminders) < 1
+    || Number(result.wait.maxReminders) > 20
     || !Number.isSafeInteger(result.wait.ackTimeoutSeconds) || Number(result.wait.ackTimeoutSeconds) < 0
     || Number(result.wait.ackTimeoutSeconds) > 86400
     || result.wait.delaySeconds < 1 || result.wait.delaySeconds > 86400 || !text(result.wait.text)

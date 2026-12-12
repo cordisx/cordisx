@@ -83,6 +83,13 @@ export class ChannelFeedback {
   ) {
     this.options.progress?.trackDelivery(id, source, session, turn)
   }
+  beginOutbound(
+    source: ChannelEventRef | undefined,
+    session: string | undefined,
+    turn: string | undefined,
+  ): () => void {
+    return this.options.progress?.beginOutbound(source, session, turn) ?? (() => {})
+  }
   private jobs(state: ChannelConversationState, id: string) {
     return Object.values(state.jobs).filter(job =>
       job.recordId === id && ['queued', 'dispatching', 'running'].includes(job.state)
@@ -231,6 +238,7 @@ export class ChannelFeedback {
   }
   jobUpdated(recordId: string) {
     this.sync()
+    this.options.progress?.jobUpdated(recordId)
     void this.started(recordId).catch(() => this.diagnostic('CHANNEL_FEEDBACK_PROCESSING_FAILED'))
     this.stopped.changed(recordId)
   }
