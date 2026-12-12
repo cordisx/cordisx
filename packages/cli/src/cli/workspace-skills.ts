@@ -3,16 +3,29 @@ import os from 'node:os'
 import path from 'node:path'
 import { parse as parseYaml } from 'yaml'
 
+export type SkillRuntimeFamily = 'codex' | 'claude-code' | 'agy' | 'aiden' | 'dsh'
+
 export interface WorkspaceSkillEntry {
   readonly name: string
   readonly description?: string
   readonly scope: 'workspace' | 'user'
-  readonly sourceDir: '.agents' | '.codex' | '.claude' | '.claude-code' | string
+  readonly sourceDir:
+    | '.agents'
+    | '.codex'
+    | '.claude'
+    | '.claude-code'
+    | '.gemini/antigravity'
+    | '.gemini/config'
+    | '.agent'
+    | '.aiden'
+    | '.dsh'
+    | string
   readonly relativePath: string
 }
 
 export interface WorkspaceSkillsRequest {
   readonly workspacePath?: string
+  readonly runtimeId?: string
   readonly query?: string
   readonly limit?: number
 }
@@ -33,6 +46,7 @@ export interface DiscoverWorkspaceSkillsOptions {
 interface SkillRootSpec {
   readonly sourceDir: string
   readonly subPath: readonly string[]
+  readonly allowSystemHiddenDir?: boolean
 }
 
 interface CandidateRoot {
@@ -40,12 +54,14 @@ interface CandidateRoot {
   readonly sourceDir: string
   readonly displayPrefix: string
   readonly requireWithinBase: boolean
+  readonly allowSystemHiddenDir: boolean
 }
 
 interface ResolvedRoot {
   readonly realDir: string
   readonly sourceDir: string
   readonly displayPrefix: string
+  readonly allowSystemHiddenDir: boolean
 }
 
 interface CacheEntry {
@@ -53,14 +69,53 @@ interface CacheEntry {
   readonly skills: readonly WorkspaceSkillEntry[]
 }
 
-const DEFAULT_SKILL_ROOT_SPECS: readonly SkillRootSpec[] = [
-  { sourceDir: '.agents', subPath: ['.agents', 'skills'] },
-  { sourceDir: '.codex', subPath: ['.codex', 'skills'] },
+const SHARED_AGENT_ROOT_SPEC: SkillRootSpec = { sourceDir: '.agents', subPath: ['.agents', 'skills'] }
+
+const RUNTIME_WORKSPACE_ROOT_SPECS: Readonly<Record<SkillRuntimeFamily, readonly SkillRootSpec[]>> = {
+  codex: [
+    { sourceDir: '.codex', subPath: ['.codex', 'skills'], allowSystemHiddenDir: true },
+  ],
+  'claude-code': [
+    { sourceDir: '.claude', subPath: ['.claude', 'skills'] },
+    { sourceDir: '.claude-code', subPath: ['.claude-code', 'skills'] },
+  ],
+  agy: [
+    { sourceDir: '.gemini/antigravity', subPath: ['.gemini', 'antigravity', 'skills'] },
+    { sourceDir: '.agent', subPath: ['.agent', 'skills'] },
+  ],
+  aiden: [
+    { sourceDir: '.aiden', subPath: ['.aiden', 'skills'] },
+  ],
+  dsh: [
+    { sourceDir: '.dsh', subPath: ['.dsh', 'skills'] },
+  ],
+}
+
+const RUNTIME_USER_EXTRA_ROOT_SPECS: Readonly<Partial<Record<SkillRuntimeFamily, readonly SkillRootSpec[]>>> = {
+  agy: [
+    { sourceDir: '.gemini/antigravity', subPath: ['.gemini', 'antigravity', 'builtin', 'skills'] },
+    { sourceDir: '.gemini/config', subPath: ['.gemini', 'config', 'skills'] },
+  ],
+}
+
+const UNIVERSAL_SKILL_ROOT_SPECS: readonly SkillRootSpec[] = [
+  SHARED_AGENT_ROOT_SPEC,
+  { sourceDir: '.codex', subPath: ['.codex', 'skills'], allowSystemHiddenDir: true },
   { sourceDir: '.claude', subPath: ['.claude', 'skills'] },
   { sourceDir: '.claude-code', subPath: ['.claude-code', 'skills'] },
   { sourceDir: '.cursor', subPath: ['.cursor', 'skills'] },
   { sourceDir: '.gemini/antigravity', subPath: ['.gemini', 'antigravity', 'skills'] },
+  { sourceDir: '.agent', subPath: ['.agent', 'skills'] },
+  { sourceDir: '.aiden', subPath: ['.aiden', 'skills'] },
+  { sourceDir: '.dsh', subPath: ['.dsh', 'skills'] },
 ]
+
+const UNIVERSAL_USER_EXTRA_ROOT_SPECS: readonly SkillRootSpec[] = [
+  { sourceDir: '.gemini/antigravity', subPath: ['.gemini', 'antigravity', 'builtin', 'skills'] },
+  { sourceDir: '.gemini/config', subPath: ['.gemini', 'config', 'skills'] },
+]
+
+const MAX_ANTIGRAVITY_PLUGIN_DIRS = 64
 
 const IGNORED_DIRECTORY_NAMES = new Set([
   'node_modules',
@@ -81,13 +136,59 @@ const MAX_SCANNED_ENTRIES = 2_048
 const MAX_NAME_LENGTH = 128
 const MAX_DESCRIPTION_LENGTH = 500
 const DEFAULT_CACHE_TTL_MS = 8_000
-const MAX_CACHE_ENTRIES = 32
+const MAX_CACHE_ENTRIES = 64
 const ALLOWED_HIDDEN_DIR = '.system'
 
 const skillCatalogCache = new Map<string, CacheEntry>()
 
 export function clearWorkspaceSkillsCache(): void {
   skillCatalogCache.clear()
+}
+
+/**
+ * Map a runtime or provider identifier to its canonical skill-root family.
+ * Returns `undefined` when omitted or unrecognized (universal fallback across all known roots).
+ */
+export function normalizeSkillRuntimeId(raw?: string): SkillRuntimeFamily | undefined {
+  if (typeof raw !== 'string') return undefined
+  const clean = raw.trim().toLowerCase()
+  if (!clean) return undefined
+  if (clean === 'codex' || clean === 'openai' || clean.startsWith('codex-') || clean.startsWith('codex_')) {
+    return 'codex'
+  }
+  if (
+    clean === 'claude'
+    || clean === 'claude-code'
+    || clean === 'claude_code'
+    || clean.startsWith('claude-')
+    || clean.startsWith('claude_')
+  ) {
+    return 'claude-code'
+  }
+  if (
+    clean === 'agy'
+    || clean === 'antigravity'
+    || clean.startsWith('agy-')
+    || clean.startsWith('agy_')
+    || clean.startsWith('antigravity-')
+    || clean.startsWith('antigravity_')
+  ) {
+    return 'agy'
+  }
+  if (clean === 'aiden' || clean === 'acp-aiden' || clean.startsWith('aiden-') || clean.startsWith('aiden_')) {
+    return 'aiden'
+  }
+  if (
+    clean === 'dsh'
+    || clean === 'deepseek-harness'
+    || clean === 'deepseek_harness'
+    || clean === 'acp-dsh'
+    || clean.startsWith('dsh-')
+    || clean.startsWith('dsh_')
+  ) {
+    return 'dsh'
+  }
+  return undefined
 }
 
 function isPathWithin(candidate: string, root: string): boolean {
@@ -236,13 +337,90 @@ async function readBoundedUtf8(filePath: string, maxBytes: number): Promise<stri
   }
 }
 
-function buildScopeCandidates(
-  scope: 'workspace' | 'user',
-  baseDir: string,
+function buildEnvOverrideCandidates(
+  runtimeId: SkillRuntimeFamily | undefined,
   env: NodeJS.ProcessEnv,
 ): readonly CandidateRoot[] {
   const candidates: CandidateRoot[] = []
-  for (const spec of DEFAULT_SKILL_ROOT_SPECS) {
+  const pushOverride = (
+    value: string | undefined,
+    subPath: readonly string[],
+    sourceDir: string,
+    displayPrefix: string,
+    allowSystemHiddenDir = false,
+  ) => {
+    if (typeof value !== 'string') return
+    const trimmed = value.trim()
+    if (!isSafeAbsolutePath(trimmed)) return
+    candidates.push({
+      dir: path.join(trimmed, ...subPath),
+      sourceDir,
+      displayPrefix,
+      requireWithinBase: false,
+      allowSystemHiddenDir,
+    })
+  }
+
+  if (runtimeId === undefined || runtimeId === 'codex') {
+    pushOverride(env.CODEX_HOME, ['skills'], '.codex', '~/.codex/skills', true)
+  }
+  if (runtimeId === undefined || runtimeId === 'claude-code') {
+    pushOverride(env.CLAUDE_CONFIG_DIR, ['skills'], '.claude', '~/.claude/skills')
+  }
+  if (runtimeId === undefined || runtimeId === 'agy') {
+    pushOverride(env.ANTIGRAVITY_APP_DATA_DIR, ['skills'], '.gemini/antigravity', '~/.gemini/antigravity/skills')
+    pushOverride(
+      env.ANTIGRAVITY_APP_DATA_DIR,
+      ['builtin', 'skills'],
+      '.gemini/antigravity',
+      '~/.gemini/antigravity/builtin/skills',
+    )
+  }
+  if (runtimeId === undefined || runtimeId === 'aiden') {
+    pushOverride(env.AIDEN_HOME, ['skills'], '.aiden', '~/.aiden/skills')
+  }
+  if (runtimeId === undefined || runtimeId === 'dsh') {
+    pushOverride(env.DSH_HOME, ['skills'], '.dsh', '~/.dsh/skills')
+  }
+  return candidates
+}
+
+async function discoverAntigravityPluginCandidates(canonicalBase: string): Promise<readonly CandidateRoot[]> {
+  const pluginsDir = path.join(canonicalBase, '.gemini', 'config', 'plugins')
+  let dirents
+  try {
+    const realPluginsDir = await realpath(pluginsDir)
+    if (!isPathWithin(realPluginsDir, canonicalBase)) return []
+    dirents = await readdir(realPluginsDir, { withFileTypes: true })
+  } catch {
+    return []
+  }
+  dirents.sort((left, right) => left.name.localeCompare(right.name, 'en'))
+  const candidates: CandidateRoot[] = []
+  for (const dirent of dirents) {
+    if (candidates.length >= MAX_ANTIGRAVITY_PLUGIN_DIRS) break
+    const name = dirent.name
+    if (!name || name.startsWith('.') || IGNORED_DIRECTORY_NAMES.has(name)) continue
+    if (!dirent.isDirectory() && !dirent.isSymbolicLink()) continue
+    candidates.push({
+      dir: path.join(pluginsDir, name, 'skills'),
+      sourceDir: '.gemini/config',
+      displayPrefix: `~/.gemini/config/plugins/${name}/skills`,
+      requireWithinBase: true,
+      allowSystemHiddenDir: false,
+    })
+  }
+  return candidates
+}
+
+async function buildScopeCandidates(
+  scope: 'workspace' | 'user',
+  baseDir: string,
+  runtimeId: SkillRuntimeFamily | undefined,
+  env: NodeJS.ProcessEnv,
+): Promise<readonly CandidateRoot[]> {
+  const candidates: CandidateRoot[] = []
+  const pushSpec = (spec: SkillRootSpec) => {
     const dir = path.join(baseDir, ...spec.subPath)
     const displayPrefix = scope === 'user'
       ? `~/${spec.subPath.join('/')}`
@@ -252,32 +430,40 @@ function buildScopeCandidates(
       sourceDir: spec.sourceDir,
       displayPrefix,
       requireWithinBase: true,
+      allowSystemHiddenDir: Boolean(spec.allowSystemHiddenDir),
     })
   }
-  if (scope === 'user') {
-    const envOverrides: readonly {
-      readonly value: string | undefined
-      readonly sourceDir: string
-      readonly displayPrefix: string
-    }[] = [
-      { value: env.CODEX_HOME, sourceDir: '.codex', displayPrefix: '~/.codex/skills' },
-      { value: env.CLAUDE_CONFIG_DIR, sourceDir: '.claude', displayPrefix: '~/.claude/skills' },
-      {
-        value: env.ANTIGRAVITY_APP_DATA_DIR,
-        sourceDir: '.gemini/antigravity',
-        displayPrefix: '~/.gemini/antigravity/skills',
-      },
-    ]
-    for (const override of envOverrides) {
-      if (typeof override.value === 'string' && isSafeAbsolutePath(override.value.trim())) {
-        candidates.push({
-          dir: path.join(override.value.trim(), 'skills'),
-          sourceDir: override.sourceDir,
-          displayPrefix: override.displayPrefix,
-          requireWithinBase: false,
-        })
+
+  if (runtimeId !== undefined) {
+    // Explicit runtime: runtime-specific roots take precedence over shared `.agents` within the same scope.
+    if (scope === 'user') {
+      candidates.push(...buildEnvOverrideCandidates(runtimeId, env))
+    }
+    for (const spec of RUNTIME_WORKSPACE_ROOT_SPECS[runtimeId]) {
+      pushSpec(spec)
+    }
+    if (scope === 'user') {
+      for (const spec of RUNTIME_USER_EXTRA_ROOT_SPECS[runtimeId] ?? []) {
+        pushSpec(spec)
+      }
+      if (runtimeId === 'agy') {
+        candidates.push(...await discoverAntigravityPluginCandidates(baseDir))
       }
     }
+    pushSpec(SHARED_AGENT_ROOT_SPEC)
+    return candidates
+  }
+
+  // Universal fallback (omitted or unrecognized runtime): scan all known roots with `.agents` first.
+  for (const spec of UNIVERSAL_SKILL_ROOT_SPECS) {
+    pushSpec(spec)
+  }
+  if (scope === 'user') {
+    for (const spec of UNIVERSAL_USER_EXTRA_ROOT_SPECS) {
+      pushSpec(spec)
+    }
+    candidates.push(...await discoverAntigravityPluginCandidates(baseDir))
+    candidates.push(...buildEnvOverrideCandidates(undefined, env))
   }
   return candidates
 }
@@ -285,6 +471,7 @@ function buildScopeCandidates(
 async function resolveScopeRoots(
   scope: 'workspace' | 'user',
   baseDir: string,
+  runtimeId: SkillRuntimeFamily | undefined,
   env: NodeJS.ProcessEnv,
 ): Promise<{ readonly roots: readonly ResolvedRoot[]; readonly allowedRealRoots: readonly string[] }> {
   let canonicalBase: string
@@ -296,7 +483,7 @@ async function resolveScopeRoots(
     return { roots: [], allowedRealRoots: [] }
   }
 
-  const candidates = buildScopeCandidates(scope, canonicalBase, env)
+  const candidates = await buildScopeCandidates(scope, canonicalBase, runtimeId, env)
   const roots: ResolvedRoot[] = []
   const allowedSet = new Set<string>()
 
@@ -315,6 +502,7 @@ async function resolveScopeRoots(
         realDir,
         sourceDir: candidate.sourceDir,
         displayPrefix: candidate.displayPrefix,
+        allowSystemHiddenDir: candidate.allowSystemHiddenDir,
       })
     } catch {
       // Missing or unreadable skill root is normal and skipped silently.
@@ -327,12 +515,18 @@ async function resolveScopeRoots(
 async function scanScopeSkills(input: {
   readonly scope: 'workspace' | 'user'
   readonly baseDir: string
+  readonly runtimeId: SkillRuntimeFamily | undefined
   readonly env: NodeJS.ProcessEnv
   readonly signal: AbortSignal | undefined
   readonly seenNames: Set<string>
   readonly output: WorkspaceSkillEntry[]
 }): Promise<boolean> {
-  const { roots, allowedRealRoots } = await resolveScopeRoots(input.scope, input.baseDir, input.env)
+  const { roots, allowedRealRoots } = await resolveScopeRoots(
+    input.scope,
+    input.baseDir,
+    input.runtimeId,
+    input.env,
+  )
   if (roots.length === 0) return false
 
   const visitedRealDirs = new Set<string>()
@@ -396,7 +590,7 @@ async function scanScopeSkills(input: {
       if (input.output.length >= MAX_SKILLS || scannedEntries >= MAX_SCANNED_ENTRIES) break
       const entryName = dirent.name
       if (!entryName || IGNORED_DIRECTORY_NAMES.has(entryName)) continue
-      if (entryName.startsWith('.') && entryName !== ALLOWED_HIDDEN_DIR) continue
+      if (entryName.startsWith('.') && !(root.allowSystemHiddenDir && entryName === ALLOWED_HIDDEN_DIR)) continue
       if (!dirent.isDirectory() && !dirent.isSymbolicLink()) continue
 
       scannedEntries += 1
@@ -498,13 +692,21 @@ function filterAndRankSkills(
   return scored.slice(0, limit).map(item => item.skill)
 }
 
-function cacheKeyFor(workspacePath: string | undefined, userHomeDir: string, env: NodeJS.ProcessEnv): string {
+function cacheKeyFor(
+  workspacePath: string | undefined,
+  userHomeDir: string,
+  runtimeId: SkillRuntimeFamily | undefined,
+  env: NodeJS.ProcessEnv,
+): string {
   return [
     workspacePath ?? '',
     userHomeDir,
+    runtimeId ?? '*',
     env.CODEX_HOME ?? '',
     env.CLAUDE_CONFIG_DIR ?? '',
     env.ANTIGRAVITY_APP_DATA_DIR ?? '',
+    env.AIDEN_HOME ?? '',
+    env.DSH_HOME ?? '',
   ].join('\u0000')
 }
 
@@ -546,6 +748,18 @@ export async function discoverWorkspaceSkills(
     }
   }
 
+  let runtimeId: SkillRuntimeFamily | undefined
+  if (input.runtimeId !== undefined) {
+    if (
+      typeof input.runtimeId !== 'string'
+      || input.runtimeId.length > MAX_NAME_LENGTH
+      || CONTROL_CHAR_PATTERN.test(input.runtimeId)
+    ) {
+      return { ok: false, error: 'Runtime id is invalid', code: 'invalid-runtime-id' }
+    }
+    runtimeId = normalizeSkillRuntimeId(input.runtimeId)
+  }
+
   const rawQuery = input.query ?? ''
   if (typeof rawQuery !== 'string' || rawQuery.length > MAX_QUERY_LENGTH || CONTROL_CHAR_PATTERN.test(rawQuery)) {
     return { ok: false, error: 'Skill search query is invalid', code: 'invalid-query' }
@@ -564,7 +778,7 @@ export async function discoverWorkspaceSkills(
   const userHomeDir = options.userHomeDir ?? env.HOME ?? env.USERPROFILE ?? os.homedir()
   const now = options.now ?? Date.now
   const cacheTtlMs = options.cacheTtlMs ?? DEFAULT_CACHE_TTL_MS
-  const cacheKey = cacheKeyFor(workspacePath, userHomeDir, env)
+  const cacheKey = cacheKeyFor(workspacePath, userHomeDir, runtimeId, env)
   const queryLower = rawQuery.trim().toLowerCase()
 
   if (!options.disableCache && cacheTtlMs > 0) {
@@ -581,6 +795,7 @@ export async function discoverWorkspaceSkills(
     const aborted = await scanScopeSkills({
       scope: 'workspace',
       baseDir: workspacePath,
+      runtimeId,
       env,
       signal: options.signal,
       seenNames,
@@ -593,6 +808,7 @@ export async function discoverWorkspaceSkills(
     const aborted = await scanScopeSkills({
       scope: 'user',
       baseDir: userHomeDir,
+      runtimeId,
       env,
       signal: options.signal,
       seenNames,

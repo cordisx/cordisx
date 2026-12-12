@@ -181,8 +181,9 @@ export async function handleManagerWebAttachmentHttp(input: {
 
   if (pathname === WORKSPACE_SKILLS_ENDPOINT) {
     if (
-      Object.keys(payload).some(key => !['workspacePath', 'query', 'limit'].includes(key))
+      Object.keys(payload).some(key => !['workspacePath', 'runtimeId', 'query', 'limit'].includes(key))
       || (payload.workspacePath !== undefined && typeof payload.workspacePath !== 'string')
+      || (payload.runtimeId !== undefined && typeof payload.runtimeId !== 'string')
       || (payload.query !== undefined && typeof payload.query !== 'string')
       || (payload.limit !== undefined && typeof payload.limit !== 'number')
     ) {
@@ -192,6 +193,7 @@ export async function handleManagerWebAttachmentHttp(input: {
     const result = await discoverWorkspaceSkills(
       {
         ...(payload.workspacePath === undefined ? {} : { workspacePath: payload.workspacePath }),
+        ...(payload.runtimeId === undefined ? {} : { runtimeId: payload.runtimeId }),
         ...(payload.query === undefined ? {} : { query: payload.query }),
         ...(payload.limit === undefined ? {} : { limit: payload.limit }),
       },

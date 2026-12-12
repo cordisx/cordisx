@@ -7,6 +7,7 @@ import { startManagerWeb } from '../packages/cli/src/cli/manager-web.js'
 import {
   clearWorkspaceSkillsCache,
   discoverWorkspaceSkills,
+  normalizeSkillRuntimeId,
   parseSkillFrontmatter,
   type WorkspaceSkillEntry,
   type WorkspaceSkillsResult,
@@ -492,6 +493,123 @@ describe('discoverWorkspaceSkills', () => {
     if (!result.ok) return
     expect(result.skills.map(s => s.name).sort()).toEqual(['env-claude', 'env-codex'])
   })
+
+  it('normalizes runtime aliases and filters skill roots strictly per runtime', async () => {
+    expect(normalizeSkillRuntimeId('codex')).toBe('codex')
+    expect(normalizeSkillRuntimeId('codex-ssh')).toBe('codex')
+    expect(normalizeSkillRuntimeId('claude')).toBe('claude-code')
+    expect(normalizeSkillRuntimeId('claude-code')).toBe('claude-code')
+    expect(normalizeSkillRuntimeId('claude_code')).toBe('claude-code')
+    expect(normalizeSkillRuntimeId('agy')).toBe('agy')
+    expect(normalizeSkillRuntimeId('Antigravity')).toBe('agy')
+    expect(normalizeSkillRuntimeId('aiden')).toBe('aiden')
+    expect(normalizeSkillRuntimeId('acp-aiden')).toBe('aiden')
+    expect(normalizeSkillRuntimeId('dsh')).toBe('dsh')
+    expect(normalizeSkillRuntimeId('deepseek-harness')).toBe('dsh')
+    expect(normalizeSkillRuntimeId('custom-unknown')).toBeUndefined()
+    expect(normalizeSkillRuntimeId('')).toBeUndefined()
+
+    const workspace = await makeTempDir('cx-skill-rt-ws-')
+    const userHome = await makeTempDir('cx-skill-rt-home-')
+
+    await writeSkill(workspace, '.agents/skills/shared-ws', '---\nname: shared-ws\n---\n')
+    await writeSkill(workspace, '.codex/skills/codex-ws', '---\nname: codex-ws\n---\n')
+    await writeSkill(workspace, '.claude/skills/claude-ws', '---\nname: claude-ws\n---\n')
+    await writeSkill(workspace, '.claude-code/skills/cc-ws', '---\nname: cc-ws\n---\n')
+    await writeSkill(workspace, '.gemini/antigravity/skills/agy-ws', '---\nname: agy-ws\n---\n')
+    await writeSkill(workspace, '.agent/skills/agy-dot-agent', '---\nname: agy-dot-agent\n---\n')
+    await writeSkill(workspace, '.aiden/skills/aiden-ws', '---\nname: aiden-ws\n---\n')
+    await writeSkill(workspace, '.dsh/skills/dsh-ws', '---\nname: dsh-ws\n---\n')
+
+    await writeSkill(userHome, '.agents/skills/shared-global', '---\nname: shared-global\n---\n')
+    await writeSkill(userHome, '.codex/skills/.system/codex-sys', '---\nname: codex-sys\n---\n')
+    await writeSkill(userHome, '.claude/skills/claude-global', '---\nname: claude-global\n---\n')
+    await writeSkill(userHome, '.claude-code/skills/cc-global', '---\nname: cc-global\n---\n')
+    await writeSkill(userHome, '.gemini/antigravity/skills/agy-global', '---\nname: agy-global\n---\n')
+    await writeSkill(userHome, '.gemini/antigravity/builtin/skills/agy-builtin', '---\nname: agy-builtin\n---\n')
+    await writeSkill(userHome, '.gemini/config/skills/agy-cfg', '---\nname: agy-cfg\n---\n')
+    await writeSkill(userHome, '.gemini/config/plugins/gmail/skills/gmail', '---\nname: agy-plugin-gmail\n---\n')
+    await writeSkill(userHome, '.aiden/skills/aiden-global', '---\nname: aiden-global\n---\n')
+    await writeSkill(userHome, '.dsh/skills/dsh-global', '---\nname: dsh-global\n---\n')
+
+    const namesFor = async (runtimeId?: string) => {
+      const res = await discoverWorkspaceSkills({ workspacePath: workspace, runtimeId }, { userHomeDir: userHome })
+      expect(res.ok).toBe(true)
+      return res.ok ? res.skills.map(s => s.name).sort() : []
+    }
+
+    expect(await namesFor('codex')).toEqual(['codex-sys', 'codex-ws', 'shared-global', 'shared-ws'])
+    expect(await namesFor('claude')).toEqual([
+      'cc-global',
+      'cc-ws',
+      'claude-global',
+      'claude-ws',
+      'shared-global',
+      'shared-ws',
+    ])
+    expect(await namesFor('claude_code')).toEqual([
+      'cc-global',
+      'cc-ws',
+      'claude-global',
+      'claude-ws',
+      'shared-global',
+      'shared-ws',
+    ])
+    expect(await namesFor('agy')).toEqual([
+      'agy-builtin',
+      'agy-cfg',
+      'agy-dot-agent',
+      'agy-global',
+      'agy-plugin-gmail',
+      'agy-ws',
+      'shared-global',
+      'shared-ws',
+    ])
+    expect(await namesFor('aiden')).toEqual(['aiden-global', 'aiden-ws', 'shared-global', 'shared-ws'])
+    expect(await namesFor('deepseek-harness')).toEqual(['dsh-global', 'dsh-ws', 'shared-global', 'shared-ws'])
+
+    // Unknown runtime falls back to universal scan across all known roots.
+    const universal = await namesFor('future-runtime')
+    expect(universal).toContain('codex-sys')
+    expect(universal).toContain('claude-global')
+    expect(universal).toContain('agy-builtin')
+    expect(universal).toContain('aiden-global')
+    expect(universal).toContain('dsh-global')
+  })
+
+  it('preserves runtime-specific precedence and isolates cache entries per runtime', async () => {
+    const workspace = await makeTempDir('cx-skill-rt-prec-ws-')
+    const userHome = await makeTempDir('cx-skill-rt-prec-home-')
+    const customCodex = await makeTempDir('cx-skill-rt-codex-home-')
+
+    await writeSkill(workspace, '.codex/skills/dup', '---\nname: dup\ndescription: Workspace Codex\n---\n')
+    await writeSkill(workspace, '.agents/skills/dup', '---\nname: dup\ndescription: Workspace Shared\n---\n')
+    await writeSkill(workspace, '.agents/skills/ws-shared-only', '---\nname: ws-shared-only\ndescription: WS\n---\n')
+    await writeSkill(customCodex, 'skills/user-dup', '---\nname: user-dup\ndescription: Env Codex\n---\n')
+    await writeSkill(userHome, '.codex/skills/user-dup', '---\nname: user-dup\ndescription: Home Codex\n---\n')
+    await writeSkill(userHome, '.agents/skills/user-dup', '---\nname: user-dup\ndescription: Home Shared\n---\n')
+    await writeSkill(userHome, '.claude/skills/claude-only', '---\nname: claude-only\ndescription: Claude\n---\n')
+
+    const opts = { userHomeDir: userHome, env: { CODEX_HOME: customCodex } }
+    const codexRes = await discoverWorkspaceSkills({ workspacePath: workspace, runtimeId: 'codex' }, opts)
+    expect(codexRes.ok).toBe(true)
+    if (!codexRes.ok) return
+    expect(codexRes.skills.find(s => s.name === 'dup')?.description).toBe('Workspace Codex')
+    expect(codexRes.skills.find(s => s.name === 'user-dup')?.description).toBe('Env Codex')
+    expect(codexRes.skills.some(s => s.name === 'claude-only')).toBe(false)
+
+    // Same workspace + userHome with runtimeId: 'claude-code' must not hit Codex cache.
+    const claudeRes = await discoverWorkspaceSkills({ workspacePath: workspace, runtimeId: 'claude-code' }, opts)
+    expect(claudeRes.ok).toBe(true)
+    if (!claudeRes.ok) return
+    expect(claudeRes.skills.find(s => s.name === 'dup')?.description).toBe('Workspace Shared')
+    expect(claudeRes.skills.find(s => s.name === 'user-dup')?.description).toBe('Home Shared')
+    expect(claudeRes.skills.some(s => s.name === 'claude-only')).toBe(true)
+
+    const invalidRuntime = await discoverWorkspaceSkills({ runtimeId: 'bad\u0000rt' }, opts)
+    expect(invalidRuntime.ok).toBe(false)
+    if (!invalidRuntime.ok) expect(invalidRuntime.code).toBe('invalid-runtime-id')
+  })
 })
 
 describe('POST /api/renderer/workspace/skills & Host-closure bridge', () => {
@@ -605,11 +723,21 @@ describe('POST /api/renderer/workspace/skills & Host-closure bridge', () => {
       })
       expect(invalidReq.status).toBe(400)
 
-      // 8. Valid authenticated POST succeeds
+      // 8. Valid authenticated POST succeeds and forwards runtimeId filtering
+      await writeSkill(
+        workspaceDir,
+        '.codex/skills/codex-only-route',
+        '---\nname: codex-only-route\ndescription: Codex route skill\n---\n',
+      )
+      await writeSkill(
+        workspaceDir,
+        '.claude/skills/claude-only-route',
+        '---\nname: claude-only-route\ndescription: Claude route skill\n---\n',
+      )
       const okRes = await fetch(`${origin}/api/renderer/workspace/skills`, {
         method: 'POST',
         headers: { origin, authorization: `Bearer ${token}`, 'content-type': 'application/json' },
-        body: JSON.stringify({ workspacePath: workspaceDir, query: 'route-check' }),
+        body: JSON.stringify({ workspacePath: workspaceDir, runtimeId: 'claude-code', query: 'route' }),
       })
       expect(okRes.status).toBe(200)
       const okJson = await okRes.json() as { ok: true; skills: WorkspaceSkillEntry[] }
@@ -620,6 +748,8 @@ describe('POST /api/renderer/workspace/skills & Host-closure bridge', () => {
         && s.sourceDir === '.agents'
         && s.relativePath === '.agents/skills/route-check-skill/SKILL.md'
       )).toBe(true)
+      expect(okJson.skills.some(s => s.name === 'claude-only-route')).toBe(true)
+      expect(okJson.skills.some(s => s.name === 'codex-only-route')).toBe(false)
 
       // 9. Host-closure bridge wires Bearer token privately and cleans up on dispose
       const fakeWindow = {
@@ -636,14 +766,20 @@ describe('POST /api/renderer/workspace/skills & Host-closure bridge', () => {
         channels: ['platform-tasks'],
       })
       const skillsFn = fakeWindow.__cordisxPlatformWorkspaceSkillsV1 as (
-        req?: { workspacePath?: string; query?: string; limit?: number },
+        req?: { workspacePath?: string; runtimeId?: string; query?: string; limit?: number },
       ) => Promise<WorkspaceSkillsResult>
       expect(typeof skillsFn).toBe('function')
 
-      const bridged = await skillsFn({ workspacePath: workspaceDir, query: 'route-check', limit: 10 })
+      const bridged = await skillsFn({
+        workspacePath: workspaceDir,
+        runtimeId: 'codex',
+        query: 'route',
+        limit: 10,
+      })
       expect(bridged.ok).toBe(true)
       if (bridged.ok) {
-        expect(bridged.skills[0]?.name).toBe('route-check-skill')
+        expect(bridged.skills.some(s => s.name === 'codex-only-route')).toBe(true)
+        expect(bridged.skills.some(s => s.name === 'claude-only-route')).toBe(false)
       }
 
       // Calling with omitted argument works cleanly
@@ -694,7 +830,15 @@ describe('POST /api/renderer/workspace/skills & Host-closure bridge', () => {
     })
     expect(fetchMock).not.toHaveBeenCalled()
 
-    const ok = await skillsFn({ workspacePath: '/tmp/ws', query: 'demo', limit: 20 })
+    const badRuntime = await skillsFn({ runtimeId: 123 })
+    expect(badRuntime).toEqual({
+      ok: false,
+      error: 'Runtime id must be a string',
+      code: 'invalid-runtime-id',
+    })
+    expect(fetchMock).not.toHaveBeenCalled()
+
+    const ok = await skillsFn({ workspacePath: '/tmp/ws', runtimeId: 'agy', query: 'demo', limit: 20 })
     expect(ok.ok).toBe(true)
     expect(fetchMock).toHaveBeenCalledWith(
       '/api/renderer/workspace/skills',
@@ -703,6 +847,7 @@ describe('POST /api/renderer/workspace/skills & Host-closure bridge', () => {
         credentials: 'omit',
         referrerPolicy: 'no-referrer',
         headers: expect.objectContaining({ authorization: 'Bearer secret-token-value' }),
+        body: JSON.stringify({ workspacePath: '/tmp/ws', runtimeId: 'agy', query: 'demo', limit: 20 }),
       }),
     )
 
