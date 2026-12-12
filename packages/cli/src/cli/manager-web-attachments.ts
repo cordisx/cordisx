@@ -9,9 +9,12 @@ import {
   stageAttachmentStream,
 } from '../launcher/attachment-staging.js'
 import { searchWorkspaceEntries } from '../launcher/workspace-entries.js'
+import { discoverWorkspaceSkills } from './workspace-skills.js'
 import type { ManagerOwner } from './manager-owner.js'
 import type { ManagerWebOpenResult } from './manager-web-renderer-open.js'
 import { managerWebBody as body, managerWebJson as json, managerWebObject as object } from './manager-web-http.js'
+
+export const WORKSPACE_SKILLS_ENDPOINT = '/api/renderer/workspace/skills'
 
 interface AttachmentHttpSession {
   readonly controller: AbortController
@@ -45,6 +48,7 @@ export async function handleManagerWebAttachmentHttp(input: {
   readonly url: URL
   readonly owner: ManagerOwner
   readonly homeDir?: string
+  readonly userHomeDir?: string
   readonly session: AttachmentHttpSession
   readonly activeSession: () => boolean
   readonly revoked: () => void
@@ -55,6 +59,7 @@ export async function handleManagerWebAttachmentHttp(input: {
     pathname !== '/api/renderer/attachments/upload'
     && pathname !== '/api/renderer/attachments/remove'
     && pathname !== '/api/renderer/workspace/entries'
+    && pathname !== WORKSPACE_SKILLS_ENDPOINT
   ) {
     return false
   }
@@ -172,6 +177,35 @@ export async function handleManagerWebAttachmentHttp(input: {
       json(response, 400, { ok: false, error: message, code })
       return true
     }
+  }
+
+  if (pathname === WORKSPACE_SKILLS_ENDPOINT) {
+    if (
+      Object.keys(payload).some(key => !['workspacePath', 'query', 'limit'].includes(key))
+      || (payload.workspacePath !== undefined && typeof payload.workspacePath !== 'string')
+      || (payload.query !== undefined && typeof payload.query !== 'string')
+      || (payload.limit !== undefined && typeof payload.limit !== 'number')
+    ) {
+      json(response, 400, { ok: false, error: 'Invalid workspace skills request', code: 'invalid-request' })
+      return true
+    }
+    const result = await discoverWorkspaceSkills(
+      {
+        ...(payload.workspacePath === undefined ? {} : { workspacePath: payload.workspacePath }),
+        ...(payload.query === undefined ? {} : { query: payload.query }),
+        ...(payload.limit === undefined ? {} : { limit: payload.limit }),
+      },
+      {
+        signal: session.controller.signal,
+        ...(input.userHomeDir === undefined ? {} : { userHomeDir: input.userHomeDir }),
+      },
+    )
+    if (!activeSession()) {
+      revoked()
+      return true
+    }
+    json(response, result.ok ? 200 : 400, result)
+    return true
   }
 
   // POST /api/renderer/workspace/entries

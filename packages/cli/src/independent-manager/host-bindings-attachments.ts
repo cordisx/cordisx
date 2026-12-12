@@ -10,8 +10,27 @@ import {
 const UPLOAD_BINDING = '__cordisxPlatformAttachmentUploadV1'
 const REMOVE_BINDING = '__cordisxPlatformAttachmentRemoveV1'
 const WORKSPACE_SEARCH_BINDING = '__cordisxPlatformWorkspaceSearchV1'
+const WORKSPACE_SKILLS_BINDING = '__cordisxPlatformWorkspaceSkillsV1'
 const CHANNEL_SENDER_AVATAR_BINDING = '__cordisxPlatformChannelSenderAvatarV1'
 const SAFE_CHANNEL_AVATAR_DATA_URL_RE = /^data:image\/(?:png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/u
+
+export interface CordisXWorkspaceSkillEntry {
+  readonly name: string
+  readonly description?: string
+  readonly scope: 'workspace' | 'user'
+  readonly sourceDir: '.agents' | '.codex' | '.claude' | '.claude-code' | string
+  readonly relativePath: string
+}
+
+export interface CordisXWorkspaceSkillsRequest {
+  readonly workspacePath?: string
+  readonly query?: string
+  readonly limit?: number
+}
+
+export type CordisXWorkspaceSkillsResult =
+  | { readonly ok: true; readonly skills: readonly CordisXWorkspaceSkillEntry[] }
+  | { readonly ok: false; readonly error: string; readonly code: string }
 
 export interface CordisXChannelSenderAvatarRequest {
   readonly adapterId: string
@@ -251,9 +270,68 @@ export function installIndependentAttachmentBindings(input: {
     )
   }
 
+  const listWorkspaceSkills = async (
+    request?: CordisXWorkspaceSkillsRequest,
+  ): Promise<CordisXWorkspaceSkillsResult> => {
+    const unavailable: CordisXWorkspaceSkillsResult = {
+      ok: false,
+      error: 'Workspace skills catalog is unavailable',
+      code: 'unavailable',
+    }
+    if (request !== undefined && (typeof request !== 'object' || request === null || Array.isArray(request))) {
+      return { ok: false, error: 'Invalid workspace skills request', code: 'invalid-request' }
+    }
+    const bodyPayload: Record<string, unknown> = {}
+    if (request?.workspacePath !== undefined) {
+      if (typeof request.workspacePath !== 'string') {
+        return { ok: false, error: 'Workspace path must be a string', code: 'invalid-workspace-path' }
+      }
+      bodyPayload.workspacePath = request.workspacePath
+    }
+    if (request?.query !== undefined) {
+      if (typeof request.query !== 'string') {
+        return { ok: false, error: 'Skill search query must be a string', code: 'invalid-query' }
+      }
+      bodyPayload.query = request.query
+    }
+    if (request?.limit !== undefined) {
+      if (typeof request.limit !== 'number') {
+        return { ok: false, error: 'Skill search limit must be a number', code: 'invalid-limit' }
+      }
+      bodyPayload.limit = request.limit
+    }
+    return await withRequest(
+      10_000,
+      unavailable,
+      async signal =>
+        await input.window.fetch('/api/renderer/workspace/skills', {
+          method: 'POST',
+          headers: {
+            authorization: `Bearer ${input.sessionToken}`,
+            'content-type': 'application/json',
+          },
+          body: JSON.stringify(bodyPayload),
+          cache: 'no-store',
+          credentials: 'omit',
+          redirect: 'error',
+          referrerPolicy: 'no-referrer',
+          signal,
+        }),
+      async response => {
+        const parsed = await response.json().catch(() => undefined) as CordisXWorkspaceSkillsResult | undefined
+        if (!parsed || typeof parsed !== 'object' || typeof parsed.ok !== 'boolean') return unavailable
+        if (parsed.ok) {
+          return Array.isArray(parsed.skills) ? parsed : unavailable
+        }
+        return typeof parsed.error === 'string' && typeof parsed.code === 'string' ? parsed : unavailable
+      },
+    )
+  }
+
   host[UPLOAD_BINDING] = upload
   host[REMOVE_BINDING] = remove
   host[WORKSPACE_SEARCH_BINDING] = searchEntries
+  host[WORKSPACE_SKILLS_BINDING] = listWorkspaceSkills
   host[CHANNEL_SENDER_AVATAR_BINDING] = resolveChannelSenderAvatar
 
   return () => {
@@ -262,6 +340,7 @@ export function installIndependentAttachmentBindings(input: {
     if (host[UPLOAD_BINDING] === upload) delete host[UPLOAD_BINDING]
     if (host[REMOVE_BINDING] === remove) delete host[REMOVE_BINDING]
     if (host[WORKSPACE_SEARCH_BINDING] === searchEntries) delete host[WORKSPACE_SEARCH_BINDING]
+    if (host[WORKSPACE_SKILLS_BINDING] === listWorkspaceSkills) delete host[WORKSPACE_SKILLS_BINDING]
     if (host[CHANNEL_SENDER_AVATAR_BINDING] === resolveChannelSenderAvatar) delete host[CHANNEL_SENDER_AVATAR_BINDING]
   }
 }
