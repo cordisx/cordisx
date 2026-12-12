@@ -17,7 +17,7 @@ import {
 type ModelTransfer = ReturnType<typeof useModelTransfer>
 
 export interface ModelServicesSecondaryPage {
-  readonly id: 'export' | 'import' | 'environment'
+  readonly id: 'export' | 'import' | 'environment' | 'shared-service-create' | 'shared-service-edit'
   readonly title: string
   readonly back: () => void
 }

@@ -9,6 +9,7 @@ import type {
   ModelServicesClient,
   ModelServiceView,
 } from '../../../../model-service-contracts.js'
+import { HostIcon } from '../../../host-ui/HostIcon.js'
 import { HostSchemaFormPage, schemaFormSnapshot } from '../../../host-ui/SchemaForm.js'
 import { managerCopy } from '../../../ui-copy.js'
 import {
@@ -208,12 +209,13 @@ function serviceSchema(locale: string, draft: Draft, creating: boolean) {
   }) as unknown as SchemaFormOptionsV1['schema']
 }
 
-export function ServiceEditor({ service, locale, save, close, canSave }: {
+export function ServiceEditor({ service, locale, save, close, canSave, showHeading = true }: {
   readonly service: ModelServiceView | undefined
   readonly locale: string
   readonly save: (input: ModelServiceInput) => Promise<string | undefined>
   readonly close: () => void
   readonly canSave: boolean
+  readonly showHeading?: boolean
 }) {
   const t = (key: Parameters<typeof managerCopy>[1]) => managerCopy(locale, key)
   const creating = service === undefined
@@ -258,13 +260,28 @@ export function ServiceEditor({ service, locale, save, close, canSave }: {
     if (error === undefined) close()
     else setFailure(error)
   }
+  useEffect(() => {
+    const doc = editor.current?.ownerDocument
+    if (!doc) return
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape' || event.defaultPrevented || busy) return
+      const target = event.target as { closest?: (selector: string) => Element | null } | null
+      if (typeof target?.closest === 'function' && target.closest('[role="listbox"], [role="menu"], [role="dialog"]')) {
+        return
+      }
+      event.preventDefault()
+      close()
+    }
+    doc.addEventListener('keydown', onKeyDown)
+    return () => doc.removeEventListener('keydown', onKeyDown)
+  }, [busy, close])
   return (
     <section
       ref={editor}
       className="cxmc-editor"
       aria-label={t(creating ? 'catalog.sharedServiceAdd' : 'catalog.sharedServiceEdit')}
     >
-      <h3>{t(creating ? 'catalog.sharedServiceAdd' : 'catalog.sharedServiceEdit')}</h3>
+      {showHeading ? <h3>{t(creating ? 'catalog.sharedServiceAdd' : 'catalog.sharedServiceEdit')}</h3> : null}
       <HostSchemaFormPage
         form={{
           identity: `shared-model-service:${service?.id ?? 'new'}`,
@@ -305,6 +322,46 @@ export function ServiceEditor({ service, locale, save, close, canSave }: {
           : null}
         {failure === undefined ? null : <p role="status">{failure}</p>}
       </HostSchemaFormPage>
+    </section>
+  )
+}
+
+export function ServiceEditorSubPage({ service, locale, save, close, canSave }: {
+  readonly service: ModelServiceView | undefined
+  readonly locale: string
+  readonly save: (input: ModelServiceInput) => Promise<string | undefined>
+  readonly close: () => void
+  readonly canSave: boolean
+}) {
+  const t = (key: Parameters<typeof managerCopy>[1]) => managerCopy(locale, key)
+  const zh = locale.toLowerCase().startsWith('zh')
+  const creating = service === undefined
+  const heading = creating
+    ? t('catalog.sharedServiceAdd')
+    : zh
+    ? `编辑服务 · ${service.displayName}`
+    : `Edit service · ${service.displayName}`
+  const backLabel = zh ? '返回模型服务' : 'Back to model services'
+  return (
+    <section
+      className="cxr-page cxms-service-editor-page"
+      data-model-service-editor-page={creating ? 'create' : 'edit'}
+    >
+      <header className="cxms-subpage-bar">
+        <button type="button" className="cxms-subpage-back" onClick={close}>
+          <HostIcon token="back" />
+          <span>{backLabel}</span>
+        </button>
+        <h2 className="cxms-subpage-title">{heading}</h2>
+      </header>
+      <ServiceEditor
+        service={service}
+        locale={locale}
+        save={save}
+        close={close}
+        canSave={canSave}
+        showHeading={false}
+      />
     </section>
   )
 }

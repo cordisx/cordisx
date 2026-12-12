@@ -25,7 +25,7 @@ import type { CatalogClientState } from '../../model-catalog-client.js'
 import { modelStartupLabel } from '../../model-startup-status.js'
 import { startupPageActionAvailable } from '../../model-startup-store.js'
 import { useModelTransfer } from './model-catalog/useModelTransfer.js'
-import { ServiceEditor } from './model-catalog/SharedModelServices.js'
+import { ServiceEditorSubPage } from './model-catalog/SharedModelServices.js'
 import { useSharedModelServicesController } from './model-catalog/useSharedModelServices.js'
 import { resolveModelPreferencesClient, useModelPreferences } from './model-catalog/useModelPreferences.js'
 import { sharedServiceToProviderSnapshot, UnifiedProviderCard } from './model-catalog/UnifiedProviderCards.js'
@@ -68,16 +68,36 @@ export function ModelServicesPage({ registry, locale, onCreate, onOpenExecution,
   const preferencesClient = resolveModelPreferencesClient(registry?.standaloneModelServices, client, sharedClient)
   const modelPreferences = useModelPreferences({
     client: preferencesClient,
+    locale,
     onMutated: () => {
       void registry?.refresh()
       void client?.refresh()
     },
   })
+  useEffect(() => {
+    if (!modelPreferences.error) return
+    const timer = setTimeout(() => modelPreferences.clearError(), 5_000)
+    return () => clearTimeout(timer)
+  }, [modelPreferences.clearError, modelPreferences.error])
   const transfer = useModelTransfer(client, locale, () => {
     setFilters(new Set())
     void registry?.refresh()
   })
-  const secondaryPage = modelServicesSecondaryPage(transfer, locale)
+  const t = (key: Parameters<typeof managerCopy>[1]) => managerCopy(locale, key)
+  const zh = locale.startsWith('zh')
+  const editingSubPage = !transfer.exporting && shared.editing !== undefined
+  const secondaryPage: ModelServicesSecondaryPage | undefined = modelServicesSecondaryPage(transfer, locale)
+    ?? (editingSubPage
+      ? {
+        id: shared.editing!.id === undefined ? 'shared-service-create' : 'shared-service-edit',
+        title: shared.editing!.id === undefined
+          ? t('catalog.sharedServiceAdd')
+          : zh
+          ? `编辑服务 · ${shared.editingService?.displayName ?? shared.editing!.id}`
+          : `Edit service · ${shared.editingService?.displayName ?? shared.editing!.id}`,
+        back: () => shared.changeEditing(undefined),
+      }
+      : undefined)
   const secondaryPageRef = useRef(secondaryPage)
   secondaryPageRef.current = secondaryPage
   useEffect(() => {
@@ -85,8 +105,6 @@ export function ModelServicesPage({ registry, locale, onCreate, onOpenExecution,
     return () => onSecondaryPageChange?.(undefined)
   }, [onSecondaryPageChange, secondaryPage?.id, secondaryPage?.title])
   const copy = modelProviderCopy(locale)
-  const t = (key: Parameters<typeof managerCopy>[1]) => managerCopy(locale, key)
-  const zh = locale.startsWith('zh')
   useEffect(() => {
     void registry?.refresh()
   }, [registry])
@@ -348,18 +366,6 @@ export function ModelServicesPage({ registry, locale, onCreate, onOpenExecution,
           {!transfer.exporting && shared.notice !== undefined
             ? <p role="status" className="cxms-shared-notice cxms-inline-banner">{shared.notice}</p>
             : null}
-          {!transfer.exporting && shared.editing !== undefined
-            ? (
-              <ServiceEditor
-                key={shared.editing.id ?? 'new'}
-                service={shared.editingService}
-                locale={locale}
-                save={shared.saveOne}
-                close={() => shared.changeEditing(undefined)}
-                canSave={shared.canMutate}
-              />
-            )
-            : null}
           {transfer.exporting || state.entries.length === 0
             ? null
             : (
@@ -553,7 +559,35 @@ export function ModelServicesPage({ registry, locale, onCreate, onOpenExecution,
             : null}
         </div>
       </section>
-      {secondaryPage === undefined ? null : <ModelTransferPage transfer={transfer} locale={locale} />}
+      {secondaryPage === undefined
+        ? null
+        : secondaryPage.id === 'shared-service-create' || secondaryPage.id === 'shared-service-edit'
+        ? (
+          <ServiceEditorSubPage
+            key={shared.editing?.id ?? 'new'}
+            service={shared.editingService}
+            locale={locale}
+            save={shared.saveOne}
+            close={() => shared.changeEditing(undefined)}
+            canSave={shared.canMutate}
+          />
+        )
+        : <ModelTransferPage transfer={transfer} locale={locale} />}
+      {modelPreferences.error !== undefined
+        ? (
+          <div className="cxms-preferences-toast" role="alert" data-model-preferences-error="true">
+            <span>{modelPreferences.error}</span>
+            <button
+              type="button"
+              className="cxms-preferences-toast-close"
+              aria-label={zh ? '关闭提示' : 'Dismiss'}
+              onClick={modelPreferences.clearError}
+            >
+              <HostIcon token="close" />
+            </button>
+          </div>
+        )
+        : null}
     </div>
   )
 }

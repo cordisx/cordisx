@@ -14,6 +14,11 @@ import { managedProviderDisplay } from '../packages/cli/src/managed-provider-dis
 import type { ModelServicesReadResult } from '../packages/cli/src/model-service-contracts.js'
 import { modelBrandAssetUrl, ModelBrandIcon } from '../packages/cli/src/renderer/host-ui/ModelBrandIcon.js'
 import { ModelProviderRegistry } from '../packages/cli/src/renderer/model-providers.js'
+import { createManagerRendererModelServicesChannel } from '../packages/cli/src/cli/manager-renderer-model-services.js'
+import { createCodexModelServices } from '../packages/cli/src/launcher/codex-model-services.js'
+import { dispatchCodexSettings } from '../packages/cli/src/launcher/codex-settings-dispatch.js'
+import { StandaloneModelServices } from '../packages/cli/src/renderer/standalone-model-services.js'
+import type { ModelServicesSecondaryPage } from '../packages/cli/src/renderer/manager/pages/model-catalog/ModelTransferPages.js'
 import { ModelServicesPage } from '../packages/cli/src/renderer/manager/pages/ModelServicesPage.js'
 import { computeVisibleModelGroup } from '../packages/cli/src/renderer/manager/pages/model-catalog/UnifiedProviderCards.js'
 import type {
@@ -444,11 +449,30 @@ describe('Unified Cross-App Model Services, ByteCloud Ark Projection, ModelHub A
       expect(cards[0]!.textContent).toContain('默认')
       expect(cards[0]!.querySelectorAll('.cxms-model-group')).toHaveLength(0)
 
-      // 5. Clicking top-bar "添加模型服务" opens inline ServiceEditor
+      // 5. Clicking top-bar "添加模型服务" opens a dedicated sub-page (hiding the provider list)
       await act(async () => addBtn.click())
+      expect(fixture.element('section.cxmp-management').hasAttribute('hidden')).toBe(true)
+      expect(fixture.element('[data-model-service-editor-page="create"]')).not.toBeNull()
+      expect(fixture.element('.cxms-subpage-back').textContent).toContain('返回模型服务')
       expect(fixture.element('.cxmc-editor')).not.toBeNull()
       await act(async () => (fixture.element('.cxmc-editor-actions button:first-child') as HTMLButtonElement).click())
-      expect(fixture.document.querySelector('.cxmc-editor')).toBeNull()
+      expect(fixture.document.querySelector('[data-model-service-editor-page]')).toBeNull()
+      expect(fixture.element('section.cxmp-management').hasAttribute('hidden')).toBe(false)
+
+      // 5b. Clicking Edit opens the dedicated Edit sub-page with service name heading and Escape returns to list
+      const editBtn = fixture.element(
+        '[data-shared-model-service="deepseek"] .cxms-shared-actions button[data-action="edit"]',
+      ) as HTMLButtonElement
+      await act(async () => editBtn.click())
+      expect(fixture.element('section.cxmp-management').hasAttribute('hidden')).toBe(true)
+      expect(fixture.element('[data-model-service-editor-page="edit"]')).not.toBeNull()
+      expect(fixture.element('.cxms-subpage-title').textContent).toBe('编辑服务 · DeepSeek')
+      await act(async () => {
+        const KeyEvent = fixture.document.defaultView!.KeyboardEvent
+        fixture.document.dispatchEvent(new KeyEvent('keydown', { key: 'Escape', bubbles: true }))
+      })
+      expect(fixture.document.querySelector('[data-model-service-editor-page]')).toBeNull()
+      expect(fixture.element('section.cxmp-management').hasAttribute('hidden')).toBe(false)
 
       // 6. Deleting anthropic-direct saves remaining declarations cleanly
       sharedServices = { ...sharedServices, services: sharedServices.services.slice(0, 1) }
@@ -658,6 +682,199 @@ describe('Unified Cross-App Model Services, ByteCloud Ark Projection, ModelHub A
       expect(saveCalls.filter(call => call.providerId === 'deepseek')).toHaveLength(2)
     } finally {
       await fixture.dispose()
+    }
+  })
+
+  it('persists setDefault, pin, favorite, and hide on slash-containing fm-aiden model IDs via real StandaloneModelServices and surfaces errors', async () => {
+    const root = await makeTempDir('cx-ms-prefs-real-')
+    const configPath = path.join(root, 'config.json')
+    await writeFile(configPath, JSON.stringify(createDefaultHomeConfig()), { mode: 0o600 })
+
+    const authority = { modelServices: createCodexModelServices({ configPath }) }
+    let forceFailSave = false
+    const channel = createManagerRendererModelServicesChannel({
+      profileId: 'default',
+      generation: 'gen-1',
+      isCurrent: () => true,
+      call: async (operation, input) => {
+        if (forceFailSave && operation === 'model-preferences:save') {
+          return { status: 'unavailable', message: 'Simulated save failure' }
+        }
+        return await dispatchCodexSettings(authority, operation, input)
+      },
+    })
+    const abortController = new AbortController()
+    globalThis.__cordisxModelServicesRequestV1 = payload => {
+      const prepared = channel.prepare(payload, {
+        profileId: 'default',
+        rendererId: 'r-1',
+        ownerGeneration: 'gen-1',
+        signal: abortController.signal,
+        admitted: true,
+      })
+      void prepared.dispatch().then(reply => {
+        globalThis.__cordisxModelServicesReceiveV1?.(JSON.stringify(reply))
+      })
+    }
+
+    const upstreamDefault = 'fm-de2e6585b57af6e4463ecf59/aiden/aiden-local-fakemodel-admin/ark-deepseek-v4.1-flash'
+    const targetModel = 'fm-de2e6585b57af6e4463ecf59/aiden/aiden-local-fakemodel-admin/gpt-6.1-sol'
+    const extraModel = 'fm-de2e6585b57af6e4463ecf59/aiden/aiden-local-fakemodel-admin/ark-glm-5.2'
+    const snapshot = {
+      loading: false,
+      entries: [],
+      providers: [
+        {
+          providerId: 'fm-aiden',
+          title: 'Aiden（fakemodel）',
+          icon: 'host:settings' as const,
+          defaultModelId: upstreamDefault,
+          models: [
+            { id: upstreamDefault, label: 'ark-deepseek-v4.1-flash-1017' },
+            { id: targetModel, label: 'gpt-6.1-sol' },
+            { id: extraModel, label: 'ark-glm-5.2' },
+          ],
+        },
+      ],
+    }
+
+    const client = StandaloneModelServices.connect()!
+    expect(client).toBeDefined()
+    const registry = {
+      snapshot: () => snapshot,
+      subscribe: () => () => {},
+      refresh: async () => {},
+      hasLiveSource: () => true,
+      standaloneModelServices: client,
+    } as unknown as ModelProviderRegistry
+
+    const secondaryChanges: Array<ModelServicesSecondaryPage | undefined> = []
+    const fixture = reactManagerFixture()
+    try {
+      await fixture.render(
+        <ModelServicesPage
+          registry={registry}
+          locale="zh-CN"
+          onSecondaryPageChange={page => secondaryChanges.push(page)}
+        />,
+      )
+      await vi.waitFor(() => {
+        expect(fixture.document.querySelector('button[data-action="default"]')).not.toBeNull()
+      })
+
+      // Expand Aiden（fakemodel）
+      await act(async () => (fixture.element('.cxms-provider-toggle') as HTMLButtonElement).click())
+      expect(
+        fixture.document.querySelector(`li[data-model-id="${upstreamDefault}"] [data-model-badge="default"]`),
+      ).not.toBeNull()
+
+      // Click 设为默认 on slash-containing gpt-6.1-sol -> persists to HomeConfig & overrides upstream default!
+      await act(async () => {
+        ;(fixture.element(
+          `li[data-model-id="${targetModel}"] button[data-action="default"]`,
+        ) as HTMLButtonElement).click()
+      })
+      await vi.waitFor(() => {
+        expect(
+          fixture.document.querySelector(`li[data-model-id="${targetModel}"] [data-model-badge="default"]`),
+        ).not.toBeNull()
+      })
+      expect(
+        fixture.document.querySelector(`li[data-model-id="${upstreamDefault}"] [data-model-badge="default"]`),
+      ).toBeNull()
+
+      // Pin & Favorite & Hide also persist through real StandaloneModelServices prototype methods
+      await vi.waitFor(() => {
+        expect(
+          (fixture.element(`li[data-model-id="${targetModel}"] button[data-action="pin"]`) as HTMLButtonElement)
+            .disabled,
+        ).toBe(false)
+      })
+      await act(async () => {
+        ;(fixture.element(`li[data-model-id="${targetModel}"] button[data-action="pin"]`) as HTMLButtonElement)
+          .click()
+      })
+      await vi.waitFor(() => {
+        expect(
+          fixture.document.querySelector(`li[data-model-id="${targetModel}"] [data-model-badge="pinned"]`),
+        ).not.toBeNull()
+        expect(
+          (fixture.element(`li[data-model-id="${targetModel}"] button[data-action="favorite"]`) as HTMLButtonElement)
+            .disabled,
+        ).toBe(false)
+      })
+      await act(async () => {
+        ;(fixture.element(`li[data-model-id="${targetModel}"] button[data-action="favorite"]`) as HTMLButtonElement)
+          .click()
+      })
+      await vi.waitFor(() => {
+        expect(
+          fixture.document.querySelector(`li[data-model-id="${targetModel}"] [data-model-badge="favorite"]`),
+        ).not.toBeNull()
+        expect(
+          (fixture.element(`li[data-model-id="${extraModel}"] button[data-action="hide"]`) as HTMLButtonElement)
+            .disabled,
+        ).toBe(false)
+      })
+      await act(async () => {
+        ;(fixture.element(`li[data-model-id="${extraModel}"] button[data-action="hide"]`) as HTMLButtonElement)
+          .click()
+      })
+      await vi.waitFor(async () => {
+        const persisted = await loadHomeConfig(configPath)
+        expect(persisted.modelPreferences?.['fm-aiden']).toEqual({
+          defaultModelId: targetModel,
+          pinnedModelIds: [targetModel],
+          favoriteModelIds: [targetModel],
+          hiddenModelIds: [extraModel],
+        })
+      })
+      await vi.waitFor(() => {
+        expect(
+          (fixture.element(`li[data-model-id="${upstreamDefault}"] button[data-action="default"]`) as HTMLButtonElement)
+            .disabled,
+        ).toBe(false)
+      })
+
+      // Simulated RPC failure surfaces a visible error toast and reverts cleanly (never fails silently)
+      forceFailSave = true
+      await act(async () => {
+        ;(fixture.element(
+          `li[data-model-id="${upstreamDefault}"] button[data-action="default"]`,
+        ) as HTMLButtonElement).click()
+      })
+      await vi.waitFor(() => {
+        expect(fixture.document.querySelector('[data-model-preferences-error="true"]')?.textContent)
+          .toContain('Simulated save failure')
+      })
+      // Default badge reverted to persisted gpt-6.1-sol
+      expect(
+        fixture.document.querySelector(`li[data-model-id="${targetModel}"] [data-model-badge="default"]`),
+      ).not.toBeNull()
+      // Dismiss toast
+      await act(async () => (fixture.element('.cxms-preferences-toast-close') as HTMLButtonElement).click())
+      expect(fixture.document.querySelector('[data-model-preferences-error="true"]')).toBeNull()
+
+      // Reload (fresh mount) keeps persisted default badge on gpt-6.1-sol
+      const reloaded = reactManagerFixture()
+      try {
+        await reloaded.render(<ModelServicesPage registry={registry} locale="zh-CN" />)
+        await vi.waitFor(() => {
+          expect(
+            reloaded.document.querySelector(`li[data-model-id="${targetModel}"] [data-model-badge="default"]`),
+          ).not.toBeNull()
+        })
+        expect(
+          reloaded.document.querySelector(`li[data-model-id="${upstreamDefault}"] [data-model-badge="default"]`),
+        ).toBeNull()
+      } finally {
+        await reloaded.dispose()
+      }
+    } finally {
+      await fixture.dispose()
+      client.dispose()
+      globalThis.__cordisxModelServicesRequestV1 = undefined
+      globalThis.__cordisxModelServicesReceiveV1 = undefined
     }
   })
 })

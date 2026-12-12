@@ -12,8 +12,9 @@ import {
 } from '../packages/cli/src/renderer/manager/components/StandaloneNavigation.js'
 import { ManagerFrame } from '../packages/cli/src/renderer/manager/components/ManagerFrame.js'
 import { ManagerHeader } from '../packages/cli/src/renderer/manager/components/ManagerHeader.js'
+import { StandaloneSettingsNavigation } from '../packages/cli/src/renderer/manager/components/StandaloneSettingsNavigation.js'
 import type { ManagerModel } from '../packages/cli/src/renderer/manager.js'
-import type { ManagerRouter } from '../packages/cli/src/renderer/manager/model/routes.js'
+import type { ManagerRoute, ManagerRouter } from '../packages/cli/src/renderer/manager/model/routes.js'
 
 vi.mock('../packages/cli/src/renderer/host-ui/BrandMark.js', () => ({ BrandMark: () => <span /> }))
 vi.mock('../packages/cli/src/renderer/host-ui/HostIcon.js', () => ({
@@ -518,4 +519,62 @@ it('unifies standalone header inset, static icon seat, and action sizing across 
   expect(standaloneCss).toContain('--cx-bottom-nav-height: calc(53px + env(safe-area-inset-bottom, 0px));')
   expect(standaloneCss).toContain('grid-template-rows: minmax(0, 1fr) auto;')
   expect(standaloneCss).toContain('padding: 0 12px env(safe-area-inset-bottom, 0px);')
+})
+
+it('matches main header icon with left settings sidebar icon across all settings sections', async () => {
+  const dom = new JSDOM('<!doctype html><html><body><div id="root"></div></body></html>')
+  globalThis.window = dom.window as unknown as typeof globalThis.window
+  globalThis.document = dom.window.document
+  globalThis.HTMLElement = dom.window.HTMLElement
+  globalThis.Element = dom.window.Element
+  const root = createRoot(dom.window.document.getElementById('root')!)
+  const cases: readonly { readonly route: ManagerRoute; readonly navTab: string; readonly expectedIcon: string }[] = [
+    { route: { kind: 'primary', page: 'model-services' }, navTab: 'model-services', expectedIcon: 'models-read' },
+    { route: { kind: 'primary', page: 'plugins' }, navTab: 'plugins', expectedIcon: 'plugins' },
+    { route: { kind: 'notification-rules' }, navTab: 'notification-rules', expectedIcon: 'host:bell' },
+    { route: { kind: 'primary', page: 'extension-points' }, navTab: 'extension-points', expectedIcon: 'outlets' },
+    { route: { kind: 'primary', page: 'routes' }, navTab: 'routes', expectedIcon: 'routes' },
+  ]
+  const snapshot = {
+    localization: { locale: 'zh-CN', direction: 'ltr', version: 1 },
+    plugins: [],
+    settingsNavigationItems: [],
+  } as unknown as ManagerSnapshot
+  try {
+    for (const entry of cases) {
+      const router = {
+        route: entry.route,
+        navigate: () => {},
+        replace: () => {},
+        openDetail: () => {},
+        back: () => {},
+        capture: () => [entry.route],
+      } as unknown as ManagerRouter
+      await act(async () => {
+        root.render(
+          <div>
+            <StandaloneSettingsNavigation locale="zh-CN" route={entry.route} onSelect={() => {}} />
+            <main>
+              <ManagerHeader
+                router={router}
+                snapshot={snapshot}
+                model={{} as ManagerModel}
+                surface="modal"
+                standaloneMode
+                workspaceMode={false}
+              />
+            </main>
+          </div>,
+        )
+      })
+      const navIcon = dom.window.document.querySelector(`button[data-tab="${entry.navTab}"] [data-host-icon-key]`)
+      const headerIcon = dom.window.document.querySelector('main > header > span [data-host-icon-key]')
+      expect(navIcon?.getAttribute('data-host-icon-key')).toBe(entry.expectedIcon)
+      expect(headerIcon?.getAttribute('data-host-icon-key')).toBe(entry.expectedIcon)
+      expect(headerIcon?.getAttribute('data-host-icon')).toBe(navIcon?.getAttribute('data-host-icon'))
+    }
+  } finally {
+    await act(async () => root.unmount())
+    dom.window.close()
+  }
 })

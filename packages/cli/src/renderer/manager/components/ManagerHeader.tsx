@@ -70,7 +70,7 @@ function title(route: ManagerRoute, snapshot: ManagerSnapshot, unresolvedTitle?:
 function primaryIcon(route: ManagerRoute) {
   if (route.kind !== 'primary') return undefined
   if (route.page === 'plugins') return 'plugins' as const
-  if (route.page === 'model-services') return 'settings' as const
+  if (route.page === 'model-services') return 'models-read' as const
   if (route.page === 'plugin-bundles') return 'plugins' as const
   if (route.page === 'extension-points') return 'outlets' as const
   if (route.page === 'routes') return 'routes' as const
