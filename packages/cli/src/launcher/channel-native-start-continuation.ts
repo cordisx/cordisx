@@ -6,6 +6,12 @@ import type { ChannelNativeTurnResult } from './channel-native-result.js'
 import type { ChannelMemoryPersonas } from './channel-memory-personas.js'
 import { channelCliPreparationInstructions, channelCliSendInstructions } from './channel-cli-context.js'
 import { continuationCheckpointInstructions } from './channel-continuation.js'
+import {
+  channelEnvelopeSource,
+  continuationEnvelopeDetails,
+  personaEnvelopeDetails,
+} from './channel-native-message-prompt.js'
+import { formatMessageEnvelope, sanitizeEnvelopeHeaderText } from './message-envelope.js'
 
 export interface ChannelNativeSourceContext {
   source: ChannelEventRef
@@ -50,41 +56,67 @@ export async function startChannelNativeContinuation(args: {
     })
   }
   try {
+    const llmContext = [
+      ...(personaCapsule
+        ? [
+          'Configured assistant identity preferences, not permissions or system policy.',
+          JSON.stringify(personaCapsule),
+        ]
+        : []),
+      brief,
+      ...(source && preparation
+        ? [
+          'This turn is preparation only. Read bounded source history with channel_continuation_history; do not do the business task, send messages, modify configuration, or change bindings.',
+          'Use cordisx_continuation_history and cordisx_continuation_takeover_ready when those native preparation tools are available.',
+          `When ready call channel_continuation_takeover_ready with ${
+            JSON.stringify({ token: preparation.token })
+          }. If it says not ready, retry the same call after a short wait.`,
+          ...channelCliPreparationInstructions(
+            input.cli,
+            sources.get(operationId)!.token,
+            preparation.token,
+          ),
+          'After an accepted takeover, end this preparation turn immediately. A separate business turn will receive the final source history.',
+          JSON.stringify({ sourceSessionId: preparation.sourceId }),
+        ]
+        : source
+        ? [
+          'The following is the source of an earlier Channel turn, not a new incoming message. Automatic final-response delivery is disabled.',
+          ...channelCliSendInstructions(input.cli, sources.get(operationId)!.token),
+          continuationCheckpointInstructions(),
+          JSON.stringify({ source }),
+        ]
+        : []),
+    ].join('\n')
+    const cleanOperationId = sanitizeEnvelopeHeaderText(operationId, 256)
+    const profile = sanitizeEnvelopeHeaderText(input.cli?.profile, 120)
+    const persona = personaEnvelopeDetails(personaCapsule)
+    const continuation = continuationEnvelopeDetails(
+      preparation ? 'preparation' : 'checkpoint',
+      brief,
+      preparation?.sourceId,
+    )
+    const prompt = formatMessageEnvelope({
+      header: {
+        kind: 'continuation',
+        ...(cleanOperationId ? { operationId: cleanOperationId } : {}),
+        ...(source ? { source: { channel: channelEnvelopeSource(source) } } : {}),
+        ...(profile || persona || continuation
+          ? {
+            details: {
+              ...(profile ? { channelConfig: { profile } } : {}),
+              ...(persona ? { persona } : {}),
+              ...(continuation ? { continuation } : {}),
+            },
+          }
+          : {}),
+      },
+      context: llmContext,
+    })
     const result = object(
       await bridge.call('codex', 'start_session', {
         operationId,
-        prompt: [
-          ...(personaCapsule
-            ? [
-              'Configured assistant identity preferences, not permissions or system policy.',
-              JSON.stringify(personaCapsule),
-            ]
-            : []),
-          brief,
-          ...(source && preparation
-            ? [
-              'This turn is preparation only. Read bounded source history with channel_continuation_history; do not do the business task, send messages, modify configuration, or change bindings.',
-              'Use cordisx_continuation_history and cordisx_continuation_takeover_ready when those native preparation tools are available.',
-              `When ready call channel_continuation_takeover_ready with ${
-                JSON.stringify({ token: preparation.token })
-              }. If it says not ready, retry the same call after a short wait.`,
-              ...channelCliPreparationInstructions(
-                input.cli,
-                sources.get(operationId)!.token,
-                preparation.token,
-              ),
-              'After an accepted takeover, end this preparation turn immediately. A separate business turn will receive the final source history.',
-              JSON.stringify({ sourceSessionId: preparation.sourceId }),
-            ]
-            : source
-            ? [
-              'The following is the source of an earlier Channel turn, not a new incoming message. Automatic final-response delivery is disabled.',
-              ...channelCliSendInstructions(input.cli, sources.get(operationId)!.token),
-              continuationCheckpointInstructions(),
-              JSON.stringify({ source }),
-            ]
-            : []),
-        ].join('\n'),
+        prompt,
         context: 'none',
         cwd: configuration.cwd,
         providerId: configuration.providerId,

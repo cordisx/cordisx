@@ -4,6 +4,7 @@ import { codexTurn } from './agent-bridge-codex-history.js'
 import type { NativeBridgeMethod } from './native-submission-control-server.js'
 import { SessionOperationLedger } from './session-operation-ledger.js'
 import { sessionOperationStorage } from './session-operation-store.js'
+import { formatMessageEnvelope, sanitizeEnvelopeHeaderText } from './message-envelope.js'
 
 type Native = { nativeRequest(method: NativeBridgeMethod, params: Readonly<Record<string, unknown>>): Promise<unknown> }
 type Action = 'steer' | 'interrupt'
@@ -212,10 +213,15 @@ export class SessionTurnControl {
         return { ...base, status: 'reconciliation-required', reason: 'interrupt-unconfirmed' }
       }
     }
-    const source = JSON.stringify({
-      kind: 'agent-delegated',
-      sessionId: input.sourceSessionId,
-      operationId: input.operationId,
+    const originSessionId = sanitizeEnvelopeHeaderText(input.sourceSessionId, 256) ?? 'unknown'
+    const cleanOperationId = sanitizeEnvelopeHeaderText(input.operationId, 256)
+    const delegatedText = formatMessageEnvelope({
+      header: {
+        kind: 'agent-delegated',
+        ...(cleanOperationId ? { operationId: cleanOperationId } : {}),
+        source: { originSession: { sessionId: originSessionId } },
+      },
+      body: input.message ?? '',
     })
     await markDispatch()
     try {
@@ -226,7 +232,7 @@ export class SessionTurnControl {
           clientUserMessageId: input.operationId,
           input: [{
             type: 'text',
-            text: `[CordisX delegated input ${source}]\n\n${input.message}`,
+            text: delegatedText,
             text_elements: [],
           }],
         }),

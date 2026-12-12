@@ -91,7 +91,7 @@ describe('session turn control', () => {
       input: [{
         type: 'text',
         text:
-          '[CordisX delegated input {"kind":"agent-delegated","sessionId":"source-chat","operationId":"op-1"}]\n\nPlease stop editing.',
+          '@cordisx/message/2 {"v":1,"kind":"agent-delegated","operationId":"op-1","source":{"originSession":{"sessionId":"source-chat"}}}\nPlease stop editing.',
         text_elements: [],
       }],
     })

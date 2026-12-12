@@ -1,8 +1,10 @@
 import type { ChannelEventRef } from '@cordisx/channel-runtime'
 import type { ChannelNativeCliContext } from './channel-cli-context.js'
+import { channelEnvelopeSource } from './channel-native-message-prompt.js'
 import type { NativeBridgeMethod } from './native-submission-control-server.js'
 import { channelSteerNotActive } from './channel-native-steer-error.js'
 import { sameChannelPrincipal } from './channel-source-principal.js'
+import { formatMessageEnvelope, sanitizeEnvelopeHeaderText } from './message-envelope.js'
 
 export interface ChannelProgressNotice {
   readonly source: ChannelEventRef
@@ -31,7 +33,7 @@ export async function channelProgressNative(input: {
   const command = `env CORDISX_HOME=${quote(cli.home)} ${quote(cli.node)} ${quote(cli.entry)} channel send --profile ${
     quote(cli.profile)
   } --context ${quote(context)}`
-  const prompt = [
+  const llmContext = [
     '[CordisX Host progress reminder; this is not a new user message or task.]',
     `No confirmed reply has been sent after the latest accepted input. This is reminder ${notice.reminder}.`,
     ...(notice.reminder > 1
@@ -46,6 +48,22 @@ export async function channelProgressNative(input: {
     } in that send JSON so the Host rejects this reminder after new user input or confirmed delivery. Keep a stable operationId.`,
     'New user input supersedes this notice. Do not send an old canned waiting message or change task/configuration permissions. Continue the current work.',
   ].join('\n')
+  const profile = sanitizeEnvelopeHeaderText(cli.profile, 120)
+  const prompt = formatMessageEnvelope({
+    header: {
+      kind: 'host-notice',
+      source: { channel: channelEnvelopeSource(notice.source) },
+      notice: {
+        code: 'channel-progress-reminder',
+        ...(Number.isSafeInteger(notice.reminder) && notice.reminder >= 0 ? { reminder: notice.reminder } : {}),
+        ...(Number.isSafeInteger(notice.finishSeconds) && notice.finishSeconds >= 0
+          ? { finishSeconds: notice.finishSeconds }
+          : {}),
+      },
+      ...(profile ? { details: { channelConfig: { profile } } } : {}),
+    },
+    context: llmContext,
+  })
   if (!input.current()) return 'rejected'
   try {
     const result = await input.request('turn/steer', {

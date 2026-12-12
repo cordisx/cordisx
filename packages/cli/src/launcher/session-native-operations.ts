@@ -4,6 +4,7 @@ import type { NativeBridgeMethod, NativeSubmissionControlServer } from './native
 import type { NativeSubmissionController } from './native-submission-controller.js'
 import type { NativeModelProviderCatalogEntry } from './native-model-provider-catalog.js'
 import { delegatedTurnRefusal, SessionTurnControl } from './session-turn-control.js'
+import { formatMessageEnvelopeHeader, sanitizeEnvelopeHeaderText } from './message-envelope.js'
 import { SessionEventLog } from './session-event-log.js'
 import { BRIDGE_FAILURE_REASONS } from './native-control-validation.js'
 import { SessionOperationLedger } from './session-operation-ledger.js'
@@ -320,14 +321,18 @@ export class SessionNativeOperations {
       } catch {
         return { status: 'unavailable', reason: 'session-preparation-unavailable', dispatch: 'not-dispatched' }
       }
-      const marker = JSON.stringify({ kind: 'agent-delegated', sessionId: source, operationId: args.operationId })
+      const marker = formatMessageEnvelopeHeader({
+        kind: 'agent-delegated',
+        operationId: sanitizeEnvelopeHeaderText(args.operationId, 256) ?? String(args.operationId),
+        source: { originSession: { sessionId: sanitizeEnvelopeHeaderText(source, 256) ?? source } },
+      })
       const request = {
         ...params,
         threadId: args.sessionId,
         ...(args.mode === 'steer' ? { expectedTurnId: args.turnId } : {}),
         clientUserMessageId: params.clientUserMessageId ?? args.operationId,
         input: [
-          { type: 'text', text: `[CordisX delegated input ${marker}]`, text_elements: [] },
+          { type: 'text', text: marker, text_elements: [] },
           ...params.input as unknown[],
         ],
       }
@@ -376,7 +381,11 @@ export class SessionNativeOperations {
       } catch {
         return { status: 'unavailable', reason: 'session-preparation-unavailable', dispatch: 'not-dispatched' }
       }
-      const marker = JSON.stringify({ kind: 'agent-delegated', sessionId: source, operationId: args.operationId })
+      const marker = formatMessageEnvelopeHeader({
+        kind: 'agent-delegated',
+        operationId: sanitizeEnvelopeHeaderText(args.operationId, 256) ?? String(args.operationId),
+        source: { originSession: { sessionId: sanitizeEnvelopeHeaderText(source, 256) ?? source } },
+      })
       await markDispatch()
       try {
         const response = object(
@@ -384,7 +393,7 @@ export class SessionNativeOperations {
             threadId: args.sessionId,
             clientUserMessageId: args.operationId,
             input: [
-              { type: 'text', text: `[CordisX delegated input ${marker}]`, text_elements: [] },
+              { type: 'text', text: marker, text_elements: [] },
               ...params.input as unknown[],
             ],
           }),
