@@ -570,6 +570,7 @@ export function ModelServicesPage({ registry, locale, onCreate, onOpenExecution,
             save={shared.saveOne}
             close={() => shared.changeEditing(undefined)}
             canSave={shared.canMutate}
+            showHeaderBar={onSecondaryPageChange === undefined}
           />
         )
         : <ModelTransferPage transfer={transfer} locale={locale} />}

@@ -855,6 +855,14 @@ describe('Unified Cross-App Model Services, ByteCloud Ark Projection, ModelHub A
       await act(async () => (fixture.element('.cxms-preferences-toast-close') as HTMLButtonElement).click())
       expect(fixture.document.querySelector('[data-model-preferences-error="true"]')).toBeNull()
 
+      // When hosted with ManagerHeader (onSecondaryPageChange provided), omit redundant inner back bar
+      await act(async () => (fixture.element('.cxms-add-service-button') as HTMLButtonElement).click())
+      expect(fixture.document.querySelector('[data-model-service-editor-page="create"]')).not.toBeNull()
+      expect(fixture.document.querySelector('.cxms-subpage-bar')).toBeNull()
+      expect(secondaryChanges.at(-1)?.id).toBe('shared-service-create')
+      await act(async () => secondaryChanges.at(-1)!.back())
+      expect(fixture.document.querySelector('[data-model-service-editor-page]')).toBeNull()
+
       // Reload (fresh mount) keeps persisted default badge on gpt-6.1-sol
       const reloaded = reactManagerFixture()
       try {

@@ -326,12 +326,13 @@ export function ServiceEditor({ service, locale, save, close, canSave, showHeadi
   )
 }
 
-export function ServiceEditorSubPage({ service, locale, save, close, canSave }: {
+export function ServiceEditorSubPage({ service, locale, save, close, canSave, showHeaderBar = true }: {
   readonly service: ModelServiceView | undefined
   readonly locale: string
   readonly save: (input: ModelServiceInput) => Promise<string | undefined>
   readonly close: () => void
   readonly canSave: boolean
+  readonly showHeaderBar?: boolean
 }) {
   const t = (key: Parameters<typeof managerCopy>[1]) => managerCopy(locale, key)
   const zh = locale.toLowerCase().startsWith('zh')
@@ -347,13 +348,17 @@ export function ServiceEditorSubPage({ service, locale, save, close, canSave }: 
       className="cxr-page cxms-service-editor-page"
       data-model-service-editor-page={creating ? 'create' : 'edit'}
     >
-      <header className="cxms-subpage-bar">
-        <button type="button" className="cxms-subpage-back" onClick={close}>
-          <HostIcon token="back" />
-          <span>{backLabel}</span>
-        </button>
-        <h2 className="cxms-subpage-title">{heading}</h2>
-      </header>
+      {showHeaderBar
+        ? (
+          <header className="cxms-subpage-bar">
+            <button type="button" className="cxms-subpage-back" onClick={close}>
+              <HostIcon token="back" />
+              <span>{backLabel}</span>
+            </button>
+            <h2 className="cxms-subpage-title">{heading}</h2>
+          </header>
+        )
+        : null}
       <ServiceEditor
         service={service}
         locale={locale}
