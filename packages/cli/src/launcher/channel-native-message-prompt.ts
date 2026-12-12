@@ -112,7 +112,7 @@ function reactionEnvelopeDetails(
   event: ChannelEventRef,
   body: string,
 ): MessageEnvelopeDetailsV1['reaction'] | undefined {
-  if (!event.eventId.startsWith('reaction:')) return undefined
+  if (typeof event.eventId !== 'string' || !event.eventId.startsWith('reaction:')) return undefined
   try {
     const parsed = asRecord(JSON.parse(body))
     if (parsed?.kind !== 'human-reaction') return undefined
@@ -138,11 +138,12 @@ function attachmentFiles(message: ChannelUserInput): readonly MessageEnvelopeFil
   for (const block of message.content) {
     if (block.type !== 'attachment') continue
     if (files.length >= 64) break
-    const kind: MessageEnvelopeFileV1['kind'] = block.mediaType.startsWith('image/')
+    const rawMediaType = typeof block.mediaType === 'string' ? block.mediaType : ''
+    const kind: MessageEnvelopeFileV1['kind'] = rawMediaType.startsWith('image/')
       ? 'image'
-      : block.mediaType.startsWith('audio/')
+      : rawMediaType.startsWith('audio/')
       ? 'audio'
-      : block.mediaType.startsWith('video/')
+      : rawMediaType.startsWith('video/')
       ? 'video'
       : 'file'
     const name = sanitizeEnvelopeHeaderText(block.name, 256) ?? (kind === 'file' ? 'attachment' : kind)
