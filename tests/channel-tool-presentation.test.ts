@@ -10,6 +10,7 @@ vi.mock('../packages/cli/src/config/home-config.js', () => ({
   resolveHomeConfigPath: () => '/tmp/secret-cordisx-home-path/config.json',
   loadHomeConfig: async () => ({
     defaultApp: 'codex',
+    plugins: [],
     apps: { codex: { defaultProfile: 'default', profiles: { default: {} } } },
   }),
 }))
@@ -26,6 +27,8 @@ vi.mock('../packages/cli/src/launcher/management-rpc.js', () => ({
 }))
 import { runConfiguredChannelCommand } from '../packages/cli/src/cli/channel-configured-command.js'
 
+const FIXED_NOW = new Date('2026-12-12T06:30:00.000Z')
+
 afterEach(() => {
   vi.clearAllMocks()
   vi.unstubAllEnvs()
@@ -34,7 +37,7 @@ afterEach(() => {
 describe('channel tool presentation ($cordisx cordisx.tool-presentation/v1)', () => {
   it('emits promoted-message $cordisx for channel send (plain text, richtext v3, card, media, queued/pending/failed)', () => {
     const account = { adapterId: 'feishu', accountId: 'cli_bot', tenantId: 'tenant_1' }
-    const target = { id: 'oc_chat_1', kind: 'group', replyMode: 'thread', replyTo: 'om_parent' }
+    const target = { id: 'oc_chat_1', kind: 'group', replyMode: 'thread', replyTo: 'om_parent', threadId: 'omt_42' }
 
     const plain = attachChannelToolPresentation(
       'send',
@@ -44,8 +47,14 @@ describe('channel tool presentation ($cordisx cordisx.tool-presentation/v1)', ()
         generation: 'gen-1',
         operationId: 'op-send-1',
         deliveryState: 'sent',
-        receipt: { state: 'sent', externalMessageId: 'om_sent_1', deliveryId: 'delivery:internal-hash' },
+        receipt: {
+          state: 'sent',
+          externalMessageId: 'om_sent_1',
+          deliveryId: 'delivery:internal-hash',
+          updatedAt: '2026-12-12T06:25:00Z',
+        },
       },
+      { now: FIXED_NOW },
     ) as Record<string, unknown>
 
     // Preserves 100% of existing top-level fields untouched.
@@ -57,20 +66,23 @@ describe('channel tool presentation ($cordisx cordisx.tool-presentation/v1)', ()
       state: 'sent',
       externalMessageId: 'om_sent_1',
       deliveryId: 'delivery:internal-hash',
+      updatedAt: '2026-12-12T06:25:00Z',
     })
     expect(plain.$cordisx).toEqual({
       contract: CORDISX_TOOL_PRESENTATION_CONTRACT,
       placement: 'promoted-message',
       type: 'channel.send',
-      channel: { adapterId: 'feishu', platform: 'feishu' },
+      channel: { adapterId: 'feishu', platform: 'feishu', accountId: 'cli_bot' },
       target: {
         id: 'oc_chat_1',
         label: 'oc_chat_1',
         kind: 'group',
         replyMode: 'thread',
         replyTo: 'om_parent',
+        threadId: 'omt_42',
       },
       body: 'Hello team!',
+      sentAt: '2026-12-12T06:25:00.000Z',
       status: 'sent',
       meta: {
         operationId: 'op-send-1',
@@ -104,14 +116,16 @@ describe('channel tool presentation ($cordisx cordisx.tool-presentation/v1)', ()
         },
       },
       { status: 'ok', operationId: 'op-rt-1', deliveryState: 'pending', receipt: { state: 'queued' } },
+      { now: FIXED_NOW },
     )
     expect(richtext).toEqual({
       contract: CORDISX_TOOL_PRESENTATION_CONTRACT,
       placement: 'promoted-message',
       type: 'channel.send',
-      channel: { adapterId: 'feishu', platform: 'feishu' },
+      channel: { adapterId: 'feishu', platform: 'feishu', accountId: 'cli_bot' },
       target: { id: 'oc_dm', label: 'oc_dm', kind: 'direct', replyMode: 'conversation' },
       body: '@Alice check docs[image]\n`npm test`\n```ts\nconst ok = true\n```',
+      sentAt: '2026-12-12T06:30:00.000Z',
       status: 'queued',
       meta: {
         operationId: 'op-rt-1',
@@ -129,6 +143,7 @@ describe('channel tool presentation ($cordisx cordisx.tool-presentation/v1)', ()
         content: { type: 'card', title: 'Deploy Status', body: 'All checks green' },
       },
       { status: 'ok', operationId: 'op-card-1', deliveryState: 'pending', receipt: { state: 'sending' } },
+      { now: FIXED_NOW },
     )
     expect(card).toMatchObject({
       contract: CORDISX_TOOL_PRESENTATION_CONTRACT,
@@ -136,7 +151,8 @@ describe('channel tool presentation ($cordisx cordisx.tool-presentation/v1)', ()
       type: 'channel.send',
       title: 'Deploy Status',
       body: 'All checks green',
-      channel: { adapterId: 'lark', platform: 'lark' },
+      channel: { adapterId: 'lark', platform: 'lark', accountId: 'cli_bot' },
+      sentAt: '2026-12-12T06:30:00.000Z',
       status: 'pending',
       meta: { operationId: 'op-card-1', deliveryState: 'pending', contentType: 'card' },
     })
@@ -150,20 +166,23 @@ describe('channel tool presentation ($cordisx cordisx.tool-presentation/v1)', ()
         content: { type: 'image', handle: 'media:secret_handle_id' },
       },
       { status: 'rejected', code: 'CHANNEL_PERMISSION_DENIED' },
+      { now: FIXED_NOW },
     )
     expect(failed).toEqual({
       contract: CORDISX_TOOL_PRESENTATION_CONTRACT,
       placement: 'promoted-message',
       type: 'channel.send',
-      channel: { adapterId: 'feishu', platform: 'feishu' },
+      channel: { adapterId: 'feishu', platform: 'feishu', accountId: 'cli_bot' },
       target: {
         id: 'oc_chat_1',
         label: 'oc_chat_1',
         kind: 'group',
         replyMode: 'thread',
         replyTo: 'om_parent',
+        threadId: 'omt_42',
       },
       body: '[image]',
+      sentAt: '2026-12-12T06:30:00.000Z',
       status: 'failed',
       meta: {
         operationId: 'op-fail-1',
@@ -174,42 +193,126 @@ describe('channel tool presentation ($cordisx cordisx.tool-presentation/v1)', ()
     expect(JSON.stringify(failed)).not.toContain('media:secret_handle_id')
   })
 
-  it('emits promoted-message $cordisx for channel send-many including partial/null receipts', () => {
+  it('prefers receipt sentAt > updatedAt > createdAt > result timestamp > fallback and derives channel/target from receipt.target', () => {
+    const fromSentAt = buildChannelToolPresentation(
+      'send',
+      { text: 'Timestamp test' },
+      {
+        status: 'ok',
+        updatedAt: '2026-12-12T06:00:00Z',
+        receipt: {
+          state: 'delivered',
+          sentAt: '2026-12-12T06:15:30+08:00',
+          updatedAt: '2026-12-12T06:10:00Z',
+          target: {
+            adapterId: 'feishu',
+            accountId: 'cli_rcpt',
+            tenantId: 'tenant_rcpt',
+            conversationId: 'oc_topic_1',
+            kind: 'group',
+            threadId: 'omt_topic_9',
+            semantics: 'topic',
+          },
+        },
+      },
+      {
+        now: FIXED_NOW,
+        labels: {
+          accountLabel: q => (q.accountId === 'cli_rcpt' ? 'miniapp gear[dev]' : undefined),
+          targetLabel: q => (q.conversationId === 'oc_topic_1' ? '发布协调群' : undefined),
+        },
+      },
+    )
+
+    expect(fromSentAt).toMatchObject({
+      channel: {
+        adapterId: 'feishu',
+        platform: 'feishu',
+        accountId: 'cli_rcpt',
+        accountLabel: 'miniapp gear[dev]',
+      },
+      target: {
+        id: 'oc_topic_1',
+        label: '发布协调群',
+        kind: 'group',
+        replyMode: 'thread',
+        threadId: 'omt_topic_9',
+      },
+      sentAt: '2026-12-11T22:15:30.000Z',
+      status: 'delivered',
+    })
+
+    const fromResultTimestamp = buildChannelToolPresentation(
+      'send',
+      {
+        account: { adapterId: 'feishu', accountId: 'cli_bot' },
+        target: { id: 'oc_1', kind: 'thread' },
+        text: 'Result timestamp fallback',
+      },
+      { status: 'ok', createdAt: '2026-12-12T05:00:00Z', receipt: { state: 'sent' } },
+      { now: FIXED_NOW },
+    )
+    expect(fromResultTimestamp?.sentAt).toBe('2026-12-12T05:00:00.000Z')
+    expect(fromResultTimestamp?.target?.kind).toBe('thread')
+  })
+
+  it('emits first-class batch & items for homogeneous channel send-many including partial failures, null receipts, and large batches', () => {
     const account = { adapterId: 'feishu', accountId: 'cli_bot', tenantId: 'tenant_1' }
     const targets = [
       { id: 'oc_1', kind: 'group', replyMode: 'conversation' },
       { id: 'oc_2', kind: 'direct', replyMode: 'conversation' },
+      { id: 'oc_3', kind: 'group', replyMode: 'conversation' },
     ]
+    const labels = {
+      accountLabel: () => 'miniapp gear[dev]',
+      targetLabel: (q: { conversationId: string }) =>
+        ({ oc_1: '研发群', oc_2: '奉自利', oc_3: '测试群' })[q.conversationId],
+    }
 
     const allSent = buildChannelToolPresentation(
       'send-many',
-      { account, targets, text: 'Broadcast update', operationId: 'op-many-1' },
+      { account, targets: targets.slice(0, 2), text: 'Broadcast update', operationId: 'op-many-1' },
       {
         status: 'ok',
         operationId: 'op-many-1',
         deliveryState: 'sent',
         receipts: [
-          { state: 'sent', externalMessageId: 'om_1' },
-          { state: 'sent', externalMessageId: 'om_2' },
+          { state: 'sent', externalMessageId: 'om_1', updatedAt: '2026-12-12T06:20:00Z' },
+          { state: 'sent', externalMessageId: 'om_2', updatedAt: '2026-12-12T06:20:05Z' },
         ],
       },
+      { labels, now: FIXED_NOW },
     )
     expect(allSent).toEqual({
       contract: CORDISX_TOOL_PRESENTATION_CONTRACT,
       placement: 'promoted-message',
       type: 'channel.send-many',
-      channel: { adapterId: 'feishu', platform: 'feishu' },
+      channel: { adapterId: 'feishu', platform: 'feishu', accountId: 'cli_bot', accountLabel: 'miniapp gear[dev]' },
       target: {
-        label: 'oc_1 (+1)',
+        label: '研发群 (+1)',
         replyMode: 'conversation',
         count: 2,
         targets: [
-          { id: 'oc_1', label: 'oc_1', kind: 'group', replyMode: 'conversation' },
-          { id: 'oc_2', label: 'oc_2', kind: 'direct', replyMode: 'conversation' },
+          { id: 'oc_1', label: '研发群', kind: 'group', replyMode: 'conversation' },
+          { id: 'oc_2', label: '奉自利', kind: 'direct', replyMode: 'conversation' },
         ],
       },
       body: 'Broadcast update',
+      sentAt: '2026-12-12T06:20:05.000Z',
       status: 'sent',
+      batch: { totalCount: 2, sentCount: 2, queuedCount: 0, pendingCount: 0, failedCount: 0 },
+      items: [
+        {
+          target: { id: 'oc_1', label: '研发群', kind: 'group', replyMode: 'conversation' },
+          status: 'sent',
+          externalMessageId: 'om_1',
+        },
+        {
+          target: { id: 'oc_2', label: '奉自利', kind: 'direct', replyMode: 'conversation' },
+          status: 'sent',
+          externalMessageId: 'om_2',
+        },
+      ],
       meta: {
         operationId: 'op-many-1',
         externalMessageId: 'om_1',
@@ -221,7 +324,49 @@ describe('channel tool presentation ($cordisx cordisx.tool-presentation/v1)', ()
       },
     })
 
-    // Partial null receipt must NOT report 'sent'.
+    // Partial failure (2 sent, 1 dead-letter) -> status: 'partial'.
+    const partialFailed = buildChannelToolPresentation(
+      'send-many',
+      { account, targets, text: 'Release ready', operationId: 'op-many-partial' },
+      {
+        status: 'ok',
+        operationId: 'op-many-partial',
+        deliveryState: 'failed',
+        receipts: [
+          { state: 'sent', externalMessageId: 'om_1' },
+          { state: 'sent', externalMessageId: 'om_2' },
+          { state: 'dead-letter', code: 'CHANNEL_PERMISSION_DENIED' },
+        ],
+      },
+      { labels, now: FIXED_NOW },
+    )
+    expect(partialFailed?.status).toBe('partial')
+    expect(partialFailed?.batch).toEqual({
+      totalCount: 3,
+      sentCount: 2,
+      queuedCount: 0,
+      pendingCount: 0,
+      failedCount: 1,
+    })
+    expect(partialFailed?.items).toEqual([
+      {
+        target: { id: 'oc_1', label: '研发群', kind: 'group', replyMode: 'conversation' },
+        status: 'sent',
+        externalMessageId: 'om_1',
+      },
+      {
+        target: { id: 'oc_2', label: '奉自利', kind: 'direct', replyMode: 'conversation' },
+        status: 'sent',
+        externalMessageId: 'om_2',
+      },
+      {
+        target: { id: 'oc_3', label: '测试群', kind: 'group', replyMode: 'conversation' },
+        status: 'failed',
+        code: 'CHANNEL_PERMISSION_DENIED',
+      },
+    ])
+
+    // Partial null / truncated receipt must report 'partial' (never 'sent') and include unattempted targets.
     const partialNull = buildChannelToolPresentation(
       'send-many',
       { account, targets, text: 'Broadcast update', operationId: 'op-many-2' },
@@ -233,18 +378,159 @@ describe('channel tool presentation ($cordisx cordisx.tool-presentation/v1)', ()
         code: 'CHANNEL_GENERATION_CHANGED',
         receipts: [{ state: 'sent', externalMessageId: 'om_1' }, null],
       },
+      { labels, now: FIXED_NOW },
     )
-    expect(partialNull?.status).toBe('pending')
+    expect(partialNull?.status).toBe('partial')
+    expect(partialNull?.batch).toEqual({
+      totalCount: 3,
+      sentCount: 1,
+      queuedCount: 0,
+      pendingCount: 2,
+      failedCount: 0,
+    })
+    expect(partialNull?.items?.[1]).toEqual({
+      target: { id: 'oc_2', label: '奉自利', kind: 'direct', replyMode: 'conversation' },
+      status: 'pending',
+      code: 'CHANNEL_GENERATION_CHANGED',
+    })
     expect(partialNull?.meta).toMatchObject({
       operationId: 'op-many-2',
       externalMessageId: 'om_1',
+      targetCount: 3,
       sentCount: 1,
       attempted: 1,
       code: 'CHANNEL_GENERATION_CHANGED',
     })
+
+    // Batch rejected before any delivery -> all failed.
+    const allRejected = buildChannelToolPresentation(
+      'send-many',
+      { account, targets: targets.slice(0, 2), text: 'Denied broadcast', operationId: 'op-many-rej' },
+      { status: 'rejected', code: 'CHANNEL_PERMISSION_DENIED' },
+      { labels, now: FIXED_NOW },
+    )
+    expect(allRejected?.status).toBe('failed')
+    expect(allRejected?.batch).toEqual({
+      totalCount: 2,
+      sentCount: 0,
+      queuedCount: 0,
+      pendingCount: 0,
+      failedCount: 2,
+    })
+    expect(allRejected?.items?.every(item => item.status === 'failed' && item.code === 'CHANNEL_PERMISSION_DENIED'))
+      .toBe(true)
+
+    // Large batch > 50 keeps exact counts in batch while bounding emitted items/targets lists.
+    const manyTargets = Array.from({ length: 60 }, (_, idx) => ({ id: `oc_bulk_${idx}`, kind: 'group' as const }))
+    const manyReceipts = manyTargets.map((_, idx) => ({ state: 'sent', externalMessageId: `om_bulk_${idx}` }))
+    const bulk = buildChannelToolPresentation(
+      'send-many',
+      { account, targets: manyTargets, text: 'All hands', operationId: 'op-bulk' },
+      { status: 'ok', operationId: 'op-bulk', deliveryState: 'sent', receipts: manyReceipts },
+      { now: FIXED_NOW },
+    )
+    expect(bulk?.batch).toEqual({ totalCount: 60, sentCount: 60, queuedCount: 0, pendingCount: 0, failedCount: 0 })
+    expect(bulk?.items).toHaveLength(50)
+    expect(bulk?.target?.count).toBe(60)
+    expect(bulk?.target?.targets).toHaveLength(20)
   })
 
-  it('emits promoted-message $cordisx for channel ask with options and presentation metadata', () => {
+  it('supports heterogeneous send-many batches with distinct bodies, channels, and statuses per target', () => {
+    const heterogeneous = buildChannelToolPresentation(
+      'send-many',
+      {
+        operationId: 'op-het-1',
+        items: [
+          {
+            account: { adapterId: 'feishu', accountId: 'cli_cn', tenantId: 't_cn' },
+            target: { id: 'oc_eng', kind: 'group', replyMode: 'conversation' },
+            text: '后端部署已完成',
+          },
+          {
+            account: { adapterId: 'lark', accountId: 'cli_intl', tenantId: 't_intl' },
+            target: { id: 'oc_ops', kind: 'group', replyMode: 'thread', replyTo: 'om_root' },
+            content: { type: 'card', title: 'Release Note', body: 'v1.2.0 is live' },
+          },
+          {
+            account: { adapterId: 'feishu', accountId: 'cli_cn', tenantId: 't_cn' },
+            target: { id: 'oc_dm_pm', kind: 'direct' },
+            text: 'PM 请查收汇总',
+          },
+        ],
+      },
+      {
+        status: 'ok',
+        operationId: 'op-het-1',
+        receipts: [
+          { state: 'sent', externalMessageId: 'om_h1', updatedAt: '2026-12-12T06:21:00Z' },
+          { state: 'queued' },
+          { state: 'failed', code: 'CHANNEL_RATE_LIMITED' },
+        ],
+      },
+      {
+        now: FIXED_NOW,
+        labels: {
+          accountLabel:
+            q => (q.accountId === 'cli_cn' ? '研发助手' : q.accountId === 'cli_intl' ? 'Global Bot' : undefined),
+          targetLabel: q => ({ oc_eng: '核心研发群', oc_ops: 'Ops Warroom', oc_dm_pm: '王产品' })[q.conversationId],
+        },
+      },
+    )
+
+    expect(heterogeneous).toEqual({
+      contract: CORDISX_TOOL_PRESENTATION_CONTRACT,
+      placement: 'promoted-message',
+      type: 'channel.send-many',
+      target: {
+        label: '核心研发群 (+2)',
+        count: 3,
+        targets: [
+          { id: 'oc_eng', label: '核心研发群', kind: 'group', replyMode: 'conversation' },
+          { id: 'oc_ops', label: 'Ops Warroom', kind: 'group', replyMode: 'thread', replyTo: 'om_root' },
+          { id: 'oc_dm_pm', label: '王产品', kind: 'direct' },
+        ],
+      },
+      sentAt: '2026-12-12T06:21:00.000Z',
+      status: 'partial',
+      batch: { totalCount: 3, sentCount: 1, queuedCount: 1, pendingCount: 0, failedCount: 1 },
+      items: [
+        {
+          target: { id: 'oc_eng', label: '核心研发群', kind: 'group', replyMode: 'conversation' },
+          channel: { adapterId: 'feishu', platform: 'feishu', accountId: 'cli_cn', accountLabel: '研发助手' },
+          body: '后端部署已完成',
+          status: 'sent',
+          externalMessageId: 'om_h1',
+        },
+        {
+          target: { id: 'oc_ops', label: 'Ops Warroom', kind: 'group', replyMode: 'thread', replyTo: 'om_root' },
+          channel: { adapterId: 'lark', platform: 'lark', accountId: 'cli_intl', accountLabel: 'Global Bot' },
+          title: 'Release Note',
+          body: 'v1.2.0 is live',
+          status: 'queued',
+        },
+        {
+          target: { id: 'oc_dm_pm', label: '王产品', kind: 'direct' },
+          channel: { adapterId: 'feishu', platform: 'feishu', accountId: 'cli_cn', accountLabel: '研发助手' },
+          body: 'PM 请查收汇总',
+          status: 'failed',
+          code: 'CHANNEL_RATE_LIMITED',
+        },
+      ],
+      meta: {
+        operationId: 'op-het-1',
+        externalMessageId: 'om_h1',
+        externalMessageIds: ['om_h1'],
+        deliveryState: 'sent',
+        targetCount: 3,
+        sentCount: 1,
+      },
+    })
+    // Heterogeneous batch omits top-level body and ambiguous top-level channel.
+    expect(heterogeneous?.body).toBeUndefined()
+    expect(heterogeneous?.channel).toBeUndefined()
+  })
+
+  it('emits promoted-message $cordisx for channel ask with options, labels, sentAt, and presentation metadata', () => {
     const presentation = buildChannelToolPresentation(
       'ask',
       {
@@ -263,23 +549,31 @@ describe('channel tool presentation ($cordisx cordisx.tool-presentation/v1)', ()
         operationId: 'op-ask-1',
         presentation: 'card',
         deliveryState: 'sent',
-        receipt: { state: 'sent', externalMessageId: 'om_q_1' },
+        receipt: { state: 'sent', externalMessageId: 'om_q_1', updatedAt: '2026-12-12T06:28:00Z' },
+      },
+      {
+        now: FIXED_NOW,
+        labels: {
+          accountLabel: () => 'miniapp gear[dev]',
+          targetLabel: () => '发布评审群',
+        },
       },
     )
     expect(presentation).toEqual({
       contract: CORDISX_TOOL_PRESENTATION_CONTRACT,
       placement: 'promoted-message',
       type: 'channel.ask',
-      channel: { adapterId: 'feishu', platform: 'feishu' },
+      channel: { adapterId: 'feishu', platform: 'feishu', accountId: 'cli_bot', accountLabel: 'miniapp gear[dev]' },
       target: {
         id: 'oc_group',
-        label: 'oc_group',
+        label: '发布评审群',
         kind: 'group',
         replyMode: 'reply',
         replyTo: 'om_origin',
       },
       body: 'Deploy to production?',
       options: [{ label: 'Yes', value: 'yes' }, { label: 'No' }],
+      sentAt: '2026-12-12T06:28:00.000Z',
       status: 'sent',
       meta: {
         operationId: 'op-ask-1',
@@ -442,7 +736,12 @@ describe('channel tool presentation ($cordisx cordisx.tool-presentation/v1)', ()
       generation: 'gen-secret',
       operationId: 'op-progress-1',
       deliveryState: 'sent',
-      receipt: { state: 'sent', externalMessageId: 'om_prog_1', deliveryId: 'delivery:secret-hash' },
+      receipt: {
+        state: 'sent',
+        externalMessageId: 'om_prog_1',
+        deliveryId: 'delivery:secret-hash',
+        updatedAt: '2026-12-12T06:24:00.000Z',
+      },
     })
 
     const stdout = vi.fn()
@@ -470,9 +769,10 @@ describe('channel tool presentation ($cordisx cordisx.tool-presentation/v1)', ()
       contract: CORDISX_TOOL_PRESENTATION_CONTRACT,
       placement: 'promoted-message',
       type: 'channel.send',
-      channel: { adapterId: 'feishu', platform: 'feishu' },
+      channel: { adapterId: 'feishu', platform: 'feishu', accountId: 'cli_bot' },
       target: { id: 'oc_chat_sec', label: 'oc_chat_sec', kind: 'direct', replyMode: 'conversation' },
       body: 'Working on it...',
+      sentAt: '2026-12-12T06:24:00.000Z',
       status: 'sent',
       meta: {
         operationId: 'op-progress-1',
@@ -493,6 +793,7 @@ describe('channel tool presentation ($cordisx cordisx.tool-presentation/v1)', ()
         'delivery:secret-hash',
         'gen-secret',
         'progressToken',
+        'tenant_1',
       ]
     ) {
       expect(serializedPresentation).not.toContain(forbidden)

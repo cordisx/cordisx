@@ -1,3 +1,11 @@
+import type { ChannelToolPresentationLabelResolver } from './channel-tool-presentation-labels.js'
+
+export type {
+  ChannelToolPresentationLabelAccountQuery,
+  ChannelToolPresentationLabelResolver,
+  ChannelToolPresentationLabelTargetQuery,
+} from './channel-tool-presentation-labels.js'
+
 export const CORDISX_TOOL_PRESENTATION_CONTRACT = 'cordisx.tool-presentation/v1' as const
 
 export type ToolPresentationPlacement = 'promoted-message' | 'inline-card' | 'step-summary'
@@ -9,6 +17,7 @@ export type ToolPresentationStatus =
   | 'queued'
   | 'sent'
   | 'delivered'
+  | 'partial'
   | 'completed'
   | 'failed'
   | 'declined'
@@ -23,19 +32,47 @@ export type ChannelToolPresentationType =
 export interface ChannelToolPresentationChannel {
   readonly adapterId: string
   readonly platform: string
+  readonly accountId?: string
+  readonly accountLabel?: string
 }
 
 export interface ChannelToolPresentationTargetItem {
   readonly id?: string
   readonly label?: string
-  readonly kind?: 'direct' | 'group'
+  readonly kind?: 'direct' | 'group' | 'thread'
   readonly replyMode?: 'conversation' | 'reply' | 'thread'
   readonly replyTo?: string
+  readonly threadId?: string
 }
 
 export interface ChannelToolPresentationTarget extends ChannelToolPresentationTargetItem {
   readonly count?: number
   readonly targets?: readonly ChannelToolPresentationTargetItem[]
+}
+
+export type ChannelToolPresentationBatchItemStatus =
+  | 'sent'
+  | 'delivered'
+  | 'queued'
+  | 'pending'
+  | 'failed'
+
+export interface ChannelToolPresentationBatch {
+  readonly totalCount: number
+  readonly sentCount: number
+  readonly queuedCount: number
+  readonly pendingCount: number
+  readonly failedCount: number
+}
+
+export interface ChannelToolPresentationBatchItem {
+  readonly target?: ChannelToolPresentationTargetItem
+  readonly channel?: ChannelToolPresentationChannel
+  readonly body?: string
+  readonly title?: string
+  readonly status: ChannelToolPresentationBatchItemStatus
+  readonly externalMessageId?: string
+  readonly code?: string
 }
 
 export interface ChannelToolPresentationOption {
@@ -53,8 +90,22 @@ export interface ChannelToolPresentationV1 {
   readonly target?: ChannelToolPresentationTarget
   readonly body?: string
   readonly options?: readonly ChannelToolPresentationOption[]
+  readonly sentAt?: string
   readonly status?: ToolPresentationStatus
+  readonly batch?: ChannelToolPresentationBatch
+  readonly items?: readonly ChannelToolPresentationBatchItem[]
   readonly meta?: Readonly<Record<string, unknown>>
+}
+
+export interface ChannelToolPresentationOptions {
+  readonly labels?: ChannelToolPresentationLabelResolver | undefined
+  readonly now?: Date | undefined
+}
+
+interface AccountContext {
+  readonly adapterId: string
+  readonly accountId?: string
+  readonly tenantId?: string
 }
 
 const PRESENTED_OPERATIONS = new Set(['send', 'send-many', 'ask', 'reaction', 'memory'])
@@ -62,6 +113,7 @@ const MAX_BODY_LENGTH = 8192
 const MAX_SUMMARY_LENGTH = 200
 const MAX_LABEL_LENGTH = 160
 const MAX_TARGETS_LIST = 20
+const MAX_BATCH_ITEMS = 50
 const MAX_OPTIONS_LIST = 10
 const MAX_EXTERNAL_IDS = 20
 
@@ -99,47 +151,148 @@ function normalizePlatform(adapterId: string): string {
   return lower
 }
 
-function extractChannel(input: Record<string, unknown> | undefined): ChannelToolPresentationChannel | undefined {
-  const account = asRecord(input?.account)
-  const adapterId = nonEmptyString(account?.adapterId, 64)
+function validIsoTimestamp(value: unknown): string | undefined {
+  if (typeof value !== 'string') return undefined
+  const trimmed = value.trim()
+  if (!trimmed || trimmed.length > 64) return undefined
+  const parsed = Date.parse(trimmed)
+  if (!Number.isFinite(parsed)) return undefined
+  return new Date(parsed).toISOString()
+}
+
+function extractSentAt(
+  receipts: readonly Record<string, unknown>[],
+  result: Record<string, unknown>,
+  now?: Date,
+): string {
+  let latestMs: number | undefined
+  let latestIso: string | undefined
+  for (const receipt of receipts) {
+    const candidate = validIsoTimestamp(receipt.sentAt)
+      ?? validIsoTimestamp(receipt.updatedAt)
+      ?? validIsoTimestamp(receipt.createdAt)
+    if (!candidate) continue
+    const ms = Date.parse(candidate)
+    if (latestMs === undefined || ms >= latestMs) {
+      latestMs = ms
+      latestIso = candidate
+    }
+  }
+  if (latestIso) return latestIso
+  const fromResult = validIsoTimestamp(result.sentAt)
+    ?? validIsoTimestamp(result.updatedAt)
+    ?? validIsoTimestamp(result.createdAt)
+  if (fromResult) return fromResult
+  return (now ?? new Date()).toISOString()
+}
+
+function extractAccountContext(
+  accountRaw: Record<string, unknown> | undefined,
+  receiptTarget: Record<string, unknown> | undefined,
+): AccountContext | undefined {
+  const adapterId = nonEmptyString(accountRaw?.adapterId, 64) ?? nonEmptyString(receiptTarget?.adapterId, 64)
   if (!adapterId) return undefined
-  return { adapterId, platform: normalizePlatform(adapterId) }
+  const accountId = nonEmptyString(accountRaw?.accountId, 128) ?? nonEmptyString(receiptTarget?.accountId, 128)
+  const tenantId = nonEmptyString(accountRaw?.tenantId, 128) ?? nonEmptyString(receiptTarget?.tenantId, 128)
+  return compactRecord({ adapterId, accountId, tenantId }) as AccountContext | undefined
 }
 
-function extractTargetItem(value: unknown): ChannelToolPresentationTargetItem | undefined {
+function extractChannel(
+  accountRaw: Record<string, unknown> | undefined,
+  receiptTarget: Record<string, unknown> | undefined,
+  labels?: ChannelToolPresentationLabelResolver,
+): { readonly channel?: ChannelToolPresentationChannel | undefined; readonly context?: AccountContext | undefined } {
+  const context = extractAccountContext(accountRaw, receiptTarget)
+  if (!context) return {}
+  const explicitLabel = nonEmptyString(accountRaw?.accountLabel, MAX_LABEL_LENGTH)
+    ?? nonEmptyString(accountRaw?.displayName, MAX_LABEL_LENGTH)
+    ?? nonEmptyString(accountRaw?.label, MAX_LABEL_LENGTH)
+    ?? nonEmptyString(accountRaw?.name, MAX_LABEL_LENGTH)
+  const resolvedLabel = explicitLabel ?? labels?.accountLabel?.(context)
+  const accountLabel = resolvedLabel && resolvedLabel !== context.accountId ? resolvedLabel : undefined
+  const platform = normalizePlatform(nonEmptyString(accountRaw?.platform, 64) ?? context.adapterId)
+  const channel = compactRecord({
+    adapterId: context.adapterId,
+    platform,
+    accountId: context.accountId,
+    accountLabel,
+  }) as ChannelToolPresentationChannel | undefined
+  return { channel, context }
+}
+
+function semanticsToReplyMode(semantics: unknown): 'conversation' | 'reply' | 'thread' | undefined {
+  if (semantics === 'conversation') return 'conversation'
+  if (semantics === 'topic') return 'thread'
+  if (semantics === 'reply-chain') return 'reply'
+  return undefined
+}
+
+function extractTargetItem(
+  value: unknown,
+  receiptTarget?: Record<string, unknown>,
+  accountContext?: AccountContext,
+  labels?: ChannelToolPresentationLabelResolver,
+): ChannelToolPresentationTargetItem | undefined {
   const raw = asRecord(value)
-  if (!raw) return undefined
-  const id = nonEmptyString(raw.id, 128)
-  const explicitLabel = nonEmptyString(raw.label, MAX_LABEL_LENGTH) ?? nonEmptyString(raw.name, MAX_LABEL_LENGTH)
-  const label = explicitLabel ?? id
-  const kind = raw.kind === 'direct' || raw.kind === 'group' ? raw.kind : undefined
-  const replyTo = nonEmptyString(raw.replyTo, 128)
-  const replyMode = raw.replyMode === 'conversation' || raw.replyMode === 'reply' || raw.replyMode === 'thread'
-    ? raw.replyMode
-    : replyTo
-    ? 'reply'
+  if (!raw && !receiptTarget) return undefined
+  const id = nonEmptyString(raw?.id, 128)
+    ?? nonEmptyString(raw?.conversationId, 128)
+    ?? nonEmptyString(receiptTarget?.conversationId, 128)
+  const kind: 'direct' | 'group' | 'thread' | undefined = raw?.kind === 'direct' || raw?.kind === 'group'
+      || raw?.kind === 'thread'
+    ? raw.kind
+    : receiptTarget?.kind === 'direct' || receiptTarget?.kind === 'group'
+    ? receiptTarget.kind
     : undefined
-  return compactRecord({ id, label, kind, replyMode, replyTo }) as ChannelToolPresentationTargetItem | undefined
+  const replyTo = nonEmptyString(raw?.replyTo, 128)
+  const replyMode = raw?.replyMode === 'conversation' || raw?.replyMode === 'reply' || raw?.replyMode === 'thread'
+    ? raw.replyMode
+    : semanticsToReplyMode(receiptTarget?.semantics)
+      ?? (replyTo ? 'reply' : undefined)
+  const explicitThreadId = nonEmptyString(raw?.threadId, 128)
+  const receiptThreadId = nonEmptyString(receiptTarget?.threadId, 128)
+  const threadId = explicitThreadId
+    ?? (receiptThreadId && (receiptThreadId !== id || replyMode === 'thread' || kind === 'thread')
+      ? receiptThreadId
+      : undefined)
+  const explicitLabel = nonEmptyString(raw?.label, MAX_LABEL_LENGTH)
+    ?? nonEmptyString(raw?.name, MAX_LABEL_LENGTH)
+    ?? nonEmptyString(raw?.conversationName, MAX_LABEL_LENGTH)
+  const cachedLabel = (!explicitLabel || explicitLabel === id) && id && accountContext
+    ? labels?.targetLabel?.({
+      adapterId: accountContext.adapterId,
+      ...(accountContext.accountId ? { accountId: accountContext.accountId } : {}),
+      ...(accountContext.tenantId ? { tenantId: accountContext.tenantId } : {}),
+      conversationId: id,
+      ...(kind ? { kind } : {}),
+    })
+    : undefined
+  const label = (explicitLabel && explicitLabel !== id ? explicitLabel : undefined) ?? cachedLabel ?? explicitLabel
+    ?? id
+  return compactRecord({ id, label, kind, replyMode, replyTo, threadId }) as
+    | ChannelToolPresentationTargetItem
+    | undefined
 }
 
-function extractSendManyTarget(input: Record<string, unknown> | undefined): ChannelToolPresentationTarget | undefined {
-  if (!Array.isArray(input?.targets) || !input.targets.length) return undefined
-  const items = input.targets
+function buildSendManyTargetSummary(
+  targets: readonly (ChannelToolPresentationTargetItem | undefined)[],
+  totalCount: number,
+): ChannelToolPresentationTarget | undefined {
+  if (totalCount <= 0) return undefined
+  const items = targets
     .slice(0, MAX_TARGETS_LIST)
-    .map(extractTargetItem)
     .filter((item): item is ChannelToolPresentationTargetItem => item !== undefined)
-  const count = input.targets.length
-  if (count === 1 && items[0]) {
+  if (totalCount === 1 && items[0]) {
     return { ...items[0], count: 1, targets: items }
   }
   const firstLabel = items[0]?.label ?? items[0]?.id
-  const label = firstLabel ? `${firstLabel} (+${count - 1})` : `${count} targets`
+  const label = firstLabel ? `${firstLabel} (+${totalCount - 1})` : `${totalCount} targets`
   const modes = new Set(items.map(item => item.replyMode).filter(Boolean))
   const replyMode = modes.size === 1 ? items[0]?.replyMode : undefined
   return compactRecord({
     label,
     replyMode,
-    count,
+    count: totalCount,
     targets: items.length ? items : undefined,
   }) as ChannelToolPresentationTarget | undefined
 }
@@ -217,37 +370,24 @@ function extractOutboundContent(
   return type ? { contentType: type } : {}
 }
 
-function mapDeliveryStateToStatus(state: string | undefined): ToolPresentationStatus | undefined {
+function mapDeliveryStateToItemStatus(state: string | undefined): ChannelToolPresentationBatchItemStatus | undefined {
   if (!state) return undefined
-  if (state === 'sent' || state === 'delivered') return 'sent'
+  if (state === 'delivered') return 'delivered'
+  if (state === 'sent') return 'sent'
   if (state === 'queued') return 'queued'
   if (state === 'pending' || state === 'sending' || state === 'retrying') return 'pending'
   if (state === 'failed' || state === 'dead-letter' || state === 'cancelled') return 'failed'
   return undefined
 }
 
-function extractDeliveryStatus(result: Record<string, unknown>): ToolPresentationStatus {
+function extractSingleDeliveryStatus(result: Record<string, unknown>): ToolPresentationStatus {
   const resultStatus = nonEmptyString(result.status, 32)
   if (resultStatus === 'rejected' || resultStatus === 'unavailable') return 'failed'
 
-  if (Array.isArray(result.receipts) && result.receipts.length) {
-    const slotStates = result.receipts.map(entry => nonEmptyString(asRecord(entry)?.state, 32))
-    if (slotStates.some(state => state === 'failed' || state === 'dead-letter' || state === 'cancelled')) {
-      return 'failed'
-    }
-    if (slotStates.every(state => state === 'sent' || state === 'delivered')) return 'sent'
-    if (slotStates.every(state => state === 'queued')) return 'queued'
-    if (
-      slotStates.some(state => state === 'queued' || state === 'sending' || state === 'retrying' || state === 'pending')
-    ) {
-      return 'pending'
-    }
-  } else {
-    const singleStatus = mapDeliveryStateToStatus(nonEmptyString(asRecord(result.receipt)?.state, 32))
-    if (singleStatus) return singleStatus
-  }
+  const receiptStatus = mapDeliveryStateToItemStatus(nonEmptyString(asRecord(result.receipt)?.state, 32))
+  if (receiptStatus) return receiptStatus
 
-  const fromDeliveryState = mapDeliveryStateToStatus(nonEmptyString(result.deliveryState, 32))
+  const fromDeliveryState = mapDeliveryStateToItemStatus(nonEmptyString(result.deliveryState, 32))
   if (fromDeliveryState) return fromDeliveryState
 
   if (resultStatus === 'partial') {
@@ -264,48 +404,237 @@ function collectReceipts(result: Record<string, unknown>): Record<string, unknow
   return single ? [single] : []
 }
 
-function buildSendPresentation(
-  operation: 'send' | 'send-many',
+function channelSignature(channel: ChannelToolPresentationChannel | undefined): string {
+  if (!channel) return ''
+  return JSON.stringify([channel.adapterId, channel.platform, channel.accountId ?? '', channel.accountLabel ?? ''])
+}
+
+function buildSingleSendPresentation(
   input: Record<string, unknown> | undefined,
   result: Record<string, unknown>,
+  options?: ChannelToolPresentationOptions,
 ): ChannelToolPresentationV1 {
-  const channel = extractChannel(input)
-  const target = operation === 'send-many' ? extractSendManyTarget(input) : extractTargetItem(input?.target)
+  const receipt = asRecord(result.receipt)
+  const receiptTarget = asRecord(receipt?.target)
+  const { channel, context } = extractChannel(asRecord(input?.account), receiptTarget, options?.labels)
+  const target = extractTargetItem(input?.target, receiptTarget, context, options?.labels)
   const { title, body, contentType } = extractOutboundContent(input)
   const receipts = collectReceipts(result)
-  const status = extractDeliveryStatus(result)
+  const status = extractSingleDeliveryStatus(result)
+  const sentAt = extractSentAt(receipts, result, options?.now)
+  const externalMessageId = nonEmptyString(receipt?.externalMessageId, 128)
+  const operationId = nonEmptyString(result.operationId, 128) ?? nonEmptyString(input?.operationId, 128)
+  const deliveryState = nonEmptyString(result.deliveryState, 32) ?? nonEmptyString(receipt?.state, 32)
+  const code = nonEmptyString(result.code, 80) ?? nonEmptyString(receipt?.code, 80)
+  const meta = compactRecord({
+    operationId,
+    externalMessageId,
+    deliveryState,
+    contentType,
+    code,
+  })
+  return compactRecord({
+    contract: CORDISX_TOOL_PRESENTATION_CONTRACT,
+    placement: 'promoted-message',
+    type: 'channel.send',
+    title,
+    channel,
+    target,
+    body,
+    sentAt,
+    status,
+    meta,
+  }) as unknown as ChannelToolPresentationV1
+}
+
+function resolveBatchItemStatus(
+  receipt: Record<string, unknown> | undefined,
+  result: Record<string, unknown>,
+  resultStatus: string | undefined,
+  topLevelCode: string | undefined,
+): { readonly status: ChannelToolPresentationBatchItemStatus; readonly code?: string } {
+  const receiptCode = nonEmptyString(receipt?.code, 80)
+  const fromReceipt = mapDeliveryStateToItemStatus(nonEmptyString(receipt?.state, 32))
+  if (fromReceipt) {
+    return receiptCode ? { status: fromReceipt, code: receiptCode } : { status: fromReceipt }
+  }
+  if (resultStatus === 'rejected' || resultStatus === 'unavailable') {
+    const code = receiptCode ?? topLevelCode
+    return code ? { status: 'failed', code } : { status: 'failed' }
+  }
+  if (resultStatus === 'partial') {
+    const code = receiptCode ?? topLevelCode
+    const status: ChannelToolPresentationBatchItemStatus = result.attempted === 0 ? 'failed' : 'pending'
+    return code ? { status, code } : { status }
+  }
+  const fromDeliveryState = mapDeliveryStateToItemStatus(nonEmptyString(result.deliveryState, 32))
+  const status = fromDeliveryState ?? 'pending'
+  return receiptCode ? { status, code: receiptCode } : { status }
+}
+
+function buildSendManyPresentation(
+  input: Record<string, unknown> | undefined,
+  result: Record<string, unknown>,
+  options?: ChannelToolPresentationOptions,
+): ChannelToolPresentationV1 {
+  const resultStatus = nonEmptyString(result.status, 32)
+  const topLevelCode = nonEmptyString(result.code, 80)
+  const sharedAccount = asRecord(input?.account)
+  const sharedContent = extractOutboundContent(input)
+
+  const usesItemsInput = Array.isArray(input?.items) && input.items.length > 0
+  const rawEntries = usesItemsInput
+    ? (input!.items as readonly unknown[])
+    : Array.isArray(input?.targets) && input.targets.length > 0
+    ? (input!.targets as readonly unknown[])
+    : undefined
+  const rawReceipts = Array.isArray(result.receipts)
+    ? (result.receipts as readonly unknown[])
+    : result.receipt !== undefined
+    ? [result.receipt]
+    : []
+  const totalCount = rawEntries ? Math.max(rawEntries.length, rawReceipts.length) : rawReceipts.length
+
+  const resolvedEntries: {
+    readonly target?: ChannelToolPresentationTargetItem | undefined
+    readonly channel?: ChannelToolPresentationChannel | undefined
+    readonly body?: string | undefined
+    readonly title?: string | undefined
+    readonly contentType?: string | undefined
+    readonly status: ChannelToolPresentationBatchItemStatus
+    readonly externalMessageId?: string | undefined
+    readonly code?: string | undefined
+  }[] = []
+
+  let sentCount = 0
+  let queuedCount = 0
+  let pendingCount = 0
+  let failedCount = 0
+
+  for (let i = 0; i < totalCount; i += 1) {
+    const entry = asRecord(rawEntries?.[i])
+    const receipt = asRecord(rawReceipts[i])
+    const receiptTarget = asRecord(receipt?.target)
+    const entryAccount = asRecord(entry?.channel) ?? asRecord(entry?.account) ?? sharedAccount
+    const { channel: itemChannel, context: itemContext } = extractChannel(entryAccount, receiptTarget, options?.labels)
+    const targetRaw = usesItemsInput ? (asRecord(entry?.target) ?? entry) : entry
+    const itemTarget = extractTargetItem(targetRaw, receiptTarget, itemContext, options?.labels)
+    const ownContent = extractOutboundContent(entry)
+    const itemBody = ownContent.body ?? sharedContent.body
+    const itemTitle = ownContent.title ?? (ownContent.body === undefined ? sharedContent.title : undefined)
+    const itemContentType = ownContent.contentType ?? sharedContent.contentType
+    const { status: itemStatus, code: itemCode } = resolveBatchItemStatus(receipt, result, resultStatus, topLevelCode)
+    const externalMessageId = nonEmptyString(receipt?.externalMessageId, 128)
+
+    if (itemStatus === 'sent' || itemStatus === 'delivered') sentCount += 1
+    else if (itemStatus === 'queued') queuedCount += 1
+    else if (itemStatus === 'failed') failedCount += 1
+    else pendingCount += 1
+
+    resolvedEntries.push({
+      target: itemTarget,
+      channel: itemChannel,
+      body: itemBody,
+      title: itemTitle,
+      contentType: itemContentType,
+      status: itemStatus,
+      externalMessageId,
+      code: itemCode,
+    })
+  }
+
+  const bodyKeys = new Set(resolvedEntries.map(entry => JSON.stringify([entry.title ?? '', entry.body ?? ''])))
+  const isHeterogeneousBody = totalCount > 1 && bodyKeys.size > 1
+
+  const nonEmptyChannels = resolvedEntries.map(entry => entry.channel).filter(
+    (entry): entry is ChannelToolPresentationChannel => entry !== undefined,
+  )
+  const channelKeys = new Set(nonEmptyChannels.map(channelSignature))
+  const isHeterogeneousChannel = channelKeys.size > 1
+
+  const firstReceiptTarget = asRecord(asRecord(rawReceipts[0])?.target)
+  const topChannel = sharedAccount
+    ? extractChannel(sharedAccount, firstReceiptTarget, options?.labels).channel
+    : !isHeterogeneousChannel
+    ? nonEmptyChannels[0]
+    : undefined
+
+  const topBody = isHeterogeneousBody ? undefined : (sharedContent.body ?? resolvedEntries[0]?.body)
+  const topTitle = isHeterogeneousBody ? undefined : (sharedContent.title ?? resolvedEntries[0]?.title)
+  const contentTypes = new Set(resolvedEntries.map(entry => entry.contentType).filter(Boolean))
+  const contentType = sharedContent.contentType
+    ?? (contentTypes.size === 1 ? resolvedEntries[0]?.contentType : undefined)
+
+  const items: ChannelToolPresentationBatchItem[] = resolvedEntries
+    .slice(0, MAX_BATCH_ITEMS)
+    .map(entry =>
+      compactRecord({
+        target: entry.target,
+        channel: isHeterogeneousChannel || !topChannel ? entry.channel : undefined,
+        body: isHeterogeneousBody || topBody === undefined ? entry.body : undefined,
+        title: isHeterogeneousBody ? entry.title : undefined,
+        status: entry.status,
+        externalMessageId: entry.externalMessageId,
+        code: entry.code,
+      }) as unknown as ChannelToolPresentationBatchItem
+    )
+
+  const batch: ChannelToolPresentationBatch | undefined = totalCount > 0
+    ? { totalCount, sentCount, queuedCount, pendingCount, failedCount }
+    : undefined
+
+  let status: ToolPresentationStatus
+  if (resultStatus === 'rejected' || resultStatus === 'unavailable') {
+    status = 'failed'
+  } else if (totalCount > 0) {
+    if (sentCount === totalCount) {
+      status = resolvedEntries.every(entry => entry.status === 'delivered') ? 'delivered' : 'sent'
+    } else if (sentCount > 0) {
+      status = 'partial'
+    } else if (failedCount > 0) {
+      status = 'failed'
+    } else if (queuedCount === totalCount) {
+      status = 'queued'
+    } else {
+      status = 'pending'
+    }
+  } else {
+    status = extractSingleDeliveryStatus(result)
+  }
+
+  const receipts = collectReceipts(result)
+  const sentAt = extractSentAt(receipts, result, options?.now)
+  const target = buildSendManyTargetSummary(resolvedEntries.map(entry => entry.target), totalCount)
   const externalIds = receipts
     .map(receipt => nonEmptyString(receipt.externalMessageId, 128))
     .filter((id): id is string => id !== undefined)
     .slice(0, MAX_EXTERNAL_IDS)
   const operationId = nonEmptyString(result.operationId, 128) ?? nonEmptyString(input?.operationId, 128)
   const deliveryState = nonEmptyString(result.deliveryState, 32) ?? nonEmptyString(receipts[0]?.state, 32)
-  const code = nonEmptyString(result.code, 80)
-  const sentCount = Array.isArray(result.receipts)
-    ? receipts.filter(receipt => receipt.state === 'sent' || receipt.state === 'delivered').length
-    : undefined
-  const targetCount = operation === 'send-many' && Array.isArray(input?.targets) ? input.targets.length : undefined
   const attempted = typeof result.attempted === 'number' ? result.attempted : undefined
   const meta = compactRecord({
     operationId,
     externalMessageId: externalIds[0],
-    externalMessageIds: operation === 'send-many' && externalIds.length ? externalIds : undefined,
+    externalMessageIds: externalIds.length ? externalIds : undefined,
     deliveryState,
     contentType,
-    targetCount,
-    sentCount,
+    targetCount: totalCount > 0 ? totalCount : undefined,
+    sentCount: Array.isArray(result.receipts) || totalCount > 0 ? sentCount : undefined,
     attempted,
-    code,
+    code: topLevelCode,
   })
   return compactRecord({
     contract: CORDISX_TOOL_PRESENTATION_CONTRACT,
     placement: 'promoted-message',
-    type: operation === 'send-many' ? 'channel.send-many' : 'channel.send',
-    title,
-    channel,
+    type: 'channel.send-many',
+    title: topTitle,
+    channel: topChannel,
     target,
-    body,
+    body: topBody,
+    sentAt,
     status,
+    batch,
+    items: items.length ? items : undefined,
     meta,
   }) as unknown as ChannelToolPresentationV1
 }
@@ -313,11 +642,14 @@ function buildSendPresentation(
 function buildAskPresentation(
   input: Record<string, unknown> | undefined,
   result: Record<string, unknown>,
+  options?: ChannelToolPresentationOptions,
 ): ChannelToolPresentationV1 {
-  const channel = extractChannel(input)
-  const target = extractTargetItem(input?.target)
+  const receipt = asRecord(result.receipt)
+  const receiptTarget = asRecord(receipt?.target)
+  const { channel, context } = extractChannel(asRecord(input?.account), receiptTarget, options?.labels)
+  const target = extractTargetItem(input?.target, receiptTarget, context, options?.labels)
   const body = boundedBody(input?.question)
-  const options = Array.isArray(input?.options)
+  const askOptions = Array.isArray(input?.options)
     ? input.options
       .slice(0, MAX_OPTIONS_LIST)
       .map(entry => {
@@ -330,18 +662,19 @@ function buildAskPresentation(
       .filter((option): option is ChannelToolPresentationOption => option !== undefined)
     : undefined
   const receipts = collectReceipts(result)
-  const status = extractDeliveryStatus(result)
+  const status = extractSingleDeliveryStatus(result)
+  const sentAt = extractSentAt(receipts, result, options?.now)
   const operationId = nonEmptyString(result.operationId, 128) ?? nonEmptyString(input?.operationId, 128)
   const externalMessageId = nonEmptyString(receipts[0]?.externalMessageId, 128)
   const deliveryState = nonEmptyString(result.deliveryState, 32) ?? nonEmptyString(receipts[0]?.state, 32)
   const presentation = nonEmptyString(result.presentation, 32)
-  const code = nonEmptyString(result.code, 80)
+  const code = nonEmptyString(result.code, 80) ?? nonEmptyString(receipt?.code, 80)
   const meta = compactRecord({
     operationId,
     externalMessageId,
     deliveryState,
     presentation,
-    optionsCount: options?.length,
+    optionsCount: askOptions?.length,
     code,
   })
   return compactRecord({
@@ -351,7 +684,8 @@ function buildAskPresentation(
     channel,
     target,
     body,
-    options: options?.length ? options : undefined,
+    options: askOptions?.length ? askOptions : undefined,
+    sentAt,
     status,
     meta,
   }) as unknown as ChannelToolPresentationV1
@@ -515,16 +849,20 @@ export function buildChannelToolPresentation(
   operation: string,
   input: unknown,
   result: unknown,
+  options?: ChannelToolPresentationOptions,
 ): ChannelToolPresentationV1 | undefined {
   if (!PRESENTED_OPERATIONS.has(operation)) return undefined
   const resultRecord = asRecord(result)
   if (!resultRecord) return undefined
   const inputRecord = asRecord(input)
-  if (operation === 'send' || operation === 'send-many') {
-    return buildSendPresentation(operation, inputRecord, resultRecord)
+  if (operation === 'send') {
+    return buildSingleSendPresentation(inputRecord, resultRecord, options)
+  }
+  if (operation === 'send-many') {
+    return buildSendManyPresentation(inputRecord, resultRecord, options)
   }
   if (operation === 'ask') {
-    return buildAskPresentation(inputRecord, resultRecord)
+    return buildAskPresentation(inputRecord, resultRecord, options)
   }
   if (operation === 'reaction') {
     return buildReactionPresentation(inputRecord, resultRecord)
@@ -540,11 +878,16 @@ export function buildChannelToolPresentation(
  * supported Channel CLI stdout JSON results without modifying any existing fields
  * or exposing private transport tokens, environment paths, or credentials.
  */
-export function attachChannelToolPresentation(operation: string, input: unknown, result: unknown): unknown {
+export function attachChannelToolPresentation(
+  operation: string,
+  input: unknown,
+  result: unknown,
+  options?: ChannelToolPresentationOptions,
+): unknown {
   const resultRecord = asRecord(result)
   if (!resultRecord || Object.hasOwn(resultRecord, '$cordisx')) return result
   try {
-    const presentation = buildChannelToolPresentation(operation, input, resultRecord)
+    const presentation = buildChannelToolPresentation(operation, input, resultRecord, options)
     if (!presentation) return result
     return { ...resultRecord, $cordisx: presentation }
   } catch {
