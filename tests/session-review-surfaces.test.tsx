@@ -460,6 +460,10 @@ describe('Host first-party session execution & continuation review surfaces (JSD
       expect(dom.window.document.querySelector('.cxhd-backdrop')).toBeNull()
       const menuSurface = dom.window.document.querySelector('[role="menu"].cxr-review-menu')!
       expect(menuSurface).not.toBeNull()
+      expect(menuSurface.getAttribute('aria-label')).toBe('执行与审批权限')
+      expect(dialog.querySelector('.cxr-review-pop-head')).toBeNull()
+      expect(dialog.textContent).not.toContain('执行与审批权限')
+      expect(dialog.textContent).not.toContain('当前生效观察')
       expect(dialog.textContent).toContain('请求批准')
       expect(dialog.textContent).toContain('完全访问权限')
       expect(dialog.querySelector('.cxr-review-facts')).toBeNull()

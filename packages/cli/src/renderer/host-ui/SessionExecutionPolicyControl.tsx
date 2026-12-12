@@ -35,11 +35,8 @@ export const SESSION_EXECUTION_POLICY_CONTROL_STYLES = `
 .cxr-exec-policy-icon{width:14px;height:14px;flex:none}
 .cxr-exec-policy-caret{width:12px;height:12px;flex:none;opacity:.68}
 .cxr-exec-policy-popover,.cxr-exec-policy-popover *,.cxr-exec-policy-popover *::before,.cxr-exec-policy-popover *::after{box-sizing:border-box}
-.cxr-exec-policy-popover{position:fixed;z-index:2147483604;width:min(21rem,calc(100vw - 24px));max-height:min(360px,var(--cxhm-available-height,360px));overflow:auto;padding:10px;border:1px solid var(--cx-border);border-radius:11px;background:var(--cx-surface-raised,var(--cx-surface));color:var(--cx-text);box-shadow:0 12px 32px var(--cx-shadow,rgb(0 0 0 / 28%));outline:0}
-.cxr-exec-policy-pop-head{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:8px}
-.cxr-exec-policy-pop-title{font-size:12.5px;font-weight:650;color:var(--cx-text)}
-.cxr-exec-policy-pop-badge{padding:1px 7px;border:1px solid var(--cx-border);border-radius:999px;font-size:11px;font-weight:600;color:var(--cx-muted);white-space:nowrap}
-.cxr-exec-policy-action-wrap{display:grid;gap:6px;margin:8px 0}
+.cxhm-menu.cxr-exec-policy-popover,.cxr-exec-policy-popover{position:fixed;z-index:2147483604;display:flex;flex-direction:column;gap:4px;width:min(21rem,calc(100vw - 24px));max-height:min(360px,var(--cxhm-available-height,360px));overflow:auto;padding:6px;border:1px solid var(--cx-border);border-radius:12px;background:var(--cx-surface-raised,var(--cx-surface));color:var(--cx-text);box-shadow:0 8px 28px var(--cx-shadow,rgb(0 0 0 / 28%));outline:0}
+.cxr-exec-policy-action-wrap{display:grid;gap:6px;margin:0}
 .cxr-exec-policy-action{appearance:none;display:inline-flex;width:100%;min-height:32px;align-items:center;justify-content:center;gap:6px;padding:6px 10px;border:1px solid var(--cx-border);border-radius:8px;background:var(--cx-surface);color:var(--cx-text);font:inherit;font-size:12px;font-weight:600;line-height:1.3;cursor:pointer;touch-action:manipulation;transition:background-color 120ms ease,border-color 120ms ease}
 .cxr-exec-policy-action:hover:not(:disabled){background:var(--cx-hover);border-color:color-mix(in srgb,var(--cx-text) 24%,var(--cx-border))}
 .cxr-exec-policy-action:focus-visible{outline:2px solid var(--cx-focus);outline-offset:1px}
@@ -48,8 +45,8 @@ export const SESSION_EXECUTION_POLICY_CONTROL_STYLES = `
 .cxr-exec-policy-feedback[data-tone="warning"]{border-color:color-mix(in srgb,var(--cx-warning,#e7b75b) 50%,var(--cx-border));color:var(--cx-warning,#e7b75b)}
 .cxr-exec-policy-feedback[data-tone="danger"]{border-color:color-mix(in srgb,var(--cx-danger,#e06c75) 50%,var(--cx-border));color:var(--cx-danger,#e06c75)}
 .cxr-exec-policy-note{margin:0;color:var(--cx-muted);font-size:11.5px;line-height:1.45}
-.cxr-exec-policy-presets{display:grid;gap:4px;margin:0 0 6px}
-.cxr-exec-policy-preset{appearance:none;display:grid;width:100%;grid-template-columns:16px minmax(0,1fr) 15px;align-items:start;gap:8px;padding:7px 8px;border:1px solid transparent;border-radius:8px;background:transparent;color:var(--cx-text);font:inherit;text-align:left;cursor:pointer;touch-action:manipulation;transition:background-color 120ms ease,border-color 120ms ease}
+.cxr-exec-policy-presets{display:grid;gap:2px;margin:0}
+.cxr-exec-policy-preset{appearance:none;display:grid;width:100%;grid-template-columns:16px minmax(0,1fr) 15px;align-items:start;gap:8px;padding:6px 8px;border:1px solid transparent;border-radius:8px;background:transparent;color:var(--cx-text);font:inherit;text-align:left;cursor:pointer;touch-action:manipulation;transition:background-color 120ms ease,border-color 120ms ease}
 .cxr-exec-policy-preset:hover:not(:disabled),.cxr-exec-policy-preset:focus-visible{background:var(--cx-hover)}
 .cxr-exec-policy-preset:focus-visible{outline:2px solid var(--cx-focus);outline-offset:-1px}
 .cxr-exec-policy-preset[aria-checked="true"]{border-color:color-mix(in srgb,var(--cx-text) 16%,var(--cx-border));background:color-mix(in srgb,var(--cx-text) 4%,transparent)}
@@ -409,12 +406,6 @@ export function SessionExecutionPolicyControl({
         className="cxr-exec-policy-popover"
         onClose={() => setReadOnlyOpen(false)}
       >
-        <div className="cxr-exec-policy-pop-head">
-          <span className="cxr-exec-policy-pop-title">
-            {zh ? '执行与审批权限' : 'Execution and approval permissions'}
-          </span>
-          <span className="cxr-exec-policy-pop-badge">{badgeText}</span>
-        </div>
         {validPolicy
           ? (
             <>
