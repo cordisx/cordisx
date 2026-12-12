@@ -46,6 +46,7 @@ export interface MessageEnvelopeSenderV1 {
   readonly id?: string
   readonly name?: string
   readonly role?: string
+  readonly avatarUrl?: string
   readonly mentionedBot?: boolean
 }
 
@@ -314,6 +315,7 @@ function parseSource(value: unknown): MessageEnvelopeHeaderV1['source'] | null {
       !optionalString(sender, 'id', 256, parsed)
       || !optionalString(sender, 'name', 256, parsed)
       || !optionalString(sender, 'role', 120, parsed)
+      || !optionalString(sender, 'avatarUrl', 4096, parsed)
       || !optionalBool(sender, 'mentionedBot', parsed)
     ) return null
     out.sender = parsed

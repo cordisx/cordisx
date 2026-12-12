@@ -10,6 +10,19 @@ import {
 const UPLOAD_BINDING = '__cordisxPlatformAttachmentUploadV1'
 const REMOVE_BINDING = '__cordisxPlatformAttachmentRemoveV1'
 const WORKSPACE_SEARCH_BINDING = '__cordisxPlatformWorkspaceSearchV1'
+const CHANNEL_SENDER_AVATAR_BINDING = '__cordisxPlatformChannelSenderAvatarV1'
+const SAFE_CHANNEL_AVATAR_DATA_URL_RE = /^data:image\/(?:png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/u
+
+export interface CordisXChannelSenderAvatarRequest {
+  readonly adapterId: string
+  readonly userId: string
+  readonly accountId?: string
+  readonly tenantId?: string
+}
+
+export type CordisXChannelSenderAvatarResult =
+  | { readonly ok: true; readonly dataUrl: string | null }
+  | { readonly ok: false; readonly code: string }
 
 type BindingWindow = Window & Record<string, unknown>
 
@@ -191,9 +204,57 @@ export function installIndependentAttachmentBindings(input: {
     )
   }
 
+  const resolveChannelSenderAvatar = async (
+    request: CordisXChannelSenderAvatarRequest,
+  ): Promise<CordisXChannelSenderAvatarResult> => {
+    const unavailable: CordisXChannelSenderAvatarResult = { ok: false, code: 'unavailable' }
+    if (
+      !request || typeof request.adapterId !== 'string' || !request.adapterId.trim()
+      || typeof request.userId !== 'string' || !request.userId.trim()
+    ) {
+      return { ok: false, code: 'invalid-request' }
+    }
+    return await withRequest(
+      10_000,
+      unavailable,
+      async signal =>
+        await input.window.fetch('/api/renderer/channel/sender-avatar', {
+          method: 'POST',
+          headers: {
+            authorization: `Bearer ${input.sessionToken}`,
+            'content-type': 'application/json',
+          },
+          body: JSON.stringify({
+            adapterId: request.adapterId.trim(),
+            userId: request.userId.trim(),
+            ...(typeof request.accountId === 'string' && request.accountId.trim()
+              ? { accountId: request.accountId.trim() }
+              : {}),
+            ...(typeof request.tenantId === 'string' && request.tenantId.trim()
+              ? { tenantId: request.tenantId.trim() }
+              : {}),
+          }),
+          cache: 'no-store',
+          credentials: 'omit',
+          redirect: 'error',
+          referrerPolicy: 'no-referrer',
+          signal,
+        }),
+      async response => {
+        const parsed = await response.json().catch(() => undefined) as { ok?: unknown; dataUrl?: unknown } | undefined
+        if (!parsed || parsed.ok !== true) return unavailable
+        const dataUrl = typeof parsed.dataUrl === 'string' && SAFE_CHANNEL_AVATAR_DATA_URL_RE.test(parsed.dataUrl)
+          ? parsed.dataUrl
+          : null
+        return { ok: true, dataUrl }
+      },
+    )
+  }
+
   host[UPLOAD_BINDING] = upload
   host[REMOVE_BINDING] = remove
   host[WORKSPACE_SEARCH_BINDING] = searchEntries
+  host[CHANNEL_SENDER_AVATAR_BINDING] = resolveChannelSenderAvatar
 
   return () => {
     for (const controller of active) controller.abort()
@@ -201,5 +262,6 @@ export function installIndependentAttachmentBindings(input: {
     if (host[UPLOAD_BINDING] === upload) delete host[UPLOAD_BINDING]
     if (host[REMOVE_BINDING] === remove) delete host[REMOVE_BINDING]
     if (host[WORKSPACE_SEARCH_BINDING] === searchEntries) delete host[WORKSPACE_SEARCH_BINDING]
+    if (host[CHANNEL_SENDER_AVATAR_BINDING] === resolveChannelSenderAvatar) delete host[CHANNEL_SENDER_AVATAR_BINDING]
   }
 }
