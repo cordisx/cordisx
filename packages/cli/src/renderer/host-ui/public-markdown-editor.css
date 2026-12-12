@@ -304,12 +304,15 @@
   background: color-mix(in srgb, var(--cx-text, currentColor) 14%, transparent);
   color: var(--cx-text, currentColor);
 }
+/* Shikitor's less-dom mode paints text natively through the textarea while
+ * still rendering its own .shikitor-cursor caret, so keep the native caret
+ * transparent here (fallback and forced-colors restore the native caret). */
 .cxr-markdown-editor
   > .shikitor--attached
   + textarea.cxr-markdown-editor__input.shikitor-input--attached[data-cordisx-editor-native-text="true"]:not([data-cordisx-editor-fallback]) {
   color: var(--cx-text) !important;
   -webkit-text-fill-color: var(--cx-text) !important;
-  caret-color: var(--cx-text) !important;
+  caret-color: transparent;
 }
 .cxr-markdown-editor
   > .shikitor--attached
