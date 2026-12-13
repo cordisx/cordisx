@@ -3,6 +3,7 @@ import type { ManagerSnapshot } from '../../manager.js'
 import { type StandaloneNavigationSection, standaloneNavigationSection } from '../components/StandaloneNavigation.js'
 import type { StandaloneMarketplaceFilters } from '../components/StandaloneUtilityNavigation.js'
 import type { ManagerRoute } from '../model/routes.js'
+import { readManagerUiPreferences } from '../model/ui-preferences.js'
 
 export function useUnifiedNavigationState({
   triggerSeat,
@@ -33,7 +34,14 @@ export function useUnifiedNavigationState({
   })
   const [collapsedSections, setCollapsedSections] = useState<
     Readonly<Record<StandaloneNavigationSection, boolean>>
-  >({ settings: false })
+  >(() => {
+    let compactDefault = false
+    try {
+      compactDefault = readManagerUiPreferences(triggerSeat.ownerDocument.defaultView?.localStorage)
+        .compactSidebarDefault
+    } catch { /* ignore unavailable localStorage */ }
+    return { settings: compactDefault }
+  })
 
   useEffect(() => {
     const media = triggerSeat.ownerDocument.defaultView?.matchMedia?.('(max-width: 760px)')

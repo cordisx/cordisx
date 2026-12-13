@@ -23,6 +23,7 @@ export type PluginManifestRouteOutletV17 =
 export type PluginManifestContentInsetV17 = 'standard' | 'none'
 export type PluginManifestRouteParamScalarV17 = string | number | boolean | null
 export type PluginManifestManagerNavigationGroupV17 = 'before-settings' | 'after-settings'
+export type PluginManifestManagerNavigationPlacementV17 = 'app-rail' | 'settings'
 export type PluginManifestManagerNavigationVisualGroupV17 =
   | 'resources'
   | 'development'
@@ -45,6 +46,8 @@ export interface PluginManifestManagerNavigationContributionV17 {
   readonly pageTitle?: PluginManifestLocalizedStringV17
   readonly icon?: `host:${string}`
   readonly contentInset?: PluginManifestContentInsetV17
+  readonly placement?: PluginManifestManagerNavigationPlacementV17
+  readonly settingsGroup?: PluginManifestLocalizedStringV17
 }
 
 export interface PluginManifestRouteContributionV17 {
@@ -82,6 +85,7 @@ const ROUTE_PATH = /^\/(?:[A-Za-z0-9._~:@!$&'()*+,;=%-]+(?:\/[A-Za-z0-9._~:@!$&'
 
 const ACTIVATION_MODES = new Set<PluginManifestActivationV17>(['on-route', 'on-startup', 'on-idle'])
 const NAV_GROUPS = new Set<PluginManifestManagerNavigationGroupV17>(['before-settings', 'after-settings'])
+const NAV_PLACEMENTS = new Set<PluginManifestManagerNavigationPlacementV17>(['app-rail', 'settings'])
 const VISUAL_GROUPS = new Set<PluginManifestManagerNavigationVisualGroupV17>([
   'resources',
   'development',
@@ -161,7 +165,19 @@ function validateManagerNavigationItem(
   const record = assertObject(value, label)
   assertAllowedKeys(
     record,
-    ['id', 'group', 'navigationGroup', 'order', 'route', 'title', 'pageTitle', 'icon', 'contentInset'],
+    [
+      'id',
+      'group',
+      'navigationGroup',
+      'order',
+      'route',
+      'title',
+      'pageTitle',
+      'icon',
+      'contentInset',
+      'placement',
+      'settingsGroup',
+    ],
     label,
   )
   if (typeof record.id !== 'string' || !LOCAL_ID.test(record.id)) {
@@ -197,6 +213,15 @@ function validateManagerNavigationItem(
   ) {
     throw new Error(`${label}.contentInset is invalid`)
   }
+  if (
+    record.placement !== undefined
+    && !NAV_PLACEMENTS.has(record.placement as PluginManifestManagerNavigationPlacementV17)
+  ) {
+    throw new Error(`${label}.placement is invalid`)
+  }
+  const settingsGroup = record.settingsGroup === undefined
+    ? undefined
+    : validateLocalizedString(record.settingsGroup, `${label}.settingsGroup`)
   return Object.freeze({
     id: record.id,
     ...(record.group === undefined ? {} : { group: record.group as PluginManifestManagerNavigationGroupV17 }),
@@ -211,6 +236,10 @@ function validateManagerNavigationItem(
     ...(record.contentInset === undefined
       ? {}
       : { contentInset: record.contentInset as PluginManifestContentInsetV17 }),
+    ...(record.placement === undefined
+      ? {}
+      : { placement: record.placement as PluginManifestManagerNavigationPlacementV17 }),
+    ...(settingsGroup === undefined ? {} : { settingsGroup }),
   })
 }
 

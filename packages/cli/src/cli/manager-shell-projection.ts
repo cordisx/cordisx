@@ -312,11 +312,19 @@ export function projectV17ManifestContributions(input: {
       const contentInset = entry.contentInset === 'none' || entry.contentInset === 'standard'
         ? entry.contentInset
         : undefined
+      const placement = entry.placement === 'settings' || entry.placement === 'app-rail'
+        ? entry.placement
+        : undefined
+      const settingsGroup = entry.settingsGroup === undefined
+        ? undefined
+        : resolveManifestLocalizedString(entry.settingsGroup, locale)
       settingsNavigationItems.push(Object.freeze({
         id: `${pluginId}:${entry.id}`,
         owner: pluginId,
         group,
         navigationGroup,
+        ...(placement === undefined ? {} : { placement }),
+        ...(settingsGroup === undefined ? {} : { settingsGroup }),
         order,
         disabled: false,
         title,

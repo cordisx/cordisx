@@ -8,6 +8,7 @@ const single = [
   'notification-rules',
   'chat-execution',
   'accounts',
+  'appearance',
   'model-connection-create',
   'marketplace-sources',
   'about-acknowledgements',

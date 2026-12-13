@@ -34,6 +34,7 @@ export type ManagerRoute =
   | { readonly kind: 'notification-rules' }
   | { readonly kind: 'chat-execution' }
   | { readonly kind: 'accounts' }
+  | { readonly kind: 'appearance' }
   | {
     readonly kind: 'manager-content'
     readonly id: string

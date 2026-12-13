@@ -14,6 +14,7 @@ import managerCompactShellCss from './manager-compact-shell.css?inline'
 import desktopWebManagerModalCss from './desktop-web-manager-modal.css?inline'
 import managerChatExecutionCss from './manager-chat-execution.css?inline'
 import managerAccountsCss from './manager-accounts.css?inline'
+import managerAppearanceCss from './manager-appearance.css?inline'
 import managerStandaloneCss from './manager-standalone.css?inline'
 import searchCss from '../host-ui/search.css?inline'
 import actionGroupCss from '../host-ui/action-group.css?inline'
@@ -65,6 +66,7 @@ export const REACT_MANAGER_CORE_STYLES = [
   HOST_FORM_REACT_STYLES,
   managerChatExecutionCss,
   managerAccountsCss,
+  managerAppearanceCss,
   HOST_COLLECTION_STYLES,
 ].join('\n')
 

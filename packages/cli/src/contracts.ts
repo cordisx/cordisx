@@ -345,6 +345,7 @@ export type {
   CordisXManagerContentProjectionV4,
   CordisXManagerContentProjectionV5,
   CordisXManagerContentRecordTitleV1,
+  CordisXManagerNavigationPlacement,
   CordisXManagerOpenResult,
   CordisXManagerService,
   CordisXManagerSettingsContentTabItem,

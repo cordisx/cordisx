@@ -55,6 +55,11 @@ function title(route: ManagerRoute, snapshot: ManagerSnapshot, unresolvedTitle?:
       ? '账号与分享'
       : 'Accounts & Shares'
   }
+  if (route.kind === 'appearance') {
+    return productLocale(locale) === 'zh-CN'
+      ? '界面与导航'
+      : 'Interface & Navigation'
+  }
   if (route.kind === 'unavailable') return managerCopy(locale, 'manager.content.failed')
   if (route.kind === 'manager-content') {
     return snapshot.settingsNavigationItems?.find(item => item.id === route.id)?.pageTitle ?? unresolvedTitle
@@ -197,7 +202,9 @@ function ManagerBreadcrumbs({ route, navigate, heading, model, snapshot }: {
       />
     )
   }
-  if (route.kind === 'notification-rules') return <h2>{heading}</h2>
+  if (route.kind === 'notification-rules' || route.kind === 'accounts' || route.kind === 'appearance') {
+    return <h2>{heading}</h2>
+  }
   if (route.kind === 'marketplace-source-edit') {
     return (
       <HostBreadcrumbs
@@ -342,6 +349,10 @@ export function ManagerHeader({
     )
     : router.route.kind === 'notification-rules'
     ? <HostIcon token="host:bell" surfaceToken="host:bell" />
+    : router.route.kind === 'accounts'
+    ? <HostIcon token="settings" />
+    : router.route.kind === 'appearance'
+    ? <HostIcon token="overview" />
     : router.route.kind === 'primary'
     ? router.route.page === 'about'
       ? <BrandMark />
