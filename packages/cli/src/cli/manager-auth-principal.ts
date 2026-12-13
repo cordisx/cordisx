@@ -1,3 +1,4 @@
+import { platformObservation } from '../platform-observation.js'
 import type { ManagerWebStreamAuthorizeRequest } from './manager-web-stream.js'
 
 /** Exact shared contract exposed read-only on `window.__cordisxSessionPrincipalV1`. */
@@ -70,6 +71,7 @@ const GUEST_BLOCKED_API_EXACT = new Set([
   '/api/shares',
   '/api/accounts',
   '/api/auth/settings',
+  '/api/mesh',
   '/api/renderer/shell-cache',
   '/api/renderer/attachments',
 ])
@@ -78,6 +80,7 @@ const GUEST_BLOCKED_API_PREFIXES = [
   '/api/shares/',
   '/api/accounts/',
   '/api/auth/settings/',
+  '/api/mesh/',
   '/api/renderer/attachments/',
 ] as const
 
@@ -179,7 +182,19 @@ export function evaluateGuestRendererBinding(
   channel: string,
   payload: string,
 ): GuestBindingDecision {
-  if (!isGuestPrincipal(principal)) return { allowed: true }
+  if (!isGuestPrincipal(principal)) {
+    if (principal.role === 'viewer' && channel === 'platform-tasks') {
+      try {
+        const parsed = asObject(JSON.parse(payload))
+        if (!parsed || !platformObservation('platform-tasks', parsed.operation)) {
+          return { allowed: false, reason: 'VIEWER_READ_ONLY' }
+        }
+      } catch {
+        return { allowed: false, reason: 'VIEWER_PAYLOAD_INVALID' }
+      }
+    }
+    return { allowed: true }
+  }
   if (isPrincipalExpired(principal)) return { allowed: false, reason: 'GUEST_SESSION_EXPIRED' }
   if (!GUEST_ALLOWED_BINDING_CHANNELS.has(channel)) {
     return { allowed: false, reason: 'GUEST_CHANNEL_FORBIDDEN' }

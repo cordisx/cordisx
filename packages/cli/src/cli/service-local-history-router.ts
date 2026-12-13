@@ -13,6 +13,7 @@ import {
   paginateInMemoryTurns,
 } from '../local-history/index.js'
 import type { PlatformSessionAction } from '../platform-session-actions.js'
+import { parseMeshProviderId } from '../mesh/protocol-v1.js'
 import { failure } from '../providers/fleet-results.js'
 import { readRuntimeDefaultExecutionPolicy } from '../providers/runtime-default-execution-policy.js'
 import type { CordisXExactProviderAdapter } from '../renderer/platform/platform-service.js'
@@ -41,7 +42,9 @@ export function createCodexLocalHistoryHooks(input: {
       const actions = input.sessionActions()
       if (input.isClosed() || !fleet || !actions?.length) return undefined
       if (session.runtimeId !== 'codex' && session.runtime !== 'codex') return undefined
-      if (input.isPairedWorkspace(session.ref.providerId)) return undefined
+      if (input.isPairedWorkspace(session.ref.providerId) || parseMeshProviderId(session.ref.providerId) !== null) {
+        return undefined
+      }
       return fleet.providerStatuses().some(
           status => status.providerId === session.ref.providerId && status.state === 'ready',
         )
@@ -68,7 +71,11 @@ export async function probeCodexLiveConnectionState(input: {
 }): Promise<LiveConnectionState | undefined> {
   if (input.closed || !input.hasBackendInstance()) return undefined
   if (input.session.runtimeId !== 'codex' && input.session.runtime !== 'codex') return undefined
-  if (input.isPairedWorkspace(input.session.ref.providerId)) return undefined
+  if (
+    input.isPairedWorkspace(input.session.ref.providerId) || parseMeshProviderId(input.session.ref.providerId) !== null
+  ) {
+    return undefined
+  }
   try {
     const response = await input.readThreadMetadata(input.session.ref.remoteSessionId)
     const thread = response && typeof response === 'object' && !Array.isArray(response)
@@ -109,11 +116,31 @@ export async function listTasksViaLocalHistory(input: {
   readonly localHistory: LocalMultiRuntimeHistoryCatalog
   readonly query: CordisXTasksListInput
   readonly externalSummaries: () => readonly CordisXSessionSummary[]
+  readonly activeMeshProviderIds?: () => readonly string[]
   readonly warmFleetInBackground: () => void
   readonly fallbackList: (query: CordisXTasksListInput) => Promise<CordisXPlatformResult<CordisXSessionPage>>
 }): Promise<CordisXPlatformResult<CordisXSessionPage>> {
+  const requestedMeshOnly = input.query.providerIds !== undefined
+    && input.query.providerIds.length > 0
+    && input.query.providerIds.every(id => parseMeshProviderId(id) !== null)
+  if (requestedMeshOnly) {
+    return await input.fallbackList(input.query)
+  }
   input.warmFleetInBackground()
-  const page = await input.localHistory.list(input.query, input.externalSummaries())
+  const meshProviderIds = (input.activeMeshProviderIds?.() ?? []).filter(id =>
+    !input.query.providerIds?.length || input.query.providerIds.includes(id)
+  )
+  let meshSummaries: readonly CordisXSessionSummary[] = []
+  if (meshProviderIds.length > 0 && input.query.cursor === undefined) {
+    const meshPage = await input.fallbackList({
+      ...input.query,
+      providerIds: meshProviderIds,
+    }).catch(() => undefined)
+    if (meshPage?.ok) {
+      meshSummaries = meshPage.value.sessions
+    }
+  }
+  const page = await input.localHistory.list(input.query, [...input.externalSummaries(), ...meshSummaries])
   if (
     page.ok
     && (page.value.totalCount ?? page.value.sessions.length) === 0
@@ -230,7 +257,7 @@ export async function readTaskWithLocalHistoryFallback(input: {
   readonly liveConnectionState?: (session: CordisXSessionProjection) => Promise<LiveConnectionState | undefined>
 }): Promise<CordisXPlatformResult<CordisXSessionProjection>> {
   const { localHistory, request, fleetWarm, liveRead, liveControlActions, liveConnectionState } = input
-  if (!localHistory) {
+  if (!localHistory || parseMeshProviderId(request.session.providerId) !== null) {
     if (!liveRead) return failure('adapter-unavailable', 'The task provider is unavailable')
     const live = await liveRead(request)
     if (!live.ok) return live

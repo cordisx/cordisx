@@ -3,7 +3,12 @@ import { readFile, stat } from 'node:fs/promises'
 import type { IncomingHttpHeaders, IncomingMessage, ServerResponse } from 'node:http'
 import { fileURLToPath } from 'node:url'
 import { brotliCompress, constants as zlibConstants, gzip } from 'node:zlib'
-import { applyManagerWebAssetHeaders, MANAGER_WEB_MIME as mime, managerWebJson as json } from './manager-web-http.js'
+import {
+  applyManagerWebAssetHeaders,
+  MANAGER_WEB_MIME as mime,
+  MANAGER_WEB_PWA_FILES,
+  managerWebJson as json,
+} from './manager-web-http.js'
 import {
   buildManagerShellProjection,
   embedShellProjectionInHtml,
@@ -29,6 +34,31 @@ const GZIP_LEVEL = 6
 
 const COMPRESSIBLE_SHELL_EXTENSIONS = new Set(['.css', '.js'])
 const WORKER_PATHS = new Set(['/manager-resource-worker.js', '/manager/manager-resource-worker.js'])
+
+export const MANAGER_WEB_STATIC_FILES: Readonly<Record<string, string>> = {
+  '/': 'manager-standalone.html',
+  '/manager.js': 'manager.js',
+  '/manager-shell.js': 'manager-shell.js',
+  '/manager-host.css': 'manager-host.css',
+  '/manager-schema.js': 'manager-schema.js',
+  '/manager-channel-ui.js': 'manager-channel-ui.js',
+  '/manager.css': 'manager.css',
+  '/manager-resource-worker.js': 'manager-resource-worker.js',
+  '/manager/manager-resource-worker.js': 'manager-resource-worker.js',
+  '/manager-standalone.js': 'manager-standalone.js',
+  ...MANAGER_WEB_PWA_FILES,
+}
+
+// Serve the same Host-owned styles used by the embedded Manager, never a copy.
+export const MANAGER_WEB_SHARED_STYLES: Readonly<Record<string, URL>> = {
+  '/shared/manager-navigation.css': new URL('../renderer/manager/manager-navigation.css', import.meta.url),
+  '/shared/manager-content.css': new URL('../renderer/manager/manager-content.css', import.meta.url),
+  '/shared/manager-browse.css': new URL('../renderer/manager/manager-browse.css', import.meta.url),
+  '/shared/manager-catalog.css': new URL('../renderer/manager/manager-catalog.css', import.meta.url),
+  '/shared/manager-compact-shell.css': new URL('../renderer/manager/manager-compact-shell.css', import.meta.url),
+  '/shared/search.css': new URL('../renderer/host-ui/search.css', import.meta.url),
+  '/shared/action-group.css': new URL('../renderer/host-ui/action-group.css', import.meta.url),
+}
 
 function compressBrotli(input: Buffer): Promise<Buffer> {
   return new Promise((resolve, reject) => {

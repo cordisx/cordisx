@@ -8,7 +8,26 @@ import {
   MODEL_PINNED_FEATURE,
 } from '../config/home-config-model-preferences.js'
 import type { ModelPreferencesMap } from '../model-service-contracts.js'
+import { parseMeshProviderId } from '../mesh/protocol-v1.js'
 import { readAllRuntimeDefaultExecutionPolicies } from '../providers/runtime-default-execution-policy.js'
+
+function inferMeshRemoteRuntimeId(remoteProviderId: string): string {
+  if (remoteProviderId === 'acp-aiden' || remoteProviderId === 'aiden-local') {
+    return 'aiden'
+  }
+  if (remoteProviderId === 'agy-local' || remoteProviderId === 'agy' || remoteProviderId.startsWith('acp-agy-')) {
+    return 'agy'
+  }
+  if (
+    remoteProviderId === 'claude-code-local'
+    || remoteProviderId === 'claude-code'
+    || remoteProviderId.startsWith('acp-claude-code-')
+  ) {
+    return 'claude-code'
+  }
+  if (remoteProviderId.startsWith('acp-dsh-')) return 'dsh'
+  return 'codex'
+}
 
 type Service = { readonly providerId: string; readonly title?: string }
 
@@ -108,12 +127,16 @@ export async function serviceRuntimeModelCatalog(
   options?: { readonly probeTimeoutMs?: number; readonly modelPreferences?: ModelPreferencesMap },
 ) {
   const probeTimeoutMs = options?.probeTimeoutMs ?? DEFAULT_RUNTIME_PROBE_TIMEOUT_MS
-  const [base, localPages, remotePages] = await Promise.all([
+  const meshProviders = fleet.providerStatuses().filter(
+    status => status.state === 'ready' && parseMeshProviderId(status.providerId) !== null,
+  )
+  const [base, localPages, remotePages, meshPages] = await Promise.all([
     providers.length
       ? fleet.listModels({ providerIds: providers.map(provider => provider.providerId) })
       : Promise.resolve({ ok: true as const, value: { models: [] } }),
     Promise.all(locals.map(local => listModelsBounded(fleet, local.id, probeTimeoutMs))),
     Promise.all(remote.map(config => listModelsBounded(fleet, config.id, probeTimeoutMs))),
+    Promise.all(meshProviders.map(status => listModelsBounded(fleet, status.providerId, probeTimeoutMs))),
   ])
   if (!base.ok) return base
   const seen = new Set<string>()
@@ -184,6 +207,23 @@ export async function serviceRuntimeModelCatalog(
         serviceId: config.id,
         serviceLabel: config.sourceProviderId + ' · ' + config.displayName,
         workspace: { kind: 'ssh', cwd: config.remoteWorkspace.cwd },
+        model,
+      })
+    }
+  }
+  for (let index = 0; index < meshPages.length; index++) {
+    const page = meshPages[index]
+    const status = meshProviders[index]
+    if (!page?.ok || !status) continue
+    const parsed = parseMeshProviderId(status.providerId)
+    if (!parsed) continue
+    const runtimeId = inferMeshRemoteRuntimeId(parsed.remoteProviderId)
+    for (const model of page.value.models) {
+      pushTarget({
+        runtimeId,
+        runtimeLabel: status.displayName,
+        serviceId: status.providerId,
+        serviceLabel: status.displayName,
         model,
       })
     }

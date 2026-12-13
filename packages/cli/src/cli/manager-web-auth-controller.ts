@@ -24,7 +24,9 @@ import {
   isSecureRequest,
   parseCookies,
 } from './manager-web-auth-routes.js'
-import { managerWebJson } from './manager-web-http.js'
+import { managerWebBody, managerWebJson, managerWebObject } from './manager-web-http.js'
+import { handleMeshLocalManagerApiRoutes } from '../mesh/http-routes.js'
+import type { MeshNodeService } from '../mesh/node-service.js'
 import {
   embedSessionPrincipalInHtml,
   handleAuthenticatedShareRoutes,
@@ -46,6 +48,7 @@ export interface ManagerWebAuthControllerOptions {
   readonly getSessionByToken: (token: string) => { readonly principal: ManagerPrincipal } | undefined
   readonly retireSession: (token: string) => Promise<boolean>
   readonly retireSessionsWhere: (predicate: (principal: ManagerPrincipal) => boolean) => Promise<void>
+  readonly meshService?: MeshNodeService
 }
 
 export function createManagerWebAuthController(options: ManagerWebAuthControllerOptions) {
@@ -227,6 +230,32 @@ export function createManagerWebAuthController(options: ManagerWebAuthController
       if (isGuestPrincipal(input.principal) && isGuestBlockedApiPath(input.url.pathname)) {
         managerWebJson(input.response, 403, { error: 'FORBIDDEN' })
         return true
+      }
+      if (
+        options.meshService
+        && (input.url.pathname === '/api/mesh' || input.url.pathname.startsWith('/api/mesh/'))
+      ) {
+        const method = (input.request.method ?? 'GET').toUpperCase()
+        let parsedBody: Record<string, unknown> | undefined
+        if (method === 'POST') {
+          if (!input.request.headers['content-type']?.startsWith('application/json')) {
+            managerWebJson(input.response, 400, { error: 'INVALID_REQUEST' })
+            return true
+          }
+          parsedBody = managerWebObject(await managerWebBody(input.request))
+          if (!parsedBody) {
+            managerWebJson(input.response, 400, { error: 'INVALID_REQUEST' })
+            return true
+          }
+        }
+        return await handleMeshLocalManagerApiRoutes({
+          method,
+          pathname: input.url.pathname,
+          ...(parsedBody ? { body: parsedBody } : {}),
+          principal: input.principal,
+          response: input.response,
+          service: options.meshService,
+        })
       }
       return false
     },

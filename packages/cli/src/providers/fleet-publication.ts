@@ -4,6 +4,8 @@ import type { ProviderConnection, ProviderLifecycleSignal } from './contracts.js
 
 export interface ProviderFleetPublication {
   readonly generation: string
+  /** Retire the active adapter so `providerStatuses()` reports `unavailable` while keeping the provider known. */
+  suspendProvider(providerId: string): Promise<boolean>
   disposeProvider(providerId: string): Promise<boolean>
   dispose(): Promise<void>
 }
@@ -73,18 +75,33 @@ export async function publishProviderConnections(input: {
     ], 'Provider publication cleanup failed')
     return [providerId, cleanup] as const
   }))
-  const disposeProvider = async (providerId: string): Promise<boolean> => {
+  const suspendProvider = async (providerId: string): Promise<boolean> => {
     const cleanup = removals.get(providerId)
     if (cleanup === undefined) return false
     await cleanup.run()
     removals.delete(providerId)
-    const generation = input.entries.find(entry => entry.connection.providerId === providerId)!.connection.generation
+    const entry = input.entries.find(item => item.connection.providerId === providerId)!
+    const generation = entry.connection.generation
     const current = input.registry.snapshots().find(item => item.providerId === providerId && item.state === 'active')
     if (current === undefined || current.generation === generation) {
       input.lifecycleDisposers.delete(providerId)
-      input.names.delete(providerId)
+      input.names.set(providerId, entry.displayName)
     }
     return true
+  }
+  const disposeProvider = async (providerId: string): Promise<boolean> => {
+    const existed = removals.has(providerId)
+    if (existed) {
+      await suspendProvider(providerId)
+    }
+    const entry = input.entries.find(item => item.connection.providerId === providerId)
+    if (!entry) return false
+    const current = input.registry.snapshots().find(item => item.providerId === providerId && item.state === 'active')
+    if (current === undefined || current.generation === entry.connection.generation) {
+      input.lifecycleDisposers.delete(providerId)
+      input.names.delete(providerId)
+    }
+    return existed || !input.names.has(providerId)
   }
   const cleanup = new RetryableCleanup(
     [...removals.keys()].map(providerId => async () => {
@@ -94,6 +111,7 @@ export async function publishProviderConnections(input: {
   )
   return {
     generation: input.entries.map(entry => entry.connection.generation).sort().join(','),
+    suspendProvider,
     disposeProvider,
     dispose: async () => await cleanup.run(),
   }

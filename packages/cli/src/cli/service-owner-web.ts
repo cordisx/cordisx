@@ -6,6 +6,10 @@ import type { NativeModelProviderCatalogEntry } from '../launcher/native-model-p
 import type { PluginManagementService } from '../management/service.js'
 import { startServiceManager } from './manager-supervisor.js'
 import type { SessionRealtimeHub } from '../launcher/session-realtime-hub.js'
+import type { MeshLocalTaskBridge } from '../mesh/http-routes.js'
+import { MeshNodeService } from '../mesh/node-service.js'
+import type { MeshEndpoint } from '../mesh/protocol-v1.js'
+import type { ProviderFleet } from '../providers/fleet.js'
 import { createManagerRendererModelServicesChannel } from './manager-renderer-model-services.js'
 import { createManagerRendererNativeCatalogChannel } from './manager-renderer-native-catalog.js'
 import type { createSupervisorRuntime } from './supervisor-runtime.js'
@@ -120,9 +124,58 @@ export function createOwnerModelChannels(input: {
 }
 
 export async function startOwnerWebManager(
-  input: Parameters<typeof startServiceManager>[0] & { readonly enabled: boolean },
+  input: Parameters<typeof startServiceManager>[0] & {
+    readonly enabled: boolean
+    readonly platform?: () =>
+      | (ControlPlanePlatformSource & {
+        getFleet?(): ProviderFleet | undefined
+        readonly realtimeHub?: SessionRealtimeHub
+      })
+      | undefined
+  },
 ) {
-  return input.enabled && process.platform !== 'win32' ? await startServiceManager(input) : undefined
+  if (!input.enabled || process.platform === 'win32') return undefined
+  let activeOrigin: string | undefined
+  let activePublicOrigin: string | undefined
+  const meshService = new MeshNodeService({
+    homeDir: input.homeDir,
+    getEndpoints: (): readonly MeshEndpoint[] => {
+      const endpoints: MeshEndpoint[] = []
+      if (activePublicOrigin) {
+        endpoints.push({
+          transport: activePublicOrigin.startsWith('https://') ? 'https' : 'lan-http',
+          url: activePublicOrigin,
+          priority: 10,
+        })
+      }
+      if (activeOrigin && activeOrigin !== activePublicOrigin) {
+        endpoints.push({
+          transport: activeOrigin.startsWith('https://') ? 'https' : 'lan-http',
+          url: activeOrigin,
+          priority: 20,
+        })
+      }
+      return endpoints
+    },
+    getLocalTaskBridge: () => input.platform?.() as unknown as MeshLocalTaskBridge | undefined,
+    getFleet: () => input.platform?.()?.getFleet?.(),
+    getRealtimeHub: () => input.realtimeHub ?? input.platform?.()?.realtimeHub,
+  })
+  const manager = await startServiceManager({ ...input, meshService })
+  activeOrigin = manager.origin
+  activePublicOrigin = manager.publicListenerOrigin
+  await meshService.start().catch(() => undefined)
+  return {
+    ...manager,
+    meshService,
+    async close() {
+      try {
+        await meshService.close()
+      } finally {
+        await manager.close()
+      }
+    },
+  }
 }
 
 export function ownerWebStatus(enabled: boolean, unavailable: boolean, manager: unknown) {
