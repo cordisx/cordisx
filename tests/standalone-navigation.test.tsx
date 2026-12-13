@@ -534,6 +534,7 @@ it('matches main header icon with left settings sidebar icon across all settings
     { route: { kind: 'primary', page: 'model-services' }, navTab: 'model-services', expectedIcon: 'models-read' },
     { route: { kind: 'primary', page: 'plugins' }, navTab: 'plugins', expectedIcon: 'plugins' },
     { route: { kind: 'notification-rules' }, navTab: 'notification-rules', expectedIcon: 'host:bell' },
+    { route: { kind: 'accounts' }, navTab: 'accounts', expectedIcon: 'host:people' },
     { route: { kind: 'primary', page: 'extension-points' }, navTab: 'extension-points', expectedIcon: 'outlets' },
     { route: { kind: 'primary', page: 'routes' }, navTab: 'routes', expectedIcon: 'routes' },
   ]

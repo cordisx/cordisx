@@ -7,13 +7,13 @@ export function managerHeaderBackRoute(
   managerContentParent?: CordisXRouteReference,
   previous?: ManagerRoute,
 ): ManagerRoute | undefined {
-  if (route.kind === 'primary') return undefined
+  if (route.kind === 'primary' || route.kind === 'accounts') return undefined
   if (route.kind === 'manager-content') {
     return managerContentParent === undefined
       ? undefined
       : { kind: 'manager-content', id: route.id, reference: managerContentParent }
   }
-  if (route.kind === 'notification-rules' || route.kind === 'accounts') return previous
+  if (route.kind === 'notification-rules') return previous
   if (route.kind === 'chat-execution') return { kind: 'primary', page: 'model-services' }
   if (route.kind === 'extension-point') return { kind: 'primary', page: 'extension-points' }
   if (route.kind === 'route' || route.kind === 'page') return { kind: 'primary', page: 'routes' }

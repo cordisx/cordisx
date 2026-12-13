@@ -265,7 +265,8 @@ export function StandaloneSettingsNavigation({
           {item({
             key: 'accounts',
             label: copy.accounts,
-            icon: 'settings',
+            icon: 'host:people',
+            surfaceToken: 'host:people',
             dataTab: 'accounts',
             active: accountsActive ? 'current' : undefined,
             onClick: () => onSelect({ kind: 'accounts' }),
