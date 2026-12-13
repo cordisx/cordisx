@@ -1,4 +1,5 @@
 import { randomBytes } from 'node:crypto'
+import { readFileSync } from 'node:fs'
 import { chmod, mkdir, readFile, rename, unlink, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 
@@ -113,6 +114,19 @@ export class ManagerAccountStore {
   async listAccounts(): Promise<readonly ManagerAccountRecord[]> {
     const accounts = await this.readAll()
     return [...accounts].sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt))
+  }
+
+  readAllSync(): readonly ManagerAccountRecord[] {
+    try {
+      const raw = readFileSync(this.filePath, 'utf8')
+      const parsed: unknown = JSON.parse(raw)
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return []
+      const doc = parsed as Partial<AccountStoreDocument>
+      if (doc.version !== 1 || !Array.isArray(doc.accounts)) return []
+      return doc.accounts.filter(isValidAccountRecord)
+    } catch {
+      return []
+    }
   }
 
   async getAccount(accountId: string): Promise<ManagerAccountRecord | undefined> {

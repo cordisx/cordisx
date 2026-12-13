@@ -1,4 +1,4 @@
-import { mkdtemp, rm } from 'node:fs/promises'
+import { mkdtemp, readFile, rm, stat } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
@@ -398,6 +398,151 @@ describe('Multi-Account Keyring, /api/auth/me, Switch, Logout, and Guest 403', (
       expect(logoutRes.status).toBe(403)
     } finally {
       await web.close()
+    }
+  })
+
+  it('persists hashed auth grants & browser keyrings across server restarts (0600, no plaintext tokens)', async () => {
+    await updateHomeConfigAtomic(
+      current => ({
+        ...current,
+        webAccess: { enabled: true, bindHost: '127.0.0.1', port: 0 },
+        auth: {
+          providers: {
+            feishu: {
+              enabled: true,
+              useChannelFeishuApp: false,
+              appId: 'cli_test_app',
+              appSecretEnv: 'TEST_FEISHU_SECRET',
+              bootstrapFirstAdmin: true,
+              allowSelfRegistration: true,
+              autoApproveAdminSubjects: ['ou_bob'],
+            },
+          },
+        },
+      }),
+      { env: { ...process.env, CORDISX_HOME: homeDir } },
+    )
+
+    let activeUser = 'alice'
+    const fakeFetch = async (url: string) => {
+      if (url.endsWith('/app_access_token/internal')) {
+        return new Response(JSON.stringify({ code: 0, app_access_token: 'app-tok' }), { status: 200 })
+      }
+      if (url.endsWith('/oidc/access_token')) {
+        return new Response(JSON.stringify({ code: 0, data: { access_token: `tok-${activeUser}` } }), { status: 200 })
+      }
+      if (url.endsWith('/user_info')) {
+        return new Response(
+          JSON.stringify({
+            code: 0,
+            data: activeUser === 'alice'
+              ? { open_id: 'ou_alice', name: 'Alice' }
+              : { open_id: 'ou_bob', name: 'Bob' },
+          }),
+          { status: 200 },
+        )
+      }
+      return new Response('{}', { status: 404 })
+    }
+
+    const registry = new AuthProviderRegistry()
+    registry.register(createFeishuAuthProvider())
+    const opts = {
+      homeDir,
+      webAccess: { enabled: true, bindHost: '127.0.0.1', port: 0 },
+      authProviderRegistry: registry,
+      authProviderFetch: fakeFetch,
+      env: { ...process.env, CORDISX_HOME: homeDir, TEST_FEISHU_SECRET: 'secret-val' },
+    }
+
+    const jar = new Map<string, string>()
+    const web1 = await startManagerWeb(createFakeOwner(homeDir), opts)
+    let aliceId = ''
+    try {
+      const base1 = web1.publicListenerOrigin!
+      const s1 = await fetch(`${base1}/api/auth/providers/feishu/start`, { redirect: 'manual' })
+      mergeCookies(jar, s1.headers.getSetCookie())
+      const state1 = new URL(s1.headers.get('location')!).searchParams.get('state')!
+      activeUser = 'alice'
+      const cb1 = await fetch(`${base1}/api/auth/providers/feishu/callback?code=c1&state=${state1}`, {
+        headers: { cookie: cookieHeader(jar) },
+        redirect: 'manual',
+      })
+      mergeCookies(jar, cb1.headers.getSetCookie())
+      const me1 = await (await fetch(`${base1}/api/auth/me`, { headers: { cookie: cookieHeader(jar) } })).json() as {
+        activeAccount: { accountId: string }
+      }
+      aliceId = me1.activeAccount.accountId
+
+      const s2 = await fetch(`${base1}/api/auth/providers/feishu/start?mode=add`, {
+        headers: { cookie: cookieHeader(jar) },
+        redirect: 'manual',
+      })
+      mergeCookies(jar, s2.headers.getSetCookie())
+      const state2 = new URL(s2.headers.get('location')!).searchParams.get('state')!
+      activeUser = 'bob'
+      const cb2 = await fetch(`${base1}/api/auth/providers/feishu/callback?code=c2&state=${state2}`, {
+        headers: { cookie: cookieHeader(jar) },
+        redirect: 'manual',
+      })
+      mergeCookies(jar, cb2.headers.getSetCookie())
+
+      const storePath = path.join(homeDir, 'auth-sessions.json')
+      const st = await stat(storePath)
+      expect(st.mode & 0o777).toBe(0o600)
+      const rawFile = await readFile(storePath, 'utf8')
+      expect(rawFile).not.toContain(jar.get('cordisx_auth_session')!)
+      expect(rawFile).not.toContain(jar.get('cordisx_auth_keyring')!)
+    } finally {
+      await web1.close()
+    }
+
+    // Restart: brand-new ManagerWebAuthController against the same homeDir
+    const web2 = await startManagerWeb(createFakeOwner(homeDir), opts)
+    try {
+      const base2 = web2.publicListenerOrigin!
+      const meAfterRestart = await fetch(`${base2}/api/auth/me`, { headers: { cookie: cookieHeader(jar) } })
+      expect(meAfterRestart.status).toBe(200)
+      const meJson = await meAfterRestart.json() as {
+        activeAccount: { displayName: string }
+        accounts: { accountId: string; displayName: string }[]
+      }
+      expect(meJson.activeAccount.displayName).toBe('Bob')
+      expect(meJson.accounts).toHaveLength(2)
+
+      // Switch to Alice across restart (rotates persisted-only grant cleanly)
+      const switchRes = await fetch(`${base2}/api/auth/switch`, {
+        method: 'POST',
+        headers: { cookie: cookieHeader(jar), origin: base2, 'content-type': 'application/json' },
+        body: JSON.stringify({ accountId: aliceId }),
+      })
+      expect(switchRes.status).toBe(200)
+      mergeCookies(jar, switchRes.headers.getSetCookie())
+
+      const meSwitched = await (await fetch(`${base2}/api/auth/me`, { headers: { cookie: cookieHeader(jar) } }))
+        .json() as {
+          activeAccount: { displayName: string }
+        }
+      expect(meSwitched.activeAccount.displayName).toBe('Alice')
+
+      // Logout all & verify revoked grants do not survive restart
+      const logoutRes = await fetch(`${base2}/api/auth/logout`, {
+        method: 'POST',
+        headers: { cookie: cookieHeader(jar), origin: base2, 'content-type': 'application/json' },
+        body: JSON.stringify({ all: true }),
+      })
+      expect(logoutRes.status).toBe(200)
+    } finally {
+      await web2.close()
+    }
+
+    const web3 = await startManagerWeb(createFakeOwner(homeDir), opts)
+    try {
+      const base3 = web3.publicListenerOrigin!
+      const revokedMe = await fetch(`${base3}/api/auth/me`, { headers: { cookie: cookieHeader(jar) } })
+      expect(revokedMe.status).toBe(401)
+    } finally {
+      await web3.close()
     }
   })
 })

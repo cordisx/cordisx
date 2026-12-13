@@ -8,6 +8,7 @@ import {
   parseHomeConfigWebAccess,
 } from '../config/home-config-web-auth.js'
 import type { AccountRole, AccountStatus, ManagerAccountStore } from './manager-account-store.js'
+import { AUTH_GRANT_MAX_AGE_SECONDS } from './manager-auth-session-store.js'
 import {
   isAdminPrincipal,
   isGuestPrincipal,
@@ -382,12 +383,12 @@ export async function handlePublicAuthRoutes(input: {
       subject: cb.identity.subject,
     })
     const keyringId = auth.addGrantToBrowserKeyring?.(request, minted.token, account.accountId)
-    const sessionCookie = buildAuthSessionCookie(minted.token, ctx.secure, 8 * 60 * 60)
+    const sessionCookie = buildAuthSessionCookie(minted.token, ctx.secure, AUTH_GRANT_MAX_AGE_SECONDS)
     const responseCookies = [
       ...(cb.clearCookies ?? []),
       clearModeCookie,
       sessionCookie,
-      ...(keyringId ? [buildAuthKeyringCookie(keyringId, ctx.secure, 8 * 60 * 60)] : []),
+      ...(keyringId ? [buildAuthKeyringCookie(keyringId, ctx.secure, AUTH_GRANT_MAX_AGE_SECONDS)] : []),
       buildClearRendererSessionCookie(ctx.secure),
     ]
     redirect303(response, '/', responseCookies)
@@ -502,8 +503,8 @@ export async function handleAuthenticatedAuthRoutes(input: {
     }
     await (input.retireRendererSession ?? input.retireCurrentSession)()
     response.setHeader('set-cookie', [
-      buildAuthSessionCookie(switched.grantToken, secure, 8 * 60 * 60),
-      buildAuthKeyringCookie(switched.keyringId, secure, 8 * 60 * 60),
+      buildAuthSessionCookie(switched.grantToken, secure, AUTH_GRANT_MAX_AGE_SECONDS),
+      buildAuthKeyringCookie(switched.keyringId, secure, AUTH_GRANT_MAX_AGE_SECONDS),
       buildClearRendererSessionCookie(secure),
     ])
     managerWebJson(response, 200, { ok: true, accountId: switched.accountId })
@@ -535,8 +536,10 @@ export async function handleAuthenticatedAuthRoutes(input: {
         await (input.retireRendererSession ?? input.retireCurrentSession)()
         if (result.nextGrantToken) {
           response.setHeader('set-cookie', [
-            buildAuthSessionCookie(result.nextGrantToken, secure, 8 * 60 * 60),
-            ...(result.keyringId ? [buildAuthKeyringCookie(result.keyringId, secure, 8 * 60 * 60)] : []),
+            buildAuthSessionCookie(result.nextGrantToken, secure, AUTH_GRANT_MAX_AGE_SECONDS),
+            ...(result.keyringId
+              ? [buildAuthKeyringCookie(result.keyringId, secure, AUTH_GRANT_MAX_AGE_SECONDS)]
+              : []),
             buildClearRendererSessionCookie(secure),
           ])
           managerWebJson(response, 200, { loggedOut: true, nextAccountId: result.nextAccountId })
