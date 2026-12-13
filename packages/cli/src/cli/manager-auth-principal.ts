@@ -193,8 +193,13 @@ export function evaluateGuestRendererBinding(
   if (!parsed) return { allowed: false, reason: 'GUEST_PAYLOAD_INVALID' }
   if (channel === 'certified-trust') return { allowed: true }
   if (channel === 'plugin-management') {
-    const operation = parsed.operation ?? asObject(parsed.request)?.kind
-    if (operation === 'query' || operation === 'snapshot' || operation === 'read') {
+    const operation = typeof parsed.operation === 'string'
+      ? parsed.operation
+      : asObject(parsed.operation)?.kind ?? asObject(parsed.request)?.kind
+    if (
+      operation === 'query' || operation === 'query-catalog' || operation === 'plugin-info'
+      || operation === 'snapshot' || operation === 'read'
+    ) {
       return { allowed: true }
     }
     return { allowed: false, reason: 'GUEST_MANAGEMENT_FORBIDDEN' }
