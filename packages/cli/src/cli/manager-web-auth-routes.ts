@@ -8,7 +8,13 @@ import {
   parseHomeConfigWebAccess,
 } from '../config/home-config-web-auth.js'
 import type { AccountRole, AccountStatus, ManagerAccountStore } from './manager-account-store.js'
-import { isAdminPrincipal, isGuestPrincipal, type ManagerPrincipal } from './manager-auth-principal.js'
+import { AUTH_GRANT_MAX_AGE_SECONDS } from './manager-auth-session-store.js'
+import {
+  isAdminPrincipal,
+  isGuestPrincipal,
+  type ManagerPrincipal,
+  toSessionPrincipalV1,
+} from './manager-auth-principal.js'
 import type {
   AuthProviderRegistry,
   ManagerAuthProviderContext,
@@ -18,7 +24,9 @@ import { managerWebBody, managerWebJson, managerWebObject } from './manager-web-
 import { renderLoginPageHtml, sendHtmlPage } from './manager-web-login-page.js'
 
 export const AUTH_SESSION_COOKIE_NAME = 'cordisx_auth_session'
+export const AUTH_KEYRING_COOKIE_NAME = 'cordisx_auth_keyring'
 export const RENDERER_SESSION_COOKIE_NAME = 'cordisx_renderer_session'
+const AUTH_MODE_COOKIE_NAME = 'cordisx_auth_mode'
 
 export function parseCookies(cookieHeader: string | string[] | undefined): ReadonlyMap<string, string> {
   const map = new Map<string, string>()
@@ -57,6 +65,34 @@ export function buildClearAuthSessionCookie(secure: boolean): string {
   return buildAuthSessionCookie('', secure, 0)
 }
 
+export function buildAuthKeyringCookie(keyringId: string, secure: boolean, maxAgeSeconds?: number): string {
+  const parts = [
+    `${AUTH_KEYRING_COOKIE_NAME}=${keyringId}`,
+    'HttpOnly',
+    'SameSite=Lax',
+    'Path=/',
+  ]
+  if (maxAgeSeconds !== undefined) parts.push(`Max-Age=${Math.max(0, Math.floor(maxAgeSeconds))}`)
+  if (secure) parts.push('Secure')
+  return parts.join('; ')
+}
+
+export function buildClearAuthKeyringCookie(secure: boolean): string {
+  return buildAuthKeyringCookie('', secure, 0)
+}
+
+function buildAuthModeCookie(providerId: string, mode: string, secure: boolean, maxAgeSeconds = 600): string {
+  const parts = [
+    `${AUTH_MODE_COOKIE_NAME}=${mode}`,
+    'HttpOnly',
+    'SameSite=Lax',
+    `Path=/api/auth/providers/${encodeURIComponent(providerId)}`,
+    `Max-Age=${Math.max(0, Math.floor(maxAgeSeconds))}`,
+  ]
+  if (secure) parts.push('Secure')
+  return parts.join('; ')
+}
+
 export function buildRendererSessionCookie(token: string, secure: boolean, maxAgeSeconds?: number): string {
   const parts = [
     `${RENDERER_SESSION_COOKIE_NAME}=${token}`,
@@ -84,6 +120,19 @@ function redirect303(response: ServerResponse, location: string, cookies?: reado
   response.end()
 }
 
+export interface BrowserSignedInAccountSummary {
+  readonly accountId: string
+  readonly displayName: string
+  readonly avatarUrl?: string
+  readonly role: AccountRole
+  readonly providerId: string
+  readonly providerLabel: string
+  readonly providerLabelEn?: string
+  readonly providerIcon?: string
+  readonly subject: string
+  readonly active: boolean
+}
+
 export interface ManagerWebAuthOptions {
   readonly homeDir: string | undefined
   readonly profileId: string
@@ -94,8 +143,37 @@ export interface ManagerWebAuthOptions {
   readonly authProviderFetch?: (input: string, init?: RequestInit) => Promise<Response>
   readonly authProviderApiBaseUrl?: string
   readonly env?: NodeJS.ProcessEnv
-  readonly mintAccountSession: (principal: ManagerPrincipal) => Promise<{ readonly token: string }>
+  readonly mintAccountSession: (
+    principal: ManagerPrincipal,
+    meta?: { readonly providerId?: string; readonly subject?: string },
+  ) => Promise<{ readonly token: string }>
   readonly evictAccountSessions: (accountId: string) => Promise<void>
+  readonly addGrantToBrowserKeyring?: (
+    request: IncomingMessage,
+    grantToken: string,
+    accountId: string,
+  ) => string
+  readonly listBrowserAccounts?: (
+    request: IncomingMessage,
+    activeAccountId: string,
+  ) => Promise<readonly BrowserSignedInAccountSummary[]>
+  readonly switchBrowserAccount?: (
+    request: IncomingMessage,
+    accountId: string,
+  ) => Promise<
+    | { readonly ok: true; readonly grantToken: string; readonly keyringId: string; readonly accountId: string }
+    | { readonly ok: false; readonly error: 'ACCOUNT_NOT_SIGNED_IN' | 'ACCOUNT_UNAVAILABLE' }
+  >
+  readonly revokeBrowserGrants?: (
+    request: IncomingMessage,
+    options: { readonly activeAccountId: string; readonly accountId?: string; readonly all?: boolean },
+  ) => Promise<{
+    readonly loggedOutActive: boolean
+    readonly nextGrantToken?: string
+    readonly nextAccountId: string | null
+    readonly keyringId?: string
+    readonly remainingCount: number
+  }>
 }
 
 async function loadWebAuthHomeConfig(homeDir: string | undefined, env?: NodeJS.ProcessEnv): Promise<{
@@ -158,6 +236,7 @@ async function describeRegisteredProviders(input: {
         label: provider.label,
         ...(provider.labelEn ? { labelEn: provider.labelEn } : {}),
         kind: provider.kind,
+        ...(provider.icon ? { icon: provider.icon } : {}),
         enabled,
         configured: desc.configured,
         ...(desc.callbackUrl ? { callbackUrl: desc.callbackUrl } : {}),
@@ -192,11 +271,13 @@ export async function handlePublicAuthRoutes(input: {
     const enabledProviders = described
       .filter(p => p.enabled && p.configured)
       .map(p => ({ id: p.id, label: p.label, kind: p.kind }))
+    const mode = url.searchParams.get('mode') === 'add' ? 'add' : 'login'
     sendHtmlPage(
       response,
       200,
       renderLoginPageHtml({
         providers: enabledProviders,
+        mode,
         ...(url.searchParams.get('status') ? { status: url.searchParams.get('status')! } : {}),
         ...(url.searchParams.get('error') ? { error: url.searchParams.get('error')! } : {}),
       }),
@@ -231,7 +312,12 @@ export async function handlePublicAuthRoutes(input: {
       }
       try {
         const started = await provider.buildAuthorizeRedirect(request, ctx)
-        redirect303(response, started.redirectUrl, started.stateCookie ? [started.stateCookie] : undefined)
+        const cookies: string[] = []
+        if (started.stateCookie) cookies.push(started.stateCookie)
+        if (url.searchParams.get('mode') === 'add') {
+          cookies.push(buildAuthModeCookie(providerId, 'add', ctx.secure, 600))
+        }
+        redirect303(response, started.redirectUrl, cookies.length > 0 ? cookies : undefined)
       } catch {
         redirect303(response, '/login?error=provider_not_configured')
       }
@@ -239,13 +325,17 @@ export async function handlePublicAuthRoutes(input: {
     }
 
     // action === 'callback'
+    const clearModeCookie = buildAuthModeCookie(providerId, '', ctx.secure, 0)
     if (!auth.accountStore) {
-      redirect303(response, '/login?error=provider_not_configured')
+      redirect303(response, '/login?error=provider_not_configured', [clearModeCookie])
       return true
     }
     const cb = await provider.handleCallback(request, url, ctx)
     if (!cb.ok) {
-      redirect303(response, `/login?error=${encodeURIComponent(cb.errorCode)}`, cb.clearCookies)
+      redirect303(response, `/login?error=${encodeURIComponent(cb.errorCode)}`, [
+        ...(cb.clearCookies ?? []),
+        clearModeCookie,
+      ])
       return true
     }
     const rawAllowlist = Array.isArray(providerConfig?.autoApproveAdminSubjects)
@@ -265,11 +355,11 @@ export async function handlePublicAuthRoutes(input: {
       allowSelfRegistration,
     })
     if (result.rejected || result.account.status === 'disabled') {
-      redirect303(response, '/login?status=disabled', cb.clearCookies)
+      redirect303(response, '/login?status=disabled', [...(cb.clearCookies ?? []), clearModeCookie])
       return true
     }
     if (result.account.status === 'pending') {
-      redirect303(response, '/login?status=pending', cb.clearCookies)
+      redirect303(response, '/login?status=pending', [...(cb.clearCookies ?? []), clearModeCookie])
       return true
     }
     const account = result.account
@@ -288,31 +378,193 @@ export async function handlePublicAuthRoutes(input: {
         displayName: account.displayName,
         ...(account.avatarUrl ? { avatarUrl: account.avatarUrl } : {}),
       }
-    const minted = await auth.mintAccountSession(principal)
-    const sessionCookie = buildAuthSessionCookie(minted.token, ctx.secure, 8 * 60 * 60)
-    redirect303(response, '/', [...(cb.clearCookies ?? []), sessionCookie])
+    const minted = await auth.mintAccountSession(principal, {
+      providerId: cb.identity.providerId,
+      subject: cb.identity.subject,
+    })
+    const keyringId = auth.addGrantToBrowserKeyring?.(request, minted.token, account.accountId)
+    const sessionCookie = buildAuthSessionCookie(minted.token, ctx.secure, AUTH_GRANT_MAX_AGE_SECONDS)
+    const responseCookies = [
+      ...(cb.clearCookies ?? []),
+      clearModeCookie,
+      sessionCookie,
+      ...(keyringId ? [buildAuthKeyringCookie(keyringId, ctx.secure, AUTH_GRANT_MAX_AGE_SECONDS)] : []),
+      buildClearRendererSessionCookie(ctx.secure),
+    ]
+    redirect303(response, '/', responseCookies)
     return true
   }
 
   return false
 }
 
-/** Handle authenticated `/api/auth/logout`, `/api/auth/settings`, and `/api/accounts*` routes. */
+/** Handle authenticated `/api/auth/me`, `/api/auth/switch`, `/api/auth/logout`, `/api/auth/settings`, and `/api/accounts*` routes. */
 export async function handleAuthenticatedAuthRoutes(input: {
   readonly request: IncomingMessage
   readonly response: ServerResponse
   readonly url: URL
   readonly principal: ManagerPrincipal
   readonly auth: ManagerWebAuthOptions
+  readonly isLoopbackOwnerAllowed?: boolean
+  readonly isPublicListener?: boolean
   readonly retireCurrentSession: () => Promise<void>
+  readonly retireRendererSession?: () => Promise<void>
 }): Promise<boolean> {
   const { request, response, url, principal, auth } = input
 
-  if (request.method === 'POST' && url.pathname === '/api/auth/logout') {
-    await input.retireCurrentSession()
+  if (request.method === 'GET' && url.pathname === '/api/auth/me') {
+    if (isGuestPrincipal(principal)) {
+      managerWebJson(response, 403, { error: 'FORBIDDEN' })
+      return true
+    }
+    const cfg = await loadWebAuthHomeConfig(auth.homeDir, auth.env)
+    const described = await describeRegisteredProviders({ request, auth, cfg, includeConfig: false })
+    const enabledProviders = described
+      .filter(p => p.enabled && p.configured)
+      .map(p => ({
+        id: p.id,
+        displayName: p.label,
+        ...(p.labelEn ? { displayNameEn: p.labelEn } : {}),
+        kind: p.kind,
+        ...(p.icon ? { icon: p.icon } : {}),
+      }))
+    const accounts = auth.listBrowserAccounts
+      ? await auth.listBrowserAccounts(request, principal.accountId)
+      : []
+    const activeFromKeyring = accounts.find(item => item.active)
+    let activeAccount: Omit<BrowserSignedInAccountSummary, 'active'> | null = null
+    if (principal.accountId !== 'local-owner') {
+      if (activeFromKeyring) {
+        const { active: _active, ...rest } = activeFromKeyring
+        activeAccount = rest
+      } else {
+        const stored = auth.accountStore ? await auth.accountStore.getAccount(principal.accountId) : undefined
+        const identity = stored?.identities[0]
+        const provider = identity ? auth.authProviderRegistry.get(identity.providerId) : undefined
+        activeAccount = {
+          accountId: principal.accountId,
+          displayName: stored?.displayName ?? principal.displayName ?? 'User',
+          ...((stored?.avatarUrl ?? principal.avatarUrl)
+            ? { avatarUrl: stored?.avatarUrl ?? principal.avatarUrl }
+            : {}),
+          role: stored?.role ?? principal.role,
+          providerId: identity?.providerId ?? 'external',
+          providerLabel: provider?.label ?? identity?.providerId ?? 'External',
+          ...(provider?.labelEn ? { providerLabelEn: provider.labelEn } : {}),
+          ...(provider?.icon ? { providerIcon: provider.icon } : {}),
+          subject: identity?.subject ?? principal.accountId,
+        }
+      }
+    }
+    managerWebJson(response, 200, {
+      principal: toSessionPrincipalV1(principal),
+      isLoopback: input.isLoopbackOwnerAllowed === true,
+      activeAccount,
+      accounts,
+      enabledProviders,
+      canLogout: activeAccount !== null,
+    })
+    return true
+  }
+
+  if (request.method === 'POST' && url.pathname === '/api/auth/switch') {
+    if (isGuestPrincipal(principal)) {
+      managerWebJson(response, 403, { error: 'FORBIDDEN' })
+      return true
+    }
+    const rawBody = managerWebObject(await managerWebBody(request))
+    if (!rawBody) {
+      managerWebJson(response, 400, { error: 'INVALID_REQUEST' })
+      return true
+    }
     const secure = isSecureRequest(request, auth.getPublicOrigin())
+    if (rawBody.mode === 'loopback-owner') {
+      if (input.isLoopbackOwnerAllowed !== true) {
+        managerWebJson(response, 403, { error: 'FORBIDDEN' })
+        return true
+      }
+      await (input.retireRendererSession ?? input.retireCurrentSession)()
+      response.setHeader('set-cookie', [
+        buildClearAuthSessionCookie(secure),
+        buildClearRendererSessionCookie(secure),
+      ])
+      managerWebJson(response, 200, { ok: true, mode: 'loopback-owner' })
+      return true
+    }
+    const accountId = typeof rawBody.accountId === 'string' ? rawBody.accountId.trim() : ''
+    if (!accountId || !auth.switchBrowserAccount) {
+      managerWebJson(response, 400, { error: 'INVALID_REQUEST' })
+      return true
+    }
+    const switched = await auth.switchBrowserAccount(request, accountId)
+    if (!switched.ok) {
+      managerWebJson(response, 403, { error: switched.error })
+      return true
+    }
+    await (input.retireRendererSession ?? input.retireCurrentSession)()
+    response.setHeader('set-cookie', [
+      buildAuthSessionCookie(switched.grantToken, secure, AUTH_GRANT_MAX_AGE_SECONDS),
+      buildAuthKeyringCookie(switched.keyringId, secure, AUTH_GRANT_MAX_AGE_SECONDS),
+      buildClearRendererSessionCookie(secure),
+    ])
+    managerWebJson(response, 200, { ok: true, accountId: switched.accountId })
+    return true
+  }
+
+  if (request.method === 'POST' && url.pathname === '/api/auth/logout') {
+    if (isGuestPrincipal(principal)) {
+      managerWebJson(response, 403, { error: 'FORBIDDEN' })
+      return true
+    }
+    let bodyObj: Record<string, unknown> | undefined
+    if (request.headers['content-type']?.includes('application/json')) {
+      bodyObj = managerWebObject(await managerWebBody(request).catch(() => undefined))
+    }
+    const targetAccountId = typeof bodyObj?.accountId === 'string' && bodyObj.accountId.trim()
+      ? bodyObj.accountId.trim()
+      : undefined
+    const logoutAll = bodyObj?.all === true
+    const secure = isSecureRequest(request, auth.getPublicOrigin())
+
+    if (auth.revokeBrowserGrants) {
+      const result = await auth.revokeBrowserGrants(request, {
+        activeAccountId: principal.accountId,
+        ...(targetAccountId ? { accountId: targetAccountId } : {}),
+        ...(logoutAll ? { all: true } : {}),
+      })
+      if (result.loggedOutActive) {
+        await (input.retireRendererSession ?? input.retireCurrentSession)()
+        if (result.nextGrantToken) {
+          response.setHeader('set-cookie', [
+            buildAuthSessionCookie(result.nextGrantToken, secure, AUTH_GRANT_MAX_AGE_SECONDS),
+            ...(result.keyringId
+              ? [buildAuthKeyringCookie(result.keyringId, secure, AUTH_GRANT_MAX_AGE_SECONDS)]
+              : []),
+            buildClearRendererSessionCookie(secure),
+          ])
+          managerWebJson(response, 200, { loggedOut: true, nextAccountId: result.nextAccountId })
+          return true
+        }
+        response.setHeader('set-cookie', [
+          buildClearAuthSessionCookie(secure),
+          ...(result.remainingCount === 0 ? [buildClearAuthKeyringCookie(secure)] : []),
+          buildClearRendererSessionCookie(secure),
+        ])
+        managerWebJson(response, 200, {
+          loggedOut: true,
+          nextAccountId: null,
+          redirectTo: input.isPublicListener ? '/login?status=logged-out' : '/',
+        })
+        return true
+      }
+      managerWebJson(response, 200, { loggedOut: true, nextAccountId: principal.accountId })
+      return true
+    }
+
+    await input.retireCurrentSession()
     response.setHeader('set-cookie', [
       buildClearAuthSessionCookie(secure),
+      buildClearAuthKeyringCookie(secure),
       buildClearRendererSessionCookie(secure),
     ])
     managerWebJson(response, 200, { loggedOut: true })

@@ -138,7 +138,7 @@ it.skipIf(!executable)(
           local: { name: 'Fixture source', description: 'Local description' },
         },
       })
-      await click('[aria-haspopup="menu"]')
+      await click('[data-marketplace-source-list] [aria-haspopup="menu"]')
       await run(
         `Array.from(document.querySelectorAll('.t-dropdown__item')).find(item=>item.textContent.includes('编辑来源')).click();await Fixture.settle()`,
       )

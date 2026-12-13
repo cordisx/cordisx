@@ -141,6 +141,24 @@ body {
 .btn-primary:hover {
   background: var(--accent-hover);
 }
+.btn-secondary {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  padding: 9px 16px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: transparent;
+  color: var(--text);
+  font-size: 13.5px;
+  font-weight: 500;
+  text-decoration: none;
+  cursor: pointer;
+}
+.btn-secondary:hover {
+  background: rgba(128, 128, 128, 0.08);
+}
 .footnote {
   margin: 0;
   font-size: 12px;
@@ -157,9 +175,11 @@ export interface LoginPageProviderItem {
 
 export function renderLoginPageHtml(input: {
   readonly providers: readonly LoginPageProviderItem[]
+  readonly mode?: 'login' | 'add'
   readonly status?: string
   readonly error?: string
 }): string {
+  const isAddMode = input.mode === 'add'
   const statusBanner = input.status === 'pending'
     ? `<div class="notice notice-warn" role="status" data-login-status="pending">已提交注册申请，请管理员在「账号与分享」中审批通过。</div>`
     : input.status === 'disabled'
@@ -178,38 +198,48 @@ export function renderLoginPageHtml(input: {
         : '登录失败，请稍后重试。'
     }</div>`
     : ''
+  const startQuery = isAddMode ? '?mode=add' : ''
   const providerSection = input.providers.length > 0
     ? `<div class="provider-list" data-auth-provider-list="true">${
       input.providers
         .map(provider =>
           `<a class="btn-primary" href="/api/auth/providers/${
             encodeURIComponent(provider.id)
-          }/start" data-auth-provider-button="${escapeHtml(provider.id)}">使用 ${
+          }/start${startQuery}" data-auth-provider-button="${escapeHtml(provider.id)}">使用 ${
             escapeHtml(provider.label)
-          } 登录 / 注册</a>`
+          } ${isAddMode ? '添加账号' : '登录 / 注册'}</a>`
         )
         .join('')
     }</div>`
     : `<div class="notice" role="status" data-auth-providers-empty="true">当前未启用外部账号登录方式，仅支持本机回环或有效匿名只读分享链接访问。</div>`
+
+  const backAction = isAddMode
+    ? `<a class="btn-secondary" href="/" data-auth-add-back="true">返回管理台</a>`
+    : ''
 
   return `<!doctype html>
 <html lang="zh-CN">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>登录 · CordisX</title>
+  <title>${isAddMode ? '添加账号' : '登录'} · CordisX</title>
   <style>${SHARED_PAGE_STYLES}</style>
 </head>
 <body>
-  <main class="card" data-cordisx-login-page="true">
+  <main class="card" data-cordisx-login-page="true" data-login-mode="${isAddMode ? 'add' : 'login'}">
     <div class="brand">
       <div class="brand-mark" aria-hidden="true">C</div>
       <h1 class="brand-title">CordisX</h1>
     </div>
-    <p class="subtitle">请选择已启用的登录方式进入管理台；如需查看单条只读分享对话，请直接打开分享链接。</p>
+    <p class="subtitle">${
+    isAddMode
+      ? '选择已启用的登录方式添加新账号；完成后将自动保留现有会话并切换至新账号。'
+      : '请选择已启用的登录方式进入管理台；如需查看单条只读分享对话，请直接打开分享链接。'
+  }</p>
     ${statusBanner}
     ${errorBanner}
     ${providerSection}
+    ${backAction}
     <p class="footnote">受保护的 CordisX Web 访问入口</p>
   </main>
 </body>

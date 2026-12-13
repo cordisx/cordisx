@@ -101,12 +101,14 @@ it('consolidates bottom rail utilities into one Settings entry while preserving 
       expect(dom.window.document.querySelector('[data-application-id="first:page"]')).not.toBeNull()
     )
 
-    // Bottom rail utility area has exactly ONE Settings trigger (consolidating all 4 utility entries).
+    // Bottom rail utility area has the Account Avatar trigger right above the Settings trigger.
     const utilityButtons = [...dom.window.document.querySelectorAll<HTMLButtonElement>(
       '.cxr-application-utilities button',
     )]
-    expect(utilityButtons).toHaveLength(1)
-    const settingsBtn = utilityButtons[0]!
+    expect(utilityButtons).toHaveLength(2)
+    expect(utilityButtons[0]!.getAttribute('data-standalone-account-trigger')).toBe('true')
+    const settingsBtn = utilityButtons[1]!
+    expect(settingsBtn.getAttribute('data-standalone-settings-trigger')).toBe('true')
     expect(settingsBtn.getAttribute('aria-label')).toBe('设置')
     expect(settingsBtn.getAttribute('aria-current')).toBe('page')
     expect(settingsBtn.querySelector('[data-host-icon-key="settings"]')).not.toBeNull()

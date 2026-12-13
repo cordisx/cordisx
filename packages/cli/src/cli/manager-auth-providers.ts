@@ -49,6 +49,8 @@ export interface ManagerAuthProviderV1 {
   readonly label: string
   readonly labelEn?: string
   readonly kind: AuthProviderKind
+  /** Optional provider icon (data:image/* URL, https: URL, or HostIcon token). */
+  readonly icon?: string
   isEnabled(config: HomeConfigAuthProviderConfig | undefined): boolean
   describeConfig?(
     config: HomeConfigAuthProviderConfig | undefined,

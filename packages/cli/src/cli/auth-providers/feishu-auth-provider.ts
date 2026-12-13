@@ -1,4 +1,5 @@
 import { randomBytes, timingSafeEqual } from 'node:crypto'
+import { readFileSync } from 'node:fs'
 import { readFile } from 'node:fs/promises'
 import type { IncomingMessage } from 'node:http'
 import path from 'node:path'
@@ -255,11 +256,8 @@ async function exchangeFeishuCode(input: {
   const displayName = (typeof userData?.name === 'string' && userData.name.trim())
     || (typeof userData?.en_name === 'string' && userData.en_name.trim())
     || openId
-  const avatarUrl = typeof userData?.avatar_url === 'string' && userData.avatar_url.startsWith('http')
-    ? userData.avatar_url
-    : typeof userData?.avatar_thumb === 'string' && userData.avatar_thumb.startsWith('http')
-    ? userData.avatar_thumb
-    : undefined
+  const avatarUrl = [userData?.avatar_url, userData?.avatar_thumb, userData?.avatar_middle, userData?.avatar_big]
+    .find((v): v is string => typeof v === 'string' && v.startsWith('http'))
   const meta: Record<string, string> = { appId: input.appId }
   if (typeof userData?.union_id === 'string' && userData.union_id) meta.unionId = userData.union_id
   if (typeof userData?.tenant_key === 'string' && userData.tenant_key) meta.tenantKey = userData.tenant_key
@@ -273,6 +271,17 @@ async function exchangeFeishuCode(input: {
   }
 }
 
+function loadFeishuProviderIcon(): string | undefined {
+  try {
+    const svg = readFileSync(new URL('../../../assets/apps/feishu.svg', import.meta.url), 'utf8')
+    return `data:image/svg+xml;base64,${Buffer.from(svg, 'utf8').toString('base64')}`
+  } catch {
+    return undefined
+  }
+}
+
+const FEISHU_PROVIDER_ICON = loadFeishuProviderIcon()
+
 /** Built-in pluggable Feishu OAuth2 AuthProvider implementation. */
 export function createFeishuAuthProvider(): ManagerAuthProviderV1 {
   return {
@@ -280,6 +289,7 @@ export function createFeishuAuthProvider(): ManagerAuthProviderV1 {
     label: '飞书',
     labelEn: 'Feishu',
     kind: 'oauth2',
+    ...(FEISHU_PROVIDER_ICON ? { icon: FEISHU_PROVIDER_ICON } : {}),
     isEnabled(config) {
       return config?.enabled === true
     },
