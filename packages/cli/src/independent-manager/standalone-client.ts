@@ -518,14 +518,14 @@ export function startStandaloneManager(input: {
       const isShareDocument = /^\/share\/[A-Za-z0-9_-]{16,32}$/u.test(url.pathname)
       const entryToken = url.hash.slice(1)
       const isEntry = tokenPattern.test(entryToken)
-      const useCookieLanTransport = browser.isSecureContext === false && !workerContainer && !isEntry
-      if (browser.isSecureContext === false && !workerContainer && isEntry) {
+      const previousResume = isShareDocument ? undefined : readResumeId()
+      const useCookieLanTransport = browser.isSecureContext === false && !workerContainer && !isEntry && !previousResume
+      if (browser.isSecureContext === false && !workerContainer && (isEntry || previousResume !== undefined)) {
         fail('insecure-context')
         return false
       }
       if (isEntry && url.pathname !== '/') throw new Error('manager-entry-invalid')
       if (!isEntry && url.hash) browser.history.replaceState(null, '', url.pathname + url.search)
-      const previousResume = isShareDocument ? undefined : readResumeId()
       resumeId = previousResume
       if (isEntry) forgetResumeId()
       const attempt = isEntry ? entryAttempt() : undefined
