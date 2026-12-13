@@ -38,7 +38,7 @@ import { allowsManagementWrite } from './service-renderer-management-projection.
 import { serviceRendererManagementEntry } from './service-renderer-management-entry.js'
 import type { ManagerOriginFence } from './manager-origin-fence.js'
 import {
-  filterPluginActivation,
+  filterRendererSnapshot,
   retireFinalizedServiceRendererGraphs,
   serviceRendererPrivateGraph,
   validateCompletePermissionKey,
@@ -847,7 +847,7 @@ export class ServiceRendererBootstrap extends ServiceRendererRuntime {
               ...(configured?.policies ?? []),
             ],
           },
-          pluginActivation: filterPluginActivation(projectedSnapshot?.active ?? snapshot.active, byPlugin, filtered),
+          pluginActivation: filterRendererSnapshot(projectedSnapshot ?? snapshot, byPlugin, filtered).active,
           initialRegistryEpoch: snapshot.registryEpoch,
           ...(this.documents === undefined ? {} : {
             standaloneOwnerDocumentBindings: entry.identity ? this.documents.initial(context, entry) : [],
@@ -892,8 +892,8 @@ export class ServiceRendererBootstrap extends ServiceRendererRuntime {
         if (configured !== undefined) entry.configuredChannel?.bind(context)
         this.input.participants.confirmBootstrap(
           rendererId,
-          snapshot,
-          projectedSnapshot,
+          filterRendererSnapshot(snapshot, byPlugin, filtered),
+          projectedSnapshot ? filterRendererSnapshot(projectedSnapshot, byPlugin, filtered) : undefined,
           entry.identity === undefined
             ? undefined
             : (alias, pluginId, snapshotItem) =>

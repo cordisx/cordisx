@@ -73,6 +73,14 @@ export function filterPluginActivation(
   return filtered ? { ...activation, plugins: activation.plugins.filter(p => byPlugin.has(p.id)) } : activation
 }
 
+export function filterRendererSnapshot<T extends { readonly active: CordisXPluginActivationRecordV1 }>(
+  snapshot: T,
+  byPlugin: ReadonlyMap<string, ManagerRendererGraph>,
+  filtered: boolean,
+): T {
+  return filtered ? { ...snapshot, active: filterPluginActivation(snapshot.active, byPlugin, true) } : snapshot
+}
+
 /** Verify the authenticated sidecar's session-local aliases against the owner leases. */
 export function validateServiceRendererGraphs(
   rawGraphs: unknown,
