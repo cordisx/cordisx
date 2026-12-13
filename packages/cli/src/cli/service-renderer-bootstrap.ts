@@ -38,6 +38,7 @@ import { allowsManagementWrite } from './service-renderer-management-projection.
 import { serviceRendererManagementEntry } from './service-renderer-management-entry.js'
 import type { ManagerOriginFence } from './manager-origin-fence.js'
 import {
+  filterPluginActivation,
   retireFinalizedServiceRendererGraphs,
   serviceRendererPrivateGraph,
   validateCompletePermissionKey,
@@ -846,7 +847,7 @@ export class ServiceRendererBootstrap extends ServiceRendererRuntime {
               ...(configured?.policies ?? []),
             ],
           },
-          pluginActivation: projectedSnapshot?.active ?? snapshot.active,
+          pluginActivation: filterPluginActivation(projectedSnapshot?.active ?? snapshot.active, byPlugin, filtered),
           initialRegistryEpoch: snapshot.registryEpoch,
           ...(this.documents === undefined ? {} : {
             standaloneOwnerDocumentBindings: entry.identity ? this.documents.initial(context, entry) : [],
@@ -957,7 +958,6 @@ export class ServiceRendererBootstrap extends ServiceRendererRuntime {
   ): Promise<unknown> {
     return await this.lifecycleHandoff.project(mutation, identity, stage)
   }
-
   /** Not exposed as a generic browser binding. The sidecar supplies graph mappings. */
   channel(): ManagerRendererChannel {
     return createServiceRendererBootstrapChannel({

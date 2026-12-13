@@ -65,6 +65,14 @@ export function validateCompletePermissionKey(
   return key
 }
 
+export function filterPluginActivation(
+  activation: CordisXPluginActivationRecordV1,
+  byPlugin: ReadonlyMap<string, ManagerRendererGraph>,
+  filtered: boolean,
+): CordisXPluginActivationRecordV1 {
+  return filtered ? { ...activation, plugins: activation.plugins.filter(p => byPlugin.has(p.id)) } : activation
+}
+
 /** Verify the authenticated sidecar's session-local aliases against the owner leases. */
 export function validateServiceRendererGraphs(
   rawGraphs: unknown,
