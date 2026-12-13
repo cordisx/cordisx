@@ -889,7 +889,7 @@ export class ServiceRendererBootstrap extends ServiceRendererRuntime {
           Buffer.byteLength(`${JSON.stringify(response)}\n`) > MANAGER_BUNDLE_RPC_LIMIT
           || !await this.unchanged(rendererId, entry)
         ) throw new Error('renderer-bootstrap-unavailable')
-        entry.configuredChannel?.bind(context)
+        if (configured !== undefined) entry.configuredChannel?.bind(context)
         this.input.participants.confirmBootstrap(
           rendererId,
           snapshot,
