@@ -350,7 +350,7 @@ export function ManagerHeader({
     : router.route.kind === 'notification-rules'
     ? <HostIcon token="host:bell" surfaceToken="host:bell" />
     : router.route.kind === 'accounts'
-    ? <HostIcon token="settings" />
+    ? <HostIcon token="host:people" surfaceToken="host:people" />
     : router.route.kind === 'appearance'
     ? <HostIcon token="overview" />
     : router.route.kind === 'primary'
