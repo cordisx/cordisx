@@ -539,7 +539,8 @@ export class NativeProviderSelectionClient {
     }
     const revision = this.projection.revision
     const effectiveSend = pending === undefined && idleSend && before.idle
-      && before.scope.threadId !== undefined && action.threadId === before.scope.threadId
+      && action.threadId === before.scope.threadId
+      && (before.scope.threadId !== undefined || action.intent === 'ordinary-send' && !edit)
     if (effectiveSend && this.admission !== undefined) return this.deny(descriptor, 'CX-SEND-BUSY')
     const effectiveQueue = pending === undefined && ['queue', 'steer'].includes(action.intent)
       && before.scope.threadId !== undefined && action.threadId === before.scope.threadId
