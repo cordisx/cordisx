@@ -892,8 +892,8 @@ export class ServiceRendererBootstrap extends ServiceRendererRuntime {
         if (configured !== undefined) entry.configuredChannel?.bind(context)
         this.input.participants.confirmBootstrap(
           rendererId,
-          filterRendererSnapshot(snapshot, byPlugin, filtered),
-          projectedSnapshot ? filterRendererSnapshot(projectedSnapshot, byPlugin, filtered) : undefined,
+          snapshot,
+          filtered ? filterRendererSnapshot(projectedSnapshot ?? snapshot, byPlugin, true) : projectedSnapshot,
           entry.identity === undefined
             ? undefined
             : (alias, pluginId, snapshotItem) =>
