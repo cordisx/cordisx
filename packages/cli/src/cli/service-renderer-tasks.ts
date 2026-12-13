@@ -91,7 +91,7 @@ export function createServiceRendererTasks(input: {
         )
       }
       const request = parseServiceTaskRequest(value.operation, value.input)
-      const guestReadOnly = input.bootstrap.permissionAccess.isGuestReadOnly(context)
+      const guestReadOnly = input.bootstrap.permissionAccess.isGuestReadOnly?.(context) === true
       if (guestReadOnly && request.kind !== 'list' && request.kind !== 'read') {
         throw new Error('renderer-tasks-unavailable')
       }
@@ -284,8 +284,8 @@ export function createServiceRendererTasks(input: {
             }
             let beforeEvents: unknown
             if (
-              request.kind === 'read' && current() && input.platform.webContinuation && result
-              && typeof result === 'object' && 'ok' in result && result.ok === true
+              request.kind === 'read' && !initial && !guestReadOnly && current() && input.platform.webContinuation
+              && result && typeof result === 'object' && 'ok' in result && result.ok === true
             ) {
               await input.platform.webContinuation.reconnect(
                 request.input.session,
