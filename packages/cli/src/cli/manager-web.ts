@@ -15,7 +15,6 @@ import {
 } from './manager-auth-principal.js'
 import type { FeishuFetch } from './manager-feishu-oauth.js'
 import { createManagerWebAuthController } from './manager-web-auth-controller.js'
-import { buildAuthSessionCookie, isSecureRequest } from './manager-web-auth-routes.js'
 import { handleManagerWebServiceRoutes } from './manager-web-service-routes.js'
 import type { ManagerOwner } from './manager-owner.js'
 import type { ManagerRendererGatewayProof } from './manager-renderer-gateway.js'
@@ -296,6 +295,10 @@ export async function startManagerWeb(owner: ManagerOwner, options: {
     }
     await Promise.allSettled(tokens.map(token => retireSession(token, false)))
   }
+  const getSessionByToken = (token: string) => {
+    const s = sessions.get(token)
+    return s && s.deadline > Date.now() ? s : undefined
+  }
   const authController = createManagerWebAuthController({
     homeDir: shellHomeDir,
     profileId: owner.profileId,
@@ -311,7 +314,7 @@ export async function startManagerWeb(owner: ManagerOwner, options: {
       shared: undefined,
     }),
     mintSessionWithPrincipal,
-    getSessionByToken: token => sessions.get(token),
+    getSessionByToken,
     retireSession: async token => await retireSession(token, false),
     retireSessionsWhere,
   })
@@ -384,6 +387,9 @@ export async function startManagerWeb(owner: ManagerOwner, options: {
     const file = document ? files['/'] : url.pathname === '/' ? undefined : files[url.pathname]
     const shared = sharedStyles[url.pathname]
     if ((request.method === 'GET' || request.method === 'HEAD') && (file !== undefined || shared !== undefined)) {
+      if (document && isPublicListener && authController.redirectUnauthenticatedPublicDocument(request, response)) {
+        return
+      }
       await serveManagerWebStaticOrDocument({
         request,
         response,
@@ -633,15 +639,8 @@ export async function startManagerWeb(owner: ManagerOwner, options: {
       const input = object(await body(request))
       if (!activeSession()) return json(response, 401, { error: 'UNAUTHORIZED' })
       if (!input) return json(response, 400, { error: 'INVALID_REQUEST' })
-      if (url.pathname === '/api/renderer/open' && !isGuestPrincipal(session.principal)) {
-        const existingCookies = response.getHeader('set-cookie')
-        const authCookie = buildAuthSessionCookie(token, isSecureRequest(request, effectiveOrigin), 8 * 60 * 60)
-        const nextCookies = Array.isArray(existingCookies)
-          ? [...existingCookies.map(String), authCookie]
-          : typeof existingCookies === 'string'
-          ? [existingCookies, authCookie]
-          : [authCookie]
-        response.setHeader('set-cookie', nextCookies)
+      if (url.pathname === '/api/renderer/open') {
+        authController.attachOwnerAuthCookie(request, response, token, session.principal, effectiveOrigin)
       }
       if (
         await handleManagerWebRendererOpenHttp({

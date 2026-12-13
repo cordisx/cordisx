@@ -42,6 +42,7 @@ const resumePendingLimit = 80
 const resumePollMilliseconds = 250
 import { createStandaloneSessionStorage } from './standalone-client-session-storage.js'
 import {
+  createCookieBackedResourceAuth,
   type PrincipalWindow,
   publishSessionPrincipal,
   readEmbeddedSessionPrincipal,
@@ -512,17 +513,16 @@ export function startStandaloneManager(input: {
       if (!isManagerBrowserOrigin(url.origin) || !isManagerDocumentAddress(url.pathname + url.search)) {
         throw new Error('manager-origin-invalid')
       }
-      if (browser.isSecureContext === false && !workerContainer) {
-        // Do not consume a one-time entry or recovery grant in a browser that
-        // cannot install the worker required for authenticated resources.
-        fail('insecure-context')
-        return false
-      }
       const embeddedPrincipal = readEmbeddedSessionPrincipal(browser)
       if (embeddedPrincipal !== undefined) publishSessionPrincipal(browser, embeddedPrincipal)
       const isShareDocument = /^\/share\/[A-Za-z0-9_-]{16,32}$/u.test(url.pathname)
       const entryToken = url.hash.slice(1)
       const isEntry = tokenPattern.test(entryToken)
+      const useCookieLanTransport = browser.isSecureContext === false && !workerContainer && !isEntry
+      if (browser.isSecureContext === false && !workerContainer && isEntry) {
+        fail('insecure-context')
+        return false
+      }
       if (isEntry && url.pathname !== '/') throw new Error('manager-entry-invalid')
       if (!isEntry && url.hash) browser.history.replaceState(null, '', url.pathname + url.search)
       const previousResume = isShareDocument ? undefined : readResumeId()
@@ -540,9 +540,7 @@ export function startStandaloneManager(input: {
         try {
           return await post('/api/session', payload, undefined, true)
         } catch (error) {
-          if (error instanceof ManagerEntryDeniedError) {
-            return await exchangeCookieSession()
-          }
+          if (error instanceof ManagerEntryDeniedError && !isEntry) return await exchangeCookieSession()
           if (attempt === undefined || !(error instanceof ManagerEntryTransportError)) throw error
           await bounded(new Promise(resolve => setTimeout(resolve, 100)), lifetime.signal, 1_000)
           return await post('/api/session', payload, undefined, true)
@@ -676,12 +674,14 @@ export function startStandaloneManager(input: {
         if (!current) fail()
         return current && !closed && lifecycle?.canResume() === true
       }, { isAdmitted: () => admissionConfirmed && !closed })
-      resourceAuth = (input.createResourceAuth ?? createManagerResourceAuthClient)({
-        window: browser,
-        sessionToken: token,
-        isSessionCurrent,
-      })
-      const signerPending = opened.channels.includes('permission-policy')
+      resourceAuth = useCookieLanTransport
+        ? createCookieBackedResourceAuth()
+        : (input.createResourceAuth ?? createManagerResourceAuthClient)({
+          window: browser,
+          sessionToken: token,
+          isSessionCurrent,
+        })
+      const signerPending = opened.channels.includes('permission-policy') && browser.crypto?.subtle !== undefined
         ? (() => {
           const creating = createStandalonePermissionSigner(scope, {
             crypto: browser.crypto,

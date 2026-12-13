@@ -17,8 +17,10 @@ import type { FeishuFetch } from './manager-feishu-oauth.js'
 import { ManagerShareStore, type ShareRecordPublic } from './manager-share-store.js'
 import {
   AUTH_SESSION_COOKIE_NAME,
+  buildAuthSessionCookie,
   handleAuthenticatedAuthRoutes,
   handlePublicAuthRoutes,
+  isSecureRequest,
   parseCookies,
 } from './manager-web-auth-routes.js'
 import { managerWebJson } from './manager-web-http.js'
@@ -132,6 +134,35 @@ export function createManagerWebAuthController(options: ManagerWebAuthController
     allowDirectSession(request: IncomingMessage, isPublicListener: boolean, configuredPublicOrigin?: string): boolean {
       if (isPublicListener || configuredPublicOrigin !== undefined) return false
       return isLoopbackAddress(request.socket.remoteAddress)
+    },
+    redirectUnauthenticatedPublicDocument(request: IncomingMessage, response: ServerResponse): boolean {
+      const cookieToken = parseCookies(request.headers.cookie).get(AUTH_SESSION_COOKIE_NAME) ?? ''
+      const existing = cookieToken ? options.getSessionByToken(cookieToken) : undefined
+      if (existing && !isPrincipalExpired(existing.principal)) return false
+      response.writeHead(303, {
+        location: '/login',
+        'cache-control': 'no-store',
+        'referrer-policy': 'no-referrer',
+      })
+      response.end()
+      return true
+    },
+    attachOwnerAuthCookie(
+      request: IncomingMessage,
+      response: ServerResponse,
+      token: string,
+      principal: ManagerPrincipal,
+      effectiveOrigin: string,
+    ): void {
+      if (isGuestPrincipal(principal)) return
+      const existingCookies = response.getHeader('set-cookie')
+      const authCookie = buildAuthSessionCookie(token, isSecureRequest(request, effectiveOrigin), 8 * 60 * 60)
+      const nextCookies = Array.isArray(existingCookies)
+        ? [...existingCookies.map(String), authCookie]
+        : typeof existingCookies === 'string'
+        ? [existingCookies, authCookie]
+        : [authCookie]
+      response.setHeader('set-cookie', nextCookies)
     },
     async handlePublicRoutes(input: {
       readonly request: IncomingMessage

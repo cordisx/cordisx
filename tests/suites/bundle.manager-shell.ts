@@ -47,6 +47,7 @@ export async function verifyManagerShell(context: Awaited<ReturnType<typeof veri
       'model-services',
       'plugins',
       'notification-rules',
+      'accounts',
       'extension-points',
       'routes',
     ])

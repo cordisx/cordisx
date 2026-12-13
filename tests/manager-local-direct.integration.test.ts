@@ -90,7 +90,7 @@ it('does not enable direct access on an explicitly configured public ingress', a
       outgoing.once('error', reject)
       outgoing.end(JSON.stringify({ direct: true, resume: true }))
     })
-    expect(status).toBe(401)
+    expect(status).toBe(403)
   } finally {
     await web.close()
   }

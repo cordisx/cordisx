@@ -28,3 +28,13 @@ export function readEmbeddedSessionPrincipal(browser: PrincipalWindow): unknown 
     return undefined
   }
 }
+
+/** Cookie-backed resource auth shim for plain-HTTP LAN sessions where Service Workers are unavailable. */
+export function createCookieBackedResourceAuth(): import('./resource-auth-client.js').ManagerResourceAuthClient {
+  return {
+    start: async () => true,
+    isBound: async () => true,
+    recover: async () => true,
+    close: async () => undefined,
+  }
+}

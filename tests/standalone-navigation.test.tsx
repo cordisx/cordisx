@@ -140,6 +140,7 @@ it('consolidates bottom rail utilities into one Settings entry while preserving 
       'model-services',
       'plugins',
       'notification-rules',
+      'accounts',
       'extension-points',
       'routes',
     ])

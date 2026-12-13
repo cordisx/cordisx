@@ -259,8 +259,12 @@ describe('Host Account System, Feishu OAuth, LAN Security & Anonymous Share Link
       expect(ownerSessionRes.status).toBe(200)
       const { token: ownerToken } = await ownerSessionRes.json() as { token: string }
 
-      // 2. Public/LAN listener strictly rejects direct: true with 403!
+      // 2. Public/LAN listener redirects unauthenticated page navigations to /login and rejects direct: true with 403!
       expect(web.publicListenerOrigin).toBeTruthy()
+      const unauthLanPage = await fetch(`${web.publicListenerOrigin}/`, { redirect: 'manual' })
+      expect(unauthLanPage.status).toBe(303)
+      expect(unauthLanPage.headers.get('location')).toBe('/login')
+
       const publicDirectRes = await fetch(`${web.publicListenerOrigin}/api/session`, {
         method: 'POST',
         headers: { origin: web.publicListenerOrigin!, 'content-type': 'application/json' },
@@ -337,6 +341,19 @@ describe('Host Account System, Feishu OAuth, LAN Security & Anonymous Share Link
       const html = await guestSharePage.text()
       expect(html).toContain('id="cordisx-session-principal"')
       expect(html).toContain('"mode":"guest-readonly"')
+
+      // Cookie-backed plain-HTTP LAN session exchange (`POST /api/session { cookie: true }`) works without Bearer
+      const cookieExchangeRes = await fetch(`${web.publicListenerOrigin}/api/session`, {
+        method: 'POST',
+        headers: {
+          origin: web.publicListenerOrigin!,
+          cookie: `cordisx_auth_session=${guestToken}`,
+          'content-type': 'application/json',
+        },
+        body: JSON.stringify({ cookie: true }),
+      })
+      expect(cookieExchangeRes.status).toBe(200)
+      expect(await cookieExchangeRes.json()).toEqual({ token: guestToken })
 
       // 6. Guest fail-closed check on all sensitive /api/* routes
       const forbiddenRoutes: Array<[string, string]> = [
