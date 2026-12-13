@@ -592,6 +592,7 @@ describe('Host Account System, Feishu OAuth, LAN Security & Anonymous Share Link
 
     const web = await startManagerWeb(createFakeOwner(homeDir), {
       homeDir,
+      ...(config.webAccess ? { webAccess: config.webAccess } : {}),
       authProviderRegistry: registry,
       authProviderFetch,
       env: { ...process.env, CORDISX_HOME: homeDir, TEST_FEISHU_SECRET: 'secret-123' },
@@ -638,16 +639,34 @@ describe('Host Account System, Feishu OAuth, LAN Security & Anonymous Share Link
       expect(pendingRes.status).toBe(303)
       expect(pendingRes.headers.get('location')).toBe('/login?status=pending')
 
-      // Allowlisted admin logs in immediately -> gets admin session cookie & 303 /manager/
+      // Allowlisted admin logs in immediately -> gets admin session cookie & 303 /
       mockUser = { open_id: 'ou_admin_boss', union_id: 'on_boss', name: 'Boss', tenant_key: 'tk_1' }
       const adminCb = await fetch(`${web.localOrigin}/api/auth/providers/feishu/callback?code=c2&state=${state}`, {
         redirect: 'manual',
         headers: { cookie: `cordisx_auth_state_feishu=${stateCookie}` },
       })
       expect(adminCb.status).toBe(303)
-      expect(adminCb.headers.get('location')).toBe('/manager/')
+      expect(adminCb.headers.get('location')).toBe('/')
       const adminToken = extractCookieValue(adminCb.headers.getSetCookie(), 'cordisx_auth_session')!
       expect(adminToken).toMatch(/^[a-f0-9]{64}$/u)
+
+      // Legacy /manager/ and /manager trailing-slash URLs redirect cleanly (never 404)
+      for (const legacyPath of ['/manager/', '/manager']) {
+        const localRedirect = await fetch(`${web.localOrigin}${legacyPath}`, { redirect: 'manual' })
+        expect(localRedirect.status).toBe(303)
+        expect(localRedirect.headers.get('location')).toBe('/')
+
+        const unauthPublicRedirect = await fetch(`${web.publicListenerOrigin}${legacyPath}`, { redirect: 'manual' })
+        expect(unauthPublicRedirect.status).toBe(303)
+        expect(unauthPublicRedirect.headers.get('location')).toBe('/login')
+
+        const authPublicRedirect = await fetch(`${web.publicListenerOrigin}${legacyPath}`, {
+          redirect: 'manual',
+          headers: { cookie: `cordisx_auth_session=${adminToken}` },
+        })
+        expect(authPublicRedirect.status).toBe(303)
+        expect(authPublicRedirect.headers.get('location')).toBe('/')
+      }
 
       // Admin lists accounts (generic identities array!) and approves Alice as member
       const listAccRes = await fetch(`${web.localOrigin}/api/accounts`, {
@@ -679,14 +698,14 @@ describe('Host Account System, Feishu OAuth, LAN Security & Anonymous Share Link
       })
       expect(approveRes.status).toBe(200)
 
-      // Now Alice logs in via generic provider route -> 303 /manager/ as member
+      // Now Alice logs in via generic provider route -> 303 / as member
       mockUser = { open_id: 'ou_visitor_1', union_id: 'on_1', name: 'Alice', tenant_key: 'tk_1' }
       const aliceCb = await fetch(`${web.localOrigin}/api/auth/providers/feishu/callback?code=c3&state=${state}`, {
         redirect: 'manual',
         headers: { cookie: `cordisx_auth_state_feishu=${stateCookie}` },
       })
       expect(aliceCb.status).toBe(303)
-      expect(aliceCb.headers.get('location')).toBe('/manager/')
+      expect(aliceCb.headers.get('location')).toBe('/')
       const aliceToken = extractCookieValue(aliceCb.headers.getSetCookie(), 'cordisx_auth_session')!
       expect(aliceToken).toMatch(/^[a-f0-9]{64}$/u)
 

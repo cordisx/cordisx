@@ -58,8 +58,8 @@ export interface AttachManagerWebStreamOptions {
   readonly server: Server
   readonly owner: ManagerOwner
   readonly hub: SessionRealtimeHub
-  readonly getAuthority: () => string
-  readonly getManagerOrigin: () => string
+  readonly getAuthority: (request?: IncomingMessage) => string
+  readonly getManagerOrigin: (request?: IncomingMessage) => string
   readonly getSession: (token: string) => ManagerWebStreamSessionView | undefined
   readonly rendererGateway?: ManagerRendererGatewayProof
   readonly authorizeSubscription?: ManagerWebStreamAuthorizer
@@ -490,8 +490,8 @@ export function attachManagerWebStream(options: AttachManagerWebStreamOptions): 
   const onUpgrade = (request: IncomingMessage, socket: Duplex, head: Buffer) => {
     void (async () => {
       if (closed) return rejectUpgrade(socket, 503, 'Service Unavailable')
-      const authority = options.getAuthority()
-      const managerOrigin = options.getManagerOrigin()
+      const authority = options.getAuthority(request)
+      const managerOrigin = options.getManagerOrigin(request)
       if (!authority || !managerOrigin) return rejectUpgrade(socket, 503, 'Service Unavailable')
 
       if (request.headers.host !== authority) {

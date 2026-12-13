@@ -18,6 +18,7 @@ import { managerWebBody, managerWebJson, managerWebObject } from './manager-web-
 import { renderLoginPageHtml, sendHtmlPage } from './manager-web-login-page.js'
 
 export const AUTH_SESSION_COOKIE_NAME = 'cordisx_auth_session'
+export const RENDERER_SESSION_COOKIE_NAME = 'cordisx_renderer_session'
 
 export function parseCookies(cookieHeader: string | string[] | undefined): ReadonlyMap<string, string> {
   const map = new Map<string, string>()
@@ -54,6 +55,22 @@ export function buildAuthSessionCookie(token: string, secure: boolean, maxAgeSec
 
 export function buildClearAuthSessionCookie(secure: boolean): string {
   return buildAuthSessionCookie('', secure, 0)
+}
+
+export function buildRendererSessionCookie(token: string, secure: boolean, maxAgeSeconds?: number): string {
+  const parts = [
+    `${RENDERER_SESSION_COOKIE_NAME}=${token}`,
+    'HttpOnly',
+    'SameSite=Lax',
+    'Path=/api/renderer/',
+  ]
+  if (maxAgeSeconds !== undefined) parts.push(`Max-Age=${Math.max(0, Math.floor(maxAgeSeconds))}`)
+  if (secure) parts.push('Secure')
+  return parts.join('; ')
+}
+
+export function buildClearRendererSessionCookie(secure: boolean): string {
+  return buildRendererSessionCookie('', secure, 0)
 }
 
 function redirect303(response: ServerResponse, location: string, cookies?: readonly string[]): void {
@@ -273,7 +290,7 @@ export async function handlePublicAuthRoutes(input: {
       }
     const minted = await auth.mintAccountSession(principal)
     const sessionCookie = buildAuthSessionCookie(minted.token, ctx.secure, 8 * 60 * 60)
-    redirect303(response, '/manager/', [...(cb.clearCookies ?? []), sessionCookie])
+    redirect303(response, '/', [...(cb.clearCookies ?? []), sessionCookie])
     return true
   }
 
@@ -294,7 +311,10 @@ export async function handleAuthenticatedAuthRoutes(input: {
   if (request.method === 'POST' && url.pathname === '/api/auth/logout') {
     await input.retireCurrentSession()
     const secure = isSecureRequest(request, auth.getPublicOrigin())
-    response.setHeader('set-cookie', buildClearAuthSessionCookie(secure))
+    response.setHeader('set-cookie', [
+      buildClearAuthSessionCookie(secure),
+      buildClearRendererSessionCookie(secure),
+    ])
     managerWebJson(response, 200, { loggedOut: true })
     return true
   }
