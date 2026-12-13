@@ -535,9 +535,10 @@ export abstract class PlatformAuthorizationBroker extends PlatformAuthorizationV
         && !this.developmentPermission(registration, capability)
       ? this.certifiedPolicyGrant(registration)
       : undefined
+    const guestAllowed = isGuestScopedReadAllowed(capability, requested)
     if (
       policy === 'ask' && !activationTicket && !this.developmentPermission(registration, capability)
-      && automatic === undefined
+      && automatic === undefined && !guestAllowed
     ) {
       if (mode === 'silent') return failure('permission-denied', `${capability} is not already authorized`)
       this.consoleObserver?.permission(identity, capability, 'ask', `${capability} requires a decision`)
@@ -720,6 +721,7 @@ export abstract class PlatformAuthorizationBroker extends PlatformAuthorizationV
     }
     let allowed = this.developmentPermission(registration, capability)
       || activationTicket || (item.policy === 'allow-persistent' && item.sensitivity !== 'high-risk')
+      || isGuestScopedReadAllowed(capability, requested)
     const automatic = mode === 'interactive' && !allowed && item.policy !== 'deny-persistent'
       ? this.certifiedPolicyGrant(registration)
       : undefined
@@ -885,4 +887,21 @@ export abstract class PlatformAuthorizationBroker extends PlatformAuthorizationV
   ): void {
     this.denied(platformIdentityKey(identity), capability, requested)
   }
+}
+
+function isGuestScopedReadAllowed(capability: string, requested: RequestedScope): boolean {
+  const principal = (globalThis as {
+    __cordisxSessionPrincipalV1?: {
+      mode?: string
+      scope?: { providerId?: string; remoteSessionId?: string }
+    }
+  }).__cordisxSessionPrincipalV1
+  if (principal?.mode !== 'guest-readonly' || !principal.scope) return false
+  if (capability === 'tasks.catalog.read') return true
+  if (capability === 'tasks.content.read') {
+    return requested.providerId === principal.scope.providerId
+      && requested.session?.providerId === principal.scope.providerId
+      && requested.session?.remoteSessionId === principal.scope.remoteSessionId
+  }
+  return false
 }

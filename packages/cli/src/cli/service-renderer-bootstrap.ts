@@ -882,7 +882,6 @@ export class ServiceRendererBootstrap extends ServiceRendererRuntime {
         }
         const encoded = await this.encodeComposition(bundle, knownDigest)
         if (entry.managedContext) this.managedServiceUI?.assertBundleSafe(context, bundle)
-        // Check the largest permitted request ID and complete RPC envelope.
         const result = { status: 'ok', bundle: encoded, initialGraphs: graphs }
         const response = { requestId: 'x'.repeat(128), ok: true, value: { status: 'ok', value: result } }
         if (
@@ -902,6 +901,7 @@ export class ServiceRendererBootstrap extends ServiceRendererRuntime {
           developmentOverride,
         )
         entry.bootstrapConfirmed = true
+        if (filtered) entry.guestReadOnly = true
         if (permissionPublicKey !== undefined) this.input.permissionProof?.register(context, permissionPublicKey)
         return result
       } catch (error) {

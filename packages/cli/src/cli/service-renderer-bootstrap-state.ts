@@ -38,6 +38,7 @@ export type ServiceRendererBootstrapEntry = {
   readonly startupAbort: AbortController
   stale: boolean
   bootstrapConfirmed: boolean
+  guestReadOnly?: boolean
   snapshot?: ServiceRendererSnapshot
   config?: CordisXConfig
   plugins?: readonly CordisXConfigPlugin[]

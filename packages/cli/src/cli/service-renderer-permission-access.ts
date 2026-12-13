@@ -63,6 +63,14 @@ export class ServiceRendererPermissionAccess {
     },
   ) {}
 
+  /** True when the renderer completed a filtered guest-readonly bootstrap on this owner. */
+  isGuestReadOnly(context: ManagerRendererChannelContext): boolean {
+    const entry = this.input.entries.get(context.rendererId)
+    return entry?.guestReadOnly === true && entry.bootstrapConfirmed === true
+      && !context.signal.aborted && context.profileId === this.input.profileId
+      && context.ownerGeneration === this.input.generation && this.input.current(context.rendererId, entry)
+  }
+
   /** Hold the same profile policy fence for an admitted native adapter. */
   async acquireAdapterPermissionFence(): Promise<() => Promise<void>> {
     if (!this.input.permissionFence) throw new Error('renderer-permission-handoff-unavailable')
