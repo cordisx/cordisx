@@ -1,7 +1,8 @@
 import { randomBytes } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
 import type { IncomingMessage, ServerResponse } from 'node:http'
-import type { HomeConfigWebAccess } from '../config/home-config-web-auth.js'
+import { type HomeConfigWebAccess } from '../config/home-config-web-auth.js'
+import { stampCordisXUserEnvelope } from '../launcher/message-envelope.js'
 import { type ManagerAccountRecord, ManagerAccountStore } from './manager-account-store.js'
 import {
   AUTH_GRANT_LIFETIME_MS,
@@ -781,6 +782,72 @@ export function createManagerWebAuthController(options: ManagerWebAuthController
     },
     evaluateBinding(principal: ManagerPrincipal, channel: string, payload: string) {
       return evaluateGuestRendererBinding(principal, channel, payload)
+    },
+    async stampTaskBindingPayload(
+      principal: ManagerPrincipal,
+      sessionToken: string,
+      rawPayload: string,
+    ): Promise<string> {
+      if (isGuestPrincipal(principal) || principal.accountId === 'local-owner' || !accountStore) {
+        return rawPayload
+      }
+      const account = await accountStore.getAccount(principal.accountId)
+      if (!account || account.status !== 'active') return rawPayload
+      let parsed: unknown
+      try {
+        parsed = JSON.parse(rawPayload)
+      } catch {
+        return rawPayload
+      }
+      const envelope = managerWebObject(parsed)
+      if (!envelope) return rawPayload
+      const taskInput = managerWebObject(envelope.input)
+      if (!taskInput) return rawPayload
+      const authGrantToken = options.getSessionAuthGrant?.(sessionToken) ?? sessionToken
+      const grant = getValidAuthGrant(authGrantToken)
+      const authProvider = grant?.providerId ?? account.identities[0]?.providerId
+      const stampText = (text: string) =>
+        stampCordisXUserEnvelope({
+          text,
+          surface: 'web',
+          account: {
+            id: account.accountId,
+            displayName: account.displayName,
+            role: account.role,
+            ...(account.avatarUrl ? { avatarUrl: account.avatarUrl } : {}),
+            ...(authProvider ? { authProvider } : {}),
+          },
+          linkedIdentities: account.identities.map(identity => ({
+            provider: identity.providerId,
+            subject: identity.subject,
+            ...(identity.displayName ? { displayName: identity.displayName } : {}),
+          })),
+        })
+      let modified = false
+      if (envelope.operation === 'create') {
+        const hasAttachments = taskInput.stagedAttachments !== undefined || taskInput.fileReferences !== undefined
+        if (
+          typeof taskInput.initialMessage === 'string'
+          && (taskInput.initialMessage.length > 0 || hasAttachments)
+        ) {
+          taskInput.initialMessage = stampText(taskInput.initialMessage)
+          modified = true
+        } else if (taskInput.initialMessage === undefined && hasAttachments) {
+          taskInput.initialMessage = stampText('')
+          modified = true
+        }
+      } else if (envelope.operation === 'submit') {
+        if (typeof taskInput.message === 'string') {
+          taskInput.message = stampText(taskInput.message)
+          modified = true
+        }
+      } else if (envelope.operation === 'control-turn' && taskInput.action === 'steer') {
+        if (typeof taskInput.message === 'string') {
+          taskInput.message = stampText(taskInput.message)
+          modified = true
+        }
+      }
+      return modified ? JSON.stringify(envelope) : rawPayload
     },
     filterBindingResult(principal: ManagerPrincipal, filterTaskList: boolean | undefined, value: unknown) {
       return filterTaskList ? filterGuestTaskListResponse(principal, value) : value

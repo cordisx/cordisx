@@ -15,6 +15,7 @@ export type MessageEnvelopeKindV1 =
   | 'agent-delegated'
   | 'continuation'
   | 'chatroom-assignment'
+  | 'cordisx-user'
   | 'origin-tagged'
   | 'custom'
 
@@ -143,6 +144,20 @@ export interface MessageEnvelopeDetailsV1 {
   }[]
 }
 
+export interface MessageEnvelopeSystemAccountV1 {
+  readonly id: string
+  readonly displayName?: string
+  readonly role?: 'admin' | 'member' | 'viewer'
+  readonly avatarUrl?: string
+  readonly authProvider?: string
+}
+
+export interface MessageEnvelopeLinkedIdentityV1 {
+  readonly provider: string
+  readonly subject: string
+  readonly displayName?: string
+}
+
 export interface MessageEnvelopeHeaderV1 {
   readonly v: 1
   readonly kind: MessageEnvelopeKindV1
@@ -151,6 +166,9 @@ export interface MessageEnvelopeHeaderV1 {
   readonly operationId?: string
   readonly receivedAt?: string
   readonly source?: {
+    readonly surface?: 'web' | 'cli' | 'desktop'
+    readonly account?: MessageEnvelopeSystemAccountV1
+    readonly linkedIdentities?: readonly MessageEnvelopeLinkedIdentityV1[]
     readonly channel?: MessageEnvelopeChannelSourceV1
     readonly sender?: MessageEnvelopeSenderV1
     readonly originSession?: MessageEnvelopeOriginSessionV1
@@ -202,9 +220,12 @@ const KINDS = new Set<MessageEnvelopeKindV1>([
   'agent-delegated',
   'continuation',
   'chatroom-assignment',
+  'cordisx-user',
   'origin-tagged',
   'custom',
 ])
+const USER_SURFACES = new Set(['web', 'cli', 'desktop'])
+const ACCOUNT_ROLES = new Set(['admin', 'member', 'viewer'])
 const CONVERSATION_KINDS = new Set(['direct', 'group', 'thread', 'unknown'])
 const FILE_KINDS = new Set(['image', 'file', 'audio', 'video', 'reference'])
 const FILE_STATUSES = new Set(['ready', 'unavailable'])
@@ -287,6 +308,36 @@ function parseOriginMetadata(value: unknown): MessageOriginMetadataV1 | undefine
 function parseSource(value: unknown): MessageEnvelopeHeaderV1['source'] | null {
   if (!isRecord(value)) return null
   const out: Record<string, unknown> = {}
+  if (Object.hasOwn(value, 'surface') && value.surface !== undefined) {
+    if (typeof value.surface !== 'string' || !USER_SURFACES.has(value.surface)) return null
+    out.surface = value.surface
+  }
+  if (Object.hasOwn(value, 'account') && value.account !== undefined) {
+    const acc = value.account
+    if (!isRecord(acc) || !isPrintable(acc.id, 160)) return null
+    const parsed: Record<string, unknown> = { id: acc.id }
+    if (
+      !optionalString(acc, 'displayName', 256, parsed)
+      || !optionalString(acc, 'avatarUrl', 4096, parsed)
+      || !optionalString(acc, 'authProvider', 64, parsed)
+    ) return null
+    if (Object.hasOwn(acc, 'role') && acc.role !== undefined) {
+      if (typeof acc.role !== 'string' || !ACCOUNT_ROLES.has(acc.role)) return null
+      parsed.role = acc.role
+    }
+    out.account = parsed
+  }
+  if (Object.hasOwn(value, 'linkedIdentities') && value.linkedIdentities !== undefined) {
+    if (!Array.isArray(value.linkedIdentities) || value.linkedIdentities.length > 32) return null
+    const linked: Record<string, unknown>[] = []
+    for (const item of value.linkedIdentities) {
+      if (!isRecord(item) || !isPrintable(item.provider, 64) || !isPrintable(item.subject, 256)) return null
+      const entry: Record<string, unknown> = { provider: item.provider, subject: item.subject }
+      if (!optionalString(item, 'displayName', 256, entry)) return null
+      linked.push(entry)
+    }
+    out.linkedIdentities = linked
+  }
   if (Object.hasOwn(value, 'channel') && value.channel !== undefined) {
     const ch = value.channel
     if (!isRecord(ch) || !isPrintable(ch.adapterId, 160)) return null
@@ -717,6 +768,62 @@ export function appendEnvelopeContextOrPlain(raw: string, extraContext: string |
     return appendEnvelopeContext(raw, extraContext)
   }
   return [raw, extraContext].filter(Boolean).join('\n')
+}
+
+/** Stamp a server-verified `cordisx-user` v2 envelope onto user text unless already enveloped. */
+export function stampCordisXUserEnvelope(input: {
+  readonly text: string
+  readonly surface?: 'web' | 'cli' | 'desktop'
+  readonly account: {
+    readonly id: string
+    readonly displayName?: string
+    readonly role?: 'admin' | 'member' | 'viewer'
+    readonly avatarUrl?: string
+    readonly authProvider?: string
+  }
+  readonly linkedIdentities?: readonly {
+    readonly provider: string
+    readonly subject: string
+    readonly displayName?: string
+  }[]
+}): string {
+  if (input.text.startsWith(MESSAGE_ENVELOPE_PREFIX)) return input.text
+  const id = sanitizeEnvelopeHeaderText(input.account.id, 160)
+  if (!id) throw new TypeError('Expected valid account id for cordisx-user envelope')
+  const displayName = sanitizeEnvelopeHeaderText(input.account.displayName, 256)
+  const avatarUrl = sanitizeEnvelopeHeaderText(input.account.avatarUrl, 4096)
+  const authProvider = sanitizeEnvelopeHeaderText(input.account.authProvider, 64)
+  const account: MessageEnvelopeSystemAccountV1 = {
+    id,
+    ...(displayName ? { displayName } : {}),
+    ...(input.account.role && ACCOUNT_ROLES.has(input.account.role) ? { role: input.account.role } : {}),
+    ...(avatarUrl ? { avatarUrl } : {}),
+    ...(authProvider ? { authProvider } : {}),
+  }
+  const linkedIdentities: MessageEnvelopeLinkedIdentityV1[] = []
+  for (const item of input.linkedIdentities ?? []) {
+    if (linkedIdentities.length >= 32) break
+    const provider = sanitizeEnvelopeHeaderText(item.provider, 64)
+    const subject = sanitizeEnvelopeHeaderText(item.subject, 256)
+    if (!provider || !subject) continue
+    const linkedDisplayName = sanitizeEnvelopeHeaderText(item.displayName, 256)
+    linkedIdentities.push({
+      provider,
+      subject,
+      ...(linkedDisplayName ? { displayName: linkedDisplayName } : {}),
+    })
+  }
+  return formatMessageEnvelope({
+    header: {
+      kind: 'cordisx-user',
+      source: {
+        surface: input.surface ?? 'web',
+        account,
+        ...(linkedIdentities.length > 0 ? { linkedIdentities } : {}),
+      },
+    },
+    body: input.text,
+  })
 }
 
 /** Mask ephemeral Host `--context` and `progressToken` values idempotently for UI/diagnostic display. */

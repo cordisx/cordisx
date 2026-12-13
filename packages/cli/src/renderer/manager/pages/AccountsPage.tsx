@@ -79,6 +79,12 @@ export function AccountsPage(
   const [providerDrafts, setProviderDrafts] = useState<Record<string, Record<string, unknown>>>({})
   const [accounts, setAccounts] = useState<readonly ManagerAccountRecord[]>([])
   const [shares, setShares] = useState<readonly ShareRecordPublic[]>([])
+  const [linkingAccountId, setLinkingAccountId] = useState<string | null>(null)
+  const [linkProvider, setLinkProvider] = useState('feishu')
+  const [linkCustomProvider, setLinkCustomProvider] = useState('')
+  const [linkSubject, setLinkSubject] = useState('')
+  const [linkDisplayName, setLinkDisplayName] = useState('')
+  const [linkingBusy, setLinkingBusy] = useState(false)
 
   const notify = useCallback((type: 'success' | 'error', message: string) => {
     const bound = notifications?.bind({
@@ -200,6 +206,84 @@ export function AccountsPage(
       setAccounts(prev => prev.filter(item => item.accountId !== accountId))
       notify('success', zh ? '账号已删除。' : 'Account deleted.')
     }
+  }
+
+  const formatIdentityProvider = (providerId: string): string => {
+    if (providerId === 'feishu') return zh ? '飞书' : 'Feishu'
+    if (providerId === 'wecom') return zh ? '企业微信' : 'WeCom'
+    if (providerId === 'dingtalk') return zh ? '钉钉' : 'DingTalk'
+    if (providerId === 'slack') return 'Slack'
+    if (providerId === 'discord') return 'Discord'
+    return providerId
+  }
+
+  const openLinkIdentity = (accountId: string) => {
+    setLinkingAccountId(accountId)
+    setLinkProvider('feishu')
+    setLinkCustomProvider('')
+    setLinkSubject('')
+    setLinkDisplayName('')
+  }
+
+  const submitLinkIdentity = async (accountId: string) => {
+    const provider = (linkProvider === 'custom' ? linkCustomProvider : linkProvider).trim().toLowerCase()
+    const subject = linkSubject.trim()
+    const displayName = linkDisplayName.trim()
+    if (!provider || !subject) {
+      notify('error', zh ? '请填写频道类型与外部身份 ID。' : 'Provider and subject are required.')
+      return
+    }
+    setLinkingBusy(true)
+    try {
+      const res = await fetch(`/api/accounts/${encodeURIComponent(accountId)}/identities`, {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          provider,
+          subject,
+          ...(displayName ? { displayName } : {}),
+        }),
+      })
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({})) as { error?: string }
+        notify(
+          'error',
+          err.error === 'IDENTITY_ALREADY_BOUND'
+            ? (zh ? '该频道身份已绑定到其他账号。' : 'This channel identity is already bound to another account.')
+            : (zh ? '关联频道身份失败。' : 'Failed to link channel identity.'),
+        )
+        return
+      }
+      const data = await res.json() as { account: ManagerAccountRecord }
+      setAccounts(prev => prev.map(item => item.accountId === accountId ? data.account : item))
+      setLinkingAccountId(null)
+      notify('success', zh ? '频道身份已关联。' : 'Channel identity linked.')
+    } finally {
+      setLinkingBusy(false)
+    }
+  }
+
+  const unlinkIdentity = async (accountId: string, provider: string, subject: string) => {
+    const res = await fetch(`/api/accounts/${encodeURIComponent(accountId)}/identities`, {
+      method: 'DELETE',
+      credentials: 'same-origin',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ provider, subject }),
+    })
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({})) as { error?: string }
+      notify(
+        'error',
+        err.error === 'CANNOT_REMOVE_LAST_IDENTITY'
+          ? (zh ? '不能移除账号的唯一登录身份。' : 'Cannot remove the sole login identity.')
+          : (zh ? '解除关联失败。' : 'Failed to unlink identity.'),
+      )
+      return
+    }
+    const data = await res.json() as { account: ManagerAccountRecord }
+    setAccounts(prev => prev.map(item => item.accountId === accountId ? data.account : item))
+    notify('success', zh ? '已解除频道身份关联。' : 'Channel identity unlinked.')
   }
 
   const revokeShare = async (shareId: string) => {
@@ -516,6 +600,7 @@ export function AccountsPage(
                   <div className="cxacc-row-main">
                     <div className="cxacc-title-line">
                       <span className="cxacc-item-title">{account.displayName}</span>
+                      <code className="cxacc-field-key">{account.accountId}</code>
                       <span
                         className="cxacc-pill"
                         data-tone={account.status === 'active'
@@ -531,13 +616,114 @@ export function AccountsPage(
                           : (zh ? '已禁用' : 'Disabled')}
                       </span>
                     </div>
-                    <div className="cxacc-item-meta">
-                      {account.identities.length > 0
-                        ? account.identities.map(id =>
-                          `${id.providerId}:${id.subject}`
-                        ).join(' · ')
-                        : account.accountId}
+                    <div className="cxacc-identity-list">
+                      {account.identities.map(identity => (
+                        <span
+                          key={`${identity.providerId}:${identity.subject}`}
+                          className="cxacc-identity-pill"
+                          data-identity-provider={identity.providerId}
+                        >
+                          <span>
+                            {formatIdentityProvider(identity.providerId)} · {identity.subject}
+                            {identity.displayName ? ` (${identity.displayName})` : ''}
+                          </span>
+                          {account.identities.length > 1
+                            ? (
+                              <button
+                                type="button"
+                                className="cxacc-identity-remove"
+                                aria-label={zh
+                                  ? `解除关联 ${identity.providerId} ${identity.subject}`
+                                  : `Unlink ${identity.providerId} ${identity.subject}`}
+                                onClick={() =>
+                                  void unlinkIdentity(account.accountId, identity.providerId, identity.subject)}
+                              >
+                                ×
+                              </button>
+                            )
+                            : null}
+                        </span>
+                      ))}
+                      {linkingAccountId !== account.accountId
+                        ? (
+                          <button
+                            type="button"
+                            className="cxacc-btn cxacc-btn-ghost cxacc-identity-add-btn"
+                            onClick={() => openLinkIdentity(account.accountId)}
+                          >
+                            {zh ? '+ 关联频道身份' : '+ Link identity'}
+                          </button>
+                        )
+                        : null}
                     </div>
+                    {linkingAccountId === account.accountId
+                      ? (
+                        <div className="cxacc-identity-form" data-link-identity-form={account.accountId}>
+                          <span className="cxacc-select-wrap">
+                            <select
+                              className="cxacc-select cxacc-identity-select"
+                              aria-label={zh ? '频道类型' : 'Channel provider'}
+                              value={linkProvider}
+                              onChange={event => setLinkProvider(event.target.value)}
+                            >
+                              <option value="feishu">{zh ? '飞书' : 'Feishu'}</option>
+                              <option value="wecom">{zh ? '企业微信' : 'WeCom'}</option>
+                              <option value="dingtalk">{zh ? '钉钉' : 'DingTalk'}</option>
+                              <option value="slack">Slack</option>
+                              <option value="discord">Discord</option>
+                              <option value="custom">{zh ? '其他' : 'Custom'}</option>
+                            </select>
+                            <span className="cxacc-select-chevron" aria-hidden="true">
+                              <HostIcon token="marketplace-source-move-down" size={13} />
+                            </span>
+                          </span>
+                          {linkProvider === 'custom'
+                            ? (
+                              <input
+                                className="cxacc-input cxacc-identity-input--short"
+                                aria-label={zh ? '自定义频道 ID' : 'Custom provider ID'}
+                                placeholder="provider"
+                                value={linkCustomProvider}
+                                onChange={event => setLinkCustomProvider(event.target.value)}
+                              />
+                            )
+                            : null}
+                          <input
+                            className="cxacc-input cxacc-identity-input"
+                            aria-label={zh ? '频道身份 ID' : 'Channel subject ID'}
+                            placeholder="ou_..."
+                            value={linkSubject}
+                            onChange={event =>
+                              setLinkSubject(event.target.value)}
+                          />
+                          <input
+                            className="cxacc-input cxacc-identity-input--short"
+                            aria-label={zh ? '备注名称（可选）' : 'Display name (optional)'}
+                            placeholder={zh ? '备注名（可选）' : 'Name (optional)'}
+                            value={linkDisplayName}
+                            onChange={event =>
+                              setLinkDisplayName(event.target.value)}
+                          />
+                          <button
+                            type="button"
+                            className="cxacc-btn cxacc-btn-primary cxacc-btn-compact"
+                            disabled={linkingBusy}
+                            onClick={() =>
+                              void submitLinkIdentity(account.accountId)}
+                          >
+                            {zh ? '绑定' : 'Bind'}
+                          </button>
+                          <button
+                            type="button"
+                            className="cxacc-btn cxacc-btn-ghost cxacc-btn-compact"
+                            disabled={linkingBusy}
+                            onClick={() => setLinkingAccountId(null)}
+                          >
+                            {zh ? '取消' : 'Cancel'}
+                          </button>
+                        </div>
+                      )
+                      : null}
                   </div>
                   <div className="cxacc-row-controls">
                     <span className="cxacc-select-wrap">
@@ -588,8 +774,7 @@ export function AccountsPage(
                     <button
                       type="button"
                       className="cxacc-btn cxacc-btn-danger-ghost cxacc-btn-compact"
-                      onClick={() =>
-                        void deleteAccount(account.accountId)}
+                      onClick={() => void deleteAccount(account.accountId)}
                     >
                       <HostIcon token="delete" size={14} />
                       <span>{zh ? '删除' : 'Delete'}</span>

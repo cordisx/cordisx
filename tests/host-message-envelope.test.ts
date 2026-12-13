@@ -11,6 +11,7 @@ import {
   MESSAGE_ENVELOPE_PREFIX,
   parseMessageEnvelope,
   redactEnvelopeContext,
+  stampCordisXUserEnvelope,
 } from '../packages/cli/src/launcher/message-envelope.js'
 import {
   channelNativeLivePrompt,
@@ -678,5 +679,77 @@ describe('Host emitters produce canonical @cordisx/message/2 envelopes without s
       context: '',
       body: 'run check',
     })
+  })
+
+  it('stamps and parses cordisx-user v2 envelopes, omits empty fields, and avoids double-wrapping', () => {
+    const stamped = stampCordisXUserEnvelope({
+      text: 'Hello from Web Manager!',
+      account: {
+        id: 'acc_user_1234',
+        displayName: 'Alice\nWang',
+        role: 'member',
+        avatarUrl: 'https://cdn.example.com/alice.png',
+        authProvider: 'feishu',
+      },
+      linkedIdentities: [
+        { provider: 'feishu', subject: 'ou_alice_1', displayName: 'Alice' },
+      ],
+    })
+    expect(stamped.startsWith(MESSAGE_ENVELOPE_PREFIX)).toBe(true)
+    const parsed = parseMessageEnvelope(stamped)
+    expect(parsed).toMatchObject({
+      version: 2,
+      context: '',
+      body: 'Hello from Web Manager!',
+      header: {
+        v: 1,
+        kind: 'cordisx-user',
+        source: {
+          surface: 'web',
+          account: {
+            id: 'acc_user_1234',
+            displayName: 'Alice Wang',
+            role: 'member',
+            avatarUrl: 'https://cdn.example.com/alice.png',
+            authProvider: 'feishu',
+          },
+          linkedIdentities: [
+            { provider: 'feishu', subject: 'ou_alice_1', displayName: 'Alice' },
+          ],
+        },
+      },
+    })
+
+    // Compact: omits empty/undefined avatarUrl and empty linkedIdentities
+    const compact = stampCordisXUserEnvelope({
+      text: 'Minimal',
+      account: { id: 'acc_user_min', displayName: '', role: 'viewer' },
+      linkedIdentities: [],
+    })
+    const compactJson = JSON.parse(compact.slice(MESSAGE_ENVELOPE_PREFIX.length, compact.indexOf('\n'))) as {
+      source: { account: Record<string, unknown>; linkedIdentities?: unknown }
+    }
+    expect(compactJson.source.account.displayName).toBeUndefined()
+    expect(compactJson.source.account.avatarUrl).toBeUndefined()
+    expect(compactJson.source.linkedIdentities).toBeUndefined()
+
+    // Never double-wraps already-enveloped @cordisx/message/2 text
+    const existing = formatMessageEnvelope({
+      header: { kind: 'agent-delegated', source: { originSession: { sessionId: 'sess-src' } } },
+      body: 'Delegated',
+    })
+    expect(stampCordisXUserEnvelope({ text: existing, account: { id: 'acc_user_1234' } })).toBe(existing)
+
+    // Rejects invalid role or surface in parser
+    expect(
+      parseMessageEnvelope(
+        `${MESSAGE_ENVELOPE_PREFIX}{"v":1,"kind":"cordisx-user","source":{"surface":"web","account":{"id":"acc_1","role":"superuser"}}}\nhi`,
+      ).version,
+    ).toBe('plain')
+    expect(
+      parseMessageEnvelope(
+        `${MESSAGE_ENVELOPE_PREFIX}{"v":1,"kind":"cordisx-user","source":{"surface":"unknown","account":{"id":"acc_1"}}}\nhi`,
+      ).version,
+    ).toBe('plain')
   })
 })

@@ -264,4 +264,93 @@ export class ManagerAccountStore {
       return true
     })
   }
+
+  async linkIdentity(
+    accountId: string,
+    input: {
+      readonly providerId: string
+      readonly subject: string
+      readonly displayName?: string
+    },
+  ): Promise<
+    | { readonly ok: true; readonly account: ManagerAccountRecord }
+    | { readonly ok: false; readonly error: 'invalid-request' | 'not-found' | 'conflict' }
+  > {
+    const providerId = input.providerId.trim().toLowerCase()
+    const subject = input.subject.trim()
+    const displayName = input.displayName?.trim()
+    if (
+      !ACCOUNT_ID_PATTERN.test(accountId) || !PROVIDER_ID_PATTERN.test(providerId)
+      || subject.length === 0 || subject.length > 256
+      || (displayName !== undefined && displayName.length > 128)
+    ) {
+      return { ok: false, error: 'invalid-request' }
+    }
+    return await this.serialized(async () => {
+      const accounts = await this.readAll()
+      const index = accounts.findIndex(account => account.accountId === accountId)
+      if (index < 0) return { ok: false, error: 'not-found' }
+      const conflict = accounts.some(account =>
+        account.accountId !== accountId
+        && account.identities.some(identity => identity.providerId === providerId && identity.subject === subject)
+      )
+      if (conflict) return { ok: false, error: 'conflict' }
+      const current = accounts[index]!
+      const existingIdentity = current.identities.find(
+        identity => identity.providerId === providerId && identity.subject === subject,
+      )
+      const nextIdentity: AccountExternalIdentity = {
+        ...(existingIdentity ?? {}),
+        providerId,
+        subject,
+        ...(displayName ? { displayName } : {}),
+      }
+      const nextIdentities = existingIdentity
+        ? current.identities.map(identity =>
+          identity.providerId === providerId && identity.subject === subject ? nextIdentity : identity
+        )
+        : [...current.identities, nextIdentity]
+      const updated: ManagerAccountRecord = { ...current, identities: nextIdentities }
+      const next = [...accounts]
+      next[index] = updated
+      await this.writeAll(next)
+      return { ok: true, account: updated }
+    })
+  }
+
+  async unlinkIdentity(
+    accountId: string,
+    input: { readonly providerId: string; readonly subject: string },
+  ): Promise<
+    | { readonly ok: true; readonly account: ManagerAccountRecord }
+    | { readonly ok: false; readonly error: 'invalid-request' | 'not-found' | 'identity-not-found' | 'last-identity' }
+  > {
+    const providerId = input.providerId.trim().toLowerCase()
+    const subject = input.subject.trim()
+    if (
+      !ACCOUNT_ID_PATTERN.test(accountId) || !PROVIDER_ID_PATTERN.test(providerId)
+      || subject.length === 0 || subject.length > 256
+    ) {
+      return { ok: false, error: 'invalid-request' }
+    }
+    return await this.serialized(async () => {
+      const accounts = await this.readAll()
+      const index = accounts.findIndex(account => account.accountId === accountId)
+      if (index < 0) return { ok: false, error: 'not-found' }
+      const current = accounts[index]!
+      const hasIdentity = current.identities.some(
+        identity => identity.providerId === providerId && identity.subject === subject,
+      )
+      if (!hasIdentity) return { ok: false, error: 'identity-not-found' }
+      if (current.identities.length <= 1) return { ok: false, error: 'last-identity' }
+      const nextIdentities = current.identities.filter(
+        identity => !(identity.providerId === providerId && identity.subject === subject),
+      )
+      const updated: ManagerAccountRecord = { ...current, identities: nextIdentities }
+      const next = [...accounts]
+      next[index] = updated
+      await this.writeAll(next)
+      return { ok: true, account: updated }
+    })
+  }
 }
