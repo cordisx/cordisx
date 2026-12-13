@@ -15,16 +15,19 @@ export function diagnostic(error: unknown): CordisXPlatformResult<never> {
   if (error instanceof Error && error.message === 'SERVICE_RUNTIME_RESULT_UNKNOWN') {
     return failure('adapter-failure', 'The service could not confirm whether the task operation completed.')
   }
-  const rpcError = error instanceof SessionExecutionNotDispatched && error.cause instanceof JsonLineRpcError
+  const rpcError = error instanceof SessionExecutionNotDispatched && error.cause !== undefined
     ? error.cause
     : error
   const preDispatch = classifyCodexPreDispatchRpcError(rpcError)
   if (preDispatch) {
     switch (preDispatch.kind) {
       case 'thread-locked':
+      case 'pre-dispatch-unavailable':
         return failure('adapter-unavailable', preDispatch.message, true)
       case 'thread-not-found':
         return failure('task-not-found', preDispatch.message)
+      case 'thread-not-materialized':
+        return failure('invalid-request', preDispatch.message)
       case 'turn-not-active':
         return failure('turn-not-found', preDispatch.message)
       case 'invalid-params':

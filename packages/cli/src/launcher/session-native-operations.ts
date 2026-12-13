@@ -1,5 +1,6 @@
 import { imageAdmission } from './session-image-admission.js'
 import { delegatedSendStage } from './delegated-send-diagnostics.js'
+import { isReservedNativeConfigKey, validateCodexSessionSendParams } from './native-delegated-tool-call.js'
 import type { NativeBridgeMethod, NativeSubmissionControlServer } from './native-submission-control-server.js'
 import type { NativeSubmissionController } from './native-submission-controller.js'
 import type { NativeModelProviderCatalogEntry } from './native-model-provider-catalog.js'
@@ -270,16 +271,18 @@ export class SessionNativeOperations {
     if (
       !id(args.sessionId) || source === args.sessionId || !operationId(args.operationId)
       || !['start', 'steer'].includes(String(args.mode))
+      || args.mode === 'steer' && !id(args.turnId)
     ) return { status: 'rejected', reason: 'invalid-session-send' }
-    const params = object(args.params)
-    if (
-      !params || !Array.isArray(params.input) || params.input.length === 0
-      || params.threadId !== undefined && params.threadId !== args.sessionId
-      || args.mode === 'steer'
-        && (!id(args.turnId) || params.expectedTurnId !== undefined && params.expectedTurnId !== args.turnId)
-    ) {
-      return { status: 'rejected', reason: 'invalid-session-send' }
+    const validation = validateCodexSessionSendParams(args)
+    if (!validation.ok) {
+      return {
+        status: 'rejected',
+        reason: 'invalid-session-send',
+        ...(validation.field ? { disallowedField: validation.field } : {}),
+        ...(validation.message ? { message: validation.message } : {}),
+      }
     }
+    const params = validation.params
     return await this.once('send', args, source, async markDispatch => {
       try {
         let state = await this.turns.status({ runtime: 'codex', sessionId: args.sessionId })
@@ -422,13 +425,7 @@ export class SessionNativeOperations {
       return { status: 'rejected', reason: 'session-target-mismatch' }
     }
     const config = object(params.config)
-    if (
-      config
-      && Object.keys(config).some(key =>
-        key === 'cordisx.model_service_options' || key === 'model_provider' || key === 'model_providers'
-        || key.startsWith('model_providers.') || key === 'model'
-      )
-    ) {
+    if (config && Object.keys(config).some(isReservedNativeConfigKey)) {
       return beforeDispatch({ status: 'rejected', reason: 'reserved-native-config' })
     }
     let resumeToken: string | undefined

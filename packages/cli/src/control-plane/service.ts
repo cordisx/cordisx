@@ -884,14 +884,15 @@ export class ControlPlaneService {
           providerId: resolved.providerId,
           remoteSessionId: resolved.sessionId,
         }
-        markDispatched()
         const resumed = await platform.controlTask({ action: 'continue', session })
         if (!resumed.ok) {
+          if (resumed.error.code === 'adapter-failure') markDispatched()
           return controlPlaneError(mapPlatformErrorCode(resumed.error), resumed.error.message, {
             retryable: resumed.error.retryable === true,
             ...(operationId ? { operationId } : {}),
           })
         }
+        markDispatched()
         let summary = 'session' in resumed.value && isSessionSummary(resumed.value.session)
           ? resumed.value.session
           : undefined
