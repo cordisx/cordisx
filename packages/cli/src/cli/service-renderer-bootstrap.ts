@@ -690,6 +690,7 @@ export class ServiceRendererBootstrap extends ServiceRendererRuntime {
           throw new Error('renderer-bootstrap-stale')
         }
         const filtered = options?.filteredGraphs === true
+        const hasPermissionBridge = permissionKey !== undefined
         const { graphs, byPlugin } = validateServiceRendererGraphs(rawGraphs, managerOrigin, entry.leases, filtered)
         const configuredGraph = entry.configuredChannel && byPlugin.get('channel')
         if (entry.configuredChannel && !configuredGraph && !filtered) {
@@ -780,8 +781,7 @@ export class ServiceRendererBootstrap extends ServiceRendererRuntime {
             policies: entry.policies,
             aliases,
             unavailable: unavailableInstalled,
-            canReviewUnavailable: this.input.experimentalInstalledPermissionPolicy === true
-              && this.input.permissionProof !== undefined,
+            canReviewUnavailable: hasPermissionBridge && this.input.experimentalInstalledPermissionPolicy === true,
           })
           entry.unavailablePolicyPlugins = settings.unavailablePolicyPlugins
           projectedPolicies = settings.policies.filter(policy =>
@@ -817,17 +817,17 @@ export class ServiceRendererBootstrap extends ServiceRendererRuntime {
         ) throw new Error('renderer-bootstrap-plugin-unsupported')
         const bundle = await buildStandaloneRendererParts(config, {
           managerPresentationMode: 'standalone',
-          ...(this.input.certifiedWebSigner
+          ...(this.input.certifiedWebSigner && hasPermissionBridge && !filtered
             && { standaloneCertifiedPublicKey: this.input.certifiedWebSigner.publicKey }),
           standaloneOwner: {
             rendererId,
             profileId: this.input.profileId,
             generation: this.input.generation,
             managerOrigin,
-            installedPermissionPolicy: this.input.experimentalInstalledPermissionPolicy === true,
-            configuredChannelPermissionPolicy: this.input.experimentalConfiguredPermissionPolicy === true
-              && this.input.permissionProof !== undefined,
-            ...(this.input.experimentalConfiguredPluginPermissionPolicy === true
+            installedPermissionPolicy: hasPermissionBridge && this.input.experimentalInstalledPermissionPolicy === true,
+            configuredChannelPermissionPolicy: hasPermissionBridge
+              && this.input.experimentalConfiguredPermissionPolicy === true,
+            ...(hasPermissionBridge && this.input.experimentalConfiguredPluginPermissionPolicy === true
               ? { configuredPluginPermissionPolicy: configuredPlugins.map(item => item.plugin.id) }
               : {}),
             isCurrent: async () => await this.unchanged(rendererId, entry),
@@ -837,7 +837,7 @@ export class ServiceRendererBootstrap extends ServiceRendererRuntime {
           generation: this.input.generation,
           permission: {
             profileId: this.input.profileId,
-            ...(this.input.permissionProof === undefined ? {} : { bridgeToken: STANDALONE_PERMISSION_BINDING_MARKER }),
+            ...(hasPermissionBridge ? { bridgeToken: STANDALONE_PERMISSION_BINDING_MARKER } : {}),
             policies: [
               ...projectedPolicies.filter(policy =>
                 configured === undefined || policy.key.identity.pluginId !== 'channel'
