@@ -576,6 +576,8 @@ export async function startManagerWeb(owner: ManagerOwner, options: {
           requestOrigin: effectiveOrigin,
           token,
           principal: session.principal,
+          isLoopbackOwnerAllowed: authController.allowDirectSession(request, isPublicListener, publicOrigin),
+          isPublicListener,
         })
       ) return
       if (

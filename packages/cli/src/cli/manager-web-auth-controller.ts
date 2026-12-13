@@ -1,3 +1,4 @@
+import { randomBytes } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import type { HomeConfigWebAccess } from '../config/home-config-web-auth.js'
@@ -17,7 +18,9 @@ import { createFeishuAuthProvider } from './auth-providers/feishu-auth-provider.
 import { type AuthProviderRegistry, defaultAuthProviderRegistry } from './manager-auth-providers.js'
 import { ManagerShareStore, type ShareRecordPublic } from './manager-share-store.js'
 import {
+  AUTH_KEYRING_COOKIE_NAME,
   AUTH_SESSION_COOKIE_NAME,
+  type BrowserSignedInAccountSummary,
   buildAuthSessionCookie,
   buildRendererSessionCookie,
   handleAuthenticatedAuthRoutes,
@@ -59,7 +62,9 @@ export interface ManagerWebAuthControllerOptions {
 }
 
 interface AuthSessionGrant {
-  readonly principal: ManagerPrincipal
+  principal: ManagerPrincipal
+  readonly providerId?: string
+  readonly subject?: string
   deadline: number
 }
 
@@ -67,6 +72,7 @@ export function createManagerWebAuthController(options: ManagerWebAuthController
   const shareStore = options.homeDir ? new ManagerShareStore(options.homeDir) : undefined
   const accountStore = options.homeDir ? new ManagerAccountStore(options.homeDir) : undefined
   const authGrants = new Map<string, AuthSessionGrant>()
+  const browserKeyrings = new Map<string, Set<string>>()
   const registry = options.authProviderRegistry ?? defaultAuthProviderRegistry
   if (!options.authProviderRegistry && !registry.get('feishu')) {
     registry.register(createFeishuAuthProvider())
@@ -77,8 +83,17 @@ export function createManagerWebAuthController(options: ManagerWebAuthController
       ? Math.max(1_000, Math.min(8 * 60 * 60_000, principal.expiresAt - Date.now()))
       : 8 * 60 * 60_000
 
-  const registerAuthGrant = (token: string, principal: ManagerPrincipal): void => {
-    authGrants.set(token, { principal, deadline: Date.now() + computeGrantLifetimeMs(principal) })
+  const registerAuthGrant = (
+    token: string,
+    principal: ManagerPrincipal,
+    meta?: { readonly providerId?: string; readonly subject?: string },
+  ): void => {
+    authGrants.set(token, {
+      principal,
+      ...(meta?.providerId ? { providerId: meta.providerId } : {}),
+      ...(meta?.subject ? { subject: meta.subject } : {}),
+      deadline: Date.now() + computeGrantLifetimeMs(principal),
+    })
     options.bindSessionAuthGrant?.(token, token)
   }
 
@@ -94,8 +109,224 @@ export function createManagerWebAuthController(options: ManagerWebAuthController
   }
 
   const purgeAuthGrantsWhere = (predicate: (principal: ManagerPrincipal) => boolean): void => {
+    const removedTokens = new Set<string>()
     for (const [token, grant] of authGrants.entries()) {
-      if (predicate(grant.principal)) authGrants.delete(token)
+      if (predicate(grant.principal)) {
+        authGrants.delete(token)
+        removedTokens.add(token)
+      }
+    }
+    if (removedTokens.size > 0) {
+      for (const [keyringId, tokens] of browserKeyrings.entries()) {
+        for (const token of removedTokens) tokens.delete(token)
+        if (tokens.size === 0) browserKeyrings.delete(keyringId)
+      }
+    }
+  }
+
+  const getBrowserKeyringState = (request: IncomingMessage): {
+    readonly keyringId: string | undefined
+    readonly tokens: string[]
+  } => {
+    const cookies = parseCookies(request.headers.cookie)
+    const rawKeyringId = cookies.get(AUTH_KEYRING_COOKIE_NAME) ?? ''
+    const keyringId = rawKeyringId && browserKeyrings.has(rawKeyringId) ? rawKeyringId : undefined
+    const seen = new Set<string>()
+    const tokens: string[] = []
+    if (keyringId) {
+      const set = browserKeyrings.get(keyringId)!
+      for (const token of [...set]) {
+        const grant = getValidAuthGrant(token)
+        if (!grant || isGuestPrincipal(grant.principal)) {
+          set.delete(token)
+          continue
+        }
+        if (!seen.has(token)) {
+          seen.add(token)
+          tokens.push(token)
+        }
+      }
+    }
+    const activeToken = cookies.get(AUTH_SESSION_COOKIE_NAME) ?? ''
+    if (activeToken && !seen.has(activeToken)) {
+      const grant = getValidAuthGrant(activeToken)
+      if (grant && !isGuestPrincipal(grant.principal)) {
+        seen.add(activeToken)
+        tokens.push(activeToken)
+      }
+    }
+    return { keyringId, tokens }
+  }
+
+  const addGrantToBrowserKeyring = (request: IncomingMessage, grantToken: string, accountId: string): string => {
+    const state = getBrowserKeyringState(request)
+    const keyringId = state.keyringId ?? randomBytes(32).toString('hex')
+    let set = browserKeyrings.get(keyringId)
+    if (!set) {
+      set = new Set<string>()
+      browserKeyrings.set(keyringId, set)
+    }
+    for (const existingToken of state.tokens) {
+      const existingGrant = getValidAuthGrant(existingToken)
+      if (!existingGrant || isGuestPrincipal(existingGrant.principal)) continue
+      if (existingGrant.principal.accountId === accountId) {
+        set.delete(existingToken)
+      } else {
+        set.add(existingToken)
+      }
+    }
+    set.add(grantToken)
+    return keyringId
+  }
+
+  const listBrowserAccounts = async (
+    request: IncomingMessage,
+    activeAccountId: string,
+  ): Promise<readonly BrowserSignedInAccountSummary[]> => {
+    const { tokens } = getBrowserKeyringState(request)
+    const byAccount = new Map<string, BrowserSignedInAccountSummary>()
+    for (const token of tokens) {
+      const grant = getValidAuthGrant(token)
+      if (!grant || isGuestPrincipal(grant.principal) || grant.principal.accountId === 'local-owner') continue
+      const accountId = grant.principal.accountId
+      const stored = accountStore ? await accountStore.getAccount(accountId) : undefined
+      if (accountStore && (!stored || stored.status !== 'active')) continue
+      const identity = stored?.identities.find(id => !grant.providerId || id.providerId === grant.providerId)
+        ?? stored?.identities[0]
+      const providerId = grant.providerId ?? identity?.providerId ?? 'external'
+      const provider = registry.get(providerId)
+      const displayName = stored?.displayName ?? grant.principal.displayName ?? accountId
+      const avatarUrl = stored?.avatarUrl ?? grant.principal.avatarUrl
+      const role = stored?.role ?? grant.principal.role
+      const subject = grant.subject ?? identity?.subject ?? accountId
+      byAccount.set(accountId, {
+        accountId,
+        displayName,
+        ...(avatarUrl ? { avatarUrl } : {}),
+        role,
+        providerId,
+        providerLabel: provider?.label ?? providerId,
+        ...(provider?.labelEn ? { providerLabelEn: provider.labelEn } : {}),
+        ...(provider?.icon ? { providerIcon: provider.icon } : {}),
+        subject,
+        active: accountId === activeAccountId,
+      })
+    }
+    return [...byAccount.values()]
+  }
+
+  const switchBrowserAccount = async (
+    request: IncomingMessage,
+    targetAccountId: string,
+  ): Promise<
+    | { readonly ok: true; readonly grantToken: string; readonly keyringId: string; readonly accountId: string }
+    | { readonly ok: false; readonly error: 'ACCOUNT_NOT_SIGNED_IN' | 'ACCOUNT_UNAVAILABLE' }
+  > => {
+    const state = getBrowserKeyringState(request)
+    let matchedToken: string | undefined
+    let matchedGrant: AuthSessionGrant | undefined
+    for (const token of state.tokens) {
+      const grant = getValidAuthGrant(token)
+      if (grant && !isGuestPrincipal(grant.principal) && grant.principal.accountId === targetAccountId) {
+        matchedToken = token
+        matchedGrant = grant
+      }
+    }
+    if (!matchedToken || !matchedGrant) {
+      return { ok: false, error: 'ACCOUNT_NOT_SIGNED_IN' }
+    }
+    if (accountStore) {
+      const stored = await accountStore.getAccount(targetAccountId)
+      if (!stored || stored.status !== 'active') {
+        authGrants.delete(matchedToken)
+        if (state.keyringId) browserKeyrings.get(state.keyringId)?.delete(matchedToken)
+        return { ok: false, error: 'ACCOUNT_UNAVAILABLE' }
+      }
+      matchedGrant.principal = stored.role === 'admin'
+        ? {
+          kind: 'owner',
+          accountId: stored.accountId,
+          role: 'admin',
+          displayName: stored.displayName,
+          ...(stored.avatarUrl ? { avatarUrl: stored.avatarUrl } : {}),
+        }
+        : {
+          kind: 'member',
+          accountId: stored.accountId,
+          role: stored.role,
+          displayName: stored.displayName,
+          ...(stored.avatarUrl ? { avatarUrl: stored.avatarUrl } : {}),
+        }
+    }
+    matchedGrant.deadline = Math.max(matchedGrant.deadline, Date.now() + computeGrantLifetimeMs(matchedGrant.principal))
+    const keyringId = addGrantToBrowserKeyring(request, matchedToken, targetAccountId)
+    return { ok: true, grantToken: matchedToken, keyringId, accountId: targetAccountId }
+  }
+
+  const revokeBrowserGrants = async (
+    request: IncomingMessage,
+    opts: { readonly activeAccountId: string; readonly accountId?: string; readonly all?: boolean },
+  ): Promise<{
+    readonly loggedOutActive: boolean
+    readonly nextGrantToken?: string
+    readonly nextAccountId: string | null
+    readonly keyringId?: string
+    readonly remainingCount: number
+  }> => {
+    const state = getBrowserKeyringState(request)
+    if (opts.all) {
+      for (const token of state.tokens) {
+        authGrants.delete(token)
+        await options.retireSessionsByAuthGrant?.(token)
+      }
+      if (state.keyringId) browserKeyrings.delete(state.keyringId)
+      return { loggedOutActive: true, nextAccountId: null, remainingCount: 0 }
+    }
+
+    const targetAccountId = opts.accountId ?? opts.activeAccountId
+    const loggedOutActive = targetAccountId === opts.activeAccountId
+    const revokedTokens: string[] = []
+    const remainingTokens: string[] = []
+    for (const token of state.tokens) {
+      const grant = getValidAuthGrant(token)
+      if (!grant || isGuestPrincipal(grant.principal)) continue
+      if (grant.principal.accountId === targetAccountId) {
+        revokedTokens.push(token)
+      } else {
+        remainingTokens.push(token)
+      }
+    }
+    for (const token of revokedTokens) {
+      authGrants.delete(token)
+      if (state.keyringId) browserKeyrings.get(state.keyringId)?.delete(token)
+      await options.retireSessionsByAuthGrant?.(token)
+    }
+    if (state.keyringId && remainingTokens.length === 0) {
+      browserKeyrings.delete(state.keyringId)
+    }
+    let nextGrantToken: string | undefined
+    let nextAccountId: string | null = null
+    if (loggedOutActive) {
+      for (const candidate of remainingTokens) {
+        const grant = getValidAuthGrant(candidate)
+        if (!grant || isGuestPrincipal(grant.principal)) continue
+        if (accountStore) {
+          const stored = await accountStore.getAccount(grant.principal.accountId)
+          if (!stored || stored.status !== 'active') continue
+        }
+        nextGrantToken = candidate
+        nextAccountId = grant.principal.accountId
+        break
+      }
+    } else {
+      nextAccountId = opts.activeAccountId
+    }
+    return {
+      loggedOutActive,
+      ...(nextGrantToken ? { nextGrantToken } : {}),
+      nextAccountId,
+      ...(state.keyringId && remainingTokens.length > 0 ? { keyringId: state.keyringId } : {}),
+      remainingCount: remainingTokens.length,
     }
   }
 
@@ -170,9 +401,12 @@ export function createManagerWebAuthController(options: ManagerWebAuthController
     ...(options.authProviderFetch ? { authProviderFetch: options.authProviderFetch } : {}),
     ...(options.authProviderApiBaseUrl ? { authProviderApiBaseUrl: options.authProviderApiBaseUrl } : {}),
     ...(options.env ? { env: options.env } : {}),
-    mintAccountSession: async (principal: ManagerPrincipal) => {
+    mintAccountSession: async (
+      principal: ManagerPrincipal,
+      meta?: { readonly providerId?: string; readonly subject?: string },
+    ) => {
       const minted = await options.mintSessionWithPrincipal(principal)
-      registerAuthGrant(minted.token, principal)
+      registerAuthGrant(minted.token, principal, meta)
       return minted
     },
     evictAccountSessions: async (accountId: string) => {
@@ -180,6 +414,10 @@ export function createManagerWebAuthController(options: ManagerWebAuthController
       purgeAuthGrantsWhere(match)
       await options.retireSessionsWhere(match)
     },
+    addGrantToBrowserKeyring,
+    listBrowserAccounts,
+    switchBrowserAccount,
+    revokeBrowserGrants,
   })
 
   return {
@@ -190,6 +428,7 @@ export function createManagerWebAuthController(options: ManagerWebAuthController
     purgeAuthGrantsWhere,
     clearAuthGrants(): void {
       authGrants.clear()
+      browserKeyrings.clear()
     },
     extractSessionToken(request: IncomingMessage, pathname?: string): string {
       const bearer = request.headers.authorization?.startsWith('Bearer ')
@@ -293,6 +532,8 @@ export function createManagerWebAuthController(options: ManagerWebAuthController
       readonly requestOrigin: string
       readonly token: string
       readonly principal: ManagerPrincipal
+      readonly isLoopbackOwnerAllowed?: boolean
+      readonly isPublicListener?: boolean
     }): Promise<boolean> {
       if (
         await handleAuthenticatedShareRoutes({
@@ -310,6 +551,10 @@ export function createManagerWebAuthController(options: ManagerWebAuthController
           url: input.url,
           principal: input.principal,
           auth: authOptions(input.requestOrigin),
+          ...(input.isLoopbackOwnerAllowed !== undefined
+            ? { isLoopbackOwnerAllowed: input.isLoopbackOwnerAllowed }
+            : {}),
+          ...(input.isPublicListener !== undefined ? { isPublicListener: input.isPublicListener } : {}),
           retireCurrentSession: async () => {
             const grantToken = options.getSessionAuthGrant?.(input.token)
               ?? (authGrants.has(input.token) ? input.token : undefined)
@@ -317,6 +562,9 @@ export function createManagerWebAuthController(options: ManagerWebAuthController
               authGrants.delete(grantToken)
               await options.retireSessionsByAuthGrant?.(grantToken)
             }
+            await options.retireSession(input.token)
+          },
+          retireRendererSession: async () => {
             await options.retireSession(input.token)
           },
         })

@@ -9,6 +9,7 @@ import { sortManagerSettingsNavigationItems } from '../../manager-settings-navig
 import { managerCopy } from '../../ui-copy.js'
 import { type ManagerRoute, type ManagerRouter, primaryFor } from '../model/routes.js'
 import { projectAppRailItems, useManagerUiPreferences } from '../model/ui-preferences.js'
+import { AccountMenu } from './AccountMenu.js'
 import { StandaloneSettingsNavigation } from './StandaloneSettingsNavigation.js'
 import type { StandaloneMarketplaceFilters } from './StandaloneUtilityNavigation.js'
 
@@ -438,6 +439,17 @@ export function StandaloneNavigation({
             : null}
         </div>
         <div className="cxr-application-utilities">
+          <AccountMenu
+            compact={compact}
+            surface={surface}
+            zh={zh}
+            railExpanded={railExpanded}
+            onNavigateAccounts={() => {
+              setMobileOpen(false)
+              setOverflowOpen(false)
+              select({ kind: 'accounts' })
+            }}
+          />
           <button
             type="button"
             className="cxr-application-action"

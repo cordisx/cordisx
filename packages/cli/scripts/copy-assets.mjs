@@ -37,6 +37,7 @@ const preservedRendererStyles = [
   'renderer/manager/manager-collection.css',
   'renderer/manager/manager-compact-shell.css',
   'renderer/manager/manager-standalone.css',
+  'renderer/manager/manager-account-menu.css',
   'renderer/manager/manager-browse.css',
   'renderer/manager/manager-session-review.css',
   'renderer/manager/desktop-web-manager-modal.css',
