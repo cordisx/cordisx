@@ -25,6 +25,7 @@ const preservedRendererStyles = [
   'renderer/manager/manager-navigation.css',
   'renderer/manager/manager-content.css',
   'renderer/manager/manager-chat-execution.css',
+  'renderer/manager/manager-accounts.css',
   'renderer/manager/manager-record-summary.css',
   'renderer/manager/manager-catalog.css',
   'renderer/manager/manager-details.css',
