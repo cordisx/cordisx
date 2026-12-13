@@ -773,7 +773,7 @@ export function startStandaloneManager(input: {
       if (typeof composition?.startStandaloneManagerComposition !== 'function' || !await isSessionCurrent() || closed) {
         throw new Error('manager-owner-unavailable')
       }
-      if (composition.certifiedWebPublicKey) {
+      if (composition.certifiedWebPublicKey && browser.crypto?.subtle) {
         if (!opened.channels.includes('certified-trust')) throw new Error('manager-certification-unavailable')
         certifiedVerifier = await createCertifiedWebVerifier({
           crypto: browser.crypto,
