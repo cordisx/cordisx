@@ -13,7 +13,7 @@ import {
   type ManagerPrincipal,
   toSessionPrincipalV1,
 } from './manager-auth-principal.js'
-import type { FeishuFetch } from './manager-feishu-oauth.js'
+import type { AuthProviderRegistry } from './manager-auth-providers.js'
 import { createManagerWebAuthController } from './manager-web-auth-controller.js'
 import { handleManagerWebServiceRoutes } from './manager-web-service-routes.js'
 import type { ManagerOwner } from './manager-owner.js'
@@ -109,10 +109,12 @@ export async function startManagerWeb(owner: ManagerOwner, options: {
   readonly authorizeStreamSubscription?: ManagerWebStreamAuthorizer
   /** Optional deployer-configured LAN/public Web listener (never permits direct loopback auth). */
   readonly webAccess?: HomeConfigWebAccess
-  /** Optional Feishu OAuth HTTP fetch seam for tests. */
-  readonly feishuFetch?: FeishuFetch
-  /** Optional Feishu API base URL override for tests. */
-  readonly feishuApiBaseUrl?: string
+  /** Optional pluggable auth provider registry (defaults to Host global registry). */
+  readonly authProviderRegistry?: AuthProviderRegistry
+  /** Optional HTTP fetch seam for auth providers in tests. */
+  readonly authProviderFetch?: (input: string, init?: RequestInit) => Promise<Response>
+  /** Optional API base URL override for auth providers in tests. */
+  readonly authProviderApiBaseUrl?: string
   /** Optional environment override for reading auth secrets/config. */
   readonly env?: NodeJS.ProcessEnv
 } = {}) {
@@ -304,8 +306,9 @@ export async function startManagerWeb(owner: ManagerOwner, options: {
     profileId: owner.profileId,
     ...(options.webAccess ? { webAccess: options.webAccess } : {}),
     getPublicOrigin: () => publicOrigin ?? options.webAccess?.publicOrigin ?? publicListenerOrigin,
-    ...(options.feishuFetch ? { feishuFetch: options.feishuFetch } : {}),
-    ...(options.feishuApiBaseUrl ? { feishuApiBaseUrl: options.feishuApiBaseUrl } : {}),
+    ...(options.authProviderRegistry ? { authProviderRegistry: options.authProviderRegistry } : {}),
+    ...(options.authProviderFetch ? { authProviderFetch: options.authProviderFetch } : {}),
+    ...(options.authProviderApiBaseUrl ? { authProviderApiBaseUrl: options.authProviderApiBaseUrl } : {}),
     ...(options.env ? { env: options.env } : {}),
     htmlUrls: resolveManagerWebAssetUrls({
       assetsRoot: assets,
@@ -915,12 +918,8 @@ export async function startManagerWeb(owner: ManagerOwner, options: {
   const server = createServer((request, response) => {
     void handleHttpRequest(request, response, false)
   })
-  const getPrincipalBySessionId = (browserSessionId: string): ManagerPrincipal | undefined => {
-    for (const s of sessions.values()) {
-      if (s.id === browserSessionId) return s.principal
-    }
-    return undefined
-  }
+  const getPrincipalBySessionId = (id: string): ManagerPrincipal | undefined =>
+    [...sessions.values()].find(s => s.id === id)?.principal
   const principalStreamAuthorizer = authController.wrapStreamAuthorizer(getPrincipalBySessionId)
   if (options.onUnavailable) server.on('error', options.onUnavailable)
   if (options.realtimeHub) {

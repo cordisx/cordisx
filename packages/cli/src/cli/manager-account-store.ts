@@ -5,11 +5,13 @@ import path from 'node:path'
 export type AccountRole = 'admin' | 'member' | 'viewer'
 export type AccountStatus = 'active' | 'pending' | 'disabled'
 
-export interface AccountFeishuIdentity {
-  readonly openId: string
-  readonly unionId?: string
-  readonly tenantKey?: string
-  readonly appId: string
+/** Provider-agnostic external identity linked to a Host account. */
+export interface AccountExternalIdentity {
+  readonly providerId: string
+  readonly subject: string
+  readonly displayName?: string
+  readonly avatarUrl?: string
+  readonly meta?: Readonly<Record<string, string>>
 }
 
 export interface ManagerAccountRecord {
@@ -18,7 +20,7 @@ export interface ManagerAccountRecord {
   readonly status: AccountStatus
   readonly displayName: string
   readonly avatarUrl?: string
-  readonly feishu?: AccountFeishuIdentity
+  readonly identities: readonly AccountExternalIdentity[]
   readonly createdAt: string
   readonly lastLoginAt?: string
 }
@@ -29,35 +31,42 @@ interface AccountStoreDocument {
 }
 
 const ACCOUNT_ID_PATTERN = /^[A-Za-z0-9_-]{8,64}$/u
+const PROVIDER_ID_PATTERN = /^[a-z0-9][a-z0-9._-]{0,63}$/u
 const VALID_ROLES = new Set<AccountRole>(['admin', 'member', 'viewer'])
 const VALID_STATUSES = new Set<AccountStatus>(['active', 'pending', 'disabled'])
 
-function isValidAccountRecord(value: unknown): value is ManagerAccountRecord {
+function isValidIdentity(value: unknown): value is AccountExternalIdentity {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return false
-  const record = value as Record<string, unknown>
+  const identity = value as Record<string, unknown>
   if (
-    typeof record.accountId !== 'string' || !ACCOUNT_ID_PATTERN.test(record.accountId)
-    || !VALID_ROLES.has(record.role as AccountRole)
-    || !VALID_STATUSES.has(record.status as AccountStatus)
-    || typeof record.displayName !== 'string' || record.displayName.length === 0
-    || (record.avatarUrl !== undefined && typeof record.avatarUrl !== 'string')
-    || typeof record.createdAt !== 'string'
-    || (record.lastLoginAt !== undefined && typeof record.lastLoginAt !== 'string')
+    typeof identity.providerId !== 'string' || !PROVIDER_ID_PATTERN.test(identity.providerId)
+    || typeof identity.subject !== 'string' || identity.subject.length === 0 || identity.subject.length > 256
+    || (identity.displayName !== undefined && typeof identity.displayName !== 'string')
+    || (identity.avatarUrl !== undefined && typeof identity.avatarUrl !== 'string')
   ) return false
-  if (record.feishu !== undefined) {
-    if (!record.feishu || typeof record.feishu !== 'object' || Array.isArray(record.feishu)) return false
-    const feishu = record.feishu as Record<string, unknown>
-    if (
-      typeof feishu.openId !== 'string' || feishu.openId.length === 0
-      || typeof feishu.appId !== 'string' || feishu.appId.length === 0
-      || (feishu.unionId !== undefined && typeof feishu.unionId !== 'string')
-      || (feishu.tenantKey !== undefined && typeof feishu.tenantKey !== 'string')
-    ) return false
+  if (identity.meta !== undefined) {
+    if (!identity.meta || typeof identity.meta !== 'object' || Array.isArray(identity.meta)) return false
+    for (const [k, v] of Object.entries(identity.meta as Record<string, unknown>)) {
+      if (typeof k !== 'string' || typeof v !== 'string') return false
+    }
   }
   return true
 }
 
-/** Atomic 0600 JSON store for Host Web accounts (`<CORDISX_HOME>/accounts.json`). */
+function isValidAccountRecord(value: unknown): value is ManagerAccountRecord {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return false
+  const record = value as Record<string, unknown>
+  return typeof record.accountId === 'string' && ACCOUNT_ID_PATTERN.test(record.accountId)
+    && VALID_ROLES.has(record.role as AccountRole)
+    && VALID_STATUSES.has(record.status as AccountStatus)
+    && typeof record.displayName === 'string' && record.displayName.length > 0
+    && (record.avatarUrl === undefined || typeof record.avatarUrl === 'string')
+    && Array.isArray(record.identities) && record.identities.every(isValidIdentity)
+    && typeof record.createdAt === 'string'
+    && (record.lastLoginAt === undefined || typeof record.lastLoginAt === 'string')
+}
+
+/** Provider-agnostic atomic 0600 JSON store for Host Web accounts (`<CORDISX_HOME>/accounts.json`). */
 export class ManagerAccountStore {
   readonly filePath: string
   private writeQueue: Promise<void> = Promise.resolve()
@@ -112,46 +121,54 @@ export class ManagerAccountStore {
     return accounts.find(account => account.accountId === accountId)
   }
 
-  async upsertFeishuLogin(input: {
-    readonly openId: string
-    readonly unionId?: string
-    readonly tenantKey?: string
-    readonly appId: string
+  async findByIdentity(providerId: string, subject: string): Promise<ManagerAccountRecord | undefined> {
+    if (!PROVIDER_ID_PATTERN.test(providerId) || !subject) return undefined
+    const accounts = await this.readAll()
+    return accounts.find(account =>
+      account.identities.some(identity => identity.providerId === providerId && identity.subject === subject)
+    )
+  }
+
+  async upsertExternalLogin(input: {
+    readonly providerId: string
+    readonly subject: string
     readonly displayName: string
     readonly avatarUrl?: string
-    readonly autoApproveAdminOpenIds?: readonly string[]
-    readonly bootstrapFirstFeishuAdmin?: boolean
+    readonly meta?: Readonly<Record<string, string>>
+    readonly autoApproveAdminSubjects?: readonly string[]
+    readonly bootstrapFirstAdmin?: boolean
     readonly allowSelfRegistration?: boolean
-  }): Promise<
-    { readonly account: ManagerAccountRecord; readonly created: boolean; readonly rejected?: 'registration-disabled' }
-  > {
+  }): Promise<{
+    readonly account: ManagerAccountRecord
+    readonly created: boolean
+    readonly rejected?: 'registration-disabled'
+  }> {
     return await this.serialized(async () => {
       const accounts = await this.readAll()
       const nowIso = new Date().toISOString()
       const existingIndex = accounts.findIndex(account =>
-        account.feishu?.openId === input.openId
-        && (account.feishu.appId === input.appId || (input.unionId && account.feishu.unionId === input.unionId))
+        account.identities.some(identity =>
+          identity.providerId === input.providerId && identity.subject === input.subject
+        )
       )
+      const nextIdentity: AccountExternalIdentity = {
+        providerId: input.providerId,
+        subject: input.subject,
+        ...(input.displayName.trim() ? { displayName: input.displayName.trim() } : {}),
+        ...(input.avatarUrl ? { avatarUrl: input.avatarUrl } : {}),
+        ...(input.meta && Object.keys(input.meta).length > 0 ? { meta: { ...input.meta } } : {}),
+      }
+
       if (existingIndex >= 0) {
         const existing = accounts[existingIndex]!
+        const updatedIdentities = existing.identities.map(identity =>
+          identity.providerId === input.providerId && identity.subject === input.subject ? nextIdentity : identity
+        )
         const updated: ManagerAccountRecord = {
           ...existing,
           displayName: input.displayName.trim() || existing.displayName,
           ...(input.avatarUrl !== undefined ? { avatarUrl: input.avatarUrl } : {}),
-          feishu: {
-            openId: input.openId,
-            appId: input.appId,
-            ...(input.unionId
-              ? { unionId: input.unionId }
-              : existing.feishu?.unionId
-              ? { unionId: existing.feishu.unionId }
-              : {}),
-            ...(input.tenantKey
-              ? { tenantKey: input.tenantKey }
-              : existing.feishu?.tenantKey
-              ? { tenantKey: existing.feishu.tenantKey }
-              : {}),
-          },
+          identities: updatedIdentities,
           ...(existing.status === 'active' ? { lastLoginAt: nowIso } : {}),
         }
         const next = [...accounts]
@@ -160,8 +177,8 @@ export class ManagerAccountStore {
         return { account: updated, created: false }
       }
 
-      const isAllowlistedAdmin = input.autoApproveAdminOpenIds?.includes(input.openId) === true
-      const isBootstrapAdmin = accounts.length === 0 && input.bootstrapFirstFeishuAdmin === true
+      const isAllowlistedAdmin = input.autoApproveAdminSubjects?.includes(input.subject) === true
+      const isBootstrapAdmin = accounts.length === 0 && input.bootstrapFirstAdmin === true
       const shouldGrantAdmin = isAllowlistedAdmin || isBootstrapAdmin
 
       if (!shouldGrantAdmin && input.allowSelfRegistration === false) {
@@ -170,7 +187,8 @@ export class ManagerAccountStore {
             accountId: 'rejected',
             role: 'viewer',
             status: 'disabled',
-            displayName: input.displayName.trim() || 'Feishu User',
+            displayName: input.displayName.trim() || input.subject,
+            identities: [],
             createdAt: nowIso,
           },
           created: false,
@@ -182,14 +200,9 @@ export class ManagerAccountStore {
         accountId: `acc_${randomBytes(12).toString('base64url')}`,
         role: shouldGrantAdmin ? 'admin' : 'viewer',
         status: shouldGrantAdmin ? 'active' : 'pending',
-        displayName: input.displayName.trim() || 'Feishu User',
+        displayName: input.displayName.trim() || input.subject,
         ...(input.avatarUrl ? { avatarUrl: input.avatarUrl } : {}),
-        feishu: {
-          openId: input.openId,
-          appId: input.appId,
-          ...(input.unionId ? { unionId: input.unionId } : {}),
-          ...(input.tenantKey ? { tenantKey: input.tenantKey } : {}),
-        },
+        identities: [nextIdentity],
         createdAt: nowIso,
         ...(shouldGrantAdmin ? { lastLoginAt: nowIso } : {}),
       }

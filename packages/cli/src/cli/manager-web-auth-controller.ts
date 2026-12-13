@@ -13,7 +13,8 @@ import {
   type ManagerPrincipal,
   toSessionPrincipalV1,
 } from './manager-auth-principal.js'
-import type { FeishuFetch } from './manager-feishu-oauth.js'
+import { createFeishuAuthProvider } from './auth-providers/feishu-auth-provider.js'
+import { type AuthProviderRegistry, defaultAuthProviderRegistry } from './manager-auth-providers.js'
 import { ManagerShareStore, type ShareRecordPublic } from './manager-share-store.js'
 import {
   AUTH_SESSION_COOKIE_NAME,
@@ -36,8 +37,9 @@ export interface ManagerWebAuthControllerOptions {
   readonly profileId: string
   readonly webAccess?: HomeConfigWebAccess
   readonly getPublicOrigin: () => string | undefined
-  readonly feishuFetch?: FeishuFetch
-  readonly feishuApiBaseUrl?: string
+  readonly authProviderRegistry?: AuthProviderRegistry
+  readonly authProviderFetch?: (input: string, init?: RequestInit) => Promise<Response>
+  readonly authProviderApiBaseUrl?: string
   readonly env?: NodeJS.ProcessEnv
   readonly htmlUrls: readonly URL[]
   readonly mintSessionWithPrincipal: (principal: ManagerPrincipal) => Promise<{ readonly token: string }>
@@ -49,6 +51,10 @@ export interface ManagerWebAuthControllerOptions {
 export function createManagerWebAuthController(options: ManagerWebAuthControllerOptions) {
   const shareStore = options.homeDir ? new ManagerShareStore(options.homeDir) : undefined
   const accountStore = options.homeDir ? new ManagerAccountStore(options.homeDir) : undefined
+  const registry = options.authProviderRegistry ?? defaultAuthProviderRegistry
+  if (!options.authProviderRegistry && !registry.get('feishu')) {
+    registry.register(createFeishuAuthProvider())
+  }
 
   const resolvePublicOrigin = (): string | undefined => options.webAccess?.publicOrigin ?? options.getPublicOrigin()
 
@@ -109,10 +115,11 @@ export function createManagerWebAuthController(options: ManagerWebAuthController
     homeDir: options.homeDir,
     profileId: options.profileId,
     accountStore,
+    authProviderRegistry: registry,
     getPublicOrigin: resolvePublicOrigin,
     requestOrigin,
-    ...(options.feishuFetch ? { feishuFetch: options.feishuFetch } : {}),
-    ...(options.feishuApiBaseUrl ? { feishuApiBaseUrl: options.feishuApiBaseUrl } : {}),
+    ...(options.authProviderFetch ? { authProviderFetch: options.authProviderFetch } : {}),
+    ...(options.authProviderApiBaseUrl ? { authProviderApiBaseUrl: options.authProviderApiBaseUrl } : {}),
     ...(options.env ? { env: options.env } : {}),
     mintAccountSession: options.mintSessionWithPrincipal,
     evictAccountSessions: async (accountId: string) => {

@@ -1,16 +1,28 @@
 import { useCallback, useEffect, useState } from 'react'
 import { Button, Switch } from 'tdesign-react'
-import type { HomeConfigFeishuAuth, HomeConfigWebAccess } from '../../../config/home-config-web-auth.js'
+import type { HomeConfigAuthProviderConfig, HomeConfigWebAccess } from '../../../config/home-config-web-auth.js'
 import type { AccountRole, ManagerAccountRecord } from '../../../cli/manager-account-store.js'
+import type { AuthProviderConfigFieldDescriptor, AuthProviderKind } from '../../../cli/manager-auth-providers.js'
 import type { ShareRecordPublic } from '../../../cli/manager-share-store.js'
 import type { NotificationCenter } from '../../notifications/model.js'
 
+interface AuthProviderSettingsItem {
+  readonly id: string
+  readonly label: string
+  readonly labelEn?: string
+  readonly kind: AuthProviderKind
+  readonly enabled: boolean
+  readonly configured: boolean
+  readonly callbackUrl?: string
+  readonly summary?: string
+  readonly summaryEn?: string
+  readonly fields?: readonly AuthProviderConfigFieldDescriptor[]
+  readonly config: HomeConfigAuthProviderConfig
+}
+
 interface AuthSettingsPayload {
   readonly webAccess: HomeConfigWebAccess
-  readonly feishu: HomeConfigFeishuAuth
-  readonly callbackUrl: string
-  readonly channelFeishuAvailable: boolean
-  readonly channelFeishuAppId: string | null
+  readonly providers: readonly AuthProviderSettingsItem[]
 }
 
 function formatExpiry(expiresAt: string | null, zh: boolean): string {
@@ -23,7 +35,7 @@ function formatExpiry(expiresAt: string | null, zh: boolean): string {
   return zh ? `剩余 ${days} 天` : `${days}d left`
 }
 
-/** Owner management page for LAN/public web access, Feishu OAuth, accounts, and anonymous shares. */
+/** Provider-agnostic owner page for LAN/public web access, pluggable login providers, accounts, and shares. */
 export function AccountsPage(
   { locale, notifications }: {
     readonly locale: string
@@ -33,20 +45,14 @@ export function AccountsPage(
   const zh = locale.toLowerCase().startsWith('zh')
   const [loading, setLoading] = useState(true)
   const [saving, setSaving] = useState(false)
-  const [copiedCallback, setCopiedCallback] = useState(false)
+  const [copiedProviderId, setCopiedProviderId] = useState<string | null>(null)
   const [webAccess, setWebAccess] = useState<HomeConfigWebAccess>({
     enabled: false,
     bindHost: '0.0.0.0',
     port: 19646,
   })
-  const [feishu, setFeishu] = useState<HomeConfigFeishuAuth>({
-    enabled: false,
-    useChannelFeishuApp: true,
-    allowSelfRegistration: true,
-    bootstrapFirstFeishuAdmin: false,
-  })
-  const [callbackUrl, setCallbackUrl] = useState('')
-  const [channelFeishuAppId, setChannelFeishuAppId] = useState<string | null>(null)
+  const [providers, setProviders] = useState<readonly AuthProviderSettingsItem[]>([])
+  const [providerDrafts, setProviderDrafts] = useState<Record<string, Record<string, unknown>>>({})
   const [accounts, setAccounts] = useState<readonly ManagerAccountRecord[]>([])
   const [shares, setShares] = useState<readonly ShareRecordPublic[]>([])
 
@@ -72,9 +78,13 @@ export function AccountsPage(
       if (settingsRes.ok) {
         const data = await settingsRes.json() as AuthSettingsPayload
         setWebAccess(data.webAccess ?? { enabled: false, bindHost: '0.0.0.0', port: 19646 })
-        setFeishu(data.feishu ?? { enabled: false, useChannelFeishuApp: true, allowSelfRegistration: true })
-        setCallbackUrl(data.callbackUrl ?? '')
-        setChannelFeishuAppId(data.channelFeishuAppId ?? null)
+        const list = data.providers ?? []
+        setProviders(list)
+        const drafts: Record<string, Record<string, unknown>> = {}
+        for (const provider of list) {
+          drafts[provider.id] = { ...provider.config, enabled: provider.enabled }
+        }
+        setProviderDrafts(drafts)
       }
       if (accountsRes.ok) {
         const data = await accountsRes.json() as { accounts: ManagerAccountRecord[] }
@@ -93,6 +103,16 @@ export function AccountsPage(
     void loadAll()
   }, [loadAll])
 
+  const updateProviderField = (providerId: string, key: string, value: unknown) => {
+    setProviderDrafts(prev => ({
+      ...prev,
+      [providerId]: {
+        ...(prev[providerId] ?? {}),
+        [key]: value,
+      },
+    }))
+  }
+
   const saveSettings = async () => {
     setSaving(true)
     try {
@@ -107,14 +127,7 @@ export function AccountsPage(
             ...(typeof webAccess.port === 'number' && Number.isInteger(webAccess.port) ? { port: webAccess.port } : {}),
             ...(webAccess.publicOrigin?.trim() ? { publicOrigin: webAccess.publicOrigin.trim() } : {}),
           },
-          feishu: {
-            enabled: Boolean(feishu.enabled),
-            useChannelFeishuApp: feishu.useChannelFeishuApp !== false,
-            ...(feishu.appId?.trim() ? { appId: feishu.appId.trim() } : {}),
-            ...(feishu.appSecretEnv?.trim() ? { appSecretEnv: feishu.appSecretEnv.trim() } : {}),
-            allowSelfRegistration: feishu.allowSelfRegistration !== false,
-            bootstrapFirstFeishuAdmin: Boolean(feishu.bootstrapFirstFeishuAdmin),
-          },
+          providers: providerDrafts,
         }),
       })
       if (!res.ok) {
@@ -122,20 +135,19 @@ export function AccountsPage(
         notify('error', err.message ?? (zh ? '保存失败，请检查配置格式。' : 'Failed to save settings.'))
         return
       }
-      const saved = await res.json() as { callbackUrl?: string }
-      if (saved.callbackUrl) setCallbackUrl(saved.callbackUrl)
+      const saved = await res.json() as AuthSettingsPayload
+      if (Array.isArray(saved.providers)) setProviders(saved.providers)
       notify('success', zh ? '访问与登录配置已保存。' : 'Access and login settings saved.')
     } finally {
       setSaving(false)
     }
   }
 
-  const copyCallback = async () => {
-    if (!callbackUrl) return
+  const copyCallback = async (providerId: string, callbackUrl: string) => {
     try {
       await navigator.clipboard.writeText(callbackUrl)
-      setCopiedCallback(true)
-      setTimeout(() => setCopiedCallback(false), 1800)
+      setCopiedProviderId(providerId)
+      setTimeout(() => setCopiedProviderId(prev => prev === providerId ? null : prev), 1800)
     } catch {
       notify('error', zh ? '复制失败，请手动复制。' : 'Copy failed.')
     }
@@ -193,7 +205,7 @@ export function AccountsPage(
             <h2 className="cxacc-section-title">{zh ? '对外访问 / 分享入口' : 'Public / LAN Web Access'}</h2>
             <p className="cxacc-section-desc">
               {zh
-                ? '配置局域网或反向代理对外访问地址；非本机回环请求始终要求飞书登录或有效分享链接。'
+                ? '配置局域网或反向代理对外访问地址；非本机回环请求始终要求已启用的账号登录或有效分享链接。'
                 : 'Configure LAN or reverse-proxy access. Non-loopback clients must authenticate or redeem a share link.'}
             </p>
           </div>
@@ -240,72 +252,117 @@ export function AccountsPage(
         </div>
       </section>
 
-      <section className="cxacc-section" data-accounts-section="feishu-oauth">
+      <section className="cxacc-section" data-accounts-section="auth-providers">
         <header className="cxacc-section-header">
           <div>
-            <h2 className="cxacc-section-title">{zh ? '飞书 OAuth 登录 / 注册' : 'Feishu OAuth Login'}</h2>
+            <h2 className="cxacc-section-title">{zh ? '可扩展登录方式' : 'Pluggable Login Providers'}</h2>
             <p className="cxacc-section-desc">
               {zh
-                ? '启用后，外部访客可通过飞书扫码或授权登录，新用户默认进入待审批状态。'
-                : 'Allow users to sign in with Feishu. New visitors require admin approval by default.'}
+                ? '按需启用已注册的认证插件；外部新用户默认进入待审批状态，不会自动授予管理员权限。'
+                : 'Enable registered auth providers on demand. New visitors default to pending approval.'}
             </p>
           </div>
-          <Switch
-            value={Boolean(feishu.enabled)}
-            onChange={checked => setFeishu(prev => ({ ...prev, enabled: Boolean(checked) }))}
-          />
         </header>
-        <div className="cxacc-toggle-row">
-          <div className="cxacc-toggle-copy">
-            <span className="cxacc-label">{zh ? '使用现有飞书机器人应用' : 'Use existing Feishu channel app'}</span>
-            <span className="cxacc-section-desc">
-              {channelFeishuAppId
-                ? (zh
-                  ? `已检测到应用 ${channelFeishuAppId}（密钥仅在服务端读取）`
-                  : `Detected app ${channelFeishuAppId}`)
-                : (zh ? '未检测到渠道飞书应用，可手动填写 App ID 与密钥环境变量。' : 'No channel Feishu app detected.')}
-            </span>
-          </div>
-          <Switch
-            value={feishu.useChannelFeishuApp !== false}
-            onChange={checked => setFeishu(prev => ({ ...prev, useChannelFeishuApp: Boolean(checked) }))}
-          />
-        </div>
-        {feishu.useChannelFeishuApp === false
-          ? (
-            <div className="cxacc-grid">
-              <label className="cxacc-field">
-                <span className="cxacc-label">Feishu App ID</span>
-                <input
-                  className="cxacc-input"
-                  value={feishu.appId ?? ''}
-                  placeholder="cli_xxxxxxxx"
-                  onChange={event => setFeishu(prev => ({ ...prev, appId: event.target.value }))}
-                />
-              </label>
-              <label className="cxacc-field">
-                <span className="cxacc-label">{zh ? 'App Secret 环境变量名' : 'App Secret env var'}</span>
-                <input
-                  className="cxacc-input"
-                  value={feishu.appSecretEnv ?? ''}
-                  placeholder="FEISHU_OAUTH_APP_SECRET"
-                  onChange={event => setFeishu(prev => ({ ...prev, appSecretEnv: event.target.value }))}
-                />
-              </label>
+        {providers.length === 0
+          ? <div className="cxacc-empty">{zh ? '当前未注册任何外部登录插件。' : 'No auth providers registered.'}</div>
+          : (
+            <div className="cxacc-list">
+              {providers.map(provider => {
+                const draft = providerDrafts[provider.id] ?? {}
+                const enabled = Boolean(draft.enabled)
+                return (
+                  <div key={provider.id} className="cxacc-row" data-auth-provider-card={provider.id}>
+                    <div className="cxacc-row-main">
+                      <div className="cxacc-row-title">
+                        <span>{zh ? provider.label : (provider.labelEn ?? provider.label)}</span>
+                        <span className="cxacc-badge cxacc-badge-live">{provider.kind.toUpperCase()}</span>
+                        <span
+                          className={`cxacc-badge ${
+                            provider.configured ? 'cxacc-badge-active' : 'cxacc-badge-pending'
+                          }`}
+                        >
+                          {provider.configured ? (zh ? '已就绪' : 'Ready') : (zh ? '待配置' : 'Needs config')}
+                        </span>
+                      </div>
+                      {(zh ? provider.summary : (provider.summaryEn ?? provider.summary))
+                        ? (
+                          <p className="cxacc-section-desc">
+                            {zh ? provider.summary : (provider.summaryEn ?? provider.summary)}
+                          </p>
+                        )
+                        : null}
+                      {provider.callbackUrl
+                        ? (
+                          <div className="cxacc-callback-box">
+                            <code className="cxacc-callback-url" data-auth-callback-url={provider.id}>
+                              {provider.callbackUrl}
+                            </code>
+                            <Button
+                              size="small"
+                              variant="outline"
+                              onClick={() => void copyCallback(provider.id, provider.callbackUrl!)}
+                            >
+                              {copiedProviderId === provider.id ? (zh ? '已复制' : 'Copied') : (zh ? '复制' : 'Copy')}
+                            </Button>
+                          </div>
+                        )
+                        : null}
+                      {enabled && provider.fields && provider.fields.length > 0
+                        ? (
+                          <div className="cxacc-grid">
+                            {provider.fields.map(field =>
+                              field.type === 'boolean'
+                                ? (
+                                  <div key={field.key} className="cxacc-toggle-row cxacc-field-full">
+                                    <div className="cxacc-toggle-copy">
+                                      <span className="cxacc-label">
+                                        {zh ? field.label : (field.labelEn ?? field.label)}
+                                      </span>
+                                      {(zh ? field.description : (field.descriptionEn ?? field.description))
+                                        ? (
+                                          <span className="cxacc-section-desc">
+                                            {zh ? field.description : (field.descriptionEn ?? field.description)}
+                                          </span>
+                                        )
+                                        : null}
+                                    </div>
+                                    <Switch
+                                      value={draft[field.key] !== false}
+                                      onChange={checked =>
+                                        updateProviderField(provider.id, field.key, Boolean(checked))}
+                                    />
+                                  </div>
+                                )
+                                : (
+                                  <label key={field.key} className="cxacc-field">
+                                    <span className="cxacc-label">
+                                      {zh ? field.label : (field.labelEn ?? field.label)}
+                                    </span>
+                                    <input
+                                      className="cxacc-input"
+                                      value={typeof draft[field.key] === 'string' ? draft[field.key] as string : ''}
+                                      placeholder={field.placeholder ?? ''}
+                                      onChange={event =>
+                                        updateProviderField(provider.id, field.key, event.target.value)}
+                                    />
+                                  </label>
+                                )
+                            )}
+                          </div>
+                        )
+                        : null}
+                    </div>
+                    <div className="cxacc-row-controls">
+                      <Switch
+                        value={enabled}
+                        onChange={checked => updateProviderField(provider.id, 'enabled', Boolean(checked))}
+                      />
+                    </div>
+                  </div>
+                )
+              })}
             </div>
-          )
-          : null}
-        <div className="cxacc-field">
-          <span className="cxacc-label">
-            {zh ? '飞书开放平台重定向 URL (Callback URL)' : 'Feishu OAuth Callback URL'}
-          </span>
-          <div className="cxacc-callback-box">
-            <code className="cxacc-callback-url" data-feishu-callback-url="true">{callbackUrl}</code>
-            <Button size="small" variant="outline" onClick={() => void copyCallback()}>
-              {copiedCallback ? (zh ? '已复制' : 'Copied') : (zh ? '复制' : 'Copy')}
-            </Button>
-          </div>
-        </div>
+          )}
         <div className="cxacc-actions">
           <Button theme="primary" loading={saving} onClick={() => void saveSettings()}>
             {zh ? '保存配置' : 'Save settings'}
@@ -325,7 +382,7 @@ export function AccountsPage(
           </div>
         </header>
         {accounts.length === 0
-          ? <div className="cxacc-empty">{zh ? '暂无已注册的飞书账号。' : 'No registered accounts yet.'}</div>
+          ? <div className="cxacc-empty">{zh ? '暂无已注册的账号。' : 'No registered accounts yet.'}</div>
           : (
             <div className="cxacc-list">
               {accounts.map(account => (
@@ -342,7 +399,11 @@ export function AccountsPage(
                       </span>
                     </div>
                     <div className="cxacc-row-meta">
-                      {account.feishu?.openId ?? account.accountId}
+                      {account.identities.length > 0
+                        ? account.identities.map(id =>
+                          `${id.providerId}:${id.subject}`
+                        ).join(' · ')
+                        : account.accountId}
                     </div>
                   </div>
                   <div className="cxacc-row-controls">

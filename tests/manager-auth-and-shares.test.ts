@@ -17,7 +17,11 @@ import {
 } from '../packages/cli/src/cli/manager-auth-principal.js'
 import { createManagerRendererGraphSession } from '../packages/cli/src/cli/manager-renderer-graph-session.js'
 import { ManagerShareStore } from '../packages/cli/src/cli/manager-share-store.js'
-import { readChannelFeishuAppCredentials } from '../packages/cli/src/cli/manager-feishu-oauth.js'
+import { AuthProviderRegistry } from '../packages/cli/src/cli/manager-auth-providers.js'
+import {
+  createFeishuAuthProvider,
+  readChannelFeishuAppCredentials,
+} from '../packages/cli/src/cli/auth-providers/feishu-auth-provider.js'
 import { startManagerWeb } from '../packages/cli/src/cli/manager-web.js'
 import type { ManagerOwner } from '../packages/cli/src/cli/manager-owner.js'
 import { executeShareCommand } from '../packages/cli/src/cli/share-command.js'
@@ -114,7 +118,7 @@ describe('Host Account System, Feishu OAuth, LAN Security & Anonymous Share Link
     await rm(homeDir, { recursive: true, force: true })
   })
 
-  it('parses HomeConfig.webAccess and HomeConfig.auth.feishu cleanly', () => {
+  it('parses HomeConfig.webAccess and generic HomeConfig.auth.providers cleanly', () => {
     const base = createDefaultHomeConfig()
     const parsed = parseHomeConfig({
       ...base,
@@ -125,17 +129,24 @@ describe('Host Account System, Feishu OAuth, LAN Security & Anonymous Share Link
         publicOrigin: 'http://10.37.51.228:19646',
       },
       auth: {
-        feishu: {
-          enabled: true,
-          useChannelFeishuApp: true,
-          autoApproveAdminOpenIds: ['ou_admin_1'],
-          bootstrapFirstFeishuAdmin: false,
-          allowSelfRegistration: true,
+        providers: {
+          feishu: {
+            enabled: true,
+            useChannelFeishuApp: true,
+            autoApproveAdminSubjects: ['ou_admin_1'],
+            bootstrapFirstAdmin: false,
+            allowSelfRegistration: true,
+          },
+          github: {
+            enabled: false,
+            clientId: 'gh_client_123',
+          },
         },
       },
     })
     expect(parsed.webAccess?.publicOrigin).toBe('http://10.37.51.228:19646')
-    expect(parsed.auth?.feishu?.autoApproveAdminOpenIds).toEqual(['ou_admin_1'])
+    expect(parsed.auth?.providers?.feishu?.autoApproveAdminSubjects).toEqual(['ou_admin_1'])
+    expect(parsed.auth?.providers?.github?.clientId).toBe('gh_client_123')
   })
 
   it('enforces guest plugin graph allowlist (conversations only) and task scope filtering', () => {
@@ -512,25 +523,59 @@ describe('Host Account System, Feishu OAuth, LAN Security & Anonymous Share Link
     }
   })
 
-  it('supports Feishu OAuth start/callback, CSRF state validation, pending registration, owner approval, and logout', async () => {
+  it('supports pluggable AuthProviderRegistry, generic /api/auth/providers/:id/{start,callback}, pending approval, and zero-provider /login', async () => {
+    const emptyWeb = await startManagerWeb(createFakeOwner(homeDir), { homeDir })
+    try {
+      const emptyLoginRes = await fetch(`${emptyWeb.localOrigin}/login`)
+      expect(emptyLoginRes.status).toBe(200)
+      const emptyHtml = await emptyLoginRes.text()
+      expect(emptyHtml).toContain('data-auth-providers-empty="true"')
+      expect(emptyHtml).not.toContain('使用 飞书 登录')
+    } finally {
+      await emptyWeb.close()
+    }
+
     const config = parseHomeConfig({
       ...createDefaultHomeConfig(),
       webAccess: { enabled: true, bindHost: '127.0.0.1', port: 0 },
       auth: {
-        feishu: {
-          enabled: true,
-          useChannelFeishuApp: false,
-          appId: 'cli_test_app',
-          appSecretEnv: 'TEST_FEISHU_SECRET',
-          autoApproveAdminOpenIds: ['ou_admin_boss'],
-          allowSelfRegistration: true,
+        providers: {
+          feishu: {
+            enabled: true,
+            useChannelFeishuApp: false,
+            appId: 'cli_test_app',
+            appSecretEnv: 'TEST_FEISHU_SECRET',
+            autoApproveAdminSubjects: ['ou_admin_boss'],
+            allowSelfRegistration: true,
+          },
+          'custom-oidc': {
+            enabled: true,
+          },
         },
       },
     })
     await updateHomeConfigAtomic(() => config, { env: { ...process.env, CORDISX_HOME: homeDir } })
 
+    const registry = new AuthProviderRegistry()
+    registry.register(createFeishuAuthProvider())
+    registry.register({
+      id: 'custom-oidc',
+      label: '企业 SSO',
+      kind: 'oidc',
+      isEnabled: cfg => cfg?.enabled === true,
+      describeConfig: (_cfg, ctx) => ({
+        configured: true,
+        callbackUrl: `${ctx.publicOrigin}/api/auth/providers/custom-oidc/callback`,
+      }),
+      buildAuthorizeRedirect: async () => ({ redirectUrl: 'https://sso.example.test/authorize' }),
+      handleCallback: async () => ({
+        ok: true,
+        identity: { providerId: 'custom-oidc', subject: 'sso-user-1', displayName: 'SSO User' },
+      }),
+    })
+
     let mockUser = { open_id: 'ou_visitor_1', union_id: 'on_1', name: 'Alice', tenant_key: 'tk_1' }
-    const feishuFetch = async (url: string): Promise<Response> => {
+    const authProviderFetch = async (url: string): Promise<Response> => {
       if (url.endsWith('/open-apis/auth/v3/app_access_token/internal')) {
         return new Response(JSON.stringify({ code: 0, app_access_token: 'app-tok' }), { status: 200 })
       }
@@ -545,63 +590,81 @@ describe('Host Account System, Feishu OAuth, LAN Security & Anonymous Share Link
 
     const web = await startManagerWeb(createFakeOwner(homeDir), {
       homeDir,
-      feishuFetch,
+      authProviderRegistry: registry,
+      authProviderFetch,
       env: { ...process.env, CORDISX_HOME: homeDir, TEST_FEISHU_SECRET: 'secret-123' },
     })
 
     try {
-      // GET /login renders Feishu login button
+      // GET /api/auth/providers lists all registered providers generically
+      const providersRes = await fetch(`${web.localOrigin}/api/auth/providers`)
+      expect(providersRes.status).toBe(200)
+      const providersBody = await providersRes.json() as { providers: Array<{ id: string; enabled: boolean }> }
+      expect(providersBody.providers.map(p => p.id)).toEqual(['feishu', 'custom-oidc'])
+
+      // GET /login dynamically renders buttons for BOTH enabled providers
       const loginRes = await fetch(`${web.localOrigin}/login`)
       expect(loginRes.status).toBe(200)
-      expect(await loginRes.text()).toContain('使用飞书登录 / 注册')
+      const loginHtml = await loginRes.text()
+      expect(loginHtml).toContain('data-auth-provider-button="feishu"')
+      expect(loginHtml).toContain('data-auth-provider-button="custom-oidc"')
+      expect(loginHtml).toContain('使用 企业 SSO 登录 / 注册')
 
-      // Start OAuth -> sets state cookie & redirects to Feishu
-      const startRes = await fetch(`${web.localOrigin}/api/auth/feishu/start`, { redirect: 'manual' })
+      // Start Feishu OAuth via generic /api/auth/providers/feishu/start
+      const startRes = await fetch(`${web.localOrigin}/api/auth/providers/feishu/start`, { redirect: 'manual' })
       expect(startRes.status).toBe(303)
       const authorizeLoc = new URL(startRes.headers.get('location')!)
       expect(authorizeLoc.pathname).toBe('/open-apis/authen/v1/authorize')
       expect(authorizeLoc.searchParams.get('app_id')).toBe('cli_test_app')
       const state = authorizeLoc.searchParams.get('state')!
-      const stateCookie = extractCookieValue(startRes.headers.getSetCookie(), 'cordisx_feishu_oauth_state')!
+      const stateCookie = extractCookieValue(startRes.headers.getSetCookie(), 'cordisx_auth_state_feishu')!
       expect(stateCookie).toBe(state)
 
       // Mismatched CSRF state -> rejected
-      const badStateRes = await fetch(`${web.localOrigin}/api/auth/feishu/callback?code=c1&state=wrong`, {
+      const badStateRes = await fetch(`${web.localOrigin}/api/auth/providers/feishu/callback?code=c1&state=wrong`, {
         redirect: 'manual',
-        headers: { cookie: `cordisx_feishu_oauth_state=${stateCookie}` },
+        headers: { cookie: `cordisx_auth_state_feishu=${stateCookie}` },
       })
       expect(badStateRes.status).toBe(303)
       expect(badStateRes.headers.get('location')).toBe('/login?error=invalid_state')
 
       // New non-allowlisted visitor -> pending approval (NEVER auto-admin!)
-      const pendingRes = await fetch(`${web.localOrigin}/api/auth/feishu/callback?code=c1&state=${state}`, {
+      const pendingRes = await fetch(`${web.localOrigin}/api/auth/providers/feishu/callback?code=c1&state=${state}`, {
         redirect: 'manual',
-        headers: { cookie: `cordisx_feishu_oauth_state=${stateCookie}` },
+        headers: { cookie: `cordisx_auth_state_feishu=${stateCookie}` },
       })
       expect(pendingRes.status).toBe(303)
       expect(pendingRes.headers.get('location')).toBe('/login?status=pending')
 
       // Allowlisted admin logs in immediately -> gets admin session cookie & 303 /manager/
       mockUser = { open_id: 'ou_admin_boss', union_id: 'on_boss', name: 'Boss', tenant_key: 'tk_1' }
-      const adminCb = await fetch(`${web.localOrigin}/api/auth/feishu/callback?code=c2&state=${state}`, {
+      const adminCb = await fetch(`${web.localOrigin}/api/auth/providers/feishu/callback?code=c2&state=${state}`, {
         redirect: 'manual',
-        headers: { cookie: `cordisx_feishu_oauth_state=${stateCookie}` },
+        headers: { cookie: `cordisx_auth_state_feishu=${stateCookie}` },
       })
       expect(adminCb.status).toBe(303)
       expect(adminCb.headers.get('location')).toBe('/manager/')
       const adminToken = extractCookieValue(adminCb.headers.getSetCookie(), 'cordisx_auth_session')!
       expect(adminToken).toMatch(/^[a-f0-9]{64}$/u)
 
-      // Admin lists accounts and approves Alice as member
+      // Admin lists accounts (generic identities array!) and approves Alice as member
       const listAccRes = await fetch(`${web.localOrigin}/api/accounts`, {
         headers: { cookie: `cordisx_auth_session=${adminToken}` },
       })
       expect(listAccRes.status).toBe(200)
       const { accounts } = await listAccRes.json() as {
-        accounts: Array<{ accountId: string; displayName: string; status: string }>
+        accounts: Array<{
+          accountId: string
+          displayName: string
+          status: string
+          identities: Array<{ providerId: string; subject: string }>
+        }>
       }
       const alice = accounts.find(a => a.displayName === 'Alice')!
       expect(alice.status).toBe('pending')
+      expect(alice.identities).toEqual([
+        expect.objectContaining({ providerId: 'feishu', subject: 'ou_visitor_1' }),
+      ])
 
       const approveRes = await fetch(`${web.localOrigin}/api/accounts/${alice.accountId}`, {
         method: 'PATCH',
@@ -614,11 +677,11 @@ describe('Host Account System, Feishu OAuth, LAN Security & Anonymous Share Link
       })
       expect(approveRes.status).toBe(200)
 
-      // Now Alice logs in via Feishu -> 303 /manager/ as member
+      // Now Alice logs in via generic provider route -> 303 /manager/ as member
       mockUser = { open_id: 'ou_visitor_1', union_id: 'on_1', name: 'Alice', tenant_key: 'tk_1' }
-      const aliceCb = await fetch(`${web.localOrigin}/api/auth/feishu/callback?code=c3&state=${state}`, {
+      const aliceCb = await fetch(`${web.localOrigin}/api/auth/providers/feishu/callback?code=c3&state=${state}`, {
         redirect: 'manual',
-        headers: { cookie: `cordisx_feishu_oauth_state=${stateCookie}` },
+        headers: { cookie: `cordisx_auth_state_feishu=${stateCookie}` },
       })
       expect(aliceCb.status).toBe(303)
       expect(aliceCb.headers.get('location')).toBe('/manager/')

@@ -45,7 +45,7 @@ import { captureHomeProfileInputs, fenceChangedHomeProfileInputs } from './home-
 import { type HomeConfigPlugin, parseHomeConfigPlugin } from './home-config-plugin.js'
 import {
   type HomeConfigAuth,
-  type HomeConfigFeishuAuth,
+  type HomeConfigAuthProviderConfig,
   type HomeConfigWebAccess,
   parseHomeConfigAuth,
   parseHomeConfigWebAccess,
@@ -66,7 +66,7 @@ export type {
 export type { HomeConfigPublisherGrantIssuer } from './home-config-issuers.js'
 export type { HomeConfigModelServiceProvider, HomeConfigProviderProtocol } from './home-config-model-service.js'
 export type { ManagedServiceHostOptions } from '../launcher/managed-service-environment-policy.js'
-export type { HomeConfigAuth, HomeConfigFeishuAuth, HomeConfigWebAccess } from './home-config-web-auth.js'
+export type { HomeConfigAuth, HomeConfigAuthProviderConfig, HomeConfigWebAccess } from './home-config-web-auth.js'
 
 export { redactedHomeConfig } from './home-config-profile-private.js'
 

@@ -8,22 +8,15 @@ export interface HomeConfigWebAccess {
   readonly publicOrigin?: string
 }
 
-/** Deployer-configurable Feishu OAuth login & self-registration settings. */
-export interface HomeConfigFeishuAuth {
-  readonly enabled?: boolean
-  readonly useChannelFeishuApp?: boolean
-  readonly appId?: string
-  readonly appSecretEnv?: string
-  readonly redirectUri?: string
-  readonly autoApproveAdminOpenIds?: readonly string[]
-  readonly bootstrapFirstFeishuAdmin?: boolean
-  readonly allowSelfRegistration?: boolean
+/** Generic per-provider auth configuration stored under `HomeConfig.auth.providers[providerId]`. */
+export type HomeConfigAuthProviderConfig = Readonly<Record<string, unknown>>
+
+/** Provider-agnostic Host Web authentication configuration. */
+export interface HomeConfigAuth {
+  readonly providers?: Readonly<Record<string, HomeConfigAuthProviderConfig>>
 }
 
-/** Host web authentication configuration. */
-export interface HomeConfigAuth {
-  readonly feishu?: HomeConfigFeishuAuth
-}
+const PROVIDER_ID_PATTERN = /^[a-z0-9][a-z0-9._-]{0,63}$/u
 
 function parseOptionalBoolean(value: unknown, label: string): boolean | undefined {
   if (value === undefined) return undefined
@@ -31,7 +24,7 @@ function parseOptionalBoolean(value: unknown, label: string): boolean | undefine
   return value
 }
 
-function parseOriginOrUrl(value: unknown, label: string, requireOriginOnly: boolean): string | undefined {
+function parseOrigin(value: unknown, label: string): string | undefined {
   if (value === undefined) return undefined
   const raw = nonEmptyString(value, label)
   let parsed: URL
@@ -46,13 +39,10 @@ function parseOriginOrUrl(value: unknown, label: string, requireOriginOnly: bool
   if (parsed.username || parsed.password) {
     throw new Error(`${label} must not contain credentials`)
   }
-  if (requireOriginOnly) {
-    if (parsed.pathname !== '/' || parsed.search !== '' || parsed.hash !== '') {
-      throw new Error(`${label} must be an origin without path, query, or hash`)
-    }
-    return parsed.origin
+  if (parsed.pathname !== '/' || parsed.search !== '' || parsed.hash !== '') {
+    throw new Error(`${label} must be an origin without path, query, or hash`)
   }
-  return parsed.href
+  return parsed.origin
 }
 
 export function parseHomeConfigWebAccess(value: unknown, label = 'config.webAccess'): HomeConfigWebAccess {
@@ -70,7 +60,7 @@ export function parseHomeConfigWebAccess(value: unknown, label = 'config.webAcce
     }
     port = input.port as number
   }
-  const publicOrigin = parseOriginOrUrl(input.publicOrigin, `${label}.publicOrigin`, true)
+  const publicOrigin = parseOrigin(input.publicOrigin, `${label}.publicOrigin`)
   return {
     ...(enabled === undefined ? {} : { enabled }),
     ...(bindHost === undefined ? {} : { bindHost }),
@@ -79,60 +69,56 @@ export function parseHomeConfigWebAccess(value: unknown, label = 'config.webAcce
   }
 }
 
-export function parseHomeConfigFeishuAuth(value: unknown, label = 'config.auth.feishu'): HomeConfigFeishuAuth {
+function isPlainJsonScalarOrArray(value: unknown): boolean {
+  if (value === null || typeof value === 'boolean' || typeof value === 'string') return true
+  if (typeof value === 'number') return Number.isFinite(value)
+  if (Array.isArray(value)) {
+    return value.length <= 256
+      && value.every(item =>
+        typeof item === 'string' || typeof item === 'boolean' || (typeof item === 'number' && Number.isFinite(item))
+      )
+  }
+  return false
+}
+
+export function parseHomeConfigAuthProviderConfig(
+  value: unknown,
+  label: string,
+): HomeConfigAuthProviderConfig {
   const input = record(value, label)
-  rejectUnknownKeys(input, [
-    'enabled',
-    'useChannelFeishuApp',
-    'appId',
-    'appSecretEnv',
-    'redirectUri',
-    'autoApproveAdminOpenIds',
-    'bootstrapFirstFeishuAdmin',
-    'allowSelfRegistration',
-  ], label)
-  const enabled = parseOptionalBoolean(input.enabled, `${label}.enabled`)
-  const useChannelFeishuApp = parseOptionalBoolean(input.useChannelFeishuApp, `${label}.useChannelFeishuApp`)
-  const appId = input.appId === undefined ? undefined : nonEmptyString(input.appId, `${label}.appId`)
-  const appSecretEnv = input.appSecretEnv === undefined
-    ? undefined
-    : nonEmptyString(input.appSecretEnv, `${label}.appSecretEnv`)
-  if (appSecretEnv !== undefined && !/^[A-Z_][A-Z0-9_]{0,127}$/u.test(appSecretEnv)) {
-    throw new Error(`${label}.appSecretEnv must be a valid environment variable name`)
-  }
-  const redirectUri = parseOriginOrUrl(input.redirectUri, `${label}.redirectUri`, false)
-  let autoApproveAdminOpenIds: readonly string[] | undefined
-  if (input.autoApproveAdminOpenIds !== undefined) {
-    if (!Array.isArray(input.autoApproveAdminOpenIds) || input.autoApproveAdminOpenIds.length > 128) {
-      throw new Error(`${label}.autoApproveAdminOpenIds must be an array of at most 128 openIds`)
+  const output: Record<string, unknown> = Object.create(null) as Record<string, unknown>
+  const entries = Object.entries(input)
+  if (entries.length > 64) throw new Error(`${label} has too many fields`)
+  for (const [key, entry] of entries) {
+    if (!/^[a-zA-Z][a-zA-Z0-9_]{0,63}$/u.test(key)) {
+      throw new Error(`${label}.${key} is not a valid provider config key`)
     }
-    const ids = input.autoApproveAdminOpenIds.map((entry, idx) =>
-      nonEmptyString(entry, `${label}.autoApproveAdminOpenIds[${idx}]`)
-    )
-    autoApproveAdminOpenIds = [...new Set(ids)]
+    if (entry === undefined) continue
+    if (!isPlainJsonScalarOrArray(entry)) {
+      throw new Error(`${label}.${key} must be a JSON scalar or array of scalars`)
+    }
+    if (key === 'enabled' && typeof entry !== 'boolean') {
+      throw new Error(`${label}.enabled must be a boolean`)
+    }
+    output[key] = Array.isArray(entry) ? [...entry] : entry
   }
-  const bootstrapFirstFeishuAdmin = parseOptionalBoolean(
-    input.bootstrapFirstFeishuAdmin,
-    `${label}.bootstrapFirstFeishuAdmin`,
-  )
-  const allowSelfRegistration = parseOptionalBoolean(input.allowSelfRegistration, `${label}.allowSelfRegistration`)
-  return {
-    ...(enabled === undefined ? {} : { enabled }),
-    ...(useChannelFeishuApp === undefined ? {} : { useChannelFeishuApp }),
-    ...(appId === undefined ? {} : { appId }),
-    ...(appSecretEnv === undefined ? {} : { appSecretEnv }),
-    ...(redirectUri === undefined ? {} : { redirectUri }),
-    ...(autoApproveAdminOpenIds === undefined ? {} : { autoApproveAdminOpenIds }),
-    ...(bootstrapFirstFeishuAdmin === undefined ? {} : { bootstrapFirstFeishuAdmin }),
-    ...(allowSelfRegistration === undefined ? {} : { allowSelfRegistration }),
-  }
+  return output
 }
 
 export function parseHomeConfigAuth(value: unknown, label = 'config.auth'): HomeConfigAuth {
   const input = record(value, label)
-  rejectUnknownKeys(input, ['feishu'], label)
-  const feishu = input.feishu === undefined ? undefined : parseHomeConfigFeishuAuth(input.feishu, `${label}.feishu`)
-  return {
-    ...(feishu === undefined ? {} : { feishu }),
+  rejectUnknownKeys(input, ['providers'], label)
+  if (input.providers === undefined) return {}
+  const rawProviders = record(input.providers, `${label}.providers`)
+  const providers: Record<string, HomeConfigAuthProviderConfig> = Object.create(null) as Record<
+    string,
+    HomeConfigAuthProviderConfig
+  >
+  for (const [providerId, rawConfig] of Object.entries(rawProviders)) {
+    if (!PROVIDER_ID_PATTERN.test(providerId)) {
+      throw new Error(`${label}.providers.${providerId} has an invalid provider id`)
+    }
+    providers[providerId] = parseHomeConfigAuthProviderConfig(rawConfig, `${label}.providers.${providerId}`)
   }
+  return { providers }
 }

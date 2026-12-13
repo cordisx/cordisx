@@ -68,7 +68,7 @@ body {
   box-shadow: var(--shadow);
   display: flex;
   flex-direction: column;
-  gap: 18px;
+  gap: 16px;
 }
 .brand {
   display: flex;
@@ -116,6 +116,11 @@ body {
   border-color: var(--err-border);
   color: var(--err-text);
 }
+.provider-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
 .btn-primary {
   display: inline-flex;
   align-items: center;
@@ -136,10 +141,6 @@ body {
 .btn-primary:hover {
   background: var(--accent-hover);
 }
-.btn-primary[aria-disabled="true"] {
-  opacity: 0.55;
-  pointer-events: none;
-}
 .footnote {
   margin: 0;
   font-size: 12px;
@@ -148,13 +149,19 @@ body {
 }
 `
 
+export interface LoginPageProviderItem {
+  readonly id: string
+  readonly label: string
+  readonly kind: string
+}
+
 export function renderLoginPageHtml(input: {
-  readonly feishuEnabled: boolean
+  readonly providers: readonly LoginPageProviderItem[]
   readonly status?: string
   readonly error?: string
 }): string {
   const statusBanner = input.status === 'pending'
-    ? `<div class="notice notice-warn" role="status" data-login-status="pending">已提交注册申请，请管理员在「账号管理」中审批通过。</div>`
+    ? `<div class="notice notice-warn" role="status" data-login-status="pending">已提交注册申请，请管理员在「账号与分享」中审批通过。</div>`
     : input.status === 'disabled'
     ? `<div class="notice notice-err" role="alert" data-login-status="disabled">当前账号已被禁用或暂未开放自助注册，请联系管理员。</div>`
     : input.status === 'logged-out'
@@ -163,17 +170,27 @@ export function renderLoginPageHtml(input: {
   const errorBanner = input.error
     ? `<div class="notice notice-err" role="alert" data-login-error="${escapeHtml(input.error)}">${
       input.error === 'invalid_state'
-        ? '登录状态校验失败，请重新点击飞书登录。'
-        : input.error === 'feishu_not_configured'
-        ? '管理员尚未完成飞书登录配置。'
+        ? '登录状态校验失败，请重新发起登录。'
+        : input.error === 'provider_not_configured' || input.error === 'provider_not_found'
+        ? '管理员尚未完成该登录方式的配置。'
         : input.error === 'oauth_failed'
-        ? '飞书授权失败，请重试或检查回调地址配置。'
+        ? '外部认证失败，请重试或检查回调地址配置。'
         : '登录失败，请稍后重试。'
     }</div>`
     : ''
-  const action = input.feishuEnabled
-    ? `<a class="btn-primary" href="/api/auth/feishu/start" data-feishu-login-button="true">使用飞书登录 / 注册</a>`
-    : `<span class="btn-primary" aria-disabled="true" data-feishu-login-button="disabled">暂未启用飞书登录</span>`
+  const providerSection = input.providers.length > 0
+    ? `<div class="provider-list" data-auth-provider-list="true">${
+      input.providers
+        .map(provider =>
+          `<a class="btn-primary" href="/api/auth/providers/${
+            encodeURIComponent(provider.id)
+          }/start" data-auth-provider-button="${escapeHtml(provider.id)}">使用 ${
+            escapeHtml(provider.label)
+          } 登录 / 注册</a>`
+        )
+        .join('')
+    }</div>`
+    : `<div class="notice" role="status" data-auth-providers-empty="true">当前未启用外部账号登录方式，仅支持本机回环或有效匿名只读分享链接访问。</div>`
 
   return `<!doctype html>
 <html lang="zh-CN">
@@ -189,10 +206,10 @@ export function renderLoginPageHtml(input: {
       <div class="brand-mark" aria-hidden="true">C</div>
       <h1 class="brand-title">CordisX</h1>
     </div>
-    <p class="subtitle">请使用飞书账号登录或提交访问申请。如需查看单条只读分享对话，请直接打开分享链接。</p>
+    <p class="subtitle">请选择已启用的登录方式进入管理台；如需查看单条只读分享对话，请直接打开分享链接。</p>
     ${statusBanner}
     ${errorBanner}
-    ${action}
+    ${providerSection}
     <p class="footnote">受保护的 CordisX Web 访问入口</p>
   </main>
 </body>
