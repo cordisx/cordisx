@@ -119,7 +119,8 @@ export function createManagerRendererBootstrap(input: {
           ...(reader ? { knownDigest: offered?.digest ?? '' } : {}),
           managerOrigin: input.managerOrigin,
           graphs,
-          ...(permissionPublicKey === undefined ? {} : { permissionPublicKey }),
+          ...(input.allowFilteredGraphs === true ? { filteredGraphs: true } : {}),
+          ...(permissionPublicKey === undefined ? { optionalPermissionKey: true } : { permissionPublicKey }),
         })
         if (!Array.isArray(completed.initialGraphs) || completed.initialGraphs.length !== graphs.length) {
           throw new Error('MANAGER_BOOTSTRAP_UNAVAILABLE')

@@ -673,9 +673,10 @@ export async function startManagerWeb(owner: ManagerOwner, options: {
             : json(response, 503, { error: 'RENDERER_CLOSE_UNAVAILABLE' })
         }
         const needsPermissionKey = url.pathname === '/api/renderer/bootstrap'
-          && session.rendererChannels.includes('permission-policy')
+          && session.rendererChannels.includes('permission-policy') && !isPublicListener
+        const hasPermissionKey = Object.hasOwn(input, 'permissionPublicKey')
         if (
-          needsPermissionKey
+          needsPermissionKey || hasPermissionKey
             ? Object.keys(input).length !== 1 || !object(input.permissionPublicKey)
             : Object.keys(input).length !== 0
         ) return json(response, 400, { error: 'INVALID_REQUEST' })

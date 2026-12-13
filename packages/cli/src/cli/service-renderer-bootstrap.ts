@@ -40,6 +40,7 @@ import type { ManagerOriginFence } from './manager-origin-fence.js'
 import {
   retireFinalizedServiceRendererGraphs,
   serviceRendererPrivateGraph,
+  validateCompletePermissionKey,
   validateServiceRendererGraphs,
 } from './service-renderer-projection.js'
 import { readOwnerProfileInputs } from './service-renderer-profile-inputs.js'
@@ -655,22 +656,19 @@ export class ServiceRendererBootstrap extends ServiceRendererRuntime {
     rawGraphs: unknown,
     permissionPublicKey?: unknown,
     knownDigest?: string,
+    options?: { readonly filteredGraphs?: boolean; readonly optionalPermissionKey?: boolean },
   ): Promise<unknown> {
+    const entry = this.entries.get(context.rendererId)
+    if (!entry?.preparing || entry.channelTransition || entry.lifecycleTransition) {
+      throw new Error('renderer-bootstrap-unavailable')
+    }
     const rendererId = context.rendererId
-    const entry = this.entries.get(rendererId)
-    if (!entry || !entry.preparing || entry.channelTransition || entry.lifecycleTransition) {
-      throw new Error('renderer-bootstrap-unavailable')
-    }
-    if (
-      this.input.permissionProof === undefined
-        ? permissionPublicKey !== undefined
-        : !permissionPublicKey || typeof permissionPublicKey !== 'object' || Array.isArray(permissionPublicKey)
-          || context.admitted === true
-    ) throw new Error('renderer-bootstrap-unavailable')
-    const permissionKey = permissionPublicKey === undefined ? undefined : JSON.stringify(permissionPublicKey)
-    if (permissionKey !== undefined && (typeof permissionKey !== 'string' || permissionKey.length > 1024)) {
-      throw new Error('renderer-bootstrap-unavailable')
-    }
+    const permissionKey = validateCompletePermissionKey(
+      this.input.permissionProof !== undefined,
+      permissionPublicKey,
+      options?.optionalPermissionKey,
+      context.admitted,
+    )
     await entry.preparing
     if (entry.completing) {
       if (entry.permissionKey !== permissionKey || entry.knownRuntimeDigest !== knownDigest) {
@@ -690,14 +688,19 @@ export class ServiceRendererBootstrap extends ServiceRendererRuntime {
         ) {
           throw new Error('renderer-bootstrap-stale')
         }
-        const { graphs, byPlugin } = validateServiceRendererGraphs(rawGraphs, managerOrigin, entry.leases)
+        const filtered = options?.filteredGraphs === true
+        const { graphs, byPlugin } = validateServiceRendererGraphs(rawGraphs, managerOrigin, entry.leases, filtered)
         const configuredGraph = entry.configuredChannel && byPlugin.get('channel')
-        if (entry.configuredChannel && !configuredGraph) throw new Error('renderer-bootstrap-graphs-invalid')
-        const configured = entry.configuredChannel
-          ? await entry.configuredChannel.project(context, configuredGraph!, managerOrigin, entry.policies)
+        if (entry.configuredChannel && !configuredGraph && !filtered) {
+          throw new Error('renderer-bootstrap-graphs-invalid')
+        }
+        const configured = entry.configuredChannel && configuredGraph
+          ? await entry.configuredChannel.project(context, configuredGraph, managerOrigin, entry.policies)
           : undefined
         const configuredPlugins = await projectConfiguredPlugins({
-          plugins: entry.configuredPlugins ?? [],
+          plugins: filtered
+            ? (entry.configuredPlugins ?? []).filter(i => byPlugin.has(i.pluginId))
+            : entry.configuredPlugins ?? [],
           graphs: byPlugin,
           context,
           origin: managerOrigin,
@@ -705,9 +708,9 @@ export class ServiceRendererBootstrap extends ServiceRendererRuntime {
         })
         const development = entry.developmentPlugin
         const developmentGraph = development && byPlugin.get(development.pluginId)
-        if (development && !developmentGraph) throw new Error('renderer-bootstrap-graphs-invalid')
-        const developmentPlugin = development
-          ? await development.project(context, developmentGraph!, managerOrigin, entry.policies)
+        if (development && !developmentGraph && !filtered) throw new Error('renderer-bootstrap-graphs-invalid')
+        const developmentPlugin = development && developmentGraph
+          ? await development.project(context, developmentGraph, managerOrigin, entry.policies)
           : undefined
         const snapshot = entry.snapshot
         const unavailableInstalled = entry.unavailableInstalledPlugins ?? new Set<string>()
@@ -898,7 +901,7 @@ export class ServiceRendererBootstrap extends ServiceRendererRuntime {
           developmentOverride,
         )
         entry.bootstrapConfirmed = true
-        this.input.permissionProof?.register(context, permissionPublicKey)
+        if (permissionPublicKey !== undefined) this.input.permissionProof?.register(context, permissionPublicKey)
         return result
       } catch (error) {
         if (this.input.webDevelopment) webDevelopmentBootstrapFailure('complete', error)
@@ -962,8 +965,8 @@ export class ServiceRendererBootstrap extends ServiceRendererRuntime {
       generation: this.input.generation,
       permissionProof: this.input.permissionProof !== undefined,
       prepare: async rendererId => await this.prepare(rendererId),
-      complete: async (context, origin, graphs, key, digest) =>
-        await this.complete(context, origin, graphs, key, digest),
+      complete: async (context, origin, graphs, key, digest, opts) =>
+        await this.complete(context, origin, graphs, key, digest, opts),
       status: async context =>
         await serviceRendererBootstrapStatus({
           entry: this.entries.get(context.rendererId),
@@ -975,15 +978,12 @@ export class ServiceRendererBootstrap extends ServiceRendererRuntime {
         }),
     })
   }
-
   documentChannel(): ManagerRendererChannel | undefined {
     return this.documents?.channel()
   }
-
   documentAuthority(): ServiceRendererDocuments | undefined {
     return this.documents
   }
-
   close(): Promise<boolean> {
     if (this.closing) return this.closing
     this.closed = true

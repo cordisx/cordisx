@@ -22,6 +22,8 @@ import {
   createFeishuAuthProvider,
   readChannelFeishuAppCredentials,
 } from '../packages/cli/src/cli/auth-providers/feishu-auth-provider.js'
+import { createServiceRendererBootstrapChannel } from '../packages/cli/src/cli/service-renderer-bootstrap-channel.js'
+import { validateServiceRendererGraphs } from '../packages/cli/src/cli/service-renderer-projection.js'
 import { startManagerWeb } from '../packages/cli/src/cli/manager-web.js'
 import type { ManagerOwner } from '../packages/cli/src/cli/manager-owner.js'
 import { executeShareCommand } from '../packages/cli/src/cli/share-command.js'
@@ -778,5 +780,77 @@ describe('Host Account System, Feishu OAuth, LAN Security & Anonymous Share Link
       CORDISX_FEISHU_APP_SECRET: 'chan-secret-xyz',
     })
     expect(creds).toEqual({ appId: 'cli_channel_app_1', appSecret: 'chan-secret-xyz' })
+  })
+
+  it('allows Guest filteredGraphs subset and optionalPermissionKey in ServiceRendererBootstrap channel & projection', async () => {
+    let capturedOpts: unknown
+    const channel = createServiceRendererBootstrapChannel({
+      profileId: 'default',
+      generation: 'gen-1',
+      permissionProof: true,
+      prepare: async () => ({ status: 'ok' }),
+      status: async () => ({ status: 'ok', current: true }),
+      complete: async (_ctx, _origin, _graphs, _key, _digest, opts) => {
+        capturedOpts = opts
+        return { status: 'ok' }
+      },
+    })
+    const ctx = {
+      profileId: 'default',
+      ownerGeneration: 'gen-1',
+      rendererId: RENDERER_ID,
+      browserSessionId: 'bs-1',
+    } as never
+    // Direct complete without permissionPublicKey AND without optionalPermissionKey still fails closed!
+    expect(() => channel.prepare({ action: 'complete', managerOrigin: 'http://10.37.51.228:19646', graphs: [] }, ctx))
+      .toThrow('renderer-bootstrap-unavailable')
+
+    // Guest / plain-HTTP LAN complete with filteredGraphs + optionalPermissionKey succeeds!
+    const prepared = channel.prepare(
+      {
+        action: 'complete',
+        managerOrigin: 'http://10.37.51.228:19646',
+        graphs: [],
+        filteredGraphs: true,
+        optionalPermissionKey: true,
+      },
+      ctx,
+    )
+    await prepared.dispatch()
+    expect(capturedOpts).toEqual({ filteredGraphs: true, optionalPermissionKey: true })
+
+    // validateServiceRendererGraphs allows conversations-only subset when allowSubset=true, rejects when false
+    const alias = 'd'.repeat(64)
+    const leases = [
+      {
+        leaseId: '1'.repeat(64),
+        pluginId: 'conversations',
+        moduleGeneration: 'conv-1',
+        baseUrl: 'http://127.0.0.1:45123/cordisx-plugin-artifacts/a/b/',
+        entryUrl: 'http://127.0.0.1:45123/cordisx-plugin-artifacts/a/b/module.js',
+        initialStyleUrls: [],
+      },
+      {
+        leaseId: '2'.repeat(64),
+        pluginId: 'channel',
+        moduleGeneration: 'chan-1',
+        baseUrl: 'http://127.0.0.1:45123/cordisx-plugin-artifacts/a/c/',
+        entryUrl: 'http://127.0.0.1:45123/cordisx-plugin-artifacts/a/c/module.js',
+        initialStyleUrls: [],
+      },
+    ] as never
+    const subsetGraphs = [{
+      leaseId: alias,
+      pluginId: 'conversations',
+      moduleGeneration: 'conv-1',
+      baseUrl: `http://10.37.51.228:19646/api/renderer/graphs/${alias}/`,
+      entryUrl: `http://10.37.51.228:19646/api/renderer/graphs/${alias}/module.js`,
+      initialStyleUrls: [],
+    }]
+    expect(() => validateServiceRendererGraphs(subsetGraphs, 'http://10.37.51.228:19646', leases, false)).toThrow(
+      'renderer-bootstrap-graphs-invalid',
+    )
+    const validated = validateServiceRendererGraphs(subsetGraphs, 'http://10.37.51.228:19646', leases, true)
+    expect(validated.graphs.map(g => g.pluginId)).toEqual(['conversations'])
   })
 })
