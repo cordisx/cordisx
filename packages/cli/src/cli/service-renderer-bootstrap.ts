@@ -893,7 +893,7 @@ export class ServiceRendererBootstrap extends ServiceRendererRuntime {
         this.input.participants.confirmBootstrap(
           rendererId,
           snapshot,
-          filtered ? filterRendererSnapshot(projectedSnapshot ?? snapshot, byPlugin, true) : projectedSnapshot,
+          projectedSnapshot,
           entry.identity === undefined
             ? undefined
             : (alias, pluginId, snapshotItem) =>
