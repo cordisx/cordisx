@@ -496,27 +496,44 @@ export function AccountMenu({
 
   const [authMe, setAuthMe] = useState<AuthMeResponse>(() => readFallbackAuth())
 
-  useEffect(() => {
+  const refreshAuthMe = useCallback(async (): Promise<boolean> => {
     const win = triggerRef.current?.ownerDocument.defaultView ?? (typeof window !== 'undefined' ? window : null)
     const fetchFn = win?.fetch ?? (typeof fetch === 'function' ? fetch : undefined)
-    if (!fetchFn) return
+    if (!fetchFn) return false
+    try {
+      const res = await fetchFn('/api/auth/me', { credentials: 'same-origin' })
+      if (!res.ok) return false
+      const data = await res.json() as AuthMeResponse
+      if (data && typeof data === 'object' && 'principal' in data) {
+        setAuthMe(data)
+        return true
+      }
+    } catch {
+      // Keep fallback principal state when offline or in isolated unit tests.
+    }
+    return false
+  }, [])
+
+  useEffect(() => {
     let cancelled = false
+    let timer: ReturnType<typeof setTimeout> | undefined
     void (async () => {
-      try {
-        const res = await fetchFn('/api/auth/me', { credentials: 'same-origin' })
-        if (!res.ok || cancelled) return
-        const data = await res.json() as AuthMeResponse
-        if (!cancelled && data && typeof data === 'object' && 'principal' in data) {
-          setAuthMe(data)
-        }
-      } catch {
-        // Keep fallback principal state when offline or in isolated unit tests.
+      const ok = await refreshAuthMe()
+      if (!ok && !cancelled) {
+        timer = setTimeout(() => {
+          if (!cancelled) void refreshAuthMe()
+        }, 600)
       }
     })()
     return () => {
       cancelled = true
+      if (timer !== undefined) clearTimeout(timer)
     }
-  }, [])
+  }, [refreshAuthMe])
+
+  useEffect(() => {
+    if (menuOpen) void refreshAuthMe()
+  }, [menuOpen, refreshAuthMe])
 
   if (authMe.principal.mode === 'guest-readonly') return null
 
