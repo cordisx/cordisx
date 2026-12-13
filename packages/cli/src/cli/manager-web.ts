@@ -3,8 +3,20 @@ import { isManagerDocumentAddress } from '../independent-manager/manager-documen
 import { platformObservation } from '../platform-observation.js'
 import { handleManagerWebRendererOpenHttp, type ManagerWebOpenResult } from './manager-web-renderer-open.js'
 import { randomBytes } from 'node:crypto'
-import { createServer, type ServerResponse } from 'node:http'
+import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
+import type { HomeConfigWebAccess } from '../config/home-config-web-auth.js'
 import type { PluginManagementRpcOperation } from '../launcher/management-rpc.js'
+import {
+  isGuestPrincipal,
+  isPrincipalExpired,
+  LOCAL_OWNER_PRINCIPAL,
+  type ManagerPrincipal,
+  toSessionPrincipalV1,
+} from './manager-auth-principal.js'
+import type { FeishuFetch } from './manager-feishu-oauth.js'
+import { createManagerWebAuthController } from './manager-web-auth-controller.js'
+import { buildAuthSessionCookie, isSecureRequest } from './manager-web-auth-routes.js'
+import { handleManagerWebServiceRoutes } from './manager-web-service-routes.js'
 import type { ManagerOwner } from './manager-owner.js'
 import type { ManagerRendererGatewayProof } from './manager-renderer-gateway.js'
 import { createManagerRendererGraphSession } from './manager-renderer-graph-session.js'
@@ -13,11 +25,10 @@ import { handleManagerRendererBundleHttp } from './manager-bundle-encoding.js'
 import { managerDocumentWrite } from './manager-document-write.js'
 import { permittedTaskBindingSize } from '../platform-turn-files.js'
 import { MANAGER_RENDERER_BINDING_WIRE_BYTES } from '../independent-manager/owner-document-limits.js'
-import { MODEL_SERVICE_SAFE_WRITE_CONTRACT } from '../model-service-contracts.js'
 import { rendererManagementWrite } from '../management/renderer-operation-mode.js'
 import * as managerResume from './manager-session-resume.js'
 import type { ManagerRecoveryStore } from './manager-recovery-store.js'
-import { listenManagerWeb } from './manager-web-listener.js'
+import { listenManagerWeb, listenManagerWebPublic } from './manager-web-listener.js'
 import { makeManagerSessionRoom } from './manager-web-session-capacity.js'
 import { ManagerBootstrapEntries } from './manager-bootstrap-entries.js'
 import { ManagerDirectSessionAttempts } from './manager-direct-session-attempts.js'
@@ -33,7 +44,6 @@ import type { SessionRealtimeHub } from '../launcher/session-realtime-hub.js'
 import { canonicalManagedConsoleBrowserOrigins } from '../launcher/managed-console-browser-gateway.js'
 import { canonicalManagerBrowserOrigin } from '../independent-manager/manager-browser-origin.js'
 import {
-  MANAGER_WEB_MANAGEMENT_KINDS as managementKinds,
   MANAGER_WEB_PWA_FILES as pwaFiles,
   managerWebBody as body,
   managerWebJson as json,
@@ -98,9 +108,18 @@ export async function startManagerWeb(owner: ManagerOwner, options: {
   readonly realtimeHub?: SessionRealtimeHub
   /** Optional custom authorization check for `/api/renderer/stream` subscriptions. */
   readonly authorizeStreamSubscription?: ManagerWebStreamAuthorizer
+  /** Optional deployer-configured LAN/public Web listener (never permits direct loopback auth). */
+  readonly webAccess?: HomeConfigWebAccess
+  /** Optional Feishu OAuth HTTP fetch seam for tests. */
+  readonly feishuFetch?: FeishuFetch
+  /** Optional Feishu API base URL override for tests. */
+  readonly feishuApiBaseUrl?: string
+  /** Optional environment override for reading auth secrets/config. */
+  readonly env?: NodeJS.ProcessEnv
 } = {}) {
   type BrowserSession = development.ManagerWebDevelopmentSession & {
     id: string
+    principal: ManagerPrincipal
     deadline: number
     timer: NodeJS.Timeout
     controller: AbortController
@@ -136,7 +155,11 @@ export async function startManagerWeb(owner: ManagerOwner, options: {
   const closedSessions = new Map<string, { deadline: number; retired: Promise<boolean> }>()
   let authority = ''
   let managerOrigin = ''
+  let publicListenerOrigin: string | undefined
+  let publicListenerAuthority: string | undefined
+  let publicServer: Server | undefined
   let streamController: ReturnType<typeof attachManagerWebStream> | undefined
+  let publicStreamController: ReturnType<typeof attachManagerWebStream> | undefined
   const ownerConsoleOrigins = owner.managerConsoleOrigins === undefined
     ? undefined
     : canonicalManagedConsoleBrowserOrigins(owner.managerConsoleOrigins)
@@ -168,6 +191,7 @@ export async function startManagerWeb(owner: ManagerOwner, options: {
     session.lifecyclePolls?.close()
     session.graphs?.close()
     streamController?.closeSession(token)
+    publicStreamController?.closeSession(token)
     for (const response of session.resources ?? []) response.destroy()
     void session.rendererBundle?.then(result => {
       result.bundle.fill(0)
@@ -223,15 +247,26 @@ export async function startManagerWeb(owner: ManagerOwner, options: {
   const directAttempts = new ManagerDirectSessionAttempts(bootstraps)
   const issueUrl = (onRetire?: () => Promise<void>) => `${managerOrigin}/#${bootstraps.issue(onRetire)}`
   const revokeUrl = async (url: string) => await bootstraps.revoke(new URL(url).hash.slice(1))
-  const touchSession = (token: string, id: string, managedServicesUsed: boolean): BrowserSession => {
+  const touchSession = (
+    token: string,
+    id: string,
+    managedServicesUsed: boolean,
+    principal: ManagerPrincipal = LOCAL_OWNER_PRINCIPAL,
+  ): BrowserSession => {
     const previous = sessions.get(token)
     if (previous) clearTimeout(previous.timer)
+    const maxLifetimeMs = previous?.principal.kind === 'guest' && previous.principal.expiresAt !== undefined
+      ? Math.max(1_000, Math.min(8 * 60 * 60_000, previous.principal.expiresAt - Date.now()))
+      : principal.kind === 'guest' && principal.expiresAt !== undefined
+      ? Math.max(1_000, Math.min(8 * 60 * 60_000, principal.expiresAt - Date.now()))
+      : 8 * 60 * 60_000
     const timer = setTimeout(() => {
-      void retireSession(token, options.recovery !== undefined)
-    }, 8 * 60 * 60_000)
+      void retireSession(token, options.recovery !== undefined && (previous?.principal ?? principal).kind !== 'guest')
+    }, maxLifetimeMs)
     timer.unref()
     const session = previous ?? {
       id,
+      principal,
       deadline: 0,
       timer,
       controller: new AbortController(),
@@ -242,12 +277,44 @@ export async function startManagerWeb(owner: ManagerOwner, options: {
       rendererCommands: false,
       rendererChannels: [],
     }
-    session.deadline = Date.now() + 8 * 60 * 60_000
+    session.deadline = Date.now() + maxLifetimeMs
     session.timer = timer
     sessions.set(token, session)
     return session
   }
   const makeSessionRoom = () => makeManagerSessionRoom(sessions, retireSession, options.recovery !== undefined)
+  const mintSessionWithPrincipal = async (principal: ManagerPrincipal): Promise<{ readonly token: string }> => {
+    const token = randomBytes(32).toString('hex')
+    await makeSessionRoom()
+    touchSession(token, browserSessionId(), false, principal)
+    return { token }
+  }
+  const retireSessionsWhere = async (predicate: (principal: ManagerPrincipal) => boolean): Promise<void> => {
+    const tokens: string[] = []
+    for (const [token, session] of sessions.entries()) {
+      if (predicate(session.principal)) tokens.push(token)
+    }
+    await Promise.allSettled(tokens.map(token => retireSession(token, false)))
+  }
+  const authController = createManagerWebAuthController({
+    homeDir: shellHomeDir,
+    profileId: owner.profileId,
+    ...(options.webAccess ? { webAccess: options.webAccess } : {}),
+    getPublicOrigin: () => publicOrigin ?? options.webAccess?.publicOrigin ?? publicListenerOrigin,
+    ...(options.feishuFetch ? { feishuFetch: options.feishuFetch } : {}),
+    ...(options.feishuApiBaseUrl ? { feishuApiBaseUrl: options.feishuApiBaseUrl } : {}),
+    ...(options.env ? { env: options.env } : {}),
+    htmlUrls: resolveManagerWebAssetUrls({
+      assetsRoot: assets,
+      distAssetsBase: distAssets,
+      file: files['/'],
+      shared: undefined,
+    }),
+    mintSessionWithPrincipal,
+    getSessionByToken: token => sessions.get(token),
+    retireSession: async token => await retireSession(token, false),
+    retireSessionsWhere,
+  })
   const issueResumedSession = async () => {
     if (!await owner.isCurrent().catch(() => false)) return undefined
     const token = randomBytes(32).toString('hex')
@@ -259,21 +326,38 @@ export async function startManagerWeb(owner: ManagerOwner, options: {
   const frameAncestors = publicOrigin === undefined
     ? "'self' app: vscode-webview: file: http://127.0.0.1:* http://localhost:* https://127.0.0.1:* https://localhost:*"
     : "'none'"
-  const server = createServer(async (request, response) => {
+  const handleHttpRequest = async (
+    request: IncomingMessage,
+    response: ServerResponse,
+    isPublicListener: boolean,
+  ) => {
+    const effectiveOrigin = isPublicListener
+      ? (publicListenerOrigin ?? `http://${request.headers.host ?? authority}`)
+      : managerOrigin
+    const effectiveAuthority = isPublicListener
+      ? (publicListenerAuthority ?? request.headers.host ?? authority)
+      : authority
     response.setHeader('cache-control', 'no-store')
     response.setHeader('referrer-policy', 'no-referrer')
     response.setHeader('x-content-type-options', 'nosniff')
-    if (publicOrigin !== undefined) response.setHeader('x-frame-options', 'DENY')
+    if (publicOrigin !== undefined || isPublicListener) response.setHeader('x-frame-options', 'DENY')
     // Browser annotation tools inject style elements; inline scripts and style attributes stay restricted.
     response.setHeader(
       'content-security-policy',
-      "default-src 'none'; script-src 'self'; style-src 'self'; style-src-elem 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; manifest-src 'self'; worker-src 'self'; connect-src 'self'; "
+      "default-src 'none'; script-src 'self'; style-src 'self'; style-src-elem 'self' 'unsafe-inline'; img-src 'self' data: https:; font-src 'self'; manifest-src 'self'; worker-src 'self'; connect-src 'self'; "
         + (consoleOrigins === undefined ? '' : `frame-src ${consoleOrigins.join(' ')}; `)
-        + `base-uri 'none'; frame-ancestors ${frameAncestors}; form-action 'self'`,
+        + `base-uri 'none'; frame-ancestors ${isPublicListener ? "'none'" : frameAncestors}; form-action 'self'`,
     )
-    if (request.headers.host !== authority) return json(response, 403, { error: 'INVALID_HOST' })
+    if (!isPublicListener && request.headers.host !== effectiveAuthority) {
+      return json(response, 403, { error: 'INVALID_HOST' })
+    }
+    if (
+      isPublicListener && publicListenerAuthority !== undefined && request.headers.host !== publicListenerAuthority
+    ) {
+      return json(response, 403, { error: 'INVALID_HOST' })
+    }
     const origin = request.headers.origin
-    if (origin !== undefined && origin !== managerOrigin) {
+    if (origin !== undefined && origin !== effectiveOrigin) {
       return json(response, 403, { error: 'INVALID_ORIGIN' })
     }
     const target = request.url ?? '/'
@@ -282,11 +366,19 @@ export async function startManagerWeb(owner: ManagerOwner, options: {
     }
     let url: URL
     try {
-      url = new URL(target, managerOrigin)
-      if (url.origin !== managerOrigin) return json(response, 400, { error: 'INVALID_REQUEST' })
+      url = new URL(target, effectiveOrigin)
+      if (url.origin !== effectiveOrigin) return json(response, 400, { error: 'INVALID_REQUEST' })
     } catch {
       return json(response, 400, { error: 'INVALID_REQUEST' })
     }
+    if (
+      await authController.handlePublicRoutes({
+        request,
+        response,
+        url,
+        requestOrigin: effectiveOrigin,
+      })
+    ) return
     if (await devChannel.read(request, response, url, publicOrigin, sessions)) return
     const document = isManagerDocumentAddress(url.pathname + url.search)
     const file = document ? files['/'] : url.pathname === '/' ? undefined : files[url.pathname]
@@ -299,7 +391,7 @@ export async function startManagerWeb(owner: ManagerOwner, options: {
         document,
         urls: resolveManagerWebAssetUrls({ assetsRoot: assets, distAssetsBase: distAssets, file, shared }),
         staticCache,
-        publicOrigin,
+        publicOrigin: isPublicListener ? effectiveOrigin : publicOrigin,
         homeDir: shellHomeDir,
         profileId: owner.profileId,
       })
@@ -310,8 +402,8 @@ export async function startManagerWeb(owner: ManagerOwner, options: {
       return await createManagerWebSession({
         request,
         response,
-        managerOrigin,
-        allowDirect: publicOrigin === undefined,
+        managerOrigin: effectiveOrigin,
+        allowDirect: authController.allowDirectSession(request, isPublicListener, publicOrigin),
         issueDirect: async attempt => await directAttempts.issue(attempt, issueResumedSession),
         exchange: async (bootstrap, attempt, wantsResume) =>
           await bootstraps.exchange(bootstrap, attempt, async () => {
@@ -321,6 +413,14 @@ export async function startManagerWeb(owner: ManagerOwner, options: {
             touchSession(token, browserSessionId(), false)
             return { token, ...(resume ? { resumeId: resume.id, cookie: resume.cookie } : {}) }
           }),
+        exchangeCookie: async () => {
+          const cookieToken = authController.extractSessionToken(request)
+          const existing = cookieToken ? sessions.get(cookieToken) : undefined
+          if (!existing || existing.deadline <= Date.now() || isPrincipalExpired(existing.principal)) {
+            return undefined
+          }
+          return { token: cookieToken }
+        },
         deleteCookie: id => resumes.deleteCookie(id),
       })
     }
@@ -357,14 +457,15 @@ export async function startManagerWeb(owner: ManagerOwner, options: {
         return json(response, 400, { error: 'INVALID_REQUEST' })
       }
     }
-    const token = request.headers.authorization?.startsWith('Bearer ')
-      ? request.headers.authorization.slice(7)
-      : ''
+    const token = authController.extractSessionToken(request)
     const previousSession = sessions.get(token)
-    if (previousSession === undefined || previousSession.deadline <= Date.now()) {
+    if (
+      previousSession === undefined || previousSession.deadline <= Date.now()
+      || isPrincipalExpired(previousSession.principal)
+    ) {
       if (
         previousSession === undefined && request.method === 'POST' && url.pathname === '/api/renderer/close'
-        && origin === managerOrigin && (closedSessions.get(token)?.deadline ?? 0) > Date.now()
+        && origin === effectiveOrigin && (closedSessions.get(token)?.deadline ?? 0) > Date.now()
         && request.headers['content-type']?.startsWith('application/json')
       ) {
         const input = object(await body(request).catch(() => undefined))
@@ -377,14 +478,25 @@ export async function startManagerWeb(owner: ManagerOwner, options: {
             : json(response, 503, { error: 'RENDERER_CLOSE_UNAVAILABLE' })
         }
       }
-      await retireSession(token, previousSession !== undefined && options.recovery !== undefined)
-      if (managerResume.mayHintManagerReconnect(request, managerOrigin, url.pathname, resumes)) {
+      await retireSession(
+        token,
+        previousSession !== undefined && options.recovery !== undefined && !isGuestPrincipal(previousSession.principal),
+      )
+      if (managerResume.mayHintManagerReconnect(request, effectiveOrigin, url.pathname, resumes)) {
         return json(response, 409, { error: 'RECONNECT_REQUIRED' })
       }
       return json(response, 401, { error: 'UNAUTHORIZED' })
     }
-    const session = touchSession(token, previousSession.id, previousSession.managedServicesUsed)
-    if (request.method === 'POST' && origin !== managerOrigin) {
+    const session = touchSession(
+      token,
+      previousSession.id,
+      previousSession.managedServicesUsed,
+      previousSession.principal,
+    )
+    if (
+      (request.method === 'POST' || request.method === 'PUT' || request.method === 'PATCH'
+        || request.method === 'DELETE') && origin !== effectiveOrigin
+    ) {
       return json(response, 403, { error: 'INVALID_ORIGIN' })
     }
     if (await devChannel.write(request, response, url, publicOrigin, session)) return
@@ -415,6 +527,16 @@ export async function startManagerWeb(owner: ManagerOwner, options: {
       })
     const scopedReply = (value: unknown) => activeSession() ? json(response, 200, value) : revoked()
     try {
+      if (
+        await authController.handleAuthenticatedRoutes({
+          request,
+          response,
+          url,
+          requestOrigin: effectiveOrigin,
+          token,
+          principal: session.principal,
+        })
+      ) return
       if (
         await handleManagerRendererBundleHttp({
           request,
@@ -464,6 +586,9 @@ export async function startManagerWeb(owner: ManagerOwner, options: {
         return scopedReply(await scopedRequest({ kind: 'codex', operation: 'model-preferences:read', input: {} }))
       }
       if (request.method === 'GET' && url.pathname === '/api/state') {
+        if (isGuestPrincipal(session.principal)) {
+          return json(response, 200, authController.guestStateProjection(owner, session.principal))
+        }
         const [management, services, rendererPlugins] = await Promise.allSettled([
           scopedRequest({ kind: 'query' }),
           scopedRequest({ kind: 'codex', operation: 'model-services:read', input: {} }),
@@ -472,6 +597,7 @@ export async function startManagerWeb(owner: ManagerOwner, options: {
         if (!activeSession()) return json(response, 401, { error: 'UNAUTHORIZED' })
         return json(response, 200, {
           owner: { appId: owner.appId, profileId: owner.profileId },
+          principal: toSessionPrincipalV1(session.principal),
           management: management.status === 'fulfilled' ? management.value : { status: 'unavailable' },
           services: services.status === 'fulfilled' ? services.value : { status: 'unavailable' },
           rendererPlugins: rendererPlugins.status === 'fulfilled' ? rendererPlugins.value : { status: 'unavailable' },
@@ -507,6 +633,16 @@ export async function startManagerWeb(owner: ManagerOwner, options: {
       const input = object(await body(request))
       if (!activeSession()) return json(response, 401, { error: 'UNAUTHORIZED' })
       if (!input) return json(response, 400, { error: 'INVALID_REQUEST' })
+      if (url.pathname === '/api/renderer/open' && !isGuestPrincipal(session.principal)) {
+        const existingCookies = response.getHeader('set-cookie')
+        const authCookie = buildAuthSessionCookie(token, isSecureRequest(request, effectiveOrigin), 8 * 60 * 60)
+        const nextCookies = Array.isArray(existingCookies)
+          ? [...existingCookies.map(String), authCookie]
+          : typeof existingCookies === 'string'
+          ? [existingCookies, authCookie]
+          : [authCookie]
+        response.setHeader('set-cookie', nextCookies)
+      }
       if (
         await handleManagerWebRendererOpenHttp({
           request,
@@ -516,7 +652,7 @@ export async function startManagerWeb(owner: ManagerOwner, options: {
           owner,
           gateway: options.rendererGateway,
           session,
-          managerOrigin,
+          managerOrigin: effectiveOrigin,
           token,
           activeSession,
           hostCode,
@@ -574,6 +710,7 @@ export async function startManagerWeb(owner: ManagerOwner, options: {
             status: 'ok',
             bundleUrl: '/api/renderer/bundle.js',
             initialGraphs: built.initialGraphs,
+            principal: toSessionPrincipalV1(session.principal),
           })
         } catch {
           await retireSession(token)
@@ -607,6 +744,10 @@ export async function startManagerWeb(owner: ManagerOwner, options: {
             : Buffer.byteLength(JSON.stringify(input)) <= MANAGER_RENDERER_BINDING_WIRE_BYTES)
           || session.rendererOpen === undefined || options.rendererGateway === undefined
         ) return json(response, 400, { error: 'RENDERER_BINDING_UNAVAILABLE' })
+        const guestBindingDecision = authController.evaluateBinding(session.principal, input.channel, input.payload)
+        if (!guestBindingDecision.allowed) {
+          return json(response, 403, { error: guestBindingDecision.reason })
+        }
         const handle = await session.rendererOpen
         if (!activeSession()) return revoked()
         if (typeof handle === 'string') return json(response, 503, { error: 'RENDERER_UNAVAILABLE' })
@@ -736,204 +877,22 @@ export async function startManagerWeb(owner: ManagerOwner, options: {
             return json(response, 503, { error: 'RENDERER_BINDING_UNAVAILABLE' })
           }
         }
-        return scopedReply(result.value)
-      }
-      if (url.pathname === '/api/channel-credentials') {
-        const bounded = (value: unknown, limit: number): value is string =>
-          typeof value === 'string'
-          && value.length > 0 && value.length <= limit && !/[\u0000-\u001f\u007f]/u.test(value)
-        const action = input.action
-        let operation: Record<string, unknown> | undefined
-        if (action === 'view' && Object.keys(input).every(key => key === 'action')) {
-          operation = { kind: 'manager-channel-credentials', action, sessionId: session.id }
-        } else if (action === 'capture') {
-          const account = object(input.account)
-          if (
-            Object.keys(input).every(key =>
-              ['action', 'purpose', 'expectedRevision', 'serviceGeneration', 'account', 'secret'].includes(key)
-            )
-            && (input.purpose === 'create' || input.purpose === 'rotate')
-            && Number.isSafeInteger(input.expectedRevision) && (input.expectedRevision as number) >= 0
-            && bounded(input.serviceGeneration, 512) && bounded(input.secret, 16_384) && account
-            && Object.keys(account).every(key => ['adapterId', 'accountId', 'tenantId'].includes(key))
-            && (account.adapterId === 'feishu' || account.adapterId === 'lark')
-            && bounded(account.accountId, 512) && typeof account.tenantId === 'string'
-            && (account.tenantId === '' || bounded(account.tenantId, 512))
-          ) {
-            operation = {
-              kind: 'manager-channel-credentials',
-              action,
-              sessionId: session.id,
-              purpose: input.purpose,
-              expectedRevision: input.expectedRevision,
-              serviceGeneration: input.serviceGeneration,
-              account: { adapterId: account.adapterId, accountId: account.accountId, tenantId: account.tenantId },
-              secret: input.secret,
-            }
-          }
-        } else if (action === 'set-enabled') {
-          const account = object(input.account)
-          if (
-            Object.keys(input).every(key =>
-              ['action', 'expectedRevision', 'serviceGeneration', 'account', 'enabled'].includes(key)
-            )
-            && Number.isSafeInteger(input.expectedRevision) && (input.expectedRevision as number) >= 0
-            && bounded(input.serviceGeneration, 512) && typeof input.enabled === 'boolean' && account
-            && Object.keys(account).every(key => ['adapterId', 'accountId', 'tenantId'].includes(key))
-            && (account.adapterId === 'feishu' || account.adapterId === 'lark')
-            && bounded(account.accountId, 512) && bounded(account.tenantId, 512)
-          ) {
-            operation = {
-              kind: 'manager-channel-credentials',
-              action,
-              sessionId: session.id,
-              expectedRevision: input.expectedRevision,
-              serviceGeneration: input.serviceGeneration,
-              enabled: input.enabled,
-              account: { adapterId: account.adapterId, accountId: account.accountId, tenantId: account.tenantId },
-            }
-          }
-        } else if (action === 'resolve-tenant') {
-          const account = object(input.account)
-          if (
-            Object.keys(input).every(key =>
-              ['action', 'expectedRevision', 'serviceGeneration', 'account', 'tenantId'].includes(key)
-            )
-            && Number.isSafeInteger(input.expectedRevision) && (input.expectedRevision as number) >= 0
-            && bounded(input.serviceGeneration, 512) && account
-            && Object.keys(account).every(key => ['adapterId', 'accountId', 'tenantId'].includes(key))
-            && (account.adapterId === 'feishu' || account.adapterId === 'lark')
-            && bounded(account.accountId, 512) && account.tenantId === ''
-            && (input.tenantId === undefined || bounded(input.tenantId, 512))
-          ) {
-            operation = {
-              kind: 'manager-channel-credentials',
-              action,
-              sessionId: session.id,
-              expectedRevision: input.expectedRevision,
-              serviceGeneration: input.serviceGeneration,
-              account: { adapterId: account.adapterId, accountId: account.accountId, tenantId: '' },
-              ...(input.tenantId === undefined ? {} : { tenantId: input.tenantId }),
-            }
-          }
-        } else if ((action === 'commit' || action === 'discard') && bounded(input.draftId, 128)) {
-          const draft = input.draft === undefined ? undefined : object(input.draft)
-          if (
-            Object.keys(input).every(key =>
-              (action === 'commit' ? ['action', 'draftId', 'draft'] : ['action', 'draftId']).includes(key)
-            )
-            && (input.draft === undefined
-              || draft && Object.keys(draft).every(key => ['displayName', 'selectors'].includes(key)))
-          ) {
-            operation = {
-              kind: 'manager-channel-credentials',
-              action,
-              sessionId: session.id,
-              draftId: input.draftId,
-              ...(draft === undefined ? {} : { draft }),
-            }
-          }
-        }
-        if (!operation) return json(response, 400, { error: 'INVALID_REQUEST' })
-        session.channelCredentialsUsed = true
-        // A view creates no credential draft. Mark writes before dispatch so
-        // a lost result still requires a confirmed retirement.
-        if (action !== 'view') session.channelCredentialsStateful = true
-        return scopedReply(await scopedRequest(operation as unknown as PluginManagementRpcOperation, action !== 'view'))
-      }
-      if (url.pathname === '/api/managed-services') {
-        const bounded = (value: unknown): value is string =>
-          typeof value === 'string'
-          && value.length > 0 && value.length <= 512 && !/[\u0000-\u001f\u007f]/u.test(value)
-        const action = input.action
-        let operation: Record<string, unknown> | undefined
-        if (action === 'list' && Object.keys(input).every(key => key === 'action')) {
-          operation = { kind: 'manager-service-auth', action, sessionId: session.id }
-        } else if (
-          (action === 'view' || action === 'prepare-login') && bounded(input.pluginId) && bounded(input.serviceId)
-          && Object.keys(input).every(key =>
-            (action === 'view'
-              ? ['action', 'pluginId', 'serviceId']
-              : ['action', 'pluginId', 'serviceId', 'pluginGeneration', 'bindingId']).includes(key)
-          )
-          && (action === 'view' || bounded(input.pluginGeneration) && bounded(input.bindingId))
-        ) {
-          operation = {
-            kind: 'manager-service-auth',
-            action,
-            sessionId: session.id,
-            pluginId: input.pluginId,
-            serviceId: input.serviceId,
-            ...(action === 'prepare-login'
-              ? { pluginGeneration: input.pluginGeneration, bindingId: input.bindingId }
-              : {}),
-          }
-        } else if (
-          action === 'login' && bounded(input.leaseId)
-          && Object.keys(input).every(key => ['action', 'leaseId'].includes(key))
-        ) {
-          operation = { kind: 'manager-service-auth', action, sessionId: session.id, leaseId: input.leaseId }
-        }
-        if (!operation) return json(response, 400, { error: 'INVALID_REQUEST' })
-        session.managedServicesUsed = true
-        // Only login actions create or consume a per-session lease.
-        if (action !== 'list' && action !== 'view') session.managedServicesStateful = true
         return scopedReply(
-          await scopedRequest(
-            operation as unknown as PluginManagementRpcOperation,
-            action !== 'list' && action !== 'view',
-          ),
+          authController.filterBindingResult(session.principal, guestBindingDecision.filterTaskList, result.value),
         )
       }
-      if (url.pathname === '/api/model-preferences') {
-        return scopedReply(await scopedRequest({ kind: 'codex', operation: 'model-preferences:save', input }, true))
-      }
-      if (url.pathname === '/api/model-services') {
-        const capability = object(await scopedRequest({ kind: 'codex', operation: 'model-services:read', input: {} }))
-        if (!activeSession()) return revoked()
-        if (capability?.status !== 'ok' || capability.managerSafeWrite !== MODEL_SERVICE_SAFE_WRITE_CONTRACT) {
-          return json(response, 409, { error: 'MODEL_SERVICE_SAFE_WRITE_UNAVAILABLE' })
-        }
-        const result = await scopedRequest({ kind: 'codex', operation: 'model-services:save', input }, true)
-        return scopedReply(result)
-      }
-      if (url.pathname === '/api/plugin-configuration') {
-        if (
-          !['read', 'update', 'services', 'update-service'].includes(String(input.action))
-          || typeof input.pluginId !== 'string' || !/^[a-z0-9][a-z0-9._-]{0,95}$/u.test(input.pluginId)
-        ) return json(response, 400, { error: 'INVALID_REQUEST' })
-        const operation = { ...input, kind: 'plugin-configuration' } as unknown as PluginManagementRpcOperation
-        return scopedReply(
-          await scopedRequest(operation, input.action === 'update' || input.action === 'update-service'),
-        )
-      }
-      if (url.pathname === '/api/catalog') {
-        if (input.action === 'refresh') {
-          return scopedReply(await scopedRequest({ kind: 'refresh-catalog' }, true))
-        }
-        if (input.action === 'search' && typeof input.query === 'string' && input.query.length <= 512) {
-          return scopedReply(await scopedRequest({ kind: 'query-catalog', query: { query: input.query } }))
-        }
-        return json(response, 400, { error: 'INVALID_REQUEST' })
-      }
-      if (url.pathname === '/api/permission-review') {
-        if (!Number.isSafeInteger(input.expectedRevision) || input.userConfirmed !== true || !object(input.decision)) {
-          return json(response, 400, { error: 'INVALID_REQUEST' })
-        }
-        const operation = { ...input, kind: 'permission-review-apply' } as unknown as PluginManagementRpcOperation
-        return scopedReply(await scopedRequest(operation, true))
-      }
-      if (url.pathname === '/api/management') {
-        const item = object(input.request)
-        if (
-          (input.kind !== 'plan' && input.kind !== 'execute') || !item
-          || typeof item.kind !== 'string' || !managementKinds.has(item.kind)
-          || input.kind === 'execute'
-            && (!Number.isSafeInteger(input.expectedRevision) || (input.expectedRevision as number) < 0)
-        ) return json(response, 400, { error: 'INVALID_REQUEST' })
-        const operation = input as unknown as PluginManagementRpcOperation
-        return scopedReply(await scopedRequest(operation, true))
-      }
+      if (
+        await handleManagerWebServiceRoutes({
+          pathname: url.pathname,
+          input,
+          response,
+          session,
+          activeSession,
+          revoked,
+          scopedRequest,
+          scopedReply,
+        })
+      ) return
       return json(response, 404, { error: 'NOT_FOUND' })
     } catch (error) {
       // Reflect only closed categories, never backend exception text or request data.
@@ -953,7 +912,17 @@ export async function startManagerWeb(owner: ManagerOwner, options: {
         : 'OWNER_UNAVAILABLE'
       return json(response, 503, { error: category })
     }
+  }
+  const server = createServer((request, response) => {
+    void handleHttpRequest(request, response, false)
   })
+  const getPrincipalBySessionId = (browserSessionId: string): ManagerPrincipal | undefined => {
+    for (const s of sessions.values()) {
+      if (s.id === browserSessionId) return s.principal
+    }
+    return undefined
+  }
+  const principalStreamAuthorizer = authController.wrapStreamAuthorizer(getPrincipalBySessionId)
   if (options.onUnavailable) server.on('error', options.onUnavailable)
   if (options.realtimeHub) {
     streamController = attachManagerWebStream({
@@ -967,15 +936,44 @@ export async function startManagerWeb(owner: ManagerOwner, options: {
       ...(options.authorizeStreamSubscription === undefined
         ? {}
         : { authorizeSubscription: options.authorizeStreamSubscription }),
+      authorizePrincipal: principalStreamAuthorizer,
     })
   }
   const localOrigin = await listenManagerWeb(server, publicOrigin === undefined ? options.recovery : undefined)
   managerOrigin = publicOrigin ?? localOrigin
   authority = new URL(managerOrigin).host
+  if (options.webAccess?.enabled) {
+    const bindHost = options.webAccess.bindHost ?? '0.0.0.0'
+    const bindPort = options.webAccess.port ?? 19646
+    publicServer = createServer((request, response) => {
+      void handleHttpRequest(request, response, true)
+    })
+    if (options.onUnavailable) publicServer.on('error', options.onUnavailable)
+    const bound = await listenManagerWebPublic(publicServer, bindHost, bindPort)
+    publicListenerOrigin = options.webAccess.publicOrigin
+      ?? `http://${bindHost === '0.0.0.0' ? '127.0.0.1' : bindHost}:${bound.port}`
+    publicListenerAuthority = options.webAccess.publicOrigin ? new URL(options.webAccess.publicOrigin).host : undefined
+    if (options.realtimeHub) {
+      publicStreamController = attachManagerWebStream({
+        server: publicServer,
+        owner,
+        hub: options.realtimeHub,
+        getAuthority: () => publicListenerAuthority ?? new URL(publicListenerOrigin!).host,
+        getManagerOrigin: () => publicListenerOrigin!,
+        getSession: token => sessions.get(token),
+        ...(options.rendererGateway === undefined ? {} : { rendererGateway: options.rendererGateway }),
+        ...(options.authorizeStreamSubscription === undefined
+          ? {}
+          : { authorizeSubscription: options.authorizeStreamSubscription }),
+        authorizePrincipal: principalStreamAuthorizer,
+      })
+    }
+  }
   return {
     url: issueUrl(),
     origin: managerOrigin,
     localOrigin,
+    publicListenerOrigin,
     directLocal: publicOrigin === undefined,
     consoleMapping: publicConsoles,
     issueUrl,
@@ -988,9 +986,14 @@ export async function startManagerWeb(owner: ManagerOwner, options: {
       const preserve = input.preserveResume === true && options.recovery !== undefined
       await Promise.allSettled([...sessions.keys()].map(token => retireSession(token, preserve)))
       await streamController?.close()
+      await publicStreamController?.close()
       resumes.close(preserve)
       server.closeAllConnections()
       await new Promise<void>((resolve, reject) => server.close(error => error ? reject(error) : resolve()))
+      if (publicServer) {
+        publicServer.closeAllConnections()
+        await new Promise<void>((resolve, reject) => publicServer!.close(error => error ? reject(error) : resolve()))
+      }
     },
   }
 }

@@ -2,6 +2,7 @@ import { randomBytes } from 'node:crypto'
 import { type ChildProcess, spawn } from 'node:child_process'
 import { chmod, mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import path from 'node:path'
+import { loadHomeConfig } from '../config/home-config.js'
 import { managerRendererGatewayPaths } from './manager-renderer-gateway.js'
 import { createManagerEntry, recoverManagerEntries, validateManagerEntry } from './manager-entry.js'
 import { openManagerOwner, resolveManagerProfile } from './manager-owner.js'
@@ -300,10 +301,15 @@ export async function startServiceManager(input: {
         if (!startedAt) throw new Error('MANAGER_PROCESS_UNVERIFIABLE')
         const instanceToken = randomBytes(32).toString('hex')
         const recovery = new ManagerRecoveryStore(paths.directory, input.appId, deployment?.publicOrigin)
+        const homeConfig = await loadHomeConfig({ env: { ...input.environment, CORDISX_HOME: input.homeDir } }).catch(
+          () => undefined,
+        )
         const web = await startManagerWeb(owner, {
           rendererGateway: { pid: process.pid, processStartedAt: startedAt, instanceToken },
           onUnavailable: input.onUnavailable,
           recovery,
+          env: input.environment,
+          ...(homeConfig?.webAccess ? { webAccess: homeConfig.webAccess } : {}),
           ...(input.development === undefined ? {} : { development: input.development }),
           ...(input.realtimeHub === undefined ? {} : { realtimeHub: input.realtimeHub }),
           ...(deployment === undefined ? {} : { publicOrigin: deployment.publicOrigin }),

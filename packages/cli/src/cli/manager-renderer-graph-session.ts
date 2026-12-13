@@ -144,6 +144,8 @@ export function createManagerRendererGraphSession(input: {
   /** The HTTP handler must additionally check the current owner before and after I/O. */
   readonly isCurrent: () => boolean
   readonly forbiddenSecrets: readonly string[]
+  /** Optional strict plugin allowlist (e.g. `conversations` only for guest-readonly sessions). */
+  readonly allowedPluginIds?: ReadonlySet<string>
 }) {
   if (
     !isManagerBrowserOrigin(input.managerOrigin) || !identifier.test(input.profileId)
@@ -247,6 +249,12 @@ export function createManagerRendererGraphSession(input: {
       try {
         const output: ManagerRendererGraph[] = []
         for (const raw of value) {
+          if (input.allowedPluginIds !== undefined) {
+            const candidate = object(raw)
+            if (typeof candidate.pluginId !== 'string' || !input.allowedPluginIds.has(candidate.pluginId)) {
+              continue
+            }
+          }
           const entry = project(raw)
           if (active.has(entry.descriptor.pluginId)) throw invalid()
           active.set(entry.descriptor.pluginId, entry)

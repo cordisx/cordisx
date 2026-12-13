@@ -34,6 +34,7 @@ export function createManagerRendererBootstrap(input: {
   readonly signal: AbortSignal
   readonly hostCode?: ManagerHostCodeReader
   readonly forbiddenSecrets: readonly string[]
+  readonly allowFilteredGraphs?: boolean
 }) {
   if (!isManagerBrowserOrigin(input.managerOrigin)) throw new Error('MANAGER_BOOTSTRAP_UNAVAILABLE')
   let started = false
@@ -104,10 +105,11 @@ export function createManagerRendererBootstrap(input: {
         }
         const graphs = input.projection.projectInitial(prepared.privateGraphs)
           .map(graph => parseManagerRendererGraph(graph, input.managerOrigin))
+        const graphCountValid = input.allowFilteredGraphs === true
+          ? graphs.length <= prepared.privateGraphs.length
+          : graphs.length === prepared.privateGraphs.length
         if (
-          graphs.length !== prepared.privateGraphs.length || new Set(graphs.map(graph =>
-              graph.leaseId
-            )).size !== graphs.length
+          !graphCountValid || new Set(graphs.map(graph => graph.leaseId)).size !== graphs.length
           || new Set(graphs.map(graph => graph.pluginId)).size !== graphs.length
         ) throw new Error('MANAGER_BOOTSTRAP_UNAVAILABLE')
         const reader = prepared.sharedHostCode === 1 ? input.hostCode : undefined

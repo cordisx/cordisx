@@ -7,6 +7,7 @@ const primary = ['plugins', 'model-services', 'marketplace', 'about', 'extension
 const single = [
   'notification-rules',
   'chat-execution',
+  'accounts',
   'model-connection-create',
   'marketplace-sources',
   'about-acknowledgements',
@@ -70,6 +71,7 @@ export function readManagerAddress(address: string): ManagerRoute | undefined {
 /** A closed GET/HEAD document namespace; API and static files use their own handlers. */
 export function isManagerDocumentAddress(address: string): boolean {
   if (address === '/' || address === '/?host=1' || address === '/manager/unavailable') return true
+  if (/^\/share\/[A-Za-z0-9_-]{16,32}$/u.test(address)) return true
   const route = readManagerAddress(address)
   return route !== undefined && route.kind !== 'unavailable'
 }
