@@ -27,7 +27,7 @@ export function effectiveSendFailure(input: {
   const { action, before, live, prepared, projection } = input
   if (action.intent !== 'ordinary-send') return 'CX-SEND-INTENT'
   if (
-    !input.scopeCurrent || before.scope.threadId === undefined || action.threadId !== before.scope.threadId
+    !input.scopeCurrent || action.threadId !== before.scope.threadId
     || action.threadId !== live.scope.threadId
   ) return 'CX-SEND-SCOPE'
   if (!before.idle || !live.idle || input.selectionActive) return 'CX-SEND-BUSY'

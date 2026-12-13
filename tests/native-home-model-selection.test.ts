@@ -166,4 +166,21 @@ describe('native home model staging', () => {
     transport.dispose()
     dom.window.close()
   })
+
+  it('admits an already-effective home model on New Chat when Host grants allow-original', async () => {
+    const { dom, transport, channel } = await harness()
+    composer(dom.window.document, null)
+    await settle()
+    channel.submissionPrepare.mockResolvedValueOnce({
+      status: 'allow-original',
+      operationToken: 'home-effective-token',
+    })
+    const hook = (globalThis as any).__cordisxNativeSubmitHook
+    expect(await hook({ target: 'local', response: false, promptOverride: false }))
+      .toMatchObject({ allow: true, operationToken: 'home-effective-token' })
+    expect(channel.submissionCancel).not.toHaveBeenCalled()
+    expect(transport.getSnapshot().notice).toBeUndefined()
+    transport.dispose()
+    dom.window.close()
+  })
 })
