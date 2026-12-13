@@ -35,6 +35,7 @@ export function createManagerRendererBootstrap(input: {
   readonly hostCode?: ManagerHostCodeReader
   readonly forbiddenSecrets: readonly string[]
   readonly allowFilteredGraphs?: boolean
+  readonly allowOptionalPermissionKey?: boolean
 }) {
   if (!isManagerBrowserOrigin(input.managerOrigin)) throw new Error('MANAGER_BOOTSTRAP_UNAVAILABLE')
   let started = false
@@ -120,7 +121,9 @@ export function createManagerRendererBootstrap(input: {
           managerOrigin: input.managerOrigin,
           graphs,
           ...(input.allowFilteredGraphs === true ? { filteredGraphs: true } : {}),
-          ...(permissionPublicKey === undefined ? { optionalPermissionKey: true } : { permissionPublicKey }),
+          ...(permissionPublicKey === undefined
+            ? (input.allowOptionalPermissionKey === true ? { optionalPermissionKey: true } : {})
+            : { permissionPublicKey }),
         })
         if (!Array.isArray(completed.initialGraphs) || completed.initialGraphs.length !== graphs.length) {
           throw new Error('MANAGER_BOOTSTRAP_UNAVAILABLE')

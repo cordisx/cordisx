@@ -146,6 +146,11 @@ export async function openManagerWebRenderer(
           signal: session.controller.signal,
           forbiddenSecrets: [token, gateway.instanceToken, privateHandle.grant],
           ...(guest ? { allowFilteredGraphs: true } : {}),
+          ...(guest
+              || (managerOrigin.startsWith('http://')
+                && !/^http:\/\/(?:127\.0\.0\.1|localhost|\[::1\])(?::|$)/u.test(managerOrigin))
+            ? { allowOptionalPermissionKey: true }
+            : {}),
         })
       }
       return privateHandle
